@@ -81,7 +81,7 @@ const Game = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
 
-    fn create(g: *Game, text: []const u8) !void {
+    fn load(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         anim.install(&g.world, .{ .registry = &g.reg, .source = source.source() });
         sprite2d.install(&g.world);
@@ -104,7 +104,7 @@ const Game = struct {
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         g.loaded.deinit();
         g.world.deinit();
-        g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+        g.load(bytes) catch @panic("the editor handed over a scene that does not load");
     }
 };
 
@@ -120,7 +120,7 @@ const Rig = struct {
         errdefer alloc.destroy(r.game);
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, source.source());
-        try r.game.create(scene_text);
+        try r.game.load(scene_text);
         r.ed = try alloc.create(state.Editor);
         r.ed.* = .{
             .gpa = alloc,

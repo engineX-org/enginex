@@ -53,13 +53,19 @@ const Game = struct {
     }
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .mode = modeOf(ctx.flags.bench != null, flags), .frame = 0, .scenes = undefined, .check = .{ .scenes = &g.scenes }, .aa_add = .{} };
-        try g.scenes.init(.{
-            .want_real = g.mode != .bench,
-            .bench_path = if (g.mode == .bench) flags.image else null,
-            .bench_layers = flags.layers,
-            .bench_mode = flags.mode,
-        });
+        const mode = modeOf(ctx.flags.bench != null, flags);
+        g.* = .{
+            .mode = mode,
+            .frame = 0,
+            .scenes = try Scenes.init(.{
+                .want_real = mode != .bench,
+                .bench_path = if (mode == .bench) flags.image else null,
+                .bench_layers = flags.layers,
+                .bench_mode = flags.mode,
+            }),
+            .check = .{ .scenes = &g.scenes },
+            .aa_add = .{},
+        };
     }
 
     pub fn deinit(g: *Game) void {

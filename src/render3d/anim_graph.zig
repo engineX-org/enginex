@@ -49,7 +49,7 @@ fn makeBinding(c: *const graph.Compiled, md: *const Model, mclips: []const model
     const names = gpa.alloc([]const u8, skin.joints.len) catch return null;
     defer gpa.free(names);
     for (skin.joints, names) |nd, *o| o.* = md.nodes[nd].name;
-    const b = graph.Binding.init(gpa, c, .{ .skeleton = sk, .clips = clips, .joint_names = names }, sources) catch return null;
+    const b = graph.Binding.create(gpa, c, .{ .skeleton = sk, .clips = clips, .joint_names = names }, sources) catch return null;
     if (b.missing.len > 0) log.err("anim graph: {s}: the model {s} has no '{s}'\n", .{ c.path, md.path, b.missing });
     return b;
 }

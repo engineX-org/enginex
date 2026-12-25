@@ -186,7 +186,7 @@ const Game3 = struct {
         return if (g.on_disk) g.disk.source() else g.source.source();
     }
 
-    fn create(g: *Game3, text: []const u8) !void {
+    fn load(g: *Game3, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
         errdefer alloc.destroy(w);
         w.* = try ecs.World.init(alloc, .{ .threads = 0 });
@@ -238,7 +238,7 @@ const Game3 = struct {
         var old_loaded = g.loaded;
         var old_prefabs = g.prefabs;
         g.prefabs = scene.Prefabs.init(alloc, &g.reg, g.ownSource());
-        g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+        g.load(bytes) catch @panic("the editor handed over a scene that does not load");
         old_loaded.deinit();
         old_world.deinit();
         alloc.destroy(old_world);
@@ -259,7 +259,7 @@ const Harness = struct {
     /// Draw the Inspector too.
     inspector: bool = false,
 
-    fn init(text: []const u8) !*Harness {
+    fn create(text: []const u8) !*Harness {
         return initWith(text, false, false);
     }
 
@@ -288,7 +288,7 @@ const Harness = struct {
         h.game.nav = nav;
         h.game.reg = Game3.registry(nav);
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
-        try h.game.create(text);
+        try h.game.load(text);
         h.ed = try alloc.create(state.Editor);
         h.ed.* = .{
             .gpa = alloc,
@@ -472,7 +472,7 @@ fn norm2(a: ImVec2, b: ImVec2) ImVec2 {
 // ---------------------------------------------------------------------------- tests
 
 test "editor: a 3D scene opens in the 3D Scene view, framed whole, and the view is not saved" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     try std.testing.expect(h.ed.is3d);
     try std.testing.expect(h.ed.cam3_placed);
@@ -498,7 +498,7 @@ test "editor: a 3D scene opens in the 3D Scene view, framed whole, and the view 
 }
 
 test "editor: a click picks the model under the cursor, a light, and a collider without a mesh" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.wideCamera();
     h.click(h.screen(Vec3.v(0, 0.5, 0.5)));
@@ -517,7 +517,7 @@ test "editor: a click picks the model under the cursor, a light, and a collider 
 }
 
 test "editor: clicking the same spot again cycles through what lies behind it" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.placeCamera();
     const spot = h.cubeSpot();
@@ -552,7 +552,7 @@ fn dragAxis(h: *Harness, sid: u32, axis: Vec3, px: f32) !void {
 }
 
 test "editor: dragging the translate gizmo moves the local transform and is one undo step" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.placeCamera();
     const a = h.sid("box a");
@@ -578,7 +578,7 @@ test "editor: dragging the translate gizmo moves the local transform and is one 
 }
 
 test "editor: the gizmo edits the local transform of a child under a rotated and scaled parent" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.wideCamera();
     const b = h.sid("box b");
@@ -609,7 +609,7 @@ test "editor: the gizmo edits the local transform of a child under a rotated and
 }
 
 test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.placeCamera();
     const a = h.sid("box a");
@@ -665,7 +665,7 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
 }
 
 test "editor: a gizmo drag is refused while the game runs or the document is read only" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.placeCamera();
     const a = h.sid("box a");
@@ -689,7 +689,7 @@ test "editor: a gizmo drag is refused while the game runs or the document is rea
 }
 
 test "editor: a moved object is saved and comes back from the file" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.placeCamera();
     const a = h.sid("box a");
@@ -708,7 +708,7 @@ test "editor: a moved object is saved and comes back from the file" {
     other.nav = false;
     other.reg = Game3.registry(false);
     other.prefabs = scene.Prefabs.init(alloc, &other.reg, other.source.source());
-    try other.create(bytes);
+    try other.load(bytes);
     defer other.prefabs.deinit();
     defer other.destroy();
     var found = false;
@@ -728,7 +728,7 @@ test "editor: a moved object is saved and comes back from the file" {
 }
 
 test "editor: right mouse flies the camera, Alt and left orbits, the wheel dollies, middle pans" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.placeCamera();
     const empty = ImVec2{ .x = h.ed.scene.pos.x + 400, .y = h.ed.scene.pos.y + 200 };
@@ -789,7 +789,7 @@ test "editor: right mouse flies the camera, Alt and left orbits, the wheel dolli
 }
 
 test "editor: focus frames the selection with a short eased move" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.placeCamera();
     const b = h.sid("box b");
@@ -813,7 +813,7 @@ test "editor: focus frames the selection with a short eased move" {
 }
 
 test "editor: a prefab dropped into the 3D view lands where the cursor ray meets the ground" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.wideCamera();
     // Over the ground, away from every object.
@@ -829,7 +829,7 @@ test "editor: a prefab dropped into the 3D view lands where the cursor ray meets
 }
 
 test "editor: the Game view asks for the same image whatever the Scene view overlays show" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.wideCamera();
     h.ed.doc.select(h.sid("lamp"));
@@ -853,7 +853,7 @@ test "editor: the Game view asks for the same image whatever the Scene view over
 
 test "editor: the Scene view draws a module's debug shapes for the edited world, the Game view does not" {
     if (!debug.compiled) return error.SkipZigTest;
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     debug.frameDone();
     h.frame();
@@ -937,7 +937,7 @@ const inst_scene =
 ;
 
 test "editor: Open scene in a row menu opens the tab after the tree is drawn, with other tabs open" {
-    var h = try Harness.init(inst_scene);
+    var h = try Harness.create(inst_scene);
     defer h.deinit();
     h.hierarchy = true;
     h.settle();
@@ -998,7 +998,7 @@ fn contextBox(h: *Harness) ?tr.GlobalTransform3D {
 test "editor: a 3D file instanced by a scene shows that scene dimmed around it, in the Scene view only" {
     try writeDisk("scenes/t3.scene", ctx_scene_a);
     try writeDisk("scenes/other.scene", ctx_scene_b);
-    var h = try Harness.init(ctx_scene_a);
+    var h = try Harness.create(ctx_scene_a);
     defer h.deinit();
     // The main scene has none; the prefab opens with the scene that instances it.
     try std.testing.expect(h.ed.doc.context == null);
@@ -1054,7 +1054,7 @@ test "editor: a 3D file instanced by a scene shows that scene dimmed around it, 
 test "editor: a click on the context selects nothing, and the chooser switches the scene" {
     try writeDisk("scenes/t3.scene", ctx_scene_a);
     try writeDisk("scenes/other.scene", ctx_scene_b);
-    var h = try Harness.init(ctx_scene_a);
+    var h = try Harness.create(ctx_scene_a);
     defer h.deinit();
     tabs.request(h.ed, "prefabs/cube.scene");
     h.settle();
@@ -1219,7 +1219,7 @@ test "editor: a 3D file used through other files shows the scene that holds it, 
 }
 
 test "editor: adding a component in the Inspector survives the game building a new world" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.inspector = true;
     const pivot = h.sid("pivot");
@@ -1558,7 +1558,7 @@ test "editor: Duplicate in a prefab tab copies a node under the same parent, and
 }
 
 test "editor: dragging a 3D entity onto another reparents it keeping its world place, or its local one with Alt, and undo restores it" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     h.hierarchy = true;
     h.settle();
@@ -1605,7 +1605,7 @@ test "editor: a failed reparent says so in the console and changes nothing" {
         \\}
         \\
     ;
-    var h = try Harness.init(text);
+    var h = try Harness.create(text);
     defer h.deinit();
     const before = try h.ed.doc.sceneBytes();
     defer alloc.free(before);
@@ -1664,7 +1664,7 @@ test "editor: Revert to scene file on a 3D instance keeps its position, rotation
         \\}
         \\
     ;
-    var h = try Harness.init(text);
+    var h = try Harness.create(text);
     defer h.deinit();
     h.inspector = true;
     h.ed.doc.select(1);
@@ -1932,7 +1932,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
 
     var fresh: Game3 = .{ .world = undefined, .prefabs = undefined, .loaded = undefined, .nav = true, .reg = Game3.registry(true) };
     fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.ownSource());
-    try fresh.create(nav_scene);
+    try fresh.load(nav_scene);
     defer {
         fresh.destroy();
         fresh.prefabs.deinit();
@@ -2200,7 +2200,7 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
 
 test "editor: the selected entity's steering agent shows its radius, range and both velocities in the Scene view only" {
     if (!debug.compiled) return error.SkipZigTest;
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     const w = h.ed.doc.world();
     const e = h.ed.doc.entity(h.sid("box a")).?;
@@ -2371,7 +2371,7 @@ test "editor: the selected entity's IkRig shows each target, pole, chain, the lo
     const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("examples/anim3d/assets");
     defer fileio.setAssetRoot(old_root);
-    var h = try Harness.init(ik_scene);
+    var h = try Harness.create(ik_scene);
     defer h.deinit();
     const doc = &h.ed.doc;
     const w = doc.world();
@@ -2454,7 +2454,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("examples/anim3d/assets");
     defer fileio.setAssetRoot(old_root);
-    var h = try Harness.init(ik_scene);
+    var h = try Harness.create(ik_scene);
     defer h.deinit();
     h.inspector = true;
     const doc = &h.ed.doc;
@@ -2532,7 +2532,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
 }
 
 test "editor: a rotation typed in the Inspector keeps its numbers, also at pitch 90, and a gizmo turn there reads as yaw 0 with the roll carrying it" {
-    var h = try Harness.init(scene_text);
+    var h = try Harness.create(scene_text);
     defer h.deinit();
     const a = h.sid("box a");
     const rad = std.math.degreesToRadians;

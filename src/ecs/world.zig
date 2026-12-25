@@ -563,6 +563,24 @@ pub const World = struct {
         w.resource_ptrs[id] = p;
     }
 
+    /// Builds the singleton of type `T` in its own slot, which the world keeps for good: the value is
+    /// never copied or moved, so it may hand its own address out. `T` declares `CreateArgs` and
+    /// `create(o: struct { slot: *T, args: CreateArgs }) void`, which fills `slot`. A resource that is
+    /// already there is dropped first.
+    pub fn insertCreate(w: *World, comptime T: type, args: T.CreateArgs) void {
+        const id = reg.resources.of(T);
+        const info = reg.resources.info(id);
+        const p: [*]u8 = if (w.resource_ptrs[id]) |old| blk: {
+            if (info.deinit) |f| f(old);
+            break :blk old;
+        } else blk: {
+            const fresh = w.alloc.rawAlloc(@sizeOf(T), .fromByteUnits(@alignOf(T)), @returnAddress()) orelse @panic("ecs: out of memory (resource)");
+            w.resource_ptrs[id] = fresh;
+            break :blk fresh;
+        };
+        T.create(.{ .slot = @ptrCast(@alignCast(p)), .args = args });
+    }
+
     pub fn resource(w: *World, comptime T: type) ?*T {
         const p = w.resource_ptrs[reg.resources.of(T)] orelse return null;
         return @ptrCast(@alignCast(p));

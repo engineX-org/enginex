@@ -46,7 +46,7 @@ pub const App = struct {
     }
 
     pub fn init(a: *App, _: *e.app.Ctx) !void {
-        a.game.create();
+        a.game.load();
     }
 
     pub fn tick(a: *App, _: *e.app.Ctx, dt: f32) void {
@@ -58,7 +58,7 @@ pub const App = struct {
         if (g.reload_requested) {
             g.destroy();
             e.app.time_scale = 1.0;
-            g.create();
+            g.load();
             return;
         }
         g.physicsTick(dt);

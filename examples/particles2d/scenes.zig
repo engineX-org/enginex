@@ -21,6 +21,7 @@ pub const Scene = enum { burst, sheet, blend, cull, fountain, lit, demo, bench }
 
 const Scenes = @This();
 
+gpa: std.mem.Allocator,
 /// The tick the world is stepped with, as the app gives it.
 tick_dt: f32,
 world: ecs.World,
@@ -151,8 +152,11 @@ pub fn litEmitter(lit: bool) Emitter {
 
 // ---- the world
 
-pub fn init(sc: *Scenes, o: struct { bench_amount: u32 = 10_000, bench_additive: bool = false }) !void {
+pub fn create(o: struct { gpa: std.mem.Allocator, bench_amount: u32 = 10_000, bench_additive: bool = false }) !*Scenes {
+    const sc = try o.gpa.create(Scenes);
+    errdefer o.gpa.destroy(sc);
     sc.* = .{
+        .gpa = o.gpa,
         .tick_dt = 1.0 / 60.0,
         .world = try ecs.World.init(alloc, .{ .threads = 0 }),
         .ents = .empty,
@@ -162,10 +166,12 @@ pub fn init(sc: *Scenes, o: struct { bench_amount: u32 = 10_000, bench_additive:
     };
     p2d.install(&sc.world);
     makeSheet();
+    return sc;
 }
 
 pub fn deinit(sc: *Scenes) void {
     sc.world.deinit();
+    sc.gpa.destroy(sc);
 }
 
 fn makeSheet() void {

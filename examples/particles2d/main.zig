@@ -26,15 +26,14 @@ const Game = struct {
     flags: Flags,
     frame: u32,
     map: e.input.ActionMap(enum { quit, s1, s2, s3, s4, s5, s6, s7 }),
-    scenes: Scenes,
+    scenes: *Scenes,
 
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "particles2d";
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = undefined };
-        try g.scenes.init(.{});
+        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = e.fileio.alloc }) };
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         g.map.bind(.s1, &.{.{ .key = ._1 }});
         g.map.bind(.s2, &.{.{ .key = ._2 }});

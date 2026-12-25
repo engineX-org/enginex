@@ -29,17 +29,20 @@ const Game = struct {
     flags: Flags,
     frame: u32,
     map: e.input.ActionMap(enum { quit }),
-    scenes: Scenes,
+    scenes: *Scenes,
 
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "culling2d";
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = undefined };
+        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = e.fileio.alloc }) };
         if (flags.no_cull) gfx.culling = false;
-        try g.scenes.init(.{});
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+    }
+
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {

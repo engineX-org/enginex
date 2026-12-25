@@ -709,7 +709,7 @@ pub const Assets = struct {
         const rc = gpa.alloc(graph.RigClip, set.clips.len) catch return null;
         defer gpa.free(rc);
         for (set.clips, rc) |*cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration, .baked = &cl.baked };
-        const b = graph.Binding.init(gpa, c, .{ .skeleton = &l.rig.skeleton, .clips = rc, .joint_names = l.rig.names }, sources) catch return null;
+        const b = graph.Binding.create(gpa, c, .{ .skeleton = &l.rig.skeleton, .clips = rc, .joint_names = l.rig.names }, sources) catch return null;
         if (b.missing.len > 0) log.err("skel2d: graph {s}: the rig {s} has no '{s}'\n", .{ c.path, l.rig.path, b.missing });
         a.bindings.append(gpa, .{ .compiled = c, .loaded = l, .binding = b }) catch {
             b.deinit(gpa);

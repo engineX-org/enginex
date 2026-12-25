@@ -139,8 +139,7 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
         if (@hasField(Cfg, name)) @field(pc, name) = @field(cfg, name);
     }
     if (@hasField(Cfg, "camera_layers")) pc.camera_mask = cfg.camera_layers;
-    w.insertResource(Physics3D.placeholder());
-    w.resource(Physics3D).?.init(w.pool, pc);
+    w.insertCreate(Physics3D, .{ .pool = w.pool, .config = pc });
     w.insertResource(CollisionEvents{});
 
     const P = systems.Pipeline(Layer);

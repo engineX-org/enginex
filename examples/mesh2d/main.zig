@@ -44,9 +44,8 @@ const Game = struct {
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = undefined };
+        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = try Scenes.init(.{ .want_real = true }) };
         if (flags.smaa) g.flags.scene = .smaa;
-        try g.scenes.init(.{ .want_real = true });
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
     }
 

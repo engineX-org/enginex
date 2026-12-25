@@ -30,7 +30,7 @@ pub fn reload(g: *Game, bytes: []const u8) void {
     scene_load.setOverride(bytes);
     g.destroy();
     e.app.time_scale = 1.0;
-    g.create();
+    g.load();
 }
 
 /// After an edit: what the game derives from the entity's components. Sprites refresh in place; a

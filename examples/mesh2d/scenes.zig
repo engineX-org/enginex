@@ -199,8 +199,8 @@ fn loadReal(path: [:0]const u8) !?Img {
     return try finish(try alloc.dupe(u8, base[0 .. base.len - 4]), @intCast(rgba.w), @intCast(rgba.h), rgba.px, npx);
 }
 
-pub fn init(sc: *Scenes, o: struct { want_real: bool, bench_path: ?[:0]const u8 = null, bench_layers: u32 = 8, bench_mode: Mode = .quad }) !void {
-    sc.* = .{
+pub fn init(o: struct { want_real: bool, bench_path: ?[:0]const u8 = null, bench_layers: u32 = 8, bench_mode: Mode = .quad }) !Scenes {
+    var sc: Scenes = .{
         .tests = undefined,
         .real = .empty,
         .bench_img = null,
@@ -215,6 +215,7 @@ pub fn init(sc: *Scenes, o: struct { want_real: bool, bench_path: ?[:0]const u8 
         if (try loadReal(p)) |img| try sc.real.append(alloc, img) else e.log.err("mesh2d: cannot read {s}\n", .{p});
     };
     if (o.bench_path) |p| sc.bench_img = try loadReal(p);
+    return sc;
 }
 
 pub fn deinit(sc: *Scenes) void {
