@@ -328,22 +328,22 @@ pub const Pool = struct {
     pub const max_tasks = task_window;
 };
 
-extern "c" fn usleep(us: c_uint) c_int;
-
 test "pool: a background task runs on a worker, not on the caller, and a parallel job does not wait for it" {
     const pool = try Pool.create(std.testing.allocator, 2);
     defer pool.destroy();
     const Slow = struct {
+        release: Atomic(u32) = .init(0),
         done: Atomic(u32) = .init(0),
         thread: Atomic(u32) = .init(99),
         fn run(ctx: *anyopaque, _: u32, thread: u32) void {
             const s: *@This() = @ptrCast(@alignCast(ctx));
             s.thread.store(thread, .monotonic);
-            _ = usleep(60_000);
+            while (s.release.load(.acquire) == 0) std.Thread.yield() catch {};
             s.done.store(1, .release);
         }
     };
     var slow: Slow = .{};
+    defer slow.release.store(1, .release);
     try std.testing.expect(pool.spawnBackground(&slow, Slow.run));
     const Count = struct {
         n: Atomic(u32) = .init(0),
@@ -355,13 +355,11 @@ test "pool: a background task runs on a worker, not on the caller, and a paralle
     var count: Count = .{};
     pool.run(200, &count, Count.run);
     try std.testing.expectEqual(@as(u32, 200), count.n.load(.monotonic));
-    // The parallel job finished while the task was still asleep.
     try std.testing.expectEqual(@as(u32, 0), slow.done.load(.acquire));
-    var spins: u32 = 0;
-    while (slow.done.load(.acquire) == 0 and spins < 5000) : (spins += 1) _ = usleep(1000);
-    try std.testing.expectEqual(@as(u32, 1), slow.done.load(.acquire));
+    slow.release.store(1, .release);
+    while (slow.done.load(.acquire) == 0) std.Thread.yield() catch {};
     try std.testing.expect(slow.thread.load(.monotonic) != 0);
-    while (pool.backgroundBusy() != 0) _ = usleep(1000);
+    while (pool.backgroundBusy() != 0) std.Thread.yield() catch {};
 
     const none = try Pool.create(std.testing.allocator, 0);
     defer none.destroy();

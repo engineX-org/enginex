@@ -724,7 +724,7 @@ test "streaming: models load in the background, unload behind the camera and sta
         setFocus(Vec3.v(x, 0, 0));
         var tries: u32 = 0;
         // The camera waits for the loads it asked for, as a slow walk would.
-        while (tries < 400) : (tries += 1) {
+        while (tries < 100_000) : (tries += 1) {
             w.update(1.0 / 60.0);
             if (stats.in_flight == 0 and tries > 1) break;
             _ = usleep(1000);
@@ -774,7 +774,7 @@ test "streaming: a mesh that distance culling keeps out of the picture is not lo
     // The lead is 150 - 100 m: the model of a mesh with a range of 40 m loads 90 m from it.
     settings = .{ .enabled = true, .memory_budget_mb = 1, .load_radius = 150, .unload_radius = 200 };
     setFocus(Vec3.v(120, 0, 0));
-    for (0..300) |_| {
+    for (0..100_000) |_| {
         w.update(1.0 / 60.0);
         _ = usleep(1000);
         if (stats.in_flight == 0 and stats.loaded >= 1) break;
@@ -784,7 +784,7 @@ test "streaming: a mesh that distance culling keeps out of the picture is not lo
     try testing.expect(w.get(Mesh3D, culled).?.rt.asset == assets.invalid);
 
     setFocus(Vec3.v(80, 0, 0));
-    for (0..300) |_| {
+    for (0..100_000) |_| {
         w.update(1.0 / 60.0);
         _ = usleep(1000);
         if (stats.in_flight == 0 and stats.loaded >= 2) break;

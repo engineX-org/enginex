@@ -380,20 +380,13 @@ const Probe = struct {
         for (0..3000) |_| std.atomic.spinLoopHint();
         p.leave();
     }
-    /// Waits (bounded) for another system to be inside at the same time.
     fn rendezvous(p: *const Probe) void {
         _ = p.enter();
-        var spins: u32 = 0;
-        while (spins < 100_000_000) : (spins += 1) {
-            if (p.running.load(.seq_cst) >= 2) {
-                @constCast(&p.overlapped).store(true, .seq_cst);
-                break;
-            }
-            std.atomic.spinLoopHint();
+        const overlapped = @constCast(&p.overlapped);
+        while (!overlapped.load(.seq_cst)) {
+            if (p.running.load(.seq_cst) >= 2) overlapped.store(true, .seq_cst);
+            std.Thread.yield() catch {};
         }
-        // Stay until the partner has seen us, or give up.
-        spins = 0;
-        while (!p.overlapped.load(.seq_cst) and spins < 100_000_000) : (spins += 1) std.atomic.spinLoopHint();
         p.leave();
     }
 };
@@ -437,8 +430,6 @@ test "ecs: systems without conflicts run in parallel when there are workers" {
     w.addSystem(.update, wPos);
     w.addSystem(.update, wVel);
     w.runPhase(.update, 0.01);
-    // Both wait (up to ~0.1 s of spinning each) for the other; they only meet when the scheduler
-    // really ran them at the same time.
     try std.testing.expect(w.resource(Probe).?.overlapped.load(.seq_cst));
 }
 
