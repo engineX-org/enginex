@@ -2,7 +2,8 @@
 //! ECS, a render graph, a scene format and an ImGui editor. A game imports this module as
 //! `enginex`.
 //!
-//! The project profile (`GameOptions.profile` in build.zig) decides which half is compiled:
+//! The project profile (`GameOptions.profile` in build.zig) decides which half is compiled. A `2d`
+//! build leaves out `render3d`, `physics3d`, `nav3d` and `camera3d`; a `3d` build has everything.
 const std = @import("std");
 
 pub const sokol = @import("sokol");
