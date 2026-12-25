@@ -857,18 +857,12 @@ test "physics3d: the same inputs give the same results, on one thread and on sev
 
 // ---------------------------------------------------------------------------------- scene files
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform3D, Body3D, Collider, CharacterState3D });
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(.{ Transform3D, Body3D, Collider, CharacterState3D });
 }
 
 test "physics3d: bodies, colliders and character settings load from scene files and save back" {
+    const reg = registry();
     const text =
         \\.{ .version = 1, .entities = .{
         \\  .{ .id = 1, .components = .{
@@ -888,7 +882,7 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     ;
     var w = try newWorld(0);
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "p3.zon", text, .{ .diag = &diag }) catch |e| {
@@ -917,7 +911,7 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     // Loading the saved text and saving again gives the same bytes.
     var w2 = try newWorld(0);
     defer w2.deinit();
-    var p2 = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+    var p2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer p2.deinit();
     const savedz = try scene.dupeZ(alloc, saved);
     defer alloc.free(savedz);

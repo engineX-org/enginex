@@ -16,13 +16,6 @@ fn now() f64 {
 }
 
 const N = 4096;
-var xs: [N]f32 = undefined;
-var ys: [N]f32 = undefined;
-var pos: [N]f32 = undefined;
-var unit: [N]f32 = undefined;
-var xd: [N]f64 = undefined;
-var yd: [N]f64 = undefined;
-var posd: [N]f64 = undefined;
 
 fn libpow32(x: f32, y: f32) f32 {
     return std.math.pow(f32, x, y);
@@ -52,6 +45,13 @@ fn w1(comptime f: anytype, comptime T: type) fn (T, T) T {
 }
 
 pub fn main() void {
+    var xs: [N]f32 = undefined;
+    var ys: [N]f32 = undefined;
+    var pos: [N]f32 = undefined;
+    var unit: [N]f32 = undefined;
+    var xd: [N]f64 = undefined;
+    var yd: [N]f64 = undefined;
+    var posd: [N]f64 = undefined;
     var prng = std.Random.DefaultPrng.init(1);
     const r = prng.random();
     for (0..N) |i| {

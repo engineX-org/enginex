@@ -50,7 +50,7 @@ const halves = [_]m.Rect{ m.Rect.r(0, 0, 0.5, 1), m.Rect.r(0.5, 0, 0.5, 1) };
 const Built = struct {
     parsed: schema.Parsed,
     plan: plan_mod.Plan,
-    reg: *const fx.Registry,
+    reg: fx.Registry,
 
     fn deinit(b: *Built) void {
         b.plan.deinit();
@@ -58,13 +58,12 @@ const Built = struct {
     }
 };
 
-var builtin_reg: fx.Registry = fx.Registry.withBuiltins();
-
 fn build(source: [:0]const u8, vps: []const m.Rect, opt: plan_mod.Options, diag: *schema.Diag) !Built {
     var parsed = try schema.parse(gpa, "test.zon", source, diag);
     errdefer parsed.deinit();
-    const p = try plan_mod.compile(gpa, "test.zon", &parsed.graph, builtin_reg.slice(), vps, diag, opt);
-    return .{ .parsed = parsed, .plan = p, .reg = &builtin_reg };
+    const reg = fx.Registry.withBuiltins();
+    const p = try plan_mod.compile(gpa, "test.zon", &parsed.graph, reg.slice(), vps, diag, opt);
+    return .{ .parsed = parsed, .plan = p, .reg = reg };
 }
 
 fn expectRejected(source: [:0]const u8, needle: []const u8) !void {
@@ -341,18 +340,19 @@ test "rendergraph: a custom effect is registered by name and usable in a graph" 
 
 // ---- hot reload
 
-var file_text: ?[]const u8 = null;
+const FakeFile = struct { text: ?[]const u8 = null };
 
-fn fakeRead(_: [:0]const u8, a: std.mem.Allocator) ?[]u8 {
-    const t = file_text orelse return null;
+fn fakeRead(ctx: ?*anyopaque, _: [:0]const u8, a: std.mem.Allocator) ?[]u8 {
+    const file: *const FakeFile = @ptrCast(@alignCast(ctx.?));
+    const t = file.text orelse return null;
     return a.dupe(u8, t) catch null;
 }
 
 test "rendergraph: a changed file reloads, a broken one keeps the old graph and values" {
     var d: schema.Diag = .{};
-    file_text = good;
-    defer file_text = null;
-    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = "", .path = "render.zon", .read = fakeRead }, &one_output, &d);
+    var builtin_reg = fx.Registry.withBuiltins();
+    var file: FakeFile = .{ .text = good };
+    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = "", .path = "render.zon", .ctx = &file, .read = fakeRead }, &one_output, &d);
     defer h.deinit();
     const reg = builtin_reg.slice();
     try std.testing.expectEqual(@as(u32, 1), h.generation);
@@ -373,7 +373,7 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
         const f = out;
         break :blk f;
     };
-    file_text = &edited;
+    file.text = &edited;
     try std.testing.expectEqual(host_mod.PollResult.reloaded, h.poll(3000));
     try std.testing.expectEqual(@as(u32, 2), h.generation);
     try std.testing.expectEqual(@as(usize, 10), h.plan.steps.len);
@@ -383,7 +383,7 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
     try std.testing.expectEqual(@as(f32, 0.7), out[0]);
 
     // A broken edit is rejected and reported; the running graph is untouched.
-    file_text = ".{ .passes = .{ .{ .name = \"x\", .kind = .{ .canvas = .{ .layer = \"nope\", .targets = .{\"t\"} } } } } }";
+    file.text = ".{ .passes = .{ .{ .name = \"x\", .kind = .{ .canvas = .{ .layer = \"nope\", .targets = .{\"t\"} } } } } }";
     try std.testing.expectEqual(host_mod.PollResult.rejected, h.poll(5000));
     try std.testing.expectEqual(@as(u32, 2), h.generation);
     try std.testing.expectEqual(@as(u8, 0), h.plan.steps[9].data.present.n_overlay);
@@ -392,10 +392,10 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
     try std.testing.expectEqual(host_mod.PollResult.unchanged, h.poll(7000));
 
     // A syntax error is rejected too, then a fixed file loads.
-    file_text = ".{ .passes = ";
+    file.text = ".{ .passes = ";
     try std.testing.expectEqual(host_mod.PollResult.rejected, h.poll(9000));
     try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "render.zon:1:") != null);
-    file_text = good;
+    file.text = good;
     try std.testing.expectEqual(host_mod.PollResult.reloaded, h.poll(11000));
     try std.testing.expectEqual(@as(u8, 1), h.plan.steps[9].data.present.n_overlay);
     _ = h.plan.getUniform(reg, "post.danger", &out);
@@ -404,8 +404,9 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
 
 test "rendergraph: a missing file falls back to the embedded graph, and no graph is an error" {
     var d: schema.Diag = .{};
-    file_text = null;
-    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good, .path = "render.zon", .read = fakeRead }, &one_output, &d);
+    var builtin_reg = fx.Registry.withBuiltins();
+    var file: FakeFile = .{};
+    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good, .path = "render.zon", .ctx = &file, .read = fakeRead }, &one_output, &d);
     defer h.deinit();
     try std.testing.expectEqual(@as(usize, 10), h.plan.steps.len);
     try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon" }, &one_output, &d));
@@ -413,6 +414,7 @@ test "rendergraph: a missing file falls back to the embedded graph, and no graph
 
 test "rendergraph: changing the outputs recompiles and keeps uniform values" {
     var d: schema.Diag = .{};
+    var builtin_reg = fx.Registry.withBuiltins();
     var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good }, &one_output, &d);
     defer h.deinit();
     const reg = builtin_reg.slice();
@@ -683,7 +685,7 @@ fn build3dWith(source: [:0]const u8, diag: *schema.Diag, opt: plan_mod.Options) 
     }, .blocks = &.{} });
     try reg.put(fx.fsr2_effect);
     const p = try plan_mod.compile(gpa, "scene.zon", &parsed.graph, reg.slice(), &one_output, diag, opt);
-    return .{ .parsed = parsed, .plan = p, .reg = &builtin_reg };
+    return .{ .parsed = parsed, .plan = p, .reg = fx.Registry.withBuiltins() };
 }
 
 fn with3d(from: []const u8, to: []const u8) ![:0]u8 {
@@ -1046,7 +1048,7 @@ test "rendergraph: FXAA has quality settings that a game or the panel can set" {
     var d: schema.Diag = .{};
     var b = try build(src, &one_output, .{}, &d);
     defer b.deinit();
-    const reg = builtin_reg.slice();
+    const reg = b.reg.slice();
     var v: [4]f32 = undefined;
     try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "aa.subpix", &v));
     try std.testing.expectEqual(@as(f32, 0.25), v[0]);

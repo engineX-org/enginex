@@ -38,15 +38,8 @@ const Rig = struct {
     pub const scene_runtime = .{"rot"};
 };
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Rig, tr.ChildOf } ++ anim.components);
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(.{ Rig, tr.ChildOf } ++ anim.components);
 }
 
 const all_timeline =
@@ -266,6 +259,7 @@ const rig_once =
 
 const Fx = struct {
     world: ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: ?scene.LoadResult = null,
     tick: u32 = 0,
@@ -277,8 +271,9 @@ const Fx = struct {
     fn createPadded(text: ?[:0]const u8, pad: usize) !*Fx {
         const f = try alloc.create(Fx);
         errdefer alloc.destroy(f);
-        f.* = .{ .world = try ecs.World.init(alloc, .{ .threads = 0 }), .prefabs = scene.Prefabs.init(alloc, registry(), embedded.source()) };
-        anim.install(&f.world, .{ .registry = registry(), .source = embedded.source() });
+        f.reg = registry();
+        f.* = .{ .reg = f.reg, .world = try ecs.World.init(alloc, .{ .threads = 0 }), .prefabs = scene.Prefabs.init(alloc, &f.reg, embedded.source()) };
+        anim.install(&f.world, .{ .registry = &f.reg, .source = embedded.source() });
         for (0..pad) |_| _ = f.world.spawn(.{Rig{}});
         if (text) |t| {
             var diag: scene.Diag = .{};
@@ -742,11 +737,12 @@ test "anim: a looping timeline fires its keys again each loop, and a faster play
 }
 
 fn worldHash(f: *Fx) u64 {
+    const reg = registry();
     var h: StateHash = .{};
     var qr = f.world.query(.{Rig}).chunks();
     while (qr.next()) |ch| for (ch.slice(Rig)) |r| {
         var animated = r;
-        registry().entries[registry().find("Rig").?].toFile.?(std.mem.asBytes(&animated));
+        reg.entries[reg.find("Rig").?].toFile.?(std.mem.asBytes(&animated));
         h.update(animated);
     };
     var qp = f.world.query(.{anim.TimelinePlayer}).chunks();
@@ -1011,10 +1007,11 @@ test "anim: restart resolves the paths again" {
 }
 
 test "anim: the inspector notes of a player name the entity of each track or what is not found" {
+    const reg = registry();
     var ok = try Fx.create(tree_a);
     defer ok.destroy();
     var notes: scene.Notes = .{};
-    const en = &registry().entries[registry().find("TimelinePlayer").?];
+    const en = &reg.entries[reg.find("TimelinePlayer").?];
     en.notes.?(&ok.world, ok.entity(1), &notes);
     try std.testing.expectEqual(@as(usize, 4), notes.len);
     try std.testing.expectEqualStrings("track 0 Rig.f: root", notes.all()[0].message());
@@ -1489,27 +1486,28 @@ test "anim: delayed calls loaded from a scene get distinct ids, so one can be ca
     try std.testing.expectEqual(@as(u32, 2), tags[0]);
 }
 
-var maker_ran = false;
-var maker_target: Entity = Entity.null_entity;
+const Maker = struct { ran: bool = false, target: Entity = Entity.null_entity };
 
 fn makeCallFromSystem(w: *ecs.World) void {
-    if (maker_ran) return;
-    maker_ran = true;
+    const maker = w.resource(Maker).?;
+    if (maker.ran) return;
+    maker.ran = true;
     var cmd = w.commands();
     _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 3 });
 }
 
 fn makeTweenFromSystem(w: *ecs.World) void {
-    if (maker_ran) return;
-    maker_ran = true;
+    const maker = w.resource(Maker).?;
+    if (maker.ran) return;
+    maker.ran = true;
     var cmd = w.commands();
-    w.resource(anim.Anim).?.tween(&cmd, maker_target, "Rig.f", 10.0, 0.5, .{}) catch unreachable;
+    w.resource(anim.Anim).?.tween(&cmd, maker.target, "Rig.f", 10.0, 0.5, .{}) catch unreachable;
 }
 
 test "anim: a call made by a system after the step fires on the tick its delay says" {
     var f = try Fx.create(rig_only);
     defer f.destroy();
-    maker_ran = false;
+    f.world.insertResource(Maker{});
     f.world.addSystem(.update, makeCallFromSystem);
     var fired: u32 = 0;
     while (f.tick < 60) {
@@ -1522,8 +1520,8 @@ test "anim: a call made by a system after the step fires on the tick its delay s
 test "anim: a tween made by a system after the step ends on the tick its duration says, exactly on its target" {
     var f = try Fx.create(rig_only);
     defer f.destroy();
-    maker_ran = false;
-    maker_target = f.entity(1);
+    const target = f.entity(1);
+    f.world.insertResource(Maker{ .target = target });
     f.world.addSystem(.update, makeTweenFromSystem);
     var done: u32 = 0;
     while (f.tick < 60) {
@@ -1531,7 +1529,7 @@ test "anim: a tween made by a system after the step ends on the tick its duratio
         if (countOf(f.events(), .tween_done) > 0) done = f.tick;
     }
     try std.testing.expectEqual(@as(u32, 30), done);
-    try std.testing.expectEqual(@as(u32, 0x41200000), bits(f.rig(maker_target).f));
+    try std.testing.expectEqual(@as(u32, 0x41200000), bits(f.rig(target).f));
 }
 
 test "anim: a call made by the game between ticks counts from the next tick, after earlier ticks have run" {
@@ -1550,11 +1548,12 @@ test "anim: a call made by the game between ticks counts from the next tick, aft
 }
 
 test "anim: a call and a tween made by a system before the step in the same phase also count from that tick" {
+    const reg = registry();
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
-    maker_ran = false;
+    w.insertResource(Maker{});
     w.addSystem(.update, makeCallFromSystem);
-    anim.install(&w, .{ .registry = registry(), .source = embedded.source() });
+    anim.install(&w, .{ .registry = &reg, .source = embedded.source() });
     var fired: u32 = 0;
     for (1..61) |tick| {
         w.update(dt);
@@ -1566,10 +1565,9 @@ test "anim: a call and a tween made by a system before the step in the same phas
 
     var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w2.deinit();
-    maker_ran = false;
-    maker_target = w2.spawn(.{Rig{}});
+    w2.insertResource(Maker{ .target = w2.spawn(.{Rig{}}) });
     w2.addSystem(.update, makeTweenFromSystem);
-    anim.install(&w2, .{ .registry = registry(), .source = embedded.source() });
+    anim.install(&w2, .{ .registry = &reg, .source = embedded.source() });
     var done: u32 = 0;
     for (1..61) |tick| {
         w2.update(dt);
@@ -1674,11 +1672,12 @@ fn recordSeenEvents(w: *ecs.World) void {
 }
 
 test "anim: a system in the set .react added before anim.install sees the events of the tick they happen in" {
+    const reg = registry();
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
     w.insertResource(SeenEvents{});
     w.addSystemIn(.update, .react, "test.record", recordSeenEvents);
-    anim.install(&w, .{ .registry = registry(), .source = embedded.source() });
+    anim.install(&w, .{ .registry = &reg, .source = embedded.source() });
     var cmd = w.commands();
     _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 7 });
     var fired: usize = 0;

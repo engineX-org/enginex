@@ -116,28 +116,27 @@ test "ecs: tag components take no column and still filter" {
 }
 
 const Droppy = struct {
-    pub var drops: u32 = 0;
     id: u32,
+    drops: *u32,
     pub fn deinit(self: *Droppy) void {
-        _ = self;
-        drops += 1;
+        self.drops.* += 1;
     }
 };
 
 test "ecs: component deinit runs on destroy, remove and world teardown" {
-    Droppy.drops = 0;
+    var drops: u32 = 0;
     {
         var w = try newWorld(0);
         defer w.deinit();
-        const a = w.spawn(.{Droppy{ .id = 1 }});
-        const b = w.spawn(.{ Droppy{ .id = 2 }, Health{ .hp = 1 } });
-        _ = w.spawn(.{Droppy{ .id = 3 }});
+        const a = w.spawn(.{Droppy{ .id = 1, .drops = &drops }});
+        const b = w.spawn(.{ Droppy{ .id = 2, .drops = &drops }, Health{ .hp = 1 } });
+        _ = w.spawn(.{Droppy{ .id = 3, .drops = &drops }});
         w.destroy(a);
-        try std.testing.expectEqual(@as(u32, 1), Droppy.drops);
+        try std.testing.expectEqual(@as(u32, 1), drops);
         w.remove(b, Droppy);
-        try std.testing.expectEqual(@as(u32, 2), Droppy.drops);
+        try std.testing.expectEqual(@as(u32, 2), drops);
     }
-    try std.testing.expectEqual(@as(u32, 3), Droppy.drops);
+    try std.testing.expectEqual(@as(u32, 3), drops);
 }
 
 // ---------------------------------------------------------------------------------- queries
@@ -151,22 +150,21 @@ test "ecs: query access modes and filters" {
     const d = w.spawn(.{Position{ .v = .{ 9, 9, 9 } }});
 
     const q = w.query(.{ *Position, Velocity, ?*Health, ecs.With(Enemy), ecs.Without(Dead) });
-    const visit = struct {
-        var seen: u32 = 0;
-        var with_health: u32 = 0;
-        fn f(e: Entity, p: *Position, v: Velocity, h: ?*Health) void {
+    const Visit = struct {
+        seen: u32 = 0,
+        with_health: u32 = 0,
+        fn f(visit: *@This(), e: Entity, p: *Position, v: Velocity, h: ?*Health) void {
             _ = e;
-            seen += 1;
+            visit.seen += 1;
             p.v[0] += v.v[0];
             if (h) |hh| {
-                with_health += 1;
+                visit.with_health += 1;
                 hh.hp -= 1;
             }
         }
     };
-    visit.seen = 0;
-    visit.with_health = 0;
-    q.each(visit.f);
+    var visit: Visit = .{};
+    q.eachCtx(&visit, Visit.f);
     try std.testing.expectEqual(@as(u32, 1), visit.seen); // only b
     try std.testing.expectEqual(@as(u32, 1), visit.with_health);
     try std.testing.expectEqual(@as(f32, 2), w.get(Position, b).?.v[0]);
@@ -177,7 +175,6 @@ test "ecs: query access modes and filters" {
 
     // Without the Enemy filter, optional Health is absent for most.
     const q2 = w.query(.{ Position, Velocity, ?*Health });
-    visit.seen = 0;
     var total: usize = 0;
     var it = q2.chunks();
     while (it.next()) |ch| {
@@ -227,14 +224,13 @@ test "ecs: chunks give columns for manual loops" {
     try std.testing.expect(chunks > 1);
     try std.testing.expectEqual(n, rows);
     const Check = struct {
-        var bad: u32 = 0;
-        fn f(p: *Position, v: Velocity) void {
-            if (p.v[0] != v.v[0] * 2) bad += 1;
+        fn f(bad: *u32, p: *Position, v: Velocity) void {
+            if (p.v[0] != v.v[0] * 2) bad.* += 1;
         }
     };
-    Check.bad = 0;
-    q.each(Check.f);
-    try std.testing.expectEqual(@as(u32, 0), Check.bad);
+    var bad: u32 = 0;
+    q.eachCtx(&bad, Check.f);
+    try std.testing.expectEqual(@as(u32, 0), bad);
 }
 
 test "ecs: eachCtx and parEachCtx hand the caller's data to every row" {
@@ -281,18 +277,17 @@ test "ecs: parEach visits every matching entity exactly once" {
             }
         }.f);
         const Count = struct {
-            var bad: usize = 0;
-            var total: usize = 0;
-            fn f(c: *Counter) void {
-                bad += @intFromBool(c.n != 1);
-                total += 1;
+            bad: usize = 0,
+            total: usize = 0,
+            fn f(count: *@This(), c: *Counter) void {
+                count.bad += @intFromBool(c.n != 1);
+                count.total += 1;
             }
         };
-        Count.bad = 0;
-        Count.total = 0;
-        q.each(Count.f);
-        try std.testing.expectEqual(@as(usize, 0), Count.bad);
-        try std.testing.expectEqual(@as(usize, n), Count.total);
+        var count: Count = .{};
+        q.eachCtx(&count, Count.f);
+        try std.testing.expectEqual(@as(usize, 0), count.bad);
+        try std.testing.expectEqual(@as(usize, n), count.total);
     }
 }
 
@@ -493,34 +488,31 @@ test "ecs: a Lookup write conflicts with a query read of the same component" {
     try std.testing.expectEqual(@as(u32, 1), w2.resource(Probe).?.max_running.load(.seq_cst));
 }
 
-fn useLookup(l: ecs.Lookup(.{ *Health, *Position }), q: Query(.{*Counter}), cmd: *Commands) void {
+const LookupTap = struct { target: Entity, n: u32 = 0, alive: bool = false };
+
+fn useLookup(l: ecs.Lookup(.{ *Health, *Position }), q: Query(.{*Counter}), tap: ecs.ResMut(LookupTap), cmd: *Commands) void {
     _ = cmd;
-    q.each(struct {
-        fn f(e: Entity, c: *Counter) void {
-            lookup_ptr.* = c.n + @as(u32, @intFromBool(e.isNull()));
+    const probe = tap.get();
+    q.eachCtx(probe, struct {
+        fn f(p: *LookupTap, e: Entity, c: *Counter) void {
+            p.n = c.n + @as(u32, @intFromBool(e.isNull()));
         }
     }.f);
-    const target = target_ptr.*;
+    const target = probe.target;
     if (l.get(Health, target)) |h| h.hp += 10;
     if (l.get(Position, target)) |p| p.v[0] = 42;
-    lookup_alive.* = l.isAlive(target) and l.has(Health, target);
+    probe.alive = l.isAlive(target) and l.has(Health, target);
 }
-var lookup_storage: u32 = 0;
-var lookup_alive_storage = false;
-var target_storage: Entity = Entity.null_entity;
-const lookup_ptr = &lookup_storage;
-const lookup_alive = &lookup_alive_storage;
-const target_ptr = &target_storage;
 
 test "ecs: Lookup gives declared random access inside a system" {
     var w = try newWorld(2);
     defer w.deinit();
     _ = w.spawn(.{Counter{ .n = 5 }});
     const e = w.spawn(.{ Health{ .hp = 1 }, Position{ .v = .{ 0, 0, 0 } } });
-    target_ptr.* = e;
+    w.insertResource(LookupTap{ .target = e });
     w.addSystem(.update, useLookup);
     w.runPhase(.update, 0.1);
-    try std.testing.expect(lookup_alive.*);
+    try std.testing.expect(w.resource(LookupTap).?.alive);
     try std.testing.expectEqual(@as(i32, 11), w.get(Health, e).?.hp);
     try std.testing.expectEqual(@as(f32, 42), w.get(Position, e).?.v[0]);
 }
@@ -567,40 +559,38 @@ test "ecs: direct structural changes are refused while systems run" {
     const q = w.query(.{Counter});
     _ = w.spawn(.{Counter{ .n = 1 }});
     const Flag = struct {
-        var hit = false;
-        fn f(c: Counter) void {
+        fn f(hit: *bool, c: Counter) void {
             _ = c;
-            hit = true;
+            hit.* = true;
         }
     };
-    q.each(Flag.f);
-    try std.testing.expect(Flag.hit);
+    var hit = false;
+    q.eachCtx(&hit, Flag.f);
+    try std.testing.expect(hit);
     w.lockIteration();
     try std.testing.expect(!w.structuralChangeAllowed());
     w.unlockIteration();
 }
 // ---------------------------------------------------------------------------------- scripts
 
+const SpinnerTally = struct { starts: u32 = 0, updates: u32 = 0, destroyed: u32 = 0 };
+
 const Spinner = struct {
-    pub var starts: u32 = 0;
-    pub var updates: u32 = 0;
-    pub var destroyed: u32 = 0;
     speed: f32,
     angle: f32 = 0,
 
     pub fn start(self: *Spinner, go: GameObject) void {
         _ = self;
-        _ = go;
-        starts += 1;
+        go.world().resource(SpinnerTally).?.starts += 1;
     }
     pub fn update(self: *Spinner, go: GameObject) void {
         self.angle += self.speed * go.dt();
-        updates += 1;
+        go.world().resource(SpinnerTally).?.updates += 1;
         if (go.get(Health)) |h| h.hp += 1;
     }
-    pub fn onDestroy(self: *Spinner) void {
+    pub fn onDestroy(self: *Spinner, go: GameObject) void {
         _ = self;
-        destroyed += 1;
+        go.world().resource(SpinnerTally).?.destroyed += 1;
     }
 };
 
@@ -613,33 +603,32 @@ const Burner = struct {
 };
 
 test "ecs: scripts start once, update every frame and run onDestroy" {
-    Spinner.starts = 0;
-    Spinner.updates = 0;
-    Spinner.destroyed = 0;
     var w = try newWorld(2);
     defer w.deinit();
+    w.insertResource(SpinnerTally{});
+    const tally = w.resource(SpinnerTally).?;
     const a = w.spawn(.{ Spinner{ .speed = 2 }, Health{ .hp = 0 } });
     const b = w.spawn(.{Spinner{ .speed = 4 }});
-    try std.testing.expectEqual(@as(u32, 0), Spinner.starts);
+    try std.testing.expectEqual(@as(u32, 0), tally.starts);
     w.runPhase(.update, 0.5);
-    try std.testing.expectEqual(@as(u32, 2), Spinner.starts);
-    try std.testing.expectEqual(@as(u32, 2), Spinner.updates);
+    try std.testing.expectEqual(@as(u32, 2), tally.starts);
+    try std.testing.expectEqual(@as(u32, 2), tally.updates);
     w.runPhase(.update, 0.5);
-    try std.testing.expectEqual(@as(u32, 2), Spinner.starts);
-    try std.testing.expectEqual(@as(u32, 4), Spinner.updates);
+    try std.testing.expectEqual(@as(u32, 2), tally.starts);
+    try std.testing.expectEqual(@as(u32, 4), tally.updates);
     try std.testing.expectEqual(@as(f32, 2), w.get(Spinner, a).?.angle);
     try std.testing.expectEqual(@as(f32, 4), w.get(Spinner, b).?.angle);
     try std.testing.expectEqual(@as(i32, 2), w.get(Health, a).?.hp);
     // A spawn in the middle starts at the next update only.
     const c = w.spawn(.{Spinner{ .speed = 1 }});
     w.runPhase(.update, 1);
-    try std.testing.expectEqual(@as(u32, 3), Spinner.starts);
+    try std.testing.expectEqual(@as(u32, 3), tally.starts);
     try std.testing.expectEqual(@as(f32, 1), w.get(Spinner, c).?.angle);
     w.destroy(b);
-    try std.testing.expectEqual(@as(u32, 1), Spinner.destroyed);
+    try std.testing.expectEqual(@as(u32, 1), tally.destroyed);
     try std.testing.expect(!w.isAlive(b));
     w.destroy(a);
-    try std.testing.expectEqual(@as(u32, 2), Spinner.destroyed);
+    try std.testing.expectEqual(@as(u32, 2), tally.destroyed);
 }
 
 test "ecs: GameObject add and destroy are deferred to the sync" {
@@ -707,33 +696,40 @@ test "ecs: a world takes the default worker count unless the game sets one" {
     try std.testing.expectEqual(@as(u32, 2), fixed.workerCount());
 }
 
-var hook_log: [8]u8 = undefined;
-var hook_n: usize = 0;
-var hook_alpha: f32 = -1;
+const HookLog = struct {
+    text: [8]u8 = undefined,
+    n: usize = 0,
+    alpha: f32 = -1,
+};
 
-fn hookA(_: *World, alpha: f32) void {
-    hook_log[hook_n] = 'a';
-    hook_n += 1;
-    hook_alpha = alpha;
+const HookTap = struct { log: *HookLog };
+
+fn hookA(w: *World, alpha: f32) void {
+    const log = w.resource(HookTap).?.log;
+    log.text[log.n] = 'a';
+    log.n += 1;
+    log.alpha = alpha;
 }
 
-fn hookB(_: *World, _: f32) void {
-    hook_log[hook_n] = 'b';
-    hook_n += 1;
+fn hookB(w: *World, _: f32) void {
+    const log = w.resource(HookTap).?.log;
+    log.text[log.n] = 'b';
+    log.n += 1;
 }
 
 test "ecs: render hooks run once each, in registration order, with the alpha, and stop with their world" {
-    hook_n = 0;
+    var hooks: HookLog = .{};
     var w = try newWorld(0);
+    w.insertResource(HookTap{ .log = &hooks });
     w.addRenderHook(.draw, hookB);
     w.addRenderHook(.draw, hookA);
     w.addRenderHook(.draw, hookB);
     ecs.runRenderHooks(0.25);
-    try std.testing.expectEqualStrings("ba", hook_log[0..hook_n]);
-    try std.testing.expectEqual(@as(f32, 0.25), hook_alpha);
+    try std.testing.expectEqualStrings("ba", hooks.text[0..hooks.n]);
+    try std.testing.expectEqual(@as(f32, 0.25), hooks.alpha);
     w.deinit();
     ecs.runRenderHooks(1);
-    try std.testing.expectEqual(@as(usize, 2), hook_n);
+    try std.testing.expectEqual(@as(usize, 2), hooks.n);
 }
 
 test "ecs: a world that has render hooks reports being moved" {
@@ -813,11 +809,12 @@ test "ecs: systems of sets with no declared order keep the order they were added
 }
 
 test "ecs: render hooks run by stage, and in the order they were added within a stage" {
-    hook_n = 0;
+    var hooks: HookLog = .{};
     var w = try newWorld(0);
+    w.insertResource(HookTap{ .log = &hooks });
     w.addRenderHook(.draw, hookB);
     w.addRenderHook(.views, hookA);
     ecs.runRenderHooks(0);
-    try std.testing.expectEqualStrings("ab", hook_log[0..hook_n]);
+    try std.testing.expectEqualStrings("ab", hooks.text[0..hooks.n]);
     w.deinit();
 }

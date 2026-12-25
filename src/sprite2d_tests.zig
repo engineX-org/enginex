@@ -12,19 +12,13 @@ const alloc = std.testing.allocator;
 const Vec2 = m.Vec2;
 const dt: f32 = 1.0 / 60.0;
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(scene.builtin_components);
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(scene.builtin_components);
 }
 
 const Fx = struct {
     world: ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     was_headless: bool,
@@ -37,7 +31,8 @@ const Fx = struct {
         errdefer gfx.headless = f.was_headless;
         f.world = try ecs.World.init(alloc, .{ .threads = 0 });
         errdefer f.world.deinit();
-        f.prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+        f.reg = registry();
+        f.prefabs = scene.Prefabs.init(alloc, &f.reg, scene.Source.none);
         errdefer f.prefabs.deinit();
         tr.install2D(&f.world);
         camera2d.install(&f.world, .{});

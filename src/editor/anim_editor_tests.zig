@@ -30,15 +30,8 @@ const test_dir = if (profile.has3d) ".zig-cache/anim_editor_test" else ".zig-cac
 const skel2d_assets = "examples/skel2d/assets";
 const dt = anim_debug.tick_seconds;
 
-var registry: scene.Registry = undefined;
-var registry_ready = false;
-
-fn reg() *const scene.Registry {
-    if (!registry_ready) {
-        registry = scene.Registry.init(.{transform.Transform2D} ++ skel2d.components ++ anim.components);
-        registry_ready = true;
-    }
-    return &registry;
+fn registry() scene.Registry {
+    return scene.Registry.init(.{transform.Transform2D} ++ skel2d.components ++ anim.components);
 }
 
 const hero_scene =
@@ -57,6 +50,7 @@ const hero_scene =
 
 const Game = struct {
     world: ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     disk: scene.DiskSource,
@@ -65,7 +59,7 @@ const Game = struct {
 
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
-        anim.install(&g.world, .{ .registry = reg(), .source = g.disk.source(), .root = g.root });
+        anim.install(&g.world, .{ .registry = &g.reg, .source = g.disk.source(), .root = g.root });
         if (g.with_rig) skel2d.install(&g.world, .{ .source = g.disk.source() });
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
@@ -121,7 +115,8 @@ const Rig = struct {
         r.game.disk = .{ .root = game_dir };
         r.game.with_rig = with_rig;
         r.game.root = root;
-        r.game.prefabs = scene.Prefabs.init(alloc, reg(), r.game.disk.source());
+        r.game.reg = registry();
+        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
         try r.game.create(if (with_rig) hero_scene else Doc.empty_scene);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
         ig.dpi_override = 1;

@@ -141,12 +141,7 @@ fn reachTarget(w: *ecs.World, e: Entity, hand: []const u8) Vec3 {
     return jointWorld(w, e, hand);
 }
 
-var arm_pool: [16][1]ik.Constraint = undefined;
-var arm_used: usize = 0;
-
-fn armRig(target: Entity) ik.IkRig {
-    const slot = &arm_pool[arm_used % arm_pool.len];
-    arm_used += 1;
+fn armRig(slot: *[1]ik.Constraint, target: Entity) ik.IkRig {
     slot.* = .{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target = target }};
     return .{ .constraints = slot };
 }
@@ -161,7 +156,8 @@ test "ik: an arm reaches an entity that moves, an attachment on its hand follows
     const probe = spawnChar(&w, .{ .x = 5 }, Quat.identity, "Idle_Loop", null);
     const p0 = reachTarget(&w, probe, "hand_r").sub(Vec3.v(5, 0, 0));
     const target = w.spawn(.{ tr.Transform3D{ .pos = p0.add(Vec3.v(0.1, 0.05, 0.12)) }, tr.PrevTransform3D{} });
-    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(target));
+    var arm: [1]ik.Constraint = undefined;
+    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(&arm, target));
     const prop = w.spawn(.{ tr.Transform3D{}, attach.JointAttachment{ .target = hero, .joint = "hand_r" }, tr.PrevTransform3D{} });
     var worst: f32 = 0;
     var logic_off: f32 = 0;
@@ -191,7 +187,8 @@ test "ik: a target out of reach leaves the arm at full extension and the Inspect
     defer w.deinit();
     defer anim_lod.deinit();
     const far = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 0.3, .y = 1.2, .z = 5 } }, tr.PrevTransform3D{} });
-    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(far));
+    var arm: [1]ik.Constraint = undefined;
+    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(&arm, far));
     run(&w, 10);
     const shoulder = jointWorld(&w, hero, "upperarm_r");
     const elbow = jointWorld(&w, hero, "lowerarm_r");
@@ -246,7 +243,8 @@ test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight
         const p0 = reachTarget(&w, reach_probe, "hand_r").sub(Vec3.v(9, 0, 0));
         const target = w.spawn(.{ tr.Transform3D{ .pos = p0.add(Vec3.v(0.2, 0.35, 0.3)) }, tr.PrevTransform3D{} });
         const plain = spawnChar(&w, .{ .x = 3 }, Quat.identity, "Walk_Loop", null);
-        const rigged = spawnChar(&w, .{}, Quat.identity, "Walk_Loop", armRig(target));
+        var arm: [1]ik.Constraint = undefined;
+        const rigged = spawnChar(&w, .{}, Quat.identity, "Walk_Loop", armRig(&arm, target));
         run(&w, 1);
         const rig = w.get(ik.IkRig, rigged).?;
         const arm_c = [_]ik.Constraint{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target = target, .weight = 0 }};
@@ -256,7 +254,8 @@ test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight
             try std.testing.expectEqualSlices(u8, paletteBytes(&w, plain), paletteBytes(&w, rigged));
         }
         rig.weight = 0;
-        rig.constraints = armRig(target).constraints;
+        var arm_again: [1]ik.Constraint = undefined;
+        rig.constraints = armRig(&arm_again, target).constraints;
         for (0..30) |_| {
             w.update(dt);
             try std.testing.expectEqualSlices(u8, paletteBytes(&w, plain), paletteBytes(&w, rigged));
@@ -416,7 +415,8 @@ test "ik: an entity that was hidden gets its IK pose in the frame that draws it 
     const p0 = reachTarget(&w, probe, "hand_r").sub(Vec3.v(20, 0, -4));
     const goal = p0.add(Vec3.v(0.12, 0.2, 0.18)).add(Vec3.v(0, 0, -4));
     const target = w.spawn(.{ tr.Transform3D{ .pos = goal }, tr.PrevTransform3D{} });
-    const hero = spawnChar(&w, .{ .z = -4 }, Quat.identity, "Idle_Loop", armRig(target));
+    var arm: [1]ik.Constraint = undefined;
+    const hero = spawnChar(&w, .{ .z = -4 }, Quat.identity, "Idle_Loop", armRig(&arm, target));
     const view = camera3d.current(&w);
     for (0..20) |_| {
         w.update(dt);

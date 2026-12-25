@@ -112,35 +112,26 @@ const event_graph =
     \\
 ;
 
-var files_storage: [7 + bad_rigs.len]scene.EmbeddedFile = undefined;
-var embedded_storage: scene.EmbeddedSource = undefined;
-var ready = false;
+const embedded_files = blk: {
+    var files: [7 + bad_rigs.len]scene.EmbeddedFile = undefined;
+    files[0] = .{ .path = "r/arm.skel2d", .bytes = arm_rig };
+    files[1] = .{ .path = "r/arm.clips2d", .bytes = arm_clips };
+    files[2] = .{ .path = "r/arm.animgraph", .bytes = arm_graph };
+    files[3] = .{ .path = "r/bad.clips2d", .bytes = ".{ .version = 1, .clips = .{ .{ .name = \"x\", .tracks = .{.{ .bone = \"nope\", .rotate = .{.{ .t = 1, .angle = 0 }} }} } } }" };
+    files[4] = .{ .path = "r/late.clips2d", .bytes = ".{ .version = 1, .clips = .{ .{ .name = \"x\", .duration = 1, .tracks = .{.{ .bone = \"upper\", .rotate = .{ .{ .t = 0.5, .angle = 0 }, .{ .t = 0.5, .angle = 1 } } }} } } }" };
+    files[5] = .{ .path = "r/layers.animgraph", .bytes = layer_graph };
+    files[6] = .{ .path = "r/events.animgraph", .bytes = event_graph };
+    for (bad_rigs, 0..) |b, i| files[7 + i] = .{ .path = b.path, .bytes = b.text };
+    break :blk files;
+};
+const embedded_source: scene.EmbeddedSource = .{ .files = &embedded_files };
 
 fn embedded() *const scene.EmbeddedSource {
-    if (!ready) {
-        files_storage[0] = .{ .path = "r/arm.skel2d", .bytes = arm_rig };
-        files_storage[1] = .{ .path = "r/arm.clips2d", .bytes = arm_clips };
-        files_storage[2] = .{ .path = "r/arm.animgraph", .bytes = arm_graph };
-        files_storage[3] = .{ .path = "r/bad.clips2d", .bytes = ".{ .version = 1, .clips = .{ .{ .name = \"x\", .tracks = .{.{ .bone = \"nope\", .rotate = .{.{ .t = 1, .angle = 0 }} }} } } }" };
-        files_storage[4] = .{ .path = "r/late.clips2d", .bytes = ".{ .version = 1, .clips = .{ .{ .name = \"x\", .duration = 1, .tracks = .{.{ .bone = \"upper\", .rotate = .{ .{ .t = 0.5, .angle = 0 }, .{ .t = 0.5, .angle = 1 } } }} } } }" };
-        files_storage[5] = .{ .path = "r/layers.animgraph", .bytes = layer_graph };
-        files_storage[6] = .{ .path = "r/events.animgraph", .bytes = event_graph };
-        for (bad_rigs, 0..) |b, i| files_storage[7 + i] = .{ .path = b.path, .bytes = b.text };
-        embedded_storage = .{ .files = &files_storage };
-        ready = true;
-    }
-    return &embedded_storage;
+    return &embedded_source;
 }
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(scene.builtin_components);
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(scene.builtin_components);
 }
 
 fn sceneText(clip: []const u8, graph: []const u8, count: u32) ![:0]u8 {
@@ -158,6 +149,7 @@ fn sceneText(clip: []const u8, graph: []const u8, count: u32) ![:0]u8 {
 
 const Fx = struct {
     world: ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     tick: u32 = 0,
@@ -168,9 +160,10 @@ const Fx = struct {
         const f = try alloc.create(Fx);
         errdefer alloc.destroy(f);
         f.world = try ecs.World.init(alloc, .{ .threads = threads });
-        f.prefabs = scene.Prefabs.init(alloc, registry(), embedded().source());
+        f.reg = registry();
+        f.prefabs = scene.Prefabs.init(alloc, &f.reg, embedded().source());
         f.tick = 0;
-        anim.install(&f.world, .{ .registry = registry(), .source = embedded().source() });
+        anim.install(&f.world, .{ .registry = &f.reg, .source = embedded().source() });
         skel2d.install(&f.world, .{ .source = embedded().source() });
         var diag: scene.Diag = .{};
         f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", text, .{ .diag = &diag }) catch |e| {
@@ -307,6 +300,7 @@ test "skel2d: a replay skins the same vertices on every tick, with no workers an
 }
 
 test "skel2d: a saved scene resumes the animation bit for bit" {
+    const reg = registry();
     const f = try Fx.create("swing", "", 2, 0);
     defer f.destroy();
     f.step(17);
@@ -319,9 +313,9 @@ test "skel2d: a saved scene resumes the animation bit for bit" {
 
     var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w2.deinit();
-    var p2 = scene.Prefabs.init(alloc, registry(), embedded().source());
+    var p2 = scene.Prefabs.init(alloc, &reg, embedded().source());
     defer p2.deinit();
-    anim.install(&w2, .{ .registry = registry(), .source = embedded().source() });
+    anim.install(&w2, .{ .registry = &reg, .source = embedded().source() });
     skel2d.install(&w2, .{ .source = embedded().source() });
     var l2 = try scene.loadBytes(&w2, &p2, "s2.scene", text, .{});
     defer l2.deinit();
@@ -331,9 +325,10 @@ test "skel2d: a saved scene resumes the animation bit for bit" {
 }
 
 test "skel2d: files that do not hold together are refused with a message" {
+    const reg = registry();
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
-    anim.install(&w, .{ .registry = registry(), .source = embedded().source() });
+    anim.install(&w, .{ .registry = &reg, .source = embedded().source() });
     skel2d.install(&w, .{ .source = embedded().source() });
     const as = w.resource(skel2d.Assets).?;
     for (bad_rigs) |b| {
@@ -438,12 +433,13 @@ test "sprite2d: a world that installs only sprite2d gathers its 2D lights before
 }
 
 test "skel2d: a world that installs only skel2d gathers its 2D lights before its skeletons draw" {
+    const reg = registry();
     const was = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was;
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
-    anim.install(&w, .{ .registry = registry(), .source = embedded().source() });
+    anim.install(&w, .{ .registry = &reg, .source = embedded().source() });
     skel2d.install(&w, .{ .source = embedded().source() });
     try expectLightsBeforeDraws(&w);
 }

@@ -68,20 +68,14 @@ const bare_scene =
     \\
 ;
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, Body2D, Collider } ++ nav2d.components);
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(.{ Transform2D, Body2D, Collider } ++ nav2d.components);
 }
 
 const Game = struct {
     world: ecs.World,
     source: scene.EmbeddedSource = .{ .files = &.{} },
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
 
@@ -135,7 +129,8 @@ const Harness = struct {
         gfx.headless = true;
         h.game = try alloc.create(Game);
         h.game.source = .{ .files = &.{} };
-        h.game.prefabs = scene.Prefabs.init(alloc, registry(), h.game.source.source());
+        h.game.reg = registry();
+        h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.source.source());
         try h.game.create(text);
         h.ed = try alloc.create(state.Editor);
         h.ed.* = .{
@@ -216,6 +211,7 @@ fn expectHas(hay: []const u8, needle: []const u8) !void {
 const path_marks = 2 + 32;
 
 test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall or a changed setting marks it stale" {
+    const reg = registry();
     if (!debug.compiled) return error.SkipZigTest;
     var pb: [256]u8 = undefined;
     const file = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ nav_assets, asset }, 0);
@@ -241,7 +237,8 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expect(!doc.dirty and !doc.canUndo());
     try std.testing.expectEqualStrings(file, report.path());
 
-    var fresh: Game = .{ .world = undefined, .prefabs = scene.Prefabs.init(alloc, registry(), h.game.source.source()), .loaded = undefined };
+    var fresh: Game = .{ .world = undefined, .reg = reg, .prefabs = undefined, .loaded = undefined };
+    fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.source.source());
     try fresh.create(nav_scene);
     defer {
         fresh.destroy();

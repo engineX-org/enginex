@@ -30,15 +30,8 @@ const example_dir = "examples/skel2d/assets";
 const assets_dir = test_dir ++ "/assets";
 const dt: f32 = 1.0 / 60.0;
 
-var registry: scene.Registry = undefined;
-var registry_ready = false;
-
-fn reg() *const scene.Registry {
-    if (!registry_ready) {
-        registry = scene.Registry.init(.{transform.Transform2D} ++ skel2d.components ++ anim.components);
-        registry_ready = true;
-    }
-    return &registry;
+fn registry() scene.Registry {
+    return scene.Registry.init(.{transform.Transform2D} ++ skel2d.components ++ anim.components);
 }
 
 const arm_clips =
@@ -97,6 +90,7 @@ const hero_scene =
 
 const Game = struct {
     world: ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     disk: scene.DiskSource,
@@ -104,7 +98,7 @@ const Game = struct {
 
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
-        anim.install(&g.world, .{ .registry = reg(), .source = g.disk.source() });
+        anim.install(&g.world, .{ .registry = &g.reg, .source = g.disk.source() });
         skel2d.install(&g.world, .{ .source = g.disk.source(), .root = g.root });
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
@@ -162,7 +156,8 @@ const Fx = struct {
         errdefer alloc.destroy(r.game);
         r.game.disk = .{ .root = game_dir };
         r.game.root = root;
-        r.game.prefabs = scene.Prefabs.init(alloc, reg(), r.game.disk.source());
+        r.game.reg = registry();
+        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
         try r.game.create(scene_text);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
         ig.dpi_override = 1;

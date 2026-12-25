@@ -48,15 +48,8 @@ const unrelated =
     \\
 ;
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(scene.builtin_components);
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(scene.builtin_components);
 }
 
 fn byName(w: *ecs.World, name: []const u8) ecs.Entity {
@@ -80,8 +73,9 @@ const Made = struct {
 };
 
 fn load(made: *Made, entities: []const u8) !void {
+    const reg = registry();
     made.w = try ecs.World.init(alloc, .{ .threads = 0 });
-    made.prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+    made.prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     const text = try std.fmt.allocPrintSentinel(alloc, ".{{\n    .version = 1,\n    .entities = .{{\n{s}    }},\n}}\n", .{entities}, 0);
     defer alloc.free(text);
     var diag: scene.Diag = .{};

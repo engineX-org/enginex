@@ -89,32 +89,23 @@ const bad_sheets = [_]struct { path: []const u8, text: [:0]const u8, message: []
     .{ .path = "anim/b_fps.anim2d", .text = ".{ .version = 1, .fps = 0, .grid = .{ .frame = .{ 8, 8 }, .columns = 2, .rows = 2 } }", .message = ".fps must be above 0" },
 };
 
-var files_storage: [4 + bad_sheets.len]scene.EmbeddedFile = undefined;
-var embedded_storage: scene.EmbeddedSource = undefined;
-var ready = false;
+const embedded_files = blk: {
+    var files: [4 + bad_sheets.len]scene.EmbeddedFile = undefined;
+    files[0] = .{ .path = "anim/hero.anim2d", .bytes = hero_sheet };
+    files[1] = .{ .path = "anim/free.anim2d", .bytes = free_sheet };
+    files[2] = .{ .path = "anim/pack.anim2d", .bytes = pack_sheet };
+    files[3] = .{ .path = ".enginex/pack.atlas", .bytes = pack_atlas };
+    for (bad_sheets, 0..) |b, i| files[4 + i] = .{ .path = b.path, .bytes = b.text };
+    break :blk files;
+};
+const embedded_source: scene.EmbeddedSource = .{ .files = &embedded_files };
 
 fn embedded() *const scene.EmbeddedSource {
-    if (!ready) {
-        files_storage[0] = .{ .path = "anim/hero.anim2d", .bytes = hero_sheet };
-        files_storage[1] = .{ .path = "anim/free.anim2d", .bytes = free_sheet };
-        files_storage[2] = .{ .path = "anim/pack.anim2d", .bytes = pack_sheet };
-        files_storage[3] = .{ .path = ".enginex/pack.atlas", .bytes = pack_atlas };
-        for (bad_sheets, 0..) |b, i| files_storage[4 + i] = .{ .path = b.path, .bytes = b.text };
-        embedded_storage = .{ .files = &files_storage };
-        ready = true;
-    }
-    return &embedded_storage;
+    return &embedded_source;
 }
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(scene.builtin_components);
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(scene.builtin_components);
 }
 
 const hero_scene =
@@ -133,6 +124,7 @@ const hero_scene =
 
 const Fx = struct {
     world: ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     tick: u32 = 0,
@@ -151,9 +143,10 @@ const Fx = struct {
         const f = try alloc.create(Fx);
         errdefer alloc.destroy(f);
         f.world = try ecs.World.init(alloc, .{ .threads = 0 });
-        f.prefabs = scene.Prefabs.init(alloc, registry(), embedded().source());
+        f.reg = registry();
+        f.prefabs = scene.Prefabs.init(alloc, &f.reg, embedded().source());
         f.tick = 0;
-        anim.install(&f.world, .{ .registry = registry(), .source = embedded().source() });
+        anim.install(&f.world, .{ .registry = &f.reg, .source = embedded().source() });
         var diag: scene.Diag = .{};
         f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", text, .{ .diag = &diag }) catch |e| {
             log.err("{s}\n", .{diag.message()});
@@ -528,9 +521,10 @@ test "anim: a sheet that does not fit says which clip and why, and an animator w
 }
 
 test "anim: the inspector notes list the clips, mark the one playing and say what is missing" {
+    const reg = registry();
     const f = try Fx.createClip("hit");
     defer f.destroy();
-    const en = &registry().entries[registry().find("SpriteAnimator2D").?];
+    const en = &reg.entries[reg.find("SpriteAnimator2D").?];
     var notes: scene.Notes = .{};
     en.notes.?(&f.world, f.hero(), &notes);
     try std.testing.expectEqual(@as(usize, 7), notes.len);
