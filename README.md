@@ -1,4 +1,9 @@
-# engineX
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/engineX-Master-v0.2.svg">
+    <img src="docs/brand/engineX-Light-v0.2.svg" alt="engineX" width="320">
+  </picture>
+</h1>
 
 engineX is a game engine in Zig 0.17.1 for 2D and 3D games. It uses sokol for
 the window, graphics and audio, Box2D for 2D physics and Jolt for 3D physics. On
@@ -54,8 +59,9 @@ my_game/
 cd my_game
 zig build run                # play
 zig build run -- --editor    # the scene editor (Debug builds)
-zig build test
 ```
+
+`zig build test` runs the game's own test.
 
 A first Debug build compiles the editor, Dear ImGui and its bindings, which is about a third of a 2D
 first build. `zig build run -Deditor=false` skips them. `--editor` needs a build with the editor.
@@ -89,7 +95,11 @@ pub fn build(b: *std.Build) void {
 
 `addGame` adds the executable, installs it with a copy of the assets in `zig-out/bin/assets`, and adds the
 steps `run` and `test`. It returns `exe`, `module`, `engine` (the engine module built for this game),
-`run`, `run_step` and `test_step`. The command line options are the ones in "Build options".
+`run`, `run_step`, `test_step` and `sheet_runs`. The command line options are the ones in "Build options".
+The other `GameOptions` fields are `assets` (the asset folder; none by default), `project_dir` (the build root
+by default), `standard_steps` (false leaves out `run` and `test` and the install, for a `build.zig` with several
+games), `profiler`, `editor`, `debug_draw`, `shipping` and `backend` (each overrides its `-D` option),
+`smaa` and `sheets`.
 `game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })` compiles a shader of the game with
 sokol-shdc and lets the game import it as `shd_mine`.
 
@@ -164,6 +174,18 @@ The editor needs a few methods on the game type. See "Editor".
 - Portable deterministic math, so a simulation gives the same bits on every
   machine.
 - A profiler with a CPU and GPU overlay and JSON benchmark reports.
+- 2D lights with soft shadows and normal maps, sprites, meshes, skeletal
+  animation and GPU particles.
+- A 3D post stack: temporal antialiasing, FSR2, SMAA, ambient occlusion,
+  screen-space reflections and indirect light, SDFGI, volumetric fog, glow,
+  depth of field, exposure and decals.
+- Skinning with morph targets, joint attachments, IK, retargeting, clip
+  libraries, and levels of detail for meshes and animation.
+- GPU particles and trails in 3D, and asset streaming.
+- Navigation meshes in 3D (Recast and Detour) and 2D, and steering agents with
+  avoidance.
+- Debug drawing, gamepads on macOS, Windows and Linux, and the `enginex init`
+  command that writes a new game.
 
 ## Platforms and backends
 
@@ -171,7 +193,7 @@ The editor needs a few methods on the game type. See "Editor".
 |---|---|---|
 | macOS | Metal | Full support. |
 | Windows | Direct3D 11 | XInput pads. No GPU timer or screenshots yet. |
-| Linux | Vulkan | OpenGL 4.3 with `-Dbackend=gl`, for GPUs without Vulkan. No gamepads yet. |
+| Linux | Vulkan | OpenGL 4.3 with `-Dbackend=gl`, for GPUs without Vulkan. Gamepads through evdev. |
 
 See "Platforms" and "Graphics backends" for details. Consoles need sokol
 backends that are under NDA.
@@ -190,12 +212,11 @@ build.zig           the build helper `addGame`, the examples, the tools and the 
 enginex-build/      the build code: game.zig is the helper, test.zig adds every `test-*` and `check-*` step, examples.zig lists the examples, and the tools only the build runs
 src/                the engine, root file src/enginex.zig
 examples/           example games, each with its own assets/ folder (hero3d's is assets/3d)
-assets/3d/          the art of hero3d, checks3d and the engine's 3D tests: models, props, decals, the font, the navmesh
-checks/3d/          checks3d: the rendered 3D checks and benches, one program (`zig build checks3d -- --check=<name>`)
   courier/          a 2D metroidvania
   hero3d/           a 3D action game
   anim3d/           a rigged character walking, running and jumping through an animation graph, and a second one with 163 joints and 52 face targets
   boids/            a flocking simulation on the ECS
+  culling2d/        a big 2D world drawn through one, a zoomed and two cameras, with its rendered check and stress bench
   lights2d/         soft 2D lights, shadows, normal maps and masks, with their rendered check
   mesh2d/           2D meshes and the sprite trim, with their rendered check and fill bench
   nav2d/            2D navigation on a top down map with a door, its headless check, editor check, bench and fuzz
@@ -203,16 +224,27 @@ checks/3d/          checks3d: the rendered 3D checks and benches, one program (`
   physics3d/        a headless trace of Jolt bodies and characters
   skel2d/           a jointed 2D character played by an animation graph under a normal mapped light, with its rendered check
   split_demo/       one world drawn through two render graph outputs
-tools/              the `enginex` command line with its templates, the ECS benchmark and
-                    the benchmark report comparer
+  sprite2d/         the built-in sprites and lights, with their rendered check
+  steering2d/       steering agents with avoidance, with its headless check and bench
+assets/3d/          the art of hero3d, checks3d and the engine's 3D tests: models, props, decals, the font, the navmesh
+checks/3d/          checks3d: the rendered 3D checks and benches, one program (`zig build checks3d -- --check=<name>`)
+tools/              the `enginex` command line with its templates, the ECS benchmark, the
+                    benchmark report comparer, the gamepad probe and the scripts the test steps run
 third_party/        single-header C libraries
+lint/, prek.toml    the lint scripts and the hooks that `just lint` runs
+Justfile            `just lint` and `just test`
+flake.nix           the Nix dev shell and the Linux sysroots
 ```
 
-The engine folders under `src/` are `ecs`, `anim`, `rendergraph`, `scene`, `editor`,
-`render3d`, `physics2d`, `physics3d`, `nav3d`, `nav2d`, `camera2d`, `det`, `profiler`, `platform`,
-`gamepad`, `material` and `shaders`. The files `app.zig`, `gfx.zig`, `text.zig`,
-`audio.zig`, `input.zig` and `fileio.zig` are the app
-loop and the 2D layer.
+The engine folders under `src/` are `anim`, `camera2d`, `det`, `ecs`, `editor`,
+`gamepad`, `material`, `nav2d`, `nav3d`, `particles`, `physics2d`, `physics3d`,
+`platform`, `profiler`, `render3d`, `rendergraph`, `scene`, `shaders`,
+`steering` and `testdata`. The files directly under `src/` are the app loop
+(`app.zig`, `runner.zig`, `loop.zig`, `startup.zig`), the 2D layer (`gfx.zig`,
+`sprite2d.zig`, `mesh2d.zig`, `lights2d.zig`, `particles2d.zig`, `skel2d.zig`,
+`text.zig`, `debug.zig`), `audio.zig`, `input.zig`, `gamepad.zig`, `fileio.zig`,
+`transform.zig`, `camera3d.zig`, the math (`math.zig`, `math3d.zig`, `clock.zig`) and
+`profile.zig`.
 
 ## Quick start
 
@@ -224,11 +256,15 @@ zig build hero3d                    # 3D action game
 zig build boids -- --count=50000    # flocking simulation
 zig build physics3d                 # headless 3D physics trace
 zig build split-demo                # two render graph outputs in one window
+zig build sprite2d                  # built-in sprites and lights
+zig build steering2d                # steering agents with avoidance
+zig build nav2d                     # 2D navigation
+zig build anim3d                    # a rigged character driven by an animation graph
 zig build test                      # unit tests, example checks and autopilot runs
 ```
 
-Arguments after `--` go to the example. Each example README lists its
-arguments. Debug is the default build mode. Add `-Doptimize=ReleaseFast` for a
+Arguments after `--` go to the example. `--help` lists the arguments of an
+example, and an example with a README lists them there too. Debug is the default build mode. Add `-Doptimize=ReleaseFast` for a
 release build.
 
 `zig build install-examples` installs every example to `zig-out/bin/`; `zig build install` installs only
@@ -387,7 +423,7 @@ pass is one (`examples/courier/materials/post.material`).
 ```zig
 .{
     .shader = "post",                         // an @program of a .glsl file
-    .layout = .fullscreen,                    // vertex layout: fullscreen, or quad (pos + uv0)
+    .layout = .fullscreen,                    // vertex layout: fullscreen, quad (pos + uv0) or static_mesh
     .blend = .none,                           // none, alpha, add, premul
     .sampler = .{ .filter = .linear, .wrap = .clamp },
     .textures = .{ .{ .slot = "noise", .path = "art/noise.png" } },   // a slot with no entry takes a pass input
@@ -413,9 +449,8 @@ are not parameters: `sys_time`, `sys_flip`, `sys_eye`, `sys_xform` (quad layout)
 and `sys_texel_<texture>` (1 / texture size).
 
 The material model keeps the vertex layout apart from the shader file. `Layout`
-today has `fullscreen` and `quad`; a mesh renderer adds its layouts there, and
-depth and cull state become more fields of the file with defaults (the file
-format and the pipeline key already come from the material). A material becomes
+has `fullscreen`, `quad` and `static_mesh` (skinned meshes use it too). `cull`
+is a field of the file with a default of `.back`. A material becomes
 an effect in the registry under its path, so `gfx.setUniform("post.danger", x)`,
 `set`, targets and inputs work on it. Pipelines are keyed by effect, blend and
 destination, built when the graph loads; a material's values are one uniform
@@ -1232,8 +1267,9 @@ world.update(dt);
   waits for its slowest piece. Elsewhere it is the logical cpus minus one. A game sets `.threads`
   to override it, and every game takes `--workers=N`.
 - Components are plain structs. Zero-sized structs are tags and take no storage.
-- Rows live in 16 KiB chunks with one column per component. Chunks are the unit
-  of parallel work.
+- Rows live in chunks of 256 KiB (`-Dchunk-kib`) with one column per
+  component. `parEach` splits a chunk into pieces of 16 KiB of rows, and a piece
+  never spans two chunks.
 - `world.query(.{ *Position, Velocity })` makes a query. In a system the query
   is a parameter. `q.each(f)`,
   `q.chunks()` and `q.parEach(f)` iterate it. `parEach` splits chunks across
@@ -1435,7 +1471,7 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
 
 ## Cameras on the ECS
 
-`src/camera2d/` is a Cinemachine-style camera system, exported as
+`src/camera2d/` is a camera system of virtual cameras and a brain, exported as
 `enginex.camera2d`. A virtual
 camera is an entity with `Camera2D` and `Transform2D` (its centre) plus optional
 behaviours. The
@@ -1464,7 +1500,7 @@ const view = camera2d.viewAt(&world, 0, alpha);     // in render: the view the c
 - Per tick, per camera, in this order: `CameraShake2D`, `CameraPath2D`, `CameraFollow2D` (target +
   offset), `CameraLookAhead2D`,
   `CameraDeadZone2D`, damping, the `CameraConfiner2D` regions, the `CameraConfiner2D` limits.
-- `CameraConfiner2D.clamp` picks when regions apply. `.view` (default, like Cinemachine)
+- `CameraConfiner2D.clamp` picks when regions apply. `.view` (default)
   clamps the camera's
   position after damping, so the view never leaves a region. `.target` clamps
   the desired position
@@ -1506,12 +1542,10 @@ const view = camera2d.viewAt(&world, 0, alpha);     // in render: the view the c
   draws a screen-space canvas does its own parallax from `view.eye()`.
 - Split screen: `brain.addOutput(viewport)` adds an output, cameras pick one
   with `.output`,
-  `camera2d.viewAt(world, output, alpha)` returns its view. `gfx` draws one world
-  view, so the game
-  would render the world once per output.
-- 3D later: add `Camera3D` next to `Camera2D`; `View2D` gains an orientation and
-  field of view, and
-  priority, blends and the brain carry over.
+  `camera2d.viewAt(world, output, alpha)` returns its view. The render graph
+  passes run once per output (see "Outputs").
+- 3D: `Camera3D` and `CameraBrain3D` do the same for 3D, with `ThirdPersonOrbit`
+  and `FirstPerson` (see "3D").
 
 
 ## Tweens and timelines
@@ -2578,7 +2612,8 @@ world. A game can also draw for the edited world, where no system runs:
 
 ```zig
 pub fn editorOverlay(g: *Game, world: *ecs.World) void {
-    nav3d.debugDraw(world); // any code that calls e.debug.of(world)
+    const d = e.debug.of(world);
+    _ = nav3d.drawMesh(world, d, .{}); // any code that draws into `d`
 }
 ```
 
@@ -2658,12 +2693,14 @@ listen to every connected pad. Courier's bindings are in
 
 `src/gamepad.zig` gives direct access to up to four pads with an Xbox
 layout. The engine
-polls them once per tick and logs connects and disconnects. On macOS the backend
-is the
-GameController framework, which supports Xbox, PlayStation and Switch Pro
-controllers over USB
-or Bluetooth. Another platform needs one C function, `gp_native_poll` in
-`src/gamepad/gamepad_native.h`, and a line in `build.zig` to compile it.
+polls them once per tick and logs connects and disconnects. The backends are
+the GameController framework on macOS (Xbox, PlayStation and Switch Pro
+controllers over USB or Bluetooth), XInput on Windows and evdev on Linux (Xbox
+pads and pads with the same layout, read from `/dev/input`, so the user needs
+read access to the event nodes). Another platform needs one C function,
+`gp_native_poll` in `src/gamepad/gamepad_native.h`, and a line in
+`enginex-build/game.zig` to compile it. `zig build gamepad-probe` prints what the action map sees from
+each connected pad.
 
 ## 3D
 
@@ -2672,7 +2709,10 @@ or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and point shadows.
 
 - Components: `Transform3D` (same hierarchy rules as 2D, `setParent3D`),
-  `Mesh3D`, `Animator3D`, `MorphWeights`, `Light`, `Camera3D`, `Decal`, `FogVolume`.
+  `Mesh3D`, `Animator3D`, `MorphWeights`, `JointAttachment`, `IkRig`,
+  `DirectionalLight3D`, `PointLight3D`, `SpotLight3D`, `Environment`, `FogVolume`,
+  `Decal`, `GpuParticles3D`, `ParticleCollider`, `Trail3D`, `Camera3D`,
+  `ThirdPersonOrbit` and `FirstPerson`.
 - Models: glTF 2.0 and `.glb` through vendored cgltf. Meshes, skins, clips,
   metal-rough PBR with ORM packing and embedded or external textures.
   `builtin:ground` and `builtin:cube` need no file.
@@ -2920,8 +2960,8 @@ before, and the message says which roles are missing.
   model (glTF, facing +z). Retargeting needs the hips, a spine, both arms and both legs on both rigs.
 - The bone map. A `.bonemap` file beside the model (`human.glb` has `human.bonemap`) maps roles to joint names. A
   library has its own beside it (`ual.glb` has `ual.bonemap`). Both are optional. Without one the map is a guess from
-  the joint names. The guess knows Mixamo, Blender Rigify (`DEF-` bones), MakeHuman and MPFB, the Unreal mannequin and
-  a generic set, picks the scheme that explains the most joints, and `File.guess = false` turns it off. An entry
+  the joint names. The guess knows Mixamo, Blender Rigify (`DEF-` bones), MakeHuman and MPFB, the mannequin naming of
+  `character.glb` and a generic set, picks the scheme that explains the most joints, and `File.guess = false` turns it off. An entry
   with an empty joint, `.{ .role = .jaw, .joint = "" }`, leaves its role without a joint whatever the guess says.
   The file is ZON like scenes, materials and render graphs, so the editor writes it with the code that writes them and
   a diff reads line by line. It is a text file, not a field of the scene, because the map belongs to a rig and every
@@ -2961,7 +3001,7 @@ before, and the message says which roles are missing.
 - Limits. Both rigs must use +y up and +z forward. The rest alignment uses the direction between joints, so a rig whose
   bone roles are not at the places their names say (a hips joint with no bone below it) needs an explicit map.
 
-The two rigs in `examples/anim3d` are the test pair: the UE-style character (65 joints, T-pose) and the MakeHuman
+The two rigs in `examples/anim3d` are the test pair: `character.glb` (65 joints, T-pose) and the MakeHuman
 character (163 joints, A-pose, `human.bonemap` is its explicit map).
 
 ### Joint attachments
@@ -4752,10 +4792,14 @@ window; offscreen, it is the size of the image that stands in for the window.
 
 ## Testing
 
-`zig build test` runs the engine unit tests, the ECS tests with the other entity
-width, the scene tests of Courier, the headless autopilot, mechanics and jump
-probes of Courier, the hero3d self checks and autopilot determinism, the
-physics3d trace, the render graph file check and the benchmark report check.
+`zig build test` runs the engine unit tests, the unit tests of the 2D profile,
+the tests of the sheet packer and of the SMAA scan, the scene tests of Courier,
+the headless autopilot, mechanics and jump probes of Courier, the render graph
+file check and the benchmark report check. It also runs the boids grid tests,
+the headless checks of nav2d and steering2d, the physics3d trace, the hero3d
+self checks and autopilot determinism, the headless checks of checks3d and
+anim3d, the check that every example rejects an unknown flag, the compile with
+`-Dprofiler=false` and the check that a game with no `.profile` stops.
 
 Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig`; add a new test step there.
 
@@ -4775,7 +4819,7 @@ Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig
 | `test-anim-editor` | The Animation Graph Editor, drawn without a window and driven through its widgets: a graph built from nothing (parameters, states, a 1D blend, transitions with conditions) saves to the bytes of a hand-written file and steps like it tick for tick; a state and a 2D blend sample move by dragging; every kind of edit undoes and redoes to the same file bytes, also after Play and Stop; a crafted file shows each kind of problem; the example graphs have none and save to their own bytes; the graph of a 2D rig previews with the rig's clip lengths and its mask picks from the rig's bones. |
 | `test-skel2d-panel` | The Skeleton 2D panel, drawn without a window and driven through its widgets and the Scene view's tools: a two-bone rig built from nothing on a new mesh (bones, binding, automatic weights, a weight typed in) saves, loads again and bends as the engine's arm test expects; a brush stroke changes the weights inside the brush only and leaves every vertex normalised; every kind of edit is one undo step and undoes and redoes to the same file bytes; a bone that changes its parent or is deleted leaves the mesh bound and the other bones in place; the rigs of the example save to their own bytes; the overlay draws the bones, the picked bone and its weight colours for the selected entity only. |
 | `test-skel2d-editor` | Opens skel2d in the editor with `ENGINEX_EDITOR_CHECK=1`: the hero scene loads, saves and loads again, and the Animation Graph Editor previews the hero's graph: its active state and transition equal the entity's own graph stepped the same ticks with the rig's clip lengths, at rest and three ticks after the speed is set, and the canvas is live in Play. It then selects the hero: the Skeleton 2D panel opens the rig to the bytes of its file, and a screenshot shows the picked bone and the weight colours of two vertices where the overlay draws them, and none of them with nothing selected. A run with `ENGINEX_EDITOR_CHECK` reads the saved panel layout and never writes it. Needs a window and a GPU. |
-| `test-bonemap-editor` | The Bone Map panel, drawn without a window and driven through its widgets, on the MakeHuman character of anim3d with the UE clip library: a role given another joint in the joint list saves, the walk is baked again and turns that joint and no longer the old one, also after a fresh load; the example's map opens and saves to its own bytes; every kind of edit is one undo step and undoes and redoes to the same file bytes; a crafted map shows each kind of issue, a click on an issue picks its role and the guess clears it; the overlay marks the picked role's joint where the model has it and every mapped joint by side, for the selected entity only; the preview poses the model with the map as edited before a save, changes no baked clip and gives the pose back; the map of a library is made by the first save and the clips are baked with it. |
+| `test-bonemap-editor` | The Bone Map panel, drawn without a window and driven through its widgets, on the MakeHuman character of anim3d with the clip library of `character.glb`: a role given another joint in the joint list saves, the walk is baked again and turns that joint and no longer the old one, also after a fresh load; the example's map opens and saves to its own bytes; every kind of edit is one undo step and undoes and redoes to the same file bytes; a crafted map shows each kind of issue, a click on an issue picks its role and the guess clears it; the overlay marks the picked role's joint where the model has it and every mapped joint by side, for the selected entity only; the preview poses the model with the map as edited before a save, changes no baked clip and gives the pose back; the map of a library is made by the first save and the clips are baked with it. |
 | `test-boids` | The boids grid. |
 | `test-hero3d` | hero3d self check, scene check, editor ids, the tween and timeline check and autopilot determinism. |
 | `bench-checks3d` | `zig build -Doptimize=ReleaseFast bench-checks3d -Dcheck=<name>` times one bench entry of `checks/3d/manifest.zig` and writes `zig-out/bench/<name>-<run>.json` for each of its runs (window and GPU). The effect benches (`ssrbench`, `ssilbench`, `glowbench`, `dofbench`, `exposurebench`, `volfogbench`, `sdfgibench`, `particlesbench`, `trailsbench`) run the graph without the stage, the stage off and on; the scale benches are `distancebench`, `lodbench`, `occlusionbench`, `skinbench`, `streamingbench` and `decalbench`; `animlodbench` is CPU only. |
@@ -4783,8 +4827,8 @@ Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks; the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold its posed vertices. No window or GPU. |
 | `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |
 | `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, a screenshot has the size of the window and shows a marker where the editor drew it, the Scene view draws the character (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. It then gives the character an `IkRig` and finds the overlay's colours in a screenshot at the projected targets, the pole and the start of each foot ray, and none of them with nothing selected. It then selects the human character: the Bone Map panel opens `human.bonemap` to the bytes of its file, and a screenshot shows the marker of the picked role's joint and the markers of a left, a right and a centre role where the overlay draws them, and none of them with nothing selected. Needs a window and a GPU. The Animation Graph Editor then previews the character's graph: its active state and transition equal the entity's own graph stepped the same ticks, at rest and three ticks after a jump, and the canvas is live in Play. |
-| `test-retarget` | The retargeting tests: the name guess for each rig and for Mixamo, Rigify, MakeHuman and Unreal names, bone map files, end effectors of a walk and arm clips between the two example rigs, arms out of the body, a round trip, hips scaling, a swapped map, level of detail with IK and attachments for 0 and 4 workers, and the Inspector notes with a hot reload. |
-| `test-anim3d-retarget` | Rendered check of a walk retargeted from the UE character to the MakeHuman character, side by side: end effectors in pixels, coverage and silhouettes against a shot of the empty ground (`--retarget-mutation=own` must fail it). Runs offscreen. |
+| `test-retarget` | The retargeting tests: the name guess for each rig and for Mixamo, Rigify, MakeHuman and mannequin names, bone map files, end effectors of a walk and arm clips between the two example rigs, arms out of the body, a round trip, hips scaling, a swapped map, level of detail with IK and attachments for 0 and 4 workers, and the Inspector notes with a hot reload. |
+| `test-anim3d-retarget` | Rendered check of a walk retargeted from `character.glb` to the MakeHuman character, side by side: end effectors in pixels, coverage and silhouettes against a shot of the empty ground (`--retarget-mutation=own` must fail it). Runs offscreen. |
 | `test-hero3d-editor-nav` | Navigation in hero3d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the wolf's path, and the Game view draws neither. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-checks3d-pointshadow` | Point light shadows in screenshots. Needs a window and a GPU. |
@@ -4803,7 +4847,7 @@ Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig
 | `test-checks3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Needs a window and a GPU. |
 | `test-checks3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
 | `test-checks3d-ssr` | Screen-space reflections off (the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
-| `test-checks3d-ssrturn` | A mirror wall under a black sky turns from 0 (its plane holds the view direction) to 90 degrees (it faces the camera) with a glowing box at the place its reflection shows at the wall's middle: the light the reflections add at 45 degrees, where the ray leaves sideways across the picture, is 0.5 to 2 times the value at 0, past 45 it only falls, by at most 0.35 of its largest value per degree, and at 90 nothing is left; while the wall turns half a degree a frame the largest 16 x 16 block step between frames stays at or below the 0.3008 that Godot gives for the same motion. Offscreen with `-Doffscreen` (the default on Metal and Vulkan), or in a window. |
+| `test-checks3d-ssrturn` | A mirror wall under a black sky turns from 0 (its plane holds the view direction) to 90 degrees (it faces the camera) with a glowing box at the place its reflection shows at the wall's middle: the light the reflections add at 45 degrees, where the ray leaves sideways across the picture, is 0.5 to 2 times the value at 0, past 45 it only falls, by at most 0.35 of its largest value per degree, and at 90 nothing is left; while the wall turns half a degree a frame the largest 16 x 16 block step between frames stays at or below 0.3008. Offscreen with `-Doffscreen` (the default on Metal and Vulkan), or in a window. |
 | `test-checks3d-ssil` | Screen-space indirect lighting off (the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
 | `test-checks3d-dof` | Depth of field off (the camera's, or the stage) draws what the graph without the stage draws, byte for byte; a slab beyond the far distance has a blurred edge, one in focus is as sharp as without the stage, one in the transition is in between; a slab at 1 m has a smooth edge with no ring over a sharp wall; a sharp slab and a blurred wall do not bleed over each other either way; the shapes and qualities blur alike; the blur holds with TAA, with a render scale of 0.5 and with FSR2; a camera that slides while the focus distance falls, without and with TAA, and a point that moves a pixel a frame, do not flicker. Needs a window and a GPU. |
 | `test-checks3d-decal` | No decal in view, an inert decal, a cull mask that shares no layer and a decal past its distance fade all draw the scene without decals, byte for byte, and giving the meshes the layer brings the decal back to the byte; a decal changes its box and not one pixel outside it; the albedo mix, the upper and lower fades give their numbers; a normal fade of 0.5 keeps a wall at a right angle free of paint while the floor keeps it; a normal map tilted towards the sun, a metal ORM texture and an emission texture change what they should; a one texel checker on a floor and a wall does not flicker in any 16 x 16 or 4 x 4 block as the camera orbits, and a target does not swim on its surface, without and with TAA. Needs a window and a GPU. |
@@ -4822,6 +4866,32 @@ Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig
 | `test-package` | A game generated by `init` builds and runs against the release archive of only the files that `.paths` in `build.zig.zon` lists, as a consumer of the package gets them. Needs the network. |
 | `test-install` | The path from a clean machine: `zig build install` installs only `enginex`, `enginex init` pins the release archive (a local archive, not the network), and the game builds and runs without building Jolt, Recast, FSR2 or meshoptimizer. Needs the network for the other dependencies. |
 | `test-init` | Generate a 2D and a 3D game with `enginex init` from a local release archive, check `build.zig.zon` pins that archive by URL and hash, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./<game> --editor` run in `zig-out/bin`, which must hold the same files afterwards. The editor lists the project's scene files, reads the render graph from the project and an asset from the asset folder, loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
+| `test-ik` | The IK tests: solvers on a skeleton, constraints on animated entities, foot placement on physics ground. |
+| `test-steering` | The steering tests: neighbour grid, ORCA avoidance, goals, a door with nav paths. |
+| `test-steering2d` | The steering2d example headless with 0 and 4 workers: both end in the pinned state. Part of `test`. |
+| `test-nav2d` | nav2d headless: every agent reaches the target around the walls with the door open, closed and cycling, 0 and 4 workers give one state, and the committed mesh is a fresh bake of the scene. |
+| `test-flags` | Every example rejects an unknown flag with exit code 2. Part of `test`. |
+| `test-no-comments-gate` | The self-test of `lint/scripts/no-comments-gate.sh`. Needs bash and git. |
+| `test-lights2d` | Soft 2D lights in screenshots: point and directional lights, soft shadows, normal maps and light masks. Needs a window and a GPU. |
+| `test-mesh2d` | 2D meshes in screenshots. Needs a window and a GPU. |
+| `test-culling2d` | 2D culling in screenshots. Needs a window and a GPU. |
+| `test-particles2d` | 2D GPU particles in screenshots. Needs a window and a GPU. |
+| `test-skel2d` | The 2D skeletal animation tests: skinning, weights, normals, graph, replay. |
+| `test-skel2d-render` | 2D skeletal animation in screenshots: a golden frame, seams, flicker and normals under bones. Runs offscreen. |
+| `test-courier-editor` | Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone. Needs a window and a GPU. |
+| `test-courier-render` | Courier's per-tick state hashes with every frame drawn offscreen equal the headless ones. Needs a window and a GPU. |
+| `test-checks3d-scenes` | Every checks3d scene loads and is in canonical form. Part of `test`. |
+| `test-checks3d-env` | The sky, ambient light and reflections in screenshots. Needs a window and a GPU. |
+| `test-checks3d-ssao` | Ambient occlusion in screenshots. Needs a window and a GPU. |
+| `test-checks3d-shadowedge` | The edges of sun and spot shadows: no texel steps, no flicker, one width across a cascade seam. Needs a window and a GPU. |
+| `test-checks3d-taasharpen` | The sharpening of the temporal pass cannot push a bright rim past its bound. Needs a window and a GPU. |
+| `test-checks3d-taamotion` | The velocity of moving, skinned and blended meshes under temporal antialiasing. Needs a window and a GPU. |
+| `test-checks3d-editoraa` | The Render Graph panel preview follows the FXAA switch. Needs a window and a GPU. |
+| `test-checks3d-editortaa` | Temporal antialiasing in the editor's Scene view. Needs a window and a GPU. |
+| `test-checks3d-trails` | Trails in screenshots. Needs a window and a GPU. |
+| `det-bench` | ns per call of `enginex.math.det` against the builtins. Use `-Doptimize=ReleaseFast`. |
+| `hero3d-hash` | Prints the hero3d autopilot hash and state hash for seeds 1 and 7, to compare machines. |
+| `gamepad-probe` | Prints every gamepad button, stick and trigger change as the action map sees it. No window. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
 | `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. Links Vulkan, or GL with `-Dbackend=gl`. |
@@ -4838,7 +4908,7 @@ models are in `zig build test-hero3d`.
 |---|---|
 | macOS | Full: Metal, GameController pads, GPU timer, screenshots |
 | Windows | Builds and runs on D3D11 with XInput pads. No GPU timer or screenshots yet. `-Dbackend=vulkan` is a compile check only (no Vulkan loader or headers in the cross setup) |
-| Linux | Runs on X11 or Xwayland with Vulkan, or with GL 4.3 for a GPU without Vulkan (`-Dbackend=gl`): GPU time from timestamp queries or GL timer queries, screenshots. Linking needs the X11, Xi, Xcursor, Vulkan, GL and PulseAudio dev packages. No gamepads until an evdev backend exists. sokol_app multiplies the window by Xft.dpi / 96; an app with `high_dpi = false` is resized back at start. `vsync = false` sets Mesa's `vblank_mode=0`. A 30 Hz display (a capture dongle) caps vsynced runs at 33.3 ms |
+| Linux | Runs on X11 or Xwayland with Vulkan, or with GL 4.3 for a GPU without Vulkan (`-Dbackend=gl`): GPU time from timestamp queries or GL timer queries, screenshots. Linking needs the X11, Xi, Xcursor, Vulkan, GL and PulseAudio dev packages. Gamepads through evdev (`/dev/input`). sokol_app multiplies the window by Xft.dpi / 96; an app with `high_dpi = false` is resized back at start. `vsync = false` sets Mesa's `vblank_mode=0`. A 30 Hz display (a capture dongle) caps vsynced runs at 33.3 ms |
 | Consoles | Need sokol backends (under NDA) plus platform files |
 
 OS-specific code lives in small backend files: `src/platform/` (threads,
@@ -5350,7 +5420,7 @@ Apache License 2.0 with the code.
 
 Third-party code the engine builds or vendors keeps its own licence: sokol and
 Box2D (zlib, MIT), Dear ImGui and ImGuizmo (MIT), Jolt Physics and joltc (MIT),
-cgltf (MIT), Recast and Detour (zlib, the `recast` package, 3D builds only), meshoptimizer (MIT, copyright (c) 2016-2026 Arseny Kapoulkine, fetched
+cgltf (MIT), stb_image, stb_image_write and stb_truetype (public domain or MIT) and dr_mp3 (public domain or MIT-0), vendored in `third_party/`, Recast and Detour (zlib, the `recast` package, 3D builds only), meshoptimizer (MIT, copyright (c) 2016-2026 Arseny Kapoulkine, fetched
 into 3D builds as the `meshopt` package), AMD FidelityFX Super Resolution 2 (MIT) and SMAA (MIT), the last two fetched
 into 3D builds as the `fsr2` and `smaa` packages (`smaa` only into builds of games that use it). FSR2's notice:
 
