@@ -11,9 +11,9 @@
 
       # The libraries sokol links on Linux: X11 Xi Xcursor GL pulse pulse-simple, plus the
       # pkg-config dependencies of those (xcb, Xau, Xdmcp, Xext, Xfixes, Xrender, xorgproto).
-      # vulkan-loader and vulkan-headers are for the opt-in Vulkan backend (-Dbackend=vulkan); sokol
-      # links libvulkan instead of libGL there. The headers are plain C and also serve the Windows
-      # compile check.
+      # vulkan-loader and vulkan-headers are for the Vulkan backend, the Linux default; sokol links
+      # libvulkan instead of libGL there, and -Dbackend=gl links libGL. The headers are plain C and
+      # also serve the Windows compile check.
       sysrootPkgs = tp: with tp; [
         libx11 libxi libxcursor xorgproto libxcb libxext libxfixes libxrender libxau libxdmcp
         libglvnd libpulseaudio vulkan-loader vulkan-headers
@@ -36,8 +36,8 @@
           text = ''
             # Cross-link the examples, ecs-bench, the enginex tool and the unit tests for Linux into
             # zig-out/linux-<arch>/ (the `linux-link` step).
-            # Pass -Dbackend=vulkan to link the Vulkan variant instead of GL;
-            # extra arguments go to zig build.
+            # Links the Vulkan variant; pass -Dbackend=gl to link the GL one instead.
+            # Extra arguments go to zig build.
             for arch in x86_64 aarch64; do
               case $arch in
                 x86_64) root=${sysroot host "x86_64-linux"} ;;

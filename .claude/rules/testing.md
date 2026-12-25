@@ -30,7 +30,7 @@ assert on what a player or a game author would see.
 | API           | `test` blocks that use a subsystem only through its public API, in `src/*/tests.zig` and `examples/courier/scene_test.zig`            | CPU            | `zig build test`                       |
 | Rendered      | `zig build test-<example>` and `test-checks3d-<name>` render scenes in a window and compare the pixels with a reference                                         | Window and GPU | By hand, when a change reaches the GPU |
 | Determinism   | `zig build test-det` checks `enginex.math.det` against golden tables                                                                  | Each machine   | When `src/det/` changes                |
-| Cross-compile | `zig build check-cross`, and `nix run .#check-linux` for the Linux link                                                               | Zig, Nix       | When platform or build code changes    |
+| Cross-compile | `zig build check-cross` (Linux with Vulkan and GL), and `nix run .#check-linux` for the Linux link (Vulkan; `-- -Dbackend=gl` for GL)                                                               | Zig, Nix       | When platform or build code changes    |
 
 ## When you add or change a feature
 

@@ -161,7 +161,7 @@ The editor needs a few methods on the game type. See "Editor".
 |---|---|---|
 | macOS | Metal | Full support. |
 | Windows | Direct3D 11 | XInput pads. No GPU timer or screenshots yet. |
-| Linux | OpenGL 4.x | Vulkan with `-Dbackend=vulkan`. No gamepads yet. |
+| Linux | Vulkan | OpenGL 4.3 with `-Dbackend=gl`, for GPUs without Vulkan. No gamepads yet. |
 
 See "Platforms" and "Graphics backends" for details. Consoles need sokol
 backends that are under NDA.
@@ -169,7 +169,7 @@ backends that are under NDA.
 ## Requirements
 
 - Zig 0.17.1.
-- On Linux, the X11, Xi, Xcursor, GL and PulseAudio development packages.
+- On Linux, the X11, Xi, Xcursor, Vulkan, GL and PulseAudio development packages.
 
 Dependencies are in `build.zig.zon` and are fetched by `zig build`.
 
@@ -234,7 +234,7 @@ can edit them and restart. Release builds use copies embedded in the binary.
 |---|---|
 | `-Doptimize=<mode>` | `Debug` (default), `ReleaseSafe`, `ReleaseFast` or `ReleaseSmall`. |
 | `-Dtarget=<triple>` | Cross-compile, for example `x86_64-windows-gnu`. |
-| `-Dbackend=default\|vulkan` | Graphics backend. |
+| `-Dbackend=<name>` | Graphics backend: `metal` (macOS), `d3d11` (Windows), `vulkan` or `gl` (Linux). Default: the platform's own, which is Vulkan on Linux. A name the target does not have stops the build with an error. |
 | `-Deditor=<bool>` | Compile the scene editor and Dear ImGui. Default: true for Debug builds. |
 | `-Dprofiler=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
 | `-Ddebug-draw=<bool>` | Compile `enginex.debug` drawing. Default: true for Debug builds. |
@@ -4794,9 +4794,9 @@ Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig
 | `test-checks3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `test-mesh2d-aa-add` | Add to graph for FXAA and SMAA on a graph that ends in a present pass with three inputs (mesh2d's lit graph, with turned rectangles that have hard edges): adding both leaves the picture the same bytes, FXAA on and SMAA on each change at least half of the hard-edge pixels, and both off give the first bytes again. Needs a window and a GPU. |
 | `test-mesh2d-smaa` | SMAA in a 2D game (mesh2d, whose `smaa.zon` puts SMAA in its build): turned rectangles drawn with hard edges, with SMAA off and at each preset. At least 0.35 of the edge pixels take a value in between, flat areas stay within 1 level, and an edge threshold of 0.4 leaves a weak edge alone. Needs a window and a GPU. |
-| `check-cross` | Compile the engine and the examples for Windows and Linux. With `-Doptimize=ReleaseSafe` it also scans the outputs for paths of the build machine. |
+| `check-cross` | Compile the engine and the examples for Windows (Direct3D 11) and Linux, on x86_64 and aarch64, each with Vulkan and with GL. It ignores `-Dbackend`. With `-Doptimize=ReleaseSafe` it also scans the outputs for paths of the build machine. |
 | `check-release-paths` | Build shipping games (Courier, hero3d, the 2D and 3D `enginex init` games, and Courier for Windows and Linux), scan them for `/Users/`, `/home/`, `/nix/store/`, `.zig-cache`, the home folder and the checkout path, and run Courier and the `init` games from a copy of their folder in another working directory. |
-| `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
+| `check-cross-c` | Compile sokol's C sources for Linux, for Vulkan and for GL. Needs a Linux sysroot. |
 | `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. The build also fails when that engine, or Courier's, reaches Jolt, Recast, meshoptimizer, cgltf or an FSR2 shader. |
 | `test-profile-required` | Generate a 2D game, remove its `.profile` line and build it: the build must fail with the message that names `.@"2d"` and `.@"3d"`. Part of `test`. |
 | `test-smaa-detect` | Generate a 2D game, check its build leaves SMAA out and fetches no `smaa` package, add an smaa present pass to its graph, check the next build takes SMAA in. Needs the network. |
@@ -4804,7 +4804,8 @@ Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig
 | `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./<game> --editor` run in `zig-out/bin`, which must hold the same files afterwards. The editor lists the project's scene files, reads the render graph from the project and an asset from the asset folder, loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
-| `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. |
+| `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. Links Vulkan, or GL with `-Dbackend=gl`. |
+| `check-backend` | Fail when a Linux build does not link `libvulkan` without `-Dbackend` (or with `-Dbackend=vulkan`), or does not link `libGL` with `-Dbackend=gl`. Part of `check-cross`. |
 
 Tests describe what the engine does through its public interface. The engine
 tests read two fixtures in `src/testdata`: a font and a small skinned model,
@@ -4817,7 +4818,7 @@ models are in `zig build test-hero3d`.
 |---|---|
 | macOS | Full: Metal, GameController pads, GPU timer, screenshots |
 | Windows | Builds and runs on D3D11 with XInput pads. No GPU timer or screenshots yet. `-Dbackend=vulkan` is a compile check only (no Vulkan loader or headers in the cross setup) |
-| Linux | Runs on X11 or Xwayland with GL 4.3: GPU time from GL timer queries, screenshots. Linking needs the X11, Xi, Xcursor, GL and PulseAudio dev packages. No gamepads until an evdev backend exists. sokol_app multiplies the window by Xft.dpi / 96; an app with `high_dpi = false` is resized back at start. `vsync = false` sets Mesa's `vblank_mode=0`. A 30 Hz display (a capture dongle) caps vsynced runs at 33.3 ms |
+| Linux | Runs on X11 or Xwayland with Vulkan, or with GL 4.3 for a GPU without Vulkan (`-Dbackend=gl`): GPU time from timestamp queries or GL timer queries, screenshots. Linking needs the X11, Xi, Xcursor, Vulkan, GL and PulseAudio dev packages. No gamepads until an evdev backend exists. sokol_app multiplies the window by Xft.dpi / 96; an app with `high_dpi = false` is resized back at start. `vsync = false` sets Mesa's `vblank_mode=0`. A 30 Hz display (a capture dongle) caps vsynced runs at 33.3 ms |
 | Consoles | Need sokol backends (under NDA) plus platform files |
 
 OS-specific code lives in small backend files: `src/platform/` (threads,
@@ -4835,13 +4836,13 @@ for
 code only,
 against the sokol bindings, no link). `zig build check-cross-c` compiles sokol's
 C sources for
-Linux. It needs the headers `GL/gl.h` (libgl-dev), `pulse/simple.h`
+Linux. It needs the headers `GL/gl.h` (libgl-dev), `vulkan/vulkan.h` (libvulkan-dev), `pulse/simple.h`
 (libpulse-dev) and the X11
 ones, so it fails on a host without a Linux sysroot.
 
 ### Cross-linking for Linux with Nix
 
-Linking for Linux needs X11, Xi, Xcursor, GL and PulseAudio libraries. On a Mac
+Linking for Linux needs X11, Xi, Xcursor, Vulkan, GL and PulseAudio libraries. On a Mac
 or any host
 without them, `flake.nix` builds a sysroot per CPU from the prebuilt Linux
 packages on
@@ -4866,18 +4867,21 @@ can pick host libraries of the wrong format. `check-cross` does not need Nix.
 
 ### Graphics backends
 
-| Platform | Default | Opt-in |
+| Platform | Default | Other `-Dbackend` values |
 |---|---|---|
-| macOS | Metal | None. `-Dbackend=vulkan` stops the build with an error |
-| Windows | Direct3D 11 | `-Dbackend=vulkan` |
-| Linux | OpenGL 4.3 | `-Dbackend=vulkan` |
+| macOS | Metal (`metal`) | None |
+| Windows | Direct3D 11 (`d3d11`) | `vulkan`, a compile check only |
+| Linux | Vulkan (`vulkan`) | `gl`: OpenGL 4.3, for a GPU without Vulkan |
 
-`-Dbackend=default|vulkan` picks the backend. The engine needs compute shaders with four storage
+`-Dbackend=<name>` picks the backend. A name the target does not have, such as `gl` on macOS or
+Windows or `metal` on Linux, stops the build with an error that names the target's own backend;
+no value uses the default of the target. The engine needs compute shaders with four storage
 images per stage, which every backend above has (Direct3D 11 from feature level 11.0); a device
 without them prints the reason and exits at start. All shaders are always compiled for every language, SPIR-V (`spirv_vk`) included,
 so one shader build serves every backend. Vulkan links `libvulkan` instead of `libGL`;
-`flake.nix` adds `vulkan-loader` and `vulkan-headers` to the dev shell and the sysroots, and
-`nix run .#check-linux -- -Dbackend=vulkan` cross-links the Vulkan variant.
+`flake.nix` adds `vulkan-loader` and `vulkan-headers` to the dev shell and the sysroots.
+`nix run .#check-linux` cross-links the Vulkan variant, and `nix run .#check-linux -- -Dbackend=gl`
+the GL one.
 
 What the Vulkan backend (sokol's, documented upstream as experimental) does here:
 
@@ -4923,9 +4927,9 @@ unset. The editor runs (`test-hero3d-editor-nav`, `test-anim3d-editor`,
 runner is a virtual machine, GitHub documents no GPU for it, and users report
 that it has no Metal device.
 
-`zig build check-cross -Dbackend=vulkan` (run on Linux; the macOS host refuses the option) compiles the Vulkan
-variants and stops at objects on Windows too; `check-cross-c -Dbackend=vulkan` compiles sokol's C for
-`SOKOL_VULKAN` and needs the Vulkan headers.
+`zig build check-cross` compiles Linux twice, with Vulkan and with GL, on any host, and ignores
+`-Dbackend`. `check-cross-c` compiles sokol's C for Linux with `SOKOL_VULKAN` and with GL, and for
+Windows too with `-Dbackend=vulkan`. It needs the Vulkan headers.
 
 ## 3D physics (Jolt)
 
