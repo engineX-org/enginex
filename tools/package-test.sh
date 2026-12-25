@@ -21,4 +21,4 @@ cd "$work/game"
 sh "$here/pin-test.sh" "$engine"
 "$zig" build
 ./zig-out/bin/game --headless --frames=5
-echo "package-test: a game builds against the release archive of .paths"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "package-test: a game builds against the release archive of .paths"; fi

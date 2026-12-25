@@ -52,6 +52,7 @@
 //! the next `save` writes it. An entry for a node the prefab no longer has is dropped on load with a
 //! warning in `LoadResult.warnings`, and its id is free again.
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const reflect = @import("reflect.zig");
 const comps = @import("components.zig");
@@ -163,7 +164,7 @@ pub fn load(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts: LoadOp
     const diag = opts.diag orelse &scratch;
     const bytes = prefabs.source.read(prefabs.gpa, path) orelse {
         diag.print("{s}: error: scene file not found", .{path});
-        if (opts.diag == null and !opts.quiet) std.debug.print("{s}\n", .{diag.message()});
+        if (opts.diag == null and !opts.quiet) log.err("{s}\n", .{diag.message()});
         return error.FileNotFound;
     };
     defer prefabs.gpa.free(bytes);
@@ -252,7 +253,7 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     var own = opts;
     own.diag = &scratch;
     return loadBytesWith(world, prefabs, name, bytes, own) catch |err| {
-        if (scratch.len > 0) std.debug.print("{s}\n", .{scratch.message()});
+        if (scratch.len > 0) log.err("{s}\n", .{scratch.message()});
         return err;
     };
 }

@@ -4,7 +4,7 @@
 //!
 //! The entity is placed at `target`'s world transform times the joint's matrix times `offset`. The joint is named
 //! by its glTF node name and resolved when the target's model is loaded, again when the model or the name changes;
-//! a name the model lacks prints `render3d: JointAttachment: 'file.glb' has no joint 'name'`, leaves the entity at the target's
+//! a name the model lacks is reported once to the world's `report.Reports`, leaves the entity at the target's
 //! origin and shows in the Inspector. The entity needs a `Transform3D` (so it has a `GlobalTransform3D`). Its own
 //! `Transform3D` and `ChildOf` are ignored while the attachment resolves; its children follow it through the hierarchy.
 //!
@@ -20,6 +20,7 @@
 //! The pose is presentation and deterministic on one machine only (see `Animator3D`). Gameplay that needs a joint where
 //! the logic puts it, for 0 and N workers alike and whatever the level of detail does, reads `jointWorldLogic`.
 const std = @import("std");
+const report = @import("../report.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
 const tr = @import("../transform.zig");
@@ -158,7 +159,7 @@ pub fn transformOf(m: Rows) Transform3D {
     return .{ .pos = Vec3.v(m[3], m[7], m[11]), .rot = rot };
 }
 
-fn resolve(att: *JointAttachment, mr: *const Mesh3D) void {
+fn resolve(w: *ecs.World, e: Entity, att: *JointAttachment, mr: *const Mesh3D) void {
     const rt = &att.rt;
     if (mr.rt.asset == assets.invalid) {
         rt.state = .pending;
@@ -180,7 +181,7 @@ fn resolve(att: *JointAttachment, mr: *const Mesh3D) void {
     };
     const j = jointIndex(md, att.joint) orelse {
         rt.state = .unknown_joint;
-        std.debug.print("render3d: JointAttachment: '{s}' has no joint '{s}'\n", .{ mr.mesh, att.joint });
+        report.add(w, "render3d: JointAttachment of entity {d}: '{s}' has no joint '{s}'", .{ e.index, mr.mesh, att.joint });
         return;
     };
     rt.joint = @intCast(j);
@@ -247,7 +248,7 @@ fn place(w: *ecs.World, e: Entity, att: *JointAttachment, alpha: f32, fr: ?*cons
         att.rt.state = .no_mesh;
         return false;
     };
-    resolve(att, mr);
+    resolve(w, e, att, mr);
     if (att.rt.state == .pending or att.rt.state == .not_skinned) return false;
     const tw = displayed(w, target, alpha);
     var joint: Transform3D = .{};
@@ -365,7 +366,7 @@ pub fn jointWorld(w: *ecs.World, e: Entity) ?GlobalTransform3D {
     const target = att.target;
     if (target.isNull() or !w.isAlive(target)) return null;
     const mr = w.get(Mesh3D, target) orelse return null;
-    resolve(att, mr);
+    resolve(w, e, att, mr);
     if (att.rt.state != .ok) return null;
     const tw = displayed(w, target, 1);
     const md = &assets.get(mr.rt.asset).model;

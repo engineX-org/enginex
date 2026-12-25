@@ -27,4 +27,4 @@ for want in 'GameOptions.profile is required' '.profile = .@"2d"' '.profile = .@
         exit 1
     fi
 done
-echo "profile-required: a game without .profile stops with the message"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "profile-required: a game without .profile stops with the message"; fi

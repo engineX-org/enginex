@@ -1,6 +1,7 @@
 //! `Physics3D`: the resource that owns the Jolt physics system, its jobs, the body table and the
 //! event bookkeeping, plus the queries on it.
 const std = @import("std");
+const log = @import("../log.zig");
 const jc = @import("joltc");
 const jobs = @import("../ecs/jobs.zig");
 const cfg = @import("../ecs/config.zig");
@@ -537,9 +538,9 @@ pub const Physics3D = struct {
         const new = @as(u32, @intCast(err)) & ~p.errors_seen;
         if (new != 0) {
             p.errors_seen |= new;
-            if (new & jc.JPH_PhysicsUpdateError_ManifoldCacheFull != 0) std.log.warn("physics3d: Jolt's manifold cache is full; some contacts are dropped (raise Config.max_body_pairs)", .{});
-            if (new & jc.JPH_PhysicsUpdateError_BodyPairCacheFull != 0) std.log.warn("physics3d: Jolt's body pair cache is full; some pairs are missed (raise Config.max_body_pairs)", .{});
-            if (new & jc.JPH_PhysicsUpdateError_ContactConstraintsFull != 0) std.log.warn("physics3d: Jolt's contact constraints are full; some contacts are dropped (raise Config.max_contacts)", .{});
+            if (new & jc.JPH_PhysicsUpdateError_ManifoldCacheFull != 0) log.warn("physics3d: Jolt's manifold cache is full; some contacts are dropped (raise Config.max_body_pairs)\n", .{});
+            if (new & jc.JPH_PhysicsUpdateError_BodyPairCacheFull != 0) log.warn("physics3d: Jolt's body pair cache is full; some pairs are missed (raise Config.max_body_pairs)\n", .{});
+            if (new & jc.JPH_PhysicsUpdateError_ContactConstraintsFull != 0) log.warn("physics3d: Jolt's contact constraints are full; some contacts are dropped (raise Config.max_contacts)\n", .{});
         }
     }
 

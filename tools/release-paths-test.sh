@@ -29,6 +29,6 @@ for dim in 2d 3d; do
     "$scan" "$@" "--forbid=$dir" "$dir/zig-out/bin/$name"
     [ -d "$dir/zig-out/bin/assets" ] || { echo "release-paths: $name installed no assets" >&2; exit 1; }
     sh "$runner" "$dir/zig-out/bin/$name" "$dir/zig-out/bin/assets" --headless --frames=5
-    echo "release-paths: $name ok"
+    if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "release-paths: $name ok"; fi
     rm -rf "$dir"
 done

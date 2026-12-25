@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 
 const ecs = e.ecs;
 const gfx = e.gfx;
@@ -23,7 +24,7 @@ pub fn setAntialiasing(samples: ?u8, fxaa: ?bool) void {
     const h = gfx.graphHost() orelse return;
     if (samples) |n| for (h.parsed.graph.targets, 0..) |t, i| {
         if (std.mem.eql(u8, t.name, "hdr") or std.mem.eql(u8, t.name, "depth")) {
-            if (!h.setSamples(i, n)) std.debug.print("checks3d: {d} samples: {s}", .{ n, h.diag.message() });
+            if (!h.setSamples(i, n)) log.err("checks3d: {d} samples: {s}", .{ n, h.diag.message() });
         }
     };
     if (fxaa) |on| setPass("fxaa", on);

@@ -27,6 +27,7 @@
 //!   bound of each other.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -253,7 +254,7 @@ pub const Check = struct {
             place(world, "focus", Vec3.v(0, 0.8, 0));
         }
         if (k == t_taa_order) {
-            if (orderProblem("taa")) |why| self.fail("{s}", .{why}) else std.debug.print("checks3d: dof check: order: after addToGraph(.taa) the temporal pass comes before the dof stage, which reads what it wrote\n", .{});
+            if (orderProblem("taa")) |why| self.fail("{s}", .{why}) else log.debug("checks3d: dof check: order: after addToGraph(.taa) the temporal pass comes before the dof stage, which reads what it wrote\n", .{});
         }
         if (k == t_ser[3] - 2) setDof(world, defaults);
         if (k == t_ser[4] - 2) setDof(world, null);
@@ -270,7 +271,7 @@ pub const Check = struct {
             gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
         }
         if (k == t_fsr2 + 40) {
-            if (orderProblem("fsr2")) |why| self.fail("{s}", .{why}) else std.debug.print("checks3d: dof check: order: after addToGraph(.fsr2) FSR2 comes before the dof stage, which reads what it wrote\n", .{});
+            if (orderProblem("fsr2")) |why| self.fail("{s}", .{why}) else log.debug("checks3d: dof check: order: after addToGraph(.fsr2) FSR2 comes before the dof stage, which reads what it wrote\n", .{});
         }
         if (k == t_fsr2 + 42) gfx.requestScreenshot(shotPng(n_shots + 1));
         if (k == t_end) return self.evaluate();
@@ -298,7 +299,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -316,17 +317,17 @@ pub const Check = struct {
         // Off.
         const d_cam = differing(ref, imgs[i_cam_off]);
         const d_stage = differing(ref, imgs[i_stage_off]);
-        std.debug.print("checks3d: dof check: off: {d} bytes differ from the default graph with the camera's blur off, {d} with the stage off\n", .{ d_cam, d_stage });
+        log.debug("checks3d: dof check: off: {d} bytes differ from the default graph with the camera's blur off, {d} with the stage off\n", .{ d_cam, d_stage });
         if (d_cam != 0) self.fail("with the camera's blur off the picture differs from the graph without the stage ({d} bytes)", .{d_cam});
         if (d_stage != 0) self.fail("with the stage off the picture differs from the graph without the stage ({d} bytes)", .{d_stage});
 
         const d_prepass = differing(imgs[n_shots + 2], imgs[n_shots + 3]);
-        std.debug.print("checks3d: dof check: prepass: {d} bytes differ between the prepass switched off while the stage reads it and on\n", .{d_prepass});
+        log.debug("checks3d: dof check: prepass: {d} bytes differ between the prepass switched off while the stage reads it and on\n", .{d_prepass});
         if (d_prepass != 0) self.fail("with the depth prepass switched off while the dof stage is on the picture differs from the one with it on ({d} bytes): the stage read a stale depth", .{d_prepass});
 
         // The reference picture has the sharp edges of every slab.
         const sharp = measure(ref);
-        std.debug.print("checks3d: dof check: without blur: edge widths (10 to 90 percent, px): far {d:.2}, focus {d:.2}, mid {d:.2}, near {d:.2}\n", .{ sharp.far.w, sharp.focus.w, sharp.mid.w, sharp.near.w });
+        log.debug("checks3d: dof check: without blur: edge widths (10 to 90 percent, px): far {d:.2}, focus {d:.2}, mid {d:.2}, near {d:.2}\n", .{ sharp.far.w, sharp.focus.w, sharp.mid.w, sharp.near.w });
 
         // The four qualities, hexagon, and the other shapes.
         const names = [_][]const u8{ "low", "very low", "medium", "high", "box", "circle", "box medium", "circle high" };
@@ -335,7 +336,7 @@ pub const Check = struct {
         for (idx, 0..) |si, j| {
             res[j] = measure(imgs[si]);
             const r = res[j];
-            std.debug.print("checks3d: dof check: {s}: far {d:.2} focus {d:.2} mid {d:.2} near {d:.2} (px, 10 to 90 percent); near profile {d:.3} to {d:.3}, largest step {d:.3}; sharp slab over a blurred wall: edge {d:.2}, wall {d:.3} to {d:.3} (1.0), slab {d:.3} to {d:.3} (0.1); blurred wall of 0.1: edge {d:.2}, wall {d:.4} to {d:.4} (0.1), slab {d:.3} to {d:.3} (1.0)\n", .{ names[j], r.far.w, r.focus.w, r.mid.w, r.near.w, r.near.lo, r.near.hi, r.near.step, r.a.edge.w, r.a.wall_lo, r.a.wall_hi, r.a.slab_lo, r.a.slab_hi, r.b.edge.w, r.b.wall_lo, r.b.wall_hi, r.b.slab_lo, r.b.slab_hi });
+            log.debug("checks3d: dof check: {s}: far {d:.2} focus {d:.2} mid {d:.2} near {d:.2} (px, 10 to 90 percent); near profile {d:.3} to {d:.3}, largest step {d:.3}; sharp slab over a blurred wall: edge {d:.2}, wall {d:.3} to {d:.3} (1.0), slab {d:.3} to {d:.3} (0.1); blurred wall of 0.1: edge {d:.2}, wall {d:.4} to {d:.4} (0.1), slab {d:.3} to {d:.3} (1.0)\n", .{ names[j], r.far.w, r.focus.w, r.mid.w, r.near.w, r.near.lo, r.near.hi, r.near.step, r.a.edge.w, r.a.wall_lo, r.a.wall_hi, r.a.slab_lo, r.a.slab_hi, r.b.edge.w, r.b.wall_lo, r.b.wall_hi, r.b.slab_lo, r.b.slab_hi });
         }
         for (idx, 0..) |_, j| {
             const r = res[j];
@@ -364,16 +365,16 @@ pub const Check = struct {
             wmin = @min(wmin, r.far.w);
             wmax = @max(wmax, r.far.w);
         }
-        std.debug.print("checks3d: dof check: far slab edge over every shape and quality: {d:.2} to {d:.2} px\n", .{ wmin, wmax });
+        log.debug("checks3d: dof check: far slab edge over every shape and quality: {d:.2} to {d:.2} px\n", .{ wmin, wmax });
         if (wmax > 1.35 * wmin) self.fail("the far slab's edge is {d:.2} to {d:.2} px wide over the shapes and qualities, wanted within x1.35", .{ wmin, wmax });
 
         // TAA, render scale, FSR2: the blur holds.
         const sc = measure(imgs[n_shots]);
-        std.debug.print("checks3d: dof check: render scale 0.5 (with TAA): far {d:.2} focus {d:.2} px\n", .{ sc.far.w, sc.focus.w });
+        log.debug("checks3d: dof check: render scale 0.5 (with TAA): far {d:.2} focus {d:.2} px\n", .{ sc.far.w, sc.focus.w });
         if (sc.far.w < 6) self.fail("with a render scale of 0.5 the slab at 20 m has an edge {d:.2} px wide, wanted at least 6", .{sc.far.w});
         {
             const fs = measure(imgs[n_shots + 1]);
-            std.debug.print("checks3d: dof check: FSR2 (balanced): far {d:.2} focus {d:.2} px\n", .{ fs.far.w, fs.focus.w });
+            log.debug("checks3d: dof check: FSR2 (balanced): far {d:.2} focus {d:.2} px\n", .{ fs.far.w, fs.focus.w });
             if (fs.far.w < 6) self.fail("with FSR2 the slab at 20 m has an edge {d:.2} px wide, wanted at least 6", .{fs.far.w});
         }
 
@@ -381,7 +382,7 @@ pub const Check = struct {
         var st: [n_series]SeriesStats = undefined;
         for (0..n_series) |s| st[s] = self.seriesStats(s) orelse return self.unreadable();
         const labels = [_][]const u8{ "no TAA, blur on", "no TAA, blur off", "firefly", "TAA, blur on", "TAA, blur off" };
-        for ([_]usize{ 0, 1, 3, 4 }) |s| std.debug.print("checks3d: dof check: series, {s}: largest 16 x 16 block step {d:.4}, second difference {d:.4} (linear)\n", .{ labels[s], st[s].step, st[s].second });
+        for ([_]usize{ 0, 1, 3, 4 }) |s| log.debug("checks3d: dof check: series, {s}: largest 16 x 16 block step {d:.4}, second difference {d:.4} (linear)\n", .{ labels[s], st[s].step, st[s].second });
         for ([_][2]usize{ .{ 0, 1 }, .{ 3, 4 } }) |p| {
             // The blur may add to what the motion does by itself, but not by much.
             if (st[p[0]].step > 1.25 * st[p[1]].step + 0.01) self.fail("{s}: a 16 x 16 block steps by {d:.4}, against {d:.4} without the blur (wanted at most x1.25 + 0.01)", .{ labels[p[0]], st[p[0]].step, st[p[1]].step });
@@ -390,15 +391,15 @@ pub const Check = struct {
         // What the blur adds to the same motion: the second difference of the difference of the two series.
         for ([_][2]usize{ .{ 0, 1 }, .{ 3, 4 } }) |p| {
             const added = diffSecond(p[0], p[1]) orelse return self.unreadable();
-            std.debug.print("checks3d: dof check: series, {s}: second difference of what the blur adds to the motion {d:.4}\n", .{ labels[p[0]], added });
+            log.debug("checks3d: dof check: series, {s}: second difference of what the blur adds to the motion {d:.4}\n", .{ labels[p[0]], added });
             if (added > max_added) self.fail("{s}: what the blur adds to the motion changes by {d:.4} between frames in a 16 x 16 block, wanted at most {d:.2}", .{ labels[p[0]], added, max_added });
         }
         const fire = st[@backingInt(Series.firefly)];
-        std.debug.print("checks3d: dof check: firefly (3 px, 20.0, 20 m, 0.37 px a frame): blurred peak {d:.4} to {d:.4} (x{d:.3}), energy {d:.3} to {d:.3} (x{d:.3})\n", .{ fire.peak_min, fire.peak_max, fire.peak_max / @max(fire.peak_min, 1e-9), fire.energy_min, fire.energy_max, fire.energy_max / @max(fire.energy_min, 1e-9) });
+        log.debug("checks3d: dof check: firefly (3 px, 20.0, 20 m, 0.37 px a frame): blurred peak {d:.4} to {d:.4} (x{d:.3}), energy {d:.3} to {d:.3} (x{d:.3})\n", .{ fire.peak_min, fire.peak_max, fire.peak_max / @max(fire.peak_min, 1e-9), fire.energy_min, fire.energy_max, fire.energy_max / @max(fire.energy_min, 1e-9) });
         if (fire.peak_max / @max(fire.peak_min, 1e-9) > 1.25) self.fail("the blurred peak of the firefly varies by x{d:.2} between frames, wanted at most x1.25", .{fire.peak_max / @max(fire.peak_min, 1e-9)});
         if (fire.energy_max / @max(fire.energy_min, 1e-9) > 1.25) self.fail("the blurred energy of the firefly varies by x{d:.2} between frames, wanted at most x1.25", .{fire.energy_max / @max(fire.energy_min, 1e-9)});
 
-        if (!self.failed) std.debug.print("checks3d: dof check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: dof check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

@@ -15,6 +15,7 @@
 //!   all three are in the picture.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
@@ -126,7 +127,7 @@ const Report = struct {
     failed: bool = false,
 
     fn is(r: *Report, what: []const u8, ok: bool, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("skel2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
+        log.result(ok, "skel2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
         if (!ok) r.failed = true;
     }
 };
@@ -138,7 +139,7 @@ const Shot = struct {
 
     fn load(path: [:0]const u8) ?Shot {
         const img = gfx.readImageFile(path) orelse {
-            std.debug.print("skel2d: FAIL cannot read {s}\n", .{path});
+            log.err("skel2d: FAIL cannot read {s}\n", .{path});
             return null;
         };
         return .{ .img = img, .kx = @as(f32, @floatFromInt(img.w)) / gfx.view_w, .ky = @as(f32, @floatFromInt(img.h)) / gfx.view_h };

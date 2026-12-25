@@ -9,6 +9,7 @@
 //! person camera, and one frame later the picture has none of the old view in it.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 const aa = @import("aa.zig");
 const taa = @import("taa.zig");
@@ -97,7 +98,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -141,7 +142,7 @@ pub const Check = struct {
         const peak_bil = peakStep(bil, roi);
         const peak_native = peakStep(native, roi);
         const hard = aa.Edges.find(still, roi);
-        std.debug.print("checks3d: fsr2 check: error against FSR2 at scale 1: {d:.2} levels with FSR2 at 0.5, {d:.2} with a bilinear resample; steepest edge step: {d:.1} against {d:.1} (scale 1: {d:.1}); {d} hard edge pixels in the block's region\n", .{ err_fsr2, err_bil, peak_fsr2, peak_bil, peak_native, hard.n });
+        log.debug("checks3d: fsr2 check: error against FSR2 at scale 1: {d:.2} levels with FSR2 at 0.5, {d:.2} with a bilinear resample; steepest edge step: {d:.1} against {d:.1} (scale 1: {d:.1}); {d} hard edge pixels in the block's region\n", .{ err_fsr2, err_bil, peak_fsr2, peak_bil, peak_native, hard.n });
         if (hard.n < 150) self.fail("only {d} hard edge pixels in the block's region, is the block in view?", .{hard.n});
         if (err_fsr2 > 0.85 * err_bil) self.fail("FSR2 at 0.5 is {d:.2} levels off the picture at scale 1, the bilinear resample {d:.2}: it should be clearly closer", .{ err_fsr2, err_bil });
         if (peak_fsr2 < 1.1 * peak_bil) self.fail("the steepest edge step of FSR2 at 0.5 is {d:.1}, of the bilinear resample {d:.1}: FSR2 should be sharper", .{ peak_fsr2, peak_bil });
@@ -154,7 +155,7 @@ pub const Check = struct {
         const present = taa.diff(taa.mean(far, left), taa.mean(ref, left));
         const trail = taa.diff(taa.mean(back, left), taa.mean(ref, left));
         const returned = taa.diff(taa.mean(back, home), taa.mean(ref, home));
-        std.debug.print("checks3d: fsr2 check: mover away shows {d:.1} levels of it at its place, {d:.1} after it left {d} frames ago; back home {d:.1} off\n", .{ present, trail, gone, returned });
+        log.debug("checks3d: fsr2 check: mover away shows {d:.1} levels of it at its place, {d:.1} after it left {d} frames ago; back home {d:.1} off\n", .{ present, trail, gone, returned });
         if (present < 25) self.fail("the mover is not at its far place in the shot (only {d:.1} levels of difference)", .{present});
         if (trail > 3) self.fail("{d:.1} levels of the mover are left {d} frames after it moved: a ghost", .{ trail, gone });
         if (returned > 6) self.fail("the mover is {d:.1} levels off at its own place {d} frames after it came back", .{ returned, gone });
@@ -163,11 +164,11 @@ pub const Check = struct {
         const to_late = meanAbs(cut, late);
         const to_old = meanAbs(cut, old);
         const views = meanAbs(old, late);
-        std.debug.print("checks3d: fsr2 check: after the cut the picture is {d:.2} levels from the settled new view and {d:.2} from the old one (the two views differ by {d:.2})\n", .{ to_late, to_old, views });
+        log.debug("checks3d: fsr2 check: after the cut the picture is {d:.2} levels from the settled new view and {d:.2} from the old one (the two views differ by {d:.2})\n", .{ to_late, to_old, views });
         if (views < 8) self.fail("the first person view does not differ from the orbit view ({d:.2} levels): nothing was cut", .{views});
         if (to_late > 0.1 * to_old) self.fail("{d:.2} levels from the settled new view against {d:.2} from the old one: the history of the old view was kept", .{ to_late, to_old });
 
-        if (!self.failed) std.debug.print("checks3d: fsr2 check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: fsr2 check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

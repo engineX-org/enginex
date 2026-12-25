@@ -68,7 +68,9 @@ zig build courier-check -- --headless --probe=jump_probe     # jump heights
 zig build courier-check -- --autopilot=full --seed=1 --lockstep --shots=/abs/dir
 ```
 
-A full autopilot run with seed 1 ends with `done code=0 time=84.0 deaths=0 hp=4`.
+A passing run prints nothing and exits 0; a failing one prints its log and the step that failed.
+With `--verbosity=debug`, a full autopilot run with seed 1 ends with
+`done code=0 time=84.0 deaths=0 hp=4`.
 
 ## Folder
 

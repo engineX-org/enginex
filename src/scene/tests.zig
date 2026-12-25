@@ -1,6 +1,7 @@
 //! Scene tests, all through the public API (`Registry`, `load`, `save`, `instantiate`). Names start
 //! with "scene:" so `zig build test-scene` can run just these.
 const std = @import("std");
+const log = @import("../log.zig");
 const stm = @import("sokol").time;
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
@@ -1266,7 +1267,7 @@ test "scene: loading 10000 entities, with the time printed" {
     const t2 = ms();
     try scene.save(&w, &prefabs, &out.writer, .{});
     const t3 = ms();
-    std.debug.print("scene: loaded {d} entities ({d} KiB of text) in {d:.2} ms (ZON parse alone {d:.2} ms), saved in {d:.2} ms ({s})\n", .{ n, bytes.len / 1024, t1 - t0, tp1 - tp0, t3 - t2, @tagName(@import("builtin").mode) });
+    log.debug("scene: loaded {d} entities ({d} KiB of text) in {d:.2} ms (ZON parse alone {d:.2} ms), saved in {d:.2} ms ({s})\n", .{ n, bytes.len / 1024, t1 - t0, tp1 - tp0, t3 - t2, @tagName(@import("builtin").mode) });
 }
 
 test "scene: loading 2000 instances of a five-entity prefab tree with a two-level variant chain" {
@@ -1319,7 +1320,7 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
     const t3 = ms();
     // The saved file loads to the same entities and saves to the same bytes.
     try expectRoundTrip(files.source(), out.written());
-    std.debug.print("scene: loaded {d} instances of a 5-entity tree ({d} entities, {d} KiB, 3-file variant chain) in {d:.2} ms, saved in {d:.2} ms ({s})\n", .{ n, n * 5, bytes.len / 1024, t1 - t0, t3 - t2, @tagName(@import("builtin").mode) });
+    log.debug("scene: loaded {d} instances of a 5-entity tree ({d} entities, {d} KiB, 3-file variant chain) in {d:.2} ms, saved in {d:.2} ms ({s})\n", .{ n, n * 5, bytes.len / 1024, t1 - t0, t3 - t2, @tagName(@import("builtin").mode) });
     try std.testing.expect(t1 - t0 < 4000);
 }
 
@@ -1936,10 +1937,14 @@ test "scene: Scenes loads scenes beside each other, unloads one, and changes to 
     try std.testing.expect(w.isAlive(b.find(1).?));
 
     // A scene that does not load changes nothing.
-    try std.testing.expectError(error.InvalidScene, scenes.change("scenes/broken.scene", .{}));
+    var broken: scene.Diag = .{};
+    try std.testing.expectError(error.InvalidScene, scenes.change("scenes/broken.scene", .{ .diag = &broken }));
+    try std.testing.expect(std.mem.indexOf(u8, broken.message(), "unknown component .Nope") != null);
     try std.testing.expectEqual(@as(usize, 1), scenes.count());
     try std.testing.expect(w.isAlive(b.find(1).?));
-    try std.testing.expectError(error.FileNotFound, scenes.change("scenes/missing.scene", .{}));
+    var missing: scene.Diag = .{};
+    try std.testing.expectError(error.FileNotFound, scenes.change("scenes/missing.scene", .{ .diag = &missing }));
+    try std.testing.expect(std.mem.indexOf(u8, missing.message(), "scene file not found") != null);
     try std.testing.expectEqual(@as(usize, 1), w.entityCount());
 
     // Change: the new scene is in, every other one is out.

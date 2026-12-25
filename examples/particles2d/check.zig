@@ -16,6 +16,7 @@
 //! - Repeatable: `--repeat` takes the burst again in a second process and it is the same file, byte for byte.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
@@ -95,12 +96,12 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("particles2d: FAIL " ++ fmt ++ "\n", args);
+        log.err("particles2d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
     fn ok(self: *Check, what: []const u8, good: bool, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("particles2d: {s} {s}: " ++ fmt ++ "\n", .{ if (good) "ok  " else "FAIL", what } ++ args);
+        log.result(good, "particles2d: {s} {s}: " ++ fmt ++ "\n", .{ if (good) "ok  " else "FAIL", what } ++ args);
         if (!good) self.failed = true;
     }
 
@@ -310,7 +311,7 @@ pub const Check = struct {
         self.evalCull();
         self.evalLit();
         self.evalSeries();
-        std.debug.print("particles2d: {s}\n", .{if (self.failed) "FAILED" else "all ok"});
+        log.result(!(self.failed), "particles2d: {s}\n", .{if (self.failed) "FAILED" else "all ok"});
         return if (self.failed) 1 else 0;
     }
 
@@ -415,7 +416,7 @@ pub const Check = struct {
                 }
                 if (bad) {
                     wrong += 1;
-                    std.debug.print("particles2d:      shot {d}, particle {d}: age {d:.3}, expected frame {d} ({d},{d},{d}), picture ({d:.0},{d:.0},{d:.0})\n", .{ k, i, age, frame, want[0], want[1], want[2], got[0], got[1], got[2] });
+                    log.debug("particles2d:      shot {d}, particle {d}: age {d:.3}, expected frame {d} ({d},{d},{d}), picture ({d:.0},{d:.0},{d:.0})\n", .{ k, i, age, frame, want[0], want[1], want[2], got[0], got[1], got[2] });
                 }
                 seen[frame] = true;
                 checked += 1;
@@ -483,7 +484,7 @@ pub const Check = struct {
 
     fn evalSeries(self: *Check) void {
         const steady = self.serie[1];
-        std.debug.print("particles2d: block step (16 x 16 mean, levels) between frames: steady {d:.2} (mean {d:.2}), start {d:.2} (frame {d}), move {d:.2} (frame {d}), stop {d:.2} (frame {d})\n", .{
+        log.debug("particles2d: block step (16 x 16 mean, levels) between frames: steady {d:.2} (mean {d:.2}), start {d:.2} (frame {d}), move {d:.2} (frame {d}), stop {d:.2} (frame {d})\n", .{
             steady.max_step,
             steady.sum_step / @as(f64, @floatFromInt(@max(steady.frames, 1))),
             self.serie[0].max_step,
@@ -493,7 +494,7 @@ pub const Check = struct {
             self.serie[3].max_step,
             self.serie[3].at,
         });
-        std.debug.print("particles2d: peak mean step over all blocks: steady {d:.3}, start {d:.3}, move {d:.3}, stop {d:.3}\n", .{ steady.peak_tv, self.serie[0].peak_tv, self.serie[2].peak_tv, self.serie[3].peak_tv });
+        log.debug("particles2d: peak mean step over all blocks: steady {d:.3}, start {d:.3}, move {d:.3}, stop {d:.3}\n", .{ steady.peak_tv, self.serie[0].peak_tv, self.serie[2].peak_tv, self.serie[3].peak_tv });
         if (steady.max_step < 0.5) self.fail("the steady fountain changes no block by more than {d:.2} levels: nothing to compare with", .{steady.max_step});
         const bound = steady.max_step * 1.3 + 1.0;
         const tv_bound = steady.peak_tv * 1.4 + 0.05;
@@ -506,7 +507,7 @@ pub const Check = struct {
         var outside: f32 = 0;
         for (self.serie) |s| outside = @max(outside, s.outside);
         self.ok("series bounds", outside <= 1.5, "the lit pixels of the series lie at most {d:.1} units outside the emitter's bounds", .{outside});
-        if (!self.failed) std.debug.print("particles2d: series ok\n", .{});
+        if (!self.failed) log.debug("particles2d: series ok\n", .{});
     }
 };
 

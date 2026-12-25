@@ -1,6 +1,7 @@
 //! Rendered check of skins with more than 64 joints: `checks3d --check=skin256 [--run=clamp]`, needs a window and a GPU.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -145,7 +146,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -238,7 +239,7 @@ pub const Check = struct {
         for (0..n_ent) |i| {
             const px = self.place(&self.rest_pal, i, bg);
             const hit = hits(imgs[1], bg, &px, 0, joints);
-            std.debug.print("checks3d: skin256 check rest: chain {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, joints });
+            log.debug("checks3d: skin256 check rest: chain {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, joints });
             if (hit < joints * 98 / 100) self.fail("rest: chain {d}: only {d} of {d} ring centres are on the ribbon", .{ i + 1, hit, joints });
         }
 
@@ -248,7 +249,7 @@ pub const Check = struct {
             const hit_low = hits(imgs[2], bg, &px, 0, old_limit);
             const hit_high = hits(imgs[2], bg, &px, old_limit, joints);
             const rest_px = self.place(&self.rest_pal, i, bg);
-            std.debug.print("checks3d: skin256 check curl: chain {d}: {d} of {d} ring centres of joints 0 to 63 and {d} of {d} of joints 64 to 255 are on the ribbon\n", .{ i + 1, hit_low, old_limit, hit_high, joints - old_limit });
+            log.debug("checks3d: skin256 check curl: chain {d}: {d} of {d} ring centres of joints 0 to 63 and {d} of {d} of joints 64 to 255 are on the ribbon\n", .{ i + 1, hit_low, old_limit, hit_high, joints - old_limit });
             if (hit_low < old_limit * 98 / 100) self.fail("curl: chain {d}: only {d} of {d} ring centres of joints 0 to 63 are on the ribbon", .{ i + 1, hit_low, old_limit });
             if (hit_high < (joints - old_limit) * 98 / 100) self.fail("curl: chain {d}: only {d} of {d} ring centres of joints 64 to 255 are on the ribbon", .{ i + 1, hit_high, joints - old_limit });
             for (probes) |j| {
@@ -271,7 +272,7 @@ pub const Check = struct {
                 apart += @intFromBool(@abs(cpx[j][0] - px[j][0]) + @abs(cpx[j][1] - px[j][1]) > 20);
                 empty += @intFromBool(!covered(imgs[2], bg, cpx[j][0], cpx[j][1]));
             }
-            if (i == 0) std.debug.print("checks3d: skin256 check curl: if the palette stopped at joint 63, {d} of {d} rings from joint 100 would be 20 pixels or more from where they are, and {d} of them would land on bare background\n", .{ apart, tested, empty });
+            if (i == 0) log.debug("checks3d: skin256 check curl: if the palette stopped at joint 63, {d} of {d} rings from joint 100 would be 20 pixels or more from where they are, and {d} of them would land on bare background\n", .{ apart, tested, empty });
             if (apart < tested * 9 / 10 and i % 2 == 0) self.fail("chain {d}: the check cannot tell a palette of 64 joints: only {d} of {d} rings would move", .{ i + 1, apart, tested });
             if (i % 2 == 0 and empty < tested * 8 / 10) self.fail("chain {d}: the shot has the ribbon where a palette of 64 joints would put the rings of joints 100 and up ({d} of {d} places are bare)", .{ i + 1, empty, tested });
         }
@@ -287,9 +288,9 @@ pub const Check = struct {
                 low_hits += hits(imgs[3], bg, &px, 0, old_limit);
                 high_hits += hits(imgs[3], bg, &px, old_limit, joints);
             }
-            std.debug.print("checks3d: skin256 check reload: after reloading pbr.glsl the ribbons cover {d} pixels (before {d}), {d} of {d} ring centres of joints 0 to 63 and {d} of {d} of joints 64 to 255 are on them\n", .{ mask, curl_mask, low_hits, n_ent * old_limit, high_hits, n_ent * (joints - old_limit) });
+            log.debug("checks3d: skin256 check reload: after reloading pbr.glsl the ribbons cover {d} pixels (before {d}), {d} of {d} ring centres of joints 0 to 63 and {d} of {d} of joints 64 to 255 are on them\n", .{ mask, curl_mask, low_hits, n_ent * old_limit, high_hits, n_ent * (joints - old_limit) });
             const changed = changedPixels(imgs[2], imgs[3]);
-            std.debug.print("checks3d: skin256 check reload: {d} pixels differ from the shot before the reload\n", .{changed});
+            log.debug("checks3d: skin256 check reload: {d} pixels differ from the shot before the reload\n", .{changed});
             if (changed * 500 > curl_mask) self.fail("after the hot reload of pbr.glsl {d} pixels differ from the shot before it ({d} are the ribbons')", .{ changed, curl_mask });
             if (low_hits < n_ent * old_limit * 98 / 100 or high_hits < n_ent * (joints - old_limit) * 98 / 100) self.fail("after the hot reload of pbr.glsl the rings are not where the palette puts them", .{});
         }
@@ -310,7 +311,7 @@ pub const Check = struct {
                     if (luma(imgs[4], p[0], p[1]) < 0.85 * luma(imgs[2], p[0], p[1])) dark += 1;
                 }
             }
-            std.debug.print("checks3d: skin256 check shadow: the ground is darker with the sun's shadows on at {d} of {d} places where a ring above joint 63 shades it\n", .{ dark, tested });
+            log.debug("checks3d: skin256 check shadow: the ground is darker with the sun's shadows on at {d} of {d} places where a ring above joint 63 shades it\n", .{ dark, tested });
             if (tested < 60) self.fail("shadow: only {d} places to test", .{tested});
             if (dark * 10 < tested * 8) self.fail("shadow: only {d} of {d} places under a ring above joint 63 are darker with shadows on", .{ dark, tested });
         }
@@ -327,7 +328,7 @@ pub const Check = struct {
                     if (@abs(@as(i32, imgs[5].px[o]) - 128) > 10 or @abs(@as(i32, imgs[5].px[o + 1]) - 128) > 10) still_bad += 1;
                 }
             }
-            std.debug.print("checks3d: skin256 check velocity: {d} of {d} ring centres of joints 64 to 255 of still chains show motion\n", .{ still_bad, still_n });
+            log.debug("checks3d: skin256 check velocity: {d} of {d} ring centres of joints 64 to 255 of still chains show motion\n", .{ still_bad, still_n });
             if (still_bad * 50 > still_n) self.fail("velocity: {d} of {d} ring centres of still chains show motion", .{ still_bad, still_n });
 
             var moving: u32 = 0;
@@ -356,13 +357,13 @@ pub const Check = struct {
                     if (ok_x and ok_y) agree += 1;
                 }
             }
-            std.debug.print("checks3d: skin256 check velocity: {d} ring centres of the playing chains move 1 pixel or more in a frame, the velocity view has their direction at {d} of them; {d} of {d} ring centres of the paused chains show motion\n", .{ moving, agree, other_bad, other_n });
+            log.debug("checks3d: skin256 check velocity: {d} ring centres of the playing chains move 1 pixel or more in a frame, the velocity view has their direction at {d} of them; {d} of {d} ring centres of the paused chains show motion\n", .{ moving, agree, other_bad, other_n });
             if (moving < 100) self.fail("velocity: only {d} ring centres move in the frame", .{moving});
             if (agree * 10 < moving * 9) self.fail("velocity: the view has the direction of the motion at only {d} of {d} ring centres", .{ agree, moving });
             if (other_bad * 50 > other_n) self.fail("velocity: {d} of {d} ring centres of the paused chains show motion", .{ other_bad, other_n });
         }
 
-        if (!self.failed) std.debug.print("checks3d: skin256 check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: skin256 check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };

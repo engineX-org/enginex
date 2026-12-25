@@ -21,6 +21,7 @@
 //!   within `still_bound_screen_widths`, in fractions of the screen).
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 const taa = @import("taa.zig");
 
@@ -193,7 +194,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -254,8 +255,8 @@ pub const Check = struct {
                 }
             }
         }
-        std.debug.print("checks3d: taa motion check: masked leaf walking at 18 px a frame, arrived: {d} pixels differ from the settled picture by more than {d} levels (the leaf covers {d})\n", .{ smear, smear_channel_levels, leaf_px });
-        std.debug.print("checks3d: taa motion check: largest 16 x 16 block step between frames: {d:.2} levels during the walk, {d:.2} at rest (more than 8 frames after it stopped)\n", .{ walk_step, rest_step });
+        log.debug("checks3d: taa motion check: masked leaf walking at 18 px a frame, arrived: {d} pixels differ from the settled picture by more than {d} levels (the leaf covers {d})\n", .{ smear, smear_channel_levels, leaf_px });
+        log.debug("checks3d: taa motion check: largest 16 x 16 block step between frames: {d:.2} levels during the walk, {d:.2} at rest (more than 8 frames after it stopped)\n", .{ walk_step, rest_step });
         if (leaf_px < 8000) self.fail("only {d} pixels of the leaf in the reference, is it in view?", .{leaf_px});
         if (smear > smear_bound) self.fail("{d} pixels of the walking leaf are off by more than {d} levels, wanted at most {d}", .{ smear, smear_channel_levels, smear_bound });
         if (rest_step > rest_step_bound_levels) self.fail("a 16 x 16 block of the resting leaf's picture flickers by {d:.2} levels, wanted at most {d:.1}", .{ rest_step, rest_step_bound_levels });
@@ -267,7 +268,7 @@ pub const Check = struct {
         self.pose(ref, vp, vel_st_png, col_st_png, cube_b, "cube");
         self.pose(ref, vp, vel_lf_png, col_lf_png, leaf_spot, "masked skinned leaf");
         if (!self.index_ok) self.fail("the world did not give the new model the index of the one it destroyed: the check proves nothing", .{});
-        if (!self.failed) std.debug.print("checks3d: taa motion check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: taa motion check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -288,7 +289,7 @@ pub const Check = struct {
                 if (d >= 4) moving += 1;
             }
         }
-        std.debug.print("checks3d: taa motion check: the masked skinned leaf swaying: {d} pixels of its region move in the velocity view (at least {d} wanted)\n", .{ moving, sway_pixels });
+        log.debug("checks3d: taa motion check: the masked skinned leaf swaying: {d} pixels of its region move in the velocity view (at least {d} wanted)\n", .{ moving, sway_pixels });
         if (moving < sway_pixels) self.fail("only {d} pixels of the swaying masked skinned leaf show motion in the velocity view, wanted at least {d}", .{ moving, sway_pixels });
     }
 
@@ -296,7 +297,7 @@ pub const Check = struct {
         const one = self.swayMotion(ref, vp, sway1_png) orelse return;
         const two = self.swayMotion(ref, vp, sway2_png) orelse return;
         const ratio = if (one > 0) two / one else 0;
-        std.debug.print("checks3d: taa motion check: the swaying skinned leaf, summed motion in the velocity view: {d:.0} with one tick per frame, {d:.0} with two, ratio {d:.2} (wanted {d:.1} to {d:.1})\n", .{ one, two, ratio, ticks_ratio_bounds[0], ticks_ratio_bounds[1] });
+        log.debug("checks3d: taa motion check: the swaying skinned leaf, summed motion in the velocity view: {d:.0} with one tick per frame, {d:.0} with two, ratio {d:.2} (wanted {d:.1} to {d:.1})\n", .{ one, two, ratio, ticks_ratio_bounds[0], ticks_ratio_bounds[1] });
         if (one < 1) return self.fail("the swaying skinned leaf shows no motion with one tick per frame", .{});
         if (ratio < ticks_ratio_bounds[0] or ratio > ticks_ratio_bounds[1]) self.fail("with two ticks per frame the motion of the swaying skinned leaf is {d:.2} times the motion with one, wanted {d:.1} to {d:.1}", .{ ratio, ticks_ratio_bounds[0], ticks_ratio_bounds[1] });
     }
@@ -341,7 +342,7 @@ pub const Check = struct {
                 if (vel.px[(uy * vel.w + ux) * 4 + 1] >= 150) up += 1;
             }
         }
-        std.debug.print("checks3d: taa motion check: the blended leaf rising: {d} pixels of its region move up in the velocity view (at least {d} wanted)\n", .{ up, rise_pixels });
+        log.debug("checks3d: taa motion check: the blended leaf rising: {d} pixels of its region move up in the velocity view (at least {d} wanted)\n", .{ up, rise_pixels });
         if (up < rise_pixels) self.fail("only {d} pixels of the rising blended leaf show motion in the velocity view, wanted at least {d}", .{ up, rise_pixels });
     }
 
@@ -366,7 +367,7 @@ pub const Check = struct {
                 if (differs(col, ref, ux, uy, 40)) seen += 1;
             }
         }
-        std.debug.print("checks3d: taa motion check: the {s} that took the index of a destroyed one: largest motion of its pixels in its first frame {d:.4} of the screen (bound {d:.4}); {d} pixels of it in the picture\n", .{ what, worst, still_bound_screen_widths, seen });
+        log.debug("checks3d: taa motion check: the {s} that took the index of a destroyed one: largest motion of its pixels in its first frame {d:.4} of the screen (bound {d:.4}); {d} pixels of it in the picture\n", .{ what, worst, still_bound_screen_widths, seen });
         if (seen < 1500) self.fail("the {s} shows on only {d} pixels, is it in view?", .{ what, seen });
         if (worst > still_bound_screen_widths) self.fail("the {s} moves by {d:.4} of the screen in its first frame, wanted at most {d:.4}: it took the pose of the one that had its index", .{ what, worst, still_bound_screen_widths });
     }

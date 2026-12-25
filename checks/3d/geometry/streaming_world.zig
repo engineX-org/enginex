@@ -44,7 +44,7 @@ pub fn populate(world: *e.ecs.World) void {
     var radius: [models.len]f32 = undefined;
     for (models, 0..) |path, i| {
         radius[i] = 4;
-        if (render3d.model.Model.load(e.fileio.alloc, path)) |md| {
+        if (render3d.model.Model.load(e.fileio.alloc, path, .{})) |md| {
             var m = md;
             radius[i] = m.bounds.extents().length();
             m.deinit();

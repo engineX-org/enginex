@@ -10,6 +10,7 @@
 //!   the pixels of those edges change, and turning them off brings back the first bytes.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
@@ -43,7 +44,7 @@ pub fn drive(frame: u32) ?u8 {
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) void {
-    std.debug.print("mesh2d: aa-add FAIL " ++ fmt ++ "\n", args);
+    log.err("mesh2d: aa-add FAIL " ++ fmt ++ "\n", args);
     failed = true;
 }
 
@@ -140,12 +141,12 @@ fn evaluate() u8 {
     const o = differing(before, off);
     const f = edgeShare(before, fxaa);
     const s = edgeShare(before, smaa);
-    std.debug.print("mesh2d: aa-add {d} hard edge pixels; pixels that differ from the first shot: after adding {d} (largest step {d}), both off again {d}; edge pixels changed with FXAA on {d} ({d:.2}), with SMAA on {d} ({d:.2})\n", .{ f.edges, a.n, a.max, o.n, f.changed, f.share(), s.changed, s.share() });
+    log.debug("mesh2d: aa-add {d} hard edge pixels; pixels that differ from the first shot: after adding {d} (largest step {d}), both off again {d}; edge pixels changed with FXAA on {d} ({d:.2}), with SMAA on {d} ({d:.2})\n", .{ f.edges, a.n, a.max, o.n, f.changed, f.share(), s.changed, s.share() });
     if (a.n != 0) fail("adding the passes changed {d} pixels, wanted none", .{a.n});
     if (f.edges < 2000) fail("only {d} hard edge pixels in the first shot, wanted at least 2000", .{f.edges});
     if (f.share() < min_share) fail("FXAA on changed {d:.2} of the edge pixels, wanted at least {d:.2}", .{ f.share(), min_share });
     if (s.share() < min_share) fail("SMAA on changed {d:.2} of the edge pixels, wanted at least {d:.2}", .{ s.share(), min_share });
     if (o.n != 0) fail("switching both off again left {d} pixels different from the first shot, wanted none", .{o.n});
-    std.debug.print("mesh2d: aa-add {s}\n", .{if (failed) "FAILED" else "all ok"});
+    log.result(!(failed), "mesh2d: aa-add {s}\n", .{if (failed) "FAILED" else "all ok"});
     return if (failed) 1 else 0;
 }

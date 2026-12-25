@@ -22,6 +22,7 @@
 //!
 //! Colours (`modulate`) are sRGB as written, like everywhere else.
 const std = @import("std");
+const log = @import("../log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const c = @import("cdeps");
@@ -208,12 +209,12 @@ pub fn layerOf(path: []const u8) i32 {
     if (path.len == 0) return -1;
     for (layers.items, 0..) |l, i| if (std.mem.eql(u8, l.path, path)) return if (l.mips.len > 0) @intCast(i) else -1;
     if (layers.items.len >= max_layers) {
-        if (!warned_full) std.debug.print("render3d: more than {d} decal textures, the rest are not used\n", .{max_layers});
+        if (!warned_full) log.warn("render3d: more than {d} decal textures, the rest are not used\n", .{max_layers});
         warned_full = true;
         return -1;
     }
     const mips = decodeFile(path) orelse blk: {
-        std.debug.print("render3d: missing or unreadable decal texture {s}\n", .{path});
+        log.err("render3d: missing or unreadable decal texture {s}\n", .{path});
         break :blk &.{};
     };
     layers.append(gpa, .{ .path = gpa.dupe(u8, path) catch @panic("oom"), .mips = mips }) catch @panic("oom");
@@ -227,7 +228,7 @@ pub fn available() bool {
     if (gfx.headless) return false;
     const lim = sg.queryLimits();
     supported = lim.max_image_array_layers >= 1 and lim.max_image_size_array >= 16;
-    if (!supported.?) std.debug.print("gfx: warning: this device has no texture arrays, decals are not drawn\n", .{});
+    if (!supported.?) log.warn("gfx: warning: this device has no texture arrays, decals are not drawn\n", .{});
     return supported.?;
 }
 

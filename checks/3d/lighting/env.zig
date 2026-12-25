@@ -8,6 +8,7 @@
 //! (which channel dominates), so they hold across the tonemap and the backends.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -43,7 +44,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -71,10 +72,10 @@ pub const Check = struct {
         const floor_off = rgb(off, floor_at);
         const sky_on = rgb(on, sky_at);
         const sky_off = rgb(off, sky_at);
-        std.debug.print("checks3d: env check: plate facing the zenith on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ up_on[0], up_on[1], up_on[2], up_off[0], up_off[1], up_off[2] });
-        std.debug.print("checks3d: env check: plate facing the ground on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ down_on[0], down_on[1], down_on[2], down_off[0], down_off[1], down_off[2] });
-        std.debug.print("checks3d: env check: floor on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ floor_on[0], floor_on[1], floor_on[2], floor_off[0], floor_off[1], floor_off[2] });
-        std.debug.print("checks3d: env check: sky on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ sky_on[0], sky_on[1], sky_on[2], sky_off[0], sky_off[1], sky_off[2] });
+        log.debug("checks3d: env check: plate facing the zenith on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ up_on[0], up_on[1], up_on[2], up_off[0], up_off[1], up_off[2] });
+        log.debug("checks3d: env check: plate facing the ground on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ down_on[0], down_on[1], down_on[2], down_off[0], down_off[1], down_off[2] });
+        log.debug("checks3d: env check: floor on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ floor_on[0], floor_on[1], floor_on[2], floor_off[0], floor_off[1], floor_off[2] });
+        log.debug("checks3d: env check: sky on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ sky_on[0], sky_on[1], sky_on[2], sky_off[0], sky_off[1], sky_off[2] });
 
         // A smooth metal plate shows the sky colour it faces, and not without the environment.
         if (!(up_on[0] > 80 and up_on[0] > 2 * (up_on[1] + up_on[2]))) self.fail("the plate that faces the zenith is not red with the environment on", .{});
@@ -87,7 +88,7 @@ pub const Check = struct {
         // The sky replaces the clear colour.
         if (!(sky_on[0] > 100 and sky_on[0] > 2 * (sky_on[1] + sky_on[2]))) self.fail("the top of the picture does not show the red sky", .{});
         if (sky_off[0] > 2 * (sky_off[1] + sky_off[2])) self.fail("the top of the picture is red with the environment off", .{});
-        if (!self.failed) std.debug.print("checks3d: env check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: env check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

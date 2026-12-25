@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -38,7 +39,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -49,7 +50,7 @@ pub const Check = struct {
         defer zen.deinit();
         self.checkSun(sun);
         self.checkZenith(zen);
-        if (!self.failed) std.debug.print("checks3d: sky shape check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: sky shape check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -76,7 +77,7 @@ pub const Check = struct {
         }
         const centre = lum.items[radius * 2];
         const limb = lum.items[radius * 2 + radius * 95 / 100];
-        std.debug.print("checks3d: sky shape: sun disc radius {d} px, centre luma {d:.1}, 95 % luma {d:.1}, longest white run {d}\n", .{ radius, centre, limb, longest });
+        log.debug("checks3d: sky shape: sun disc radius {d} px, centre luma {d:.1}, 95 % luma {d:.1}, longest white run {d}\n", .{ radius, centre, limb, longest });
         if (longest > max_white_run) self.fail("the sun disc has a run of {d} white pixels (at most {d})", .{ longest, max_white_run });
         var i: usize = radius * 2;
         while (i < radius * 2 + radius * 95 / 100) : (i += 1) {
@@ -93,7 +94,7 @@ pub const Check = struct {
         const ref_px = f * @tan(std.math.degreesToRadians(@as(f32, ring_deg)));
         const pole = ringSpread(img, pole_ring_px);
         const ref = ringSpread(img, ref_px);
-        std.debug.print("checks3d: sky shape: zenith ring spread {d:.1} at {d} px, {d:.1} at {d:.0} px ({d} degrees)\n", .{ pole, pole_ring_px, ref, ref_px, ring_deg });
+        log.debug("checks3d: sky shape: zenith ring spread {d:.1} at {d} px, {d:.1} at {d:.0} px ({d} degrees)\n", .{ pole, pole_ring_px, ref, ref_px, ring_deg });
         if (ref < 40) self.fail("the stripes do not show {d} degrees from the zenith (spread {d:.1})", .{ ring_deg, ref });
         if (pole > max_pole_ratio * ref) self.fail("the sky pinches at the zenith: the ring {d} px from it has spread {d:.1}, the reference ring {d:.1} (at most {d:.0} %)", .{ pole_ring_px, pole, ref, max_pole_ratio * 100 });
     }

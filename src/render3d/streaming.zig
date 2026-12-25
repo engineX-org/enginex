@@ -27,6 +27,7 @@
 //!
 //! Models that something else loaded (`assets.load`, a collider) stay where they are and are not counted.
 const std = @import("std");
+const log = @import("../log.zig");
 const builtin = @import("builtin");
 const sokol = @import("sokol");
 const clock = @import("../clock.zig");
@@ -192,6 +193,7 @@ const Job = struct {
     next_image: u32 = 0,
     staged: usize = 0,
     ns: u64 = 0,
+    diag: assets.ModelDiag = .{},
     done: std.atomic.Value(u32) = .init(0),
 };
 
@@ -355,7 +357,7 @@ fn jobFn(ctx: *anyopaque, _: u32, _: u32) void {
     const t0 = stm.now();
     switch (j.kind) {
         .load => {
-            j.asset = assets.stage(j.entry.path, j.cap);
+            j.asset = assets.stage(j.entry.path, j.cap, &j.diag);
             if (j.asset) |a| j.staged = assets.stagedBytes(a);
         },
         .upgrade => {
@@ -421,7 +423,7 @@ fn freeJob(j: *Job) void {
 fn finishLoad(j: *Job, spent: *usize) bool {
     const e = j.entry;
     const a = j.asset orelse {
-        std.debug.print("render3d: streaming: cannot load model '{s}'\n", .{e.path});
+        log.err("render3d: streaming: cannot load model '{s}': {s}\n", .{ e.path, std.mem.trimEnd(u8, j.diag.message(), "\n") });
         e.phase = .failed;
         stats.failed += 1;
         return true;
@@ -736,7 +738,7 @@ test "streaming: models load in the background, unload behind the camera and sta
         // Everything within the load radius is there, nothing beyond the unload radius is held.
         try expectNear(&w, &ents, x, 150, 200);
     }
-    std.debug.print("streaming test: {d} loads, {d} unloads, at most {d} loaded, peak {d} bytes of {d}\n", .{ stats.loads, stats.unloads, most, stats.peak_bytes, budgetBytes() });
+    log.debug("streaming test: {d} loads, {d} unloads, at most {d} loaded, peak {d} bytes of {d}\n", .{ stats.loads, stats.unloads, most, stats.peak_bytes, budgetBytes() });
     try testing.expectEqual(@as(u32, 0), stats.starved);
     try testing.expect(stats.unloads >= 6);
     try testing.expect(stats.loads >= 10);

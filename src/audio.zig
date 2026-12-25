@@ -9,6 +9,7 @@
 //!
 //! A scene starts a sound from an `AudioSource` component; `install` adds its system to a world.
 const std = @import("std");
+const log = @import("log.zig");
 const sokol = @import("sokol");
 const saudio = sokol.audio;
 const c = @import("cdeps");
@@ -491,7 +492,7 @@ var source_cache: SourceCache = .{};
 fn cachedSound(path: []const u8) ?*Sound {
     if (source_cache.sounds.get(path)) |hit| return hit;
     const found = loadWav(path);
-    if (found == null) std.debug.print("audio: cannot load the sound {s}\n", .{path});
+    if (found == null) log.err("audio: cannot load the sound {s}\n", .{path});
     source_cache.sounds.put(alloc, alloc.dupe(u8, path) catch return found, found) catch {};
     return found;
 }
@@ -499,7 +500,7 @@ fn cachedSound(path: []const u8) ?*Sound {
 fn cachedStream(path: []const u8) ?*StreamData {
     if (source_cache.streams.get(path)) |hit| return hit;
     const found = loadStream(path);
-    if (found == null) std.debug.print("audio: cannot load the stream {s}\n", .{path});
+    if (found == null) log.err("audio: cannot load the stream {s}\n", .{path});
     source_cache.streams.put(alloc, alloc.dupe(u8, path) catch return found, found) catch {};
     return found;
 }

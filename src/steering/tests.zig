@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const det = @import("../det.zig");
@@ -82,7 +83,7 @@ fn crossing(workers: u32, at: Vec2) !Report {
 
 test "steering: two groups cross a corridor, keep their distance and all arrive" {
     const r = try crossing(0, .{});
-    std.debug.print("steering: crossing min_gap={d:.4} arrived={d}/16 last_moving={d}\n", .{ r.min_gap, r.arrived, r.last_moving });
+    log.debug("steering: crossing min_gap={d:.4} arrived={d}/16 last_moving={d}\n", .{ r.min_gap, r.arrived, r.last_moving });
     try std.testing.expect(r.min_gap >= -0.02);
     try std.testing.expectEqual(@as(u32, 16), r.arrived);
 }
@@ -112,7 +113,7 @@ test "steering: the state is the same for 0 and 4 workers and for two runs, and 
     const b = try crossing(0, .{});
     const c = try crossing(4, .{});
     const d = try crossing(9, .{});
-    std.debug.print("steering: crossing state hash 0x{x:0>16}\n", .{a.hash});
+    log.debug("steering: crossing state hash 0x{x:0>16}\n", .{a.hash});
     try std.testing.expectEqual(a.hash, b.hash);
     try std.testing.expectEqual(a.hash, c.hash);
     try std.testing.expectEqual(a.hash, d.hash);
@@ -190,7 +191,7 @@ test "steering: head-on pairs, even exactly on one line, pass each other and arr
     for ([_]f32{ 0, 0.001, 0.2 }) |offset| {
         for ([_]f32{ 1.5, 3, 6 }) |speed| {
             const r = try headOn(0, offset, speed);
-            std.debug.print("steering: head-on offset={d} speed={d} min_gap={d:.3} arrived={d}/2 last_moving={d}\n", .{ offset, speed, r.min_gap, r.arrived, r.last_moving });
+            log.debug("steering: head-on offset={d} speed={d} min_gap={d:.3} arrived={d}/2 last_moving={d}\n", .{ offset, speed, r.min_gap, r.arrived, r.last_moving });
             try std.testing.expectEqual(@as(u32, 2), r.arrived);
             try std.testing.expect(r.min_gap >= -0.02);
         }
@@ -224,7 +225,7 @@ test "steering: an agent with more priority is deflected less than the one it me
         light_dev = @max(light_dev, @abs(pl.y));
         min_gap = @min(min_gap, ph.dist(pl) - 1.0);
     }
-    std.debug.print("steering: priority 20 vs 1 deviation heavy={d:.3} light={d:.3} min_gap={d:.3}\n", .{ heavy_dev, light_dev, min_gap });
+    log.debug("steering: priority 20 vs 1 deviation heavy={d:.3} light={d:.3} min_gap={d:.3}\n", .{ heavy_dev, light_dev, min_gap });
     try std.testing.expect(heavy_dev * 4 < light_dev);
     try std.testing.expect(min_gap >= -0.02);
     try std.testing.expect(w.get(SteerGoal, heavy).?.arrived() and w.get(SteerGoal, light).?.arrived());
@@ -352,7 +353,7 @@ fn dense(workers: u32, per_group: u32, spacing: f32, extra: SteerAgent) !Report 
 
 test "steering: a dense crowd of 80 agents in 20 lanes crosses and every agent arrives" {
     const r = try dense(0, 40, 36, .{ .max_acceleration = 500, .max_neighbors = 16, .time_horizon = 2 });
-    std.debug.print("steering: dense crowd min_gap={d:.3} arrived={d}/80\n", .{ r.min_gap, r.arrived });
+    log.debug("steering: dense crowd min_gap={d:.3} arrived={d}/80\n", .{ r.min_gap, r.arrived });
     try std.testing.expectEqual(@as(u32, 80), r.arrived);
     try std.testing.expect(r.min_gap >= -0.18);
 }
@@ -425,7 +426,7 @@ const corner_starts = [_]Vec2{
 
 test "steering: six agents that arrive late at a target held by the others settle too" {
     const r = try converge(0, &corner_starts, corner_target, 28, 4);
-    std.debug.print("steering: six on one target min_gap={d:.3} arrived={d}/6 last_moving={d}\n", .{ r.min_gap, r.arrived, r.last_moving });
+    log.debug("steering: six on one target min_gap={d:.3} arrived={d}/6 last_moving={d}\n", .{ r.min_gap, r.arrived, r.last_moving });
     try std.testing.expectEqual(@as(u32, 6), r.arrived);
     try std.testing.expect(r.last_moving < 1200);
     try std.testing.expect(r.min_gap >= -0.2);
@@ -444,7 +445,7 @@ test "steering: a crowd of 20 on one target that holds fewer settles, and 0 and 
     const starts = ring(20);
     const a = try converge(0, &starts, corner_target, 28, 4);
     const b = try converge(4, &starts, corner_target, 28, 4);
-    std.debug.print("steering: crowd of 20 on one target min_gap={d:.3} arrived={d}/20 last_moving={d} hash 0x{x:0>16}\n", .{ a.min_gap, a.arrived, a.last_moving, a.hash });
+    log.debug("steering: crowd of 20 on one target min_gap={d:.3} arrived={d}/20 last_moving={d} hash 0x{x:0>16}\n", .{ a.min_gap, a.arrived, a.last_moving, a.hash });
     try std.testing.expectEqual(@as(u32, 20), a.arrived);
     try std.testing.expect(a.last_moving < 1200);
     try std.testing.expect(a.min_gap >= -0.2);
@@ -458,7 +459,7 @@ test "steering: a shorter queue_after settles the six agents sooner and a longer
     const quick = try converge(0, &corner_starts, corner_target, 28, 1);
     const normal = try converge(0, &corner_starts, corner_target, 28, 4);
     const slow = try converge(0, &corner_starts, corner_target, 28, 8);
-    std.debug.print("steering: settled at tick quick={d} normal={d} slow={d} arrived {d} {d} {d}\n", .{ quick.last_moving, normal.last_moving, slow.last_moving, quick.arrived, normal.arrived, slow.arrived });
+    log.debug("steering: settled at tick quick={d} normal={d} slow={d} arrived {d} {d} {d}\n", .{ quick.last_moving, normal.last_moving, slow.last_moving, quick.arrived, normal.arrived, slow.arrived });
     try std.testing.expectEqual(@as(u32, 6), quick.arrived);
     try std.testing.expectEqual(@as(u32, 6), slow.arrived);
     try std.testing.expect(quick.last_moving < normal.last_moving);

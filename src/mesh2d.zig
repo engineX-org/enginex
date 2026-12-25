@@ -905,6 +905,9 @@ test "mesh2d: an opaque image is a rectangle and an empty one has no mesh" {
 }
 
 test "mesh2d: a Mesh2D loads from a scene file, saves back the same text and draws its triangles" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
     const scene = @import("scene/scene.zig");
     const text =
         \\.{

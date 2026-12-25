@@ -27,4 +27,4 @@ if [ "$status" -eq 0 ]; then
 fi
 grep -q "src/$graph.zon:" init-graph.log || { cat init-graph.log >&2; echo "init-graph: the error does not name src/$graph.zon" >&2; exit 1; }
 rm init-graph.log
-echo "init-graph: $graph ok"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "init-graph: $graph ok"; fi

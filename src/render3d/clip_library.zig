@@ -31,6 +31,7 @@
 //! renderer calls it once a second while `gfx.hot_reload` is on. Animators playing a clip of a changed library
 //! keep their place by clip name.
 const std = @import("std");
+const log = @import("../log.zig");
 const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
 const model_mod = @import("model.zig");
@@ -62,7 +63,20 @@ var message_buf: [400]u8 = undefined;
 var message_len: usize = 0;
 
 fn note(comptime fmt: []const u8, args: anytype) void {
-    std.debug.print("clip library: " ++ fmt, args);
+    record(fmt, args);
+}
+
+fn warning(comptime fmt: []const u8, args: anytype) void {
+    log.warn("clip library: " ++ fmt, args);
+    record(fmt, args);
+}
+
+fn information(comptime fmt: []const u8, args: anytype) void {
+    log.info("clip library: " ++ fmt, args);
+    record(fmt, args);
+}
+
+fn record(comptime fmt: []const u8, args: anytype) void {
     const text = std.fmt.bufPrint(&message_buf, fmt, args) catch message_buf[0..];
     message_len = text.len;
     stats.notes += 1;
@@ -563,9 +577,9 @@ fn retargetInto(l: *Library, md: *const Model, b: *Bake, forced: bool) model_mod
     stats.retargets += 1;
     b.clips = done.clips;
     b.failed = false;
-    std.debug.print("clip library: {s} retargeted for {s}: {d} bone roles shared ({s} to {s}), hips scale {d:.3}\n", .{ l.path, md.path, info.shared, @tagName(info.src_scheme), @tagName(info.tgt_scheme), info.ratio });
+    log.info("clip library: {s} retargeted for {s}: {d} bone roles shared ({s} to {s}), hips scale {d:.3}\n", .{ l.path, md.path, info.shared, @tagName(info.src_scheme), @tagName(info.tgt_scheme), info.ratio });
     for ([_]struct { []const hum.Issue, []const u8 }{ .{ info.src_issues, l.path }, .{ info.tgt_issues, md.path } }) |set| for (set[0]) |is| {
-        note("{s}: bone map: {s} '{s}' for {s}\n", .{ set[1], @tagName(is.kind), is.joint(), is.role.name() });
+        warning("{s}: bone map: {s} '{s}' for {s}\n", .{ set[1], @tagName(is.kind), is.joint(), is.role.name() });
     };
     return null;
 }
@@ -672,7 +686,7 @@ fn warnDropped(lib: []const u8, model: []const u8, b: *const Bake) void {
         const piece = std.fmt.bufPrint(buf[len..], " and {d} more", .{more}) catch "";
         len += piece.len;
     }
-    note("{s}: the channels of the joints {s} are dropped, {s} has no joint of that name\n", .{ lib, buf[0..len], model });
+    warning("{s}: the channels of the joints {s} are dropped, {s} has no joint of that name\n", .{ lib, buf[0..len], model });
 }
 
 /// The clips `md` plays with `list` as its libraries: its own, then the clips of each library. Null when the
@@ -703,7 +717,7 @@ pub fn resolve(md: *const Model, list: []const []const u8) ?*const Set {
                 break;
             };
             if (holder) |h| {
-                note("clip '{s}' of {s} is hidden by the one of {s}, which comes first\n", .{ bc.name, path, h });
+                information("clip '{s}' of {s} is hidden by the one of {s}, which comes first\n", .{ bc.name, path, h });
                 continue;
             }
             var cl = bc;
@@ -711,7 +725,7 @@ pub fn resolve(md: *const Model, list: []const []const u8) ?*const Set {
                 if (morphFits(l, md, t)) {
                     cl.morph = t;
                 } else {
-                    note("clip '{s}' of {s}: its weights channel has {d} targets and does not fit the morph targets of {s}, so it is dropped\n", .{ bc.name, path, t.targets, md.path });
+                    warning("clip '{s}' of {s}: its weights channel has {d} targets and does not fit the morph targets of {s}, so it is dropped\n", .{ bc.name, path, t.targets, md.path });
                 }
             }
             clips.append(gpa, cl) catch @panic("oom");

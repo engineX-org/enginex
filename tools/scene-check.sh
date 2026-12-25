@@ -47,4 +47,4 @@ if [ $stale -ne 0 ]; then
     echo "scene check: $stale of $total scene files failed" >&2
     exit 1
 fi
-echo "scene check: $total scene files ok"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "scene check: $total scene files ok"; fi

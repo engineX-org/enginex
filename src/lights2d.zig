@@ -28,6 +28,7 @@
 //! own window is all lit or all blocked that is the answer; else the lit columns of the window are
 //! counted by following the levels down to the edge, a dozen fetches however wide the penumbra is.
 const std = @import("std");
+const log = @import("log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const m = @import("math.zig");
@@ -364,7 +365,7 @@ var specular_warned = false;
 fn warnNoSpecularTarget() void {
     if (specular_warned) return;
     specular_warned = true;
-    std.debug.print("lights2d: a specular map is drawn but the graph has no specular target: add an `rgba8` target cleared to zero, a canvas pass for the layer `speculars` and `.specular = \"specular\"` to the soft lights pass\n", .{});
+    log.warn("lights2d: a specular map is drawn but the graph has no specular target: add an `rgba8` target cleared to zero, a canvas pass for the layer `speculars` and `.specular = \"specular\"` to the soft lights pass\n", .{});
 }
 
 /// `drawSprite` for a part of the texture. The normal map is read with the same UVs and wrap as the
@@ -641,7 +642,7 @@ pub fn buildShadows(views: []const View) void {
     }
     if (want == 0) return;
     if (!gpu.supported) {
-        if (!gpu.warned) std.debug.print("gfx: warning: soft shadows need a 32 bit float render target, the lights draw without shadows\n", .{});
+        if (!gpu.warned) log.warn("gfx: warning: soft shadows need a 32 bit float render target, the lights draw without shadows\n", .{});
         gpu.warned = true;
         for (row_of[0..views.len]) |*list| @memset(list.items, -1);
         return;

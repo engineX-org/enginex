@@ -14,6 +14,7 @@
 //!   the two strong ones.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
@@ -51,7 +52,7 @@ fn set(mode: gfx.Antialiasing, threshold: f32) void {
 }
 
 fn fatal(comptime fmt: []const u8, args: anytype) noreturn {
-    std.debug.print("mesh2d: FAIL " ++ fmt ++ "\n", args);
+    log.err("mesh2d: FAIL " ++ fmt ++ "\n", args);
     std.process.exit(1);
 }
 
@@ -59,7 +60,7 @@ const Report = struct {
     failed: bool = false,
 
     fn is(r: *Report, what: []const u8, ok: bool, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("mesh2d: smaa {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
+        log.result(ok, "mesh2d: smaa {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
         if (!ok) r.failed = true;
     }
 };
@@ -174,11 +175,11 @@ fn evaluate() u8 {
     const h = softened(off, high);
     r.is("threshold", share(h.weak) >= 0.35 and share(h.strong) >= 0.35, "at the preset's threshold {d:.2} of the weak and {d:.2} of the strong edge pixels are softened (at least 0.35)", .{ share(h.weak), share(h.strong) });
     r.is("threshold", share(t.weak) <= 0.05 and share(t.strong) >= 0.35, "at 0.4 {d:.2} of the weak edge pixels (at most 0.05) and {d:.2} of the strong ones (at least 0.35) are softened", .{ share(t.weak), share(t.strong) });
-    std.debug.print("mesh2d: smaa {s}\n", .{if (r.failed) "FAILED" else "all ok"});
+    log.result(!(r.failed), "mesh2d: smaa {s}\n", .{if (r.failed) "FAILED" else "all ok"});
     return if (r.failed) 1 else 0;
 }
 
 fn unreadable(path: []const u8) u8 {
-    std.debug.print("mesh2d: smaa FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
+    log.err("mesh2d: smaa FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
     return 1;
 }

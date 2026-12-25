@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const game = @import("game.zig");
 
 const nav3d = e.nav3d;
@@ -12,7 +13,7 @@ pub const asset = "hero3d.navmesh";
 
 fn failf(ok: *bool, cond: bool, comptime fmt: []const u8, args: anytype) void {
     if (cond) return;
-    std.debug.print("hero3d: nav check FAIL: " ++ fmt ++ "\n", args);
+    log.err("hero3d: nav check FAIL: " ++ fmt ++ "\n", args);
     ok.* = false;
 }
 
@@ -35,21 +36,21 @@ pub fn bake(gpa: std.mem.Allocator, file: ?[]const u8) u8 {
     var took: f64 = 0;
     var stamp: u64 = 0;
     const baked = bakeLevel(gpa, &took, &stamp) catch |err| {
-        std.debug.print("hero3d: cannot bake the level: {s}\n", .{@errorName(err)});
+        log.err("hero3d: cannot bake the level: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer gpa.free(baked.blob);
     var buf: [512]u8 = undefined;
     const path = if (file) |f| std.fmt.bufPrintSentinel(&buf, "{s}", .{f}, 0) catch return 1 else e.fileio.assetPath(&buf, asset);
     nav3d.save(path, baked.blob) catch |err| {
-        std.debug.print("hero3d: cannot write {s}: {s}\n", .{ path, @errorName(err) });
+        log.err("hero3d: cannot write {s}: {s}\n", .{ path, @errorName(err) });
         return 1;
     };
     nav3d.saveStamp(path, stamp) catch |err| {
-        std.debug.print("hero3d: cannot write {s}{s}: {s}\n", .{ path, nav3d.stamp_ext, @errorName(err) });
+        log.err("hero3d: cannot write {s}{s}: {s}\n", .{ path, nav3d.stamp_ext, @errorName(err) });
         return 1;
     };
-    std.debug.print("hero3d: baked {d} polygons, {d} bytes in {d:.1} ms to {s}\n", .{ baked.polygons, baked.blob.len, took, path });
+    log.debug("hero3d: baked {d} polygons, {d} bytes in {d:.1} ms to {s}\n", .{ baked.polygons, baked.blob.len, took, path });
     return 0;
 }
 
@@ -128,11 +129,11 @@ pub fn run(gpa: std.mem.Allocator) u8 {
     var took: f64 = 0;
     var stamp: u64 = 0;
     const fresh = bakeLevel(gpa, &took, &stamp) catch |err| {
-        std.debug.print("hero3d: nav check FAIL: cannot bake the level: {s}\n", .{@errorName(err)});
+        log.err("hero3d: nav check FAIL: cannot bake the level: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer gpa.free(fresh.blob);
-    std.debug.print("hero3d: baked the level: {d} polygons, {d} bytes, {d:.1} ms\n", .{ fresh.polygons, fresh.blob.len, took });
+    log.debug("hero3d: baked the level: {d} polygons, {d} bytes, {d:.1} ms\n", .{ fresh.polygons, fresh.blob.len, took });
     if (e.fileio.readAsset(asset)) |committed| {
         defer e.fileio.alloc.free(committed);
         failf(&ok, std.mem.eql(u8, committed, fresh.blob), "{s} is not what a fresh bake makes ({d} bytes against {d}); run `zig build hero3d-nav-bake`", .{ asset, committed.len, fresh.blob.len });
@@ -142,7 +143,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
 
     {
         const sim = game.Sim.create(gpa, .{ .workers = 0 }) catch |err| {
-            std.debug.print("hero3d: nav check FAIL: no sim: {s}\n", .{@errorName(err)});
+            log.err("hero3d: nav check FAIL: no sim: {s}\n", .{@errorName(err)});
             return 1;
         };
         defer sim.destroy(gpa);
@@ -166,20 +167,20 @@ pub fn run(gpa: std.mem.Allocator) u8 {
                 _ = nav3d.findPath(&sim.world, Vec3.v(-20 + f, 0, -18), Vec3.v(20 - f, 0, 18), &path);
                 found += @intFromBool(path.status == .found);
             }
-            std.debug.print("hero3d: {d} path queries across the level: {d:.1} us each, {d} found\n", .{ queries, ms(t1) * 1000 / queries, found });
+            log.debug("hero3d: {d} path queries across the level: {d:.1} us each, {d} found\n", .{ queries, ms(t1) * 1000 / queries, found });
             failf(&ok, found == queries, "{d} of {d} crossings of the level found no path", .{ queries - found, queries });
         }
     }
 
     const around = chase(gpa, 0, true, 1500) catch |err| {
-        std.debug.print("hero3d: nav check FAIL: chase: {s}\n", .{@errorName(err)});
+        log.err("hero3d: nav check FAIL: chase: {s}\n", .{@errorName(err)});
         return 1;
     };
     const straight = chase(gpa, 0, false, 1500) catch |err| {
-        std.debug.print("hero3d: nav check FAIL: straight chase: {s}\n", .{@errorName(err)});
+        log.err("hero3d: nav check FAIL: straight chase: {s}\n", .{@errorName(err)});
         return 1;
     };
-    std.debug.print("hero3d: along the mesh the wolf reached the hero at tick {?d}; the straight chase came as close as {d:.2} m\n", .{ around.reached, straight.closest });
+    log.debug("hero3d: along the mesh the wolf reached the hero at tick {?d}; the straight chase came as close as {d:.2} m\n", .{ around.reached, straight.closest });
     failf(&ok, around.reached != null, "the wolf following the path never came within 1.5 m of the hero (closest {d:.2} m)", .{around.closest});
     failf(&ok, straight.reached == null and straight.closest > 3.0, "the straight chase was expected to stay outside the room (closest {d:.2} m)", .{straight.closest});
 
@@ -188,6 +189,6 @@ pub fn run(gpa: std.mem.Allocator) u8 {
     for ([_]Chase{ all, four }) |c| {
         failf(&ok, c.reached == around.reached and @as(u32, @bitCast(c.wolf.x)) == @as(u32, @bitCast(around.wolf.x)) and @as(u32, @bitCast(c.wolf.z)) == @as(u32, @bitCast(around.wolf.z)), "a chase with more workers ended at tick {?d}, ({d:.4}, {d:.4}), not tick {?d}, ({d:.4}, {d:.4})", .{ c.reached, c.wolf.x, c.wolf.z, around.reached, around.wolf.x, around.wolf.z });
     }
-    if (ok) std.debug.print("hero3d: nav check ok\n", .{});
+    if (ok) log.debug("hero3d: nav check ok\n", .{});
     return if (ok) 0 else 1;
 }

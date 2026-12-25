@@ -4,6 +4,7 @@
 //! compares the brightness of the shadowed patches and of lit patches next to them.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -50,7 +51,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -70,12 +71,12 @@ pub const Check = struct {
             const a = luma(on, px, py);
             const b = luma(off, px, py);
             const ratio = a / @max(b, 1e-3);
-            std.debug.print("checks3d: point shadow {s}: pixel ({d}, {d}) on {d:.1} off {d:.1} ratio {d:.2}\n", .{ s.name, px, py, a, b, ratio });
+            log.debug("checks3d: point shadow {s}: pixel ({d}, {d}) on {d:.1} off {d:.1} ratio {d:.2}\n", .{ s.name, px, py, a, b, ratio });
             if (b < 20) self.fail("{s} is nearly black without shadows ({d:.1})", .{ s.name, b });
             if (s.shadowed and ratio > 0.7) self.fail("{s} is not darker with shadows on (ratio {d:.2})", .{ s.name, ratio });
             if (!s.shadowed and ratio < 0.95) self.fail("{s} lost light with shadows on (ratio {d:.2})", .{ s.name, ratio });
         }
-        if (!self.failed) std.debug.print("checks3d: point shadow check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: point shadow check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

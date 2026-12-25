@@ -32,6 +32,7 @@
 //!   `albedo * (ambient + max(N.L, 0))` of the texels and normals of their own frame, mirrored where flipped.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
@@ -152,7 +153,7 @@ const Shot = struct {
 
     fn load(path: [:0]const u8) ?Shot {
         const img = gfx.readImageFile(path) orelse {
-            std.debug.print("sprite2d: FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
+            log.err("sprite2d: FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
             return null;
         };
         return .{ .img = img, .kx = @as(f32, @floatFromInt(img.w)) / gfx.view_w, .ky = @as(f32, @floatFromInt(img.h)) / gfx.view_h };
@@ -200,7 +201,7 @@ const Art = struct {
         var b: [160]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&b, art ++ "{s}", .{name}, 0) catch return null;
         const img = gfx.readImageFile(path) orelse {
-            std.debug.print("sprite2d: FAIL cannot read {s}\n", .{path});
+            log.err("sprite2d: FAIL cannot read {s}\n", .{path});
             return null;
         };
         return .{ .img = img };
@@ -221,19 +222,19 @@ const Report = struct {
 
     fn near(r: *Report, what: []const u8, got: f32, want: f32, t: f32) void {
         const ok = @abs(got - want) <= t;
-        std.debug.print("sprite2d: {s} {s}: {d:.3} (wanted {d:.3} +- {d:.3})\n", .{ if (ok) "ok  " else "FAIL", what, got, want, t });
+        log.result(ok, "sprite2d: {s} {s}: {d:.3} (wanted {d:.3} +- {d:.3})\n", .{ if (ok) "ok  " else "FAIL", what, got, want, t });
         if (!ok) r.failed = true;
     }
 
     fn range(r: *Report, what: []const u8, got: f32, lo: f32, hi: f32) void {
         const ok = got >= lo and got <= hi;
-        std.debug.print("sprite2d: {s} {s}: {d:.3} (wanted {d:.3} to {d:.3})\n", .{ if (ok) "ok  " else "FAIL", what, got, lo, hi });
+        log.result(ok, "sprite2d: {s} {s}: {d:.3} (wanted {d:.3} to {d:.3})\n", .{ if (ok) "ok  " else "FAIL", what, got, lo, hi });
         if (!ok) r.failed = true;
     }
 
     fn count(r: *Report, what: []const u8, got: u32, most: u32) void {
         const ok = got <= most;
-        std.debug.print("sprite2d: {s} {s}: {d} (wanted at most {d})\n", .{ if (ok) "ok  " else "FAIL", what, got, most });
+        log.result(ok, "sprite2d: {s} {s}: {d} (wanted at most {d})\n", .{ if (ok) "ok  " else "FAIL", what, got, most });
         if (!ok) r.failed = true;
     }
 };
@@ -378,7 +379,7 @@ fn checkRegions(r: *Report, sheet: Art) void {
     for (unlit_items) |it| {
         var one: Measure = .{};
         measureItem(&one, s, it, sheet, sheetColour, 1);
-        std.debug.print("sprite2d: regions {s}: {d} pixels, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ it.name, one.pixels, one.worst, one.worst_edge, one.off, one.ring });
+        log.debug("sprite2d: regions {s}: {d} pixels, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ it.name, one.pixels, one.worst, one.worst_edge, one.off, one.ring });
         all.pixels += one.pixels;
         all.worst = @max(all.worst, one.worst);
         all.worst_edge = @max(all.worst_edge, one.worst_edge);
@@ -420,7 +421,7 @@ fn checkRegions(r: *Report, sheet: Art) void {
             }
         }
     }
-    std.debug.print("sprite2d: regions {s}: region a holds {d:.0} to {d:.0} in red, neighbours 150 to 250; worst excess {d:.1}\n", .{ smooth_a.name, lo[0], hi[0], worst });
+    log.debug("sprite2d: regions {s}: region a holds {d:.0} to {d:.0} in red, neighbours 150 to 250; worst excess {d:.1}\n", .{ smooth_a.name, lo[0], hi[0], worst });
     r.count("regions: pixels of the smooth sprite with a colour of another region", outside, 0);
     r.count("regions: edge pixels of the smooth sprite with a colour of another region", edge_outside, 0);
 }
@@ -435,7 +436,7 @@ fn checkRegionsLit(r: *Report, sheet: Art, normals: Art) void {
     for (lit_items) |it| {
         var one: Measure = .{};
         measureItem(&one, s, it, LitCtx{ .sheet = sheet, .normals = normals, .flip_x = it.flip_x, .flip_y = it.flip_y }, litColour, 1.5);
-        std.debug.print("sprite2d: regions_lit {s}: {d} pixels, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ it.name, one.pixels, one.worst, one.worst_edge, one.off, one.ring });
+        log.debug("sprite2d: regions_lit {s}: {d} pixels, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ it.name, one.pixels, one.worst, one.worst_edge, one.off, one.ring });
         all.pixels += one.pixels;
         all.worst = @max(all.worst, one.worst);
         all.worst_edge = @max(all.worst_edge, one.worst_edge);
@@ -605,11 +606,11 @@ fn checkAnim(r: *Report, sheet: Art) void {
             all.ring += ring;
         }
         if (sp.linear) {
-            std.debug.print("sprite2d: anim {s}: {d} frames, pixels outside the colours of their own frame {d}, on the edge {d}, ring {d}\n", .{ sp.name, shots.n, outside, edge_outside, all.ring });
+            log.debug("sprite2d: anim {s}: {d} frames, pixels outside the colours of their own frame {d}, on the edge {d}, ring {d}\n", .{ sp.name, shots.n, outside, edge_outside, all.ring });
             r.count("anim: pixels of a linear sprite with a colour of another frame", outside, 0);
             r.count("anim: edge pixels of a linear sprite with a colour of another frame", edge_outside, 0);
         } else {
-            std.debug.print("sprite2d: anim {s}: {d} pixels in 8 frames, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ sp.name, all.pixels, all.worst, all.worst_edge, all.off, all.ring });
+            log.debug("sprite2d: anim {s}: {d} pixels in 8 frames, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ sp.name, all.pixels, all.worst, all.worst_edge, all.off, all.ring });
             r.count("anim: pixels more than 1 level from the texel of their frame", all.off, 0);
         }
         r.count("anim: pixels around a sprite that are not the clear colour", all.ring, 0);
@@ -647,7 +648,7 @@ fn checkAnim(r: *Report, sheet: Art) void {
             }
         }
     }
-    std.debug.print("sprite2d: anim step between frames: {d} pixels of the block changed, the art changes {d}; {d} pixels around it changed\n", .{ block_changed, block_expected, around_changed });
+    log.debug("sprite2d: anim step between frames: {d} pixels of the block changed, the art changes {d}; {d} pixels around it changed\n", .{ block_changed, block_expected, around_changed });
     r.near("anim: pixels of the 16 x 16 texel block that change from frame to frame, against the art", @floatFromInt(block_changed), @floatFromInt(block_expected), 0);
     r.range("anim: pixels of the block that change are all of its pixels", @floatFromInt(block_changed), @floatFromInt(block_pixels), @floatFromInt(block_pixels));
     r.count("anim: pixels around the block that change from frame to frame", around_changed, 0);
@@ -668,7 +669,7 @@ fn checkAnimLit(r: *Report, sheet: Art, normals: Art) void {
             const it = animItem(.anim_lit, sp, @intCast(i));
             measureItem(&one, s, it, LitCtx{ .sheet = sheet, .normals = normals, .flip_x = sp.flip_x, .flip_y = sp.flip_y }, litColour, 1.5);
         }
-        std.debug.print("sprite2d: anim_lit {s}: {d} pixels in 8 frames, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ sp.name, one.pixels, one.worst, one.worst_edge, one.off, one.ring });
+        log.debug("sprite2d: anim_lit {s}: {d} pixels in 8 frames, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ sp.name, one.pixels, one.worst, one.worst_edge, one.off, one.ring });
         all.off += one.off;
         all.ring += one.ring;
     }
@@ -779,7 +780,7 @@ fn checkTurned(r: *Report, sheet: Art, normals: Art, specular: Art) void {
                 if (d > 3) off += 1;
             }
         }
-        std.debug.print("sprite2d: turned_lit {s}: worst {d:.1} levels, {d} of 16 texels off\n", .{ it.name, worst_one, off });
+        log.debug("sprite2d: turned_lit {s}: worst {d:.1} levels, {d} of 16 texels off\n", .{ it.name, worst_one, off });
         all_off += off;
         all_texels += 16;
         worst = @max(worst, worst_one);
@@ -854,7 +855,7 @@ fn checkSpecular(r: *Report, dome_n: Art) void {
         for (spec_domes, 0..) |dome, di| {
             var res: DomeResult = .{};
             measureDome(s, dome_n, dome, light, &res);
-            std.debug.print("sprite2d: {s} {s}: {d} texels, worst {d:.1} levels, {d} off, brightest at ({d:.0}, {d:.0}), the formula's at ({d:.0}, {d:.0}), highlight adds {d:.1}\n", .{ @tagName(sc), dome.name, res.texels, res.worst, res.off, res.peak[0], res.peak[1], res.peak_want[0], res.peak_want[1], res.boost });
+            log.debug("sprite2d: {s} {s}: {d} texels, worst {d:.1} levels, {d} off, brightest at ({d:.0}, {d:.0}), the formula's at ({d:.0}, {d:.0}), highlight adds {d:.1}\n", .{ @tagName(sc), dome.name, res.texels, res.worst, res.off, res.peak[0], res.peak[1], res.peak_want[0], res.peak_want[1], res.boost });
             var nm: [160]u8 = undefined;
             r.count(std.fmt.bufPrint(&nm, "{s} {s}: texels more than 3 levels from the formula", .{ @tagName(sc), dome.name }) catch "dome", res.off, 0);
             if (di == 0) {
@@ -916,7 +917,7 @@ fn checkOverlap(r: *Report, dome_n: Art) void {
             }
         }
     }
-    std.debug.print("sprite2d: overlap_lit: {d} dome texels under the square, {d} off; {d} texels outside it, {d} off; highlight adds up to {d:.1}\n", .{ covered, covered_off, free, free_off, boost });
+    log.debug("sprite2d: overlap_lit: {d} dome texels under the square, {d} off; {d} texels outside it, {d} off; highlight adds up to {d:.1}\n", .{ covered, covered_off, free, free_off, boost });
     r.range("overlap_lit: dome texels under the square that are measured", @floatFromInt(covered), 300, 5000);
     r.count("overlap_lit: texels under the sprite without maps that are not lit flat with no highlight", covered_off, 0);
     r.count("overlap_lit: dome texels outside the square more than 3 levels from the formula", free_off, 0);
@@ -959,7 +960,7 @@ fn checkSpecularMesh(r: *Report, dome_n: Art) void {
             }
         }
         const what = if (quarter == 0) "upright" else "turned 90";
-        std.debug.print("sprite2d: specular_mesh {s}: {d} texels, {d} differ between the sprite and the mesh, highlight adds up to {d:.1}\n", .{ what, texels, differ, boost });
+        log.debug("sprite2d: specular_mesh {s}: {d} texels, {d} differ between the sprite and the mesh, highlight adds up to {d:.1}\n", .{ what, texels, differ, boost });
         var nm: [128]u8 = undefined;
         r.count(std.fmt.bufPrint(&nm, "specular_mesh {s}: texels where the mesh is not lit as the sprite is", .{what}) catch "differ", differ, 0);
         if (quarter == 0) {
@@ -997,6 +998,6 @@ fn evaluate() u8 {
         checkAnim(&r, walk);
         checkAnimLit(&r, walk, walk_n);
     }
-    std.debug.print("sprite2d: {s}\n", .{if (r.failed) "FAILED" else "all checks passed"});
+    log.result(!r.failed, "sprite2d: {s}\n", .{if (r.failed) "FAILED" else "all checks passed"});
     return if (r.failed) 1 else 0;
 }

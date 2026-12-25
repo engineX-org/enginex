@@ -25,6 +25,7 @@
 //! - Screen space: the indirect light of the `ssil` stage on top does not darken or break the picture.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -713,7 +714,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -741,7 +742,7 @@ pub const Check = struct {
         const same_env = std.mem.eql(u8, a_off.px, ref.px);
         const ref_late = imgs[@backingInt(Shot.ref_late)].?;
         const same_stage = std.mem.eql(u8, stage_off.px, ref_late.px);
-        std.debug.print("checks3d: sdfgi check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
+        log.debug("checks3d: sdfgi check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
         if (!same_env) self.fail("with the stage switched off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(a_off, ref)});
         if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(stage_off, ref_late)});
 
@@ -755,7 +756,7 @@ pub const Check = struct {
         const gain_l = lum_on_l / @max(lum_off_l, 1e-3);
         const red_l = redness(rgbAround(a_on, pl, 10)) - redness(rgbAround(a_off, pl, 10));
         const red_r = redness(rgbAround(a_on, pr, 10)) - redness(rgbAround(a_off, pr, 10));
-        std.debug.print("checks3d: sdfgi check: bounce: the floor is {d:.1} bright with SDFGI and {d:.1} with the sky's ambient light alone ({d:.2}x); it is {d:.1} levels redder (red minus the mean of green and blue) next to the red wall that is out of the picture, {d:.1} farther from it\n", .{ lum_on_l, lum_off_l, gain_l, red_l, red_r });
+        log.debug("checks3d: sdfgi check: bounce: the floor is {d:.1} bright with SDFGI and {d:.1} with the sky's ambient light alone ({d:.2}x); it is {d:.1} levels redder (red minus the mean of green and blue) next to the red wall that is out of the picture, {d:.1} farther from it\n", .{ lum_on_l, lum_off_l, gain_l, red_l, red_r });
         if (gain_l < min_gain) self.fail("the floor is only {d:.2}x as bright with SDFGI, wanted {d:.2}x", .{ gain_l, min_gain });
         if (red_l < min_bleed) self.fail("the floor is only {d:.1} levels redder with SDFGI, wanted {d:.0}, from a red wall that is out of the picture", .{ red_l, min_bleed });
         if (red_l < red_r + 3) self.fail("the floor next to the red wall is {d:.1} levels redder and farther from it {d:.1}: it should be redder near the red wall", .{ red_l, red_r });
@@ -766,7 +767,7 @@ pub const Check = struct {
         const lum_fb0 = lumaAround(a_fb0, pl, 10);
         const lum_fb1 = lum_on_l;
         const lum_fb2 = lumaAround(a_fb2, pl, 10);
-        std.debug.print("checks3d: sdfgi check: feedback: the floor is {d:.1} bright with bounce_feedback 0, {d:.1} with 0.5 and {d:.1} with 1\n", .{ lum_fb0, lum_fb1, lum_fb2 });
+        log.debug("checks3d: sdfgi check: feedback: the floor is {d:.1} bright with bounce_feedback 0, {d:.1} with 0.5 and {d:.1} with 1\n", .{ lum_fb0, lum_fb1, lum_fb2 });
         if (lum_fb2 < lum_fb0 * min_feedback) self.fail("bounce_feedback 1 gives the floor {d:.1} against {d:.1} with 0: wanted {d:.2}x", .{ lum_fb2, lum_fb0, min_feedback });
         if (lum_fb1 < lum_fb0 - 1.5 or lum_fb1 > lum_fb2 + 1.5) self.fail("bounce_feedback 0.5 gives {d:.1}, not between {d:.1} (0) and {d:.1} (1)", .{ lum_fb1, lum_fb0, lum_fb2 });
 
@@ -778,7 +779,7 @@ pub const Check = struct {
         const floor_lamp = lumaAround(e_lamp, pf, 6);
         const floor_nolamp = lumaAround(e_nolamp, pf, 6);
         const floor_lamp_off = lumaAround(e_lamp_off, pf, 6);
-        std.debug.print("checks3d: sdfgi check: emission: the floor near the lamp is {d:.1} bright with the lamp, {d:.1} without it and {d:.1} with the lamp and SDFGI off\n", .{ floor_lamp, floor_nolamp, floor_lamp_off });
+        log.debug("checks3d: sdfgi check: emission: the floor near the lamp is {d:.1} bright with the lamp, {d:.1} without it and {d:.1} with the lamp and SDFGI off\n", .{ floor_lamp, floor_nolamp, floor_lamp_off });
         if (floor_lamp < floor_nolamp * min_emission + 10) self.fail("the lamp lights the floor beside it to {d:.1}, only {d:.2}x of {d:.1} without it", .{ floor_lamp, floor_lamp / @max(floor_nolamp, 1e-3), floor_nolamp });
 
         // Leak: a lamp shut in behind the partition does not light its outer face.
@@ -793,7 +794,7 @@ pub const Check = struct {
         const face_novault_noocc = lumaAround(b_novault_noocc, pp, 10);
         const leak_on = face_vault - face_novault;
         const leak_off = face_vault_noocc - face_novault_noocc;
-        std.debug.print("checks3d: sdfgi check: partition: its outer face is {d:.2} bright with a lamp shut in behind it and {d:.2} without (+{d:.2}); with probe occlusion off {d:.2} and {d:.2} (+{d:.2})\n", .{ face_vault, face_novault, leak_on, face_vault_noocc, face_novault_noocc, leak_off });
+        log.debug("checks3d: sdfgi check: partition: its outer face is {d:.2} bright with a lamp shut in behind it and {d:.2} without (+{d:.2}); with probe occlusion off {d:.2} and {d:.2} (+{d:.2})\n", .{ face_vault, face_novault, leak_on, face_vault_noocc, face_novault_noocc, leak_off });
         if (leak_off < min_leak_seen) self.fail("without probe occlusion the lamp lights the outer face of the partition by only {d:.1} levels: the check does not see a leak, wanted {d:.0}", .{ leak_off, min_leak_seen });
         if (leak_on > max_leak * leak_off) self.fail("probe occlusion keeps {d:.0}% of the leak: the face is {d:.1} levels brighter with the lamp and {d:.1} without occlusion, wanted at most {d:.0}%", .{ 100 * leak_on / @max(leak_off, 1e-3), leak_on, leak_off, 100 * max_leak });
 
@@ -810,7 +811,7 @@ pub const Check = struct {
         const cy_beacon = cyan(rgbAround(d_beacon, pd, 12));
         const cy_off = cyan(rgbAround(d_off, pd, 12));
         const cy_off_none = cyan(rgbAround(d_off_none, pd, 12));
-        std.debug.print("checks3d: sdfgi check: reflection: the floor is {d:.1} levels cyan (green plus blue minus 2 red) without the lamp, {d:.1} with it; with SDFGI off {d:.1} without the lamp and {d:.1} with it\n", .{ cy_none, cy_beacon, cy_off_none, cy_off });
+        log.debug("checks3d: sdfgi check: reflection: the floor is {d:.1} levels cyan (green plus blue minus 2 red) without the lamp, {d:.1} with it; with SDFGI off {d:.1} without the lamp and {d:.1} with it\n", .{ cy_none, cy_beacon, cy_off_none, cy_off });
         if (cy_beacon < cy_none + min_reflection) self.fail("the cyan lamp above the picture adds only {d:.1} levels of cyan to the floor, wanted {d:.0}", .{ cy_beacon - cy_none, min_reflection });
         if (cy_off > cy_off_none + 3) self.fail("with SDFGI off the cyan lamp still changes the floor by {d:.1} levels of cyan", .{cy_off - cy_off_none});
 
@@ -833,8 +834,8 @@ pub const Check = struct {
         }
         const lo = std.mem.min(f32, &scroll_lum);
         const hi = std.mem.max(f32, &scroll_lum);
-        std.debug.print("checks3d: sdfgi check: scroll: a point of the far wall is {d:.1} to {d:.1} bright over {d} frames in which the camera moves 3 m; the largest change from one frame to the next is {d:.2} (between frames {d} and {d})\n", .{ lo, hi, scroll_n, worst, worst_i - 1, worst_i });
-        for (scroll_lum, 0..) |v, i| std.debug.print("{d:.2}{s}", .{ v, if (i + 1 == scroll_n) "\n" else " " });
+        log.debug("checks3d: sdfgi check: scroll: a point of the far wall is {d:.1} to {d:.1} bright over {d} frames in which the camera moves 3 m; the largest change from one frame to the next is {d:.2} (between frames {d} and {d})\n", .{ lo, hi, scroll_n, worst, worst_i - 1, worst_i });
+        for (scroll_lum, 0..) |v, i| log.debug("{d:.2}{s}", .{ v, if (i + 1 == scroll_n) "\n" else " " });
         if (worst > max_scroll_step) self.fail("a static point changes by {d:.2} between two frames while the cascades scroll, wanted at most {d:.1}", .{ worst, max_scroll_step });
         if (hi - lo > max_scroll_range * hi) self.fail("a static point varies from {d:.1} to {d:.1} while the camera moves: wanted within {d:.0}%", .{ lo, hi, max_scroll_range * 100 });
 
@@ -849,7 +850,7 @@ pub const Check = struct {
         const wl_dyn = lumaAround(f_dyn, pw, 12);
         const wl_static = lumaAround(f_static, pw, 12);
         const wl_moved = lumaAround(f_moved, pw, 12);
-        std.debug.print("checks3d: sdfgi check: modes: the floor beside the crate is {d:.1} bright without the crate, {d:.1} with a dynamic crate, {d:.1} with a static one and {d:.1} after the static one moved away\n", .{ wl_hidden, wl_dyn, wl_static, wl_moved });
+        log.debug("checks3d: sdfgi check: modes: the floor beside the crate is {d:.1} bright without the crate, {d:.1} with a dynamic crate, {d:.1} with a static one and {d:.1} after the static one moved away\n", .{ wl_hidden, wl_dyn, wl_static, wl_moved });
         const tol = @max(max_dynamic, 0.06 * wl_hidden);
         const min_change = @max(min_static, 0.1 * wl_hidden);
         if (@abs(wl_dyn - wl_hidden) > tol) self.fail("a dynamic crate changed the floor beside it from {d:.1} to {d:.1}: it is not in the field", .{ wl_hidden, wl_dyn });
@@ -862,7 +863,7 @@ pub const Check = struct {
         const i_dis = imgs[@backingInt(Shot.i_dis)].?;
         const pc = pixelOf(self.vps[@backingInt(Shot.i_off)], crate_face, w, h);
         const crate_diff = maxAbsAround(i_off, i_dis, pc, 10);
-        std.debug.print("checks3d: sdfgi check: disabled: a crate with gi_mode disabled differs by at most {d} levels from the same crate with SDFGI off\n", .{crate_diff});
+        log.debug("checks3d: sdfgi check: disabled: a crate with gi_mode disabled differs by at most {d} levels from the same crate with SDFGI off\n", .{crate_diff});
         if (crate_diff > 2) self.fail("a crate with gi_mode disabled differs by {d} levels from the picture without SDFGI", .{crate_diff});
 
         // Resets.
@@ -875,7 +876,7 @@ pub const Check = struct {
         const l_reset = lumaAround(g_reset, pg, 8);
         const l_next = lumaAround(g_next, pg, 8);
         const l_recovered = lumaAround(g_recovered, pg, 8);
-        std.debug.print("checks3d: sdfgi check: resetHistory: the far wall is {d:.1} bright settled, {d:.1} in the frame of the reset, {d:.1} in the next and {d:.1} 150 frames on\n", .{ l_settled, l_reset, l_next, l_recovered });
+        log.debug("checks3d: sdfgi check: resetHistory: the far wall is {d:.1} bright settled, {d:.1} in the frame of the reset, {d:.1} in the next and {d:.1} 150 frames on\n", .{ l_settled, l_reset, l_next, l_recovered });
         if (l_reset > l_settled * 0.9) self.fail("the frame of resetHistory is {d:.1} against {d:.1} settled: the probes kept what they knew", .{ l_reset, l_settled });
         if (l_recovered < l_settled * 0.95) self.fail("300 frames after the reset the wall is {d:.1}, wanted {d:.1}", .{ l_recovered, l_settled * 0.95 });
         const cut_reset = imgs[@backingInt(Shot.cut_reset)].?;
@@ -884,7 +885,7 @@ pub const Check = struct {
         const pcut2 = pixelOf(self.vps[@backingInt(Shot.cut_settled)], wall_l, w, h);
         const c_reset = lumaAround(cut_reset, pcut, 8);
         const c_settled = lumaAround(cut_settled, pcut2, 8);
-        std.debug.print("checks3d: sdfgi check: camera cut: the far wall is {d:.1} bright in the first frame of the new view and {d:.1} when settled\n", .{ c_reset, c_settled });
+        log.debug("checks3d: sdfgi check: camera cut: the far wall is {d:.1} bright in the first frame of the new view and {d:.1} when settled\n", .{ c_reset, c_settled });
         if (c_reset > c_settled * 0.9) self.fail("the first frame after a camera cut is {d:.1} against {d:.1} settled: the probes kept what they knew", .{ c_reset, c_settled });
 
         // Still: a camera that does not move sees a picture that does not flicker, with the probes at their default rate.
@@ -897,7 +898,7 @@ pub const Check = struct {
             still_sum += meanAbs(a, b);
         }
         const still_mean = still_sum / (still_n - 1);
-        std.debug.print("checks3d: sdfgi check: still camera: the picture changes by {d:.4} levels on average from one frame to the next\n", .{still_mean});
+        log.debug("checks3d: sdfgi check: still camera: the picture changes by {d:.4} levels on average from one frame to the next\n", .{still_mean});
         if (still_mean > max_still) self.fail("a still picture changes by {d:.4} levels from one frame to the next, wanted at most {d:.2}", .{ still_mean, max_still });
 
         // Smooth: a flat wall that only the probes light has no cell or lattice pattern.
@@ -906,7 +907,7 @@ pub const Check = struct {
         const wa = pixelOf(vp_w, Vec3.v(-1.3, 2.4, -6.0), w, h);
         const wb = pixelOf(vp_w, Vec3.v(-0.1, 0.9, -6.0), w, h);
         const wall_blotch = blotchiness(w_img, wa, wb);
-        std.debug.print("checks3d: sdfgi check: smooth: the far wall varies by {d:.2}% from block to block\n", .{wall_blotch});
+        log.debug("checks3d: sdfgi check: smooth: the far wall varies by {d:.2}% from block to block\n", .{wall_blotch});
         if (wall_blotch > max_blotch) self.fail("the far wall varies by {d:.2}% from block to block, wanted at most {d:.2}%", .{ wall_blotch, max_blotch });
 
         // Corners: where the far wall, the floor and a side wall meet, a corner darkens softly, never to black.
@@ -922,7 +923,7 @@ pub const Check = struct {
             corner_min = @min(corner_min, lumaAround(w_img, at, 1));
         }
         const wall_mid = lumaAround(w_img, pixelOf(vp_w, Vec3.v(-1.0, 1.3, -6.0), w, h), 6);
-        std.debug.print("checks3d: sdfgi check: corners: the darkest 3 x 3 pixels along the bottom edge of the far wall are {d:.1} bright, the wall {d:.1}\n", .{ corner_min, wall_mid });
+        log.debug("checks3d: sdfgi check: corners: the darkest 3 x 3 pixels along the bottom edge of the far wall are {d:.1} bright, the wall {d:.1}\n", .{ corner_min, wall_mid });
         if (corner_min < min_corner_level or corner_min < min_corner_share * wall_mid) self.fail("a corner of the far wall is {d:.1} bright against {d:.1} for the wall: wanted at least {d:.0} and {d:.2} of it", .{ corner_min, wall_mid, min_corner_level, min_corner_share });
 
         const cpx = pixelOf(vp_w, Vec3.v(3.98, 0.0, -5.98), w, h);
@@ -936,12 +937,12 @@ pub const Check = struct {
             greenJoint(w_img, vp_w, w, h),
             darkest3(w_img, cpx[0] - 12, cpx[0] + 12, cpx[1] - 12, cpx[1] + 12) / ((jfar + jgrn + jflr) / 3),
         };
-        std.debug.print("checks3d: sdfgi check: joints: darkest 3 x 3 pixels as a share of the nearby surface: far wall beside the green wall {d:.2}, green wall beside the far wall {d:.2}, floor below the far wall {d:.2}, bottom of the green wall {d:.2}, the corner {d:.2}\n", .{ joints[0], joints[1], joints[2], joints[3], joints[4] });
+        log.debug("checks3d: sdfgi check: joints: darkest 3 x 3 pixels as a share of the nearby surface: far wall beside the green wall {d:.2}, green wall beside the far wall {d:.2}, floor below the far wall {d:.2}, bottom of the green wall {d:.2}, the corner {d:.2}\n", .{ joints[0], joints[1], joints[2], joints[3], joints[4] });
         for (joints, min_joint) |v, jmin| if (v < jmin) self.fail("a joint at the corner of the far wall and the green wall is {d:.2} of the nearby surface, wanted at least {d:.2}", .{ v, jmin });
 
         // Lattice: the lamp lights the wall behind it in a smooth pool, not in a rectangle of probes.
         const jump = maxJump(w_img, imgs[@backingInt(Shot.w_nolamp)].?, pixelOf(vp_w, Vec3.v(0.1, 1.9, -6.0), w, h), pixelOf(vp_w, Vec3.v(2.7, 0.6, -6.0), w, h));
-        std.debug.print("checks3d: sdfgi check: lattice: the lamp's light on the wall around it steps by at most {d:.2} levels from a 16 px block to the next along a row and {d:.2} along a column\n", .{ jump[0], jump[1] });
+        log.debug("checks3d: sdfgi check: lattice: the lamp's light on the wall around it steps by at most {d:.2} levels from a 16 px block to the next along a row and {d:.2} along a column\n", .{ jump[0], jump[1] });
         if (@max(jump[0], jump[1]) > max_pool_jump) self.fail("the lamp's light on the wall around it steps by {d:.2} levels from a 16 px block to the next, wanted at most {d:.2}: the lit probes show as a rectangle", .{ @max(jump[0], jump[1]), max_pool_jump });
 
         // Lamp out: the bounce of its light, which feeds back through the probes, fades fast.
@@ -956,7 +957,7 @@ pub const Check = struct {
         const pl_ref = pixelOf(self.vps[@backingInt(Shot.l_ref)], wall_l, w, h);
         const lin_ref = linearOfLevel(lumaAround(l_ref_img, pl_ref, 6));
         const left = (lin_off - lin_ref) / @max(lin_lit - lin_ref, 1e-6);
-        std.debug.print("checks3d: sdfgi check: lamp out: the far wall has radiance {d:.4} with the lamp, {d:.4} {d} frames after it went out and {d:.4} long after; {d:.1}% of the lamp's light is left\n", .{ lin_lit, lin_off, lamp_decay, lin_ref, 100 * left });
+        log.debug("checks3d: sdfgi check: lamp out: the far wall has radiance {d:.4} with the lamp, {d:.4} {d} frames after it went out and {d:.4} long after; {d:.1}% of the lamp's light is left\n", .{ lin_lit, lin_off, lamp_decay, lin_ref, 100 * left });
         if (lin_lit - lin_ref < min_lamp_wall) self.fail("the lamp gives the far wall radiance {d:.4}, wanted at least {d:.3}", .{ lin_lit - lin_ref, min_lamp_wall });
         if (left > max_decay) self.fail("{d} frames after the lamp went out the far wall still has {d:.0}% of its light, wanted at most {d:.0}%", .{ lamp_decay, 100 * left, 100 * max_decay });
 
@@ -971,7 +972,7 @@ pub const Check = struct {
             far_sum += meanAbs(a, b);
         }
         const far_mean = far_sum / (far_n - 1);
-        std.debug.print("checks3d: sdfgi check: far mover: with a static crate moving every frame 60 m away the picture changes by {d:.4} levels on average from one frame to the next\n", .{far_mean});
+        log.debug("checks3d: sdfgi check: far mover: with a static crate moving every frame 60 m away the picture changes by {d:.4} levels on average from one frame to the next\n", .{far_mean});
         if (far_mean > max_far) self.fail("a static mesh moving 60 m away makes the picture change by {d:.4} levels a frame, wanted at most {d:.4}", .{ far_mean, max_far });
 
         // Warm-up: from the first frame with SDFGI on, in the room and after a camera teleport, the picture is close to
@@ -998,7 +999,7 @@ pub const Check = struct {
                 prev = cur;
             }
             prev.deinit();
-            std.debug.print("checks3d: sdfgi check: {s}: the first frame is {d:.2} levels from the settled picture; the largest change from one frame to the next in the first {d} frames is {d:.2} (frame {d})\n", .{ tag, first_gap, warm_n, worst_step, worst_at });
+            log.debug("checks3d: sdfgi check: {s}: the first frame is {d:.2} levels from the settled picture; the largest change from one frame to the next in the first {d} frames is {d:.2} (frame {d})\n", .{ tag, first_gap, warm_n, worst_step, worst_at });
             if (first_gap > max_first_gap) self.fail("{s}: the first frame is {d:.2} levels from the settled picture, wanted at most {d:.1}", .{ tag, first_gap, max_first_gap });
             if (worst_step > max_warm_step) self.fail("{s}: the picture changes by {d:.2} levels from one frame to the next while the light settles, wanted at most {d:.2}", .{ tag, worst_step, max_warm_step });
         }
@@ -1015,11 +1016,11 @@ pub const Check = struct {
                 const sat = (@max(c[0], @max(c[1], c[2])) - @min(c[0], @min(c[1], c[2]))) / @max(@max(c[0], @max(c[1], c[2])), 1e-6);
                 if (pi < rc.light.len) {
                     const rl = rc.light[pi];
-                    std.debug.print("checks3d: sdfgi check: {s}: the {s} is {d:.4} bright (recorded {d:.4}); in the matched room the reference's is {d:.3}, {d:.0}% of it light from outdoors that leaks through a closed room, and ours is {d:.2} of the reference without it\n", .{ rc.name, part.name, v, rl.recorded, rl.reference, 100 * rl.leak, rl.vs });
+                    log.debug("checks3d: sdfgi check: {s}: the {s} is {d:.4} bright (recorded {d:.4}); in the matched room the reference's is {d:.3}, {d:.0}% of it light from outdoors that leaks through a closed room, and ours is {d:.2} of the reference without it\n", .{ rc.name, part.name, v, rl.recorded, rl.reference, 100 * rl.leak, rl.vs });
                     if (@abs(v / rl.recorded - 1) > room_tol) self.fail("{s}: the {s} is {d:.4} bright, wanted {d:.4} within {d:.0}%", .{ rc.name, part.name, v, rl.recorded, 100 * room_tol });
                 }
                 const rs = rc.sat[pi];
-                std.debug.print("checks3d: sdfgi check: {s}: the {s} has saturation {d:.3} (recorded {d:.3}); the reference's is {d:.2}, {d:.2} without its leak\n", .{ rc.name, part.name, sat, rs.recorded, rs.reference, rs.no_leak });
+                log.debug("checks3d: sdfgi check: {s}: the {s} has saturation {d:.3} (recorded {d:.3}); the reference's is {d:.2}, {d:.2} without its leak\n", .{ rc.name, part.name, sat, rs.recorded, rs.reference, rs.no_leak });
                 if (@abs(sat / rs.recorded - 1) > room_tol) self.fail("{s}: the {s} has saturation {d:.3}, wanted {d:.3} within {d:.0}%", .{ rc.name, part.name, sat, rs.recorded, 100 * room_tol });
             }
         }
@@ -1033,7 +1034,7 @@ pub const Check = struct {
             var prev = gfx.readImageFile(warmPng(tag, from)) orelse return self.unreadable();
             var blk_worst: f32 = 0;
             var blk_at: usize = 0;
-            std.debug.print("checks3d: sdfgi check: blocks {s}:", .{tag});
+            log.debug("checks3d: sdfgi check: blocks {s}:", .{tag});
             var last_step: f32 = std.math.inf(f32);
             var grew = false;
             for (from + 1..n) |i| {
@@ -1042,7 +1043,7 @@ pub const Check = struct {
                     return self.unreadable();
                 };
                 const d = blockStep(prev, cur);
-                std.debug.print(" {d:.1}", .{d});
+                log.debug(" {d:.1}", .{d});
                 if (d > last_step * max_step_growth + 1) grew = true;
                 last_step = d;
                 if (d > blk_worst) {
@@ -1053,7 +1054,7 @@ pub const Check = struct {
                 prev = cur;
             }
             prev.deinit();
-            std.debug.print("\nchecks3d: sdfgi check: blocks {s}: the largest change of a 16 x 16 block between two frames is {d:.2} levels (frame {d}), wanted at most {d:.1}\n", .{ tag, blk_worst, blk_at, @as(f32, sit[3]) });
+            log.debug("\nchecks3d: sdfgi check: blocks {s}: the largest change of a 16 x 16 block between two frames is {d:.2} levels (frame {d}), wanted at most {d:.1}\n", .{ tag, blk_worst, blk_at, @as(f32, sit[3]) });
             if (grew and (comptime std.mem.eql(u8, tag, "lon") or std.mem.eql(u8, tag, "loff"))) self.fail("{s}: the change of a block from one frame to the next grows while the light fades: the probes do not move together", .{tag});
             if (blk_worst > sit[3]) self.fail("{s}: a 16 x 16 block changes by {d:.2} levels from one frame to the next, wanted at most {d:.1}", .{ tag, blk_worst, @as(f32, sit[3]) });
         }
@@ -1065,7 +1066,7 @@ pub const Check = struct {
             const m1 = gfx.readImageFile(warmPng("mov", mov_n - 1)) orelse return self.unreadable();
             defer m1.deinit();
             const moved = meanAbs(m0, m1);
-            std.debug.print("checks3d: sdfgi check: moving light: the picture differs by {d:.2} levels on average between the first and the last of {d} frames\n", .{ moved, mov_n });
+            log.debug("checks3d: sdfgi check: moving light: the picture differs by {d:.2} levels on average between the first and the last of {d} frames\n", .{ moved, mov_n });
             if (moved < min_move_change) self.fail("a point light that moves through the room changes the picture by {d:.2} levels, wanted at least {d:.1}", .{ moved, min_move_change });
         }
 
@@ -1078,7 +1079,7 @@ pub const Check = struct {
         const djf = pixelOf(vp_dark, Vec3.v(box_c.x, box_c.y - 2, box_c.z - 1.85), w, h);
         const djw = pixelOf(vp_dark, Vec3.v(box_c.x, box_c.y - 1.85, box_c.z - 2), w, h);
         const dark_joint = @max(lumaAround(dark, djf, 3), lumaAround(dark, djw, 3));
-        std.debug.print("checks3d: sdfgi check: dark: the back wall of the closed box is {d:.1} levels bright under a bright sky and sun, its joint with the floor (15 cm either side of it) {d:.1}\n", .{ dark_level, dark_joint });
+        log.debug("checks3d: sdfgi check: dark: the back wall of the closed box is {d:.1} levels bright under a bright sky and sun, its joint with the floor (15 cm either side of it) {d:.1}\n", .{ dark_level, dark_joint });
         if (dark_level > max_dark or dark_joint > max_dark) self.fail("a closed box is {d:.1} levels bright inside ({d:.1} at the joint with the floor) under a bright sky, wanted at most {d:.0}: the sky or sun leaks in", .{ dark_level, dark_joint, max_dark });
 
         const box_0 = imgs[@backingInt(Shot.box_fb0)].?;
@@ -1101,13 +1102,13 @@ pub const Check = struct {
             const lj_off = lumaAround(j_off, pj, 8);
             const lj_on = lumaAround(j_on, pj, 8);
             const dj = meanAbs(j_off, j_on);
-            std.debug.print("checks3d: sdfgi check: ssil on top: the far wall is {d:.1} bright without it and {d:.1} with it; the pictures differ by {d:.2} levels on average\n", .{ lj_off, lj_on, dj });
+            log.debug("checks3d: sdfgi check: ssil on top: the far wall is {d:.1} bright without it and {d:.1} with it; the pictures differ by {d:.2} levels on average\n", .{ lj_off, lj_on, dj });
             if (lj_on < 0.6 * lj_off or lj_on > 1.6 * lj_off) self.fail("with the ssil stage on top the far wall goes from {d:.1} to {d:.1}", .{ lj_off, lj_on });
             if (dj > max_ssil_change) self.fail("the ssil stage on top changes the picture by {d:.2} levels, wanted at most {d:.1}", .{ dj, max_ssil_change });
         }
 
-        std.debug.print("checks3d: sdfgi check: memory: SDFGI keeps {d:.1} MB of images\n", .{@as(f64, @floatFromInt(render3d.render.sdfgiMemoryBytes())) / 1.0e6});
-        if (!self.failed) std.debug.print("checks3d: sdfgi check ok\n", .{});
+        log.debug("checks3d: sdfgi check: memory: SDFGI keeps {d:.1} MB of images\n", .{@as(f64, @floatFromInt(render3d.render.sdfgiMemoryBytes())) / 1.0e6});
+        if (!self.failed) log.debug("checks3d: sdfgi check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -1120,7 +1121,7 @@ pub const Check = struct {
             const img = imgs[@backingInt(sr.shot)].?;
             for (regions, 0..) |rg, ri| {
                 const ratio = regionLight(img, none, rg.box, w, h) / one_light[ri];
-                std.debug.print("checks3d: sdfgi check: size: the {s} gives {d:.3} of the 1 m cube's light on the {s} (recorded {d:.3}, the reference {d:.3})\n", .{ sr.label, ratio, rg.name, sr.ours[ri], sr.reference[ri] });
+                log.debug("checks3d: sdfgi check: size: the {s} gives {d:.3} of the 1 m cube's light on the {s} (recorded {d:.3}, the reference {d:.3})\n", .{ sr.label, ratio, rg.name, sr.ours[ri], sr.reference[ri] });
                 if (@abs(ratio / sr.ours[ri] - 1) > size_tol) self.fail("the {s} gives {d:.3} of the 1 m cube's light on the {s}, wanted {d:.3} within {d:.0}%; the target is the reference's {d:.3}", .{ sr.label, ratio, rg.name, sr.ours[ri], 100 * size_tol, sr.reference[ri] });
             }
         }
@@ -1134,7 +1135,7 @@ pub const Check = struct {
             lo = @min(lo, sum);
             hi = @max(hi, sum);
         }
-        std.debug.print("checks3d: sdfgi check: alignment: the 0.4 m cube at 0, 1/4 and 1/2 cell off in x, y and z lights the green wall and the floor with {d:.4} to {d:.4} ({d:.3}x)\n", .{ lo, hi, hi / lo });
+        log.debug("checks3d: sdfgi check: alignment: the 0.4 m cube at 0, 1/4 and 1/2 cell off in x, y and z lights the green wall and the floor with {d:.4} to {d:.4} ({d:.3}x)\n", .{ lo, hi, hi / lo });
         if (hi > max_align * lo) self.fail("the 0.4 m cube lights the room by {d:.3}x more at one place against the cells than at another, wanted at most {d:.2}x", .{ hi / lo, max_align });
 
         const vp = self.vps[@backingInt(Shot.s_100)];
@@ -1144,7 +1145,7 @@ pub const Check = struct {
             axis += wallLight(one, none, vp, .{ 0, y }, w, h);
             for ([_]f32{ -0.5, 0.5 }) |x| diag += 0.5 * wallLight(one, none, vp, .{ x, y }, w, h);
         }
-        std.debug.print("checks3d: sdfgi check: cross: the back wall above the 1 m cube gets {d:.4} above its middle and {d:.4} above its edges, off the axis through it ({d:.2})\n", .{ axis, diag, axis / diag });
+        log.debug("checks3d: sdfgi check: cross: the back wall above the 1 m cube gets {d:.4} above its middle and {d:.4} above its edges, off the axis through it ({d:.2})\n", .{ axis, diag, axis / diag });
         if (axis < min_cross * diag) self.fail("the back wall around the lamp is {d:.2} as bright along the axes through it as along the diagonals, wanted at least {d:.2}: a dark cross", .{ axis / diag, min_cross });
 
         // Slit: a gap of 10 cm between the partition and the wall beside it opens on the vault lamp. Through it the camera
@@ -1156,7 +1157,7 @@ pub const Check = struct {
         const end_n = ends[0].n + ends[1].n;
         const end_light = (ends[0].light * @as(f32, @floatFromInt(ends[0].n)) + ends[1].light * @as(f32, @floatFromInt(ends[1].n))) / @as(f32, @floatFromInt(@max(end_n, 1)));
         const share = end_light / @max(inside.light, 1e-6);
-        std.debug.print("checks3d: sdfgi check: slit: the ends beside the gap get {d:.4} ({d} points), the vault wall seen through it {d:.4} ({d} points): a share of {d:.4} (the reference {d:.4})\n", .{ end_light, end_n, inside.light, inside.n, share, ref_slit_share });
+        log.debug("checks3d: sdfgi check: slit: the ends beside the gap get {d:.4} ({d} points), the vault wall seen through it {d:.4} ({d} points): a share of {d:.4} (the reference {d:.4})\n", .{ end_light, end_n, inside.light, inside.n, share, ref_slit_share });
         if (end_n == 0 or inside.n == 0) self.fail("the camera sees no point of the ends beside the slit or of the vault through it", .{});
         if (share > ref_slit_share + slit_margin) self.fail("the ends beside the slit get {d:.4} of the light seen inside the vault, wanted at most {d:.4} (the reference's {d:.4} and {d:.4})", .{ share, ref_slit_share + slit_margin, ref_slit_share, slit_margin });
     }

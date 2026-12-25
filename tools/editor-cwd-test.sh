@@ -37,4 +37,4 @@ if [ "$before" != "$after" ]; then
     exit 1
 fi
 [ -f "$written" ] || { echo "editor cwd: the session did not write $written" >&2; exit 1; }
-echo "editor cwd: ok"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "editor cwd: ok"; fi

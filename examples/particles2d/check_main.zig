@@ -3,6 +3,7 @@
 //! `main.zig`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 const check = @import("check.zig");
 
@@ -33,7 +34,7 @@ const Game = struct {
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
         if (!flags.check and ctx.flags.bench == null) {
-            std.debug.print("particles2d-check: needs --check or --bench=<file>\n", .{});
+            log.err("particles2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
         g.* = .{ .check = flags.check };

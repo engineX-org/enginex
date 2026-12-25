@@ -9,6 +9,7 @@
 //! more of their contrast. Off: the pass copies its input, so the shot equals the one without any pass.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 const aa = @import("aa.zig");
 
@@ -68,7 +69,7 @@ pub const Measure = struct {
     }
 
     fn fail(self: *Measure, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -95,7 +96,7 @@ pub const Measure = struct {
 
         const roi = aa.Roi.of(none);
         const base = aa.Edges.find(none, roi);
-        std.debug.print("checks3d: smaa check: {d} hard edge pixels around the block\n", .{base.n});
+        log.debug("checks3d: smaa check: {d} hard edge pixels around the block\n", .{base.n});
         if (base.n < 150) {
             self.fail("only {d} hard edge pixels in the block's region, is the block in view?", .{base.n});
             return 1;
@@ -106,7 +107,7 @@ pub const Measure = struct {
         const s_high = base.soften(high, roi);
         const s_ultra = base.soften(ultra, roi);
         const s_thr = base.soften(thr, roi);
-        std.debug.print("checks3d: smaa check: edge pixels with a value in between: off {d:.2}, fxaa {d:.2}, low {d:.2}, high {d:.2}, ultra {d:.2}, high at threshold 0.5 {d:.2}\n", .{ s_off, s_fxaa, s_low, s_high, s_ultra, s_thr });
+        log.debug("checks3d: smaa check: edge pixels with a value in between: off {d:.2}, fxaa {d:.2}, low {d:.2}, high {d:.2}, ultra {d:.2}, high at threshold 0.5 {d:.2}\n", .{ s_off, s_fxaa, s_low, s_high, s_ultra, s_thr });
 
         // The grille below the HUD text (its place is fixed in pixels from the middle, the window's width
         // varies), and the flagstones away from the hero.
@@ -114,9 +115,9 @@ pub const Measure = struct {
         const ground = Region.fractions(none, 0.1, 0.6, 0.9, 0.95);
         const d_grille = [_]f32{ grille.detail(none), grille.detail(fxaa), grille.detail(high) };
         const d_ground = [_]f32{ ground.detail(none), ground.detail(fxaa), ground.detail(high) };
-        std.debug.print("checks3d: smaa check: mean step between neighbours in the grille (none, fxaa, smaa high): {d:.2}, {d:.2}, {d:.2}; on the flagstones: {d:.2}, {d:.2}, {d:.2}\n", .{ d_grille[0], d_grille[1], d_grille[2], d_ground[0], d_ground[1], d_ground[2] });
+        log.debug("checks3d: smaa check: mean step between neighbours in the grille (none, fxaa, smaa high): {d:.2}, {d:.2}, {d:.2}; on the flagstones: {d:.2}, {d:.2}, {d:.2}\n", .{ d_grille[0], d_grille[1], d_grille[2], d_ground[0], d_ground[1], d_ground[2] });
         const wrong = differing(none, off);
-        std.debug.print("checks3d: smaa check: with the pass off {d} pixels differ from the image without it\n", .{wrong});
+        log.debug("checks3d: smaa check: with the pass off {d} pixels differ from the image without it\n", .{wrong});
 
         if (wrong != 0) self.fail("with SMAA off {d} pixels differ from the image of the graph without the pass, wanted none: the pass must copy its input", .{wrong});
         if (s_off > 0.02) self.fail("with SMAA off {d:.2} of the edge pixels have in-between values, wanted about none", .{s_off});
@@ -131,7 +132,7 @@ pub const Measure = struct {
             if (d[2] < 0.8 * d[0]) self.fail("SMAA keeps {d:.2} of the {s} contrast of the image without antialiasing, wanted at least 0.8", .{ d[2] / d[0], name });
             if (d[2] < 1.04 * d[1]) self.fail("SMAA keeps {d:.2} against FXAA's {d:.2} of the {s} detail, wanted at least 4% more", .{ d[2], d[1], name });
         }
-        if (!self.failed) std.debug.print("checks3d: smaa check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: smaa check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

@@ -20,6 +20,7 @@
 //! shdc runs as a child process through `system()` and blocks the frame for the length of one
 //! compile (about 0.2 s for the engine's shaders).
 const std = @import("std");
+const verbosity = @import("../log.zig");
 const builtin = @import("builtin");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
@@ -72,7 +73,7 @@ fn emit(ok: bool, text: []const u8) void {
     }
     ring[(ring_head + ring_count) % ring_len] = e;
     ring_count += 1;
-    std.debug.print("shaders: {s}\n", .{text});
+    verbosity.info("shaders: {s}\n", .{text});
 }
 
 /// The oldest message not taken yet. The editor shows them in its Console and as a toast.
@@ -323,7 +324,7 @@ test "hot: shdc compiles a shader into a runtime program that a material can use
     var ob: [600]u8 = undefined;
     var d = shdc.Diag{};
     var progs = compileFile(gpa, testBackend(), fixture(&pb, "ok.glsl"), scratch(&ob), &d) catch |e| {
-        std.debug.print("{s}\n", .{d.message()});
+        verbosity.err("{s}\n", .{d.message()});
         return e;
     };
     defer {
@@ -364,7 +365,7 @@ test "hot: a broken shader fails with file and line and makes no program" {
     var d = shdc.Diag{};
     try std.testing.expectError(error.CompilerFailed, compileFile(gpa, testBackend(), fixture(&pb, "broken.glsl"), scratch(&ob), &d));
     std.testing.expect(std.mem.indexOf(u8, d.message(), "broken.glsl:7:") != null or std.mem.indexOf(u8, d.message(), "broken.glsl:6:") != null) catch |e| {
-        std.debug.print("message was: {s}\n", .{d.message()});
+        verbosity.err("message was: {s}\n", .{d.message()});
         return e;
     };
 }

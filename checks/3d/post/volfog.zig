@@ -18,6 +18,7 @@
 //!   the camera cut or the game reset the history.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -172,7 +173,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -212,7 +213,7 @@ pub const Check = struct {
         const same_off = std.mem.eql(u8, off.px, ref.px);
         const same_stage = std.mem.eql(u8, stage_off.px, ref.px);
         const same_env = std.mem.eql(u8, ref_env.px, ref.px);
-        std.debug.print("checks3d: volfog check: off equals the graph without the stage: environment off {}, stage off {}, graph without the stage ignores the environment {}\n", .{ same_off, same_stage, same_env });
+        log.debug("checks3d: volfog check: off equals the graph without the stage: environment off {}, stage off {}, graph without the stage ignores the environment {}\n", .{ same_off, same_stage, same_env });
         if (!same_off) self.fail("with volumetric_fog off the picture differs from the graph without the stage ({d} levels)", .{meanAbs(off, ref)});
         if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d} levels)", .{meanAbs(stage_off, ref)});
         if (!same_env) self.fail("the graph without the stage draws differently when the environment asks for volumetric fog", .{});
@@ -224,7 +225,7 @@ pub const Check = struct {
         const r_on = luma(on, right);
         const l_free = luma(nowall, left);
         const r_free = luma(nowall, right);
-        std.debug.print("checks3d: volfog check: shafts: with the wall the shadowed air is {d:.1} and the lit air {d:.1} (ratio {d:.3}); without it {d:.1} and {d:.1} (ratio {d:.3})\n", .{ l_on, r_on, l_on / @max(r_on, 1e-3), l_free, r_free, l_free / @max(r_free, 1e-3) });
+        log.debug("checks3d: volfog check: shafts: with the wall the shadowed air is {d:.1} and the lit air {d:.1} (ratio {d:.3}); without it {d:.1} and {d:.1} (ratio {d:.3})\n", .{ l_on, r_on, l_on / @max(r_on, 1e-3), l_free, r_free, l_free / @max(r_free, 1e-3) });
         if (r_on < 40) self.fail("the lit air shows only {d:.1} levels of fog, wanted at least 40", .{r_on});
         if (l_on > 0.3 * r_on) self.fail("the air in the wall's shadow is {d:.1} levels, more than 0.3 of the lit air's {d:.1}", .{ l_on, r_on });
         if (l_free < 0.7 * r_free or l_free > 1.3 * r_free) self.fail("without the wall the two sides differ: {d:.1} and {d:.1}", .{ l_free, r_free });
@@ -233,7 +234,7 @@ pub const Check = struct {
         const lamp_at = pixelOf(render3d.render.frame.vp_still, Vec3.v(0, 2, 0), on);
         const near_lamp = luma(lamp_on, lamp_at);
         const dark_lamp = luma(lamp_off, lamp_at);
-        std.debug.print("checks3d: volfog check: lamp in a fog volume: air around the lamp {d:.1} with it, {d:.1} without\n", .{ near_lamp, dark_lamp });
+        log.debug("checks3d: volfog check: lamp in a fog volume: air around the lamp {d:.1} with it, {d:.1} without\n", .{ near_lamp, dark_lamp });
         if (near_lamp < 40) self.fail("the air around the lamp shows only {d:.1} levels", .{near_lamp});
         if (dark_lamp > 0.25 * near_lamp) self.fail("the fog volume is {d:.1} levels without the lamp, wanted less than 0.25 of {d:.1}", .{ dark_lamp, near_lamp });
 
@@ -241,9 +242,9 @@ pub const Check = struct {
         const still_on = self.seriesStats(.on, roi) orelse return self.unreadable();
         const still_off = self.seriesStats(.off, roi) orelse return self.unreadable();
         const panning = self.seriesStats(.pan, roi) orelse return self.unreadable();
-        std.debug.print("checks3d: volfog check: temporal: still camera, frame to frame change in the fog: {d:.3} levels with reprojection, {d:.3} without; largest 16 x 16 block step {d:.3} with, {d:.3} without; panning with reprojection: change {d:.3}, block step {d:.3}\n", .{ still_on.change, still_off.change, still_on.block, still_off.block, panning.change, panning.block });
-        std.debug.print("checks3d: volfog check: shadowed air: level {d:.4} with reprojection, {d:.4} without; frame to frame change {d:.4} with, {d:.4} without\n", .{ still_on.shade_level, still_off.shade_level, still_on.shade_change, still_off.shade_change });
-        std.debug.print("checks3d: volfog check: temporal: noise of a frame (its distance from its 3 x 3 mean) {d:.3} levels with reprojection, {d:.3} without\n", .{ still_on.noise, still_off.noise });
+        log.debug("checks3d: volfog check: temporal: still camera, frame to frame change in the fog: {d:.3} levels with reprojection, {d:.3} without; largest 16 x 16 block step {d:.3} with, {d:.3} without; panning with reprojection: change {d:.3}, block step {d:.3}\n", .{ still_on.change, still_off.change, still_on.block, still_off.block, panning.change, panning.block });
+        log.debug("checks3d: volfog check: shadowed air: level {d:.4} with reprojection, {d:.4} without; frame to frame change {d:.4} with, {d:.4} without\n", .{ still_on.shade_level, still_off.shade_level, still_on.shade_change, still_off.shade_change });
+        log.debug("checks3d: volfog check: temporal: noise of a frame (its distance from its 3 x 3 mean) {d:.3} levels with reprojection, {d:.3} without\n", .{ still_on.noise, still_off.noise });
         if (still_off.change != 0 or still_off.block != 0) self.fail("without reprojection a still camera's fog changes from frame to frame ({d:.3} levels, block step {d:.3}): the samples move", .{ still_off.change, still_off.block });
         if (still_on.noise > 0.8 * still_off.noise) self.fail("reprojection leaves {d:.3} levels of noise in a frame against {d:.3} without it, wanted under 0.8", .{ still_on.noise, still_off.noise });
         if (still_on.block > 0.5) self.fail("with reprojection a 16 x 16 block of a still camera steps by {d:.3} levels between frames, wanted under 0.5", .{still_on.block});
@@ -256,13 +257,13 @@ pub const Check = struct {
         const kept = luma(nocut, right);
         const after_cut = luma(cut, right);
         const after_reset = luma(reset, right);
-        std.debug.print("checks3d: volfog check: cuts: fog {d:.1}; a frame after it thinned out {d:.1} (kept), after a camera cut {d:.1}, after a reset {d:.1}\n", .{ full, kept, after_cut, after_reset });
+        log.debug("checks3d: volfog check: cuts: fog {d:.1}; a frame after it thinned out {d:.1} (kept), after a camera cut {d:.1}, after a reset {d:.1}\n", .{ full, kept, after_cut, after_reset });
         if (full < 40) self.fail("the fog before the change shows only {d:.1} levels", .{full});
         if (kept < 0.8 * full) self.fail("one frame after the fog thinned out only {d:.1} of {d:.1} levels are left: no history", .{ kept, full });
         if (after_cut > 0.25 * full) self.fail("after a camera cut the picture still shows {d:.1} of the old {d:.1} levels: the history was not dropped", .{ after_cut, full });
         if (after_reset > 0.25 * full) self.fail("after a reset the picture still shows {d:.1} of the old {d:.1} levels: the history was not dropped", .{ after_reset, full });
 
-        if (!self.failed) std.debug.print("checks3d: volfog check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: volfog check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

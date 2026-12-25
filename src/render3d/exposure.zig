@@ -17,6 +17,7 @@
 //!
 //! Memory is 16 bytes per texel of a chain that is a sixteenth of the image and a bit more, and two texels of state.
 const std = @import("std");
+const log = @import("../log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const gfx = @import("../gfx.zig");
@@ -222,7 +223,7 @@ fn apply(r: Run, state: sg.View, mult: f32, scale: f32) void {
 pub fn run(r: Run) void {
     if (r.p.auto and !measure_ok and !warned) {
         warned = true;
-        std.debug.print("gfx: warning: auto exposure needs rgba32f render targets, which this device does not have: only the camera's exposure multiplier applies\n", .{});
+        log.warn("gfx: warning: auto exposure needs rgba32f render targets, which this device does not have: only the camera's exposure multiplier applies\n", .{});
     }
     if (!r.p.auto or !measure_ok) {
         idle(r.set);

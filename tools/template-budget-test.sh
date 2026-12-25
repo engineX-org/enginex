@@ -12,4 +12,4 @@ if [ "$lines" -gt "$max" ]; then
     echo "template-budget: $file has $lines lines, the budget is $max" >&2
     exit 1
 fi
-echo "template-budget: $file has $lines of $max lines"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "template-budget: $file has $lines of $max lines"; fi

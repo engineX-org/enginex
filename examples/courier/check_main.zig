@@ -3,6 +3,7 @@
 //! is `main.zig`: this program runs it and drives it.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const game_main = @import("main.zig");
 const ap_mod = @import("autopilot.zig");
 const gfx = e.gfx;
@@ -85,7 +86,7 @@ fn startDriver(c: *Ctx) void {
             if (comptime e.build_options.editor) {
                 e.app.requestQuit(@import("editor_probe.zig").run(c.game));
             } else {
-                std.debug.print("courier: this build has no editor\n", .{});
+                log.err("courier: this build has no editor\n", .{});
                 e.app.requestQuit(2);
             }
         },
@@ -101,7 +102,7 @@ fn applyPassOff() void {
     var it = std.mem.tokenizeScalar(u8, list, ',');
     while (it.next()) |name| {
         for (h.parsed.graph.passes, 0..) |ps, i| {
-            if (std.mem.eql(u8, ps.name, name) and !h.setEnabled(i, false)) std.debug.print("courier: cannot switch off pass {s}\n", .{name});
+            if (std.mem.eql(u8, ps.name, name) and !h.setEnabled(i, false)) log.err("courier: cannot switch off pass {s}\n", .{name});
         }
     }
 }
@@ -158,7 +159,7 @@ const App = struct {
         if (flags.editor_probe) a.c.proto = .editor_probe;
         if (flags.probe) |pr| {
             if (std.mem.eql(u8, pr, "mech_probe")) a.c.proto = .{ .mech = .{} } else if (std.mem.eql(u8, pr, "jump_probe")) a.c.proto = .{ .jump = .{} } else {
-                std.debug.print("courier: unknown probe {s}\n", .{pr});
+                log.err("courier: unknown probe {s}\n", .{pr});
                 std.process.exit(2);
             }
         }
@@ -196,7 +197,7 @@ const App = struct {
 
     pub fn deinit(_: *App) void {
         if (tick_hash_path) |path| {
-            if (!e.fileio.writeFile(path, tick_hash_out.written())) std.debug.print("courier: cannot write {s}\n", .{path});
+            if (!e.fileio.writeFile(path, tick_hash_out.written())) log.err("courier: cannot write {s}\n", .{path});
         }
     }
 

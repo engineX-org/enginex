@@ -1,6 +1,7 @@
 //! Editor tests without a window or ImGui: they drive the document's command API the way the panels
 //! do and assert on the saved scene text and the world. Names start with "editor:".
 const std = @import("std");
+const console = @import("console.zig");
 const stm = @import("sokol").time;
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
@@ -1643,6 +1644,9 @@ test "editor: finding a file's scenes ends when scenes name each other" {
     var lb: [200]u8 = undefined;
     try std.testing.expectEqualStrings("scenes/nest_cyc_a.scene", f.doc.contextCandidates(f.doc.active_tab)[0]);
     try std.testing.expectEqualStrings("scenes/nest_cyc_b.scene (via scenes/nest_cyc_a.scene)", f.doc.contextLabel(f.doc.active_tab, 1, &lb));
+    var said = false;
+    for (0..console.len()) |i| said = said or std.mem.indexOf(u8, console.at(i).slice(), "prefab cycle") != null;
+    try std.testing.expect(said);
 }
 
 test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that instances it follows" {

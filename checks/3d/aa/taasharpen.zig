@@ -13,6 +13,7 @@
 //! - Sharpen: the bound is not met by turning the sharpening off. Some rim pixel is above the unsharpened maximum.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -55,7 +56,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -70,7 +71,7 @@ pub const Check = struct {
         }
         const a = measure(flat);
         const b = measure(sharp);
-        std.debug.print("checks3d: taa sharpen check: sharpen 0: max {d:.2}, floor {d:.3}, {d} pixels above 1.15 times the cube; sharpen {d:.2}: max {d:.2}, {d} pixels above 1.15 times the cube, {d} at the top of the range\n", .{ a.max, a.floor, a.above, sharpen, b.max, b.above, b.clipped });
+        log.debug("checks3d: taa sharpen check: sharpen 0: max {d:.2}, floor {d:.3}, {d} pixels above 1.15 times the cube; sharpen {d:.2}: max {d:.2}, {d} pixels above 1.15 times the cube, {d} at the top of the range\n", .{ a.max, a.floor, a.above, sharpen, b.max, b.above, b.clipped });
         if (a.above > 0 or a.clipped > 0) self.fail("the picture without sharpening has values above the cube ({d} pixels, max {d:.2})", .{ a.above, a.max });
         if (@abs(a.max - cube_value) > 0.15 * cube_value) self.fail("the cube reads {d:.2} in the HDR target, wanted about {d:.1}: the shot or the tonemap setup is off", .{ a.max, cube_value });
         if (@abs(a.floor - floor_value) > 0.05) self.fail("the floor reads {d:.3}, wanted about {d:.1}", .{ a.floor, floor_value });
@@ -78,7 +79,7 @@ pub const Check = struct {
         if (b.max > bound) self.fail("sharpening put a pixel at {d:.2}, above the bound {d:.2} (the unsharpened maximum {d:.2} times {d:.2})", .{ b.max, bound, a.max, 1 + sharpen });
         if (b.clipped > 0) self.fail("{d} pixels are at the top of the range with sharpening: an overflow", .{b.clipped});
         if (b.max < a.max * 1.02) self.fail("sharpening changed nothing at the rim (max {d:.2} against {d:.2}): is the pass on?", .{ b.max, a.max });
-        if (!self.failed) std.debug.print("checks3d: taa sharpen check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: taa sharpen check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

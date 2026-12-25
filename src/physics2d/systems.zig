@@ -14,6 +14,7 @@
 //! plus `transform.savePrev2D` in `.pre_update`. Everything runs on the thread that owns the ECS world except
 //! the character moves, which only read the Box2D world.
 const std = @import("std");
+const log = @import("../log.zig");
 const b2 = @import("box2d");
 const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -245,7 +246,7 @@ pub fn Pipeline(comptime Layer: type) type {
                 }
             }
             for (detach.items) |e| {
-                std.log.warn("physics2d: a {s} body cannot sit under another simulated body; entity {d} is now a root at its world transform", .{ @tagName(w.get(Body2D, e).?.kind), e.index });
+                log.warn("physics2d: a {s} body cannot sit under another simulated body; entity {d} is now a root at its world transform\n", .{ @tagName(w.get(Body2D, e).?.kind), e.index });
                 if (tr.computeWorld2D(w, e)) |g| w.get(Transform2D, e).?.* = g.local();
                 w.get(tr.ChildOf, e).?.parent = Entity.null_entity;
                 var cmd = w.commands();

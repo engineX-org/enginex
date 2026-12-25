@@ -30,6 +30,8 @@
 //! model's own clips come first, then the libraries in list order. The names an entity can play show in the
 //! Inspector's list for `clip`.
 const std = @import("std");
+const log = @import("../log.zig");
+const report = @import("../report.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
 const det = @import("../det.zig");
@@ -177,7 +179,7 @@ fn rebase(t: *Track, from: []const Clip, to: []const Clip) void {
 /// Finds the clips of `a` on `md`: binds its `libraries` to the model, again when the list, the model or a library
 /// file changed. Serial: call it before the animators are stepped. A clip being played that the new set has under
 /// its name keeps its place; one it lacks stops.
-pub fn resolveClips(a: *Animator3D, md: *const Model) void {
+pub fn resolveClips(w: *ecs.World, a: *Animator3D, md: *const Model) void {
     const rt = &a.rt;
     if (rt.gen != clip_library.generation) {
         const had = rt.set != null;
@@ -203,6 +205,7 @@ pub fn resolveClips(a: *Animator3D, md: *const Model) void {
     const old = rt.set;
     const old_clips: ?[]const Clip = if (old) |o| (if (!o.freed and o.serial == rt.set_serial and o.model == md) o.clips else null) else null;
     const fresh = clip_library.resolve(md, a.libraries);
+    if (fresh == null) report.add(w, "render3d: no clip library fits {s}: {s}", .{ md.path, clip_library.lastMessage() });
     rt.tried_model = md;
     rt.tried_key = key;
     rt.tried_epoch = clip_library.epoch;
@@ -852,7 +855,7 @@ test "anim: scalar and SIMD poses and palettes agree within 1e-6 and 1e-5 on eve
                 }
             }
         }
-        std.debug.print("{s}: worst scalar vs SIMD pose {e}, palette {e}\n", .{ name, worst_pose, worst_palette });
+        log.debug("{s}: worst scalar vs SIMD pose {e}, palette {e}\n", .{ name, worst_pose, worst_palette });
         try testing.expect(worst_pose <= simd_pose_tol);
         try testing.expect(worst_palette <= simd_palette_tol);
     }

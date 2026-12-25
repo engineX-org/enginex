@@ -5,6 +5,7 @@
 //! block happens in one pixel, with it some pixels along the edge take values in between.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -36,7 +37,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -53,7 +54,7 @@ pub const Check = struct {
         }
         const roi = Roi.of(off);
         const base = Edges.find(off, roi);
-        std.debug.print("checks3d: aa check: {d} hard edge pixels around the block\n", .{base.n});
+        log.debug("checks3d: aa check: {d} hard edge pixels around the block\n", .{base.n});
         if (base.n < 150) {
             self.fail("only {d} hard edge pixels in the block's region, is the block in view?", .{base.n});
             return 1;
@@ -61,11 +62,11 @@ pub const Check = struct {
         const reference = base.soften(off, roi);
         const m = base.soften(msaa, roi);
         const f = base.soften(fxaa, roi);
-        std.debug.print("checks3d: aa check: edge pixels with a value in between: off {d:.2}, msaa {d:.2}, fxaa {d:.2}\n", .{ reference, m, f });
+        log.debug("checks3d: aa check: edge pixels with a value in between: off {d:.2}, msaa {d:.2}, fxaa {d:.2}\n", .{ reference, m, f });
         if (reference > 0.02) self.fail("without antialiasing {d:.2} of the edge pixels have in-between values, wanted about none", .{reference});
         if (m < 0.35) self.fail("with 4x MSAA only {d:.2} of the edge pixels have in-between values, wanted at least 0.35", .{m});
         if (f < 0.35) self.fail("with FXAA only {d:.2} of the edge pixels have in-between values, wanted at least 0.35", .{f});
-        if (!self.failed) std.debug.print("checks3d: aa check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: aa check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

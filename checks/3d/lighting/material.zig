@@ -13,6 +13,7 @@
 //! The thresholds are about colour shares and ratios, so they hold across the tonemap and the backends.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -65,7 +66,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -85,7 +86,7 @@ pub const Check = struct {
                 const at = pixelOf(vp, facePoint(c, f), red);
                 px[@backingInt(c)][@backingInt(f)] = .{ rgb(red, at), rgb(green, at) };
                 const v = px[@backingInt(c)][@backingInt(f)];
-                std.debug.print("checks3d: material check: {s} {s}: red sky {d:.0},{d:.0},{d:.0} green sky {d:.0},{d:.0},{d:.0}\n", .{ @tagName(c), @tagName(f), v[0][0], v[0][1], v[0][2], v[1][0], v[1][1], v[1][2] });
+                log.debug("checks3d: material check: {s} {s}: red sky {d:.0},{d:.0},{d:.0} green sky {d:.0},{d:.0},{d:.0}\n", .{ @tagName(c), @tagName(f), v[0][0], v[0][1], v[0][2], v[1][0], v[1][1], v[1][2] });
             }
         }
         const metal = px[@backingInt(Cube.metal)][@backingInt(Face.top)];
@@ -117,7 +118,7 @@ pub const Check = struct {
                 if (@abs(v[c] - with_material[c]) > 3) self.fail("the bare cube's {s} is {d:.0},{d:.0},{d:.0} under sky {d}, with its factors as a material {d:.0},{d:.0},{d:.0}", .{ @tagName(f), v[0], v[1], v[2], sky, with_material[0], with_material[1], with_material[2] });
             }
         };
-        if (!self.failed) std.debug.print("checks3d: material check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: material check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

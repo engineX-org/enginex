@@ -2,6 +2,7 @@
 //! comes closer to a wall than the agent's radius, and the positions of all ticks hash to `--expect-state`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const level = @import("level.zig");
 const game = @import("main.zig");
 
@@ -23,7 +24,7 @@ var expect_state: ?u64 = null;
 pub fn expect(text: ?[:0]const u8) void {
     const v = text orelse return;
     expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
-        std.debug.print("nav2d: --expect-state needs a hex number\n", .{});
+        log.err("nav2d: --expect-state needs a hex number\n", .{});
         std.process.exit(2);
     };
 }
@@ -80,14 +81,15 @@ fn finish() void {
             if (a.state == .arrived and t.pos.dist(game.target_pos) < 60) {
                 arrived += 1;
             } else {
-                std.debug.print("  not arrived: ({d:.1}, {d:.1}), {d:.1} from the target, state {s}, wants {d:.0} px/s, moves at {d:.0} px/s\n", .{ t.pos.x, t.pos.y, t.pos.dist(game.target_pos), @tagName(a.state), a.desired_velocity.length(), s.rt.out.length() });
+                log.err("  not arrived: ({d:.1}, {d:.1}), {d:.1} from the target, state {s}, wants {d:.0} px/s, moves at {d:.0} px/s\n", .{ t.pos.x, t.pos.y, t.pos.dist(game.target_pos), @tagName(a.state), a.desired_velocity.length(), s.rt.out.length() });
             }
         }
     }
-    std.debug.print("  closest path to a wall seen by the agent at ({d:.1}, {d:.1}), tick {d}\n", .{ min_at.x, min_at.y, min_tick });
     const state = hash.final();
     const clear = min_clearance >= game.radius - 0.1;
+    log.result(clear, "  closest path to a wall seen by the agent at ({d:.1}, {d:.1}), tick {d}, clearance {d:.2} (needs {d:.2})\n", .{ min_at.x, min_at.y, min_tick, min_clearance, game.radius - 0.1 });
+    if (expect_state) |want_state| if (want_state != state) log.err("nav2d: FAIL the state is 0x{x:0>16}, the run expects 0x{x:0>16}\n", .{ state, want_state });
     const ok = arrived == total and clear and (expect_state == null or expect_state.? == state);
-    std.debug.print("nav2d: door={s} ticks={d} arrived={d}/{d} path_clearance={d:.2} (radius {d:.0}) rebakes={d} state=0x{x:0>16} {s}\n", .{ @tagName(game.door_mode), game.ticks, arrived, total, min_clearance, game.radius, nav2d.rebakeCount(world), state, if (ok) "ok" else "FAILED" });
+    log.result(ok, "nav2d: door={s} ticks={d} arrived={d}/{d} path_clearance={d:.2} (radius {d:.0}) rebakes={d} state=0x{x:0>16} {s}\n", .{ @tagName(game.door_mode), game.ticks, arrived, total, min_clearance, game.radius, nav2d.rebakeCount(world), state, if (ok) "ok" else "FAILED" });
     e.app.requestQuit(if (ok) 0 else 1);
 }

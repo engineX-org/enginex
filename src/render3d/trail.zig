@@ -13,6 +13,7 @@
 //! 60. The pieces between two points are a curve through them that only looks back (it never changes once a
 //! tick has made it), so a trail does not wobble as it grows.
 const std = @import("std");
+const log = @import("../log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const ecs = @import("../ecs/ecs.zig");
@@ -243,7 +244,7 @@ pub fn beginFrame(w: *ecs.World, alpha: f32) void {
         frames_no_stage += 1;
         if (frames_no_stage == 3 and !warned_no_stage) {
             warned_no_stage = true;
-            std.debug.print("gfx: warning: a Trail3D is drawn by the particles stage of the render graph, which is missing or switched off\n", .{});
+            log.warn("gfx: warning: a Trail3D is drawn by the particles stage of the render graph, which is missing or switched off\n", .{});
         }
     } else frames_no_stage = 0;
 }

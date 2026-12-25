@@ -1,6 +1,7 @@
 //! Where launch time goes. `begin`/`end` bracket a phase; `report` prints the totals (app.Config.report_startup).
 //! Phases may repeat (one per model or image); their times add up. Main thread only.
 const std = @import("std");
+const log = @import("log.zig");
 const stm = @import("sokol").time;
 
 const max = 24;
@@ -35,5 +36,5 @@ pub fn begin(name: []const u8) Mark {
 }
 
 pub fn report() void {
-    for (0..n) |i| std.debug.print("startup:   {s: <22} {d: >8.1} ms  x{d}\n", .{ names[i], stm.ms(totals[i]), counts[i] });
+    for (0..n) |i| log.info("startup:   {s: <22} {d: >8.1} ms  x{d}\n", .{ names[i], stm.ms(totals[i]), counts[i] });
 }

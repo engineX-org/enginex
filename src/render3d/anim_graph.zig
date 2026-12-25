@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 pub const graph = @import("../anim/graph.zig");
 const anim_mod = @import("../anim/anim.zig");
@@ -49,7 +50,7 @@ fn makeBinding(c: *const graph.Compiled, md: *const Model, mclips: []const model
     defer gpa.free(names);
     for (skin.joints, names) |nd, *o| o.* = md.nodes[nd].name;
     const b = graph.Binding.init(gpa, c, .{ .skeleton = sk, .clips = clips, .joint_names = names }, sources) catch return null;
-    if (b.missing.len > 0) std.debug.print("anim graph: {s}: the model {s} has no '{s}'\n", .{ c.path, md.path, b.missing });
+    if (b.missing.len > 0) log.err("anim graph: {s}: the model {s} has no '{s}'\n", .{ c.path, md.path, b.missing });
     return b;
 }
 
@@ -71,7 +72,7 @@ fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const Mesh3D, animat
         if (g.rt.failed_ptr == @intFromPtr(g.asset.ptr)) return;
         const c = an.loadGraph(g.asset) catch {
             const msg = an.message();
-            std.debug.print("{s}\n", .{msg});
+            log.err("{s}\n", .{msg});
             load_error_len = @min(msg.len, load_error.len);
             @memcpy(load_error[0..load_error_len], msg[0..load_error_len]);
             load_error_asset_len = @min(g.asset.len, load_error_asset.len);
@@ -121,7 +122,7 @@ pub fn lookupEntity(w: *ecs.World, e: ecs.Entity) Lookup {
     const mr = w.get(Mesh3D, e) orelse return .no_mesh_renderer;
     if (w.get(anim.Animator3D, e) == null) return .no_animator;
     @import("render.zig").resolveOne(w.pool, mr);
-    if (w.get(anim.Animator3D, e)) |animator| if (mr.rt.asset != assets.invalid) anim.resolveClips(animator, &assets.get(mr.rt.asset).model);
+    if (w.get(anim.Animator3D, e)) |animator| if (mr.rt.asset != assets.invalid) anim.resolveClips(w, animator, &assets.get(mr.rt.asset).model);
     resolveOne(an, g, mr, w.get(anim.Animator3D, e), false);
     if (g.rt.binding) |b| return .{ .binding = b };
     if (mr.rt.failed) return .load_failed;

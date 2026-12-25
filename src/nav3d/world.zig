@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const prof = @import("../ecs/prof.zig");
 const fileio = @import("../fileio.zig");
@@ -239,7 +240,7 @@ pub fn resolve(w: *ecs.World) void {
     if (comp.asset.len == 0) return;
     load(w, comp.asset) catch |err| {
         n.failed = true;
-        std.debug.print("nav3d: warning: cannot load '{s}': {s}\n", .{ comp.asset, @errorName(err) });
+        log.warn("nav3d: warning: cannot load '{s}': {s}\n", .{ comp.asset, @errorName(err) });
     };
 }
 

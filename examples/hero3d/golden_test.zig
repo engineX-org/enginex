@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const autopilot = @import("autopilot.zig");
 const pins = @import("pins.zig");
 const test_env = @import("test_env.zig");
@@ -44,7 +45,7 @@ test "golden: the autopilot hashes are the pinned values in every anim lod mode"
         for (modes) |mode| {
             const r = try measure(pin, mode.lod);
             defer e.fileio.alloc.free(r.trace);
-            std.debug.print("hero3d: autopilot ticks={d} seed={d} crystals={d} deaths={d} hash=0x{x:0>16} state=0x{x:0>16} ({s})\n", .{ pin.ticks, pin.seed, r.crystals, r.deaths, r.hash, r.state, mode.name });
+            log.debug("hero3d: autopilot ticks={d} seed={d} crystals={d} deaths={d} hash=0x{x:0>16} state=0x{x:0>16} ({s})\n", .{ pin.ticks, pin.seed, r.crystals, r.deaths, r.hash, r.state, mode.name });
             try std.testing.expect(r.crystals >= 3);
             if (printOnly()) continue;
             try std.testing.expectEqual(pin.hash, r.hash);

@@ -3,6 +3,7 @@
 //! `main.zig`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const game = @import("main.zig");
 const check = @import("check.zig");
 
@@ -48,7 +49,7 @@ const Check = struct {
     pub fn tool(ctx: *e.app.Ctx, flags: Flags) ?u8 {
         const n = flags.bench_agents orelse return null;
         check.bench(n, ctx.flags.workers, flags.range) catch |err| {
-            std.debug.print("steering2d: bench failed: {s}\n", .{@errorName(err)});
+            log.err("steering2d: bench failed: {s}\n", .{@errorName(err)});
             return 1;
         };
         return 0;

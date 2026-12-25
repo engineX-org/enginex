@@ -21,6 +21,7 @@
 //! file sits where the instance did (`Placement`), and `attach3D` hands it to the 3D renderer
 //! (`render3d.render.setContext`), which draws its models dimmed and lets its lights light the view.
 const std = @import("std");
+const console = @import("console.zig");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const transform = @import("../transform.zig");
@@ -84,7 +85,7 @@ pub const Context = struct {
         defer gpa.free(z);
         var diag: scene.Diag = .{};
         c.loaded = scene.loadBytes(&c.world, &c.prefabs, req.path, z, .{ .diag = &diag }) catch |err| {
-            std.debug.print("editor: the context scene {s} does not load: {s}\n", .{ req.path, diag.message() });
+            console.err("the context scene {s} does not load: {s}", .{ req.path, diag.message() });
             return err;
         };
         errdefer c.loaded.deinit();

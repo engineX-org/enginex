@@ -2,6 +2,7 @@
 //! SDF glyphs scale to any size and give outlines, shadows and synthetic weight (stb_truetype
 //! cannot select variable-font weights).
 const std = @import("std");
+const log = @import("log.zig");
 const c = @import("cdeps");
 const gfx = @import("gfx.zig");
 const m = @import("math.zig");
@@ -81,7 +82,7 @@ pub fn loadFontUpTo(rel: []const u8, last: u21) *Font {
     fonts.put(alloc, alloc.dupe(u8, rel) catch @panic("oom"), f) catch @panic("oom");
     if (gfx.headless) return f;
     f.data = fileio.readAsset(rel) orelse {
-        std.debug.print("text: missing font {s}\n", .{rel});
+        log.err("text: missing font {s}\n", .{rel});
         return f;
     };
     if (atlas_px.len == 0) {
@@ -124,7 +125,7 @@ fn bake(f: *Font, cp: u21) void {
             row_h = 0;
         }
         if (pen_y + h + 1 >= ATLAS) {
-            std.debug.print("text: atlas full\n", .{});
+            log.err("text: atlas full\n", .{});
             return;
         }
         for (0..@intCast(h)) |row| {

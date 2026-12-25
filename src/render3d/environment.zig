@@ -14,6 +14,7 @@
 //! `atan2(x, -z)`, so the middle column looks along -Z, and `v` to the angle from +Y (row 0 is the
 //! zenith). `rotation_deg` turns the sky about +Y.
 const std = @import("std");
+const log = @import("../log.zig");
 const c = @import("cdeps");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
@@ -429,13 +430,13 @@ pub fn bake(gpa: std.mem.Allocator, e: *const Environment) ?Source {
 pub fn loadPanorama(gpa: std.mem.Allocator, path: []const u8) ?hdr.Image {
     if (path.len == 0) return null;
     const bytes = fileio.readAsset(path) orelse {
-        std.debug.print("render3d: cannot read panorama '{s}'\n", .{path});
+        log.err("render3d: cannot read panorama '{s}'\n", .{path});
         return null;
     };
     defer fileio.alloc.free(bytes);
     if (hdr.looksLikeHdr(bytes)) {
         return hdr.decode(gpa, bytes) catch |err| {
-            std.debug.print("render3d: cannot decode panorama '{s}': {s}\n", .{ path, @errorName(err) });
+            log.err("render3d: cannot decode panorama '{s}': {s}\n", .{ path, @errorName(err) });
             return null;
         };
     }
@@ -443,7 +444,7 @@ pub fn loadPanorama(gpa: std.mem.Allocator, path: []const u8) ?hdr.Image {
     var h: c_int = 0;
     var comp: c_int = 0;
     const px = c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &comp, 3) orelse {
-        std.debug.print("render3d: cannot decode panorama '{s}'\n", .{path});
+        log.err("render3d: cannot decode panorama '{s}'\n", .{path});
         return null;
     };
     defer c.stbi_image_free(px);

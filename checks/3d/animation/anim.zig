@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const world_mod = @import("world.zig");
 const common = @import("../common.zig");
 
@@ -75,7 +76,7 @@ fn once(gpa: std.mem.Allocator, workers: ?u32) !Result {
 
 fn expect(ok: *bool, cond: bool, comptime fmt: []const u8, args: anytype) void {
     if (cond) return;
-    std.debug.print("checks3d: anim check FAIL: " ++ fmt ++ "\n", args);
+    log.err("checks3d: anim check FAIL: " ++ fmt ++ "\n", args);
     ok.* = false;
 }
 
@@ -84,7 +85,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
     var first: Result = .{};
     for ([_]?u32{ 0, null }, 0..) |workers, i| {
         const r = once(gpa, workers) catch |err| {
-            std.debug.print("checks3d: anim check FAIL: {s}\n", .{@errorName(err)});
+            log.err("checks3d: anim check FAIL: {s}\n", .{@errorName(err)});
             return 1;
         };
         if (i == 0) {
@@ -98,7 +99,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
             expect(&ok, r.light_end == bits(40), "the light ended at {d}, not 40", .{@as(f32, @bitCast(r.light_end))});
             expect(&ok, r.door_x_end == bits(5), "the door slid to x = {d}, not 5", .{@as(f32, @bitCast(r.door_x_end))});
             expect(&ok, std.mem.eql(u32, &r.color_end, &.{ bits(1), bits(0.9), bits(0.7), bits(1) }), "the light colour did not end on the last key", .{});
-            std.debug.print("checks3d: anim check: door done on tick {d}, peak on tick {d}, timeline done on tick {d}, light {d} at 30, {d} at 60, {d} at the end\n", .{
+            log.debug("checks3d: anim check: door done on tick {d}, peak on tick {d}, timeline done on tick {d}, light {d} at 30, {d} at 60, {d} at the end\n", .{
                 r.door_done,
                 r.peak,
                 r.finished,
@@ -110,6 +111,6 @@ pub fn run(gpa: std.mem.Allocator) u8 {
             expect(&ok, std.meta.eql(r, first), "all workers gave other numbers than 0 workers", .{});
         }
     }
-    if (ok) std.debug.print("checks3d: anim check passed\n", .{});
+    if (ok) log.debug("checks3d: anim check passed\n", .{});
     return if (ok) 0 else 1;
 }

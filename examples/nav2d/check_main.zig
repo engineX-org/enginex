@@ -3,6 +3,7 @@
 //! `zig build test-nav2d-editor` run them; `zig build nav2d-check -- <flags>` runs one. The game is `main.zig`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const game = @import("main.zig");
 const level = @import("level.zig");
 const check = @import("check.zig");
@@ -37,9 +38,9 @@ const Check = struct {
             const rep = nav2d.fuzz.run(e.fileio.alloc, flags.fuzz_seed, n);
             if (rep.failure) |f| {
                 nav2d.fuzz.describe(e.fileio.alloc, rep.failed_seed.?);
-                std.debug.print("nav2d fuzz: seed {d} failed with {s}\n", .{ rep.failed_seed.?, @errorName(f) });
+                log.err("nav2d fuzz: seed {d} failed with {s}\n", .{ rep.failed_seed.?, @errorName(f) });
             }
-            std.debug.print("nav2d fuzz: {d} cases, {d} triangles, {d} crossings, {d} points, {d} paths ({d} not compared: the reference squeezes through a closed passage), worst length ratio {d:.4} (seed {d}, from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3})): {s}\n", .{ rep.cases, rep.triangles, rep.splits, rep.points, rep.paths, rep.squeezes, rep.max_ratio, rep.max_seed, rep.max_pair[0].x, rep.max_pair[0].y, rep.max_pair[1].x, rep.max_pair[1].y, if (rep.failure == null) "ok" else "FAILED" });
+            log.result(rep.failure == null, "nav2d fuzz: {d} cases, {d} triangles, {d} crossings, {d} points, {d} paths ({d} not compared: the reference squeezes through a closed passage), worst length ratio {d:.4} (seed {d}, from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3})): {s}\n", .{ rep.cases, rep.triangles, rep.splits, rep.points, rep.paths, rep.squeezes, rep.max_ratio, rep.max_seed, rep.max_pair[0].x, rep.max_pair[0].y, rep.max_pair[1].x, rep.max_pair[1].y, if (rep.failure == null) "ok" else "FAILED" });
             return if (rep.failure == null) 0 else 1;
         }
         if (flags.fuzz_explain) |v| {
@@ -103,7 +104,7 @@ fn bakedFile(source: e.scene.Source, write: bool) u8 {
     fresh.init(source, null) catch return 1;
     defer fresh.deinit();
     var mesh = nav2d.bakeLevel(&fresh.world, gpa) catch |err| {
-        std.debug.print("nav2d: the scene does not bake: {s}\n", .{@errorName(err)});
+        log.err("nav2d: the scene does not bake: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer mesh.deinit();
@@ -115,18 +116,18 @@ fn bakedFile(source: e.scene.Source, write: bool) u8 {
         const path = e.fileio.assetPath(&pb, level.mesh_asset);
         nav2d.save(path, blob) catch return 1;
         nav2d.saveStamp(path, stamp) catch return 1;
-        std.debug.print("nav2d: baked {d} triangles, {d} bytes to {s}\n", .{ mesh.tris.len, blob.len, path });
+        log.debug("nav2d: baked {d} triangles, {d} bytes to {s}\n", .{ mesh.tris.len, blob.len, path });
         return 0;
     }
     const committed = e.fileio.readAsset(level.mesh_asset) orelse {
-        std.debug.print("nav2d: nav check FAILED: {s} is missing (zig build nav2d-nav-bake)\n", .{level.mesh_asset});
+        log.err("nav2d: nav check FAILED: {s} is missing (zig build nav2d-nav-bake)\n", .{level.mesh_asset});
         return 1;
     };
     defer gpa.free(committed);
     const same = std.mem.eql(u8, committed, blob);
     const stamped = nav2d.readStamp(level.mesh_asset);
     const ok = same and stamped != null and stamped.? == stamp;
-    std.debug.print("nav2d: nav check: {s} has {d} bytes, a fresh bake of the scene {d} ({s}); its stamp is {?x}, the scene hashes to {x} {s}\n", .{ level.mesh_asset, committed.len, blob.len, if (same) "the same bytes" else "other bytes", stamped, stamp, if (ok) "ok" else "FAILED (zig build nav2d-nav-bake)" });
+    log.result(ok, "nav2d: nav check: {s} has {d} bytes, a fresh bake of the scene {d} ({s}); its stamp is {?x}, the scene hashes to {x} {s}\n", .{ level.mesh_asset, committed.len, blob.len, if (same) "the same bytes" else "other bytes", stamped, stamp, if (ok) "ok" else "FAILED (zig build nav2d-nav-bake)" });
     return if (ok) 0 else 1;
 }
 

@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("log.zig");
 const sokol = @import("sokol");
 const sapp = sokol.app;
 const stm = sokol.time;
@@ -80,15 +81,15 @@ fn finishBench(truncated: bool) void {
         .ReleaseFast => "ReleaseFast",
         .ReleaseSmall => "ReleaseSmall",
     }, .backend = gfx.backendName(), .resolution = fb, .truncated = truncated }) catch {
-        std.debug.print("bench: report does not fit the buffer\n", .{});
+        log.err("bench: report does not fit the buffer\n", .{});
         return;
     };
     var path_buf: [1024]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{b.out_path}, 0) catch return;
     fileio.makeParentDirs(path);
     if (fileio.writeFile(path, w.buffered())) {
-        std.debug.print("bench: wrote {s} ({d} frames{s})\n", .{ b.out_path, prof.measuredFrames(), if (truncated) ", truncated" else "" });
-    } else std.debug.print("bench: cannot write {s}\n", .{b.out_path});
+        log.info("bench: wrote {s} ({d} frames{s})\n", .{ b.out_path, prof.measuredFrames(), if (truncated) ", truncated" else "" });
+    } else log.err("bench: cannot write {s}\n", .{b.out_path});
 }
 
 fn benchFrameDone() bool {
@@ -161,7 +162,7 @@ fn frameCb() callconv(.c) void {
         gfx.endFrame();
         app.frame_count += 1;
         last = stm.now();
-        if (cfg.report_startup) std.debug.print("startup: loading frame presented {d:.1} ms after run()\n", .{stm.ms(stm.since(run_start))});
+        if (cfg.report_startup) log.info("startup: loading frame presented {d:.1} ms after run()\n", .{stm.ms(stm.since(run_start))});
         zf.end();
         prof.frameEnd();
         return;
@@ -206,7 +207,7 @@ fn frameCb() callconv(.c) void {
     zs.end();
     if (app.frame_count == (if (cfg.loading_frame and !cfg.lockstep and cfg.bench == null) @as(u64, 1) else 0) and cfg.report_startup) {
         startup.begin("first frame").endAt(frame0_start);
-        std.debug.print("startup: first presented frame {d:.1} ms after run()\n", .{stm.ms(stm.since(run_start))});
+        log.info("startup: first presented frame {d:.1} ms after run()\n", .{stm.ms(stm.since(run_start))});
         startup.report();
     }
     app.frame_count += 1;
@@ -262,7 +263,7 @@ fn offscreenWanted(c: app.Config) bool {
     if (!c.offscreen or c.headless) return false;
     const editor_without_script = if (editor_hooks) |h| !h.scripted else false;
     if (offscreenBlocker(gfx.offscreenSupported(), editor_without_script)) |w| {
-        std.debug.print("app: not rendering offscreen, {s}; opening a window\n", .{w});
+        log.warn("app: not rendering offscreen, {s}; opening a window\n", .{w});
         return false;
     }
     return true;

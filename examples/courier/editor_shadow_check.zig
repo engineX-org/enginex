@@ -8,6 +8,7 @@
 //! to `zig-out/courier_editor`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 
 const PointLight2D = e.lights2d.PointLight2D;
 
@@ -41,7 +42,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("courier: editor shadow check FAIL: " ++ fmt ++ "\n", args);
+        log.err("courier: editor shadow check FAIL: " ++ fmt ++ "\n", args);
         self.ok = false;
     }
 
@@ -158,7 +159,7 @@ pub const Check = struct {
     fn compare(self: *Check, comptime what: []const u8, rect: [4]f32, comptime alone_png: [:0]const u8) void {
         const alone = self.differing(rect, both_png, alone_png) orelse return;
         const shadows = self.differing(rect, both_png, unshadowed_png) orelse return;
-        std.debug.print("courier: editor shadow check: the " ++ what ++ " view: {d} pixels differ between drawn beside the other view and drawn alone, the shadows change {d} pixels\n", .{ alone, shadows });
+        log.debug("courier: editor shadow check: the " ++ what ++ " view: {d} pixels differ between drawn beside the other view and drawn alone, the shadows change {d} pixels\n", .{ alone, shadows });
         if (shadows < min_shadow_pixels) self.fail("the shadows change only {d} pixels of the " ++ what ++ " view, want at least {d}", .{ shadows, min_shadow_pixels });
         if (alone != 0) self.fail("the " ++ what ++ " view drawn beside the other view differs from the same view drawn alone in {d} pixels", .{alone});
     }
@@ -169,7 +170,7 @@ pub const Check = struct {
         for ([_]Shot{ self.scene_alone, self.game_alone, self.unshadowed }) |shot| {
             if (!sameRect(both.scene, shot.scene) or !sameRect(both.game, shot.game)) self.fail("a view moved between the pictures", .{});
         }
-        std.debug.print("courier: editor shadow check: shadow map rows: {d} with both views, {d} for the Scene view alone, {d} for the Game view alone, {d} with the shadows of {d} lights off; occluder segments in them: {d}, {d}, {d}\n", .{ both.rows, self.scene_alone.rows, self.game_alone.rows, self.unshadowed.rows, self.n_casters, both.segments, self.scene_alone.segments, self.game_alone.segments });
+        log.debug("courier: editor shadow check: shadow map rows: {d} with both views, {d} for the Scene view alone, {d} for the Game view alone, {d} with the shadows of {d} lights off; occluder segments in them: {d}, {d}, {d}\n", .{ both.rows, self.scene_alone.rows, self.game_alone.rows, self.unshadowed.rows, self.n_casters, both.segments, self.scene_alone.segments, self.game_alone.segments });
         if (self.scene_alone.rows == 0) self.fail("no light casts a shadow in the Scene view", .{});
         if (self.game_alone.rows == 0) self.fail("no light casts a shadow in the Game view", .{});
         if (both.rows < @max(self.scene_alone.rows, self.game_alone.rows)) self.fail("both views together have fewer shadow map rows than one alone", .{});
@@ -178,7 +179,7 @@ pub const Check = struct {
             self.compare("Scene", both.scene.?, scene_png);
             self.compare("Game", both.game.?, game_png);
         }
-        if (self.ok) std.debug.print("courier: editor shadow check ok\n", .{});
+        if (self.ok) log.debug("courier: editor shadow check ok\n", .{});
         return if (self.ok) 0 else 1;
     }
 };

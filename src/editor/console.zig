@@ -2,6 +2,7 @@
 //! (window, graphics). A ring of the last lines for the Console panel; every line is also printed to
 //! stderr.
 const std = @import("std");
+const verbosity = @import("../log.zig");
 
 pub const Level = enum { info, warn, err };
 
@@ -33,7 +34,7 @@ pub fn add(level: Level, text: []const u8) void {
     } else count += 1;
     ring[slot] = line;
     serial += 1;
-    std.debug.print("editor: {s}\n", .{text});
+    verbosity.info("editor: {s}\n", .{text});
 }
 
 pub fn log(level: Level, comptime fmt: []const u8, args: anytype) void {

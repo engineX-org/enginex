@@ -13,6 +13,7 @@
 //! On the GPU (`runStep`, from `gfx.endFrame`): depth prepass, shadow atlases, light binning, opaque
 //! and transparent passes, in the order the graph says.
 const std = @import("std");
+const log = @import("../log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const ecs = @import("../ecs/ecs.zig");
@@ -381,7 +382,7 @@ pub fn resolveOne(pool: ?*jobs.Pool, mr: *Mesh3D) void {
     if (mr.rt.failed) return;
     if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !streaming.holds(mr.mesh)) {
         mr.rt.asset = assets.load(pool, mr.mesh) catch {
-            std.debug.print("render3d: cannot load model '{s}'\n", .{mr.mesh});
+            log.err("render3d: cannot load model '{s}'\n", .{mr.mesh});
             mr.rt.failed = true;
             return;
         };
@@ -410,10 +411,10 @@ fn animateFn(a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*anim_
 var assign_running: u32 = 0;
 var reload_ticks: u32 = 0;
 
-fn assignFn(a: *Animator3D, mr: *const Mesh3D) void {
+fn assignFn(w: *ecs.World, a: *Animator3D, mr: *const Mesh3D) void {
     if (mr.rt.asset == assets.invalid) return;
     const md = &assets.get(mr.rt.asset).model;
-    anim.resolveClips(a, md);
+    anim.resolveClips(w, a, md);
     if (md.skeleton == null and !md.morph_clips) return;
     const joints: usize = if (md.skeleton) |sk| sk.joints else 0;
     anim.palettes.assign(a, joints, &assign_running);
@@ -429,7 +430,8 @@ fn animateSystem(w: *ecs.World) void {
     }
     anim.palettes.begin();
     assign_running = 0;
-    w.query(.{ *Animator3D, Mesh3D }).each(assignFn);
+    var assign_it = w.query(.{ *Animator3D, Mesh3D }).chunks();
+    while (assign_it.next()) |ch| for (ch.slice(Animator3D), ch.slice(Mesh3D)) |*a, *mr| assignFn(w, a, mr);
     anim.palettes.reserve(assign_running);
     anim_graph.resolve(w);
     ik.gather(w, w.dt);
@@ -1241,7 +1243,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
         finishList(&point_lists[i], false, false);
         if (point_lists[i].items.items.len > 0) stats.point_faces += 1;
     }
-    if (dropped_instances) std.debug.print("render3d: more than {d} instances in a frame, the rest are not drawn\n", .{max_instances});
+    if (dropped_instances) log.warn("render3d: more than {d} instances in a frame, the rest are not drawn\n", .{max_instances});
     stats.lights = frame.n_lights;
     stats.skin_meshes = @intCast(skin_jobs.items.len);
     stats.skin_vertices = skin_vertices;
@@ -2184,7 +2186,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
         .particles => particles.prepare(plan, ss),
         .sdfgi => {
             if (on and gfx.sdfgiUnsupported() != null) {
-                if (!sdfgi_logged) std.debug.print("gfx: {s}: scenes render without it\n", .{gfx.sdfgiUnsupported().?});
+                if (!sdfgi_logged) log.warn("gfx: {s}: scenes render without it\n", .{gfx.sdfgiUnsupported().?});
                 sdfgi_logged = true;
             } else {
                 sdfgi_stage = on;
@@ -3589,7 +3591,7 @@ test "render3d: occlusion culling never leaves out a box that has a point in vie
                                 if (t < len - 0.01) blocked = true;
                             };
                             if (!blocked) {
-                                std.debug.print("occlusion culled a box at x {d:.3} z {d:.1} with a point in view at {d:.3} {d:.3} {d:.3}\n", .{ x, z, p.x, p.y, p.z });
+                                log.err("occlusion culled a box at x {d:.3} z {d:.1} with a point in view at {d:.3} {d:.3} {d:.3}\n", .{ x, z, p.x, p.y, p.z });
                                 return error.CulledAVisibleBox;
                             }
                         }

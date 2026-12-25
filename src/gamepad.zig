@@ -6,6 +6,7 @@
 //! (gamepad_windows.c), Linux evdev (gamepad_linux.c). Other targets use gamepad_none.c and report
 //! no pads. Any backend implements gamepad_native.h.
 const std = @import("std");
+const log = @import("log.zig");
 
 pub const MAX_PADS = 4;
 
@@ -92,7 +93,7 @@ pub fn poll() void {
             if (np.id == p.id) still = true;
         }
         if (!still) {
-            if (log_events) std.debug.print("gamepad {d}: disconnected ({s})\n", .{ slot, p.nameSlice() });
+            if (log_events) log.info("gamepad {d}: disconnected ({s})\n", .{ slot, p.nameSlice() });
             p.* = .{};
         }
     }
@@ -101,7 +102,7 @@ pub fn poll() void {
         const p = &pads[slot];
         if (!p.connected) {
             p.* = .{ .connected = true, .id = np.id, .name = np.name };
-            if (log_events) std.debug.print("gamepad {d}: connected ({s})\n", .{ slot, p.nameSlice() });
+            if (log_events) log.info("gamepad {d}: connected ({s})\n", .{ slot, p.nameSlice() });
         }
         p.buttons = np.buttons;
         p.axes = np.axes;

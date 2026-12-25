@@ -14,6 +14,7 @@
 //! `-Ddebug-draw=false` (the default outside Debug builds) compiles every call to nothing.
 //! `enabled = false` turns it off at run time.
 const std = @import("std");
+const log = @import("log.zig");
 const build_options = @import("build_options");
 const ecs = @import("ecs/ecs.zig");
 const prof = @import("ecs/prof.zig");
@@ -148,7 +149,7 @@ pub fn of(w: *ecs.World) Draw {
     const unordered = prof.thread_index != 0 or !w.structuralChangeAllowed();
     if (w.resource(List)) |l| return .{ .list = l, .unordered = unordered };
     if (unordered) {
-        if (!warned) std.debug.print("debug: a system drew into a world without a debug list; call debug.install(&world) once before the systems run\n", .{});
+        if (!warned) log.warn("debug: a system drew into a world without a debug list; call debug.install(&world) once before the systems run\n", .{});
         warned = true;
         return .{ .list = null };
     }

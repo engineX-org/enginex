@@ -2,6 +2,7 @@
 //! lights2d-check -- --bench=out.json --lights=16 --occluders=500` runs the bench. The game is `main.zig`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 const check = @import("check.zig");
 
@@ -28,7 +29,7 @@ const Game = struct {
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
         if (!flags.check and ctx.flags.bench == null) {
-            std.debug.print("lights2d-check: needs --check or --bench=<file>\n", .{});
+            log.err("lights2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
         g.* = .{ .flags = flags, .opts = .{ .lights = flags.lights, .occluders = flags.occluders } };

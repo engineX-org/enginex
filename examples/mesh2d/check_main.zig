@@ -3,6 +3,7 @@
 //! is `main.zig`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 const check = @import("check.zig");
 const smaa_check = @import("smaa_check.zig");
@@ -31,7 +32,7 @@ const Game = struct {
         if (flags.smaa_check) return .smaa_check;
         if (flags.check) return .check;
         if (bench) return .bench;
-        std.debug.print("mesh2d-check: needs --check, --smaa-check, --aa-add-check or --bench=<file>\n", .{});
+        log.err("mesh2d-check: needs --check, --smaa-check, --aa-add-check or --bench=<file>\n", .{});
         std.process.exit(2);
     }
 
@@ -110,7 +111,7 @@ fn trimReport(args: []const [:0]const u8) void {
 
 fn reportOne(gpa: std.mem.Allocator, path: [:0]const u8) void {
     const img = gfx.readImageFile(path) orelse {
-        std.debug.print("mesh2d: cannot read {s}\n", .{path});
+        log.err("mesh2d: cannot read {s}\n", .{path});
         return;
     };
     defer img.deinit();
@@ -119,7 +120,7 @@ fn reportOne(gpa: std.mem.Allocator, path: [:0]const u8) void {
     var quad = e.mesh2d.rectMesh(gpa, @intCast(img.w), @intCast(img.h)) catch return;
     defer quad.deinit(gpa);
     const cov = e.mesh2d.coverageGaps(gpa, mesh, img.px, @intCast(img.w), @intCast(img.h), 0) catch return;
-    std.debug.print("{s}: {d} x {d}, {d} vertices, {d} triangles, {d:.1} % of the rectangle, missed {d}, doubled {d}\n", .{ path, img.w, img.h, mesh.vertices.len, mesh.triangleCount(), mesh.area() / quad.area() * 100, cov.missed, cov.doubled });
+    log.debug("{s}: {d} x {d}, {d} vertices, {d} triangles, {d:.1} % of the rectangle, missed {d}, doubled {d}\n", .{ path, img.w, img.h, mesh.vertices.len, mesh.triangleCount(), mesh.area() / quad.area() * 100, cov.missed, cov.doubled });
 }
 
 pub fn main(init: std.process.Init) !void {
