@@ -21,7 +21,7 @@ Controls: {{keys}}
 
 | Path | What it is |
 | --- | --- |
-| `build.zig` | Calls `enginex.init` and its `addGame`. The profile (`{{profile}}`) decides which parts of the engine are built. |
+| `build.zig` | Calls `enginex.create` and its `addGame`. The profile (`{{profile}}`) decides which parts of the engine are built. |
 | `src/main.zig` | The game: components, the world, input, the frame. |
 | `src/scenes/main.scene` | The scene. The editor reads and writes it. |
 | `src/{{graph}}` | The render graph: the passes that draw a frame. Its name is the folder name in lowercase letters, digits and underscores (at most 32), `g_` first if it starts with a digit: `my-game 2` gives `my_game_2.zon`. |
