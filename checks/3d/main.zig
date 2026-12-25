@@ -66,6 +66,14 @@ fn featuresOf(f: Game.Flags) []const []const u8 {
     return c.features;
 }
 
+fn unsupported(f: Game.Flags) ?[]const u8 {
+    for (featuresOf(f)) |name| {
+        const feature = std.meta.stringToEnum(e.gfx.QualityFeature, name) orelse continue;
+        if (e.gfx.featureUnsupported(feature)) |why| return why;
+    }
+    return null;
+}
+
 fn addFeatures(f: Game.Flags) !void {
     for (featuresOf(f)) |name| {
         const feature = std.meta.stringToEnum(e.gfx.QualityFeature, name) orelse {
@@ -174,6 +182,12 @@ pub const Game = struct {
     }
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, f: Flags) !void {
+        if (unsupported(f)) |why| {
+            std.debug.print("checks3d: skipped {s}: {s}\n", .{ f.check.?, why });
+            g.* = .{ .stepper = null, .ticks = 0, .frames = 0 };
+            ctx.quit(0);
+            return;
+        }
         try addFeatures(f);
         g.* = .{ .stepper = if (f.check) |name| begin(name, runOf(f), ctx.flags.shots, ctx.world) else null, .ticks = 0, .frames = 0 };
     }
@@ -233,6 +247,11 @@ pub const Game = struct {
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         g.frames += 1;
+        if (g.frames == 1 and g.stepper != null) if (e.gfx.softwareRenderer()) |name| {
+            std.debug.print("checks3d: FAIL OpenGL renders in software ({s}): the pictures say nothing about the graphics card\n", .{name});
+            ctx.quit(1);
+            return;
+        };
         if (g.stepper) |s| if (s.stepFn) |f| if (f(s.ptr, ctx.world, g.frames, g.ticks)) |code| ctx.quit(code);
     }
 };
