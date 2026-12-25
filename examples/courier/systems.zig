@@ -82,13 +82,13 @@ fn checkpoints(q: ecs.Query(.{ *comps.Checkpoint, comps.GlobalTransform2D }), gr
 
 /// Crystal spikes hurt and send the hero back to the last safe ground; so does falling out of the
 /// world.
-fn hazards(gr: GameRes, phys: ecs.Res(physics2d.Physics2D)) void {
+fn hazards(gr: GameRes) void {
     const g = gr.get().g;
     if (!g.in_play) return;
     const hr = g.heroOpt() orelse return;
     const box = hr.hurtRect();
     var hits: [1]ecs.Entity = undefined;
-    if (phys.get().overlapBox(box.center(), box.size.scale(0.5), comps.hazard_mask, &hits) > 0) {
+    if (physics2d.overlap(&g.world, .{ .box = box.size.scale(0.5) }, box.center(), 0, comps.hazard_mask, .{}, &hits) > 0) {
         hr.hurt(g, 1, hr.pos().x);
         if (!hr.h.dead) g.teleportHero(hr.h.last_safe.add(v2(0, -4)));
         return;

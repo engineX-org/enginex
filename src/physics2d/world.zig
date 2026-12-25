@@ -6,6 +6,7 @@ const jobs = @import("../ecs/jobs.zig");
 const cfg = @import("../ecs/config.zig");
 const layers = @import("layers.zig");
 const events = @import("events.zig");
+const Shape = @import("components.zig").Shape;
 
 const Vec2 = m.Vec2;
 const Entity = cfg.Entity;
@@ -33,6 +34,11 @@ pub const Hit = struct {
     normal: Vec2,
     /// Fraction of `from -> to` where the ray hit.
     fraction: f32,
+};
+
+pub const QueryOptions = struct {
+    /// An entity whose colliders are skipped, usually the caster itself.
+    ignore: ?Entity = null,
 };
 
 pub const Config = struct {
@@ -209,51 +215,76 @@ pub const Physics2D = struct {
 
     /// The closest collider the segment `from -> to` crosses, among the layers in `mask`. A ray that
     /// starts inside a collider ignores it.
-    pub fn raycast(p: *const Physics2D, from: Vec2, to: Vec2, mask: layers.LayerMask) ?Hit {
+    pub fn raycast(p: *const Physics2D, from: Vec2, to: Vec2, mask: layers.LayerMask, opt: QueryOptions) ?Hit {
         const d = to.sub(from);
-        const r = b2.b2World_CastRayClosest(p.id, .{ .x = from.x, .y = from.y }, .{ .x = d.x, .y = d.y }, queryFilter(mask));
-        if (!r.hit) return null;
-        const e = p.entityOf(r.shapeId) orelse return null;
-        return .{ .entity = e, .point = .{ .x = r.point.x, .y = r.point.y }, .normal = .{ .x = r.normal.x, .y = r.normal.y }, .fraction = r.fraction };
+        var ctx: RayCtx = .{ .p = p, .ignore = opt.ignore };
+        _ = b2.b2World_CastRay(p.id, .{ .x = from.x, .y = from.y }, .{ .x = d.x, .y = d.y }, queryFilter(mask), rayCb, &ctx);
+        return ctx.hit;
+    }
+
+    const RayCtx = struct {
+        p: *const Physics2D,
+        ignore: ?Entity,
+        hit: ?Hit = null,
+    };
+
+    fn rayCb(shape: b2.b2ShapeId, point: b2.b2Pos, normal: b2.b2Vec2, fraction: f32, ctx: ?*anyopaque) callconv(.c) f32 {
+        const c: *RayCtx = @ptrCast(@alignCast(ctx.?));
+        const e = c.p.entityOf(shape) orelse return -1;
+        if (c.ignore) |ig| if (ig.eql(e)) return -1;
+        c.hit = .{ .entity = e, .point = .{ .x = point.x, .y = point.y }, .normal = .{ .x = normal.x, .y = normal.y }, .fraction = fraction };
+        return fraction;
     }
 
     const OverlapCtx = struct {
         p: *const Physics2D,
         out: []Entity,
+        ignore: ?Entity,
         n: usize = 0,
     };
 
     fn overlapCb(shape: b2.b2ShapeId, ctx: ?*anyopaque) callconv(.c) bool {
         const c: *OverlapCtx = @ptrCast(@alignCast(ctx.?));
         const e = c.p.entityOf(shape) orelse return true;
+        if (c.ignore) |ig| if (ig.eql(e)) return true;
         if (c.n >= c.out.len) return false;
         c.out[c.n] = e;
         c.n += 1;
         return true;
     }
 
-    /// Fills `out` with the entities whose colliders overlap the axis-aligned box, in order of entity
-    /// bits, and returns how many. Stops when `out` is full.
-    pub fn overlapBox(p: *const Physics2D, center: Vec2, half: Vec2, mask: layers.LayerMask, out: []Entity) usize {
-        const pts = [4]b2.b2Vec2{
-            .{ .x = center.x - half.x, .y = center.y - half.y },
-            .{ .x = center.x + half.x, .y = center.y - half.y },
-            .{ .x = center.x + half.x, .y = center.y + half.y },
-            .{ .x = center.x - half.x, .y = center.y + half.y },
-        };
-        const proxy = b2.b2MakeProxy(&pts, 4, 0);
-        return p.overlapProxy(&proxy, mask, out);
-    }
-
-    pub fn overlapCircle(p: *const Physics2D, center: Vec2, radius: f32, mask: layers.LayerMask, out: []Entity) usize {
-        const pt = [1]b2.b2Vec2{.{ .x = center.x, .y = center.y }};
-        const proxy = b2.b2MakeProxy(&pt, 1, radius);
-        return p.overlapProxy(&proxy, mask, out);
-    }
-
-    fn overlapProxy(p: *const Physics2D, proxy: *const b2.b2ShapeProxy, mask: layers.LayerMask, out: []Entity) usize {
-        var ctx: OverlapCtx = .{ .p = p, .out = out };
-        _ = b2.b2World_OverlapShape(p.id, .{ .x = 0, .y = 0 }, proxy, queryFilter(mask), overlapCb, &ctx);
+    /// Fills `out` with the entities whose colliders overlap `shape` placed at `pos` and turned by
+    /// `rot` radians, in order of entity bits, and returns how many. A box is given by its half
+    /// extents, a capsule by its two end points relative to `pos`. Stops when `out` is full.
+    pub fn overlap(p: *const Physics2D, shape: Shape, pos: Vec2, rot: f32, mask: layers.LayerMask, opt: QueryOptions, out: []Entity) usize {
+        var pts: [4]b2.b2Vec2 = undefined;
+        var count: c_int = 0;
+        var radius: f32 = 0;
+        switch (shape) {
+            .box => |h| {
+                pts = .{
+                    .{ .x = -h.x, .y = -h.y },
+                    .{ .x = h.x, .y = -h.y },
+                    .{ .x = h.x, .y = h.y },
+                    .{ .x = -h.x, .y = h.y },
+                };
+                count = 4;
+            },
+            .circle => |r| {
+                pts[0] = .{ .x = 0, .y = 0 };
+                count = 1;
+                radius = r;
+            },
+            .capsule => |c| {
+                pts[0] = .{ .x = c.a.x, .y = c.a.y };
+                pts[1] = .{ .x = c.b.x, .y = c.b.y };
+                count = 2;
+                radius = c.radius;
+            },
+        }
+        const proxy = b2.b2MakeOffsetProxy(&pts, count, radius, .{ .x = pos.x, .y = pos.y }, b2.b2MakeRot(rot));
+        var ctx: OverlapCtx = .{ .p = p, .out = out, .ignore = opt.ignore };
+        _ = b2.b2World_OverlapShape(p.id, .{ .x = 0, .y = 0 }, &proxy, queryFilter(mask), overlapCb, &ctx);
         std.mem.sort(Entity, out[0..ctx.n], {}, entityLess);
         return ctx.n;
     }

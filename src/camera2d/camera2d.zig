@@ -21,7 +21,7 @@
 //!                                 camera2d.CameraPath2D{ .points = &route, .duration = 6, .ease = .smooth } });
 //!
 //!     // in the game's render callback, to read the view the engine gave `gfx` this frame:
-//!     const view = camera2d.viewFor(&world, 0, alpha);
+//!     const view = camera2d.viewAt(&world, 0, alpha);
 //!
 //! Behaviours (all optional, in the order the system applies them, see `systems.zig` for details):
 //! `CameraShake2D`, `CameraPath2D`, `CameraFollow2D`, `CameraLookAhead2D`, `CameraDeadZone2D`, `CameraConfiner2D`. A camera without a behaviour
@@ -156,7 +156,7 @@ pub fn current(w: *ecs.World) View2D {
 
 /// The view of output `output`, `alpha` (0..1) of the way from the previous tick's view to this
 /// tick's. A pure read.
-pub fn viewFor(w: *ecs.World, output: u8, alpha: f32) View2D {
+pub fn viewAt(w: *ecs.World, output: u8, alpha: f32) View2D {
     return systems.brainOf(w).outputs[output].interpolated(alpha);
 }
 

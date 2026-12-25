@@ -279,7 +279,7 @@ test "ecs: camera brain shows the highest priority camera with a cut" {
     try std.testing.expect(camera2d.current(&w).center.eql(v2(900, 400)));
     try std.testing.expect(camera2d.brainOutput(&w, 0).live.eql(high));
     // A cut does not interpolate: the half-way view is already the new one.
-    try std.testing.expect(camera2d.viewFor(&w, 0, 0.5).center.eql(v2(900, 400)));
+    try std.testing.expect(camera2d.viewAt(&w, 0, 0.5).center.eql(v2(900, 400)));
     // Disabling the high camera hands back to the low one.
     w.get(camera2d.Camera2D, high).?.enabled = false;
     w.update(dt);
@@ -396,9 +396,9 @@ test "ecs: camera views interpolate between the previous and the current tick" {
     tick(&w, 2);
     moveTo(&w, cam, 100, 40);
     w.update(dt);
-    const a0 = camera2d.viewFor(&w, 0, 0);
-    const a5 = camera2d.viewFor(&w, 0, 0.5);
-    const a1 = camera2d.viewFor(&w, 0, 1);
+    const a0 = camera2d.viewAt(&w, 0, 0);
+    const a5 = camera2d.viewAt(&w, 0, 0.5);
+    const a1 = camera2d.viewAt(&w, 0, 1);
     try std.testing.expect(a0.center.eql(v2(0, 0)));
     try std.testing.expect(a5.center.eql(v2(50, 20)));
     try std.testing.expect(a1.center.eql(v2(100, 40)));
@@ -417,7 +417,7 @@ test "ecs: camera snap places cameras at once and cuts the view" {
     camera2d.snap(&w);
     try std.testing.expect(posOf(&w, cam).eql(v2(5000, 750)));
     try std.testing.expect(camera2d.current(&w).center.eql(v2(5000, 750)));
-    try std.testing.expect(camera2d.viewFor(&w, 0, 0).center.eql(v2(5000, 750)));
+    try std.testing.expect(camera2d.viewAt(&w, 0, 0).center.eql(v2(5000, 750)));
     // The next tick eases from there, not from the old place.
     w.update(dt);
     try expectApprox(5000, posOf(&w, cam).x, 0.01);

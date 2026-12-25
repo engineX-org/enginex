@@ -57,7 +57,7 @@ fn set(name: []const u8, value: anytype) void {
 }
 
 pub fn draw(g: *Game, alpha: f32) void {
-    const cam = e.camera2d.viewFor(&g.world, 0, alpha).eye();
+    const cam = e.camera2d.viewAt(&g.world, 0, alpha).eye();
     gfx.time = g.real_t;
     const vs = v2(gfx.view_w, gfx.view_h);
     const mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);

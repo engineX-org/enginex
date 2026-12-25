@@ -77,7 +77,7 @@ pub const Output = struct {
 ///
 /// Adding an output: `const i = brain.addOutput(Rect.r(0.5, 0, 0.5, 1))` for the right half of the
 /// window, then give cameras `.output = i`. Each output picks and blends its own cameras, and
-/// `camera2d.viewFor(world, i, alpha)` returns its view. `gfx` draws one world view, so a game that
+/// `camera2d.viewAt(world, i, alpha)` returns its view. `gfx` draws one world view, so a game that
 /// shows several has to render the world once per output, with `viewport` as the target rectangle.
 pub const CameraBrain2D = struct {
     outputs: [max_outputs]Output = @splat(.{}),
