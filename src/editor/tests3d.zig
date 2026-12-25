@@ -3,6 +3,7 @@
 //! context that is fed mouse and key events frame by frame: the tests click, drag the gizmo, fly the
 //! camera and check what the document and the world hold afterwards. Names start with "editor:".
 const std = @import("std");
+const log = @import("../log.zig");
 const stm = @import("sokol").time;
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
@@ -216,7 +217,7 @@ const Game3 = struct {
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         g.loaded = scene.loadBytes(g.world, &g.prefabs, "scenes/t3.scene", z, .{ .diag = &diag }) catch |err| {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return err;
         };
         // Models are resolved and world transforms computed by a tick, as the game's frames do.
@@ -459,7 +460,7 @@ const Harness = struct {
 
 fn expectNear(want: f32, got: f32, eps: f32) !void {
     if (@abs(want - got) > eps) {
-        std.debug.print("expected {d:.5}, got {d:.5}\n", .{ want, got });
+        log.err("expected {d:.5}, got {d:.5}\n", .{ want, got });
         return error.TestExpectedApprox;
     }
 }
@@ -1253,14 +1254,14 @@ fn readDisk(path: []const u8) ![]u8 {
 
 fn expectHas(hay: []const u8, needle: []const u8) !void {
     if (std.mem.indexOf(u8, hay, needle) == null) {
-        std.debug.print("missing {s} in:\n{s}\n", .{ needle, hay });
+        log.err("missing {s} in:\n{s}\n", .{ needle, hay });
         return error.TestExpectedContains;
     }
 }
 
 fn expectLacks(hay: []const u8, needle: []const u8) !void {
     if (std.mem.indexOf(u8, hay, needle) != null) {
-        std.debug.print("unexpected {s} in:\n{s}\n", .{ needle, hay });
+        log.err("unexpected {s} in:\n{s}\n", .{ needle, hay });
         return error.TestExpectedLacks;
     }
 }
@@ -1715,8 +1716,8 @@ fn expectWarning(h: *Harness, needle: []const u8) !void {
     for (h.game.loaded.warnings) |wn| {
         if (std.mem.indexOf(u8, wn, needle) != null) return;
     }
-    std.debug.print("no warning with {s}; warnings:\n", .{needle});
-    for (h.game.loaded.warnings) |wn| std.debug.print("  {s}\n", .{wn});
+    log.err("no warning with {s}; warnings:\n", .{needle});
+    for (h.game.loaded.warnings) |wn| log.err("  {s}\n", .{wn});
     return error.TestExpectedWarning;
 }
 
@@ -2449,7 +2450,7 @@ test "editor: the selected entity's IkRig shows each target, pole, chain, the lo
 fn markCentre(h: *Harness, key: []const u8) !ImVec2 {
     h.frame();
     const q = inspector.marks.rect(key) orelse {
-        std.debug.print("the Inspector drew no widget called '{s}'\n", .{key});
+        log.err("the Inspector drew no widget called '{s}'\n", .{key});
         return error.TestUnexpectedResult;
     };
     return .{ .x = q[0] + @min(q[2] * 0.5, 12), .y = q[1] + q[3] * 0.5 };

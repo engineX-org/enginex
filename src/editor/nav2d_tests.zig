@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
 const phys = @import("../physics2d/components.zig");
@@ -92,7 +93,7 @@ const Game = struct {
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         g.loaded = scene.loadBytes(&g.world, &g.prefabs, scene_path, z, .{ .diag = &diag }) catch |err| {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return err;
         };
     }
@@ -207,7 +208,7 @@ const Harness = struct {
 
 fn expectHas(hay: []const u8, needle: []const u8) !void {
     if (std.mem.indexOf(u8, hay, needle) == null) {
-        std.debug.print("missing {s} in:\n{s}\n", .{ needle, hay });
+        log.err("missing {s} in:\n{s}\n", .{ needle, hay });
         return error.TestExpectedContains;
     }
 }

@@ -1,3 +1,4 @@
+// zlinter-disable example_scene_source - backlog 153: Courier builds its own scene sources until it is ported
 //! The component types Courier's scene files can hold, and where the files come from.
 //!
 //! Scene, prefab and style files are read from `examples/courier/` on disk in Debug builds (edit, restart, no

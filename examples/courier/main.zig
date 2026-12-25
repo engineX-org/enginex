@@ -33,9 +33,9 @@ pub const App = struct {
         const path = ctx.flags.scene_fmt orelse ctx.flags.scene_check orelse return null;
         scene_load.format(path, check) catch |err| {
             if (err == error.NotCanonical)
-                std.debug.print("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path })
+                e.log.err("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path })
             else
-                std.debug.print("courier: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+                e.log.err("courier: cannot format {s}: {s}\n", .{ path, @errorName(err) });
             return 1;
         };
         return 0;

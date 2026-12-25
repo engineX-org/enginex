@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
@@ -165,7 +166,7 @@ const Rig = struct {
 
     fn rectOf(key: []const u8) ![4]f32 {
         return anim_editor.rect(key) orelse {
-            std.debug.print("the panel drew no widget called '{s}'\n", .{key});
+            log.err("the panel drew no widget called '{s}'\n", .{key});
             return error.TestUnexpectedResult;
         };
     }
@@ -236,7 +237,7 @@ fn canonical(source: [:0]const u8) ![]u8 {
     var diag: scene.Diag = .{};
     var g: graph.Graph = undefined;
     store.parseText("t.animgraph", source, &g, &diag) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return err;
     };
     var out: std.Io.Writer.Allocating = .init(alloc);
@@ -446,31 +447,31 @@ fn stepCheck(d: *Doc, e: Edit, st: Step, texts: *std.ArrayList([]u8)) !void {
     defer alloc.free(before);
     const depth = d.undo_stack.items.len;
     st.run(e) catch |err| {
-        std.debug.print("edit '{s}' failed: {s}\n", .{ st.name, @errorName(err) });
+        log.err("edit '{s}' failed: {s}\n", .{ st.name, @errorName(err) });
         return err;
     };
     const after = try e.text();
     errdefer alloc.free(after);
     if (std.mem.eql(u8, before, after)) {
-        std.debug.print("edit '{s}' changed nothing\n", .{st.name});
+        log.err("edit '{s}' changed nothing\n", .{st.name});
         return error.TestUnexpectedResult;
     }
     if (d.undo_stack.items.len != depth + 1) {
-        std.debug.print("edit '{s}' made {d} undo steps, want 1\n", .{ st.name, d.undo_stack.items.len - depth });
+        log.err("edit '{s}' made {d} undo steps, want 1\n", .{ st.name, d.undo_stack.items.len - depth });
         return error.TestUnexpectedResult;
     }
     try d.undo();
     const undone = try e.text();
     defer alloc.free(undone);
     expectEqualStrings(before, undone) catch |err| {
-        std.debug.print("undo of '{s}' did not give the bytes back\n", .{st.name});
+        log.err("undo of '{s}' did not give the bytes back\n", .{st.name});
         return err;
     };
     try d.redo();
     const redone = try e.text();
     defer alloc.free(redone);
     expectEqualStrings(after, redone) catch |err| {
-        std.debug.print("redo of '{s}' did not give the bytes back\n", .{st.name});
+        log.err("redo of '{s}' did not give the bytes back\n", .{st.name});
         return err;
     };
     var diag: scene.Diag = .{};
@@ -760,8 +761,8 @@ fn expectProblem(report: *const anim_validate.Report, kind: anim_validate.Kind, 
     for (report.items.items) |p| {
         if (p.kind == kind and p.node == node and p.transition == transition and std.mem.indexOf(u8, p.text, needle) != null) return;
     }
-    std.debug.print("no {s} problem on node {d} that says '{s}'. The report:\n", .{ @tagName(kind), node, needle });
-    for (report.items.items) |p| std.debug.print("  {s} node {d}: {s}\n", .{ @tagName(p.kind), p.node, p.text });
+    log.err("no {s} problem on node {d} that says '{s}'. The report:\n", .{ @tagName(kind), node, needle });
+    for (report.items.items) |p| log.err("  {s} node {d}: {s}\n", .{ @tagName(p.kind), p.node, p.text });
     return error.TestUnexpectedResult;
 }
 
@@ -815,7 +816,7 @@ test "editor: the graph editor reports each kind of problem of a crafted graph, 
         var rep = anim_validate.check(alloc, file, &g);
         defer rep.deinit();
         if (rep.items.items.len != 0) {
-            for (rep.items.items) |p| std.debug.print("{s}: {s}\n", .{ file, p.text });
+            for (rep.items.items) |p| log.err("{s}: {s}\n", .{ file, p.text });
             return error.TestUnexpectedResult;
         }
         var out: std.Io.Writer.Allocating = .init(alloc);

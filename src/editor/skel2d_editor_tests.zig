@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
@@ -206,7 +207,7 @@ const Fx = struct {
 
     fn rectOf(key: []const u8) ![4]f32 {
         return skel2d_editor.rect(key) orelse {
-            std.debug.print("the panel drew no widget called '{s}'\n", .{key});
+            log.err("the panel drew no widget called '{s}'\n", .{key});
             return error.TestUnexpectedResult;
         };
     }
@@ -269,7 +270,7 @@ fn canonical(path: []const u8, source: []const u8) ![]u8 {
     var diag: scene.Diag = .{};
     var rig: skel2d.Rig = undefined;
     store.parseText(path, z, &rig, &diag) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return err;
     };
     var out: std.Io.Writer.Allocating = .init(alloc);
@@ -550,11 +551,11 @@ test "skel2d editor: every kind of edit is one undo step, and undoes and redoes 
         const now = try r.text();
         errdefer alloc.free(now);
         if (std.mem.eql(u8, now, texts.items[texts.items.len - 1])) {
-            std.debug.print("the edit '{s}' changed nothing\n", .{@tagName(step)});
+            log.err("the edit '{s}' changed nothing\n", .{@tagName(step)});
             return error.TestUnexpectedResult;
         }
         if (d.undo_stack.items.len != base + texts.items.len) {
-            std.debug.print("the edit '{s}' made {d} undo steps\n", .{ @tagName(step), d.undo_stack.items.len - (base + texts.items.len - 1) });
+            log.err("the edit '{s}' made {d} undo steps\n", .{ @tagName(step), d.undo_stack.items.len - (base + texts.items.len - 1) });
             return error.TestUnexpectedResult;
         }
         const reread = try canonical(strip_path, now);

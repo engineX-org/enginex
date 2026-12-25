@@ -67,7 +67,7 @@ pub const Loaded = struct {
             scene.loadBytes(w, &l.prefabs, scene_path, t, .{ .diag = &diag })
         else
             scene.load(w, &l.prefabs, scene_path, .{ .diag = &diag })) catch |err| {
-            std.debug.print("nav2d: cannot load the scene:\n{s}\n", .{diag.message()});
+            e.log.err("nav2d: cannot load the scene:\n{s}\n", .{diag.message()});
             return err;
         };
     }

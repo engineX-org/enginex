@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const phys = @import("../physics2d/components.zig");
@@ -232,7 +233,7 @@ test "nav2d: steering takes the desired velocity of the agent and every agent re
 test "nav2d: the bake survives thousands of random overlapping and degenerate layouts" {
     const rep = nav2d.fuzz.run(alloc, 1, 1500);
     if (rep.failure) |f| {
-        std.debug.print("nav2d fuzz: seed {?d} failed with {s} after {d} cases\n", .{ rep.failed_seed, @errorName(f), rep.cases });
+        log.err("nav2d fuzz: seed {?d} failed with {s} after {d} cases\n", .{ rep.failed_seed, @errorName(f), rep.cases });
         nav2d.fuzz.describe(alloc, rep.failed_seed.?);
     }
     try std.testing.expect(rep.failure == null);

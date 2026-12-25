@@ -64,7 +64,7 @@ pub fn enabled() bool {
 fn fail(comptime what: []const u8, args: anytype) void {
     if (failed) return;
     failed = true;
-    std.debug.print("editor check: FAILED {s} in state {s}: " ++ what ++ "\n", .{ fileio.appName(), @tagName(phase) } ++ args);
+    log.err("editor check: FAILED {s} in state {s}: " ++ what ++ "\n", .{ fileio.appName(), @tagName(phase) } ++ args);
     if (original) |o| _ = fileio.writeFile(scenePath(), o);
     app.requestQuit(1);
 }
@@ -76,7 +76,7 @@ fn shotPath(comptime name: []const u8) [:0]const u8 {
     const S = struct {
         var buf: [1100]u8 = undefined;
     };
-    return fileio.pathIn(&S.buf, shot_dir_buf[0..shot_dir_len], name) orelse unreachable;
+    return fileio.pathIn(&S.buf, shot_dir_buf[0..shot_dir_len], name).?;
 }
 
 fn scenePath() [:0]const u8 {
@@ -93,7 +93,7 @@ fn parse(e: *Editor, bytes: []const u8, sid: u32, name: []const u8) ?Parsed {
     defer w.deinit();
     var diag: scene.Diag = .{};
     var r = scene.loadBytes(&w, e.doc.refs().prefabs, "editor-check", z, .{ .diag = &diag }) catch |err| {
-        std.debug.print("editor check: the scene does not load: {s} {s}\n", .{ @errorName(err), diag.message() });
+        log.err("editor check: the scene does not load: {s} {s}\n", .{ @errorName(err), diag.message() });
         return null;
     };
     defer r.deinit();

@@ -221,7 +221,7 @@ fn setFlag(comptime S: type, out: *S, who: []const u8, name: []const u8, val: ?[
     inline for (info.field_names, info.field_types) |fname, ft| {
         if (std.mem.eql(u8, dashed(fname), name)) {
             if (!parseValue(ft, &@field(out, fname), val)) {
-                std.debug.print("{s}: --{s} does not take the value '{s}'\n", .{ who, name, val orelse "" });
+                log.err("{s}: --{s} does not take the value '{s}'\n", .{ who, name, val orelse "" });
                 std.process.exit(2);
             }
             return true;
@@ -231,7 +231,7 @@ fn setFlag(comptime S: type, out: *S, who: []const u8, name: []const u8, val: ?[
 }
 
 fn printNames(comptime S: type) void {
-    inline for (@typeInfo(S).@"struct".field_names) |fname| std.debug.print(" --{s}", .{dashed(fname)});
+    inline for (@typeInfo(S).@"struct".field_names) |fname| log.err(" --{s}", .{dashed(fname)});
 }
 
 fn checkClash(comptime G: type) void {
@@ -256,15 +256,15 @@ fn parseArgs(comptime G: type, who: []const u8, args: []const [:0]const u8, std_
         const name = if (eq) |i| body[0..i] else body;
         const val: ?[]const u8 = if (eq) |i| body[i + 1 ..] else null;
         if (!bad and (setFlag(StdFlags, std_flags, who, name, val) or setFlag(GameFlags(G), game_flags, who, name, val))) continue;
-        std.debug.print("{s}: unknown flag {s}\nflags:", .{ who, a });
+        log.err("{s}: unknown flag {s}\nflags:", .{ who, a });
         printNames(StdFlags);
         printNames(GameFlags(G));
-        std.debug.print("\n", .{});
+        log.err("\n", .{});
         std.process.exit(2);
     }
     if (std_flags.verbosity) |v| {
         log.set(log.parse(v) orelse {
-            std.debug.print("{s}: unknown verbosity {s}; the levels are {s}\n", .{ who, v, log.names });
+            log.err("{s}: unknown verbosity {s}; the levels are {s}\n", .{ who, v, log.names });
             std.process.exit(2);
         });
     }
@@ -275,7 +275,7 @@ fn splitRes(who: []const u8, r: []const u8) [2]i32 {
     const w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
     const h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
     if (w <= 0 or h <= 0) {
-        std.debug.print("{s}: --res needs WxH, such as --res=1600x900\n", .{who});
+        log.err("{s}: --res needs WxH, such as --res=1600x900\n", .{who});
         std.process.exit(2);
     }
     return .{ w, h };
@@ -380,7 +380,7 @@ fn Runner(comptime G: type) type {
                 while (it.next()) |n| {
                     if (r.shot_n == r.shot_list.len) break;
                     r.shot_list[r.shot_n] = std.fmt.parseInt(u32, n, 10) catch {
-                        std.debug.print("{s}: --shot-frames needs numbers like 1,30,60\n", .{opts.name});
+                        log.err("{s}: --shot-frames needs numbers like 1,30,60\n", .{opts.name});
                         std.process.exit(2);
                     };
                     r.shot_n += 1;
@@ -450,7 +450,7 @@ fn Runner(comptime G: type) type {
         }
 
         fn fail(r: *R) noreturn {
-            std.debug.print("{s}\n", .{r.diag.message()});
+            log.err("{s}\n", .{r.diag.message()});
             std.process.exit(1);
         }
 
@@ -508,7 +508,7 @@ fn Runner(comptime G: type) type {
             const zpath = scene.dupeZ(r.gpa, path) catch return 1;
             defer r.gpa.free(zpath);
             const raw = fileio.readFile(zpath) orelse {
-                std.debug.print("{s}: cannot read {s}\n", .{ who, path });
+                log.err("{s}: cannot read {s}\n", .{ who, path });
                 return 1;
             };
             defer fileio.alloc.free(raw);
@@ -517,12 +517,12 @@ fn Runner(comptime G: type) type {
             const prefab = scene.fileKind(r.gpa, bytes) == .prefab;
             if (r.hasScene()) {
                 r.buildScene(if (prefab) null else bytes) catch |err| {
-                    std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                    log.err("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
                     return 1;
                 };
             } else {
                 r.buildBare(if (prefab) null else .{ path, bytes }) catch |err| {
-                    std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                    log.err("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
                     return 1;
                 };
             }
@@ -533,22 +533,22 @@ fn Runner(comptime G: type) type {
                 var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
                 const rel = fileio.below(fileio.project_dir, fileio.absolute(&abs_buf, path) orelse path) orelse path;
                 scene.savePrefab(&r.prefabs, rel, &out.writer, .{ .diag = &r.diag }) catch |err| {
-                    std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                    log.err("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
                     return 1;
                 };
             } else {
                 scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag }) catch |err| {
-                    std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                    log.err("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
                     return 1;
                 };
             }
             if (check) {
                 if (std.mem.eql(u8, out.written(), raw)) return 0;
-                std.debug.print("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path });
+                log.err("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path });
                 return 1;
             }
             if (!fileio.writeFile(zpath, out.written())) {
-                std.debug.print("{s}: cannot write {s}\n", .{ who, path });
+                log.err("{s}: cannot write {s}\n", .{ who, path });
                 return 1;
             }
             return 0;
@@ -561,7 +561,7 @@ fn Runner(comptime G: type) type {
         fn appInit(p: *anyopaque) void {
             const r = cast(p);
             r.start() catch |err| {
-                std.debug.print("{s}: init failed: {s}\n", .{ r.opts.name, @errorName(err) });
+                log.err("{s}: init failed: {s}\n", .{ r.opts.name, @errorName(err) });
                 std.process.exit(1);
             };
         }
@@ -636,7 +636,7 @@ fn Runner(comptime G: type) type {
             var bench: ?app.Bench = null;
             if (flags.bench) |out| {
                 if (!profiler.enabled) {
-                    std.debug.print("{s}: --bench needs the profiler (build without -Dprofiler=false)\n", .{name});
+                    log.err("{s}: --bench needs the profiler (build without -Dprofiler=false)\n", .{name});
                     std.process.exit(2);
                 }
                 bench = .{ .frames = flags.frames orelse 600, .warmup = flags.warmup orelse 60, .out_path = out };
@@ -647,7 +647,7 @@ fn Runner(comptime G: type) type {
             var graph_buf: [std.fs.max_path_bytes]u8 = undefined;
             const path: ?[:0]const u8 = flags.graph orelse if (fileio.projectPath(&graph_buf, graph)) |p| r.gpa.dupeSentinel(u8, p, 0) catch @panic("oom") else null;
             if (embedded.len == 0 and path == null) {
-                std.debug.print("{s}: the render graph {s} is not in the embedded project files\n", .{ name, graph });
+                log.err("{s}: the render graph {s} is not in the embedded project files\n", .{ name, graph });
                 std.process.exit(1);
             }
             var cfg: app.Config = .{
@@ -685,10 +685,10 @@ pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn
     var game_flags: GameFlags(G) = .{};
     parseArgs(G, opts.name, args, &flags, &game_flags);
     if (flags.help) {
-        std.debug.print("{s} flags:", .{opts.name});
+        log.err("{s} flags:", .{opts.name});
         printNames(StdFlags);
         printNames(GameFlags(G));
-        std.debug.print("\n", .{});
+        log.err("\n", .{});
         std.process.exit(0);
     }
     const mode = flags.mode(gfx.offscreenSupported());
@@ -707,7 +707,7 @@ pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn
         if (c[0]) |path| std.process.exit(@import("rendergraph/host.zig").formatFile(path, c[1]));
     }
     if (flags.assets) |a| fileio.setAssetRoot(a) else if (opts.assets and !fileio.useDefaultAssetRoot()) {
-        std.debug.print("{s}: cannot find the assets folder (pass --assets=<dir>)\n", .{opts.name});
+        log.err("{s}: cannot find the assets folder (pass --assets=<dir>)\n", .{opts.name});
         std.process.exit(2);
     }
     if (flags.shots) |dir| fileio.makeDir(std.fmt.allocPrintSentinel(gpa, "{s}", .{dir}, 0) catch @panic("oom"));
@@ -722,7 +722,7 @@ pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn
             }
             std.process.exit(editor.run(game, cfg, eo));
         } else {
-            std.debug.print("{s}: this build has no editor (build with -Deditor=true)\n", .{opts.name});
+            log.err("{s}: this build has no editor (build with -Deditor=true)\n", .{opts.name});
             std.process.exit(2);
         }
     }

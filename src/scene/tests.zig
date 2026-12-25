@@ -136,7 +136,7 @@ test "scene: every field kind round trips and the saved text is canonical" {
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "t.zon", text, .{ .diag = &diag }) catch |e| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return e;
     };
     defer loaded.deinit();
@@ -265,7 +265,7 @@ fn expectError(text: [:0]const u8, expected_err: anyerror, expected_msg: []const
         return error.TestExpectedError;
     } else |err| try std.testing.expectEqual(expected_err, err);
     if (std.mem.indexOf(u8, diag.message(), expected_msg) == null) {
-        std.debug.print("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
+        log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
         return error.TestUnexpectedMessage;
     }
     // A failed load leaves no entity behind.
@@ -401,7 +401,7 @@ test "scene: prefab values are the baseline and only overrides are saved" {
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var l = scene.loadBytes(&w, &prefabs, "p.zon", text, .{ .diag = &diag }) catch |e| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return e;
     };
     defer l.deinit();
@@ -547,7 +547,7 @@ test "scene: unload destroys the loaded entities" {
 fn loadOk(w: *ecs.World, prefabs: *scene.Prefabs, text: [:0]const u8) !scene.LoadResult {
     var diag: scene.Diag = .{};
     return scene.loadBytes(w, prefabs, "s.zon", text, .{ .diag = &diag }) catch |e| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return e;
     };
 }
@@ -564,7 +564,7 @@ fn loadFails(prefabs: *scene.Prefabs, text: [:0]const u8, expected_msg: []const 
         return error.TestExpectedError;
     } else |err| try std.testing.expectEqual(error.InvalidScene, err);
     if (std.mem.indexOf(u8, diag.message(), expected_msg) == null) {
-        std.debug.print("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
+        log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
         return error.TestUnexpectedMessage;
     }
     try std.testing.expectEqual(@as(usize, 0), w.entityCount());
@@ -1553,7 +1553,7 @@ fn expectSavedPrefab(prefabs: *scene.Prefabs, path: []const u8, expected: []cons
     defer out.deinit();
     var diag: scene.Diag = .{};
     scene.savePrefab(prefabs, path, &out.writer, .{ .diag = &diag }) catch |err| {
-        std.debug.print("{s}: {s}\n", .{ path, diag.message() });
+        log.err("{s}: {s}\n", .{ path, diag.message() });
         return err;
     };
     try std.testing.expectEqualStrings(expected, out.written());
@@ -1615,7 +1615,7 @@ test "scene: applyToPrefab folds what an instance changed into its prefab file" 
     defer out.deinit();
     var diag: scene.Diag = .{};
     scene.applyToPrefab(&w, &prefabs, root, &out.writer, .{ .diag = &diag }) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return err;
     };
     try std.testing.expectEqualStrings(

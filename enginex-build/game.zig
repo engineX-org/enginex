@@ -193,6 +193,7 @@ pub const Game = struct {
 /// engine package (the build.zig of the engine passes its own; `enginex.addGame` looks it up).
 pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
     const eo = o.engineOptions();
+    // zlinter-disable-next-line no_debug_print - a build script cannot import the engine's log module
     if (engine_build != b) std.debug.print("enginex: {s} profile ({s})\n", .{ @tagName(eo.profile), if (eo.profile.has3d()) "3D renderer, Jolt, Recast, meshoptimizer, FSR2" else "no 3D code" });
     const engine = addEngine(b, engine_build, eo);
     const mod = gameModule(b, engine_build, engine, o);

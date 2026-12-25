@@ -56,7 +56,7 @@ const App = struct {
         try Game.init(&a.game, ctx);
         if (flags.face_check) {
             if (ctx.mode == .headless) {
-                std.debug.print("anim3d: --face-check needs a window\n", .{});
+                e.log.err("anim3d: --face-check needs a window\n", .{});
                 std.process.exit(2);
             }
             a.face_checker = .{};
@@ -64,7 +64,7 @@ const App = struct {
         }
         if (flags.retarget_check) {
             if (ctx.mode == .headless) {
-                std.debug.print("anim3d: --retarget-check needs a window or an offscreen target\n", .{});
+                e.log.err("anim3d: --retarget-check needs a window or an offscreen target\n", .{});
                 std.process.exit(2);
             }
             a.retarget_checker = .{};

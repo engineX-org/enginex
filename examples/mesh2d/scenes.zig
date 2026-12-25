@@ -201,7 +201,7 @@ pub fn init(want_real: bool, bench_path: ?[:0]const u8) !void {
     world = try ecs.World.init(alloc, .{ .threads = 0 });
     for (&tests, 0..) |*t, i| t.* = try makeTest(i);
     if (want_real) for (real_paths) |p| {
-        if (try loadReal(p)) |img| try real.append(alloc, img) else std.debug.print("mesh2d: cannot read {s}\n", .{p});
+        if (try loadReal(p)) |img| try real.append(alloc, img) else e.log.err("mesh2d: cannot read {s}\n", .{p});
     };
     if (bench_path) |p| bench_img = try loadReal(p);
 }

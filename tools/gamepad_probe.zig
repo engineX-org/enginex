@@ -69,19 +69,19 @@ pub fn main(init: std.process.Init) !void {
     var map = input.ActionMap(Act){};
     bindAll(&map);
     var raw: [6]f32 = @splat(0);
-    std.debug.print("gamepad-probe: waiting for pads (Ctrl-C to stop)\n", .{});
+    e.log.out("gamepad-probe: waiting for pads (Ctrl-C to stop)\n", .{});
     while (true) {
         input.beginTick();
         map.update();
         for (std.enums.values(Act)) |a| {
-            if (map.justPressed(a)) std.debug.print("{s} down  strength {d:.2}\n", .{ @tagName(a), map.strength(a) });
-            if (map.justReleased(a)) std.debug.print("{s} up\n", .{@tagName(a)});
+            if (map.justPressed(a)) e.log.out("{s} down  strength {d:.2}\n", .{ @tagName(a), map.strength(a) });
+            if (map.justReleased(a)) e.log.out("{s} up\n", .{@tagName(a)});
         }
         for (std.enums.values(gamepad.Axis), 0..) |ax, i| {
             const v = gamepad.anyAxis(ax);
             if (@abs(v - raw[i]) >= 0.05 or (v == 0 and raw[i] != 0)) {
                 raw[i] = v;
-                std.debug.print("axis {s} = {d:.2}\n", .{ @tagName(ax), v });
+                e.log.out("axis {s} = {d:.2}\n", .{ @tagName(ax), v });
             }
         }
         try std.Io.sleep(init.io, .fromMilliseconds(8), .awake);

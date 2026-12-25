@@ -6,7 +6,7 @@ const ecs = enginex.ecs;
 pub const panic = std.debug.FullPanic(failed);
 
 fn failed(msg: []const u8, _: ?usize) noreturn {
-    std.debug.print("{s}\n", .{msg});
+    enginex.log.err("{s}\n", .{msg});
     std.process.exit(7);
 }
 

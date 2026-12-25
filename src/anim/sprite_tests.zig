@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const StateHash = @import("../det/statehash.zig").StateHash;
@@ -155,7 +156,7 @@ const Fx = struct {
         anim.install(&f.world, .{ .registry = registry(), .source = embedded().source() });
         var diag: scene.Diag = .{};
         f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", text, .{ .diag = &diag }) catch |e| {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return e;
         };
         return f;

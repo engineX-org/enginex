@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const tr = @import("../transform.zig");
@@ -226,7 +227,7 @@ const Fx = struct {
 
     fn rectOf(key: []const u8) ![4]f32 {
         return bonemap_editor.rect(key) orelse {
-            std.debug.print("the panel drew no widget called '{s}'\n", .{key});
+            log.err("the panel drew no widget called '{s}'\n", .{key});
             return error.TestUnexpectedResult;
         };
     }
@@ -325,7 +326,7 @@ const Fx = struct {
 
 fn has(hay: []const u8, needle: []const u8) !void {
     if (std.mem.indexOf(u8, hay, needle) == null) {
-        std.debug.print("missing '{s}' in:\n{s}\n", .{ needle, hay });
+        log.err("missing '{s}' in:\n{s}\n", .{ needle, hay });
         return error.TestUnexpectedResult;
     }
 }

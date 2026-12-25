@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const profile = @import("../profile.zig");
 const transform = @import("../transform.zig");
@@ -61,7 +62,7 @@ test "scene: a scene with one of every built-in component loads with only the bu
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "all.scene", z, .{ .diag = &diag }) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return err;
     };
     defer loaded.deinit();

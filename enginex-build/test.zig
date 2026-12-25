@@ -1147,8 +1147,8 @@ pub fn add(b: *std.Build, o: Options) void {
         drawn.addArgs(&.{ "--autopilot", b.fmt("--seed={d}", .{pin.seed}), b.fmt("--ticks={s}", .{ticks}), "--lockstep" });
         drawn.has_side_effects = true;
         drawn.expectExitCode(0);
-        drawn.expectStdErrMatch(b.fmt("autopilot done ticks={s} ", .{ticks}));
-        drawn.expectStdErrMatch(b.fmt("hash={s}", .{hash}));
+        drawn.expectStdOutMatch(b.fmt("autopilot done ticks={s} ", .{ticks}));
+        drawn.expectStdOutMatch(b.fmt("hash={s}", .{hash}));
         test_hero3d_render.dependOn(&drawn.step);
     }
     const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");

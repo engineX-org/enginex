@@ -2,6 +2,7 @@
 //! hero3d example and on the graph of the `enginex init --3d` template, after "Add to graph". Graph files
 //! are read from the repository (the tests run from its root). No GPU.
 const std = @import("std");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const profile = @import("../profile.zig");
 const schema = @import("schema.zig");
@@ -51,7 +52,7 @@ const Rig = struct {
         r.reg = fx.Registry.withBuiltins();
         var d: schema.Diag = .{};
         r.host = host_mod.Host.init(gpa, &r.reg, src, &one_output, &d) catch |err| {
-            std.debug.print("{s}: {s}\n", .{ path, d.message() });
+            log.err("{s}: {s}\n", .{ path, d.message() });
             return err;
         };
         return r;
@@ -70,7 +71,7 @@ const Rig = struct {
 const graphs = [_][:0]const u8{ hero3d_path, template_path };
 
 fn expectNoWarnings(h: *host_mod.Host) !void {
-    for (h.plan.warnings) |w| std.debug.print("warning: {s}\n", .{w});
+    for (h.plan.warnings) |w| log.warn("warning: {s}\n", .{w});
     try std.testing.expectEqual(@as(usize, 0), h.plan.warnings.len);
 }
 
@@ -78,12 +79,12 @@ fn addAll(h: *host_mod.Host) !void {
     for (std.enums.values(q.Feature)) |f| {
         if (f == .fxaa) continue;
         q.addToGraph(h, f) catch |err| {
-            std.debug.print("adding {s}: {s}\n", .{ @tagName(f), h.diag.message() });
+            log.err("adding {s}: {s}\n", .{ @tagName(f), h.diag.message() });
             return err;
         };
     }
     q.addToGraph(h, .fxaa) catch |err| {
-        std.debug.print("adding fxaa: {s}\n", .{h.diag.message()});
+        log.err("adding fxaa: {s}\n", .{h.diag.message()});
         return err;
     };
 }
@@ -107,7 +108,7 @@ test "rendergraph: quality: every antialiasing mode can be set after adding what
         };
         for (modes) |mode| {
             q.setAntialiasing(h, mode) catch |err| {
-                std.debug.print("{s}: {any}: {s}\n", .{ path, mode, h.diag.message() });
+                log.err("{s}: {any}: {s}\n", .{ path, mode, h.diag.message() });
                 return err;
             };
             try std.testing.expectEqualDeep(mode, q.antialiasing(h));
@@ -140,7 +141,7 @@ test "rendergraph: quality: every upscaler can be set, off is the native resolut
         };
         for (modes) |mode| {
             q.setUpscaler(h, mode) catch |err| {
-                std.debug.print("{s}: {any}: {s}\n", .{ path, mode, h.diag.message() });
+                log.err("{s}: {any}: {s}\n", .{ path, mode, h.diag.message() });
                 return err;
             };
             try std.testing.expectEqualDeep(mode, q.upscaler(h));
@@ -318,7 +319,7 @@ test "rendergraph: quality: add to graph plans and round-trips through the canon
             const h = r.h();
             const was = q.has(h, feature);
             q.addToGraph(h, feature) catch |err| {
-                std.debug.print("{s}: add {s}: {s}\n", .{ path, @tagName(feature), h.diag.message() });
+                log.err("{s}: add {s}: {s}\n", .{ path, @tagName(feature), h.diag.message() });
                 return err;
             };
             try std.testing.expect(q.has(h, feature));
@@ -356,7 +357,7 @@ fn expectRoundTrip(h: *host_mod.Host) !void {
     defer gpa.free(src);
     var d: schema.Diag = .{};
     var parsed = schema.parse(gpa, "again.zon", src, &d) catch |err| {
-        std.debug.print("{s}\n{s}\n", .{ d.message(), text });
+        log.err("{s}\n{s}\n", .{ d.message(), text });
         return err;
     };
     defer parsed.deinit();
@@ -364,7 +365,7 @@ fn expectRoundTrip(h: *host_mod.Host) !void {
     defer gpa.free(out);
     try std.testing.expectEqualStrings(text, out);
     var plan = plan_mod.compile(gpa, "again.zon", &parsed.graph, h.reg.slice(), &one_output, &d, .{}) catch |err| {
-        std.debug.print("{s}\n", .{d.message()});
+        log.err("{s}\n", .{d.message()});
         return err;
     };
     plan.deinit();
@@ -1587,7 +1588,7 @@ fn expectOrderIndependent(path: [:0]const u8, set: []const q.Feature) !void {
             const got = try graphAfter(path, items);
             defer gpa.free(got);
             std.testing.expectEqualStrings(first, got) catch |err| {
-                std.debug.print("{s}: order {any} differs\n", .{ path, items });
+                log.err("{s}: order {any} differs\n", .{ path, items });
                 return err;
             };
             c[i] += 1;

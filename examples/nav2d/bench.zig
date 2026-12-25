@@ -9,7 +9,7 @@ const Path = nav2d.Path;
 const time = e.sokol.time;
 
 const radius: f32 = 9;
-const out = std.debug.print;
+const out = e.log.out;
 
 fn nowTicks() u64 {
     return time.now();

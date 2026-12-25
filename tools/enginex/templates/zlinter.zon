@@ -1,0 +1,19 @@
+.{
+    .rules = .{
+        .example_app_run = .{ .severity = .@"error" },
+        .example_flag_parser = .{ .severity = .@"error" },
+        .example_embed_file = .{ .severity = .@"error" },
+        .example_scene_source = .{ .severity = .@"error" },
+        .example_fx = .{ .severity = .@"error" },
+        .example_plain_tween = .{ .severity = .@"error" },
+        .example_real_time_clock = .{ .severity = .@"error" },
+        .example_parallax_layer = .{ .severity = .@"error" },
+        .example_pixel_pivot = .{ .severity = .@"error" },
+        .example_scene_order = .{ .severity = .@"error" },
+        .example_threads_zero = .{ .severity = .@"error" },
+        .example_getenv = .{ .severity = .@"error" },
+        .example_deferred_font = .{ .severity = .@"error" },
+        .example_audio_slot = .{ .severity = .@"error" },
+        .example_manual_draw = .{ .severity = .@"error" },
+    },
+}

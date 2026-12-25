@@ -198,9 +198,9 @@ pub fn assetRoot() []const u8 {
 pub const generated_dir = ".enginex";
 
 pub fn assetPath(buf: []u8, rel: []const u8) [:0]const u8 {
-    const path = pathIn(buf, root_buf[0..root_len], rel) orelse unreachable;
+    const path = pathIn(buf, root_buf[0..root_len], rel).?;
     if (project_dir.len > 0 and std.mem.startsWith(u8, rel, generated_dir ++ "/") and !exists(path)) {
-        return projectPath(buf, rel) orelse unreachable;
+        return projectPath(buf, rel).?;
     }
     return path;
 }

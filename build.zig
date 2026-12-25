@@ -30,9 +30,21 @@ fn addChecks(b: *std.Build, ex: build_examples.Example, target: std.Build.Resolv
     return g;
 }
 
+fn addLintBuild(b: *std.Build, step_name: []const u8) *std.Build.Step {
+    const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", step_name });
+    run.setCwd(b.path("lint"));
+    run.addArg("--");
+    run.addPassthruArgs();
+    run.has_side_effects = true;
+    return &run.step;
+}
+
 pub fn build(b: *std.Build) !void {
     // As a dependency the package only offers `addGame`.
     if (b.pkg_hash.len != 0) return;
+
+    b.step("lint", "Lint the Zig source with zlinter: zig build lint -- [zlinter flags]").dependOn(addLintBuild(b, "lint"));
+    b.step("test-lint-rules", "Run the table tests of the custom lint rules").dependOn(addLintBuild(b, "test"));
 
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -288,6 +300,7 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &.{.{ .name = "log", .module = b.createModule(.{ .root_source_file = b.path("src/log.zig") }) }},
     }) });
     b.step("det-bench", "ns per call of enginex.math.det against the builtins (-Doptimize=ReleaseFast)").dependOn(&b.addRunArtifact(det_bench).step);
 

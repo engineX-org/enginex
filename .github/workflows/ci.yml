@@ -28,11 +28,15 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: /tmp/zig-global/p
-          key: zig-pkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig.zon') }}
+          key: zig-pkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig.zon', 'lint/build.zig.zon') }}
           restore-keys: |
             zig-pkg-${{ runner.os }}-${{ runner.arch }}-
       - name: Lint (all prek hooks)
         run: nix develop -c just lint
+      - name: Lint the Zig source
+        run: nix develop -c zig build lint -- --max-warnings 0
+      - name: Test the lint rules
+        run: nix develop -c zig build test-lint-rules
       - name: Compile for Windows and Linux
         run: nix develop -c zig build check-cross
   test:
@@ -44,7 +48,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: /tmp/zig-global/p
-          key: zig-pkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig.zon') }}
+          key: zig-pkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig.zon', 'lint/build.zig.zon') }}
           restore-keys: |
             zig-pkg-${{ runner.os }}-${{ runner.arch }}-
       - name: Test

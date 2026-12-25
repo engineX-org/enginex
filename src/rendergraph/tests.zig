@@ -1,5 +1,6 @@
 //! Tests of the render graph through its public pieces: parse, compile, uniforms, reload. No GPU.
 const std = @import("std");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const schema = @import("schema.zig");
 const plan_mod = @import("plan.zig");
@@ -74,7 +75,7 @@ fn expectRejected(source: [:0]const u8, needle: []const u8) !void {
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
     if (std.mem.indexOf(u8, d.message(), needle) == null) {
-        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
 }
@@ -701,7 +702,7 @@ fn expectRejected3d(from: []const u8, to: []const u8, needle: []const u8) !void 
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
     if (std.mem.indexOf(u8, d.message(), needle) == null) {
-        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
 }
@@ -777,7 +778,7 @@ fn expectRejectedSsr(pass: []const u8, needle: []const u8) !void {
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
     if (std.mem.indexOf(u8, d.message(), needle) == null) {
-        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
 }
@@ -837,7 +838,7 @@ fn expectRejectedSsil(pass: []const u8, needle: []const u8) !void {
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
     if (std.mem.indexOf(u8, d.message(), needle) == null) {
-        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
 }
@@ -1094,7 +1095,7 @@ fn expectRejectedAo(from: []const u8, to: []const u8, needle: []const u8) !void 
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
     if (std.mem.indexOf(u8, d.message(), needle) == null) {
-        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
 }
@@ -1171,7 +1172,7 @@ fn expectRejectedTaa(from: []const u8, to: []const u8, needle: []const u8) !void
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
     if (std.mem.indexOf(u8, d.message(), needle) == null) {
-        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
 }
@@ -1341,7 +1342,7 @@ fn expectRejectedFsr2(from: []const u8, to: []const u8, needle: []const u8) !voi
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
     if (std.mem.indexOf(u8, d.message(), needle) == null) {
-        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
 }
@@ -1462,7 +1463,7 @@ fn expectRejectedText(text: [:0]const u8, needle: []const u8) !void {
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
     if (std.mem.indexOf(u8, d.message(), needle) == null) {
-        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
 }

@@ -1,6 +1,7 @@
 //! Editor tests without a window or ImGui: they drive the document's command API the way the panels
 //! do and assert on the saved scene text and the world. Names start with "editor:".
 const std = @import("std");
+const log = @import("../log.zig");
 const console = @import("console.zig");
 const stm = @import("sokol").time;
 const m = @import("../math.zig");
@@ -309,7 +310,7 @@ const Game = struct {
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         g.loaded = scene.loadBytes(&g.world, &g.prefabs, "scenes/t.scene", z, .{ .diag = &diag }) catch |err| {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return err;
         };
         g.derive();
@@ -1247,7 +1248,7 @@ test "editor: no two widgets of the Inspector share an ID" {
     // with two Vec2 fields (a capsule) used to give both one ID.
     const reg = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, Deep });
     const r = try editor_ids.run(alloc, &reg);
-    if (r.duplicates > 0) std.debug.print("duplicate widget ID: {s}\n", .{r.firstText()});
+    if (r.duplicates > 0) log.err("duplicate widget ID: {s}\n", .{r.firstText()});
     try std.testing.expectEqual(@as(u32, 0), r.duplicates);
     try std.testing.expectEqual(@as(usize, 7), r.components);
     try std.testing.expect(r.frames > r.components);

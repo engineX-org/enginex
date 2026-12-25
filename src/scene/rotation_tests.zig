@@ -1,6 +1,7 @@
 //! Rotations in files, all through the public API (`load`, `save`) and the file text. Names start
 //! with "scene:" so `zig build test-scene` runs them.
 const std = @import("std");
+const log = @import("../log.zig");
 const m3 = @import("../math3d.zig");
 const ecs = @import("../ecs/ecs.zig");
 const profile = @import("../profile.zig");
@@ -40,7 +41,7 @@ const Loaded = struct {
         errdefer l.prefabs.deinit();
         var diag: scene.Diag = .{};
         l.result = scene.loadBytes(&l.world, &l.prefabs, "r.scene", text, .{ .diag = &diag }) catch |e| {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return e;
         };
         return l;
@@ -77,7 +78,7 @@ fn expectLoadError(text: [:0]const u8, wanted: []const u8) !void {
         return error.TestExpectedError;
     } else |err| try std.testing.expectEqual(error.InvalidScene, err);
     if (std.mem.indexOf(u8, diag.message(), wanted) == null) {
-        std.debug.print("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), wanted });
+        log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), wanted });
         return error.TestUnexpectedMessage;
     }
 }
@@ -86,7 +87,7 @@ fn quatNear(want: Quat, got: Quat) !void {
     const same = want.approx(got, 1e-5);
     const flipped = want.approx(.{ .x = -got.x, .y = -got.y, .z = -got.z, .w = -got.w }, 1e-5);
     if (!same and !flipped) {
-        std.debug.print("wanted {any}, got {any}\n", .{ want, got });
+        log.err("wanted {any}, got {any}\n", .{ want, got });
         return error.TestUnexpectedResult;
     }
 }

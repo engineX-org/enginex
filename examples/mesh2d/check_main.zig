@@ -1,3 +1,4 @@
+// zlinter-disable example_flag_parser - the trim report runs before the runner starts and takes file names
 //! The rendered checks, the fill bench and the trim report of mesh2d. `zig build test-mesh2d`, `test-mesh2d-smaa`
 //! and `test-mesh2d-aa-add` run the checks; `zig build mesh2d-check` runs the bench and the trim report. The game
 //! is `main.zig`.

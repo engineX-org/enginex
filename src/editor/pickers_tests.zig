@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const scene = @import("../scene/scene.zig");
@@ -95,7 +96,7 @@ const Game = struct {
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         g.loaded = scene.loadBytes(&g.world, &g.prefabs, "scenes/t.scene", z, .{ .diag = &diag }) catch |err| {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return err;
         };
     }
@@ -204,7 +205,7 @@ const Rig = struct {
     fn click(r: *Rig, key: []const u8) !void {
         r.frame();
         const q = inspector.marks.rect(key) orelse {
-            std.debug.print("the Inspector drew no widget called '{s}'\n", .{key});
+            log.err("the Inspector drew no widget called '{s}'\n", .{key});
             return error.TestUnexpectedResult;
         };
         r.clickAt(q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);

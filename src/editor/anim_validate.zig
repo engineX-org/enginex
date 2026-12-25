@@ -3,8 +3,9 @@
 //!
 //!     var report = anim_validate.check(gpa, "anim/hero.animgraph", &g);
 //!     defer report.deinit();
-//!     for (report.items.items) |p| std.debug.print("{s}\n", .{p.text});
+//!     for (report.items.items) |p| log.err("{s}\n", .{p.text});
 const std = @import("std");
+const log = @import("../log.zig");
 const scene = @import("../scene/scene.zig");
 const graph = @import("../anim/graph.zig");
 const anim_edit = @import("anim_edit.zig");

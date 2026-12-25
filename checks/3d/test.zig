@@ -18,7 +18,7 @@ test "scene: every checks3d scene loads and saving it gives the same bytes" {
         const saved = try h.saveScene(e.fileio.alloc);
         defer e.fileio.alloc.free(saved);
         std.testing.expectEqualStrings(@embedFile(c.scene), saved) catch |err| {
-            std.debug.print("checks3d: {s} is not canonical (zig build checks3d -- --scene-fmt=checks/3d/{s})\n", .{ c.scene, c.scene });
+            e.log.err("checks3d: {s} is not canonical (zig build checks3d -- --scene-fmt=checks/3d/{s})\n", .{ c.scene, c.scene });
             return err;
         };
     }
@@ -38,14 +38,14 @@ test "graph: the features of every entry and run go into the graph of their chec
             var reg = rg.effects.Registry.withBuiltins();
             var d: rg.schema.Diag = .{};
             var h = rg.host.Host.init(gpa, &reg, .{ .name = path, .path = path }, &one_output, &d) catch |err| {
-                std.debug.print("{s}: {s}\n", .{ path, d.message() });
+                e.log.err("{s}: {s}\n", .{ path, d.message() });
                 return err;
             };
             defer h.deinit();
             for (r.features orelse c.features) |name| {
                 const feature = std.meta.stringToEnum(q.Feature, name) orelse return error.UnknownFeature;
                 q.addToGraph(&h, feature) catch |err| {
-                    std.debug.print("{s} {s}: add {s}: {s}\n", .{ c.name, r.name, name, h.diag.message() });
+                    e.log.err("{s} {s}: add {s}: {s}\n", .{ c.name, r.name, name, h.diag.message() });
                     return err;
                 };
                 if (std.meta.stringToEnum(q.Stage, name)) |stage| {
@@ -54,7 +54,7 @@ test "graph: the features of every entry and run go into the graph of their chec
                 }
             }
             if (!c.msaa) try q.setAntialiasing(&h, .none);
-            for (h.plan.warnings) |w| std.debug.print("{s} {s}: warning: {s}\n", .{ c.name, r.name, w });
+            for (h.plan.warnings) |w| e.log.warn("{s} {s}: warning: {s}\n", .{ c.name, r.name, w });
             try std.testing.expectEqual(@as(usize, 0), h.plan.warnings.len);
         }
     }

@@ -27,23 +27,23 @@ fn counter(json: []const u8, name: []const u8, field: []const u8) f64 {
 }
 
 pub fn print(files: []const [:0]const u8) void {
-    std.debug.print("\n{s:>8} {s:>7} {s:>8} {s:>8} {s:>9} {s:>9} {s:>9} {s:>10} {s:>10} {s:>9}\n", .{
+    e.log.out("\n{s:>8} {s:>7} {s:>8} {s:>8} {s:>9} {s:>9} {s:>9} {s:>10} {s:>10} {s:>9}\n", .{
         "boids", "threads", "grid", "steer", "integrate", "tick", "render", "frame p95", "cand/boid", "allocs",
     });
-    std.debug.print("{s:>8} {s:>7} {s:>8} {s:>8} {s:>9} {s:>9} {s:>9} {s:>10} {s:>10} {s:>9}\n", .{
+    e.log.out("{s:>8} {s:>7} {s:>8} {s:>8} {s:>9} {s:>9} {s:>9} {s:>10} {s:>10} {s:>9}\n", .{
         "", "", "ms", "ms", "ms", "ms", "ms", "ms", "", "max/frame",
     });
     for (files) |path| {
         if (std.mem.startsWith(u8, path, "--")) continue;
         const json = e.fileio.readFile(path) orelse {
-            std.debug.print("{s}: cannot read\n", .{path});
+            e.log.err("{s}: cannot read\n", .{path});
             continue;
         };
         defer e.fileio.alloc.free(json);
         const n = counter(json, "boids", "avg");
         const th = counter(json, "boids.workers", "avg");
         const p95 = after(json, "frame_ms", "p95") orelse 0;
-        std.debug.print("{d:>8.0} {d:>7.0} {d:>8.3} {d:>8.3} {d:>9.3} {d:>9.3} {d:>9.3} {d:>10.3} {d:>10.1} {d:>9.0}\n", .{
+        e.log.out("{d:>8.0} {d:>7.0} {d:>8.3} {d:>8.3} {d:>9.3} {d:>9.3} {d:>9.3} {d:>10.3} {d:>10.1} {d:>9.0}\n", .{
             n,
             th,
             zone(json, "sys.grid"),

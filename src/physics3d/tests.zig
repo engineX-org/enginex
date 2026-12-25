@@ -2,6 +2,7 @@
 //! components, events and queries out. Names start with "physics3d:" so `zig build test-physics3d`
 //! can run just these.
 const std = @import("std");
+const log = @import("../log.zig");
 const stm = @import("sokol").time;
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
@@ -29,7 +30,7 @@ const gravity: f32 = 9.81;
 /// `std.testing.expect` that says which line failed.
 fn ex(src: std.builtin.SourceLocation, ok: bool) !void {
     if (!ok) {
-        std.debug.print("expectation failed at line {d}\n", .{src.line});
+        log.err("expectation failed at line {d}\n", .{src.line});
         return error.TestUnexpectedResult;
     }
 }
@@ -891,7 +892,7 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "p3.zon", text, .{ .diag = &diag }) catch |e| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return e;
     };
     defer loaded.deinit();
