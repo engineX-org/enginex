@@ -355,6 +355,16 @@ pub fn add(b: *std.Build, o: Options) void {
     }) });
     builtin_twice.expect_errors = .{ .contains = "scene: Transform2D is a built-in component that enginex registers for every game; remove it from the game's components" };
     test_2d.dependOn(&builtin_twice.step);
+    const set_cycle = b.addExecutable(.{ .name = "set_cycle", .root_module = b.createModule(.{
+        .root_source_file = b.path("enginex-build/set_cycle.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "enginex", .module = engine_2d }},
+    }) });
+    const set_cycle_run = b.addRunArtifact(set_cycle);
+    set_cycle_run.expectExitCode(7);
+    set_cycle_run.expectStdErrMatch("'physics.step' (set .physics) must run before 'camera.follow' (set .camera) and after it");
+    test_2d.dependOn(&set_cycle_run.step);
     var two_d_smaa_opts = two_d_opts;
     two_d_smaa_opts.smaa = true;
     const unit_2d_smaa = b.addTest(.{ .root_module = game_build.addEngine(b, b, two_d_smaa_opts), .name = "enginex_test_2d_smaa" });

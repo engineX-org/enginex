@@ -29,9 +29,7 @@ pub const Game = struct {
     font: text.FontVar,
 
     pub fn install(ctx: *e.app.Ctx) void {
-        e.transform.install3D(ctx.world);
-        e.camera3d.install(ctx.world);
-        render3d.install(ctx.world);
+        e.installDefaults(ctx.world);
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx) !void {

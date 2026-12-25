@@ -181,15 +181,16 @@ pub const Stats = struct {
 
 // ---------------------------------------------------------------------------------- systems
 
-/// Registers the propagation (in `.post_update`, after game scripts) and the resource. Apps with
-/// physics call `physics2d.install`, which does it, and reads the globals before and after the step.
+/// Registers `ensureGlobals2D` and `savePrev2D` (`.pre_update`), the propagation (`.post_update`) and the
+/// resource, all in the set `.transform`. Calling it again does nothing; `physics2d.install` calls it.
 pub fn install2D(w: *ecs.World) void {
+    if (!w.firstInstall(@This())) return;
     if (w.resource(Stats) == null) w.insertResource(Stats{});
-    w.addSystem(.pre_update, ensureGlobals2D);
-    w.addSystem(.post_update, propagateSystem2D);
+    w.addSystemIn(.pre_update, .transform, "transform.ensureGlobals2D", ensureGlobals2D);
+    w.addSystemIn(.pre_update, .transform, "transform.savePrev2D", savePrev2D);
+    w.addSystemIn(.post_update, .transform, "transform.propagate2D", propagateSystem2D);
 }
 
-/// The system `install2D` registers. `physics2d.install` registers `propagate2D` itself, twice.
 pub fn propagateSystem2D(w: *ecs.World) void {
     propagate2D(w);
 }
@@ -428,24 +429,24 @@ pub const PrevTransform3D = struct {
 pub const Installed3D = struct {};
 
 /// Registers the 3D propagation: `ensureGlobals3D` and `savePrev3D` in `.pre_update`, `propagate3D`
-/// in `.post_update`. Calling it again does nothing. Works next to `install2D` (2D) in one world. A 3D entity may be a child
+/// in `.post_update`, all in the set `.transform`. Calling it again does nothing. Works next to `install2D` (2D) in one world. A 3D entity may be a child
 /// (`ChildOf`) only of a 3D entity.
 pub fn install3D(w: *ecs.World) void {
     if (w.resource(Installed3D) != null) return;
     w.insertResource(Installed3D{});
     if (w.resource(Stats) == null) w.insertResource(Stats{});
-    w.addSystem(.pre_update, ensureGlobals3D);
-    w.addSystem(.pre_update, savePrev3D);
-    w.addSystem(.post_update, propagateSystem3D);
+    w.addSystemIn(.pre_update, .transform, "transform.ensureGlobals3D", ensureGlobals3D);
+    w.addSystemIn(.pre_update, .transform, "transform.savePrev3D", savePrev3D);
+    w.addSystemIn(.post_update, .transform, "transform.propagate3D", propagateSystem3D);
 }
 
 pub fn propagateSystem3D(w: *ecs.World) void {
     propagate3D(w);
 }
 
-/// Called with the world at the end of every `propagate3D`. The 3D renderer sets it to place the entities that
+/// A function the world calls at the end of every `propagate3D`. The 3D renderer inserts it to place the entities that
 /// follow a joint (`render3d.JointAttachment`) and their descendants; no other code should.
-pub var after_propagate3D: ?*const fn (w: *ecs.World) void = null;
+pub const AfterPropagate3D = struct { f: *const fn (w: *ecs.World) void };
 
 fn copyLocal3(g: *GlobalTransform3D, t: Transform3D) void {
     g.* = GlobalTransform3D.of(t);
@@ -502,7 +503,7 @@ pub fn propagate3D(w: *ecs.World) void {
         break :blk w.resource(Stats).?;
     };
     w.query(.{ *GlobalTransform3D, Transform3D }).parEach(copyLocal3);
-    defer if (after_propagate3D) |hook| hook(w);
+    defer if (w.resource(AfterPropagate3D)) |hook| hook.f(w);
     if (w.query(.{*ChildOf}).count() == 0) return;
     var pass: Pass = .{};
     w.query(.{ChildOf}).parEachCtx(&pass, checkParent);

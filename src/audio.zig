@@ -581,8 +581,7 @@ fn sourceSystem(w: *ecs.World) void {
 /// Adds the system that plays `AudioSource` components (`.update`). The game runner does it for a game that
 /// owns no world; a game that makes its own world calls it. Calling it twice adds one system.
 pub fn install(w: *ecs.World) void {
-    if (w.resource(Installed) != null) return;
-    w.insertResource(Installed{});
+    if (!w.firstInstall(@This())) return;
     w.addSystem(.update, sourceSystem);
 }
 

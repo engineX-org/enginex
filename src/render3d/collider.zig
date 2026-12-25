@@ -4,7 +4,7 @@
 //! a `Collider3D`. Scene files carry the small `ModelCollider`, not a mesh id (ids exist only at run time).
 //!
 //!     const MC = render3d.collider.ModelCollider(Layer);       // register it in the scene registry
-//!     render3d.collider.install(&world, Layer);                // after physics3d.install
+//!     render3d.collider.install(&world, Layer);
 //!     // a prop: Transform3D, Mesh3D{ .mesh = "props/boulder.glb" }, MC{ .mode = .hull, .layer = .world }
 //!
 //! `shapeFor` is the same thing as a function, for code that spawns bodies itself.
@@ -66,7 +66,7 @@ fn q(v: f32) i32 {
 /// The collider shape and offset for `source` at `scale`. Registers a physics mesh the first time.
 /// Null when the model cannot be loaded.
 pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?struct { shape: p3.Shape, offset: Vec3 } {
-    const h = assets.load(source) catch return null;
+    const h = assets.load(w.pool, source) catch return null;
     const md = &assets.get(h).model;
     if (mode == .box) {
         const b = md.bounds;
@@ -110,9 +110,11 @@ pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?str
 }
 
 /// Registers the system that turns `ModelCollider(Layer)` into a static body and collider, in
-/// `.pre_update` (the physics step in `.post_update` then sees them). Install it after `render3d.install`.
+/// `.pre_update` (the physics step in `.post_update` then sees them). The system runs in the set `.physics`, after
+/// `.assets` (what loads the models), whatever order the modules are installed in. Calling it again does nothing.
 pub fn install(w: *ecs.World, comptime Layer: type) void {
     const MC = ModelCollider(Layer);
+    if (!w.firstInstall(MC)) return;
     const Collider = p3.Layers(Layer).Collider3D;
     const S = struct {
         fn resolve(world: *ecs.World) void {
@@ -141,5 +143,6 @@ pub fn install(w: *ecs.World, comptime Layer: type) void {
             }
         }
     };
-    w.addSystem(.pre_update, S.resolve);
+    w.configureSet(.pre_update, .physics, .{ .after = &.{ .transform, .assets } });
+    w.addSystemIn(.pre_update, .physics, "render3d.collider", S.resolve);
 }

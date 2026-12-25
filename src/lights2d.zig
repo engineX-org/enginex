@@ -190,10 +190,11 @@ pub fn segmentCounts(s: gfx.OccluderSegment, view_is_context: bool) bool {
 
 /// Registers the render hook that adds the lights and occluders of the world to the frame's `gfx.lights`
 /// and occluder segments and sets the canvas modulate. It runs before the hooks that draw lit things,
-/// so call it before them (`sprite2d.install` and `skel2d.install` call it). Calling it again does nothing.
+/// whatever order the modules are installed in (`sprite2d.install` and `skel2d.install` call it). Calling it again
+/// does nothing.
 pub fn install(w: *ecs.World) void {
     @import("render_picks.zig").register();
-    w.addRenderHook(gather);
+    w.addRenderHook(.gather, gather);
 }
 
 fn gather(w: *ecs.World, alpha: f32) void {

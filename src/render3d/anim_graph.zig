@@ -120,7 +120,7 @@ pub fn lookupEntity(w: *ecs.World, e: ecs.Entity) Lookup {
     const g = w.get(graph.AnimGraph, e) orelse return .no_graph;
     const mr = w.get(Mesh3D, e) orelse return .no_mesh_renderer;
     if (w.get(anim.Animator3D, e) == null) return .no_animator;
-    @import("render.zig").resolveOne(mr);
+    @import("render.zig").resolveOne(w.pool, mr);
     if (w.get(anim.Animator3D, e)) |animator| if (mr.rt.asset != assets.invalid) anim.resolveClips(animator, &assets.get(mr.rt.asset).model);
     resolveOne(an, g, mr, w.get(anim.Animator3D, e), false);
     if (g.rt.binding) |b| return .{ .binding = b };

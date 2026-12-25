@@ -42,6 +42,22 @@ pub const camera2d = @import("camera2d/camera2d.zig");
 pub const camera3d = if (profile.has3d) @import("camera3d.zig") else @compileError("enginex.camera3d needs `.profile = .@\"3d\"` in build.zig");
 pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
+
+/// Installs the modules every game of the build's profile has and that need no settings. A `2d` build gets
+/// `transform.install2D`, `camera2d.install` and `sprite2d.install`; a `3d` build gets `transform.install3D`,
+/// `camera3d.install` and `render3d.install`. Physics, navigation, steering, animation and audio take settings
+/// or are not in every game, so a game installs them itself. The order of the calls does not matter.
+pub fn installDefaults(w: *ecs.World) void {
+    if (comptime profile.has3d) {
+        transform.install3D(w);
+        camera3d.install(w);
+        render3d.install(w);
+    } else {
+        transform.install2D(w);
+        camera2d.install(w, .{});
+        sprite2d.install(w);
+    }
+}
 /// The scene editor, built with `-Deditor` (default for Debug builds). `struct {}` without it.
 pub const editor = if (build_options.editor) @import("editor/api.zig") else struct {};
 
@@ -61,6 +77,8 @@ test {
     _ = @import("anim/ik_tests.zig");
     _ = @import("skel2d_tests.zig");
     _ = @import("sprite2d_tests.zig");
+    _ = @import("install_order_tests.zig");
+    if (profile.has3d) _ = @import("install_order_tests3d.zig");
     _ = @import("particles2d_tests.zig");
     _ = @import("audio_tests.zig");
     _ = @import("platform/paths.zig");

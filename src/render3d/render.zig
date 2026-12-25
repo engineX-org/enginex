@@ -16,6 +16,7 @@ const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const ecs = @import("../ecs/ecs.zig");
+const jobs = @import("../ecs/jobs.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const tr = @import("../transform.zig");
@@ -342,17 +343,19 @@ var dropped_instances: bool = false;
 
 // ------------------------------------------------------------------------------ systems
 
-/// Registers the systems of the 3D renderer: asset resolution (`.pre_update`) and the animators
-/// (`.update`), and the render hook that builds the frame from the 3D camera's view (`camera3d.install`
-/// gives the world its camera; without one the frame is built from the origin). Call after `transform.install3D`.
+/// Registers the systems of the 3D renderer: asset resolution (`.pre_update`, set `.assets`, after `.transform`) and the
+/// animators (`.update`), the trails (`.post_update`, set `.view`, after the cameras), and the render hook that builds
+/// the frame from the 3D camera's view (`camera3d.install` gives the world its camera; without one the frame is built
+/// from the origin). Calling it again does nothing.
 pub fn install(w: *ecs.World) void {
-    w.addRenderHook(frameHook);
-    assets.pool = w.pool;
-    w.addSystem(.pre_update, resolveSystem);
+    if (!w.firstInstall(@This())) return;
+    w.addRenderHook(.draw, frameHook);
+    w.configureSet(.pre_update, .assets, .{ .after = &.{.transform} });
+    w.addSystemIn(.pre_update, .assets, "render3d.resolve", resolveSystem);
     attach.install(w);
     w.addSystem(.update, animateSystem);
     w.addSystem(.update, particles.system);
-    w.addSystem(.post_update, trail.system);
+    w.addSystemIn(.post_update, .view, "render3d.trail", trail.system);
 }
 
 fn resolveSystem(w: *ecs.World) void {
@@ -366,18 +369,18 @@ fn resolveSystem(w: *ecs.World) void {
             if (!mr.rt.failed and mr.rt.asset == assets.invalid and mr.mesh.len > 0 and assets.find(mr.mesh) == null and !streaming.holds(mr.mesh)) want.append(alloc, mr.mesh) catch return;
         }
     }
-    if (want.items.len > 1) assets.loadMany(want.items);
+    if (want.items.len > 1) assets.loadMany(w.pool, want.items);
     var it = w.query(.{*Mesh3D}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Mesh3D)) |*mr| resolveOne(mr);
+        for (ch.slice(Mesh3D)) |*mr| resolveOne(w.pool, mr);
     }
 }
 
 /// Loads the model and the override material of a renderer that has not got them yet.
-pub fn resolveOne(mr: *Mesh3D) void {
+pub fn resolveOne(pool: ?*jobs.Pool, mr: *Mesh3D) void {
     if (mr.rt.failed) return;
     if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !streaming.holds(mr.mesh)) {
-        mr.rt.asset = assets.load(mr.mesh) catch {
+        mr.rt.asset = assets.load(pool, mr.mesh) catch {
             std.debug.print("render3d: cannot load model '{s}'\n", .{mr.mesh});
             mr.rt.failed = true;
             return;

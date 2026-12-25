@@ -4,7 +4,7 @@
 //!     try nav3d.save("level.navmesh", baked.blob);
 //!
 //!     // in the game: a `NavMesh3D` entity names the file, agents ask for paths
-//!     nav3d.install(&world); // before the systems that read `NavAgent3D`
+//!     nav3d.install(&world);
 //!     agent.setTargetEntity(hero);
 //!     body.velocity = agent.desired_velocity; // after the nav system ran in `.update`
 //!
@@ -65,11 +65,14 @@ pub const raycast = world.raycast;
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ NavMesh3D, NavAgent3D };
 
-/// Adds the navigation resource and the agent system (`.update`). Call it before the systems that
-/// read `NavAgent3D`: systems that touch the same data run in the order they were added.
+/// Adds the navigation resource and the agent system (`.update`, set `.nav`). The set runs before `.steering` and
+/// `.game`, so the systems that read `NavAgent3D` see this tick's paths whatever order they are added in. Calling it
+/// again does nothing.
 pub fn install(w: *ecs.World) void {
+    if (!w.firstInstall(@This())) return;
     world.insert(w);
-    w.addSystem(.update, agent.system);
+    w.configureSet(.update, .nav, .{ .before = &.{ .steering, .game } });
+    w.addSystemIn(.update, .nav, "nav3d.agents", agent.system);
 }
 
 test {

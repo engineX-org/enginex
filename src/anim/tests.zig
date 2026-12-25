@@ -1665,3 +1665,27 @@ test "anim: two Scenes on one world get distinct scopes, so each scene's #Gate b
     try std.testing.expectEqual(@as(f32, 0), f.rig(a.find(2).?).f);
     try std.testing.expectEqual(@as(f32, 0), f.rig(b.find(2).?).f);
 }
+
+const SeenEvents = struct { count: usize = 0 };
+
+fn recordSeenEvents(w: *ecs.World) void {
+    w.resource(SeenEvents).?.count = w.resource(anim.AnimEvents).?.all().len;
+}
+
+test "anim: a system in the set .react added before anim.install sees the events of the tick they happen in" {
+    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w.deinit();
+    w.insertResource(SeenEvents{});
+    w.addSystemIn(.update, .react, "test.record", recordSeenEvents);
+    anim.install(&w, .{ .registry = registry(), .source = embedded.source() });
+    var cmd = w.commands();
+    _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 7 });
+    var fired: usize = 0;
+    for (0..60) |_| {
+        w.update(dt);
+        const now = w.resource(anim.AnimEvents).?.all().len;
+        try std.testing.expectEqual(now, w.resource(SeenEvents).?.count);
+        fired += now;
+    }
+    try std.testing.expectEqual(@as(usize, 1), fired);
+}

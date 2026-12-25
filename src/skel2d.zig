@@ -749,16 +749,17 @@ fn listClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.A
 }
 
 /// Adds the `Assets` resource, the step system and the render hook that draws the skeletons (with the
-/// lights of the world, see `lights2d.install`). Call once, after `anim.install` and before the first
-/// update. Graph events of the tick are in `AnimEvents` after this system, as for 3D graphs.
+/// lights of the world, see `lights2d.install`). The step runs in the set `.skeleton`, after `.anim`. A world that
+/// steps skeletons needs `anim.install` before its first update. Graph events of the tick are in `AnimEvents` after
+/// this system, as for 3D graphs. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
-    if (w.resource(Assets) != null) @panic("skel2d: install was called twice on one world");
-    if (w.resource(anim.Anim) == null) @panic("skel2d: call anim.install before skel2d.install");
+    if (!w.firstInstall(@This())) return;
     scene.pick.register(.clip, "skel2d", listClips);
     w.insertResource(Assets.init(cfg));
-    w.addSystemNamed(.update, "skel2d", stepSystem);
+    w.configureSet(.update, .skeleton, .{ .after = &.{.anim} });
+    w.addSystemWith(.update, .{ .set = .skeleton, .name = "skel2d", .timed = true }, stepSystem);
     lights2d.install(w);
-    w.addRenderHook(drawHook);
+    w.addRenderHook(.draw, drawHook);
 }
 
 fn pushGraphEvent(events: *anim.AnimEvents, ent: Entity, f: graph.Fired) void {
@@ -884,6 +885,7 @@ var tick_dt: f32 = 1.0 / 60.0;
 
 fn stepSystem(w: *ecs.World) void {
     const as = w.resource(Assets) orelse return;
+    if (w.resource(anim.Anim) == null) @panic("skel2d: the world has no anim.install; skeleton animation graphs need it");
     tick_dt = w.dt;
     resolve(w, as);
     w.query(.{ *Skeleton2D, ?*graph.AnimGraph }).parEachMin(updateOne, 4);

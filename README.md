@@ -1095,7 +1095,7 @@ occluders and canvas modulate, and records every `Sprite2D` into the canvas of i
 
 At scale 1 a texel is one world unit. The entity's `Transform2D` scales and turns the sprite around
 its pivot, and a `PrevTransform2D` (derived) makes it move smoothly between ticks when the game saves
-it each tick (`transform.savePrev2D`).
+it each tick (`transform.install2D` and `physics2d.install` do).
 
 A `Parallax2D` on the entity makes the sprite scroll at a factor of the camera's motion: `factor` (default
 `.{ 0.5, 0.5 }`, per axis) and `origin` (the view centre at which the sprite sits where its transform puts it,
@@ -1103,7 +1103,7 @@ default the world origin). The sprite is drawn at its position plus `(view - ori
 screen it moves by `factor` times what the view moves: 1 pins it to the world, 0 to the screen, and a value
 between makes a far layer. The transform of the entity is not changed. `repeat` (world units per axis, 0 for none)
 tiles the sprite with copies at multiples of the period, enough to cover the view at any camera position. The
-views are those the camera system gives `gfx` in its render hook, so install `camera2d` before `sprite2d`. On a
+views are those the camera system gives `gfx` in its render hook, which runs before the sprite hook in any install order. On a
 layer with `per_output` in the graph every output draws the sprite from its own view (split screen); on any other
 layer it is drawn once, from output 0. `cover_x` and `cover_y` (`.none`, `.low`, `.high`, `.both`) keep a sprite that is
 at least as big as the view on that axis from leaving a gap at the view's edge, however the factor moves it: `.low` moves
@@ -1284,12 +1284,24 @@ world.update(dt);
 - Systems that touch the same component or resource in conflicting ways run in
   registration order.
   The others run in parallel.
+- Named system sets order whole groups of systems, so the order a game installs its modules in does not
+  matter. A set is one of `ecs.Set` (`.transform`, `.assets`, `.nav`, `.steering`, `.anim`, `.skeleton`, `.game`,
+  `.physics`, `.react`, `.camera`, `.view`). `world.addSystem` puts a system in `.game`; `world.addSystemIn(phase, set,
+  "name", f)` puts it in another. `world.configureSet(phase, .camera, .{ .after = &.{ .physics, .game }, .before =
+  &.{.view} })` declares the order. The modules declare theirs in `install`: `physics2d` and `physics3d` run after
+  `.transform`, the cameras after `.physics`, `.game` and `.react`, `nav2d` and `nav3d` before `.steering` and `.game`.
+  A system that reads this tick's collision or animation events joins `.react`, which runs after `.physics`,
+  `.anim` and `.skeleton`. A system that reads the view of this tick joins `.view`. Systems of one set, and of sets with no declared
+  order, keep the order they were added in. A declared order that contradicts itself stops at the call that
+  closes the cycle and names both systems and their sets. Every `install` is idempotent: a second call on the
+  same world does nothing.
 - Script components with `start`, `update` or `onDestroy` hooks run on the
   calling thread after
   the `.update` systems.
-- Render hooks draw a world. `world.addRenderHook(f)` adds `fn (w: *World, alpha: f32) void`, and the app loop
+- Render hooks draw a world. `world.addRenderHook(stage, f)` adds `fn (w: *World, alpha: f32) void`, and the app loop
   runs the hooks of every world once per rendered frame, after the ticks and the editor's frame and before
-  the game's `render`, in registration order, with the interpolation alpha. A module registers its hook in its
+  the game's `render`, with the interpolation alpha. A hook has a stage: `.views` (the cameras give `gfx` their
+  views), then `.gather` (2D lights), then `.draw`; hooks of one stage run in registration order. A module registers its hook in its
   `install` (`camera2d`, `sprite2d`, `lights2d`, `skel2d`, `particles2d`, `render3d`), so a game that installs a module
   needs no per-frame draw call and `render` keeps its HUD. A hook records what the world shows and writes
   nothing a tick reads: a run with every frame drawn has the same hashes as a headless one.
@@ -1483,7 +1495,7 @@ world space. All of the camera components are registered for scene files, so a r
 `examples/courier/scenes/stage.scene`.
 
 ```zig
-camera2d.install(&world, .{});                       // after physics2d.install
+camera2d.install(&world, .{});
 const cam = world.spawn(.{
     Transform2D{ .pos = start },
     camera2d.Camera2D{ .blend_in = camera2d.Blend.over(0.8) },
@@ -1524,10 +1536,10 @@ const view = camera2d.viewAt(&world, 0, alpha);     // in render: the view the c
   blend starts from the
   view shown at the switch. Equal priorities: the camera enabled last wins, then
   the lower entity index.
-- The camera system is one exclusive system in `.post_update`. Install it after
-  `physics2d.install` and
-  after game systems that move camera targets; register systems that read the
-  view after it. Game code
+- The camera system is one exclusive system in `.post_update`, in the set
+  `.camera`: it runs after `physics2d` and after the game systems that move camera
+  targets, whatever order they are installed in. Systems that read the view
+  join `.view` (`world.addSystemIn(.post_update, .view, "name", f)`). Game code
   that runs before `world.update` can set `CameraFollow2D.offset`, `Facing.dir` or
   `Camera2D.enabled` and is
   seen the same tick.
@@ -1750,9 +1762,10 @@ for (world.resource(enginex.anim.AnimEvents).?.all()) |ev| switch (ev.kind) {
 ```
 
 The kinds are `tween_done`, `tween_cancelled`, `tween_failed`, `call_done`, `call_cancelled`, `group_done`, `timeline_event`,
-`timeline_done`, `timeline_failed`, `sprite_frame_event`, `sprite_clip_done` and `sprite_failed`. The step runs in `.update`, in the order of `install`, and rebuilds the
-list each tick. Systems registered after `install`, and everything in `.post_update` and `.render_extract`, see
-this tick's events. Earlier systems see the last tick's.
+`timeline_done`, `timeline_failed`, `sprite_frame_event`, `sprite_clip_done` and `sprite_failed`. The step runs in `.update` and rebuilds the
+list each tick. Systems in the set `.react` (`world.addSystemIn(.update, .react, "name", f)`), and everything in
+`.post_update` and `.render_extract`, see this tick's events, whatever order they were added in. Other `.update`
+systems see the last tick's.
 
 ### Determinism
 
@@ -3037,8 +3050,7 @@ const hand = render3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gamep
   (`render.beginFrame`, and `render.prepareView` for an editor view) places it again before anything is extracted, from the
   target's world transform at the frame's `alpha` and the palette the draw uses, and sets `PrevTransform3D` to the same
   value so it is not interpolated a second time. The frame's values are taken back at the start of the next tick
-  (`.pre_update`), so a render never changes what the simulation reads. Register `render3d.install` after the systems that move
-  the target, as always.
+  (`.pre_update`), so a render never changes what the simulation reads.
 - The Inspector lists the target's joints in a searchable combo (a name that is not in the list can be typed too) and the
   Scene view draws the joint, its axes and a line to the entity while the attachment is selected.
 - Gameplay that needs a joint where the logic puts it (a hit box, a muzzle) reads `render3d.attach.jointWorldLogic(world, target,
@@ -5058,7 +5070,7 @@ Bodies use the engine's own `Transform3D`, `GlobalTransform3D` and `PrevTransfor
 the 3D propagation. Static and kinematic bodies follow their parent (Jolt gets the world transform; a kinematic
 body's velocity is in the parent's frame). Dynamic and character bodies are simulated in world space and may hang
 under a parent that is not simulated, with the local transform derived from the world result; one under another
-simulated body becomes a root where it stands, with a log line. Install physics before `camera3d.install`.
+simulated body becomes a root where it stands, with a log line.
 `physics3d.installCameraCollision(&world)` makes orbit cameras keep out of walls (a sphere cast against the
 `.camera_layers`, pulled in at once, eased back out at `recover_speed`).
 
@@ -5094,7 +5106,7 @@ What a game does:
    that calls `nav3d.bakeFrom(&world, Layer)` after `nav3d.install` can bake with
    `nav3d.bakeLevel(&world, gpa)`, which needs no layer type, and can bake from the
    editor (below).
-3. Call `nav3d.install(&world)` before the systems that read agents. The first agent
+3. Call `nav3d.install(&world)`. Its system runs before the steering and game systems. The first agent
    update loads the file the `NavMesh3D` component names (`nav3d.load` and `nav3d.setBlob`
    load one by hand).
 4. Give an entity a `NavAgent3D` (speed, stopping distance) and call
@@ -5190,7 +5202,7 @@ It has no C++ and no 3D import, so it works in every profile. It has the API of 
 
 ```zig
 const nav2d = e.nav2d;
-nav2d.install(&world, .{});         // before steering and before the systems that read agents
+nav2d.install(&world, .{});
 nav2d.bakeFrom(&world, Layer);      // the module reads the static Body2D colliders of this layer enum
 _ = world.spawn(.{ nav2d.NavMesh2D{ .agent_radius = 9 } });
 
@@ -5292,7 +5304,7 @@ navigation.
 
 ```zig
 const steering = e.steering;
-nav3d.install(&world);                 // 3D only, before steering
+nav3d.install(&world);                 // 3D only
 steering.install(&world, .{ .seed = 1, .debug_draw = false });
 
 const hero = world.spawn(.{ Transform2D{ .pos = .{ .x = 0, .y = 0 } }, Body2D{ .kind = .kinematic },

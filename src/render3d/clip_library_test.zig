@@ -342,8 +342,8 @@ test "render3d: a model that loads and unloads 100 times with a library leaves n
     var env = Env.begin();
     defer env.end();
     for (0..100) |_| {
-        const a = try assets.load("lib_mesh.glb");
-        const b = try assets.load("lib_mesh_b.glb");
+        const a = try assets.load(null, "lib_mesh.glb");
+        const b = try assets.load(null, "lib_mesh_b.glb");
         const sa = clip_library.resolve(&assets.get(a).model, &lib).?;
         _ = clip_library.resolve(&assets.get(b).model, &lib).?;
         try std.testing.expectEqual(@as(usize, 3), sa.clips.len);
@@ -359,7 +359,7 @@ test "render3d: a model that loads and unloads 100 times with a library leaves n
     try std.testing.expectEqual(@as(u32, 1), clip_library.stats.parsed);
     try std.testing.expectEqual(@as(u32, 100), clip_library.stats.bakes);
 
-    const h = try assets.load("lib_mesh.glb");
+    const h = try assets.load(null, "lib_mesh.glb");
     const set = clip_library.resolve(&assets.get(h).model, &lib).?;
     try std.testing.expectEqual(@as(usize, 3), set.clips.len);
     try std.testing.expect(clip_library.reload("lib_clips.glb"));

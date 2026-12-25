@@ -25,6 +25,59 @@ const Mask = cfg.Mask;
 pub const Phase = enum { pre_update, update, post_update, render_extract };
 pub const phase_count = @typeInfo(Phase).@"enum".field_names.len;
 
+/// A named group of systems. Order between groups is declared with `World.configureSet`, so the order the
+/// modules are installed in does not matter. A system added with `addSystem` is in `.game`; a game puts its own
+/// systems in a set with `addSystemIn`. Systems of one set, and of sets with no declared order, run in the order
+/// they were added.
+pub const Set = enum {
+    transform,
+    /// Asset resolution that later systems of the tick read.
+    assets,
+    nav,
+    steering,
+    anim,
+    /// Skeleton steps, which read what the animation steps wrote.
+    skeleton,
+    /// Game code, and every system added without a set.
+    game,
+    physics,
+    /// Game code that reads this tick's collision events (after `.physics`) or animation events (after `.anim` and
+    /// `.skeleton`). It runs before the cameras.
+    react,
+    camera,
+    /// Game code that reads the view the cameras settled on.
+    view,
+};
+pub const set_count = @typeInfo(Set).@"enum".field_names.len;
+pub const SetMask = std.bit_set.IntegerBitSet(set_count);
+
+/// For every set the sets that must run before it in one phase, closed over chains (`a` before `b` before `c` also
+/// makes `a` before `c`).
+pub const SetOrder = struct {
+    before: [set_count]SetMask = @splat(.empty),
+
+    pub fn mustPrecede(o: *const SetOrder, a: Set, b: Set) bool {
+        return o.before[@backingInt(b)].isSet(@backingInt(a));
+    }
+
+    pub fn add(o: *SetOrder, a: Set, b: Set) void {
+        o.before[@backingInt(b)].set(@backingInt(a));
+        var changed = true;
+        while (changed) {
+            changed = false;
+            for (0..set_count) |x| {
+                var acc = o.before[x];
+                var it = o.before[x].iterator(.{});
+                while (it.next()) |y| acc.setUnion(o.before[y]);
+                if (acc.mask != o.before[x].mask) {
+                    o.before[x] = acc;
+                    changed = true;
+                }
+            }
+        }
+    }
+};
+
 /// Read access to the singleton of type `T`.
 pub fn Res(comptime T: type) type {
     return struct {
@@ -84,6 +137,8 @@ pub const System = struct {
     comp_write: Mask,
     res_read: Mask,
     res_write: Mask,
+    set: Set = .game,
+    name: []const u8 = "",
     /// Profiler zone ("sys.<name>") of a system added with `addSystemNamed`; `no_zone` otherwise.
     zone_id: u16 = no_zone,
     /// Nanoseconds the last run took on its thread. Written by that thread only, read by the world
@@ -226,19 +281,59 @@ pub const Schedule = struct {
         s.level_scratch.deinit(alloc);
     }
 
-    pub fn build(s: *Schedule, alloc: std.mem.Allocator, systems: []const System) void {
+    /// The first pair of systems whose sets must each run before the other, or null.
+    pub fn findCycle(systems: []const System, order: *const SetOrder) ?[2]u32 {
+        for (systems, 0..) |a, i| {
+            for (systems[i + 1 ..], i + 1..) |b, j| {
+                if (order.mustPrecede(a.set, b.set) and order.mustPrecede(b.set, a.set)) return .{ @intCast(i), @intCast(j) };
+            }
+        }
+        return null;
+    }
+
+    pub fn build(s: *Schedule, alloc: std.mem.Allocator, systems: []const System, order: *const SetOrder) void {
         s.order.clearRetainingCapacity();
         s.level_end.clearRetainingCapacity();
         s.level_scratch.clearRetainingCapacity();
         s.dirty = false;
         const n = systems.len;
         if (n == 0) return;
-        s.level_scratch.resize(alloc, n) catch @panic("ecs: out of memory (schedule)");
-        const level = s.level_scratch.items;
-        var max_level: u32 = 0;
+        s.level_scratch.resize(alloc, 2 * n) catch @panic("ecs: out of memory (schedule)");
+        const level = s.level_scratch.items[0..n];
+        const seq = s.level_scratch.items[n..];
+        const waiting = alloc.alloc(u32, n) catch @panic("ecs: out of memory (schedule)");
+        defer alloc.free(waiting);
+        const placed = alloc.alloc(bool, n) catch @panic("ecs: out of memory (schedule)");
+        defer alloc.free(placed);
+        @memset(placed, false);
         for (0..n) |j| {
+            var c: u32 = 0;
+            for (0..n) |i| {
+                if (i != j and order.mustPrecede(systems[i].set, systems[j].set)) c += 1;
+            }
+            waiting[j] = c;
+        }
+        for (0..n) |k| {
+            var pick: usize = n;
+            for (0..n) |j| {
+                if (!placed[j] and waiting[j] == 0) {
+                    pick = j;
+                    break;
+                }
+            }
+            if (pick == n) @panic("ecs: the order of the system sets has a cycle");
+            placed[pick] = true;
+            seq[k] = @intCast(pick);
+            for (0..n) |j| {
+                if (j != pick and order.mustPrecede(systems[pick].set, systems[j].set)) waiting[j] -= 1;
+            }
+        }
+        var max_level: u32 = 0;
+        for (0..n) |k| {
+            const j = seq[k];
             var l: u32 = 0;
-            for (0..j) |i| {
+            for (0..k) |m| {
+                const i = seq[m];
                 if (systems[i].conflicts(&systems[j])) l = @max(l, level[i] + 1);
             }
             level[j] = l;
@@ -246,8 +341,8 @@ pub const Schedule = struct {
         }
         var l: u32 = 0;
         while (l <= max_level) : (l += 1) {
-            for (0..n) |j| {
-                if (level[j] == l) s.order.append(alloc, @intCast(j)) catch @panic("ecs: out of memory (schedule)");
+            for (0..n) |k| {
+                if (level[seq[k]] == l) s.order.append(alloc, seq[k]) catch @panic("ecs: out of memory (schedule)");
             }
             s.level_end.append(alloc, @intCast(s.order.items.len)) catch @panic("ecs: out of memory (schedule)");
         }

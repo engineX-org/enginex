@@ -20,7 +20,7 @@
 //! else it is a plain textured quad. A world without these components draws nothing.
 //!
 //! A `Parallax2D` on a sprite makes it scroll at a factor of the camera's motion. It reads the views that `gfx`
-//! holds, which the camera system sets in its render hook: install `camera2d` before this module.
+//! holds, which the camera system sets in its render hook (the hook of `camera2d` runs first, whatever the install order).
 const std = @import("std");
 const m = @import("math.zig");
 const gfx = @import("gfx.zig");
@@ -179,11 +179,11 @@ pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, t
 }
 
 /// Installs the lights of the world and registers the render hook that records every `Sprite2D` in the
-/// canvas of its layer. Call it once per world, after `transform.install2D`; the sprite animator
-/// (`anim.install`) steps before the hook reads `Sprite2D.region`.
+/// canvas of its layer. The hook runs after the cameras gave `gfx` their views and the lights were gathered, whatever order
+/// the modules are installed in. Calling it again does nothing.
 pub fn install(w: *ecs.World) void {
     lights2d.install(w);
-    w.addRenderHook(drawHook);
+    w.addRenderHook(.draw, drawHook);
 }
 
 /// The key that orders what is drawn at one `z`: the entity's scene id, else, after every scene id, the order it was made

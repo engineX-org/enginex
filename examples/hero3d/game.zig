@@ -4,7 +4,7 @@
 //! a test can run several side by side.
 //!
 //! One tick, in order: `.pre_update` transforms and models, `heroSystem`, `wolfSystem`, `crystalSystem` in
-//! `.update`, then physics and cameras in `.post_update` (physics3d is installed before the cameras).
+//! `.update`, then physics and cameras in `.post_update`.
 const std = @import("std");
 const e = @import("enginex");
 

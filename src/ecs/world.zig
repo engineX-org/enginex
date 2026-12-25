@@ -24,12 +24,19 @@ pub const Config = struct {
 };
 
 pub const Phase = system.Phase;
+pub const Set = system.Set;
 
 var default_logged: std.atomic.Value(bool) = .init(false);
 
 /// A function the engine runs on a world once per rendered frame, after the frame's tick work and before the
 /// game's own `render`. It records what the world shows; it must not change anything a tick reads.
 pub const RenderHook = *const fn (w: *World, alpha: f32) void;
+
+/// Where a render hook runs among the hooks of its world, whatever order the modules were installed in: `.views` (the
+/// cameras hand `gfx` their views), then `.gather` (lights and occluders), then `.draw` (what records into the canvases).
+/// Hooks of one stage run in the order they were added.
+pub const RenderStage = enum { views, gather, draw };
+const StagedHook = struct { stage: RenderStage, f: RenderHook };
 
 var render_worlds: std.ArrayList(*World) = .empty;
 
@@ -39,7 +46,7 @@ var render_worlds: std.ArrayList(*World) = .empty;
 pub fn runRenderHooks(alpha: f32) void {
     for (render_worlds.items) |w| {
         if (std.debug.runtime_safety) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
-        for (w.render_hooks.items) |h| h(w, alpha);
+        for (w.render_hooks.items) |h| h.f(w, alpha);
     }
 }
 
@@ -98,9 +105,10 @@ pub const World = struct {
 
     systems: [system.phase_count]std.ArrayList(system.System) = @splat(.empty),
     schedules: [system.phase_count]system.Schedule = @splat(.{}),
+    set_order: [system.phase_count]system.SetOrder = @splat(.{}),
     next_system_id: u32 = 1,
 
-    render_hooks: std.ArrayList(RenderHook) = .empty,
+    render_hooks: std.ArrayList(StagedHook) = .empty,
     render_reg: ?*World = null,
 
     scripts: std.ArrayList(*script.Entry) = .empty,
@@ -524,7 +532,7 @@ pub const World = struct {
     pub fn systemLevel(w: *World, phase: Phase, index: usize) u32 {
         const pi = @backingInt(phase);
         const sched = &w.schedules[pi];
-        if (sched.dirty) sched.build(w.alloc, w.systems[pi].items);
+        if (sched.dirty) sched.build(w.alloc, w.systems[pi].items, &w.set_order[pi]);
         var start: u32 = 0;
         for (sched.level_end.items, 0..) |end, lvl| {
             for (sched.order.items[start..end]) |si| if (si == index) return @intCast(lvl);
@@ -575,23 +583,75 @@ pub const World = struct {
     }
 
     pub fn addSystem(w: *World, comptime phase: Phase, comptime f: anytype) void {
-        std.debug.assert(!w.sys_running);
-        const s = system.create(w, f);
-        const pi = @backingInt(phase);
-        w.systems[pi].append(w.alloc, s) catch @panic("ecs: out of memory (systems)");
-        w.schedules[pi].dirty = true;
+        w.addSystemWith(phase, .{}, f);
     }
 
     /// `addSystem` with a name: the time the system takes on whatever thread ran it is published to
     /// the profiler after the phase as the zone `sys.<name>` (one call per tick). Parallel systems
     /// overlap, so the zones can add up to more than the phase. Unnamed systems are not timed.
     pub fn addSystemNamed(w: *World, comptime phase: Phase, comptime name: []const u8, comptime f: anytype) void {
+        w.addSystemWith(phase, .{ .name = name, .timed = true }, f);
+    }
+
+    /// Adds `f` to `phase` in `set`. The set runs where `configureSet` puts it, whenever the system was added. `name` is
+    /// what the report of an order cycle calls the system.
+    pub fn addSystemIn(w: *World, comptime phase: Phase, comptime set: Set, comptime name: []const u8, comptime f: anytype) void {
+        w.addSystemWith(phase, .{ .set = set, .name = name }, f);
+    }
+
+    pub const SystemOptions = struct {
+        set: Set = .game,
+        name: []const u8 = "",
+        timed: bool = false,
+    };
+
+    pub fn addSystemWith(w: *World, comptime phase: Phase, comptime o: SystemOptions, comptime f: anytype) void {
         std.debug.assert(!w.sys_running);
         var s = system.create(w, f);
-        if (prof.enabled) s.zone_id = prof.zoneIdFor("sys." ++ name);
+        s.set = o.set;
+        s.name = o.name;
+        if (o.timed and prof.enabled) s.zone_id = prof.zoneIdFor("sys." ++ o.name);
         const pi = @backingInt(phase);
         w.systems[pi].append(w.alloc, s) catch @panic("ecs: out of memory (systems)");
         w.schedules[pi].dirty = true;
+        w.checkSetCycle(phase);
+    }
+
+    /// Declares the order of system sets in `phase`: `set` runs after every set in `after` and before every set in
+    /// `before`, in whatever order systems are added. Declaring the same order again does nothing. When the declared
+    /// order contradicts itself for two systems, this panics naming both systems and their sets.
+    pub fn configureSet(w: *World, comptime phase: Phase, comptime set: Set, comptime o: struct { after: []const Set = &.{}, before: []const Set = &.{} }) void {
+        const so = &w.set_order[@backingInt(phase)];
+        inline for (o.after) |a| so.add(a, set);
+        inline for (o.before) |b| so.add(set, b);
+        w.schedules[@backingInt(phase)].dirty = true;
+        w.checkSetCycle(phase);
+    }
+
+    fn checkSetCycle(w: *World, comptime phase: Phase) void {
+        const pi = @backingInt(phase);
+        const list = w.systems[pi].items;
+        const pair = system.Schedule.findCycle(list, &w.set_order[pi]) orelse return;
+        const a = list[pair[0]];
+        const b = list[pair[1]];
+        std.debug.panic("ecs: the system order in .{s} has a cycle: '{s}' (set .{s}) must run before '{s}' (set .{s}) and after it", .{
+            @tagName(phase), if (a.name.len > 0) a.name else "(unnamed)", @tagName(a.set), if (b.name.len > 0) b.name else "(unnamed)", @tagName(b.set),
+        });
+    }
+
+    fn InstallMark(comptime key: type) type {
+        return struct {
+            const Key = key;
+        };
+    }
+
+    /// True the first time it is called on this world with `key`, false after. An `install` that must do its work once
+    /// per world starts with `if (!w.firstInstall(@This())) return;`.
+    pub fn firstInstall(w: *World, comptime key: type) bool {
+        const M = InstallMark(key);
+        if (w.resource(M) != null) return false;
+        w.insertResource(M{});
+        return true;
     }
 
     /// `error.WorldMoved` when this world has render hooks and is not at the address it had when its first hook was
@@ -604,10 +664,12 @@ pub const World = struct {
     /// Adds `f` to the functions the engine runs on this world once per rendered frame (see `RenderHook`),
     /// after the ones added before it. Adding the same function again does nothing. The world must stay at
     /// the address it has at its first hook until `deinit`. A module calls this from its `install`.
-    pub fn addRenderHook(w: *World, f: RenderHook) void {
+    pub fn addRenderHook(w: *World, stage: RenderStage, f: RenderHook) void {
         w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
-        for (w.render_hooks.items) |h| if (h == f) return;
-        w.render_hooks.append(w.alloc, f) catch @panic("ecs: out of memory (render hooks)");
+        for (w.render_hooks.items) |h| if (h.f == f) return;
+        var at = w.render_hooks.items.len;
+        while (at > 0 and @backingInt(w.render_hooks.items[at - 1].stage) > @backingInt(stage)) at -= 1;
+        w.render_hooks.insert(w.alloc, at, .{ .stage = stage, .f = f }) catch @panic("ecs: out of memory (render hooks)");
         if (w.render_reg != null) return;
         render_worlds.append(std.heap.page_allocator, w) catch @panic("ecs: out of memory (render hooks)");
         w.render_reg = w;
@@ -642,7 +704,7 @@ pub const World = struct {
         if (sched.dirty) {
             const zb = prof.zone("ecs.schedule_build");
             defer zb.end();
-            sched.build(w.alloc, w.systems[pi].items);
+            sched.build(w.alloc, w.systems[pi].items, &w.set_order[pi]);
         }
         for (w.systems[pi].items) |*s| s.refresh(w, s.state);
         w.sys_running = true;
