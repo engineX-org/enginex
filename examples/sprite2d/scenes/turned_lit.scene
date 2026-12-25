@@ -1,0 +1,19 @@
+// Sprites of the sheet with its normal and specular maps, turned and flipped, under a directional light that shines from
+// the lower right. Every texel shows albedo * (ambient + I * (max(N.L, 0) + S * max(N.H, 0) ^ shininess)), with the normal
+// of its own texel mirrored where the sprite is flipped and then turned with the sprite.
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "4c4c4c" } } },
+        .{ .id = 2, .name = "sun", .components = .{ .Transform2D = .{ .rot_deg = 126.87004 }, .DirectionalLight2D = .{ .height = 1, .intensity = 0.6 } } },
+        .{ .id = 3, .name = "a", .components = .{ .Transform2D = .{ .pos = .{ -300, -100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .specular_texture = "art/sheet_s.png", .specular_shininess = 4, .region = .{ 0, 0, 4, 4 } } } },
+        .{ .id = 4, .name = "a_90", .components = .{ .Transform2D = .{ .pos = .{ -150, -100 }, .rot_deg = 90, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .specular_texture = "art/sheet_s.png", .specular_shininess = 4, .region = .{ 0, 0, 4, 4 } } } },
+        .{ .id = 5, .name = "a_180", .components = .{ .Transform2D = .{ .pos = .{ 0, -100 }, .rot_deg = 180, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .specular_texture = "art/sheet_s.png", .specular_shininess = 4, .region = .{ 0, 0, 4, 4 } } } },
+        .{ .id = 6, .name = "a_270", .components = .{ .Transform2D = .{ .pos = .{ 150, -100 }, .rot_deg = 270, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .specular_texture = "art/sheet_s.png", .specular_shininess = 4, .region = .{ 0, 0, 4, 4 } } } },
+        .{ .id = 7, .name = "a_flip_x_90", .components = .{ .Transform2D = .{ .pos = .{ 300, -100 }, .rot_deg = 90, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .specular_texture = "art/sheet_s.png", .specular_shininess = 4, .region = .{ 0, 0, 4, 4 }, .flip_x = true } } },
+        .{ .id = 8, .name = "d_flip_y_30", .components = .{ .Transform2D = .{ .pos = .{ -300, 100 }, .rot_deg = 30, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .specular_texture = "art/sheet_s.png", .specular_shininess = 4, .region = .{ 4, 4, 4, 4 }, .flip_y = true } } },
+        .{ .id = 9, .name = "a_flip_both_200", .components = .{ .Transform2D = .{ .pos = .{ -100, 100 }, .rot_deg = 200, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .specular_texture = "art/sheet_s.png", .specular_shininess = 4, .region = .{ 0, 0, 4, 4 }, .flip_x = true, .flip_y = true } } },
+        .{ .id = 10, .name = "a_90_mirrored_scale", .components = .{ .Transform2D = .{ .pos = .{ 100, 100 }, .rot_deg = 90, .scale = .{ -8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .specular_texture = "art/sheet_s.png", .specular_shininess = 4, .region = .{ 0, 0, 4, 4 } } } },
+        .{ .id = 11, .name = "a_no_specular_map_60", .components = .{ .Transform2D = .{ .pos = .{ 300, 100 }, .rot_deg = 60, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .region = .{ 0, 0, 4, 4 } } } },
+    },
+}

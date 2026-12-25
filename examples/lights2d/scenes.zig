@@ -193,14 +193,14 @@ pub fn record(frame: u32) void {
     switch (current) {
         .normal => {
             const r = dome_radius;
-            l2d.drawSprite(w, n, .{ .diffuse = &dome_diffuse, .normal = &dome_normal }, Rect.r(dome_center.x - r, dome_center.y - r, 2 * r, 2 * r), .white, 0);
-            l2d.drawSprite(w, n, .{ .diffuse = &dome_diffuse }, Rect.r(flat_center.x - r, flat_center.y - r, 2 * r, 2 * r), .white, 0);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &dome_diffuse, .normal = &dome_normal }, Rect.r(dome_center.x - r, dome_center.y - r, 2 * r, 2 * r), .white, 0);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &dome_diffuse }, Rect.r(flat_center.x - r, flat_center.y - r, 2 * r, 2 * r), .white, 0);
         },
         .masks => {
             const sz: f32 = 80;
-            l2d.drawSprite(w, n, .{ .diffuse = &square }, Rect.r(mask_a.x - sz / 2, mask_a.y - sz / 2, sz, sz), .white, 1);
-            l2d.drawSprite(w, n, .{ .diffuse = &square }, Rect.r(mask_b.x - sz / 2, mask_b.y - sz / 2, sz, sz), .white, 2);
-            l2d.drawSprite(w, n, .{ .diffuse = &square }, Rect.r(mask_c.x - sz / 2, mask_c.y - sz / 2, sz, sz), .white, 0);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &square }, Rect.r(mask_a.x - sz / 2, mask_a.y - sz / 2, sz, sz), .white, 1);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &square }, Rect.r(mask_b.x - sz / 2, mask_b.y - sz / 2, sz, sz), .white, 2);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &square }, Rect.r(mask_c.x - sz / 2, mask_c.y - sz / 2, sz, sz), .white, 0);
         },
         else => {},
     }

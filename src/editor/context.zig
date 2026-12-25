@@ -151,7 +151,7 @@ fn drawFallback(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
             if (c.world.get(sprite2d.Sprite2D, e)) |sp| {
                 var plain = sp.*;
                 plain.lit = false;
-                sprite2d.drawIn(cv, null, t.local(), plain);
+                sprite2d.drawIn(cv, null, null, t.local(), plain);
             } else if (list.len == 0) list.add(.{ .kind = .marker, .geom = .{ .point = t.pos } });
             for (list.slice()) |s| drawShape(cv, s);
         }

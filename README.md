@@ -935,6 +935,17 @@ from it. `normal` is an `rgba8` target cleared to `.{ 0.5, 0.5, 1, 0 }` that hol
 maps. Both are optional. `examples/lights2d` is a whole graph, and `zig build test-lights2d`
 (window and GPU) measures it.
 
+A `specular` target (`rgba8`, cleared to zero, drawn by a canvas pass of the `speculars` layer, named in the
+lights pass as `.specular = "specular"`) adds highlights. `Sprite2D.specular_texture` is read with the sprite's
+region and flips; its rgb times `specular_color` is the colour of the highlight and `specular_shininess` (1 to 255)
+the exponent of `max(N.H, 0)`, with H halfway between the direction to the light and the viewer. The height of
+the light (`PointLight2D.height`, `DirectionalLight2D.height`) sets how strongly normals show. A sprite without a
+specular map has no highlight, and where it is opaque it overwrites the normal with a flat one and the specular with
+none, so each pixel is lit by the topmost sprite. `Mesh2D` and `Skeleton2D` take `specular_art`, `specular_color`
+and `specular_shininess` the same way, and `lights2d.drawSprite`, `drawQuad` and `drawMesh` take a `speculars` canvas.
+A graph without the target logs one line naming what to add. `examples/sprite2d` has the graph and
+`zig build test-sprite2d` measures it.
+
 Components, each with `Transform2D` (and a `GlobalTransform2D`, which the transform systems add).
 `lights2d.install(&world)` adds a render hook that turns them into this frame's lights and occluders, and
 `sprite2d.install` and `skel2d.install` call it (see "2D sprites"); a game that does not use ECS fills `gfx.lights`, `gfx.occluders` and `lights2d.addOccluder` itself.
@@ -1013,7 +1024,11 @@ occluders and canvas modulate, and records every `Sprite2D` into the canvas of i
 | `z` | 0 | Draw order inside the layer, higher in front. Sprites with the same `z` draw in the order of the scene: by scene id, then the entities without one in the order they were made. |
 | `layer` | `"world"` | The canvas layer that draws the sprite. |
 | `normal_layer` | `"normals"` | The layer that draws the normal map. |
-| `normal_texture` | empty | Normal map with the size of `texture`. It is read with the same region and flips as `texture`, with its x mirrored for `flip_x` and its y for `flip_y`. |
+| `normal_texture` | empty | Normal map with the size of `texture`. It is read with the same region and flips as `texture`, with its x mirrored for `flip_x` and its y for `flip_y`, and turned with the sprite's rotation and scale sign. |
+| `specular_layer` | `"speculars"` | The layer that draws the specular map. |
+| `specular_texture` | empty | Specular map with the size of `texture`, read with the same region and flips. Its rgb times `specular_color` is the colour of the highlight; a texel with alpha below one half has none. Empty is no highlight. |
+| `specular_color` | white | Multiplies the map. |
+| `specular_shininess` | 32 | Exponent of the highlight, 1 to 255. |
 | `light_layers` | 0 | Bits 0 to 7 tested against a light's `light_mask`. 0 is every light. |
 | `lit` | true | Lights touch the sprite. Off, it shows its texture as it is. |
 | `filter` | `.nearest` | `.nearest` reads whole texels, so a region never shows its neighbours. `.linear` smooths a scaled sprite and keeps the region half a texel off its edge. |

@@ -210,7 +210,7 @@ fn item(w: *gfx.Canvas, n: *gfx.Canvas, kind: Kind, pos: Vec2, rot: f32, scale: 
     w.z = z;
     n.z = z;
     switch (kind) {
-        .lit_sprite => l2d.drawSprite(w, n, .{ .diffuse = &tex_blob, .normal = &tex_dome }, Rect.r(-32, -24, 64, 48), tint, 0),
+        .lit_sprite => l2d.drawSprite(w, n, null, .{ .diffuse = &tex_blob, .normal = &tex_dome }, Rect.r(-32, -24, 64, 48), tint, 0),
         .sprite => w.texRect(&tex_blob, Rect.r(-32, -24, 64, 48), false, tint, false),
         .mesh => {
             w.lit = true;

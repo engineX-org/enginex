@@ -102,9 +102,10 @@ pub fn visible(cs: CanvasStep, mask: u32) bool {
 pub const LightsStep = struct {
     target: AttachUse,
     soft: bool = false,
-    /// Image slots the soft pass samples: the lit mask target and the normal target.
+    /// Image slots the soft pass samples: the lit mask, normal and specular targets.
     lit: ?u16 = null,
     normal: ?u16 = null,
+    specular: ?u16 = null,
 };
 
 pub const FullscreenStep = struct {
@@ -862,8 +863,8 @@ pub fn compile(
                 if (out_t) |t| {
                     c.noMsaaWrite(t, "target");
                 }
-                if (!lp.soft and (lp.lit.len > 0 or lp.normal.len > 0)) c.bad("'lit' and 'normal' need 'soft = true'", .{});
-                for ([_][]const u8{ lp.lit, lp.normal }, [_][]const u8{ "lit", "normal" }) |name, what| {
+                if (!lp.soft and (lp.lit.len > 0 or lp.normal.len > 0 or lp.specular.len > 0)) c.bad("'lit', 'normal' and 'specular' need 'soft = true'", .{});
+                for ([_][]const u8{ lp.lit, lp.normal, lp.specular }, [_][]const u8{ "lit", "normal", "specular" }) |name, what| {
                     if (name.len == 0) continue;
                     const t = c.target(what, name) orelse continue;
                     c.readable(t, what);
@@ -986,6 +987,11 @@ pub fn compile(
                         ls.normal = @intCast(o * nt + nt_);
                         touch(use, o * nt + nt_, idx, false);
                     }
+                    if (lp.specular.len > 0) {
+                        const st_ = find(schema.Target, graph.targets, lp.specular).?;
+                        ls.specular = @intCast(o * nt + st_);
+                        touch(use, o * nt + st_, idx, false);
+                    }
                     touch(use, o * nt + t, idx, true);
                     st.data = .{ .lights = ls };
                 },
@@ -1085,6 +1091,7 @@ pub fn compile(
             .lights => |*ls| {
                 if (ls.lit) |*l| l.* = inst_slot[l.*];
                 if (ls.normal) |*n| n.* = inst_slot[n.*];
+                if (ls.specular) |*sp| sp.* = inst_slot[sp.*];
                 rs.resolve(&ls.target, step_i);
             },
             .fullscreen => |*fs| {
@@ -1313,6 +1320,7 @@ fn collectInstances(st: *const Step, buf: []usize, n: *usize) void {
         .lights => |ls| {
             if (ls.lit) |l| push(buf, n, l);
             if (ls.normal) |nm| push(buf, n, nm);
+            if (ls.specular) |sp| push(buf, n, sp);
             push(buf, n, ls.target.slot);
         },
         .fullscreen => |fs| {
