@@ -26,7 +26,7 @@ rm -rf "$work" "$global_cache"
 export ZIG_GLOBAL_CACHE_DIR="$global_cache"
 "$cli" init --2d --force --engine-path "$engine" "$work"
 cd "$work"
-graph=src/render.zon
+graph=src/$name.zon
 grep -q '"fxaa"' "$graph" || fail "the template graph has no fxaa pass to switch"
 
 "$zig" build
