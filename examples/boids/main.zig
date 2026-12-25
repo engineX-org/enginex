@@ -2,7 +2,7 @@
 //! parallel steering on the worker pool.
 //!
 //!   zig build boids -- [--count=10000] [--workers=N] [--grid=serial|parallel] [--shot=/abs/file.png]
-//!   zig build -Doptimize=ReleaseFast boids-bench
+//!   zig build -Doptimize=ReleaseFast boids-bench       (headless runs of this game with `--bench`, then the table of `check_main.zig`)
 //!
 //! Keys: Up / + doubles the count, Down / - halves it (gamepad: d-pad up and down), Space pauses,
 //! R resets, F3 shows the profiler, Esc quits.
@@ -10,7 +10,6 @@ const std = @import("std");
 const e = @import("enginex");
 const sim_mod = @import("sim.zig");
 const render = @import("render.zig");
-const table = @import("table.zig");
 
 const ecs = e.ecs;
 const gfx = e.gfx;
@@ -164,9 +163,7 @@ fn draw(ctx: *e.app.Ctx, alpha: f32) void {
     }
 }
 
-pub fn main(init: std.process.Init) !void {
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
-    for (args[1..]) |a| if (std.mem.eql(u8, a, "--table")) return table.print(args[1..]);
+pub fn main(init: std.process.Init) void {
     e.app.runGame(Game, init, .{
         .name = "boids",
         .graph = "boids.zon",

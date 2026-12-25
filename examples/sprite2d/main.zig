@@ -1,16 +1,17 @@
 //! sprite2d: the built-in 2D drawing of the engine (`enginex.sprite2d`). Every scene is a scene file of
 //! `Sprite2D` and light entities that the engine puts on the screen, with no drawing code in this
-//! game. It is also their rendered check.
+//! game.
 //!
 //!   zig build sprite2d -- [--scene=lit|lit_flat|regions|regions_lit|order|shadow|anim|anim_lit|turned_lit|specular|specular_moved|overlap_lit|specular_mesh]
-//!                         [--shot=/abs/file.png] [--check] [--lockstep] [--offscreen]
+//!                         [--shot=/abs/file.png] [--lockstep] [--offscreen]
+//!
+//! The rendered check is in `check_main.zig`:
 //!   zig build test-sprite2d                      (window and GPU: the rendered check, `--check`)
 //!
 //! Keys: 1 to 9 pick one of the first nine scenes, Esc quits.
 const std = @import("std");
 const e = @import("enginex");
 const scenes = @import("scenes.zig");
-const check = @import("check.zig");
 
 const gfx = e.gfx;
 const Scene = scenes.Scene;
@@ -22,15 +23,12 @@ const Game = struct {
     pub const Flags = struct {
         scene: Scene = .lit,
         shot: ?[:0]const u8 = null,
-        check: bool = false,
     };
 
     flags: Flags,
 
-    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
+    pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "sprite2d";
-        cfg.lockstep = cfg.lockstep or flags.check;
-        if (flags.check) cfg.shot_size = .{ 1600, 900 };
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
@@ -62,17 +60,10 @@ const Game = struct {
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         defer frame += 1;
-        if (g.flags.check) {
-            if (check.drive(frame)) |code| {
-                ctx.quit(code);
-                return;
-            }
-        } else {
-            if (frame == 0) scenes.setup(g.flags.scene);
-            if (g.flags.shot) |p| {
-                if (frame == 12) gfx.requestScreenshot(p);
-                if (frame == 18) ctx.quit(0);
-            }
+        if (frame == 0) scenes.setup(g.flags.scene);
+        if (g.flags.shot) |p| {
+            if (frame == 12) gfx.requestScreenshot(p);
+            if (frame == 18) ctx.quit(0);
         }
         scenes.record();
     }

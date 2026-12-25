@@ -1121,8 +1121,8 @@ screenshots byte for byte: a mesh of the rectangle, a trimmed mesh and a compone
 lit and unlit, for four test shapes at scales 1, 2 and 1.5, and Courier's art. At scales where
 a linear sampler's weights are not whole multiples of 1/6, and on textures over 1000 texels wide,
 different triangles interpolate in different last bits and a few pixels (0.04 %) move by one step.
-Fill bench: `zig build -Doptimize=ReleaseFast mesh2d -- --bench=out.json --mode=quad|trim --layers=16
---no-vsync --unthrottled --res=1600x900`. `--trim-report [file.png]` prints the vertices and kept area.
+Fill bench: `zig build -Doptimize=ReleaseFast mesh2d-check -- --bench=out.json --mode=quad|trim --layers=16
+--no-vsync --unthrottled --res=1600x900`. `zig build mesh2d-check -- --trim-report [file.png]` prints the vertices and kept area.
 
 ## 2D skeletal animation
 
@@ -1199,7 +1199,7 @@ draws three scenes with culling off and on and compares the screenshots byte for
 zoomed camera, and two cameras side by side. Each has parallax plates in screen space, rotated and
 scaled sprites, meshes, additive halos, and soft lights and walls inside and outside the view. It
 also asserts that culling left draws out in every view of the split scene. Bench:
-`zig build -Doptimize=ReleaseFast culling2d -- --bench=out.json --sprites=20000 [--no-cull]
+`zig build -Doptimize=ReleaseFast culling2d-check -- --bench=out.json --sprites=20000 [--no-cull]
 --no-vsync --unthrottled --res=1600x900`.
 
 ## ECS
@@ -1345,13 +1345,13 @@ run, and under `--lockstep` the same bytes. `particles2d.global_seed` is mixed i
 
 Courier's bursts, motes and menu embers are `GpuParticles2D` entities. A burst sets `despawn_when_done`, so it goes with its last particle.
 
-`zig build particles2d -- --scene=burst|sheet|blend|cull|fountain|lit|demo|bench` shows the example's scenes (`demo`: fire, smoke,
+`zig build particles2d -- --scene=burst|sheet|blend|cull|fountain|lit|demo` shows the example's scenes (`demo`: fire, smoke,
 sparks, a portal ring, confetti from a sheet). `zig build test-particles2d` is the rendered check (window and GPU). Burst
 positions are compared pixel by pixel with the CPU reference (`particles2d.replay`), the burst count, the sheet frame of each
 particle at four ages, the blend equations and the z order, an emitter that is culled and then panned to, lights, and
 series of frames of a fountain that starts, moves and stops: no 16 x 16 block may change more between frames than the steady
 fountain's blocks do, and no lit pixel may lie outside the emitter's bounds. A second run takes the burst again and compares the
-file byte for byte. `zig build -Doptimize=ReleaseFast particles2d -- --bench=out.json --amount=100000 [--additive] --frames=600
+file byte for byte. `zig build -Doptimize=ReleaseFast particles2d-check -- --bench=out.json --amount=100000 [--additive] --frames=600
 --warmup=120 --no-vsync --unthrottled --res=1280x720` is the fill bench.
 
 GPU time of the frame on an Apple M-series Mac (Metal, ReleaseFast, 1280 x 720, 600 frames, mean of the last 3 of 5 runs; the
@@ -2460,7 +2460,7 @@ in `Options.script`: `.{ .ctx = &state, .step = step }`. The editor calls
   add a prefab store
   the scene text before and after and hand it to `editorReload`. `doc.zig` holds
   all commands and
-  has no ImGui, so `editor/tests.zig` and `zig build courier -- --headless --editor-probe`
+  has no ImGui, so `editor/tests.zig` and `zig build courier-check -- --headless --editor-probe`
   drive them directly.
 - Temporal antialiasing. A graph with an enabled `taa` pass runs it in the 3D Scene view too. Each view keeps
   its own jitter state, previous view matrices and history, so the Scene view's editor camera is jittered, reprojected
@@ -4672,7 +4672,7 @@ line per tick and diff two files:
 
 ```sh
 zig build hero3d -- --headless --autopilot --seed=1 --ticks=1500 --tick-hash=mac.txt
-zig build courier -- --headless --autopilot=full --seed=1 --tick-hash=mac.txt
+zig build courier-check -- --headless --autopilot=full --seed=1 --tick-hash=mac.txt
 # run the same on the other machine into linux.txt, then
 diff mac.txt linux.txt | head -1       # the first line is the first differing tick
 ```
@@ -5174,7 +5174,7 @@ of a wall. The bounds are the bounds of the colliders. A path has at most 128 co
     zig build test-nav2d
     zig build test-nav2d-editor
     zig build -Doptimize=ReleaseFast nav2d-bench
-    zig build nav2d -- --fuzz=100000
+    zig build nav2d-check -- --fuzz=100000
 
 ## Steering
 

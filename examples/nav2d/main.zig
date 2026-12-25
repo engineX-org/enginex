@@ -1,19 +1,20 @@
 //! nav2d: example for `enginex.nav2d`, 2D navigation on a top down map.
 //!
-//!   zig build nav2d -- [--overlay] [--debug-draw] [--shot=/abs/file.png] [--shot-frame=8]
-//!   zig build nav2d -- --headless --check [--workers=N] [--door=open|closed|cycle]   (cycle: open, closes at tick 120, opens at tick 600) [--expect-state=0x..]   (exits 1 on a failure)
-//!   zig build -Doptimize=ReleaseFast nav2d -- --bench      (bake, queries, memory, path length on two maps; a tool, it writes no profiler report)
-//!   zig build nav2d -- --fuzz=N [--fuzz-seed=S]            (random layouts through the bake)
-//!   zig build nav2d -- --headless --nav-check              (the committed assets/nav2d.navmesh2d and its stamp are a fresh bake of the scene)
-//!   zig build nav2d -- --headless --nav-bake               (writes them again)
-//!   zig build nav2d -- --editor [--editor-nav-check]       (the scene in the editor: Bake navigation, the Nav mesh overlay; see editor_check.zig)
+//!   zig build nav2d -- [--overlay] [--debug-draw] [--door=open|closed|cycle] [--shot=/abs/file.png] [--shot-frame=8]
+//!   zig build nav2d -- --editor                            (the scene in the editor: Bake navigation, the Nav mesh overlay)
+//!
+//! The checks, the bench, the fuzz and the bake are in `check_main.zig`:
+//!   zig build nav2d-check -- --headless --check [--workers=N] [--door=open|closed|cycle]   (cycle: open, closes at tick 120, opens at tick 600) [--expect-state=0x..]   (exits 1 on a failure)
+//!   zig build -Doptimize=ReleaseFast nav2d-bench           (bake, queries, memory, path length on two maps; a tool, it writes no profiler report)
+//!   zig build nav2d-check -- --fuzz=N [--fuzz-seed=S]      (random layouts through the bake)
+//!   zig build nav2d-check -- --headless --nav-check        (the committed assets/nav2d.navmesh2d and its stamp are a fresh bake of the scene)
+//!   zig build nav2d-nav-bake                               (writes them again)
+//!   zig build test-nav2d-editor                            (the editor check of Bake navigation, see editor_check.zig)
 //!
 //! Keys: O closes or opens the door (the mesh is baked again), R restarts, Esc quits.
 const std = @import("std");
 const e = @import("enginex");
 const level = @import("level.zig");
-const bench = @import("bench.zig");
-const editor_check = @import("editor_check.zig");
 
 const ecs = e.ecs;
 const gfx = e.gfx;
@@ -33,32 +34,25 @@ const agent_colors = [_]m.Color{ m.Color.hex("5aa9ff"), m.Color.hex("ffa24a"), m
 
 const Look = level.Look;
 
-const DoorMode = enum { open, closed, cycle };
+pub const DoorMode = enum { open, closed, cycle };
 
-var world: *ecs.World = undefined;
+pub var world: *ecs.World = undefined;
 var cam: ecs.Entity = undefined;
 var map: e.input.ActionMap(Act) = .{};
-var scene_source: e.scene.Source = undefined;
+pub var scene_source: e.scene.Source = undefined;
 var in_editor = false;
 var level_w: f32 = 0;
 var level_h: f32 = 0;
-var radius: f32 = 0;
-var target_pos: Vec2 = .{};
-var editor_nav: editor_check.Check = .{};
+pub var radius: f32 = 0;
+pub var target_pos: Vec2 = .{};
 var door_entity: ?ecs.Entity = null;
-var door_mode: DoorMode = .open;
+pub var door_mode: DoorMode = .open;
 var close_door_on_load = false;
 var overlay = false;
-var checking = false;
-var ticks: u32 = 0;
+pub var ticks: u32 = 0;
 var frames: u32 = 0;
-var hash: m.det.StateHash = .{};
-var min_clearance: f32 = std.math.inf(f32);
-var min_at: Vec2 = .{};
-var min_tick: u32 = 0;
 var shot_path: ?[:0]const u8 = null;
 var shot_frame: u32 = 8;
-var expect_state: ?u64 = null;
 
 fn levelReady() void {
     var bounds = level.fromWorld(world, e.fileio.alloc) catch @panic("oom");
@@ -89,7 +83,7 @@ fn restart(ctx: *e.app.Ctx) void {
     ctx.reloadScene();
 }
 
-fn toggleDoor() void {
+pub fn toggleDoor() void {
     if (door_entity) |d| {
         world.destroy(d);
         door_entity = null;
@@ -97,7 +91,7 @@ fn toggleDoor() void {
     levelChanged();
 }
 
-fn drawOverlay() void {
+pub fn drawOverlay() void {
     const d = e.debug.of(world);
     if (overlay) _ = nav2d.drawMesh(world, d, .{ .color = m.Color.hex("2f6f9f") });
     var it = world.query(.{ Transform2D, NavAgent2D, Look }).chunks();
@@ -120,26 +114,8 @@ fn drawOverlay() void {
     }
 }
 
-fn obstaclesNow(out: *std.ArrayList(nav2d.Obstacle)) void {
-    nav2d.geometry.collectStatic(world, level.Layer, e.fileio.alloc, out) catch @panic("oom");
-}
-
-fn pathClearance(obstacles: []const nav2d.Obstacle, p: *const nav2d.Path) f32 {
-    var worst: f32 = std.math.inf(f32);
-    var i: usize = 1;
-    while (i < p.len) : (i += 1) {
-        const a = p.corners[i - 1];
-        const b = p.corners[i];
-        const steps: usize = @max(1, @as(usize, @intFromFloat(@ceil(a.dist(b) / 4))));
-        for (0..steps + 1) |k| {
-            const at = a.lerp(b, @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(steps)));
-            worst = @min(worst, nav2d.geometry.minSdf(obstacles, at));
-        }
-    }
-    return worst;
-}
-
-fn tickWorld(ctx: *e.app.Ctx, dt: f32) void {
+/// One tick of the game without the debug drawing: the check runs it too.
+pub fn step(ctx: *e.app.Ctx, dt: f32) void {
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
     if (map.justPressed(.door)) toggleDoor();
@@ -147,48 +123,6 @@ fn tickWorld(ctx: *e.app.Ctx, dt: f32) void {
     if (door_mode == .cycle and (ticks == 120 or ticks == 600)) toggleDoor();
     world.update(dt);
     ticks += 1;
-    if (!checking) drawOverlay();
-    if (checking) {
-        var obstacles: std.ArrayList(nav2d.Obstacle) = .empty;
-        defer obstacles.deinit(e.fileio.alloc);
-        obstaclesNow(&obstacles);
-        var it = world.query(.{ Transform2D, NavAgent2D }).chunks();
-        while (it.next()) |ch| {
-            for (ch.slice(Transform2D), ch.slice(NavAgent2D)) |t, a| {
-                hash.update(t.pos);
-                if (!a.rt.has_path or a.rt.path.status == .none) continue;
-                const c = pathClearance(obstacles.items, &a.rt.path);
-                if (c < min_clearance) {
-                    min_clearance = c;
-                    min_at = t.pos;
-                    min_tick = ticks;
-                }
-            }
-        }
-        if (ticks == 1500) finishCheck();
-    }
-}
-
-fn finishCheck() void {
-    var arrived: u32 = 0;
-    var total: u32 = 0;
-    var it = world.query(.{ Transform2D, NavAgent2D, steering.SteerAgent }).chunks();
-    while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(NavAgent2D), ch.slice(steering.SteerAgent)) |t, a, s| {
-            total += 1;
-            if (a.state == .arrived and t.pos.dist(target_pos) < 60) {
-                arrived += 1;
-            } else {
-                std.debug.print("  not arrived: ({d:.1}, {d:.1}), {d:.1} from the target, state {s}, wants {d:.0} px/s, moves at {d:.0} px/s\n", .{ t.pos.x, t.pos.y, t.pos.dist(target_pos), @tagName(a.state), a.desired_velocity.length(), s.rt.out.length() });
-            }
-        }
-    }
-    std.debug.print("  closest path to a wall seen by the agent at ({d:.1}, {d:.1}), tick {d}\n", .{ min_at.x, min_at.y, min_tick });
-    const state = hash.final();
-    const clear = min_clearance >= radius - 0.1;
-    const ok = arrived == total and clear and (expect_state == null or expect_state.? == state);
-    std.debug.print("nav2d: door={s} ticks={d} arrived={d}/{d} path_clearance={d:.2} (radius {d:.0}) rebakes={d} state=0x{x:0>16} {s}\n", .{ @tagName(door_mode), ticks, arrived, total, min_clearance, radius, nav2d.rebakeCount(world), state, if (ok) "ok" else "FAILED" });
-    e.app.requestQuit(if (ok) 0 else 1);
 }
 
 fn outline(o: *const level.Obstacle, buf: []Vec2) []Vec2 {
@@ -254,56 +188,17 @@ fn renderWorld() void {
     }
 }
 
-const Game = struct {
+pub const Game = struct {
     pub const Flags = struct {
         overlay: bool = false,
         debug_draw: bool = false,
-        check: bool = false,
         door: DoorMode = .open,
         shot: ?[:0]const u8 = null,
         shot_frame: u32 = 8,
-        expect_state: ?[:0]const u8 = null,
-        fuzz: ?u32 = null,
-        fuzz_seed: u64 = 1,
-        fuzz_explain: ?[:0]const u8 = null,
-        nav_check: bool = false,
-        nav_bake: bool = false,
-        editor_nav_check: bool = false,
-        editor_nav_shots: ?[:0]const u8 = null,
     };
 
-    pub fn tool(ctx: *e.app.Ctx, flags: Flags) ?u8 {
-        if (flags.fuzz) |n| {
-            const rep = nav2d.fuzz.run(e.fileio.alloc, flags.fuzz_seed, n);
-            if (rep.failure) |f| {
-                nav2d.fuzz.describe(e.fileio.alloc, rep.failed_seed.?);
-                std.debug.print("nav2d fuzz: seed {d} failed with {s}\n", .{ rep.failed_seed.?, @errorName(f) });
-            }
-            std.debug.print("nav2d fuzz: {d} cases, {d} triangles, {d} crossings, {d} points, {d} paths ({d} not compared: the reference squeezes through a closed passage), worst length ratio {d:.4} (seed {d}, from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3})): {s}\n", .{ rep.cases, rep.triangles, rep.splits, rep.points, rep.paths, rep.squeezes, rep.max_ratio, rep.max_seed, rep.max_pair[0].x, rep.max_pair[0].y, rep.max_pair[1].x, rep.max_pair[1].y, if (rep.failure == null) "ok" else "FAILED" });
-            return if (rep.failure == null) 0 else 1;
-        }
-        if (flags.fuzz_explain) |v| {
-            var it = std.mem.splitScalar(u8, v, ',');
-            var vals: [5]f32 = undefined;
-            for (&vals) |*x| x.* = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
-            nav2d.fuzz.describe(e.fileio.alloc, @intFromFloat(vals[0]));
-            nav2d.fuzz.explain(e.fileio.alloc, @intFromFloat(vals[0]), .{ .x = vals[1], .y = vals[2] }, .{ .x = vals[3], .y = vals[4] }) catch return 1;
-            return 0;
-        }
-        if (ctx.flags.bench != null) {
-            bench.run(e.fileio.alloc, ctx.source) catch return 1;
-            return 0;
-        }
-        if (flags.nav_check or flags.nav_bake) {
-            if (ctx.flags.assets) |a| e.fileio.setAssetRoot(a) else _ = e.fileio.useDefaultAssetRoot();
-            return bakedFile(ctx.source, flags.nav_bake);
-        }
-        return null;
-    }
-
-    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
+    pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "Navigation in 2D";
-        cfg.lockstep = cfg.lockstep or flags.check;
     }
 
     pub const components = level.scene_types;
@@ -326,82 +221,38 @@ const Game = struct {
         world = ctx.world;
         scene_source = ctx.source;
         in_editor = ctx.mode == .editor;
-        checking = flags.check;
         overlay = flags.overlay;
         door_mode = flags.door;
         close_door_on_load = flags.door == .closed;
         shot_path = flags.shot;
         shot_frame = flags.shot_frame;
-        if (flags.expect_state) |v| {
-            expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
-                std.debug.print("nav2d: --expect-state needs a hex number\n", .{});
-                std.process.exit(2);
-            };
-        }
         map.bind(.door, &.{.{ .key = .O }});
         map.bind(.restart, &.{.{ .key = .R }});
         map.bind(.quit, &.{.{ .key = .ESCAPE }});
     }
 
     pub fn tick(_: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        tickWorld(ctx, dt);
+        step(ctx, dt);
+        drawOverlay();
     }
 
     pub fn render(_: *Game, _: *e.app.Ctx, _: f32) void {
         renderWorld();
     }
-
-    pub fn configureEditor(_: *Game, o: *e.editor.Options, flags: Flags) void {
-        if (!flags.editor_nav_check) return;
-        if (flags.editor_nav_shots) |dir| editor_nav.dir = dir;
-        editor_nav.source = &scene_source;
-        o.script = editor_nav.hook();
-    }
 };
 
-fn bakedFile(source: e.scene.Source, write: bool) u8 {
-    const gpa = e.fileio.alloc;
-    var fresh: level.Fresh = undefined;
-    fresh.init(source, null) catch return 1;
-    defer fresh.deinit();
-    var mesh = nav2d.bakeLevel(&fresh.world, gpa) catch |err| {
-        std.debug.print("nav2d: the scene does not bake: {s}\n", .{@errorName(err)});
-        return 1;
-    };
-    defer mesh.deinit();
-    const blob = mesh.save(gpa) catch return 1;
-    defer gpa.free(blob);
-    const stamp = nav2d.sourceHash(&fresh.world).?;
-    if (write) {
-        var pb: [1024]u8 = undefined;
-        const path = e.fileio.assetPath(&pb, level.mesh_asset);
-        nav2d.save(path, blob) catch return 1;
-        nav2d.saveStamp(path, stamp) catch return 1;
-        std.debug.print("nav2d: baked {d} triangles, {d} bytes to {s}\n", .{ mesh.tris.len, blob.len, path });
-        return 0;
-    }
-    const committed = e.fileio.readAsset(level.mesh_asset) orelse {
-        std.debug.print("nav2d: nav check FAILED: {s} is missing (zig build nav2d-nav-bake)\n", .{level.mesh_asset});
-        return 1;
-    };
-    defer gpa.free(committed);
-    const same = std.mem.eql(u8, committed, blob);
-    const stamped = nav2d.readStamp(level.mesh_asset);
-    const ok = same and stamped != null and stamped.? == stamp;
-    std.debug.print("nav2d: nav check: {s} has {d} bytes, a fresh bake of the scene {d} ({s}); its stamp is {?x}, the scene hashes to {x} {s}\n", .{ level.mesh_asset, committed.len, blob.len, if (same) "the same bytes" else "other bytes", stamped, stamp, if (ok) "ok" else "FAILED (zig build nav2d-nav-bake)" });
-    return if (ok) 0 else 1;
-}
+pub const options: e.app.Options = .{
+    .name = "nav2d",
+    .scene = level.scene_path,
+    .world_update = .game,
+    .graph = "nav2d.zon",
+    .files = @import("game_files").files,
+    .audio = false,
+    .width = 1600,
+    .height = 900,
+    .editor = .{ .new_entity_components = &.{"Transform2D"}, .grid = 20 },
+};
 
 pub fn main(init: std.process.Init) void {
-    e.app.runGame(Game, init, .{
-        .name = "nav2d",
-        .scene = level.scene_path,
-        .world_update = .game,
-        .graph = "nav2d.zon",
-        .files = @import("game_files").files,
-        .audio = false,
-        .width = 1600,
-        .height = 900,
-        .editor = .{ .new_entity_components = &.{"Transform2D"}, .grid = 20 },
-    });
+    e.app.runGame(Game, init, options);
 }

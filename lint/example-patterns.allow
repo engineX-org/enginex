@@ -12,5 +12,5 @@ embed-file examples/skel2d/scenes.zig backlog 135: the scene browser and its che
 scene-source examples/skel2d/scenes.zig backlog 135: the scene browser owns its worlds and builds their sources
 scene-source examples/sprite2d/scenes.zig backlog 135: the scene browser owns its worlds and builds their sources
 
-flag-parser examples/mesh2d/main.zig the trim report runs before the runner starts and takes file names
+flag-parser examples/mesh2d/check_main.zig the trim report runs before the runner starts and takes file names
 flag-parser examples/physics3d/main.zig a headless trace and bench with no runner: it reads its own arguments

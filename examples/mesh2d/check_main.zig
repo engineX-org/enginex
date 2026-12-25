@@ -1,0 +1,137 @@
+//! The rendered checks, the fill bench and the trim report of mesh2d. `zig build test-mesh2d`, `test-mesh2d-smaa`
+//! and `test-mesh2d-aa-add` run the checks; `zig build mesh2d-check` runs the bench and the trim report. The game
+//! is `main.zig`.
+const std = @import("std");
+const e = @import("enginex");
+const scenes = @import("scenes.zig");
+const check = @import("check.zig");
+const smaa_check = @import("smaa_check.zig");
+const aa_add_check = @import("aa_add_check.zig");
+
+const gfx = e.gfx;
+
+var frame: u32 = 0;
+
+const Mode = enum { check, bench, smaa_check, aa_add_check };
+
+const Game = struct {
+    pub const Flags = struct {
+        image: [:0]const u8 = "examples/courier/assets/art/bg/outpost_mid.png",
+        layers: u32 = 8,
+        mode: scenes.Mode = .quad,
+        check: bool = false,
+        smaa_check: bool = false,
+        aa_add_check: bool = false,
+    };
+
+    mode: Mode,
+
+    fn modeOf(bench: bool, flags: Flags) Mode {
+        if (flags.aa_add_check) return .aa_add_check;
+        if (flags.smaa_check) return .smaa_check;
+        if (flags.check) return .check;
+        if (bench) return .bench;
+        std.debug.print("mesh2d-check: needs --check, --smaa-check, --aa-add-check or --bench=<file>\n", .{});
+        std.process.exit(2);
+    }
+
+    pub fn graphName(ctx: *e.app.Ctx, flags: Flags) []const u8 {
+        if (flags.smaa_check) return "smaa.zon";
+        return if (modeOf(ctx.flags.bench != null, flags) == .bench) "plain.zon" else "mesh2d.zon";
+    }
+
+    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
+        cfg.title = "mesh2d";
+        if (flags.check or flags.smaa_check or flags.aa_add_check) {
+            cfg.lockstep = true;
+            if (cfg.shot_size == null) cfg.shot_size = .{ 1600, 900 };
+        }
+    }
+
+    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        g.* = .{ .mode = modeOf(ctx.flags.bench != null, flags) };
+        scenes.bench_layers = flags.layers;
+        scenes.bench_mode = flags.mode;
+        try scenes.init(g.mode != .bench, if (g.mode == .bench) flags.image else null);
+    }
+
+    pub fn deinit(_: *Game) void {
+        scenes.deinit();
+    }
+
+    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        defer frame += 1;
+        switch (g.mode) {
+            .bench => {
+                if (frame == 0) scenes.setup(.bench);
+                scenes.record(alpha);
+            },
+            .aa_add_check => {
+                if (aa_add_check.drive(frame)) |code| {
+                    ctx.quit(code);
+                    return;
+                }
+                scenes.record(alpha);
+            },
+            .smaa_check => {
+                if (smaa_check.drive(frame)) |code| {
+                    ctx.quit(code);
+                    return;
+                }
+                scenes.record(alpha);
+            },
+            .check => {
+                if (check.drive(frame)) |code| {
+                    ctx.quit(code);
+                    return;
+                }
+                scenes.record(alpha);
+            },
+        }
+    }
+};
+
+fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
+    for (args[1..]) |a| if (a.len == name.len + 2 and std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
+    return false;
+}
+
+/// Trims the art files named on the command line (or Courier's) and prints what is left, with no window.
+fn trimReport(args: []const [:0]const u8) void {
+    const gpa = e.fileio.alloc;
+    var any = false;
+    for (args[1..]) |a| {
+        if (!std.mem.endsWith(u8, a, ".png")) continue;
+        any = true;
+        reportOne(gpa, a);
+    }
+    if (!any) for (scenes.real_paths) |p| reportOne(gpa, p);
+}
+
+fn reportOne(gpa: std.mem.Allocator, path: [:0]const u8) void {
+    const img = gfx.readImageFile(path) orelse {
+        std.debug.print("mesh2d: cannot read {s}\n", .{path});
+        return;
+    };
+    defer img.deinit();
+    var mesh = e.mesh2d.trim(gpa, img.px, @intCast(img.w), @intCast(img.h), .{}) catch return;
+    defer mesh.deinit(gpa);
+    var quad = e.mesh2d.rectMesh(gpa, @intCast(img.w), @intCast(img.h)) catch return;
+    defer quad.deinit(gpa);
+    const cov = e.mesh2d.coverageGaps(gpa, mesh, img.px, @intCast(img.w), @intCast(img.h), 0) catch return;
+    std.debug.print("{s}: {d} x {d}, {d} vertices, {d} triangles, {d:.1} % of the rectangle, missed {d}, doubled {d}\n", .{ path, img.w, img.h, mesh.vertices.len, mesh.triangleCount(), mesh.area() / quad.area() * 100, cov.missed, cov.doubled });
+}
+
+pub fn main(init: std.process.Init) !void {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (hasFlag(args, "trim-report")) return trimReport(args);
+    e.app.runGame(Game, init, .{
+        .name = "mesh2d",
+        .graph = "mesh2d.zon",
+        .files = @import("game_files").files,
+        .assets = false,
+        .audio = false,
+        .width = 1600,
+        .height = 900,
+    });
+}

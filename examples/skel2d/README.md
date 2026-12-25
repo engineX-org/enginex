@@ -3,8 +3,8 @@
 A jointed 2D character of `enginex.skel2d` walking under a point light, with a
 normal map that turns with its
 bones. An animation graph plays idle and walk by a speed and waves the right arm
-through a masked layer. It is
-also the rendered check of 2D skeletal animation.
+through a masked layer. The rendered check of 2D
+skeletal animation is in `check_main.zig`.
 
 ```sh
 zig build skel2d -- --scene=hero          # hero still seam plate_rest plate_turned plate_ref plate_mirror

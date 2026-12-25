@@ -3,8 +3,8 @@
 A 2D game with no drawing code that shows the built-in sprites and lights of
 `enginex.sprite2d`. Each
 scene is a scene file of `Sprite2D`, light and occluder entities, drawn by
-the engine. It is also
-their rendered check.
+the engine. Their rendered
+check is in `check_main.zig`.
 
 ```sh
 zig build sprite2d -- --scene=lit              # lit lit_flat regions regions_lit order shadow anim anim_lit turned_lit specular specular_moved
