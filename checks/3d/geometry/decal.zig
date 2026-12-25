@@ -323,7 +323,7 @@ pub const Check = struct {
             const i = (k - t_shots) / gap;
             const ph = (k - t_shots) % gap;
             if (ph == 0) shots[i].setup(world);
-            if (ph == 5) gfx.requestScreenshot(Check.shotPng(i));
+            if (ph == 5) gfx.requestScreenshot(self.shotPng(i));
         }
         inline for (0..n_series) |s| {
             if (k >= t_ser[s] and k < t_ser[s] + series_len) self.seriesFrame(world, s, k - t_ser[s]);
@@ -354,7 +354,7 @@ pub const Check = struct {
         var got: usize = 0;
         defer for (imgs[0..got]) |im| im.deinit();
         for (0..n_shots) |i| {
-            imgs[i] = gfx.readImageFile(Check.shotPng(i)) orelse return self.unreadable();
+            imgs[i] = gfx.readImageFile(self.shotPng(i)) orelse return self.unreadable();
             got += 1;
         }
         const w = imgs[0].w;
@@ -500,12 +500,14 @@ pub const Check = struct {
         return 1;
     }
 
-    fn shotPng(i: usize) [:0]const u8 {
+    fn shotPng(self: *const Check, i: usize) [:0]const u8 {
+        _ = self;
         const names = comptime common.shotNames(n_shots, dir ++ "decal_shot_{d}.png", .{});
         return names[i];
     }
 
-    fn seriesPng(which: usize, i: usize) [:0]const u8 {
+    fn seriesPng(self: *const Check, which: usize, i: usize) [:0]const u8 {
+        _ = self;
         const names = comptime common.shotRows(n_series, series_len, dir ++ "decal_s{d}_{d}.png");
         return names[which][i];
     }
@@ -513,7 +515,7 @@ pub const Check = struct {
     fn seriesFrame(self: *Check, world: *ecs.World, s: usize, i: usize) void {
         if (i < series_n) setYaw(world, orbit_step * @as(f32, @floatFromInt(i + 1)));
         if (i >= 2 and i - 2 < series_n) {
-            gfx.requestScreenshot(Check.seriesPng(s, i - 2));
+            gfx.requestScreenshot(self.seriesPng(s, i - 2));
             if (s == swim_plain) self.swim_vp[0][i - 2] = render3d.render.frame.vp_still;
             if (s == swim_taa) self.swim_vp[1][i - 2] = render3d.render.frame.vp_still;
         }
@@ -529,7 +531,7 @@ pub const Check = struct {
         var first: [2]f32 = undefined;
         var last: [2]f32 = undefined;
         for (0..series_n) |i| {
-            const img = gfx.readImageFile(Check.seriesPng(s, i)) orelse return null;
+            const img = gfx.readImageFile(self.seriesPng(s, i)) orelse return null;
             defer img.deinit();
             var sx: f64 = 0;
             var sy: f64 = 0;
@@ -583,7 +585,7 @@ pub const Check = struct {
             a.free(out);
         }
         for (0..series_n) |i| {
-            const img = gfx.readImageFile(Check.seriesPng(s, i)) orelse return null;
+            const img = gfx.readImageFile(self.seriesPng(s, i)) orelse return null;
             defer img.deinit();
             var list: std.ArrayList(f32) = .empty;
             errdefer list.deinit(a);
