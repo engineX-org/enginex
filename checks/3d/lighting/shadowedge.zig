@@ -1,5 +1,5 @@
-//! Rendered check of the edges of sun and spot shadows (`checks3d --check=shadowedge`, window and GPU), on the graph of
-//! `aa.zon`. `scenes/shadowedge.scene` has four rigs far apart: a sun and a spot light at a grazing angle to a wall through
+//! Rendered check of the edges of sun and spot shadows (`checks3d --check=shadowedge`, window and GPU), on the default graph
+//! with TAA added. `scenes/shadowedge.scene` has four rigs far apart: a sun and a spot light at a grazing angle to a wall through
 //! a slit (the edge cuts across the texels of the shadow map at a small angle), a plank above a long ground under a sun
 //! (the edge runs across the seams of the cascades), and the same ground with a second plank a centimetre above it.
 const std = @import("std");

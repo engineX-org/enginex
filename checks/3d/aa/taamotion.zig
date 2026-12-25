@@ -1,5 +1,5 @@
 //! Rendered check of the motion that temporal antialiasing reprojects with (`checks3d --check=taamotion`, needs a window
-//! and a GPU), on the graph of `aa.zon`. `scenes/taamotion.scene` is the TAA check's sky with a masked
+//! and a GPU), on the default graph with TAA added. `scenes/taamotion.scene` is the TAA check's sky with a masked
 //! leaf (`props/leaf.glb`, an alpha cut-out) and a masked skinned leaf instead of the blocks.
 //!
 //! - Masked surfaces: the leaf rests, settles and is photographed (the reference). Then it starts at the left,

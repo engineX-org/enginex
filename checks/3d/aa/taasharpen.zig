@@ -1,5 +1,5 @@
 //! Rendered check that the sharpening of the temporal pass cannot overflow the HDR colour (`checks3d --check=taasharpen`,
-//! needs a window and a GPU), on the graph of `aa.zon`. `scenes/taasharpen.scene` is a cube that emits 5.0
+//! needs a window and a GPU), on the default graph with TAA added. `scenes/taasharpen.scene` is a cube that emits 5.0
 //! on a floor that emits 0.1, with no other light, so the HDR image holds exactly those two values and the rim of
 //! the cube between them.
 //!

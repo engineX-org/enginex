@@ -12,6 +12,9 @@ const schema = @import("schema.zig");
 const plan_mod = @import("plan.zig");
 const fx = @import("effects.zig");
 const writer = @import("writer.zig");
+const settings_mod = @import("settings.zig");
+
+pub const Settings = settings_mod.Settings;
 const material = @import("../material/material.zig");
 
 pub const Plan = plan_mod.Plan;
@@ -83,6 +86,11 @@ pub const Host = struct {
     dirty: bool = false,
     /// A material was changed in memory and not saved.
     mat_dirty: bool = false,
+    /// The graph as the file has it, kept from the first time game code adds to the running graph. Panel
+    /// additions go into it too; what game code adds does not. `save` writes it with the current `Settings`.
+    file_graph: ?schema.Graph = null,
+    /// Set while `gfx.addToGraph` runs: the additions are the game's, not edits of the file.
+    adding_for_game: bool = false,
 
     pub const InitError = error{ InvalidGraph, OutOfMemory };
 
@@ -342,6 +350,7 @@ pub const Host = struct {
             h.plan = np;
             h.parsed = pn.*;
             h.dirty = false;
+            h.file_graph = null;
         } else {
             if (!h.recompile(fresh[0..n_fresh])) return .rejected;
         }
@@ -566,16 +575,79 @@ pub const Host = struct {
 
     pub const SaveError = error{ NoFile, WriteFailed, OutOfMemory };
 
+    /// Keeps a copy of the graph as it is, once, for `file_graph`.
+    pub fn keepFileGraph(h: *Host) std.mem.Allocator.Error!void {
+        if (h.file_graph != null) return;
+        const a = h.parsed.arena.allocator();
+        var g = h.parsed.graph;
+        g.passes = try a.dupe(schema.Pass, g.passes);
+        g.targets = try a.dupe(schema.Target, g.targets);
+        h.file_graph = g;
+    }
+
+    fn materialUsed(g: schema.Graph, name: []const u8) bool {
+        for (g.passes) |p| {
+            const used = switch (p.kind) {
+                .fullscreen => |fp| fp.material,
+                .present => |pp| pp.material,
+                .scene3d => |sp| sp.material,
+                else => "",
+            };
+            if (std.mem.eql(u8, used, name)) return true;
+        }
+        return false;
+    }
+
+    /// The running graph's settings, to keep or to apply later.
+    pub fn captureSettings(h: *Host, arena: std.mem.Allocator) std.mem.Allocator.Error!Settings {
+        return Settings.capture(arena, &h.parsed.graph);
+    }
+
+    /// Applies settings over the running graph by name and plans it again. False, with the graph as before and
+    /// the reason in `diag`, when the plan refuses them.
+    pub fn applySettings(h: *Host, s: Settings) bool {
+        var arena = std.heap.ArenaAllocator.init(h.gpa);
+        defer arena.deinit();
+        const before = Settings.capture(arena.allocator(), &h.parsed.graph) catch return false;
+        const g: *schema.Graph = @constCast(&h.parsed.graph);
+        s.apply(h.parsed.arena.allocator(), g) catch return false;
+        h.diag.reset();
+        if (!h.recompile(&.{})) {
+            before.apply(h.parsed.arena.allocator(), g) catch {};
+            _ = h.recompile(&.{});
+            return false;
+        }
+        for (s.passes) |ps| for (ps.set) |c| {
+            for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, ps.name)) {
+                const copy = h.gpa.dupe(f32, c.value) catch continue;
+                defer h.gpa.free(copy);
+                _ = h.setConstant(i, c.name, copy);
+            };
+        };
+        h.dirty = true;
+        return true;
+    }
+
+    fn savedText(h: *Host) SaveError![]u8 {
+        if (h.file_graph == null) return h.graphText(h.gpa);
+        var tmp = std.heap.ArenaAllocator.init(h.gpa);
+        defer tmp.deinit();
+        const now = try Settings.capture(tmp.allocator(), &h.parsed.graph);
+        try now.apply(h.parsed.arena.allocator(), &h.file_graph.?);
+        return writer.toOwned(h.gpa, h.file_graph.?);
+    }
+
     /// Writes the graph to the file it was loaded from.
     pub fn save(h: *Host) SaveError!void {
         const path = h.source.path orelse return error.NoFile;
-        const text = try h.graphText(h.gpa);
+        const text = try h.savedText();
         defer h.gpa.free(text);
         if (!h.source.write(path, text)) return error.WriteFailed;
         h.last_hash = std.hash.Wyhash.hash(0, text);
         h.dirty = false;
         for (h.mats.items) |*mt| {
             if (!mt.unsaved) continue;
+            if (h.file_graph) |fg| if (!materialUsed(fg, mt.mat.name)) continue;
             const mp = mt.path orelse continue;
             const mtext = try mt.mat.text(h.gpa);
             defer h.gpa.free(mtext);

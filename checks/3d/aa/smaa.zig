@@ -1,4 +1,4 @@
-//! Rendered check of SMAA (`checks3d --check=smaa`, needs a window and a GPU), on the graph of `smaa.zon`.
+//! Rendered check of SMAA (`checks3d --check=smaa`, needs a window and a GPU), on the default graph with SMAA added.
 //! `scenes/smaa.scene` is the antialiasing check's block with a grille of thin rods next to it, on a
 //! flagstone ground. The reference shots (no antialiasing, FXAA) come from a run of `checks3d --check=smaa --run=ref` on
 //! the default graph, which has the FXAA pass; this run takes the shots of SMAA.

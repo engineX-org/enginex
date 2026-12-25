@@ -75,8 +75,15 @@ fn expectNoWarnings(h: *host_mod.Host) !void {
 }
 
 fn addAll(h: *host_mod.Host) !void {
-    for (std.enums.values(q.Feature)) |f| q.addToGraph(h, f) catch |err| {
-        std.debug.print("adding {s}: {s}\n", .{ @tagName(f), h.diag.message() });
+    for (std.enums.values(q.Feature)) |f| {
+        if (f == .fxaa) continue;
+        q.addToGraph(h, f) catch |err| {
+            std.debug.print("adding {s}: {s}\n", .{ @tagName(f), h.diag.message() });
+            return err;
+        };
+    }
+    q.addToGraph(h, .fxaa) catch |err| {
+        std.debug.print("adding fxaa: {s}\n", .{h.diag.message()});
         return err;
     };
 }
@@ -113,7 +120,7 @@ test "rendergraph: quality: every antialiasing mode can be set after adding what
         try std.testing.expect(!passOn(h, "fxaa") and !passOn(h, "smaa"));
         try std.testing.expect(h.plan.history_step != null);
         try q.setAntialiasing(h, .none);
-        try std.testing.expect(!passOn(h, "taa") and !passOn(h, "velocity"));
+        try std.testing.expect(!passOn(h, "taa") and passOn(h, "velocity"));
         try std.testing.expect(h.plan.history_step != null and !h.parsed.graph.passes[h.plan.steps[h.plan.history_step.?].pass].enabled);
     }
 }
@@ -171,8 +178,8 @@ test "rendergraph: quality: modes that do not go together are resolved by the la
     const h = r.h();
     try addAll(h);
 
-    // hero3d starts with 4x MSAA.
-    try std.testing.expectEqualDeep(q.Antialiasing{ .msaa = 4 }, q.antialiasing(h));
+    try std.testing.expectEqualDeep(q.Antialiasing.fxaa, q.antialiasing(h));
+    try std.testing.expectEqual(@as(u8, 4), h.parsed.graph.targets[colorTarget(h)].samples);
 
     // FSR2 switches off MSAA and the filters; TAA switches FSR2 off and restores the native size.
     try q.setAntialiasing(h, .fxaa);
@@ -914,7 +921,11 @@ test "rendergraph: quality: the depth prepass added for the indirect light runs 
     }
     // A graph with only the scene's depth gets a prepass of its own, off until the stage is, and MSAA does not break it.
     {
-        const r = try Rig.open("checks/3d/aa.zon");
+        edits = &.{.{ "\"point_shadow\", \"ao\" }", "\"point_shadow\" }" }};
+        drop_lines = &.{ ".{ .name = \"depth_ao\"", ".{ .name = \"ao_raw\"", ".{ .name = \"ao\",", ".{ .name = \"ssao" };
+        defer edits = &.{};
+        defer drop_lines = &.{};
+        const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .read = readEdited, .write = captureWrite });
         defer r.close();
         const h = r.h();
         try q.addToGraph(h, .ssil);
@@ -985,16 +996,21 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
     try std.testing.expectError(error.Unavailable, q.setStage(&h, .ssr, true));
 }
 
-test "rendergraph: quality: the graphs that already have some of the passes take the rest and every mode" {
+test "rendergraph: quality: a graph that has every feature takes them again unchanged and every mode" {
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
-    const paths = [_][:0]const u8{ "checks/3d/aa.zon", "checks/3d/fsr2.zon", "checks/3d/smaa.zon" };
-    for (paths) |path| {
+    for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
         const h = r.h();
         try addAll(h);
         try expectRoundTrip(h);
+        const text = try h.graphText(gpa);
+        defer gpa.free(text);
+        try addAll(h);
+        const again = try h.graphText(gpa);
+        defer gpa.free(again);
+        try std.testing.expectEqualStrings(text, again);
         for ([_]q.Antialiasing{ .taa, .fxaa, .{ .smaa = .ultra }, .{ .msaa = 4 }, .none }) |mode| {
             try q.setAntialiasing(h, mode);
             try std.testing.expectEqualDeep(mode, q.antialiasing(h));
@@ -1213,10 +1229,17 @@ fn expectSmaaWarning(h: *host_mod.Host, smaa_on: bool) !void {
     try std.testing.expect(std.mem.indexOf(u8, h.plan.warnings[0], "SMAA is not in this build: rebuild to use it") != null);
 }
 
-test "rendergraph: quality: a 2D graph adds SMAA, sets its presets and reads them back; a build without SMAA warns" {
+test "rendergraph: quality: a 2D graph adds SMAA, sets its presets and reads them back; a build without SMAA refuses it" {
     const r = try Rig.openSource(.{ .name = "render.zon", .embedded = graph_2d_fxaa });
     defer r.close();
     const h = r.h();
+    if (!profile.has_smaa) {
+        try std.testing.expect(std.mem.indexOf(u8, q.canAdd(h, .smaa).?, "GameOptions.smaa = true") != null);
+        try std.testing.expectError(error.Refused, q.addToGraph(h, .smaa));
+        try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "GameOptions.smaa = true") != null);
+        try std.testing.expect(!q.has(h, .smaa));
+        return;
+    }
     try std.testing.expect(q.antialiasingAvailability(h, .{ .smaa = .high }) != null);
     try std.testing.expectEqual(@as(?q.Feature, .smaa), q.antialiasingNeeds(h, .{ .smaa = .high }));
     try std.testing.expectEqual(@as(?[]const u8, null), q.canAdd(h, .smaa));
@@ -1242,11 +1265,11 @@ test "rendergraph: quality: FXAA and SMAA go into Courier's graph, whose last pa
     try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
     try expectNoWarnings(h);
     try q.addToGraph(h, .fxaa);
-    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
+    try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(h));
     try expectNoWarnings(h);
     const last = g.passes[g.passes.len - 1];
     try std.testing.expectEqualStrings("fxaa", last.kind.present.effect);
-    try std.testing.expect(!last.enabled);
+    try std.testing.expect(last.enabled);
     try std.testing.expectEqualSlices(u8, "hud", last.kind.present.layers[0]);
     const fin = g.passes[g.passes.len - 2];
     try std.testing.expectEqualStrings("final", fin.name);
@@ -1255,9 +1278,11 @@ test "rendergraph: quality: FXAA and SMAA go into Courier's graph, whose last pa
     try std.testing.expectEqualStrings(fin.kind.fullscreen.target, last.kind.present.inputs[0].target);
     const mid = g.targets[targetIndex(h, fin.kind.fullscreen.target).?];
     try std.testing.expect(mid.format == .rgba8 and mid.samples == 1 and mid.size == null and !mid.scaled);
+    if (!profile.has_smaa) return;
     try q.addToGraph(h, .smaa);
-    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
+    try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(h));
     try expectNoWarnings(h);
+    try std.testing.expect(q.has(h, .fxaa) and q.has(h, .smaa));
     try q.setAntialiasing(h, .{ .smaa = .ultra });
     try std.testing.expectEqualDeep(q.Antialiasing{ .smaa = .ultra }, q.antialiasing(h));
     try expectSmaaWarning(h, true);
@@ -1332,13 +1357,18 @@ test "rendergraph: a depth prepass that an enabled pass reads keeps running when
     }
 }
 
-test "rendergraph: the velocity stage runs while the temporal pass reads it, whatever its own switch says" {
+test "rendergraph: the velocity stage runs while the temporal pass or the occlusion reads it, whatever its own switch says" {
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
     try q.addToGraph(h, .taa);
+    try std.testing.expect(running(h, "velocity"));
+    try setSwitch(h, "velocity", false);
+    try std.testing.expect(running(h, "velocity"));
+    try setSwitch(h, "ssao", false);
+    try setSwitch(h, "ssao_blur", false);
     try std.testing.expect(!running(h, "velocity"));
     try q.setAntialiasing(h, .taa);
     try std.testing.expect(running(h, "velocity"));
@@ -1349,6 +1379,7 @@ test "rendergraph: the velocity stage runs while the temporal pass reads it, wha
 }
 
 var edits: []const [2][]const u8 = &.{};
+var drop_lines: []const []const u8 = &.{};
 
 fn readEdited(path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
     const fileio = @import("../fileio.zig");
@@ -1361,7 +1392,16 @@ fn readEdited(path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
         alloc.free(text);
         text = next;
     }
-    return text;
+    if (drop_lines.len == 0) return text;
+    defer alloc.free(text);
+    var out: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    next_line: while (lines.next()) |line| {
+        for (drop_lines) |d| if (std.mem.indexOf(u8, line, d) != null) continue :next_line;
+        out.appendSlice(alloc, line) catch return null;
+        out.append(alloc, '\n') catch return null;
+    }
+    return out.toOwnedSlice(alloc) catch null;
 }
 
 test "rendergraph: a graph file that lists the prepass off but has a reader on runs the prepass" {
@@ -1377,4 +1417,332 @@ test "rendergraph: a graph file that lists the prepass off but has a reader on r
     try setSwitch(h, "ssao", false);
     try setSwitch(h, "ssao_blur", false);
     try std.testing.expect(!running(h, "ssao_depth"));
+}
+
+fn singleSampleDepthPasses(h: *host_mod.Host) usize {
+    const g = &h.parsed.graph;
+    var scene_depth: []const u8 = "";
+    for (g.passes) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == .opaque_pass) {
+        scene_depth = p.kind.scene3d.depth;
+    };
+    var n: usize = 0;
+    for (g.passes, 0..) |p, i| {
+        if (p.kind != .scene3d) continue;
+        const sp = p.kind.scene3d;
+        if (sp.stage != .depth_prepass and sp.stage != .velocity) continue;
+        if (std.mem.eql(u8, sp.depth, scene_depth)) continue;
+        for (g.targets) |t| if (std.mem.eql(u8, t.name, sp.depth) and t.samples == 1 and t.format == .depth) {
+            if (schema.running(g, i)) n += 1;
+        };
+    }
+    return n;
+}
+
+fn readsDepthOf(h: *host_mod.Host, pass: []const u8) []const u8 {
+    for (h.parsed.graph.passes[passIndex(h, pass)].kind.fullscreen.inputs) |inp| if (std.mem.eql(u8, inp.slot, "depth")) return inp.target;
+    unreachable;
+}
+
+test "rendergraph: quality: TAA and FSR2 added to a graph with ambient occlusion draw one single-sample depth, not two" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| for ([_]q.Feature{ .taa, .fsr2 }) |feature| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        try q.addToGraph(h, feature);
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        const vel = h.parsed.graph.passes[passIndex(h, "velocity")].kind.scene3d;
+        try std.testing.expectEqualStrings(vel.depth, readsDepthOf(h, "ssao"));
+        if (feature == .taa) {
+            try q.setAntialiasing(h, .taa);
+            try std.testing.expectEqualStrings(vel.depth, readsDepthOf(h, "taa"));
+        } else {
+            try q.setUpscaler(h, .{ .fsr2 = .balanced });
+            try std.testing.expectEqualStrings(vel.depth, readsDepthOf(h, "fsr2"));
+        }
+        try expectNoWarnings(h);
+        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        try q.setAntialiasing(h, .none);
+        try q.setUpscaler(h, .off);
+        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        try expectNoWarnings(h);
+    };
+}
+
+test "rendergraph: quality: SMAA takes the place of an FXAA pass that is off: no copy pass and no extra target" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        const passes = h.parsed.graph.passes.len;
+        const targets = h.parsed.graph.targets.len;
+        try q.addToGraph(h, .smaa);
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+        try std.testing.expectEqual(passes, h.parsed.graph.passes.len);
+        try std.testing.expectEqual(targets, h.parsed.graph.targets.len);
+        try std.testing.expect(q.has(h, .smaa) and !q.has(h, .fxaa));
+        try std.testing.expectEqual(@as(?usize, null), targetIndex(h, "ldr_fxaa"));
+        const last = h.parsed.graph.passes[passes - 1];
+        try std.testing.expectEqualStrings("smaa", last.name);
+        try std.testing.expect(!last.enabled);
+        try std.testing.expectEqualStrings("hud", last.kind.present.layers[0]);
+        try q.addToGraph(h, .fxaa);
+        try std.testing.expect(q.has(h, .fxaa) and q.has(h, .smaa));
+        try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(h));
+        try q.setAntialiasing(h, .{ .smaa = .high });
+        try std.testing.expectEqualDeep(q.Antialiasing{ .smaa = .high }, q.antialiasing(h));
+        try expectNoWarnings(h);
+    }
+}
+
+test "rendergraph: quality: an FXAA pass that is on stays when SMAA is added" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try q.setAntialiasing(h, .fxaa);
+    try q.addToGraph(h, .smaa);
+    try std.testing.expect(q.has(h, .fxaa) and q.has(h, .smaa));
+    try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(h));
+    try expectNoWarnings(h);
+}
+
+test "rendergraph: quality: the velocity view is added after the last image, off, and shares the depth of the occlusion" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| for ([_]bool{ false, true }) |scaled| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .velocity_view));
+        if (scaled) try q.addToGraph(h, .render_scale);
+        try q.addToGraph(h, .velocity_view);
+        try std.testing.expect(q.has(h, .velocity_view));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        const view = passIndex(h, "velocity_view");
+        try std.testing.expect(!h.parsed.graph.passes[view].enabled);
+        try std.testing.expect(passIndex(h, "velocity_view") > passIndex(h, if (scaled) "resample" else "tonemap"));
+        try std.testing.expectEqual(h.parsed.graph.passes.len - 2, view);
+        const fin = h.parsed.graph.passes[h.parsed.graph.passes.len - 1].kind.present;
+        try std.testing.expectEqualStrings(fin.inputs[0].target, h.parsed.graph.passes[view].kind.fullscreen.target);
+        try q.addToGraph(h, .velocity_view);
+        try std.testing.expectEqual(view, passIndex(h, "velocity_view"));
+        try h.save();
+        try std.testing.expect(!h.dirty);
+        try setSwitch(h, "ssao", false);
+        try setSwitch(h, "ssao_blur", false);
+        try std.testing.expect(!running(h, "velocity"));
+        try setSwitch(h, "velocity_view", true);
+        try std.testing.expect(running(h, "velocity"));
+        try expectNoWarnings(h);
+    };
+}
+
+fn graphAfter(path: [:0]const u8, order: []const q.Feature) ![]u8 {
+    const r = try Rig.open(path);
+    defer r.close();
+    const h = r.h();
+    for (order) |f| try q.addToGraph(h, f);
+    try expectNoWarnings(h);
+    var list: std.ArrayList(u8) = .empty;
+    errdefer list.deinit(gpa);
+    for (h.plan.passes) |p| try list.print(gpa, "{s} {any}\n", .{ p.name, p.on });
+    var lines: std.ArrayList([]u8) = .empty;
+    defer {
+        for (lines.items) |l| gpa.free(l);
+        lines.deinit(gpa);
+    }
+    for (h.parsed.graph.targets) |t| try lines.append(gpa, try std.fmt.allocPrint(gpa, "target {s} {any} {d}\n", .{ t.name, t.scaled, t.samples }));
+    std.mem.sort([]u8, lines.items, {}, struct {
+        fn less(_: void, a: []u8, b: []u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    for (lines.items) |l| try list.appendSlice(gpa, l);
+    return list.toOwnedSlice(gpa);
+}
+
+fn expectOrderIndependent(path: [:0]const u8, set: []const q.Feature) !void {
+    var order: [8]q.Feature = undefined;
+    @memcpy(order[0..set.len], set);
+    const items = order[0..set.len];
+    const first = try graphAfter(path, items);
+    defer gpa.free(first);
+    var c: [8]usize = @splat(0);
+    var i: usize = 1;
+    while (i < items.len) {
+        if (c[i] < i) {
+            const k = if (i % 2 == 0) 0 else c[i];
+            std.mem.swap(q.Feature, &items[k], &items[i]);
+            const got = try graphAfter(path, items);
+            defer gpa.free(got);
+            std.testing.expectEqualStrings(first, got) catch |err| {
+                std.debug.print("{s}: order {any} differs\n", .{ path, items });
+                return err;
+            };
+            c[i] += 1;
+            i = 1;
+        } else {
+            c[i] = 0;
+            i += 1;
+        }
+    }
+}
+
+test "rendergraph: quality: features that interact give the same graph in any order" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const sets = [_][]const q.Feature{
+        &.{ .taa, .fsr2 },
+        &.{ .taa, .velocity_view },
+        &.{ .fsr2, .velocity_view },
+        &.{ .taa, .fsr2, .velocity_view },
+        &.{ .taa, .render_scale, .velocity_view },
+        &.{ .fsr2, .render_scale, .velocity_view },
+        &.{ .taa, .fsr2, .render_scale, .velocity_view },
+        &.{ .taa, .ssil, .dof },
+        &.{ .smaa, .taa, .velocity_view },
+        &.{ .fxaa, .smaa },
+        &.{ .fxaa, .smaa, .taa, .render_scale },
+    };
+    for (graphs) |path| for (sets) |set| try expectOrderIndependent(path, set);
+}
+
+var file: ?[]u8 = null;
+
+fn fileRead(path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
+    if (std.mem.eql(u8, path, hero3d_path)) if (file) |t| return alloc.dupe(u8, t) catch null;
+    const fileio = @import("../fileio.zig");
+    const data = fileio.readFile(path) orelse return null;
+    defer fileio.alloc.free(data);
+    return alloc.dupe(u8, data) catch null;
+}
+
+fn fileWrite(path: [:0]const u8, data: []const u8) bool {
+    if (!std.mem.eql(u8, path, hero3d_path)) return false;
+    if (file) |t| gpa.free(t);
+    file = gpa.dupe(u8, data) catch return false;
+    return true;
+}
+
+const file_source: host_mod.Source = .{ .name = "render.zon", .path = hero3d_path, .read = fileRead, .write = fileWrite };
+
+fn countOf(text: []const u8, needle: []const u8) usize {
+    return std.mem.count(u8, text, needle);
+}
+
+test "rendergraph: quality: what game code adds to the running graph is not saved, what the panel adds and every change is" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer {
+        if (file) |t| gpa.free(t);
+        file = null;
+    }
+    const r = try Rig.openSource(file_source);
+    defer r.close();
+    const h = r.h();
+    const canonical = try h.graphText(gpa);
+    defer gpa.free(canonical);
+    h.adding_for_game = true;
+    for ([_]q.Feature{ .taa, .render_scale, .velocity_view, .fsr2, .smaa, .fxaa }) |f| {
+        if (f == .smaa and !profile.has_smaa) continue;
+        try q.addToGraph(h, f);
+    }
+    h.adding_for_game = false;
+    try q.setAntialiasing(h, .taa);
+    try q.addToGraph(h, .glow);
+    try setSwitch(h, "ssao", false);
+    try h.save();
+    const saved = file.?;
+    try std.testing.expectEqual(@as(usize, 0), countOf(saved, "\"taa\""));
+    try std.testing.expectEqual(@as(usize, 0), countOf(saved, "velocity"));
+    try std.testing.expectEqual(@as(usize, 0), countOf(saved, "hdr_up"));
+    try std.testing.expectEqual(@as(usize, 0), countOf(saved, "ldr_fxaa"));
+    try std.testing.expectEqual(countOf(canonical, ".name = \"ssao_depth\""), countOf(saved, ".name = \"ssao_depth\""));
+    try std.testing.expectEqual(@as(usize, 1), countOf(saved, ".name = \"ssao\", .enabled = false"));
+    try std.testing.expect(countOf(saved, ".name = \"glow\"") > 0);
+    try std.testing.expect(countOf(saved, "hdr_glow") > 0);
+
+    const again = try Rig.openSource(file_source);
+    defer again.close();
+    for (again.h().parsed.graph.targets) |t| {
+        if (std.mem.eql(u8, t.name, "hdr") or std.mem.eql(u8, t.name, "depth")) try std.testing.expectEqual(@as(u8, 1), t.samples);
+    }
+    try std.testing.expect(!switchedOn(again.h(), "ssao"));
+    try std.testing.expect(q.has(again.h(), .glow));
+    try expectNoWarnings(again.h());
+    try q.addToGraph(h, .exposure);
+    try q.setAntialiasing(h, .{ .msaa = 4 });
+    try h.save();
+    try std.testing.expectEqual(@as(usize, 0), countOf(file.?, "velocity"));
+    try std.testing.expect(countOf(file.?, ".name = \"exposure\"") > 0 and countOf(file.?, ".name = \"glow\"") > 0);
+}
+
+test "rendergraph: quality: FXAA and SMAA added in either order give FXAA on in front of SMAA" {
+    if (!profile.has3d or !profile.has_smaa) return error.SkipZigTest;
+    defer clearWritten();
+    const a = try graphAfter(hero3d_path, &.{ .fxaa, .smaa });
+    defer gpa.free(a);
+    const b = try graphAfter(hero3d_path, &.{ .smaa, .fxaa });
+    defer gpa.free(b);
+    try std.testing.expectEqualStrings(a, b);
+    try std.testing.expect(std.mem.indexOf(u8, a, "fxaa true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, a, "smaa false") != null);
+}
+
+test "rendergraph: settings: capture, text, parse and apply carry the run-time values to another graph" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const a = try Rig.open(hero3d_path);
+    defer a.close();
+    const h = a.h();
+    try q.addToGraph(h, .fsr2);
+    try q.setUpscaler(h, .{ .fsr2 = .balanced });
+    try q.setAntialiasing(h, .none);
+    try setSwitch(h, "ssao", false);
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const s = try h.captureSettings(arena.allocator());
+    const text = try s.text(gpa);
+    defer gpa.free(text);
+    const src = try gpa.dupeSentinel(u8, text, 0);
+    defer gpa.free(src);
+    const back = try host_mod.Settings.parse(gpa, arena.allocator(), src);
+    const again = try back.text(gpa);
+    defer gpa.free(again);
+    try std.testing.expectEqualStrings(text, again);
+
+    const b = try Rig.open(hero3d_path);
+    defer b.close();
+    try q.addToGraph(b.h(), .fsr2);
+    try std.testing.expect(b.h().applySettings(back));
+    try expectNoWarnings(b.h());
+    try std.testing.expectEqualDeep(q.Upscaler{ .fsr2 = .balanced }, q.upscaler(b.h()));
+    try std.testing.expect(!passOn(b.h(), "ssao"));
+    try std.testing.expectEqual(@as(u8, 1), b.h().parsed.graph.targets[colorTarget(b.h())].samples);
+}
+
+test "rendergraph: quality: FSR2 at the graph's render scale is refused above 1, and the quality modes set the scale themselves" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try addAll(h);
+    try q.setUpscaler(h, .{ .render_scale = 1.5 });
+    try std.testing.expect(std.mem.indexOf(u8, q.upscalerAvailability(h, .{ .fsr2 = .custom }).?, "only upscales") != null);
+    try std.testing.expectError(error.Unavailable, q.setUpscaler(h, .{ .fsr2 = .custom }));
+    try std.testing.expectEqualDeep(q.Upscaler{ .render_scale = 1.5 }, q.upscaler(h));
+    try q.setUpscaler(h, .{ .fsr2 = .quality });
+    try std.testing.expectEqualDeep(q.Upscaler{ .fsr2 = .quality }, q.upscaler(h));
+    try expectNoWarnings(h);
 }

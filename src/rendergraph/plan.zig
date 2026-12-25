@@ -698,7 +698,7 @@ pub fn compile(
 
         /// An FSR2 pass reads `color` (a float colour target), `velocity` and `depth` at the size of the scene
         /// and writes an `rgba16f` target at the size of the output, which is not smaller than the scene.
-        fn fsr2Pass(c: @This(), ins: []const schema.TextureInput, out_t: ?usize, vp0: m.Rect) void {
+        fn fsr2Pass(c: @This(), ins: []const schema.TextureInput, out_t: ?usize, vp0: m.Rect, on: bool) void {
             const ot = out_t orelse return;
             const tg = c.graph.targets[ot];
             if (tg.format != .rgba16f) c.bad("target '{s}' is written by FSR2 and must be .rgba16f, got .{s}", .{ tg.name, @tagName(tg.format) });
@@ -726,7 +726,7 @@ pub fn compile(
                 }
             }
             const out = targetKey(tg, vp0, c.rscale);
-            if (scene) |sk| if (sk.fixed == null and out.fixed == null and sk.vp_w == out.vp_w and sk.vp_h == out.vp_h and sk.scale > out.scale) {
+            if (scene) |sk| if (sk.fixed == null and out.fixed == null and sk.vp_w == out.vp_w and sk.vp_h == out.vp_h and sk.scale > out.scale and on) {
                 c.bad("the scene (target '{s}') is larger than the target '{s}': FSR2 only upscales", .{ scene_name, tg.name });
             };
         }
@@ -882,7 +882,7 @@ pub fn compile(
                     c.inputs(reg, e, fp.inputs, out_t);
                     c.constants(reg, e, fp.set);
                     if (reg[e].usesHistory()) c.historyPass(fp.inputs, out_t, viewports[0]);
-                    if (reg[e].fsr2) c.fsr2Pass(fp.inputs, out_t, viewports[0]);
+                    if (reg[e].fsr2) c.fsr2Pass(fp.inputs, out_t, viewports[0], p.enabled);
                     if (out_t) |t| {
                         const blend = fp.blend orelse reg[e].blend;
                         c.write(t, blend != .none);

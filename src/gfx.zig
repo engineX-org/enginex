@@ -1333,6 +1333,8 @@ pub fn stageAvailability(s: Stage) ?[]const u8 {
 /// leaves the graph as it was.
 pub fn addToGraph(feature: QualityFeature) (rg.quality.AddError || error{NoGraph})!void {
     const h = graphHost() orelse return error.NoGraph;
+    h.adding_for_game = true;
+    defer h.adding_for_game = false;
     return rg.quality.addToGraph(h, feature);
 }
 
