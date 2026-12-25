@@ -9,7 +9,7 @@
 const std = @import("std");
 const e = @import("enginex");
 const sim_mod = @import("sim.zig");
-const render = @import("render.zig");
+const Fill = @import("render.zig").Fill;
 
 const ecs = e.ecs;
 const gfx = e.gfx;
@@ -22,19 +22,16 @@ const Sim = sim_mod.Sim;
 
 const Act = enum { more, fewer, pause, reset, quit };
 
-var world: ecs.World = undefined;
-var cam: ecs.Entity = undefined;
-var map: e.input.ActionMap(Act) = .{};
-var font: text.FontVar = undefined;
-var shot_path: ?[:0]const u8 = null;
-var shot_frame: u32 = 240;
-var frames: u32 = 0;
-
-fn simOf() *Sim {
-    return world.resource(Sim).?;
-}
-
 const Game = struct {
+    world: ecs.World,
+    cam: ecs.Entity,
+    map: e.input.ActionMap(Act),
+    font: text.FontVar,
+    shot_path: ?[:0]const u8,
+    shot_frame: u32,
+    frames: u32,
+    fill: Fill,
+
     pub const Flags = struct {
         count: u32 = 10_000,
         grid: enum { serial, parallel } = .serial,
@@ -48,120 +45,126 @@ const Game = struct {
         cfg.max_ticks_per_frame = 2;
     }
 
-    pub fn init(_: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        shot_path = flags.shot;
-        shot_frame = flags.shot_frame;
-        world = try ecs.World.init(e.fileio.alloc, .{ .threads = ctx.flags.workers });
-        sim_mod.install(&world, .{
+    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        g.map = .{};
+        g.fill = .{};
+        g.frames = 0;
+        g.shot_path = flags.shot;
+        g.shot_frame = flags.shot_frame;
+        g.world = try ecs.World.init(e.fileio.alloc, .{ .threads = ctx.flags.workers });
+        sim_mod.install(&g.world, .{
             .alloc = e.fileio.alloc,
             .target = std.math.clamp(flags.count, sim_mod.min_boids, sim_mod.max_boids),
             .parallel_grid = flags.grid == .parallel,
             .rng = m.Rng.init(flags.seed),
             .seed = flags.seed,
         });
-        camera2d.install(&world, .{});
-        cam = world.spawn(.{ e.physics2d.Transform2D{}, camera2d.Camera2D{} });
-        map.bind(.more, &.{ .{ .key = .UP }, .{ .key = .EQUAL }, .{ .key = .KP_ADD }, .{ .button = .dpad_up } });
-        map.bind(.fewer, &.{ .{ .key = .DOWN }, .{ .key = .MINUS }, .{ .key = .KP_SUBTRACT }, .{ .button = .dpad_down } });
-        map.bind(.pause, &.{ .{ .key = .SPACE }, .{ .button = .a } });
-        map.bind(.reset, &.{ .{ .key = .R }, .{ .button = .y } });
-        map.bind(.quit, &.{.{ .key = .ESCAPE }});
-        font = .{ .font = text.loadFont("fonts/Cormorant.ttf") };
+        camera2d.install(&g.world, .{});
+        g.cam = g.world.spawn(.{ e.physics2d.Transform2D{}, camera2d.Camera2D{} });
+        g.map.bind(.more, &.{ .{ .key = .UP }, .{ .key = .EQUAL }, .{ .key = .KP_ADD }, .{ .button = .dpad_up } });
+        g.map.bind(.fewer, &.{ .{ .key = .DOWN }, .{ .key = .MINUS }, .{ .key = .KP_SUBTRACT }, .{ .button = .dpad_down } });
+        g.map.bind(.pause, &.{ .{ .key = .SPACE }, .{ .button = .a } });
+        g.map.bind(.reset, &.{ .{ .key = .R }, .{ .button = .y } });
+        g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        g.font = .{ .font = text.loadFont("fonts/Cormorant.ttf") };
     }
 
-    pub fn deinit(_: *Game) void {
-        world.deinit();
+    pub fn deinit(g: *Game) void {
+        g.world.deinit();
     }
 
-    pub fn tick(_: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        map.update();
-        const s = simOf();
-        if (map.justPressed(.quit)) ctx.quit(0);
-        if (map.justPressed(.more)) s.target = @min(sim_mod.max_boids, s.target * 2);
-        if (map.justPressed(.fewer)) s.target = @max(sim_mod.min_boids, s.target / 2);
-        if (map.justPressed(.pause)) s.paused = !s.paused;
-        if (map.justPressed(.reset)) s.reset = true;
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        g.map.update();
+        const s = g.sim();
+        if (g.map.justPressed(.quit)) ctx.quit(0);
+        if (g.map.justPressed(.more)) s.target = @min(sim_mod.max_boids, s.target * 2);
+        if (g.map.justPressed(.fewer)) s.target = @max(sim_mod.min_boids, s.target / 2);
+        if (g.map.justPressed(.pause)) s.paused = !s.paused;
+        if (g.map.justPressed(.reset)) s.reset = true;
 
         s.dt = dt;
-        world.update(dt);
+        g.world.update(dt);
         if (prof.enabled) {
             prof.counter("boids", s.alive);
-            prof.counter("boids.workers", world.workerCount() + 1);
-            if (frames % 30 == 0) prof.counter("boids.candidates_per_boid", @as(f64, @floatFromInt(s.grid.candidatePairs())) / @as(f64, @floatFromInt(@max(s.alive, 1))));
+            prof.counter("boids.workers", g.world.workerCount() + 1);
+            if (g.frames % 30 == 0) prof.counter("boids.candidates_per_boid", @as(f64, @floatFromInt(s.grid.candidatePairs())) / @as(f64, @floatFromInt(@max(s.alive, 1))));
         }
     }
 
-    pub fn render(_: *Game, ctx: *e.app.Ctx, alpha: f32) void {
-        draw(ctx, alpha);
+    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        g.draw(ctx, alpha);
     }
-};
 
-fn fmtCount(buf: []u8, n: u32) []const u8 {
-    var tmp: [16]u8 = undefined;
-    const digits = std.fmt.bufPrint(&tmp, "{d}", .{n}) catch return "?";
-    var out: usize = 0;
-    for (digits, 0..) |ch, i| {
-        if (i > 0 and (digits.len - i) % 3 == 0) {
-            buf[out] = ',';
+    fn sim(g: *Game) *Sim {
+        return g.world.resource(Sim).?;
+    }
+
+    fn fmtCount(buf: []u8, n: u32) []const u8 {
+        var tmp: [16]u8 = undefined;
+        const digits = std.fmt.bufPrint(&tmp, "{d}", .{n}) catch return "?";
+        var out: usize = 0;
+        for (digits, 0..) |ch, i| {
+            if (i > 0 and (digits.len - i) % 3 == 0) {
+                buf[out] = ',';
+                out += 1;
+            }
+            buf[out] = ch;
             out += 1;
         }
-        buf[out] = ch;
-        out += 1;
-    }
-    return buf[0..out];
-}
-
-fn drawHud(cv: *gfx.Canvas, s: *const Sim) void {
-    var line1: [160]u8 = undefined;
-    var line2: [200]u8 = undefined;
-    var line3: [160]u8 = undefined;
-    var nb: [16]u8 = undefined;
-    const tick_s = prof.recentZone("tick");
-    const grid_s = prof.recentZone("sys.grid");
-    const steer_s = prof.recentZone("sys.steer");
-    const int_s = prof.recentZone("sys.integrate");
-    const rec_s = prof.recentZone("render.record");
-    const frame_s = prof.recentFrame();
-    const fps: f64 = if (frame_s.avg > 0) 1000.0 / frame_s.avg else 0;
-    const l1 = std.fmt.bufPrint(&line1, "{s} boids{s}", .{ fmtCount(&nb, s.alive), if (s.paused) "   (paused)" else "" }) catch "";
-    const l2 = std.fmt.bufPrint(&line2, "tick {d:.2} ms   grid {d:.2}   steer {d:.2}   integrate {d:.2}   render {d:.2} ms   {d:.0} fps   {d} threads", .{
-        tick_s.avg, grid_s.avg, steer_s.avg, int_s.avg, rec_s.avg, fps, world.workerCount() + 1,
-    }) catch "";
-    const l3 = std.fmt.bufPrint(&line3, "Up/Down count   Space pause   R reset   F3 profiler", .{}) catch "";
-    const big: text.Style = .{ .font = &font, .size = 30, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-    const small: text.Style = .{ .font = &font, .size = 20, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-    cv.rect(m.Rect.r(0, 0, gfx.view_w, 92), m.Color.rgba(0, 0, 0, 0.35));
-    _ = text.drawLine(cv, big, m.v2(18, 6), l1, null);
-    _ = text.drawLine(cv, small, m.v2(18, 44), l2, null);
-    _ = text.drawLine(cv, small, m.v2(18, 66), l3, null);
-}
-
-fn draw(ctx: *e.app.Ctx, alpha: f32) void {
-    const s = simOf();
-    frames += 1;
-    if (s.w <= 0) return;
-
-    // The camera is fixed: it shows the whole world, re-fitted when the world or the window changes.
-    const zoom = @min(gfx.view_w / s.w, gfx.view_h / s.h) * 0.96;
-    const c2 = world.get(camera2d.Camera2D, cam).?;
-    if (c2.zoom != zoom or s.world_changed) {
-        c2.zoom = zoom;
-        world.get(e.physics2d.Transform2D, cam).?.pos = m.v2(s.w * 0.5, s.h * 0.5);
-        camera2d.snap(&world);
-        s.world_changed = false;
+        return buf[0..out];
     }
 
-    const cv = gfx.layer("world");
-    cv.rect(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("0b0f1a"));
-    cv.rectOutline(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("2a3552"), 2.0 / zoom);
-    render.drawBoids(&world, cv, alpha, s.dt, 1.0 / zoom);
-    drawHud(gfx.layer("hud"), s);
-
-    if (shot_path) |p| {
-        if (frames == shot_frame) gfx.requestScreenshot(p);
-        if (frames == shot_frame + 8) ctx.quit(0);
+    fn drawHud(g: *Game, cv: *gfx.Canvas, s: *const Sim) void {
+        var line1: [160]u8 = undefined;
+        var line2: [200]u8 = undefined;
+        var line3: [160]u8 = undefined;
+        var nb: [16]u8 = undefined;
+        const tick_s = prof.recentZone("tick");
+        const grid_s = prof.recentZone("sys.grid");
+        const steer_s = prof.recentZone("sys.steer");
+        const int_s = prof.recentZone("sys.integrate");
+        const rec_s = prof.recentZone("render.record");
+        const frame_s = prof.recentFrame();
+        const fps: f64 = if (frame_s.avg > 0) 1000.0 / frame_s.avg else 0;
+        const l1 = std.fmt.bufPrint(&line1, "{s} boids{s}", .{ Game.fmtCount(&nb, s.alive), if (s.paused) "   (paused)" else "" }) catch "";
+        const l2 = std.fmt.bufPrint(&line2, "tick {d:.2} ms   grid {d:.2}   steer {d:.2}   integrate {d:.2}   render {d:.2} ms   {d:.0} fps   {d} threads", .{
+            tick_s.avg, grid_s.avg, steer_s.avg, int_s.avg, rec_s.avg, fps, g.world.workerCount() + 1,
+        }) catch "";
+        const l3 = std.fmt.bufPrint(&line3, "Up/Down count   Space pause   R reset   F3 profiler", .{}) catch "";
+        const big: text.Style = .{ .font = &g.font, .size = 30, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
+        const small: text.Style = .{ .font = &g.font, .size = 20, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
+        cv.rect(m.Rect.r(0, 0, gfx.view_w, 92), m.Color.rgba(0, 0, 0, 0.35));
+        _ = text.drawLine(cv, big, m.v2(18, 6), l1, null);
+        _ = text.drawLine(cv, small, m.v2(18, 44), l2, null);
+        _ = text.drawLine(cv, small, m.v2(18, 66), l3, null);
     }
-}
+
+    fn draw(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        const s = g.sim();
+        g.frames += 1;
+        if (s.w <= 0) return;
+
+        const zoom = @min(gfx.view_w / s.w, gfx.view_h / s.h) * 0.96;
+        const c2 = g.world.get(camera2d.Camera2D, g.cam).?;
+        if (c2.zoom != zoom or s.world_changed) {
+            c2.zoom = zoom;
+            g.world.get(e.physics2d.Transform2D, g.cam).?.pos = m.v2(s.w * 0.5, s.h * 0.5);
+            camera2d.snap(&g.world);
+            s.world_changed = false;
+        }
+
+        const cv = gfx.layer("world");
+        cv.rect(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("0b0f1a"));
+        cv.rectOutline(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("2a3552"), 2.0 / zoom);
+        g.fill.draw(&g.world, cv, alpha, s.dt, 1.0 / zoom);
+        g.drawHud(gfx.layer("hud"), s);
+
+        if (g.shot_path) |p| {
+            if (g.frames == g.shot_frame) gfx.requestScreenshot(p);
+            if (g.frames == g.shot_frame + 8) ctx.quit(0);
+        }
+    }
+};
 
 pub fn main(init: std.process.Init) void {
     e.app.runGame(Game, init, .{

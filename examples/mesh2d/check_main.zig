@@ -5,14 +5,12 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
 const smaa_check = @import("smaa_check.zig");
 const aa_add_check = @import("aa_add_check.zig");
 
 const gfx = e.gfx;
-
-var frame: u32 = 0;
 
 const Mode = enum { check, bench, smaa_check, aa_add_check };
 
@@ -20,13 +18,17 @@ const Game = struct {
     pub const Flags = struct {
         image: [:0]const u8 = "examples/courier/assets/art/bg/outpost_mid.png",
         layers: u32 = 8,
-        mode: scenes.Mode = .quad,
+        mode: Scenes.Mode = .quad,
         check: bool = false,
         smaa_check: bool = false,
         aa_add_check: bool = false,
     };
 
     mode: Mode,
+    frame: u32,
+    scenes: Scenes,
+    check: check.Check,
+    aa_add: aa_add_check.Check,
 
     fn modeOf(bench: bool, flags: Flags) Mode {
         if (flags.aa_add_check) return .aa_add_check;
@@ -51,43 +53,48 @@ const Game = struct {
     }
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .mode = modeOf(ctx.flags.bench != null, flags) };
-        scenes.bench_layers = flags.layers;
-        scenes.bench_mode = flags.mode;
-        try scenes.init(g.mode != .bench, if (g.mode == .bench) flags.image else null);
+        g.* = .{ .mode = modeOf(ctx.flags.bench != null, flags), .frame = 0, .scenes = undefined, .check = .{ .scenes = &g.scenes }, .aa_add = .{} };
+        try g.scenes.init(.{
+            .want_real = g.mode != .bench,
+            .bench_path = if (g.mode == .bench) flags.image else null,
+            .bench_layers = flags.layers,
+            .bench_mode = flags.mode,
+        });
     }
 
-    pub fn deinit(_: *Game) void {
-        scenes.deinit();
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
-        defer frame += 1;
+        defer g.frame += 1;
         switch (g.mode) {
             .bench => {
-                if (frame == 0) scenes.setup(.bench);
-                scenes.record(alpha);
+                if (g.frame == 0) g.scenes.setup(.bench);
+                g.scenes.record(alpha);
             },
             .aa_add_check => {
-                if (aa_add_check.drive(frame)) |code| {
+                if (g.frame == 0) g.scenes.setup(.aa_add);
+                if (g.aa_add.drive(g.frame)) |code| {
                     ctx.quit(code);
                     return;
                 }
-                scenes.record(alpha);
+                g.scenes.record(alpha);
             },
             .smaa_check => {
-                if (smaa_check.drive(frame)) |code| {
+                if (g.frame == 0) g.scenes.setup(.smaa);
+                if (smaa_check.drive(g.frame)) |code| {
                     ctx.quit(code);
                     return;
                 }
-                scenes.record(alpha);
+                g.scenes.record(alpha);
             },
             .check => {
-                if (check.drive(frame)) |code| {
+                if (g.check.drive(g.frame)) |code| {
                     ctx.quit(code);
                     return;
                 }
-                scenes.record(alpha);
+                g.scenes.record(alpha);
             },
         }
     }
@@ -107,7 +114,7 @@ fn trimReport(args: []const [:0]const u8) void {
         any = true;
         reportOne(gpa, a);
     }
-    if (!any) for (scenes.real_paths) |p| reportOne(gpa, p);
+    if (!any) for (Scenes.real_paths) |p| reportOne(gpa, p);
 }
 
 fn reportOne(gpa: std.mem.Allocator, path: [:0]const u8) void {

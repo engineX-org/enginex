@@ -33,10 +33,10 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
-const Scene = scenes.Scene;
+const Scene = Scenes.Scene;
 
 const dir = "zig-out/";
 const art = "examples/sprite2d/assets/art/";
@@ -49,9 +49,6 @@ const anim_shots = 8;
 const anim_first = 2;
 const anim_every = 5;
 const anim_len = anim_first + anim_every * (anim_shots - 1) + 3;
-
-var region_checked: u32 = 0;
-var region_wrong: u32 = 0;
 
 fn animPath(buf: []u8, s: Scene, i: u32) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, dir ++ "sprite2d_{s}_{d}.png", .{ @tagName(s), i }, 0) catch unreachable;
@@ -99,52 +96,89 @@ fn animItem(s: Scene, sp: AnimSprite, shot: u32) Item {
     return .{ .name = sp.name, .x = sp.x, .y = sp.y, .k = 8, .rx = 16 * (f % 4), .ry = 16 * (f / 4), .rw = 16, .rh = 16, .flip_x = sp.flip_x, .flip_y = sp.flip_y };
 }
 
-fn checkAnimRegions(s: Scene, shot: u32) void {
-    for (animSprites(s)) |a| {
-        const sp = scenes.spriteOf(a.id) orelse {
-            region_wrong += 1;
-            continue;
-        };
-        const it = animItem(s, a, shot);
-        region_checked += 1;
-        const same = sp.region.pos.x == @as(f32, @floatFromInt(it.rx)) and sp.region.pos.y == @as(f32, @floatFromInt(it.ry)) and
-            sp.region.size.x == 16 and sp.region.size.y == 16 and sp.flip_x == a.flip_x and sp.flip_y == a.flip_y;
-        if (!same) region_wrong += 1;
-    }
-}
-
 fn scenePath(s: Scene) [:0]const u8 {
     return switch (s) {
         inline else => |t| dir ++ "sprite2d_" ++ @tagName(t) ++ ".png",
     };
 }
 
-/// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-pub fn drive(frame: u32) ?u8 {
-    const n: u32 = order.len * per_scene;
-    if (frame < n) {
-        const k = frame / per_scene;
-        const f = frame % per_scene;
-        if (f == 0) scenes.setup(order[k]);
-        if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
-        return null;
-    }
-    const a = frame - n;
-    if (a < anim_scenes.len * anim_len) {
-        const k = a / anim_len;
-        const f = a % anim_len;
-        if (f == 0) scenes.setup(anim_scenes[k]);
-        if (f >= anim_first and (f - anim_first) % anim_every == 0 and (f - anim_first) / anim_every < anim_shots) {
-            const i = (f - anim_first) / anim_every;
-            var buf: [96]u8 = undefined;
-            gfx.requestScreenshot(animPath(&buf, anim_scenes[k], i));
-            checkAnimRegions(anim_scenes[k], i);
+pub const Check = struct {
+    report: Report = .{},
+
+    fn checkAnimRegions(c: *Check, scenes: *const Scenes, s: Scene, shot: u32) void {
+        for (animSprites(s)) |a| {
+            const sp = scenes.spriteOf(a.id) orelse {
+                c.report.region_wrong += 1;
+                continue;
+            };
+            const it = animItem(s, a, shot);
+            c.report.region_checked += 1;
+            const same = sp.region.pos.x == @as(f32, @floatFromInt(it.rx)) and sp.region.pos.y == @as(f32, @floatFromInt(it.ry)) and
+                sp.region.size.x == 16 and sp.region.size.y == 16 and sp.flip_x == a.flip_x and sp.flip_y == a.flip_y;
+            if (!same) c.report.region_wrong += 1;
         }
-        return null;
     }
-    if (a < anim_scenes.len * anim_len + 4) return null;
-    return evaluate();
-}
+
+    /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
+    pub fn drive(c: *Check, scenes: *Scenes, frame: u32) ?u8 {
+        const n: u32 = order.len * per_scene;
+        if (frame < n) {
+            const k = frame / per_scene;
+            const f = frame % per_scene;
+            if (f == 0) scenes.setup(order[k]);
+            if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
+            return null;
+        }
+        const a = frame - n;
+        if (a < anim_scenes.len * anim_len) {
+            const k = a / anim_len;
+            const f = a % anim_len;
+            if (f == 0) scenes.setup(anim_scenes[k]);
+            if (f >= anim_first and (f - anim_first) % anim_every == 0 and (f - anim_first) / anim_every < anim_shots) {
+                const i = (f - anim_first) / anim_every;
+                var buf: [96]u8 = undefined;
+                gfx.requestScreenshot(animPath(&buf, anim_scenes[k], i));
+                c.checkAnimRegions(scenes, anim_scenes[k], i);
+            }
+            return null;
+        }
+        if (a < anim_scenes.len * anim_len + 4) return null;
+        return c.evaluate();
+    }
+
+    fn evaluate(c: *Check) u8 {
+        const r = &c.report;
+        const sheet = Art.load("sheet.png") orelse return 1;
+        defer sheet.deinit();
+        const normals = Art.load("sheet_n.png") orelse return 1;
+        defer normals.deinit();
+        {
+            const sheet_s = Art.load("sheet_s.png") orelse return 1;
+            defer sheet_s.deinit();
+            checkTurned(r, sheet, normals, sheet_s);
+            const dome_n = Art.load("dome_n.png") orelse return 1;
+            defer dome_n.deinit();
+            checkSpecular(r, dome_n);
+            checkOverlap(r, dome_n);
+            checkSpecularMesh(r, dome_n);
+        }
+        checkRegions(r, sheet);
+        checkRegionsLit(r, sheet, normals);
+        checkDome(r);
+        checkOrder(r, sheet);
+        checkShadow(r);
+        {
+            const walk = Art.load("walk.png") orelse return 1;
+            defer walk.deinit();
+            const walk_n = Art.load("walk_n.png") orelse return 1;
+            defer walk_n.deinit();
+            checkAnim(r, walk);
+            checkAnimLit(r, walk, walk_n);
+        }
+        log.result(!r.failed, "sprite2d: {s}\n", .{if (r.failed) "FAILED" else "all checks passed"});
+        return if (r.failed) 1 else 0;
+    }
+};
 
 const Shot = struct {
     img: gfx.Rgba,
@@ -219,6 +253,8 @@ const Art = struct {
 
 const Report = struct {
     failed: bool = false,
+    region_checked: u32 = 0,
+    region_wrong: u32 = 0,
 
     fn near(r: *Report, what: []const u8, got: f32, want: f32, t: f32) void {
         const ok = @abs(got - want) <= t;
@@ -652,8 +688,8 @@ fn checkAnim(r: *Report, sheet: Art) void {
     r.near("anim: pixels of the 16 x 16 texel block that change from frame to frame, against the art", @floatFromInt(block_changed), @floatFromInt(block_expected), 0);
     r.range("anim: pixels of the block that change are all of its pixels", @floatFromInt(block_changed), @floatFromInt(block_pixels), @floatFromInt(block_pixels));
     r.count("anim: pixels around the block that change from frame to frame", around_changed, 0);
-    r.near("anim: sprites checked for their region and flips", @floatFromInt(region_checked), @floatFromInt(anim_shots * (unlit_anim.len + lit_anim.len)), 0);
-    r.count("anim: sprites whose region or flips are not those of their frame", region_wrong, 0);
+    r.near("anim: sprites checked for their region and flips", @floatFromInt(r.region_checked), @floatFromInt(anim_shots * (unlit_anim.len + lit_anim.len)), 0);
+    r.count("anim: sprites whose region or flips are not those of their frame", r.region_wrong, 0);
 }
 
 fn checkAnimLit(r: *Report, sheet: Art, normals: Art) void {
@@ -967,37 +1003,4 @@ fn checkSpecularMesh(r: *Report, dome_n: Art) void {
             r.range("specular_mesh upright: the mesh shows a highlight, the most it adds to the diffuse", boost, 20, 255);
         }
     }
-}
-
-fn evaluate() u8 {
-    var r: Report = .{};
-    const sheet = Art.load("sheet.png") orelse return 1;
-    defer sheet.deinit();
-    const normals = Art.load("sheet_n.png") orelse return 1;
-    defer normals.deinit();
-    {
-        const sheet_s = Art.load("sheet_s.png") orelse return 1;
-        defer sheet_s.deinit();
-        checkTurned(&r, sheet, normals, sheet_s);
-        const dome_n = Art.load("dome_n.png") orelse return 1;
-        defer dome_n.deinit();
-        checkSpecular(&r, dome_n);
-        checkOverlap(&r, dome_n);
-        checkSpecularMesh(&r, dome_n);
-    }
-    checkRegions(&r, sheet);
-    checkRegionsLit(&r, sheet, normals);
-    checkDome(&r);
-    checkOrder(&r, sheet);
-    checkShadow(&r);
-    {
-        const walk = Art.load("walk.png") orelse return 1;
-        defer walk.deinit();
-        const walk_n = Art.load("walk_n.png") orelse return 1;
-        defer walk_n.deinit();
-        checkAnim(&r, walk);
-        checkAnimLit(&r, walk, walk_n);
-    }
-    log.result(!r.failed, "sprite2d: {s}\n", .{if (r.failed) "FAILED" else "all checks passed"});
-    return if (r.failed) 1 else 0;
 }

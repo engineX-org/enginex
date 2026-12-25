@@ -25,28 +25,13 @@ pub const ambient: f32 = 0.2;
 pub const hero_scale: f32 = 3;
 pub const background = Color.rgb(0, 1, 0);
 
-var files = [_]scene.EmbeddedFile{
+const files = [_]scene.EmbeddedFile{
     .{ .path = "rig/hero.skel2d", .bytes = @embedFile("assets/rig/hero.skel2d") },
     .{ .path = "rig/hero.clips2d", .bytes = @embedFile("assets/rig/hero.clips2d") },
     .{ .path = "rig/hero.animgraph", .bytes = @embedFile("assets/rig/hero.animgraph") },
     .{ .path = "rig/plate.skel2d", .bytes = @embedFile("assets/rig/plate.skel2d") },
     .{ .path = "rig/plate.clips2d", .bytes = @embedFile("assets/rig/plate.clips2d") },
 };
-var source: scene.EmbeddedSource = .{ .files = &files };
-var disk: scene.DiskSource = .{ .root = "" };
-var disk_first: scene.LayeredSource = undefined;
-var project: scene.DiskSource = .{ .root = e.fileio.project_dir };
-var project_first: scene.LayeredSource = undefined;
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn reg() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(scene.builtin_components);
-        reg_ready = true;
-    }
-    return &reg_storage;
-}
 
 const Loaded = struct {
     world: ecs.World,
@@ -54,63 +39,76 @@ const Loaded = struct {
     result: scene.LoadResult,
 };
 
-var current: ?*Loaded = null;
-var plain: ?*ecs.World = null;
-pub var which: Scene = .hero;
-pub var ticks: u32 = 0;
-var hero: ecs.Entity = ecs.Entity.null_entity;
-var speed: f32 = 0;
-var wave: f32 = 0;
+const Scenes = @This();
+
+source: scene.EmbeddedSource = .{ .files = &files },
+disk: scene.DiskSource = .{ .root = "" },
+disk_first: scene.LayeredSource = undefined,
+project: scene.DiskSource = .{ .root = e.fileio.project_dir },
+project_first: scene.LayeredSource = undefined,
+reg: scene.Registry,
+current: ?*Loaded = null,
+plain: ?*ecs.World = null,
+which: Scene = .hero,
+ticks: u32 = 0,
+hero: ecs.Entity = ecs.Entity.null_entity,
+speed: f32 = 0,
+wave: f32 = 0,
+seam_up: [4][3]u32 = undefined,
+seam_lo: [4][3]u32 = undefined,
+seam_world: [4][3]Vec2 = undefined,
+seams_found: bool = true,
 
 pub const seam_names = [_][]const u8{ "leg_l", "leg_r", "arm_l", "arm_r" };
-pub var seam_up: [4][3]u32 = undefined;
-pub var seam_lo: [4][3]u32 = undefined;
-pub var seam_world: [4][3]Vec2 = undefined;
 
-fn worldPtr() *ecs.World {
-    return if (current) |l| &l.world else plain.?;
+pub fn init() Scenes {
+    return .{ .reg = scene.Registry.init(scene.builtin_components) };
 }
 
-fn teardown() void {
-    if (current) |l| {
+fn worldPtr(sc: *Scenes) *ecs.World {
+    return if (sc.current) |l| &l.world else sc.plain.?;
+}
+
+fn teardown(sc: *Scenes) void {
+    if (sc.current) |l| {
         l.result.deinit();
         l.prefabs.deinit();
         l.world.deinit();
         e.fileio.alloc.destroy(l);
-        current = null;
+        sc.current = null;
     }
-    if (plain) |w| {
+    if (sc.plain) |w| {
         w.deinit();
         e.fileio.alloc.destroy(w);
-        plain = null;
+        sc.plain = null;
     }
 }
 
-pub fn deinit() void {
-    teardown();
+pub fn deinit(sc: *Scenes) void {
+    sc.teardown();
 }
 
-pub fn setSpeed(s: f32) void {
-    speed = s;
+pub fn setSpeed(sc: *Scenes, s: f32) void {
+    sc.speed = s;
 }
 
-pub fn setWave(s: f32) void {
-    wave = s;
+pub fn setWave(sc: *Scenes, s: f32) void {
+    sc.wave = s;
 }
 
-fn plateScene(s: Scene) void {
+fn plateScene(sc: *Scenes, s: Scene) void {
     const gpa = e.fileio.alloc;
     const w = gpa.create(ecs.World) catch @panic("oom");
     w.* = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
-    anim.install(w, .{ .registry = reg(), .source = source.source() });
-    skel2d.install(w, .{ .source = source.source() });
-    plain = w;
+    anim.install(w, .{ .registry = &sc.reg, .source = sc.source.source() });
+    skel2d.install(w, .{ .source = sc.source.source() });
+    sc.plain = w;
     _ = w.spawn(.{e.lights2d.CanvasModulate{ .color = Color.rgb(ambient, ambient, ambient) }});
     _ = w.spawn(.{ tr.Transform2D{ .pos = plate_light }, tr.GlobalTransform2D{ .pos = plate_light }, e.lights2d.PointLight2D{ .range = plate_range, .height = plate_height } });
-    const sc: Vec2 = if (s == .plate_mirror) v2(-1, 1) else v2(1, 1);
-    hero = w.spawn(.{
-        tr.Transform2D{ .scale = sc },
-        tr.GlobalTransform2D{ .scale = sc },
+    const flip: Vec2 = if (s == .plate_mirror) v2(-1, 1) else v2(1, 1);
+    sc.hero = w.spawn(.{
+        tr.Transform2D{ .scale = flip },
+        tr.GlobalTransform2D{ .scale = flip },
         skel2d.Skeleton2D{
             .rig = "rig/plate.skel2d",
             .clips = "rig/plate.clips2d",
@@ -121,7 +119,7 @@ fn plateScene(s: Scene) void {
     });
 }
 
-fn findSeams(l: *const skel2d.Loaded) void {
+fn findSeams(sc: *Scenes, l: *const skel2d.Loaded) void {
     for (seam_names, 0..) |n, i| {
         var up: ?skel2d.PartRange = null;
         var lo: ?skel2d.PartRange = null;
@@ -131,26 +129,26 @@ fn findSeams(l: *const skel2d.Loaded) void {
             if (std.mem.eql(u8, p.name, std.fmt.bufPrint(&buf, "{s}_lo", .{n}) catch "")) lo = p;
         }
         for (0..3) |c| {
-            seam_up[i][c] = up.?.vertex_first + up.?.vertex_count - 3 + @as(u32, @intCast(c));
-            seam_lo[i][c] = lo.?.vertex_first + @as(u32, @intCast(c));
+            sc.seam_up[i][c] = up.?.vertex_first + up.?.vertex_count - 3 + @as(u32, @intCast(c));
+            sc.seam_lo[i][c] = lo.?.vertex_first + @as(u32, @intCast(c));
         }
     }
 }
 
-pub fn setup(s: Scene) void {
-    teardown();
-    which = s;
-    ticks = 0;
-    speed = 0;
-    wave = 0;
+pub fn setup(sc: *Scenes, s: Scene) void {
+    sc.teardown();
+    sc.which = s;
+    sc.ticks = 0;
+    sc.speed = 0;
+    sc.wave = 0;
     switch (s) {
         .hero, .still, .seam, .mixed => {
             const gpa = e.fileio.alloc;
             const l = gpa.create(Loaded) catch @panic("oom");
             l.world = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
-            l.prefabs = scene.Prefabs.init(gpa, reg(), source.source());
-            anim.install(&l.world, .{ .registry = reg(), .source = source.source() });
-            skel2d.install(&l.world, .{ .source = source.source() });
+            l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.source.source());
+            anim.install(&l.world, .{ .registry = &sc.reg, .source = sc.source.source() });
+            skel2d.install(&l.world, .{ .source = sc.source.source() });
             if (s == .mixed) {
                 e.sprite2d.install(&l.world);
                 e.particles2d.install(&l.world);
@@ -161,11 +159,11 @@ pub fn setup(s: Scene) void {
                 e.log.err("skel2d: {s}\n", .{diag.message()});
                 @panic("skel2d: the scene does not load");
             };
-            current = l;
-            hero = l.result.find(3).?;
-            const sk = l.world.get(skel2d.Skeleton2D, hero).?;
+            sc.current = l;
+            sc.hero = l.result.find(3).?;
+            const sk = l.world.get(skel2d.Skeleton2D, sc.hero).?;
             if (s == .still) {
-                l.world.remove(hero, anim.AnimGraph);
+                l.world.remove(sc.hero, anim.AnimGraph);
                 sk.clip = "idle";
                 sk.time = 0.5;
                 sk.playing = false;
@@ -176,116 +174,114 @@ pub fn setup(s: Scene) void {
                 l.world.get(e.lights2d.CanvasModulate, l.result.find(1).?).?.color = .white;
             }
         },
-        else => plateScene(s),
+        else => sc.plateScene(s),
     }
-    const w = worldPtr();
+    const w = sc.worldPtr();
     tr.settle2D(w);
     const as = w.resource(skel2d.Assets).?;
-    const sk = w.get(skel2d.Skeleton2D, hero).?;
+    const sk = w.get(skel2d.Skeleton2D, sc.hero).?;
     const l = as.load(sk.rig, sk.clips) catch @panic("skel2d: the rig does not load");
-    if (s == .hero or s == .still or s == .seam) findSeams(l);
-    seams_found = true;
+    if (s == .hero or s == .still or s == .seam) sc.findSeams(l);
+    sc.seams_found = true;
 }
 
 pub const scene_path = "scenes/hero.scene";
 
-pub fn reload(bytes: [:0]const u8) void {
-    teardown();
-    which = .hero;
-    ticks = 0;
-    speed = 0;
-    wave = 0;
+pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
+    sc.teardown();
+    sc.which = .hero;
+    sc.ticks = 0;
+    sc.speed = 0;
+    sc.wave = 0;
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
     l.world = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
-    disk = .{ .root = e.fileio.assetRoot() };
-    disk_first = .{ .first = disk.source(), .second = source.source() };
-    const edited = disk_first.source();
-    project_first = .{ .first = project.source(), .second = source.source() };
-    l.prefabs = scene.Prefabs.init(gpa, reg(), project_first.source());
-    anim.install(&l.world, .{ .registry = reg(), .source = edited, .root = .assets });
+    sc.disk = .{ .root = e.fileio.assetRoot() };
+    sc.disk_first = .{ .first = sc.disk.source(), .second = sc.source.source() };
+    const edited = sc.disk_first.source();
+    sc.project_first = .{ .first = sc.project.source(), .second = sc.source.source() };
+    l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.project_first.source());
+    anim.install(&l.world, .{ .registry = &sc.reg, .source = edited, .root = .assets });
     skel2d.install(&l.world, .{ .source = edited, .root = .assets });
     var diag: scene.Diag = .{};
     l.result = scene.loadBytes(&l.world, &l.prefabs, scene_path, bytes, .{ .diag = &diag }) catch {
         e.log.err("skel2d: {s}\n", .{diag.message()});
         @panic("skel2d: the scene does not load");
     };
-    current = l;
-    hero = l.result.find(3) orelse ecs.Entity.null_entity;
+    sc.current = l;
+    sc.hero = l.result.find(3) orelse ecs.Entity.null_entity;
     tr.settle2D(&l.world);
-    seams_found = false;
-    if (heroSkeleton()) |sk| {
+    sc.seams_found = false;
+    if (sc.heroSkeleton()) |sk| {
         if (l.world.resource(skel2d.Assets).?.load(sk.rig, sk.clips)) |loaded| {
             if (std.mem.eql(u8, sk.rig, "rig/hero.skel2d")) {
-                findSeams(loaded);
-                seams_found = true;
+                sc.findSeams(loaded);
+                sc.seams_found = true;
             }
         } else |_| {}
     }
 }
 
-pub fn refs() e.editor.SceneRefs {
-    return .{ .prefabs = &current.?.prefabs, .loaded = &current.?.result };
+pub fn refs(sc: *const Scenes) e.editor.SceneRefs {
+    return .{ .prefabs = &sc.current.?.prefabs, .loaded = &sc.current.?.result };
 }
 
-var seams_found = true;
-
-fn heroSkeleton() ?*skel2d.Skeleton2D {
-    if (hero.isNull() or !worldPtr().isAlive(hero)) return null;
-    return worldPtr().get(skel2d.Skeleton2D, hero);
+fn heroSkeleton(sc: *Scenes) ?*skel2d.Skeleton2D {
+    if (sc.hero.isNull() or !sc.worldPtr().isAlive(sc.hero)) return null;
+    return sc.worldPtr().get(skel2d.Skeleton2D, sc.hero);
 }
 
-fn applyParams() void {
-    if (heroSkeleton() == null) return;
-    const g = worldPtr().get(anim.AnimGraph, hero) orelse return;
+fn applyParams(sc: *Scenes) void {
+    if (sc.heroSkeleton() == null) return;
+    const g = sc.worldPtr().get(anim.AnimGraph, sc.hero) orelse return;
     const c = g.rt.compiled orelse return;
-    if (c.param("speed")) |h| g.setFloat(h, speed);
-    if (c.param("wave")) |h| g.setFloat(h, wave);
+    if (c.param("speed")) |h| g.setFloat(h, sc.speed);
+    if (c.param("wave")) |h| g.setFloat(h, sc.wave);
 }
 
-pub fn tick(dt: f32) void {
-    if (current == null and plain == null) return;
-    applyParams();
-    worldPtr().update(dt);
-    ticks += 1;
+pub fn tick(sc: *Scenes, dt: f32) void {
+    if (sc.current == null and sc.plain == null) return;
+    sc.applyParams();
+    sc.worldPtr().update(dt);
+    sc.ticks += 1;
 }
 
-pub fn heroWorld() *ecs.World {
-    return worldPtr();
+pub fn heroWorld(sc: *Scenes) *ecs.World {
+    return sc.worldPtr();
 }
 
-pub fn heroEntity() ecs.Entity {
-    return hero;
+pub fn heroEntity(sc: *const Scenes) ecs.Entity {
+    return sc.hero;
 }
 
-fn heroTransform() gfx.Xform {
-    const g = worldPtr().get(tr.GlobalTransform2D, hero).?;
+fn heroTransform(sc: *Scenes) gfx.Xform {
+    const g = sc.worldPtr().get(tr.GlobalTransform2D, sc.hero).?;
     return gfx.Xform.make(g.pos, g.rot, g.scale);
 }
 
-fn recordSeams(alpha: f32) void {
-    if (which != .hero and which != .still and which != .seam) return;
-    if (!seams_found or heroSkeleton() == null) return;
-    var d = (skel2d.deform(e.fileio.alloc, worldPtr(), hero, alpha) catch return) orelse return;
+fn recordSeams(sc: *Scenes, alpha: f32) void {
+    if (sc.which != .hero and sc.which != .still and sc.which != .seam) return;
+    if (!sc.seams_found or sc.heroSkeleton() == null) return;
+    var d = (skel2d.deform(e.fileio.alloc, sc.worldPtr(), sc.hero, alpha) catch return) orelse return;
     defer d.deinit(e.fileio.alloc);
-    const xf = heroTransform();
+    const xf = sc.heroTransform();
     for (0..4) |i| for (0..3) |c| {
-        seam_world[i][c] = xf.apply(d.vertices[seam_up[i][c]].pos);
+        sc.seam_world[i][c] = xf.apply(d.vertices[sc.seam_up[i][c]].pos);
     };
 }
 
-pub fn record(alpha: f32) void {
+pub fn record(sc: *Scenes, alpha: f32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
-    w.lit = which != .seam;
+    w.lit = sc.which != .seam;
     w.light_layers = 0;
     w.z = -1000;
-    switch (which) {
+    switch (sc.which) {
         .hero, .still => w.rect(Rect.r(-800, -450, 1600, 900), Color.rgb(0.5, 0.5, 0.5)),
         .seam => w.rect(Rect.r(-800, -450, 1600, 900), background),
         else => {},
     }
     w.z = 0;
-    recordSeams(alpha);
+    sc.recordSeams(alpha);
     w.lit = false;
 }

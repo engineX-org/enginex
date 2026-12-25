@@ -16,10 +16,10 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
-const Scene = scenes.Scene;
+const Scene = Scenes.Scene;
 const Vec2 = e.math.Vec2;
 const v2 = e.math.v2;
 
@@ -47,9 +47,6 @@ const mixed_at = series_at + series_n + 4;
 const mixed_shot = 8;
 const end_at = mixed_at + mixed_shot + 4;
 
-var pending: ?usize = null;
-var snaps: [seam_n][4][3]Vec2 = undefined;
-
 fn pathOf(buf: []u8, comptime name: []const u8, i: usize) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, dir ++ "skel2d_" ++ name ++ "_{d:0>2}.png", .{i}, 0) catch unreachable;
 }
@@ -60,71 +57,9 @@ fn platePath(s: Scene) [:0]const u8 {
     };
 }
 
-pub fn drive(frame: u32) ?u8 {
-    if (pending) |k| {
-        snaps[k] = scenes.seam_world;
-        pending = null;
-    }
-    if (frame < plates_at) {
-        if (frame == 0) {
-            scenes.setup(.hero);
-            scenes.setSpeed(1);
-        }
-        if (frame == hero_len - 4) gfx.requestScreenshot(dir ++ "skel2d_hero_walk.png");
-        return null;
-    }
-    if (frame < still_at) {
-        const k = (frame - plates_at) / plate_len;
-        const f = (frame - plates_at) % plate_len;
-        if (f == 0) scenes.setup(plate_order[k]);
-        if (f == 6) gfx.requestScreenshot(platePath(plate_order[k]));
-        return null;
-    }
-    if (frame < seam_at) {
-        const f = frame - still_at;
-        if (f == 0) scenes.setup(.still);
-        if (f >= still_first and f < still_first + still_n) {
-            var b: [96]u8 = undefined;
-            gfx.requestScreenshot(pathOf(&b, "still", f - still_first));
-        }
-        return null;
-    }
-    if (frame < series_at) {
-        const f = frame - seam_at;
-        if (f == 0) {
-            scenes.setup(.seam);
-            scenes.setSpeed(1);
-        }
-        if (f >= seam_first and (f - seam_first) % seam_every == 0 and (f - seam_first) / seam_every < seam_n) {
-            const k = (f - seam_first) / seam_every;
-            var b: [96]u8 = undefined;
-            gfx.requestScreenshot(pathOf(&b, "seam", k));
-            pending = k;
-        }
-        return null;
-    }
-    if (frame < mixed_at) {
-        const f = frame - series_at;
-        if (f == 0) scenes.setup(.hero);
-        if (f == series_turn) scenes.setSpeed(1);
-        if (f == series_stop) scenes.setSpeed(0);
-        if (f < series_n) {
-            var b: [96]u8 = undefined;
-            gfx.requestScreenshot(pathOf(&b, "series", f));
-        }
-        return null;
-    }
-    if (frame < end_at) {
-        const f = frame - mixed_at;
-        if (f == 0) scenes.setup(.mixed);
-        if (f == mixed_shot) gfx.requestScreenshot(dir ++ "skel2d_mixed.png");
-        return null;
-    }
-    return evaluate();
-}
-
 const Report = struct {
     failed: bool = false,
+    snaps: [seam_n][4][3]Vec2 = undefined,
 
     fn is(r: *Report, what: []const u8, ok: bool, comptime fmt: []const u8, args: anytype) void {
         log.result(ok, "skel2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
@@ -178,13 +113,13 @@ fn falloff(d: f32, range: f32) f32 {
 
 fn plateWant(nx: f32) f32 {
     const nz = @sqrt(1 - nx * nx);
-    const lx = scenes.plate_light.x;
-    const ly = scenes.plate_light.y;
-    const h = scenes.plate_height;
+    const lx = Scenes.plate_light.x;
+    const ly = Scenes.plate_light.y;
+    const h = Scenes.plate_height;
     const len = @sqrt(lx * lx + ly * ly + h * h);
     const facing = @max((nx * lx + nz * h) / len, 0);
     const d = std.math.hypot(lx, ly);
-    return scenes.plate_gray * (scenes.ambient + falloff(d, scenes.plate_range) * facing);
+    return Scenes.plate_gray * (Scenes.ambient + falloff(d, Scenes.plate_range) * facing);
 }
 
 fn blockStep(a: Shot, b: Shot) f32 {
@@ -206,17 +141,6 @@ fn blockStep(a: Shot, b: Shot) f32 {
 
 fn isBackground(c: [3]f32) bool {
     return c[1] > 0.8 and c[0] < 0.25 and c[2] < 0.25;
-}
-
-fn evaluate() u8 {
-    var r = Report{};
-    golden(&r);
-    plates(&r);
-    still(&r);
-    seams(&r);
-    series(&r);
-    mixed(&r);
-    return if (r.failed) 1 else 0;
 }
 
 fn golden(r: *Report) void {
@@ -284,8 +208,8 @@ fn seams(r: *Report) void {
         const sh = Shot.load(pathOf(&b, "seam", k)) orelse return r.is("seam", false, "no shot", .{});
         defer sh.deinit();
         for (0..4) |i| {
-            const pts = snaps[k][i];
-            moved = @max(moved, std.math.hypot(pts[1].x - snaps[0][i][1].x, pts[1].y - snaps[0][i][1].y));
+            const pts = r.snaps[k][i];
+            moved = @max(moved, std.math.hypot(pts[1].x - r.snaps[0][i][1].x, pts[1].y - r.snaps[0][i][1].y));
             for (0..2) |seg| {
                 var s: f32 = 0.2;
                 while (s <= 0.81) : (s += 0.1) {
@@ -352,3 +276,83 @@ fn mixed(r: *Report) void {
     }
     r.is("mixed: the character stands where its entity is", ink * 100 >= total * 15, "{d} of {d} samples differ from the background", .{ ink, total });
 }
+
+pub const Check = struct {
+    scenes: *Scenes,
+    report: Report = .{},
+    pending: ?usize = null,
+
+    pub fn drive(c: *Check, frame: u32) ?u8 {
+        if (c.pending) |k| {
+            c.report.snaps[k] = c.scenes.seam_world;
+            c.pending = null;
+        }
+        if (frame < plates_at) {
+            if (frame == 0) {
+                c.scenes.setup(.hero);
+                c.scenes.setSpeed(1);
+            }
+            if (frame == hero_len - 4) gfx.requestScreenshot(dir ++ "skel2d_hero_walk.png");
+            return null;
+        }
+        if (frame < still_at) {
+            const k = (frame - plates_at) / plate_len;
+            const f = (frame - plates_at) % plate_len;
+            if (f == 0) c.scenes.setup(plate_order[k]);
+            if (f == 6) gfx.requestScreenshot(platePath(plate_order[k]));
+            return null;
+        }
+        if (frame < seam_at) {
+            const f = frame - still_at;
+            if (f == 0) c.scenes.setup(.still);
+            if (f >= still_first and f < still_first + still_n) {
+                var b: [96]u8 = undefined;
+                gfx.requestScreenshot(pathOf(&b, "still", f - still_first));
+            }
+            return null;
+        }
+        if (frame < series_at) {
+            const f = frame - seam_at;
+            if (f == 0) {
+                c.scenes.setup(.seam);
+                c.scenes.setSpeed(1);
+            }
+            if (f >= seam_first and (f - seam_first) % seam_every == 0 and (f - seam_first) / seam_every < seam_n) {
+                const k = (f - seam_first) / seam_every;
+                var b: [96]u8 = undefined;
+                gfx.requestScreenshot(pathOf(&b, "seam", k));
+                c.pending = k;
+            }
+            return null;
+        }
+        if (frame < mixed_at) {
+            const f = frame - series_at;
+            if (f == 0) c.scenes.setup(.hero);
+            if (f == series_turn) c.scenes.setSpeed(1);
+            if (f == series_stop) c.scenes.setSpeed(0);
+            if (f < series_n) {
+                var b: [96]u8 = undefined;
+                gfx.requestScreenshot(pathOf(&b, "series", f));
+            }
+            return null;
+        }
+        if (frame < end_at) {
+            const f = frame - mixed_at;
+            if (f == 0) c.scenes.setup(.mixed);
+            if (f == mixed_shot) gfx.requestScreenshot(dir ++ "skel2d_mixed.png");
+            return null;
+        }
+        return c.evaluate();
+    }
+
+    fn evaluate(c: *Check) u8 {
+        const r = &c.report;
+        golden(r);
+        plates(r);
+        still(r);
+        seams(r);
+        series(r);
+        mixed(r);
+        return if (r.failed) 1 else 0;
+    }
+};

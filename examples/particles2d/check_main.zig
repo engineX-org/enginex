@@ -4,11 +4,8 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
-
-var frame: u32 = 0;
-var check_state: check.Check = .{};
 
 const Game = struct {
     pub const Flags = struct {
@@ -19,6 +16,9 @@ const Game = struct {
     };
 
     check: bool,
+    frame: u32,
+    scenes: Scenes,
+    check_state: check.Check,
 
     pub fn graphName(ctx: *e.app.Ctx, flags: Flags) []const u8 {
         return if (ctx.flags.bench != null and !flags.check) "plain.zon" else "particles2d.zon";
@@ -37,32 +37,29 @@ const Game = struct {
             log.err("particles2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
-        g.* = .{ .check = flags.check };
-        scenes.bench_amount = flags.amount;
-        scenes.bench_additive = flags.additive;
-        check_state.repeat = flags.repeat;
-        try scenes.init();
+        g.* = .{ .check = flags.check, .frame = 0, .scenes = undefined, .check_state = .{ .scenes = &g.scenes, .repeat = flags.repeat } };
+        try g.scenes.init(.{ .bench_amount = flags.amount, .bench_additive = flags.additive });
     }
 
-    pub fn deinit(_: *Game) void {
-        scenes.deinit();
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
-    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
-        scenes.tick(dt);
+    pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
+        g.scenes.tick(dt);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        defer frame += 1;
+        defer g.frame += 1;
         if (g.check) {
-            if (check_state.drive(frame)) |code| {
+            if (g.check_state.drive(g.frame)) |code| {
                 ctx.quit(code);
                 return;
             }
-            scenes.record(check_state.eye);
+            g.scenes.record(g.check_state.eye);
         } else {
-            if (frame == 0) scenes.setup(.bench);
-            scenes.record(e.math.v2(0, 0));
+            if (g.frame == 0) g.scenes.setup(.bench);
+            g.scenes.record(e.math.v2(0, 0));
         }
     }
 };

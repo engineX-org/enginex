@@ -11,7 +11,6 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
 
@@ -21,45 +20,6 @@ const added_png = dir ++ "mesh2d_aa_added.png";
 const fxaa_png = dir ++ "mesh2d_aa_fxaa.png";
 const smaa_png = dir ++ "mesh2d_aa_smaa.png";
 const off_png = dir ++ "mesh2d_aa_off.png";
-
-var failed = false;
-
-/// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-pub fn drive(frame: u32) ?u8 {
-    switch (frame) {
-        0 => scenes.setup(.aa_add),
-        8 => gfx.requestScreenshot(before_png),
-        12 => add(),
-        20 => gfx.requestScreenshot(added_png),
-        24 => set(.fxaa),
-        32 => gfx.requestScreenshot(fxaa_png),
-        36 => set(.{ .smaa = .high }),
-        44 => gfx.requestScreenshot(smaa_png),
-        48 => set(.none),
-        56 => gfx.requestScreenshot(off_png),
-        62 => return evaluate(),
-        else => {},
-    }
-    return null;
-}
-
-fn fail(comptime fmt: []const u8, args: anytype) void {
-    log.err("mesh2d: aa-add FAIL " ++ fmt ++ "\n", args);
-    failed = true;
-}
-
-fn add() void {
-    for ([_]gfx.QualityFeature{ .fxaa, .smaa }) |f| gfx.addToGraph(f) catch |err| {
-        const why = if (gfx.graphHost()) |h| h.diag.message() else "";
-        return fail("addToGraph(.{s}): {s}: {s}", .{ @tagName(f), @errorName(err), why });
-    };
-    if (gfx.antialiasing() != .fxaa) fail("addToGraph(.fxaa) did not switch FXAA on", .{});
-    set(.none);
-}
-
-fn set(mode: gfx.Antialiasing) void {
-    gfx.setAntialiasing(mode) catch |err| fail("setAntialiasing: {s}", .{@errorName(err)});
-}
 
 fn differing(a: gfx.Rgba, b: gfx.Rgba) struct { n: usize, max: u8 } {
     var n: usize = 0;
@@ -115,38 +75,78 @@ fn edgeShare(base: gfx.Rgba, img: gfx.Rgba) EdgeShare {
     return out;
 }
 
-fn read(path: [:0]const u8) ?gfx.Rgba {
-    return gfx.readImageFile(path) orelse {
-        fail("cannot read {s} (a screenshot needs Metal, or a GL build)", .{path});
-        return null;
-    };
-}
+pub const Check = struct {
+    failed: bool = false,
 
-fn evaluate() u8 {
-    const before = read(before_png) orelse return 1;
-    defer before.deinit();
-    const added = read(added_png) orelse return 1;
-    defer added.deinit();
-    const fxaa = read(fxaa_png) orelse return 1;
-    defer fxaa.deinit();
-    const smaa = read(smaa_png) orelse return 1;
-    defer smaa.deinit();
-    const off = read(off_png) orelse return 1;
-    defer off.deinit();
-    for ([_]gfx.Rgba{ added, fxaa, smaa, off }) |s| if (s.w != before.w or s.h != before.h) {
-        fail("the shots differ in size", .{});
-        return 1;
-    };
-    const a = differing(before, added);
-    const o = differing(before, off);
-    const f = edgeShare(before, fxaa);
-    const s = edgeShare(before, smaa);
-    log.debug("mesh2d: aa-add {d} hard edge pixels; pixels that differ from the first shot: after adding {d} (largest step {d}), both off again {d}; edge pixels changed with FXAA on {d} ({d:.2}), with SMAA on {d} ({d:.2})\n", .{ f.edges, a.n, a.max, o.n, f.changed, f.share(), s.changed, s.share() });
-    if (a.n != 0) fail("adding the passes changed {d} pixels, wanted none", .{a.n});
-    if (f.edges < 2000) fail("only {d} hard edge pixels in the first shot, wanted at least 2000", .{f.edges});
-    if (f.share() < min_share) fail("FXAA on changed {d:.2} of the edge pixels, wanted at least {d:.2}", .{ f.share(), min_share });
-    if (s.share() < min_share) fail("SMAA on changed {d:.2} of the edge pixels, wanted at least {d:.2}", .{ s.share(), min_share });
-    if (o.n != 0) fail("switching both off again left {d} pixels different from the first shot, wanted none", .{o.n});
-    log.result(!(failed), "mesh2d: aa-add {s}\n", .{if (failed) "FAILED" else "all ok"});
-    return if (failed) 1 else 0;
-}
+    /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
+    pub fn drive(c: *Check, frame: u32) ?u8 {
+        switch (frame) {
+            8 => gfx.requestScreenshot(before_png),
+            12 => c.add(),
+            20 => gfx.requestScreenshot(added_png),
+            24 => c.set(.fxaa),
+            32 => gfx.requestScreenshot(fxaa_png),
+            36 => c.set(.{ .smaa = .high }),
+            44 => gfx.requestScreenshot(smaa_png),
+            48 => c.set(.none),
+            56 => gfx.requestScreenshot(off_png),
+            62 => return c.evaluate(),
+            else => {},
+        }
+        return null;
+    }
+
+    fn fail(c: *Check, comptime fmt: []const u8, args: anytype) void {
+        log.err("mesh2d: aa-add FAIL " ++ fmt ++ "\n", args);
+        c.failed = true;
+    }
+
+    fn add(c: *Check) void {
+        for ([_]gfx.QualityFeature{ .fxaa, .smaa }) |f| gfx.addToGraph(f) catch |err| {
+            const why = if (gfx.graphHost()) |h| h.diag.message() else "";
+            return c.fail("addToGraph(.{s}): {s}: {s}", .{ @tagName(f), @errorName(err), why });
+        };
+        if (gfx.antialiasing() != .fxaa) c.fail("addToGraph(.fxaa) did not switch FXAA on", .{});
+        c.set(.none);
+    }
+
+    fn set(c: *Check, mode: gfx.Antialiasing) void {
+        gfx.setAntialiasing(mode) catch |err| c.fail("setAntialiasing: {s}", .{@errorName(err)});
+    }
+
+    fn read(c: *Check, path: [:0]const u8) ?gfx.Rgba {
+        return gfx.readImageFile(path) orelse {
+            c.fail("cannot read {s} (a screenshot needs Metal, or a GL build)", .{path});
+            return null;
+        };
+    }
+
+    fn evaluate(c: *Check) u8 {
+        const before = c.read(before_png) orelse return 1;
+        defer before.deinit();
+        const added = c.read(added_png) orelse return 1;
+        defer added.deinit();
+        const fxaa = c.read(fxaa_png) orelse return 1;
+        defer fxaa.deinit();
+        const smaa = c.read(smaa_png) orelse return 1;
+        defer smaa.deinit();
+        const off = c.read(off_png) orelse return 1;
+        defer off.deinit();
+        for ([_]gfx.Rgba{ added, fxaa, smaa, off }) |s| if (s.w != before.w or s.h != before.h) {
+            c.fail("the shots differ in size", .{});
+            return 1;
+        };
+        const a = differing(before, added);
+        const o = differing(before, off);
+        const f = edgeShare(before, fxaa);
+        const s = edgeShare(before, smaa);
+        log.debug("mesh2d: aa-add {d} hard edge pixels; pixels that differ from the first shot: after adding {d} (largest step {d}), both off again {d}; edge pixels changed with FXAA on {d} ({d:.2}), with SMAA on {d} ({d:.2})\n", .{ f.edges, a.n, a.max, o.n, f.changed, f.share(), s.changed, s.share() });
+        if (a.n != 0) c.fail("adding the passes changed {d} pixels, wanted none", .{a.n});
+        if (f.edges < 2000) c.fail("only {d} hard edge pixels in the first shot, wanted at least 2000", .{f.edges});
+        if (f.share() < min_share) c.fail("FXAA on changed {d:.2} of the edge pixels, wanted at least {d:.2}", .{ f.share(), min_share });
+        if (s.share() < min_share) c.fail("SMAA on changed {d:.2} of the edge pixels, wanted at least {d:.2}", .{ s.share(), min_share });
+        if (o.n != 0) c.fail("switching both off again left {d} pixels different from the first shot, wanted none", .{o.n});
+        log.result(!(c.failed), "mesh2d: aa-add {s}\n", .{if (c.failed) "FAILED" else "all ok"});
+        return if (c.failed) 1 else 0;
+    }
+};

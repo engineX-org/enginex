@@ -18,10 +18,10 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
-const Scene = scenes.Scene;
+const Scene = Scenes.Scene;
 const Vec2 = e.math.Vec2;
 
 const dir = "zig-out/";
@@ -45,25 +45,29 @@ fn seriesPath(buf: []u8, i: usize) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, dir ++ "lights2d_series_{d:0>2}.png", .{i}, 0) catch unreachable;
 }
 
-/// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-pub fn drive(frame: u32) ?u8 {
-    if (frame < series_start) {
-        const k = frame / per_scene;
-        const f = frame % per_scene;
-        if (f == 0) scenes.setup(order[k], .{});
-        if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
-        return null;
+pub const Check = struct {
+    scenes: *Scenes,
+
+    /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
+    pub fn drive(c: *Check, frame: u32) ?u8 {
+        if (frame < series_start) {
+            const k = frame / per_scene;
+            const f = frame % per_scene;
+            if (f == 0) c.scenes.setup(order[k], .{});
+            if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
+            return null;
+        }
+        const i = frame - series_start;
+        if (i == 0) c.scenes.setup(.series, .{});
+        if (i < series_n) {
+            var b: [96]u8 = undefined;
+            gfx.requestScreenshot(seriesPath(&b, i));
+            return null;
+        }
+        if (i < series_n + 4) return null;
+        return evaluate();
     }
-    const i = frame - series_start;
-    if (i == 0) scenes.setup(.series, .{});
-    if (i < series_n) {
-        var b: [96]u8 = undefined;
-        gfx.requestScreenshot(seriesPath(&b, i));
-        return null;
-    }
-    if (i < series_n + 4) return null;
-    return evaluate();
-}
+};
 
 /// The frame number the series animation is at.
 pub fn seriesFrame(frame: u32) u32 {
@@ -143,7 +147,7 @@ const Report = struct {
 };
 
 fn floor(light: f32) f32 {
-    return scenes.floor_gray * (scenes.ambient + light);
+    return Scenes.floor_gray * (Scenes.ambient + light);
 }
 
 fn falloff(d: f32, range: f32, power: f32) f32 {
@@ -213,23 +217,23 @@ const max_block_step: f32 = 16;
 
 fn evaluate() u8 {
     var r = Report{};
-    const gray = scenes.floor_gray;
+    const gray = Scenes.floor_gray;
     // falloff
     if (Shot.load(scenePath(.falloff))) |s| {
         defer s.deinit();
         inline for (.{ 0, 100, 200, 280, 400 }) |d| {
             var nm: [48]u8 = undefined;
             const name = std.fmt.bufPrint(&nm, "falloff at {d} px", .{d}) catch "falloff";
-            const got = s.at(.{ .x = scenes.falloff_light.x + d, .y = scenes.falloff_light.y })[0];
-            r.near(name, got, floor(falloff(d, scenes.falloff_range, scenes.falloff_energy)), tol);
+            const got = s.at(.{ .x = Scenes.falloff_light.x + d, .y = Scenes.falloff_light.y })[0];
+            r.near(name, got, floor(falloff(d, Scenes.falloff_range, Scenes.falloff_energy)), tol);
         }
     } else r.failed = true;
 
     // a hard shadow
     if (Shot.load(scenePath(.shadow))) |s| {
         defer s.deinit();
-        const l = scenes.shadow_light;
-        const range = scenes.shadow_range;
+        const l = Scenes.shadow_light;
+        const range = Scenes.shadow_range;
         const lit1 = Vec2{ .x = -150, .y = 100 };
         const lit2 = Vec2{ .x = 150, .y = -150 };
         r.near("shadow: behind the wall", s.at(.{ .x = 150, .y = 100 })[0], floor(0), tol);
@@ -237,7 +241,7 @@ fn evaluate() u8 {
         r.near("shadow: beside the wall", s.at(lit1)[0], floor(falloff(std.math.hypot(lit1.x - l.x, lit1.y - l.y), range, 1)), tol);
         r.near("shadow: between the light and the wall", s.at(lit2)[0], floor(falloff(std.math.hypot(lit2.x - l.x, lit2.y - l.y), range, 1)), tol);
         var mid: f32 = 0;
-        if (edgeWidth(s, scenes.shadow_line_y, .{ -72, -48 }, .{ 48, 72 }, -90, 90, &mid)) |w| {
+        if (edgeWidth(s, Scenes.shadow_line_y, .{ -72, -48 }, .{ 48, 72 }, -90, 90, &mid)) |w| {
             r.range("shadow: hard edge, width from 90 % to 10 % (px)", w, 0, 3);
             r.range("shadow: hard edge, position (px)", mid, -2.5, 2.5);
         } else {
@@ -248,14 +252,14 @@ fn evaluate() u8 {
 
     // soft shadows: the penumbra of a point light widens with its size
     var widths: [2]f32 = .{ 0, 0 };
-    inline for (.{ .{ Scene.soft_small, scenes.soft_small_size }, .{ Scene.soft_big, scenes.soft_big_size } }, 0..) |c, k| {
+    inline for (.{ .{ Scene.soft_small, Scenes.soft_small_size }, .{ Scene.soft_big, Scenes.soft_big_size } }, 0..) |c, k| {
         if (Shot.load(scenePath(c[0]))) |s| {
             defer s.deinit();
-            const dr: f32 = scenes.shadow_line_y - scenes.shadow_light.y;
-            const db: f32 = -100 - scenes.shadow_light.y;
+            const dr: f32 = Scenes.shadow_line_y - Scenes.shadow_light.y;
+            const db: f32 = -100 - Scenes.shadow_light.y;
             const want = 1.6 * c[1] * (dr - db) / db;
             var mid: f32 = 0;
-            if (edgeWidth(s, scenes.shadow_line_y, .{ -72, -48 }, .{ 48, 72 }, -90, 90, &mid)) |w| {
+            if (edgeWidth(s, Scenes.shadow_line_y, .{ -72, -48 }, .{ 48, 72 }, -90, 90, &mid)) |w| {
                 widths[k] = w;
                 var nm: [64]u8 = undefined;
                 r.near(std.fmt.bufPrint(&nm, "soft: penumbra of a light of size {d} (px)", .{c[1]}) catch "soft", w, want, want * 0.25 + 1.5);
@@ -270,15 +274,15 @@ fn evaluate() u8 {
 
     // a directional light: the penumbra grows with the angle
     var dwidths: [2]f32 = .{ 0, 0 };
-    inline for (.{ .{ Scene.dir_small, scenes.dir_small_size }, .{ Scene.dir_big, scenes.dir_big_size } }, 0..) |c, k| {
+    inline for (.{ .{ Scene.dir_small, Scenes.dir_small_size }, .{ Scene.dir_big, Scenes.dir_big_size } }, 0..) |c, k| {
         if (Shot.load(scenePath(c[0]))) |s| {
             defer s.deinit();
-            const lit = gray * (scenes.ambient + scenes.dir_energy);
-            r.near("directional: lit", s.at(.{ .x = -100, .y = scenes.dir_line_y })[0], lit, tol);
-            r.near("directional: behind the block", s.at(.{ .x = 100, .y = scenes.dir_line_y })[0], floor(0), tol);
-            const want = 1.6 * @tan(c[1] * std.math.pi / 180.0) * (scenes.dir_line_y - (-150));
+            const lit = gray * (Scenes.ambient + Scenes.dir_energy);
+            r.near("directional: lit", s.at(.{ .x = -100, .y = Scenes.dir_line_y })[0], lit, tol);
+            r.near("directional: behind the block", s.at(.{ .x = 100, .y = Scenes.dir_line_y })[0], floor(0), tol);
+            const want = 1.6 * @tan(c[1] * std.math.pi / 180.0) * (Scenes.dir_line_y - (-150));
             var mid: f32 = 0;
-            if (edgeWidth(s, scenes.dir_line_y, .{ -60, -35 }, .{ 35, 60 }, -80, 80, &mid)) |w| {
+            if (edgeWidth(s, Scenes.dir_line_y, .{ -60, -35 }, .{ 35, 60 }, -80, 80, &mid)) |w| {
                 dwidths[k] = w;
                 var nm: [64]u8 = undefined;
                 r.near(std.fmt.bufPrint(&nm, "directional: penumbra of {d} degrees (px)", .{c[1]}) catch "dir", w, want, want * 0.25 + 1.5);
@@ -294,20 +298,20 @@ fn evaluate() u8 {
     // a normal map
     if (Shot.load(scenePath(.normal))) |s| {
         defer s.deinit();
-        const lp = scenes.normal_light;
-        const flat = Vec2{ .x = scenes.flat_center.x, .y = scenes.flat_center.y };
+        const lp = Scenes.normal_light;
+        const flat = Vec2{ .x = Scenes.flat_center.x, .y = Scenes.flat_center.y };
         const d_flat = std.math.hypot(flat.x - lp.x, flat.y - lp.y);
-        r.near("normal: a sprite without a normal map", s.at(flat)[0], scenes.sprite_gray * (scenes.ambient + falloff(d_flat, scenes.normal_range, scenes.normal_energy)), tol);
+        r.near("normal: a sprite without a normal map", s.at(flat)[0], Scenes.sprite_gray * (Scenes.ambient + falloff(d_flat, Scenes.normal_range, Scenes.normal_energy)), tol);
         var right_v: f32 = 0;
         var left_v: f32 = 0;
         inline for (.{ 50, -50 }) |off| {
-            const p = Vec2{ .x = scenes.dome_center.x + off, .y = scenes.dome_center.y };
-            const dx: f32 = off / scenes.dome_radius;
+            const p = Vec2{ .x = Scenes.dome_center.x + off, .y = Scenes.dome_center.y };
+            const dx: f32 = off / Scenes.dome_radius;
             const n = normalize3(.{ dx, 0, @sqrt(1 - dx * dx) });
-            const l = normalize3(.{ lp.x - p.x, lp.y - p.y, scenes.normal_height });
+            const l = normalize3(.{ lp.x - p.x, lp.y - p.y, Scenes.normal_height });
             const facing = @max(n[0] * l[0] + n[1] * l[1] + n[2] * l[2], 0);
             const d = std.math.hypot(p.x - lp.x, p.y - lp.y);
-            const want = scenes.sprite_gray * (scenes.ambient + falloff(d, scenes.normal_range, scenes.normal_energy) * facing);
+            const want = Scenes.sprite_gray * (Scenes.ambient + falloff(d, Scenes.normal_range, Scenes.normal_energy) * facing);
             const got = s.at(p)[0];
             if (off > 0) right_v = got else left_v = got;
             var nm: [64]u8 = undefined;
@@ -319,14 +323,14 @@ fn evaluate() u8 {
     // light masks
     if (Shot.load(scenePath(.masks))) |s| {
         defer s.deinit();
-        const a = s.at(scenes.mask_a);
-        const b = s.at(scenes.mask_b);
-        const c = s.at(scenes.mask_c);
-        const g = scenes.sprite_gray;
-        const amb = g * scenes.ambient;
-        const near_l = g * (scenes.ambient + falloff(170, scenes.mask_range, 1));
-        const far_d = std.math.hypot(scenes.mask_c.x - scenes.mask_light_a.x, scenes.mask_c.y - scenes.mask_light_a.y);
-        const both = g * (scenes.ambient + falloff(far_d, scenes.mask_range, 1));
+        const a = s.at(Scenes.mask_a);
+        const b = s.at(Scenes.mask_b);
+        const c = s.at(Scenes.mask_c);
+        const g = Scenes.sprite_gray;
+        const amb = g * Scenes.ambient;
+        const near_l = g * (Scenes.ambient + falloff(170, Scenes.mask_range, 1));
+        const far_d = std.math.hypot(Scenes.mask_c.x - Scenes.mask_light_a.x, Scenes.mask_c.y - Scenes.mask_light_a.y);
+        const both = g * (Scenes.ambient + falloff(far_d, Scenes.mask_range, 1));
         r.near("masks: sprite 1, red from the light of mask 1", a[0], near_l, tol);
         r.near("masks: sprite 1, no green from the light of mask 2", a[1], amb, tol);
         r.near("masks: sprite 2, no red from the light of mask 1", b[0], amb, tol);

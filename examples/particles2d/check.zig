@@ -17,7 +17,7 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
 const p2d = e.particles2d;
@@ -25,7 +25,7 @@ const m = e.math;
 const Vec2 = m.Vec2;
 const v2 = m.v2;
 const alloc = e.fileio.alloc;
-const Scene = scenes.Scene;
+const Scene = Scenes.Scene;
 
 const dir = "zig-out/";
 const burst_png = dir ++ "p2d_burst.png";
@@ -74,6 +74,7 @@ const Shot = struct {
 };
 
 pub const Check = struct {
+    scenes: *Scenes,
     repeat: bool = false,
     eye: Vec2 = .{},
     failed: bool = false,
@@ -107,34 +108,28 @@ pub const Check = struct {
 
     /// Asks for a shot of this frame when the first emitter has taken `steps` steps, and keeps what the picture must show.
     fn takeShot(self: *Check, s: *Shot, ent: e.ecs.Entity, steps: u32, path: []const u8, pos: Vec2) void {
-        _ = self;
         const info = p2d.info(ent) orelse return;
         if (info.steps != steps or s.taken) return;
         gfx.requestScreenshot(path);
         s.taken = true;
-        s.eye = scenesEye();
+        s.eye = self.eye;
         s.steps = steps;
-        s.comp = scenes.comp(ent).*;
+        s.comp = self.scenes.comp(ent).*;
         s.index = ent.index;
         s.pos = pos;
         s.bounds = info.bounds;
-        s.state = p2d.replay(alloc, s.comp, p2d.saltOf(&scenes.world, ent), p2d.xfOf(.{ .pos = pos }), steps, scenes.tick_dt) catch null;
-    }
-
-    fn scenesEye() Vec2 {
-        return eye_now;
+        s.state = p2d.replay(alloc, s.comp, p2d.saltOf(&self.scenes.world, ent), p2d.xfOf(.{ .pos = pos }), steps, self.scenes.tick_dt) catch null;
     }
 
     /// Call once per rendered frame before it is recorded. Returns the exit code when the check is over.
     pub fn drive(self: *Check, frame: u32) ?u8 {
         _ = frame;
-        eye_now = self.eye;
         self.last_drawn = p2d.drawn;
         self.last_culled = gfx.cull_stats.culled;
         if (!self.started) {
             self.started = true;
             for (&self.serie, [_][]const u8{ "start", "steady", "move", "stop" }) |*s, n| s.* = .{ .name = n };
-            scenes.setup(.burst);
+            self.scenes.setup(.burst);
         }
         self.pk += 1;
         if (self.pk > 900) {
@@ -143,74 +138,72 @@ pub const Check = struct {
         }
         switch (self.phase) {
             .burst => {
-                const ent = scenes.emitters()[0];
-                self.takeShot(&self.burst, ent, scenes.burst_steps, if (self.repeat) burst_repeat_png else burst_png, scenes.burst_pos);
-                if (self.burst.taken and self.pk > scenes.burst_steps + 4) {
+                const ent = self.scenes.emitters()[0];
+                self.takeShot(&self.burst, ent, Scenes.burst_steps, if (self.repeat) burst_repeat_png else burst_png, Scenes.burst_pos);
+                if (self.burst.taken and self.pk > Scenes.burst_steps + 4) {
                     if (self.repeat) return self.evaluateRepeat();
-                    scenes.setup(.burst);
+                    self.scenes.setup(.burst);
                     self.go(.burst_gone);
                 }
             },
             .burst_gone => {
-                const ent = scenes.emitters()[0];
-                self.takeShot(&self.gone, ent, scenes.burst_gone_steps, burst_gone_png, scenes.burst_pos);
-                if (self.gone.taken and self.pk > scenes.burst_gone_steps + 4) {
-                    scenes.setup(.sheet);
+                const ent = self.scenes.emitters()[0];
+                self.takeShot(&self.gone, ent, Scenes.burst_gone_steps, burst_gone_png, Scenes.burst_pos);
+                if (self.gone.taken and self.pk > Scenes.burst_gone_steps + 4) {
+                    self.scenes.setup(.sheet);
                     self.go(.sheet);
                 }
             },
             .sheet => {
-                const ent = scenes.emitters()[0];
-                for (&self.sheet, scenes.sheet_steps, sheet_pngs) |*s, steps, path| self.takeShot(s, ent, steps, path, v2(0, 0));
-                if (self.sheet[3].taken and self.pk > scenes.sheet_steps[3] + 4) {
-                    scenes.setup(.blend);
+                const ent = self.scenes.emitters()[0];
+                for (&self.sheet, Scenes.sheet_steps, sheet_pngs) |*s, steps, path| self.takeShot(s, ent, steps, path, v2(0, 0));
+                if (self.sheet[3].taken and self.pk > Scenes.sheet_steps[3] + 4) {
+                    self.scenes.setup(.blend);
                     self.go(.blend);
                 }
             },
             .blend => {
                 if (self.pk == 10) gfx.requestScreenshot(blend_png);
                 if (self.pk == 16) {
-                    scenes.setup(.cull);
+                    self.scenes.setup(.cull);
                     self.go(.cull_near);
                 }
             },
             .cull_near => {
-                const ent = scenes.emitters()[0];
-                self.takeShot(&self.cull_near, ent, scenes.burst_steps, cull_near_png, scenes.burst_pos);
+                const ent = self.scenes.emitters()[0];
+                self.takeShot(&self.cull_near, ent, Scenes.burst_steps, cull_near_png, Scenes.burst_pos);
                 if (self.cull_near.taken and self.cull_near.drawn == 0) {
                     self.cull_near.drawn = self.last_drawn;
                     self.cull_near.culled = self.last_culled;
                 }
-                if (self.cull_near.taken and self.pk > scenes.burst_steps + 2) {
-                    self.eye = scenes.cull_far;
-                    eye_now = self.eye;
+                if (self.cull_near.taken and self.pk > Scenes.burst_steps + 2) {
+                    self.eye = Scenes.cull_far;
                     self.go(.cull_far);
                 }
             },
             .cull_far => {
-                const ent = scenes.emitters()[1];
-                self.takeShot(&self.cull_far, ent, cull_far_steps, cull_far_png, scenes.cull_far);
+                const ent = self.scenes.emitters()[1];
+                self.takeShot(&self.cull_far, ent, cull_far_steps, cull_far_png, Scenes.cull_far);
                 if (self.cull_far.taken and self.cull_far.drawn == 0) {
                     self.cull_far.drawn = self.last_drawn;
                     self.cull_far.culled = self.last_culled;
                 }
                 if (self.cull_far.taken and self.pk > 40) {
                     self.eye = .{};
-                    eye_now = self.eye;
-                    scenes.setup(.lit);
+                    self.scenes.setup(.lit);
                     self.go(.lit);
                 }
             },
             .lit => {
                 if (self.pk == 10) gfx.requestScreenshot(lit_png);
                 if (self.pk == 16) {
-                    scenes.setup(.fountain);
+                    self.scenes.setup(.fountain);
                     self.go(.series_start);
                 }
             },
             .series_start => {
                 const s = &self.serie[0];
-                if (self.pk == 1) scenes.comp(scenes.emitters()[0]).emitting = true;
+                if (self.pk == 1) self.scenes.comp(self.scenes.emitters()[0]).emitting = true;
                 self.sample(s);
                 if (done(s)) self.go(.series_steady_wait);
             },
@@ -223,13 +216,13 @@ pub const Check = struct {
             .series_move => {
                 const s = &self.serie[2];
                 const x = 3.0 * @as(f32, @floatFromInt(@min(self.pk, series_frames + 4)));
-                scenes.moveTo(scenes.emitters()[0], v2(scenes.fountain_pos.x + x, scenes.fountain_pos.y));
+                self.scenes.moveTo(self.scenes.emitters()[0], v2(Scenes.fountain_pos.x + x, Scenes.fountain_pos.y));
                 self.sample(s);
                 if (done(s)) self.go(.series_stop);
             },
             .series_stop => {
                 const s = &self.serie[3];
-                if (self.pk == 1) scenes.comp(scenes.emitters()[0]).emitting = false;
+                if (self.pk == 1) self.scenes.comp(self.scenes.emitters()[0]).emitting = false;
                 self.sample(s);
                 if (done(s)) self.go(.evaluate);
             },
@@ -242,7 +235,7 @@ pub const Check = struct {
     fn sample(self: *Check, s: *Series) void {
         const call = s.calls;
         s.calls += 1;
-        const info = p2d.info(scenes.emitters()[0]);
+        const info = p2d.info(self.scenes.emitters()[0]);
         if (call < series_frames) {
             gfx.requestScreenshot(series_names[call % 3]);
             self.ser_bounds[call % 3] = if (info) |i| i.bounds else .{};
@@ -390,7 +383,7 @@ pub const Check = struct {
             defer img.deinit();
             const st = s.state orelse return self.fail("no reference for the sheet", .{});
             const c = s.comp;
-            const nf: f32 = @floatFromInt(scenes.sheet_cols * scenes.sheet_rows);
+            const nf: f32 = @floatFromInt(Scenes.sheet_cols * Scenes.sheet_rows);
             for (0..c.amount) |i| {
                 if (st.a[i][3] < 0) continue;
                 const age = st.a[i][3];
@@ -409,7 +402,7 @@ pub const Check = struct {
                 }
                 const px = toPixel(img, s.eye, st.a[i][0], st.a[i][1]);
                 const got = meanColor(img, px[0], px[1]);
-                const want = scenes.sheet_colors[frame];
+                const want = Scenes.sheet_colors[frame];
                 var bad = false;
                 for (0..3) |ch| {
                     if (@abs(@as(i32, @intFromFloat(got[ch])) - @as(i32, want[ch])) > 4) bad = true;
@@ -437,7 +430,7 @@ pub const Check = struct {
                 return meanColor(i, toPixel(i, .{}, x, y)[0], toPixel(i, .{}, x, y)[1]);
             }
         }.px;
-        const floor_b: f32 = 255 * scenes.floor_color.b;
+        const floor_b: f32 = 255 * Scenes.floor_color.b;
         const cases = [_]struct { name: []const u8, x: f32, y: f32, want: [3]f32 }{
             .{ .name = "alpha over the floor", .x = -320, .y = 0, .want = .{ 127.5, 0, 0.5 * floor_b } },
             .{ .name = "additive over the floor", .x = 0, .y = 0, .want = .{ 127.5, 0, floor_b } },
@@ -473,9 +466,9 @@ pub const Check = struct {
     fn evalLit(self: *Check) void {
         const img = gfx.readImageFile(lit_png) orelse return self.unreadable(lit_png);
         defer img.deinit();
-        const lit_c = meanColor(img, toPixel(img, .{}, scenes.lit_pos.x, scenes.lit_pos.y)[0], toPixel(img, .{}, scenes.lit_pos.x, scenes.lit_pos.y)[1]);
-        const unlit_c = meanColor(img, toPixel(img, .{}, scenes.unlit_pos.x, scenes.unlit_pos.y)[0], toPixel(img, .{}, scenes.unlit_pos.x, scenes.unlit_pos.y)[1]);
-        const want_unlit = 255 * scenes.lit_ambient;
+        const lit_c = meanColor(img, toPixel(img, .{}, Scenes.lit_pos.x, Scenes.lit_pos.y)[0], toPixel(img, .{}, Scenes.lit_pos.x, Scenes.lit_pos.y)[1]);
+        const unlit_c = meanColor(img, toPixel(img, .{}, Scenes.unlit_pos.x, Scenes.unlit_pos.y)[0], toPixel(img, .{}, Scenes.unlit_pos.x, Scenes.unlit_pos.y)[1]);
+        const want_unlit = 255 * Scenes.lit_ambient;
         self.ok("unlit emitter", @abs(unlit_c[0] - want_unlit) <= 6, "the unlit emitter shows the ambient light only: {d:.0}, expected {d:.0}", .{ unlit_c[0], want_unlit });
         self.ok("lit emitter", lit_c[0] > unlit_c[0] * 1.5 and lit_c[0] > 100, "the lit emitter takes the light of the scene: {d:.0}, the unlit {d:.0}", .{ lit_c[0], unlit_c[0] });
     }
@@ -510,8 +503,6 @@ pub const Check = struct {
         if (!self.failed) log.debug("particles2d: series ok\n", .{});
     }
 };
-
-var eye_now: Vec2 = .{};
 
 // ---------------------------------------------------------------------------------- picture helpers
 

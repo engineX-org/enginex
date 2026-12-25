@@ -9,10 +9,10 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
-const Scene = scenes.Scene;
+const Scene = Scenes.Scene;
 
 const dir = "zig-out/";
 const per_variant = 14;
@@ -24,34 +24,6 @@ fn variantPath(s: Scene, cull: bool) [:0]const u8 {
     return switch (s) {
         inline else => |t| if (cull) dir ++ "culling2d_" ++ @tagName(t) ++ "_on.png" else dir ++ "culling2d_" ++ @tagName(t) ++ "_off.png",
     };
-}
-
-var stats_on: [order.len]gfx.CullStats = @splat(.{});
-var stats_off: [order.len]gfx.CullStats = @splat(.{});
-
-pub const Step = struct {
-    /// The frame to record: the same for the culled and the unculled run of a scene.
-    frame: u32,
-    done: ?u8 = null,
-};
-
-/// Called once per frame before the frame is recorded.
-pub fn drive(frame: u32) Step {
-    const variants = order.len * 2;
-    if (frame >= variants * per_variant + 4) return .{ .frame = 0, .done = evaluate() };
-    if (frame >= variants * per_variant) return .{ .frame = 0 };
-    const k = frame / per_variant;
-    const f = frame % per_variant;
-    const s = order[k / 2];
-    const cull = k % 2 == 1;
-    if (f == 0) {
-        scenes.setup(s);
-        gfx.culling = cull;
-    }
-    if (f == shot_at) gfx.requestScreenshot(variantPath(s, cull));
-    // The frame after the shot has the statistics of the frame that was shot.
-    if (f == shot_at + 1) (if (cull) &stats_on[k / 2] else &stats_off[k / 2]).* = gfx.cull_stats;
-    return .{ .frame = f };
 }
 
 const Report = struct {
@@ -119,20 +91,49 @@ fn compareHalf(r: *Report, half: Scene) void {
     r.is(name, differ == 0, "{d} of {d} pixels differ (largest step {d})", .{ differ, total, max });
 }
 
-fn evaluate() u8 {
-    var r = Report{};
-    for (order, 0..) |s, i| {
-        comparePair(&r, s);
-        const on = stats_on[i];
-        const off = stats_off[i];
-        const share = if (on.items > 0) @as(f64, @floatFromInt(on.culled)) * 100.0 / @as(f64, @floatFromInt(on.items)) else 0;
-        r.is(@tagName(s), on.culled > 0 and share >= 30, "culling on left out {d} of {d} draws ({d:.1} %, {d} vertices)", .{ on.culled, on.items, share, on.culled_vertices });
-        r.is(@tagName(s), off.culled == 0 and off.items > 0, "culling off left out {d} of {d} draws", .{ off.culled, off.items });
-        if (s == .left or s == .right) compareHalf(&r, s);
-        if (s == .split) {
-            r.is(@tagName(s), on.culled_by_output[0] > 0 and on.culled_by_output[1] > 0, "view 0 left out {d} draws, view 1 left out {d}", .{ on.culled_by_output[0], on.culled_by_output[1] });
+pub const Step = struct {
+    /// The frame to record: the same for the culled and the unculled run of a scene.
+    frame: u32,
+    done: ?u8 = null,
+};
+
+pub const Check = struct {
+    stats_on: [order.len]gfx.CullStats = @splat(.{}),
+    stats_off: [order.len]gfx.CullStats = @splat(.{}),
+
+    /// Called once per frame before the frame is recorded.
+    pub fn drive(c: *Check, scenes: *Scenes, frame: u32) Step {
+        const variants = order.len * 2;
+        if (frame >= variants * per_variant + 4) return .{ .frame = 0, .done = c.evaluate() };
+        if (frame >= variants * per_variant) return .{ .frame = 0 };
+        const k = frame / per_variant;
+        const f = frame % per_variant;
+        const s = order[k / 2];
+        const cull = k % 2 == 1;
+        if (f == 0) {
+            scenes.setup(s);
+            gfx.culling = cull;
         }
+        if (f == shot_at) gfx.requestScreenshot(variantPath(s, cull));
+        if (f == shot_at + 1) (if (cull) &c.stats_on[k / 2] else &c.stats_off[k / 2]).* = gfx.cull_stats;
+        return .{ .frame = f };
     }
-    log.result(!(r.failed), "culling2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
-    return if (r.failed) 1 else 0;
-}
+
+    fn evaluate(c: *const Check) u8 {
+        var r = Report{};
+        for (order, 0..) |s, i| {
+            comparePair(&r, s);
+            const on = c.stats_on[i];
+            const off = c.stats_off[i];
+            const share = if (on.items > 0) @as(f64, @floatFromInt(on.culled)) * 100.0 / @as(f64, @floatFromInt(on.items)) else 0;
+            r.is(@tagName(s), on.culled > 0 and share >= 30, "culling on left out {d} of {d} draws ({d:.1} %, {d} vertices)", .{ on.culled, on.items, share, on.culled_vertices });
+            r.is(@tagName(s), off.culled == 0 and off.items > 0, "culling off left out {d} of {d} draws", .{ off.culled, off.items });
+            if (s == .left or s == .right) compareHalf(&r, s);
+            if (s == .split) {
+                r.is(@tagName(s), on.culled_by_output[0] > 0 and on.culled_by_output[1] > 0, "view 0 left out {d} draws, view 1 left out {d}", .{ on.culled_by_output[0], on.culled_by_output[1] });
+            }
+        }
+        log.result(!(r.failed), "culling2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
+        return if (r.failed) 1 else 0;
+    }
+};

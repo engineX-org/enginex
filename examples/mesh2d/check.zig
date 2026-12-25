@@ -15,11 +15,11 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
 const mesh2d = e.mesh2d;
-const Scene = scenes.Scene;
+const Scene = Scenes.Scene;
 
 const dir = "zig-out/";
 const per_scene = 14;
@@ -31,19 +31,6 @@ fn scenePath(s: Scene) [:0]const u8 {
     return switch (s) {
         inline else => |t| dir ++ "mesh2d_" ++ @tagName(t) ++ ".png",
     };
-}
-
-/// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-pub fn drive(frame: u32) ?u8 {
-    if (frame < order.len * per_scene) {
-        const k = frame / per_scene;
-        const f = frame % per_scene;
-        if (f == 0) scenes.setup(order[k]);
-        if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
-        return null;
-    }
-    if (frame < order.len * per_scene + 4) return null;
-    return evaluate();
 }
 
 const Report = struct {
@@ -132,32 +119,49 @@ fn pair(r: *Report, first: Scene, second: Scene, bands: bool, same_triangles: bo
     if (bands and d.px != 0) log.debug("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
 }
 
-fn measure(r: *Report, img: *const scenes.Img, max_fraction: f64) void {
+fn measure(r: *Report, img: *const Scenes.Img, max_fraction: f64) void {
     const gpa = e.fileio.alloc;
     const cov = mesh2d.coverageGaps(gpa, img.trimmed, img.rgba, img.w, img.h, 0) catch return;
     const frac = img.trimmed.area() / img.rect.area();
     r.is(img.name, cov.missed == 0 and cov.doubled == 0 and frac <= max_fraction, "{d} vertices, {d} triangles, {d:.1} % of the rectangle kept, {d} sample points missed, {d} doubled", .{ img.trimmed.vertices.len, img.trimmed.triangleCount(), frac * 100, cov.missed, cov.doubled });
 }
 
-fn evaluate() u8 {
-    var r = Report{};
-    const fractions = [4]f64{ 0.85, 0.9, 0.6, 0.35 };
-    for (&scenes.tests, fractions) |*img, f| measure(&r, img, f);
-    for (scenes.real.items) |*img| measure(&r, img, 1.0);
-    pair(&r, .quad, .rect, true, true);
-    pair(&r, .quad, .trim, true, false);
-    pair(&r, .trim, .comp, true, true);
-    pair(&r, .lit_quad, .lit_rect, true, true);
-    pair(&r, .lit_quad, .lit_trim, true, false);
-    pair(&r, .lit_trim, .lit_comp, true, true);
-    // Courier's art is up to 1629 texels wide: the UVs of other triangles differ in the last bits and a linear
-    // sampler turns that into a step on a few pixels. The measure above (no texel missed) is the exact one.
-    pairNear(&r, .real_quad, .real_trim, 0.001);
-    // Scales a linear sampler does not map to the same weights: the interpolation of a different set of
-    // triangles differs in the last bits, so a few pixels are a step off, for a trim and for the
-    // rectangle cut along its other diagonal alike.
-    pairNear(&r, .odd_quad, .odd_trim, 0.002);
-    pairNear(&r, .odd_quad, .odd_grid, 0.005);
-    log.result(!(r.failed), "mesh2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
-    return if (r.failed) 1 else 0;
-}
+pub const Check = struct {
+    scenes: *Scenes,
+
+    /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
+    pub fn drive(c: *Check, frame: u32) ?u8 {
+        if (frame < order.len * per_scene) {
+            const k = frame / per_scene;
+            const f = frame % per_scene;
+            if (f == 0) c.scenes.setup(order[k]);
+            if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
+            return null;
+        }
+        if (frame < order.len * per_scene + 4) return null;
+        return c.evaluate();
+    }
+
+    fn evaluate(c: *Check) u8 {
+        var r = Report{};
+        const fractions = [4]f64{ 0.85, 0.9, 0.6, 0.35 };
+        for (&c.scenes.tests, fractions) |*img, f| measure(&r, img, f);
+        for (c.scenes.real.items) |*img| measure(&r, img, 1.0);
+        pair(&r, .quad, .rect, true, true);
+        pair(&r, .quad, .trim, true, false);
+        pair(&r, .trim, .comp, true, true);
+        pair(&r, .lit_quad, .lit_rect, true, true);
+        pair(&r, .lit_quad, .lit_trim, true, false);
+        pair(&r, .lit_trim, .lit_comp, true, true);
+        // Courier's art is up to 1629 texels wide: the UVs of other triangles differ in the last bits and a linear
+        // sampler turns that into a step on a few pixels. The measure above (no texel missed) is the exact one.
+        pairNear(&r, .real_quad, .real_trim, 0.001);
+        // Scales a linear sampler does not map to the same weights: the interpolation of a different set of
+        // triangles differs in the last bits, so a few pixels are a step off, for a trim and for the
+        // rectangle cut along its other diagonal alike.
+        pairNear(&r, .odd_quad, .odd_trim, 0.002);
+        pairNear(&r, .odd_quad, .odd_grid, 0.005);
+        log.result(!(r.failed), "mesh2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
+        return if (r.failed) 1 else 0;
+    }
+};

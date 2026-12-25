@@ -13,13 +13,10 @@
 //! Keys: hold D or Right to walk, W to wave, Esc quits.
 const std = @import("std");
 const e = @import("enginex");
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
-const Scene = scenes.Scene;
-
-var frame: u32 = 0;
-var map: e.input.ActionMap(enum { quit, walk, wave }) = .{};
+const Scene = Scenes.Scene;
 
 const Game = struct {
     pub const Flags = struct {
@@ -29,65 +26,68 @@ const Game = struct {
 
     flags: Flags,
     in_editor: bool,
+    frame: u32,
+    map: e.input.ActionMap(enum { quit, walk, wave }),
+    scenes: Scenes,
 
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "skel2d";
     }
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags, .in_editor = ctx.mode == .editor };
+        g.* = .{ .flags = flags, .in_editor = ctx.mode == .editor, .frame = 0, .map = .{}, .scenes = Scenes.init() };
         if (g.in_editor) {
-            const bytes = ctx.source.read(ctx.gpa, scenes.scene_path) orelse {
-                e.log.err("skel2d: cannot read {s}\n", .{scenes.scene_path});
+            const bytes = ctx.source.read(ctx.gpa, Scenes.scene_path) orelse {
+                e.log.err("skel2d: cannot read {s}\n", .{Scenes.scene_path});
                 std.process.exit(1);
             };
             defer ctx.gpa.free(bytes);
-            scenes.reload(bytes);
+            g.scenes.reload(bytes);
         }
-        map.bind(.quit, &.{.{ .key = .ESCAPE }});
-        map.bind(.walk, &.{ .{ .key = .D }, .{ .key = .RIGHT } });
-        map.bind(.wave, &.{.{ .key = .W }});
+        g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        g.map.bind(.walk, &.{ .{ .key = .D }, .{ .key = .RIGHT } });
+        g.map.bind(.wave, &.{.{ .key = .W }});
     }
 
-    pub fn deinit(_: *Game) void {
-        scenes.deinit();
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        map.update();
-        if (map.justPressed(.quit)) ctx.quit(0);
-        const walking = g.flags.shot != null or map.pressed(.walk);
-        scenes.setSpeed(if (walking) 1 else 0);
-        scenes.setWave(if (map.pressed(.wave)) 1 else 0);
-        scenes.tick(dt);
+        g.map.update();
+        if (g.map.justPressed(.quit)) ctx.quit(0);
+        const walking = g.flags.shot != null or g.map.pressed(.walk);
+        g.scenes.setSpeed(if (walking) 1 else 0);
+        g.scenes.setWave(if (g.map.pressed(.wave)) 1 else 0);
+        g.scenes.tick(dt);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
-        defer frame += 1;
-        if (frame == 0 and !g.in_editor) scenes.setup(g.flags.scene);
+        defer g.frame += 1;
+        if (g.frame == 0 and !g.in_editor) g.scenes.setup(g.flags.scene);
         if (g.flags.shot) |p| {
-            if (frame == 60) gfx.requestScreenshot(p);
-            if (frame == 66) ctx.quit(0);
+            if (g.frame == 60) gfx.requestScreenshot(p);
+            if (g.frame == 66) ctx.quit(0);
         }
-        scenes.record(alpha);
+        g.scenes.record(alpha);
     }
 
     pub fn configureEditor(_: *Game, o: *e.editor.Options, _: Flags) void {
-        o.scene_path = scenes.scene_path;
+        o.scene_path = Scenes.scene_path;
     }
 
-    pub fn editorWorld(_: *Game) *e.ecs.World {
-        return scenes.heroWorld();
+    pub fn editorWorld(g: *Game) *e.ecs.World {
+        return g.scenes.heroWorld();
     }
 
-    pub fn editorScene(_: *Game) e.editor.SceneRefs {
-        return scenes.refs();
+    pub fn editorScene(g: *Game) e.editor.SceneRefs {
+        return g.scenes.refs();
     }
 
-    pub fn editorReload(_: *Game, bytes: []const u8) void {
+    pub fn editorReload(g: *Game, bytes: []const u8) void {
         const copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
         defer e.fileio.alloc.free(copy);
-        scenes.reload(copy);
+        g.scenes.reload(copy);
     }
 };
 
