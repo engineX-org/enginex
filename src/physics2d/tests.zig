@@ -336,33 +336,92 @@ test "ecs: physics raycasts and overlaps respect the layer mask" {
         Collider{ .shape = .{ .box = .{ .x = 10, .y = 10 } }, .layer = .trigger, .is_trigger = true },
     });
     tick(&w, 1);
-    const p = phys(&w);
     const across_from: Vec2 = .{ .x = -300, .y = 80 };
     const across_to: Vec2 = .{ .x = 300, .y = 80 };
     // The enemy only.
-    const only_enemy = p.raycast(across_from, across_to, L.mask(&.{.enemy})).?;
+    const only_enemy = physics2d.raycast(&w, across_from, across_to, L.mask(&.{.enemy}), .{}).?;
     try std.testing.expect(only_enemy.entity.eql(enemy));
     try std.testing.expectApproxEqAbs(@as(f32, -10), only_enemy.point.x, 0.01);
     try std.testing.expect(only_enemy.normal.x < -0.99);
     // World only: the ray at y = 80 passes above the floor and misses the enemy.
-    try std.testing.expect(p.raycast(across_from, across_to, L.mask(&.{.world})) == null);
+    try std.testing.expect(physics2d.raycast(&w, across_from, across_to, L.mask(&.{.world}), .{}) == null);
     // Triggers are skipped unless asked for.
-    try std.testing.expect(p.raycast(.{ .x = 30, .y = 80 }, .{ .x = 300, .y = 80 }, L.mask(&.{.trigger})) == null);
-    const into_zone = p.raycast(.{ .x = 30, .y = 80 }, .{ .x = 300, .y = 80 }, L.mask(&.{.trigger}).withTriggers()).?;
+    try std.testing.expect(physics2d.raycast(&w, .{ .x = 30, .y = 80 }, .{ .x = 300, .y = 80 }, L.mask(&.{.trigger}), .{}) == null);
+    const into_zone = physics2d.raycast(&w, .{ .x = 30, .y = 80 }, .{ .x = 300, .y = 80 }, L.mask(&.{.trigger}).withTriggers(), .{}).?;
     try std.testing.expect(into_zone.entity.eql(zone));
     // Straight down onto the floor.
-    const down = p.raycast(.{ .x = 200, .y = 0 }, .{ .x = 200, .y = 200 }, L.mask(&.{ .world, .enemy })).?;
+    const down = physics2d.raycast(&w, .{ .x = 200, .y = 0 }, .{ .x = 200, .y = 200 }, L.mask(&.{ .world, .enemy }), .{}).?;
     try std.testing.expect(down.entity.eql(floor));
     try std.testing.expectApproxEqAbs(@as(f32, 90), down.point.y, 0.01);
 
     var out: [4]Entity = undefined;
-    const n = p.overlapBox(.{ .x = 0, .y = 90 }, .{ .x = 15, .y = 15 }, L.mask(&.{ .world, .enemy }), &out);
+    const n = physics2d.overlap(&w, .{ .box = .{ .x = 15, .y = 15 } }, .{ .x = 0, .y = 90 }, 0, L.mask(&.{ .world, .enemy }), .{}, &out);
     try std.testing.expectEqual(@as(usize, 2), n);
     try std.testing.expect(out[0].toBits() < out[1].toBits());
-    const only_world = p.overlapCircle(.{ .x = 0, .y = 90 }, 5, L.mask(&.{.world}), &out);
+    const only_world = physics2d.overlap(&w, .{ .circle = 5 }, .{ .x = 0, .y = 90 }, 0, L.mask(&.{.world}), .{}, &out);
     try std.testing.expectEqual(@as(usize, 1), only_world);
     try std.testing.expect(out[0].eql(floor));
-    try std.testing.expectEqual(@as(usize, 0), p.overlapCircle(.{ .x = 0, .y = -200 }, 5, L.mask(&.{ .world, .enemy }), &out));
+    try std.testing.expectEqual(@as(usize, 0), physics2d.overlap(&w, .{ .circle = 5 }, .{ .x = 0, .y = -200 }, 0, L.mask(&.{ .world, .enemy }), .{}, &out));
+}
+
+fn contains(found: []const Entity, e: Entity) bool {
+    for (found) |f| if (f.eql(e)) return true;
+    return false;
+}
+
+test "ecs: physics overlap takes a rotated box, a capsule, a mask and an ignore" {
+    var w = try newWorld(0, matrix(false));
+    defer w.deinit();
+    const diag = spawnStatic(&w, 30, 30, 3, 3, .world);
+    const east = spawnStatic(&w, 35, 0, 3, 3, .enemy);
+    const side = spawnStatic(&w, 25, 63, 2, 2, .world);
+    const far = spawnStatic(&w, 50, 60, 2, 2, .world);
+    const down = spawnStatic(&w, 0, 85, 2, 2, .world);
+    tick(&w, 1);
+    const all = L.mask(&.{ .world, .enemy });
+    var out: [8]Entity = undefined;
+
+    const bar: physics2d.Shape = .{ .box = .{ .x = 40, .y = 3 } };
+    var n = physics2d.overlap(&w, bar, .{}, 0, all, .{}, &out);
+    try std.testing.expect(contains(out[0..n], east) and !contains(out[0..n], diag));
+
+    n = physics2d.overlap(&w, bar, .{}, std.math.pi / 4.0, all, .{}, &out);
+    try std.testing.expectEqual(@as(usize, 1), n);
+    try std.testing.expect(out[0].eql(diag));
+
+    n = physics2d.overlap(&w, bar, .{}, std.math.pi / 4.0, L.mask(&.{.enemy}), .{}, &out);
+    try std.testing.expectEqual(@as(usize, 0), n);
+    n = physics2d.overlap(&w, bar, .{}, 0, all, .{ .ignore = east }, &out);
+    try std.testing.expectEqual(@as(usize, 0), n);
+
+    const cap: physics2d.Shape = .{ .capsule = .{ .a = .{ .x = -30, .y = 0 }, .b = .{ .x = 30, .y = 0 }, .radius = 4 } };
+    n = physics2d.overlap(&w, cap, .{ .x = 0, .y = 60 }, 0, all, .{}, &out);
+    try std.testing.expectEqual(@as(usize, 1), n);
+    try std.testing.expect(out[0].eql(side));
+    try std.testing.expect(!contains(out[0..n], far));
+    n = physics2d.overlap(&w, .{ .circle = 4 }, .{ .x = 0, .y = 60 }, 0, all, .{}, &out);
+    try std.testing.expectEqual(@as(usize, 0), n);
+    n = physics2d.overlap(&w, cap, .{ .x = 0, .y = 60 }, std.math.pi / 2.0, all, .{}, &out);
+    try std.testing.expectEqual(@as(usize, 1), n);
+    try std.testing.expect(out[0].eql(down));
+}
+
+test "ecs: physics raycast takes options that skip an entity" {
+    var w = try newWorld(0, matrix(false));
+    defer w.deinit();
+    const near = spawnStatic(&w, 50, 0, 5, 5, .enemy);
+    const behind = spawnStatic(&w, 100, 0, 5, 5, .world);
+    tick(&w, 1);
+    const from: Vec2 = .{ .x = 0, .y = 0 };
+    const to: Vec2 = .{ .x = 200, .y = 0 };
+    const all = L.mask(&.{ .world, .enemy });
+    const first = physics2d.raycast(&w, from, to, all, .{}).?;
+    try std.testing.expect(first.entity.eql(near));
+    try std.testing.expectApproxEqAbs(@as(f32, 45), first.point.x, 0.01);
+    const second = physics2d.raycast(&w, from, to, all, .{ .ignore = near }).?;
+    try std.testing.expect(second.entity.eql(behind));
+    try std.testing.expectApproxEqAbs(@as(f32, 95), second.point.x, 0.01);
+    try std.testing.expect(physics2d.raycast(&w, from, to, L.mask(&.{.world}), .{ .ignore = behind }) == null);
 }
 
 // ---------------------------------------------------------------------------------- events
@@ -525,13 +584,12 @@ test "ecs: physics a static body under a parent follows its world transform" {
         Collider{ .shape = .{ .box = .{ .x = 200, .y = 10 } }, .layer = .world },
     });
     tick(&w, 2);
-    const p = phys(&w);
-    try std.testing.expect(p.raycast(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = 200 }, L.mask(&.{.world})) != null);
+    try std.testing.expect(physics2d.raycast(&w, .{ .x = 0, .y = 0 }, .{ .x = 0, .y = 200 }, L.mask(&.{.world}), .{}) != null);
     // Move the parent far to the right: the floor under it goes with it.
     w.get(Transform2D, platform).?.pos = .{ .x = 1000, .y = 0 };
     tick(&w, 2);
-    try std.testing.expect(p.raycast(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = 200 }, L.mask(&.{.world})) == null);
-    const hit = p.raycast(.{ .x = 1000, .y = 0 }, .{ .x = 1000, .y = 200 }, L.mask(&.{.world})).?;
+    try std.testing.expect(physics2d.raycast(&w, .{ .x = 0, .y = 0 }, .{ .x = 0, .y = 200 }, L.mask(&.{.world}), .{}) == null);
+    const hit = physics2d.raycast(&w, .{ .x = 1000, .y = 0 }, .{ .x = 1000, .y = 200 }, L.mask(&.{.world}), .{}).?;
     try std.testing.expectApproxEqAbs(@as(f32, 90), hit.point.y, 1e-2);
     try std.testing.expectEqual(@as(f32, 0), w.get(Transform2D, floor).?.pos.x);
 }
@@ -588,8 +646,7 @@ test "ecs: physics a kinematic body under a parent moves in the parent's space" 
     tick(&w, 60);
     try std.testing.expectApproxEqAbs(@as(f32, 560), w.get(GlobalTransform2D, lift).?.pos.x, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 60), w.get(Transform2D, lift).?.pos.x, 0.5);
-    const p = phys(&w);
-    const hit = p.raycast(.{ .x = 560, .y = -100 }, .{ .x = 560, .y = 100 }, L.mask(&.{.world}));
+    const hit = physics2d.raycast(&w, .{ .x = 560, .y = -100 }, .{ .x = 560, .y = 100 }, L.mask(&.{.world}), .{});
     try std.testing.expect(hit != null);
 }
 
@@ -658,18 +715,18 @@ test "ecs: physics writing Transform2D teleports static bodies and Body2D.rebuil
     const wall = spawnStatic(&w, 0, 0, 10, 50, .world);
     tick(&w, 1);
     const p = phys(&w);
-    try std.testing.expect(p.raycast(.{ .x = -100, .y = 0 }, .{ .x = 100, .y = 0 }, L.mask(&.{.world})) != null);
+    try std.testing.expect(physics2d.raycast(&w, .{ .x = -100, .y = 0 }, .{ .x = 100, .y = 0 }, L.mask(&.{.world}), .{}) != null);
     w.get(Transform2D, wall).?.pos.x = 500;
     tick(&w, 1);
-    try std.testing.expect(p.raycast(.{ .x = -100, .y = 0 }, .{ .x = 100, .y = 0 }, L.mask(&.{.world})) == null);
-    const hit = p.raycast(.{ .x = 300, .y = 0 }, .{ .x = 700, .y = 0 }, L.mask(&.{.world})).?;
+    try std.testing.expect(physics2d.raycast(&w, .{ .x = -100, .y = 0 }, .{ .x = 100, .y = 0 }, L.mask(&.{.world}), .{}) == null);
+    const hit = physics2d.raycast(&w, .{ .x = 300, .y = 0 }, .{ .x = 700, .y = 0 }, L.mask(&.{.world}), .{}).?;
     try std.testing.expectApproxEqAbs(@as(f32, 490), hit.point.x, 0.01);
     // Change the layer to one the mask skips.
     w.get(Collider, wall).?.layer = .enemy;
     w.get(Body2D, wall).?.rebuild = true;
     tick(&w, 1);
-    try std.testing.expect(p.raycast(.{ .x = 300, .y = 0 }, .{ .x = 700, .y = 0 }, L.mask(&.{.world})) == null);
-    try std.testing.expect(p.raycast(.{ .x = 300, .y = 0 }, .{ .x = 700, .y = 0 }, L.mask(&.{.enemy})) != null);
+    try std.testing.expect(physics2d.raycast(&w, .{ .x = 300, .y = 0 }, .{ .x = 700, .y = 0 }, L.mask(&.{.world}), .{}) == null);
+    try std.testing.expect(physics2d.raycast(&w, .{ .x = 300, .y = 0 }, .{ .x = 700, .y = 0 }, L.mask(&.{.enemy}), .{}) != null);
     try std.testing.expectEqual(@as(usize, 1), p.bodyCount());
 }
 

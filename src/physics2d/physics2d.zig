@@ -67,6 +67,7 @@ pub const max_layers = layers.max_layers;
 
 pub const Physics2D = world_mod.Physics2D;
 pub const Hit = world_mod.Hit;
+pub const QueryOptions = world_mod.QueryOptions;
 pub const CollisionEvents = events.CollisionEvents;
 pub const Event = events.Event;
 pub const EventKind = events.EventKind;
@@ -116,6 +117,18 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     w.addSystem(.post_update, systems.writeBack);
     w.addSystem(.post_update, systems.collectEvents);
     w.addSystem(.post_update, systems.propagateAfter);
+}
+
+/// The closest collider the segment `from -> to` crosses, among the layers in `mask`. A ray that
+/// starts inside a collider ignores it. `Hit` is the 3D one with `Vec2` for `point` and `normal`.
+pub fn raycast(w: *ecs.World, from: m.Vec2, to: m.Vec2, mask: LayerMask, opt: QueryOptions) ?Hit {
+    return w.resource(Physics2D).?.raycast(from, to, mask, opt);
+}
+
+/// Entities whose colliders overlap `shape` placed at `pos` and turned by `rot` radians, in order of
+/// entity bits; returns how many were written.
+pub fn overlap(w: *ecs.World, shape: Shape, pos: m.Vec2, rot: f32, mask: LayerMask, opt: QueryOptions, out: []ecs.Entity) usize {
+    return w.resource(Physics2D).?.overlap(shape, pos, rot, mask, opt, out);
 }
 
 /// Moves an entity to `pos` without sweeping: Box2D bodies jump, an interpolated entity is not drawn

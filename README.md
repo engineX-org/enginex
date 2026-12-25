@@ -1404,8 +1404,9 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
   engine computes the world transform (see "Transform hierarchy"). Static and kinematic bodies follow
   their parent's world transform; dynamic and character bodies are simulated in world space and their
   local transform is derived from the result.
-- Queries on the `Physics2D` resource: `raycast(from, to, mask)`, `overlapBox`,
-  `overlapCircle`.
+- Queries: `physics2d.raycast(world, from, to, mask, .{})` and
+  `physics2d.overlap(world, shape, pos, rot, mask, .{}, out)`, as in 3D. `shape` is a
+  box, circle or capsule; `rot` is in radians. `.{ .ignore = e }` skips one entity.
   Masks come from `L.mask(&.{ .world, .enemy })`; triggers are skipped unless
   `.withTriggers()`.
 - Events are in the `CollisionEvents` resource (sorted) and in the hooks. Box2D
@@ -1446,7 +1447,7 @@ const cam = world.spawn(.{
 });
 camera2d.addTrauma(&world, 0.4);                     // shakes the live camera
 camera2d.snap(&world);                               // after a teleport: place cameras, cut the view
-const view = camera2d.viewFor(&world, 0, alpha);     // in render: the view the camera's render hook gave gfx
+const view = camera2d.viewAt(&world, 0, alpha);     // in render: the view the camera's render hook gave gfx
 ```
 
 - Per tick, per camera, in this order: `CameraShake2D`, `CameraPath2D`, `CameraFollow2D` (target +
@@ -1483,7 +1484,7 @@ const view = camera2d.viewFor(&world, 0, alpha);     // in render: the view the 
   that runs before `world.update` can set `CameraFollow2D.offset`, `Facing.dir` or
   `Camera2D.enabled` and is
   seen the same tick.
-- The brain keeps the previous and the current view; `viewFor(world,
+- The brain keeps the previous and the current view; `viewAt(world,
   output, alpha)` interpolates the
   centre and zoom like `PrevTransform2D`, so the camera is smooth at any refresh
   rate. The shake
@@ -1494,7 +1495,7 @@ const view = camera2d.viewFor(&world, 0, alpha);     // in render: the view the 
   draws a screen-space canvas does its own parallax from `view.eye()`.
 - Split screen: `brain.addOutput(viewport)` adds an output, cameras pick one
   with `.output`,
-  `camera2d.viewFor(world, output, alpha)` returns its view. `gfx` draws one world
+  `camera2d.viewAt(world, output, alpha)` returns its view. `gfx` draws one world
   view, so the game
   would render the world once per output.
 - 3D later: add `Camera3D` next to `Camera2D`; `View2D` gains an orientation and

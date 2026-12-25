@@ -245,8 +245,7 @@ pub const Game = struct {
     /// Distance from `at` down to the first floor within 400 px (for contact
     //shadows).
     pub fn heightAbove(g: *Game, at: Vec2) ?f32 {
-        const p = g.world.resource(physics2d.Physics2D).?;
-        const hit = p.raycast(at.add(v2(0, -4)), at.add(v2(0, 400)), comps.level_mask) orelse return null;
+        const hit = physics2d.raycast(&g.world, at.add(v2(0, -4)), at.add(v2(0, 400)), comps.level_mask, .{}) orelse return null;
         return hit.point.y - at.y;
     }
 
