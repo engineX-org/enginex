@@ -176,12 +176,43 @@ person who runs it, and that person answers for the change.
 | Code compiles for Windows and Linux                               | `zig build check-cross` in CI                                        |
 | A comment says only what code cannot                              | `/no-comments` review, required on `git commit` in Claude Code       |
 | Changes come with tests                                           | Review; test steps go in `enginex-build/test.zig`                            |
-| Rendered checks pass                                              | Review: they need a window and a GPU, so CI does not run them        |
+| Rendered checks pass                                              | `Rendered (Linux)` in CI, on a GPU machine                           |
 | Docs updated with the change                                      | Review                                                               |
 | A public interface change adds a changelog entry with migration steps | Review                                                           |
 | Examples and templates use the engine's current way               | `check-example-patterns` hook in `just lint`                         |
 | An init template's `main.zig` stays within 120 lines              | `zig build test-init`                                                |
 | Every commit has `Signed-off-by` and no AI co-author              | `check-commit-trailers` hook at `commit-msg`, after `just hooks`     |
+
+## Rendered checks in CI
+
+The `Rendered (Linux)` job runs the rendered checks on a machine with an AMD
+GPU (gfx1201). It creates a container there for every run and runs three
+things in it: `zig build test`, then `zig build -Dbackend=vulkan test-rendered`
+(offscreen), then `zig build -Dbackend=gl test-rendered` (OpenGL, in windows on
+a headless display, without SDFGI). Run the same list on your machine with
+`zig build test-rendered`. The step is in `enginex-build/test.zig`, and the
+build runs windowed checks one at a time so their windows do not overlap. Only
+one job runs on the GPU machine at a time; the others wait.
+
+A failed run uploads the logs and the shots as an artifact.
+
+Who may run code on the GPU machine:
+
+- Pushes to `main` and pull requests from branches of this repository run
+  without a label.
+- A pull request from a fork runs only after a maintainer adds the `run-gpu`
+  label. The label is an approval to run that commit's code on the GPU
+  machine, so read the diff first, including `build.zig`, `build.zig.zon`,
+  `flake.nix` and every file under `enginex-build/` and `tools/`.
+- Every push to the pull request removes the label. The next commit needs a
+  new approval.
+- The code of a pull request never runs on the GitHub runner that holds the
+  secrets. That runner only downloads the commit and sends it as an archive
+  into the container. The container has no secrets and is unprivileged. The
+  workflow file and `tools/ci/` come from `main`, so a pull request cannot
+  change how it is tested until it merges.
+
+The machine side is described in `tools/ci/gfx1201.md`.
 
 ## Agents
 

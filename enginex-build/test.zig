@@ -832,7 +832,11 @@ pub fn add(b: *std.Build, o: Options) void {
     // screenshots taken with them on and off.
     const test_courier_render = b.step("test-courier-render", "Courier's per-tick state hashes with every frame drawn offscreen equal the headless ones (window and GPU)");
     {
+        const out_dir = b.addSystemCommand(&.{ "mkdir", "-p", "zig-out" });
+        out_dir.setCwd(b.path("."));
+        out_dir.has_side_effects = true;
         const headless = b.addRunArtifact(o.courier_check.exe);
+        headless.step.dependOn(&out_dir.step);
         headless.setCwd(b.path("."));
         headless.addArgs(&.{ "--headless", "--autopilot=full", "--seed=1", "--tick-hash=zig-out/courier-hash-headless.txt" });
         headless.has_side_effects = true;
@@ -1109,6 +1113,10 @@ pub fn add(b: *std.Build, o: Options) void {
         drawn.expectStdErrMatch(b.fmt("autopilot done ticks={s} ", .{ticks}));
         drawn.expectStdErrMatch(b.fmt("hash={s}", .{hash}));
         test_hero3d_render.dependOn(&drawn.step);
+    }
+    const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");
+    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_hero3d_render, test_hero3d_shadow_bias, test_anim3d, test_anim3d_face, test_culling2d, test_lights2d, test_skel2d_render, test_courier_render }) |step| {
+        test_rendered.dependOn(step);
     }
     if (opt_offscreen) offscreenChecks(b) else limitWindowedRunsToOneAtATime(b);
 }

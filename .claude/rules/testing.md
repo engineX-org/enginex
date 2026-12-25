@@ -28,7 +28,7 @@ assert on what a player or a game author would see.
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------- | -------------------------------------- |
 | Headless game | Courier built and run with `--headless`: the autopilot plays Chapter I, mechanics probes, the editor probe, graph check, bench report | CPU            | `zig build test`                       |
 | API           | `test` blocks that use a subsystem only through its public API, in `src/*/tests.zig` and `examples/courier/scene_test.zig`            | CPU            | `zig build test`                       |
-| Rendered      | `zig build test-<example>` and `test-checks3d-<name>` render scenes in a window and compare the pixels with a reference                                         | Window and GPU | By hand, when a change reaches the GPU |
+| Rendered      | `zig build test-<example>` and `test-checks3d-<name>` render scenes in a window and compare the pixels with a reference                                         | Window and GPU | CI `test-rendered`, and by hand        |
 | Determinism   | `zig build test-det` checks `enginex.math.det` against golden tables                                                                  | Each machine   | When `src/det/` changes                |
 | Cross-compile | `zig build check-cross` (Linux with Vulkan and GL), and `nix run .#check-linux` for the Linux link (Vulkan; `-- -Dbackend=gl` for GL)                                                               | Zig, Nix       | When platform or build code changes    |
 
@@ -69,6 +69,7 @@ write tests for constructors, getters, plumbing, or one test per function.
 - Never weaken or remove an assertion, or widen a rendered check's tolerance,
   to make a build pass without saying so in the PR.
 
-CI runs `just test` and `zig build check-cross` on every pull request. The rest
-are review guidelines: no lint requires tests with a change, and the rendered
-checks run only by hand because they need a window and a GPU.
+CI runs `just test` and `zig build check-cross` on every pull request. The
+`Rendered (Linux)` job runs `zig build test-rendered` on a GPU machine with
+Vulkan and OpenGL. The rest are review guidelines: no lint requires tests with
+a change, and the other rendered checks run only by hand.
