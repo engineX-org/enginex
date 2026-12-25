@@ -58,8 +58,9 @@ fn reaches(a: std.mem.Allocator, from: []const *std.Build.Step, to: *std.Build.S
     return false;
 }
 
-/// With `-Doffscreen`, every lockstep run of a check draws with no window. Runs of the editor
-/// (`--editor`) and real-time runs (no `--lockstep`) keep their window.
+/// With `-Doffscreen`, every lockstep run of a check and every run of the editor (`--editor`, which a
+/// script or the editor check drives in a check) draws with no window. The other real-time runs
+/// (no `--lockstep`) keep their window.
 fn offscreenChecks(b: *std.Build) void {
     var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
     for (b.top_level_steps.values()) |tls| offscreenVisit(b, &tls.step, &seen);
@@ -77,7 +78,7 @@ fn offscreenVisit(b: *std.Build, step: *std.Build.Step, seen: *std.AutoHashMapUn
             },
             else => {},
         };
-        if (lockstep and !editor) r.addArg("--offscreen");
+        if (lockstep or editor) r.addArg("--offscreen");
     }
     for (step.dependencies.items) |d| offscreenVisit(b, d, seen);
 }

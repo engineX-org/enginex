@@ -70,7 +70,7 @@ pub var dpi_override: ?f32 = null;
 
 pub fn dpi() f32 {
     if (dpi_override) |k| return k;
-    return sokol.app.dpiScale();
+    return @import("../gfx.zig").windowScale();
 }
 
 pub fn imageRef(view: sokol.gfx.View) c.ImTextureRef {

@@ -28,7 +28,6 @@ const ik = if (profile.has3d) @import("../render3d/ik.zig") else struct {};
 const render3d_anim = if (profile.has3d) @import("../render3d/anim.zig") else struct {};
 const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
 const attach = if (profile.has3d) @import("../render3d/attach.zig") else struct {};
-const sapp = @import("sokol").app;
 
 const Editor = state.Editor;
 
@@ -56,7 +55,7 @@ var undo_base: usize = 0;
 var changed_percent: f64 = 0;
 var failed = false;
 
-/// The editor check runs when `ENGINEX_EDITOR_CHECK` is set. It needs a window and a GPU.
+/// The editor check runs when `ENGINEX_EDITOR_CHECK` is set. It needs a GPU, and a window unless the run is offscreen.
 pub fn enabled() bool {
     return paths.ProcessEnv.get(.{}, env_name) != null;
 }
@@ -168,8 +167,8 @@ fn drawMarker() void {
 }
 
 fn wholeWindow(img: gfx.Rgba) ?void {
-    const ww: u32 = @intCast(sapp.width());
-    const wh: u32 = @intCast(sapp.height());
+    const ww: u32 = @intCast(gfx.windowSize()[0]);
+    const wh: u32 = @intCast(gfx.windowSize()[1]);
     if (img.w != ww or img.h != wh) {
         fail("the picture is {d} x {d}, the window is {d} x {d}", .{ img.w, img.h, ww, wh });
         return null;

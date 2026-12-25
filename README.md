@@ -4747,7 +4747,8 @@ the window or the monitor. The window shows that image scaled to fit. The size i
 scale 1. It is the image a window of that size would give, byte for byte. Only
 Metal does this in a window today. Elsewhere the frame is drawn into the window and a shot
 has the size of the window (a message says so), unless the run is offscreen (see
-"Offscreen rendering"), whose frames have this size on Metal and Vulkan. The editor ignores it.
+"Offscreen rendering"), whose frames have this size on Metal and Vulkan. The editor ignores it in a
+window; offscreen, it is the size of the image that stands in for the window.
 
 ## Testing
 
@@ -4923,8 +4924,10 @@ What the Vulkan backend (sokol's, documented upstream as experimental) does here
 
 `--offscreen` (`app.Config.offscreen`) renders with no window and no display server. sokol_app makes
 the window, and with it the GPU device, so an offscreen run makes the device
-itself and passes it to sokol_gfx through `sg_environment`. Nothing in sokol
-changes.
+itself and passes it to sokol_gfx through `sg_environment`. sokol_gfx is
+unchanged. The sokol fork changes sokol_imgui, which asked sokol_app for the
+display size, the DPI scale and the mouse cursor: it now asks only while
+sokol_app runs.
 
 | Backend | Device | The final image |
 |---|---|---|
@@ -4933,7 +4936,7 @@ changes.
 | OpenGL, Direct3D 11 | none | The run opens a window, with a message. GL needs a context, which needs a window or an EGL setup the engine does not have. |
 
 An offscreen run is lockstep (one tick per frame, no wall clock), takes no
-keyboard, mouse or gamepad input, plays no sound and has no editor. Frames are
+keyboard, mouse or gamepad input and plays no sound. Frames are
 `shot_size` pixels, `width` x `height` when it is not set. Screenshots
 (`gfx.requestScreenshot`) read that image back, so a check reads the frame
 where it does in a window and gets the same pixels. Every rendered check
@@ -4941,9 +4944,23 @@ step that runs lockstep (`test-sprite2d`, `test-lights2d`, `test-mesh2d*`,
 `test-culling2d`, `test-particles2d`, `test-anim3d-face` and the `test-hero3d-*`
 steps) runs offscreen by default on Metal and Vulkan, and `-Doffscreen=false`
 runs them in a window. They run on a locked screen and over ssh with `DISPLAY`
-unset. The editor runs (`test-hero3d-editor-nav`, `test-anim3d-editor`,
-`test-init`, the editor cases of `test-checks3d-editor`) and the real-time run of
-`test-hero3d-live` keep their window. CI does not run them: the macOS
+unset.
+
+The editor runs offscreen too when a script or the editor check drives it
+(`Options.script`, `Options.script3`, `ENGINEX_EDITOR_CHECK`). The image stands
+in for the window: Dear ImGui, the Scene view and the Game view are drawn into
+it. It has two pixels per point when the game asks for `high_dpi` and one when
+it does not, so 1600x900 points are 3200x1800 pixels or 1600x900, as in a
+window on a display with two pixels per point. The script acts through `editor.Session`,
+as in a window. An editor session with no script prints why and opens a
+window, since nothing would end it. The steps that open the editor
+(`test-courier-editor`, `test-skel2d-editor`, `test-nav2d-editor`,
+`test-hero3d-editor-nav`, `test-anim3d-editor`, `test-checks3d-editor` and the
+editor check of each game in `test-init`) run offscreen by default on Metal and
+Vulkan.
+
+The real-time run of `test-hero3d-live` keeps its window. CI does not run
+the rendered checks: the macOS
 runner is a virtual machine, GitHub documents no GPU for it, and users report
 that it has no Metal device.
 

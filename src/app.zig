@@ -38,8 +38,9 @@ pub const Config = struct {
     /// Render on the GPU with no window and no display server: the engine makes the device itself
     /// (Metal on macOS, Vulkan on Linux), draws every frame into an image of `shot_size` (default
     /// `width` x `height`), and screenshots read that image. The run is lockstep, takes no input and
-    /// plays no sound. A build or a game that cannot do it (OpenGL, Direct3D 11, an editor) prints why
-    /// and opens a window instead.
+    /// plays no sound. The editor runs this way when a script or the editor check drives it: the image
+    /// stands in for a window of `width` x `height` points. A build or a run that cannot do it (OpenGL,
+    /// Direct3D 11, an editor session with no script) prints why and opens a window instead.
     offscreen: bool = false,
     audio: bool = true,
     bench: ?Bench = null,

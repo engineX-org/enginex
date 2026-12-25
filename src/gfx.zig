@@ -1494,6 +1494,25 @@ pub var headless = false;
 /// fixed-size image of `setFixedSize`, which a screenshot reads back.
 pub var offscreen = false;
 
+/// Pixels per point of the image an offscreen run draws instead of a window (`windowScale`).
+pub var offscreen_scale: f32 = 1;
+
+/// The size in pixels of the window, or of the image an offscreen run draws instead of one.
+pub fn windowSize() [2]i32 {
+    if (offscreen) return fixed_size orelse .{ fb_w, fb_h };
+    return .{ sapp.width(), sapp.height() };
+}
+
+/// Pixels per point of the window, or of the image an offscreen run draws instead of one.
+pub fn windowScale() f32 {
+    return if (offscreen) offscreen_scale else sapp.dpiScale();
+}
+
+/// The pixel format of the window, or of the image an offscreen run draws instead of one.
+pub fn windowFormat() sg.PixelFormat {
+    return environment().defaults.color_format;
+}
+
 /// Check the graph file once a second and reload it when it changes. On by default in Debug
 /// builds with a `path` in the graph source. The app turns it off in lockstep runs.
 pub var hot_reload = @import("builtin").mode == .debug;
@@ -2112,6 +2131,9 @@ pub var editor_mode = false;
 pub const ShotTarget = struct {
     w: i32,
     h: i32,
+    /// false in an offscreen run on Metal: the image of `att` is the whole frame, and no pass takes
+    /// `frameSwapchain`.
+    window: bool = true,
     /// Color and depth attachments of the screenshot image (Metal): draw the interface into them too.
     att: ?sg.View = null,
     depth: ?sg.View = null,
@@ -2222,12 +2244,15 @@ var fixed_size: ?[2]i32 = null;
 /// window, so a screenshot has the same size and the same pixels on every display. The window shows
 /// that image scaled to fit. Metal only, and not with the editor, which has its own views: on other backends
 /// the frame is drawn into the window as before and a screenshot is the size of the window.
+/// In an offscreen run, on Metal and Vulkan, it is the size of the image that stands in for the
+/// window (`windowSize`), with the editor too.
 pub fn setFixedSize(w: i32, h: i32) void {
-    if (headless or editor_mode) return;
+    if (headless) return;
     if (offscreen) {
         fixed_size = .{ w, h };
         return;
     }
+    if (editor_mode) return;
     if (!is_metal) {
         std.debug.print("gfx: a fixed frame size needs Metal, drawing at the size of the window\n", .{});
         return;
@@ -3586,10 +3611,10 @@ pub fn endFrame() void {
     var editor_shot = false;
     if (editor_mode) {
         if (post_frame) |f| {
-            const ww = sapp.width();
-            const wh = sapp.height();
-            var tgt: ShotTarget = .{ .w = ww, .h = wh };
-            if (shot != null and is_metal) {
+            const ww = windowSize()[0];
+            const wh = windowSize()[1];
+            var tgt: ShotTarget = .{ .w = ww, .h = wh, .window = !(offscreen and is_metal) };
+            if (is_metal and (shot != null or offscreen)) {
                 rt_shot.make(ww, wh, shot_format);
                 tgt.att = rt_shot.att;
                 tgt.depth = ensureShotDepth(ww, wh);
