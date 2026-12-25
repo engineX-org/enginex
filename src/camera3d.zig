@@ -4,7 +4,7 @@
 //! with the same `Blend` and `Ease` types, and hands the renderer the view.
 //!
 //!     transform.install3D(&world);
-//!     camera3d.install(&world);                       // after transform.install3D
+//!     camera3d.install(&world);
 //!     const cam = world.spawn(.{
 //!         Transform3D{},
 //!         camera3d.Camera3D{ .fov_deg = 60 },
@@ -342,12 +342,14 @@ pub const CameraBrain3D = struct {
     }
 };
 
-/// Registers the brain and the camera system (`.post_update`). Call it after `transform.install3D`
-/// and after the systems that move the camera targets.
+/// Registers the brain and the camera system (`.post_update`, set `.camera`). The camera runs after `.physics` and
+/// `.game` and before `.view`, whatever order the modules and the game's systems are added in; a system that reads
+/// the view joins `.view`. Calling it again does nothing.
 pub fn install(w: *ecs.World) void {
-    if (w.resource(CameraBrain3D) != null) @panic("camera3d: install was called twice on one world");
+    if (!w.firstInstall(@This())) return;
     w.insertResource(CameraBrain3D{});
-    w.addSystem(.post_update, update);
+    w.configureSet(.post_update, .camera, .{ .after = &.{ .transform, .physics, .game, .react }, .before = &.{.view} });
+    w.addSystemIn(.post_update, .camera, "camera3d.update", update);
 }
 
 pub fn brain(w: *ecs.World) *CameraBrain3D {

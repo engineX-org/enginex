@@ -50,10 +50,9 @@ pub fn install(w: *ecs.World) void {
     w.addSystem(.post_update, enemy_mod.enemyPost);
     w.addSystem(.post_update, planks);
     w.addSystem(.post_update, bob);
-    // The camera runs after everything that moves its targets; what reads its view follows.
     camera2d.install(w, .{});
-    w.addSystem(.post_update, followCamera);
-    w.addSystem(.post_update, visuals);
+    w.addSystemIn(.post_update, .view, "courier.followCamera", followCamera);
+    w.addSystemIn(.post_update, .view, "courier.visuals", visuals);
     e.sprite2d.install(w);
     e.particles2d.install(w);
     e.anim.install(w, .{ .registry = scene_types.registry(), .source = scene_types.source() });

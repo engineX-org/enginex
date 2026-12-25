@@ -725,9 +725,9 @@ fn hookB(_: *World, _: f32) void {
 test "ecs: render hooks run once each, in registration order, with the alpha, and stop with their world" {
     hook_n = 0;
     var w = try newWorld(0);
-    w.addRenderHook(hookB);
-    w.addRenderHook(hookA);
-    w.addRenderHook(hookB);
+    w.addRenderHook(.draw, hookB);
+    w.addRenderHook(.draw, hookA);
+    w.addRenderHook(.draw, hookB);
     ecs.runRenderHooks(0.25);
     try std.testing.expectEqualStrings("ba", hook_log[0..hook_n]);
     try std.testing.expectEqual(@as(f32, 0.25), hook_alpha);
@@ -738,10 +738,86 @@ test "ecs: render hooks run once each, in registration order, with the alpha, an
 
 test "ecs: a world that has render hooks reports being moved" {
     var w = try newWorld(0);
-    w.addRenderHook(hookB);
+    w.addRenderHook(.draw, hookB);
     try w.checkRenderHooksAddress();
     const copy = w;
     try std.testing.expectError(error.WorldMoved, copy.checkRenderHooksAddress());
     try w.checkRenderHooksAddress();
+    w.deinit();
+}
+
+const RunLog = struct {
+    items: [16]u8 = undefined,
+    n: usize = 0,
+
+    fn push(l: *RunLog, c: u8) void {
+        l.items[l.n] = c;
+        l.n += 1;
+    }
+
+    fn text(l: *const RunLog) []const u8 {
+        return l.items[0..l.n];
+    }
+};
+
+fn logP(w: *World) void {
+    w.resource(RunLog).?.push('p');
+}
+fn logG(w: *World) void {
+    w.resource(RunLog).?.push('g');
+}
+fn logC(w: *World) void {
+    w.resource(RunLog).?.push('c');
+}
+fn logV(w: *World) void {
+    w.resource(RunLog).?.push('v');
+}
+
+fn declareOrder(w: *World) void {
+    w.configureSet(.update, .camera, .{ .after = &.{ .physics, .game }, .before = &.{.view} });
+}
+
+test "ecs: system sets run in the declared order whatever order the systems were added in" {
+    const adds = [_][4]u8{ "pgcv".*, "vcgp".*, "cvpg".*, "gcpv".* };
+    for (adds) |order| {
+        var w = try newWorld(0);
+        defer w.deinit();
+        w.insertResource(RunLog{});
+        for (order) |c| switch (c) {
+            'p' => w.addSystemIn(.update, .physics, "test.physics", logP),
+            'g' => w.addSystem(.update, logG),
+            'c' => {
+                declareOrder(&w);
+                w.addSystemIn(.update, .camera, "test.camera", logC);
+            },
+            'v' => w.addSystemIn(.update, .view, "test.view", logV),
+            else => unreachable,
+        };
+        w.runPhase(.update, 0.01);
+        const text = w.resource(RunLog).?.text();
+        try std.testing.expect(std.mem.indexOfScalar(u8, text, 'c').? > std.mem.indexOfScalar(u8, text, 'p').?);
+        try std.testing.expect(std.mem.indexOfScalar(u8, text, 'c').? > std.mem.indexOfScalar(u8, text, 'g').?);
+        try std.testing.expect(std.mem.indexOfScalar(u8, text, 'v').? > std.mem.indexOfScalar(u8, text, 'c').?);
+    }
+}
+
+test "ecs: systems of sets with no declared order keep the order they were added in" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    w.insertResource(RunLog{});
+    w.addSystemIn(.update, .view, "test.view", logV);
+    w.addSystem(.update, logG);
+    w.addSystemIn(.update, .physics, "test.physics", logP);
+    w.runPhase(.update, 0.01);
+    try std.testing.expectEqualStrings("vgp", w.resource(RunLog).?.text());
+}
+
+test "ecs: render hooks run by stage, and in the order they were added within a stage" {
+    hook_n = 0;
+    var w = try newWorld(0);
+    w.addRenderHook(.draw, hookB);
+    w.addRenderHook(.views, hookA);
+    ecs.runRenderHooks(0);
+    try std.testing.expectEqualStrings("ab", hook_log[0..hook_n]);
     w.deinit();
 }

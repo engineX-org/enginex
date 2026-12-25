@@ -50,8 +50,8 @@
 //! They step after tweens and timelines.
 //!
 //! Events are polled, like collision events: `AnimEvents` is rebuilt every tick when the step runs,
-//! so systems registered after `install`, and `.post_update` and later, see this tick's events and
-//! earlier systems see the last tick's.
+//! so systems in the set `.react` (`addSystemIn(.update, .react, "name", f)`), and `.post_update` and later, see
+//! this tick's events, whatever order they were added in. A `.game` system sees the last tick's.
 //!
 //! Interruption. A tween that starts takes its field over: it begins at the field's current value
 //! (no jump), and a tween that was running on the same field is cancelled (`tween_cancelled`). A
@@ -686,16 +686,19 @@ pub const Config = struct {
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ Tween, DelayedCall, TimelinePlayer, AnimGraph, SpriteAnimator2D };
 
-/// Adds the `Anim` and `AnimEvents` resources and the step system. Call once, before the first update.
+/// Adds the `Anim` and `AnimEvents` resources and the step system (`.update`, set `.anim`, before `.skeleton`). Calling it
+/// again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
-    if (w.resource(Anim) != null) @panic("anim: install was called twice on one world");
+    if (!w.firstInstall(@This())) return;
     w.insertResource(Anim.init(w, cfg.registry, cfg.source));
     w.resource(Anim).?.root = cfg.root;
     w.insertResource(AnimEvents{});
     scene.pick.register(.field_path, "", listFieldPaths);
     sprite_anim.registerPicks();
-    w.addSystemNamed(.update, "anim", step);
-    w.addSystemNamed(.render_extract, "anim_tick_end", endTick);
+    w.configureSet(.update, .anim, .{ .before = &.{.skeleton} });
+    w.configureSet(.update, .react, .{ .after = &.{ .anim, .skeleton } });
+    w.addSystemWith(.update, .{ .set = .anim, .name = "anim", .timed = true }, step);
+    w.addSystemWith(.render_extract, .{ .set = .anim, .name = "anim_tick_end", .timed = true }, endTick);
 }
 
 fn endTick(w: *ecs.World) void {

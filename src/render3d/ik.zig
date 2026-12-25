@@ -8,7 +8,7 @@
 //!         .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = camera_entity, .max_angle_deg = 70 },
 //!         .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target = rail, .target_pos = .{ .y = 0.1 }, .match_rotation = true },
 //!     } });
-//!     render3d.ik.install(&world, mask_of_the_ground_layers);   // once, for foot placement
+//!     render3d.ik.install(&world, mask_of_the_ground_layers);   // foot placement
 //!
 //! The entity needs a `Mesh3D` with a skinned model and an `Animator3D` (with or without an `AnimGraph`). A constraint
 //! has a `kind`, a `weight` from 0 to 1 and the rig has one too; a weight of 0 leaves the pose bit-equal to the entity without IK.
@@ -213,7 +213,7 @@ pub const Slot = struct {
 
 const Ground = struct { mask: p3.LayerMask = .everything };
 
-/// Sets the physics layers the rays of `foot` constraints hit (all of them without this call). Call after `physics3d.install`.
+/// Sets the physics layers the rays of `foot` constraints hit (all of them without this call).
 pub fn install(w: *ecs.World, mask: p3.LayerMask) void {
     w.insertResource(Ground{ .mask = mask });
 }

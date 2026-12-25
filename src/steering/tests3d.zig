@@ -35,13 +35,27 @@ const Result = struct {
 };
 
 fn runDoor(workers: u32, door: f32, ticks: u32) !Result {
+    return runDoorInstalled(workers, door, ticks, .nav_first);
+}
+
+const InstallOrder = enum { nav_first, steering_first };
+
+fn runDoorInstalled(workers: u32, door: f32, ticks: u32, order: InstallOrder) !Result {
     const baked = try bakeDoor(door);
     defer alloc.free(baked.blob);
     var w = try ecs.World.init(alloc, .{ .threads = workers });
     defer w.deinit();
-    nav3d.install(&w);
+    switch (order) {
+        .nav_first => {
+            nav3d.install(&w);
+            steering.install(&w, .{ .seed = 3 });
+        },
+        .steering_first => {
+            steering.install(&w, .{ .seed = 3 });
+            nav3d.install(&w);
+        },
+    }
     try nav3d.setBlob(&w, baked.blob);
-    steering.install(&w, .{ .seed = 3 });
 
     var ents: [9]ecs.Entity = undefined;
     for (0..6) |i| {
@@ -100,6 +114,11 @@ test "steering: the door crossing gives the same state for 0 and 4 workers and f
     std.debug.print("steering: door state hash 0x{x:0>16}\n", .{a.hash});
     try std.testing.expectEqual(a.hash, b.hash);
     try std.testing.expectEqual(a.hash, c.hash);
+    try std.testing.expectEqual(@as(u64, 0x79d3a82939983a44), a.hash);
+}
+
+test "steering: installing steering before nav3d gives the door crossing the same state" {
+    const a = try runDoorInstalled(0, 2.2, 1500, .steering_first);
     try std.testing.expectEqual(@as(u64, 0x79d3a82939983a44), a.hash);
 }
 

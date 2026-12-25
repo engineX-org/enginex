@@ -1,6 +1,6 @@
 //! Steering and local avoidance for agents in 2D and 3D: `enginex.steering`.
 //!
-//!     steering.install(&world, .{});          // after nav3d.install
+//!     steering.install(&world, .{});
 //!     const e = world.spawn(.{ Transform2D{ ... }, Body2D{ .kind = .kinematic }, steering.SteerAgent{ .radius = 12, .max_speed = 90 } });
 //!     world.add(e, steering.SteerGoal{ .kind = .arrive, .point = .{ .x = 400, .y = 200 } });
 //!
@@ -40,12 +40,14 @@ pub const Config = struct {
     debug_draw: bool = false,
 };
 
-/// Adds the steering resource and the system (`.update`). Systems that write the same data run in
-/// the order they were added: add this after `nav3d.install`, so agents read this tick's path.
+/// Adds the steering resource and the system (`.update`, set `.steering`). The set runs after `.nav`, so agents read
+/// this tick's path, and before `.game`, whatever order the modules are installed in. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
+    if (!w.firstInstall(@This())) return;
     if (w.resource(Steering) == null) w.insertResource(Steering{ .seed = cfg.seed, .debug_draw = cfg.debug_draw });
     debug.install(w);
-    w.addSystem(.update, system);
+    w.configureSet(.update, .steering, .{ .after = &.{.nav}, .before = &.{.game} });
+    w.addSystemIn(.update, .steering, "steering.agents", system);
 }
 
 test {

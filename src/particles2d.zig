@@ -432,9 +432,10 @@ pub fn system(w: *ecs.World) void {
 }
 
 pub fn install(w: *ecs.World) void {
+    if (!w.firstInstall(@This())) return;
     @import("render_picks.zig").register();
     w.addSystem(.update, system);
-    w.addRenderHook(drawHook);
+    w.addRenderHook(.draw, drawHook);
 }
 
 /// Starts the emitter of `entity` again: its particles go and the cycle begins.

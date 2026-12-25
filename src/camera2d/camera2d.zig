@@ -2,7 +2,7 @@
 //! the one to show, blends between cameras and gives the renderer the view. Exported as
 //! `enginex.camera2d`.
 //!
-//!     camera2d.install(&world, .{});                      // after physics2d.install
+//!     camera2d.install(&world, .{});
 //!
 //!     const main = world.spawn(.{
 //!         Transform2D{ .pos = start },                  // the camera's centre
@@ -28,10 +28,10 @@
 //! stays where its `Transform2D` is, so game code can also move a camera by writing the transform
 //! (a pan, a title screen).
 //!
-//! Where it runs. `install` registers one exclusive system in `.post_update`. Register it after
-//! `physics2d.install` (the physics systems and the transform hierarchy have then moved the targets)
-//! and after the game systems that move camera targets in `.post_update`. Systems that read the
-//! view of this tick (particles that follow the camera) are registered after it. Plain game code
+//! Where it runs. `install` registers one exclusive system in `.post_update`, in the set `.camera`: after
+//! `.physics` and the transform hierarchy, and after every system in `.game` (the systems added with `addSystem`),
+//! whatever order they were installed in. Systems that read the view of this tick (particles that follow the
+//! camera) join the set `.view` with `addSystemIn`, which runs after it. Plain game code
 //! that runs before `world.update` and sets `CameraFollow2D.offset`, `CameraFollow2D.target`, `Facing.dir` or
 //! `Camera2D.enabled` takes effect in the same tick.
 //!
@@ -93,16 +93,19 @@ fn listOutputs(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick
 }
 
 /// Creates the `CameraBrain2D` resource, registers the camera system in `.post_update` and a render
-/// hook that gives `gfx` the views of the frame. Call it once, after `physics2d.install`.
+/// hook that gives `gfx` the views of the frame. The camera runs in the set `.camera`, after `.physics` and `.game` and
+/// before `.view`, whatever order the modules and the game's systems are added in; a system that reads the view joins
+/// `.view`. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
-    if (w.resource(CameraBrain2D) != null) @panic("camera2d: install was called twice on one world");
+    if (!w.firstInstall(@This())) return;
     var b: CameraBrain2D = .{};
     b.outputs[0].view_size = cfg.view_size;
     w.insertResource(b);
     @import("../render_picks.zig").register();
     scene.pick.register(.output, "", listOutputs);
-    w.addSystem(.post_update, systems.update);
-    w.addRenderHook(frameHook);
+    w.configureSet(.post_update, .camera, .{ .after = &.{ .transform, .physics, .game, .react }, .before = &.{.view} });
+    w.addSystemIn(.post_update, .camera, "camera2d.update", systems.update);
+    w.addRenderHook(.views, frameHook);
 }
 
 /// Places every camera where its behaviours want it right now, without easing, and cuts all

@@ -417,7 +417,7 @@ fn expectLightsBeforeDraws(w: *ecs.World) !void {
     defer lone.deinit();
     lights2d.install(&lone);
     try std.testing.expectEqual(@as(usize, 2), w.render_hooks.items.len);
-    try std.testing.expect(w.render_hooks.items[0] == lone.render_hooks.items[0]);
+    try std.testing.expect(w.render_hooks.items[0].f == lone.render_hooks.items[0].f);
     const pos = @import("math.zig").v2(10, 20);
     _ = w.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, lights2d.PointLight2D{} });
     gfx.lights.clearRetainingCapacity();

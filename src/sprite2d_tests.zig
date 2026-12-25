@@ -39,7 +39,6 @@ const Fx = struct {
         f.prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
         errdefer f.prefabs.deinit();
         tr.install2D(&f.world);
-        f.world.addSystem(.pre_update, tr.savePrev2D);
         camera2d.install(&f.world, .{});
         sprite2d.install(&f.world);
         var diag: scene.Diag = .{};

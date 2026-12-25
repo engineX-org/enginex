@@ -50,7 +50,7 @@
 //! velocity is in the parent's frame). Dynamic and character bodies are simulated in world space and may
 //! hang under a parent that is not simulated; their local transform is derived from the world result.
 //! A dynamic or character body under another one is made a root where it stands, and the log says so.
-//! Install physics before `camera3d.install`, so cameras see where the bodies ended up.
+//! Cameras run in the set `.camera`, after `.physics`, so they see where the bodies ended up.
 //!
 //! Characters. `.character` bodies use Jolt's CharacterVirtual: the shape is swept through the world,
 //! slides along walls, walks up slopes up to `max_slope_deg`, steps up stairs up to `step_height`
@@ -123,7 +123,9 @@ pub fn Layers(comptime E: type) type {
 ///         .max_bodies = 32768,
 ///     });
 ///
-/// Install once, before the first `update`. Jolt runs its jobs on the world's worker threads.
+/// Installs `transform.install3D` too. Calling it again does nothing. The step runs in the set `.physics`, after
+/// `.transform` and before `.camera`, whatever order the modules are installed in. Jolt runs its jobs on the
+/// world's worker threads.
 pub fn install(w: *ecs.World, cfg: anytype) void {
     const Cfg = @TypeOf(cfg);
     if (!@hasField(Cfg, "layers")) @compileError("physics3d.install needs .layers = a physics3d.Layers(Enum).Matrix");
@@ -131,7 +133,7 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     if (!@hasDecl(Matrix, "Layer")) @compileError("physics3d.install: .layers must be a physics3d.Layers(Enum).Matrix");
     const Layer = Matrix.Layer;
 
-    if (w.resource(Physics3D) != null) @panic("physics3d: install was called twice on one world");
+    if (!w.firstInstall(@This())) return;
     var pc: world_mod.Config = .{ .masks = cfg.layers.rows };
     inline for (.{ "gravity", "workers", "max_bodies", "max_body_pairs", "max_contacts", "collision_steps", "temp_bytes" }) |name| {
         if (@hasField(Cfg, name)) @field(pc, name) = @field(cfg, name);
@@ -143,16 +145,21 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
 
     const P = systems.Pipeline(Layer);
     tr.install3D(w);
+    inline for (.{ ecs.Phase.pre_update, ecs.Phase.post_update }) |phase| {
+        w.configureSet(phase, .physics, .{ .after = &.{ .transform, .assets } });
+        w.configureSet(phase, .camera, .{ .after = &.{.physics} });
+    }
+    w.configureSet(.post_update, .react, .{ .after = &.{.physics}, .before = &.{.camera} });
     // The world transforms are brought up to date before the bodies read them, and again after the
     // step, so what draws and what follows (children, cameras) sees where the bodies ended up.
-    w.addSystem(.post_update, tr.propagateSystem3D);
-    w.addSystem(.post_update, P.syncBodies);
-    w.addSystem(.post_update, systems.moveCharacters);
-    w.addSystem(.post_update, systems.driveKinematics);
-    w.addSystem(.post_update, systems.stepWorld);
-    w.addSystem(.post_update, systems.writeBack);
-    w.addSystem(.post_update, systems.collectEvents);
-    w.addSystem(.post_update, tr.propagateSystem3D);
+    w.addSystemIn(.post_update, .physics, "physics3d.propagateBefore", tr.propagateSystem3D);
+    w.addSystemIn(.post_update, .physics, "physics3d.syncBodies", P.syncBodies);
+    w.addSystemIn(.post_update, .physics, "physics3d.moveCharacters", systems.moveCharacters);
+    w.addSystemIn(.post_update, .physics, "physics3d.driveKinematics", systems.driveKinematics);
+    w.addSystemIn(.post_update, .physics, "physics3d.stepWorld", systems.stepWorld);
+    w.addSystemIn(.post_update, .physics, "physics3d.writeBack", systems.writeBack);
+    w.addSystemIn(.post_update, .physics, "physics3d.collectEvents", systems.collectEvents);
+    w.addSystemIn(.post_update, .physics, "physics3d.propagateAfter", tr.propagateSystem3D);
 }
 
 fn cameraCast(ctx: ?*anyopaque, from: Vec3, to: Vec3, radius: f32) ?f32 {
@@ -167,12 +174,12 @@ fn cameraCast(ctx: ?*anyopaque, from: Vec3, to: Vec3, radius: f32) ?f32 {
 /// Makes the third person cameras of the world keep out of walls and props: the orbit rig casts a
 /// sphere of `collision_radius` from its pivot towards where it wants to be (against the
 /// `.camera_layers` of `install`), pulls in at once when something is in the way and eases back out
-/// at `recover_speed` when the way clears. Call it after `camera3d.install`; `w` must not move in memory.
+/// at `recover_speed` when the way clears. It installs `camera3d` if the world has not; `w` must not move in memory.
 ///
 ///     physics3d.install(&world, .{ .layers = m, .camera_layers = L.mask(&.{ .world, .prop }) });
-///     camera3d.install(&world);
 ///     physics3d.installCameraCollision(&world);
 pub fn installCameraCollision(w: *ecs.World) void {
+    camera3d.install(w);
     camera3d.brain(w).collision = .{ .ctx = w, .cast = cameraCast };
 }
 

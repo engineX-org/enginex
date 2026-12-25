@@ -38,6 +38,7 @@ const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const profiler = @import("../profiler.zig");
 const assets = @import("assets.zig");
+const jobs = @import("../ecs/jobs.zig");
 const cam3d = @import("../camera3d.zig");
 const comps = @import("components.zig");
 
@@ -369,7 +370,7 @@ fn jobFn(ctx: *anyopaque, _: u32, _: u32) void {
     j.done.store(1, .release);
 }
 
-fn startJob(kind: Kind, e: *Entry, cap: u32, reserved: usize) void {
+fn startJob(pool: ?*jobs.Pool, kind: Kind, e: *Entry, cap: u32, reserved: usize) void {
     const j = alloc.create(Job) catch @panic("oom");
     j.* = .{ .kind = kind, .entry = e, .cap = cap, .reserved = reserved };
     if (kind == .upgrade) {
@@ -379,9 +380,9 @@ fn startJob(kind: Kind, e: *Entry, cap: u32, reserved: usize) void {
         @memset(j.mips, null);
     } else e.phase = .loading;
     e.job = j;
-    const workers = if (assets.pool) |p| p.n_workers else 0;
+    const workers = if (pool) |p| p.n_workers else 0;
     if (workers > 0) {
-        if (!assets.pool.?.spawnBackground(j, jobFn)) {
+        if (!pool.?.spawnBackground(j, jobFn)) {
             cancelJob(j);
             return;
         }
@@ -525,7 +526,7 @@ fn byDist(_: void, a: Cand, b: Cand) bool {
 }
 
 /// Starts what the camera needs: nearest first, as many as `max_jobs` and the budget allow.
-fn startJobs() void {
+fn startJobs(pool: ?*jobs.Pool) void {
     cands.clearRetainingCapacity();
     for (entries.items) |e| {
         if (e.cooldown > 0) e.cooldown -= 1;
@@ -567,7 +568,7 @@ fn startJobs() void {
             stats.starved += 1;
             continue;
         }
-        startJob(if (e.phase == .absent) .load else .upgrade, e, cap, need);
+        startJob(pool, if (e.phase == .absent) .load else .upgrade, e, cap, need);
     }
 }
 
@@ -613,7 +614,7 @@ pub fn update(w: *ecs.World) void {
         e.users = 0;
     }
     w.query(.{ *Mesh3D, tr.GlobalTransform3D }).eachCtx(&sc, scanOne);
-    startJobs();
+    startJobs(w.pool);
     sumUp();
     const ms: f32 = @floatCast(stm.ms(stm.since(t0)));
     stats.update_ms = ms;

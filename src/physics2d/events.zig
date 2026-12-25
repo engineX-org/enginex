@@ -22,9 +22,9 @@ pub const Event = struct {
 
 /// Resource with the events of the last tick, in a fixed order: by kind (collision enter, collision
 /// exit, trigger enter, trigger exit), then by entity bits. It is rebuilt every tick in
-/// `.post_update`, after the physics step, so systems registered after `physics2d.install` and
-/// everything in `.render_extract` see this tick's events; systems that run earlier see the
-/// previous tick's.
+/// `.post_update`, after the physics step, so systems in the set `.react`
+/// (`addSystemIn(.post_update, .react, "name", f)`) and everything in `.render_extract` see this tick's events,
+/// whatever order the systems were added in; systems that run earlier see the previous tick's.
 ///
 /// What produces events:
 ///   - collisions between a dynamic body and anything else (Box2D contact begin and end events),

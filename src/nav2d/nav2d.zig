@@ -1,7 +1,7 @@
 //! 2D navigation for top down games: paths around the static colliders of a level.
 //!
 //!     const nav2d = enginex.nav2d;
-//!     nav2d.install(&world, .{});          // before the systems that read `NavAgent2D`
+//!     nav2d.install(&world, .{});
 //!     nav2d.bakeFrom(&world, Layer);       // lets the module read the static colliders
 //!     _ = world.spawn(.{ nav2d.NavMesh2D{ .agent_radius = 9 } });
 //!
@@ -80,13 +80,16 @@ pub const Config = struct {
     debug_draw: bool = false,
 };
 
-/// Adds the navigation resource and the agent system (`.update`). Call it before the systems that
-/// read `NavAgent2D`, steering included: systems that touch the same data run in the order they were added.
+/// Adds the navigation resource and the agent system (`.update`, set `.nav`). The set runs before `.steering` and
+/// `.game`, so the systems that read `NavAgent2D` see this tick's paths whatever order they are added in. Calling it
+/// again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
+    if (!w.firstInstall(@This())) return;
     world.insert(w);
     w.resource(world.Nav).?.debug_draw = cfg.debug_draw;
     debug.install(w);
-    w.addSystem(.update, agent.system);
+    w.configureSet(.update, .nav, .{ .before = &.{ .steering, .game } });
+    w.addSystemIn(.update, .nav, "nav2d.agents", agent.system);
 }
 
 test {

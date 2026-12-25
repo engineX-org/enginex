@@ -81,7 +81,9 @@ pub const EventKind = events.EventKind;
 ///         .substeps = 4,                    // Box2D sub-steps per tick
 ///     });
 ///
-/// Install once, before the first `update`. Box2D uses the world's worker threads when it has any.
+/// Installs `transform.install2D` too. Calling it again does nothing. The step runs in the set `.physics`, after
+/// `.transform` and before `.camera`, whatever order the modules are installed in. Box2D uses the world's worker
+/// threads when it has any.
 pub fn install(w: *ecs.World, cfg: anytype) void {
     const Cfg = @TypeOf(cfg);
     if (!@hasField(Cfg, "layers")) @compileError("physics2d.install needs .layers = a physics2d.Layers(Enum).Matrix");
@@ -89,7 +91,7 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     if (!@hasDecl(Matrix, "Layer")) @compileError("physics2d.install: .layers must be a physics2d.Layers(Enum).Matrix");
     const Layer = Matrix.Layer;
 
-    if (w.resource(Physics2D) != null) @panic("physics2d: install was called twice on one world");
+    if (!w.firstInstall(@This())) return;
     const units: f32 = if (@hasField(Cfg, "units_per_meter")) cfg.units_per_meter else 48;
     var pc: world_mod.Config = .{
         .gravity = if (@hasField(Cfg, "gravity")) @as(m.Vec2, cfg.gravity) else .{ .x = 0, .y = 9.81 * units },
@@ -102,21 +104,24 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     w.insertResource(CollisionEvents{});
 
     const P = systems.Pipeline(Layer);
-    if (w.resource(transform.Stats) == null) w.insertResource(transform.Stats{});
-    w.addSystem(.pre_update, transform.ensureGlobals2D);
-    w.addSystem(.pre_update, transform.savePrev2D);
+    transform.install2D(w);
+    inline for (.{ ecs.Phase.pre_update, ecs.Phase.post_update }) |phase| {
+        w.configureSet(phase, .physics, .{ .after = &.{ .transform, .assets } });
+        w.configureSet(phase, .camera, .{ .after = &.{.physics} });
+    }
+    w.configureSet(.post_update, .react, .{ .after = &.{.physics}, .before = &.{.camera} });
     // Game code in `.update` sees world transforms of this tick's start, not of the loaded files' defaults.
-    w.addSystem(.pre_update, systems.propagateBefore);
+    w.addSystemIn(.pre_update, .physics, "physics2d.propagateBefore", systems.propagateBefore);
     // The world transforms are brought up to date before the bodies read them, and again after the
     // step, so what draws and what follows (children, cameras) sees where the bodies ended up.
-    w.addSystem(.post_update, systems.propagateBefore);
-    w.addSystem(.post_update, P.syncBodies);
-    w.addSystem(.post_update, systems.moveCharacters);
-    w.addSystem(.post_update, systems.driveKinematics);
-    w.addSystem(.post_update, systems.stepWorld);
-    w.addSystem(.post_update, systems.writeBack);
-    w.addSystem(.post_update, systems.collectEvents);
-    w.addSystem(.post_update, systems.propagateAfter);
+    w.addSystemIn(.post_update, .physics, "physics2d.propagateBefore", systems.propagateBefore);
+    w.addSystemIn(.post_update, .physics, "physics2d.syncBodies", P.syncBodies);
+    w.addSystemIn(.post_update, .physics, "physics2d.moveCharacters", systems.moveCharacters);
+    w.addSystemIn(.post_update, .physics, "physics2d.driveKinematics", systems.driveKinematics);
+    w.addSystemIn(.post_update, .physics, "physics2d.stepWorld", systems.stepWorld);
+    w.addSystemIn(.post_update, .physics, "physics2d.writeBack", systems.writeBack);
+    w.addSystemIn(.post_update, .physics, "physics2d.collectEvents", systems.collectEvents);
+    w.addSystemIn(.post_update, .physics, "physics2d.propagateAfter", systems.propagateAfter);
 }
 
 /// The closest collider the segment `from -> to` crosses, among the layers in `mask`. A ray that

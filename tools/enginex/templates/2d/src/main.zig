@@ -28,10 +28,7 @@ pub const Game = struct {
     font: text.FontVar,
 
     pub fn install(ctx: *e.app.Ctx) void {
-        e.transform.install2D(ctx.world);
-        ctx.world.addSystem(.pre_update, e.transform.savePrev2D);
-        e.camera2d.install(ctx.world, .{});
-        e.sprite2d.install(ctx.world);
+        e.installDefaults(ctx.world);
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx) !void {

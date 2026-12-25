@@ -335,10 +335,11 @@ fn preUpdate(w: *ecs.World) void {
 /// Hooks the placement into the tick: after every `propagate3D`, and at the start of a tick (`.pre_update`), which
 /// takes back what a frame wrote.
 pub fn install(w: *ecs.World) void {
+    if (!w.firstInstall(@This())) return;
     scene.pick.register(.joint, "", listJoints);
     anim.registerPicks();
-    tr.after_propagate3D = afterPropagate;
-    w.addSystem(.pre_update, preUpdate);
+    w.insertResource(tr.AfterPropagate3D{ .f = afterPropagate });
+    w.addSystemIn(.pre_update, .assets, "render3d.attach", preUpdate);
 }
 
 /// Where joint `joint` of `target`'s model is in the world as the logic state of the animator (or graph) puts it: the

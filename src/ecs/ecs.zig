@@ -32,6 +32,8 @@ pub const Commands = @import("commands.zig").Commands;
 
 const system = @import("system.zig");
 pub const Phase = system.Phase;
+pub const Set = system.Set;
+pub const RenderStage = world_mod.RenderStage;
 pub const Res = system.Res;
 pub const ResMut = system.ResMut;
 

@@ -2,7 +2,7 @@
 //! index buffers and the textures of their materials (decoded, scaled down to
 //! `max_texture_size`, with a full mip chain).
 //!
-//!     const h = try assets.load("art/hero.glb");   // cached by path
+//!     const h = try assets.load(world.pool, "art/hero.glb");   // cached by path
 //!     const a = assets.get(h);
 //!
 //! A `Mesh3D` names its model by path; the renderer's `resolve` loads it on first sight.
@@ -170,17 +170,18 @@ fn insert(a: *Asset) Handle {
 
 pub const LoadError = model_mod.LoadError;
 
-/// Loads `path` (relative to the asset root) or returns the handle it already has.
-pub fn load(path: []const u8) LoadError!Handle {
+/// Loads `path` (relative to the asset root) or returns the handle it already has. The images decode on `pool`
+/// (a world's `pool`), or on the calling thread when it is null.
+pub fn load(pool: ?*jobs.Pool, path: []const u8) LoadError!Handle {
     if (find(path)) |h| return h;
-    loadMany(&.{path});
+    loadMany(pool, &.{path});
     return find(path) orelse error.NotFound;
 }
 
 /// Loads every model in `paths` that is not loaded yet. The files are parsed one after the other, then
 /// the images of all of them decode (and get their mips) together on the worker pool, then the GPU
 /// objects are made. A model that fails is reported and skipped (`find` returns null for it).
-pub fn loadMany(paths: []const []const u8) void {
+pub fn loadMany(pool: ?*jobs.Pool, paths: []const []const u8) void {
     var fresh: std.ArrayList(*Asset) = .empty;
     defer fresh.deinit(alloc);
     for (paths) |path| {
@@ -196,7 +197,7 @@ pub fn loadMany(paths: []const []const u8) void {
         };
         fresh.append(alloc, a) catch @panic("oom");
     }
-    if (!gfx.headless) predecode(fresh.items);
+    if (!gfx.headless) predecode(pool, fresh.items);
     for (fresh.items) |a| {
         defer freePre(a);
         buildPrims(a) catch {
@@ -580,9 +581,6 @@ fn decodeMips(bytes: []const u8, label: []const u8, cap: u32) ?Mipped {
     return buildMipsCap(px[0..n], @intCast(w), @intCast(h), cap);
 }
 
-/// Worker pool for decoding the images of a model in parallel; set by `render3d.install`.
-pub var pool: ?*jobs.Pool = null;
-
 const PreJob = struct { a: *Asset, image: u32 };
 const PreCtx = struct { jobs: []const PreJob, cap: u32 };
 
@@ -620,7 +618,7 @@ fn usedImages(a: *const Asset, out: *std.ArrayList(u32)) bool {
 
 /// Decodes every image the materials of `list` use, all on the worker pool at once, so the textures
 /// made next only upload.
-fn predecode(list: []const *Asset) void {
+fn predecode(pool: ?*jobs.Pool, list: []const *Asset) void {
     const m_pre = startup.begin("image decode+mips (parallel)");
     defer m_pre.end();
     var work: std.ArrayList(PreJob) = .empty;
