@@ -84,7 +84,9 @@ pub const Texture = struct {
     }
 };
 
-pub const Blend = enum(u1) { alpha, add };
+/// How a draw meets what the target holds. `replace` overwrites it, alpha included: the canvases that
+/// store data (the specular target of the soft lights) use it.
+pub const Blend = enum(u2) { alpha, add, replace };
 
 pub const Fog = struct {
     color: Color,
@@ -237,6 +239,15 @@ pub const NormalVertex = struct {
     uv: Vec2 = .{},
     turn: [4]f32 = .{ 1, 0, 0, 1 },
 };
+
+/// The matrix, row by row, that carries a normal map's x and y along with a canvas transform: the inverse
+/// transpose of it, scaled to keep the length, so a sprite drawn big shows the slopes of its map and a turned or
+/// mirrored one is lit from the right side.
+fn normalTurn(xf: Xform) [4]f32 {
+    const det = xf.ax * xf.by - xf.bx * xf.ay;
+    const k = if (det != 0) @sqrt(@abs(det)) / det else 1;
+    return .{ xf.by * k, -xf.ay * k, -xf.bx * k, xf.ax * k };
+}
 
 pub const Canvas = struct {
     verts: std.ArrayList(Vertex) = .empty,
@@ -396,9 +407,7 @@ pub const Canvas = struct {
             std.debug.print("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, verts.len });
             return;
         };
-        const det = cv.xf.ax * cv.xf.by - cv.xf.bx * cv.xf.ay;
-        const inv = if (det != 0) 1 / det else 1;
-        const k = [4]f32{ cv.xf.by * inv, -cv.xf.ay * inv, -cv.xf.bx * inv, cv.xf.ax * inv };
+        const k = normalTurn(cv.xf);
         cv.beginMesh(tex, wrap);
         const base: u32 = @intCast(cv.verts.items.len);
         const ix0 = cv.indices.items.len;
@@ -407,7 +416,7 @@ pub const Canvas = struct {
         for (verts) |v| {
             const t = v.turn;
             const mt = Color{ .r = k[0] * t[0] + k[1] * t[2], .g = k[0] * t[1] + k[1] * t[3], .b = k[2] * t[0] + k[3] * t[2], .a = k[2] * t[1] + k[3] * t[3] };
-            cv.emit(v.pos, v.uv, mt, 3, 0, 0);
+            cv.emit(v.pos, v.uv, mt, 2, 0, 0);
         }
         cv.modulate = was;
         cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
@@ -489,14 +498,76 @@ pub const Canvas = struct {
         cv.endItem(v0, 0);
     }
 
-    /// A quad of a normal map whose x and y are mirrored where `flip_x` and `flip_y` are set: the normal of
-    /// a sprite that is drawn mirrored. Red is +x and green is up the screen, so a mirror is `1 - value`.
+    /// A quad of a normal map for the normal pass of the soft lights (`lights2d`). The map is read as the
+    /// diffuse texture is, so its x is mirrored where `flip_x` is set and its y where `flip_y` is set (the
+    /// sprite is drawn mirrored), and the canvas transform turns the normals as it turns the sprite: the
+    /// normal goes through the inverse transpose of the transform, so a turned or mirrored sprite is
+    /// lit from the right side. The map's x is +x and its y is up the screen.
     pub fn normalQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, flip_x: bool, flip_y: bool) void {
+        const k = normalTurn(cv.xf);
+        const fx: f32 = if (flip_x) -1 else 1;
+        const fy: f32 = if (flip_y) -1 else 1;
+        const turn = Color{ .r = k[0] * fx, .g = k[1] * fy, .b = k[2] * fx, .a = k[3] * fy };
         cv.begin(tex, wrap);
         const v0 = cv.verts.items.len;
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
-        for (idx) |i| cv.push(p[i], uv[i], .white, 2, @floatFromInt(@intFromBool(flip_x)), @floatFromInt(@intFromBool(flip_y)));
+        for (idx) |i| cv.push(p[i], uv[i], turn, 2, 0, 0);
         cv.endItem(v0, 0);
+    }
+
+    /// A quad of a specular map for the specular pass of the soft lights: the texel's rgb times `colour`
+    /// is the highlight colour, `shininess` (1 to 255) the exponent, kept in the alpha of the target.
+    /// A texel with alpha below one half is left out. It overwrites what the target holds.
+    pub fn specularQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, shininess: f32) void {
+        const tint = Color{ .r = colour.r, .g = colour.g, .b = colour.b, .a = std.math.clamp(shininess, 1, 255) / 255 };
+        cv.dataQuad(tex, wrap, p, uv, tint, 3, 0);
+    }
+
+    /// A quad that overwrites the target with the constant `colour` where the texture's alpha times `coverage`
+    /// is at least one half: a sprite without a normal or specular map clears what the sprites below it left.
+    pub fn fillQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, coverage: f32) void {
+        cv.dataQuad(tex, wrap, p, uv, colour, 4, coverage);
+    }
+
+    fn dataQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, mode: f32, coverage: f32) void {
+        const was = cv.blend;
+        cv.blend = .replace;
+        cv.begin(tex, wrap);
+        const v0 = cv.verts.items.len;
+        const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
+        for (idx) |i| cv.push(p[i], uv[i], colour, mode, coverage, 0);
+        cv.endItem(v0, 0);
+        cv.blend = was;
+    }
+
+    /// `specularQuad` for a triangle mesh: the UVs of `verts` address the specular map; vertex colours are ignored.
+    pub fn specularMesh(cv: *Canvas, tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, shininess: f32) void {
+        const tint = Color{ .r = colour.r, .g = colour.g, .b = colour.b, .a = std.math.clamp(shininess, 1, 255) / 255 };
+        cv.dataMesh(tex, wrap, verts, indices, tint, 3, 0);
+    }
+
+    /// `fillQuad` for a triangle mesh.
+    pub fn fillMesh(cv: *Canvas, tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, coverage: f32) void {
+        cv.dataMesh(tex, wrap, verts, indices, colour, 4, coverage);
+    }
+
+    fn dataMesh(cv: *Canvas, tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, mode: f32, coverage: f32) void {
+        const n = indices.len / 3 * 3;
+        if (n == 0 or verts.len == 0) return;
+        for (indices[0..n]) |i| if (i >= verts.len) return;
+        const was = cv.blend;
+        cv.blend = .replace;
+        cv.beginMesh(tex, wrap);
+        const base: u32 = @intCast(cv.verts.items.len);
+        const ix0 = cv.indices.items.len;
+        for (verts) |v| cv.emit(v.pos, v.uv, colour, mode, coverage, 0);
+        cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
+        for (indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
+        const cmd = &cv.cmds.items[cv.cmds.items.len - 1];
+        cmd.vcount += @intCast(verts.len);
+        cmd.count += @intCast(n);
+        cv.endItem(base, ix0);
+        cv.blend = was;
     }
 
     /// SDF glyph quad; the text module computes edge/softness per pass.
@@ -1812,17 +1883,21 @@ const max_inline = 4;
 /// The sprite pipelines (alpha, add) of a destination. The indexed ones, for meshes, are made when a
 /// mesh is first drawn into it.
 const SpritePipes = struct {
-    pipe: [2]sg.Pipeline = .{ .{}, .{} },
+    pipe: [3]sg.Pipeline = .{ .{}, .{}, .{} },
     kind: PipeKind = .sprite,
     dest: Dest = .{},
 
     fn make(kind: PipeKind, d: Dest) SpritePipes {
-        return .{ .pipe = .{ pipeFor(.{ .kind = kind, .blend = .alpha, .dest = d }), pipeFor(.{ .kind = kind, .blend = .add, .dest = d }) }, .kind = kind, .dest = d };
+        return .{ .pipe = .{ pipeFor(.{ .kind = kind, .blend = .alpha, .dest = d }), pipeFor(.{ .kind = kind, .blend = .add, .dest = d }), pipeFor(.{ .kind = kind, .blend = .none, .dest = d }) }, .kind = kind, .dest = d };
     }
 
-    fn get(sp: SpritePipes, blend_idx: u1, indexed: bool) sg.Pipeline {
+    fn get(sp: SpritePipes, blend_idx: u2, indexed: bool) sg.Pipeline {
         if (!indexed) return sp.pipe[blend_idx];
-        return pipeFor(.{ .kind = sp.kind, .blend = if (blend_idx == 0) .alpha else .add, .dest = sp.dest, .indexed = true });
+        return pipeFor(.{ .kind = sp.kind, .blend = switch (blend_idx) {
+            0 => .alpha,
+            1 => .add,
+            else => .none,
+        }, .dest = sp.dest, .indexed = true });
     }
 };
 
@@ -2317,7 +2392,7 @@ pub fn beginFrame() void {
 // ----------------------------------------------------------------------------- frame execution
 
 const Batch = struct {
-    pipe_idx: u1 = 0,
+    pipe_idx: u2 = 0,
     view: sg.View = .{},
     repeat: Wrap = .clamp,
     first: u32 = 0,
@@ -2480,7 +2555,7 @@ fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) 
     build(cv, null, 0, out, all);
 }
 
-fn addBatch(out: *std.ArrayList(Batch), bidx: u1, cmd: Cmd, first: u32, count: u32) void {
+fn addBatch(out: *std.ArrayList(Batch), bidx: u2, cmd: Cmd, first: u32, count: u32) void {
     if (out.items.len > 0) {
         const last = &out.items[out.items.len - 1];
         if (last.fx == 0 and last.custom == 0 and last.indexed == cmd.indexed and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
@@ -3064,6 +3139,7 @@ fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_f
         .view_quad = g.quad_world,
         .lit = if (ls.lit) |s| slot_imgs[s].tex else null,
         .normal = if (ls.normal) |s| slot_imgs[s].tex else null,
+        .specular = if (ls.specular) |s| slot_imgs[s].tex else null,
         .flipped = !origin_top_left,
         .ctx = cur_ctx,
         .view = g.shadow_view,

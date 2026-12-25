@@ -19,6 +19,15 @@
 //!   animator it shows the mirrored texels; a linear sprite takes no colour from the frames beside it on the
 //!   sheet; from one frame to the next the pixels of the 16 x 16 texel block change as the art does and nothing
 //!   around the block changes.
+//! - turned_lit: sheet regions turned, flipped and drawn with a negative scale, with normal and specular maps, show
+//!   `albedo * (ambient + I * (N.L + S * N.H ^ shininess))` of the texel they came from, the normal mirrored for the
+//!   flip and then turned with the sprite.
+//! - specular and specular_moved: three domes under a point light, one with a tinted specular map, one with none and
+//!   one with a tight highlight, are measured texel by texel against the formula before and after the light moves:
+//!   the highlight sits where the formula puts it, follows the light, and the dome without a map has none.
+//! - overlap_lit: a sprite without maps over a dome with a normal and a specular map is lit flat with no highlight
+//!   where it covers the dome, as it is beside it, and the dome beside it keeps its highlight.
+//! - specular_mesh: a `Mesh2D` of the dome's quad with the same maps, upright and turned, is lit as the sprite is.
 //! - anim_lit: the same animated sprites with the sheet's normal map under a directional light show
 //!   `albedo * (ambient + max(N.L, 0))` of the texels and normals of their own frame, mirrored where flipped.
 const std = @import("std");
@@ -33,7 +42,7 @@ const art = "examples/sprite2d/assets/art/";
 const per_scene = 14;
 const shot_at = 8;
 
-const order = [_]Scene{ .lit, .lit_flat, .regions, .regions_lit, .order, .shadow };
+const order = [_]Scene{ .lit, .lit_flat, .regions, .regions_lit, .order, .shadow, .turned_lit, .specular, .specular_moved, .overlap_lit, .specular_mesh };
 const anim_scenes = [_]Scene{ .anim, .anim_lit };
 const anim_shots = 8;
 const anim_first = 2;
@@ -667,12 +676,314 @@ fn checkAnimLit(r: *Report, sheet: Art, normals: Art) void {
     r.count("anim_lit: pixels outside a sprite that are not the clear colour", all.ring, 0);
 }
 
+const Spec = struct {
+    colour: [3]f32 = .{ 0, 0, 0 },
+    shininess: f32 = 1,
+};
+
+fn unit(v: [3]f32) [3]f32 {
+    const l = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    return .{ v[0] / l, v[1] / l, v[2] / l };
+}
+
+fn dot3(a: [3]f32, b: [3]f32) f32 {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/// The normal of a normal map texel, x to the right and y down the screen, as the lights read it.
+fn texelNormal(nt: [4]f32) [3]f32 {
+    return unit(.{ nt[0] / 255 * 2 - 1, -(nt[1] / 255 * 2 - 1), nt[2] / 255 * 2 - 1 });
+}
+
+/// What a lit texel shows: `albedo * (ambient + energy * (N.L + specular colour * (N.H) ^ shininess))`, the viewer on +z.
+fn shade(albedo: [3]f32, ambient_level: f32, energy: f32, n: [3]f32, to_light: [3]f32, sp: Spec) [3]f32 {
+    const l = unit(to_light);
+    const h = unit(.{ l[0], l[1], l[2] + 1 });
+    const facing = @max(dot3(n, l), 0);
+    const hl = std.math.pow(f32, @max(dot3(n, h), 0), sp.shininess);
+    var out: [3]f32 = undefined;
+    for (0..3) |c| out[c] = @min(albedo[c] * (ambient_level + energy * (facing + sp.colour[c] * hl)), 255);
+    return out;
+}
+
+const Turned = struct {
+    name: []const u8,
+    x: f32,
+    y: f32,
+    rot_deg: f32,
+    rx: u32 = 0,
+    ry: u32 = 0,
+    flip_x: bool = false,
+    flip_y: bool = false,
+    mirror_scale: bool = false,
+    specular: bool = true,
+};
+
+const turned_items = [_]Turned{
+    .{ .name = "a", .x = -300, .y = -100, .rot_deg = 0 },
+    .{ .name = "a turned 90", .x = -150, .y = -100, .rot_deg = 90 },
+    .{ .name = "a turned 180", .x = 0, .y = -100, .rot_deg = 180 },
+    .{ .name = "a turned 270", .x = 150, .y = -100, .rot_deg = 270 },
+    .{ .name = "a flipped in x, turned 90", .x = 300, .y = -100, .rot_deg = 90, .flip_x = true },
+    .{ .name = "d flipped in y, turned 30", .x = -300, .y = 100, .rot_deg = 30, .rx = 4, .ry = 4, .flip_y = true },
+    .{ .name = "a flipped in both, turned 200", .x = -100, .y = 100, .rot_deg = 200, .flip_x = true, .flip_y = true },
+    .{ .name = "a with a mirrored scale, turned 90", .x = 100, .y = 100, .rot_deg = 90, .mirror_scale = true },
+    .{ .name = "a without a specular map, turned 60", .x = 300, .y = 100, .rot_deg = 60, .specular = false },
+};
+
+const turned_energy: f32 = 0.6;
+const turned_shininess: f32 = 4;
+const turned_sun = [3]f32{ 0.8, 0.6, 1 };
+
+fn turnedTexel(sheet: Art, normals: Art, specular: Art, it: Turned, u: u32, v: u32) [3]f32 {
+    const sx = it.rx + (if (it.flip_x) 3 - u else u);
+    const sy = it.ry + (if (it.flip_y) 3 - v else v);
+    const d = sheet.texel(sx, sy);
+    var n = texelNormal(normals.texel(sx, sy));
+    if (it.flip_x != it.mirror_scale) n[0] = -n[0];
+    if (it.flip_y) n[1] = -n[1];
+    const a = std.math.degreesToRadians(it.rot_deg);
+    const turned = [3]f32{ @cos(a) * n[0] - @sin(a) * n[1], @sin(a) * n[0] + @cos(a) * n[1], n[2] };
+    var sp: Spec = .{ .shininess = turned_shininess };
+    if (it.specular) {
+        const st = specular.texel(sx, sy);
+        sp.colour = .{ st[0] / 255, st[1] / 255, st[2] / 255 };
+    }
+    return shade(.{ d[0], d[1], d[2] }, 76.0 / 255.0, turned_energy, turned, turned_sun, sp);
+}
+
+fn checkTurned(r: *Report, sheet: Art, normals: Art, specular: Art) void {
+    const s = Shot.load(scenePath(.turned_lit)) orelse {
+        r.failed = true;
+        return;
+    };
+    defer s.deinit();
+    var all_off: u32 = 0;
+    var all_texels: u32 = 0;
+    var worst: f32 = 0;
+    for (turned_items) |it| {
+        const a = std.math.degreesToRadians(it.rot_deg);
+        const k: f32 = 8;
+        const kx: f32 = if (it.mirror_scale) -k else k;
+        var off: u32 = 0;
+        var worst_one: f32 = 0;
+        for (0..4) |vi| {
+            for (0..4) |ui| {
+                const lx = (@as(f32, @floatFromInt(ui)) + 0.5 - 2) * kx;
+                const ly = (@as(f32, @floatFromInt(vi)) + 0.5 - 2) * k;
+                const wx = it.x + @cos(a) * lx - @sin(a) * ly;
+                const wy = it.y + @sin(a) * lx + @cos(a) * ly;
+                const want = turnedTexel(sheet, normals, specular, it, @intCast(ui), @intCast(vi));
+                const d = maxDiff(s.px(s.ix(wx), s.iy(wy)), want);
+                worst_one = @max(worst_one, d);
+                if (d > 3) off += 1;
+            }
+        }
+        std.debug.print("sprite2d: turned_lit {s}: worst {d:.1} levels, {d} of 16 texels off\n", .{ it.name, worst_one, off });
+        all_off += off;
+        all_texels += 16;
+        worst = @max(worst, worst_one);
+    }
+    r.near("turned_lit: texels measured", @floatFromInt(all_texels), @floatFromInt(turned_items.len * 16), 0);
+    r.count("turned_lit: texels more than 3 levels from albedo * (ambient + N.L + specular) with the normal flipped and turned", all_off, 0);
+}
+
+const SpecDome = struct {
+    name: []const u8,
+    x: f32,
+    sp: Spec,
+};
+
+const spec_domes = [_]SpecDome{
+    .{ .name = "tinted", .x = -300, .sp = .{ .colour = .{ 1, 128.0 / 255.0, 64.0 / 255.0 }, .shininess = 32 } },
+    .{ .name = "plain", .x = 0, .sp = .{} },
+    .{ .name = "tight", .x = 300, .sp = .{ .colour = .{ 1, 1, 1 }, .shininess = 128 } },
+};
+
+const dome_scale: f32 = 3;
+const spec_lamps = [_][2]f32{ .{ -80, -260 }, .{ 220, 220 } };
+const spec_lamp_height: f32 = 120;
+const spec_lamp_range: f32 = 900;
+const spec_lamp_energy: f32 = 0.8;
+
+const DomeResult = struct { off: u32 = 0, texels: u32 = 0, worst: f32 = 0, peak: [2]f32 = .{ 0, 0 }, peak_want: [2]f32 = .{ 0, 0 }, boost: f32 = 0 };
+
+/// Every texel of a dome of `spec_domes` in the shot of scene `which`, against the formula and the dome's own normal map.
+fn measureDome(s: Shot, dome_n: Art, dome: SpecDome, light: [2]f32, r: *DomeResult) void {
+    var peak: f32 = -1;
+    var peak_want: f32 = -1;
+    for (0..64) |ty| {
+        for (0..64) |tx| {
+            const nt = dome_n.texel(@intCast(tx), @intCast(ty));
+            if (nt[3] < 128) continue;
+            const wx = dome.x + (@as(f32, @floatFromInt(tx)) + 0.5 - 32) * dome_scale;
+            const wy = (@as(f32, @floatFromInt(ty)) + 0.5 - 32) * dome_scale;
+            const to = [2]f32{ light[0] - wx, light[1] - wy };
+            const atten = @max(1 - @sqrt(to[0] * to[0] + to[1] * to[1]) / spec_lamp_range, 0);
+            const albedo = [3]f32{ 153, 153, 153 };
+            const n = texelNormal(nt);
+            const want = shade(albedo, 51.0 / 255.0, spec_lamp_energy * atten, n, .{ to[0], to[1], spec_lamp_height }, dome.sp);
+            const plain = shade(albedo, 51.0 / 255.0, spec_lamp_energy * atten, n, .{ to[0], to[1], spec_lamp_height }, .{});
+            const got = s.px(s.ix(wx), s.iy(wy));
+            const d = maxDiff(got, want);
+            r.texels += 1;
+            r.worst = @max(r.worst, d);
+            if (d > 3) r.off += 1;
+            if (got[0] > peak) {
+                peak = got[0];
+                r.peak = .{ wx, wy };
+            }
+            if (want[0] > peak_want) {
+                peak_want = want[0];
+                r.peak_want = .{ wx, wy };
+            }
+            r.boost = @max(r.boost, got[0] - plain[0]);
+        }
+    }
+}
+
+fn checkSpecular(r: *Report, dome_n: Art) void {
+    const scenes_shot = [_]Scene{ .specular, .specular_moved };
+    var peaks: [2][2]f32 = undefined;
+    for (scenes_shot, spec_lamps, 0..) |sc, light, i| {
+        const s = Shot.load(scenePath(sc)) orelse {
+            r.failed = true;
+            return;
+        };
+        defer s.deinit();
+        for (spec_domes, 0..) |dome, di| {
+            var res: DomeResult = .{};
+            measureDome(s, dome_n, dome, light, &res);
+            std.debug.print("sprite2d: {s} {s}: {d} texels, worst {d:.1} levels, {d} off, brightest at ({d:.0}, {d:.0}), the formula's at ({d:.0}, {d:.0}), highlight adds {d:.1}\n", .{ @tagName(sc), dome.name, res.texels, res.worst, res.off, res.peak[0], res.peak[1], res.peak_want[0], res.peak_want[1], res.boost });
+            var nm: [160]u8 = undefined;
+            r.count(std.fmt.bufPrint(&nm, "{s} {s}: texels more than 3 levels from the formula", .{ @tagName(sc), dome.name }) catch "dome", res.off, 0);
+            if (di == 0) {
+                peaks[i] = res.peak;
+                r.range(std.fmt.bufPrint(&nm, "{s} {s}: the highlight adds at least this to the diffuse", .{ @tagName(sc), dome.name }) catch "boost", res.boost, 25, 255);
+                const dist = @sqrt((res.peak[0] - res.peak_want[0]) * (res.peak[0] - res.peak_want[0]) + (res.peak[1] - res.peak_want[1]) * (res.peak[1] - res.peak_want[1]));
+                r.range(std.fmt.bufPrint(&nm, "{s} {s}: distance of the brightest texel from the formula's", .{ @tagName(sc), dome.name }) catch "peak", dist, 0, 9);
+            }
+            if (di == 1) r.range(std.fmt.bufPrint(&nm, "{s} {s}: the map-less dome shows no highlight, the most it differs from the diffuse term", .{ @tagName(sc), dome.name }) catch "plain", res.boost, -255, 3);
+        }
+    }
+    const moved = @sqrt((peaks[1][0] - peaks[0][0]) * (peaks[1][0] - peaks[0][0]) + (peaks[1][1] - peaks[0][1]) * (peaks[1][1] - peaks[0][1]));
+    r.range("specular: the highlight of the tinted dome moves with the light by", moved, 40, 400);
+}
+
+const dome_sun = [3]f32{ 0.8, 0.6, 1 };
+const dome_sun_energy: f32 = 0.6;
+
+/// The dome sprite at `centre` with scale `scale`, turned by `quarter` quarter turns: the world position of the texel.
+fn domeAt(centre: [2]f32, scale: f32, quarter: u32, tx: usize, ty: usize) [2]f32 {
+    const lx = (@as(f32, @floatFromInt(tx)) + 0.5 - 32) * scale;
+    const ly = (@as(f32, @floatFromInt(ty)) + 0.5 - 32) * scale;
+    return switch (quarter) {
+        0 => .{ centre[0] + lx, centre[1] + ly },
+        else => .{ centre[0] - ly, centre[1] + lx },
+    };
+}
+
+fn checkOverlap(r: *Report, dome_n: Art) void {
+    const s = Shot.load(scenePath(.overlap_lit)) orelse {
+        r.failed = true;
+        return;
+    };
+    defer s.deinit();
+    const centre = [2]f32{ -150, 0 };
+    const flat = 128.0 * (51.0 / 255.0 + dome_sun_energy);
+    const white = Spec{ .colour = .{ 1, 1, 1 }, .shininess = 8 };
+    var covered: u32 = 0;
+    var covered_off: u32 = 0;
+    var free: u32 = 0;
+    var free_off: u32 = 0;
+    var boost: f32 = 0;
+    for (0..64) |ty| {
+        for (0..64) |tx| {
+            const nt = dome_n.texel(@intCast(tx), @intCast(ty));
+            if (nt[3] < 128) continue;
+            const w = domeAt(centre, 4, 0, tx, ty);
+            const got = s.px(s.ix(w[0]), s.iy(w[1]));
+            if (@abs(w[0] + 20) < 76 and @abs(w[1]) < 76) {
+                covered += 1;
+                if (maxDiff(got, .{ flat, flat, flat }) > 2) covered_off += 1;
+            } else if (@abs(w[0] + 20) > 84 or @abs(w[1]) > 84) {
+                free += 1;
+                const n = texelNormal(nt);
+                const want = shade(.{ 153, 153, 153 }, 51.0 / 255.0, dome_sun_energy, n, dome_sun, white);
+                const plain = shade(.{ 153, 153, 153 }, 51.0 / 255.0, dome_sun_energy, n, dome_sun, .{});
+                if (maxDiff(got, want) > 3) free_off += 1;
+                boost = @max(boost, got[0] - plain[0]);
+            }
+        }
+    }
+    std.debug.print("sprite2d: overlap_lit: {d} dome texels under the square, {d} off; {d} texels outside it, {d} off; highlight adds up to {d:.1}\n", .{ covered, covered_off, free, free_off, boost });
+    r.range("overlap_lit: dome texels under the square that are measured", @floatFromInt(covered), 300, 5000);
+    r.count("overlap_lit: texels under the sprite without maps that are not lit flat with no highlight", covered_off, 0);
+    r.count("overlap_lit: dome texels outside the square more than 3 levels from the formula", free_off, 0);
+    r.range("overlap_lit: the dome itself shows a highlight, the most it adds to the diffuse", boost, 20, 255);
+    const a = s.px(s.ix(-80), s.iy(0));
+    const b = s.px(s.ix(30), s.iy(0));
+    r.near("overlap_lit: the square over the dome, against the square beside it", a[0], b[0], 1.5);
+    r.near("overlap_lit: the square beside the dome against albedo * (ambient + energy)", b[0], flat, 2);
+}
+
+fn checkSpecularMesh(r: *Report, dome_n: Art) void {
+    const s = Shot.load(scenePath(.specular_mesh)) orelse {
+        r.failed = true;
+        return;
+    };
+    defer s.deinit();
+    const rows = [_][2]u32{ .{ 0, 0 }, .{ 1, 1 } };
+    for (rows) |row| {
+        const quarter = row[0];
+        const y: f32 = if (quarter == 0) -200 else 200;
+        var texels: u32 = 0;
+        var differ: u32 = 0;
+        var boost: f32 = 0;
+        for (0..64) |ty| {
+            for (0..64) |tx| {
+                const nt = dome_n.texel(@intCast(tx), @intCast(ty));
+                if (nt[3] < 128) continue;
+                const a = domeAt(.{ -250, y }, 3, quarter, tx, ty);
+                const b = domeAt(.{ 250, y }, 3, quarter, tx, ty);
+                const ga = s.px(s.ix(a[0]), s.iy(a[1]));
+                const gb = s.px(s.ix(b[0]), s.iy(b[1]));
+                texels += 1;
+                if (maxDiff(ga, gb) > 1.5) differ += 1;
+                const inside = tx > 0 and ty > 0 and tx < 63 and ty < 63 and dome_n.texel(@intCast(tx - 1), @intCast(ty))[3] >= 128 and dome_n.texel(@intCast(tx + 1), @intCast(ty))[3] >= 128 and dome_n.texel(@intCast(tx), @intCast(ty - 1))[3] >= 128 and dome_n.texel(@intCast(tx), @intCast(ty + 1))[3] >= 128;
+                if (quarter == 0 and inside) {
+                    const n = texelNormal(nt);
+                    const plain = shade(.{ 153, 153, 153 }, 51.0 / 255.0, dome_sun_energy, n, dome_sun, .{});
+                    boost = @max(boost, gb[0] - plain[0]);
+                }
+            }
+        }
+        const what = if (quarter == 0) "upright" else "turned 90";
+        std.debug.print("sprite2d: specular_mesh {s}: {d} texels, {d} differ between the sprite and the mesh, highlight adds up to {d:.1}\n", .{ what, texels, differ, boost });
+        var nm: [128]u8 = undefined;
+        r.count(std.fmt.bufPrint(&nm, "specular_mesh {s}: texels where the mesh is not lit as the sprite is", .{what}) catch "differ", differ, 0);
+        if (quarter == 0) {
+            r.range("specular_mesh upright: the mesh shows a highlight, the most it adds to the diffuse", boost, 20, 255);
+        }
+    }
+}
+
 fn evaluate() u8 {
     var r: Report = .{};
     const sheet = Art.load("sheet.png") orelse return 1;
     defer sheet.deinit();
     const normals = Art.load("sheet_n.png") orelse return 1;
     defer normals.deinit();
+    {
+        const sheet_s = Art.load("sheet_s.png") orelse return 1;
+        defer sheet_s.deinit();
+        checkTurned(&r, sheet, normals, sheet_s);
+        const dome_n = Art.load("dome_n.png") orelse return 1;
+        defer dome_n.deinit();
+        checkSpecular(&r, dome_n);
+        checkOverlap(&r, dome_n);
+        checkSpecularMesh(&r, dome_n);
+    }
     checkRegions(&r, sheet);
     checkRegionsLit(&r, sheet, normals);
     checkDome(&r);

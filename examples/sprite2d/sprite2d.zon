@@ -6,18 +6,21 @@
     .layers = .{
         .{ .name = "world" },
         .{ .name = "normals" },
+        .{ .name = "speculars" },
         .{ .name = "hud" },
     },
     .targets = .{
         .{ .name = "albedo", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
         .{ .name = "lit", .clear = .{ 0, 0, 0, 0 } },
         .{ .name = "normal", .note = "Normals of the sprites: rgb the normal, alpha where there is one.", .clear = .{ 0.5, 0.5, 1, 0 } },
+        .{ .name = "specular", .note = "Specular maps of the sprites: rgb the highlight colour, alpha the exponent over 255.", .clear = .{ 0, 0, 0, 0 } },
         .{ .name = "light", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
     },
     .passes = .{
         .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{ "albedo", "lit" } } } },
         .{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .space = .world, .targets = .{"normal"} } } },
-        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal" } } },
+        .{ .name = "speculars", .kind = .{ .canvas = .{ .layer = "speculars", .space = .world, .targets = .{"specular"} } } },
+        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal", .specular = "specular" } } },
         .{ .name = "composite", .note = "albedo * (modulate + lit * lights).", .kind = .{ .present = .{ .effect = "composite", .layers = .{"hud"}, .inputs = .{
             .{ .slot = "albedo_tex", .target = "albedo" },
             .{ .slot = "lit_tex", .target = "lit" },

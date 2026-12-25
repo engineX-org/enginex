@@ -121,6 +121,7 @@ layout(binding=0) uniform texture2D shadow_tex;
 layout(binding=1) uniform texture2D lit_tex;
 layout(binding=2) uniform texture2D normal_tex;
 layout(binding=3) uniform texture2D levels_tex;
+layout(binding=4) uniform texture2D specular_tex;
 layout(binding=0) uniform sampler fetch_smp;
 layout(binding=1) uniform sampler smp;
 @image_sample_type shadow_tex unfilterable_float
@@ -327,8 +328,12 @@ void main() {
     if ((int(mask) & int(misc.x)) == 0) discard;
     vec4 nt = texture(sampler2D(normal_tex, smp), uv);
     vec3 n = normalize(vec3(nt.r * 2.0 - 1.0, -(nt.g * 2.0 - 1.0), nt.b * 2.0 - 1.0));
-    float facing = mix(1.0, max(dot(n, normalize(lv)), 0.0), nt.a);
-    frag_color = vec4(color.rgb * (atten * facing) * mul, 1.0);
+    vec3 l = normalize(lv);
+    float facing = mix(1.0, max(dot(n, l), 0.0), nt.a);
+    // The highlight: the specular map's rgb is its colour and its alpha the exponent over 255; the viewer is on +z.
+    vec4 st = texture(sampler2D(specular_tex, smp), uv);
+    vec3 shine = st.rgb * pow(max(dot(n, normalize(l + vec3(0.0, 0.0, 1.0))), 0.0), max(st.a * 255.0, 1.0));
+    frag_color = vec4((color.rgb * (atten * facing) + color.rgb * (atten * shine)) * mul, 1.0);
 }
 @end
 

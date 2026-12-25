@@ -60,7 +60,7 @@
 //! CPU: a mesh of a few hundred vertices costs far less than the draw it feeds, so there is no GPU
 //! path yet). The normal of each vertex turns with it, by the weighted sum of the inverse transposes
 //! of the bones' linear parts, so a normal map keeps its lit side while a bone turns. A canvas with a
-//! normals canvas draws the normals through `Canvas.normalMesh`.
+//! normals canvas draws the normals through `lights2d.drawMaps`.
 //!
 //! Time and determinism. The step runs once per tick in `.update` and advances by the world's `dt`:
 //! nothing reads a wall clock. The graph's logic is plain IEEE float arithmetic in a fixed order and
@@ -788,8 +788,10 @@ pub const Skeleton2D = struct {
         .clips = .{ .asset = .data, .ext = ".clips2d" },
         .art = .{ .asset = .texture },
         .normal_art = .{ .asset = .texture },
+        .specular_art = .{ .asset = .texture },
         .layer = .{ .pick = .layer },
         .normal_layer = .{ .pick = .layer },
+        .specular_layer = .{ .pick = .layer },
         .clip = .{ .pick = .{ .clip = .{ .set = "skel2d", .from = .{ "rig", "clips" } } }, .reported = true },
         .light_layers = .{ .bits = lights2d.light_bits },
     };
@@ -818,10 +820,17 @@ pub const Skeleton2D = struct {
     clips: []const u8 = "",
     art: []const u8 = "",
     normal_art: []const u8 = "",
+    /// The specular map: its rgb times `specular_color` is the colour of the highlight, `specular_shininess`
+    /// (1 to 255) the exponent. Empty is no highlight.
+    specular_art: []const u8 = "",
+    specular_color: Color = .white,
+    specular_shininess: f32 = 32,
     modulate: Color = .white,
     z: i32 = 0,
     layer: []const u8 = "world",
     normal_layer: []const u8 = "normals",
+    /// The layer whose canvas draws the specular map, for a graph whose lights pass has a `specular` target.
+    specular_layer: []const u8 = "speculars",
     wrap: gfx.Wrap = .clamp,
     visible: bool = true,
     lit: bool = true,
@@ -1085,7 +1094,6 @@ pub fn vertexHash(w: *ecs.World) u64 {
 
 var skin_verts: std.ArrayList(Vertex) = .empty;
 var skin_turn: std.ArrayList([4]f32) = .empty;
-var skin_normals: std.ArrayList(gfx.NormalVertex) = .empty;
 
 fn drawHook(w: *ecs.World, alpha: f32) void {
     const G = transform.GlobalTransform2D;
@@ -1106,12 +1114,12 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
             skin_verts.resize(gpa, nv) catch return;
             skin_turn.resize(gpa, nv) catch return;
             skin(l.rig, pal, skin_verts.items, skin_turn.items);
-            drawOne(gfx.layer(s.layer), gfx.tryLayer(s.normal_layer, 0), s, l.rig, t);
+            drawOne(gfx.layer(s.layer), gfx.tryLayer(s.normal_layer, 0), gfx.tryLayer(s.specular_layer, 0), s, l.rig, t);
         }
     }
 }
 
-fn drawOne(cv: *gfx.Canvas, normals: ?*gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig, t: transform.Transform2D) void {
+fn drawOne(cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig, t: transform.Transform2D) void {
     const was_xf = cv.xf;
     const was_z = cv.z;
     const was_mod = cv.modulate;
@@ -1121,29 +1129,24 @@ fn drawOne(cv: *gfx.Canvas, normals: ?*gfx.Canvas, s: *const Skeleton2D, r: *con
     cv.z = s.z;
     cv.modulate = was_mod.mul(s.modulate);
     const tex: ?*const gfx.Texture = if (s.art.len > 0) gfx.texture(s.art) else null;
-    const lit_normals = normals != null and s.normal_art.len > 0 and tex != null;
-    cv.lit = s.lit or lit_normals;
+    const has_maps = s.normal_art.len > 0 or s.specular_art.len > 0;
+    const lit_maps = normals != null and tex != null and (s.lit or has_maps);
+    cv.lit = s.lit or (lit_maps and has_maps);
     cv.light_layers = s.light_layers;
     cv.mesh(tex, s.wrap, skin_verts.items, r.indices);
-    if (lit_normals) drawNormals(cv, normals.?, s, r);
+    if (lit_maps) {
+        const maps: lights2d.CanvasTexture = .{
+            .diffuse = tex.?,
+            .normal = if (s.normal_art.len > 0) gfx.texture(s.normal_art) else null,
+            .specular = if (s.specular_art.len > 0) gfx.texture(s.specular_art) else null,
+            .specular_color = s.specular_color,
+            .specular_shininess = s.specular_shininess,
+        };
+        lights2d.drawMaps(cv, normals, speculars, maps, s.wrap, skin_verts.items, skin_turn.items, r.indices);
+    }
     cv.xf = was_xf;
     cv.z = was_z;
     cv.modulate = was_mod;
     cv.lit = was_lit;
     cv.light_layers = was_mask;
-}
-
-fn drawNormals(world: *gfx.Canvas, nc: *gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig) void {
-    skin_normals.resize(gpa, skin_verts.items.len) catch return;
-    for (skin_normals.items, skin_verts.items, skin_turn.items) |*o, v, tn| o.* = .{ .pos = v.pos, .uv = v.uv, .turn = tn };
-    const was_xf = nc.xf;
-    const was_z = nc.z;
-    const was_mod = nc.modulate;
-    nc.xf = world.xf;
-    nc.z = world.z;
-    nc.modulate = .white;
-    nc.normalMesh(gfx.texture(s.normal_art), s.wrap, skin_normals.items, r.indices);
-    nc.xf = was_xf;
-    nc.z = was_z;
-    nc.modulate = was_mod;
 }

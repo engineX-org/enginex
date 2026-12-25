@@ -75,6 +75,15 @@ pub const Sprite2D = struct {
     normal_layer: []const u8 = "normals",
     /// A normal map the size of `texture`, read with the same region and flips. Empty is a flat sprite.
     normal_texture: []const u8 = "",
+    /// The layer whose canvas draws the specular map, for a graph whose lights pass has a `specular` target.
+    specular_layer: []const u8 = "speculars",
+    /// A specular map the size of `texture`, read with the same region and flips. Empty is no highlight.
+    /// Its rgb times `specular_color` is the colour of the highlight, a texel with alpha below one half has none.
+    specular_texture: []const u8 = "",
+    specular_color: Color = .white,
+    /// The exponent of the highlight, 1 to 255: `max(dot(N, H), 0) ^ specular_shininess`, with H halfway
+    /// between the direction to the light (which has the light's `height`) and the viewer.
+    specular_shininess: f32 = 32,
     /// Lights whose `light_mask` shares a bit with this touch the sprite; 0 is every light.
     light_layers: u8 = 0,
     /// Lights touch the sprite. Off, it is drawn as its texture shows.
@@ -147,8 +156,9 @@ pub fn quadOf(sp: Sprite2D, tex: *const gfx.Texture) lights2d.Quad {
     };
 }
 
-/// Records one sprite at `t` into `cv`. `normals` is the canvas that draws the normal map of a lit sprite.
-pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, t: transform.Transform2D, sp: Sprite2D) void {
+/// Records one sprite at `t` into `cv`. `normals` is the canvas that draws the normal map of a lit sprite and
+/// `speculars` the one that draws its specular map.
+pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, t: transform.Transform2D, sp: Sprite2D) void {
     if (!sp.visible or sp.texture.len == 0) return;
     const tex = gfx.texture(sp.texture);
     const q = quadOf(sp, tex);
@@ -157,7 +167,8 @@ pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, t: transform.Transform2D, 
     cv.z = sp.z;
     if (sp.lit) {
         const n: ?*const gfx.Texture = if (normals != null and sp.normal_texture.len > 0) gfx.texture(sp.normal_texture) else null;
-        lights2d.drawQuad(cv, normals, .{ .diffuse = tex, .normal = n }, q);
+        const spec: ?*const gfx.Texture = if (sp.specular_texture.len > 0) gfx.texture(sp.specular_texture) else null;
+        lights2d.drawQuad(cv, normals, speculars, .{ .diffuse = tex, .normal = n, .specular = spec, .specular_color = sp.specular_color, .specular_shininess = sp.specular_shininess }, q);
     } else {
         cv.lit = false;
         cv.quadWrap(tex, q.wrap, .{ q.rect.pos, v2(q.rect.end().x, q.rect.pos.y), q.rect.end(), v2(q.rect.pos.x, q.rect.end().y) }, .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, @splat(q.tint));
@@ -240,7 +251,8 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
         }
         const sp = item.sp.*;
         const normals: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.normal_layer, 0) else null;
-        drawIn(gfx.layer(sp.layer), normals, item.t, sp);
+        const speculars: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.specular_layer, 0) else null;
+        drawIn(gfx.layer(sp.layer), normals, speculars, item.t, sp);
     }
 }
 
@@ -263,13 +275,14 @@ fn drawParallax(item: Item, px: Parallax2D) void {
         const first_y, const count_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
         const cv = gfx.layerFor(sp.layer, out);
         const normals: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.normal_layer, out) else null;
+        const speculars: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.specular_layer, out) else null;
         var ix: u32 = 0;
         while (ix < count_x) : (ix += 1) {
             var iy: u32 = 0;
             while (iy < count_y) : (iy += 1) {
                 var t = item.t;
                 t.pos = m.v2(base.x + (first_x + @as(f32, @floatFromInt(ix))) * px.repeat.x, base.y + (first_y + @as(f32, @floatFromInt(iy))) * px.repeat.y);
-                drawIn(cv, normals, t, sp);
+                drawIn(cv, normals, speculars, t, sp);
             }
         }
     }

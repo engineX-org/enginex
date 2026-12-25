@@ -1,6 +1,7 @@
 """Writes the CC0 art of examples/sprite2d and of the 2D template of `enginex init`.
 
-walk.png and walk_n.png are the sprite animator's sheet: 4 x 2 frames of 16 x 16 texels with no gap
+sheet_s.png is a specular map of sheet.png whose colour differs in every texel, and dome_s.png a white one
+of the dome. walk.png and walk_n.png are the sprite animator's sheet: 4 x 2 frames of 16 x 16 texels with no gap
 between them. A frame's red channel is in a band of its column and its green channel in a band of its
 row, so the colour of any texel names its frame and a pixel that mixes in a neighbour leaves the band.
 Every texel of a frame is different, so a flipped frame has one right answer.
@@ -53,6 +54,8 @@ for y in range(W):
         sheet_n.append(normal_px(math.cos(ang) * tilt, math.sin(ang) * tilt, math.sqrt(1 - tilt * tilt)))
 png(os.path.join(ex, 'sheet.png'), W, W, sheet)
 png(os.path.join(ex, 'sheet_n.png'), W, W, sheet_n)
+sheet_s = [(64 + 40 * ((x * 3 + y) % 5), 64 + 40 * ((x + 2 * y) % 5), 64 + 40 * ((x * 2 + y * 3) % 5), 255) for y in range(W) for x in range(W)]
+png(os.path.join(ex, 'sheet_s.png'), W, W, sheet_s)
 
 N = 64
 dome, dome_n = [], []
@@ -69,6 +72,7 @@ for y in range(N):
             dome_n.append((128, 128, 255, 0))
 png(os.path.join(ex, 'dome.png'), N, N, dome)
 png(os.path.join(ex, 'dome_n.png'), N, N, dome_n)
+png(os.path.join(ex, 'dome_s.png'), N, N, [(255, 255, 255, a[3]) for a in dome])
 
 png(os.path.join(ex, 'floor.png'), 4, 4, [(128, 128, 128, 255)] * 16)
 

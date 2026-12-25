@@ -211,7 +211,7 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
         var spit = w.query(.{ Global, e.sprite2d.Sprite2D }).chunks();
         while (spit.next()) |ch| {
             for (ch.slice(Global), ch.slice(e.sprite2d.Sprite2D)) |st, sp| {
-                e.sprite2d.drawIn(cv, null, st.local(), sp);
+                e.sprite2d.drawIn(cv, null, null, st.local(), sp);
                 context_sprites += 1;
             }
         }

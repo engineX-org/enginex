@@ -260,9 +260,9 @@ fn drawCell(w: *gfx.Canvas, n: ?*gfx.Canvas, c: Cell, mode: Mode, lit: bool) voi
     if (lit) {
         const cd: l2d.CanvasTexture = .{ .diffuse = &img.tex, .normal = &img.normal };
         switch (mode) {
-            .quad => l2d.drawSprite(w, n.?, cd, r, .white, 0),
-            .rect => l2d.drawMesh(w, n.?, cd, .clamp, img.rect.vertices, img.rect.indices, 0),
-            .trim => l2d.drawMesh(w, n.?, cd, .clamp, img.trimmed.vertices, img.trimmed.indices, 0),
+            .quad => l2d.drawSprite(w, n.?, null, cd, r, .white, 0),
+            .rect => l2d.drawMesh(w, n.?, null, cd, .clamp, img.rect.vertices, img.rect.indices, 0),
+            .trim => l2d.drawMesh(w, n.?, null, cd, .clamp, img.trimmed.vertices, img.trimmed.indices, 0),
             .comp, .grid => {},
         }
     } else switch (mode) {
@@ -322,7 +322,7 @@ pub fn record(alpha: f32) void {
         var cells: [8]Cell = undefined;
         for (realCells(&cells)) |c| drawCell(w, n, c, mode, false);
     } else if (mode == .comp) {
-        mesh2d.draw(&world, w, if (lit) n else null, alpha);
+        mesh2d.draw(&world, w, if (lit) n else null, null, alpha);
     } else {
         var cells: [12]Cell = undefined;
         const odd = current == .odd_quad or current == .odd_trim or current == .odd_grid;

@@ -1,0 +1,12 @@
+// Three domes with a normal map, under a point light above them. The left one has a specular map tinted
+// orange, the middle one none, the right one a white map with a tighter highlight.
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "333333" } } },
+        .{ .id = 2, .name = "lamp", .components = .{ .Transform2D = .{ .pos = .{ -80, -260 } }, .PointLight2D = .{ .range = 900, .height = 120, .intensity = 0.8 } } },
+        .{ .id = 3, .name = "tinted", .components = .{ .Transform2D = .{ .pos = .{ -300, 0 }, .scale = .{ 3, 3 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_color = "ff8040", .specular_shininess = 32 } } },
+        .{ .id = 4, .name = "plain", .components = .{ .Transform2D = .{ .pos = .{ 0, 0 }, .scale = .{ 3, 3 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png" } } },
+        .{ .id = 5, .name = "tight", .components = .{ .Transform2D = .{ .pos = .{ 300, 0 }, .scale = .{ 3, 3 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_shininess = 128 } } },
+    },
+}

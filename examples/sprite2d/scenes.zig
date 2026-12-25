@@ -6,7 +6,7 @@ const ecs = e.ecs;
 const scene = e.scene;
 const m = e.math;
 
-pub const Scene = enum { lit, lit_flat, regions, regions_lit, order, shadow, anim, anim_lit };
+pub const Scene = enum { lit, lit_flat, regions, regions_lit, order, shadow, anim, anim_lit, turned_lit, specular, specular_moved, overlap_lit, specular_mesh };
 
 pub fn text(s: Scene) [:0]const u8 {
     return switch (s) {
@@ -82,4 +82,5 @@ pub fn spriteOf(id: u32) ?e.sprite2d.Sprite2D {
 
 pub fn record() void {
     gfx.setView(m.v2(0, 0), 1);
+    if (current) |l| e.mesh2d.draw(&l.world, gfx.layer("world"), gfx.tryLayer("normals", 0), gfx.tryLayer("speculars", 0), 1);
 }

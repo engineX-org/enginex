@@ -9,7 +9,7 @@
 //!
 //! A game draws the components of a world with one call per canvas:
 //!
-//!     mesh2d.draw(&world, gfx.layer("world"), null, alpha);
+//!     mesh2d.draw(&world, gfx.layer("world"), null, null, alpha);
 //!
 //! and registers `mesh2d.Mesh2D` in its scene registry so scenes and the editor's inspector have it.
 //!
@@ -55,6 +55,7 @@ pub const Mesh2D = struct {
     pub const scene_hints = .{
         .art = .{ .asset = .texture },
         .normal_art = .{ .asset = .texture },
+        .specular_art = .{ .asset = .texture },
         .light_layers = .{ .bits = lights2d.light_bits },
     };
     vertices: []const Vertex = &.{},
@@ -63,6 +64,11 @@ pub const Mesh2D = struct {
     art: []const u8 = "",
     /// The normal map for soft lights (`lights2d`), drawn with the same UVs.
     normal_art: []const u8 = "",
+    /// The specular map for soft lights, drawn with the same UVs: its rgb times `specular_color` is the colour
+    /// of the highlight, `specular_shininess` (1 to 255) the exponent. Empty is no highlight.
+    specular_art: []const u8 = "",
+    specular_color: Color = .white,
+    specular_shininess: f32 = 32,
     modulate: Color = .white,
     z: i32 = 0,
     wrap: gfx.Wrap = .clamp,
@@ -91,10 +97,10 @@ comptime {
     reflect.validate(Mesh2D, "Mesh2D");
 }
 
-/// Draws the `Mesh2D` components of `w` into `cv`, at their z. With `normals`, the entities that
-/// have a `normal_art` also draw it there for the soft lights, as `lights2d.drawSprite` does. `alpha`
+/// Draws the `Mesh2D` components of `w` into `cv`, at their z. With `normals` and `speculars`, the entities
+/// that are lit also draw their maps there for the soft lights, as `lights2d.drawMesh` does. `alpha`
 /// is the render alpha.
-pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, alpha: f32) void {
+pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, alpha: f32) void {
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     var it = w.query(.{ G, ?P, Mesh2D }).chunks();
@@ -112,8 +118,16 @@ pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, alpha: f32) v
             cv.z = mesh.z;
             cv.modulate = was_mod.mul(mesh.modulate);
             const tex: ?*const gfx.Texture = if (mesh.art.len > 0) gfx.texture(mesh.art) else null;
-            if (normals != null and mesh.normal_art.len > 0 and tex != null) {
-                lights2d.drawMesh(cv, normals.?, .{ .diffuse = tex.?, .normal = gfx.texture(mesh.normal_art) }, mesh.wrap, mesh.vertices, mesh.indices, mesh.light_layers);
+            const maps = mesh.normal_art.len > 0 or mesh.specular_art.len > 0;
+            if (normals != null and tex != null and (maps or (was_lit and mesh.lit))) {
+                const tx: lights2d.CanvasTexture = .{
+                    .diffuse = tex.?,
+                    .normal = if (mesh.normal_art.len > 0) gfx.texture(mesh.normal_art) else null,
+                    .specular = if (mesh.specular_art.len > 0) gfx.texture(mesh.specular_art) else null,
+                    .specular_color = mesh.specular_color,
+                    .specular_shininess = mesh.specular_shininess,
+                };
+                lights2d.drawMesh(cv, normals, speculars, tx, mesh.wrap, mesh.vertices, mesh.indices, mesh.light_layers);
             } else {
                 cv.lit = was_lit and mesh.lit;
                 cv.light_layers = mesh.light_layers;
@@ -937,7 +951,7 @@ test "mesh2d: a Mesh2D loads from a scene file, saves back the same text and dra
         cv.indices.deinit(fileio.alloc);
         cv.cmds.deinit(fileio.alloc);
     }
-    draw(&w, &cv, null, 1);
+    draw(&w, &cv, null, null, 1);
     try testing.expectEqual(@as(usize, 3), cv.verts.items.len);
     try testing.expectEqual(@as(usize, 3), cv.indices.items.len);
     try testing.expectEqual(@as(f32, 18), cv.verts.items[1].x);

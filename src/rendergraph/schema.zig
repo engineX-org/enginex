@@ -89,6 +89,10 @@ pub const LightsPass = struct {
     /// An `rgba8` target that holds the normals of the sprites drawn with `lights2d.drawSprite` (rgb
     /// the normal, alpha the coverage), cleared to `.{ 0.5, 0.5, 1, 0 }`. Empty: no normal maps.
     normal: []const u8 = "",
+    /// An `rgba8` target that holds the specular maps of the sprites drawn with `lights2d.drawQuad` (rgb the
+    /// highlight colour, alpha the shininess exponent over 255), cleared to `.{ 0, 0, 0, 0 }`. Empty: no
+    /// highlights. Needs `soft = true`.
+    specular: []const u8 = "",
 };
 
 pub const FullscreenPass = struct {

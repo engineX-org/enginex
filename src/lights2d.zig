@@ -7,6 +7,8 @@
 //!     .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true,
 //!         .lit = "lit", .normal = "normal" } } },
 //!
+//! `.specular = "specular"` adds the target that the specular maps of sprites draw into (`Quad.specular`).
+//!
 //! The game puts its lights and occluders into the frame, either by calling `gfx.lights.append` and
 //! `addOccluder` itself or from components, by installing the module on the world (`sprite2d.install`
 //! and `skel2d.install` do it):
@@ -292,24 +294,36 @@ pub fn gatherWorld(w: *ecs.World, alpha: f32, opts: GatherOptions) void {
     }
 }
 
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{ PointLight2D, DirectionalLight2D, LightOccluder2D, CanvasModulate };
+
+/// The textures of a lit sprite or mesh. Each map is read with the UVs and wrap of the diffuse texture.
 pub const CanvasTexture = struct {
     diffuse: *const gfx.Texture,
     /// The normal map: red is +x, green is up on the screen, blue is out of it, as most tools write it.
+    /// Without one the pixel is lit as a flat surface facing every light.
     normal: ?*const gfx.Texture = null,
+    /// The specular map: its rgb times `specular_color` is the colour of the highlight, a texel with alpha
+    /// below one half has none. Without one there is no highlight.
+    specular: ?*const gfx.Texture = null,
+    specular_color: Color = .white,
+    /// The exponent of the highlight, 1 to 255: `max(dot(N, H), 0) ^ specular_shininess`, with H halfway
+    /// between the direction to the light and the viewer.
+    specular_shininess: f32 = 32,
 };
 
-/// Draws `tex` into `r` on `world` (the canvas of the lit world pass) and its normal map on `normals`
-/// (the canvas of the pass that draws the graph's `normal` target) with the same transform and z. The
-/// sprite is lit by the lights whose `light_mask` shares a bit with `light_layers` (0 is every light).
-pub fn drawSprite(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, r: Rect, tint: Color, light_layers: u8) void {
-    drawQuad(world, normals, tex, .{ .rect = r, .tint = tint, .light_layers = light_layers });
+/// Draws `tex` into `r` on `world` (the canvas of the lit world pass), its normal map on `normals` (the
+/// canvas of the pass that draws the graph's `normal` target) and its specular map on `speculars` (the
+/// canvas of the pass that draws the `specular` target, null for a graph without one) with the same
+/// transform and z. The sprite is lit by the lights whose `light_mask` shares a bit with `light_layers`
+/// (0 is every light). Where the sprite is opaque and has no normal or specular map it overwrites the
+/// normal with a flat one and the specular with none, so each pixel is lit by the topmost sprite.
+pub fn drawSprite(world: *gfx.Canvas, normals: *gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, r: Rect, tint: Color, light_layers: u8) void {
+    drawQuad(world, normals, speculars, tex, .{ .rect = r, .tint = tint, .light_layers = light_layers });
 }
 
 /// A textured rectangle for `drawQuad`. The UVs run over the corners: `uv0` is the top left of `rect`
 /// and `uv1` the bottom right, so swapping the two mirrors the texels.
-/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{ PointLight2D, DirectionalLight2D, LightOccluder2D, CanvasModulate };
-
 pub const Quad = struct {
     rect: Rect,
     uv0: Vec2 = .{},
@@ -319,10 +333,45 @@ pub const Quad = struct {
     wrap: gfx.Wrap = .clamp,
 };
 
+const flat_normal = Color{ .r = 0.5, .g = 0.5, .b = 1, .a = 0 };
+const no_specular = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
+
+/// A canvas that draws a map of the sprite on the transform and z of the sprite's canvas.
+const Borrowed = struct {
+    xf: gfx.Xform,
+    z: i32,
+    modulate: Color,
+
+    fn begin(cv: *gfx.Canvas, world: *const gfx.Canvas) Borrowed {
+        const was: Borrowed = .{ .xf = cv.xf, .z = cv.z, .modulate = cv.modulate };
+        cv.xf = world.xf;
+        cv.z = world.z;
+        cv.modulate = .white;
+        return was;
+    }
+
+    fn end(was: Borrowed, cv: *gfx.Canvas) void {
+        cv.xf = was.xf;
+        cv.z = was.z;
+        cv.modulate = was.modulate;
+    }
+};
+
+var specular_wanted = false;
+var specular_warned = false;
+
+fn warnNoSpecularTarget() void {
+    if (specular_warned) return;
+    specular_warned = true;
+    std.debug.print("lights2d: a specular map is drawn but the graph has no specular target: add an `rgba8` target cleared to zero, a canvas pass for the layer `speculars` and `.specular = \"specular\"` to the soft lights pass\n", .{});
+}
+
 /// `drawSprite` for a part of the texture. The normal map is read with the same UVs and wrap as the
 /// diffuse texture, and its x is mirrored when the UVs run right to left and its y when they run
-/// bottom to top, so a mirrored sprite is lit from the right side. Without `normals`, the diffuse texture is still lit, as by a sprite without a normal map.
-pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, tex: CanvasTexture, q: Quad) void {
+/// bottom to top; the transform of `world` then turns the normals with the sprite, so a mirrored or turned
+/// sprite is lit from the right side. The specular map is read the same way. Without `normals`, the diffuse
+/// texture is still lit, as by a sprite without a normal map.
+pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, q: Quad) void {
     const was_lit = world.lit;
     const was_mask = world.light_layers;
     world.lit = true;
@@ -330,19 +379,32 @@ pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, tex: CanvasTexture, q
     quadOn(world, tex.diffuse, q, q.tint);
     world.lit = was_lit;
     world.light_layers = was_mask;
-    if (tex.normal) |n| if (normals) |nc| {
-        const was_xf = nc.xf;
-        const was_z = nc.z;
-        const was_mod = nc.modulate;
-        nc.xf = world.xf;
-        nc.z = world.z;
-        nc.modulate = .white;
-        const e = q.rect.end();
-        nc.normalQuad(n, q.wrap, .{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) }, .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, q.uv1.x < q.uv0.x, q.uv1.y < q.uv0.y);
-        nc.xf = was_xf;
-        nc.z = was_z;
-        nc.modulate = was_mod;
-    };
+    const e = q.rect.end();
+    const pts = [4]Vec2{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) };
+    const uvs = [4]Vec2{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) };
+    const cover = q.tint.a * world.modulate.a;
+    if (normals) |nc| {
+        const was = Borrowed.begin(nc, world);
+        if (tex.normal) |n| {
+            nc.normalQuad(n, q.wrap, pts, uvs, q.uv1.x < q.uv0.x, q.uv1.y < q.uv0.y);
+        } else {
+            nc.fillQuad(tex.diffuse, q.wrap, pts, uvs, flat_normal, cover);
+        }
+        was.end(nc);
+    }
+    if (tex.specular != null) {
+        specular_wanted = true;
+        if (speculars == null and normals != null) warnNoSpecularTarget();
+    }
+    if (speculars) |sc| {
+        const was = Borrowed.begin(sc, world);
+        if (tex.specular) |sp| {
+            sc.specularQuad(sp, q.wrap, pts, uvs, tex.specular_color, tex.specular_shininess);
+        } else {
+            sc.fillQuad(tex.diffuse, q.wrap, pts, uvs, no_specular, cover);
+        }
+        was.end(sc);
+    }
 }
 
 fn quadOn(cv: *gfx.Canvas, tex: *const gfx.Texture, q: Quad, col: Color) void {
@@ -350,12 +412,13 @@ fn quadOn(cv: *gfx.Canvas, tex: *const gfx.Texture, q: Quad, col: Color) void {
     cv.quadWrap(tex, q.wrap, .{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) }, .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, .{ col, col, col, col });
 }
 
-var normal_scratch: std.ArrayList(gfx.MeshVertex) = .empty;
+var normal_scratch: std.ArrayList(gfx.NormalVertex) = .empty;
 
 /// `drawSprite` for a triangle mesh: `world` gets the mesh with `tex.diffuse`, `normals` the same
-/// triangles with `tex.normal` (plain white, vertex colours do not tint normals), both with the
-/// transform and z of `world`. The UVs address both textures.
-pub fn drawMesh(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, indices: []const u32, light_layers: u8) void {
+/// triangles with `tex.normal` (vertex colours do not tint normals) and `speculars` with `tex.specular`, all
+/// with the transform and z of `world`; the transform turns the normals with the mesh. The UVs address
+/// every texture.
+pub fn drawMesh(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, indices: []const u32, light_layers: u8) void {
     const was_lit = world.lit;
     const was_mask = world.light_layers;
     world.lit = true;
@@ -363,20 +426,38 @@ pub fn drawMesh(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, wr
     world.mesh(tex.diffuse, wrap, verts, indices);
     world.lit = was_lit;
     world.light_layers = was_mask;
-    if (tex.normal) |n| {
-        normal_scratch.clearRetainingCapacity();
-        normal_scratch.appendSlice(alloc, verts) catch return;
-        for (normal_scratch.items) |*v| v.color = .white;
-        const was_xf = normals.xf;
-        const was_z = normals.z;
-        const was_mod = normals.modulate;
-        normals.xf = world.xf;
-        normals.z = world.z;
-        normals.modulate = .white;
-        normals.mesh(n, wrap, normal_scratch.items, indices);
-        normals.xf = was_xf;
-        normals.z = was_z;
-        normals.modulate = was_mod;
+    drawMaps(world, normals, speculars, tex, wrap, verts, null, indices);
+}
+
+/// The maps of `drawMesh` without the diffuse mesh, for a game that draws the diffuse mesh itself. `turns`
+/// is one 2 x 2 matrix per vertex, row by row, that turns the normal of the map before the transform of
+/// `world` does (a skinned mesh turns each normal with its bones); null leaves the normals as the map has them.
+pub fn drawMaps(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, turns: ?[]const [4]f32, indices: []const u32) void {
+    const cover = world.modulate.a;
+    if (normals) |nc| {
+        const was = Borrowed.begin(nc, world);
+        if (tex.normal) |n| {
+            normal_scratch.clearRetainingCapacity();
+            normal_scratch.ensureTotalCapacity(alloc, verts.len) catch return;
+            for (verts, 0..) |v, k| normal_scratch.appendAssumeCapacity(.{ .pos = v.pos, .uv = v.uv, .turn = if (turns) |t| t[k] else .{ 1, 0, 0, 1 } });
+            nc.normalMesh(n, wrap, normal_scratch.items, indices);
+        } else {
+            nc.fillMesh(tex.diffuse, wrap, verts, indices, flat_normal, cover);
+        }
+        was.end(nc);
+    }
+    if (tex.specular != null) {
+        specular_wanted = true;
+        if (speculars == null and normals != null) warnNoSpecularTarget();
+    }
+    if (speculars) |sc| {
+        const was = Borrowed.begin(sc, world);
+        if (tex.specular) |sp| {
+            sc.specularMesh(sp, wrap, verts, indices, tex.specular_color, tex.specular_shininess);
+        } else {
+            sc.fillMesh(tex.diffuse, wrap, verts, indices, no_specular, cover);
+        }
+        was.end(sc);
     }
 }
 
@@ -404,6 +485,8 @@ const Gpu = struct {
     flat_lit: sg.View = .{},
     flat_normal_img: sg.Image = .{},
     flat_normal: sg.View = .{},
+    flat_specular_img: sg.Image = .{},
+    flat_specular: sg.View = .{},
 };
 var gpu: Gpu = .{};
 
@@ -440,6 +523,9 @@ fn ensureGpu() void {
     gpu.flat_lit = sg.makeView(.{ .texture = .{ .image = gpu.flat_lit_img } });
     gpu.flat_normal_img = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &flat, .size = 4 } });
     gpu.flat_normal = sg.makeView(.{ .texture = .{ .image = gpu.flat_normal_img } });
+    const none = [4]u8{ 0, 0, 0, 0 };
+    gpu.flat_specular_img = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &none, .size = 4 } });
+    gpu.flat_specular = sg.makeView(.{ .texture = .{ .image = gpu.flat_specular_img } });
     if (!gpu.supported) return;
     gpu.map_img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = map_columns, .height = max_shadow_lights, .pixel_format = .R32F });
     gpu.map_att = sg.makeView(.{ .color_attachment = .{ .image = gpu.map_img } });
@@ -667,6 +753,7 @@ pub const Run = struct {
     view_quad: u32,
     lit: ?sg.View,
     normal: ?sg.View,
+    specular: ?sg.View,
     /// The pass target is stored bottom up (OpenGL).
     flipped: bool,
     ctx: bool,
@@ -676,6 +763,7 @@ pub const Run = struct {
 
 /// Draws the lights of the frame additively into the pass that is open.
 pub fn run(a: Run) void {
+    if (specular_wanted and a.specular == null) warnNoSpecularTarget();
     if (gfx.lights.items.len == 0) return;
     sg.applyPipeline(a.pipe);
     sg.applyUniforms(shd.UB_vs_params, sg.asRange(&shd.VsParams{ .xform = a.xf }));
@@ -710,6 +798,7 @@ pub fn run(a: Run) void {
             bind.views[shd.VIEW_shadow_tex] = if (gpu.supported) gpu.map_tex else gpu.flat_lit;
             bind.views[shd.VIEW_lit_tex] = a.lit orelse gpu.flat_lit;
             bind.views[shd.VIEW_normal_tex] = a.normal orelse gpu.flat_normal;
+            bind.views[shd.VIEW_specular_tex] = a.specular orelse gpu.flat_specular;
             bind.views[shd.VIEW_levels_tex] = if (gpu.supported) gpu.lev_tex else gpu.flat_lit;
             bind.samplers[shd.SMP_fetch_smp] = gpu.smp_fetch;
             bind.samplers[shd.SMP_smp] = gpu.smp_lin;
