@@ -198,7 +198,7 @@ pub const Game = struct {
 
     pub fn tool(ctx: *e.app.Ctx, f: Flags) ?u8 {
         const name = f.check orelse {
-            if (ctx.flags.scene_fmt != null or ctx.flags.graph_fmt != null or ctx.flags.graph_check != null) return null;
+            if (ctx.flags.scene_fmt != null or ctx.flags.scene_check != null or ctx.flags.graph_fmt != null or ctx.flags.graph_check != null) return null;
             listChecks();
             return 2;
         };

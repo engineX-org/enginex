@@ -401,9 +401,9 @@
             .name = "agent 1",
             .components = .{
                 .Transform2D = .{ .pos = .{ 60, 60 } },
-                .Look = .{},
                 .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
                 .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+                .Look = .{},
             },
         },
         .{
@@ -411,9 +411,9 @@
             .name = "agent 2",
             .components = .{
                 .Transform2D = .{ .pos = .{ 60, 360 } },
-                .Look = .{ .index = 1 },
                 .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
                 .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+                .Look = .{ .index = 1 },
             },
         },
         .{
@@ -421,9 +421,9 @@
             .name = "agent 3",
             .components = .{
                 .Transform2D = .{ .pos = .{ 1200, 60 } },
-                .Look = .{ .index = 2 },
                 .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
                 .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+                .Look = .{ .index = 2 },
             },
         },
         .{
@@ -431,9 +431,9 @@
             .name = "agent 4",
             .components = .{
                 .Transform2D = .{ .pos = .{ 60, 660 } },
-                .Look = .{ .index = 3 },
                 .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
                 .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+                .Look = .{ .index = 3 },
             },
         },
         .{
@@ -441,9 +441,9 @@
             .name = "agent 5",
             .components = .{
                 .Transform2D = .{ .pos = .{ 700, 60 } },
-                .Look = .{ .index = 4 },
                 .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
                 .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+                .Look = .{ .index = 4 },
             },
         },
         .{
@@ -451,9 +451,9 @@
             .name = "agent 6",
             .components = .{
                 .Transform2D = .{ .pos = .{ 300, 360 } },
-                .Look = .{ .index = 5 },
                 .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
                 .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+                .Look = .{ .index = 5 },
             },
         },
         .{

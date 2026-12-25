@@ -1,11 +1,35 @@
-// A sprite without maps over a dome with a normal map and a white specular map, under a directional light from the side. The
-// square is lit flat, with no highlight, where it covers the dome and where it does not.
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "333333" } } },
-        .{ .id = 2, .name = "sun", .components = .{ .Transform2D = .{ .rot_deg = 126.87004 }, .DirectionalLight2D = .{ .height = 1, .intensity = 0.6 } } },
-        .{ .id = 3, .name = "dome", .components = .{ .Transform2D = .{ .pos = .{ -150, 0 }, .scale = .{ 4, 4 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_shininess = 8 } } },
-        .{ .id = 4, .name = "square", .components = .{ .Transform2D = .{ .pos = .{ -20, 0 }, .scale = .{ 40, 40 } }, .Sprite2D = .{ .texture = "art/floor.png", .z = 1 } } },
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{ .color = "333333" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform2D = .{ .rot_deg = 126.87004 },
+                .DirectionalLight2D = .{ .intensity = 0.6, .height = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "dome",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -150, 0 }, .scale = .{ 4, 4 } },
+                .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_shininess = 8 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "square",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -20, 0 }, .scale = .{ 40, 40 } },
+                .Sprite2D = .{ .texture = "art/floor.png", .z = 1 },
+            },
+        },
     },
 }

@@ -305,18 +305,19 @@ pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
     return ent;
 }
 
-/// Rewrites a scene, prefab or style file in canonical form (`courier --scene-fmt=<file>`). A style is
+/// Rewrites a scene, prefab or style file in canonical form (`courier --scene-fmt=<file>`); with `check`
+/// (`--scene-check=<file>`) it writes nothing and fails with `error.NotCanonical` when it would. A style is
 /// read and written as a style; a `.scene` file is a scene when its entities have `.id` and a prefab
 /// otherwise (a scene is loaded into a throwaway world and saved again, a prefab is read and written
 /// as a prefab). Files are read from `examples/courier/`.
-pub fn format(path: []const u8) !void {
+pub fn format(path: []const u8, check: bool) !void {
     const rel = if (std.mem.indexOf(u8, path, "examples/courier/")) |at| path[at + "examples/courier/".len ..] else if (std.mem.lastIndexOf(u8, path, "prefabs/")) |at| path[at..] else path;
-    if (std.mem.endsWith(u8, path, ".style")) return formatStyle(path, rel);
+    if (std.mem.endsWith(u8, path, ".style")) return formatStyle(path, rel, check);
     const text0 = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
     defer alloc.free(text0);
     const bytes0 = try scene.dupeZ(alloc, text0);
     defer alloc.free(bytes0);
-    if (scene.fileKind(alloc, bytes0) == .prefab) return formatPrefab(path, rel);
+    if (scene.fileKind(alloc, bytes0) == .prefab) return formatPrefab(path, rel, check);
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
     defer world.deinit();
     var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
@@ -333,11 +334,20 @@ pub fn format(path: []const u8) !void {
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.save(&world, &prefabs, &out.writer, .{ .diag = &diag });
-    const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
-    if (!e.fileio.writeFile(z, out.written())) return error.WriteFailed;
+    try emit(path, out.written(), check);
 }
 
-fn formatStyle(path: []const u8, rel: []const u8) !void {
+fn emit(path: []const u8, text: []const u8, check: bool) !void {
+    const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
+    defer alloc.free(z);
+    if (check) {
+        const was = e.fileio.readFile(z) orelse return error.FileNotFound;
+        defer alloc.free(was);
+        if (!std.mem.eql(u8, was, text)) return error.NotCanonical;
+    } else if (!e.fileio.writeFile(z, text)) return error.WriteFailed;
+}
+
+fn formatStyle(path: []const u8, rel: []const u8, check: bool) !void {
     var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
     var store = scene.Store(terrain_mod.Style).init(alloc, disk.source());
     defer store.deinit();
@@ -349,11 +359,10 @@ fn formatStyle(path: []const u8, rel: []const u8) !void {
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.Store(terrain_mod.Style).writeText(&out.writer, v);
-    const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
-    if (!e.fileio.writeFile(z, out.written())) return error.WriteFailed;
+    try emit(path, out.written(), check);
 }
 
-fn formatPrefab(path: []const u8, rel: []const u8) !void {
+fn formatPrefab(path: []const u8, rel: []const u8, check: bool) !void {
     var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
     var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
     defer prefabs.deinit();
@@ -364,6 +373,5 @@ fn formatPrefab(path: []const u8, rel: []const u8) !void {
         std.debug.print("{s}\n", .{diag.message()});
         return err;
     };
-    const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
-    if (!e.fileio.writeFile(z, out.written())) return error.WriteFailed;
+    try emit(path, out.written(), check);
 }

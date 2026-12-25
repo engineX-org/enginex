@@ -588,6 +588,30 @@ pub fn add(b: *std.Build, o: Options) void {
         }
     }
 
+    const check_scenes = b.step("check-scenes", "Every .scene file under examples/ and checks/ is what --scene-fmt writes; lists the ones that are not");
+    {
+        const r = b.addSystemCommand(&.{"sh"});
+        r.addFileArg(b.path("tools/scene-check.sh"));
+        r.setCwd(b.path("."));
+        for ([_]struct { []const u8, *std.Build.Step.Compile }{
+            .{ "examples/courier", courier.exe },
+            .{ "examples/hero3d", hero3d.exe },
+            .{ "examples/anim3d", anim3d.exe },
+            .{ "examples/nav2d", nav2d_demo.exe },
+            .{ "examples/steering2d", steer_demo.exe },
+            .{ "examples/sprite2d", sprite2d.exe },
+            .{ "examples/skel2d", skel2d.exe },
+            .{ "checks/3d", checks3d.exe },
+        }) |pair| {
+            r.addArg(pair[0]);
+            r.addArtifactArg(pair[1]);
+        }
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        check_scenes.dependOn(&r.step);
+        test_step.dependOn(&r.step);
+    }
+
     const boids_grid_test = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("examples/boids/grid.zig"),
         .target = target,

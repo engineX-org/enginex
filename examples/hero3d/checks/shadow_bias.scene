@@ -1,44 +1,85 @@
-// Scene of `--shadow-bias-check`: a floor of 200 m, a 0.5 m cube and a 0.1 m slab under the sun, a 0.3 m cube 10 m below a spot
-// light, and a double-sided quad far from both. The check moves the camera and switches lights between shots.
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .name = "hero", .prefab = "prefabs/hero.scene", .components = .{ .Transform3D = .{ .pos = .{ 400, 0, 400 } } } },
-        .{ .id = 2, .name = "orbit camera", .components = .{
-            .Transform3D = .{ .pos = .{ 0, 2.5, -0.7 }, .rot_deg = .{ -90, 0, 0 } },
-            .Camera3D = .{ .fov_deg = 30, .far = 160, .priority = 1 },
-        } },
-        .{ .id = 9, .name = "first person camera", .components = .{
-            .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
-            .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
-        } },
-        .{ .id = 3, .name = "floor", .components = .{
-            .Transform3D = .{ .scale = .{ 100, 1, 100 } },
-            .Mesh3D = .{ .mesh = "builtin:ground" },
-        } },
-        .{ .id = 4, .name = "sun", .components = .{
-            .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -45, 0, 0 } },
-            .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
-        } },
-        .{ .id = 5, .name = "sun cube", .components = .{
-            .Transform3D = .{ .pos = .{ 0, 0, 0 }, .scale = .{ 0.5, 0.5, 0.5 } },
-            .Mesh3D = .{ .mesh = "builtin:cube" },
-        } },
-        .{ .id = 10, .name = "sun slab", .components = .{
-            .Transform3D = .{ .pos = .{ 3, 0, 0 }, .scale = .{ 0.5, 0.1, 0.5 } },
-            .Mesh3D = .{ .mesh = "builtin:cube" },
-        } },
-        .{ .id = 6, .name = "spot", .components = .{
-            .Transform3D = .{ .pos = .{ 60, 10, 0 }, .rot_deg = .{ -59, 0, 0 } },
-            .SpotLight3D = .{ .intensity = 400, .range = 40, .inner_deg = 20, .outer_deg = 32 },
-        } },
-        .{ .id = 7, .name = "spot cube", .components = .{
-            .Transform3D = .{ .pos = .{ 60, 0, -6 }, .scale = .{ 0.3, 0.3, 0.3 } },
-            .Mesh3D = .{ .mesh = "builtin:cube" },
-        } },
-        .{ .id = 8, .name = "double sided quad", .components = .{
-            .Transform3D = .{ .pos = .{ -300, 5, 0 }, .scale = .{ 4, 1, 4 } },
-            .Mesh3D = .{ .mesh = "checks/double_sided_quad.gltf" },
-        } },
+        .{
+            .id = 1,
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 400, 0, 400 } },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2.5, -0.7 }, .rot_deg = .{ -90, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 30, .far = 160, .priority = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "floor",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 100, 1, 100 } },
+                .Mesh3D = .{ .mesh = "builtin:ground" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -45, 0, 0 } },
+                .DirectionalLight3D = .{},
+            },
+        },
+        .{
+            .id = 5,
+            .name = "sun cube",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 0.5, 0.5, 0.5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "spot",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 60, 10, 0 }, .rot_deg = .{ -59, 0, 0 } },
+                .SpotLight3D = .{ .intensity = 400, .range = 40 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "spot cube",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 60, 0, -6 }, .scale = .{ 0.3, 0.3, 0.3 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "double sided quad",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -300, 5, 0 }, .scale = .{ 4, 1, 4 } },
+                .Mesh3D = .{ .mesh = "checks/double_sided_quad.gltf" },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "sun slab",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 3, 0, 0 }, .scale = .{ 0.5, 0.1, 0.5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
     },
 }

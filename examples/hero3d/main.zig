@@ -237,9 +237,12 @@ const Game = struct {
     };
 
     pub fn tool(ctx: *e.app.Ctx, f: Flags) ?u8 {
-        if (ctx.flags.scene_fmt) |path| {
-            game.format(e.fileio.alloc, path) catch |err| {
-                std.debug.print("hero3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+        if (ctx.flags.scene_fmt orelse ctx.flags.scene_check) |path| {
+            game.format(e.fileio.alloc, path, ctx.flags.scene_check != null) catch |err| {
+                if (err == error.NotCanonical)
+                    std.debug.print("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path })
+                else
+                    std.debug.print("hero3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
                 return 1;
             };
             return 0;

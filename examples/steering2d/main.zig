@@ -172,6 +172,8 @@ pub const Game = struct {
         shot_frame: u32 = 120,
     };
 
+    pub const components = scene_types;
+
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "Steering in 2D";
     }
