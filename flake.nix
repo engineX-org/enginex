@@ -70,7 +70,7 @@
         in {
           default = mkShell {
             packages = [ pkgs.zig_0_17 pkgs.pkg-config pkgs.prek pkgs.shellcheck pkgs.actionlint pkgs.just ]
-              ++ pkgs.lib.optionals pkgs.stdenv.isLinux (sysrootPkgs pkgs ++ [ pkgs.vulkan-tools pkgs.vulkan-validation-layers ]);
+              ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (sysrootPkgs pkgs ++ [ pkgs.vulkan-tools pkgs.vulkan-validation-layers ]);
             shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
               unset NIX_CFLAGS_COMPILE NIX_LDFLAGS
             '';
