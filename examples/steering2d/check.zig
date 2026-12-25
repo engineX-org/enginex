@@ -12,66 +12,66 @@ const Vec2 = m.Vec2;
 const Transform2D = e.physics2d.Transform2D;
 const Look = game.Look;
 
-var min_gap: f32 = std.math.inf(f32);
-var hash: m.det.StateHash = .{};
-var expect_state: ?u64 = null;
+pub const Check = struct {
+    min_gap: f32 = std.math.inf(f32),
+    hash: m.det.StateHash = .{},
+    expect_state: ?u64 = null,
 
-/// `--expect-state=0x..`: the state hash the run must end with.
-pub fn expect(text: ?[:0]const u8) void {
-    const v = text orelse return;
-    expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
-        log.err("steering2d: --expect-state needs a hex number\n", .{});
-        std.process.exit(2);
-    };
-}
+    pub fn expect(c: *Check, text: ?[:0]const u8) void {
+        const v = text orelse return;
+        c.expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
+            log.err("steering2d: --expect-state needs a hex number\n", .{});
+            std.process.exit(2);
+        };
+    }
 
-/// Called after every tick of the game.
-pub fn tick() void {
-    trackGaps();
-    if (game.ticks == 1500) finishCheck();
-}
+    pub fn tick(c: *Check, g: *game.Game) void {
+        c.trackGaps(g);
+        if (g.ticks == 1500) c.finishCheck(g);
+    }
 
-fn trackGaps() void {
-    const Rec = struct { p: Vec2, r: f32 };
-    var recs: [512]Rec = undefined;
-    var n: usize = 0;
-    var it = game.world.query(.{ Transform2D, steering.SteerAgent }).chunks();
-    while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(steering.SteerAgent)) |t, a| {
-            if (n < recs.len) {
-                recs[n] = .{ .p = t.pos, .r = a.radius };
-                n += 1;
+    fn trackGaps(c: *Check, g: *game.Game) void {
+        const Rec = struct { p: Vec2, r: f32 };
+        var recs: [512]Rec = undefined;
+        var n: usize = 0;
+        var it = g.world.query(.{ Transform2D, steering.SteerAgent }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(steering.SteerAgent)) |t, a| {
+                if (n < recs.len) {
+                    recs[n] = .{ .p = t.pos, .r = a.radius };
+                    n += 1;
+                }
+                c.hash.update(t.pos);
             }
-            hash.update(t.pos);
+        }
+        for (recs[0..n], 0..) |a, i| {
+            for (recs[i + 1 .. n]) |b| c.min_gap = @min(c.min_gap, a.p.dist(b.p) - a.r - b.r);
         }
     }
-    for (recs[0..n], 0..) |a, i| {
-        for (recs[i + 1 .. n]) |b| min_gap = @min(min_gap, a.p.dist(b.p) - a.r - b.r);
-    }
-}
 
-fn finishCheck() void {
-    var arrived: u32 = 0;
-    var want: u32 = 0;
-    var by_group: [4]u32 = .{ 0, 0, 0, 0 };
-    var it = game.world.query(.{ steering.SteerGoal, Look }).chunks();
-    while (it.next()) |ch| {
-        for (ch.slice(steering.SteerGoal), ch.slice(Look)) |g, l| {
-            if (l.group == 2) continue;
-            want += 1;
-            arrived += @intFromBool(g.arrived());
-            by_group[l.group] += @intFromBool(g.arrived());
+    fn finishCheck(c: *Check, g: *game.Game) void {
+        var arrived: u32 = 0;
+        var want: u32 = 0;
+        var by_group: [4]u32 = .{ 0, 0, 0, 0 };
+        var it = g.world.query(.{ steering.SteerGoal, Look }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(steering.SteerGoal), ch.slice(Look)) |goal, l| {
+                if (l.group == 2) continue;
+                want += 1;
+                arrived += @intFromBool(goal.arrived());
+                by_group[l.group] += @intFromBool(goal.arrived());
+            }
         }
+        log.debug("steering2d: arrived per group {any}\n", .{by_group});
+        const state = c.hash.final();
+        const ok = arrived == want and c.min_gap >= -1.5 and (c.expect_state == null or c.expect_state.? == state);
+        if (c.expect_state) |want_state| if (want_state != state) log.err("steering2d: FAIL the state is 0x{x:0>16}, the run expects 0x{x:0>16}\n", .{ state, want_state });
+        if (arrived != want) log.err("steering2d: FAIL {d} of {d} agents arrived\n", .{ arrived, want });
+        if (c.min_gap < -1.5) log.err("steering2d: FAIL the smallest gap between agents is {d:.3} (limit -1.5)\n", .{c.min_gap});
+        log.result(ok, "steering2d: ticks={d} agents_arrived={d}/{d} min_gap={d:.3} state=0x{x:0>16} {s}\n", .{ g.ticks, arrived, want, c.min_gap, state, if (ok) "ok" else "FAILED" });
+        e.app.requestQuit(if (ok) 0 else 1);
     }
-    log.debug("steering2d: arrived per group {any}\n", .{by_group});
-    const state = hash.final();
-    const ok = arrived == want and min_gap >= -1.5 and (expect_state == null or expect_state.? == state);
-    if (expect_state) |want_state| if (want_state != state) log.err("steering2d: FAIL the state is 0x{x:0>16}, the run expects 0x{x:0>16}\n", .{ state, want_state });
-    if (arrived != want) log.err("steering2d: FAIL {d} of {d} agents arrived\n", .{ arrived, want });
-    if (min_gap < -1.5) log.err("steering2d: FAIL the smallest gap between agents is {d:.3} (limit -1.5)\n", .{min_gap});
-    log.result(ok, "steering2d: ticks={d} agents_arrived={d}/{d} min_gap={d:.3} state=0x{x:0>16} {s}\n", .{ game.ticks, arrived, want, min_gap, state, if (ok) "ok" else "FAILED" });
-    e.app.requestQuit(if (ok) 0 else 1);
-}
+};
 
 pub fn bench(count: u32, threads: ?u32, range: f32) !void {
     var w = try ecs.World.init(e.fileio.alloc, .{ .threads = threads });

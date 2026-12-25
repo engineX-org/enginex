@@ -14,7 +14,6 @@ const Game = game_mod.Game;
 pub const shot_size = [2]i32{ 1920, 1080 };
 
 pub const Mutation = enum { none, ignore, stray };
-pub var mutation: Mutation = .none;
 
 const Case = struct {
     name: []const u8,
@@ -42,6 +41,7 @@ const png_cases = [cases.len][:0]const u8{ "zig-out/face_0.png", "zig-out/face_1
 const Rect = struct { x0: i32, y0: i32, x1: i32, y1: i32 };
 
 pub const Check = struct {
+    mutation: Mutation = .none,
     t0: u32 = 0,
     failed: bool = false,
     ready: bool = false,
@@ -72,10 +72,10 @@ pub const Check = struct {
                 gfx.requestScreenshot(png_cases[c]);
             }
         }
-        if (active) |c| if (mutation != .ignore) {
+        if (active) |c| if (self.mutation != .ignore) {
             for (self.idx[c][0..cases[c].targets.len]) |i| mw.weights[i] = 1;
         };
-        g.world.get(e.transform.Transform3D, g.human).?.pos.x = if (mutation == .stray and active != null) stray_shift else 0;
+        g.world.get(e.transform.Transform3D, g.human).?.pos.x = if (self.mutation == .stray and active != null) stray_shift else 0;
         const end = first_case_at + cases.len * case_len;
         switch (k) {
             first_case_at - 6 => gfx.requestScreenshot(png_off),

@@ -48,52 +48,60 @@ pub const mesh_asset = "nav2d.navmesh2d";
 pub const Look = struct { index: u8 = 0 };
 
 pub const scene_types = .{ Collider2D, Look };
-var registry: scene.Registry = undefined;
-var registry_ready = false;
 
 pub const Loaded = struct {
+    gpa: std.mem.Allocator,
+    registry: scene.Registry,
     prefabs: scene.Prefabs,
     result: scene.LoadResult,
 
-    pub fn init(l: *Loaded, w: *ecs.World, source: scene.Source, text: ?[:0]const u8) !void {
-        if (!registry_ready) {
-            registry = scene.Registry.init(scene.gameComponents(scene_types));
-            registry_ready = true;
-        }
-        l.prefabs = scene.Prefabs.init(e.fileio.alloc, &registry, source);
+    pub fn create(o: struct { gpa: std.mem.Allocator, world: *ecs.World, source: scene.Source, text: ?[:0]const u8 = null }) !*Loaded {
+        const l = try o.gpa.create(Loaded);
+        errdefer o.gpa.destroy(l);
+        l.gpa = o.gpa;
+        l.registry = scene.Registry.init(scene.gameComponents(scene_types));
+        l.prefabs = scene.Prefabs.init(o.gpa, &l.registry, o.source);
         errdefer l.prefabs.deinit();
         var diag: scene.Diag = .{};
-        l.result = (if (text) |t|
-            scene.loadBytes(w, &l.prefabs, scene_path, t, .{ .diag = &diag })
+        l.result = (if (o.text) |t|
+            scene.loadBytes(o.world, &l.prefabs, scene_path, t, .{ .diag = &diag })
         else
-            scene.load(w, &l.prefabs, scene_path, .{ .diag = &diag })) catch |err| {
+            scene.load(o.world, &l.prefabs, scene_path, .{ .diag = &diag })) catch |err| {
             e.log.err("nav2d: cannot load the scene:\n{s}\n", .{diag.message()});
             return err;
         };
+        return l;
     }
 
-    pub fn deinit(l: *Loaded) void {
+    pub fn destroy(l: *Loaded) void {
         l.result.deinit();
         l.prefabs.deinit();
+        l.gpa.destroy(l);
     }
 };
 
 /// `nav2d.sourceHash` work on `world`.
 pub const Fresh = struct {
+    gpa: std.mem.Allocator,
     world: ecs.World,
-    loaded: Loaded,
+    loaded: *Loaded,
 
-    pub fn init(f: *Fresh, source: scene.Source, text: ?[:0]const u8) !void {
-        f.world = try ecs.World.init(e.fileio.alloc, .{ .threads = 0 });
+    pub fn create(o: struct { gpa: std.mem.Allocator, source: scene.Source, text: ?[:0]const u8 = null }) !*Fresh {
+        const f = try o.gpa.create(Fresh);
+        errdefer o.gpa.destroy(f);
+        f.gpa = o.gpa;
+        f.world = try ecs.World.init(o.gpa, .{ .threads = 0 });
         errdefer f.world.deinit();
         nav2d.install(&f.world, .{});
         nav2d.bakeFrom(&f.world, Layer);
-        try f.loaded.init(&f.world, source, text);
+        f.loaded = try Loaded.create(.{ .gpa = o.gpa, .world = &f.world, .source = o.source, .text = o.text });
+        return f;
     }
 
-    pub fn deinit(f: *Fresh) void {
-        f.loaded.deinit();
+    pub fn destroy(f: *Fresh) void {
+        f.loaded.destroy();
         f.world.deinit();
+        f.gpa.destroy(f);
     }
 };
 

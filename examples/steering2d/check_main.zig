@@ -32,8 +32,6 @@ const EditorScript = struct {
     }
 };
 
-var editor_script: EditorScript = .{};
-
 const Check = struct {
     pub const Flags = struct {
         check: bool = false,
@@ -45,6 +43,8 @@ const Check = struct {
 
     inner: game.Game,
     checking: bool,
+    state: check.Check,
+    editor_script: EditorScript,
 
     pub fn tool(ctx: *e.app.Ctx, flags: Flags) ?u8 {
         const n = flags.bench_agents orelse return null;
@@ -62,7 +62,9 @@ const Check = struct {
 
     pub fn init(g: *Check, ctx: *e.app.Ctx, flags: Flags) !void {
         g.checking = flags.check;
-        check.expect(flags.expect_state);
+        g.state = .{};
+        g.editor_script = .{ .dir = flags.editor_shots orelse "" };
+        g.state.expect(flags.expect_state);
         try game.Game.init(&g.inner, ctx, .{});
     }
 
@@ -71,8 +73,8 @@ const Check = struct {
     }
 
     pub fn tick(g: *Check, _: *e.app.Ctx, dt: f32) void {
-        game.step(dt);
-        if (g.checking) check.tick();
+        g.inner.step(dt);
+        if (g.checking) g.state.tick(&g.inner);
     }
 
     pub fn render(g: *Check, ctx: *e.app.Ctx, alpha: f32) void {
@@ -81,10 +83,7 @@ const Check = struct {
 
     pub fn configureEditor(g: *Check, o: *e.editor.Options, flags: Flags) void {
         game.Game.configureEditor(&g.inner, o, .{});
-        if (flags.editor_shots) |dir| {
-            editor_script = .{ .dir = dir };
-            o.script = editor_script.hook();
-        }
+        if (flags.editor_shots != null) o.script = g.editor_script.hook();
     }
 
     pub fn editorWorld(g: *Check) *e.ecs.World {

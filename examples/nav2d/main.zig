@@ -36,95 +36,6 @@ const Look = level.Look;
 
 pub const DoorMode = enum { open, closed, cycle };
 
-pub var world: *ecs.World = undefined;
-var cam: ecs.Entity = undefined;
-var map: e.input.ActionMap(Act) = .{};
-pub var scene_source: e.scene.Source = undefined;
-var in_editor = false;
-var level_w: f32 = 0;
-var level_h: f32 = 0;
-pub var radius: f32 = 0;
-pub var target_pos: Vec2 = .{};
-var door_entity: ?ecs.Entity = null;
-pub var door_mode: DoorMode = .open;
-var close_door_on_load = false;
-var overlay = false;
-pub var ticks: u32 = 0;
-var frames: u32 = 0;
-var shot_path: ?[:0]const u8 = null;
-var shot_frame: u32 = 8;
-
-fn levelReady() void {
-    var bounds = level.fromWorld(world, e.fileio.alloc) catch @panic("oom");
-    level_w = bounds.width;
-    level_h = bounds.height;
-    bounds.deinit(e.fileio.alloc);
-    radius = if (nav2d.firstNavMesh(world)) |n| n.agent_radius else 0;
-    var it = world.query(.{ Transform2D, Look }).chunks();
-    while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(Look)) |t, l| {
-            if (l.index == target_look) target_pos = t.pos;
-        }
-    }
-    var agents = world.query(.{*NavAgent2D}).chunks();
-    while (agents.next()) |ch| {
-        for (ch.slice(NavAgent2D)) |*a| a.active = true;
-    }
-    door_entity = null;
-    if (close_door_on_load and !in_editor) toggleDoor();
-}
-
-fn levelChanged() void {
-    nav2d.rebake(world) catch |err| e.log.err("nav2d: cannot bake the level again: {s}\n", .{@errorName(err)});
-}
-
-fn restart(ctx: *e.app.Ctx) void {
-    close_door_on_load = door_entity != null;
-    ctx.reloadScene();
-}
-
-pub fn toggleDoor() void {
-    if (door_entity) |d| {
-        world.destroy(d);
-        door_entity = null;
-    } else door_entity = level.spawnObstacle(world, level.door);
-    levelChanged();
-}
-
-pub fn drawOverlay() void {
-    const d = e.debug.of(world);
-    if (overlay) _ = nav2d.drawMesh(world, d, .{ .color = m.Color.hex("2f6f9f") });
-    var it = world.query(.{ Transform2D, NavAgent2D, Look }).chunks();
-    var pts: [nav2d.Path.max_corners + 1]Vec2 = undefined;
-    while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(NavAgent2D), ch.slice(Look)) |t, a, l| {
-            if (!a.rt.has_path or a.rt.path.status == .none) continue;
-            const all = a.rt.path.slice();
-            const from = @min(a.rt.corner, all.len);
-            pts[0] = t.pos;
-            var n: usize = 1;
-            for (all[from..]) |c| {
-                pts[n] = c;
-                n += 1;
-            }
-            const col = agent_colors[l.index % agent_colors.len];
-            d.polyline2d(pts[0..n], false, .{ .color = col });
-            for (pts[1..n]) |c| d.cross2d(c, 3, .{ .color = col });
-        }
-    }
-}
-
-/// One tick of the game without the debug drawing: the check runs it too.
-pub fn step(ctx: *e.app.Ctx, dt: f32) void {
-    map.update();
-    if (map.justPressed(.quit)) e.app.requestQuit(0);
-    if (map.justPressed(.door)) toggleDoor();
-    if (map.justPressed(.restart) and !in_editor) restart(ctx);
-    if (door_mode == .cycle and (ticks == 120 or ticks == 600)) toggleDoor();
-    world.update(dt);
-    ticks += 1;
-}
-
 fn outline(o: *const level.Obstacle, buf: []Vec2) []Vec2 {
     switch (o.shape) {
         .box => |h| {
@@ -155,40 +66,25 @@ fn outline(o: *const level.Obstacle, buf: []Vec2) []Vec2 {
     }
 }
 
-fn renderWorld() void {
-    frames += 1;
-    const zoom = @min(gfx.view_w / level_w, gfx.view_h / level_h) * 0.97;
-    const c2 = world.get(camera2d.Camera2D, cam).?;
-    if (c2.zoom != zoom) {
-        c2.zoom = zoom;
-        world.get(Transform2D, cam).?.pos = .{ .x = level_w * 0.5, .y = level_h * 0.5 };
-        camera2d.snap(world);
-    }
-
-    const cv = gfx.layer("world");
-    cv.rect(m.Rect.r(0, 0, level_w, level_h), m.Color.hex("10172a"));
-    var buf: [64]Vec2 = undefined;
-    var oit = world.query(.{ Transform2D, physics2d.Body2D, level.Collider2D }).chunks();
-    while (oit.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(level.Collider2D)) |t, c| {
-            const o = level.Obstacle.init(t.pos, t.rot, c.shape);
-            cv.polygon(outline(&o, &buf), m.Color.hex("55607a"), null, 0);
-        }
-    }
-    cv.circle(target_pos, 6, m.Color.hex("ffffff"));
-    var it = world.query(.{ Transform2D, steering.SteerAgent, Look }).chunks();
-    while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(steering.SteerAgent), ch.slice(Look)) |t, a, l| {
-            cv.circle(t.pos, a.radius, agent_colors[l.index % agent_colors.len]);
-        }
-    }
-    if (shot_path) |p| {
-        if (frames == shot_frame) gfx.requestScreenshot(p);
-        if (frames == shot_frame + 8) e.app.requestQuit(0);
-    }
-}
-
 pub const Game = struct {
+    world: *ecs.World,
+    cam: ecs.Entity,
+    map: e.input.ActionMap(Act),
+    scene_source: e.scene.Source,
+    in_editor: bool,
+    level_w: f32,
+    level_h: f32,
+    radius: f32,
+    target_pos: Vec2,
+    door_entity: ?ecs.Entity,
+    door_mode: DoorMode,
+    close_door_on_load: bool,
+    overlay: bool,
+    ticks: u32,
+    frames: u32,
+    shot_path: ?[:0]const u8,
+    shot_frame: u32,
+
     pub const Flags = struct {
         overlay: bool = false,
         debug_draw: bool = false,
@@ -207,37 +103,153 @@ pub const Game = struct {
         const w = ctx.world;
         physics2d.install(w, .{ .layers = level.L.Matrix.none(), .gravity = Vec2{} });
         camera2d.install(w, .{});
-        cam = w.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
+        _ = w.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
         nav2d.install(w, .{ .debug_draw = flags.debug_draw });
         nav2d.bakeFrom(w, level.Layer);
         steering.install(w, .{ .seed = 1 });
     }
 
-    pub fn sceneLoaded(_: *Game, _: *e.app.Ctx) void {
-        levelReady();
+    pub fn sceneLoaded(g: *Game, _: *e.app.Ctx) void {
+        var cams = g.world.query(.{camera2d.Camera2D}).chunks();
+        g.cam = cams.next().?.entities()[0];
+        g.levelReady();
     }
 
-    pub fn init(_: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        world = ctx.world;
-        scene_source = ctx.source;
-        in_editor = ctx.mode == .editor;
-        overlay = flags.overlay;
-        door_mode = flags.door;
-        close_door_on_load = flags.door == .closed;
-        shot_path = flags.shot;
-        shot_frame = flags.shot_frame;
-        map.bind(.door, &.{.{ .key = .O }});
-        map.bind(.restart, &.{.{ .key = .R }});
-        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        g.* = .{
+            .world = ctx.world,
+            .cam = undefined,
+            .map = .{},
+            .scene_source = ctx.source,
+            .in_editor = ctx.mode == .editor,
+            .level_w = 0,
+            .level_h = 0,
+            .radius = 0,
+            .target_pos = .{},
+            .door_entity = null,
+            .door_mode = flags.door,
+            .close_door_on_load = flags.door == .closed,
+            .overlay = flags.overlay,
+            .ticks = 0,
+            .frames = 0,
+            .shot_path = flags.shot,
+            .shot_frame = flags.shot_frame,
+        };
+        g.map.bind(.door, &.{.{ .key = .O }});
+        g.map.bind(.restart, &.{.{ .key = .R }});
+        g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
     }
 
-    pub fn tick(_: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        step(ctx, dt);
-        drawOverlay();
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        g.step(ctx, dt);
+        g.drawOverlay();
     }
 
-    pub fn render(_: *Game, _: *e.app.Ctx, _: f32) void {
-        renderWorld();
+    pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
+        g.renderWorld();
+    }
+
+    fn levelReady(g: *Game) void {
+        var bounds = level.fromWorld(g.world, e.fileio.alloc) catch @panic("oom");
+        g.level_w = bounds.width;
+        g.level_h = bounds.height;
+        bounds.deinit(e.fileio.alloc);
+        g.radius = if (nav2d.firstNavMesh(g.world)) |n| n.agent_radius else 0;
+        var it = g.world.query(.{ Transform2D, Look }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(Look)) |t, l| {
+                if (l.index == target_look) g.target_pos = t.pos;
+            }
+        }
+        var agents = g.world.query(.{*NavAgent2D}).chunks();
+        while (agents.next()) |ch| {
+            for (ch.slice(NavAgent2D)) |*a| a.active = true;
+        }
+        g.door_entity = null;
+        if (g.close_door_on_load and !g.in_editor) g.toggleDoor();
+    }
+
+    fn levelChanged(g: *Game) void {
+        nav2d.rebake(g.world) catch |err| e.log.err("nav2d: cannot bake the level again: {s}\n", .{@errorName(err)});
+    }
+
+    fn restart(g: *Game, ctx: *e.app.Ctx) void {
+        g.close_door_on_load = g.door_entity != null;
+        ctx.reloadScene();
+    }
+
+    pub fn toggleDoor(g: *Game) void {
+        if (g.door_entity) |d| {
+            g.world.destroy(d);
+            g.door_entity = null;
+        } else g.door_entity = level.spawnObstacle(g.world, level.door);
+        g.levelChanged();
+    }
+
+    pub fn drawOverlay(g: *Game) void {
+        const d = e.debug.of(g.world);
+        if (g.overlay) _ = nav2d.drawMesh(g.world, d, .{ .color = m.Color.hex("2f6f9f") });
+        var it = g.world.query(.{ Transform2D, NavAgent2D, Look }).chunks();
+        var pts: [nav2d.Path.max_corners + 1]Vec2 = undefined;
+        while (it.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(NavAgent2D), ch.slice(Look)) |t, a, l| {
+                if (!a.rt.has_path or a.rt.path.status == .none) continue;
+                const all = a.rt.path.slice();
+                const from = @min(a.rt.corner, all.len);
+                pts[0] = t.pos;
+                var n: usize = 1;
+                for (all[from..]) |c| {
+                    pts[n] = c;
+                    n += 1;
+                }
+                const col = agent_colors[l.index % agent_colors.len];
+                d.polyline2d(pts[0..n], false, .{ .color = col });
+                for (pts[1..n]) |c| d.cross2d(c, 3, .{ .color = col });
+            }
+        }
+    }
+
+    pub fn step(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        g.map.update();
+        if (g.map.justPressed(.quit)) e.app.requestQuit(0);
+        if (g.map.justPressed(.door)) g.toggleDoor();
+        if (g.map.justPressed(.restart) and !g.in_editor) g.restart(ctx);
+        if (g.door_mode == .cycle and (g.ticks == 120 or g.ticks == 600)) g.toggleDoor();
+        g.world.update(dt);
+        g.ticks += 1;
+    }
+
+    fn renderWorld(g: *Game) void {
+        g.frames += 1;
+        const zoom = @min(gfx.view_w / g.level_w, gfx.view_h / g.level_h) * 0.97;
+        const c2 = g.world.get(camera2d.Camera2D, g.cam).?;
+        if (c2.zoom != zoom) {
+            c2.zoom = zoom;
+            g.world.get(Transform2D, g.cam).?.pos = .{ .x = g.level_w * 0.5, .y = g.level_h * 0.5 };
+            camera2d.snap(g.world);
+        }
+
+        const cv = gfx.layer("world");
+        cv.rect(m.Rect.r(0, 0, g.level_w, g.level_h), m.Color.hex("10172a"));
+        var buf: [64]Vec2 = undefined;
+        var oit = g.world.query(.{ Transform2D, physics2d.Body2D, level.Collider2D }).chunks();
+        while (oit.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(level.Collider2D)) |t, c| {
+                const o = level.Obstacle.init(t.pos, t.rot, c.shape);
+                cv.polygon(outline(&o, &buf), m.Color.hex("55607a"), null, 0);
+            }
+        }
+        cv.circle(g.target_pos, 6, m.Color.hex("ffffff"));
+        var it = g.world.query(.{ Transform2D, steering.SteerAgent, Look }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(steering.SteerAgent), ch.slice(Look)) |t, a, l| {
+                cv.circle(t.pos, a.radius, agent_colors[l.index % agent_colors.len]);
+            }
+        }
+        if (g.shot_path) |p| {
+            if (g.frames == g.shot_frame) gfx.requestScreenshot(p);
+            if (g.frames == g.shot_frame + 8) e.app.requestQuit(0);
+        }
     }
 };
 

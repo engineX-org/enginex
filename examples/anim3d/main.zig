@@ -59,16 +59,14 @@ const App = struct {
                 e.log.err("anim3d: --face-check needs a window\n", .{});
                 std.process.exit(2);
             }
-            a.face_checker = .{};
-            if (flags.face_mutation) |mut| face_check.mutation = mut;
+            a.face_checker = .{ .mutation = flags.face_mutation orelse .none };
         }
         if (flags.retarget_check) {
             if (ctx.mode == .headless) {
                 e.log.err("anim3d: --retarget-check needs a window or an offscreen target\n", .{});
                 std.process.exit(2);
             }
-            a.retarget_checker = .{};
-            if (flags.retarget_mutation) |mut| retarget_check.mutation = mut;
+            a.retarget_checker = .{ .mutation = flags.retarget_mutation orelse .none };
         }
     }
 
