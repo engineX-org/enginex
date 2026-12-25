@@ -1869,18 +1869,20 @@ test "scene: a scene file used as a prefab saves back with its ids, and removed_
 }
 
 // A prefab file whose bytes a test can change.
-const LiveText = struct { text: [:0]const u8 = "" };
+const LiveText = struct {
+    text: [:0]const u8 = "",
 
-fn liveRead(ctx: ?*const anyopaque, gpa: std.mem.Allocator, path: []const u8) ?[:0]u8 {
-    if (!std.mem.eql(u8, path, "prefabs/live.scene")) return null;
-    const live: *const LiveText = @ptrCast(@alignCast(ctx.?));
-    return scene.dupeZ(gpa, live.text) catch null;
-}
+    fn read(ctx: ?*const anyopaque, gpa: std.mem.Allocator, path: []const u8) ?[:0]u8 {
+        if (!std.mem.eql(u8, path, "prefabs/live.scene")) return null;
+        const live: *const LiveText = @ptrCast(@alignCast(ctx.?));
+        return scene.dupeZ(gpa, live.text) catch null;
+    }
+};
 
 test "scene: applyToPrefab refuses a prefab file that changed on disk after it was read" {
     const reg = registry();
     var live: LiveText = .{};
-    const src: scene.Source = .{ .ctx = &live, .readFn = liveRead };
+    const src: scene.Source = .{ .ctx = &live, .readFn = LiveText.read };
     var w = try newWorld();
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, src);

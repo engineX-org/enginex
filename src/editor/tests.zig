@@ -93,15 +93,19 @@ const Deep = struct {
     mode: LampMode = .soft,
 };
 
-const Kind = enum { full, plain, builtin };
+const Kind = enum {
+    full,
+    plain,
+    builtin,
 
-fn registry(kind: Kind) scene.Registry {
-    return switch (kind) {
-        .builtin => scene.Registry.init(scene.gameComponents(.{Lamp})),
-        .plain => scene.Registry.init(.{ Transform2D, Lamp }),
-        .full => scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite2D, anim.SpriteAnimator2D, anim.TimelinePlayer }),
-    };
-}
+    fn registry(kind: Kind) scene.Registry {
+        return switch (kind) {
+            .builtin => scene.Registry.init(scene.gameComponents(.{Lamp})),
+            .plain => scene.Registry.init(.{ Transform2D, Lamp }),
+            .full => scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite2D, anim.SpriteAnimator2D, anim.TimelinePlayer }),
+        };
+    }
+};
 
 const plain_scene: [:0]const u8 =
     \\.{
@@ -303,7 +307,7 @@ const Game = struct {
         g.source = source;
         g.looks = scene.Store(Look).init(alloc, source);
         g.data_sets = .{g.looks.dataSet("look", ".style")};
-        g.reg = registry(kind);
+        g.reg = kind.registry();
         g.prefabs = scene.Prefabs.init(alloc, &g.reg, source);
         g.finalized = 0;
         g.reloads = 0;
@@ -1849,7 +1853,7 @@ test "editor: a timeline and a sprite sheet kept in the source folder are accept
     try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
     try f.doc.setField(4, "TimelinePlayer", "asset", "anim/pulse.timeline");
 
-    const reg = registry(.full);
+    const reg = Kind.full.registry();
     const e = f.doc.entity(4).?;
     const cases = [_]struct { comp: []const u8, field: []const u8, path: []const u8 }{
         .{ .comp = "TimelinePlayer", .field = "asset", .path = "anim/pulse.timeline" },

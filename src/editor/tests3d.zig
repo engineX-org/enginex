@@ -47,11 +47,6 @@ const ImVec2 = ig.ImVec2;
 const Layer = enum { world, trigger };
 const Collider = p3.Layers(Layer).Collider3D;
 
-fn registry(nav: bool) scene.Registry {
-    if (nav) return scene.Registry.init(scene.gameComponents(.{ Collider, render3d_collider.ModelCollider(Layer) }));
-    return scene.Registry.init(scene.gameComponents(.{Collider}));
-}
-
 /// Ids: 1 and 6 are cubes that overlap along the view (6 is behind 1), 2 is a parent turned a quarter
 /// about y and scaled by two with the cube 3 below it, 4 a point light, 5 a trigger box, 7 the ground.
 const scene_text =
@@ -182,6 +177,11 @@ const Game3 = struct {
     nav: bool = false,
     reg: scene.Registry,
 
+    fn registry(nav: bool) scene.Registry {
+        if (nav) return scene.Registry.init(scene.gameComponents(.{ Collider, render3d_collider.ModelCollider(Layer) }));
+        return scene.Registry.init(scene.gameComponents(.{Collider}));
+    }
+
     fn ownSource(g: *Game3) scene.Source {
         return if (g.on_disk) g.disk.source() else g.source.source();
     }
@@ -286,7 +286,7 @@ const Harness = struct {
         h.game.disk = .{ .root = source_dir };
         h.game.on_disk = disk;
         h.game.nav = nav;
-        h.game.reg = registry(nav);
+        h.game.reg = Game3.registry(nav);
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
         try h.game.create(text);
         h.ed = try alloc.create(state.Editor);
@@ -706,7 +706,7 @@ test "editor: a moved object is saved and comes back from the file" {
     defer alloc.destroy(other);
     other.source = .{ .files = &prefab_files };
     other.nav = false;
-    other.reg = registry(false);
+    other.reg = Game3.registry(false);
     other.prefabs = scene.Prefabs.init(alloc, &other.reg, other.source.source());
     try other.create(bytes);
     defer other.prefabs.deinit();
@@ -1930,7 +1930,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expect(!doc.dirty and !doc.canUndo());
     try std.testing.expectEqualStrings(file, report.path());
 
-    var fresh: Game3 = .{ .world = undefined, .prefabs = undefined, .loaded = undefined, .nav = true, .reg = registry(true) };
+    var fresh: Game3 = .{ .world = undefined, .prefabs = undefined, .loaded = undefined, .nav = true, .reg = Game3.registry(true) };
     fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.ownSource());
     try fresh.create(nav_scene);
     defer {

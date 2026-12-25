@@ -488,21 +488,25 @@ test "ecs: a Lookup write conflicts with a query read of the same component" {
     try std.testing.expectEqual(@as(u32, 1), w2.resource(Probe).?.max_running.load(.seq_cst));
 }
 
-const LookupTap = struct { target: Entity, n: u32 = 0, alive: bool = false };
+const LookupTap = struct {
+    target: Entity,
+    n: u32 = 0,
+    alive: bool = false,
 
-fn useLookup(l: ecs.Lookup(.{ *Health, *Position }), q: Query(.{*Counter}), tap: ecs.ResMut(LookupTap), cmd: *Commands) void {
-    _ = cmd;
-    const probe = tap.get();
-    q.eachCtx(probe, struct {
-        fn f(p: *LookupTap, e: Entity, c: *Counter) void {
-            p.n = c.n + @as(u32, @intFromBool(e.isNull()));
-        }
-    }.f);
-    const target = probe.target;
-    if (l.get(Health, target)) |h| h.hp += 10;
-    if (l.get(Position, target)) |p| p.v[0] = 42;
-    probe.alive = l.isAlive(target) and l.has(Health, target);
-}
+    fn run(l: ecs.Lookup(.{ *Health, *Position }), q: Query(.{*Counter}), tap: ecs.ResMut(LookupTap), cmd: *Commands) void {
+        _ = cmd;
+        const probe = tap.get();
+        q.eachCtx(probe, struct {
+            fn f(p: *LookupTap, e: Entity, c: *Counter) void {
+                p.n = c.n + @as(u32, @intFromBool(e.isNull()));
+            }
+        }.f);
+        const target = probe.target;
+        if (l.get(Health, target)) |h| h.hp += 10;
+        if (l.get(Position, target)) |p| p.v[0] = 42;
+        probe.alive = l.isAlive(target) and l.has(Health, target);
+    }
+};
 
 test "ecs: Lookup gives declared random access inside a system" {
     var w = try newWorld(2);
@@ -510,7 +514,7 @@ test "ecs: Lookup gives declared random access inside a system" {
     _ = w.spawn(.{Counter{ .n = 5 }});
     const e = w.spawn(.{ Health{ .hp = 1 }, Position{ .v = .{ 0, 0, 0 } } });
     w.insertResource(LookupTap{ .target = e });
-    w.addSystem(.update, useLookup);
+    w.addSystem(.update, LookupTap.run);
     w.runPhase(.update, 0.1);
     try std.testing.expect(w.resource(LookupTap).?.alive);
     try std.testing.expectEqual(@as(i32, 11), w.get(Health, e).?.hp);
@@ -702,28 +706,30 @@ const HookLog = struct {
     alpha: f32 = -1,
 };
 
-const HookTap = struct { log: *HookLog };
+const HookTap = struct {
+    log: *HookLog,
 
-fn hookA(w: *World, alpha: f32) void {
-    const log = w.resource(HookTap).?.log;
-    log.text[log.n] = 'a';
-    log.n += 1;
-    log.alpha = alpha;
-}
+    fn a(w: *World, alpha: f32) void {
+        const log = w.resource(HookTap).?.log;
+        log.text[log.n] = 'a';
+        log.n += 1;
+        log.alpha = alpha;
+    }
 
-fn hookB(w: *World, _: f32) void {
-    const log = w.resource(HookTap).?.log;
-    log.text[log.n] = 'b';
-    log.n += 1;
-}
+    fn b(w: *World, _: f32) void {
+        const log = w.resource(HookTap).?.log;
+        log.text[log.n] = 'b';
+        log.n += 1;
+    }
+};
 
 test "ecs: render hooks run once each, in registration order, with the alpha, and stop with their world" {
     var hooks: HookLog = .{};
     var w = try newWorld(0);
     w.insertResource(HookTap{ .log = &hooks });
-    w.addRenderHook(.draw, hookB);
-    w.addRenderHook(.draw, hookA);
-    w.addRenderHook(.draw, hookB);
+    w.addRenderHook(.draw, HookTap.b);
+    w.addRenderHook(.draw, HookTap.a);
+    w.addRenderHook(.draw, HookTap.b);
     ecs.runRenderHooks(0.25);
     try std.testing.expectEqualStrings("ba", hooks.text[0..hooks.n]);
     try std.testing.expectEqual(@as(f32, 0.25), hooks.alpha);
@@ -734,7 +740,7 @@ test "ecs: render hooks run once each, in registration order, with the alpha, an
 
 test "ecs: a world that has render hooks reports being moved" {
     var w = try newWorld(0);
-    w.addRenderHook(.draw, hookB);
+    w.addRenderHook(.draw, HookTap.b);
     try w.checkRenderHooksAddress();
     const copy = w;
     try std.testing.expectError(error.WorldMoved, copy.checkRenderHooksAddress());
@@ -812,8 +818,8 @@ test "ecs: render hooks run by stage, and in the order they were added within a 
     var hooks: HookLog = .{};
     var w = try newWorld(0);
     w.insertResource(HookTap{ .log = &hooks });
-    w.addRenderHook(.draw, hookB);
-    w.addRenderHook(.views, hookA);
+    w.addRenderHook(.draw, HookTap.b);
+    w.addRenderHook(.views, HookTap.a);
     ecs.runRenderHooks(0);
     try std.testing.expectEqualStrings("ab", hooks.text[0..hooks.n]);
     w.deinit();
