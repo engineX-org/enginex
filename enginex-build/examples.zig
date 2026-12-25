@@ -42,13 +42,14 @@ pub const examples = struct {
 
 /// One example through the same helper a user's game calls. The repository root is the working
 /// directory of every run, and the source folder of the example is its project folder.
-pub fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
+pub fn addExample(eng: *game_build.Enginex, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
     name: ?[]const u8 = null,
     profiler: ?bool = null,
     shipping: bool = false,
     main: []const u8 = "main.zig",
 }) Game {
-    return game_build.addGame(b, b, .{
+    const b = eng.b;
+    return eng.addGame(.{
         .name = over.name orelse ex.name,
         .root_source_file = b.path(b.fmt("{s}/{s}", .{ ex.root orelse b.fmt("examples/{s}", .{ex.dir}), over.main })),
         .target = target,
@@ -66,9 +67,9 @@ pub fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, 
 
 /// The checks of an example: its `check_main.zig` next to its `main.zig`, built as `<name>-check` with the same
 /// engine options. The game's own executable has none of that code.
-pub fn addCheck(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
+pub fn addCheck(eng: *game_build.Enginex, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
     name: ?[]const u8 = null,
     shipping: bool = false,
 }) Game {
-    return addExample(b, ex, target, optimize, .{ .name = over.name orelse b.fmt("{s}-check", .{ex.name}), .main = "check_main.zig", .shipping = over.shipping });
+    return addExample(eng, ex, target, optimize, .{ .name = over.name orelse eng.b.fmt("{s}-check", .{ex.name}), .main = "check_main.zig", .shipping = over.shipping });
 }

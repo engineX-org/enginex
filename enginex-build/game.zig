@@ -1,4 +1,4 @@
-//! The build helper a game's build.zig calls (`enginex.addGame`), and the one build.zig of this
+//! The build helper a game's build.zig calls (`enginex.init` and its `addGame`), and the one build.zig of this
 //! repository uses for its own examples.
 //!
 //! Everything the engine module needs comes in through `build_options`: the project profile, the
@@ -162,6 +162,7 @@ pub const Game = struct {
     /// The `sheetpack` runs of `GameOptions.sheets`. The game's compile depends on them through `game_files`.
     sheet_runs: []const *Build.Step,
     b: *Build,
+    shdc: *Build.Dependency,
 
     pub const ShaderOptions = struct {
         /// The game imports the result as `shd_<name>`.
@@ -173,9 +174,8 @@ pub const Game = struct {
     /// Compiles a shader of the game with sokol-shdc for every backend, into the build cache, and
     /// makes it importable by the game as `shd_<name>`.
     pub fn addShader(g: Game, o: ShaderOptions) void {
-        const sh = readFlags(g.b);
         const out = sokol.shdc.compile(g.b, .{
-            .shdc_dep = sh.shdc.?,
+            .shdc_dep = g.shdc,
             .input = o.source,
             .output = g.b.fmt("{s}.glsl.zig", .{o.name}),
             .slang = .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true },
@@ -189,79 +189,7 @@ pub const Game = struct {
     }
 };
 
-/// Called from a game's build.zig. `b` is the game's builder, `engine_build` the builder of the
-/// engine package (the build.zig of the engine passes its own; `enginex.addGame` looks it up).
-pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
-    const eo = o.engineOptions();
-    // zlinter-disable-next-line no_debug_print - a build script cannot import the engine's log module
-    if (engine_build != b) std.debug.print("enginex: {s} profile ({s})\n", .{ @tagName(eo.profile), if (eo.profile.has3d()) "3D renderer, Jolt, Recast, meshoptimizer, FSR2" else "no 3D code" });
-    const engine = addEngine(b, engine_build, eo);
-    const mod = gameModule(b, engine_build, engine, o);
-    const exe = b.addExecutable(.{ .name = o.name, .root_module = mod });
-    const sheets = addSheets(b, engine_build, o);
-    if (sheets) |s| exe.step.dependOn(s.update);
-
-    const run = b.addRunArtifact(exe);
-    run.setCwd(b.path("."));
-    run.addPassthruArgs();
-    run.step.dependOn(b.getInstallStep());
-
-    const test_run = b.addRunArtifact(b.addTest(.{ .root_module = mod }));
-    test_run.setCwd(b.path("."));
-
-    if (o.standard_steps) {
-        b.installArtifact(exe);
-        if (o.assets) |dir| {
-            b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = dir, .install_dir = .bin, .install_subdir = "assets" }).step);
-        }
-        if (sheets) |s| b.getInstallStep().dependOn(s.install);
-        b.step("run", "Run the game; arguments after -- go to it").dependOn(&run.step);
-        b.step("test", "Run the game's tests").dependOn(&test_run.step);
-    }
-    return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .sheet_runs = if (sheets) |s| s.run_steps else &.{}, .b = b };
-}
-
 const Sheets = struct { update: *Build.Step, install: *Build.Step, run_steps: []const *Build.Step, outputs: []const game_files.Generated };
-
-fn addSheets(b: *Build, engine_build: *Build, o: GameOptions) ?Sheets {
-    if (o.sheets.len == 0) return null;
-    const project = absolute(b, o.project_dir orelse b.path("."));
-    for (sheet_cache.items) |c| if (c.b == b and std.mem.eql(u8, c.project, project)) return c.sheets;
-    const root = absolute(b, b.path("."));
-    const rel = if (std.mem.startsWith(u8, project, root) and project.len > root.len) project[root.len + 1 ..] else "";
-    const tool_mod = engine_build.createModule(.{
-        .root_source_file = engine_build.path("enginex-build/sheetpack.zig"),
-        .target = b.graph.host,
-        .optimize = .ReleaseSafe,
-        .link_libc = true,
-    });
-    tool_mod.addIncludePath(engine_build.path("third_party"));
-    tool_mod.addCSourceFile(.{ .file = engine_build.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
-    const tool = engine_build.addExecutable(.{ .name = "sheetpack", .root_module = tool_mod });
-    const update = b.addUpdateSourceFiles();
-    const install = &b.addWriteFiles().step;
-    var run_steps: std.ArrayList(*Build.Step) = .empty;
-    var outputs: std.ArrayList(game_files.Generated) = .empty;
-    for (o.sheets) |sh| {
-        const run = b.addRunArtifact(tool);
-        const out = run.addOutputDirectoryArg(sh.name);
-        run.addArg(sh.name);
-        run.addDirectoryArg(.{ .cwd_relative = std.fs.path.join(b.allocator, &.{ project, sh.frames }) catch @panic("oom") });
-        if (sh.anchors) |a| run.addFileArg(.{ .cwd_relative = std.fs.path.join(b.allocator, &.{ project, a }) catch @panic("oom") });
-        for ([_][]const u8{ "png", "atlas" }) |ext| {
-            const file = b.fmt("{s}.{s}", .{ sh.name, ext });
-            update.addCopyFileToSource(out.path(b, file), std.fs.path.join(b.allocator, &.{ rel, ".enginex", file }) catch @panic("oom"));
-        }
-        install.dependOn(&b.addInstallDirectory(.{ .source_dir = out, .install_dir = .bin, .install_subdir = "assets/.enginex" }).step);
-        run_steps.append(b.allocator, &run.step) catch @panic("oom");
-        outputs.append(b.allocator, .{ .name = sh.name, .dir = out }) catch @panic("oom");
-    }
-    const made: Sheets = .{ .update = &update.step, .install = install, .run_steps = run_steps.items, .outputs = outputs.items };
-    sheet_cache.append(b.allocator, .{ .b = b, .project = project, .sheets = made }) catch @panic("oom");
-    return made;
-}
-
-var sheet_cache: std.ArrayList(struct { b: *Build, project: []const u8, sheets: Sheets }) = .empty;
 
 pub const GameObject = struct {
     obj: *Build.Step.Compile,
@@ -269,40 +197,6 @@ pub const GameObject = struct {
     module: *Build.Module,
     engine: *Build.Module,
 };
-
-/// The game compiled to an object file with nothing linked: a cross check for a target without a
-/// sysroot. It uses the sokol Zig bindings alone.
-pub fn addGameObject(b: *Build, engine_build: *Build, o: GameOptions) GameObject {
-    var eo = o.engineOptions();
-    eo.link = false;
-    const engine = addEngine(b, engine_build, eo);
-    const mod = gameModule(b, engine_build, engine, o);
-    const sheets = addSheets(b, engine_build, o);
-    return .{ .obj = b.addObject(.{ .name = o.name, .root_module = mod }), .sheet_runs = if (sheets) |s| s.run_steps else &.{}, .module = mod, .engine = engine };
-}
-
-fn gameModule(b: *Build, engine_build: *Build, engine: *Build.Module, o: GameOptions) *Build.Module {
-    const sh = readFlags(b);
-    const generated: []const game_files.Generated = if (addSheets(b, engine_build, o)) |s| s.outputs else &.{};
-    const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
-    return b.createModule(.{
-        .root_source_file = o.root_source_file,
-        .target = shippingTarget(b, o.target, o.optimize, editor, o.shipping),
-        .optimize = o.optimize,
-        .link_libc = true,
-        .strip = if (isShipping(o.optimize, editor, o.shipping)) true else null,
-        .imports = &.{
-            .{ .name = "enginex", .module = engine },
-            .{ .name = "game_files", .module = game_files.addGameFiles(b, engine, absolute(b, o.project_dir orelse b.path(".")), generated) },
-        },
-    });
-}
-
-/// The engine module alone, for tests and tools of the engine itself.
-pub fn addEngine(b: *Build, engine_build: *Build, o: EngineOptions) *Build.Module {
-    const sh = readFlags(b);
-    return createEngineModule(b, engine_build, sh, configure(b, sh, o));
-}
 
 const three_d_libs = [_][]const u8{ "jolt", "recast", "meshopt" };
 const three_d_imports = [_][]const u8{ "joltc", "cgltf", "nav_shim" };
@@ -353,9 +247,9 @@ fn collectSystemLibs(a: std.mem.Allocator, mod: *Build.Module, seen: *std.AutoHa
     };
 }
 
-/// The command line options, read once per builder: Zig refuses to declare an option twice.
-pub const Flags = struct {
+pub const Enginex = struct {
     b: *Build,
+    engine_build: *Build,
     backend: ?Backend,
     profiler: bool,
     editor: ?bool,
@@ -367,38 +261,135 @@ pub const Flags = struct {
     shader_out: std.StringHashMapUnmanaged(Build.LazyPath) = .empty,
     jolt: std.AutoHashMapUnmanaged(u64, build_jolt.Built) = .empty,
     smaa_scan: std.StringHashMapUnmanaged(bool) = .empty,
-};
+    sheets: std.StringHashMapUnmanaged(Sheets) = .empty,
 
-var shared_state: ?*Flags = null;
+    pub fn addGame(eng: *Enginex, o: GameOptions) Game {
+        const b = eng.b;
+        const eo = o.engineOptions();
+        // zlinter-disable-next-line no_debug_print - a build script cannot import the engine's log module
+        if (eng.engine_build != b) std.debug.print("enginex: {s} profile ({s})\n", .{ @tagName(eo.profile), if (eo.profile.has3d()) "3D renderer, Jolt, Recast, meshoptimizer, FSR2" else "no 3D code" });
+        const engine = eng.addEngine(eo);
+        const mod = eng.gameModule(engine, o);
+        const exe = b.addExecutable(.{ .name = o.name, .root_module = mod });
+        const sheets = eng.addSheets(o);
+        if (sheets) |s| exe.step.dependOn(s.update);
 
-pub fn readFlags(b: *Build) *Flags {
-    if (shared_state) |s| {
-        std.debug.assert(s.b == b);
+        const run = b.addRunArtifact(exe);
+        run.setCwd(b.path("."));
+        run.addPassthruArgs();
+        run.step.dependOn(b.getInstallStep());
+
+        const test_run = b.addRunArtifact(b.addTest(.{ .root_module = mod }));
+        test_run.setCwd(b.path("."));
+
+        if (o.standard_steps) {
+            b.installArtifact(exe);
+            if (o.assets) |dir| {
+                b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = dir, .install_dir = .bin, .install_subdir = "assets" }).step);
+            }
+            if (sheets) |s| b.getInstallStep().dependOn(s.install);
+            b.step("run", "Run the game; arguments after -- go to it").dependOn(&run.step);
+            b.step("test", "Run the game's tests").dependOn(&test_run.step);
+        }
+        return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .sheet_runs = if (sheets) |s| s.run_steps else &.{}, .b = b, .shdc = eng.shdc.? };
+    }
+
+    fn addSheets(eng: *Enginex, o: GameOptions) ?Sheets {
+        if (o.sheets.len == 0) return null;
+        const b = eng.b;
+        const engine_build = eng.engine_build;
+        const project = absolute(b, o.project_dir orelse b.path("."));
+        if (eng.sheets.get(project)) |known| return known;
+        const root = absolute(b, b.path("."));
+        const rel = if (std.mem.startsWith(u8, project, root) and project.len > root.len) project[root.len + 1 ..] else "";
+        const tool_mod = engine_build.createModule(.{
+            .root_source_file = engine_build.path("enginex-build/sheetpack.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+        });
+        tool_mod.addIncludePath(engine_build.path("third_party"));
+        tool_mod.addCSourceFile(.{ .file = engine_build.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+        const tool = engine_build.addExecutable(.{ .name = "sheetpack", .root_module = tool_mod });
+        const update = b.addUpdateSourceFiles();
+        const install = &b.addWriteFiles().step;
+        var run_steps: std.ArrayList(*Build.Step) = .empty;
+        var outputs: std.ArrayList(game_files.Generated) = .empty;
+        for (o.sheets) |sh| {
+            const run = b.addRunArtifact(tool);
+            const out = run.addOutputDirectoryArg(sh.name);
+            run.addArg(sh.name);
+            run.addDirectoryArg(.{ .cwd_relative = std.fs.path.join(b.allocator, &.{ project, sh.frames }) catch @panic("oom") });
+            if (sh.anchors) |a| run.addFileArg(.{ .cwd_relative = std.fs.path.join(b.allocator, &.{ project, a }) catch @panic("oom") });
+            for ([_][]const u8{ "png", "atlas" }) |ext| {
+                const file = b.fmt("{s}.{s}", .{ sh.name, ext });
+                update.addCopyFileToSource(out.path(b, file), std.fs.path.join(b.allocator, &.{ rel, ".enginex", file }) catch @panic("oom"));
+            }
+            install.dependOn(&b.addInstallDirectory(.{ .source_dir = out, .install_dir = .bin, .install_subdir = "assets/.enginex" }).step);
+            run_steps.append(b.allocator, &run.step) catch @panic("oom");
+            outputs.append(b.allocator, .{ .name = sh.name, .dir = out }) catch @panic("oom");
+        }
+        const made: Sheets = .{ .update = &update.step, .install = install, .run_steps = run_steps.items, .outputs = outputs.items };
+        eng.sheets.put(b.allocator, project, made) catch @panic("oom");
+        return made;
+    }
+
+    pub fn addGameObject(eng: *Enginex, o: GameOptions) GameObject {
+        const b = eng.b;
+        var eo = o.engineOptions();
+        eo.link = false;
+        const engine = eng.addEngine(eo);
+        const mod = eng.gameModule(engine, o);
+        const sheets = eng.addSheets(o);
+        return .{ .obj = b.addObject(.{ .name = o.name, .root_module = mod }), .sheet_runs = if (sheets) |s| s.run_steps else &.{}, .module = mod, .engine = engine };
+    }
+
+    fn gameModule(eng: *Enginex, engine: *Build.Module, o: GameOptions) *Build.Module {
+        const b = eng.b;
+        const generated: []const game_files.Generated = if (eng.addSheets(o)) |s| s.outputs else &.{};
+        const editor = o.editor orelse eng.editor orelse (o.optimize == .debug);
+        return b.createModule(.{
+            .root_source_file = o.root_source_file,
+            .target = shippingTarget(eng, o.target, o.optimize, editor, o.shipping),
+            .optimize = o.optimize,
+            .link_libc = true,
+            .strip = if (isShipping(o.optimize, editor, o.shipping)) true else null,
+            .imports = &.{
+                .{ .name = "enginex", .module = engine },
+                .{ .name = "game_files", .module = game_files.addGameFiles(b, engine, absolute(b, o.project_dir orelse b.path(".")), generated) },
+            },
+        });
+    }
+
+    pub fn addEngine(eng: *Enginex, o: EngineOptions) *Build.Module {
+        return createEngineModule(eng.b, eng.engine_build, eng, configure(eng.b, eng, o));
+    }
+
+    pub fn init(b: *Build, engine_build: *Build) *Enginex {
+        const backend = b.option(Backend, "backend", "Graphics backend: metal (macOS), d3d11 (Windows), vulkan or gl (Linux). Default: Metal on macOS, D3D11 on Windows, Vulkan on Linux");
+        const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
+        if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
+        const s = b.allocator.create(Enginex) catch @panic("oom");
+        s.* = .{
+            .b = b,
+            .engine_build = engine_build,
+            .backend = backend,
+            .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
+            .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),
+            .debug_draw = b.option(bool, "debug-draw", "Compile enginex.debug drawing (default: true for Debug builds)"),
+            .chunk_kib = chunk_kib,
+        };
+        // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
+        // GL, Vulkan and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
+        // (`PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<prefix>/lib/pkgconfig:<prefix>/share/pkgconfig`),
+        // because Zig runs the host pkg-config and the build script cannot change its environment.
+        if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL, Vulkan and PulseAudio libraries, for cross-linking")) |root| {
+            b.addSearchPrefix(root);
+            s.sysroot = true;
+        }
         return s;
     }
-    const backend = b.option(Backend, "backend", "Graphics backend: metal (macOS), d3d11 (Windows), vulkan or gl (Linux). Default: Metal on macOS, D3D11 on Windows, Vulkan on Linux");
-    const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
-    if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
-    const s = b.allocator.create(Flags) catch @panic("oom");
-    s.* = .{
-        .b = b,
-        .backend = backend,
-        .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
-        .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),
-        .debug_draw = b.option(bool, "debug-draw", "Compile enginex.debug drawing (default: true for Debug builds)"),
-        .chunk_kib = chunk_kib,
-    };
-    // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
-    // GL, Vulkan and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
-    // (`PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<prefix>/lib/pkgconfig:<prefix>/share/pkgconfig`),
-    // because Zig runs the host pkg-config and the build script cannot change its environment.
-    if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL, Vulkan and PulseAudio libraries, for cross-linking")) |root| {
-        b.addSearchPrefix(root);
-        s.sysroot = true;
-    }
-    shared_state = s;
-    return s;
-}
+};
 
 /// The resolved flags of one game.
 const Config = struct {
@@ -435,9 +426,9 @@ const shipping_glibc: std.SemanticVersion = .{ .major = 2, .minor = 31, .patch =
 /// no RUNPATH; the X11, GL, Vulkan and PulseAudio libraries come from the sysroot, with a pkg-config limited
 /// to it (`nix run .#check-linux` does both). Without a sysroot the build stays native, so that a
 /// plain release build in a Nix shell links as before.
-fn shippingTarget(b: *Build, t: Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, editor: bool, over: ?bool) Build.ResolvedTarget {
-    if (!readFlags(b).sysroot or !isShipping(optimize, editor, over) or !t.query.isNative() or t.result.os.tag != .linux or !t.result.abi.isGnu()) return t;
-    return b.resolveTargetQuery(.{
+fn shippingTarget(eng: *Enginex, t: Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, editor: bool, over: ?bool) Build.ResolvedTarget {
+    if (!eng.sysroot or !isShipping(optimize, editor, over) or !t.query.isNative() or t.result.os.tag != .linux or !t.result.abi.isGnu()) return t;
+    return eng.b.resolveTargetQuery(.{
         .cpu_arch = t.result.cpu.arch,
         .os_tag = .linux,
         .abi = .gnu,
@@ -445,14 +436,14 @@ fn shippingTarget(b: *Build, t: Build.ResolvedTarget, optimize: std.builtin.Opti
     });
 }
 
-fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
+fn configure(b: *Build, sh: *Enginex, o: EngineOptions) Config {
     const os = o.target.result.os.tag;
     const backend = o.backend orelse sh.backend orelse Backend.platformDefault(os);
     if (!backend.supported(os))
         std.process.fatal("the {s} backend is not available on {s} (its backend is {s})", .{ @tagName(backend), @tagName(os), @tagName(Backend.platformDefault(os)) });
     const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
     return .{
-        .target = shippingTarget(b, o.target, o.optimize, editor, o.shipping),
+        .target = shippingTarget(sh, o.target, o.optimize, editor, o.shipping),
         .optimize = o.optimize,
         .profile = o.profile,
         .backend = backend,
@@ -467,7 +458,7 @@ fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
     };
 }
 
-fn scanForSmaa(b: *Build, sh: *Flags, project_dir: Build.LazyPath, assets: ?Build.LazyPath) bool {
+fn scanForSmaa(b: *Build, sh: *Enginex, project_dir: Build.LazyPath, assets: ?Build.LazyPath) bool {
     const project = absolute(b, project_dir);
     var found = scanFolder(b, sh, project);
     if (assets) |a| {
@@ -478,7 +469,7 @@ fn scanForSmaa(b: *Build, sh: *Flags, project_dir: Build.LazyPath, assets: ?Buil
     return found;
 }
 
-fn scanFolder(b: *Build, sh: *Flags, dir: []const u8) bool {
+fn scanFolder(b: *Build, sh: *Enginex, dir: []const u8) bool {
     if (sh.smaa_scan.get(dir)) |known| return known;
     const found = smaa_scan.dirUsesSmaa(b, dir);
     sh.smaa_scan.put(b.allocator, dir, found) catch @panic("oom");
@@ -549,14 +540,14 @@ const shaders = [_]Shader{
     .{ .name = "particles2d" },
 };
 
-fn shdcDependency(sh: *Flags, sokol_dep: *Build.Dependency) *Build.Dependency {
+fn shdcDependency(sh: *Enginex, sokol_dep: *Build.Dependency) *Build.Dependency {
     return sh.shdc orelse blk: {
         sh.shdc = sokol_dep.builder.dependency("shdc", .{});
         break :blk sh.shdc.?;
     };
 }
 
-fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Shader) Build.LazyPath {
+fn shaderOutput(eb: *Build, sh: *Enginex, sokol_dep: *Build.Dependency, sh_def: Shader) Build.LazyPath {
     const key = sh_def.name;
     if (sh.shader_out.get(key)) |p| return p;
     const shdc_dep = shdcDependency(sh, sokol_dep);
@@ -608,7 +599,7 @@ fn compileShader(eb: *Build, shdc_dep: *Build.Dependency, o: sokol.shdc.Options,
     return run.addOutputFileArg(o.output);
 }
 
-fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Module {
+fn createEngineModule(b: *Build, eb: *Build, sh: *Enginex, c: Config) *Build.Module {
     const target = c.target;
     const optimize = c.optimize;
     const tos = target.result.os.tag;
@@ -720,7 +711,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
 }
 
 /// Jolt with its C wrapper, cgltf and meshoptimizer: what a 2D game leaves out.
-fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) void {
+fn addThreeD(b: *Build, eb: *Build, sh: *Enginex, c: Config, mod: *Build.Module) void {
     const key = joltKey(c);
     const jolt = sh.jolt.get(key) orelse blk: {
         const built = build_jolt.add(b, eb, .{ .target = c.target, .optimize = c.optimize });
@@ -762,7 +753,7 @@ const fsr2_passes = [_][]const u8{ "reconstruct_previous_depth", "depth_clip", "
 /// AMD FidelityFX Super Resolution 2 (the `fsr2` package, MIT): its six compute shaders compiled
 /// with sokol-shdc from the wrappers in the package, importable as `shd_fsr2_<pass>`. Only 3D
 /// projects fetch the package.
-fn addFsr2(b: *Build, eb: *Build, sh: *Flags, mod: *Build.Module) void {
+fn addFsr2(b: *Build, eb: *Build, sh: *Enginex, mod: *Build.Module) void {
     const dep = eb.dependency("fsr2", .{});
     const sokol_mod = mod.import_table.get("sokol").?;
     for (fsr2_passes) |name| {
@@ -786,7 +777,7 @@ fn addFsr2(b: *Build, eb: *Build, sh: *Flags, mod: *Build.Module) void {
 /// SMAA 1x (the `smaa` package, MIT): its shaders compiled with sokol-shdc from the wrapper in the
 /// package as `shd_smaa`, and the area and search textures as C arrays (`smaa_area`,
 /// `smaa_search`).
-fn addSmaa(b: *Build, eb: *Build, sh: *Flags, mod: *Build.Module, c: Config) void {
+fn addSmaa(b: *Build, eb: *Build, sh: *Enginex, mod: *Build.Module, c: Config) void {
     const dep = eb.lazyDependency("smaa", .{}) orelse return;
     const sokol_mod = mod.import_table.get("sokol").?;
     const run = eb.addRunFile(sh.shdc.?.path(shdcSubPath(eb)));
