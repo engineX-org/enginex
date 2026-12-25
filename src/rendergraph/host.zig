@@ -7,6 +7,7 @@
 //! graph. The host also holds the edits of the render graph panel (pass switches, values) in the
 //! parsed graph, and writes the graph back canonically (`graphText`, `save`).
 const std = @import("std");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const schema = @import("schema.zig");
 const plan_mod = @import("plan.zig");
@@ -682,7 +683,7 @@ pub fn formatFile(path: []const u8, check: bool) u8 {
     const pz = gpa.dupeSentinel(u8, path, 0) catch return 1;
     defer gpa.free(pz);
     const raw = fileio.readFile(pz) orelse {
-        std.debug.print("{s}: cannot read the file\n", .{path});
+        log.err("{s}: cannot read the file\n", .{path});
         return 1;
     };
     defer gpa.free(raw);
@@ -690,7 +691,7 @@ pub fn formatFile(path: []const u8, check: bool) u8 {
     defer gpa.free(src);
     var d: schema.Diag = .{};
     var parsed = schema.parse(gpa, path, src, &d) catch {
-        std.debug.print("{s}\n", .{d.message()});
+        log.err("{s}\n", .{d.message()});
         return 1;
     };
     defer parsed.deinit();
@@ -698,11 +699,11 @@ pub fn formatFile(path: []const u8, check: bool) u8 {
     defer gpa.free(out);
     if (std.mem.eql(u8, out, raw)) return 0;
     if (check) {
-        std.debug.print("{s}: not in canonical form (run --graph-fmt={s})\n", .{ path, path });
+        log.err("{s}: not in canonical form (run --graph-fmt={s})\n", .{ path, path });
         return 1;
     }
     if (!fileio.writeFile(pz, out)) {
-        std.debug.print("{s}: cannot write the file\n", .{path});
+        log.err("{s}: cannot write the file\n", .{path});
         return 1;
     }
     return 0;

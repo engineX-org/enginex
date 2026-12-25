@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("log.zig");
 const ecs = @import("ecs/ecs.zig");
 const scene = @import("scene/scene.zig");
 const tr = @import("transform.zig");
@@ -173,7 +174,7 @@ const Fx = struct {
         skel2d.install(&f.world, .{ .source = embedded().source() });
         var diag: scene.Diag = .{};
         f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", text, .{ .diag = &diag }) catch |e| {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return e;
         };
         return f;

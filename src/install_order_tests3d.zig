@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("log.zig");
 const ecs = @import("ecs/ecs.zig");
 const det = @import("det.zig");
 const gfx = @import("gfx.zig");
@@ -126,7 +127,7 @@ test "camera3d: physics3d, camera3d, nav3d, steering and render3d give one state
     for (0..120) |i| {
         const order = permutation(i);
         const got = try run(order, i % 2 == 0);
-        if (got != expected) std.debug.print("install order {any} changed the state\n", .{order});
+        if (got != expected) log.err("install order {any} changed the state\n", .{order});
         try std.testing.expectEqual(expected, got);
     }
 }

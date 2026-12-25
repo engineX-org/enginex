@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("log.zig");
 const ecs = @import("ecs/ecs.zig");
 const m = @import("math.zig");
 const det = @import("det.zig");
@@ -37,10 +38,10 @@ fn moveMarker(q: ecs.Query(.{ *Transform2D, Marker })) void {
 }
 
 fn readView(w: *ecs.World) void {
-    const log = w.resource(ViewLog).?;
+    const views = w.resource(ViewLog).?;
     const v = camera2d.current(w);
-    log.hash.update(v.center);
-    log.hash.update(v.zoom);
+    views.hash.update(v.center);
+    views.hash.update(v.zoom);
 }
 
 const Module = enum { physics, camera, nav, steering };
@@ -129,7 +130,7 @@ test "ecs: physics2d, camera2d, nav2d and steering give one state in every insta
         for (0..24) |i| {
             const order = permutation(i);
             const got = try run(order, game_first);
-            if (got != expected) std.debug.print("install order {any} (game first: {}) changed the state\n", .{ order, game_first });
+            if (got != expected) log.err("install order {any} (game first: {}) changed the state\n", .{ order, game_first });
             try std.testing.expectEqual(expected, got);
         }
     }

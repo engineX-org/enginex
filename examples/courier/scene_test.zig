@@ -1,3 +1,4 @@
+// zlinter-disable example_embed_file - the test loads the chapter from the binary, with no asset root
 //! Courier's scene file through the public scene API: it loads, every prefab it uses loads, and
 //! load then save gives the same bytes. Names start with "scene:" like the engine's scene tests.
 const std = @import("std");
@@ -37,7 +38,7 @@ test "scene: Courier's chapter loads with the objects the old level tables had" 
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var l = scene.loadBytes(&w, &prefabs, types.scene_path, text, .{ .diag = &diag }) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        e.log.err("{s}\n", .{diag.message()});
         return err;
     };
     defer l.deinit();
@@ -100,7 +101,7 @@ test "scene: every prefab file of the game parses and instantiates" {
         if (!std.mem.startsWith(u8, path, "prefabs/")) continue;
         var diag: scene.Diag = .{};
         _ = scene.instantiate(&w, &prefabs, path, .{ .diag = &diag }) catch |err| {
-            std.debug.print("{s}: {s}\n", .{ path, diag.message() });
+            e.log.err("{s}: {s}\n", .{ path, diag.message() });
             return err;
         };
         n += 1;
@@ -121,11 +122,11 @@ test "scene: every prefab file of the game saves back to the same bytes" {
         defer out.deinit();
         var diag: scene.Diag = .{};
         scene.savePrefab(&prefabs, path, &out.writer, .{ .diag = &diag }) catch |err| {
-            std.debug.print("{s}: {s} {s}\n", .{ path, @errorName(err), diag.message() });
+            e.log.err("{s}: {s} {s}\n", .{ path, @errorName(err), diag.message() });
             return err;
         };
         if (!std.mem.eql(u8, original, out.written())) {
-            std.debug.print("{s} differs; saved:\n{s}\n", .{ path, out.written() });
+            e.log.err("{s} differs; saved:\n{s}\n", .{ path, out.written() });
             bad += 1;
         }
         n += 1;
@@ -216,7 +217,7 @@ test "scene: every style file of the game reads and saves back to the same bytes
         n += 1;
         var diag: scene.Diag = .{};
         const v = store.get(name, &diag) catch |err| {
-            std.debug.print("{s}\n", .{diag.message()});
+            e.log.err("{s}\n", .{diag.message()});
             return err;
         };
         var out: std.Io.Writer.Allocating = .init(alloc);
@@ -342,7 +343,7 @@ test "scene: the Inspector draws every Courier component with a unique ID per wi
     // Headless Dear ImGui: Collider2D.shape = capsule has two Vec2 payload fields, which once shared an ID.
     if (comptime !e.build_options.editor) return error.SkipZigTest;
     const r = try e.editor.id_check.run(alloc, types.registry());
-    if (r.duplicates > 0) std.debug.print("duplicate widget ID: {s}\n", .{r.firstText()});
+    if (r.duplicates > 0) e.log.err("duplicate widget ID: {s}\n", .{r.firstText()});
     try std.testing.expectEqual(@as(u32, 0), r.duplicates);
     try std.testing.expect(r.components > 20);
 }

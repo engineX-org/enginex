@@ -1,3 +1,4 @@
+// zlinter-disable example_embed_file - the headless check loads the scene from the binary, with no asset root
 //! The anim3d game: one character on a flat ground, moved by hand and animated by an animation graph.
 //! The world is the scene `scenes/main.scene`. Everything a game author does with a graph is here: load the
 //! graph, resolve the parameter names to handles once, set them every tick from the character's motion,

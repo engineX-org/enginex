@@ -134,11 +134,11 @@ const Fixture = struct {
         f.store = scene.Store(graph.Graph).init(testing.allocator, scene.Source.none);
         var diag: scene.Diag = .{};
         f.store.parseText("test.animgraph", source, &f.graph_value, &diag) catch {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return error.BadGraph;
         };
         f.compiled = graph.compile(a, "test.animgraph", &f.graph_value, &diag) catch {
-            std.debug.print("{s}\n", .{diag.message()});
+            log.err("{s}\n", .{diag.message()});
             return error.BadGraph;
         };
         f.binding = try graph.Binding.init(testing.allocator, f.compiled, .{ .skeleton = &f.sk, .clips = &f.rig_clips, .joint_names = &names }, &.{});
@@ -682,7 +682,7 @@ test "anim: graph the state hash is the same on every run and after a scene save
             found = true;
         }
     }
-    if (!found) std.debug.print("{s}\n", .{saved});
+    if (!found) log.err("{s}\n", .{saved});
     try testing.expect(found);
     try testing.expectEqual(hashOf(&c), hashOf(&restored));
     graph.bindTo(&restored, f.compiled);

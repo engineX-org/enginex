@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const tr = @import("../transform.zig");
@@ -216,7 +217,7 @@ test "retarget: the guess knows the naming of Mixamo, Rigify, MakeHuman and the 
         try std.testing.expectEqual(cs.scheme, g.scheme);
         for (cs.roles) |want| {
             const j = g.map.joint(want[0]) orelse {
-                std.debug.print("{s}: no joint for {s}\n", .{ @tagName(cs.scheme), want[0].name() });
+                log.err("{s}: no joint for {s}\n", .{ @tagName(cs.scheme), want[0].name() });
                 return error.TestUnexpectedResult;
             };
             try std.testing.expectEqualStrings(want[1], cs.names[j]);

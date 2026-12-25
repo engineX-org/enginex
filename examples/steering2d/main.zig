@@ -64,7 +64,7 @@ fn build(scene_bytes: ?[:0]const u8) !void {
         errdefer prefabs.deinit();
         var diag: scene.Diag = .{};
         loaded = scene.loadBytes(&world, &prefabs, scene_path, bytes, .{ .diag = &diag }) catch |err| {
-            std.debug.print("steering2d: cannot load the scene:\n{s}\n", .{diag.message()});
+            e.log.err("steering2d: cannot load the scene:\n{s}\n", .{diag.message()});
             return err;
         };
     } else spawnAll();
@@ -188,7 +188,7 @@ pub const Game = struct {
         scene_source = ctx.source;
         if (ctx.mode == .editor) {
             const bytes = ctx.source.read(ctx.gpa, scene_path) orelse {
-                std.debug.print("steering2d: cannot read {s}\n", .{scene_path});
+                e.log.err("steering2d: cannot read {s}\n", .{scene_path});
                 std.process.exit(1);
             };
             defer ctx.gpa.free(bytes);

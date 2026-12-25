@@ -5,6 +5,7 @@
 //! agree, the blob round-trips, and paths between free points stay clear of the shapes and have the length of
 //! the shortest path of the reference.
 const std = @import("std");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const geometry = @import("geometry.zig");
 const mesh = @import("mesh.zig");
@@ -181,7 +182,7 @@ fn runCaseInner(gpa: std.mem.Allocator, seed: u64, rep: *Report) (Failure || err
     rep.triangles += mm.tris.len;
     rep.splits += st.splits;
     if (st.leaks != 0) {
-        std.debug.print("leak at ({d}, {d}) - ({d}, {d})\n", .{ st.leak_at[0].x, st.leak_at[0].y, st.leak_at[1].x, st.leak_at[1].y });
+        log.err("leak at ({d}, {d}) - ({d}, {d})\n", .{ st.leak_at[0].x, st.leak_at[0].y, st.leak_at[1].x, st.leak_at[1].y });
         return error.Leak;
     }
 
@@ -214,11 +215,11 @@ fn runCaseInner(gpa: std.mem.Allocator, seed: u64, rep: *Report) (Failure || err
         rep.points += 1;
         const at = mm.locate(p);
         if (s >= r + 0.25 + 0.05 and at == null) {
-            std.debug.print("uncovered point ({d}, {d}) distance {d}\n", .{ p.x, p.y, s });
+            log.err("uncovered point ({d}, {d}) distance {d}\n", .{ p.x, p.y, s });
             return error.Uncovered;
         }
         if (s < r - tol and at != null) {
-            std.debug.print("covered point ({d}, {d}) distance {d}\n", .{ p.x, p.y, s });
+            log.err("covered point ({d}, {d}) distance {d}\n", .{ p.x, p.y, s });
             return error.CoveredInsideShape;
         }
         if (s >= r + 0.5 and n_free < free.len) {
@@ -263,12 +264,12 @@ fn runCaseInner(gpa: std.mem.Allocator, seed: u64, rep: *Report) (Failure || err
             continue;
         }
         if (got < best * (1 - 1e-4) - 0.05) {
-            std.debug.print("path from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3}): mesh {d:.4}, reference {d:.4}\n", .{ free[k].x, free[k].y, free[k + 1].x, free[k + 1].y, got, best });
+            log.err("path from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3}): mesh {d:.4}, reference {d:.4}\n", .{ free[k].x, free[k].y, free[k + 1].x, free[k + 1].y, got, best });
             return error.PathShorterThanReference;
         }
         const grid_tolerance = 0.02 * @as(f64, @floatFromInt(@max(p.len, 2)));
         if (got > best * (1 + 1e-3) + grid_tolerance) {
-            std.debug.print("path from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3}): mesh {d:.4}, reference {d:.4}\n", .{ free[k].x, free[k].y, free[k + 1].x, free[k + 1].y, got, best });
+            log.err("path from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3}): mesh {d:.4}, reference {d:.4}\n", .{ free[k].x, free[k].y, free[k + 1].x, free[k + 1].y, got, best });
             return error.PathLongerThanReference;
         }
         if (best > 1 and got / best > rep.max_ratio) {
@@ -312,8 +313,8 @@ pub fn run(gpa: std.mem.Allocator, first_seed: u64, count: u32) Report {
 pub fn describe(gpa: std.mem.Allocator, seed: u64) void {
     var l = generate(gpa, seed) catch return;
     defer l.deinit(gpa);
-    std.debug.print("layout of seed {d}: bounds {d}x{d}, radius {d}\n", .{ seed, l.bounds.max.x, l.bounds.max.y, l.radius });
-    for (l.obstacles.items) |o| std.debug.print("  pos ({d}, {d}) rot {d} {any}\n", .{ o.pos.x, o.pos.y, o.rot, o.shape });
+    log.err("layout of seed {d}: bounds {d}x{d}, radius {d}\n", .{ seed, l.bounds.max.x, l.bounds.max.y, l.radius });
+    for (l.obstacles.items) |o| log.err("  pos ({d}, {d}) rot {d} {any}\n", .{ o.pos.x, o.pos.y, o.rot, o.shape });
 }
 
 pub fn explain(gpa: std.mem.Allocator, seed: u64, a: Vec2, b: Vec2) !void {
@@ -330,15 +331,15 @@ pub fn explain(gpa: std.mem.Allocator, seed: u64, a: Vec2, b: Vec2) !void {
     var ref = try reference.Ref.init(gpa, obs, l.bounds, r);
     defer ref.deinit();
     const best = ref.shortest(.{ .x = a.x, .y = a.y }, .{ .x = b.x, .y = b.y });
-    std.debug.print("seed {d}, radius {d}: mesh path {d:.3} long with {d} corners, reference {?d:.3}\n", .{ seed, r, p.length(), p.len, best });
-    for (p.slice()) |c| std.debug.print("  mesh corner ({d:.4}, {d:.4}) clearance beyond the radius {d:.4}\n", .{ c.x, c.y, geometry.minSdf(obs, c) - r });
+    log.err("seed {d}, radius {d}: mesh path {d:.3} long with {d} corners, reference {?d:.3}\n", .{ seed, r, p.length(), p.len, best });
+    for (p.slice()) |c| log.err("  mesh corner ({d:.4}, {d:.4}) clearance beyond the radius {d:.4}\n", .{ c.x, c.y, geometry.minSdf(obs, c) - r });
     var worst_clear: f64 = std.math.inf(f64);
     var outside: u32 = 0;
     var i: usize = 0;
     while (i < ref.n_corners) : (i += 1) {
         const c = ref.corners[i];
         const here = Vec2{ .x = @floatCast(c.x), .y = @floatCast(c.y) };
-        std.debug.print("  reference corner ({d:.3}, {d:.3}) clearance beyond the radius {d:.4}, in the mesh: {}\n", .{ c.x, c.y, geometry.minSdf(obs, here) - r, mm.locate(here) != null });
+        log.err("  reference corner ({d:.3}, {d:.3}) clearance beyond the radius {d:.4}, in the mesh: {}\n", .{ c.x, c.y, geometry.minSdf(obs, here) - r, mm.locate(here) != null });
         if (i + 1 < ref.n_corners) {
             const nx = ref.corners[i + 1];
             const there = Vec2{ .x = @floatCast(nx.x), .y = @floatCast(nx.y) };
@@ -350,11 +351,11 @@ pub fn explain(gpa: std.mem.Allocator, seed: u64, a: Vec2, b: Vec2) !void {
                     outside += 1;
                     if (outside <= 3) {
                         const nearest = mm.snapTo(at).?;
-                        std.debug.print("  outside the mesh at ({d:.3}, {d:.3}): clearance beyond the radius {d:.4}, nearest mesh point {d:.4} away\n", .{ at.x, at.y, geometry.minSdf(obs, at) - r, nearest.pos.dist(at) });
+                        log.err("  outside the mesh at ({d:.3}, {d:.3}): clearance beyond the radius {d:.4}, nearest mesh point {d:.4} away\n", .{ at.x, at.y, geometry.minSdf(obs, at) - r, nearest.pos.dist(at) });
                     }
                 }
             }
         }
     }
-    std.debug.print("reference path: least clearance beyond the radius {d:.4}, {d} samples outside the mesh\n", .{ worst_clear, outside });
+    log.err("reference path: least clearance beyond the radius {d:.4}, {d} samples outside the mesh\n", .{ worst_clear, outside });
 }

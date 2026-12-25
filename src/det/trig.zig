@@ -725,7 +725,7 @@ pub fn rem_pio2_large(x: []const f64, y: []f64, e0: i32, nx: i32, prec: usize) i
                 while (i >= 0) : (i -= 1) {
                     fw += fq[@intCast(i)];
                 }
-                // TODO: drop excess precision here once double_t is used
+                // Drop excess precision here once double_t is used
                 fw = fw;
                 y[0] = if (ih == 0) fw else -fw;
                 fw = fq[0] - fw;

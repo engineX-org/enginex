@@ -1,6 +1,7 @@
 //! `zig build -Doptimize=ReleaseFast det-bench`: ns per call of the portable math and the builtins (libm or
 //! compiler-rt, whatever the target links) on 4096 inputs. Throughput of independent calls, best of 5 runs.
 const std = @import("std");
+const log = @import("log");
 const trig = @import("trig.zig");
 const explog = @import("explog.zig");
 const invtrig = @import("invtrig.zig");
@@ -39,7 +40,7 @@ fn bench(comptime name: []const u8, comptime f: anytype, comptime T: type, a: []
         best = @min(best, (t1 - t0) / @as(f64, @floatFromInt(reps * a.len)));
     }
     std.mem.doNotOptimizeAway(sink);
-    std.debug.print("{s:<24} {d:>7.2} ns/op\n", .{ name, best });
+    log.out("{s:<24} {d:>7.2} ns/op\n", .{ name, best });
 }
 
 fn w1(comptime f: anytype, comptime T: type) fn (T, T) T {
@@ -63,7 +64,7 @@ pub fn main() void {
         posd[i] = pos[i];
     }
     const reps = 2000;
-    std.debug.print("--- f32, det vs builtin\n", .{});
+    log.out("--- f32, det vs builtin\n", .{});
     bench("sin det", w1(trig.sin32, f32), f32, &xs, &xs, reps);
     bench("sin builtin", w1(sinB, f32), f32, &xs, &xs, reps);
     bench("cos det", w1(trig.cos32, f32), f32, &xs, &xs, reps);
@@ -84,7 +85,7 @@ pub fn main() void {
     bench("mod det", modD, f32, &xs, &pos, reps);
     bench("mod builtin @mod", modB, f32, &xs, &pos, reps);
     bench("sqrt", w1(sqrtB, f32), f32, &pos, &pos, reps);
-    std.debug.print("--- f64, det vs builtin\n", .{});
+    log.out("--- f64, det vs builtin\n", .{});
     bench("sin det", w1(trig.sin64, f64), f64, &xd, &xd, reps);
     bench("sin builtin", w1(sinB64, f64), f64, &xd, &xd, reps);
     bench("exp det", w1(explog.exp64, f64), f64, &xd, &xd, reps);

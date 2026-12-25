@@ -1,3 +1,4 @@
+// zlinter-disable no_debug_print - the log module is the one place that writes the log to stderr
 //! How much a program prints. A passing run prints nothing; a failing one says what failed, with the
 //! value, the limit and where.
 //!
@@ -73,6 +74,15 @@ pub fn info(comptime fmt: []const u8, args: anytype) void {
 
 pub fn debug(comptime fmt: []const u8, args: anytype) void {
     if (enabled(.debug)) std.debug.print(fmt, args);
+}
+
+/// A line of what a program produces, such as a bench table: written to stdout at every level.
+pub fn out(comptime fmt: []const u8, args: anytype) void {
+    var threaded: std.Io.Threaded = .init_single_threaded;
+    var buf: [1024]u8 = undefined;
+    var w = std.Io.File.stdout().writer(threaded.io(), &buf);
+    w.interface.print(fmt, args) catch return;
+    w.interface.flush() catch {};
 }
 
 /// A line that reports a result: `debug` when `ok`, else `err`.

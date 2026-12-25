@@ -75,7 +75,7 @@ fn levelReady() void {
 }
 
 fn levelChanged() void {
-    nav2d.rebake(world) catch |err| std.debug.print("nav2d: cannot bake the level again: {s}\n", .{@errorName(err)});
+    nav2d.rebake(world) catch |err| e.log.err("nav2d: cannot bake the level again: {s}\n", .{@errorName(err)});
 }
 
 fn restart(ctx: *e.app.Ctx) void {

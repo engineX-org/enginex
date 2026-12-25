@@ -1,3 +1,5 @@
+// zlinter-disable example_embed_file - backlog 143: hero3d embeds the prefabs and scenes its checks load
+// zlinter-disable example_scene_source - backlog 143: hero3d builds the scene sources its checks load from
 //! The hero3d game: a Jolt character hero, a patrolling wolf, collectible crystals, props with colliders.
 //! Everything here is plain ECS: components saved in `.scene` files, systems in `.update`, one `Controls`
 //! resource that the window's input (or the autopilot) fills in before each tick. `Sim` owns a whole world, so
@@ -617,7 +619,7 @@ pub const Sim = struct {
 
         var diag: scene.Diag = .{};
         s.loaded = scene.loadBytes(w, &s.prefabs, "hero3d.scene", opt.scene_text orelse scene_text, .{ .diag = &diag }) catch {
-            std.debug.print("hero3d: cannot load the scene:\n{s}\n", .{diag.message()});
+            e.log.err("hero3d: cannot load the scene:\n{s}\n", .{diag.message()});
             return error.BadScene;
         };
         s.hero = byName(w, "hero") orelse if (opt.editor) ecs.Entity.null_entity else return error.NoHero;
@@ -707,14 +709,14 @@ pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) !
     errdefer out.deinit();
     if (scene.fileKind(gpa, bytes) == .prefab) {
         scene.savePrefab(&prefabs, rel, &out.writer, .{ .diag = &diag }) catch |err| {
-            std.debug.print("{s}\n", .{diag.message()});
+            e.log.err("{s}\n", .{diag.message()});
             return err;
         };
     } else {
         var world = try ecs.World.init(gpa, .{ .threads = 0 });
         defer world.deinit();
         var loaded = scene.loadBytes(&world, &prefabs, rel, bytes, .{ .diag = &diag }) catch |err| {
-            std.debug.print("{s}\n", .{diag.message()});
+            e.log.err("{s}\n", .{diag.message()});
             return err;
         };
         defer loaded.deinit();
@@ -744,24 +746,24 @@ pub fn check(gpa: std.mem.Allocator) u32 {
     var bad: u32 = 0;
     {
         const out = canonical(gpa, "hero3d.scene", scene_text) catch |err| {
-            std.debug.print("hero3d: hero3d.scene does not load: {s}\n", .{@errorName(err)});
+            e.log.err("hero3d: hero3d.scene does not load: {s}\n", .{@errorName(err)});
             return 1;
         };
         defer gpa.free(out);
         if (!std.mem.eql(u8, out, scene_text)) {
-            std.debug.print("hero3d: hero3d.scene is not canonical (run --scene-fmt)\n", .{});
+            e.log.err("hero3d: hero3d.scene is not canonical (run --scene-fmt)\n", .{});
             bad += 1;
         }
     }
     for (embedded_files) |f| {
         const out = canonical(gpa, f.path, f.bytes) catch |err| {
-            std.debug.print("hero3d: {s} does not load: {s}\n", .{ f.path, @errorName(err) });
+            e.log.err("hero3d: {s} does not load: {s}\n", .{ f.path, @errorName(err) });
             bad += 1;
             continue;
         };
         defer gpa.free(out);
         if (!std.mem.eql(u8, out, f.bytes)) {
-            std.debug.print("hero3d: {s} is not canonical (run --scene-fmt)\n", .{f.path});
+            e.log.err("hero3d: {s} is not canonical (run --scene-fmt)\n", .{f.path});
             bad += 1;
         }
     }

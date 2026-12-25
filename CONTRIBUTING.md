@@ -74,10 +74,38 @@ benches are in `check_main.zig`, a second program built as `<example>-check`.
 `zig build <example>-check -- <flags>` runs it, and the `test-*` steps do. Add a
 check there, not to `main.zig`.
 
-`lint/scripts/check-example-patterns.sh` fails on a way the engine has
-retired, in `examples/` and in the templates. When a pull request retires a way,
-it adds a rule to that script. An exception is a line in
-`lint/example-patterns.allow` with its reason.
+The `example_*` lint rules in `lint/rules/` fail on a way the engine has
+retired, in `examples/` and in the init templates. When a pull request retires a
+way, it adds a rule (see "Zig lint rules" below). An exception is a
+`// zlinter-disable <rule> - <reason>` comment in the file, with its reason.
+
+## Zig lint rules
+
+`zig build lint` runs [zlinter](https://github.com/KurtWagner/zlinter) on every
+Zig file of the repository except `third_party/`: the built-in rules and the
+custom rules in `lint/rules/`. Pass zlinter flags after `--`, for example
+`zig build lint -- --rule example_fx --format json`. It lives in the child
+build `lint/`, so `zig build lint` and `zig build test-lint-rules` are the only
+steps that fetch zlinter. A game that depends on the engine never sees it, and
+`enginex init` adds no lint step to a game.
+
+A rule is one file, `lint/rules/<rule_id>.zig`. Copy a small one such as
+`example_pixel_pivot.zig`:
+
+1. Build it with `rule_kit.Rule`, giving the rule id, the message and a
+   function that matches one AST node or one token. The message names what to
+   use instead.
+2. Add table cases to its `test` block: snippets that must report and snippets
+   that must not, including the word inside a comment and a string.
+3. Import the file in `lint/rules/tests.zig`, add its id to `example_rules` (or
+   add a `builder.addRule` line) in `lint/build.zig`, and run
+   `zig build test-lint-rules`.
+4. A rule that applies to one directory starts `.off` in `lint/build.zig` and is
+   turned on by a `zlinter.zon` in that directory. The `example_*` rules do so in
+   `examples/zlinter.zon` and `tools/enginex/templates/zlinter.zon`.
+
+To allow a violation, put `// zlinter-disable <rule> - <reason>` above it, or at
+the top of a file for the whole file. Review checks the reason.
 
 ## Pull request title
 
@@ -179,7 +207,9 @@ person who runs it, and that person answers for the change.
 | Rendered checks pass                                              | `Rendered (Linux)` in CI, on a GPU machine                           |
 | Docs updated with the change                                      | Review                                                               |
 | A public interface change adds a changelog entry with migration steps | Review                                                           |
-| Examples and templates use the engine's current way               | `check-example-patterns` hook in `just lint`                         |
+| Examples and templates use the engine's current way               | `example_*` rules in `zig build lint`                                |
+| The Zig source passes the lint rules                              | `zig build lint -- --max-warnings 0` in CI                           |
+| Every lint rule has passing and failing snippets                  | `zig build test-lint-rules` in CI                                    |
 | An init template's `main.zig` stays within 120 lines              | `zig build test-init`                                                |
 | Every commit has `Signed-off-by` and no AI co-author              | `check-commit-trailers` hook at `commit-msg`, after `just hooks`     |
 

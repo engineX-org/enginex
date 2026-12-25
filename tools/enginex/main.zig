@@ -1,3 +1,4 @@
+// zlinter-disable no_debug_print - the init tool does not link the engine, so it has no log module
 //! The `enginex` command line: `enginex init --2d my_game` writes a new game folder that builds with
 //! `enginex.addGame`. The templates are in `templates/` and are embedded in the executable.
 const std = @import("std");

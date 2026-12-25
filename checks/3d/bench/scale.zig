@@ -67,7 +67,7 @@ pub const occlusion = struct {
         pub fn step(_: *Check, _: *ecs.World, frames: u32, _: u32) ?u8 {
             if (frames != 300) return null;
             const st = render3d.render.stats;
-            std.debug.print("checks3d: occlusion: {d} meshes in view, {d} kept out by occlusion culling, {d} draws\n", .{ st.visible, st.occlusion_culled, st.draws });
+            e.log.debug("checks3d: occlusion: {d} meshes in view, {d} kept out by occlusion culling, {d} draws\n", .{ st.visible, st.occlusion_culled, st.draws });
             return null;
         }
     };
@@ -129,7 +129,7 @@ pub const streaming = struct {
         pub fn step(_: *Check, _: *ecs.World, frames: u32, _: u32) ?u8 {
             if (frames % 120 != 0) return null;
             const st = render3d.streaming.stats;
-            std.debug.print("checks3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
+            e.log.debug("checks3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
             return null;
         }
     };

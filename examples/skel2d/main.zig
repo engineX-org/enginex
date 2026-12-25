@@ -38,7 +38,7 @@ const Game = struct {
         g.* = .{ .flags = flags, .in_editor = ctx.mode == .editor };
         if (g.in_editor) {
             const bytes = ctx.source.read(ctx.gpa, scenes.scene_path) orelse {
-                std.debug.print("skel2d: cannot read {s}\n", .{scenes.scene_path});
+                e.log.err("skel2d: cannot read {s}\n", .{scenes.scene_path});
                 std.process.exit(1);
             };
             defer ctx.gpa.free(bytes);

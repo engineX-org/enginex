@@ -2,6 +2,7 @@
 //! Dear ImGui context that is fed mouse events frame by frame: the tests open the lists, click options and
 //! "Add to graph", and check the graph afterwards. Names start with "editor:".
 const std = @import("std");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const profile = @import("../profile.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
@@ -137,7 +138,7 @@ test "editor: the Quality section sets the antialiasing, greys out a mode the gr
     try std.testing.expect(ui.q_add[0][taa][2] == 0);
     r.click(ui.q_option[0][taa]);
     try std.testing.expectEqual(q.Antialiasing.taa, q.antialiasing(h));
-    for (h.plan.warnings) |w| std.debug.print("{s}\n", .{w});
+    for (h.plan.warnings) |w| log.warn("{s}\n", .{w});
     try std.testing.expectEqual(@as(usize, 0), h.plan.warnings.len);
 }
 
@@ -474,7 +475,7 @@ fn expectOnlyLinesOf(before: []const u8, after: []const u8, names: []const []con
         for (names) |n| {
             if (std.mem.indexOf(u8, x.?, n) != null) named = true;
         }
-        if (!named) std.debug.print("changed line: {s}\n", .{x.?});
+        if (!named) log.err("changed line: {s}\n", .{x.?});
         try std.testing.expect(named);
     }
     try std.testing.expect(changed > 0);

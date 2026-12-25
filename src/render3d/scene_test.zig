@@ -2,6 +2,7 @@
 //! gets what the loader derives (`GlobalTransform3D`), and load then save then load then save gives
 //! the same text.
 const std = @import("std");
+const log = @import("../log.zig");
 const stm = @import("sokol").time;
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
@@ -107,7 +108,7 @@ test "render3d: a 3D scene file loads every 3D component and round trips" {
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "t.scene", text, .{ .diag = &diag }) catch |e| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return e;
     };
     defer loaded.deinit();
@@ -146,7 +147,7 @@ test "render3d: a 3D scene file loads every 3D component and round trips" {
     var prefabs2 = scene.Prefabs.init(alloc, registry(), scene.Source.none);
     defer prefabs2.deinit();
     var loaded2 = scene.loadBytes(&w2, &prefabs2, "t.scene", first, .{ .diag = &diag }) catch |e| {
-        std.debug.print("{s}\n{s}\n", .{ diag.message(), first });
+        log.err("{s}\n{s}\n", .{ diag.message(), first });
         return e;
     };
     defer loaded2.deinit();
@@ -180,7 +181,7 @@ test "render3d: gi_mode and the SDFGI settings load, gi_mode defaults to static,
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "gi.scene", gi_text, .{ .diag = &diag }) catch |e| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return e;
     };
     defer loaded.deinit();
@@ -208,7 +209,7 @@ test "render3d: gi_mode and the SDFGI settings load, gi_mode defaults to static,
     var prefabs2 = scene.Prefabs.init(alloc, registry(), scene.Source.none);
     defer prefabs2.deinit();
     var loaded2 = scene.loadBytes(&w2, &prefabs2, "gi.scene", first, .{ .diag = &diag }) catch |err| {
-        std.debug.print("{s}\n{s}\n", .{ diag.message(), first });
+        log.err("{s}\n{s}\n", .{ diag.message(), first });
         return err;
     };
     defer loaded2.deinit();
@@ -237,7 +238,7 @@ test "render3d: decals load with their defaults, mesh layers load, and both roun
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "t.scene", decal_text, .{ .diag = &diag }) catch |e| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return e;
     };
     defer loaded.deinit();

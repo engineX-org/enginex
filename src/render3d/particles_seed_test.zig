@@ -1,6 +1,7 @@
 //! An emitter's random stream comes from its `seed` and the id it has in its scene file, not from the other
 //! entities of the world.
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const tr = @import("../transform.zig");
@@ -85,7 +86,7 @@ fn load(made: *Made, entities: []const u8) !void {
     defer alloc.free(text);
     var diag: scene.Diag = .{};
     made.loaded = scene.loadBytes(&made.w, &made.prefabs, "t.scene", text, .{ .diag = &diag }) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        log.err("{s}\n", .{diag.message()});
         return err;
     };
 }

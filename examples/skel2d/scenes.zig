@@ -1,3 +1,5 @@
+// zlinter-disable example_embed_file - backlog 135: the scene browser and its check load rigs and scenes from the binary
+// zlinter-disable example_scene_source - backlog 135: the scene browser owns its worlds and builds their sources
 const std = @import("std");
 const e = @import("enginex");
 
@@ -156,7 +158,7 @@ pub fn setup(s: Scene) void {
             var diag: scene.Diag = .{};
             const text = if (s == .mixed) @embedFile("scenes/mixed.scene") else @embedFile("scenes/hero.scene");
             l.result = scene.loadBytes(&l.world, &l.prefabs, "hero.scene", text, .{ .diag = &diag }) catch {
-                std.debug.print("skel2d: {s}\n", .{diag.message()});
+                e.log.err("skel2d: {s}\n", .{diag.message()});
                 @panic("skel2d: the scene does not load");
             };
             current = l;
@@ -205,7 +207,7 @@ pub fn reload(bytes: [:0]const u8) void {
     skel2d.install(&l.world, .{ .source = edited, .root = .assets });
     var diag: scene.Diag = .{};
     l.result = scene.loadBytes(&l.world, &l.prefabs, scene_path, bytes, .{ .diag = &diag }) catch {
-        std.debug.print("skel2d: {s}\n", .{diag.message()});
+        e.log.err("skel2d: {s}\n", .{diag.message()});
         @panic("skel2d: the scene does not load");
     };
     current = l;

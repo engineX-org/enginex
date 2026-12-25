@@ -1,3 +1,4 @@
+// zlinter-disable example_flag_parser - a headless trace and bench with no runner: it reads its own arguments
 //! 3D physics demo: Jolt through `physics3d`, headless, with a trace that is the same on every run.
 //!
 //!   zig build physics3d -- [--ticks=1500] [--every=60] [--workers=N] [--seed=1]

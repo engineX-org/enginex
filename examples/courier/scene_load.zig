@@ -327,7 +327,7 @@ pub fn format(path: []const u8, check: bool) !void {
     const bytes = try scene.dupeZ(alloc, text);
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&world, &prefabs, path, bytes, .{ .diag = &diag }) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        e.log.err("{s}\n", .{diag.message()});
         return err;
     };
     defer loaded.deinit();
@@ -353,7 +353,7 @@ fn formatStyle(path: []const u8, rel: []const u8, check: bool) !void {
     defer store.deinit();
     var diag: scene.Diag = .{};
     const v = store.get(rel, &diag) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        e.log.err("{s}\n", .{diag.message()});
         return err;
     };
     var out: std.Io.Writer.Allocating = .init(alloc);
@@ -370,7 +370,7 @@ fn formatPrefab(path: []const u8, rel: []const u8, check: bool) !void {
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     scene.savePrefab(&prefabs, rel, &out.writer, .{ .diag = &diag }) catch |err| {
-        std.debug.print("{s}\n", .{diag.message()});
+        e.log.err("{s}\n", .{diag.message()});
         return err;
     };
     try emit(path, out.written(), check);

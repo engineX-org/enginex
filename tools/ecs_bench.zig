@@ -73,10 +73,10 @@ fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads:
     const moving = (nowMs() - t2) / reps;
     const gtop = w.get(transform.GlobalTransform2D, roots[trees - 1]).?;
     if (!(gtop.pos.y == 99)) {
-        std.debug.print("ecs-bench: transform check failed ({d})\n", .{gtop.pos.y});
+        e.log.err("ecs-bench: transform check failed ({d})\n", .{gtop.pos.y});
         std.process.exit(1);
     }
-    std.debug.print("ecs-bench: {s}: {d} entities, 3 levels: first pass {d:.2} ms, steady {d:.2} ms, every root moved {d:.2} ms\n", .{ name, n, first, steady, moving });
+    e.log.out("ecs-bench: {s}: {d} entities, 3 levels: first pass {d:.2} ms, steady {d:.2} ms, every root moved {d:.2} ms\n", .{ name, n, first, steady, moving });
 }
 
 const build_name = switch (builtin.mode) {
@@ -224,7 +224,7 @@ fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32)
     const t0 = nowMs();
     for (0..measured) |_| frame(name, tickWorld, .{w});
     const avg = (nowMs() - t0) / measured;
-    std.debug.print("ecs-bench: {s}: {d} bodies, {d} awake, box2d workers {d}, avg tick {d:.3} ms over the last {d} ticks\n", .{ name, p.bodyCount(), p.awakeBodyCount(), p.box2d_workers, avg, measured });
+    e.log.out("ecs-bench: {s}: {d} bodies, {d} awake, box2d workers {d}, avg tick {d:.3} ms over the last {d} ticks\n", .{ name, p.bodyCount(), p.awakeBodyCount(), p.box2d_workers, avg, measured });
 }
 
 fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
@@ -265,10 +265,10 @@ fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads:
         for (ch.slice(physics2d.CharacterState2D)) |cs| floor_n += @intFromBool(cs.on_floor);
     }
     if (floor_n < 900) {
-        std.debug.print("ecs-bench: character check failed ({d} of 1000 on the floor)\n", .{floor_n});
+        e.log.err("ecs-bench: character check failed ({d} of 1000 on the floor)\n", .{floor_n});
         std.process.exit(1);
     }
-    std.debug.print("ecs-bench: {s}: 1000 characters ({d} on the floor), {d} workers, avg tick {d:.3} ms over the last {d} ticks\n", .{ name, floor_n, w.workerCount(), avg, measured });
+    e.log.out("ecs-bench: {s}: 1000 characters ({d} on the floor), {d} workers, avg tick {d:.3} ms over the last {d} ticks\n", .{ name, floor_n, w.workerCount(), avg, measured });
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -279,7 +279,7 @@ pub fn main(init: std.process.Init) !void {
     var world = try ecs.World.init(alloc, .{ .threads = null });
     defer world.deinit();
     const w = &world;
-    std.debug.print("ecs-bench: {s}, {d} workers, entity {d} bit, chunk {d} KiB\n", .{ build_name, w.workerCount(), @bitSizeOf(ecs.Entity), ecs.config.chunk_size / 1024 });
+    e.log.out("ecs-bench: {s}, {d} workers, entity {d} bit, chunk {d} KiB\n", .{ build_name, w.workerCount(), @bitSizeOf(ecs.Entity), ecs.config.chunk_size / 1024 });
 
     const es = try alloc.alloc(ecs.Entity, n_big);
     defer alloc.free(es);
@@ -329,7 +329,7 @@ pub fn main(init: std.process.Init) !void {
     // Position.x started at (i & 1023) and every pass adds 1 * dt.
     const probe = w.get(Position, es[1]).?.v.x;
     if (!(probe > 1.5)) {
-        std.debug.print("ecs-bench: iteration check failed ({d})\n", .{probe});
+        e.log.err("ecs-bench: iteration check failed ({d})\n", .{probe});
         std.process.exit(1);
     }
     destroyAll(w, es);
@@ -361,7 +361,7 @@ pub fn main(init: std.process.Init) !void {
         for (ch.slice(Rotor)) |r| {
             const want = r.speed * dt * updates;
             if (@abs(r.angle - want) > want * 1e-3 + 1e-6) {
-                std.debug.print("ecs-bench: script check failed (angle {d}, want {d})\n", .{ r.angle, want });
+                e.log.err("ecs-bench: script check failed (angle {d}, want {d})\n", .{ r.angle, want });
                 std.process.exit(1);
             }
             angle_sum += r.angle;
@@ -369,10 +369,10 @@ pub fn main(init: std.process.Init) !void {
         }
     }
     if (checked != n_scripts) {
-        std.debug.print("ecs-bench: script check failed ({d} of {d})\n", .{ checked, n_scripts });
+        e.log.err("ecs-bench: script check failed ({d} of {d})\n", .{ checked, n_scripts });
         std.process.exit(1);
     }
-    std.debug.print("ecs-bench: script check ok, {d} hooks ran {d:.0} times each, total angle {d:.1}\n", .{ checked, updates, angle_sum });
+    e.log.out("ecs-bench: script check ok, {d} hooks ran {d:.0} times each, total angle {d:.1}\n", .{ checked, updates, angle_sum });
 
     // Physics: a pile of 10k dynamic boxes and 1000 character bodies, without and with workers.
     try benchPile(alloc, "physics_pile_10k_0w", 0);
@@ -396,8 +396,8 @@ pub fn main(init: std.process.Init) !void {
     const path = try std.fmt.bufPrintSentinel(&path_buf, "{s}", .{out_path}, 0);
     fileio.makeParentDirs(path);
     if (!fileio.writeFile(path, wr.buffered())) {
-        std.debug.print("ecs-bench: cannot write {s}\n", .{out_path});
+        e.log.err("ecs-bench: cannot write {s}\n", .{out_path});
         std.process.exit(1);
     }
-    std.debug.print("ecs-bench: wrote {s}\n", .{out_path});
+    e.log.out("ecs-bench: wrote {s}\n", .{out_path});
 }

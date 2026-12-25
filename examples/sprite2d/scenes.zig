@@ -1,3 +1,4 @@
+// zlinter-disable example_scene_source - backlog 135: the scene browser owns its worlds and builds their sources
 const std = @import("std");
 const e = @import("enginex");
 
@@ -48,7 +49,7 @@ pub fn setup(s: Scene) void {
     e.sprite2d.install(&l.world);
     var diag: scene.Diag = .{};
     l.result = scene.loadBytes(&l.world, &l.prefabs, @tagName(s), text(s), .{ .diag = &diag }) catch {
-        std.debug.print("sprite2d: {s}\n", .{diag.message()});
+        e.log.err("sprite2d: {s}\n", .{diag.message()});
         @panic("sprite2d: a scene does not load");
     };
     e.transform.settle2D(&l.world);

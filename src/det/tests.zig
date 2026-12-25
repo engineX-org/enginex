@@ -4,6 +4,7 @@
 //! made. A machine that gives other bits fails, so the same tests running on x86_64 and arm64 are the
 //! cross-machine check. The tables also hold the correctly rounded result, to keep the accuracy honest.
 const std = @import("std");
+const log = @import("../log.zig");
 const det = @import("../det.zig");
 const golden = @import("golden.zig");
 
@@ -35,7 +36,7 @@ fn run(comptime name: []const u8, comptime T: type, table: anytype, comptime max
         const got: T = if (args.len == 1) f(args[0]) else f(args[0], args[1]);
         const got_bits: Bits(T) = @bitCast(got);
         if (got_bits != c.det) {
-            std.debug.print("det: {s}{d}[{d}] args {any} gave 0x{x}, golden 0x{x}\n", .{ name, @bitSizeOf(T), i, args, got_bits, c.det });
+            log.err("det: {s}{d}[{d}] args {any} gave 0x{x}, golden 0x{x}\n", .{ name, @bitSizeOf(T), i, args, got_bits, c.det });
             return error.GoldenMismatch;
         }
         const want: T = @bitCast(c.ref);
@@ -44,7 +45,7 @@ fn run(comptime name: []const u8, comptime T: type, table: anytype, comptime max
         const d = ulps(T, got, want);
         worst = @max(worst, d);
         if (d > max_ulps) {
-            std.debug.print("det: {s}{d}[{d}] args {any} is {d} ulp from the correctly rounded value\n", .{ name, @bitSizeOf(T), i, args, d });
+            log.err("det: {s}{d}[{d}] args {any} is {d} ulp from the correctly rounded value\n", .{ name, @bitSizeOf(T), i, args, d });
             return error.Inaccurate;
         }
     }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -282,7 +283,7 @@ const Fx = struct {
         if (text) |t| {
             var diag: scene.Diag = .{};
             f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", t, .{ .diag = &diag }) catch |e| {
-                std.debug.print("{s}\n", .{diag.message()});
+                log.err("{s}\n", .{diag.message()});
                 return e;
             };
         }
@@ -407,7 +408,7 @@ test "anim: every easing matches the f64 reference table within 1 ulp (table tes
         for (table_us, row.ref) |u, ref| {
             const got = row.ease.apply(u);
             if (!withinUlp(got, ref, 1)) {
-                std.debug.print("{s}({d}) = {d}, reference {d}\n", .{ @tagName(row.ease), u, got, ref });
+                log.err("{s}({d}) = {d}, reference {d}\n", .{ @tagName(row.ease), u, got, ref });
                 return error.TestUnexpectedResult;
             }
         }
@@ -424,7 +425,7 @@ test "anim: a bezier curve matches the reference table within 1 ulp (table test:
         for (table_us, row.ref) |u, ref| {
             const got = curve.bezier(row.p[0], row.p[1], row.p[2], row.p[3], u);
             if (!withinUlp(got, ref, 1)) {
-                std.debug.print("bezier {any}({d}) = {d}, reference {d}\n", .{ row.p, u, got, ref });
+                log.err("bezier {any}({d}) = {d}, reference {d}\n", .{ row.p, u, got, ref });
                 return error.TestUnexpectedResult;
             }
         }
@@ -1229,14 +1230,14 @@ fn expectSameAnswer(reg: *const scene.Registry, listed: *const Listed, path: []c
     const want = listed.find(path);
     if (value.resolve(reg, path, &diag)) |slot| {
         const w = want orelse {
-            std.debug.print("resolve takes '{s}', which the list lacks\n", .{path});
+            log.err("resolve takes '{s}', which the list lacks\n", .{path});
             return error.TestUnexpectedResult;
         };
         try std.testing.expectEqual(w, slot);
         if (seen.find(path) == null) Listed.add(seen, path, slot);
     } else |_| {
         if (want != null) {
-            std.debug.print("the list has '{s}', which resolve refuses: {s}\n", .{ path, diag.message() });
+            log.err("the list has '{s}', which resolve refuses: {s}\n", .{ path, diag.message() });
             return error.TestUnexpectedResult;
         }
     }

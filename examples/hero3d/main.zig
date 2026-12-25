@@ -141,7 +141,7 @@ fn tickGame(dt: f32) void {
     if (ap) |*a| {
         a.after(sim);
         if (opt_ticks != 0 and a.ticks >= opt_ticks) {
-            std.debug.print("hero3d: autopilot done ticks={d} crystals={d}/{d} deaths={d} hash=0x{x:0>16}\n", .{ a.ticks, sim.heroState().crystals, sim.stats().crystals_total, sim.heroState().deaths, a.digest() });
+            e.log.out("hero3d: autopilot done ticks={d} crystals={d}/{d} deaths={d} hash=0x{x:0>16}\n", .{ a.ticks, sim.heroState().crystals, sim.stats().crystals_total, sim.heroState().deaths, a.digest() });
             e.app.requestQuit(0);
         }
     }
@@ -195,7 +195,7 @@ fn renderGame() void {
 
 fn needWindow(headless: bool, name: []const u8) void {
     if (!headless) return;
-    std.debug.print("hero3d: --{s} needs a window\n", .{name});
+    e.log.err("hero3d: --{s} needs a window\n", .{name});
     std.process.exit(2);
 }
 
@@ -203,11 +203,11 @@ fn useAssets(ctx: *e.app.Ctx) void {
     if (ctx.flags.assets) |dir| {
         e.fileio.setAssetRoot(dir);
     } else if (!e.fileio.useDefaultAssetRoot()) {
-        std.debug.print("hero3d: cannot find the assets (run from the repository root or pass --assets=<dir>)\n", .{});
+        e.log.err("hero3d: cannot find the assets (run from the repository root or pass --assets=<dir>)\n", .{});
         std.process.exit(2);
     }
     if (!e.fileio.assetExists("hero.glb") or !e.fileio.assetExists("fonts/Cormorant.ttf")) {
-        std.debug.print("hero3d: the asset folder needs hero.glb and fonts/Cormorant.ttf\n", .{});
+        e.log.err("hero3d: the asset folder needs hero.glb and fonts/Cormorant.ttf\n", .{});
         std.process.exit(2);
     }
 }
@@ -240,9 +240,9 @@ const Game = struct {
         if (ctx.flags.scene_fmt orelse ctx.flags.scene_check) |path| {
             game.format(e.fileio.alloc, path, ctx.flags.scene_check != null) catch |err| {
                 if (err == error.NotCanonical)
-                    std.debug.print("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path })
+                    e.log.err("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path })
                 else
-                    std.debug.print("hero3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+                    e.log.err("hero3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
                 return 1;
             };
             return 0;
@@ -305,9 +305,9 @@ const Game = struct {
 
     pub fn deinit(_: *Game) void {
         shutdownGame();
-        if (show_trace) std.debug.print("{s}", .{trace_buf.written()});
+        if (show_trace) e.log.out("{s}", .{trace_buf.written()});
         if (tick_hash_path) |path| {
-            if (!e.fileio.writeFile(path, tick_hash_buf.written())) std.debug.print("hero3d: cannot write {s}\n", .{path});
+            if (!e.fileio.writeFile(path, tick_hash_buf.written())) e.log.err("hero3d: cannot write {s}\n", .{path});
         }
     }
 
@@ -347,7 +347,7 @@ const Game = struct {
         const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
         sim.destroy(e.fileio.alloc);
         sim = game.Sim.create(e.fileio.alloc, .{ .workers = sim_workers, .scene_text = scene_copy, .editor = true }) catch |err| {
-            std.debug.print("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
+            e.log.err("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
             @panic("scene");
         };
         if (sim_text) |old| e.fileio.alloc.free(old);

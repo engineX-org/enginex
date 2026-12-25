@@ -1,3 +1,4 @@
+// zlinter-disable example_embed_file - backlog 143: the checks and their scenes move to checks/3d
 //! Rendered check of shadow bias in metres (`--shadow-bias-check`, offscreen by default, window and GPU otherwise).
 //! `checks/shadow_bias.scene` has a 0.3 m cube 10 m below a spot light, a 0.5 m cube under the sun at 45 degrees
 //! and a double-sided quad. Each case is shot with the light's shadows on and off from above the cube's shadow.
