@@ -1,0 +1,99 @@
+name: Rendered
+on:
+  push:
+    branches:
+      - main
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled]
+    branches:
+      - main
+  workflow_dispatch:
+concurrency:
+  group: rendered-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'run-gpu' && 'other' || 'run' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+permissions: {}
+jobs:
+  reset-label:
+    name: Reset the run-gpu label
+    if: >-
+      github.event_name == 'pull_request_target'
+      && github.event.action == 'synchronize'
+      && contains(github.event.pull_request.labels.*.name, 'run-gpu')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Remove the label of the previous commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/run-gpu"
+  rendered:
+    name: Rendered (Linux)
+    if: >-
+      github.event_name != 'pull_request_target'
+      || (github.event.action != 'labeled' && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event.action == 'labeled' && github.event.label.name == 'run-gpu')
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    environment: homelab
+    concurrency:
+      group: gfx1201
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: Archive the commit to test
+        run: |
+          git init -q code
+          git -C code fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          test "$(git -C code rev-parse FETCH_HEAD)" = "$SHA"
+          git -C code archive --prefix=src/ -o "$RUNNER_TEMP/job.tar" FETCH_HEAD
+          mkdir trusted
+          cp tools/ci/rendered-remote.sh tools/ci/rendered-steps.sh trusted/
+          tar -rf "$RUNNER_TEMP/job.tar" trusted
+          echo "100.93.222.5 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFFAA0Tv1BFiULZcfWDEaIJZDnLTjSL0jyceZsclZyfj" > "$RUNNER_TEMP/known_hosts"
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: 100.93.222.5
+      - name: Run the checks in a container on gfx1201
+        shell: bash
+        env:
+          KEY: ${{ secrets.GFX1201_SSH_KEY_PRIVATE }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/key"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key"
+          mkdir -p artifacts
+          ssh -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o ServerAliveInterval=30 github@100.93.222.5 \
+            'rm -rf /root/job && mkdir /root/job && tar -x -C /root/job && bash /root/job/trusted/rendered-remote.sh' \
+            < "$RUNNER_TEMP/job.tar" \
+            | awk '/^::RESULTS-BEGIN::$/ {out=1; next} /^::RESULTS-END::$/ {out=0; next} out {print > "artifacts/results.b64"; next} {print; fflush()}'
+      - name: Unpack the shots and logs
+        if: ${{ failure() }}
+        run: |
+          if [ -s artifacts/results.b64 ]; then
+            base64 -d artifacts/results.b64 | tar -xz -C artifacts
+          fi
+          rm -f artifacts/results.b64
+      - name: Upload the shots and logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rendered-linux-${{ github.run_id }}
+          path: artifacts
+          if-no-files-found: ignore
+          retention-days: 7
