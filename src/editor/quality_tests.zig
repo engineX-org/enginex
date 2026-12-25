@@ -20,7 +20,7 @@ const Rig = struct {
     ctx: *c.ImGuiContext,
 
     fn open(path: [:0]const u8, source: ?[:0]const u8) !*Rig {
-        const src: rg.host.Source = if (source) |t| .{ .name = "render.zon", .embedded = t } else .{ .name = "render.zon", .path = path, .write = noWrite };
+        const src: rg.host.Source = if (source) |t| .{ .name = "render.zon", .embedded = t } else .{ .name = "render.zon", .path = path, .write = Rig.discard };
         return openSource(src);
     }
 
@@ -41,6 +41,10 @@ const Rig = struct {
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         for (0..3) |_| r.frame();
         return r;
+    }
+
+    fn discard(_: ?*anyopaque, _: [:0]const u8, _: []const u8) bool {
+        return true;
     }
 
     fn close(r: *Rig) void {
@@ -96,10 +100,6 @@ const Rig = struct {
         try std.testing.expect(graph_panel.ui.q_option[list][0][2] > 0);
     }
 };
-
-fn noWrite(_: ?*anyopaque, _: [:0]const u8, _: []const u8) bool {
-    return true;
-}
 
 const hero3d_path: [:0]const u8 = "examples/hero3d/hero3d.zon";
 
@@ -439,24 +439,26 @@ fn noteOf(pass: usize) []const u8 {
     return std.mem.sliceTo(&graph_panel.ui.pass_note[pass], 0);
 }
 
-const File = struct { bytes: ?[]u8 = null };
+const File = struct {
+    bytes: ?[]u8 = null,
 
-fn fileRead(ctx: ?*anyopaque, path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
-    const file: *File = @ptrCast(@alignCast(ctx.?));
-    if (std.mem.eql(u8, path, hero3d_path)) if (file.bytes) |t| return gpa.dupe(u8, t) catch null;
-    const fileio = @import("../fileio.zig");
-    const data = fileio.readFile(path) orelse return null;
-    defer fileio.alloc.free(data);
-    return gpa.dupe(u8, data) catch null;
-}
+    fn read(ctx: ?*anyopaque, path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
+        const file: *File = @ptrCast(@alignCast(ctx.?));
+        if (std.mem.eql(u8, path, hero3d_path)) if (file.bytes) |t| return gpa.dupe(u8, t) catch null;
+        const fileio = @import("../fileio.zig");
+        const data = fileio.readFile(path) orelse return null;
+        defer fileio.alloc.free(data);
+        return gpa.dupe(u8, data) catch null;
+    }
 
-fn fileWrite(ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
-    const file: *File = @ptrCast(@alignCast(ctx.?));
-    if (!std.mem.eql(u8, path, hero3d_path)) return false;
-    if (file.bytes) |t| alloc.free(t);
-    file.bytes = alloc.dupe(u8, data) catch return false;
-    return true;
-}
+    fn write(ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
+        const file: *File = @ptrCast(@alignCast(ctx.?));
+        if (!std.mem.eql(u8, path, hero3d_path)) return false;
+        if (file.bytes) |t| alloc.free(t);
+        file.bytes = alloc.dupe(u8, data) catch return false;
+        return true;
+    }
+};
 
 fn expectOnlyLinesOf(before: []const u8, after: []const u8, names: []const []const u8) !void {
     var a = std.mem.splitScalar(u8, before, '\n');
@@ -485,7 +487,7 @@ test "editor: Save graph writes the sample count and the switches changed at run
     if (!profile.has3d) return error.SkipZigTest;
     var file: File = .{};
     defer if (file.bytes) |t| alloc.free(t);
-    const file_source: rg.host.Source = .{ .name = "render.zon", .path = hero3d_path, .ctx = &file, .read = fileRead, .write = fileWrite };
+    const file_source: rg.host.Source = .{ .name = "render.zon", .path = hero3d_path, .ctx = &file, .read = File.read, .write = File.write };
     const r = try Rig.openSource(file_source);
     defer r.close();
     const h = &r.host;

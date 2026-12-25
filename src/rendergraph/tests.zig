@@ -340,19 +340,21 @@ test "rendergraph: a custom effect is registered by name and usable in a graph" 
 
 // ---- hot reload
 
-const FakeFile = struct { text: ?[]const u8 = null };
+const FakeFile = struct {
+    text: ?[]const u8 = null,
 
-fn fakeRead(ctx: ?*anyopaque, _: [:0]const u8, a: std.mem.Allocator) ?[]u8 {
-    const file: *const FakeFile = @ptrCast(@alignCast(ctx.?));
-    const t = file.text orelse return null;
-    return a.dupe(u8, t) catch null;
-}
+    fn read(ctx: ?*anyopaque, _: [:0]const u8, a: std.mem.Allocator) ?[]u8 {
+        const file: *const FakeFile = @ptrCast(@alignCast(ctx.?));
+        const t = file.text orelse return null;
+        return a.dupe(u8, t) catch null;
+    }
+};
 
 test "rendergraph: a changed file reloads, a broken one keeps the old graph and values" {
     var d: schema.Diag = .{};
     var builtin_reg = fx.Registry.withBuiltins();
     var file: FakeFile = .{ .text = good };
-    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = "", .path = "render.zon", .ctx = &file, .read = fakeRead }, &one_output, &d);
+    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = "", .path = "render.zon", .ctx = &file, .read = FakeFile.read }, &one_output, &d);
     defer h.deinit();
     const reg = builtin_reg.slice();
     try std.testing.expectEqual(@as(u32, 1), h.generation);
@@ -406,7 +408,7 @@ test "rendergraph: a missing file falls back to the embedded graph, and no graph
     var d: schema.Diag = .{};
     var builtin_reg = fx.Registry.withBuiltins();
     var file: FakeFile = .{};
-    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good, .path = "render.zon", .ctx = &file, .read = fakeRead }, &one_output, &d);
+    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good, .path = "render.zon", .ctx = &file, .read = FakeFile.read }, &one_output, &d);
     defer h.deinit();
     try std.testing.expectEqual(@as(usize, 10), h.plan.steps.len);
     try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon" }, &one_output, &d));

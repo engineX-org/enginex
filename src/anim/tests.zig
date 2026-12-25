@@ -1486,29 +1486,32 @@ test "anim: delayed calls loaded from a scene get distinct ids, so one can be ca
     try std.testing.expectEqual(@as(u32, 2), tags[0]);
 }
 
-const Maker = struct { ran: bool = false, target: Entity = Entity.null_entity };
+const Maker = struct {
+    ran: bool = false,
+    target: Entity = Entity.null_entity,
 
-fn makeCallFromSystem(w: *ecs.World) void {
-    const maker = w.resource(Maker).?;
-    if (maker.ran) return;
-    maker.ran = true;
-    var cmd = w.commands();
-    _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 3 });
-}
+    fn call(w: *ecs.World) void {
+        const maker = w.resource(Maker).?;
+        if (maker.ran) return;
+        maker.ran = true;
+        var cmd = w.commands();
+        _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 3 });
+    }
 
-fn makeTweenFromSystem(w: *ecs.World) void {
-    const maker = w.resource(Maker).?;
-    if (maker.ran) return;
-    maker.ran = true;
-    var cmd = w.commands();
-    w.resource(anim.Anim).?.tween(&cmd, maker.target, "Rig.f", 10.0, 0.5, .{}) catch unreachable;
-}
+    fn tween(w: *ecs.World) void {
+        const maker = w.resource(Maker).?;
+        if (maker.ran) return;
+        maker.ran = true;
+        var cmd = w.commands();
+        w.resource(anim.Anim).?.tween(&cmd, maker.target, "Rig.f", 10.0, 0.5, .{}) catch unreachable;
+    }
+};
 
 test "anim: a call made by a system after the step fires on the tick its delay says" {
     var f = try Fx.create(rig_only);
     defer f.destroy();
     f.world.insertResource(Maker{});
-    f.world.addSystem(.update, makeCallFromSystem);
+    f.world.addSystem(.update, Maker.call);
     var fired: u32 = 0;
     while (f.tick < 60) {
         f.step();
@@ -1522,7 +1525,7 @@ test "anim: a tween made by a system after the step ends on the tick its duratio
     defer f.destroy();
     const target = f.entity(1);
     f.world.insertResource(Maker{ .target = target });
-    f.world.addSystem(.update, makeTweenFromSystem);
+    f.world.addSystem(.update, Maker.tween);
     var done: u32 = 0;
     while (f.tick < 60) {
         f.step();
@@ -1552,7 +1555,7 @@ test "anim: a call and a tween made by a system before the step in the same phas
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
     w.insertResource(Maker{});
-    w.addSystem(.update, makeCallFromSystem);
+    w.addSystem(.update, Maker.call);
     anim.install(&w, .{ .registry = &reg, .source = embedded.source() });
     var fired: u32 = 0;
     for (1..61) |tick| {
@@ -1566,7 +1569,7 @@ test "anim: a call and a tween made by a system before the step in the same phas
     var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w2.deinit();
     w2.insertResource(Maker{ .target = w2.spawn(.{Rig{}}) });
-    w2.addSystem(.update, makeTweenFromSystem);
+    w2.addSystem(.update, Maker.tween);
     anim.install(&w2, .{ .registry = &reg, .source = embedded.source() });
     var done: u32 = 0;
     for (1..61) |tick| {

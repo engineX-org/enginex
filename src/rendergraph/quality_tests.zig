@@ -18,10 +18,6 @@ const one_output = [_]m.Rect{m.Rect.r(0, 0, 1, 1)};
 const hero3d_path: [:0]const u8 = "examples/hero3d/hero3d.zon";
 const template_path: [:0]const u8 = "tools/enginex/templates/3d/src/render.zon";
 
-fn noWrite(_: ?*anyopaque, _: [:0]const u8, _: []const u8) bool {
-    return true;
-}
-
 const Written = struct {
     paths: std.ArrayList([]u8) = .empty,
 
@@ -49,7 +45,7 @@ const Rig = struct {
     host: host_mod.Host,
 
     fn open(path: [:0]const u8) !*Rig {
-        return openSource(.{ .name = "render.zon", .path = path, .write = noWrite });
+        return openSource(.{ .name = "render.zon", .path = path, .write = Rig.discard });
     }
 
     fn openSource(src: host_mod.Source) !*Rig {
@@ -63,6 +59,10 @@ const Rig = struct {
             return err;
         };
         return r;
+    }
+
+    fn discard(_: ?*anyopaque, _: [:0]const u8, _: []const u8) bool {
+        return true;
     }
 
     fn close(r: *Rig) void {
@@ -911,7 +911,7 @@ test "rendergraph: quality: the depth prepass added for the indirect light runs 
             .edits = &.{.{ "\"point_shadow\", \"ao\" }", "\"point_shadow\" }" }},
             .drop_lines = &.{ ".{ .name = \"depth_ao\"", ".{ .name = \"ao_raw\"", ".{ .name = \"ao\",", ".{ .name = \"ssao" },
         };
-        const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = noWrite });
+        const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = Rig.discard });
         defer r.close();
         const h = r.h();
         try q.addToGraph(h, .ssil);
@@ -1387,7 +1387,7 @@ const Edited = struct {
 test "rendergraph: a graph file that lists the prepass off but has a reader on runs the prepass" {
     if (!profile.has3d) return error.SkipZigTest;
     var edited: Edited = .{ .edits = &.{.{ ".{ .name = \"ssao_depth\", ", ".{ .name = \"ssao_depth\", .enabled = false, " }} };
-    const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = noWrite });
+    const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = Rig.discard });
     defer r.close();
     const h = r.h();
     try std.testing.expect(!switchedOn(h, "ssao_depth"));
@@ -1591,24 +1591,26 @@ test "rendergraph: quality: features that interact give the same graph in any or
     for (graphs) |path| for (sets) |set| try expectOrderIndependent(path, set);
 }
 
-const File = struct { bytes: ?[]u8 = null };
+const File = struct {
+    bytes: ?[]u8 = null,
 
-fn fileRead(ctx: ?*anyopaque, path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
-    const file: *File = @ptrCast(@alignCast(ctx.?));
-    if (std.mem.eql(u8, path, hero3d_path)) if (file.bytes) |t| return alloc.dupe(u8, t) catch null;
-    const fileio = @import("../fileio.zig");
-    const data = fileio.readFile(path) orelse return null;
-    defer fileio.alloc.free(data);
-    return alloc.dupe(u8, data) catch null;
-}
+    fn read(ctx: ?*anyopaque, path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
+        const file: *File = @ptrCast(@alignCast(ctx.?));
+        if (std.mem.eql(u8, path, hero3d_path)) if (file.bytes) |t| return alloc.dupe(u8, t) catch null;
+        const fileio = @import("../fileio.zig");
+        const data = fileio.readFile(path) orelse return null;
+        defer fileio.alloc.free(data);
+        return alloc.dupe(u8, data) catch null;
+    }
 
-fn fileWrite(ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
-    const file: *File = @ptrCast(@alignCast(ctx.?));
-    if (!std.mem.eql(u8, path, hero3d_path)) return false;
-    if (file.bytes) |t| gpa.free(t);
-    file.bytes = gpa.dupe(u8, data) catch return false;
-    return true;
-}
+    fn write(ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
+        const file: *File = @ptrCast(@alignCast(ctx.?));
+        if (!std.mem.eql(u8, path, hero3d_path)) return false;
+        if (file.bytes) |t| gpa.free(t);
+        file.bytes = gpa.dupe(u8, data) catch return false;
+        return true;
+    }
+};
 
 fn countOf(text: []const u8, needle: []const u8) usize {
     return std.mem.count(u8, text, needle);
@@ -1618,7 +1620,7 @@ test "rendergraph: quality: what game code adds to the running graph is not save
     if (!profile.has3d) return error.SkipZigTest;
     var file: File = .{};
     defer if (file.bytes) |t| gpa.free(t);
-    const file_source: host_mod.Source = .{ .name = "render.zon", .path = hero3d_path, .ctx = &file, .read = fileRead, .write = fileWrite };
+    const file_source: host_mod.Source = .{ .name = "render.zon", .path = hero3d_path, .ctx = &file, .read = File.read, .write = File.write };
     const r = try Rig.openSource(file_source);
     defer r.close();
     const h = r.h();
