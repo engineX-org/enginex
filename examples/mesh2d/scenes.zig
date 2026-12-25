@@ -47,14 +47,16 @@ pub const Img = struct {
     art_normal: []const u8,
 };
 
-pub var tests: [4]Img = undefined;
-pub var real: std.ArrayList(Img) = .empty;
-pub var bench_img: ?Img = null;
-var world: ecs.World = undefined;
-var comp_ents: std.ArrayList(ecs.Entity) = .empty;
-pub var current: Scene = .quad;
-pub var bench_layers: u32 = 8;
-pub var bench_mode: Mode = .quad;
+const Scenes = @This();
+
+tests: [4]Img,
+real: std.ArrayList(Img),
+bench_img: ?Img,
+world: ecs.World,
+comp_ents: std.ArrayList(ecs.Entity),
+current: Scene,
+bench_layers: u32,
+bench_mode: Mode,
 
 pub const real_paths = [_][:0]const u8{
     "examples/courier/assets/art/bg/outpost_mid.png",
@@ -197,50 +199,59 @@ fn loadReal(path: [:0]const u8) !?Img {
     return try finish(try alloc.dupe(u8, base[0 .. base.len - 4]), @intCast(rgba.w), @intCast(rgba.h), rgba.px, npx);
 }
 
-pub fn init(want_real: bool, bench_path: ?[:0]const u8) !void {
-    world = try ecs.World.init(alloc, .{ .threads = 0 });
-    for (&tests, 0..) |*t, i| t.* = try makeTest(i);
-    if (want_real) for (real_paths) |p| {
-        if (try loadReal(p)) |img| try real.append(alloc, img) else e.log.err("mesh2d: cannot read {s}\n", .{p});
+pub fn init(sc: *Scenes, o: struct { want_real: bool, bench_path: ?[:0]const u8 = null, bench_layers: u32 = 8, bench_mode: Mode = .quad }) !void {
+    sc.* = .{
+        .tests = undefined,
+        .real = .empty,
+        .bench_img = null,
+        .world = try ecs.World.init(alloc, .{ .threads = 0 }),
+        .comp_ents = .empty,
+        .current = .quad,
+        .bench_layers = o.bench_layers,
+        .bench_mode = o.bench_mode,
     };
-    if (bench_path) |p| bench_img = try loadReal(p);
+    for (&sc.tests, 0..) |*t, i| t.* = try makeTest(i);
+    if (o.want_real) for (real_paths) |p| {
+        if (try loadReal(p)) |img| try sc.real.append(alloc, img) else e.log.err("mesh2d: cannot read {s}\n", .{p});
+    };
+    if (o.bench_path) |p| sc.bench_img = try loadReal(p);
 }
 
-pub fn deinit() void {
-    world.deinit();
+pub fn deinit(sc: *Scenes) void {
+    sc.world.deinit();
 }
 
 fn setAmbient(a: f32) void {
     gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch {};
 }
 
-fn spawnComp(img: *const Img, pos: Vec2, scale: f32) void {
-    const ent = world.spawn(.{
+fn spawnComp(sc: *Scenes, img: *const Img, pos: Vec2, scale: f32) void {
+    const ent = sc.world.spawn(.{
         tr.Transform2D{ .pos = pos, .scale = v2(scale, scale) },
         tr.GlobalTransform2D{ .pos = pos, .scale = v2(scale, scale) },
         mesh2d.Mesh2D{ .vertices = img.trimmed.vertices, .indices = img.trimmed.indices, .art = img.art, .normal_art = img.art_normal },
     });
-    comp_ents.append(alloc, ent) catch @panic("oom");
+    sc.comp_ents.append(alloc, ent) catch @panic("oom");
 }
 
 pub const Cell = struct { img: *const Img, pos: Vec2, scale: f32 };
 
-pub fn testCells(out: *[12]Cell, odd: bool) []const Cell {
+pub fn testCells(sc: *const Scenes, out: *[12]Cell, odd: bool) []const Cell {
     for (0..3) |r| for (0..4) |c| {
         const s = if (odd) odd_scales[r] else scales[r];
         const center = v2(-600 + 400 * @as(f32, @floatFromInt(c)), -300 + 300 * @as(f32, @floatFromInt(r)));
-        out[r * 4 + c] = .{ .img = &tests[c], .pos = center.sub(v2(test_w * s / 2, test_h * s / 2)), .scale = s };
+        out[r * 4 + c] = .{ .img = &sc.tests[c], .pos = center.sub(v2(test_w * s / 2, test_h * s / 2)), .scale = s };
     };
     return out[0..12];
 }
 
 /// The real art one texel per pixel (the plates run past the view), the plates one above the other and
 /// the rest on top of them.
-pub fn realCells(out: *[8]Cell) []const Cell {
+pub fn realCells(sc: *const Scenes, out: *[8]Cell) []const Cell {
     var n: usize = 0;
     var y: f32 = -450;
     var fx: f32 = 160;
-    for (real.items) |*img| {
+    for (sc.real.items) |*img| {
         if (img.w > 1000) {
             out[n] = .{ .img = img, .pos = v2(-800, y), .scale = 1 };
             y += 560;
@@ -276,10 +287,10 @@ fn drawCell(w: *gfx.Canvas, n: ?*gfx.Canvas, c: Cell, mode: Mode, lit: bool) voi
 }
 
 /// Empties the world and builds `s`. Call it between frames.
-pub fn setup(s: Scene) void {
-    for (comp_ents.items) |ent| world.destroy(ent);
-    comp_ents.clearRetainingCapacity();
-    current = s;
+pub fn setup(sc: *Scenes, s: Scene) void {
+    for (sc.comp_ents.items) |ent| sc.world.destroy(ent);
+    sc.comp_ents.clearRetainingCapacity();
+    sc.current = s;
     const lit = switch (s) {
         .lit_quad, .lit_rect, .lit_trim, .lit_comp => true,
         else => false,
@@ -287,9 +298,8 @@ pub fn setup(s: Scene) void {
     setAmbient(if (lit) ambient else 1);
     if (s == .comp or s == .lit_comp) {
         var cells: [12]Cell = undefined;
-        for (testCells(&cells, false)) |c| spawnComp(c.img, c.pos, c.scale);
+        for (sc.testCells(&cells, false)) |c| sc.spawnComp(c.img, c.pos, c.scale);
     }
-    if (s == .bench) {}
 }
 
 fn scenePlaces(s: Scene) ?Mode {
@@ -304,29 +314,29 @@ fn scenePlaces(s: Scene) ?Mode {
 }
 
 /// Records the frame.
-pub fn record(alpha: f32) void {
+pub fn record(sc: *Scenes, alpha: f32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
-    if (current == .bench) return recordBench(w);
-    if (current == .smaa or current == .aa_add) return recordSmaa(w);
+    if (sc.current == .bench) return sc.recordBench(w);
+    if (sc.current == .smaa or sc.current == .aa_add) return recordSmaa(w);
     const n = gfx.layer("normals");
-    const mode = scenePlaces(current).?;
-    const lit = switch (current) {
+    const mode = scenePlaces(sc.current).?;
+    const lit = switch (sc.current) {
         .lit_quad, .lit_rect, .lit_trim, .lit_comp => true,
         else => false,
     };
     w.lit = lit;
     w.light_layers = 0;
     w.rect(Rect.r(-820, -470, 1640, 940), Color.rgb(0.42, 0.45, 0.5));
-    if (current == .real_quad or current == .real_trim) {
+    if (sc.current == .real_quad or sc.current == .real_trim) {
         var cells: [8]Cell = undefined;
-        for (realCells(&cells)) |c| drawCell(w, n, c, mode, false);
+        for (sc.realCells(&cells)) |c| drawCell(w, n, c, mode, false);
     } else if (mode == .comp) {
-        mesh2d.draw(&world, w, if (lit) n else null, null, alpha);
+        mesh2d.draw(&sc.world, w, if (lit) n else null, null, alpha);
     } else {
         var cells: [12]Cell = undefined;
-        const odd = current == .odd_quad or current == .odd_trim or current == .odd_grid;
-        for (testCells(&cells, odd)) |c| drawCell(w, n, c, mode, lit);
+        const odd = sc.current == .odd_quad or sc.current == .odd_trim or sc.current == .odd_grid;
+        for (sc.testCells(&cells, odd)) |c| drawCell(w, n, c, mode, lit);
     }
     w.lit = false;
     if (lit) {
@@ -358,18 +368,18 @@ fn recordSmaa(w: *gfx.Canvas) void {
 /// The overdraw bench: `bench_layers` copies of one big image, each a little to the side, so every
 /// pixel of the view is covered many times. A quad shades the whole rectangle, a trimmed mesh only
 /// what is near an opaque texel.
-fn recordBench(w: *gfx.Canvas) void {
-    const img = &(bench_img orelse return);
+fn recordBench(sc: *const Scenes, w: *gfx.Canvas) void {
+    const img = &(sc.bench_img orelse return);
     const k: f32 = gfx.view_h / @as(f32, @floatFromInt(img.h));
     const wd = @as(f32, @floatFromInt(img.w)) * k;
     var i: u32 = 0;
-    while (i < bench_layers) : (i += 1) {
+    while (i < sc.bench_layers) : (i += 1) {
         const fi: f32 = @floatFromInt(i);
         const pos = v2(-wd * 0.5 + fi * 11 - 60, -gfx.view_h * 0.5);
         w.xf = gfx.Xform.make(pos, 0, v2(k, k));
         const tint = Color.rgb(1, 1, 1).withAlpha(0.9);
         w.modulate = tint;
-        switch (bench_mode) {
+        switch (sc.bench_mode) {
             .quad, .comp, .grid => w.texRect(&img.tex, Rect.r(0, 0, @floatFromInt(img.w), @floatFromInt(img.h)), false, .white, false),
             .rect => w.mesh(&img.tex, .clamp, img.rect.vertices, img.rect.indices),
             .trim => w.mesh(&img.tex, .clamp, img.trimmed.vertices, img.trimmed.indices),

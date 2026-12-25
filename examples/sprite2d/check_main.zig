@@ -2,12 +2,14 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
 
-var frame: u32 = 0;
-
 const Game = struct {
+    frame: u32,
+    scenes: Scenes,
+    check: check.Check,
+
     pub const Flags = struct {
         check: bool = false,
     };
@@ -18,28 +20,29 @@ const Game = struct {
         cfg.shot_size = .{ 1600, 900 };
     }
 
-    pub fn init(_: *Game, _: *e.app.Ctx, flags: Flags) !void {
+    pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
+        g.* = .{ .frame = 0, .scenes = Scenes.init(), .check = .{} };
         if (!flags.check) {
             log.err("sprite2d-check: needs --check\n", .{});
             std.process.exit(2);
         }
     }
 
-    pub fn deinit(_: *Game) void {
-        scenes.deinit();
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
-    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
-        scenes.tick(dt);
+    pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
+        g.scenes.tick(dt);
     }
 
-    pub fn render(_: *Game, ctx: *e.app.Ctx, _: f32) void {
-        defer frame += 1;
-        if (check.drive(frame)) |code| {
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        defer g.frame += 1;
+        if (g.check.drive(&g.scenes, g.frame)) |code| {
             ctx.quit(code);
             return;
         }
-        scenes.record();
+        g.scenes.record();
     }
 };
 

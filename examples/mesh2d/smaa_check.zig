@@ -15,7 +15,6 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
 
@@ -29,7 +28,6 @@ const thr_png = dir ++ "mesh2d_smaa_threshold.png";
 /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
 pub fn drive(frame: u32) ?u8 {
     switch (frame) {
-        0 => scenes.setup(.smaa),
         4 => set(.none, 0),
         10 => gfx.requestScreenshot(off_png),
         14 => set(.{ .smaa = .low }, 0),

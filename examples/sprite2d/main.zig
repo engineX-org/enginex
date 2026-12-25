@@ -11,13 +11,10 @@
 //! Keys: 1 to 9 pick one of the first nine scenes, Esc quits.
 const std = @import("std");
 const e = @import("enginex");
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
-const Scene = scenes.Scene;
-
-var frame: u32 = 0;
-var map: e.input.ActionMap(enum { quit, s1, s2, s3, s4, s5, s6, s7, s8, s9 }) = .{};
+const Scene = Scenes.Scene;
 
 const Game = struct {
     pub const Flags = struct {
@@ -26,46 +23,49 @@ const Game = struct {
     };
 
     flags: Flags,
+    frame: u32,
+    map: e.input.ActionMap(enum { quit, s1, s2, s3, s4, s5, s6, s7, s8, s9 }),
+    scenes: Scenes,
 
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "sprite2d";
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags };
-        map.bind(.quit, &.{.{ .key = .ESCAPE }});
-        map.bind(.s1, &.{.{ .key = ._1 }});
-        map.bind(.s2, &.{.{ .key = ._2 }});
-        map.bind(.s3, &.{.{ .key = ._3 }});
-        map.bind(.s4, &.{.{ .key = ._4 }});
-        map.bind(.s5, &.{.{ .key = ._5 }});
-        map.bind(.s6, &.{.{ .key = ._6 }});
-        map.bind(.s7, &.{.{ .key = ._7 }});
-        map.bind(.s8, &.{.{ .key = ._8 }});
-        map.bind(.s9, &.{.{ .key = ._9 }});
+        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = Scenes.init() };
+        g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        g.map.bind(.s1, &.{.{ .key = ._1 }});
+        g.map.bind(.s2, &.{.{ .key = ._2 }});
+        g.map.bind(.s3, &.{.{ .key = ._3 }});
+        g.map.bind(.s4, &.{.{ .key = ._4 }});
+        g.map.bind(.s5, &.{.{ .key = ._5 }});
+        g.map.bind(.s6, &.{.{ .key = ._6 }});
+        g.map.bind(.s7, &.{.{ .key = ._7 }});
+        g.map.bind(.s8, &.{.{ .key = ._8 }});
+        g.map.bind(.s9, &.{.{ .key = ._9 }});
     }
 
-    pub fn deinit(_: *Game) void {
-        scenes.deinit();
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
-    pub fn tick(_: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        map.update();
-        scenes.tick(dt);
-        if (map.justPressed(.quit)) ctx.quit(0);
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        g.map.update();
+        g.scenes.tick(dt);
+        if (g.map.justPressed(.quit)) ctx.quit(0);
         inline for (.{ .s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8, .s9 }, 0..) |a, i| {
-            if (map.justPressed(a)) scenes.setup(@fromBackingInt(@intCast(i)));
+            if (g.map.justPressed(a)) g.scenes.setup(@fromBackingInt(@intCast(i)));
         }
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        defer frame += 1;
-        if (frame == 0) scenes.setup(g.flags.scene);
+        defer g.frame += 1;
+        if (g.frame == 0) g.scenes.setup(g.flags.scene);
         if (g.flags.shot) |p| {
-            if (frame == 12) gfx.requestScreenshot(p);
-            if (frame == 18) ctx.quit(0);
+            if (g.frame == 12) gfx.requestScreenshot(p);
+            if (g.frame == 18) ctx.quit(0);
         }
-        scenes.record();
+        g.scenes.record();
     }
 };
 

@@ -63,20 +63,26 @@ pub const mask_range: f32 = 600;
 
 pub const tex_size = 64;
 
-var world: ecs.World = undefined;
-var ents: [64]ecs.Entity = undefined;
-var n_ents: usize = 0;
-var dome_diffuse: gfx.Texture = undefined;
-var dome_normal: gfx.Texture = undefined;
-var square: gfx.Texture = undefined;
-pub var current: Scene = .falloff;
-/// Entities the scene moves: the light and the wall of the series.
-var mover_light: ecs.Entity = undefined;
-var mover_wall: ecs.Entity = undefined;
+const Scenes = @This();
 
-pub fn init() !void {
-    world = try ecs.World.init(e.fileio.alloc, .{ .threads = 0 });
-    l2d.install(&world);
+world: ecs.World,
+ents: [64]ecs.Entity,
+n_ents: usize,
+dome_diffuse: gfx.Texture,
+dome_normal: gfx.Texture,
+square: gfx.Texture,
+current: Scene,
+/// Entities the scene moves: the light and the wall of the series.
+mover_light: ecs.Entity,
+mover_wall: ecs.Entity,
+bench: Opts,
+
+pub fn init(sc: *Scenes) !void {
+    sc.world = try ecs.World.init(e.fileio.alloc, .{ .threads = 0 });
+    sc.n_ents = 0;
+    sc.current = .falloff;
+    sc.bench = .{};
+    l2d.install(&sc.world);
     var diffuse: [tex_size * tex_size * 4]u8 = undefined;
     var normal: [tex_size * tex_size * 4]u8 = undefined;
     var sq: [tex_size * tex_size * 4]u8 = undefined;
@@ -94,34 +100,34 @@ pub fn init() !void {
             normal[o..][0..4].* = .{ enc(dx), enc(-dy), enc(nz), 255 };
         } else normal[o..][0..4].* = .{ 128, 128, 255, 0 };
     };
-    dome_diffuse = gfx.textureFromPixels(tex_size, tex_size, &diffuse, .RGBA8);
-    dome_normal = gfx.textureFromPixels(tex_size, tex_size, &normal, .RGBA8);
-    square = gfx.textureFromPixels(tex_size, tex_size, &sq, .RGBA8);
+    sc.dome_diffuse = gfx.textureFromPixels(tex_size, tex_size, &diffuse, .RGBA8);
+    sc.dome_normal = gfx.textureFromPixels(tex_size, tex_size, &normal, .RGBA8);
+    sc.square = gfx.textureFromPixels(tex_size, tex_size, &sq, .RGBA8);
 }
 
 fn enc(v: f32) u8 {
     return @intFromFloat(@round((v * 0.5 + 0.5) * 255));
 }
 
-fn spawnAt(pos: Vec2, comp: anytype) ecs.Entity {
-    const ent = world.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, comp });
-    ents[n_ents] = ent;
-    n_ents += 1;
+fn spawnAt(sc: *Scenes, pos: Vec2, comp: anytype) ecs.Entity {
+    const ent = sc.world.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, comp });
+    sc.ents[sc.n_ents] = ent;
+    sc.n_ents += 1;
     return ent;
 }
 
-fn spawnLight(pos: Vec2, l: l2d.PointLight2D) ecs.Entity {
-    return spawnAt(pos, l);
+fn spawnLight(sc: *Scenes, pos: Vec2, l: l2d.PointLight2D) ecs.Entity {
+    return sc.spawnAt(pos, l);
 }
 
-fn spawnOccluder(pos: Vec2, poly: []const Vec2) ecs.Entity {
-    return spawnAt(pos, l2d.LightOccluder2D{ .polygon = poly });
+fn spawnOccluder(sc: *Scenes, pos: Vec2, poly: []const Vec2) ecs.Entity {
+    return sc.spawnAt(pos, l2d.LightOccluder2D{ .polygon = poly });
 }
 
-fn spawnDirectional(rot: f32, l: l2d.DirectionalLight2D) ecs.Entity {
-    const ent = world.spawn(.{ tr.Transform2D{ .rot = rot }, tr.GlobalTransform2D{ .rot = rot }, l });
-    ents[n_ents] = ent;
-    n_ents += 1;
+fn spawnDirectional(sc: *Scenes, rot: f32, l: l2d.DirectionalLight2D) ecs.Entity {
+    const ent = sc.world.spawn(.{ tr.Transform2D{ .rot = rot }, tr.GlobalTransform2D{ .rot = rot }, l });
+    sc.ents[sc.n_ents] = ent;
+    sc.n_ents += 1;
     return ent;
 }
 
@@ -130,51 +136,50 @@ pub fn setAmbient(a: f32) void {
 }
 
 /// Empties the world and builds `s`. Call it between frames.
-pub fn setup(s: Scene, opts: Opts) void {
-    for (ents[0..n_ents]) |ent| world.destroy(ent);
-    n_ents = 0;
-    current = s;
+pub fn setup(sc: *Scenes, s: Scene, opts: Opts) void {
+    for (sc.ents[0..sc.n_ents]) |ent| sc.world.destroy(ent);
+    sc.n_ents = 0;
+    sc.current = s;
     setAmbient(ambient);
     switch (s) {
-        .falloff => _ = spawnLight(falloff_light, .{ .range = falloff_range, .intensity = falloff_energy }),
+        .falloff => _ = sc.spawnLight(falloff_light, .{ .range = falloff_range, .intensity = falloff_energy }),
         .shadow => {
-            _ = spawnLight(shadow_light, .{ .range = shadow_range, .cast_shadows = true, .shadow_filter = .pcf13 });
-            _ = spawnOccluder(.{}, &wall_poly);
+            _ = sc.spawnLight(shadow_light, .{ .range = shadow_range, .cast_shadows = true, .shadow_filter = .pcf13 });
+            _ = sc.spawnOccluder(.{}, &wall_poly);
         },
         .soft_small, .soft_big => {
             const size = if (s == .soft_small) soft_small_size else soft_big_size;
-            _ = spawnLight(shadow_light, .{ .range = shadow_range, .cast_shadows = true, .size = size });
-            _ = spawnOccluder(.{}, &wall_poly);
+            _ = sc.spawnLight(shadow_light, .{ .range = shadow_range, .cast_shadows = true, .size = size });
+            _ = sc.spawnOccluder(.{}, &wall_poly);
         },
         .dir_small, .dir_big => {
             const size = if (s == .dir_small) dir_small_size else dir_big_size;
-            _ = spawnDirectional(0, .{ .intensity = dir_energy, .cast_shadows = true, .size_deg = size });
-            _ = spawnOccluder(.{}, &block_poly);
+            _ = sc.spawnDirectional(0, .{ .intensity = dir_energy, .cast_shadows = true, .size_deg = size });
+            _ = sc.spawnOccluder(.{}, &block_poly);
         },
-        .normal => _ = spawnLight(normal_light, .{ .range = normal_range, .intensity = normal_energy, .height = normal_height }),
+        .normal => _ = sc.spawnLight(normal_light, .{ .range = normal_range, .intensity = normal_energy, .height = normal_height }),
         .masks => {
-            _ = spawnLight(mask_light_a, .{ .color = Color.rgb(1, 0, 0), .range = mask_range, .light_mask = 1 });
-            _ = spawnLight(mask_light_b, .{ .color = Color.rgb(0, 1, 0), .range = mask_range, .light_mask = 2 });
+            _ = sc.spawnLight(mask_light_a, .{ .color = Color.rgb(1, 0, 0), .range = mask_range, .light_mask = 1 });
+            _ = sc.spawnLight(mask_light_b, .{ .color = Color.rgb(0, 1, 0), .range = mask_range, .light_mask = 2 });
         },
         .series => {
-            mover_light = spawnLight(.{ .x = -150, .y = -200 }, .{ .range = shadow_range, .cast_shadows = true, .size = 10, .color = Color.rgb(1, 0.95, 0.8) });
-            _ = spawnLight(.{ .x = 260, .y = 120 }, .{ .range = 360, .cast_shadows = true, .size = 6, .color = Color.rgb(0.4, 0.6, 1) });
-            mover_wall = spawnOccluder(.{ .x = -60, .y = -60 }, &wall_poly);
-            _ = spawnOccluder(.{ .x = 160, .y = 40 }, &block_poly);
+            sc.mover_light = sc.spawnLight(.{ .x = -150, .y = -200 }, .{ .range = shadow_range, .cast_shadows = true, .size = 10, .color = Color.rgb(1, 0.95, 0.8) });
+            _ = sc.spawnLight(.{ .x = 260, .y = 120 }, .{ .range = 360, .cast_shadows = true, .size = 6, .color = Color.rgb(0.4, 0.6, 1) });
+            sc.mover_wall = sc.spawnOccluder(.{ .x = -60, .y = -60 }, &wall_poly);
+            _ = sc.spawnOccluder(.{ .x = 160, .y = 40 }, &block_poly);
         },
-        .bench => bench = opts,
+        .bench => sc.bench = opts,
     }
 }
 
 pub const Opts = struct { lights: u32 = 8, occluders: u32 = 200 };
-var bench: Opts = .{};
 
 /// Moves what the series moves, by frame number.
-pub fn animate(frame: u32) void {
-    if (current != .series) return;
+pub fn animate(sc: *Scenes, frame: u32) void {
+    if (sc.current != .series) return;
     const t: f32 = @floatFromInt(frame);
-    world.get(tr.GlobalTransform2D, mover_light).?.pos = v2(-150 + 1.5 * t, -200 + 10 * @sin(t * 0.1));
-    world.get(tr.GlobalTransform2D, mover_wall).?.pos = v2(-120 + 1 * t, -60 + 10 * @sin(t * 0.08));
+    sc.world.get(tr.GlobalTransform2D, sc.mover_light).?.pos = v2(-150 + 1.5 * t, -200 + 10 * @sin(t * 0.1));
+    sc.world.get(tr.GlobalTransform2D, sc.mover_wall).?.pos = v2(-120 + 1 * t, -60 + 10 * @sin(t * 0.08));
 }
 
 fn rng(state: *u32) f32 {
@@ -183,36 +188,36 @@ fn rng(state: *u32) f32 {
 }
 
 /// Records the frame: floor, sprites and the lights and occluders of the scene.
-pub fn record(frame: u32) void {
+pub fn record(sc: *const Scenes, frame: u32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
     const n = gfx.layer("normals");
     w.lit = true;
     w.light_layers = 0;
     w.rect(Rect.r(-700, -400, 1400, 800), Color.rgb(floor_gray, floor_gray, floor_gray));
-    switch (current) {
+    switch (sc.current) {
         .normal => {
             const r = dome_radius;
-            l2d.drawSprite(w, n, null, .{ .diffuse = &dome_diffuse, .normal = &dome_normal }, Rect.r(dome_center.x - r, dome_center.y - r, 2 * r, 2 * r), .white, 0);
-            l2d.drawSprite(w, n, null, .{ .diffuse = &dome_diffuse }, Rect.r(flat_center.x - r, flat_center.y - r, 2 * r, 2 * r), .white, 0);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.dome_diffuse, .normal = &sc.dome_normal }, Rect.r(dome_center.x - r, dome_center.y - r, 2 * r, 2 * r), .white, 0);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.dome_diffuse }, Rect.r(flat_center.x - r, flat_center.y - r, 2 * r, 2 * r), .white, 0);
         },
         .masks => {
             const sz: f32 = 80;
-            l2d.drawSprite(w, n, null, .{ .diffuse = &square }, Rect.r(mask_a.x - sz / 2, mask_a.y - sz / 2, sz, sz), .white, 1);
-            l2d.drawSprite(w, n, null, .{ .diffuse = &square }, Rect.r(mask_b.x - sz / 2, mask_b.y - sz / 2, sz, sz), .white, 2);
-            l2d.drawSprite(w, n, null, .{ .diffuse = &square }, Rect.r(mask_c.x - sz / 2, mask_c.y - sz / 2, sz, sz), .white, 0);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.square }, Rect.r(mask_a.x - sz / 2, mask_a.y - sz / 2, sz, sz), .white, 1);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.square }, Rect.r(mask_b.x - sz / 2, mask_b.y - sz / 2, sz, sz), .white, 2);
+            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.square }, Rect.r(mask_c.x - sz / 2, mask_c.y - sz / 2, sz, sz), .white, 0);
         },
         else => {},
     }
     w.lit = false;
-    if (current == .bench) recordBench(frame);
+    if (sc.current == .bench) sc.recordBench(frame);
 }
 
-fn recordBench(frame: u32) void {
+fn recordBench(sc: *const Scenes, frame: u32) void {
     const t: f32 = @floatFromInt(frame);
     var st: u32 = 12345;
     var i: u32 = 0;
-    while (i < bench.occluders) : (i += 1) {
+    while (i < sc.bench.occluders) : (i += 1) {
         const x = rng(&st) * 1200 - 600;
         const y = rng(&st) * 660 - 330;
         const pts = [_]Vec2{ v2(x, y), v2(x + 28, y), v2(x + 28, y + 28), v2(x, y + 28) };
@@ -220,7 +225,7 @@ fn recordBench(frame: u32) void {
     }
     st = 777;
     i = 0;
-    while (i < bench.lights) : (i += 1) {
+    while (i < sc.bench.lights) : (i += 1) {
         const x = rng(&st) * 1000 - 500;
         const y = rng(&st) * 560 - 280;
         const ph = rng(&st) * 6.28;
@@ -235,10 +240,6 @@ fn recordBench(frame: u32) void {
     }
 }
 
-pub fn lightCount() usize {
-    return gfx.lights.items.len;
-}
-
-pub fn deinit() void {
-    world.deinit();
+pub fn deinit(sc: *Scenes) void {
+    sc.world.deinit();
 }

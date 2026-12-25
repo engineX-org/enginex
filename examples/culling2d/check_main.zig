@@ -3,12 +3,10 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
 
 const gfx = e.gfx;
-
-var frame: u32 = 0;
 
 const Game = struct {
     pub const Flags = struct {
@@ -19,6 +17,9 @@ const Game = struct {
     };
 
     check: bool,
+    frame: u32,
+    scenes: Scenes,
+    state: check.Check,
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
         cfg.title = "culling2d";
@@ -33,29 +34,27 @@ const Game = struct {
             log.err("culling2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
-        g.* = .{ .check = flags.check };
-        scenes.bench_sprites = flags.sprites;
-        scenes.bench_lights = flags.lights;
+        g.* = .{ .check = flags.check, .frame = 0, .scenes = undefined, .state = .{} };
         if (flags.no_cull) gfx.culling = false;
-        try scenes.init();
+        try g.scenes.init(.{ .bench_sprites = flags.sprites, .bench_lights = flags.lights });
     }
 
-    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
-        scenes.tick(dt);
+    pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
+        g.scenes.tick(dt);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        defer frame += 1;
+        defer g.frame += 1;
         if (g.check) {
-            const r = check.drive(frame);
+            const r = g.state.drive(&g.scenes, g.frame);
             if (r.done) |code| {
                 ctx.quit(code);
                 return;
             }
-            scenes.record(r.frame);
+            g.scenes.record(r.frame);
         } else {
-            scenes.setup(.bench);
-            scenes.record(frame);
+            g.scenes.setup(.bench);
+            g.scenes.record(g.frame);
         }
     }
 };

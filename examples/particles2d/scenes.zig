@@ -19,13 +19,15 @@ const alloc = e.fileio.alloc;
 pub const Emitter = p2d.GpuParticles2D;
 pub const Scene = enum { burst, sheet, blend, cull, fountain, lit, demo, bench };
 
+const Scenes = @This();
+
 /// The tick the world is stepped with, as the app gives it.
-pub var tick_dt: f32 = 1.0 / 60.0;
-pub var world: ecs.World = undefined;
-var ents: std.ArrayList(ecs.Entity) = .empty;
-pub var current: Scene = .burst;
-pub var bench_amount: u32 = 10_000;
-pub var bench_additive = false;
+tick_dt: f32,
+world: ecs.World,
+ents: std.ArrayList(ecs.Entity),
+current: Scene,
+bench_amount: u32,
+bench_additive: bool,
 
 fn v3(x: f32, y: f32) m3.Vec3 {
     return .{ .x = x, .y = y, .z = 0 };
@@ -149,14 +151,21 @@ pub fn litEmitter(lit: bool) Emitter {
 
 // ---- the world
 
-pub fn init() !void {
-    world = try ecs.World.init(alloc, .{ .threads = 0 });
-    p2d.install(&world);
+pub fn init(sc: *Scenes, o: struct { bench_amount: u32 = 10_000, bench_additive: bool = false }) !void {
+    sc.* = .{
+        .tick_dt = 1.0 / 60.0,
+        .world = try ecs.World.init(alloc, .{ .threads = 0 }),
+        .ents = .empty,
+        .current = .burst,
+        .bench_amount = o.bench_amount,
+        .bench_additive = o.bench_additive,
+    };
+    p2d.install(&sc.world);
     makeSheet();
 }
 
-pub fn deinit() void {
-    world.deinit();
+pub fn deinit(sc: *Scenes) void {
+    sc.world.deinit();
 }
 
 fn makeSheet() void {
@@ -172,28 +181,28 @@ fn makeSheet() void {
     alloc.free(px);
 }
 
-pub fn tick(dt: f32) void {
-    tick_dt = dt;
-    world.update(dt);
+pub fn tick(sc: *Scenes, dt: f32) void {
+    sc.tick_dt = dt;
+    sc.world.update(dt);
 }
 
-pub fn spawn(pos: Vec2, emitter: Emitter) ecs.Entity {
-    const ent = world.spawn(.{
+pub fn spawn(sc: *Scenes, pos: Vec2, emitter: Emitter) ecs.Entity {
+    const ent = sc.world.spawn(.{
         tr.Transform2D{ .pos = pos },
         tr.GlobalTransform2D{ .pos = pos },
         emitter,
     });
-    ents.append(alloc, ent) catch @panic("oom");
+    sc.ents.append(alloc, ent) catch @panic("oom");
     return ent;
 }
 
-pub fn moveTo(ent: ecs.Entity, pos: Vec2) void {
-    world.get(tr.Transform2D, ent).?.pos = pos;
-    world.get(tr.GlobalTransform2D, ent).?.pos = pos;
+pub fn moveTo(sc: *Scenes, ent: ecs.Entity, pos: Vec2) void {
+    sc.world.get(tr.Transform2D, ent).?.pos = pos;
+    sc.world.get(tr.GlobalTransform2D, ent).?.pos = pos;
 }
 
-pub fn comp(ent: ecs.Entity) *Emitter {
-    return world.get(Emitter, ent).?;
+pub fn comp(sc: *Scenes, ent: ecs.Entity) *Emitter {
+    return sc.world.get(Emitter, ent).?;
 }
 
 fn setAmbient(a: f32) void {
@@ -201,35 +210,35 @@ fn setAmbient(a: f32) void {
 }
 
 /// The emitters of the current scene, in the order they were made.
-pub fn emitters() []const ecs.Entity {
-    return ents.items;
+pub fn emitters(sc: *const Scenes) []const ecs.Entity {
+    return sc.ents.items;
 }
 
 /// Empties the world and builds `s`. Call it between frames.
-pub fn setup(s: Scene) void {
-    for (ents.items) |ent| world.destroy(ent);
-    ents.clearRetainingCapacity();
-    current = s;
+pub fn setup(sc: *Scenes, s: Scene) void {
+    for (sc.ents.items) |ent| sc.world.destroy(ent);
+    sc.ents.clearRetainingCapacity();
+    sc.current = s;
     setAmbient(if (s == .lit) lit_ambient else 1);
     switch (s) {
-        .burst => _ = spawn(burst_pos, burstEmitter()),
-        .sheet => _ = spawn(v2(0, 0), sheetEmitter()),
+        .burst => _ = sc.spawn(burst_pos, burstEmitter()),
+        .sheet => _ = sc.spawn(v2(0, 0), sheetEmitter()),
         .blend => {
-            _ = spawn(blend_alpha_pos, holdEmitter(blend_size, particle_color, .alpha, 0));
-            _ = spawn(blend_add_pos, holdEmitter(blend_size, particle_color, .additive, 0));
-            _ = spawn(blend_top_pos, holdEmitter(blend_top_size, Color.rgba(1, 1, 1, 0.5), .alpha, 10));
+            _ = sc.spawn(blend_alpha_pos, holdEmitter(blend_size, particle_color, .alpha, 0));
+            _ = sc.spawn(blend_add_pos, holdEmitter(blend_size, particle_color, .additive, 0));
+            _ = sc.spawn(blend_top_pos, holdEmitter(blend_top_size, Color.rgba(1, 1, 1, 0.5), .alpha, 10));
         },
         .cull => {
-            _ = spawn(burst_pos, burstEmitter());
-            _ = spawn(cull_far, burstEmitter());
+            _ = sc.spawn(burst_pos, burstEmitter());
+            _ = sc.spawn(cull_far, burstEmitter());
         },
-        .fountain => _ = spawn(fountain_pos, fountainEmitter()),
+        .fountain => _ = sc.spawn(fountain_pos, fountainEmitter()),
         .lit => {
-            _ = spawn(lit_pos, litEmitter(true));
-            _ = spawn(unlit_pos, litEmitter(false));
+            _ = sc.spawn(lit_pos, litEmitter(true));
+            _ = sc.spawn(unlit_pos, litEmitter(false));
         },
-        .demo => spawnDemo(),
-        .bench => spawnBench(),
+        .demo => sc.spawnDemo(),
+        .bench => sc.spawnBench(),
     }
 }
 
@@ -237,9 +246,9 @@ fn ramp(a: Color, b: Color, c: Color, d: Color) [4]Color {
     return .{ a, b, c, d };
 }
 
-fn spawnDemo() void {
+fn spawnDemo(sc: *Scenes) void {
     // A fire, its smoke and its sparks.
-    _ = spawn(v2(-380, 200), .{
+    _ = sc.spawn(v2(-380, 200), .{
         .amount = 160,
         .lifetime = 1.3,
         .seed = 1,
@@ -262,7 +271,7 @@ fn spawnDemo() void {
             .color_ramp = ramp(Color.rgba(1, 0.85, 0.4, 0.45), Color.rgba(1, 0.5, 0.1, 0.4), Color.rgba(0.8, 0.2, 0.05, 0.25), Color.rgba(0.3, 0.05, 0.02, 0)),
         },
     });
-    _ = spawn(v2(-380, 120), .{
+    _ = sc.spawn(v2(-380, 120), .{
         .amount = 90,
         .lifetime = 4,
         .seed = 2,
@@ -286,7 +295,7 @@ fn spawnDemo() void {
             .color_ramp = ramp(Color.rgba(0.55, 0.55, 0.6, 0), Color.rgba(0.5, 0.5, 0.55, 0.45), Color.rgba(0.4, 0.4, 0.45, 0.25), Color.rgba(0.3, 0.3, 0.35, 0)),
         },
     });
-    _ = spawn(v2(-380, 200), .{
+    _ = sc.spawn(v2(-380, 200), .{
         .amount = 50,
         .lifetime = 1.2,
         .seed = 3,
@@ -307,7 +316,7 @@ fn spawnDemo() void {
         },
     });
     // A portal: a ring of light that swirls.
-    _ = spawn(v2(220, 0), .{
+    _ = sc.spawn(v2(220, 0), .{
         .amount = 600,
         .lifetime = 1.8,
         .seed = 4,
@@ -334,7 +343,7 @@ fn spawnDemo() void {
         },
     });
     // Confetti out of the sheet.
-    _ = spawn(v2(430, -330), .{
+    _ = sc.spawn(v2(430, -330), .{
         .amount = 60,
         .lifetime = 4,
         .seed = 5,
@@ -360,12 +369,12 @@ fn spawnDemo() void {
     });
 }
 
-fn spawnBench() void {
-    _ = spawn(v2(0, 0), .{
-        .amount = bench_amount,
+fn spawnBench(sc: *Scenes) void {
+    _ = sc.spawn(v2(0, 0), .{
+        .amount = sc.bench_amount,
         .lifetime = 4,
         .seed = 9,
-        .blend = if (bench_additive) .additive else .alpha,
+        .blend = if (sc.bench_additive) .additive else .alpha,
         .size = v2(8, 8),
         .process = .{
             .emission_shape = .box,
@@ -380,24 +389,24 @@ fn spawnBench() void {
 }
 
 /// Records the frame.
-pub fn record(eye: Vec2) void {
+pub fn record(sc: *const Scenes, eye: Vec2) void {
     gfx.setView(eye, 1);
     const w = gfx.layer("world");
-    w.lit = current == .lit;
+    w.lit = sc.current == .lit;
     w.light_layers = 0;
     w.z = -100;
-    w.rect(Rect.r(eye.x - 1000, eye.y - 600, 2000, 1200), switch (current) {
+    w.rect(Rect.r(eye.x - 1000, eye.y - 600, 2000, 1200), switch (sc.current) {
         .blend => floor_color,
         .demo => Color.rgb(0.035, 0.04, 0.07),
         else => Color.rgb(0, 0, 0),
     });
-    if (current == .blend) {
+    if (sc.current == .blend) {
         w.z = 5;
         w.rect(blend_rect, Color.rgb(0, 1, 0));
     }
     w.z = 0;
     w.lit = false;
-    if (current == .lit) {
+    if (sc.current == .lit) {
         gfx.lights.append(alloc, .{
             .pos = lit_light,
             .color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },

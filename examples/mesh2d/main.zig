@@ -17,13 +17,10 @@
 //! Keys: Esc quits.
 const std = @import("std");
 const e = @import("enginex");
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
-const Scene = scenes.Scene;
-
-var frame: u32 = 0;
-var map: e.input.ActionMap(enum { quit }) = .{};
+const Scene = Scenes.Scene;
 
 const Game = struct {
     pub const Flags = struct {
@@ -34,6 +31,9 @@ const Game = struct {
     };
 
     flags: Flags,
+    frame: u32,
+    map: e.input.ActionMap(enum { quit }),
+    scenes: Scenes,
 
     pub fn graphName(_: *e.app.Ctx, flags: Flags) []const u8 {
         return if (flags.smaa) "smaa.zon" else "mesh2d.zon";
@@ -44,28 +44,28 @@ const Game = struct {
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags };
+        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = undefined };
         if (flags.smaa) g.flags.scene = .smaa;
-        try scenes.init(true, null);
-        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        try g.scenes.init(.{ .want_real = true });
+        g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
     }
 
-    pub fn deinit(_: *Game) void {
-        scenes.deinit();
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
-    pub fn tick(_: *Game, ctx: *e.app.Ctx, _: f32) void {
-        map.update();
-        if (map.justPressed(.quit)) ctx.quit(0);
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        g.map.update();
+        if (g.map.justPressed(.quit)) ctx.quit(0);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
-        defer frame += 1;
-        if (frame == 0) scenes.setup(g.flags.scene);
-        scenes.record(alpha);
+        defer g.frame += 1;
+        if (g.frame == 0) g.scenes.setup(g.flags.scene);
+        g.scenes.record(alpha);
         if (g.flags.shot) |p| {
-            if (frame == g.flags.shot_frame) gfx.requestScreenshot(p);
-            if (frame == g.flags.shot_frame + 6) ctx.quit(0);
+            if (g.frame == g.flags.shot_frame) gfx.requestScreenshot(p);
+            if (g.frame == g.flags.shot_frame + 6) ctx.quit(0);
         }
     }
 };

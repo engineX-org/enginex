@@ -3,10 +3,8 @@
 const std = @import("std");
 const e = @import("enginex");
 const log = e.log;
-const scenes = @import("scenes.zig");
+const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
-
-var frame: u32 = 0;
 
 const Game = struct {
     pub const Flags = struct {
@@ -17,7 +15,10 @@ const Game = struct {
     };
 
     flags: Flags,
-    opts: scenes.Opts,
+    opts: Scenes.Opts,
+    frame: u32,
+    scenes: Scenes,
+    check: check.Check,
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
         cfg.title = "lights2d";
@@ -32,27 +33,27 @@ const Game = struct {
             log.err("lights2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
-        g.* = .{ .flags = flags, .opts = .{ .lights = flags.lights, .occluders = flags.occluders } };
+        g.* = .{ .flags = flags, .opts = .{ .lights = flags.lights, .occluders = flags.occluders }, .frame = 0, .scenes = undefined, .check = .{ .scenes = &g.scenes } };
         e.lights2d.bench_repeat = flags.repeat;
-        try scenes.init();
+        try g.scenes.init();
     }
 
-    pub fn deinit(_: *Game) void {
-        scenes.deinit();
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        defer frame += 1;
+        defer g.frame += 1;
         if (g.flags.check) {
-            if (check.drive(frame)) |code| {
+            if (g.check.drive(g.frame)) |code| {
                 ctx.quit(code);
                 return;
             }
-            scenes.animate(check.seriesFrame(frame));
-            scenes.record(frame);
+            g.scenes.animate(check.seriesFrame(g.frame));
+            g.scenes.record(g.frame);
         } else {
-            if (frame == 0) scenes.setup(.bench, g.opts);
-            scenes.record(frame);
+            if (g.frame == 0) g.scenes.setup(.bench, g.opts);
+            g.scenes.record(g.frame);
         }
     }
 };
