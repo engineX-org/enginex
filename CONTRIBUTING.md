@@ -26,6 +26,11 @@ The pull request carries everything the change needs:
   do something removes the old way in the same pull request: the engine has no
   users yet, so nothing is kept for compatibility. Name the examples under
   `## Docs`, as "Examples updated: ..." or "Examples updated: none (why)".
+- **Changelog.** A change to a public interface (the engine API a game imports,
+  the build helper, a file format, or the command line of `enginex`) adds an
+  entry to `CHANGELOG.md` with the steps that migrate a game. Name the entry
+  under `## Docs`. Releases are tags named `v<version>`, where `<version>` is
+  `.version` in `build.zig.zon`; the maintainer tags them.
 
 Keep unrelated changes out. A fix found while building a feature gets its own
 pull request.
@@ -173,6 +178,7 @@ person who runs it, and that person answers for the change.
 | Changes come with tests                                           | Review; test steps go in `enginex-build/test.zig`                            |
 | Rendered checks pass                                              | Review: they need a window and a GPU, so CI does not run them        |
 | Docs updated with the change                                      | Review                                                               |
+| A public interface change adds a changelog entry with migration steps | Review                                                           |
 | Examples and templates use the engine's current way               | `check-example-patterns` hook in `just lint`                         |
 | An init template's `main.zig` stays within 120 lines              | `zig build test-init`                                                |
 | Every commit has `Signed-off-by` and no AI co-author              | `check-commit-trailers` hook at `commit-msg`, after `just hooks`     |

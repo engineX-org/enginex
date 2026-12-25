@@ -13,13 +13,23 @@ The repository is at github.com/engineX-org/enginex.
 
 ## Start a new game
 
-One command writes a game that builds against engineX. Build the tool from this repository once:
+Three commands take a clean machine to a running game, and build nothing but the tool and the game:
 
 ```sh
-zig build install --prefix ~/.local     # puts `enginex` in ~/.local/bin
-enginex init --2d my_game               # a normal mapped crate sprite under a point light
-enginex init --3d my_game               # a cube on a ground, with a sun, a lamp and shadows
+zig build install --prefix ~/.local     # in a clone of this repository: puts only `enginex` in ~/.local/bin
+enginex init --2d my_game               # a normal mapped crate sprite under a point light (--3d: a cube with shadows)
+cd my_game && zig build run
 ```
+
+`zig build install` builds and installs only `enginex`. `zig build install-examples` installs the
+examples too. A tagged release has the `enginex` binary for macOS, Linux and Windows on its GitHub
+release page, which replaces the first command.
+
+`init` pins the engine: it runs `zig fetch --save=enginex` on the release archive of its own version,
+`https://github.com/engineX-org/enginex/archive/refs/tags/v<version>.tar.gz`, where `<version>` is `.version`
+in `build.zig.zon`, and writes the URL and hash to the game's `build.zig.zon`. No release is tagged yet,
+so that archive does not exist: `init` writes the game, reports the failed fetch and exits 1. Use
+`--engine-path <dir>` until the first release.
 
 Without installing, run it through the build: `zig build init -- --2d my_game`.
 
@@ -42,7 +52,6 @@ my_game/
 
 ```sh
 cd my_game
-zig fetch --save git+https://github.com/engineX-org/enginex
 zig build run                # play
 zig build run -- --editor    # the scene editor (Debug builds)
 zig build test
@@ -52,7 +61,8 @@ A first Debug build compiles the editor, Dear ImGui and its bindings, which is a
 first build. `zig build run -Deditor=false` skips them. `--editor` needs a build with the editor.
 
 To work on a local copy of engineX instead, pass `--engine-path <dir>` to `init`. It writes a
-path dependency on that copy, and the `zig fetch` step is not needed.
+path dependency on that copy, and nothing is fetched. `--release-base <url-or-dir>` takes the release
+archive `v<version>.tar.gz` from another place.
 
 ### The build helper
 
@@ -125,8 +135,8 @@ without a tag is offered in every profile. The editor's Add component list, Rend
 
 ## Use engineX in an existing game
 
-1. In the game folder, run `zig fetch --save git+https://github.com/engineX-org/enginex`, or add a
-   `.path` dependency named `enginex` to `build.zig.zon`.
+1. In the game folder, run `zig fetch --save=enginex <release archive>` (the URL form is under "Start a
+   new game"), or add a `.path` dependency named `enginex` to `build.zig.zon`.
 2. Call `enginex.addGame` in `build.zig`, as above.
 3. In `main.zig`, `const e = @import("enginex");` and start the game with `e.app.runGame` (see "The game
    runner"). The generated game in `enginex init` is the shortest working example.
@@ -221,7 +231,8 @@ Arguments after `--` go to the example. Each example README lists its
 arguments. Debug is the default build mode. Add `-Doptimize=ReleaseFast` for a
 release build.
 
-`zig build` installs every example to `zig-out/bin/`. An example finds its
+`zig build install-examples` installs every example to `zig-out/bin/`; `zig build install` installs only
+`enginex`. An example finds its
 assets in `examples/<name>/assets`, the folder the build gave it, wherever you
 run it from. `--assets=<dir>` overrides this.
 
@@ -4713,7 +4724,7 @@ zig build -Doptimize=ReleaseFast ecs-bench              # ECS and transform benc
 zig build -Doptimize=ReleaseFast boids-bench            # 10k to 200k boids: zig-out/bench/boids_*.json
 zig build -Doptimize=ReleaseFast physics3d-bench        # 10k boxes and 100 characters
 zig build -Doptimize=ReleaseFast det-bench              # deterministic math against the builtins
-zig-out/bin/bench-compare a.json b.json                 # compare two reports, exit 1 on regression
+zig build install-examples; zig-out/bin/bench-compare a.json b.json                 # compare two reports, exit 1 on regression
 ```
 
 Courier takes the timing options `--lowdpi` (one pixel per point), `--res=WxH`
@@ -4807,8 +4818,9 @@ Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig
 | `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. The build also fails when that engine, or Courier's, reaches Jolt, Recast, meshoptimizer, cgltf or an FSR2 shader. |
 | `test-profile-required` | Generate a 2D game, remove its `.profile` line and build it: the build must fail with the message that names `.@"2d"` and `.@"3d"`. Part of `test`. |
 | `test-smaa-detect` | Generate a 2D game, check its build leaves SMAA out and fetches no `smaa` package, add an smaa present pass to its graph, check the next build takes SMAA in. Needs the network. |
-| `test-package` | A game generated by `init` builds and runs against only the files that `.paths` in `build.zig.zon` lists, as a consumer of the package gets them. Needs the network. |
-| `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./<game> --editor` run in `zig-out/bin`, which must hold the same files afterwards. The editor lists the project's scene files, reads the render graph from the project and an asset from the asset folder, loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
+| `test-package` | A game generated by `init` builds and runs against the release archive of only the files that `.paths` in `build.zig.zon` lists, as a consumer of the package gets them. Needs the network. |
+| `test-install` | The path from a clean machine: `zig build install` installs only `enginex`, `enginex init` pins the release archive (a local archive, not the network), and the game builds and runs without building Jolt, Recast, FSR2 or meshoptimizer. Needs the network for the other dependencies. |
+| `test-init` | Generate a 2D and a 3D game with `enginex init` from a local release archive, check `build.zig.zon` pins that archive by URL and hash, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./<game> --editor` run in `zig-out/bin`, which must hold the same files afterwards. The editor lists the project's scene files, reads the render graph from the project and an asset from the asset folder, loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
 | `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. Links Vulkan, or GL with `-Dbackend=gl`. |

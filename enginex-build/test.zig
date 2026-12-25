@@ -894,6 +894,13 @@ pub fn add(b: *std.Build, o: Options) void {
     b.step("test-profile-required", "A game with no .profile stops with a message that names the choices").dependOn(&profile_required.step);
     test_step.dependOn(&profile_required.step);
 
+    const init_release = std.Build.LazyPath.cache_root.path(b, "test-init/release");
+    const init_archive = b.addSystemCommand(&.{"sh"});
+    init_archive.addFileArg(b.path("tools/engine-archive.sh"));
+    init_archive.addDirectoryArg(b.path("."));
+    init_archive.addDirectoryArg(init_release);
+    init_archive.has_side_effects = true;
+
     const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU)");
     var prev: ?*std.Build.Step = null;
     const InitCase = struct { dim: []const u8, name: []const u8, graph: []const u8 };
@@ -907,12 +914,20 @@ pub fn add(b: *std.Build, o: Options) void {
         const name = c.name;
         const dir = std.Build.LazyPath.cache_root.path(b, b.fmt("test-init/{s}", .{name}));
         const gen = b.addRunArtifact(cli);
-        gen.addArgs(&.{ "init", b.fmt("--{s}", .{dim}), "--force", "--engine-path" });
-        gen.addDirectoryArg(b.path("."));
+        gen.addArgs(&.{ "init", b.fmt("--{s}", .{dim}), "--force", "--release-base" });
+        gen.addDirectoryArg(init_release);
         gen.addDirectoryArg(dir);
+        gen.setEnvironmentVariable("ENGINEX_ZIG", b.graph.zig_exe);
         gen.has_side_effects = true;
+        gen.step.dependOn(&init_archive.step);
         if (prev) |p| gen.step.dependOn(p);
-        var last: *std.Build.Step = &gen.step;
+        const pin = b.addSystemCommand(&.{"sh"});
+        pin.addFileArg(b.path("tools/pin-test.sh"));
+        pin.addDirectoryArg(b.path("."));
+        pin.setCwd(dir);
+        pin.has_side_effects = true;
+        pin.step.dependOn(&gen.step);
+        var last: *std.Build.Step = &pin.step;
         const budget = b.addSystemCommand(&.{"sh"});
         budget.addFileArg(b.path("tools/template-budget-test.sh"));
         budget.addArgs(&.{ "src/main.zig", "120" });
@@ -1041,6 +1056,16 @@ pub fn add(b: *std.Build, o: Options) void {
     package_test.addDirectoryArg(std.Build.LazyPath.cache_root.path(b, "test-package"));
     package_test.has_side_effects = true;
     b.step("test-package", "Generate a 2D game and build it against only the files of .paths in build.zig.zon, as a consumer of the package gets them (needs the network)").dependOn(&package_test.step);
+
+    const install_test = b.addSystemCommand(&.{"sh"});
+    install_test.addFileArg(b.path("tools/install-test.sh"));
+    install_test.addArg(b.graph.zig_exe);
+    install_test.addDirectoryArg(b.path("."));
+    install_test.addDirectoryArg(std.Build.LazyPath.cache_root.path(b, "test-install"));
+    install_test.addArg(cli.out_filename);
+    if (cli.producesPdbFile()) install_test.addArg(b.fmt("{s}.pdb", .{cli.name}));
+    install_test.has_side_effects = true;
+    b.step("test-install", "Install the CLI, run `enginex init`, run the game: only enginex is installed and no 3D library is built (needs the network)").dependOn(&install_test.step);
 
     const test_smaa_detect = b.step("test-smaa-detect", "Generate a 2D game, check the build leaves SMAA out, add an smaa pass to its graph, check the build takes it in (needs the network)");
     {
