@@ -5,6 +5,7 @@ const game_build = @import("enginex-build/game.zig");
 
 pub const Profile = game_build.Profile;
 pub const GameOptions = game_build.GameOptions;
+pub const Backend = game_build.Backend;
 pub const Game = game_build.Game;
 
 /// Adds a game that depends on engineX. Call it from the build.zig of the game after
@@ -27,7 +28,8 @@ pub fn build(b: *std.Build) !void {
     const optimize = b.standardOptimizeOption(.{});
     const flags = game_build.readFlags(b);
     const opt_editor = flags.editor orelse (optimize == .debug);
-    const offscreen_backend = target.result.os.tag == .macos or (target.result.os.tag == .linux and flags.vulkan);
+    const host_backend = flags.backend orelse game_build.Backend.platformDefault(target.result.os.tag);
+    const offscreen_backend = host_backend == .metal or (host_backend == .vulkan and target.result.os.tag == .linux);
     const opt_offscreen = b.option(bool, "offscreen", "Run the lockstep rendered checks with no window or display (default: on with Metal and Vulkan, off with OpenGL and Direct3D 11)") orelse offscreen_backend;
 
     // The engine with everything in it: its unit tests run here.

@@ -11,6 +11,26 @@ const Example = build_examples.Example;
 const examples = build_examples.examples;
 const addExample = build_examples.addExample;
 
+/// A step that fails when a 2D engine for Linux, built with `backend` (null: from `-Dbackend`), links
+/// other system libraries than `want` needs: `vulkan` and no `GL` for Vulkan, `GL` and no `vulkan`
+/// for GL.
+fn addBackendLinkCheck(b: *std.Build, t: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, backend: ?game_build.Backend, want: game_build.Backend) *std.Build.Step {
+    const mod = game_build.addEngine(b, b, .{ .target = t, .optimize = optimize, .profile = .@"2d", .backend = backend, .smaa = false });
+    var vulkan = false;
+    var gl = false;
+    for (game_build.systemLibs(b, mod)) |name| {
+        if (std.mem.eql(u8, name, "vulkan")) vulkan = true;
+        if (std.mem.eql(u8, name, "GL")) gl = true;
+    }
+    const ok = switch (want) {
+        .vulkan => vulkan and !gl,
+        .gl => gl and !vulkan,
+        else => false,
+    };
+    if (ok) return &b.addWriteFiles().step;
+    return &b.addFail(b.fmt("a Linux build for the {s} backend links vulkan={} and GL={}", .{ @tagName(want), vulkan, gl })).step;
+}
+
 fn addGeneratedCheck(b: *std.Build, compile: *std.Build.Step.Compile, runs: []const *std.Build.Step) *std.Build.Step {
     const check = &b.addWriteFiles().step;
     const files = &b.addWriteFiles().step;
@@ -159,17 +179,21 @@ pub fn add(b: *std.Build, o: Options) void {
     const scan_cross = optimize != .debug and !(flags.editor orelse false);
 
     // Compile the whole engine, the games and the engine unit tests for other operating systems
-    // and CPUs, without running them. Windows links fully. Linux stops at objects because
-    // linking needs the X11, GL, Xcursor and ALSA libraries of a Linux sysroot.
-    const check_cross = b.step("check-cross", "Compile engine, games and tests for Windows and Linux targets");
-    for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
-        const query = std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable;
+    // and CPUs, without running them. Windows links fully with Direct3D 11. Linux stops at objects
+    // because linking needs the X11, GL, Vulkan, Xcursor and ALSA libraries of a Linux sysroot, and
+    // is built twice: with Vulkan, its default, and with GL. These checks ignore `-Dbackend`.
+    const check_cross = b.step("check-cross", "Compile engine, games and tests for Windows and Linux targets, Linux with Vulkan and with GL");
+    const cross_builds = [_]struct { triple: []const u8, backend: game_build.Backend }{
+        .{ .triple = "x86_64-windows-gnu", .backend = .d3d11 },
+        .{ .triple = "x86_64-linux-gnu", .backend = .vulkan },
+        .{ .triple = "x86_64-linux-gnu", .backend = .gl },
+        .{ .triple = "aarch64-linux-gnu", .backend = .vulkan },
+        .{ .triple = "aarch64-linux-gnu", .backend = .gl },
+    };
+    for (cross_builds) |cb| {
+        const triple = b.fmt("{s}_{s}", .{ cb.triple, @tagName(cb.backend) });
+        const query = std.Target.Query.parse(.{ .arch_os_abi = cb.triple }) catch unreachable;
         const t = b.resolveTargetQuery(query);
-        // A Vulkan build has no Vulkan loader to link on Windows here (the headers and import
-        // library come from the Vulkan SDK) and COFF cannot stop at objects, so Windows is left
-        // out of the Vulkan check: its Zig code is the Linux Vulkan code, and `check-cross-c`
-        // compiles sokol's Vulkan C for Windows.
-        if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
         const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.checks3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d, examples.skel2d };
         for (checked) |ex| {
@@ -179,6 +203,7 @@ pub fn add(b: *std.Build, o: Options) void {
                 .root_source_file = b.path(b.fmt("{s}/main.zig", .{ex.root orelse b.fmt("examples/{s}", .{ex.dir})})),
                 .target = t,
                 .optimize = optimize,
+                .backend = cb.backend,
                 .profile = ex.profile,
                 .standard_steps = false,
                 .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
@@ -200,7 +225,7 @@ pub fn add(b: *std.Build, o: Options) void {
         }
         // The engine's unit tests, with every profile.
         for ([_]Profile{ .@"2d", .@"3d" }) |profile| {
-            const eo: game_build.EngineOptions = .{ .target = t, .optimize = optimize, .profile = profile, .link = !linux, .smaa = profile == .@"3d" };
+            const eo: game_build.EngineOptions = .{ .target = t, .optimize = optimize, .profile = profile, .link = !linux, .smaa = profile == .@"3d", .backend = cb.backend };
             const tst = b.addTest(.{
                 .root_module = game_build.addEngine(b, b, eo),
                 .name = b.fmt("enginex_test_{s}_{s}", .{ @tagName(profile), triple }),
@@ -210,18 +235,35 @@ pub fn add(b: *std.Build, o: Options) void {
         }
     }
 
+    // What a Linux build links follows the backend: Vulkan without `-Dbackend`, and `-Dbackend=gl` or
+    // `-Dbackend=vulkan` as given. `check-backend` runs this for the option as the command line sets
+    // it; `check-cross` adds the two backends by name.
+    const check_backend = b.step("check-backend", "Check that a Linux build links Vulkan by default and GL with -Dbackend=gl");
+    const linux_x64 = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "x86_64-linux-gnu" }) catch unreachable);
+    const want_backend = flags.backend orelse game_build.Backend.vulkan;
+    check_backend.dependOn(addBackendLinkCheck(b, linux_x64, optimize, null, want_backend));
+    check_cross.dependOn(check_backend);
+    for ([_]game_build.Backend{ .vulkan, .gl }) |named| {
+        check_cross.dependOn(addBackendLinkCheck(b, linux_x64, optimize, named, named));
+    }
+
     // The C half of the Linux check: sokol's C sources need the X11, Xi, Xcursor, GL and
     // PulseAudio headers of a Linux sysroot, so this step only passes on a host that has them.
     const check_cross_c = b.step("check-cross-c", "Compile sokol's C sources for Linux (needs X11, GL, PulseAudio headers)");
-    // With -Dbackend=vulkan the sources are built for SOKOL_VULKAN, and the Windows one is checked
-    // too when the Vulkan headers are on the search path (they are plain C headers).
-    const cross_c_triples = if (flags.vulkan)
-        &[_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-gnu" }
-    else
-        &[_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu" };
-    for (cross_c_triples) |triple| {
-        const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
-        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .vulkan = flags.vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
+    // Linux is built for Vulkan (SOKOL_VULKAN) and for GL. With -Dbackend=vulkan the Windows source is
+    // built for Vulkan too, when the Vulkan headers are on the search path (they are plain C headers).
+    const CrossC = struct { triple: []const u8, vulkan: bool };
+    const cross_c_builds = [_]CrossC{
+        .{ .triple = "x86_64-linux-gnu", .vulkan = true },
+        .{ .triple = "x86_64-linux-gnu", .vulkan = false },
+        .{ .triple = "aarch64-linux-gnu", .vulkan = true },
+        .{ .triple = "aarch64-linux-gnu", .vulkan = false },
+        .{ .triple = "x86_64-windows-gnu", .vulkan = true },
+    };
+    for (cross_c_builds) |cc| {
+        if (std.mem.endsWith(u8, cc.triple, "windows-gnu") and flags.backend != .vulkan) continue;
+        const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = cc.triple }) catch unreachable);
+        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .vulkan = cc.vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
         if (opt_editor) dep.artifact("sokol_clib").root_module.addIncludePath(b.dependency("cimgui", .{ .target = t, .optimize = optimize }).path("src-docking"));
         check_cross_c.dependOn(&dep.artifact("sokol_clib").step);
     }
@@ -899,6 +941,7 @@ pub fn add(b: *std.Build, o: Options) void {
                 .name = b.fmt("courier_{s}_release", .{triple}),
                 .root_source_file = b.path("examples/courier/main.zig"),
                 .target = t,
+                .backend = game_build.Backend.platformDefault(t.result.os.tag),
                 .optimize = .ReleaseSafe,
                 .profile = examples.courier.profile,
                 .standard_steps = false,

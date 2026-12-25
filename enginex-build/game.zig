@@ -31,6 +31,35 @@ pub const profile_missing =
     "  .profile = .@\"2d\"  the 2D canvas and Box2D; no 3D renderer, Jolt, Recast, meshoptimizer, cgltf or FSR2\n" ++
     "  .profile = .@\"3d\"  everything, the 2D half included; builds Jolt, Recast, meshoptimizer, cgltf and FSR2";
 
+/// The graphics backend a game draws with, named for its API.
+pub const Backend = enum {
+    vulkan,
+    gl,
+    metal,
+    d3d11,
+
+    /// What a build without `-Dbackend` uses: Metal on macOS, Direct3D 11 on Windows, Vulkan on Linux.
+    pub fn platformDefault(os: std.Target.Os.Tag) Backend {
+        return switch (os) {
+            .macos => .metal,
+            .windows => .d3d11,
+            .linux => .vulkan,
+            else => std.process.fatal("no graphics backend for {s}", .{@tagName(os)}),
+        };
+    }
+
+    /// The backends a target can build: Linux has Vulkan and OpenGL 4.3, Windows has Direct3D 11 and
+    /// a Vulkan compile check, macOS has Metal.
+    pub fn supported(b: Backend, os: std.Target.Os.Tag) bool {
+        return switch (b) {
+            .vulkan => os == .linux or os == .windows,
+            .gl => os == .linux,
+            .metal => os == .macos,
+            .d3d11 => os == .windows,
+        };
+    }
+};
+
 /// What the engine module is built with.
 pub const EngineOptions = struct {
     target: Build.ResolvedTarget,
@@ -53,6 +82,8 @@ pub const EngineOptions = struct {
     /// keeps the paths of the build machine in an optimized build, for runs from the source tree
     /// such as benchmarks; true leaves them out in any build.
     shipping: ?bool = null,
+    /// Overrides `-Dbackend`. null uses the option, then the platform's default.
+    backend: ?Backend = null,
 };
 
 /// A folder of frame images that the build packs into one atlas: `sheetpack` (`enginex-build/sheetpack.zig`) writes
@@ -96,6 +127,8 @@ pub const GameOptions = struct {
     debug_draw: ?bool = null,
     /// As `EngineOptions.shipping`.
     shipping: ?bool = null,
+    /// As `EngineOptions.backend`.
+    backend: ?Backend = null,
     sheets: []const SheetSource = &.{},
 
     fn engineOptions(o: GameOptions) EngineOptions {
@@ -110,6 +143,7 @@ pub const GameOptions = struct {
             .smaa = o.smaa,
             .debug_draw = o.debug_draw,
             .shipping = o.shipping,
+            .backend = o.backend,
         };
     }
 };
@@ -299,12 +333,29 @@ fn collectThreeD(a: std.mem.Allocator, mod: *Build.Module, seen: *std.AutoHashMa
     };
 }
 
-const Backend = enum { default, vulkan };
+/// The names of the system libraries that `mod` links, its static libraries included. A Linux build
+/// links `vulkan` with the Vulkan backend and `GL` with the GL backend.
+pub fn systemLibs(b: *Build, mod: *Build.Module) []const []const u8 {
+    var found: std.ArrayList([]const u8) = .empty;
+    var seen: std.AutoHashMapUnmanaged(*Build.Module, void) = .empty;
+    collectSystemLibs(b.allocator, mod, &seen, &found);
+    return found.items;
+}
+
+fn collectSystemLibs(a: std.mem.Allocator, mod: *Build.Module, seen: *std.AutoHashMapUnmanaged(*Build.Module, void), found: *std.ArrayList([]const u8)) void {
+    if ((seen.getOrPut(a, mod) catch @panic("oom")).found_existing) return;
+    for (mod.import_table.values()) |dep| collectSystemLibs(a, dep, seen, found);
+    for (mod.link_objects.items) |lo| switch (lo) {
+        .system_lib => |s| found.append(a, s.name) catch @panic("oom"),
+        .other_step => |c| collectSystemLibs(a, c.root_module, seen, found),
+        else => {},
+    };
+}
 
 /// The command line options, read once per builder: Zig refuses to declare an option twice.
 pub const Flags = struct {
     b: *Build,
-    vulkan: bool,
+    backend: ?Backend,
     profiler: bool,
     editor: ?bool,
     debug_draw: ?bool,
@@ -324,23 +375,23 @@ pub fn readFlags(b: *Build) *Flags {
         std.debug.assert(s.b == b);
         return s;
     }
-    const backend = b.option(Backend, "backend", "Graphics backend: default (Metal, D3D11, OpenGL on Linux) or vulkan (Linux, Windows)") orelse .default;
+    const backend = b.option(Backend, "backend", "Graphics backend: metal (macOS), d3d11 (Windows), vulkan or gl (Linux). Default: Metal on macOS, D3D11 on Windows, Vulkan on Linux");
     const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
     if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
     const s = b.allocator.create(Flags) catch @panic("oom");
     s.* = .{
         .b = b,
-        .vulkan = backend == .vulkan,
+        .backend = backend,
         .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
         .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),
         .debug_draw = b.option(bool, "debug-draw", "Compile enginex.debug drawing (default: true for Debug builds)"),
         .chunk_kib = chunk_kib,
     };
     // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
-    // GL and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
+    // GL, Vulkan and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
     // (`PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<prefix>/lib/pkgconfig:<prefix>/share/pkgconfig`),
     // because Zig runs the host pkg-config and the build script cannot change its environment.
-    if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL and PulseAudio libraries, for cross-linking")) |root| {
+    if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL, Vulkan and PulseAudio libraries, for cross-linking")) |root| {
         b.addSearchPrefix(root);
         s.sysroot = true;
     }
@@ -353,7 +404,7 @@ const Config = struct {
     target: Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     profile: Profile,
-    vulkan: bool,
+    backend: Backend,
     link: bool,
     profiler: bool,
     editor: bool,
@@ -380,7 +431,7 @@ const shipping_glibc: std.SemanticVersion = .{ .major = 2, .minor = 31, .patch =
 /// the library folders of a Nix shell (`NIX_LDFLAGS`) as RUNPATH, and a binary with those does not
 /// start on another machine. With a `-Dlinux-sysroot` the target is the same CPU architecture written
 /// out with a pinned glibc, which gets the standard dynamic linker (`/lib64/ld-linux-x86-64.so.2`) and
-/// no RUNPATH; the X11, GL and PulseAudio libraries come from the sysroot, with a pkg-config limited
+/// no RUNPATH; the X11, GL, Vulkan and PulseAudio libraries come from the sysroot, with a pkg-config limited
 /// to it (`nix run .#check-linux` does both). Without a sysroot the build stays native, so that a
 /// plain release build in a Nix shell links as before.
 fn shippingTarget(b: *Build, t: Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, editor: bool, over: ?bool) Build.ResolvedTarget {
@@ -394,14 +445,16 @@ fn shippingTarget(b: *Build, t: Build.ResolvedTarget, optimize: std.builtin.Opti
 }
 
 fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
-    if (sh.vulkan and o.target.result.os.tag == .macos)
-        std.process.fatal("the Vulkan backend is not available on macOS (Metal is the macOS backend)", .{});
+    const os = o.target.result.os.tag;
+    const backend = o.backend orelse sh.backend orelse Backend.platformDefault(os);
+    if (!backend.supported(os))
+        std.process.fatal("the {s} backend is not available on {s} (its backend is {s})", .{ @tagName(backend), @tagName(os), @tagName(Backend.platformDefault(os)) });
     const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
     return .{
         .target = shippingTarget(b, o.target, o.optimize, editor, o.shipping),
         .optimize = o.optimize,
         .profile = o.profile,
-        .vulkan = sh.vulkan,
+        .backend = backend,
         .link = o.link,
         .profiler = o.profiler orelse sh.profiler,
         .editor = editor,
@@ -507,7 +560,7 @@ fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Sh
     if (sh.shader_out.get(key)) |p| return p;
     const shdc_dep = shdcDependency(sh, sokol_dep);
     // The 3D shaders target the desktop backends. A compute shader needs GL 4.3 (glsl430).
-    // Every shader also gets SPIR-V for the opt-in Vulkan backend.
+    // Every shader also gets SPIR-V for the Vulkan backend.
     const slang: sokol.shdc.Slang = if (sh_def.compute)
         .{ .glsl430 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
     else if (sh_def.three_d)
@@ -561,12 +614,13 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     const has3d = c.profile.has3d();
     // The Vulkan C code of the engine (gpu_timer_vk.c) is compiled and linked: a native build or a
     // linked Linux cross build, not a compile check without the Vulkan headers.
-    const vk_native = c.vulkan and c.link and tos == .linux;
+    const vulkan = c.backend == .vulkan;
+    const vk_native = vulkan and c.link and tos == .linux;
 
     const dep_sokol = eb.dependency("sokol", .{
         .target = target,
         .optimize = optimize,
-        .vulkan = c.vulkan,
+        .vulkan = vulkan,
         .dont_link_system_libs = !c.link,
         .with_sokol_imgui = c.editor,
     });
@@ -582,7 +636,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     const shdc_dep = shdcDependency(sh, dep_sokol);
 
     const options = b.addOptions();
-    options.addOption(bool, "vulkan", c.vulkan);
+    options.addOption(bool, "vulkan", vulkan);
     options.addOption(bool, "vk_native", vk_native);
     options.addOption(bool, "profiler", c.profiler);
     options.addOption(u32, "chunk_kib", sh.chunk_kib);
@@ -653,7 +707,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
         // has timestamp queries and a swapchain readback (gpu_timer_vk.c), which need the Vulkan
         // headers, so cross checks without a sysroot use the stub.
         const linux = tos == .linux;
-        const timer_file = if (linux and c.vulkan and vk_native) "gpu_timer_vk.c" else if (linux and !c.vulkan) "gpu_timer_gl.c" else "gpu_timer_none.c";
+        const timer_file = if (linux and vk_native) "gpu_timer_vk.c" else if (linux and c.backend == .gl) "gpu_timer_gl.c" else "gpu_timer_none.c";
         if (std.mem.eql(u8, timer_file, "gpu_timer_vk.c")) {
             mod.linkSystemLibrary("vulkan", .{});
             mod.addIncludePath(eb.path("src/platform"));

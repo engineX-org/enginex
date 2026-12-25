@@ -2194,8 +2194,8 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
     if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) std.debug.print("gfx: cannot write {s}\n", .{path});
 }
 
-// OpenGL is the default backend on Linux and exists nowhere else; glReadPixels is only linked in those
-// builds. A Vulkan build (-Dbackend=vulkan) links no GL.
+// OpenGL exists on Linux only (-Dbackend=gl); glReadPixels is only linked in those builds. A Vulkan
+// build links no GL.
 const gl_capture = @import("builtin").os.tag == .linux and !build_options.vulkan;
 
 extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
