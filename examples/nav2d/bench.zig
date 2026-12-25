@@ -195,9 +195,8 @@ fn scenario(gpa: std.mem.Allocator, name: []const u8, l: *level.Level, n_pairs: 
 
 pub fn run(gpa: std.mem.Allocator, source: e.scene.Source) !void {
     time.setup();
-    var fresh: level.Fresh = undefined;
-    try fresh.init(source, null);
-    defer fresh.deinit();
+    const fresh = try level.Fresh.create(.{ .gpa = gpa, .source = source });
+    defer fresh.destroy();
     var tm = try level.fromWorld(&fresh.world, gpa);
     defer tm.deinit(gpa);
     try scenario(gpa, "the scene", &tm, 1000, 300);

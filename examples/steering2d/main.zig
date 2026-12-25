@@ -35,136 +35,23 @@ const scene = e.scene;
 const scene_path = "scenes/steering2d.scene";
 const scene_types = .{Look};
 
-var registry: scene.Registry = undefined;
-var prefabs: scene.Prefabs = undefined;
-var loaded: scene.LoadResult = undefined;
-var from_scene = false;
-var threads_arg: ?u32 = null;
-var debug_arg = false;
-var scene_source: e.scene.Source = undefined;
-
-pub var world: ecs.World = undefined;
-var cam: ecs.Entity = undefined;
-var map: e.input.ActionMap(Act) = .{};
-var per_group: u32 = 32;
-pub var ticks: u32 = 0;
-var frames: u32 = 0;
-var shot_path: ?[:0]const u8 = null;
-var shot_frame: u32 = 120;
-
-fn build(scene_bytes: ?[:0]const u8) !void {
-    world = try ecs.World.init(e.fileio.alloc, .{ .threads = threads_arg });
-    errdefer world.deinit();
-    steering.install(&world, .{ .seed = 1, .debug_draw = debug_arg });
-    camera2d.install(&world, .{});
-    cam = world.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
-    from_scene = scene_bytes != null;
-    if (scene_bytes) |bytes| {
-        prefabs = scene.Prefabs.init(e.fileio.alloc, &registry, scene_source);
-        errdefer prefabs.deinit();
-        var diag: scene.Diag = .{};
-        loaded = scene.loadBytes(&world, &prefabs, scene_path, bytes, .{ .diag = &diag }) catch |err| {
-            e.log.err("steering2d: cannot load the scene:\n{s}\n", .{diag.message()});
-            return err;
-        };
-    } else spawnAll();
-}
-
-fn teardown() void {
-    if (from_scene) {
-        loaded.deinit();
-        prefabs.deinit();
-    }
-    world.deinit();
-}
-
-fn spawnAll() void {
-    const rows: u32 = per_group / 2;
-    var i: u32 = 0;
-    while (i < per_group) : (i += 1) {
-        const col: f32 = @floatFromInt(i / rows);
-        const row: f32 = @floatFromInt(i % rows);
-        const y = arena_h * 0.5 + (row - @as(f32, @floatFromInt(rows)) * 0.5) * (radius * 4.0);
-        const x_left = 60 + col * radius * 4.0;
-        const x_right = arena_w - 60 - col * radius * 4.0;
-        const to_right = steering.SteerGoal{ .kind = .arrive, .point = .{ .x = x_right, .y = y }, .slowing_radius = 60, .stopping_distance = 6 };
-        const to_left = steering.SteerGoal{ .kind = .arrive, .point = .{ .x = x_left, .y = y + 3 }, .slowing_radius = 60, .stopping_distance = 6 };
-        const agent: steering.SteerAgent = .{ .radius = radius, .max_speed = 110, .max_acceleration = 500, .time_horizon = 2, .max_neighbors = 16 };
-        _ = world.spawn(.{ Transform2D{ .pos = .{ .x = x_left, .y = y } }, agent, to_right, Look{ .group = 0 } });
-        _ = world.spawn(.{ Transform2D{ .pos = .{ .x = x_right, .y = y + 3 } }, agent, to_left, Look{ .group = 1 } });
-    }
-    var w: u32 = 0;
-    while (w < per_group / 4) : (w += 1) {
-        const f: f32 = @floatFromInt(w);
-        const at = Vec2{ .x = arena_w * 0.5 + (f - 5) * 30, .y = 80 + @as(f32, @floatFromInt((w * 37) % 11)) * 50 };
-        _ = world.spawn(.{
-            Transform2D{ .pos = at },
-            steering.SteerAgent{ .radius = radius * 0.8, .max_speed = 80, .priority = 0.5 },
-            steering.SteerGoal{ .kind = .wander, .wander_turn = 1.5 },
-            Look{ .group = 2 },
-        });
-    }
-    _ = world.spawn(.{
-        Transform2D{ .pos = .{ .x = 30, .y = 30 } },
-        steering.SteerAgent{ .radius = radius * 1.4, .max_speed = 130, .max_acceleration = 500, .priority = 4, .max_neighbors = 16 },
-        steering.SteerGoal{ .kind = .arrive, .point = .{ .x = arena_w - 30, .y = arena_h - 30 }, .slowing_radius = 60, .stopping_distance = 6 },
-        Look{ .group = 3 },
-    });
-}
-
-fn clearAll() void {
-    var it = world.query(.{steering.SteerAgent}).chunks();
-    var doomed: std.ArrayList(ecs.Entity) = .empty;
-    defer doomed.deinit(e.fileio.alloc);
-    while (it.next()) |ch| doomed.appendSlice(e.fileio.alloc, ch.entities()) catch @panic("oom");
-    for (doomed.items) |d| world.destroy(d);
-}
-
-/// One tick of the game; the check runs it too.
-pub fn step(dt: f32) void {
-    map.update();
-    if (map.justPressed(.quit)) e.app.requestQuit(0);
-    if (map.justPressed(.debug)) {
-        const s = world.resource(steering.Steering).?;
-        s.debug_draw = !s.debug_draw;
-    }
-    if (map.justPressed(.restart)) {
-        clearAll();
-        spawnAll();
-    }
-    world.update(dt);
-    ticks += 1;
-}
-
-fn renderWorld() void {
-    frames += 1;
-    const zoom = @min(gfx.view_w / arena_w, gfx.view_h / arena_h) * 0.95;
-    const c2 = world.get(camera2d.Camera2D, cam).?;
-    if (c2.zoom != zoom) {
-        c2.zoom = zoom;
-        world.get(Transform2D, cam).?.pos = .{ .x = arena_w * 0.5, .y = arena_h * 0.5 };
-        camera2d.snap(&world);
-    }
-
-    const cv = gfx.layer("world");
-    cv.rect(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("10172a"));
-    cv.rectOutline(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("2a3552"), 2.0 / zoom);
-    var it = world.query(.{ Transform2D, steering.SteerAgent, Look }).chunks();
-    while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(steering.SteerAgent), ch.slice(Look)) |t, a, l| {
-            cv.circle(t.pos, a.radius, group_colors[@min(l.group, 3)]);
-            const dir = a.rt.out;
-            const len = dir.length();
-            if (len > 1) cv.line(t.pos, t.pos.add(dir.scale(a.radius / len)), m.Color.hex("0b0f1a"), 2.0);
-        }
-    }
-    if (shot_path) |p| {
-        if (frames == shot_frame) gfx.requestScreenshot(p);
-        if (frames == shot_frame + 8) e.app.requestQuit(0);
-    }
-}
-
 pub const Game = struct {
+    registry: scene.Registry,
+    prefabs: scene.Prefabs,
+    loaded: scene.LoadResult,
+    from_scene: bool,
+    threads_arg: ?u32,
+    debug_arg: bool,
+    scene_source: e.scene.Source,
+    world: ecs.World,
+    cam: ecs.Entity,
+    map: e.input.ActionMap(Act),
+    per_group: u32,
+    ticks: u32,
+    frames: u32,
+    shot_path: ?[:0]const u8,
+    shot_frame: u32,
+
     pub const Flags = struct {
         count: u32 = 32,
         debug_draw: bool = false,
@@ -178,37 +65,47 @@ pub const Game = struct {
         cfg.title = "Steering in 2D";
     }
 
-    pub fn init(_: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        per_group = std.math.clamp(flags.count, 4, 120) & ~@as(u32, 1);
-        threads_arg = ctx.flags.workers;
-        shot_path = flags.shot;
-        shot_frame = flags.shot_frame;
-        debug_arg = flags.debug_draw;
-        registry = scene.Registry.init(scene.gameComponents(scene_types));
-        scene_source = ctx.source;
+    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        g.* = .{
+            .registry = scene.Registry.init(scene.gameComponents(scene_types)),
+            .prefabs = undefined,
+            .loaded = undefined,
+            .from_scene = false,
+            .threads_arg = ctx.flags.workers,
+            .debug_arg = flags.debug_draw,
+            .scene_source = ctx.source,
+            .world = undefined,
+            .cam = undefined,
+            .map = .{},
+            .per_group = std.math.clamp(flags.count, 4, 120) & ~@as(u32, 1),
+            .ticks = 0,
+            .frames = 0,
+            .shot_path = flags.shot,
+            .shot_frame = flags.shot_frame,
+        };
         if (ctx.mode == .editor) {
             const bytes = ctx.source.read(ctx.gpa, scene_path) orelse {
                 e.log.err("steering2d: cannot read {s}\n", .{scene_path});
                 std.process.exit(1);
             };
             defer ctx.gpa.free(bytes);
-            try build(bytes);
-        } else try build(null);
-        map.bind(.debug, &.{.{ .key = .D }});
-        map.bind(.restart, &.{.{ .key = .R }});
-        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+            try g.build(bytes);
+        } else try g.build(null);
+        g.map.bind(.debug, &.{.{ .key = .D }});
+        g.map.bind(.restart, &.{.{ .key = .R }});
+        g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
     }
 
-    pub fn deinit(_: *Game) void {
-        teardown();
+    pub fn deinit(g: *Game) void {
+        g.teardown();
     }
 
-    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
-        step(dt);
+    pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
+        g.step(dt);
     }
 
-    pub fn render(_: *Game, _: *e.app.Ctx, _: f32) void {
-        renderWorld();
+    pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
+        g.renderWorld();
     }
 
     pub fn configureEditor(_: *Game, o: *e.editor.Options, _: Flags) void {
@@ -216,19 +113,130 @@ pub const Game = struct {
         o.grid = 20;
     }
 
-    pub fn editorWorld(_: *Game) *ecs.World {
-        return &world;
+    pub fn editorWorld(g: *Game) *ecs.World {
+        return &g.world;
     }
 
-    pub fn editorScene(_: *Game) e.editor.SceneRefs {
-        return .{ .prefabs = &prefabs, .loaded = &loaded };
+    pub fn editorScene(g: *Game) e.editor.SceneRefs {
+        return .{ .prefabs = &g.prefabs, .loaded = &g.loaded };
     }
 
-    pub fn editorReload(_: *Game, bytes: []const u8) void {
+    pub fn editorReload(g: *Game, bytes: []const u8) void {
         const copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
         defer e.fileio.alloc.free(copy);
-        teardown();
-        build(copy) catch @panic("the editor handed over a scene that does not load");
+        g.teardown();
+        g.build(copy) catch @panic("the editor handed over a scene that does not load");
+    }
+
+    fn build(g: *Game, scene_bytes: ?[:0]const u8) !void {
+        g.world = try ecs.World.init(e.fileio.alloc, .{ .threads = g.threads_arg });
+        errdefer g.world.deinit();
+        steering.install(&g.world, .{ .seed = 1, .debug_draw = g.debug_arg });
+        camera2d.install(&g.world, .{});
+        g.cam = g.world.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
+        g.from_scene = scene_bytes != null;
+        if (scene_bytes) |bytes| {
+            g.prefabs = scene.Prefabs.init(e.fileio.alloc, &g.registry, g.scene_source);
+            errdefer g.prefabs.deinit();
+            var diag: scene.Diag = .{};
+            g.loaded = scene.loadBytes(&g.world, &g.prefabs, scene_path, bytes, .{ .diag = &diag }) catch |err| {
+                e.log.err("steering2d: cannot load the scene:\n{s}\n", .{diag.message()});
+                return err;
+            };
+        } else g.spawnAll();
+    }
+
+    fn teardown(g: *Game) void {
+        if (g.from_scene) {
+            g.loaded.deinit();
+            g.prefabs.deinit();
+        }
+        g.world.deinit();
+    }
+
+    fn spawnAll(g: *Game) void {
+        const rows: u32 = g.per_group / 2;
+        var i: u32 = 0;
+        while (i < g.per_group) : (i += 1) {
+            const col: f32 = @floatFromInt(i / rows);
+            const row: f32 = @floatFromInt(i % rows);
+            const y = arena_h * 0.5 + (row - @as(f32, @floatFromInt(rows)) * 0.5) * (radius * 4.0);
+            const x_left = 60 + col * radius * 4.0;
+            const x_right = arena_w - 60 - col * radius * 4.0;
+            const to_right = steering.SteerGoal{ .kind = .arrive, .point = .{ .x = x_right, .y = y }, .slowing_radius = 60, .stopping_distance = 6 };
+            const to_left = steering.SteerGoal{ .kind = .arrive, .point = .{ .x = x_left, .y = y + 3 }, .slowing_radius = 60, .stopping_distance = 6 };
+            const agent: steering.SteerAgent = .{ .radius = radius, .max_speed = 110, .max_acceleration = 500, .time_horizon = 2, .max_neighbors = 16 };
+            _ = g.world.spawn(.{ Transform2D{ .pos = .{ .x = x_left, .y = y } }, agent, to_right, Look{ .group = 0 } });
+            _ = g.world.spawn(.{ Transform2D{ .pos = .{ .x = x_right, .y = y + 3 } }, agent, to_left, Look{ .group = 1 } });
+        }
+        var w: u32 = 0;
+        while (w < g.per_group / 4) : (w += 1) {
+            const f: f32 = @floatFromInt(w);
+            const at = Vec2{ .x = arena_w * 0.5 + (f - 5) * 30, .y = 80 + @as(f32, @floatFromInt((w * 37) % 11)) * 50 };
+            _ = g.world.spawn(.{
+                Transform2D{ .pos = at },
+                steering.SteerAgent{ .radius = radius * 0.8, .max_speed = 80, .priority = 0.5 },
+                steering.SteerGoal{ .kind = .wander, .wander_turn = 1.5 },
+                Look{ .group = 2 },
+            });
+        }
+        _ = g.world.spawn(.{
+            Transform2D{ .pos = .{ .x = 30, .y = 30 } },
+            steering.SteerAgent{ .radius = radius * 1.4, .max_speed = 130, .max_acceleration = 500, .priority = 4, .max_neighbors = 16 },
+            steering.SteerGoal{ .kind = .arrive, .point = .{ .x = arena_w - 30, .y = arena_h - 30 }, .slowing_radius = 60, .stopping_distance = 6 },
+            Look{ .group = 3 },
+        });
+    }
+
+    fn clearAll(g: *Game) void {
+        var it = g.world.query(.{steering.SteerAgent}).chunks();
+        var doomed: std.ArrayList(ecs.Entity) = .empty;
+        defer doomed.deinit(e.fileio.alloc);
+        while (it.next()) |ch| doomed.appendSlice(e.fileio.alloc, ch.entities()) catch @panic("oom");
+        for (doomed.items) |d| g.world.destroy(d);
+    }
+
+    pub fn step(g: *Game, dt: f32) void {
+        g.map.update();
+        if (g.map.justPressed(.quit)) e.app.requestQuit(0);
+        if (g.map.justPressed(.debug)) {
+            const s = g.world.resource(steering.Steering).?;
+            s.debug_draw = !s.debug_draw;
+        }
+        if (g.map.justPressed(.restart)) {
+            g.clearAll();
+            g.spawnAll();
+        }
+        g.world.update(dt);
+        g.ticks += 1;
+    }
+
+    fn renderWorld(g: *Game) void {
+        g.frames += 1;
+        const zoom = @min(gfx.view_w / arena_w, gfx.view_h / arena_h) * 0.95;
+        const c2 = g.world.get(camera2d.Camera2D, g.cam).?;
+        if (c2.zoom != zoom) {
+            c2.zoom = zoom;
+            g.world.get(Transform2D, g.cam).?.pos = .{ .x = arena_w * 0.5, .y = arena_h * 0.5 };
+            camera2d.snap(&g.world);
+        }
+
+        const cv = gfx.layer("world");
+        cv.rect(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("10172a"));
+        cv.rectOutline(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("2a3552"), 2.0 / zoom);
+        var it = g.world.query(.{ Transform2D, steering.SteerAgent, Look }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(steering.SteerAgent), ch.slice(Look)) |t, a, l| {
+                cv.circle(t.pos, a.radius, group_colors[@min(l.group, 3)]);
+                const dir = a.rt.out;
+                const len = dir.length();
+                if (len > 1) cv.line(t.pos, t.pos.add(dir.scale(a.radius / len)), m.Color.hex("0b0f1a"), 2.0);
+            }
+        }
+        if (g.shot_path) |p| {
+            if (g.frames == g.shot_frame) gfx.requestScreenshot(p);
+            if (g.frames == g.shot_frame + 8) e.app.requestQuit(0);
+        }
     }
 };
 

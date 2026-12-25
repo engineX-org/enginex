@@ -12,8 +12,6 @@ const editor_check = @import("editor_check.zig");
 
 const nav2d = e.nav2d;
 
-var editor_nav: editor_check.Check = .{};
-
 const Check = struct {
     pub const Flags = struct {
         check: bool = false,
@@ -30,6 +28,8 @@ const Check = struct {
 
     inner: game.Game,
     checking: bool,
+    state: check.Check,
+    editor_nav: editor_check.Check,
 
     pub const components = game.Game.components;
 
@@ -77,32 +77,32 @@ const Check = struct {
 
     pub fn init(g: *Check, ctx: *e.app.Ctx, flags: Flags) !void {
         g.checking = flags.check;
-        check.expect(flags.expect_state);
+        g.state = .{};
+        g.editor_nav = .{ .source = &g.inner.scene_source };
+        if (flags.editor_nav_shots) |dir| g.editor_nav.dir = dir;
+        g.state.expect(flags.expect_state);
         try game.Game.init(&g.inner, ctx, .{ .door = flags.door });
     }
 
     pub fn tick(g: *Check, ctx: *e.app.Ctx, dt: f32) void {
-        game.step(ctx, dt);
-        if (g.checking) check.tick() else game.drawOverlay();
+        g.inner.step(ctx, dt);
+        if (g.checking) g.state.tick(&g.inner) else g.inner.drawOverlay();
     }
 
     pub fn render(g: *Check, ctx: *e.app.Ctx, alpha: f32) void {
         game.Game.render(&g.inner, ctx, alpha);
     }
 
-    pub fn configureEditor(_: *Check, o: *e.editor.Options, flags: Flags) void {
+    pub fn configureEditor(g: *Check, o: *e.editor.Options, flags: Flags) void {
         if (!flags.editor_nav_check) return;
-        if (flags.editor_nav_shots) |dir| editor_nav.dir = dir;
-        editor_nav.source = &game.scene_source;
-        o.script = editor_nav.hook();
+        o.script = g.editor_nav.hook();
     }
 };
 
 fn bakedFile(source: e.scene.Source, write: bool) u8 {
     const gpa = e.fileio.alloc;
-    var fresh: level.Fresh = undefined;
-    fresh.init(source, null) catch return 1;
-    defer fresh.deinit();
+    const fresh = level.Fresh.create(.{ .gpa = gpa, .source = source }) catch return 1;
+    defer fresh.destroy();
     var mesh = nav2d.bakeLevel(&fresh.world, gpa) catch |err| {
         log.err("nav2d: the scene does not bake: {s}\n", .{@errorName(err)});
         return 1;

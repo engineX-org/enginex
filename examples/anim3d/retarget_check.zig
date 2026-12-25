@@ -19,7 +19,6 @@ const Game = game_mod.Game;
 pub const shot_size = [2]i32{ 1600, 900 };
 
 pub const Mutation = enum { none, own };
-pub var mutation: Mutation = .none;
 
 const library = [_][]const u8{"character_clips.glb"};
 const clip = "Walk_Loop";
@@ -45,6 +44,7 @@ const Sample = struct {
 };
 
 pub const Check = struct {
+    mutation: Mutation = .none,
     t0: u32 = 0,
     failed: bool = false,
     ready: bool = false,
@@ -96,8 +96,8 @@ pub const Check = struct {
         xf.pos = .{ .x = far_x };
         xf.rot = e.math3d.Quat.identity;
         const an = w.get(render3d.Animator3D, g.human).?;
-        if (mutation == .none) an.libraries = &library;
-        an.playLoop(if (mutation == .none) clip else game_mod.human_idle_clip, 0);
+        if (self.mutation == .none) an.libraries = &library;
+        an.playLoop(if (self.mutation == .none) clip else game_mod.human_idle_clip, 0);
         self.a = w.spawn(.{
             e.transform.Transform3D{ .pos = .{ .x = -far_x } },
             e.transform.PrevTransform3D{},
@@ -123,7 +123,7 @@ pub const Check = struct {
         const an_a = w.get(render3d.Animator3D, self.a).?;
         an_a.playLoop(clip, 0);
         const an_b = w.get(render3d.Animator3D, g.human).?;
-        an_b.playLoop(if (mutation == .none) clip else game_mod.human_idle_clip, 0);
+        an_b.playLoop(if (self.mutation == .none) clip else game_mod.human_idle_clip, 0);
     }
 
     fn jointsOf(self: *Check, g: *Game, which: usize, ent: e.ecs.Entity, out: *[effectors.len + 1]Vec3) void {

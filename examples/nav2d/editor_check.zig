@@ -208,9 +208,8 @@ pub const Check = struct {
     }
 
     fn freshBake(self: *Check, text: [:0]const u8) ?[]u8 {
-        var fresh: level.Fresh = undefined;
-        fresh.init(self.source.*, text) catch return null;
-        defer fresh.deinit();
+        const fresh = level.Fresh.create(.{ .gpa = e.fileio.alloc, .source = self.source.*, .text = text }) catch return null;
+        defer fresh.destroy();
         var mesh = nav2d.bakeLevel(&fresh.world, alloc) catch |err| {
             self.fail("a fresh bake of the scene fails with {s}", .{@errorName(err)});
             return null;
