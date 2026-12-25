@@ -2,9 +2,10 @@ const std = @import("std");
 const enginex = @import("enginex");
 
 pub fn build(b: *std.Build) void {
+    const eng = enginex.init(b);
     // Adds the executable and the steps `run` and `test`. Options such as -Deditor=false,
     // -Dbackend=gl and -Dprofiler=false come with it.
-    _ = enginex.addGame(b, .{
+    _ = eng.addGame(.{
         .name = "{{name}}",
         .root_source_file = b.path("src/main.zig"),
         .profile = .@"{{profile}}",

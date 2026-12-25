@@ -16,8 +16,9 @@ const addCheck = build_examples.addCheck;
 /// A step that fails when a 2D engine for Linux, built with `backend` (null: from `-Dbackend`), links
 /// other system libraries than `want` needs: `vulkan` and no `GL` for Vulkan, `GL` and no `vulkan`
 /// for GL.
-fn addBackendLinkCheck(b: *std.Build, t: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, backend: ?game_build.Backend, want: game_build.Backend) *std.Build.Step {
-    const mod = game_build.addEngine(b, b, .{ .target = t, .optimize = optimize, .profile = .@"2d", .backend = backend, .smaa = false });
+fn addBackendLinkCheck(eng: *game_build.Enginex, t: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, backend: ?game_build.Backend, want: game_build.Backend) *std.Build.Step {
+    const b = eng.b;
+    const mod = eng.addEngine(.{ .target = t, .optimize = optimize, .profile = .@"2d", .backend = backend, .smaa = false });
     var vulkan = false;
     var gl = false;
     for (game_build.systemLibs(b, mod)) |name| {
@@ -154,7 +155,7 @@ fn addPathScan(b: *std.Build, scan: *std.Build.Step.Compile, artifact: *std.Buil
 pub const Options = struct {
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    flags: *game_build.Flags,
+    eng: *game_build.Enginex,
     editor: bool,
     offscreen: bool,
     verbosity: log.Level,
@@ -192,7 +193,7 @@ pub const Options = struct {
 pub fn add(b: *std.Build, o: Options) void {
     const target = o.target;
     const optimize = o.optimize;
-    const flags = o.flags;
+    const eng = o.eng;
     const opt_editor = o.editor;
     const opt_offscreen = o.offscreen;
     const opt_verbosity = o.verbosity;
@@ -232,7 +233,7 @@ pub fn add(b: *std.Build, o: Options) void {
     pixel_probe_mod.addIncludePath(b.path("third_party"));
     pixel_probe_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     const pixel_probe = b.addExecutable(.{ .name = "pixel-probe", .root_module = pixel_probe_mod });
-    const scan_cross = optimize != .debug and !(flags.editor orelse false);
+    const scan_cross = optimize != .debug and !(eng.editor orelse false);
 
     // Compile the whole engine, the games and the engine unit tests for other operating systems
     // and CPUs, without running them. Windows links fully with Direct3D 11. Linux stops at objects
@@ -268,13 +269,13 @@ pub fn add(b: *std.Build, o: Options) void {
                     .sheets = ex.sheets,
                 };
                 if (linux) {
-                    const made = game_build.addGameObject(b, b, opts);
+                    const made = eng.addGameObject(opts);
                     const obj = made.obj;
                     check_cross.dependOn(&obj.step);
                     check_cross.dependOn(addGeneratedCheck(b, obj, made.sheet_runs));
                     if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, obj));
                 } else {
-                    const made = game_build.addGame(b, b, opts);
+                    const made = eng.addGame(opts);
                     const win = made.exe;
                     check_cross.dependOn(&win.step);
                     check_cross.dependOn(addGeneratedCheck(b, win, made.sheet_runs));
@@ -286,7 +287,7 @@ pub fn add(b: *std.Build, o: Options) void {
         for ([_]Profile{ .@"2d", .@"3d" }) |profile| {
             const eo: game_build.EngineOptions = .{ .target = t, .optimize = optimize, .profile = profile, .link = !linux, .smaa = profile == .@"3d", .backend = cb.backend };
             const tst = b.addTest(.{
-                .root_module = game_build.addEngine(b, b, eo),
+                .root_module = eng.addEngine(eo),
                 .name = b.fmt("enginex_test_{s}_{s}", .{ @tagName(profile), triple }),
                 .emit_object = linux,
             });
@@ -299,11 +300,11 @@ pub fn add(b: *std.Build, o: Options) void {
     // it; `check-cross` adds the two backends by name.
     const check_backend = b.step("check-backend", "Check that a Linux build links Vulkan by default and GL with -Dbackend=gl");
     const linux_x64 = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "x86_64-linux-gnu" }) catch unreachable);
-    const want_backend = flags.backend orelse game_build.Backend.vulkan;
-    check_backend.dependOn(addBackendLinkCheck(b, linux_x64, optimize, null, want_backend));
+    const want_backend = eng.backend orelse game_build.Backend.vulkan;
+    check_backend.dependOn(addBackendLinkCheck(eng, linux_x64, optimize, null, want_backend));
     check_cross.dependOn(check_backend);
     for ([_]game_build.Backend{ .vulkan, .gl }) |named| {
-        check_cross.dependOn(addBackendLinkCheck(b, linux_x64, optimize, named, named));
+        check_cross.dependOn(addBackendLinkCheck(eng, linux_x64, optimize, named, named));
     }
 
     // The C half of the Linux check: sokol's C sources need the X11, Xi, Xcursor, GL and
@@ -320,7 +321,7 @@ pub fn add(b: *std.Build, o: Options) void {
         .{ .triple = "x86_64-windows-gnu", .vulkan = true },
     };
     for (cross_c_builds) |cc| {
-        if (std.mem.endsWith(u8, cc.triple, "windows-gnu") and flags.backend != .vulkan) continue;
+        if (std.mem.endsWith(u8, cc.triple, "windows-gnu") and eng.backend != .vulkan) continue;
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = cc.triple }) catch unreachable);
         const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .vulkan = cc.vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
         if (opt_editor) dep.artifact("sokol_clib").root_module.addIncludePath(b.dependency("cimgui", .{ .target = t, .optimize = optimize }).path("src-docking"));
@@ -328,7 +329,7 @@ pub fn add(b: *std.Build, o: Options) void {
     }
 
     // The profile=false build must keep compiling.
-    const noprof = addExample(b, examples.courier, target, optimize, .{ .name = "courier_noprofile", .profiler = false });
+    const noprof = addExample(eng, examples.courier, target, optimize, .{ .name = "courier_noprofile", .profiler = false });
     const check_noprofile = b.step("check-noprofile", "Compile the game with -Dprofiler=false");
     check_noprofile.dependOn(&noprof.exe.step);
 
@@ -351,7 +352,7 @@ pub fn add(b: *std.Build, o: Options) void {
     var two_d_opts = engine_opts;
     two_d_opts.profile = .@"2d";
     two_d_opts.smaa = false;
-    const engine_2d = game_build.addEngine(b, b, two_d_opts);
+    const engine_2d = eng.addEngine(two_d_opts);
     const with_3d = game_build.threeDParts(b, engine_mod);
     for ([_][]const u8{ "jolt", "recast", "meshopt", "joltc", "cgltf", "nav_shim", "shd_fsr2_accumulate" }) |want| {
         for (with_3d) |have| {
@@ -387,7 +388,7 @@ pub fn add(b: *std.Build, o: Options) void {
     test_2d.dependOn(&set_cycle_run.step);
     var two_d_smaa_opts = two_d_opts;
     two_d_smaa_opts.smaa = true;
-    const unit_2d_smaa = b.addTest(.{ .root_module = game_build.addEngine(b, b, two_d_smaa_opts), .name = "enginex_test_2d_smaa" });
+    const unit_2d_smaa = b.addTest(.{ .root_module = eng.addEngine(two_d_smaa_opts), .name = "enginex_test_2d_smaa" });
     const run_2d_smaa = b.addRunArtifact(unit_2d_smaa);
     run_2d_smaa.step.dependOn(&run_2d.step);
     test_2d.dependOn(&run_2d_smaa.step);
@@ -478,7 +479,7 @@ pub fn add(b: *std.Build, o: Options) void {
     }
 
     // Bench output must be valid, and a report compared with itself must show no regression.
-    if (flags.profiler) {
+    if (eng.profiler) {
         const test_bench = b.addRunArtifact(exe);
         test_bench.setCwd(b.path("."));
         test_bench.addArgs(&.{ "--headless", "--autopilot=full", "--seed=1", "--bench=zig-out/bench/test.json", "--frames=600", "--warmup=60" });
@@ -1032,19 +1033,19 @@ pub fn add(b: *std.Build, o: Options) void {
 
     const check_release = b.step("check-release-paths", "Build shipping games, scan them for paths of this machine and run copies of them from another folder");
     release: {
-        if (target.query.isNative() and target.result.os.tag == .linux and target.result.abi.isGnu() and !flags.sysroot) {
+        if (target.query.isNative() and target.result.os.tag == .linux and target.result.abi.isGnu() and !eng.sysroot) {
             check_release.dependOn(&b.addFail("check-release-paths on Linux needs a sysroot: without one the games link natively and keep the loader and RUNPATH of the build shell. Build the sysroot with `nix build .#linux-sysroot-<arch>` and pass -Dlinux-sysroot=<dir>, with PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<dir>/lib/pkgconfig:<dir>/share/pkgconfig (see `nix run .#check-linux`).").step);
             break :release;
         }
         const release_games = [_]Example{ examples.courier, examples.hero3d };
         for (release_games) |ex| {
             const name = b.fmt("{s}_release", .{ex.name});
-            const g = addExample(b, ex, target, .ReleaseSafe, .{ .name = name, .shipping = true });
+            const g = addExample(eng, ex, target, .ReleaseSafe, .{ .name = name, .shipping = true });
             const scan = addPathScan(b, path_scan, g.exe);
             check_release.dependOn(scan);
             if (std.mem.eql(u8, ex.name, "courier")) {
                 // The autopilot is a check: the game above has none, so the run uses the shipping build of `check_main.zig`.
-                const check_game = addCheck(b, ex, target, .ReleaseSafe, .{ .name = b.fmt("{s}_check", .{name}), .shipping = true });
+                const check_game = addCheck(eng, ex, target, .ReleaseSafe, .{ .name = b.fmt("{s}_check", .{name}), .shipping = true });
                 const checked_scan = addPathScan(b, path_scan, check_game.exe);
                 check_release.dependOn(checked_scan);
                 const run = b.addSystemCommand(&.{"sh"});
@@ -1072,9 +1073,9 @@ pub fn add(b: *std.Build, o: Options) void {
                 .sheets = examples.courier.sheets,
             };
             if (t.result.os.tag == .linux) {
-                check_release.dependOn(addPathScan(b, path_scan, game_build.addGameObject(b, b, opts).obj));
+                check_release.dependOn(addPathScan(b, path_scan, eng.addGameObject(opts).obj));
             } else {
-                check_release.dependOn(addPathScan(b, path_scan, game_build.addGame(b, b, opts).exe));
+                check_release.dependOn(addPathScan(b, path_scan, eng.addGame(opts).exe));
             }
         }
         const init_games = b.addSystemCommand(&.{"sh"});
