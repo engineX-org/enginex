@@ -3,6 +3,7 @@
 //! and a double-sided quad. Each case is shot with the light's shadows on and off from above the cube's shadow.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const game = @import("game.zig");
 
 const gfx = e.gfx;
@@ -106,7 +107,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("hero3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -128,12 +129,12 @@ pub const Check = struct {
         for (&acne, 0..) |*a, k| {
             const first = 6 + 2 * k;
             a.* = acnePixels(imgs[first], imgs[first + 1]);
-            std.debug.print("hero3d: shadow bias: acne pixels, {s}: {d}\n", .{ phases[first].name[0 .. phases[first].name.len - 3], a.* });
+            log.debug("hero3d: shadow bias: acne pixels, {s}: {d}\n", .{ phases[first].name[0 .. phases[first].name.len - 3], a.* });
         }
         for (acne[0..4]) |a| if (a > acne_limit) self.fail("shadow acne on a grazing floor: {d} pixels, at most {d}", .{ a, acne_limit });
         if (acne[5] > acne[4] + acne_limit) self.fail("the back face of a double-sided quad has {d} acne pixels, the front face {d}", .{ acne[5], acne[4] });
         self.atlas();
-        if (!self.failed) std.debug.print("hero3d: shadow bias check ok\n", .{});
+        if (!self.failed) log.debug("hero3d: shadow bias check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -143,7 +144,7 @@ pub const Check = struct {
             const m = s.vp[i].m;
             const width = 2.0 / @sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
             const want = width / @as(f32, @floatFromInt(self.sun_atlas / 2));
-            std.debug.print("hero3d: shadow bias: cascade {d}: texel {d:.5} m, the {d} texel tile of the atlas makes it {d:.5} m\n", .{ i, s.texel[i], self.sun_atlas / 2, want });
+            log.debug("hero3d: shadow bias: cascade {d}: texel {d:.5} m, the {d} texel tile of the atlas makes it {d:.5} m\n", .{ i, s.texel[i], self.sun_atlas / 2, want });
             if (@abs(s.texel[i] - want) > want * 0.01) self.fail("cascade {d} thinks a texel is {d:.5} m, a {d} texel tile makes it {d:.5} m", .{ i, s.texel[i], self.sun_atlas / 2, want });
         }
     }
@@ -161,7 +162,7 @@ pub const Check = struct {
             }
         }
         const beyond = ratio(on, off, vp, origin.add(Vec3.v(0, 0, -(strip + 0.08))));
-        std.debug.print("hero3d: shadow bias: {s} contact: the lit gap at the foot of the cube is {d:.1} cm (limit {d:.1}), lit {d:.2} of its unshadowed level 8 cm past the shadow\n", .{ what, gap * 100, limit * 100, beyond });
+        log.debug("hero3d: shadow bias: {s} contact: the lit gap at the foot of the cube is {d:.1} cm (limit {d:.1}), lit {d:.2} of its unshadowed level 8 cm past the shadow\n", .{ what, gap * 100, limit * 100, beyond });
         if (!(gap < limit)) self.fail("{s} contact gap {d:.1} cm, limit {d:.1} cm", .{ what, gap * 100, limit * 100 });
         if (beyond < 0.9) self.fail("{s}: the floor past the shadow is not lit (ratio {d:.2})", .{ what, beyond });
     }

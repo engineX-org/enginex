@@ -17,6 +17,7 @@
 //!   bound from one frame to the next.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
@@ -79,7 +80,7 @@ const Shot = struct {
 
     fn load(path: [:0]const u8) ?Shot {
         const img = gfx.readImageFile(path) orelse {
-            std.debug.print("lights2d: FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
+            log.err("lights2d: FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
             return null;
         };
         return .{ .img = img, .kx = @as(f32, @floatFromInt(img.w)) / gfx.view_w, .ky = @as(f32, @floatFromInt(img.h)) / gfx.view_h };
@@ -130,13 +131,13 @@ const Report = struct {
 
     fn near(r: *Report, what: []const u8, got: f32, want: f32, t: f32) void {
         const ok = @abs(got - want) <= t;
-        std.debug.print("lights2d: {s} {s}: {d:.3} (wanted {d:.3} +- {d:.3})\n", .{ if (ok) "ok  " else "FAIL", what, got, want, t });
+        log.result(ok, "lights2d: {s} {s}: {d:.3} (wanted {d:.3} +- {d:.3})\n", .{ if (ok) "ok  " else "FAIL", what, got, want, t });
         if (!ok) r.failed = true;
     }
 
     fn range(r: *Report, what: []const u8, got: f32, lo: f32, hi: f32) void {
         const ok = got >= lo and got <= hi;
-        std.debug.print("lights2d: {s} {s}: {d:.3} (wanted {d:.3} to {d:.3})\n", .{ if (ok) "ok  " else "FAIL", what, got, lo, hi });
+        log.result(ok, "lights2d: {s} {s}: {d:.3} (wanted {d:.3} to {d:.3})\n", .{ if (ok) "ok  " else "FAIL", what, got, lo, hi });
         if (!ok) r.failed = true;
     }
 };
@@ -240,7 +241,7 @@ fn evaluate() u8 {
             r.range("shadow: hard edge, width from 90 % to 10 % (px)", w, 0, 3);
             r.range("shadow: hard edge, position (px)", mid, -2.5, 2.5);
         } else {
-            std.debug.print("lights2d: FAIL shadow: no edge found on the line\n", .{});
+            log.err("lights2d: FAIL shadow: no edge found on the line\n", .{});
             r.failed = true;
         }
     } else r.failed = true;
@@ -260,7 +261,7 @@ fn evaluate() u8 {
                 r.near(std.fmt.bufPrint(&nm, "soft: penumbra of a light of size {d} (px)", .{c[1]}) catch "soft", w, want, want * 0.25 + 1.5);
                 r.range("soft: edge position (px)", mid, -3, 3);
             } else {
-                std.debug.print("lights2d: FAIL soft: no edge found for size {d}\n", .{c[1]});
+                log.err("lights2d: FAIL soft: no edge found for size {d}\n", .{c[1]});
                 r.failed = true;
             }
         } else r.failed = true;
@@ -283,7 +284,7 @@ fn evaluate() u8 {
                 r.near(std.fmt.bufPrint(&nm, "directional: penumbra of {d} degrees (px)", .{c[1]}) catch "dir", w, want, want * 0.25 + 1.5);
                 r.range("directional: edge position (px)", mid, -3, 3);
             } else {
-                std.debug.print("lights2d: FAIL directional: no edge found for {d} degrees\n", .{c[1]});
+                log.err("lights2d: FAIL directional: no edge found for {d} degrees\n", .{c[1]});
                 r.failed = true;
             }
         } else r.failed = true;
@@ -345,21 +346,21 @@ fn evaluate() u8 {
         var n_steps: usize = 0;
         var b0: [96]u8 = undefined;
         var prev = gfx.readImageFile(seriesPath(&b0, 2)) orelse {
-            std.debug.print("lights2d: FAIL cannot read the series\n", .{});
+            log.err("lights2d: FAIL cannot read the series\n", .{});
             return 1;
         };
         const first = gfx.readImageFile(seriesPath(&b0, 2)) orelse return 1;
         defer first.deinit();
-        std.debug.print("lights2d: block steps between frames:", .{});
+        log.debug("lights2d: block steps between frames:", .{});
         for (3..series_n) |i| {
             var b: [96]u8 = undefined;
             const cur = gfx.readImageFile(seriesPath(&b, i)) orelse {
                 prev.deinit();
-                std.debug.print("\nlights2d: FAIL cannot read frame {d} of the series\n", .{i});
+                log.err("\nlights2d: FAIL cannot read frame {d} of the series\n", .{i});
                 return 1;
             };
             const d = blockStep(prev, cur, kx);
-            std.debug.print(" {d:.1}", .{d});
+            log.debug(" {d:.1}", .{d});
             steps[n_steps] = d;
             n_steps += 1;
             if (d > worst) {
@@ -371,20 +372,20 @@ fn evaluate() u8 {
             prev = cur;
         }
         prev.deinit();
-        std.debug.print("\n", .{});
+        log.debug("\n", .{});
         r.range("series: the largest change of a 16 x 16 block between two frames (levels)", worst, 0, max_block_step);
         std.mem.sort(f32, steps[0..n_steps], {}, std.sort.asc(f32));
         const median = steps[n_steps / 2];
         r.range("series: the largest step over the median step (a flicker is a spike)", worst, 0, median * 2 + 1);
         r.range("series: the picture does move over the series (levels, first to last)", moved, 3, 255);
-        std.debug.print("lights2d: the largest block step is between frames {d} and {d}\n", .{ worst_at - 1, worst_at });
+        log.debug("lights2d: the largest block step is between frames {d} and {d}\n", .{ worst_at - 1, worst_at });
     }
 
     if (r.failed) {
-        std.debug.print("lights2d: check FAILED\n", .{});
+        log.err("lights2d: check FAILED\n", .{});
         return 1;
     }
-    std.debug.print("lights2d: check passed\n", .{});
+    log.debug("lights2d: check passed\n", .{});
     return 0;
 }
 

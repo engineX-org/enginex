@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const world_mod = @import("world.zig");
 const common = @import("../common.zig");
 
@@ -20,7 +21,7 @@ const Failure = struct {
 
     fn expect(f: *Failure, cond: bool, comptime fmt: []const u8, args: anytype) void {
         if (cond) return;
-        std.debug.print("checks3d: attach check FAIL: " ++ fmt ++ "\n", args);
+        log.err("checks3d: attach check FAIL: " ++ fmt ++ "\n", args);
         f.ok = false;
     }
 };
@@ -229,13 +230,15 @@ fn unknownJoint(gpa: std.mem.Allocator, f: *Failure) !void {
     }
     const att = sim.world.get(render3d.JointAttachment, a.prop).?;
     f.expect(att.rt.state == .unknown_joint, "an unknown joint gave state {s}", .{@tagName(att.rt.state)});
+    const said = e.report.last(sim.world) orelse "";
+    f.expect(std.mem.indexOf(u8, said, "'Elbow'") != null, "an unknown joint was not reported: {s}", .{said});
     f.expect(propPos(sim, a).sub(sim.world.get(tr.GlobalTransform3D, a.body).?.pos).length() < 1e-5, "an unknown joint left the entity away from the target's origin", .{});
 }
 
 pub fn run(gpa: std.mem.Allocator) u8 {
     var f: Failure = .{};
     const result = runAll(gpa, &f) catch |err| {
-        std.debug.print("checks3d: attach check FAIL: {s}\n", .{@errorName(err)});
+        log.err("checks3d: attach check FAIL: {s}\n", .{@errorName(err)});
         return 1;
     };
     _ = result;
@@ -258,7 +261,7 @@ fn runAll(gpa: std.mem.Allocator, f: *Failure) !void {
             far = try runScenario(gpa, wk, .{}, d, false, f, "lod defaults far");
             f.expect(far.worst_lod < tol_lod, "lod defaults at {d} m: {d:.6} m from the skin", .{ d, far.worst_lod });
             for (&rate_sum, far.rates) |*x, r| x.* += r;
-            if (k == 0) std.debug.print("checks3d: attach: at {d} m rates 1/2/4/8: {d}/{d}/{d}/{d}, {e:.2} m from the skin\n", .{ d, far.rates[0], far.rates[1], far.rates[2], far.rates[3], far.worst_lod });
+            if (k == 0) log.debug("checks3d: attach: at {d} m rates 1/2/4/8: {d}/{d}/{d}/{d}, {e:.2} m from the skin\n", .{ d, far.rates[0], far.rates[1], far.rates[2], far.rates[3], far.worst_lod });
         }
         f.expect(rate_sum[1] > 20 and rate_sum[2] > 20 and rate_sum[3] > 20, "the actor was not evaluated at rates 2, 4 and 8 (frames at each: {any})", .{rate_sum});
         const budget = try runScenario(gpa, wk, .{ .budget = 1 }, 70, false, f, "budget");
@@ -267,11 +270,11 @@ fn runAll(gpa: std.mem.Allocator, f: *Failure) !void {
         f.expect(pinned.worst_lod < tol_full and pinned.rates[0] > 250, "pinned far actor: {d:.6} m from the skin, rates {any}", .{ pinned.worst_lod, pinned.rates });
         hashes[k] = far.hash ^ near.hash ^ full.hash;
         if (k == 0) {
-            std.debug.print("checks3d: attach: lod off {e:.2} m from the CPU joint; defaults near {e:.2} m, far {e:.2} m from the skin (rates 1/2/4/8: {d}/{d}/{d}/{d}); budget {e:.2} m; pinned {e:.2} m\n", .{ full.worst_full, near.worst_lod, far.worst_lod, far.rates[0], far.rates[1], far.rates[2], far.rates[3], budget.worst_lod, pinned.worst_lod });
+            log.debug("checks3d: attach: lod off {e:.2} m from the CPU joint; defaults near {e:.2} m, far {e:.2} m from the skin (rates 1/2/4/8: {d}/{d}/{d}/{d}); budget {e:.2} m; pinned {e:.2} m\n", .{ full.worst_full, near.worst_lod, far.worst_lod, far.rates[0], far.rates[1], far.rates[2], far.rates[3], budget.worst_lod, pinned.worst_lod });
         }
     }
     f.expect(hashes[0] == hashes[1] and hashes[1] == hashes[2], "the attachment's transforms differ between 0, 2 and all workers", .{});
     const hid = try hiddenScenario(gpa, f);
     try unknownJoint(gpa, f);
-    if (f.ok) std.debug.print("checks3d: attach check passed: the prop follows the joint within {e:.0} m (lod off) and {e:.0} m (rate LOD, budget, pin, hidden and back; snap {e:.2} m, drift while hidden {e:.2} m), equal for 0, 2 and all workers, children follow, an unknown joint stays at the origin\n", .{ tol_full, tol_lod, hid.worst_snap, hid.worst_hidden_drift });
+    if (f.ok) log.debug("checks3d: attach check passed: the prop follows the joint within {e:.0} m (lod off) and {e:.0} m (rate LOD, budget, pin, hidden and back; snap {e:.2} m, drift while hidden {e:.2} m), equal for 0, 2 and all workers, children follow, an unknown joint stays at the origin\n", .{ tol_full, tol_lod, hid.worst_snap, hid.worst_hidden_drift });
 }

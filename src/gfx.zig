@@ -11,6 +11,7 @@
 //!     world.rect(.{ ... }, Color.white);
 //!     try gfx.setUniform("post.vignette", 0.5);  // "<pass name>.<field>"
 const std = @import("std");
+const log = @import("log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const sapp = sokol.app;
@@ -380,7 +381,7 @@ pub const Canvas = struct {
         const n = indices.len / 3 * 3;
         if (n == 0 or verts.len == 0) return;
         for (indices[0..n]) |i| if (i >= verts.len) {
-            std.debug.print("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, verts.len });
+            log.err("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, verts.len });
             return;
         };
         cv.beginMesh(tex, wrap);
@@ -404,7 +405,7 @@ pub const Canvas = struct {
         const n = indices.len / 3 * 3;
         if (n == 0 or verts.len == 0) return;
         for (indices[0..n]) |i| if (i >= verts.len) {
-            std.debug.print("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, verts.len });
+            log.err("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, verts.len });
             return;
         };
         const k = normalTurn(cv.xf);
@@ -781,7 +782,7 @@ pub fn texture(rel: []const u8) *Texture {
         var comp: c_int = 0;
         const px = c.stbi_load_from_memory(data.ptr, @intCast(data.len), &w, &h, &comp, 4);
         if (px == null) {
-            std.debug.print("gfx: cannot decode {s}\n", .{rel});
+            log.err("gfx: cannot decode {s}\n", .{rel});
             t.* = white_tex;
         } else {
             defer c.stbi_image_free(px);
@@ -789,7 +790,7 @@ pub fn texture(rel: []const u8) *Texture {
             t.* = textureFromPixels(w, h, px[0..n], .RGBA8);
         }
     } else {
-        std.debug.print("gfx: missing {s}\n", .{rel});
+        log.err("gfx: missing {s}\n", .{rel});
         t.* = white_tex;
     }
     const key = alloc.dupe(u8, rel) catch @panic("oom");
@@ -1050,7 +1051,7 @@ pub fn ensureMaterial(name: []const u8) ?u16 {
     if (registry.find(name)) |i| return i;
     var d: rg.schema.Diag = .{};
     h.ensureMaterial(name, &d) catch {
-        std.debug.print("gfx: material '{s}': {s}", .{ name, d.message() });
+        log.err("gfx: material '{s}': {s}", .{ name, d.message() });
         return null;
     };
     return registry.find(name);
@@ -1520,7 +1521,7 @@ pub var hot_reload = @import("builtin").mode == .debug;
 fn loadGraph(src: GraphSource) bool {
     var d: rg.schema.Diag = .{};
     host = rg.host.Host.init(alloc, &registry, src, &.{Rect.r(0, 0, 1, 1)}, &d) catch |err| {
-        std.debug.print("gfx: cannot load the render graph ({s}):\n{s}", .{ @errorName(err), d.message() });
+        log.err("gfx: cannot load the render graph ({s}):\n{s}", .{ @errorName(err), d.message() });
         return false;
     };
     return true;
@@ -1529,7 +1530,7 @@ fn loadGraph(src: GraphSource) bool {
 /// Loads and checks the graph without a GPU (headless runs). Returns false after printing why not.
 pub fn initHeadless(src: GraphSource) bool {
     if (!loadGraph(src)) return false;
-    if (host) |*h| for (h.plan.warnings) |wmsg| std.debug.print("gfx: warning: {s}\n", .{wmsg});
+    if (host) |*h| for (h.plan.warnings) |wmsg| log.warn("gfx: warning: {s}\n", .{wmsg});
     return true;
 }
 
@@ -1574,7 +1575,7 @@ pub fn layerFor(name: []const u8, output: u8) *Canvas {
     return tryLayer(name, output) orelse {
         for (warned_layers.items) |w| if (std.mem.eql(u8, w, name)) return &sink;
         warned_layers.append(alloc, alloc.dupe(u8, name) catch @panic("oom")) catch @panic("oom");
-        std.debug.print("gfx: the render graph has no layer '{s}'; draws to it are dropped\n", .{name});
+        log.warn("gfx: the render graph has no layer '{s}'; draws to it are dropped\n", .{name});
         return &sink;
     };
 }
@@ -1784,17 +1785,17 @@ pub fn createOffscreenDevice(w: i32, h: i32) bool {
     const defaults: sg.EnvironmentDefaults = .{ .color_format = .BGRA8, .depth_format = .DEPTH, .sample_count = 1 };
     if (comptime build_options.vk_native) {
         if (offscreen_vk.offscreen_vk_create(w, h, &offscreen_vk.info) != 1) {
-            std.debug.print("gfx: no Vulkan 1.3 device with descriptor buffers for an offscreen run\n", .{});
+            log.err("gfx: no Vulkan 1.3 device with descriptor buffers for an offscreen run\n", .{});
             return false;
         }
         const i = offscreen_vk.info;
         off_env = .{ .defaults = defaults, .vulkan = .{ .instance = i.instance, .physical_device = i.physical_device, .device = i.device, .queue = i.queue, .queue_family_index = i.queue_family_index } };
-        std.debug.print("gfx: offscreen Vulkan device {s}\n", .{std.mem.sliceTo(&i.device_name, 0)});
+        log.info("gfx: offscreen Vulkan device {s}\n", .{std.mem.sliceTo(&i.device_name, 0)});
         return true;
     }
     if (comptime offscreenSupported()) {
         const dev = MTLCreateSystemDefaultDevice() orelse {
-            std.debug.print("gfx: no Metal device for an offscreen run\n", .{});
+            log.err("gfx: no Metal device for an offscreen run\n", .{});
             return false;
         };
         off_env = .{ .defaults = defaults, .metal = .{ .device = dev } };
@@ -1845,7 +1846,7 @@ pub fn init(src: GraphSource) void {
     origin_top_left = sg.queryFeatures().origin_top_left;
     max_samples = queryMaxSamples();
     if (!sg.queryFeatures().compute or sg.queryLimits().max_storage_image_bindings_per_stage < 4) {
-        std.debug.print("gfx: this graphics device has no compute shaders with four storage images per stage, which the engine needs\n", .{});
+        log.err("gfx: this graphics device has no compute shaders with four storage images per stage, which the engine needs\n", .{});
         std.process.exit(1);
     }
     pl.max_samples = max_samples;
@@ -1922,7 +1923,7 @@ fn detectSoftwareRenderer() void {
     for ([_][]const u8{ "llvmpipe", "softpipe", "swrast", "software rasterizer" }) |soft| {
         if (std.ascii.findIgnoreCase(renderer_buf[0..n], soft) != null) {
             software_renderer = renderer_buf[0..n];
-            std.debug.print("gfx: warning: OpenGL renders in software ({s}), not on the graphics card\n", .{renderer_buf[0..n]});
+            log.warn("gfx: warning: OpenGL renders in software ({s}), not on the graphics card\n", .{renderer_buf[0..n]});
             return;
         }
     }
@@ -2006,7 +2007,7 @@ fn activate() void {
     }
     if (rt_steps.len > 0) alloc.free(rt_steps);
     const plan = &h.plan;
-    for (plan.warnings) |wmsg| std.debug.print("gfx: warning: {s}\n", .{wmsg});
+    for (plan.warnings) |wmsg| log.warn("gfx: warning: {s}\n", .{wmsg});
     rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
     render3d_render.beginPrepare();
     lights2d.soft_used = false;
@@ -2075,7 +2076,7 @@ pub fn setOutputs(viewports: []const Rect) void {
         if (v.pos.x != o.pos.x or v.pos.y != o.pos.y or v.size.x != o.size.x or v.size.y != o.size.y) same = false;
     };
     if (same) return;
-    if (!h.setOutputs(viewports)) std.debug.print("gfx: cannot compile the render graph for {d} outputs:\n{s}", .{ viewports.len, h.diag.message() });
+    if (!h.setOutputs(viewports)) log.err("gfx: cannot compile the render graph for {d} outputs:\n{s}", .{ viewports.len, h.diag.message() });
 }
 
 pub fn setOutputView(output: u8, v: OutputView) void {
@@ -2160,7 +2161,7 @@ fn ensureShotDepth(w: i32, h: i32) sg.View {
 pub fn captureNow(path: []const u8) void {
     if (is_vk) return; // read back after the frame is submitted instead
     // The editor calls this inside the window's pass: the image is the window, not the game view.
-    if (gl_capture and sg.queryBackend() == .GLCORE) captureGlSized(path, sapp.width(), sapp.height()) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+    if (gl_capture and sg.queryBackend() == .GLCORE) captureGlSized(path, sapp.width(), sapp.height()) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
 }
 pub var post_frame: ?*const fn (ctx: ?*anyopaque, shot: ShotTarget) void = null;
 pub var post_ctx: ?*anyopaque = null;
@@ -2254,7 +2255,7 @@ pub fn setFixedSize(w: i32, h: i32) void {
     }
     if (editor_mode) return;
     if (!is_metal) {
-        std.debug.print("gfx: a fixed frame size needs Metal, drawing at the size of the window\n", .{});
+        log.warn("gfx: a fixed frame size needs Metal, drawing at the size of the window\n", .{});
         return;
     }
     fixed_size = .{ w, h };
@@ -2272,11 +2273,11 @@ var shot_count: usize = 0;
 pub fn requestScreenshot(path: []const u8) void {
     if (headless) return;
     if (path.len == 0 or path.len >= shot_paths[0].len) {
-        std.debug.print("gfx: screenshot path is empty or too long\n", .{});
+        log.err("gfx: screenshot path is empty or too long\n", .{});
         return;
     }
     if (shot_count == shot_slots) {
-        std.debug.print("gfx: screenshot queue full, dropping {s}\n", .{path});
+        log.warn("gfx: screenshot queue full, dropping {s}\n", .{path});
         return;
     }
     const slot = (shot_head + shot_count) % shot_slots;
@@ -2331,7 +2332,7 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
     const z = std.fmt.bufPrintSentinel(&pb, "{s}", .{path}, 0) catch return;
     fileio.makeParentDirs(path);
     c.stbi_flip_vertically_on_write(@intFromBool(flip));
-    if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) std.debug.print("gfx: cannot write {s}\n", .{path});
+    if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) log.err("gfx: cannot write {s}\n", .{path});
 }
 
 // OpenGL exists on Linux only (-Dbackend=gl); glReadPixels is only linked in those builds. A Vulkan
@@ -2392,7 +2393,7 @@ fn readbackVulkan(path: []const u8) void {
     defer alloc.free(px);
     const bgra: c_int = @intFromBool(sw.color_format == .BGRA8);
     if (gpu_vk_read_swapchain_rgba8(sc.render_image, sc.render_finished_semaphore, w, h, bgra, px.ptr) != 1) {
-        std.debug.print("gfx: screenshot readback failed\n", .{});
+        log.err("gfx: screenshot readback failed\n", .{});
         return;
     }
     writePng(path, px, w, h, false);
@@ -2411,7 +2412,7 @@ fn readbackMetal(path: []const u8, bgra: bool) void {
     const px = alloc.alloc(u8, n) catch return;
     defer alloc.free(px);
     if (gpu_read_texture_rgba8(sg.mtlCommandQueue(), tex, rt_shot.w, rt_shot.h, px.ptr) != 1) {
-        std.debug.print("gfx: screenshot readback failed\n", .{});
+        log.err("gfx: screenshot readback failed\n", .{});
         return;
     }
     if (bgra) {
@@ -2440,8 +2441,8 @@ pub fn beginFrame() void {
             if (comptime editor_build) hot.poll(now_ms);
             switch (h.poll(now_ms)) {
                 .unchanged => {},
-                .reloaded => std.debug.print("gfx: reloaded {s}\n", .{h.source.path orelse h.source.name}),
-                .rejected => std.debug.print("gfx: render graph reload failed, keeping the old graph:\n{s}\n", .{h.diag.message()}),
+                .reloaded => log.info("gfx: reloaded {s}\n", .{h.source.path orelse h.source.name}),
+                .rejected => log.err("gfx: render graph reload failed, keeping the old graph:\n{s}\n", .{h.diag.message()}),
             }
         }
         for (canvases[0 .. h.plan.layers.len * pl.max_outputs]) |*cv| cv.reset();
@@ -2480,7 +2481,7 @@ fn growIbuf(need: usize) void {
     const nb = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .write_transient = true }, .size = want * @sizeOf(u32) });
     if (sg.queryBufferState(nb) != .VALID) {
         sg.destroyBuffer(nb);
-        std.debug.print("gfx: cannot grow the index buffer to {d} indices\n", .{want});
+        log.err("gfx: cannot grow the index buffer to {d} indices\n", .{want});
         return;
     }
     sg.destroyBuffer(ibuf);
@@ -2497,13 +2498,13 @@ fn growVbuf(need: usize) void {
     const nb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = want * @sizeOf(Vertex) });
     if (sg.queryBufferState(nb) != .VALID) {
         sg.destroyBuffer(nb);
-        std.debug.print("gfx: cannot grow the vertex buffer to {d} vertices\n", .{want});
+        log.err("gfx: cannot grow the vertex buffer to {d} vertices\n", .{want});
         return;
     }
     sg.destroyBuffer(vbuf);
     vbuf = nb;
     vbuf_cap = want;
-    std.debug.print("gfx: vertex buffer grown to {d} vertices ({d} MiB)\n", .{ want, want * @sizeOf(Vertex) >> 20 });
+    log.info("gfx: vertex buffer grown to {d} vertices ({d} MiB)\n", .{ want, want * @sizeOf(Vertex) >> 20 });
 }
 
 /// Whether canvases leave out the draws that miss the view of the output that draws them. On by
@@ -3262,7 +3263,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
     if (ps.last) {
         if (!g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
         if (shot != null and !is_metal and !is_vk) {
-            if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(shot.?) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+            if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(shot.?) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
         }
         prof.drawOverlay(fb_w, fb_h);
     }
@@ -3468,12 +3469,12 @@ pub fn endFrame() void {
     }
     if (frame_verts.items.len > vbuf_cap) growVbuf(frame_verts.items.len);
     if (frame_verts.items.len > vbuf_cap) {
-        std.debug.print("gfx: vertex overflow ({d} > {d})\n", .{ frame_verts.items.len, vbuf_cap });
+        log.err("gfx: vertex overflow ({d} > {d})\n", .{ frame_verts.items.len, vbuf_cap });
         frame_verts.shrinkRetainingCapacity(vbuf_cap);
     }
     if (frame_indices.items.len > ibuf_cap) growIbuf(frame_indices.items.len);
     if (frame_indices.items.len > ibuf_cap) {
-        std.debug.print("gfx: index overflow ({d} > {d})\n", .{ frame_indices.items.len, ibuf_cap });
+        log.err("gfx: index overflow ({d} > {d})\n", .{ frame_indices.items.len, ibuf_cap });
         frame_indices.shrinkRetainingCapacity(ibuf_cap);
     }
     if (frame_indices.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_indices.items.ptr, .size = frame_indices.items.len * @sizeOf(u32) } }, .dst = .{ .buffer = ibuf }, .size = frame_indices.items.len * @sizeOf(u32) });

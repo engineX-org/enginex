@@ -15,6 +15,7 @@
 //!   orbit camera has not quite stopped easing in the first frame of each series).
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -108,7 +109,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -135,12 +136,12 @@ pub const Check = struct {
 
         var res: [3]Shimmer = undefined;
         for (0..3) |s| res[s] = shimmer(&shots[s], &rois);
-        std.debug.print("checks3d: roughness check: floor, sparkles (pixels that jump {d} levels between two frames): off {d:.5}, on {d:.5}, amount 0 {d:.5} of the pixels\n", .{ pop_levels, res[0].pops, res[1].pops, res[2].pops });
-        std.debug.print("checks3d: roughness check: floor, largest change of a 16 x 16 block between two frames, mean of the pairs (largest of all): off {d:.3} ({d:.3}), on {d:.3} ({d:.3}), amount 0 {d:.3} ({d:.3}) levels\n", .{ res[0].block, res[0].block_max, res[1].block, res[1].block_max, res[2].block, res[2].block_max });
-        std.debug.print("checks3d: roughness check: floor, mean change of a pixel between two frames (not asserted): off {d:.3}, on {d:.3}, amount 0 {d:.3} levels\n", .{ res[0].mean, res[1].mean, res[2].mean });
+        log.debug("checks3d: roughness check: floor, sparkles (pixels that jump {d} levels between two frames): off {d:.5}, on {d:.5}, amount 0 {d:.5} of the pixels\n", .{ pop_levels, res[0].pops, res[1].pops, res[2].pops });
+        log.debug("checks3d: roughness check: floor, largest change of a 16 x 16 block between two frames, mean of the pairs (largest of all): off {d:.3} ({d:.3}), on {d:.3} ({d:.3}), amount 0 {d:.3} ({d:.3}) levels\n", .{ res[0].block, res[0].block_max, res[1].block, res[1].block_max, res[2].block, res[2].block_max });
+        log.debug("checks3d: roughness check: floor, mean change of a pixel between two frames (not asserted): off {d:.3}, on {d:.3}, amount 0 {d:.3} levels\n", .{ res[0].mean, res[1].mean, res[2].mean });
         const pop_drop = res[0].pops / @max(res[1].pops, 1e-6);
         const block_drop = res[0].block / @max(res[1].block, 1e-6);
-        std.debug.print("checks3d: roughness check: the limiter cuts the sparkles by {d:.1}x and the largest block step by {d:.2}x; wanted at least {d:.0}x and {d:.1}x\n", .{ pop_drop, block_drop, min_pop_drop, min_block_drop });
+        log.debug("checks3d: roughness check: the limiter cuts the sparkles by {d:.1}x and the largest block step by {d:.2}x; wanted at least {d:.0}x and {d:.1}x\n", .{ pop_drop, block_drop, min_pop_drop, min_block_drop });
         if (res[0].pops < min_pops_off) self.fail("only {d:.5} of the floor's pixels sparkle without the limiter: the check measures nothing", .{res[0].pops});
         if (pop_drop < min_pop_drop) self.fail("the sparkles fell {d:.1}x, wanted at least {d:.0}x", .{ pop_drop, min_pop_drop });
         if (block_drop < min_block_drop) self.fail("the largest block step fell {d:.2}x, wanted at least {d:.1}x", .{ block_drop, min_block_drop });
@@ -150,12 +151,12 @@ pub const Check = struct {
         const floor_diff = (meanAbs(shots[0][0], shots[1][0], rois[0]) + meanAbs(shots[0][0], shots[1][0], rois[1])) * 0.5;
         const plate_zero = meanAbs(shots[0][0], shots[2][0], plate);
         const floor_zero = (meanAbs(shots[0][0], shots[2][0], rois[0]) + meanAbs(shots[0][0], shots[2][0], rois[1])) * 0.5;
-        std.debug.print("checks3d: roughness check: limiter on against off in the same view: plate {d:.3} levels, floor {d:.3}; at amount 0: plate {d:.4}, floor {d:.4}\n", .{ plate_diff, floor_diff, plate_zero, floor_zero });
+        log.debug("checks3d: roughness check: limiter on against off in the same view: plate {d:.3} levels, floor {d:.3}; at amount 0: plate {d:.4}, floor {d:.4}\n", .{ plate_diff, floor_diff, plate_zero, floor_zero });
         if (plate_diff > max_plate_diff) self.fail("the flat plate changes by {d:.3} levels with the limiter on, wanted at most {d:.2}: it blurs where the normal does not vary", .{ plate_diff, max_plate_diff });
         if (floor_diff < min_floor_diff) self.fail("the floor changes by only {d:.3} levels with the limiter on, wanted at least {d:.1}", .{ floor_diff, min_floor_diff });
         if (plate_zero > max_zero_diff or floor_zero > max_zero_diff) self.fail("amount 0 changes the picture (plate {d:.4}, floor {d:.4} levels, wanted at most {d})", .{ plate_zero, floor_zero, max_zero_diff });
 
-        if (!self.failed) std.debug.print("checks3d: roughness check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: roughness check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

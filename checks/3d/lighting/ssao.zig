@@ -14,6 +14,7 @@
 //!   with the occlusion on and off, and what the occlusion adds to it.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -183,7 +184,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -209,7 +210,7 @@ pub const Check = struct {
         for ([_][2]usize{ .{ 3, h - 3 }, .{ w - 3, h - 3 }, .{ w / 2, h - 3 }, .{ 1, h * 3 / 4 }, .{ w - 2, h * 3 / 4 } }) |p| {
             floor_min = @min(floor_min, a_ao.px[(p[1] * w + p[0]) * 4]);
         }
-        std.debug.print("checks3d: ssao check: debug view: the sky reads {d} and the open floor at the border of the picture {d} (255 is occlusion 1)\n", .{ sky_min, floor_min });
+        log.debug("checks3d: ssao check: debug view: the sky reads {d} and the open floor at the border of the picture {d} (255 is occlusion 1)\n", .{ sky_min, floor_min });
         if (sky_min != 255) self.fail("the occlusion view shows {d} in the sky, wanted 255: something is still applied to it (tonemap, vignette, sky)", .{sky_min});
         if (floor_min < 253) self.fail("the occlusion view shows {d} on the open floor at the border of the picture, wanted 253 or more", .{floor_min});
 
@@ -224,12 +225,12 @@ pub const Check = struct {
                 ratio[pi] = (1 - mean[pi]) / @max(1 - r.ref[pi], 1e-3);
             }
             const open = r.hi == 0;
-            std.debug.print("checks3d: ssao check: {s}: occlusion {d:.3} (reference {d:.3}) at pitch {d:.2}, {d:.3} ({d:.3}) at pitch {d:.2}", .{ r.name, mean[0], r.ref[0], pitches[0], mean[1], r.ref[1], pitches[1] });
+            log.debug("checks3d: ssao check: {s}: occlusion {d:.3} (reference {d:.3}) at pitch {d:.2}, {d:.3} ({d:.3}) at pitch {d:.2}", .{ r.name, mean[0], r.ref[0], pitches[0], mean[1], r.ref[1], pitches[1] });
             if (open) {
-                std.debug.print("\n", .{});
+                log.debug("\n", .{});
                 for (mean, 0..) |mv, pi| if (mv < open_min) self.fail("{s} is {d:.3} bright in the occlusion view at pitch {d:.2}, wanted at least {d:.3}: a flat surface occludes itself", .{ r.name, mv, pitches[pi], open_min });
             } else {
-                std.debug.print(", darkening {d:.2}x and {d:.2}x of the reference\n", .{ ratio[0], ratio[1] });
+                log.debug(", darkening {d:.2}x and {d:.2}x of the reference\n", .{ ratio[0], ratio[1] });
                 for (ratio, 0..) |rv, pi| if (rv < r.lo or rv > r.hi) self.fail("{s} darkens {d:.2}x what the reference does at pitch {d:.2}, wanted {d:.2} to {d:.2}", .{ r.name, rv, pitches[pi], r.lo, r.hi });
             }
         }
@@ -240,21 +241,21 @@ pub const Check = struct {
         const off_a = lumaMean(imgs[@backingInt(Shot.a_off)].?, self.vps[@backingInt(Shot.a_off)], open_floor);
         const on_b = lumaMean(imgs[@backingInt(Shot.b_on)].?, self.vps[@backingInt(Shot.b_on)], open_floor);
         const off_b = lumaMean(imgs[@backingInt(Shot.b_off)].?, self.vps[@backingInt(Shot.b_off)], open_floor);
-        std.debug.print("checks3d: ssao check: an open floor is {d:.2} levels bright with the occlusion on and {d:.2} off at pitch {d:.2}, {d:.2} and {d:.2} at pitch {d:.2}\n", .{ on_a, off_a, pitches[0], on_b, off_b, pitches[1] });
+        log.debug("checks3d: ssao check: an open floor is {d:.2} levels bright with the occlusion on and {d:.2} off at pitch {d:.2}, {d:.2} and {d:.2} at pitch {d:.2}\n", .{ on_a, off_a, pitches[0], on_b, off_b, pitches[1] });
         if (@abs(on_a - off_a) > open_levels or @abs(on_b - off_b) > open_levels) self.fail("the occlusion changes the open floor by {d:.2} and {d:.2} levels, wanted at most {d:.2}", .{ @abs(on_a - off_a), @abs(on_b - off_b), open_levels });
         const dark_a = lumaMean(imgs[@backingInt(Shot.a_on)].?, self.vps[@backingInt(Shot.a_on)], regions[4].patches);
         const dark_off = lumaMean(imgs[@backingInt(Shot.a_off)].?, self.vps[@backingInt(Shot.a_off)], regions[4].patches);
-        std.debug.print("checks3d: ssao check: the floor beside the 1 m box is {d:.1} levels bright with the occlusion on, {d:.1} off\n", .{ dark_a, dark_off });
+        log.debug("checks3d: ssao check: the floor beside the 1 m box is {d:.1} levels bright with the occlusion on, {d:.1} off\n", .{ dark_a, dark_off });
         if (dark_a > dark_off - 3) self.fail("the occlusion does not darken the floor at the foot of the box: {d:.1} on, {d:.1} off", .{ dark_a, dark_off });
 
         // Moving: the largest change of a block between two frames.
         const steps = blockSteps(true) orelse return self.unreadable();
         const steps_off = blockSteps(false) orelse return self.unreadable();
         const diff = blockStepsDiff() orelse return self.unreadable();
-        std.debug.print("checks3d: ssao check: moving camera ({d:.3} rad a frame): the largest change of a 16 x 16 block between two frames is {d:.2} levels with the occlusion on, {d:.2} off, and {d:.2} for what it adds\n", .{ dyaw, steps, steps_off, diff });
+        log.debug("checks3d: ssao check: moving camera ({d:.3} rad a frame): the largest change of a 16 x 16 block between two frames is {d:.2} levels with the occlusion on, {d:.2} off, and {d:.2} for what it adds\n", .{ dyaw, steps, steps_off, diff });
         if (diff > max_block_step) self.fail("the occlusion adds a change of {d:.2} levels to a 16 x 16 block between two frames of a slow camera move, wanted at most {d:.2}", .{ diff, max_block_step });
 
-        if (!self.failed) std.debug.print("checks3d: ssao check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: ssao check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

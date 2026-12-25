@@ -14,6 +14,7 @@
 //! the rectangle the mesh keeps.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
@@ -49,7 +50,7 @@ const Report = struct {
     failed: bool = false,
 
     fn is(r: *Report, what: []const u8, ok: bool, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("mesh2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
+        log.result(ok, "mesh2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
         if (!ok) r.failed = true;
     }
 };
@@ -128,7 +129,7 @@ fn pair(r: *Report, first: Scene, second: Scene, bands: bool, same_triangles: bo
     const strict = same_triangles or wholeScale(a);
     const equal = if (same_triangles) d.px == 0 else if (strict) d.max <= 1 and d.px * 100_000 <= pixels else d.max <= 16 and d.px * 500 <= pixels;
     r.is(name, equal and d.ink * 20 > pixels, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ d.px, pixels, d.max, @as(f64, @floatFromInt(d.ink)) * 100.0 / @as(f64, @floatFromInt(pixels)) });
-    if (bands and d.px != 0) std.debug.print("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
+    if (bands and d.px != 0) log.debug("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
 }
 
 fn measure(r: *Report, img: *const scenes.Img, max_fraction: f64) void {
@@ -157,6 +158,6 @@ fn evaluate() u8 {
     // rectangle cut along its other diagonal alike.
     pairNear(&r, .odd_quad, .odd_trim, 0.002);
     pairNear(&r, .odd_quad, .odd_grid, 0.005);
-    std.debug.print("mesh2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
+    log.result(!(r.failed), "mesh2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
     return if (r.failed) 1 else 0;
 }

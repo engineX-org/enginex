@@ -9,6 +9,7 @@
 //! rendered frame (an exit code ends the run), and `hook(self)` for the editor script of an editor entry.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const manifest = @import("manifest.zig");
 const modules = @import("modules.zig");
 
@@ -55,6 +56,12 @@ fn hasRun(c: manifest.Check, run: []const u8) bool {
     return false;
 }
 
+fn expectsFail(f: Game.Flags) bool {
+    const c = entry(f.check orelse return false) orelse return false;
+    for (c.runs) |r| if (std.mem.eql(u8, r.name, runOf(f))) return r.fails;
+    return false;
+}
+
 fn msaaOf(f: Game.Flags) bool {
     const c = entry(f.check orelse return true) orelse return true;
     return c.msaa;
@@ -77,20 +84,20 @@ fn unsupported(f: Game.Flags) ?[]const u8 {
 fn addFeatures(f: Game.Flags) !void {
     for (featuresOf(f)) |name| {
         const feature = std.meta.stringToEnum(e.gfx.QualityFeature, name) orelse {
-            std.debug.print("checks3d: the manifest names a feature {s} that addToGraph does not know\n", .{name});
+            log.err("checks3d: the manifest names a feature {s} that addToGraph does not know\n", .{name});
             return error.UnknownFeature;
         };
         e.gfx.addToGraph(feature) catch |err| {
-            std.debug.print("checks3d: addToGraph({s}): {s}\n", .{ name, @errorName(err) });
+            log.err("checks3d: addToGraph({s}): {s}\n", .{ name, @errorName(err) });
             return err;
         };
         if (std.meta.stringToEnum(e.gfx.Stage, name)) |stage| e.gfx.setStage(stage, true) catch |err| {
-            std.debug.print("checks3d: setStage({s}): {s}\n", .{ name, @errorName(err) });
+            log.err("checks3d: setStage({s}): {s}\n", .{ name, @errorName(err) });
             return err;
         };
     }
     if (!msaaOf(f)) e.gfx.setAntialiasing(.none) catch |err| {
-        std.debug.print("checks3d: setAntialiasing(.none): {s}\n", .{@errorName(err)});
+        log.err("checks3d: setAntialiasing(.none): {s}\n", .{@errorName(err)});
         return err;
     };
 }
@@ -153,9 +160,9 @@ fn editorScript(name: []const u8, run: []const u8, shots: ?[]const u8) ?e.editor
 }
 
 fn listChecks() void {
-    std.debug.print("checks3d: --check=<name>, one of:", .{});
-    for (checks) |c| std.debug.print(" {s}", .{c.name});
-    std.debug.print("\n", .{});
+    log.err("checks3d: --check=<name>, one of:", .{});
+    for (checks) |c| log.err(" {s}", .{c.name});
+    log.err("\n", .{});
 }
 
 pub const Game = struct {
@@ -173,6 +180,7 @@ pub const Game = struct {
     frames: u32,
 
     pub fn install(ctx: *e.app.Ctx, f: Flags) !void {
+        log.expect_fail = expectsFail(f);
         if (f.check) |name| prepare(name, runOf(f));
         const w = ctx.world;
         e.transform.install3D(w);
@@ -183,7 +191,7 @@ pub const Game = struct {
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, f: Flags) !void {
         if (unsupported(f)) |why| {
-            std.debug.print("checks3d: skipped {s}: {s}\n", .{ f.check.?, why });
+            log.info("checks3d: skipped {s}: {s}\n", .{ f.check.?, why });
             g.* = .{ .stepper = null, .ticks = 0, .frames = 0 };
             ctx.quit(0);
             return;
@@ -203,17 +211,17 @@ pub const Game = struct {
             return 2;
         };
         const c = entry(name) orelse {
-            std.debug.print("checks3d: no check named {s}\n", .{name});
+            log.err("checks3d: no check named {s}\n", .{name});
             listChecks();
             return 2;
         };
         if (!hasRun(c, runOf(f))) {
-            std.debug.print("checks3d: {s} has no run named {s}\n", .{ name, runOf(f) });
+            log.err("checks3d: {s} has no run named {s}\n", .{ name, runOf(f) });
             return 2;
         }
         if (c.bench == .cpu) return runBench(name, ctx, f);
         if (ctx.mode == .headless) {
-            std.debug.print("checks3d: --check={s} needs a window or an offscreen target\n", .{name});
+            log.err("checks3d: --check={s} needs a window or an offscreen target\n", .{name});
             return 2;
         }
         return null;
@@ -248,7 +256,7 @@ pub const Game = struct {
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         g.frames += 1;
         if (g.frames == 1 and g.stepper != null) if (e.gfx.softwareRenderer()) |name| {
-            std.debug.print("checks3d: FAIL OpenGL renders in software ({s}): the pictures say nothing about the graphics card\n", .{name});
+            log.err("checks3d: FAIL OpenGL renders in software ({s}): the pictures say nothing about the graphics card\n", .{name});
             ctx.quit(1);
             return;
         };

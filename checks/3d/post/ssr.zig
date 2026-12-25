@@ -16,6 +16,7 @@
 //! - Cuts: with TAA the reflection is there too, and the first frame after a camera cut equals the settled one.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -218,7 +219,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -260,7 +261,7 @@ pub const Check = struct {
         defer jag_half.deinit();
         const rms = silhouetteRms(self.vp, jag);
         const rms_half = silhouetteRms(self.vp, jag_half);
-        std.debug.print("checks3d: ssr check: jaggedness: the left silhouette of a pillar's reflection deviates from a straight line by {d:.3} px RMS over {d} rows at full size, {d:.3} px over {d} rows at half size\n", .{ rms.rms, rms.rows, rms_half.rms, rms_half.rows });
+        log.debug("checks3d: ssr check: jaggedness: the left silhouette of a pillar's reflection deviates from a straight line by {d:.3} px RMS over {d} rows at full size, {d:.3} px over {d} rows at half size\n", .{ rms.rms, rms.rows, rms_half.rms, rms_half.rows });
         if (rms.rows < 60 or rms_half.rows < 60) self.fail("the pillar's reflection has only {d} and {d} rows to measure, wanted 60", .{ rms.rows, rms_half.rows });
         if (rms.rms > max_jag) self.fail("the silhouette of a reflection is jagged: {d:.3} px RMS from a straight line, wanted at most {d:.2}", .{ rms.rms, max_jag });
         if (rms_half.rms > max_jag_half) self.fail("the silhouette of a half size reflection is jagged: {d:.3} px RMS from a straight line, wanted at most {d:.2}", .{ rms_half.rms, max_jag_half });
@@ -271,7 +272,7 @@ pub const Check = struct {
         // Off: byte for byte what the graph without the stage draws.
         const same_env = std.mem.eql(u8, off.px, ref.px);
         const same_stage = std.mem.eql(u8, stage_off.px, ref.px);
-        std.debug.print("checks3d: ssr check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
+        log.debug("checks3d: ssr check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
         if (!same_env) self.fail("with the stage switched off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(off, ref)});
         if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(stage_off, ref)});
 
@@ -282,21 +283,21 @@ pub const Check = struct {
         const side_off = rgbAround(off, self.aside_px, 6);
         const shift = tint(img_on) - tint(img_off);
         const shift_side = tint(side_on) - tint(side_off);
-        std.debug.print("checks3d: ssr check: position: floor at the cube's image {d:.0}/{d:.0}/{d:.0} with, {d:.0}/{d:.0}/{d:.0} without (red minus blue {d:.0} levels more); beside it {d:.0}/{d:.0}/{d:.0} and {d:.0}/{d:.0}/{d:.0} ({d:.0} more)\n", .{ img_on[0], img_on[1], img_on[2], img_off[0], img_off[1], img_off[2], shift, side_on[0], side_on[1], side_on[2], side_off[0], side_off[1], side_off[2], shift_side });
+        log.debug("checks3d: ssr check: position: floor at the cube's image {d:.0}/{d:.0}/{d:.0} with, {d:.0}/{d:.0}/{d:.0} without (red minus blue {d:.0} levels more); beside it {d:.0}/{d:.0}/{d:.0} and {d:.0}/{d:.0}/{d:.0} ({d:.0} more)\n", .{ img_on[0], img_on[1], img_on[2], img_off[0], img_off[1], img_off[2], shift, side_on[0], side_on[1], side_on[2], side_off[0], side_off[1], side_off[2], shift_side });
         if (shift < 30) self.fail("the floor at the cube's image turned only {d:.0} levels more orange (red minus blue), wanted 30", .{shift});
         if (@abs(shift_side) > 4) self.fail("the floor beside the cube's image changed by {d:.0} levels of orange (red minus blue), wanted at most 4", .{shift_side});
 
         // Rough floor: the picture without reflections.
         const rough_diff = meanAbsIn(rough_on, rough_off, floor);
         const rough_max = maxAbsIn(rough_on, rough_off, floor);
-        std.debug.print("checks3d: ssr check: rough floor: reflections on and off differ by {d:.4} levels on average, {d} at most\n", .{ rough_diff, rough_max });
+        log.debug("checks3d: ssr check: rough floor: reflections on and off differ by {d:.4} levels on average, {d} at most\n", .{ rough_diff, rough_max });
         if (rough_diff > 0.05 or rough_max > 2) self.fail("a floor above the roughness cutoff changes by {d:.4} levels on average and {d} at most with the reflections on", .{ rough_diff, rough_max });
 
         // Cube out of the picture: the floor of the environment alone.
         const away_diff = meanAbsIn(nocube_on, nocube_off, floor);
         const away_dark = maxDarkerIn(nocube_on, nocube_off, floor);
         const away_low = minLumaRatioIn(nocube_on, nocube_off, floor);
-        std.debug.print("checks3d: ssr check: cube out of view: reflections on and off differ by {d:.4} levels on average, no pixel darker by more than {d}, none under {d:.2} of its brightness\n", .{ away_diff, away_dark, away_low });
+        log.debug("checks3d: ssr check: cube out of view: reflections on and off differ by {d:.4} levels on average, no pixel darker by more than {d}, none under {d:.2} of its brightness\n", .{ away_diff, away_dark, away_low });
         if (away_diff > 0.1) self.fail("with nothing to reflect the floor changes by {d:.4} levels on average", .{away_diff});
         if (away_dark > 3 or away_low < 0.97) self.fail("with nothing to reflect a pixel of the floor is {d} levels darker (to {d:.2} of its brightness) than without reflections", .{ away_dark, away_low });
 
@@ -305,7 +306,7 @@ pub const Check = struct {
         const edge_low = minLumaRatioIn(edge_on, edge_off, floor);
         const edge_side = rgbAround(edge_on, self.edge_px, 10);
         const edge_base = rgbAround(edge_off, self.edge_px, 10);
-        std.debug.print("checks3d: ssr check: cube at the edge: the floor in its image {d:.0}/{d:.0}/{d:.0} with, {d:.0}/{d:.0}/{d:.0} without; differ by {d:.4} levels on average, no pixel under {d:.2} of its brightness without\n", .{ edge_side[0], edge_side[1], edge_side[2], edge_base[0], edge_base[1], edge_base[2], edge_diff, edge_low });
+        log.debug("checks3d: ssr check: cube at the edge: the floor in its image {d:.0}/{d:.0}/{d:.0} with, {d:.0}/{d:.0}/{d:.0} without; differ by {d:.4} levels on average, no pixel under {d:.2} of its brightness without\n", .{ edge_side[0], edge_side[1], edge_side[2], edge_base[0], edge_base[1], edge_base[2], edge_diff, edge_low });
         if (tint(edge_side) - tint(edge_base) < 8) self.fail("the cube at the edge of the picture does not show in the floor ({d:.0} levels of orange)", .{tint(edge_side) - tint(edge_base)});
         if (edge_low < 0.4) self.fail("with the cube at the edge a pixel of the floor is {d:.2} of its brightness without reflections", .{edge_low});
 
@@ -314,7 +315,7 @@ pub const Check = struct {
         const lum_off = meanLumaIn(same_off, floor);
         const spot_on = lumaAround(same_on, self.image_px, 20);
         const spot_off = lumaAround(same_off, self.image_px, 20);
-        std.debug.print("checks3d: ssr check: energy: the floor is {d:.2} bright with the reflections and {d:.2} without ({d:.3}x); in the cube's image {d:.2} and {d:.2} ({d:.3}x)\n", .{ lum_on, lum_off, lum_on / @max(lum_off, 1e-3), spot_on, spot_off, spot_on / @max(spot_off, 1e-3) });
+        log.debug("checks3d: ssr check: energy: the floor is {d:.2} bright with the reflections and {d:.2} without ({d:.3}x); in the cube's image {d:.2} and {d:.2} ({d:.3}x)\n", .{ lum_on, lum_off, lum_on / @max(lum_off, 1e-3), spot_on, spot_off, spot_on / @max(spot_off, 1e-3) });
         if (lum_on > 1.04 * lum_off or lum_on < 0.96 * lum_off) self.fail("the floor is {d:.2} bright with reflections and {d:.2} without, wanted within 4%", .{ lum_on, lum_off });
         if (spot_on > 1.03 * spot_off or spot_on < 0.97 * spot_off) self.fail("the floor in the cube's image is {d:.2} bright with reflections and {d:.2} without, wanted between 0.97x and 1.03x: the white cube has the colour of the sky it stands against, and a reflection that adds to the environment's would be brighter", .{ spot_on, spot_off });
 
@@ -322,7 +323,7 @@ pub const Check = struct {
         const noise_msaa = still(false, true) orelse return self.unreadable();
         const noise_taa_on = still(true, true) orelse return self.unreadable();
         const noise_taa_off = still(true, false) orelse return self.unreadable();
-        std.debug.print("checks3d: ssr check: still camera: change from frame to frame {d:.4} levels without TAA; with TAA {d:.4} with the reflections, {d:.4} without\n", .{ noise_msaa, noise_taa_on, noise_taa_off });
+        log.debug("checks3d: ssr check: still camera: change from frame to frame {d:.4} levels without TAA; with TAA {d:.4} with the reflections, {d:.4} without\n", .{ noise_msaa, noise_taa_on, noise_taa_off });
         if (noise_msaa > 0.01) self.fail("a still picture without TAA changes by {d:.4} levels from one frame to the next", .{noise_msaa});
         if (noise_taa_on > noise_taa_off + 0.25) self.fail("with TAA the reflections add {d:.4} levels of frame to frame change over the {d:.4} without them, wanted at most 0.25", .{ noise_taa_on - noise_taa_off, noise_taa_off });
 
@@ -337,13 +338,13 @@ pub const Check = struct {
         defer settled.deinit();
         const was = tint(rgbAround(before, self.image_px, 6));
         const base = tint(rgbAround(nocube_taa, self.image_px, 6));
-        std.debug.print("checks3d: ssr check: with TAA: orange (red minus blue) in the cube's image {d:.0} with the cube, {d:.0} without\n", .{ was, base });
+        log.debug("checks3d: ssr check: with TAA: orange (red minus blue) in the cube's image {d:.0} with the cube, {d:.0} without\n", .{ was, base });
         if (was < base + 30) self.fail("with TAA the cube's image shows only {d:.0} levels of orange over the floor's {d:.0}", .{ was, base });
         const cut_diff = meanAbsIn(cut, settled, floor);
-        std.debug.print("checks3d: ssr check: the first frame after a camera cut differs from the settled one by {d:.3} levels\n", .{cut_diff});
+        log.debug("checks3d: ssr check: the first frame after a camera cut differs from the settled one by {d:.3} levels\n", .{cut_diff});
         if (cut_diff > 3) self.fail("the first frame after a camera cut differs from the settled one by {d:.3} levels: the history was not dropped", .{cut_diff});
 
-        if (!self.failed) std.debug.print("checks3d: ssr check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: ssr check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

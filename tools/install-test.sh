@@ -42,4 +42,4 @@ if grep -qi 'jolt\|recast\|fsr2\|meshopt' build.log; then
     echo "install: the build of the game touched a 3D library" >&2
     exit 1
 fi
-echo "install: only enginex is installed, init pins the release, the game builds and runs"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "install: only enginex is installed, init pins the release, the game builds and runs"; fi

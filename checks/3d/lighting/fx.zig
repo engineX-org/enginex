@@ -6,6 +6,7 @@
 //! block, inside the fog's start distance, does not.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -46,7 +47,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -74,16 +75,16 @@ pub const Check = struct {
             crease_ratio = @min(crease_ratio, luma(mean(ao, at)) / luma(mean(base, at)));
         }
         const open_ratio = luma(mean(ao, open_at)) / luma(mean(base, open_at));
-        std.debug.print("checks3d: fx check: occlusion keeps {d:.2} of the light at the foot of the wall and {d:.2} on open floor\n", .{ crease_ratio, open_ratio });
+        log.debug("checks3d: fx check: occlusion keeps {d:.2} of the light at the foot of the wall and {d:.2} on open floor\n", .{ crease_ratio, open_ratio });
         if (!(crease_ratio < 0.8)) self.fail("the foot of the wall is not darker with occlusion on (ratio {d:.2})", .{crease_ratio});
         if (!(open_ratio > 0.97)) self.fail("open floor changed with occlusion on (ratio {d:.2})", .{open_ratio});
 
         const far_shift = chroma(mean(fog, far_at)) - chroma(mean(base, far_at));
         const near_shift = chroma(mean(fog, near_at)) - chroma(mean(base, near_at));
-        std.debug.print("checks3d: fx check: fog moves the far block {d:.2} towards orange and the near block {d:.2}\n", .{ far_shift, near_shift });
+        log.debug("checks3d: fx check: fog moves the far block {d:.2} towards orange and the near block {d:.2}\n", .{ far_shift, near_shift });
         if (!(far_shift > 0.1)) self.fail("the far block did not take the fog colour (shift {d:.2})", .{far_shift});
         if (!(@abs(near_shift) < 0.02)) self.fail("the near block changed with fog on (shift {d:.2})", .{near_shift});
-        if (!self.failed) std.debug.print("checks3d: fx check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: fx check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

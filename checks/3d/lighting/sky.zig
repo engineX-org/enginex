@@ -22,6 +22,7 @@
 //! about 1 %.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -116,7 +117,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -134,7 +135,7 @@ pub const Check = struct {
         for (lights) |l| self.compare(l.name, l.shot, .{ lin_l.r * l.k, lin_l.g * l.k, lin_l.b * l.k });
         self.compare("gradient floor", .grad_floor, gradientIrradiance(.{ 0, 1, 0 }));
         self.compareAt("gradient wall", .grad_wall, self.vp_wall, Vec3.v(0, 2, -19.9), gradientIrradiance(.{ 0, 0, 1 }));
-        if (!self.failed) std.debug.print("checks3d: sky check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: sky check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -150,7 +151,7 @@ pub const Check = struct {
         defer img.deinit();
         const at = pixelOf(vp, point, img);
         const got = radiance(img, at);
-        std.debug.print("checks3d: sky check: {s}: floor radiance {d:.3} {d:.3} {d:.3}, wanted {d:.3} {d:.3} {d:.3} (ratio {d:.3} {d:.3} {d:.3})\n", .{
+        log.debug("checks3d: sky check: {s}: floor radiance {d:.3} {d:.3} {d:.3}, wanted {d:.3} {d:.3} {d:.3} (ratio {d:.3} {d:.3} {d:.3})\n", .{
             what,             got[0],           got[1],  got[2],
             want[0],          want[1],          want[2], got[0] / want[0],
             got[1] / want[1], got[2] / want[2],

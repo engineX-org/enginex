@@ -44,4 +44,4 @@ grep -q 'SMAA is not in this build: rebuild to use it' old.log || fail "the buil
 has_smaa_package || fail "adding an smaa pass to a graph did not fetch the smaa package"
 ./zig-out/bin/"$name" --headless --frames=5 >new.log 2>&1 || fail "the rebuilt game failed: $(cat new.log)"
 if grep -q 'SMAA is not in this build' new.log; then fail "the rebuilt game still warns that SMAA is missing"; fi
-echo "smaa-detect: ok"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "smaa-detect: ok"; fi

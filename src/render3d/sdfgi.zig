@@ -48,6 +48,7 @@
 //! Every volume is a 2D image of its slices side by side, as in
 //! `volfog.zig`, because sokol's Vulkan backend rejects 3D storage image views.
 const std = @import("std");
+const log = @import("../log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const m3 = @import("../math3d.zig");
@@ -686,7 +687,7 @@ fn gatherTriangles(s: *Set, statics: []const Static, region: Aabb, look: LookFn)
                     if (s.tri_data.items.len - first >= max_tris) {
                         if (!s.warned_tris) {
                             s.warned_tris = true;
-                            std.debug.print("sdfgi: more than {d} triangles in the cells to fill, the rest are left out\n", .{max_tris});
+                            log.warn("sdfgi: more than {d} triangles in the cells to fill, the rest are left out\n", .{max_tris});
                         }
                         return @intCast(s.tri_data.items.len - first);
                     }

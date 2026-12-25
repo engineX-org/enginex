@@ -14,6 +14,7 @@
 //! 2D canvas would say less than the trace does.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 
 const ecs = e.ecs;
 const p3 = e.physics3d;
@@ -232,7 +233,7 @@ fn runDemo(args: []const [:0]const u8) !void {
     build(&w, &s);
 
     say("physics3d demo: {d} ticks of 1/60 s", .{ticks});
-    std.debug.print("physics3d demo: {d} Jolt thread(s)\n", .{w.resource(p3.Physics3D).?.workers});
+    log.info("physics3d demo: {d} Jolt thread(s)\n", .{w.resource(p3.Physics3D).?.workers});
     var hash = std.hash.Wyhash.init(0);
     var i: u32 = 0;
     var stopped_since: ?u32 = null;

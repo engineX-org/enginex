@@ -2,6 +2,7 @@
 //! `zig-out/nav2d_editor`, or to the folder `--editor-nav-shots=<dir>` names, and writes no file git tracks.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const level = @import("level.zig");
 
 const ecs = e.ecs;
@@ -38,7 +39,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("nav2d: editor nav check FAIL: " ++ fmt ++ "\n", args);
+        log.err("nav2d: editor nav check FAIL: " ++ fmt ++ "\n", args);
         self.ok = false;
     }
 
@@ -191,7 +192,7 @@ pub const Check = struct {
             if (std.mem.indexOf(u8, row.message(), want) != null) return;
         }
         self.fail("the Inspector does not say \"{s}\" under NavMesh2D; it says:", .{want});
-        for (notes.all()) |*row| std.debug.print("    {s}\n", .{row.message()});
+        for (notes.all()) |*row| log.debug("    {s}\n", .{row.message()});
     }
 
     fn sameAsCommitted(self: *Check, baked: []const u8) void {
@@ -305,22 +306,22 @@ pub const Check = struct {
         if (self.first_bake) |b| alloc.free(b);
         const unreadable = "nav2d: editor nav check FAIL: cannot read the shots in {s} (a screenshot needs Metal, or a GL build)\n";
         const mesh = self.compare(self.scene_rect, "editor_nav2d_scene_off.png", "editor_nav2d_scene_mesh.png") orelse {
-            std.debug.print(unreadable, .{self.dir});
+            log.err(unreadable, .{self.dir});
             return 1;
         };
         const path = self.compare(self.scene_rect, "editor_nav2d_scene_no_path.png", "editor_nav2d_scene_path.png") orelse {
-            std.debug.print(unreadable, .{self.dir});
+            log.err(unreadable, .{self.dir});
             return 1;
         };
         const in_game = self.compare(self.game_rect, "editor_nav2d_game_off.png", "editor_nav2d_game.png") orelse {
-            std.debug.print(unreadable, .{self.dir});
+            log.err(unreadable, .{self.dir});
             return 1;
         };
-        std.debug.print("nav2d: editor nav check: the mesh changed {d} pixels of the Scene view ({d} in its colour), the path {d} ({d} in its colour), both changed {d} of the Game view\n", .{ mesh.changed, mesh.mesh, path.changed, path.path, in_game.changed });
+        log.debug("nav2d: editor nav check: the mesh changed {d} pixels of the Scene view ({d} in its colour), the path {d} ({d} in its colour), both changed {d} of the Game view\n", .{ mesh.changed, mesh.mesh, path.changed, path.path, in_game.changed });
         if (mesh.mesh < 20000) self.fail("the Scene view shows only {d} pixels of the mesh", .{mesh.mesh});
         if (path.path < 500) self.fail("the Scene view shows only {d} pixels of the selected agent's path", .{path.path});
         if (in_game.changed > 0) self.fail("the Game view changed with the navigation overlay ({d} pixels)", .{in_game.changed});
-        if (self.ok) std.debug.print("nav2d: editor nav check ok\n", .{});
+        if (self.ok) log.debug("nav2d: editor nav check ok\n", .{});
         return if (self.ok) 0 else 1;
     }
 };

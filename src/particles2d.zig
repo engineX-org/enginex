@@ -24,6 +24,7 @@
 //! `lit`: then an alpha blended particle takes the diffuse light of the scene lights like a sprite
 //! without a normal map. Additive particles are never lit.
 const std = @import("std");
+const log = @import("log.zig");
 const lights2d = @import("lights2d.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
@@ -387,7 +388,7 @@ pub fn advance(w: *ecs.World, dt: f32) void {
             const cap = simm.max_amount;
             if (p.amount > cap and !e.warned) {
                 e.warned = true;
-                std.debug.print("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
+                log.warn("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
             }
             const amount = std.math.clamp(p.amount, 1, cap);
             e.comp = p.*;

@@ -6,6 +6,7 @@
 //! `--retarget-mutation=own` lets the second character play its own idle clip: the check must fail.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const game_mod = @import("game.zig");
 
 const gfx = e.gfx;
@@ -83,7 +84,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("anim3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("anim3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -214,9 +215,9 @@ pub const Check = struct {
             const ar_b = @as(f32, @floatFromInt(box_b.w)) / @as(f32, @floatFromInt(box_b.h));
             const hr = @as(f32, @floatFromInt(box_a.h)) / @as(f32, @floatFromInt(box_b.h));
             worst_size = @max(worst_size, @max(@abs(ar_a - ar_b), @abs(hr - 1)));
-            std.debug.print("anim3d: retarget check: phase {d}: silhouettes {d}x{d} and {d}x{d}\n", .{ i, box_a.w, box_a.h, box_b.w, box_b.h });
+            log.debug("anim3d: retarget check: phase {d}: silhouettes {d}x{d} and {d}x{d}\n", .{ i, box_a.w, box_a.h, box_b.w, box_b.h });
         }
-        std.debug.print("anim3d: retarget check: worst hand offset {d:.3}, worst foot and head offset {d:.3}, worst silhouette difference {d:.3} (bounds {d}, {d}, {d})\n", .{ worst_hand, worst_other, worst_size, hand_bound, foot_head_bound, size_bound });
+        log.debug("anim3d: retarget check: worst hand offset {d:.3}, worst foot and head offset {d:.3}, worst silhouette difference {d:.3} (bounds {d}, {d}, {d})\n", .{ worst_hand, worst_other, worst_size, hand_bound, foot_head_bound, size_bound });
         if (worst_hand > hand_bound) self.fail("a hand is {d:.3} of the figure height from where the source puts it (at most {d})", .{ worst_hand, hand_bound });
         if (worst_other > foot_head_bound) self.fail("a foot or the head is {d:.3} of the figure height off (at most {d})", .{ worst_other, foot_head_bound });
         if (worst_size > size_bound) self.fail("the silhouettes differ by {d:.3} (at most {d})", .{ worst_size, size_bound });

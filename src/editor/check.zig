@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const app = @import("../app.zig");
 const gfx = @import("../gfx.zig");
 const fileio = @import("../fileio.zig");
@@ -376,7 +377,7 @@ fn reloaded(e: *Editor) void {
 }
 
 fn finish() void {
-    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
+    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
     app.requestQuit(0);
 }
 

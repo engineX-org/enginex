@@ -8,6 +8,7 @@
 //! and each half of the split picture must equal that picture: two outputs in one frame draw what one does.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 
 const gfx = e.gfx;
@@ -57,7 +58,7 @@ const Report = struct {
     failed: bool = false,
 
     fn is(r: *Report, what: []const u8, ok: bool, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("culling2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
+        log.result(ok, "culling2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
         if (!ok) r.failed = true;
     }
 };
@@ -132,6 +133,6 @@ fn evaluate() u8 {
             r.is(@tagName(s), on.culled_by_output[0] > 0 and on.culled_by_output[1] > 0, "view 0 left out {d} draws, view 1 left out {d}", .{ on.culled_by_output[0], on.culled_by_output[1] });
         }
     }
-    std.debug.print("culling2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
+    log.result(!(r.failed), "culling2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
     return if (r.failed) 1 else 0;
 }

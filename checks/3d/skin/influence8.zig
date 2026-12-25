@@ -1,6 +1,7 @@
 //! Rendered check of vertices with 8 joint influences: `checks3d --check=influence8 [--run=four]`, needs a window and a GPU.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -130,7 +131,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -252,7 +253,7 @@ pub const Check = struct {
         for (0..n_ent) |i| {
             self.place(mesh, &self.rest_pal, i, .all8, bg, &rest_px);
             const hit = hits(imgs[1], bg, rest_px[0..n]);
-            std.debug.print("checks3d: influence8 check rest: ribbon {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, n });
+            log.debug("checks3d: influence8 check rest: ribbon {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, n });
             if (hit < n * 98 / 100) self.fail("rest: ribbon {d}: only {d} of {d} ring centres are on the ribbon", .{ i + 1, hit, n });
         }
 
@@ -260,7 +261,7 @@ pub const Check = struct {
             self.place(mesh, &self.pal[i], i, .all8, bg, &px8[i]);
             self.place(mesh, &self.pal[i], i, .first4, bg, &px4[i]);
             const hit = hits(imgs[2], bg, px8[i][0..n]);
-            std.debug.print("checks3d: influence8 check spread: ribbon {d}: {d} of {d} ring centres are where the 8 weights put them\n", .{ i + 1, hit, n });
+            log.debug("checks3d: influence8 check spread: ribbon {d}: {d} of {d} ring centres are where the 8 weights put them\n", .{ i + 1, hit, n });
             if (hit < n * 98 / 100) self.fail("spread: ribbon {d}: only {d} of {d} ring centres are where the 8 weights put them", .{ i + 1, hit, n });
             var apart: u32 = 0;
             var empty: u32 = 0;
@@ -268,7 +269,7 @@ pub const Check = struct {
                 apart += @intFromBool(@abs(px4[i][r][0] - px8[i][r][0]) + @abs(px4[i][r][1] - px8[i][r][1]) > 20);
                 empty += @intFromBool(!covered(imgs[2], bg, px4[i][r][0], px4[i][r][1]));
             }
-            std.debug.print("checks3d: influence8 check spread: ribbon {d}: with the first 4 weights {d} of {d} rings would be 20 pixels or more away, {d} of them on bare background\n", .{ i + 1, apart, n, empty });
+            log.debug("checks3d: influence8 check spread: ribbon {d}: with the first 4 weights {d} of {d} rings would be 20 pixels or more away, {d} of them on bare background\n", .{ i + 1, apart, n, empty });
             if (apart < n * 7 / 10) self.fail("ribbon {d}: the check cannot tell 4 influences from 8: only {d} of {d} rings would move", .{ i + 1, apart, n });
             if (empty < n * 6 / 10) self.fail("ribbon {d}: the shot has the ribbon where 4 influences would put the rings ({d} of {d} places are bare)", .{ i + 1, empty, n });
         }
@@ -289,7 +290,7 @@ pub const Check = struct {
                     if (luma(imgs[3], p[0], p[1]) < 0.85 * luma(imgs[2], p[0], p[1])) dark += 1;
                 }
             }
-            std.debug.print("checks3d: influence8 check shadow: the ground is darker with the sun's shadows on at {d} of {d} places where a ring shades it\n", .{ dark, tested });
+            log.debug("checks3d: influence8 check shadow: the ground is darker with the sun's shadows on at {d} of {d} places where a ring shades it\n", .{ dark, tested });
             if (tested < 20) self.fail("shadow: only {d} places to test", .{tested});
             if (dark * 10 < tested * 8) self.fail("shadow: only {d} of {d} places under a ring are darker with shadows on", .{ dark, tested });
         }
@@ -305,7 +306,7 @@ pub const Check = struct {
                     if (@abs(@as(i32, imgs[4].px[o]) - 128) > 10 or @abs(@as(i32, imgs[4].px[o + 1]) - 128) > 10) still_bad += 1;
                 }
             }
-            std.debug.print("checks3d: influence8 check velocity: {d} of {d} ring centres of still ribbons show motion\n", .{ still_bad, still_n });
+            log.debug("checks3d: influence8 check velocity: {d} of {d} ring centres of still ribbons show motion\n", .{ still_bad, still_n });
             if (still_n < 40) self.fail("velocity: only {d} ring centres to test", .{still_n});
             if (still_bad * 50 > still_n) self.fail("velocity: {d} of {d} ring centres of still ribbons show motion", .{ still_bad, still_n });
 
@@ -337,13 +338,13 @@ pub const Check = struct {
                     if (ok_x and ok_y) agree += 1;
                 }
             }
-            std.debug.print("checks3d: influence8 check velocity: {d} ring centres of the playing ribbon move 3 pixels or more in a frame, the velocity view has their direction at {d} of them; {d} of {d} ring centres of the paused ribbon show motion\n", .{ moving, agree, other_bad, other_n });
+            log.debug("checks3d: influence8 check velocity: {d} ring centres of the playing ribbon move 3 pixels or more in a frame, the velocity view has their direction at {d} of them; {d} of {d} ring centres of the paused ribbon show motion\n", .{ moving, agree, other_bad, other_n });
             if (moving < 20) self.fail("velocity: only {d} ring centres move in the frame", .{moving});
             if (agree * 10 < moving * 9) self.fail("velocity: the view has the direction of the motion at only {d} of {d} ring centres", .{ agree, moving });
             if (other_bad * 50 > other_n) self.fail("velocity: {d} of {d} ring centres of the paused ribbon show motion", .{ other_bad, other_n });
         }
 
-        if (!self.failed) std.debug.print("checks3d: influence8 check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: influence8 check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };

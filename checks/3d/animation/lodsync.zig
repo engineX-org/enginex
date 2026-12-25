@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const world_mod = @import("world.zig");
 
 const tr = e.transform;
@@ -14,13 +15,13 @@ const Failure = struct { ok: bool = true };
 
 fn failf(f: *Failure, cond: bool, comptime fmt: []const u8, args: anytype) void {
     if (cond) return;
-    std.debug.print("checks3d: lodsync check FAIL: " ++ fmt ++ "\n", args);
+    log.err("checks3d: lodsync check FAIL: " ++ fmt ++ "\n", args);
     f.ok = false;
 }
 
 pub fn run(gpa: std.mem.Allocator) u8 {
     return runInner(gpa) catch |err| {
-        std.debug.print("checks3d: lodsync check FAIL: {s}\n", .{@errorName(err)});
+        log.err("checks3d: lodsync check FAIL: {s}\n", .{@errorName(err)});
         return 1;
     };
 }
@@ -92,6 +93,6 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     failf(&f, e.fileio.memStats().live == live_before, "ten on and off turns changed the live memory from {d} to {d} bytes", .{ live_before, e.fileio.memStats().live });
     failf(&f, render3d.assets.get(handle).bytes == bytes_before, "ten on and off turns changed the model's bytes from {d} to {d}", .{ bytes_before, render3d.assets.get(handle).bytes });
 
-    std.debug.print("checks3d: lodsync: hero {d} levels, {d} triangles at 150 m (off {d}, near {d}/{d}), levels built in one frame in {d:.2} ms\n", .{ on_levels, on_far, off_far, on_near, off_near, ms });
+    log.debug("checks3d: lodsync: hero {d} levels, {d} triangles at 150 m (off {d}, near {d}/{d}), levels built in one frame in {d:.2} ms\n", .{ on_levels, on_far, off_far, on_near, off_near, ms });
     return if (f.ok) 0 else 1;
 }

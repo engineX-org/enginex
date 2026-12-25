@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const world_mod = @import("world.zig");
 const common = @import("../common.zig");
 
@@ -105,7 +106,7 @@ const Failure = struct {
 
     fn check(f: *Failure, cond: bool, comptime fmt: []const u8, args: anytype) void {
         if (cond) return;
-        std.debug.print("checks3d: animgraph check FAIL: " ++ fmt ++ "\n", args);
+        log.err("checks3d: animgraph check FAIL: " ++ fmt ++ "\n", args);
         f.ok = false;
     }
 };
@@ -153,7 +154,7 @@ fn palettesEqual(a: *const Run, b: *const Run, j: usize) bool {
 
 pub fn run(gpa: std.mem.Allocator) u8 {
     return runInner(gpa) catch |err| {
-        std.debug.print("checks3d: animgraph check FAIL: {s}\n", .{@errorName(err)});
+        log.err("checks3d: animgraph check FAIL: {s}\n", .{@errorName(err)});
         return 1;
     };
 }
@@ -297,6 +298,6 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     for (225..total_ticks) |_| resumed.step(script);
     f.check(std.mem.eql(u64, a.hashes[225..], resumed.hashes[225..]), "the graph state differs after a scene save and reload at tick 225", .{});
 
-    if (f.ok) std.debug.print("checks3d: animgraph check passed: weights, trigger, exit time on tick {d}, swings on {d} and {d}, masked layer, {d} tick hashes equal for 0 and all workers and across a reload\n", .{ jump_return_tick, a.swings[0], a.swings[1], total_ticks });
+    if (f.ok) log.debug("checks3d: animgraph check passed: weights, trigger, exit time on tick {d}, swings on {d} and {d}, masked layer, {d} tick hashes equal for 0 and all workers and across a reload\n", .{ jump_return_tick, a.swings[0], a.swings[1], total_ticks });
     return if (f.ok) 0 else 1;
 }

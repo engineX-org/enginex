@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const scene = @import("../scene/scene.zig");
 const ecs = @import("../ecs/ecs.zig");
 const StateHash = @import("../det/statehash.zig").StateHash;
@@ -493,7 +494,7 @@ test "anim: graph crossfades and transitions do not pop" {
     const farthest: f32 = 0.5;
     const margin = farthest * (dt / 0.125);
     try testing.expect(series.worst <= alone_worst + margin);
-    std.debug.print("anim graph: no-pop series: worst step {d:.4}, clips alone {d:.4}, margin {d:.4}\n", .{ series.worst, alone_worst, margin });
+    log.debug("anim graph: no-pop series: worst step {d:.4}, clips alone {d:.4}, margin {d:.4}\n", .{ series.worst, alone_worst, margin });
 }
 
 test "anim: graph a masked layer touches only its joints, an additive layer adds the difference to the rest pose" {
@@ -711,7 +712,7 @@ test "anim: graph evaluating a tick allocates nothing and uses a bounded pose ar
         worst = @max(worst, ar.peak);
     }
     try testing.expect(worst <= 3 * f.sk.rest.len);
-    std.debug.print("anim graph: pose arena high water {d} poses of {d} groups\n", .{ worst / f.sk.rest.len, f.sk.rest.len });
+    log.debug("anim graph: pose arena high water {d} poses of {d} groups\n", .{ worst / f.sk.rest.len, f.sk.rest.len });
 }
 
 test "anim: graph the file keeps ids, positions, comments and groups through a save" {

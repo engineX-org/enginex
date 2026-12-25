@@ -3,7 +3,7 @@
 //! pixels stay encoded until the renderer uploads them, so loading a file costs milliseconds and
 //! tests need no GPU.
 //!
-//!     var model = try Model.load(alloc, "art/hero.glb");   // path relative to the asset root
+//!     var model = try Model.load(alloc, "art/hero.glb", .{});   // path relative to the asset root
 //!     defer model.deinit();
 //!     model.meshes.len, model.skin.?.joints.len, model.clips[0].duration
 //!
@@ -12,6 +12,7 @@
 //! `max_nodes` nodes in a skinned file. A vertex has up to `max_influences` joint weights: `JOINTS_0` and `JOINTS_1`; a file
 //! with more sets keeps the 8 largest weights of each vertex.
 const std = @import("std");
+const log = @import("../log.zig");
 const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
 const m3 = @import("../math3d.zig");
@@ -219,9 +220,18 @@ pub const Clip = struct {
     morph: ?MorphTrack = null,
 };
 
+pub const Diag = @import("../scene/reflect.zig").Diag;
+
 pub const LoadOptions = struct {
     keep_raw: bool = false,
+    /// Where the reason of a failed load goes. Null: the reason is printed.
+    diag: ?*Diag = null,
 };
+
+fn problem(diag: ?*Diag, comptime fmt: []const u8, args: anytype) void {
+    if (diag) |d| return d.print(fmt, args);
+    log.err(fmt, args);
+}
 
 /// A mesh node of the scene: draw `mesh` at `offset` (the node's world matrix in the rest pose;
 /// identity for a skinned mesh, whose joints carry the transform).
@@ -302,13 +312,13 @@ pub const Model = struct {
         return null;
     }
 
-    pub fn load(gpa: std.mem.Allocator, rel_path: []const u8) LoadError!Model {
-        if (std.mem.startsWith(u8, rel_path, "builtin:")) return builtin(gpa, rel_path);
+    pub fn load(gpa: std.mem.Allocator, rel_path: []const u8, opts: LoadOptions) LoadError!Model {
+        if (std.mem.startsWith(u8, rel_path, "builtin:")) return builtin(gpa, rel_path, opts.diag);
         const data = fileio.readAsset(rel_path) orelse {
-            std.debug.print("model: cannot read {s}\n", .{rel_path});
+            problem(opts.diag, "model: cannot read {s}\n", .{rel_path});
             return error.NotFound;
         };
-        return loadBytes(gpa, rel_path, data);
+        return loadBytesOpts(gpa, rel_path, data, opts);
     }
 
     /// Takes ownership of `data` (allocated with `fileio.alloc`).
@@ -321,7 +331,7 @@ pub const Model = struct {
         var opts = std.mem.zeroes(c.cgltf_options);
         var gl: ?*c.cgltf_data = null;
         if (c.cgltf_parse(&opts, data.ptr, data.len, &gl) != c.cgltf_result_success) {
-            std.debug.print("model: {s}: not a valid glTF file\n", .{rel_path});
+            problem(opts_in.diag, "model: {s}: not a valid glTF file\n", .{rel_path});
             return error.Invalid;
         }
         defer c.cgltf_free(gl.?);
@@ -329,11 +339,11 @@ pub const Model = struct {
         var path_buf: [1024]u8 = undefined;
         const full = fileio.assetPath(&path_buf, rel_path);
         if (c.cgltf_load_buffers(&opts, g, full.ptr) != c.cgltf_result_success) {
-            std.debug.print("model: {s}: cannot load its buffers\n", .{rel_path});
+            problem(opts_in.diag, "model: {s}: cannot load its buffers\n", .{rel_path});
             return error.Invalid;
         }
         if (c.cgltf_validate(g) != c.cgltf_result_success) {
-            std.debug.print("model: {s}: glTF validation failed\n", .{rel_path});
+            problem(opts_in.diag, "model: {s}: glTF validation failed\n", .{rel_path});
             return error.Invalid;
         }
         var arena = std.heap.ArenaAllocator.init(gpa);
@@ -371,7 +381,7 @@ pub const Model = struct {
             } else if (src.uri != null) {
                 const uri = std.mem.span(src.uri);
                 if (std.mem.startsWith(u8, uri, "data:")) {
-                    std.debug.print("model: {s}: data: URIs for images are not supported\n", .{rel});
+                    problem(load_opts.diag, "model: {s}: data: URIs for images are not supported\n", .{rel});
                     return error.Unsupported;
                 }
                 const dir = if (std.mem.lastIndexOfScalar(u8, rel, '/')) |s| rel[0 .. s + 1] else "";
@@ -410,7 +420,7 @@ pub const Model = struct {
 
         // Nodes, parents first.
         if (g.nodes_count > max_nodes and g.skins_count > 0) {
-            std.debug.print("model: {s}: {d} nodes, a skinned file may have at most {d}\n", .{ rel, g.nodes_count, max_nodes });
+            problem(load_opts.diag, "model: {s}: {d} nodes, a skinned file may have at most {d}\n", .{ rel, g.nodes_count, max_nodes });
             return error.Unsupported;
         }
         md.nodes = try a.alloc(Node, g.nodes_count);
@@ -459,13 +469,13 @@ pub const Model = struct {
 
         // Skin.
         if (g.skins_count > 1) {
-            std.debug.print("model: {s}: {d} skins, the engine reads one per file\n", .{ rel, g.skins_count });
+            problem(load_opts.diag, "model: {s}: {d} skins, the engine reads one per file\n", .{ rel, g.skins_count });
             return error.Unsupported;
         }
         if (g.skins_count == 1) {
             const src = &g.skins[0];
             if (src.joints_count > max_joints) {
-                std.debug.print("model: {s}: {d} joints, at most {d}\n", .{ rel, src.joints_count, max_joints });
+                problem(load_opts.diag, "model: {s}: {d} joints, at most {d}\n", .{ rel, src.joints_count, max_joints });
                 return error.Unsupported;
             }
             const joints = try a.alloc(u32, src.joints_count);
@@ -493,7 +503,7 @@ pub const Model = struct {
         // Meshes.
         md.meshes = try a.alloc(Mesh, g.meshes_count);
         var warned_influences = false;
-        for (md.meshes, 0..) |*mesh, i| try buildMesh(a, &g.meshes[i], g, rel, mesh, &warned_influences);
+        for (md.meshes, 0..) |*mesh, i| try buildMesh(a, &g.meshes[i], g, rel, mesh, &warned_influences, load_opts.diag);
 
         // Rest-pose world matrices, then the instances of the scene.
         const world = try a.alloc(Mat4, md.nodes.len);
@@ -512,7 +522,7 @@ pub const Model = struct {
             const mesh = &md.meshes[@intCast(nd.mesh)];
             const skinned = mesh.skinned();
             if (skinned and md.skin == null) {
-                std.debug.print("model: {s}: mesh '{s}' has joints but the file has no skin\n", .{ rel, mesh.name });
+                problem(load_opts.diag, "model: {s}: mesh '{s}' has joints but the file has no skin\n", .{ rel, mesh.name });
                 return error.Invalid;
             }
             const off = if (skinned) Mat4.identity else world[ni];
@@ -532,7 +542,7 @@ pub const Model = struct {
 
         for (md.meshes) |mesh| if (mesh.morph) |m| {
             if (md.morph_reach.len != 0 and md.morph_reach.len != m.targets) {
-                std.debug.print("model: {s}: its meshes have {d} and {d} morph targets, and an entity has one set of weights\n", .{ rel, md.morph_reach.len, m.targets });
+                problem(load_opts.diag, "model: {s}: its meshes have {d} and {d} morph targets, and an entity has one set of weights\n", .{ rel, md.morph_reach.len, m.targets });
                 return error.Unsupported;
             }
             if (md.morph_reach.len == 0) md.morph_reach = try a.alloc(f32, m.targets);
@@ -689,11 +699,11 @@ pub const Model = struct {
 /// with `Transform3D`; the texture repeats every metre), and `builtin:cube`, a 1 m grey cube with its
 /// base on y = 0. Their factors are the neutral ones of glTF; the grey and the stone are what a mesh
 /// without a material shows (`Material.bare`).
-fn builtin(gpa: std.mem.Allocator, name: []const u8) LoadError!Model {
+fn builtin(gpa: std.mem.Allocator, name: []const u8, diag: ?*Diag) LoadError!Model {
     const is_ground = std.mem.eql(u8, name, "builtin:ground");
     const is_cube = std.mem.eql(u8, name, "builtin:cube");
     if (!is_ground and !is_cube) {
-        std.debug.print("model: unknown builtin '{s}'\n", .{name});
+        problem(diag, "model: unknown builtin '{s}'\n", .{name});
         return error.NotFound;
     }
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -887,7 +897,7 @@ fn quantiseWeights(w: []const f32) [8]u8 {
     return q;
 }
 
-fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, out: *Mesh, warned_influences: *bool) LoadError!void {
+fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, out: *Mesh, warned_influences: *bool, diag: ?*Diag) LoadError!void {
     var verts: std.ArrayList(Vertex) = .empty;
     var skin_verts: std.ArrayList(SkinVertex) = .empty;
     var skin_verts1: std.ArrayList(SkinVertex) = .empty;
@@ -902,7 +912,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
     for (0..src.primitives_count) |pi| {
         const p = &src.primitives[pi];
         if (p.type != c.cgltf_primitive_type_triangles) {
-            std.debug.print("model: {s}: mesh '{s}' has a primitive that is not a triangle list (skipped)\n", .{ rel, if (src.name != null) std.mem.span(src.name) else "?" });
+            log.warn("model: {s}: mesh '{s}' has a primitive that is not a triangle list (skipped)\n", .{ rel, if (src.name != null) std.mem.span(src.name) else "?" });
             continue;
         }
         var pos_acc: ?*c.cgltf_accessor = null;
@@ -968,11 +978,11 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         if (tan_acc == null) computeTangents(vs, is, base);
         if (p.targets_count > 0) {
             if (targets != 0 and targets != p.targets_count) {
-                std.debug.print("model: {s}: the primitives of mesh '{s}' have different numbers of morph targets\n", .{ rel, if (src.name != null) std.mem.span(src.name) else "?" });
+                problem(diag, "model: {s}: the primitives of mesh '{s}' have different numbers of morph targets\n", .{ rel, if (src.name != null) std.mem.span(src.name) else "?" });
                 return error.Invalid;
             }
             targets = @intCast(p.targets_count);
-            try readTargets(p, base, n, &deltas);
+            try readTargets(p, base, n, &deltas, diag);
         }
 
         var sets: usize = 0;
@@ -1014,7 +1024,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
                     for (wall[0..total]) |x| nonzero += @intFromBool(x > 0);
                     if (nonzero > max_influences and !warned_influences.*) {
                         warned_influences.* = true;
-                        std.debug.print("model: {s}: a vertex has {d} joint weights, the engine keeps the {d} largest of each vertex\n", .{ rel, nonzero, max_influences });
+                        log.warn("model: {s}: a vertex has {d} joint weights, the engine keeps the {d} largest of each vertex\n", .{ rel, nonzero, max_influences });
                     }
                     var order: [max_sets * 4]u8 = undefined;
                     for (0..total) |k| order[k] = @intCast(k);
@@ -1041,7 +1051,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
                     if (jall[k] < njoints) {
                         jq[k] = @intCast(jall[k]);
                     } else if (q[k] > 0) {
-                        std.debug.print("model: {s}: vertex {d} is weighted to joint {d}, the skin has {d} joints\n", .{ rel, i, jall[k], njoints });
+                        problem(diag, "model: {s}: vertex {d} is weighted to joint {d}, the skin has {d} joints\n", .{ rel, i, jall[k], njoints });
                         return error.Invalid;
                     }
                 }
@@ -1060,7 +1070,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         @memset(skin_verts1.items[old..], std.mem.zeroes(SkinVertex));
     }
     if (any_skin and !all_skin) {
-        std.debug.print("model: {s}: mesh mixes skinned and unskinned primitives\n", .{rel});
+        problem(diag, "model: {s}: mesh mixes skinned and unskinned primitives\n", .{rel});
         return error.Unsupported;
     }
     var morph: ?Morph = null;
@@ -1082,7 +1092,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
 const MorphDelta = struct { vertex: u32, target: u32, dpos: [3]f32, dnor: [3]f32 };
 
 // cgltf_accessor_unpack_floats applies a sparse accessor, so sparse and dense targets read the same way.
-fn readTargets(p: *allowzero const c.cgltf_primitive, base: u32, n: usize, out: *std.ArrayList(MorphDelta)) LoadError!void {
+fn readTargets(p: *allowzero const c.cgltf_primitive, base: u32, n: usize, out: *std.ArrayList(MorphDelta), diag: ?*Diag) LoadError!void {
     const gpa = fileio.alloc;
     const dp = try gpa.alloc(f32, n * 3);
     defer gpa.free(dp);
@@ -1101,7 +1111,7 @@ fn readTargets(p: *allowzero const c.cgltf_primitive, base: u32, n: usize, out: 
                 else => continue,
             };
             if (at.data.*.count != n or c.cgltf_accessor_unpack_floats(at.data, dst.ptr, n * 3) != n * 3) {
-                std.debug.print("model: a morph target accessor does not hold {d} vectors that can be read (a sparse accessor with an index past its count?)\n", .{n});
+                problem(diag, "model: a morph target accessor does not hold {d} vectors that can be read (a sparse accessor with an index past its count?)\n", .{n});
                 return error.Invalid;
             }
         }
@@ -1398,7 +1408,7 @@ pub fn loadTestFile(name: []const u8) ?Model {
     const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ test_art, name }, 0) catch return null;
     const data = fileio.readFile(p) orelse return null;
     return Model.loadBytes(testing.allocator, name, data) catch |e| {
-        std.debug.print("gltf: {s}: {s}\n", .{ name, @errorName(e) });
+        log.err("gltf: {s}: {s}\n", .{ name, @errorName(e) });
         return null;
     };
 }
@@ -1407,14 +1417,18 @@ test "gltf: a vertex weighted to a joint the skin does not have is refused (malf
     var buf: [512]u8 = undefined;
     const p = std.fmt.bufPrintSentinel(&buf, "{s}bad_joint_index.glb", .{test_art}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
-    try testing.expectError(error.Invalid, Model.loadBytes(testing.allocator, "bad_joint_index.glb", data));
+    var d: Diag = .{};
+    try testing.expectError(error.Invalid, Model.loadBytesOpts(testing.allocator, "bad_joint_index.glb", data, .{ .diag = &d }));
+    try testing.expect(std.mem.indexOf(u8, d.message(), "is weighted to joint") != null);
 }
 
 test "gltf: a vertex weighted to a joint that only JOINTS_1 names is refused when the skin lacks it (malformed input that a game cannot make through the API)" {
     var buf: [512]u8 = undefined;
     const p = std.fmt.bufPrintSentinel(&buf, "{s}bad_joint_index1.glb", .{test_art}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
-    try testing.expectError(error.Invalid, Model.loadBytes(testing.allocator, "bad_joint_index1.glb", data));
+    var d: Diag = .{};
+    try testing.expectError(error.Invalid, Model.loadBytesOpts(testing.allocator, "bad_joint_index1.glb", data, .{ .diag = &d }));
+    try testing.expect(std.mem.indexOf(u8, d.message(), "is weighted to joint") != null);
 }
 
 fn loadCheckModel(name: []const u8) !Model {
@@ -1498,14 +1512,16 @@ test "gltf: a file with three sets of joints keeps the 8 largest weights of a ve
 }
 
 test "gltf: a sparse morph target with an index past the vertices, and meshes with different numbers of targets, are refused (malformed input that a game cannot make through the API)" {
-    for ([_]struct { file: []const u8, err: anyerror }{
-        .{ .file = "bad_sparse_index.glb", .err = error.Invalid },
-        .{ .file = "two_morph_meshes.glb", .err = error.Unsupported },
+    for ([_]struct { file: []const u8, err: anyerror, why: []const u8 }{
+        .{ .file = "bad_sparse_index.glb", .err = error.Invalid, .why = "glTF validation failed" },
+        .{ .file = "two_morph_meshes.glb", .err = error.Unsupported, .why = "morph targets" },
     }) |case| {
         var buf: [512]u8 = undefined;
         const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ test_art, case.file }, 0) catch unreachable;
         const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
-        try testing.expectError(case.err, Model.loadBytes(testing.allocator, case.file, data));
+        var d: Diag = .{};
+        try testing.expectError(case.err, Model.loadBytesOpts(testing.allocator, case.file, data, .{ .diag = &d }));
+        try testing.expect(std.mem.indexOf(u8, d.message(), case.why) != null);
     }
 }
 
@@ -1550,19 +1566,23 @@ test "gltf: rig.glb has a three joint skin, three clips and a normal-mapped mate
 
 test "gltf: invalid bytes are refused" {
     const data = try fileio.alloc.dupe(u8, "not a gltf file at all");
-    try testing.expectError(error.Invalid, Model.loadBytes(testing.allocator, "x.glb", data));
+    var d: Diag = .{};
+    try testing.expectError(error.Invalid, Model.loadBytesOpts(testing.allocator, "x.glb", data, .{ .diag = &d }));
+    try testing.expectEqualStrings("model: x.glb: not a valid glTF file\n", d.message());
 }
 
 test "gltf: the builtin ground and cube are valid meshes" {
     for ([_][]const u8{ "builtin:ground", "builtin:cube" }) |name| {
-        var md = try Model.load(testing.allocator, name);
+        var md = try Model.load(testing.allocator, name, .{});
         defer md.deinit();
         try testing.expectEqual(@as(usize, 1), md.meshes.len);
         try testing.expectEqual(@as(usize, 1), md.instances.len);
         for (md.meshes[0].indices) |i| try testing.expect(i < md.meshes[0].vertices.len);
         try testing.expect(!md.bounds.isEmpty());
     }
-    try testing.expectError(error.NotFound, Model.load(testing.allocator, "builtin:nothing"));
+    var d: Diag = .{};
+    try testing.expectError(error.NotFound, Model.load(testing.allocator, "builtin:nothing", .{ .diag = &d }));
+    try testing.expectEqualStrings("model: unknown builtin 'builtin:nothing'\n", d.message());
 }
 
 /// A glTF text with one grid mesh per entry of `cells` (`n` x `n` quads in the z = 0 plane, normals +z), in

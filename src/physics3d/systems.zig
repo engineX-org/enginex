@@ -14,6 +14,7 @@
 //! pushes bodies through the shared world, so a parallel move would make the result depend on thread
 //! timing (see "Characters" in physics3d.zig).
 const std = @import("std");
+const log = @import("../log.zig");
 const det = @import("../det.zig");
 const jc = @import("joltc");
 const ecs = @import("../ecs/ecs.zig");
@@ -132,7 +133,7 @@ pub fn Pipeline(comptime Layer: type) type {
                 }
             }
             for (detach.items) |e| {
-                std.log.warn("physics3d: a {s} body cannot sit under another simulated body; entity {d} is now a root at its world transform", .{ @tagName(w.get(Body3D, e).?.kind), e.index });
+                log.warn("physics3d: a {s} body cannot sit under another simulated body; entity {d} is now a root at its world transform\n", .{ @tagName(w.get(Body3D, e).?.kind), e.index });
                 if (tr.computeWorld3D(w, e)) |g| w.get(Transform3D, e).?.* = g.local();
                 w.get(tr.ChildOf, e).?.parent = Entity.null_entity;
                 var cmd = w.commands();
@@ -153,7 +154,7 @@ pub fn Pipeline(comptime Layer: type) type {
             if (b.kind == .character) {
                 const state: CharacterState3D = if (w.get(CharacterState3D, e)) |s| s.* else .{};
                 const made = p.createCharacter(e, d, state) orelse {
-                    std.log.warn("physics3d: entity {d} has a character shape Jolt cannot build", .{e.index});
+                    log.warn("physics3d: entity {d} has a character shape Jolt cannot build\n", .{e.index});
                     b.rt.failed = true;
                     return;
                 };
@@ -161,7 +162,7 @@ pub fn Pipeline(comptime Layer: type) type {
                 return;
             }
             const id = p.createBody(e, d) orelse {
-                std.log.warn("physics3d: entity {d} has a shape Jolt cannot build (a hull needs 4 points that are not coplanar, a mesh needs triangles)", .{e.index});
+                log.warn("physics3d: entity {d} has a shape Jolt cannot build (a hull needs 4 points that are not coplanar, a mesh needs triangles)\n", .{e.index});
                 b.rt.failed = true;
                 return;
             };

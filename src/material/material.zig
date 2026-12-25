@@ -36,6 +36,7 @@
 //! Errors carry `file:line:col`: syntax errors from the ZON parser, checks of names and sizes at
 //! the place of the offending name.
 const std = @import("std");
+const log = @import("../log.zig");
 const schema = @import("../rendergraph/schema.zig");
 const fx = @import("../rendergraph/effects.zig");
 const writer = @import("../rendergraph/writer.zig");
@@ -395,7 +396,7 @@ fn expectError(src: [:0]const u8, needle: []const u8) !void {
         return error.TestExpectedError;
     } else |_| {}
     testing.expect(std.mem.indexOf(u8, d.message(), needle) != null) catch |e| {
-        std.debug.print("message was:\n{s}", .{d.message()});
+        log.err("message was:\n{s}", .{d.message()});
         return e;
     };
 }

@@ -2,6 +2,7 @@
 //! The sun casts no shadows here: the check is about which pixels the morph changes, and a moved jaw would also change the shadow it throws on the neck and collar, far outside the vertices it moves. Shadows of morphed meshes are checked in test-hero3d-morph.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const game_mod = @import("game.zig");
 
 const gfx = e.gfx;
@@ -91,7 +92,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("anim3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("anim3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -117,7 +118,7 @@ pub const Check = struct {
                 };
             }
             self.box[c] = movedBox(md, self.idx[c][0..cs.targets.len]);
-            std.debug.print("anim3d: face check: {s}: target {d}, moved box ({d:.3},{d:.3},{d:.3})-({d:.3},{d:.3},{d:.3})\n", .{ cs.name, self.idx[c][0], self.box[c][0].x, self.box[c][0].y, self.box[c][0].z, self.box[c][1].x, self.box[c][1].y, self.box[c][1].z });
+            log.debug("anim3d: face check: {s}: target {d}, moved box ({d:.3},{d:.3},{d:.3})-({d:.3},{d:.3},{d:.3})\n", .{ cs.name, self.idx[c][0], self.box[c][0].x, self.box[c][0].y, self.box[c][0].z, self.box[c][1].x, self.box[c][1].y, self.box[c][1].z });
         }
         const sun = Game.byName(g.world, "sun") orelse return self.failSetup("the scene has no sun");
         (g.world.get(render3d.DirectionalLight3D, sun) orelse return self.failSetup("the sun has no light")).cast_shadows = false;
@@ -160,12 +161,12 @@ pub const Check = struct {
         };
         const off = imgs[0];
         const still = countDiff(off, imgs[1], null);
-        std.debug.print("anim3d: face check: two shots with every target off differ in {d} pixels\n", .{still.inside + still.outside});
+        log.debug("anim3d: face check: two shots with every target off differ in {d} pixels\n", .{still.inside + still.outside});
         if (still.inside + still.outside != 0) self.fail("the render of the same state is not stable", .{});
         for (cases, 0..) |cs, c| {
             const r = projectBox(self.vp, off, self.box[c]);
             const d = countDiff(off, imgs[2 + c], r);
-            std.debug.print("anim3d: face check: {s}: {d} pixels differ inside the area of the moved vertices ({d},{d})-({d},{d}), {d} outside (last at {d},{d})\n", .{ cs.name, d.inside, r.x0, r.y0, r.x1, r.y1, d.outside, d.ox, d.oy });
+            log.debug("anim3d: face check: {s}: {d} pixels differ inside the area of the moved vertices ({d},{d})-({d},{d}), {d} outside (last at {d},{d})\n", .{ cs.name, d.inside, r.x0, r.y0, r.x1, r.y1, d.outside, d.ox, d.oy });
             const scale = @as(f32, @floatFromInt(off.h)) / 1080.0;
             const min_inside: u32 = @intFromFloat(min_inside_1080 * scale * scale);
             if (d.inside < min_inside) self.fail("{s}: only {d} pixels changed where the target moves the face (at least {d})", .{ cs.name, d.inside, min_inside });

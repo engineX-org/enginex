@@ -1,6 +1,7 @@
 //! The rendered check of sprite2d: `zig build test-sprite2d` runs `--check`. The game is `main.zig`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 const check = @import("check.zig");
 
@@ -19,7 +20,7 @@ const Game = struct {
 
     pub fn init(_: *Game, _: *e.app.Ctx, flags: Flags) !void {
         if (!flags.check) {
-            std.debug.print("sprite2d-check: needs --check\n", .{});
+            log.err("sprite2d-check: needs --check\n", .{});
             std.process.exit(2);
         }
     }

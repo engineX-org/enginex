@@ -1,6 +1,7 @@
 //! Rendered check of morph targets (`checks3d --check=morph`, needs a window and a GPU). `--run=ignore|double|order|noprev|nonormals` each must make it fail.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -120,7 +121,7 @@ pub const Check = struct {
         if (self.t0 == 0) {
             self.t0 = frames;
             for (model_files, 0..) |f, i| self.refs[i] = RefGlb.read(e.fileio.alloc, f) catch |err| {
-                std.debug.print("checks3d: FAIL cannot read {s} again for the reference: {s}\n", .{ f, @errorName(err) });
+                log.err("checks3d: FAIL cannot read {s} again for the reference: {s}\n", .{ f, @errorName(err) });
                 return 1;
             };
         }
@@ -159,7 +160,7 @@ pub const Check = struct {
         const cube = lodEnts(world, 2);
         const s = self.lod_scn;
         const k = self.lod_tick;
-        if (s == 0 and k == 0 and self.lod_run == 0) std.debug.print("checks3d: morph check anim_lod: defaults, then off\n", .{});
+        if (s == 0 and k == 0 and self.lod_run == 0) log.debug("checks3d: morph check anim_lod: defaults, then off\n", .{});
         if (k == 0) {
             render3d.anim_lod.of(world).* = if (self.lod_run == 0) .{} else render3d.anim_lod.off;
             showOnly(world, null);
@@ -254,13 +255,13 @@ pub const Check = struct {
                 if (!std.mem.eql(u8, std.mem.sliceAsBytes(a), std.mem.sliceAsBytes(b))) differ += 1;
                 spread = @max(spread, @abs(a[0] - a[nt]));
             }
-            std.debug.print("checks3d: morph check anim_lod {s}: {d} of {d} ticks differ between the defaults and off\n", .{ lod_names[s], differ, lod_ticks });
+            log.debug("checks3d: morph check anim_lod {s}: {d} of {d} ticks differ between the defaults and off\n", .{ lod_names[s], differ, lod_ticks });
             if (differ > 0) self.fail("anim_lod {s}: the weights of {d} ticks differ between the defaults and anim_lod.off", .{ lod_names[s], differ });
             if (s == 2 and spread < 0.05) self.fail("anim_lod {s}: the two entities end up with the same weights (spread {d:.3})", .{ lod_names[s], spread });
         }
         var moved: f32 = 0;
         for (0..lod_ticks) |k| moved = @max(moved, @abs(self.lod_rec[0][0][k][0] - self.lod_rec[0][0][0][0]));
-        std.debug.print("checks3d: morph check anim_lod: weights at most {d:.6} from the file's keys, the far ribbon ran at rate {d}, {d} shared poses, {d} hidden entity-ticks, the far ribbon's weight moved by {d:.2}\n", .{ self.lod_abs_err, self.lod_min_rate, self.lod_shared, self.lod_hidden, moved });
+        log.debug("checks3d: morph check anim_lod: weights at most {d:.6} from the file's keys, the far ribbon ran at rate {d}, {d} shared poses, {d} hidden entity-ticks, the far ribbon's weight moved by {d:.2}\n", .{ self.lod_abs_err, self.lod_min_rate, self.lod_shared, self.lod_hidden, moved });
         if (self.lod_abs_err > 1e-4) self.fail("anim_lod: the weights are {d:.6} from the file's keys", .{self.lod_abs_err});
         if (self.lod_min_rate < 2) self.fail("anim_lod: the far ribbon never ran at a lower rate, the scenario does not exercise rate LOD", .{});
         if (self.lod_shared == 0) self.fail("anim_lod: the two ribbons never shared a pose", .{});
@@ -271,7 +272,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -498,7 +499,7 @@ pub const Check = struct {
             const got_b = maskBoxIn(img, bg, half, @intCast(bg.w));
             const err_a = boxError(got_a, ptsBox(a.pts[0..a.n]));
             const err_b = boxError(got_b, ptsBox(b.pts[0..b.n]));
-            std.debug.print("checks3d: morph check {s}: lift 1 and grow 1 in one frame, the boxes are {d} and {d} px from the expected ones, {d} and {d} pixels\n", .{ extras[0].name, err_a, err_b, got_a.count, got_b.count });
+            log.debug("checks3d: morph check {s}: lift 1 and grow 1 in one frame, the boxes are {d} and {d} px from the expected ones, {d} and {d} pixels\n", .{ extras[0].name, err_a, err_b, got_a.count, got_b.count });
             if (got_a.count == 0 or got_b.count == 0) self.fail("two entities: a box is empty", .{});
             if (err_a > box_tol or err_b > box_tol) self.fail("two entities with one model: the boxes are {d} and {d} px from the expected ones", .{ err_a, err_b });
             if (@abs(@as(i64, got_a.count) - @as(i64, got_b.count)) * 10 < got_a.count) self.fail("two entities with one model: the weights make no difference between them", .{});
@@ -511,7 +512,7 @@ pub const Check = struct {
             const centre = luma(img, project(vp, Vec3.v(0, 0, 0)));
             const strip = luma(img, project(vp, Vec3.v(1.31, 0.2, 0)));
             const left = luma(img, project(vp, Vec3.v(-0.75, 0.2, 0)));
-            std.debug.print("checks3d: morph check {s}: the strip by the moved column is {d:.2} times as bright as the face, the left of the face {d:.2} times\n", .{ extras[1].name, strip / centre, left / centre });
+            log.debug("checks3d: morph check {s}: the strip by the moved column is {d:.2} times as bright as the face, the left of the face {d:.2} times\n", .{ extras[1].name, strip / centre, left / centre });
             if (strip / centre < 1.06) self.fail("the normal deltas do not light the strip by the moved column ({d:.2} times the face, wanted 1.06 or more)", .{strip / centre});
             if (@abs(left / centre - 1) > 0.05) self.fail("the unmoved side of the face is {d:.2} times as bright as its middle", .{left / centre});
         }
@@ -545,13 +546,13 @@ pub const Check = struct {
             }
             const cp = project(vp, c);
             const centre_dark = luma(on_img, cp) < 0.85 * luma(off_img, cp);
-            std.debug.print("checks3d: morph check shadow, weights {d:.0} {d:.0} {d:.0}: the ground is darker with shadows on at {d} of {d} points inside the shadow of the shape and {s} at its middle\n", .{ sh.w[0], sh.w[1], sh.w[2], inside_dark, inside_n, if (centre_dark) "darker" else "not darker" });
+            log.debug("checks3d: morph check shadow, weights {d:.0} {d:.0} {d:.0}: the ground is darker with shadows on at {d} of {d} points inside the shadow of the shape and {s} at its middle\n", .{ sh.w[0], sh.w[1], sh.w[2], inside_dark, inside_n, if (centre_dark) "darker" else "not darker" });
             if (inside_n < 3 or inside_dark < inside_n or !centre_dark) self.fail("the shadow of the morphed shape is not where its vertices put it (weights {d:.0} {d:.0} {d:.0})", .{ sh.w[0], sh.w[1], sh.w[2] });
         }
         {
             const dark_rest = darkCount(imgs[3], imgs[2]);
             const dark_grown = darkCount(imgs[5], imgs[4]);
-            std.debug.print("checks3d: morph check shadow: {d} pixels of the ground are in the shadow at weights 0 and {d} at grow 1\n", .{ dark_rest, dark_grown });
+            log.debug("checks3d: morph check shadow: {d} pixels of the ground are in the shadow at weights 0 and {d} at grow 1\n", .{ dark_rest, dark_grown });
             if (dark_rest < 3000) self.fail("the shadow of the grid covers only {d} pixels", .{dark_rest});
             if (dark_grown * 10 < dark_rest * 13 or dark_grown * 10 > dark_rest * 19) self.fail("the shadow does not follow the weights: {d} pixels at weights 0 and {d} at grow 1 (wanted 1.3 to 1.9 times)", .{ dark_rest, dark_grown });
         }
@@ -588,7 +589,7 @@ pub const Check = struct {
             }
             const left_mean = if (left_n > 0) @as(f32, @floatFromInt(left_sum)) / @as(f32, @floatFromInt(left_n)) else 0;
             const right_mean = if (right_n > 0) @as(f32, @floatFromInt(right_sum)) / @as(f32, @floatFromInt(right_n)) else 0;
-            std.debug.print("checks3d: morph check velocity: the cube as its thin target rises shows motion on {d} pixels (a still morph: {d}), the mean horizontal velocity is {d:.1} on its left half and {d:.1} on its right half (it narrows)\n", .{ n_move, n_still, left_mean, right_mean });
+            log.debug("checks3d: morph check velocity: the cube as its thin target rises shows motion on {d} pixels (a still morph: {d}), the mean horizontal velocity is {d:.1} on its left half and {d:.1} on its right half (it narrows)\n", .{ n_move, n_still, left_mean, right_mean });
             if (n_move < 5000) self.fail("velocity: only {d} pixels of the velocity view show the morph in motion", .{n_move});
             if (n_still * 20 > n_move) self.fail("velocity: {d} pixels show motion of a still morph, {d} of the moving one", .{ n_still, n_move });
             if (!(left_mean > 0.5 and right_mean < -0.5)) self.fail("velocity: a narrowing cube must move its left side right and its right side left ({d:.1}, {d:.1})", .{ left_mean, right_mean });
@@ -617,7 +618,7 @@ pub const Check = struct {
             return 1;
         };
         defer bg.deinit();
-        std.debug.print("checks3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ render3d.render.morph_last.meshes, render3d.render.morph_last.vertices });
+        log.debug("checks3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ render3d.render.morph_last.meshes, render3d.render.morph_last.vertices });
 
         var boxes: [cases.len]Box = undefined;
         for (cases, 0..) |c, i| {
@@ -641,7 +642,7 @@ pub const Check = struct {
             const err = if (c.edge) @as(i32, @intCast(@max(@abs(got.x1 - want.x1), @max(@abs(got.y0 - want.y0), @abs(got.y1 - want.y1))))) else boxError(got, want);
             var far: u32 = 0;
             for (s.pts[0..s.n]) |p| far += @intFromBool(inside(bg, p, 0) and !near(img, bg, p[0], p[1], near_tol));
-            std.debug.print("checks3d: morph check {s}: weights {d:.2} {d:.2} {d:.2}, pixels {d}, box x {d} to {d} y {d} to {d}, expected x {d} to {d} y {d} to {d}, off by {d} px, {d} of {d} vertices off the model\n", .{ c.name, s.w[0], s.w[1], s.w[2], got.count, got.x0, got.x1, got.y0, got.y1, want.x0, want.x1, want.y0, want.y1, err, far, s.n });
+            log.debug("checks3d: morph check {s}: weights {d:.2} {d:.2} {d:.2}, pixels {d}, box x {d} to {d} y {d} to {d}, expected x {d} to {d} y {d} to {d}, off by {d} px, {d} of {d} vertices off the model\n", .{ c.name, s.w[0], s.w[1], s.w[2], got.count, got.x0, got.x1, got.y0, got.y1, want.x0, want.x1, want.y0, want.y1, err, far, s.n });
             if (got.count < (if (c.edge) @as(u32, 100) else 500)) self.fail("{s}: only {d} pixels differ from the background", .{ c.name, got.count });
             if (err > box_tol) self.fail("{s}: the box of the model is {d} px from the expected box", .{ c.name, err });
             if (far > 0) self.fail("{s}: {d} expected vertices have no model pixel within {d} px", .{ c.name, far, near_tol });
@@ -650,7 +651,7 @@ pub const Check = struct {
                 @memcpy(wrong[0..s.n], s.wrong[0..s.n]);
                 const wbox = ptsBox(wrong[0..s.n]);
                 const d = boxError(got, wbox);
-                std.debug.print("checks3d: morph check {s}: with the skin before the blend the box would be x {d} to {d} y {d} to {d}, {d} px from the shot's\n", .{ c.name, wbox.x0, wbox.x1, wbox.y0, wbox.y1, d });
+                log.debug("checks3d: morph check {s}: with the skin before the blend the box would be x {d} to {d} y {d} to {d}, {d} px from the shot's\n", .{ c.name, wbox.x0, wbox.x1, wbox.y0, wbox.y1, d });
                 if (d < 8) self.fail("the ribbon cannot tell the order of blend and skin: the boxes differ by {d} px", .{d});
             }
         }
@@ -697,14 +698,14 @@ pub const Check = struct {
                 prev_got = got;
                 prev_want = want;
             }
-            std.debug.print("checks3d: morph check {s} series: {d} frames, the box is at most {d} px from the expected one and moves at most {d} px more than it, widths from {d} to {d} px\n", .{ kind, series_len, worst_err, worst_extra, lo, hi });
+            log.debug("checks3d: morph check {s} series: {d} frames, the box is at most {d} px from the expected one and moves at most {d} px more than it, widths from {d} to {d} px\n", .{ kind, series_len, worst_err, worst_extra, lo, hi });
             if (hi - lo < 20) self.fail("{s} series: the shape hardly moves (widths {d} to {d} px)", .{ kind, lo, hi });
         }
         self.evaluateExtras(bg);
-        std.debug.print("checks3d: morph check clip weights: {d:.6} at most from the file's keys, between {d:.3} and {d:.3}\n", .{ self.clip_err, self.clip_lo, self.clip_hi });
+        log.debug("checks3d: morph check clip weights: {d:.6} at most from the file's keys, between {d:.3} and {d:.3}\n", .{ self.clip_err, self.clip_lo, self.clip_hi });
         if (self.clip_err > 1e-4) self.fail("the weights the Animator3D wrote are {d:.6} from the file's keys", .{self.clip_err});
         if (self.clip_hi - self.clip_lo < 0.3) self.fail("the clip's weights hardly change ({d:.3} to {d:.3})", .{ self.clip_lo, self.clip_hi });
-        if (!self.failed) std.debug.print("checks3d: morph check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: morph check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };

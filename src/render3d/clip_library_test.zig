@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const tr = @import("../transform.zig");
 const gfx = @import("../gfx.zig");
@@ -185,7 +186,7 @@ test "render3d: two meshes with the same rig in different files share one baked 
     const walk = sa.indexOf("Walk-loop").?;
     try std.testing.expect(sa.clips[walk].baked.samples.ptr == sb.clips[sb.indexOf("Walk-loop").?].baked.samples.ptr);
     try std.testing.expect(!same(palette(&w, a), palette(&w, c)));
-    std.debug.print("clip library: {d} baked clips, {d} bytes, shared by 2 models; without sharing {d} bytes; keyframes kept {d} bytes\n", .{
+    log.debug("clip library: {d} baked clips, {d} bytes, shared by 2 models; without sharing {d} bytes; keyframes kept {d} bytes\n", .{
         clip_library.stats.baked_clips,
         clip_library.stats.baked_bytes,
         clip_library.stats.baked_bytes * 2,

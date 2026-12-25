@@ -110,7 +110,7 @@ test "hero3d: the wolf and the props are what the art folder promises" {
     defer guard.leave();
     const gpa = e.fileio.alloc;
     const Model = render3d.model.Model;
-    var wolf = try Model.load(gpa, "wolf.glb");
+    var wolf = try Model.load(gpa, "wolf.glb", .{});
     defer wolf.deinit();
     try std.testing.expect(wolf.meshes.len == 1 and wolf.skin != null and wolf.skin.?.joints.len == 36 and wolf.images.len == 3);
     for ([_][]const u8{ "Idle-loop", "Run-loop", "Leap", "Bite", "Emerge" }) |clip| {
@@ -119,7 +119,7 @@ test "hero3d: the wolf and the props are what the art folder promises" {
     for ([_][]const u8{ "arch", "boulder_moss", "crystal_cluster", "lantern_shrine", "pillar_broken", "root_tree", "training_dummy" }) |prop| {
         var nb: [64]u8 = undefined;
         const name = try std.fmt.bufPrint(&nb, "props/{s}.glb", .{prop});
-        var md = try Model.load(gpa, name);
+        var md = try Model.load(gpa, name, .{});
         defer md.deinit();
         const mt = md.materials[md.meshes[0].primitives[0].material];
         const none = render3d.model.none;

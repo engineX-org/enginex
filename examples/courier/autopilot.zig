@@ -2,6 +2,7 @@
 //! the Chapter I autopilot and the mechanics and jump probes.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const m = e.math;
 const Vec2 = m.Vec2;
 const v2 = m.v2;
@@ -94,7 +95,7 @@ pub const Autopilot = struct {
         }
         var sb: [64]u8 = undefined;
         if (ap.ticks % 600 == 0) {
-            std.debug.print("game_t={d:.1} step={d} {s} x={d:.1} y={d:.1} state={s} timescale={d:.2} hp={d}\n", .{ ap.total, ap.i, ap.stepName(&sb), hr.pos().x / T, hr.pos().y / T, @tagName(g.state), e.app.time_scale, p.hp });
+            log.debug("game_t={d:.1} step={d} {s} x={d:.1} y={d:.1} state={s} timescale={d:.2} hp={d}\n", .{ ap.total, ap.i, ap.stepName(&sb), hr.pos().x / T, hr.pos().y / T, @tagName(g.state), e.app.time_scale, p.hp });
         }
         if (@as(i64, @intFromFloat(ap.total * 2)) != @as(i64, @intFromFloat((ap.total - delta) * 2))) {
             ap.logLine("t={d:.1} step={s} x={d:.1} y={d:.1} hp={d} state={s} floor={}", .{ ap.total, ap.stepName(&sb), hr.pos().x / T, hr.pos().y / T, p.hp, @tagName(g.state), hr.onFloor() });
@@ -392,7 +393,7 @@ pub const Autopilot = struct {
     }
 
     fn fail(ap: *Autopilot, g: *Game, msg: []const u8) void {
-        std.debug.print("AUTOPILOT FAIL: {s}\n", .{msg});
+        log.err("AUTOPILOT FAIL: {s}\n", .{msg});
         ap.logLine("FAIL: {s}", .{msg});
         requestShot("fail");
         ap.finish(g, 1);
@@ -411,7 +412,7 @@ pub const Autopilot = struct {
         while (k > 0 and lines < 13) : (k -= 1) {
             if (ap.log.items[k - 1] == '\n') lines += 1;
         }
-        std.debug.print("{s}", .{ap.log.items[k..]});
+        log.result(code == 0, "{s}", .{ap.log.items[k..]});
         ap.done = true;
         e.app.requestQuit(code);
     }
@@ -449,7 +450,7 @@ pub const MechProbe = struct {
     }
 
     fn check(pr: *MechProbe, ok: bool, msg: []const u8) void {
-        std.debug.print("{s} {s}\n", .{ if (ok) "PASS" else "FAIL", msg });
+        log.result(ok, "{s} {s}\n", .{ if (ok) "PASS" else "FAIL", msg });
         if (!ok) pr.fails += 1;
     }
 
@@ -521,7 +522,7 @@ pub const MechProbe = struct {
                 }
             },
             else => {
-                std.debug.print("RESULT {s}\n", .{if (pr.fails == 0) "ok" else "FAILED"});
+                log.result(pr.fails == 0, "RESULT {s}\n", .{if (pr.fails == 0) "ok" else "FAILED"});
                 e.app.requestQuit(if (pr.fails == 0) 0 else 1);
                 pr.step = 99;
             },
@@ -573,7 +574,7 @@ pub const JumpProbe = struct {
                     const air = @as(f32, @floatFromInt(pr.tick_n - pr.t0)) / 60.0;
                     pr.heights[pr.trial] = h;
                     pr.airtimes[pr.trial] = air;
-                    std.debug.print("hold={d} ticks: height {d:.2} tiles, airtime {d:.2} s\n", .{ hold_ticks[pr.trial], h, air });
+                    log.debug("hold={d} ticks: height {d:.2} tiles, airtime {d:.2} s\n", .{ hold_ticks[pr.trial], h, air });
                     pr.trial += 1;
                     pr.tick_n = 0;
                     pr.state = if (pr.trial < hold_ticks.len) .settle else .done;
@@ -584,7 +585,7 @@ pub const JumpProbe = struct {
                 const want = [3]f32{ 3.93, 0.97, 1.93 };
                 var ok = true;
                 for (want, pr.heights) |w, h| ok = ok and @abs(w - h) < 0.05;
-                std.debug.print("RESULT {s}\n", .{if (ok) "ok" else "FAILED"});
+                log.result(ok, "RESULT {s}\n", .{if (ok) "ok" else "FAILED"});
                 e.app.requestQuit(if (ok) 0 else 1);
                 pr.state = .settle;
                 pr.trial = 99;

@@ -1,6 +1,7 @@
 //! Rendered check of debug drawing (`checks3d --check=debugdraw`, needs a window and a GPU).
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -51,7 +52,7 @@ pub const Check = struct {
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (!e.debug.compiled) {
-            std.debug.print("checks3d: debugdraw needs a build with -Ddebug-draw=true\n", .{});
+            log.debug("checks3d: debugdraw needs a build with -Ddebug-draw=true\n", .{});
             return 2;
         }
         if (tick_count < 40 or frames < 4) return null;
@@ -74,7 +75,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -106,13 +107,13 @@ pub const Check = struct {
             if (near(on, project2d(on, circle_at.add(m.v2(@cos(a) * circle_r, @sin(a) * circle_r))), magenta)) circle_hits += 1;
         }
         const middle = near(on, project2d(on, circle_at), magenta);
-        std.debug.print("checks3d: debugdraw: line in front of the wall {d}/5, depth tested box behind the wall {d}/12 edges, the same box on top {d}/12 edges, 2D circle {d}/8 and its middle {s}\n", .{ line_hits, hidden, shown, circle_hits, if (middle) "drawn" else "empty" });
+        log.debug("checks3d: debugdraw: line in front of the wall {d}/5, depth tested box behind the wall {d}/12 edges, the same box on top {d}/12 edges, 2D circle {d}/8 and its middle {s}\n", .{ line_hits, hidden, shown, circle_hits, if (middle) "drawn" else "empty" });
         if (line_hits != 5) self.fail("the line in front of the wall shows at {d} of 5 points", .{line_hits});
         if (hidden != 0) self.fail("the depth tested box behind the wall shows at {d} of 12 edges", .{hidden});
         if (shown != 12) self.fail("the box with the depth test off shows at {d} of 12 edges", .{shown});
         if (circle_hits != 8) self.fail("the 2D circle shows at {d} of 8 points", .{circle_hits});
         if (middle) self.fail("the 2D circle is filled", .{});
-        if (!self.failed) std.debug.print("checks3d: debugdraw check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: debugdraw check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

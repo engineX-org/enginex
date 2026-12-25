@@ -7,6 +7,7 @@
 //!
 //! A `Mesh3D` names its model by path; the renderer's `resolve` loads it on first sight.
 const std = @import("std");
+const log = @import("../log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const c = @import("cdeps");
@@ -19,6 +20,7 @@ const jobs = @import("../ecs/jobs.zig");
 const lod = @import("lod.zig");
 
 pub const Model = model_mod.Model;
+pub const ModelDiag = model_mod.Diag;
 pub const Vertex = model_mod.Vertex;
 pub const SkinVertex = model_mod.SkinVertex;
 
@@ -191,8 +193,9 @@ pub fn loadMany(pool: ?*jobs.Pool, paths: []const []const u8) void {
             if (std.mem.eql(u8, f.path, path)) dup = true;
         }
         if (dup) continue;
-        const a = parse(path) catch |err| {
-            std.debug.print("render3d: cannot load model '{s}': {s}\n", .{ path, @errorName(err) });
+        var diag: ModelDiag = .{};
+        const a = parse(path, &diag) catch |err| {
+            log.err("render3d: cannot load model '{s}': {s}\n", .{ path, if (diag.len > 0) std.mem.trimEnd(u8, diag.message(), "\n") else @errorName(err) });
             continue;
         };
         fresh.append(alloc, a) catch @panic("oom");
@@ -201,7 +204,7 @@ pub fn loadMany(pool: ?*jobs.Pool, paths: []const []const u8) void {
     for (fresh.items) |a| {
         defer freePre(a);
         buildPrims(a) catch {
-            std.debug.print("render3d: cannot build '{s}'\n", .{a.path});
+            log.err("render3d: cannot build '{s}'\n", .{a.path});
             continue;
         };
         measure(a);
@@ -209,8 +212,8 @@ pub fn loadMany(pool: ?*jobs.Pool, paths: []const []const u8) void {
     }
 }
 
-fn parse(path: []const u8) LoadError!*Asset {
-    const a = try parseCpu(path, true);
+fn parse(path: []const u8, diag: *ModelDiag) LoadError!*Asset {
+    const a = try parseCpu(path, true, diag);
     errdefer freeAsset(a);
     const m_up = startup.begin("mesh upload");
     if (a.has_gpu) try uploadModel(a);
@@ -219,9 +222,9 @@ fn parse(path: []const u8) LoadError!*Asset {
 }
 
 /// Reads and parses a model, without touching the GPU. With `timed` false it is safe on a worker thread.
-fn parseCpu(path: []const u8, timed: bool) LoadError!*Asset {
+fn parseCpu(path: []const u8, timed: bool, diag: *ModelDiag) LoadError!*Asset {
     const m_parse = if (timed) startup.begin("glb read+parse") else undefined;
-    var md = try Model.load(alloc, path);
+    var md = try Model.load(alloc, path, .{ .diag = diag });
     if (timed) m_parse.end();
     errdefer md.deinit();
     const a = try alloc.create(Asset);
@@ -291,7 +294,7 @@ pub fn syncLod() void {
     lod_dirty = false;
     for (assets.items) |slot| if (slot) |a| {
         const changed = a.model.syncLods() catch |e| {
-            std.debug.print("lod: {s}: {s}\n", .{ a.path, @errorName(e) });
+            log.err("lod: {s}: {s}\n", .{ a.path, @errorName(e) });
             a.model.lod_built = lod.wanted();
             continue;
         };
@@ -466,7 +469,7 @@ pub fn fileTexture(path: []const u8, srgb: bool) sg.View {
     if (fileio.readAsset(path)) |bytes| {
         defer alloc.free(bytes);
         tex = makeTextureBytes(path, bytes, srgb);
-    } else std.debug.print("render3d: missing texture {s}\n", .{path});
+    } else log.err("render3d: missing texture {s}\n", .{path});
     file_textures.append(alloc, .{ .path = alloc.dupe(u8, path) catch @panic("oom"), .srgb = srgb, .tex = tex }) catch @panic("oom");
     return if (tex.img.id != 0) tex.view else defaultView(0);
 }
@@ -481,7 +484,7 @@ fn makeTexture(a: *Asset, im: model_mod.Image, srgb: bool) Tex {
         if (file) |f| bytes = f;
     }
     if (bytes.len == 0) {
-        std.debug.print("render3d: {s}: image '{s}' has no data\n", .{ a.path, im.name });
+        log.err("render3d: {s}: image '{s}' has no data\n", .{ a.path, im.name });
         return .{};
     }
     return makeTextureBytes(im.name, bytes, srgb);
@@ -573,7 +576,7 @@ fn decodeMips(bytes: []const u8, label: []const u8, cap: u32) ?Mipped {
     var comp: c_int = 0;
     const px = c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &comp, 4);
     if (px == null) {
-        std.debug.print("render3d: cannot decode image '{s}'\n", .{label});
+        log.err("render3d: cannot decode image '{s}'\n", .{label});
         return null;
     }
     defer c.stbi_image_free(px);
@@ -640,8 +643,8 @@ fn predecode(pool: ?*jobs.Pool, list: []const *Asset) void {
 /// Reads a model and decodes its images on the calling thread, scaled down to `cap`, without touching
 /// the GPU or the asset list: safe on a worker thread. `finish` makes it usable. Null when the file is
 /// missing or broken.
-pub fn stage(path: []const u8, cap: u32) ?*Asset {
-    const a = parseCpu(path, false) catch return null;
+pub fn stage(path: []const u8, cap: u32, diag: *ModelDiag) ?*Asset {
+    const a = parseCpu(path, false, diag) catch return null;
     a.streamed = true;
     a.tex_cap = cap;
     a.pre = alloc.alloc(?Mipped, a.model.images.len) catch {
@@ -681,7 +684,7 @@ pub fn finish(a: *Asset) ?Handle {
         return null;
     };
     buildPrims(a) catch {
-        std.debug.print("render3d: cannot build '{s}'\n", .{a.path});
+        log.err("render3d: cannot build '{s}'\n", .{a.path});
         freeAsset(a);
         return null;
     };

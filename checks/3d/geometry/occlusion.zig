@@ -14,6 +14,7 @@
 //! drop where the wall hides props and must add up (drawn plus culled is what the run without culling draws).
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -111,7 +112,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -163,10 +164,10 @@ pub const Check = struct {
             worst_rep = @max(worst_rep, d_rep);
             if (d_on > bound) {
                 differing += 1;
-                std.debug.print("checks3d: occlusion check: shot {d} ({s}): a block is off by {d:.2} levels\n", .{ s, poseAt(s).name, d_on });
+                log.debug("checks3d: occlusion check: shot {d} ({s}): a block is off by {d:.2} levels\n", .{ s, poseAt(s).name, d_on });
             }
         }
-        std.debug.print("checks3d: occlusion check: {d} shots of {d}x{d} blocks; with culling against without: worst block off by {d:.3} levels (shot {d}, {s}), bound {d:.2}; the run without culling against itself {d:.3}\n", .{ n_shots, grid[0], grid[1], worst_on, worst_on_at, poseAt(worst_on_at).name, bound, worst_rep });
+        log.debug("checks3d: occlusion check: {d} shots of {d}x{d} blocks; with culling against without: worst block off by {d:.3} levels (shot {d}, {s}), bound {d:.2}; the run without culling against itself {d:.3}\n", .{ n_shots, grid[0], grid[1], worst_on, worst_on_at, poseAt(worst_on_at).name, bound, worst_rep });
         if (worst_rep > bound) self.fail("two runs without culling differ by {d:.3} levels: the check cannot tell", .{worst_rep});
         if (differing > 0) self.fail("{d} shots differ from the run without culling by more than {d:.2} levels (the worst by {d:.2}): an object that shows is missing", .{ differing, bound, worst_on });
 
@@ -184,7 +185,7 @@ pub const Check = struct {
             phase_min[ph] = @min(phase_min[ph], on.culled);
             phase_max[ph] = @max(phase_max[ph], on.culled);
         }
-        std.debug.print("checks3d: occlusion check: meshes culled per shot, least and most: walk {d} to {d}, turn {d} to {d}, cut {d} to {d}, mover {d} to {d}, slide {d} to {d}; {d} occluders, {d} triangles in the first shot\n", .{ phase_min[0], phase_max[0], phase_min[1], phase_max[1], phase_min[2], phase_max[2], phase_min[3], phase_max[3], phase_min[4], phase_max[4], self.samples[2][0].occluders, self.samples[2][0].tris });
+        log.debug("checks3d: occlusion check: meshes culled per shot, least and most: walk {d} to {d}, turn {d} to {d}, cut {d} to {d}, mover {d} to {d}, slide {d} to {d}; {d} occluders, {d} triangles in the first shot\n", .{ phase_min[0], phase_max[0], phase_min[1], phase_max[1], phase_min[2], phase_max[2], phase_min[3], phase_max[3], phase_min[4], phase_max[4], self.samples[2][0].occluders, self.samples[2][0].tris });
         // Behind the wall most props are out of the draw list, and where nothing hides anything none are.
         const mid = self.samples[2][walk_n / 2];
         if (mid.culled < 15) self.fail("walking past the middle of the wall culls {d} meshes, want 15 or more", .{mid.culled});
@@ -209,14 +210,14 @@ pub const Check = struct {
         const d_on = self.samples[2][against];
         const w_off = self.samples[0][walk_n / 2];
         const w_on = self.samples[2][walk_n / 2];
-        std.debug.print("checks3d: occlusion check: draws and instances with culling against without: against the wall {d} and {d} against {d} and {d}; walking past its middle {d} and {d} against {d} and {d}\n", .{ d_on.draws, d_on.instances, d_off.draws, d_off.instances, w_on.draws, w_on.instances, w_off.draws, w_off.instances });
+        log.debug("checks3d: occlusion check: draws and instances with culling against without: against the wall {d} and {d} against {d} and {d}; walking past its middle {d} and {d} against {d} and {d}\n", .{ d_on.draws, d_on.instances, d_off.draws, d_off.instances, w_on.draws, w_on.instances, w_off.draws, w_off.instances });
         if (d_on.draws + 5 > d_off.draws) self.fail("against the wall {d} draws with culling and {d} without: want at least 5 fewer", .{ d_on.draws, d_off.draws });
         if (d_on.instances + 15 > d_off.instances) self.fail("against the wall {d} instances with culling and {d} without: want at least 15 fewer", .{ d_on.instances, d_off.instances });
         for (0..n_shots) |s| if (self.samples[2][s].draws > self.samples[0][s].draws or self.samples[2][s].instances > self.samples[0][s].instances) {
             self.fail("shot {d}: culling draws more than no culling ({d} draws and {d} instances against {d} and {d})", .{ s, self.samples[2][s].draws, self.samples[2][s].instances, self.samples[0][s].draws, self.samples[0][s].instances });
             break;
         };
-        if (!self.failed) std.debug.print("checks3d: occlusion check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: occlusion check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };

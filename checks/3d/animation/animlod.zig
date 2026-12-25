@@ -1,5 +1,6 @@
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const world_mod = @import("world.zig");
 const common = @import("../common.zig");
 
@@ -39,7 +40,7 @@ fn only(over: anytype) lodm.Settings {
 
 fn failf(f: *Failure, cond: bool, comptime fmt: []const u8, args: anytype) void {
     if (cond) return;
-    std.debug.print("checks3d: animlod check FAIL: " ++ fmt ++ "\n", args);
+    log.err("checks3d: animlod check FAIL: " ++ fmt ++ "\n", args);
     f.ok = false;
 }
 
@@ -427,7 +428,7 @@ fn churnCheck(gpa: std.mem.Allocator, f: *Failure) !void {
     var d1: usize = 0;
     const off = try churn(gpa, lodm.off, &b0, &a0, &d0);
     const on = try churn(gpa, only(.{ .rate_lod = true, .budget = 30 }), &b1, &a1, &d1);
-    std.debug.print("checks3d: animlod churn: pose cache {d} rows before the crowd, {d} with it, {d} after it despawned\n", .{ b1, d1, a1 });
+    log.debug("checks3d: animlod churn: pose cache {d} rows before the crowd, {d} with it, {d} after it despawned\n", .{ b1, d1, a1 });
     failf(f, off.hash == on.hash and off.with_palette == on.with_palette, "after a despawn, a respawn, a model swap and a graph swap the pinned entities show a different pose than the old path ({d} and {d} palettes)", .{ on.with_palette, off.with_palette });
     failf(f, d1 > b1 and a1 == b1, "the pose cache holds {d} rows after the crowd despawned, {d} before it and {d} with it", .{ a1, b1, d1 });
 }
@@ -581,14 +582,14 @@ fn boundsCheck(gpa: std.mem.Allocator, f: *Failure) !void {
             }
         }
     }
-    std.debug.print("checks3d: animlod bounds: {d} posed vertices of a graph with layers, blends and a jump and of a crossfading animator; the farthest outside the culling box {d:.4} m, outside the clips' box alone {d:.4} m\n", .{ checked, worst_out, worst_clip_box });
+    log.debug("checks3d: animlod bounds: {d} posed vertices of a graph with layers, blends and a jump and of a crossfading animator; the farthest outside the culling box {d:.4} m, outside the clips' box alone {d:.4} m\n", .{ checked, worst_out, worst_clip_box });
     failf(f, worst_out <= 1e-4, "a posed vertex lies {d:.4} m outside the box that culls the mesh", .{worst_out});
     failf(f, worst_clip_box <= 1e-4, "a posed vertex lies {d:.4} m outside the box the clips make", .{worst_clip_box});
 }
 
 pub fn run(gpa: std.mem.Allocator) u8 {
     return runInner(gpa) catch |err| {
-        std.debug.print("checks3d: animlod check FAIL: {s}\n", .{@errorName(err)});
+        log.err("checks3d: animlod check FAIL: {s}\n", .{@errorName(err)});
         return 1;
     };
 }
@@ -620,7 +621,7 @@ fn skinnedLod(gpa: std.mem.Allocator, f: *Failure) !void {
         for (0..3) |_| render3d.render.beginFrame(sim.world, view, 1);
         tris[k] = render3d.render.stats.triangles;
     }
-    std.debug.print("checks3d: animlod skinned lod: {d} levels, the hero's frame has {d} triangles at 3 m and {d} at 150 m\n", .{ md.lod_levels, tris[0], tris[1] });
+    log.debug("checks3d: animlod skinned lod: {d} levels, the hero's frame has {d} triangles at 3 m and {d} at 150 m\n", .{ md.lod_levels, tris[0], tris[1] });
     failf(f, tris[1] < tris[0], "the skinned hero draws {d} triangles at 150 m and {d} at 3 m", .{ tris[1], tris[0] });
 }
 
@@ -712,7 +713,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     const lod_ratio = windowRatio(&alone, &lod_pop);
     const hold_ratio = windowRatio(&alone, &hold_pop);
     const budget_ratio = windowRatio(&alone, &budget_pop);
-    std.debug.print("checks3d: animlod pop: largest joint step in a tick as a multiple of the full-rate series' largest step in the 8 ticks before: {d:.2} with rate LOD, {d:.2} under a budget, {d:.2} holding the pose (bound {d:.1}); worst steps {d:.4} m full rate, {d:.4} rate LOD, {d:.4} budget, {d:.4} held; the graph tests' bound is {d:.4} m\n", .{ lod_ratio, budget_ratio, hold_ratio, pop_factor, alone.worst, lod_pop.worst, budget_pop.worst, hold_pop.worst, alone.worst + 0.5 * (dt / 0.125) });
+    log.debug("checks3d: animlod pop: largest joint step in a tick as a multiple of the full-rate series' largest step in the 8 ticks before: {d:.2} with rate LOD, {d:.2} under a budget, {d:.2} holding the pose (bound {d:.1}); worst steps {d:.4} m full rate, {d:.4} rate LOD, {d:.4} budget, {d:.4} held; the graph tests' bound is {d:.4} m\n", .{ lod_ratio, budget_ratio, hold_ratio, pop_factor, alone.worst, lod_pop.worst, budget_pop.worst, hold_pop.worst, alone.worst + 0.5 * (dt / 0.125) });
     failf(&f, lod_ratio <= pop_factor, "a joint moved {d:.2} times the normal step in a tick with rate LOD, the bound is {d:.1}", .{ lod_ratio, pop_factor });
     failf(&f, budget_ratio <= pop_factor, "a joint moved {d:.2} times the normal step in a tick under a budget, the bound is {d:.1}", .{ budget_ratio, pop_factor });
     failf(&f, hold_ratio > pop_factor, "holding the pose stays within the bound ({d:.2}), so the bound proves nothing", .{hold_ratio});
@@ -726,7 +727,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
 
     const with_wall = try hiddenRun(gpa, true, true);
     const reference = try hiddenRun(gpa, false, true);
-    std.debug.print("checks3d: animlod hidden: {d} entities of the crowd not evaluated behind a wall that culled {d} meshes, {d} evaluated after it moved, {d} caught up\n", .{ with_wall.h.hidden, with_wall.h.occlusion_culled, with_wall.h.evaluated_hidden_run, with_wall.h.caught_up });
+    log.debug("checks3d: animlod hidden: {d} entities of the crowd not evaluated behind a wall that culled {d} meshes, {d} evaluated after it moved, {d} caught up\n", .{ with_wall.h.hidden, with_wall.h.occlusion_culled, with_wall.h.evaluated_hidden_run, with_wall.h.caught_up });
     failf(&f, with_wall.h.hidden >= 30, "{d} of 30 entities behind the wall were left out of the tick", .{with_wall.h.hidden});
     failf(&f, reference.h.hidden == 0, "with the feature off {d} entities were hidden", .{reference.h.hidden});
     failf(&f, with_wall.h.caught_up >= 30, "{d} of 30 entities got a pose when they came into view", .{with_wall.h.caught_up});
@@ -743,7 +744,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     try boundsCheck(gpa, &f);
     failf(&f, off.min_palettes == n_crowd and ident.min_palettes == n_crowd and rate.min_palettes == n_crowd and b0.min_palettes == n_crowd and all0.min_palettes == n_crowd, "a tick left an entity of the crowd without a palette", .{});
 
-    if (f.ok) std.debug.print("checks3d: animlod check passed: palettes identical with the features idle, rate {d:.1} of {d} evaluations a tick, budget {d} with a longest wait of {d} ticks, shared poses equal, pop {d:.3}x, hashes equal across features and workers, hidden entities skipped and caught up\n", .{ mean_eval, n_crowd, budget, b0.max_wait, lod_ratio });
+    if (f.ok) log.debug("checks3d: animlod check passed: palettes identical with the features idle, rate {d:.1} of {d} evaluations a tick, budget {d} with a longest wait of {d} ticks, shared poses equal, pop {d:.3}x, hashes equal across features and workers, hidden entities skipped and caught up\n", .{ mean_eval, n_crowd, budget, b0.max_wait, lod_ratio });
     return if (f.ok) 0 else 1;
 }
 
@@ -756,7 +757,7 @@ const Config = struct { name: []const u8, st: lodm.Settings };
 
 pub fn bench(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_workers: ?u32) u8 {
     benchInner(gpa, n, only_config, only_workers) catch |err| {
-        std.debug.print("checks3d: animlod bench FAIL: {s}\n", .{@errorName(err)});
+        log.err("checks3d: animlod bench FAIL: {s}\n", .{@errorName(err)});
         return 1;
     };
     return 0;
@@ -806,9 +807,9 @@ fn benchInner(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_wor
             var mean: f64 = 0;
             for (times[2..18]) |t| mean += @floatFromInt(t);
             mean /= 16;
-            std.debug.print("animlod bench: {d} characters, {s} workers, {s:<20} animation {d:.3} ms a tick (median {d:.3}), {d:.0} evaluations a tick, pose cache {d} KB\n", .{ n, workerLabel(workers, &wbuf), c.name, mean / 1e6, @as(f64, @floatFromInt(times[10])) / 1e6, @as(f64, @floatFromInt(ev)) / 20.0, lodm.cacheRows() * 48 / 1024 });
+            log.debug("animlod bench: {d} characters, {s} workers, {s:<20} animation {d:.3} ms a tick (median {d:.3}), {d:.0} evaluations a tick, pose cache {d} KB\n", .{ n, workerLabel(workers, &wbuf), c.name, mean / 1e6, @as(f64, @floatFromInt(times[10])) / 1e6, @as(f64, @floatFromInt(ev)) / 20.0, lodm.cacheRows() * 48 / 1024 });
             if (e.profiler.enabled) {
-                std.debug.print("animlod bench: {d} characters, {s} workers, {s:<20} passes (mean us): jobs {d:.0}, slots {d:.0}, plan {d:.0}, select {d:.0}, evaluate {d:.0}, members {d:.0}\n", .{
+                log.debug("animlod bench: {d} characters, {s} workers, {s:<20} passes (mean us): jobs {d:.0}, slots {d:.0}, plan {d:.0}, select {d:.0}, evaluate {d:.0}, members {d:.0}\n", .{
                     n, workerLabel(workers, &wbuf), c.name, zone_ns[5] / 20e3, zone_ns[0] / 20e3, zone_ns[1] / 20e3, zone_ns[2] / 20e3, zone_ns[3] / 20e3, zone_ns[4] / 20e3,
                 });
             }

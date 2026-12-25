@@ -69,6 +69,7 @@
 //! game must not drive gameplay from `boneLocal`. `vertexHash` hashes the skinned vertices of an
 //! entity for replay checks.
 const std = @import("std");
+const log = @import("log.zig");
 const m = @import("math.zig");
 const gfx = @import("gfx.zig");
 const ecs = @import("ecs/ecs.zig");
@@ -709,7 +710,7 @@ pub const Assets = struct {
         defer gpa.free(rc);
         for (set.clips, rc) |*cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration, .baked = &cl.baked };
         const b = graph.Binding.init(gpa, c, .{ .skeleton = &l.rig.skeleton, .clips = rc, .joint_names = l.rig.names }, sources) catch return null;
-        if (b.missing.len > 0) std.debug.print("skel2d: graph {s}: the rig {s} has no '{s}'\n", .{ c.path, l.rig.path, b.missing });
+        if (b.missing.len > 0) log.err("skel2d: graph {s}: the rig {s} has no '{s}'\n", .{ c.path, l.rig.path, b.missing });
         a.bindings.append(gpa, .{ .compiled = c, .loaded = l, .binding = b }) catch {
             b.deinit(gpa);
             return null;
@@ -913,7 +914,7 @@ fn resolveSkeleton(as: *Assets, s: *Skeleton2D) void {
     if (rt.loaded != null and rt.rig_ptr == @intFromPtr(s.rig.ptr) and rt.clips_ptr == @intFromPtr(s.clips.ptr) and std.mem.eql(u8, rt.loaded.?.rig.path, s.rig)) return;
     if (rt.failed_ptr == @intFromPtr(s.rig.ptr) + s.clips.len) return;
     const l = as.load(s.rig, s.clips) catch {
-        std.debug.print("{s}\n", .{as.message()});
+        log.err("{s}\n", .{as.message()});
         rt.failed_ptr = @intFromPtr(s.rig.ptr) + s.clips.len;
         rt.loaded = null;
         return;
@@ -932,7 +933,7 @@ fn resolveGraph(an: *anim.Anim, as: *Assets, s: *const Skeleton2D, g: *graph.Ani
     if (g.rt.compiled == null or !std.mem.eql(u8, g.rt.compiled.?.path, g.asset)) {
         if (g.rt.failed_ptr == @intFromPtr(g.asset.ptr)) return;
         const c = an.loadGraph(g.asset) catch {
-            std.debug.print("{s}\n", .{an.message()});
+            log.err("{s}\n", .{an.message()});
             g.rt.failed_ptr = @intFromPtr(g.asset.ptr);
             return;
         };

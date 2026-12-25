@@ -1,6 +1,7 @@
 //! The rendered check of skel2d: `zig build test-skel2d-render` runs `--check`. The game is `main.zig`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 const check = @import("check.zig");
 
@@ -19,7 +20,7 @@ const Game = struct {
 
     pub fn init(_: *Game, _: *e.app.Ctx, flags: Flags) !void {
         if (!flags.check) {
-            std.debug.print("skel2d-check: needs --check\n", .{});
+            log.err("skel2d-check: needs --check\n", .{});
             std.process.exit(2);
         }
     }

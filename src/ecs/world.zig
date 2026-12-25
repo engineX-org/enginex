@@ -2,6 +2,7 @@
 const std = @import("std");
 const cfg = @import("config.zig");
 const clock = @import("../clock.zig");
+const log = @import("../log.zig");
 const reg = @import("registry.zig");
 const prof = @import("prof.zig");
 const arch_mod = @import("archetype.zig");
@@ -55,7 +56,7 @@ pub fn runRenderHooks(alpha: f32) void {
 /// The first call prints the count and the reason.
 pub fn defaultWorkers() u32 {
     const d = cpu.defaultWorkers();
-    if (!default_logged.swap(true, .monotonic)) std.debug.print("ecs: {d} worker threads ({s})\n", .{ d.workers, d.reason });
+    if (!default_logged.swap(true, .monotonic)) log.info("ecs: {d} worker threads ({s})\n", .{ d.workers, d.reason });
     return d.workers;
 }
 

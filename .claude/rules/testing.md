@@ -49,6 +49,16 @@ assert on what a player or a game author would see.
 5. A bug fix comes with a regression test at the tier where the bug showed up.
    A gameplay bug becomes an autopilot step or a probe.
 
+## Output
+
+A passing run prints nothing. A failure prints on stderr the measured value, the
+limit and where. Print through `enginex.log` (`err`, `warn`, `info`, `debug`, `result`),
+not `std.debug.print`: measurements go to `debug`, what the engine does to
+`info`, warnings to `warn`, failures and anything broken to `err`. A run that must fail prints `XFAIL` at `debug`.
+`zig build -Dverbosity=info|debug <step>` shows more, and so does
+`--verbosity=<level>` on a program. A script under `tools/` prints its success
+line only when `ENGINEX_VERBOSITY` is `debug`. See "Quiet checks" in the README.
+
 ## Small tests: discouraged, not banned
 
 Zig puts `test` blocks next to the code. Write one that reaches below the

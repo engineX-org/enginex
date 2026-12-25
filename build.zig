@@ -3,6 +3,7 @@
 const std = @import("std");
 const game_build = @import("enginex-build/game.zig");
 const build_zon = @import("build.zig.zon");
+const log = @import("src/log.zig");
 
 pub const Profile = game_build.Profile;
 pub const GameOptions = game_build.GameOptions;
@@ -40,6 +41,8 @@ pub fn build(b: *std.Build) !void {
     const host_backend = flags.backend orelse game_build.Backend.platformDefault(target.result.os.tag);
     const offscreen_backend = host_backend == .metal or (host_backend == .vulkan and target.result.os.tag == .linux);
     const opt_offscreen = b.option(bool, "offscreen", "Run the lockstep rendered checks with no window or display (default: on with Metal and Vulkan, off with OpenGL and Direct3D 11)") orelse offscreen_backend;
+
+    const opt_verbosity = b.option(log.Level, "verbosity", "What the runs print: error (failures and anything broken, the default), warn, info or debug (plus every value a check measures)") orelse .@"error";
 
     // The engine with everything in it: its unit tests run here.
     const engine_opts: game_build.EngineOptions = .{ .target = target, .optimize = optimize, .profile = .@"3d", .smaa = true };
@@ -294,6 +297,7 @@ pub fn build(b: *std.Build) !void {
         .flags = flags,
         .editor = opt_editor,
         .offscreen = opt_offscreen,
+        .verbosity = opt_verbosity,
         .engine_opts = engine_opts,
         .engine = engine_mod,
         .courier = courier,

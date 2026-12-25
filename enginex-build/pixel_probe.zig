@@ -12,6 +12,14 @@ const std = @import("std");
 extern "c" fn stbi_load(path: [*:0]const u8, x: *c_int, y: *c_int, comp: *c_int, want: c_int) ?[*]u8;
 extern "c" fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
 
+extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+
+var verbose = false;
+
+fn value(comptime fmt: []const u8, args: anytype) void {
+    if (verbose) say(fmt, args);
+}
+
 fn say(comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
     const s = std.fmt.bufPrint(&buf, fmt, args) catch return;
@@ -77,7 +85,8 @@ fn mean(total: u64, n: u64) f32 {
 var failed = false;
 
 fn expect(ok: bool, comptime what: []const u8, args: anytype) void {
-    say("pixel-probe: {s} " ++ what ++ "\n", .{if (ok) "ok  " else "FAIL"} ++ args);
+    if (ok) return value("pixel-probe: ok   " ++ what ++ "\n", args);
+    say("pixel-probe: FAIL " ++ what ++ "\n", args);
     if (!ok) failed = true;
 }
 
@@ -89,7 +98,7 @@ fn inkish(im: Image, x: usize, y: usize) bool {
 fn checkText(im: Image) void {
     const line = region(im, 0.02, 0.03, 0.45, 0.12);
     const ink = sum(im, line, inkish);
-    say("pixel-probe: text {d} ink pixels\n", .{ink.n});
+    value("pixel-probe: text {d} ink pixels\n", .{ink.n});
     expect(ink.n >= 150, "the hint text shows on the first frame: {d} ink pixels", .{ink.n});
 }
 
@@ -99,7 +108,7 @@ fn check2d(im: Image, print_only: bool) void {
     const area: u64 = (world.x1 - world.x0) * (world.y1 - world.y0);
     const crate_r = mean(bright.r, bright.n);
     const crate_b = mean(bright.b, bright.n);
-    say("pixel-probe: crate {d} lit pixels of {d} (red {d:.0}, blue {d:.0})\n", .{ bright.n, area, crate_r, crate_b });
+    value("pixel-probe: crate {d} lit pixels of {d} (red {d:.0}, blue {d:.0})\n", .{ bright.n, area, crate_r, crate_b });
     if (print_only) return;
     checkText(im);
     expect(bright.n > area / 200 and bright.n < area / 6, "the crate shows: {d} lit pixels of {d}", .{ bright.n, area });
@@ -139,7 +148,7 @@ fn check3d(im: Image, print_only: bool) void {
     const floor = sum(im, region(im, 0, 0.8, 1, 1), anything);
     const sky_blue = mean(sky.b, sky.n) - mean(sky.r, sky.n);
     const floor_blue = mean(floor.b, floor.n) - mean(floor.r, floor.n);
-    say("pixel-probe: cube {d} white pixels of {d}; sky blue minus red {d:.1}, floor {d:.1}\n", .{ white.n, area, sky_blue, floor_blue });
+    value("pixel-probe: cube {d} white pixels of {d}; sky blue minus red {d:.1}, floor {d:.1}\n", .{ white.n, area, sky_blue, floor_blue });
     if (print_only) return;
     checkText(im);
     expect(white.n * 100 >= area * 40, "the cube shows in the middle: {d} white pixels of {d}", .{ white.n, area });
@@ -152,6 +161,8 @@ pub fn main(init: std.process.Init) u8 {
         say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
         return 2;
     }
+    if (getenv("ENGINEX_VERBOSITY")) |level| verbose = std.mem.eql(u8, std.mem.span(level), "debug");
+    if (std.mem.eql(u8, args[1], "stats")) verbose = true;
     var w: c_int = 0;
     var h: c_int = 0;
     var comp: c_int = 0;
@@ -168,7 +179,7 @@ pub fn main(init: std.process.Init) u8 {
         check2d(im, true);
         check3d(im, true);
         const ink = sum(im, region(im, 0.02, 0.03, 0.45, 0.12), inkish);
-        say("pixel-probe: text {d} ink pixels\n", .{ink.n});
+        value("pixel-probe: text {d} ink pixels\n", .{ink.n});
     } else {
         say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
         return 2;

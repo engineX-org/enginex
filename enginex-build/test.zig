@@ -5,6 +5,7 @@ const game_build = @import("game.zig");
 const build_examples = @import("examples.zig");
 const hero3d_pins = @import("../examples/hero3d/pins.zig");
 const checks3d_manifest = @import("../checks/3d/manifest.zig");
+const log = @import("../src/log.zig");
 
 const Profile = game_build.Profile;
 const Example = build_examples.Example;
@@ -83,6 +84,23 @@ fn offscreenVisit(b: *std.Build, step: *std.Build.Step, seen: *std.AutoHashMapUn
     for (step.dependencies.items) |d| offscreenVisit(b, d, seen);
 }
 
+/// With `-Dverbosity=info` or `debug`, every run step (games, test binaries and scripts) gets `ENGINEX_VERBOSITY`,
+/// unless the step sets it itself because it needs a level.
+fn verbosityChecks(b: *std.Build, level: log.Level) void {
+    if (level == .@"error") return;
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    for (b.top_level_steps.values()) |tls| verbosityVisit(b, &tls.step, &seen, level);
+}
+
+fn verbosityVisit(b: *std.Build, step: *std.Build.Step, seen: *std.AutoHashMapUnmanaged(*std.Build.Step, void), level: log.Level) void {
+    if ((seen.getOrPut(b.allocator, step) catch @panic("oom")).found_existing) return;
+    if (step.cast(std.Build.Step.Run)) |r| {
+        const set = if (r.environ_map) |m| m.get(log.env_name) != null else false;
+        if (!set) r.setEnvironmentVariable(log.env_name, @tagName(level));
+    }
+    for (step.dependencies.items) |d| verbosityVisit(b, d, seen, level);
+}
+
 fn limitWindowedRunsToOneAtATime(b: *std.Build) void {
     const total = std.process.totalSystemMemory() catch return;
     const exclusive_rss_claim = std.mem.alignForward(u64, total / 2 + 1, 256);
@@ -139,6 +157,7 @@ pub const Options = struct {
     flags: *game_build.Flags,
     editor: bool,
     offscreen: bool,
+    verbosity: log.Level,
     engine_opts: game_build.EngineOptions,
     engine: *std.Build.Module,
     courier: game_build.Game,
@@ -176,6 +195,7 @@ pub fn add(b: *std.Build, o: Options) void {
     const flags = o.flags;
     const opt_editor = o.editor;
     const opt_offscreen = o.offscreen;
+    const opt_verbosity = o.verbosity;
     const engine_opts = o.engine_opts;
     const engine_mod = o.engine;
     const courier = o.courier;
@@ -646,6 +666,7 @@ pub fn add(b: *std.Build, o: Options) void {
             const r = b.addRunArtifact(o.nav2d_check.exe);
             r.setCwd(b.path("."));
             r.addArgs(&.{ "--headless", "--check", b.fmt("--door={s}", .{run.door}), b.fmt("--workers={d}", .{workers}), b.fmt("--expect-state={s}", .{run.state}) });
+            r.setEnvironmentVariable(log.env_name, "info");
             r.expectStdErrMatch(b.fmt("ecs: {d} worker threads (--workers)", .{workers}));
             r.expectExitCode(0);
             r.has_side_effects = true;
@@ -735,6 +756,10 @@ pub fn add(b: *std.Build, o: Options) void {
             r.addArgs(c.args);
             r.has_side_effects = true;
             r.expectExitCode(if (run.fails) 1 else 0);
+            if (run.fails) {
+                r.setEnvironmentVariable(log.env_name, "debug");
+                if (opt_verbosity != .debug) r.expectStdErrMatch("XFAIL");
+            }
             if (prev) |p| r.step.dependOn(p);
             prev = &r.step;
             step.dependOn(&r.step);
@@ -899,6 +924,7 @@ pub fn add(b: *std.Build, o: Options) void {
     profile_gen.addArgs(&.{ "init", "--2d", "--force", "--engine-path" });
     profile_gen.addDirectoryArg(b.path("."));
     profile_gen.addDirectoryArg(profile_dir);
+    if (opt_verbosity == .@"error") _ = profile_gen.captureStdOut(.{});
     profile_gen.has_side_effects = true;
     const profile_required = b.addSystemCommand(&.{"sh"});
     profile_required.addFileArg(b.path("tools/profile-required-test.sh"));
@@ -933,6 +959,7 @@ pub fn add(b: *std.Build, o: Options) void {
         gen.addDirectoryArg(init_release);
         gen.addDirectoryArg(dir);
         gen.setEnvironmentVariable("ENGINEX_ZIG", b.graph.zig_exe);
+        if (opt_verbosity == .@"error") _ = gen.captureStdOut(.{});
         gen.has_side_effects = true;
         gen.step.dependOn(&init_archive.step);
         if (prev) |p| gen.step.dependOn(p);
@@ -1128,5 +1155,6 @@ pub fn add(b: *std.Build, o: Options) void {
     for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_hero3d_render, test_hero3d_shadow_bias, test_anim3d, test_anim3d_face, test_culling2d, test_lights2d, test_skel2d_render, test_courier_render }) |step| {
         test_rendered.dependOn(step);
     }
+    verbosityChecks(b, opt_verbosity);
     if (opt_offscreen) offscreenChecks(b) else limitWindowedRunsToOneAtATime(b);
 }

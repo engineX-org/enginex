@@ -2,6 +2,7 @@
 //! culling2d-check -- --bench=out.json --sprites=20000` runs the bench. The game is `main.zig`.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const scenes = @import("scenes.zig");
 const check = @import("check.zig");
 
@@ -29,7 +30,7 @@ const Game = struct {
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
         if (!flags.check and ctx.flags.bench == null) {
-            std.debug.print("culling2d-check: needs --check or --bench=<file>\n", .{});
+            log.err("culling2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
         g.* = .{ .check = flags.check };

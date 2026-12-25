@@ -13,6 +13,7 @@
 //! depth of the scene. They are not lit and take no fog. With `trail_enabled` every particle also draws a ribbon
 //! behind it from the history of its positions (see `trail.zig`).
 const std = @import("std");
+const log = @import("../log.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const ecs = @import("../ecs/ecs.zig");
@@ -338,7 +339,7 @@ pub fn advance(w: *ecs.World, dt: f32) void {
             const cap = simm.max_amount;
             if (p.amount > cap and !e.warned) {
                 e.warned = true;
-                std.debug.print("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
+                log.warn("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
             }
             const amount = std.math.clamp(p.amount, 1, cap);
             e.comp = p.*;
@@ -484,10 +485,10 @@ fn syncHistory(e: *Emitter, fresh: bool) void {
     const want: u32 = if (e.comp.trail_enabled) ptrail.pointsFor(e.amount, e.comp.trail_points) else 0;
     if (e.comp.trail_enabled and want == 0 and !e.trail_warned) {
         e.trail_warned = true;
-        std.debug.print("gfx: warning: a particle emitter with {d} particles has no room for trails\n", .{e.amount});
+        log.warn("gfx: warning: a particle emitter with {d} particles has no room for trails\n", .{e.amount});
     } else if (want != 0 and want < @min(@max(e.comp.trail_points, ptrail.min_points), ptrail.max_points) and !e.trail_warned) {
         e.trail_warned = true;
-        std.debug.print("gfx: warning: a particle emitter with {d} particles keeps {d} points per trail, not {d}\n", .{ e.amount, want, e.comp.trail_points });
+        log.warn("gfx: warning: a particle emitter with {d} particles keeps {d} points per trail, not {d}\n", .{ e.amount, want, e.comp.trail_points });
     }
     if (e.hist) |*h| {
         if (want == 0 or h.points != want or h.amount != e.amount) {

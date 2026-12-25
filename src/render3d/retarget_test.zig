@@ -105,7 +105,7 @@ const Rigged = struct {
 
     fn load(path: []const u8) !*Rigged {
         const self = try std.testing.allocator.create(Rigged);
-        self.md = try Model.load(std.testing.allocator, path);
+        self.md = try Model.load(std.testing.allocator, path, .{});
         self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         const a = self.arena.allocator();
         self.rig = try glue.rigOfModel(a, &self.md);
@@ -379,7 +379,7 @@ const Source = struct {
 
     fn load() !*Source {
         const self = try std.testing.allocator.create(Source);
-        self.md = try Model.load(std.testing.allocator, "character_clips.glb");
+        self.md = try Model.load(std.testing.allocator, "character_clips.glb", .{});
         self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         self.rig = try glue.rigOfModel(self.arena.allocator(), &self.md);
         self.map = hum.guess(self.rig.names).map;

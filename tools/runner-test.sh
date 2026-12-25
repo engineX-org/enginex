@@ -21,4 +21,4 @@ rm scene.keep
 [ "$status" -eq 1 ] || { cat runner.log >&2; echo "runner: a broken scene exited with $status, not 1" >&2; exit 1; }
 grep -q "main.scene:[0-9]*:[0-9]*" runner.log || { cat runner.log >&2; echo "runner: the error does not name the scene file and line" >&2; exit 1; }
 rm runner.log
-echo "runner: ok"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "runner: ok"; fi

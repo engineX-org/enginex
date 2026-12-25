@@ -2,6 +2,7 @@
 //! have arrived, never overlapped by more than 1.5 units, and `--expect-state` pins the hash of all positions.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const game = @import("main.zig");
 
 const ecs = e.ecs;
@@ -19,7 +20,7 @@ var expect_state: ?u64 = null;
 pub fn expect(text: ?[:0]const u8) void {
     const v = text orelse return;
     expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
-        std.debug.print("steering2d: --expect-state needs a hex number\n", .{});
+        log.err("steering2d: --expect-state needs a hex number\n", .{});
         std.process.exit(2);
     };
 }
@@ -62,10 +63,13 @@ fn finishCheck() void {
             by_group[l.group] += @intFromBool(g.arrived());
         }
     }
-    std.debug.print("steering2d: arrived per group {any}\n", .{by_group});
+    log.debug("steering2d: arrived per group {any}\n", .{by_group});
     const state = hash.final();
     const ok = arrived == want and min_gap >= -1.5 and (expect_state == null or expect_state.? == state);
-    std.debug.print("steering2d: ticks={d} agents_arrived={d}/{d} min_gap={d:.3} state=0x{x:0>16} {s}\n", .{ game.ticks, arrived, want, min_gap, state, if (ok) "ok" else "FAILED" });
+    if (expect_state) |want_state| if (want_state != state) log.err("steering2d: FAIL the state is 0x{x:0>16}, the run expects 0x{x:0>16}\n", .{ state, want_state });
+    if (arrived != want) log.err("steering2d: FAIL {d} of {d} agents arrived\n", .{ arrived, want });
+    if (min_gap < -1.5) log.err("steering2d: FAIL the smallest gap between agents is {d:.3} (limit -1.5)\n", .{min_gap});
+    log.result(ok, "steering2d: ticks={d} agents_arrived={d}/{d} min_gap={d:.3} state=0x{x:0>16} {s}\n", .{ game.ticks, arrived, want, min_gap, state, if (ok) "ok" else "FAILED" });
     e.app.requestQuit(if (ok) 0 else 1);
 }
 
@@ -101,7 +105,7 @@ pub fn bench(count: u32, threads: ?u32, range: f32) !void {
     std.mem.sort(f64, &times, {}, std.sort.asc(f64));
     const ms = times[measured / 2];
     const s = w.resource(steering.Steering).?;
-    std.debug.print("steering-bench: agents={d} workers={d} range={d} median_ms_per_tick={d:.3} agents_per_ms={d:.0} neighbors_per_agent={d:.1}\n", .{
+    log.debug("steering-bench: agents={d} workers={d} range={d} median_ms_per_tick={d:.3} agents_per_ms={d:.0} neighbors_per_agent={d:.1}\n", .{
         count, w.workerCount(), range, ms, @as(f64, @floatFromInt(count)) / ms, @as(f64, @floatFromInt(s.neighbors)) / @as(f64, @floatFromInt(count)),
     });
 }

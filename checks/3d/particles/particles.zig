@@ -20,6 +20,7 @@
 //! - Repeatable: `--run=repeat` takes the burst again in a second process and it is the same file, byte for byte.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -513,7 +514,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -528,9 +529,9 @@ pub const Check = struct {
         const b = gfx.readImageFile(cloud_repeat_png) orelse return self.unreadable();
         defer b.deinit();
         const same = a.w == b.w and a.h == b.h and std.mem.eql(u8, a.px, b.px);
-        std.debug.print("checks3d: particles check: repeat: the burst of a second run equals the first run's to the byte: {}\n", .{same});
+        log.debug("checks3d: particles check: repeat: the burst of a second run equals the first run's to the byte: {}\n", .{same});
         if (!same) self.fail("the burst of the second run differs from the first run's ({d:.4} levels)", .{meanAbs(a, b)});
-        if (!self.failed) std.debug.print("checks3d: particles repeat ok\n", .{});
+        if (!self.failed) log.debug("checks3d: particles repeat ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -566,7 +567,7 @@ pub const Check = struct {
         const same_empty = std.mem.eql(u8, empty.px, ref.px);
         const same_off = std.mem.eql(u8, stage_off.px, ref.px);
         const same_end = std.mem.eql(u8, end.px, empty.px);
-        std.debug.print("checks3d: particles check: no particles: equals the graph without the stage: no emitter running {}, stage off with one running {}, after every particle died {}\n", .{ same_empty, same_off, same_end });
+        log.debug("checks3d: particles check: no particles: equals the graph without the stage: no emitter running {}, stage off with one running {}, after every particle died {}\n", .{ same_empty, same_off, same_end });
         if (!same_empty) self.fail("with no emitter running the picture differs from the graph without the stage ({d:.4} levels)", .{meanAbs(empty, ref)});
         if (!same_off) self.fail("with the stage off the picture differs from the graph without the stage ({d:.4} levels)", .{meanAbs(stage_off, ref)});
         if (!same_end) self.fail("after the last particle died the picture differs from the empty one ({d:.4} levels)", .{meanAbs(end, empty)});
@@ -581,7 +582,7 @@ pub const Check = struct {
                 self.fail("the probe is not in the picture", .{});
                 return 1;
             };
-            std.debug.print("checks3d: particles check: probe after {d} steps: y {d:.4} m, wanted pixel ({d:.1}, {d:.1}), drawn at ({d:.1}, {d:.1}), mass {d:.0}\n", .{ self.probe_n, y, want[0], want[1], got.cx, got.cy, got.mass });
+            log.debug("checks3d: particles check: probe after {d} steps: y {d:.4} m, wanted pixel ({d:.1}, {d:.1}), drawn at ({d:.1}, {d:.1}), mass {d:.0}\n", .{ self.probe_n, y, want[0], want[1], got.cx, got.cy, got.mass });
             if (@abs(got.cx - want[0]) > 1.5 or @abs(got.cy - want[1]) > 1.5) self.fail("the probe is drawn at ({d:.1}, {d:.1}) where the fall puts it at ({d:.1}, {d:.1})", .{ got.cx, got.cy, want[0], want[1] });
         }
 
@@ -656,7 +657,7 @@ pub const Check = struct {
             const wy: f32 = @floatCast(cy / covered);
             // A particle is 0.12 m: 9 pixels across, a little more with its soft edge.
             const r = 0.12 * 0.5 * @as(f32, @floatFromInt(cloud_gpu.h)) / (2 * 10 * @tan(std.math.degreesToRadians(30.0)));
-            std.debug.print("checks3d: particles check: burst after {d} steps, {d:.0} alive: reference centroid ({d:.1}, {d:.1}) box x {d:.0}..{d:.0} y {d:.0}..{d:.0}; drawn centroid ({d:.1}, {d:.1}) box x {d}..{d} y {d}..{d}\n", .{ self.cloud_n, n, wx, wy, x0, x1, y0, y1, gpu.cx, gpu.cy, gpu.x0, gpu.x1, gpu.y0, gpu.y1 });
+            log.debug("checks3d: particles check: burst after {d} steps, {d:.0} alive: reference centroid ({d:.1}, {d:.1}) box x {d:.0}..{d:.0} y {d:.0}..{d:.0}; drawn centroid ({d:.1}, {d:.1}) box x {d}..{d} y {d}..{d}\n", .{ self.cloud_n, n, wx, wy, x0, x1, y0, y1, gpu.cx, gpu.cy, gpu.x0, gpu.x1, gpu.y0, gpu.y1 });
             if (n < 300) self.fail("the reference burst has only {d:.0} particles alive", .{n});
             if (@abs(gpu.cx - wx) > 2.5 or @abs(gpu.cy - wy) > 2.5) self.fail("the burst's centroid is ({d:.1}, {d:.1}), the reference's ({d:.1}, {d:.1})", .{ gpu.cx, gpu.cy, wx, wy });
             const slack = 2 * r + 4;
@@ -673,7 +674,7 @@ pub const Check = struct {
             const on_l = blob(floor_on, empty, left, 12);
             const on_r = blob(floor_on, empty, right, 12);
             const rest = pixelOf(self.floor_vp, Vec3.v(-1.6, 0.55, 0), floor_on);
-            std.debug.print("checks3d: particles check: collisions: without the collider {d:.0} and {d:.0} of mass left and right; with it {d:.0} left (centroid row {d:.1}, resting on the plane at row {d:.1}) and {d:.0} right\n", .{
+            log.debug("checks3d: particles check: collisions: without the collider {d:.0} and {d:.0} of mass left and right; with it {d:.0} left (centroid row {d:.1}, resting on the plane at row {d:.1}) and {d:.0} right\n", .{
                 if (off_l) |b| b.mass else 0,
                 if (off_r) |b| b.mass else 0,
                 if (on_l) |b| b.mass else 0,
@@ -702,7 +703,7 @@ pub const Check = struct {
                 return 1;
             }
             const moved = pixelOf(self.local_vp, Vec3.v(3.5, 1.5, 0), local_a)[0] - pixelOf(self.local_vp, Vec3.v(2, 1.5, 0), local_a)[0];
-            std.debug.print("checks3d: particles check: local coordinates: the world dot moved {d:.2} px, the local dot {d:.2} px (wanted {d:.2})\n", .{ wb.?.cx - wa.?.cx, lb.?.cx - la.?.cx, moved });
+            log.debug("checks3d: particles check: local coordinates: the world dot moved {d:.2} px, the local dot {d:.2} px (wanted {d:.2})\n", .{ wb.?.cx - wa.?.cx, lb.?.cx - la.?.cx, moved });
             if (@abs(wb.?.cx - wa.?.cx) > 0.8 or @abs(wb.?.cy - wa.?.cy) > 0.8) self.fail("a particle of an emitter without local coordinates moved with it", .{});
             if (@abs((lb.?.cx - la.?.cx) - moved) > 1.5) self.fail("a particle with local coordinates moved {d:.2} px with its emitter, wanted {d:.2}", .{ lb.?.cx - la.?.cx, moved });
         }
@@ -722,7 +723,7 @@ pub const Check = struct {
             };
             const s_on = maxStepAlong(soft_on, empty, roi);
             const s_off = maxStepAlong(soft_off, empty, roi);
-            std.debug.print("checks3d: particles check: soft edges: the largest step between neighbouring rows along the line where the sprite cuts the ground is {d:.1} levels with the fade, {d:.1} without it\n", .{ s_on, s_off });
+            log.debug("checks3d: particles check: soft edges: the largest step between neighbouring rows along the line where the sprite cuts the ground is {d:.1} levels with the fade, {d:.1} without it\n", .{ s_on, s_off });
             if (s_off < 150) self.fail("without the fade the sprite's edge steps by only {d:.1} levels: nothing to compare with", .{s_off});
             if (s_on > 0.4 * s_off) self.fail("with the fade the sprite still steps by {d:.1} levels where it meets the ground ({d:.1} without)", .{ s_on, s_off });
         }
@@ -733,14 +734,14 @@ pub const Check = struct {
             const under = if (base == 5) " under TAA" else "";
             const steady = self.serie[base + 1];
             const moving = self.serie[base + 4];
-            std.debug.print("checks3d: particles check: block step (16 x 16 mean, levels) between frames{s}: steady {d:.2} over {d} frames, moving {d:.2} over {d}\n", .{ under, steady.max_step, steady.frames, moving.max_step, moving.frames });
+            log.debug("checks3d: particles check: block step (16 x 16 mean, levels) between frames{s}: steady {d:.2} over {d} frames, moving {d:.2} over {d}\n", .{ under, steady.max_step, steady.frames, moving.max_step, moving.frames });
             if (steady.max_step < 0.5) self.fail("the steady fountain changes no block by more than {d:.2} levels: nothing to compare with", .{steady.max_step});
             if (moving.max_step < 0.5) self.fail("the moving fountain changes no block by more than {d:.2} levels: nothing to compare with", .{moving.max_step});
             for ([_]struct { i: usize, base: Series }{ .{ .i = 0, .base = steady }, .{ .i = 2, .base = moving }, .{ .i = 3, .base = steady } }) |c| {
                 const ser = self.serie[base + c.i];
                 const bound = c.base.max_step * step_factor + 1.0;
                 const tv_bound = c.base.peak_tv * 1.4 + 0.05;
-                std.debug.print("checks3d: particles check: {s}: block step {d:.2} (frame {d}) against {d:.2}, mean step over all blocks {d:.3} against {d:.3}\n", .{ ser.name, ser.max_step, ser.at, bound, ser.peak_tv, tv_bound });
+                log.debug("checks3d: particles check: {s}: block step {d:.2} (frame {d}) against {d:.2}, mean step over all blocks {d:.3} against {d:.3}\n", .{ ser.name, ser.max_step, ser.at, bound, ser.peak_tv, tv_bound });
                 if (ser.frames < series_frames - 4) self.fail("the {s} series has only {d} frames", .{ ser.name, ser.frames });
                 if (ser.max_step > bound) self.fail("a block jumps by {d:.2} levels between frames {d} and {d} of the fountain's {s}, more than the {d:.2} of the same fountain without it", .{ ser.max_step, ser.at, ser.at + 1, ser.name, bound });
                 if (ser.peak_tv > tv_bound) self.fail("the picture of the fountain's {s} changes by {d:.3} levels over all blocks in one frame, more than the {d:.3} of the same fountain without it", .{ ser.name, ser.peak_tv, tv_bound });
@@ -772,18 +773,18 @@ pub const Check = struct {
                 const e_b = energyIn(b, empty, roi) - energyIn(cc, empty, roi);
                 const now = blob(b, cc, whole(b), 40);
                 ghosts[k] = e_b / e_a;
-                std.debug.print("checks3d: particles check: ghost ({s}): the particle at ({d:.0}, {d:.0}) holds {d:.0} of energy; ten frames later, with the particle at ({d:.0}, {d:.0}), {d:.0} is left there ({d:.3})\n", .{ ghost_names[k], at.cx, at.cy, e_a, if (now) |n| n.cx else 0, if (now) |n| n.cy else 0, e_b, ghosts[k] });
+                log.debug("checks3d: particles check: ghost ({s}): the particle at ({d:.0}, {d:.0}) holds {d:.0} of energy; ten frames later, with the particle at ({d:.0}, {d:.0}), {d:.0} is left there ({d:.3})\n", .{ ghost_names[k], at.cx, at.cy, e_a, if (now) |n| n.cx else 0, if (now) |n| n.cy else 0, e_b, ghosts[k] });
                 if (k != 2 and (now == null or @abs(now.?.cx - at.cx) < 40)) self.fail("the moving particle did not move ({s})", .{ghost_names[k]});
                 // FSR2 rebuilds the picture from many frames and the field of dots makes its image too unlike from one frame to
                 // the next to tell a ghost from it: it is only asked that the particle is there and moves.
                 if (k != 2 and ghosts[k] > 0.3) self.fail("a ghost of {d:.3} of the particle's energy is left where it was ten frames before ({s}), more than 0.3", .{ ghosts[k], ghost_names[k] });
                 if (k != 0 and self.vel_draws[k] == 0) self.fail("under {s} the particles were not drawn into the velocity target", .{ghost_names[k]});
                 if (k == 0 and self.vel_draws[k] != 0) self.fail("without temporal antialiasing the particles are drawn into the velocity target", .{});
-                if (k != 0) std.debug.print("checks3d: particles check: velocity target: {d} emitters drawn under {s}\n", .{ self.vel_draws[k], ghost_names[k] });
+                if (k != 0) log.debug("checks3d: particles check: velocity target: {d} emitters drawn under {s}\n", .{ self.vel_draws[k], ghost_names[k] });
             }
         }
 
-        if (!self.failed) std.debug.print("checks3d: particles check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: particles check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };

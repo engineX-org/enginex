@@ -6,6 +6,7 @@
 //! the pictures there.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 
 const nav3d = e.nav3d;
 const asset = "hero3d.navmesh";
@@ -24,7 +25,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: editor nav check FAIL: " ++ fmt ++ "\n", args);
+        log.err("hero3d: editor nav check FAIL: " ++ fmt ++ "\n", args);
         self.ok = false;
     }
 
@@ -176,13 +177,13 @@ fn compare(self: *Check, comptime a_name: []const u8, comptime b_name: []const u
 
 fn evaluate(self: *Check) u8 {
     const scene = compare(self, "editor_nav_mesh_off.png", "editor_nav_mesh.png") orelse {
-        std.debug.print("hero3d: editor nav check FAIL: cannot read the shots in {s} (a screenshot needs Metal, or a GL build)\n", .{self.dir});
+        log.err("hero3d: editor nav check FAIL: cannot read the shots in {s} (a screenshot needs Metal, or a GL build)\n", .{self.dir});
         return 1;
     };
     const game = compare(self, "editor_nav_game_off.png", "editor_nav_game.png") orelse return 1;
-    std.debug.print("hero3d: editor nav check: the mesh changed {d} pixels of the Scene view ({d} in its colour) and {d} of the Game view\n", .{ scene[0], scene[1], game[0] });
+    log.debug("hero3d: editor nav check: the mesh changed {d} pixels of the Scene view ({d} in its colour) and {d} of the Game view\n", .{ scene[0], scene[1], game[0] });
     if (scene[1] < 2000) self.fail("the Scene view shows only {d} pixels of the mesh", .{scene[1]});
     if (game[1] > 0 or game[0] * 20 > scene[0]) self.fail("the Game view changed with the navigation overlay ({d} pixels)", .{game[0]});
-    if (self.ok) std.debug.print("hero3d: editor nav check ok\n", .{});
+    if (self.ok) log.debug("hero3d: editor nav check ok\n", .{});
     return if (self.ok) 0 else 1;
 }

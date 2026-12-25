@@ -29,6 +29,7 @@
 //!   small bound, with the decals on or off.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -345,7 +346,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -366,7 +367,7 @@ pub const Check = struct {
         const d_mask = differing(ref, imgs[i_mask_off]);
         const d_dist = differing(ref, imgs[i_distance]);
         const d_back = differing(imgs[i_floor], imgs[i_mask_on]);
-        std.debug.print("checks3d: decal check: off: {d} bytes differ from the scene without decals with an inert decal, {d} with a cull mask the floor does not share, {d} past the distance fade; {d} between the decal and the one a shared layer brings back\n", .{ d_inert, d_mask, d_dist, d_back });
+        log.debug("checks3d: decal check: off: {d} bytes differ from the scene without decals with an inert decal, {d} with a cull mask the floor does not share, {d} past the distance fade; {d} between the decal and the one a shared layer brings back\n", .{ d_inert, d_mask, d_dist, d_back });
         if (d_inert != 0) self.fail("an inert decal changes the picture ({d} bytes)", .{d_inert});
         if (d_mask != 0) self.fail("a decal whose cull mask the floor does not share changes the picture ({d} bytes)", .{d_mask});
         if (d_dist != 0) self.fail("a decal past its distance fade changes the picture ({d} bytes)", .{d_dist});
@@ -375,7 +376,7 @@ pub const Check = struct {
         // Footprint.
         const floor_quad = self.quad(w, h, Vec3.v(-1.5, 0, -1.5), Vec3.v(3, 0, 0), Vec3.v(0, 0, 3));
         const fp = footprint(ref, imgs[i_floor], floor_quad, 3);
-        std.debug.print("checks3d: decal check: footprint: {d} pixels changed inside the floor decal's box, {d} outside it (3 px margin), mean change {d:.2} levels over the box\n", .{ fp.inside, fp.outside, fp.mean });
+        log.debug("checks3d: decal check: footprint: {d} pixels changed inside the floor decal's box, {d} outside it (3 px margin), mean change {d:.2} levels over the box\n", .{ fp.inside, fp.outside, fp.mean });
         if (fp.outside != 0) self.fail("the decal changed {d} pixels outside its box", .{fp.outside});
         if (fp.inside < 8000) self.fail("the decal changed only {d} pixels inside its box, wanted at least 8000", .{fp.inside});
         if (fp.mean < 4 or fp.mean > 60) self.fail("the mean change inside the box is {d:.2} levels, wanted 4 to 60", .{fp.mean});
@@ -383,7 +384,7 @@ pub const Check = struct {
         // Albedo mix.
         const mx = footprint(ref, imgs[i_mix], floor_quad, 3);
         const ratio = mx.mean / @max(fp.mean, 1e-6);
-        std.debug.print("checks3d: decal check: albedo mix 0.5: mean change {d:.2} against {d:.2} at 1 (x{d:.3})\n", .{ mx.mean, fp.mean, ratio });
+        log.debug("checks3d: decal check: albedo mix 0.5: mean change {d:.2} against {d:.2} at 1 (x{d:.3})\n", .{ mx.mean, fp.mean, ratio });
         if (ratio < 0.4 or ratio > 0.6) self.fail("an albedo mix of 0.5 changes the floor by x{d:.3} of what a mix of 1 does, wanted 0.4 to 0.6", .{ratio});
 
         // Fades.
@@ -391,7 +392,7 @@ pub const Check = struct {
         const f_above = footprint(ref, imgs[i_above], floor_quad, 3).mean;
         const f_far = footprint(ref, imgs[i_below_far], floor_quad, 3).mean;
         const f_out = footprint(ref, imgs[i_outside], floor_quad, 3);
-        std.debug.print("checks3d: decal check: fades: floor 0.5 m below the centre (lower fade 0.3) {d:.2}, 0.5 m above (upper fade 3) {d:.2}, 0.9 m below {d:.2}, outside the box {d} pixels changed (mean change at the centre {d:.2})\n", .{ f_below, f_above, f_far, f_out.inside + f_out.outside, fp.mean });
+        log.debug("checks3d: decal check: fades: floor 0.5 m below the centre (lower fade 0.3) {d:.2}, 0.5 m above (upper fade 3) {d:.2}, 0.9 m below {d:.2}, outside the box {d} pixels changed (mean change at the centre {d:.2})\n", .{ f_below, f_above, f_far, f_out.inside + f_out.outside, fp.mean });
         if (f_above > 0.4 * f_below) self.fail("the upper fade of 3 gives {d:.2} against {d:.2} for the lower fade of 0.3 at the same distance, wanted under x0.4", .{ f_above, f_below });
         if (f_below > 0.95 * fp.mean or f_below < 0.5 * fp.mean) self.fail("the floor 0.5 m below the centre gets {d:.2} against {d:.2} at the centre, wanted x0.5 to x0.95", .{ f_below, fp.mean });
         if (f_far > 0.7 * f_below) self.fail("the floor 0.9 m below the centre gets {d:.2}, wanted under x0.7 of the {d:.2} at 0.5 m", .{ f_far, f_below });
@@ -401,16 +402,16 @@ pub const Check = struct {
         const wall = self.quad(w, h, Vec3.v(6.5, 0.05, -1.4), Vec3.v(0, 1.4, 0), Vec3.v(0, 0, 2.8));
         const wall_on = inside(ref, imgs[i_all], wall, -3);
         const wall_off = inside(ref, imgs[i_nfade], wall, -3);
-        std.debug.print("checks3d: decal check: normal fade: {d} pixels of the short wall's face changed without a normal fade, {d} with 0.5\n", .{ wall_on, wall_off });
+        log.debug("checks3d: decal check: normal fade: {d} pixels of the short wall's face changed without a normal fade, {d} with 0.5\n", .{ wall_on, wall_off });
         if (wall_on < 400) self.fail("the decal without a normal fade changed only {d} pixels of the wall at a right angle to it, wanted at least 400", .{wall_on});
         if (wall_off != 0) self.fail("a normal fade of 0.5 still paints the wall at a right angle to the decal ({d} pixels)", .{wall_off});
         const floor_nf = footprint(imgs[i_ref], imgs[i_nfade], self.quad(w, h, Vec3.v(3.2, 0, -2), Vec3.v(3.2, 0, 0), Vec3.v(0, 0, 4)), 3);
-        std.debug.print("checks3d: decal check: normal fade 0.5 keeps the paint on the floor of the same decal: {d} pixels\n", .{floor_nf.inside});
+        log.debug("checks3d: decal check: normal fade 0.5 keeps the paint on the floor of the same decal: {d} pixels\n", .{floor_nf.inside});
         if (floor_nf.inside < 3000) self.fail("a normal fade of 0.5 took the paint off the floor too ({d} pixels left)", .{floor_nf.inside});
         // The wall decal paints the back wall.
         const back = self.quad(w, h, Vec3.v(-1.5, 0.05, -3.9), Vec3.v(3, 0, 0), Vec3.v(0, 2.9, 0));
         const back_n = inside(ref, imgs[i_all], back, -3);
-        std.debug.print("checks3d: decal check: the wall decal changed {d} pixels of the back wall\n", .{back_n});
+        log.debug("checks3d: decal check: the wall decal changed {d} pixels of the back wall\n", .{back_n});
         if (back_n < 3000) self.fail("the decal on the wall changed only {d} pixels of it, wanted at least 3000", .{back_n});
 
         // Normal, ORM, emission: against the flat decal, on the pixels the paint covers.
@@ -419,17 +420,17 @@ pub const Check = struct {
         const l_flat = meanLuma(imgs[i_floor], painted);
         const l_tilt = meanLuma(imgs[i_normal], painted);
         const l_metal = meanLuma(imgs[i_metal], painted);
-        std.debug.print("checks3d: decal check: painted pixels: mean luma {d:.2} flat, {d:.2} with a normal map tilted 30 degrees towards the sun (x{d:.3}), {d:.2} with a metal ORM texture (x{d:.3})\n", .{ l_flat, l_tilt, l_tilt / l_flat, l_metal, l_metal / l_flat });
+        log.debug("checks3d: decal check: painted pixels: mean luma {d:.2} flat, {d:.2} with a normal map tilted 30 degrees towards the sun (x{d:.3}), {d:.2} with a metal ORM texture (x{d:.3})\n", .{ l_flat, l_tilt, l_tilt / l_flat, l_metal, l_metal / l_flat });
         if (l_tilt < 1.015 * l_flat) self.fail("a normal map that tilts the paint towards the sun lights it x{d:.3}, wanted at least x1.015", .{l_tilt / l_flat});
         if (l_metal > 0.8 * l_flat) self.fail("a metal ORM texture leaves x{d:.3} of the paint's light, wanted under x0.8", .{l_metal / l_flat});
         const em = emissionStats(ref, imgs[i_emission], floor_quad);
-        std.debug.print("checks3d: decal check: emission texture alone: {d} pixels of the floor got a blue-green glow, {d} others changed\n", .{ em.glow, em.other });
+        log.debug("checks3d: decal check: emission texture alone: {d} pixels of the floor got a blue-green glow, {d} others changed\n", .{ em.glow, em.other });
         if (em.glow < 800) self.fail("the emission texture lit only {d} pixels, wanted at least 800", .{em.glow});
         if (em.other != 0) self.fail("the emission texture changed {d} pixels outside the decal's box", .{em.other});
 
         // A fading floor under a decal: the decal fades with it.
         const fd = fadeHoles(imgs[i_ref], imgs[i_floor], imgs[i_fade_ref], imgs[i_fade_decal], imgs[i_hidden], floor_quad);
-        std.debug.print("checks3d: decal check: a floor fading out over a decal: {d} pixels of its box are drawn and {d} dithered away, the decal paints {d} of the drawn; {d} drawn pixels that the decal should paint are left bare, {d} dithered away ones got paint\n", .{ fd.kept, fd.dropped, fd.painted, fd.holes, fd.leaks });
+        log.debug("checks3d: decal check: a floor fading out over a decal: {d} pixels of its box are drawn and {d} dithered away, the decal paints {d} of the drawn; {d} drawn pixels that the decal should paint are left bare, {d} dithered away ones got paint\n", .{ fd.kept, fd.dropped, fd.painted, fd.holes, fd.leaks });
         if (fd.kept < 3000 or fd.dropped < 2000) self.fail("the fading floor has {d} pixels drawn and {d} dropped in the decal's box, wanted a partial fade (at least 3000 and 2000)", .{ fd.kept, fd.dropped });
         if (fd.painted < 2000) self.fail("the decal paints only {d} pixels of the fading floor", .{fd.painted});
         if (fd.holes != 0) self.fail("{d} drawn pixels of the fading floor are left without the decal's paint", .{fd.holes});
@@ -439,7 +440,7 @@ pub const Check = struct {
         const labels = [_][]const u8{ "no TAA, decals on", "no TAA, decals off", "no TAA, target", "TAA, decals on", "TAA, decals off", "TAA, target" };
         var st: [n_series]SeriesStats = undefined;
         for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| st[s] = seriesStats(s) orelse return self.unreadable();
-        for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| std.debug.print("checks3d: decal check: series, {s}: {d} blocks of 16 x 16 and {d} of 4 x 4 inside the decals; largest step of a block {d:.3} and {d:.3}, largest change of that step {d:.3} and {d:.3} (levels)\n", .{ labels[s], st[s].n16, st[s].n4, st[s].step16, st[s].step4, st[s].second16, st[s].second4 });
+        for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| log.debug("checks3d: decal check: series, {s}: {d} blocks of 16 x 16 and {d} of 4 x 4 inside the decals; largest step of a block {d:.3} and {d:.3}, largest change of that step {d:.3} and {d:.3} (levels)\n", .{ labels[s], st[s].n16, st[s].n4, st[s].step16, st[s].step4, st[s].second16, st[s].second4 });
         if (st[fine_on].n16 < 20 or st[fine_on].n4 < 400) self.fail("only {d} blocks of 16 x 16 and {d} of 4 x 4 lie inside the decals, wanted at least 20 and 400", .{ st[fine_on].n16, st[fine_on].n4 });
         for ([_]usize{ fine_on, fine_on_taa }) |s| {
             if (st[s].second16 > max_second16) self.fail("{s}: a 16 x 16 block inside the decals changes its step by {d:.3} levels from one frame to the next, wanted at most {d:.2}", .{ labels[s], st[s].second16, max_second16 });
@@ -450,13 +451,13 @@ pub const Check = struct {
         inline for (.{ swim_plain, swim_taa }, 0..) |s, vi| {
             const floor_sw = swimOf(s, vi, self.regionsSwim(0), Vec3.v(0, 0, 0)) orelse return self.unreadable();
             const wall_sw = swimOf(s, vi, self.regionsSwim(1), Vec3.v(0, 1.5, -3.9)) orelse return self.unreadable();
-            std.debug.print("checks3d: decal check: swim, {s}: the target's red moves against the floor by at most {d:.3} px, against the wall by {d:.3} px ({d:.0} px of motion)\n", .{ labels[s], floor_sw.dev, wall_sw.dev, wall_sw.travel });
+            log.debug("checks3d: decal check: swim, {s}: the target's red moves against the floor by at most {d:.3} px, against the wall by {d:.3} px ({d:.0} px of motion)\n", .{ labels[s], floor_sw.dev, wall_sw.dev, wall_sw.travel });
             const bound: f32 = if (s == swim_taa) max_swim_taa else max_swim;
             if (floor_sw.dev > bound or wall_sw.dev > bound) self.fail("{s}: the decal swims against its surface by {d:.3} px on the floor and {d:.3} px on the wall, wanted at most {d:.2}", .{ labels[s], floor_sw.dev, wall_sw.dev, bound });
             if (wall_sw.travel < 8) self.fail("{s}: the camera moved the wall decal only {d:.1} px, the series does not move", .{ labels[s], wall_sw.travel });
         }
 
-        if (!self.failed) std.debug.print("checks3d: decal check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: decal check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

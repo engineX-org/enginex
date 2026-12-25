@@ -10,6 +10,7 @@
 //! red-shifted against the grey of the still background.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 const aa = @import("aa.zig");
 
@@ -84,7 +85,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -119,7 +120,7 @@ pub const Check = struct {
         // Edges: the block in the region of the antialiasing check, still, with the temporal pass on.
         const roi = aa.Roi.of(off);
         const base = aa.Edges.find(off, roi);
-        std.debug.print("checks3d: taa check: {d} hard edge pixels around the block\n", .{base.n});
+        log.debug("checks3d: taa check: {d} hard edge pixels around the block\n", .{base.n});
         if (base.n < 150) {
             self.fail("only {d} hard edge pixels in the block's region, is the block in view?", .{base.n});
             return 1;
@@ -128,7 +129,7 @@ pub const Check = struct {
         const s_taa = base.soften(ref, roi);
         const s_ss = base.soften(ss, roi);
         const s_up = base.soften(up, roi);
-        std.debug.print("checks3d: taa check: edge pixels with a value in between: off {d:.2}, taa {d:.2}, render scale 1.5 {d:.2}, 0.75 {d:.2}\n", .{ s_off, s_taa, s_ss, s_up });
+        log.debug("checks3d: taa check: edge pixels with a value in between: off {d:.2}, taa {d:.2}, render scale 1.5 {d:.2}, 0.75 {d:.2}\n", .{ s_off, s_taa, s_ss, s_up });
         if (s_off > 0.02) self.fail("without antialiasing {d:.2} of the edge pixels have in-between values, wanted about none", .{s_off});
         if (s_taa < 0.35) self.fail("with temporal antialiasing only {d:.2} of the edge pixels have in-between values, wanted at least 0.35", .{s_taa});
         if (s_ss < 0.35 or s_ss <= s_off + 0.2) self.fail("at render scale 1.5 only {d:.2} of the edge pixels have in-between values (1: {d:.2})", .{ s_ss, s_off });
@@ -140,7 +141,7 @@ pub const Check = struct {
         const present = diff(mean(gone, left), mean(ref, left));
         const trail = diff(mean(back, left), mean(ref, left));
         const returned = diff(mean(back, home), mean(ref, home));
-        std.debug.print("checks3d: taa check: mover away shows {d:.1} levels of it at its place (it was not there at rest), {d:.1} after it left {d} frames ago; back home {d:.1} off\n", .{ present, trail, settle, returned });
+        log.debug("checks3d: taa check: mover away shows {d:.1} levels of it at its place (it was not there at rest), {d:.1} after it left {d} frames ago; back home {d:.1} off\n", .{ present, trail, settle, returned });
         if (present < 25) self.fail("the mover is not at its far place in the shot (only {d:.1} levels of difference)", .{present});
         if (trail > 1.5) self.fail("{d:.1} levels of the mover are left {d} frames after it moved: a ghost", .{ trail, settle });
         if (returned > 3) self.fail("the mover is {d:.1} levels off at its own place {d} frames after it came back", .{ returned, settle });
@@ -159,11 +160,11 @@ pub const Check = struct {
             if (r < 70 and g > 100) left_n += 1;
             if (r > 190 and @abs(g - 128) > 60) vertical += 1;
         }
-        std.debug.print("checks3d: taa check: velocity view: {d} pixels move right, {d} left, {d} of the right ones also up or down\n", .{ right, left_n, vertical });
+        log.debug("checks3d: taa check: velocity view: {d} pixels move right, {d} left, {d} of the right ones also up or down\n", .{ right, left_n, vertical });
         if (right < 3000) self.fail("the mover going right shows on only {d} pixels of the velocity view", .{right});
         if (left_n * 4 > right) self.fail("{d} pixels of the velocity view move left while the mover goes right ({d} pixels)", .{ left_n, right });
         if (vertical * 4 > right) self.fail("the mover going right also moves up or down in the velocity view ({d} of {d} pixels)", .{ vertical, right });
-        if (!self.failed) std.debug.print("checks3d: taa check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: taa check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

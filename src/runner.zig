@@ -36,6 +36,8 @@ const audio = @import("audio.zig");
 const fileio = @import("fileio.zig");
 const ecs = @import("ecs/ecs.zig");
 const scene = @import("scene/scene.zig");
+const log = @import("log.zig");
+const report_mod = @import("report.zig");
 const profiler = @import("profiler.zig");
 const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
 const runner_editor = if (build_options.editor) @import("runner_editor.zig") else struct {};
@@ -45,6 +47,8 @@ pub const Mode = enum { play, headless, offscreen, editor };
 /// The flags every game takes. `--name=value` or `--name`; `-` and `_` are the same in a field name.
 pub const StdFlags = struct {
     help: bool = false,
+    /// `error` (the default), `warn`, `info` or `debug`: see `log.zig`. `ENGINEX_VERBOSITY` sets it for a run that has no flag.
+    verbosity: ?[:0]const u8 = null,
     assets: ?[:0]const u8 = null,
     headless: bool = false,
     /// Quit after this many ticks; with `--bench` the number of measured frames.
@@ -140,14 +144,15 @@ pub const Ctx = struct {
         app.requestQuit(code);
     }
 
-    /// An error line: in the editor console while the editor runs, else on stderr.
+    /// An error line, recorded in the world's `report.Reports`. A game prints it to stderr, and the editor
+    /// shows it in its console. In a `Harness` it is only recorded.
     pub fn report(ctx: *Ctx, comptime fmt: []const u8, args: anytype) void {
-        var buf: [4096]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, fmt, args) catch buf[0..];
-        if (comptime build_options.editor) {
-            if (ctx.mode == .editor) return editor.console.lines(.err, msg);
-        }
-        std.debug.print("{s}\n", .{msg});
+        report_mod.add(ctx.world, fmt, args);
+    }
+
+    /// The last line `report` recorded in this world, or null.
+    pub fn lastReport(ctx: *Ctx) ?[]const u8 {
+        return report_mod.last(ctx.world);
     }
 
     /// Saves the next frame as `<shots folder>/<name>.png`. Does nothing without `--shots`.
@@ -257,6 +262,12 @@ fn parseArgs(comptime G: type, who: []const u8, args: []const [:0]const u8, std_
         std.debug.print("\n", .{});
         std.process.exit(2);
     }
+    if (std_flags.verbosity) |v| {
+        log.set(log.parse(v) orelse {
+            std.debug.print("{s}: unknown verbosity {s}; the levels are {s}\n", .{ who, v, log.names });
+            std.process.exit(2);
+        });
+    }
 }
 
 fn splitRes(who: []const u8, r: []const u8) [2]i32 {
@@ -303,6 +314,7 @@ fn Runner(comptime G: type) type {
         loaded: scene.LoadResult,
         diag: scene.Diag,
         built: bool,
+        echo_reports: bool,
         game_ready: bool,
         cur_text: ?[:0]u8,
         ticks: u32,
@@ -340,6 +352,7 @@ fn Runner(comptime G: type) type {
                 .loaded = undefined,
                 .diag = .{},
                 .built = false,
+                .echo_reports = true,
                 .game_ready = false,
                 .cur_text = null,
                 .ticks = 0,
@@ -383,10 +396,24 @@ fn Runner(comptime G: type) type {
             r.built = false;
         }
 
+        fn echoStderr(msg: []const u8) void {
+            log.err("{s}\n", .{msg});
+        }
+
+        fn echoConsole(msg: []const u8) void {
+            if (comptime build_options.editor) editor.console.lines(.err, msg);
+        }
+
+        fn installReports(r: *R) void {
+            const reports = report_mod.of(&r.world);
+            reports.echo = if (!r.echo_reports) null else if (r.ctx.mode == .editor) echoConsole else echoStderr;
+        }
+
         fn buildScene(r: *R, text: ?[:0]const u8) !void {
             r.teardownScene();
             r.world = try ecs.World.init(r.gpa, .{ .threads = r.ctx.flags.workers orelse r.opts.workers });
             errdefer r.world.deinit();
+            r.installReports();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
             errdefer r.prefabs.deinit();
             r.diag.reset();
@@ -410,6 +437,7 @@ fn Runner(comptime G: type) type {
             r.teardownScene();
             r.world = try ecs.World.init(r.gpa, .{ .threads = 0 });
             errdefer r.world.deinit();
+            r.installReports();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
             errdefer r.prefabs.deinit();
             r.diag.reset();
@@ -429,7 +457,7 @@ fn Runner(comptime G: type) type {
         fn start(r: *R) !void {
             if (r.hasScene()) {
                 r.buildScene(null) catch r.fail();
-                if (r.ctx.flags.workers != null) std.debug.print("ecs: {d} worker threads (--workers)\n", .{r.world.workerCount()});
+                if (r.ctx.flags.workers != null) log.info("ecs: {d} worker threads (--workers)\n", .{r.world.workerCount()});
             }
             if (@hasDecl(G, "init")) {
                 r.game = undefined;
@@ -451,11 +479,14 @@ fn Runner(comptime G: type) type {
             const copy = scene.dupeZ(r.gpa, bytes) catch @panic("oom");
             r.buildScene(copy) catch {
                 r.gpa.free(copy);
-                r.ctx.report("{s}", .{r.diag.message()});
+                var why: [4096]u8 = undefined;
+                const msg = why[0..r.diag.message().len];
+                @memcpy(msg, r.diag.message());
                 r.buildScene(r.cur_text) catch {
-                    r.ctx.report("the scene that was open does not load either; leaving", .{});
+                    log.err("{s}\nthe scene that was open does not load either; leaving\n", .{msg});
                     std.process.exit(1);
                 };
+                r.ctx.report("{s}", .{msg});
                 r.sceneLoaded();
                 return;
             };
@@ -727,6 +758,7 @@ pub fn Harness(comptime G: type) type {
             const r = try gpa.create(R);
             errdefer gpa.destroy(r);
             r.setup(gpa, o, .headless, .{ .headless = true }, game_flags, &.{});
+            r.echo_reports = false;
             const was = gfx.headless;
             gfx.headless = true;
             errdefer gfx.headless = was;

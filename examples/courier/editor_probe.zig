@@ -5,6 +5,7 @@
 //! `.enginex/editor-probe/` in the project folder.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const editor = e.editor;
 const m = e.math;
 const Game = @import("game.zig").Game;
@@ -17,7 +18,7 @@ var failures: u32 = 0;
 fn check(ok: bool, comptime what: []const u8) void {
     if (!ok) {
         failures += 1;
-        std.debug.print("editor probe: FAILED {s}\n", .{what});
+        log.err("editor probe: FAILED {s}\n", .{what});
     }
 }
 
@@ -32,7 +33,7 @@ fn same(d: *editor.Doc, want: []const u8, comptime what: []const u8) void {
         var i: usize = 0;
         while (i < got.len and i < want.len and got[i] == want[i]) i += 1;
         const lo = if (i > 120) i - 120 else 0;
-        std.debug.print("  first difference at byte {d}:\n  got:  {s}\n  want: {s}\n", .{ i, got[lo..@min(got.len, i + 120)], want[lo..@min(want.len, i + 120)] });
+        log.err("  first difference at byte {d}:\n  got:  {s}\n  want: {s}\n", .{ i, got[lo..@min(got.len, i + 120)], want[lo..@min(want.len, i + 120)] });
     }
 }
 
@@ -76,11 +77,11 @@ pub fn run(g: *Game) u8 {
     const alloc = e.fileio.alloc;
     var scene_buf: [1024]u8 = undefined;
     const scene_file = e.fileio.projectPath(&scene_buf, types.scene_path) orelse {
-        std.debug.print("editor probe: a shipping build has no project folder\n", .{});
+        log.err("editor probe: a shipping build has no project folder\n", .{});
         return 1;
     };
     const file = e.fileio.readFile(scene_file) orelse {
-        std.debug.print("editor probe: cannot read the scene file {s}\n", .{scene_file});
+        log.err("editor probe: cannot read the scene file {s}\n", .{scene_file});
         return 1;
     };
     defer alloc.free(file);
@@ -188,7 +189,7 @@ pub fn run(g: *Game) u8 {
     checkSubScenes(g, &d, file);
     checkContext(g, &d);
 
-    if (failures == 0) std.debug.print("editor probe: ok\n", .{});
+    if (failures == 0) log.debug("editor probe: ok\n", .{});
     return if (failures == 0) 0 else 1;
 }
 
@@ -202,14 +203,14 @@ fn expectFiles(d: *editor.Doc, sid: u32, want: []const []const u8, comptime what
         ok = ok and std.mem.eql(u8, w, got);
     };
     check(ok, what);
-    if (!ok) for (files.slice()) |f| std.debug.print("  got {s}\n", .{f});
+    if (!ok) for (files.slice()) |f| log.err("  got {s}\n", .{f});
 }
 
 fn tagIs(d: *editor.Doc, sid: u32, want: ?[]const u8, comptime what: []const u8) void {
     const ent = d.entity(sid) orelse return check(false, what ++ " (no entity)");
     const got = d.rowTag(ent);
     check((got == null and want == null) or (got != null and want != null and std.mem.eql(u8, got.?, want.?)), what);
-    if (got) |t| if (want == null or !std.mem.eql(u8, t, want.?)) std.debug.print("  got {s}\n", .{t});
+    if (got) |t| if (want == null or !std.mem.eql(u8, t, want.?)) log.err("  got {s}\n", .{t});
 }
 
 /// The Hierarchy's row tags and the files behind a row, on chapter1.scene: the stage (#4), the hero in

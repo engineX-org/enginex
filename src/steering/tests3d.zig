@@ -1,4 +1,5 @@
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const det = @import("../det.zig");
 const m3 = @import("../math3d.zig");
@@ -101,7 +102,7 @@ fn runDoorInstalled(workers: u32, door: f32, ticks: u32, order: InstallOrder) !R
 
 test "steering: nine agents with nav paths cross a door in both directions, without overlap and without a jam" {
     const r = try runDoor(0, 2.2, 3000);
-    std.debug.print("steering: door min_gap={d:.3} arrived={d}/9 last_arrival_tick={d} most_near_door={d} wall_depth={d:.3}\n", .{ r.min_gap, r.arrived, r.last_arrival_tick, r.through_door_at_once, r.wall_depth });
+    log.debug("steering: door min_gap={d:.3} arrived={d}/9 last_arrival_tick={d} most_near_door={d} wall_depth={d:.3}\n", .{ r.min_gap, r.arrived, r.last_arrival_tick, r.through_door_at_once, r.wall_depth });
     try std.testing.expectEqual(@as(u32, 9), r.arrived);
     try std.testing.expect(r.min_gap >= -0.05);
     try std.testing.expect(r.last_arrival_tick < 2400);
@@ -111,7 +112,7 @@ test "steering: the door crossing gives the same state for 0 and 4 workers and f
     const a = try runDoor(0, 2.2, 1500);
     const b = try runDoor(0, 2.2, 1500);
     const c = try runDoor(4, 2.2, 1500);
-    std.debug.print("steering: door state hash 0x{x:0>16}\n", .{a.hash});
+    log.debug("steering: door state hash 0x{x:0>16}\n", .{a.hash});
     try std.testing.expectEqual(a.hash, b.hash);
     try std.testing.expectEqual(a.hash, c.hash);
     try std.testing.expectEqual(@as(u64, 0x79d3a82939983a44), a.hash);

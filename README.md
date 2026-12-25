@@ -288,6 +288,7 @@ can edit them and restart. Release builds use copies embedded in the binary.
 | `-Dchunk-kib=<n>` | ECS chunk size in KiB, a power of two from 16. Default 256. |
 | `-Dlinux-sysroot=<dir>` | Prefix with the Linux libraries, for cross-linking. |
 | `-Doffscreen=<bool>` | Run the lockstep rendered checks with no window (see "Offscreen rendering"). Default: true with Metal and Vulkan, false with OpenGL and Direct3D 11. |
+| `-Dverbosity=<level>` | What every run prints: `error` (the default), `warn`, `info` or `debug` (see "Quiet checks"). |
 
 ## Render graph
 
@@ -5001,6 +5002,29 @@ What the Vulkan backend (sokol's, documented upstream as experimental) does here
 - sokol stages all transient buffer writes of a frame in one buffer. The engine sets it to 128 MiB
   (`gfx.vulkan_desc`; sokol's default 16 MB drops sprites past ~80k per frame, with an error log).
 - Windows: the Zig code compiles, nothing links or runs yet. There is no GPU timer or readback there.
+
+### Quiet checks
+
+A passing check, test or script prints nothing. A failing one prints, on stderr, the
+measured value, the limit and where (shot, block, entity), and exits non-zero.
+`zig build test-checks3d` is silent when it passes, so a real failure is easy to find.
+
+| Level | What prints |
+| --- | --- |
+| `error` | Failures and anything broken: a file or a render graph that cannot load, a shader error, a scene that fails to reload. The default, for the checks and for a game you start by hand. |
+| `warn` | And engine warnings: a particle emitter that gets fewer particles than it asks for, a physics body that cannot sit under another, a navigation mesh that does not load. |
+| `info` | And what the engine does: `editor: saved`, `ecs: N worker threads`, a skipped check. |
+| `debug` | And every value a check measures (lod levels, block contrast, largest step), and the lines of a run that is expected to fail. |
+
+`zig build -Dverbosity=debug test-checks3d` sets `ENGINEX_VERBOSITY` for every run
+step: games, test binaries and the `tools/*.sh` scripts. A program you start by hand takes
+`--verbosity=<level>`, which wins over the variable. An unknown level exits with
+code 2 and lists the levels. In code, `enginex.log` has `err`, `warn`, `info`, `debug` and
+`result(ok, ...)`. A check prints its failures with `err` and its measurements with `debug`.
+
+A check run that must fail (a mutation run, `.fails = true` in `checks/3d/manifest.zig`)
+prints its failure lines as `XFAIL`, at `debug` only. Its build step runs at `debug` and
+requires `XFAIL` on stderr, so the expected failure is still asserted.
 
 ### Offscreen rendering
 

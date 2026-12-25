@@ -17,4 +17,4 @@ if grep -q 'git+\|\.path = \|main' "$zon"; then
     echo "pin: $zon follows a branch or a path" >&2
     exit 1
 fi
-echo "pin: engineX $version is pinned by archive and hash"
+if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "pin: engineX $version is pinned by archive and hash"; fi

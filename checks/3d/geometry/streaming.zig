@@ -20,6 +20,7 @@
 //!   block steps from one frame to the next by more than the reference steps plus a bound.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -290,7 +291,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -303,7 +304,7 @@ pub const Check = struct {
         const txt = std.fmt.bufPrintSentinel(&buf, "world_bytes={d}\nframe_max={d:.3}\nframe_p99={d:.3}\n", .{ total, self.frame_max, self.p99() }, 0) catch return;
         e.fileio.makeParentDirs(ref_txt);
         _ = e.fileio.writeFile(ref_txt, txt);
-        std.debug.print("checks3d: streaming ref: the world holds {d:.1} MB, frames of the walk: mean {d:.2} ms, longest {d:.2} ms ({d} frames)\n", .{ @as(f64, @floatFromInt(total)) / 1048576.0, self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1))), self.frame_max, self.frame_n });
+        log.debug("checks3d: streaming ref: the world holds {d:.1} MB, frames of the walk: mean {d:.2} ms, longest {d:.2} ms ({d} frames)\n", .{ @as(f64, @floatFromInt(total)) / 1048576.0, self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1))), self.frame_max, self.frame_n });
     }
 
     /// The 99th percentile of the frames of the walk, in milliseconds.
@@ -329,34 +330,34 @@ pub const Check = struct {
         } else self.fail("cannot read {s}: run --run=ref first", .{ref_txt});
 
         // Budget.
-        std.debug.print("checks3d: streaming check: budget: the world holds {d:.1} MB, the budget is {d:.1} MB, the streamed models held at most {d:.1} MB (peak with what waited for its upload), {d} loads, {d} unloads, {d} texture upgrades, {d} times a load did not fit\n", .{ world_bytes * mb, budget * mb, @as(f64, @floatFromInt(self.peak_resident)) * mb, st.loads, st.unloads, st.upgrades, st.starved });
+        log.debug("checks3d: streaming check: budget: the world holds {d:.1} MB, the budget is {d:.1} MB, the streamed models held at most {d:.1} MB (peak with what waited for its upload), {d} loads, {d} unloads, {d} texture upgrades, {d} times a load did not fit\n", .{ world_bytes * mb, budget * mb, @as(f64, @floatFromInt(self.peak_resident)) * mb, st.loads, st.unloads, st.upgrades, st.starved });
         if (world_bytes < budget * 1.2) self.fail("the world ({d:.1} MB) is not bigger than the budget ({d:.1} MB): nothing is tested", .{ world_bytes * mb, budget * mb });
         if (@as(f64, @floatFromInt(self.peak_resident)) > budget) self.fail("the streamed models held {d:.1} MB, over the budget of {d:.1} MB", .{ @as(f64, @floatFromInt(self.peak_resident)) * mb, budget * mb });
         if (st.starved != 0) self.fail("{d} loads did not fit in the budget", .{st.starved});
         if (st.upgrades == 0) self.fail("no texture grew while the camera walked up to the props", .{});
 
         // Present.
-        std.debug.print("checks3d: streaming check: present: {d} prop-frames within the far plane ({d:.0} m) had no model; the camera held still for {d} frames (the longest wait {d:.0} ms) for what was within {d:.0} m; the first time a model was there it was {d:.1} m ahead of the far plane (printed, not asserted)\n", .{ self.late, far, self.held, self.hold_max_ms, far + hold_margin_m, self.min_lead });
+        log.debug("checks3d: streaming check: present: {d} prop-frames within the far plane ({d:.0} m) had no model; the camera held still for {d} frames (the longest wait {d:.0} ms) for what was within {d:.0} m; the first time a model was there it was {d:.1} m ahead of the far plane (printed, not asserted)\n", .{ self.late, far, self.held, self.hold_max_ms, far + hold_margin_m, self.min_lead });
         if (self.late != 0) self.fail("{d} prop-frames were within the far plane and their model was not loaded", .{self.late});
-        std.debug.print("checks3d: streaming check: wanted: every model was wanted when its prop was at least {d:.1} m (surface plus radius) ahead of the far plane; the settings want it {d:.0} m ahead\n", .{ self.min_wanted, wanted_lead_m });
+        log.debug("checks3d: streaming check: wanted: every model was wanted when its prop was at least {d:.1} m (surface plus radius) ahead of the far plane; the settings want it {d:.0} m ahead\n", .{ self.min_wanted, wanted_lead_m });
         if (self.min_wanted + wanted_slack_m < wanted_lead_m) self.fail("a model was wanted only {d:.1} m ahead of the far plane (surface plus radius), wanted at least {d:.0} m: it is asked for too late", .{ self.min_wanted, wanted_lead_m });
 
         // Frames.
         const mean: f64 = self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1)));
         const p99_ms = self.p99();
-        std.debug.print("checks3d: streaming check: frames: {d} frames of the walk, mean {d:.2} ms, 99th percentile {d:.2} ms (reference run {d:.2}), longest {d:.2} ms (reference run {d:.2}); streaming took at most {d:.2} ms of CPU time of the main thread in a frame ({d:.2} ms of wall time), a model took at most {d:.2} ms to upload, the workers at most {d:.1} ms to read and decode one\n", .{ self.frame_n, mean, p99_ms, ref_p99, self.frame_max, ref_max, self.stream_ms_max, self.stream_wall_max, st.finish_ms_max, st.job_ms_max });
+        log.debug("checks3d: streaming check: frames: {d} frames of the walk, mean {d:.2} ms, 99th percentile {d:.2} ms (reference run {d:.2}), longest {d:.2} ms (reference run {d:.2}); streaming took at most {d:.2} ms of CPU time of the main thread in a frame ({d:.2} ms of wall time), a model took at most {d:.2} ms to upload, the workers at most {d:.1} ms to read and decode one\n", .{ self.frame_n, mean, p99_ms, ref_p99, self.frame_max, ref_max, self.stream_ms_max, self.stream_wall_max, st.finish_ms_max, st.job_ms_max });
         if (self.stream_ms_max > max_stream_ms) self.fail("streaming took {d:.2} ms of CPU time of the main thread in one frame, wanted at most {d:.0} ms", .{ self.stream_ms_max, max_stream_ms });
 
         // Free.
-        std.debug.print("checks3d: streaming check: free: {d} frames after the camera left the road {d} models and {d} bytes were left\n", .{ self.freed_after, self.freed_loaded, self.freed_bytes });
+        log.debug("checks3d: streaming check: free: {d} frames after the camera left the road {d} models and {d} bytes were left\n", .{ self.freed_after, self.freed_loaded, self.freed_bytes });
         if (self.freed_loaded != 0 or self.freed_bytes != 0) self.fail("{d} models ({d} bytes) were still loaded with the camera far from every prop", .{ self.freed_loaded, self.freed_bytes });
         if (st.unloads < stations / 2) self.fail("only {d} unloads in a walk past {d} stations", .{ st.unloads, stations });
-        std.debug.print("checks3d: streaming check: the camera waited {d} frames for the models at the end of the road\n", .{self.preroll_frames});
+        log.debug("checks3d: streaming check: the camera waited {d} frames for the models at the end of the road\n", .{self.preroll_frames});
 
         // Pop.
         self.comparePop();
         if (self.failed) return 1;
-        std.debug.print("checks3d: streaming check: ok\n", .{});
+        log.debug("checks3d: streaming check: ok\n", .{});
         return 0;
     }
 
@@ -400,12 +401,12 @@ pub const Check = struct {
                 prev_s = s;
                 prev_r = r;
             }
-            std.debug.print("checks3d: streaming check: pop: window {d} (station {d}, {d:.0} m ahead): the largest block differs {d:.2} levels from the reference, {d:.2} levels pixel by pixel, the largest extra step between two frames is {d:.2} levels\n", .{ wi, windows[wi].station, windows[wi].ahead, win_diff, win_px, win_pop });
+            log.debug("checks3d: streaming check: pop: window {d} (station {d}, {d:.0} m ahead): the largest block differs {d:.2} levels from the reference, {d:.2} levels pixel by pixel, the largest extra step between two frames is {d:.2} levels\n", .{ wi, windows[wi].station, windows[wi].ahead, win_diff, win_px, win_pop });
             worst_diff = @max(worst_diff, win_diff);
             worst_px = @max(worst_px, win_px);
             worst_pop = @max(worst_pop, win_pop);
         }
-        std.debug.print("checks3d: streaming check: pop: {d} shots; the picture differs {d:.3} levels on average, the largest block {d:.2} (bound {d:.0}), pixel by pixel {d:.2} (bound {d:.0}), the largest extra step {d:.2} (bound {d:.0})\n", .{ n_cmp, mean_diff / @as(f64, @floatFromInt(@max(n_cmp, 1))), worst_diff, diff_tol, worst_px, px_tol, worst_pop, pop_tol });
+        log.debug("checks3d: streaming check: pop: {d} shots; the picture differs {d:.3} levels on average, the largest block {d:.2} (bound {d:.0}), pixel by pixel {d:.2} (bound {d:.0}), the largest extra step {d:.2} (bound {d:.0})\n", .{ n_cmp, mean_diff / @as(f64, @floatFromInt(@max(n_cmp, 1))), worst_diff, diff_tol, worst_px, px_tol, worst_pop, pop_tol });
         if (worst_px > px_tol) self.fail("a 16 x 16 block differs {d:.2} levels pixel by pixel from the reference run, wanted at most {d:.0}: a texture is blurry", .{ worst_px, px_tol });
         if (worst_diff > diff_tol) self.fail("a 16 x 16 block differs {d:.2} levels from the reference run, wanted at most {d:.0}: something is missing or blurry", .{ worst_diff, diff_tol });
         if (worst_pop > pop_tol) self.fail("a 16 x 16 block steps {d:.2} levels more than in the reference run, wanted at most {d:.0}: something pops", .{ worst_pop, pop_tol });

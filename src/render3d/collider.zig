@@ -9,6 +9,7 @@
 //!
 //! `shapeFor` is the same thing as a function, for code that spawns bodies itself.
 const std = @import("std");
+const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
 const tr = @import("../transform.zig");
@@ -132,7 +133,7 @@ pub fn install(w: *ecs.World, comptime Layer: type) void {
                 // The global of a freshly loaded entity is still the default: use the local chain.
                 const scale = (tr.computeWorld3D(world, e) orelse continue).scale;
                 const made = shapeFor(world, src, mc.mode, scale) orelse {
-                    std.debug.print("render3d: no collider for '{s}'\n", .{src});
+                    log.err("render3d: no collider for '{s}'\n", .{src});
                     cmd.remove(e, MC);
                     continue;
                 };

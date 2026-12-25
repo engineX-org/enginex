@@ -16,6 +16,7 @@
 //! shows the pop a fade is there to avoid.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -102,7 +103,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -154,7 +155,7 @@ pub const Check = struct {
         };
         const wmin = std.mem.min(f32, &wd);
         const smin = std.mem.min(f32, &ws);
-        std.debug.print("checks3d: distance check: {d} shots a run, the camera from z {d:.1} to {d:.1}, cube weight {d:.2} to {d:.2}, pillar shadow weight {d:.2} to {d:.2}\n", .{ shots, start_z, start_z + step_z * (shots - 1), wd[0], wd[shots - 1], ws[0], ws[shots - 1] });
+        log.debug("checks3d: distance check: {d} shots a run, the camera from z {d:.1} to {d:.1}, cube weight {d:.2} to {d:.2}, pillar shadow weight {d:.2} to {d:.2}\n", .{ shots, start_z, start_z + step_z * (shots - 1), wd[0], wd[shots - 1], ws[0], ws[shots - 1] });
         if (wd[0] < 0.99 or wmin > 0.01 or ws[0] < 0.99 or smin > 0.01) self.fail("the camera path does not cross both fades", .{});
 
         // What the engine says it drew.
@@ -183,7 +184,7 @@ pub const Check = struct {
             contrast[s * nb + b] = c;
             if (b % grid[0] < grid[0] / 2) cube_contrast = @max(cube_contrast, c) else shadow_contrast = @max(shadow_contrast, c);
         };
-        std.debug.print("checks3d: distance check: largest change of a block by the cube {d:.1} levels, by the shadow {d:.1}\n", .{ cube_contrast, shadow_contrast });
+        log.debug("checks3d: distance check: largest change of a block by the cube {d:.1} levels, by the shadow {d:.1}\n", .{ cube_contrast, shadow_contrast });
         if (cube_contrast < 40) self.fail("the cube changes no block by 40 levels ({d:.1}): the check would see nothing", .{cube_contrast});
         if (shadow_contrast < 30) self.fail("the shadow changes no block by 30 levels ({d:.1}): the check would see nothing", .{shadow_contrast});
 
@@ -197,7 +198,7 @@ pub const Check = struct {
             worst_blend = @max(worst_blend, err);
             worst_blend_rel = @max(worst_blend_rel, err / @max(contrast[s * nb + b], 24));
         };
-        std.debug.print("checks3d: distance check: fade against the mix of ref and hidden: worst block off by {d:.1} levels ({d:.2} of its contrast)\n", .{ worst_blend, worst_blend_rel });
+        log.debug("checks3d: distance check: fade against the mix of ref and hidden: worst block off by {d:.1} levels ({d:.2} of its contrast)\n", .{ worst_blend, worst_blend_rel });
         if (worst_blend_rel > 0.3) self.fail("the fade is not the mix of the two at the weight: a block is off by {d:.2} of its contrast", .{worst_blend_rel});
 
         // Pops. A block's change from one frame to the next, beyond the change the mix of ref and hidden has (the camera's motion
@@ -222,7 +223,7 @@ pub const Check = struct {
                 const df = lum[set[0]][s][b] - lum[set[0]][s - 1][b];
                 worst = @max(worst, @abs(df - (mix1 - mix0)) / c);
             };
-            std.debug.print("checks3d: distance check: {s}: a block departs from its mix by at most {d:.3} of its contrast in one frame (limit {d:.2}); the weight's step is {d:.3}; {d} block steps of the cube and {d} of the shadow counted\n", .{ name, worst, bound, max_w_step, counted[1], counted[0] });
+            log.debug("checks3d: distance check: {s}: a block departs from its mix by at most {d:.3} of its contrast in one frame (limit {d:.2}); the weight's step is {d:.3}; {d} block steps of the cube and {d} of the shadow counted\n", .{ name, worst, bound, max_w_step, counted[1], counted[0] });
             if (counted[0] < 100) self.fail("{s}: only {d} block steps of the shadow have a contrast to measure against", .{ name, counted[0] });
             if (worst > bound) self.fail("{s} pops: a block departs from its mix by {d:.3} of its contrast in one frame, limit {d:.2}", .{ name, worst, bound });
         }
@@ -235,10 +236,10 @@ pub const Check = struct {
             const dr = lum[ref_off][s][b] - lum[ref_off][s - 1][b];
             cut_pop = @max(cut_pop, @abs(dc - dr) / c);
         };
-        std.debug.print("checks3d: distance check: cut: a block jumps by {d:.3} of its contrast in one frame\n", .{cut_pop});
+        log.debug("checks3d: distance check: cut: a block jumps by {d:.3} of its contrast in one frame\n", .{cut_pop});
         if (cut_pop < 0.5) self.fail("the cut run shows no pop ({d:.3} of the contrast): the check cannot see one", .{cut_pop});
 
-        if (!self.failed) std.debug.print("checks3d: distance check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: distance check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };

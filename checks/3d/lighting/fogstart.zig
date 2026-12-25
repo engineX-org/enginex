@@ -6,6 +6,7 @@
 //! formula, within 2 %, for a ray 30 degrees up and one 30 degrees down, on the wall and on the sky behind it.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -84,7 +85,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -93,7 +94,7 @@ pub const Check = struct {
         self.compare("wall, ray down", .wall_down_base, .wall_down_fog, -slope, wall_dist);
         self.compare("sky, ray up", .sky_up_base, .sky_up_fog, slope, far);
         self.compare("sky, ray down", .sky_down_base, .sky_down_fog, -slope, far);
-        if (!self.failed) std.debug.print("checks3d: fogstart check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: fogstart check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -107,7 +108,7 @@ pub const Check = struct {
         const depth = densityFor(dir_y) * integral(dir_y, fog_start, dist);
         const want = 1 - @exp(-depth);
         const got = 1 - seen / clear;
-        std.debug.print("checks3d: fogstart check: {s}: fog amount {d:.4}, wanted {d:.4} (radiance {d:.3} -> {d:.3})\n", .{ what, got, want, clear, seen });
+        log.debug("checks3d: fogstart check: {s}: fog amount {d:.4}, wanted {d:.4} (radiance {d:.3} -> {d:.3})\n", .{ what, got, want, clear, seen });
         if (@abs(got / want - 1) > tolerance) self.fail("{s}: fog amount {d:.4}, wanted {d:.4} within {d:.0} %", .{ what, got, want, tolerance * 100 });
     }
 

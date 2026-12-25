@@ -4,6 +4,7 @@
 //! `--run=game` runs the same steps with the Game view in front instead of the Scene view.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 
 const before_png = "zig-out/aa_editor_before.png";
 const after_png = "zig-out/aa_editor_after.png";
@@ -63,7 +64,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
 
 fn evaluate(self: *Check) u8 {
     const rect = self.rect orelse {
-        std.debug.print("checks3d: FAIL the panel drew no target preview\n", .{});
+        log.err("checks3d: FAIL the panel drew no target preview\n", .{});
         return 1;
     };
     const before = e.gfx.readImageFile(before_png) orelse return unreadable();
@@ -71,7 +72,7 @@ fn evaluate(self: *Check) u8 {
     const after = e.gfx.readImageFile(after_png) orelse return unreadable();
     defer after.deinit();
     if (before.w != after.w or before.h != after.h) {
-        std.debug.print("checks3d: FAIL the two shots differ in size\n", .{});
+        log.err("checks3d: FAIL the two shots differ in size\n", .{});
         return 1;
     }
     const x0: usize = @intFromFloat(@max(rect[0], 0));
@@ -79,7 +80,7 @@ fn evaluate(self: *Check) u8 {
     const x1: usize = @min(@as(usize, @intFromFloat(rect[0] + rect[2])), before.w);
     const y1: usize = @min(@as(usize, @intFromFloat(rect[1] + rect[3])), before.h);
     if (x1 <= x0 or y1 <= y0) {
-        std.debug.print("checks3d: FAIL the preview at {d},{d} {d}x{d} lies outside the {d} x {d} screenshot\n", .{ rect[0], rect[1], rect[2], rect[3], before.w, before.h });
+        log.err("checks3d: FAIL the preview at {d},{d} {d}x{d} lies outside the {d} x {d} screenshot\n", .{ rect[0], rect[1], rect[2], rect[3], before.w, before.h });
         return 1;
     }
     var changed: usize = 0;
@@ -95,20 +96,20 @@ fn evaluate(self: *Check) u8 {
             total += 1;
         }
     }
-    std.debug.print("checks3d: editor aa check: preview {d} x {d} px, {d} pixels changed after FXAA was switched on\n", .{ x1 - x0, y1 - y0, changed });
+    log.debug("checks3d: editor aa check: preview {d} x {d} px, {d} pixels changed after FXAA was switched on\n", .{ x1 - x0, y1 - y0, changed });
     if (total < 1000) {
-        std.debug.print("checks3d: FAIL the preview is only {d} pixels\n", .{total});
+        log.err("checks3d: FAIL the preview is only {d} pixels\n", .{total});
         return 1;
     }
     if (changed < 50) {
-        std.debug.print("checks3d: FAIL the preview did not change after the FXAA pass was switched on\n", .{});
+        log.err("checks3d: FAIL the preview did not change after the FXAA pass was switched on\n", .{});
         return 1;
     }
-    std.debug.print("checks3d: editor aa check ok\n", .{});
+    log.debug("checks3d: editor aa check ok\n", .{});
     return 0;
 }
 
 fn unreadable() u8 {
-    std.debug.print("checks3d: FAIL cannot read {s} and {s} (a screenshot needs Metal, or a GL build)\n", .{ before_png, after_png });
+    log.err("checks3d: FAIL cannot read {s} and {s} (a screenshot needs Metal, or a GL build)\n", .{ before_png, after_png });
     return 1;
 }

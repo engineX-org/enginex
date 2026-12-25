@@ -16,6 +16,7 @@
 //! without hysteresis (`--run=coarse|hysteresis`), must fail.
 const std = @import("std");
 const e = @import("enginex");
+const log = e.log;
 const common = @import("../common.zig");
 
 const ecs = e.ecs;
@@ -144,7 +145,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
+        log.err("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -210,7 +211,7 @@ pub const Check = struct {
             }
         };
 
-        if (prop_errors) |er| std.debug.print("checks3d: lod check: the prop's levels have errors {any} m and the draw ranges follow from them\n", .{er});
+        if (prop_errors) |er| log.debug("checks3d: lod check: the prop's levels have errors {any} m and the draw ranges follow from them\n", .{er});
         // The levels the engine chose along the path.
         for ([_]usize{ on_off, on_on }) |r| {
             const smp = &self.samples[r];
@@ -228,7 +229,7 @@ pub const Check = struct {
                 _ = s;
             }
             const rf = if (r == on_off) &self.samples[ref_off] else &self.samples[ref_on];
-            std.debug.print("checks3d: lod check run {d}: {d} levels used, level {d} to {d}, triangles {d} to {d} (ref {d}), shadow triangles {d} to {d} (ref {d})\n", .{ r, distinct, smp[0].level, smp[shots - 1].level, smp[0].triangles, smp[shots - 1].triangles, rf[shots - 1].triangles, smp[0].shadow_triangles, smp[shots - 1].shadow_triangles, rf[shots - 1].shadow_triangles });
+            log.debug("checks3d: lod check run {d}: {d} levels used, level {d} to {d}, triangles {d} to {d} (ref {d}), shadow triangles {d} to {d} (ref {d})\n", .{ r, distinct, smp[0].level, smp[shots - 1].level, smp[0].triangles, smp[shots - 1].triangles, rf[shots - 1].triangles, smp[0].shadow_triangles, smp[shots - 1].shadow_triangles, rf[shots - 1].shadow_triangles });
             if (smp[0].level != 0 or smp[0].triangles != rf[0].triangles) self.fail("run {d}: the prop is not at level 0 up close ({d} triangles, ref {d})", .{ r, smp[0].triangles, rf[0].triangles });
             if (distinct < 3) self.fail("run {d}: only {d} levels are used along the path", .{ r, distinct });
             if (!monotone) self.fail("run {d}: the level goes back to a finer one as the camera backs away", .{r});
@@ -265,10 +266,14 @@ pub const Check = struct {
             var at = [2]usize{ 0, 0 };
             var worst_switch: f32 = 0;
             var switch_steps: u32 = 0;
+            var at_static = [2]usize{ 0, 0 };
+            var at_switch = [2]usize{ 0, 0 };
             for (0..shots) |s| for (0..nb) |b| {
                 const c = contrast[(g * shots + s) * nb + b];
                 if (c < 24) continue;
-                worst_static = @max(worst_static, @abs(lum[ons[g]][s][b] - lum[refs[g]][s][b]) / c);
+                const off_ref = @abs(lum[ons[g]][s][b] - lum[refs[g]][s][b]) / c;
+                if (off_ref > worst_static) at_static = .{ s, b };
+                worst_static = @max(worst_static, off_ref);
                 if (s == 0) continue;
                 const c0 = contrast[(g * shots + s - 1) * nb + b];
                 const cc = @max(c, c0);
@@ -279,19 +284,20 @@ pub const Check = struct {
                 const sm0 = self.samples[ons[g]][s - 1];
                 const sm1 = self.samples[ons[g]][s];
                 if (sm0.level != sm1.level or sm0.shadow_level != sm1.shadow_level) {
+                    if (@abs(d_on - d_ref) / cc > worst_switch) at_switch = .{ s, b };
                     worst_switch = @max(worst_switch, @abs(d_on - d_ref) / cc);
                     switch_steps += 1;
                 }
                 counted += 1;
             };
-            std.debug.print("checks3d: lod check {s}: a block differs from ref by at most {d:.3} of its contrast (limit {d:.2}), and departs from ref's own change by at most {d:.3} in one frame (limit {d:.2}); {d} block steps counted\n", .{ if (g == 0) "without temporal antialiasing" else "with temporal antialiasing", worst_static, static_bound, worst_step, step_bound[g], counted });
-            std.debug.print("checks3d: lod check: the largest step is at shot {d}, block {d},{d}: level {d} to {d}\n", .{ at[0], at[1] % grid[0], at[1] / grid[0], self.samples[ons[g]][at[0] -| 1].level, self.samples[ons[g]][at[0]].level });
-            std.debug.print("checks3d: lod check: across the {d} block steps where the camera or shadow level changes, a block departs by at most {d:.3} (limit {d:.2})\n", .{ switch_steps, worst_switch, switch_bound[g] });
+            log.debug("checks3d: lod check {s}: a block differs from ref by at most {d:.3} of its contrast (limit {d:.2}), and departs from ref's own change by at most {d:.3} in one frame (limit {d:.2}); {d} block steps counted\n", .{ if (g == 0) "without temporal antialiasing" else "with temporal antialiasing", worst_static, static_bound, worst_step, step_bound[g], counted });
+            log.debug("checks3d: lod check: the largest step is at shot {d}, block {d},{d}: level {d} to {d}\n", .{ at[0], at[1] % grid[0], at[1] / grid[0], self.samples[ons[g]][at[0] -| 1].level, self.samples[ons[g]][at[0]].level });
+            log.debug("checks3d: lod check: across the {d} block steps where the camera or shadow level changes, a block departs by at most {d:.3} (limit {d:.2})\n", .{ switch_steps, worst_switch, switch_bound[g] });
             if (switch_steps < 20) self.fail("only {d} block steps cross a level change", .{switch_steps});
-            if (worst_switch > switch_bound[g]) self.fail("a level change pops: a block departs by {d:.3} of its contrast in the frame it happens (limit {d:.2})", .{ worst_switch, switch_bound[g] });
+            if (worst_switch > switch_bound[g]) self.fail("a level change pops: a block departs by {d:.3} of its contrast in the frame it happens (limit {d:.2}), at shot {d}, block {d},{d} {s}", .{ worst_switch, switch_bound[g], at_switch[0], at_switch[1] % grid[0], at_switch[1] / grid[0], if (g == 0) "without temporal antialiasing" else "with temporal antialiasing" });
             if (counted < 200) self.fail("only {d} block steps have a contrast to measure against", .{counted});
-            if (worst_static > static_bound) self.fail("the levels differ from level 0 by {d:.3} of a block's contrast (limit {d:.2})", .{ worst_static, static_bound });
-            if (worst_step > step_bound[g]) self.fail("a level switch pops: a block departs from ref's change by {d:.3} of its contrast in one frame (limit {d:.2})", .{ worst_step, step_bound[g] });
+            if (worst_static > static_bound) self.fail("the levels differ from level 0 by {d:.3} of a block's contrast (limit {d:.2}), at shot {d}, block {d},{d} {s}", .{ worst_static, static_bound, at_static[0], at_static[1] % grid[0], at_static[1] / grid[0], if (g == 0) "without temporal antialiasing" else "with temporal antialiasing" });
+            if (worst_step > step_bound[g]) self.fail("a level switch pops: a block departs from ref's change by {d:.3} of its contrast in one frame (limit {d:.2}), at shot {d}, block {d},{d} {s}", .{ worst_step, step_bound[g], at[0], at[1] % grid[0], at[1] / grid[0], if (g == 0) "without temporal antialiasing" else "with temporal antialiasing" });
         }
 
         // Hysteresis: a camera swaying over a threshold flips the level at most a couple of times.
@@ -299,16 +305,16 @@ pub const Check = struct {
         for (1..shots) |s| {
             if (self.samples[wobble_run][s].level != self.samples[wobble_run][s - 1].level) switches += 1;
         }
-        std.debug.print("checks3d: lod check wobble: the level changes {d} times while the camera sways over a threshold (limit {d})\n", .{ switches, max_wobble_switches });
+        log.debug("checks3d: lod check wobble: the level changes {d} times while the camera sways over a threshold (limit {d})\n", .{ switches, max_wobble_switches });
         if (switches > max_wobble_switches) self.fail("the level flips {d} times while the camera sways over a threshold", .{switches});
 
         // The hook: no level finer than `finest_lod`.
         const hk = self.samples[hook_run][shots - 1];
         const rf0 = self.samples[ref_off][0];
-        std.debug.print("checks3d: lod check hook: with finest_lod raised the prop up close draws level {d}, {d} triangles (ref {d})\n", .{ hk.level, hk.triangles, rf0.triangles });
+        log.debug("checks3d: lod check hook: with finest_lod raised the prop up close draws level {d}, {d} triangles (ref {d})\n", .{ hk.level, hk.triangles, rf0.triangles });
         if (hk.level == 0 or hk.triangles >= rf0.triangles) self.fail("finest_lod does not hold the prop to a coarser level up close", .{});
 
-        if (!self.failed) std.debug.print("checks3d: lod check ok\n", .{});
+        if (!self.failed) log.debug("checks3d: lod check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };
