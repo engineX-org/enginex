@@ -40,15 +40,8 @@ const Lamp = struct {
     label: []const u8 = "",
 };
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D } ++ sprite2d.components ++ lights2d.components ++ anim.components);
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D } ++ sprite2d.components ++ lights2d.components ++ anim.components);
 }
 
 const hero_sheet: [:0]const u8 =
@@ -84,12 +77,13 @@ const scene_text =
 
 const Game = struct {
     world: ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
 
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
-        anim.install(&g.world, .{ .registry = registry(), .source = source.source() });
+        anim.install(&g.world, .{ .registry = &g.reg, .source = source.source() });
         sprite2d.install(&g.world);
         camera2d.install(&g.world, .{});
         const z = try scene.dupeZ(alloc, text);
@@ -124,7 +118,8 @@ const Rig = struct {
         errdefer alloc.destroy(r);
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
-        r.game.prefabs = scene.Prefabs.init(alloc, registry(), source.source());
+        r.game.reg = registry();
+        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, source.source());
         try r.game.create(scene_text);
         r.ed = try alloc.create(state.Editor);
         r.ed.* = .{
@@ -549,9 +544,9 @@ fn extsOf(reg: *const scene.Registry, comp: []const u8, field: []const u8) []con
 
 test "editor: the files of a TimelinePlayer, an AnimGraph and a SpriteAnimator2D are picked by their extension" {
     const reg = registry();
-    try expectEqualStrings(".timeline", extsOf(reg, "TimelinePlayer", "asset")[0]);
-    try expectEqualStrings(".animgraph", extsOf(reg, "AnimGraph", "asset")[0]);
-    try expectEqualStrings(".anim2d", extsOf(reg, "SpriteAnimator2D", "sheet")[0]);
+    try expectEqualStrings(".timeline", extsOf(&reg, "TimelinePlayer", "asset")[0]);
+    try expectEqualStrings(".animgraph", extsOf(&reg, "AnimGraph", "asset")[0]);
+    try expectEqualStrings(".anim2d", extsOf(&reg, "SpriteAnimator2D", "sheet")[0]);
     const two: scene.Hint = .{ .exts = &.{ ".glb", ".gltf" } };
     try expect(two.extFits("a/b.gltf") and two.extFits("b.glb") and !two.extFits("b.glb.png"));
     var eb: [64]u8 = undefined;
@@ -680,6 +675,7 @@ test "editor: a camera's output is one of the brain's, and its CameraFollow2D ta
 }
 
 test "editor: a light mask is a checkbox per bit, with the names the game gave the bits" {
+    const reg = registry();
     scene.pick.nameBits(lights2d.light_bits, &.{ "world", "player", "", "ui" });
     defer scene.pick.nameBits(lights2d.light_bits, &.{});
     const r = try Rig.open();
@@ -704,9 +700,9 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     try expectEqualStrings("none", inspector.bitsSummary(&.{}, 8, 0, &sb));
     r.press(c.ImGuiKey_Escape);
 
-    const light_field = fields.locate(&registry().entries[registry().find("PointLight2D").?].fields, "light_mask").?.field;
+    const light_field = fields.locate(&reg.entries[reg.find("PointLight2D").?].fields, "light_mask").?.field;
     try expectEqualStrings(lights2d.light_bits, light_field.hint.bits.?);
-    const shadow_field = fields.locate(&registry().entries[registry().find("LightOccluder2D").?].fields, "shadow_layers").?.field;
+    const shadow_field = fields.locate(&reg.entries[reg.find("LightOccluder2D").?].fields, "shadow_layers").?.field;
     try expectEqualStrings(lights2d.shadow_bits, shadow_field.hint.bits.?);
 }
 

@@ -37,24 +37,26 @@ pub const Source = struct {
     /// The file to load and watch. Leave it null in shipping builds. Materials are looked for in
     /// the same folder.
     path: ?[:0]const u8 = null,
+    /// Passed to `read` and `write`.
+    ctx: ?*anyopaque = null,
     /// Reads `path`; the result is freed with `gpa`. Replaced in tests.
-    read: *const fn (path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 = readDisk,
+    read: *const fn (ctx: ?*anyopaque, path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 = readDisk,
     /// Writes a file for `save`. Replaced in tests.
-    write: *const fn (path: [:0]const u8, data: []const u8) bool = writeDisk,
+    write: *const fn (ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool = writeDisk,
     /// Check the file at most this often.
     poll_ms: u64 = 1000,
     /// Folders with the game's `.glsl` files that shader hot reload watches (editor builds).
     shader_dirs: []const []const u8 = &.{},
 };
 
-fn readDisk(path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
+fn readDisk(_: ?*anyopaque, path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
     const fileio = @import("../fileio.zig");
     const data = fileio.readFile(path) orelse return null;
     defer fileio.alloc.free(data);
     return gpa.dupe(u8, data) catch null;
 }
 
-fn writeDisk(path: [:0]const u8, data: []const u8) bool {
+fn writeDisk(_: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
     return @import("../fileio.zig").writeFile(path, data);
 }
 
@@ -101,7 +103,7 @@ pub const Host = struct {
         defer if (text) |t| gpa.free(t);
         var name = source.name;
         if (source.path) |p| {
-            if (source.read(p, gpa)) |raw| {
+            if (source.read(source.ctx, p, gpa)) |raw| {
                 defer gpa.free(raw);
                 text = try gpa.dupeSentinel(u8, raw, 0);
                 name = p;
@@ -205,7 +207,7 @@ pub const Host = struct {
         defer if (text) |t| h.gpa.free(t);
         var hash: u64 = 0;
         if (disk) |d| {
-            if (h.source.read(d, h.gpa)) |raw| {
+            if (h.source.read(h.source.ctx, d, h.gpa)) |raw| {
                 defer h.gpa.free(raw);
                 hash = std.hash.Wyhash.hash(0, raw);
                 text = try h.gpa.dupeSentinel(u8, raw, 0);
@@ -288,7 +290,7 @@ pub const Host = struct {
         var n_fresh: usize = 0;
         for (h.mats.items) |*mt| {
             const mp = mt.path orelse continue;
-            const raw = h.source.read(mp, h.gpa) orelse continue;
+            const raw = h.source.read(h.source.ctx, mp, h.gpa) orelse continue;
             defer h.gpa.free(raw);
             const hash = std.hash.Wyhash.hash(0, raw);
             if (hash == mt.hash) continue;
@@ -318,7 +320,7 @@ pub const Host = struct {
 
         var graph_changed = false;
         var parsed_new: ?schema.Parsed = null;
-        if (h.source.read(path, h.gpa)) |raw| {
+        if (h.source.read(h.source.ctx, path, h.gpa)) |raw| {
             defer h.gpa.free(raw);
             const hash = std.hash.Wyhash.hash(0, raw);
             if (hash != h.last_hash) {
@@ -643,7 +645,7 @@ pub const Host = struct {
         const path = h.source.path orelse return error.NoFile;
         const text = try h.savedText();
         defer h.gpa.free(text);
-        if (!h.source.write(path, text)) return error.WriteFailed;
+        if (!h.source.write(h.source.ctx, path, text)) return error.WriteFailed;
         h.last_hash = std.hash.Wyhash.hash(0, text);
         h.dirty = false;
         for (h.mats.items) |*mt| {
@@ -652,7 +654,7 @@ pub const Host = struct {
             const mp = mt.path orelse continue;
             const mtext = try mt.mat.text(h.gpa);
             defer h.gpa.free(mtext);
-            if (!h.source.write(mp, mtext)) return error.WriteFailed;
+            if (!h.source.write(h.source.ctx, mp, mtext)) return error.WriteFailed;
             mt.hash = std.hash.Wyhash.hash(0, mtext);
             mt.unsaved = false;
         }
@@ -665,7 +667,7 @@ pub const Host = struct {
             const path = mt.path orelse return error.NoFile;
             const text = try mt.mat.text(h.gpa);
             defer h.gpa.free(text);
-            if (!h.source.write(path, text)) return error.WriteFailed;
+            if (!h.source.write(h.source.ctx, path, text)) return error.WriteFailed;
             mt.hash = std.hash.Wyhash.hash(0, text);
             h.mat_dirty = false;
             return;

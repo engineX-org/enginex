@@ -97,7 +97,7 @@ const Rig = struct {
     }
 };
 
-fn noWrite(_: [:0]const u8, _: []const u8) bool {
+fn noWrite(_: ?*anyopaque, _: [:0]const u8, _: []const u8) bool {
     return true;
 }
 
@@ -439,24 +439,24 @@ fn noteOf(pass: usize) []const u8 {
     return std.mem.sliceTo(&graph_panel.ui.pass_note[pass], 0);
 }
 
-var file: ?[]u8 = null;
+const File = struct { bytes: ?[]u8 = null };
 
-fn fileRead(path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
-    if (std.mem.eql(u8, path, hero3d_path)) if (file) |t| return gpa.dupe(u8, t) catch null;
+fn fileRead(ctx: ?*anyopaque, path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
+    const file: *File = @ptrCast(@alignCast(ctx.?));
+    if (std.mem.eql(u8, path, hero3d_path)) if (file.bytes) |t| return gpa.dupe(u8, t) catch null;
     const fileio = @import("../fileio.zig");
     const data = fileio.readFile(path) orelse return null;
     defer fileio.alloc.free(data);
     return gpa.dupe(u8, data) catch null;
 }
 
-fn fileWrite(path: [:0]const u8, data: []const u8) bool {
+fn fileWrite(ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
+    const file: *File = @ptrCast(@alignCast(ctx.?));
     if (!std.mem.eql(u8, path, hero3d_path)) return false;
-    if (file) |t| alloc.free(t);
-    file = alloc.dupe(u8, data) catch return false;
+    if (file.bytes) |t| alloc.free(t);
+    file.bytes = alloc.dupe(u8, data) catch return false;
     return true;
 }
-
-const file_source: rg.host.Source = .{ .name = "render.zon", .path = hero3d_path, .read = fileRead, .write = fileWrite };
 
 fn expectOnlyLinesOf(before: []const u8, after: []const u8, names: []const []const u8) !void {
     var a = std.mem.splitScalar(u8, before, '\n');
@@ -483,10 +483,9 @@ fn expectOnlyLinesOf(before: []const u8, after: []const u8, names: []const []con
 
 test "editor: Save graph writes the sample count and the switches changed at run time, and nothing else" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer {
-        if (file) |t| alloc.free(t);
-        file = null;
-    }
+    var file: File = .{};
+    defer if (file.bytes) |t| alloc.free(t);
+    const file_source: rg.host.Source = .{ .name = "render.zon", .path = hero3d_path, .ctx = &file, .read = fileRead, .write = fileWrite };
     const r = try Rig.openSource(file_source);
     defer r.close();
     const h = &r.host;

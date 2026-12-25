@@ -18,31 +18,38 @@ const one_output = [_]m.Rect{m.Rect.r(0, 0, 1, 1)};
 const hero3d_path: [:0]const u8 = "examples/hero3d/hero3d.zon";
 const template_path: [:0]const u8 = "tools/enginex/templates/3d/src/render.zon";
 
-var written: std.ArrayList([]u8) = .empty;
-
-fn captureWrite(path: [:0]const u8, data: []const u8) bool {
-    _ = data;
-    const copy = gpa.dupe(u8, path) catch return false;
-    written.append(gpa, copy) catch return false;
+fn noWrite(_: ?*anyopaque, _: [:0]const u8, _: []const u8) bool {
     return true;
 }
 
-fn clearWritten() void {
-    for (written.items) |p| gpa.free(p);
-    written.clearAndFree(gpa);
-}
+const Written = struct {
+    paths: std.ArrayList([]u8) = .empty,
 
-fn wasWritten(suffix: []const u8) bool {
-    for (written.items) |p| if (std.mem.endsWith(u8, p, suffix)) return true;
-    return false;
-}
+    fn capture(ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
+        _ = data;
+        const w: *Written = @ptrCast(@alignCast(ctx.?));
+        const copy = gpa.dupe(u8, path) catch return false;
+        w.paths.append(gpa, copy) catch return false;
+        return true;
+    }
+
+    fn clear(w: *Written) void {
+        for (w.paths.items) |p| gpa.free(p);
+        w.paths.clearAndFree(gpa);
+    }
+
+    fn has(w: *const Written, suffix: []const u8) bool {
+        for (w.paths.items) |p| if (std.mem.endsWith(u8, p, suffix)) return true;
+        return false;
+    }
+};
 
 const Rig = struct {
     reg: fx.Registry,
     host: host_mod.Host,
 
     fn open(path: [:0]const u8) !*Rig {
-        return openSource(.{ .name = "render.zon", .path = path, .write = captureWrite });
+        return openSource(.{ .name = "render.zon", .path = path, .write = noWrite });
     }
 
     fn openSource(src: host_mod.Source) !*Rig {
@@ -96,7 +103,6 @@ fn passOn(h: *host_mod.Host, name: []const u8) bool {
 
 test "rendergraph: quality: every antialiasing mode can be set after adding what it needs, and reads back" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -128,7 +134,6 @@ test "rendergraph: quality: every antialiasing mode can be set after adding what
 
 test "rendergraph: quality: every upscaler can be set, off is the native resolution" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -173,7 +178,6 @@ fn sceneSlot(h: *host_mod.Host) usize {
 
 test "rendergraph: quality: modes that do not go together are resolved by the last setter" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -232,7 +236,6 @@ fn colorTarget(h: *host_mod.Host) usize {
 
 test "rendergraph: quality: a mode the graph lacks is refused with a reason and changes nothing" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -311,7 +314,6 @@ test "rendergraph: quality: a graph with no 3D scene refuses what needs one" {
 
 test "rendergraph: quality: add to graph plans and round-trips through the canonical writer" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         for (std.enums.values(q.Feature)) |feature| {
             const r = try Rig.open(path);
@@ -373,32 +375,32 @@ fn expectRoundTrip(h: *host_mod.Host) !void {
 
 test "rendergraph: quality: add to graph writes the materials it made next to the graph on save" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
+    var written: Written = .{};
+    defer written.clear();
     // The template has neither the taa nor the resample material; hero3d has both on disk.
-    const r = try Rig.open(template_path);
+    const r = try Rig.openSource(.{ .name = "render.zon", .path = template_path, .ctx = &written, .write = Written.capture });
     defer r.close();
     const h = r.h();
     try q.addToGraph(h, .taa);
     try q.addToGraph(h, .render_scale);
     try std.testing.expect(h.findMaterial("materials/taa.material") != null);
     try h.save();
-    try std.testing.expect(wasWritten("render.zon"));
-    try std.testing.expect(wasWritten("materials/taa.material"));
-    try std.testing.expect(wasWritten("materials/resample.material"));
+    try std.testing.expect(written.has("render.zon"));
+    try std.testing.expect(written.has("materials/taa.material"));
+    try std.testing.expect(written.has("materials/resample.material"));
     try std.testing.expect(!h.dirty);
 
-    clearWritten();
-    const r2 = try Rig.open(hero3d_path);
+    written.clear();
+    const r2 = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &written, .write = Written.capture });
     defer r2.close();
     try q.addToGraph(r2.h(), .taa);
     try r2.h().save();
-    try std.testing.expect(wasWritten("hero3d.zon"));
-    try std.testing.expect(!wasWritten("taa.material"));
+    try std.testing.expect(written.has("hero3d.zon"));
+    try std.testing.expect(!written.has("taa.material"));
 }
 
 test "rendergraph: quality: the sharpness follows what upscales the scene" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -417,7 +419,6 @@ test "rendergraph: quality: the sharpness follows what upscales the scene" {
 
 test "rendergraph: quality: the temporal pass that is on gets the jitter, whatever the order in the graph" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -437,7 +438,6 @@ fn passIndex(h: *host_mod.Host, name: []const u8) usize {
 
 test "rendergraph: quality: volumetric fog is added before the opaque pass, off, and switches with its checks" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -482,7 +482,6 @@ fn inputOf(h: *host_mod.Host, pass: []const u8, slot: []const u8) []const u8 {
 
 test "rendergraph: quality: SDFGI is added before the opaque pass, off, and switches with its checks" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -519,7 +518,6 @@ test "rendergraph: quality: SDFGI is added before the opaque pass, off, and swit
 
 test "rendergraph: quality: particles are added after the transparent pass, off, and switch with their checks" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -551,7 +549,6 @@ test "rendergraph: quality: particles are added after the transparent pass, off,
 
 test "rendergraph: an sdfgi stage takes no targets and no material" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -573,7 +570,6 @@ test "rendergraph: an sdfgi stage takes no targets and no material" {
 
 test "rendergraph: quality: screen space reflections are added after the meshes, off, and switch with their checks" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -614,7 +610,6 @@ test "rendergraph: quality: screen space reflections are added after the meshes,
 
 test "rendergraph: quality: screen space reflections go in front of the temporal pass, whichever was added first" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for ([_][2]q.Feature{ .{ .ssr, .taa }, .{ .taa, .ssr }, .{ .ssr, .fsr2 }, .{ .fsr2, .ssr } }) |order| {
         const r = try Rig.open(hero3d_path);
         defer r.close();
@@ -637,7 +632,6 @@ test "rendergraph: quality: screen space reflections go in front of the temporal
 
 test "rendergraph: quality: screen space reflections follow the render scale" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -650,7 +644,6 @@ test "rendergraph: quality: screen space reflections follow the render scale" {
 
 test "rendergraph: quality: glow is added before the tonemap, off, and switches with its check" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -688,7 +681,6 @@ test "rendergraph: quality: glow is added before the tonemap, off, and switches 
 
 test "rendergraph: quality: glow goes after the temporal pass and the reflections, whichever was added first" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const orders = [_][3]q.Feature{
         .{ .glow, .taa, .ssr },  .{ .taa, .glow, .ssr },  .{ .ssr, .taa, .glow },  .{ .glow, .ssr, .taa },
         .{ .glow, .fsr2, .ssr }, .{ .fsr2, .glow, .ssr }, .{ .ssr, .glow, .fsr2 },
@@ -718,7 +710,6 @@ test "rendergraph: quality: glow goes after the temporal pass and the reflection
 
 test "rendergraph: quality: glow follows the render scale and an FSR2 output" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     {
         const r = try Rig.open(hero3d_path);
         defer r.close();
@@ -743,7 +734,6 @@ test "rendergraph: quality: glow follows the render scale and an FSR2 output" {
 
 test "rendergraph: a glow stage reads one target and draws no meshes" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -762,7 +752,6 @@ test "rendergraph: a glow stage reads one target and draws no meshes" {
 
 test "rendergraph: quality: exposure is added before the tonemap, off, and switches with its check" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -799,7 +788,6 @@ test "rendergraph: quality: exposure is added before the tonemap, off, and switc
 
 test "rendergraph: quality: exposure goes after the temporal pass and the reflections and before the glow, whichever was added first" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const orders = [_][4]q.Feature{
         .{ .exposure, .glow, .taa, .ssr },  .{ .glow, .exposure, .taa, .ssr },  .{ .taa, .glow, .exposure, .ssr },
         .{ .ssr, .taa, .exposure, .glow },  .{ .glow, .ssr, .taa, .exposure },  .{ .exposure, .fsr2, .glow, .ssr },
@@ -836,7 +824,6 @@ test "rendergraph: quality: exposure goes after the temporal pass and the reflec
 
 test "rendergraph: quality: exposure follows the render scale and an FSR2 output" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     {
         const r = try Rig.open(hero3d_path);
         defer r.close();
@@ -861,7 +848,6 @@ test "rendergraph: quality: exposure follows the render scale and an FSR2 output
 
 test "rendergraph: quality: screen space indirect lighting goes in before the opaque pass, off, and switches with its depth" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -908,7 +894,6 @@ test "rendergraph: quality: screen space indirect lighting goes in before the op
 
 test "rendergraph: quality: the depth prepass added for the indirect light runs with the stage, and the graph's own is shared" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     // hero3d has a single-sample depth of its ambient occlusion: the stage reads that one and adds no prepass.
     {
         const r = try Rig.open(hero3d_path);
@@ -922,11 +907,11 @@ test "rendergraph: quality: the depth prepass added for the indirect light runs 
     }
     // A graph with only the scene's depth gets a prepass of its own, off until the stage is, and MSAA does not break it.
     {
-        edits = &.{.{ "\"point_shadow\", \"ao\" }", "\"point_shadow\" }" }};
-        drop_lines = &.{ ".{ .name = \"depth_ao\"", ".{ .name = \"ao_raw\"", ".{ .name = \"ao\",", ".{ .name = \"ssao" };
-        defer edits = &.{};
-        defer drop_lines = &.{};
-        const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .read = readEdited, .write = captureWrite });
+        var edited: Edited = .{
+            .edits = &.{.{ "\"point_shadow\", \"ao\" }", "\"point_shadow\" }" }},
+            .drop_lines = &.{ ".{ .name = \"depth_ao\"", ".{ .name = \"ao_raw\"", ".{ .name = \"ao\",", ".{ .name = \"ssao" },
+        };
+        const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = noWrite });
         defer r.close();
         const h = r.h();
         try q.addToGraph(h, .ssil);
@@ -944,7 +929,6 @@ test "rendergraph: quality: the depth prepass added for the indirect light runs 
 
 test "rendergraph: quality: screen space indirect lighting survives every antialiasing and upscaling mode" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -999,7 +983,6 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
 
 test "rendergraph: quality: a graph that has every feature takes them again unchanged and every mode" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -1028,7 +1011,6 @@ test "rendergraph: quality: a graph that has every feature takes them again unch
 
 test "rendergraph: quality: depth of field is added before the tonemap, off, and switches with its depth" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -1074,7 +1056,6 @@ test "rendergraph: quality: depth of field is added before the tonemap, off, and
 
 test "rendergraph: quality: depth of field goes after the temporal pass and before the glow, whichever was added first" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const orders = [_][4]q.Feature{
         .{ .dof, .taa, .glow, .ssr },  .{ .taa, .dof, .glow, .ssr }, .{ .glow, .dof, .taa, .ssr },  .{ .glow, .taa, .dof, .ssr },
         .{ .ssr, .taa, .glow, .dof },  .{ .dof, .glow, .ssr, .taa }, .{ .dof, .fsr2, .glow, .ssr }, .{ .glow, .fsr2, .dof, .ssr },
@@ -1108,7 +1089,6 @@ test "rendergraph: quality: depth of field goes after the temporal pass and befo
 
 test "rendergraph: quality: depth of field, exposure and glow come in that order, whichever was added first" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const perms = [_][3]q.Feature{
         .{ .dof, .exposure, .glow }, .{ .dof, .glow, .exposure }, .{ .exposure, .dof, .glow },
         .{ .exposure, .glow, .dof }, .{ .glow, .dof, .exposure }, .{ .glow, .exposure, .dof },
@@ -1161,7 +1141,6 @@ test "rendergraph: quality: depth of field, exposure and glow come in that order
 
 test "rendergraph: quality: depth of field follows the render scale and an FSR2 output" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     {
         const r = try Rig.open(hero3d_path);
         defer r.close();
@@ -1193,7 +1172,6 @@ test "rendergraph: quality: depth of field follows the render scale and an FSR2 
 
 test "rendergraph: a dof stage reads the scene and one single-sample depth and draws no meshes" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -1317,7 +1295,6 @@ fn readerCount(h: *host_mod.Host, name: []const u8) usize {
 
 test "rendergraph: a depth prepass that an enabled pass reads keeps running when it is switched off, and stops with its last reader" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     {
         const r = try Rig.open(hero3d_path);
         defer r.close();
@@ -1360,7 +1337,6 @@ test "rendergraph: a depth prepass that an enabled pass reads keeps running when
 
 test "rendergraph: the velocity stage runs while the temporal pass or the occlusion reads it, whatever its own switch says" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -1379,38 +1355,39 @@ test "rendergraph: the velocity stage runs while the temporal pass or the occlus
     try std.testing.expect(!running(h, "velocity"));
 }
 
-var edits: []const [2][]const u8 = &.{};
-var drop_lines: []const []const u8 = &.{};
+const Edited = struct {
+    edits: []const [2][]const u8 = &.{},
+    drop_lines: []const []const u8 = &.{},
 
-fn readEdited(path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
-    const fileio = @import("../fileio.zig");
-    const data = fileio.readFile(path) orelse return null;
-    defer fileio.alloc.free(data);
-    var text: []u8 = alloc.dupe(u8, data) catch return null;
-    if (!std.mem.endsWith(u8, path, ".zon")) return text;
-    for (edits) |e| {
-        const next = std.mem.replaceOwned(u8, alloc, text, e[0], e[1]) catch return null;
-        alloc.free(text);
-        text = next;
+    fn read(ctx: ?*anyopaque, path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
+        const e: *const Edited = @ptrCast(@alignCast(ctx.?));
+        const fileio = @import("../fileio.zig");
+        const data = fileio.readFile(path) orelse return null;
+        defer fileio.alloc.free(data);
+        var text: []u8 = alloc.dupe(u8, data) catch return null;
+        if (!std.mem.endsWith(u8, path, ".zon")) return text;
+        for (e.edits) |edit| {
+            const next = std.mem.replaceOwned(u8, alloc, text, edit[0], edit[1]) catch return null;
+            alloc.free(text);
+            text = next;
+        }
+        if (e.drop_lines.len == 0) return text;
+        defer alloc.free(text);
+        var out: std.ArrayList(u8) = .empty;
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        next_line: while (lines.next()) |line| {
+            for (e.drop_lines) |d| if (std.mem.indexOf(u8, line, d) != null) continue :next_line;
+            out.appendSlice(alloc, line) catch return null;
+            out.append(alloc, '\n') catch return null;
+        }
+        return out.toOwnedSlice(alloc) catch null;
     }
-    if (drop_lines.len == 0) return text;
-    defer alloc.free(text);
-    var out: std.ArrayList(u8) = .empty;
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    next_line: while (lines.next()) |line| {
-        for (drop_lines) |d| if (std.mem.indexOf(u8, line, d) != null) continue :next_line;
-        out.appendSlice(alloc, line) catch return null;
-        out.append(alloc, '\n') catch return null;
-    }
-    return out.toOwnedSlice(alloc) catch null;
-}
+};
 
 test "rendergraph: a graph file that lists the prepass off but has a reader on runs the prepass" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
-    edits = &.{.{ ".{ .name = \"ssao_depth\", ", ".{ .name = \"ssao_depth\", .enabled = false, " }};
-    defer edits = &.{};
-    const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .read = readEdited, .write = captureWrite });
+    var edited: Edited = .{ .edits = &.{.{ ".{ .name = \"ssao_depth\", ", ".{ .name = \"ssao_depth\", .enabled = false, " }} };
+    const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = noWrite });
     defer r.close();
     const h = r.h();
     try std.testing.expect(!switchedOn(h, "ssao_depth"));
@@ -1446,7 +1423,6 @@ fn readsDepthOf(h: *host_mod.Host, pass: []const u8) []const u8 {
 
 test "rendergraph: quality: TAA and FSR2 added to a graph with ambient occlusion draw one single-sample depth, not two" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| for ([_]q.Feature{ .taa, .fsr2 }) |feature| {
         const r = try Rig.open(path);
         defer r.close();
@@ -1476,7 +1452,6 @@ test "rendergraph: quality: TAA and FSR2 added to a graph with ambient occlusion
 
 test "rendergraph: quality: SMAA takes the place of an FXAA pass that is off: no copy pass and no extra target" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| {
         const r = try Rig.open(path);
         defer r.close();
@@ -1505,7 +1480,6 @@ test "rendergraph: quality: SMAA takes the place of an FXAA pass that is off: no
 
 test "rendergraph: quality: an FXAA pass that is on stays when SMAA is added" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -1518,7 +1492,6 @@ test "rendergraph: quality: an FXAA pass that is on stays when SMAA is added" {
 
 test "rendergraph: quality: the velocity view is added after the last image, off, and shares the depth of the occlusion" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     for (graphs) |path| for ([_]bool{ false, true }) |scaled| {
         const r = try Rig.open(path);
         defer r.close();
@@ -1602,7 +1575,6 @@ fn expectOrderIndependent(path: [:0]const u8, set: []const q.Feature) !void {
 
 test "rendergraph: quality: features that interact give the same graph in any order" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const sets = [_][]const q.Feature{
         &.{ .taa, .fsr2 },
         &.{ .taa, .velocity_view },
@@ -1619,24 +1591,24 @@ test "rendergraph: quality: features that interact give the same graph in any or
     for (graphs) |path| for (sets) |set| try expectOrderIndependent(path, set);
 }
 
-var file: ?[]u8 = null;
+const File = struct { bytes: ?[]u8 = null };
 
-fn fileRead(path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
-    if (std.mem.eql(u8, path, hero3d_path)) if (file) |t| return alloc.dupe(u8, t) catch null;
+fn fileRead(ctx: ?*anyopaque, path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
+    const file: *File = @ptrCast(@alignCast(ctx.?));
+    if (std.mem.eql(u8, path, hero3d_path)) if (file.bytes) |t| return alloc.dupe(u8, t) catch null;
     const fileio = @import("../fileio.zig");
     const data = fileio.readFile(path) orelse return null;
     defer fileio.alloc.free(data);
     return alloc.dupe(u8, data) catch null;
 }
 
-fn fileWrite(path: [:0]const u8, data: []const u8) bool {
+fn fileWrite(ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
+    const file: *File = @ptrCast(@alignCast(ctx.?));
     if (!std.mem.eql(u8, path, hero3d_path)) return false;
-    if (file) |t| gpa.free(t);
-    file = gpa.dupe(u8, data) catch return false;
+    if (file.bytes) |t| gpa.free(t);
+    file.bytes = gpa.dupe(u8, data) catch return false;
     return true;
 }
-
-const file_source: host_mod.Source = .{ .name = "render.zon", .path = hero3d_path, .read = fileRead, .write = fileWrite };
 
 fn countOf(text: []const u8, needle: []const u8) usize {
     return std.mem.count(u8, text, needle);
@@ -1644,10 +1616,9 @@ fn countOf(text: []const u8, needle: []const u8) usize {
 
 test "rendergraph: quality: what game code adds to the running graph is not saved, what the panel adds and every change is" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer {
-        if (file) |t| gpa.free(t);
-        file = null;
-    }
+    var file: File = .{};
+    defer if (file.bytes) |t| gpa.free(t);
+    const file_source: host_mod.Source = .{ .name = "render.zon", .path = hero3d_path, .ctx = &file, .read = fileRead, .write = fileWrite };
     const r = try Rig.openSource(file_source);
     defer r.close();
     const h = r.h();
@@ -1663,7 +1634,7 @@ test "rendergraph: quality: what game code adds to the running graph is not save
     try q.addToGraph(h, .glow);
     try setSwitch(h, "ssao", false);
     try h.save();
-    const saved = file.?;
+    const saved = file.bytes.?;
     try std.testing.expectEqual(@as(usize, 0), countOf(saved, "\"taa\""));
     try std.testing.expectEqual(@as(usize, 0), countOf(saved, "velocity"));
     try std.testing.expectEqual(@as(usize, 0), countOf(saved, "hdr_up"));
@@ -1684,13 +1655,12 @@ test "rendergraph: quality: what game code adds to the running graph is not save
     try q.addToGraph(h, .exposure);
     try q.setAntialiasing(h, .{ .msaa = 4 });
     try h.save();
-    try std.testing.expectEqual(@as(usize, 0), countOf(file.?, "velocity"));
-    try std.testing.expect(countOf(file.?, ".name = \"exposure\"") > 0 and countOf(file.?, ".name = \"glow\"") > 0);
+    try std.testing.expectEqual(@as(usize, 0), countOf(file.bytes.?, "velocity"));
+    try std.testing.expect(countOf(file.bytes.?, ".name = \"exposure\"") > 0 and countOf(file.bytes.?, ".name = \"glow\"") > 0);
 }
 
 test "rendergraph: quality: FXAA and SMAA added in either order give FXAA on in front of SMAA" {
     if (!profile.has3d or !profile.has_smaa) return error.SkipZigTest;
-    defer clearWritten();
     const a = try graphAfter(hero3d_path, &.{ .fxaa, .smaa });
     defer gpa.free(a);
     const b = try graphAfter(hero3d_path, &.{ .smaa, .fxaa });
@@ -1702,7 +1672,6 @@ test "rendergraph: quality: FXAA and SMAA added in either order give FXAA on in 
 
 test "rendergraph: settings: capture, text, parse and apply carry the run-time values to another graph" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const a = try Rig.open(hero3d_path);
     defer a.close();
     const h = a.h();
@@ -1734,7 +1703,6 @@ test "rendergraph: settings: capture, text, parse and apply carry the run-time v
 
 test "rendergraph: quality: FSR2 at the graph's render scale is refused above 1, and the quality modes set the scale themselves" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
@@ -1750,7 +1718,6 @@ test "rendergraph: quality: FSR2 at the graph's render scale is refused above 1,
 
 test "rendergraph: quality: a backend without SDFGI refuses the stage with its reason and leaves the graph alone" {
     if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
     q.sdfgi_unsupported = "SDFGI needs Metal or Vulkan";
     defer q.sdfgi_unsupported = null;
     const r = try Rig.open(graphs[0]);

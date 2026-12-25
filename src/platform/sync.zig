@@ -107,19 +107,20 @@ const WindowsCondition = struct {
 
 test "ecs: mutex and condition wake a waiter" {
     const S = struct {
-        var m: Mutex = .{};
-        var c: Condition = .{};
-        var ready = false;
-        fn waiter() void {
-            m.lock();
-            while (!ready) c.wait(&m);
-            m.unlock();
+        m: Mutex = .{},
+        c: Condition = .{},
+        ready: bool = false,
+        fn waiter(s: *@This()) void {
+            s.m.lock();
+            while (!s.ready) s.c.wait(&s.m);
+            s.m.unlock();
         }
     };
-    const t = try std.Thread.spawn(.{}, S.waiter, .{});
-    S.m.lock();
-    S.ready = true;
-    S.c.broadcast();
-    S.m.unlock();
+    var s: S = .{};
+    const t = try std.Thread.spawn(.{}, S.waiter, .{&s});
+    s.m.lock();
+    s.ready = true;
+    s.c.broadcast();
+    s.m.unlock();
     t.join();
 }

@@ -16,19 +16,13 @@ const Transform2D = transform.Transform2D;
 const Transform3D = transform.Transform3D;
 const rad = std.math.degreesToRadians;
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, Transform3D, steering.SteerGoal });
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry() scene.Registry {
+    return scene.Registry.init(.{ Transform2D, Transform3D, steering.SteerGoal });
 }
 
 const Loaded = struct {
     world: ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     result: scene.LoadResult,
 
@@ -37,7 +31,8 @@ const Loaded = struct {
         errdefer alloc.destroy(l);
         l.world = try ecs.World.init(alloc, .{ .threads = 0 });
         errdefer l.world.deinit();
-        l.prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+        l.reg = registry();
+        l.prefabs = scene.Prefabs.init(alloc, &l.reg, scene.Source.none);
         errdefer l.prefabs.deinit();
         var diag: scene.Diag = .{};
         l.result = scene.loadBytes(&l.world, &l.prefabs, "r.scene", text, .{ .diag = &diag }) catch |e| {
@@ -67,9 +62,10 @@ const Loaded = struct {
 };
 
 fn expectLoadError(text: [:0]const u8, wanted: []const u8) !void {
+    const reg = registry();
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     if (scene.loadBytes(&w, &prefabs, "r.scene", text, .{ .diag = &diag, .quiet = true })) |*ok| {
@@ -261,6 +257,7 @@ test "scene: an old rotation form is an error that names the field and the one t
 }
 
 test "scene: a prefab and its instances keep the angles they were written with" {
+    const reg = registry();
     const prefab_text =
         \\.{ .version = 1, .components = .{ .Transform3D = .{ .rot_deg = .{ 0, 450, 0 } } } }
     ;
@@ -270,7 +267,7 @@ test "scene: a prefab and its instances keep the angles they were written with" 
     };
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, registry(), S.src.source());
+    var prefabs = scene.Prefabs.init(alloc, &reg, S.src.source());
     defer prefabs.deinit();
     const text: [:0]const u8 =
         \\.{ .version = 1, .entities = .{

@@ -43,15 +43,8 @@ const library = "character_clips.glb";
 const map_path = "human.bonemap";
 const library_map_path = "character_clips.bonemap";
 
-var registry: scene.Registry = undefined;
-var registry_ready = false;
-
-fn reg() *const scene.Registry {
-    if (!registry_ready) {
-        registry = scene.Registry.init(scene.builtin_components);
-        registry_ready = true;
-    }
-    return &registry;
+fn registry() scene.Registry {
+    return scene.Registry.init(scene.builtin_components);
 }
 
 const human_scene =
@@ -69,10 +62,9 @@ const human_scene =
     \\
 ;
 
-var fixture_scene: []const u8 = human_scene;
-
 const Game = struct {
     world: *ecs.World,
+    reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     disk: scene.DiskSource = .{ .root = test_dir },
@@ -159,14 +151,22 @@ const Fx = struct {
     root: [256]u8 = undefined,
     root_len: usize = 0,
     fn open(select: ?u32) !*Fx {
+        return openScene(select, human_scene);
+    }
+
+    fn openScene(select: ?u32, scene_text: []const u8) !*Fx {
         try copyExample("human.glb", false);
         try copyExample("character_clips.glb", false);
         try copyExample(map_path, true);
         wipe(library_map_path);
-        return reopen(select);
+        return launch(select, scene_text);
     }
 
     fn reopen(select: ?u32) !*Fx {
+        return launch(select, human_scene);
+    }
+
+    fn launch(select: ?u32, scene_text: []const u8) !*Fx {
         const r = try alloc.create(Fx);
         errdefer alloc.destroy(r);
         r.was_headless = gfx.headless;
@@ -179,8 +179,9 @@ const Fx = struct {
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
         r.game.disk = .{ .root = test_dir };
-        r.game.prefabs = scene.Prefabs.init(alloc, reg(), r.game.disk.source());
-        try r.game.create(fixture_scene);
+        r.game.reg = registry();
+        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
+        try r.game.create(scene_text);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;
@@ -913,9 +914,7 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
     try writeSource(broken_path, broken_scene);
     defer for ([_][]const u8{ face_graph_path, squid_graph_path, rider_path, level_path, open_path, broken_path }) |p| wipeSource(p);
 
-    fixture_scene = chin_scene;
-    defer fixture_scene = human_scene;
-    const r = try Fx.open(null);
+    const r = try Fx.openScene(null, chin_scene);
     defer r.close();
     try writeDisk(map_path, stale);
     const open_text = try r.doc.sceneBytes();

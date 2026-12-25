@@ -47,26 +47,9 @@ const ImVec2 = ig.ImVec2;
 const Layer = enum { world, trigger };
 const Collider = p3.Layers(Layer).Collider3D;
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-
-var nav_game = false;
-var nav_reg_storage: scene.Registry = undefined;
-var nav_reg_ready = false;
-
-fn registry() *const scene.Registry {
-    if (nav_game) {
-        if (!nav_reg_ready) {
-            nav_reg_storage = scene.Registry.init(scene.gameComponents(.{ Collider, render3d_collider.ModelCollider(Layer) }));
-            nav_reg_ready = true;
-        }
-        return &nav_reg_storage;
-    }
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(scene.gameComponents(.{Collider}));
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry(nav: bool) scene.Registry {
+    if (nav) return scene.Registry.init(scene.gameComponents(.{ Collider, render3d_collider.ModelCollider(Layer) }));
+    return scene.Registry.init(scene.gameComponents(.{Collider}));
 }
 
 /// Ids: 1 and 6 are cubes that overlap along the view (6 is behind 1), 2 is a parent turned a quarter
@@ -196,6 +179,8 @@ const Game3 = struct {
     /// For tests that save files and read them back through the game: the files live on disk.
     disk: scene.DiskSource = .{ .root = source_dir },
     on_disk: bool = false,
+    nav: bool = false,
+    reg: scene.Registry,
 
     fn ownSource(g: *Game3) scene.Source {
         return if (g.on_disk) g.disk.source() else g.source.source();
@@ -208,7 +193,7 @@ const Game3 = struct {
         g.world = w;
         tr.install3D(g.world);
         render3d_render.install(g.world);
-        if (nav_game) {
+        if (g.nav) {
             render3d_collider.install(g.world, Layer);
             nav3d.install(g.world);
             nav3d.bakeFrom(g.world, Layer);
@@ -221,7 +206,7 @@ const Game3 = struct {
             return err;
         };
         // Models are resolved and world transforms computed by a tick, as the game's frames do.
-        if (!nav_game) g.world.update(0);
+        if (!g.nav) g.world.update(0);
     }
 
     fn destroy(g: *Game3) void {
@@ -252,7 +237,7 @@ const Game3 = struct {
         const old_world = g.world;
         var old_loaded = g.loaded;
         var old_prefabs = g.prefabs;
-        g.prefabs = scene.Prefabs.init(alloc, registry(), g.ownSource());
+        g.prefabs = scene.Prefabs.init(alloc, &g.reg, g.ownSource());
         g.create(bytes) catch @panic("the editor handed over a scene that does not load");
         old_loaded.deinit();
         old_world.deinit();
@@ -275,7 +260,11 @@ const Harness = struct {
     inspector: bool = false,
 
     fn init(text: []const u8) !*Harness {
-        return initWith(text, false);
+        return initWith(text, false, false);
+    }
+
+    fn initNav(text: []const u8) !*Harness {
+        return initWith(text, false, true);
     }
 
     /// The prefab and scene files are written to the source directory first and the game reads them
@@ -283,10 +272,10 @@ const Harness = struct {
     fn initDisk(text: []const u8) !*Harness {
         for (prefab_files) |pf| try writeDisk(pf.path, pf.bytes);
         try writeDisk("scenes/t3.scene", text);
-        return initWith(text, true);
+        return initWith(text, true, false);
     }
 
-    fn initWith(text: []const u8, disk: bool) !*Harness {
+    fn initWith(text: []const u8, disk: bool, nav: bool) !*Harness {
         const h = try alloc.create(Harness);
         errdefer alloc.destroy(h);
         ig.dpi_override = 1;
@@ -296,7 +285,9 @@ const Harness = struct {
         h.game.source = .{ .files = &prefab_files };
         h.game.disk = .{ .root = source_dir };
         h.game.on_disk = disk;
-        h.game.prefabs = scene.Prefabs.init(alloc, registry(), h.game.ownSource());
+        h.game.nav = nav;
+        h.game.reg = registry(nav);
+        h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
         try h.game.create(text);
         h.ed = try alloc.create(state.Editor);
         h.ed.* = .{
@@ -714,7 +705,9 @@ test "editor: a moved object is saved and comes back from the file" {
     var other = try alloc.create(Game3);
     defer alloc.destroy(other);
     other.source = .{ .files = &prefab_files };
-    other.prefabs = scene.Prefabs.init(alloc, registry(), other.source.source());
+    other.nav = false;
+    other.reg = registry(false);
+    other.prefabs = scene.Prefabs.init(alloc, &other.reg, other.source.source());
     try other.create(bytes);
     defer other.prefabs.deinit();
     defer other.destroy();
@@ -1908,8 +1901,6 @@ fn navFrame(h: *Harness) [2]usize {
 
 test "editor: Bake navigation writes the mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall marks it stale" {
     if (!debug.compiled) return error.SkipZigTest;
-    nav_game = true;
-    defer nav_game = false;
     var rb: [512]u8 = undefined;
     const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(nav_assets);
@@ -1920,7 +1911,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expect(fileio.writeFile(file, "not a mesh"));
     try std.testing.expect(fileio.writeFile(nav_assets ++ "/level.navmesh.stamp", "old"));
 
-    var h = try Harness.init(nav_scene);
+    var h = try Harness.initNav(nav_scene);
     defer h.deinit();
     const doc = &h.ed.doc;
     var nb: [1024]u8 = undefined;
@@ -1939,7 +1930,8 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expect(!doc.dirty and !doc.canUndo());
     try std.testing.expectEqualStrings(file, report.path());
 
-    var fresh: Game3 = .{ .world = undefined, .prefabs = scene.Prefabs.init(alloc, registry(), h.game.ownSource()), .loaded = undefined };
+    var fresh: Game3 = .{ .world = undefined, .prefabs = undefined, .loaded = undefined, .nav = true, .reg = registry(true) };
+    fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.ownSource());
     try fresh.create(nav_scene);
     defer {
         fresh.destroy();
@@ -2026,9 +2018,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
 }
 
 test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game that never named its layers" {
-    nav_game = true;
-    defer nav_game = false;
-    var h = try Harness.init(scene_text);
+    var h = try Harness.initNav(scene_text);
     defer h.deinit();
     try std.testing.expectError(error.NoNavMesh, navigation.bake(&h.ed.doc, .{}));
     const sid = try h.ed.doc.createEntity("navigation");
@@ -2039,15 +2029,13 @@ test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game 
 }
 
 test "editor: a .navmesh is a known file kind in the asset folder, listed for the picker and not opened for editing" {
-    nav_game = true;
-    defer nav_game = false;
     var rb: [512]u8 = undefined;
     const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(nav_assets);
     defer fileio.setAssetRoot(old_root);
     fileio.makeParentDirs(nav_assets ++ "/sub/x");
     try std.testing.expect(fileio.writeFile(nav_assets ++ "/sub/cave.navmesh", "x"));
-    var h = try Harness.init(nav_scene);
+    var h = try Harness.initNav(nav_scene);
     defer h.deinit();
     const set = h.ed.doc.dataSetFor("sub/cave.navmesh").?;
     try std.testing.expect(!h.ed.doc.dataSets()[set].edit);
@@ -2067,13 +2055,11 @@ test "editor: a .navmesh is a known file kind in the asset folder, listed for th
 }
 
 test "editor: the stale note hashes the level once per change of the scene, not once per frame, and once for a whole Play" {
-    nav_game = true;
-    defer nav_game = false;
     var rb: [512]u8 = undefined;
     const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(nav_assets);
     defer fileio.setAssetRoot(old_root);
-    var h = try Harness.init(nav_scene);
+    var h = try Harness.initNav(nav_scene);
     defer h.deinit();
     const doc = &h.ed.doc;
     _ = try navigation.bake(doc, .{});

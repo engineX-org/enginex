@@ -7,32 +7,18 @@ const scene = @import("scene.zig");
 
 const alloc = std.testing.allocator;
 
-var builtin_storage: scene.Registry = undefined;
-var builtin_ready = false;
-
-fn builtinRegistry() *const scene.Registry {
-    if (!builtin_ready) {
-        builtin_storage = scene.Registry.init(scene.builtin_components);
-        builtin_ready = true;
-    }
-    return &builtin_storage;
+fn builtinRegistry() scene.Registry {
+    return scene.Registry.init(scene.builtin_components);
 }
 
-var small_storage: scene.Registry = undefined;
-var small_ready = false;
-
-fn smallRegistry() *const scene.Registry {
-    if (!small_ready) {
-        small_storage = scene.Registry.init(.{transform.Transform2D});
-        small_ready = true;
-    }
-    return &small_storage;
+fn smallRegistry() scene.Registry {
+    return scene.Registry.init(.{transform.Transform2D});
 }
 
-fn loadMessage(reg: *const scene.Registry, comptime component: []const u8) ![]const u8 {
+fn loadMessage(reg: scene.Registry, comptime component: []const u8) ![]const u8 {
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     const text = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ ." ++ component ++ " = .{} } } } }";
@@ -58,7 +44,7 @@ test "scene: a scene with one of every built-in component loads with only the bu
 
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "all.scene", z, .{ .diag = &diag }) catch |err| {

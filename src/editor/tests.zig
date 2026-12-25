@@ -93,35 +93,14 @@ const Deep = struct {
     mode: LampMode = .soft,
 };
 
-var reg_storage: scene.Registry = undefined;
-var reg_ready = false;
-var plain_storage: scene.Registry = undefined;
-var plain_ready = false;
-var plain_game = false;
-var builtin_storage: scene.Registry = undefined;
-var builtin_ready = false;
-var builtin_game = false;
+const Kind = enum { full, plain, builtin };
 
-fn registry() *const scene.Registry {
-    if (builtin_game) {
-        if (!builtin_ready) {
-            builtin_storage = scene.Registry.init(scene.gameComponents(.{Lamp}));
-            builtin_ready = true;
-        }
-        return &builtin_storage;
-    }
-    if (plain_game) {
-        if (!plain_ready) {
-            plain_storage = scene.Registry.init(.{ Transform2D, Lamp });
-            plain_ready = true;
-        }
-        return &plain_storage;
-    }
-    if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite2D, anim.SpriteAnimator2D, anim.TimelinePlayer });
-        reg_ready = true;
-    }
-    return &reg_storage;
+fn registry(kind: Kind) scene.Registry {
+    return switch (kind) {
+        .builtin => scene.Registry.init(scene.gameComponents(.{Lamp})),
+        .plain => scene.Registry.init(.{ Transform2D, Lamp }),
+        .full => scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite2D, anim.SpriteAnimator2D, anim.TimelinePlayer }),
+    };
 }
 
 const plain_scene: [:0]const u8 =
@@ -294,6 +273,9 @@ const scene_text =
 /// A game in miniature: a world, a scene and the methods the editor's host needs.
 const Game = struct {
     world: ecs.World,
+    reg: scene.Registry,
+    kind: Kind = .full,
+    disk: scene.DiskSource = .{ .root = "" },
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     looks: scene.Store(Look),
@@ -305,7 +287,7 @@ const Game = struct {
 
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
-        anim.install(&g.world, .{ .registry = registry(), .source = g.source });
+        anim.install(&g.world, .{ .registry = &g.reg, .source = g.source });
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
@@ -316,15 +298,17 @@ const Game = struct {
         g.derive();
     }
 
-    fn init(g: *Game, source: scene.Source) !void {
+    fn init(g: *Game, kind: Kind, source: scene.Source) !void {
+        g.kind = kind;
         g.source = source;
         g.looks = scene.Store(Look).init(alloc, source);
         g.data_sets = .{g.looks.dataSet("look", ".style")};
-        g.prefabs = scene.Prefabs.init(alloc, registry(), source);
+        g.reg = registry(kind);
+        g.prefabs = scene.Prefabs.init(alloc, &g.reg, source);
         g.finalized = 0;
         g.reloads = 0;
         g.played = 0;
-        try g.create(if (plain_game) plain_scene else scene_text);
+        try g.create(if (kind != .full) plain_scene else scene_text);
     }
 
     fn deinit(g: *Game) void {
@@ -384,15 +368,17 @@ const Game = struct {
     }
 };
 
-var disk_source: scene.DiskSource = .{ .root = "" };
-
 const Fixture = struct {
     game: *Game,
     doc: Doc,
     dir: []const u8,
 
     fn init() !Fixture {
-        return initWith(prefab_source.source());
+        return initWith(.{});
+    }
+
+    fn initKind(kind: Kind) !Fixture {
+        return initWith(.{ .kind = kind });
     }
 
     /// The prefab, scene and style files live on disk under the test directory, so a test can change
@@ -405,14 +391,14 @@ const Fixture = struct {
             fileio.makeParentDirs(full);
             if (!fileio.writeFile(full, pf.bytes)) return error.TestUnexpectedResult;
         }
-        disk_source = .{ .root = dir };
-        return initWith(disk_source.source());
+        return initWith(.{ .disk = dir });
     }
 
-    fn initWith(source: scene.Source) !Fixture {
+    fn initWith(o: struct { kind: Kind = .full, disk: ?[]const u8 = null }) !Fixture {
         const game = try alloc.create(Game);
         errdefer alloc.destroy(game);
-        try game.init(source);
+        game.disk = .{ .root = o.disk orelse "" };
+        try game.init(o.kind, if (o.disk != null) game.disk.source() else prefab_source.source());
         return .{
             .game = game,
             .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir }),
@@ -1705,9 +1691,7 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
 }
 
 test "editor: a game without ChildOf deletes the entity itself and undo brings it back" {
-    plain_game = true;
-    defer plain_game = false;
-    var f = try Fixture.init();
+    var f = try Fixture.initKind(.plain);
     defer f.deinit();
     try f.doc.deleteEntity(2);
     try std.testing.expect(f.doc.entity(2) == null);
@@ -1718,11 +1702,7 @@ test "editor: a game without ChildOf deletes the entity itself and undo brings i
 }
 
 test "editor: Add component offers the built-ins of the profile to a game that lists only its own" {
-    plain_game = true;
-    builtin_game = true;
-    defer plain_game = false;
-    defer builtin_game = false;
-    var f = try Fixture.init();
+    var f = try Fixture.initKind(.builtin);
     defer f.deinit();
     const e = f.doc.entity(1).?;
     var offered: std.ArrayList([]const u8) = .empty;
@@ -1746,11 +1726,7 @@ test "editor: Add component offers the built-ins of the profile to a game that l
 }
 
 test "editor: an AudioSource offers sound files in the picker and takes the field values of the scene file" {
-    plain_game = true;
-    builtin_game = true;
-    defer plain_game = false;
-    defer builtin_game = false;
-    var f = try Fixture.init();
+    var f = try Fixture.initKind(.builtin);
     defer f.deinit();
     const entry = f.doc.reg.indexOf(audio.AudioSource).?;
     const flds = &f.doc.reg.entries[entry].fields;
@@ -1873,7 +1849,7 @@ test "editor: a timeline and a sprite sheet kept in the source folder are accept
     try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
     try f.doc.setField(4, "TimelinePlayer", "asset", "anim/pulse.timeline");
 
-    const reg = registry();
+    const reg = registry(.full);
     const e = f.doc.entity(4).?;
     const cases = [_]struct { comp: []const u8, field: []const u8, path: []const u8 }{
         .{ .comp = "TimelinePlayer", .field = "asset", .path = "anim/pulse.timeline" },
