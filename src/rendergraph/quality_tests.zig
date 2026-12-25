@@ -1746,3 +1746,19 @@ test "rendergraph: quality: FSR2 at the graph's render scale is refused above 1,
     try std.testing.expectEqualDeep(q.Upscaler{ .fsr2 = .quality }, q.upscaler(h));
     try expectNoWarnings(h);
 }
+
+test "rendergraph: quality: a backend without SDFGI refuses the stage with its reason and leaves the graph alone" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    q.sdfgi_unsupported = "SDFGI needs Metal or Vulkan";
+    defer q.sdfgi_unsupported = null;
+    const r = try Rig.open(graphs[0]);
+    defer r.close();
+    const h = r.h();
+    try std.testing.expectEqualStrings("SDFGI needs Metal or Vulkan", q.canAdd(h, .sdfgi).?);
+    try std.testing.expectError(error.Refused, q.addToGraph(h, .sdfgi));
+    try std.testing.expect(!q.has(h, .sdfgi));
+    try std.testing.expectEqualStrings("SDFGI needs Metal or Vulkan", q.stageAvailability(h, .sdfgi).?);
+    try std.testing.expectError(error.Unavailable, q.setStage(h, .sdfgi, true));
+    try q.setStage(h, .sdfgi, false);
+}

@@ -356,6 +356,10 @@ pub fn has(h: *const Host, f: Feature) bool {
 
 // ------------------------------------------------------------------------------ availability
 
+/// Why the graphics backend cannot run the `sdfgi` stage, set by `gfx` when it starts, or null. While set, the stage is
+/// refused with this reason.
+pub var sdfgi_unsupported: ?[]const u8 = null;
+
 const only_3d = "this project has no 3D renderer (2D profile)";
 const volfog_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the volumetric_fog stage before";
 const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the sdfgi stage before";
@@ -705,6 +709,7 @@ pub fn setSharpness(h: *Host, value: f32) bool {
 /// Null when `setStage(h, s, true)` works now, else why not.
 pub fn stageAvailability(h: *const Host, s: Stage) ?[]const u8 {
     if (!profile.has3d) return only_3d;
+    if (s == .sdfgi) if (sdfgi_unsupported) |why| return why;
     if (findStage(h, s) == null) return switch (s) {
         inline else => |t| "this graph has no " ++ @tagName(t) ++ " stage: add it to the graph first",
     };
@@ -935,6 +940,7 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 return null;
             }
             if (f == .sdfgi) {
+                if (sdfgi_unsupported) |why| return why;
                 if (findOpaque(h) == null) return sdfgi_needs_opaque;
                 return null;
             }

@@ -4293,6 +4293,10 @@ sun tints the room, and the light does not pass through a wall. It replaces the 
 cascades reach, and the sky's light still comes in wherever rays leave the room. A graph without the stage or with the
 stage off, and a scene without an `Environment`, keep the sky's ambient light.
 
+SDFGI needs Metal or Vulkan. Under OpenGL (the Linux default today) the stage never runs: a scene that asks for it renders with the sky's ambient light
+and logs one line, `gfx: SDFGI needs Metal or Vulkan: scenes render without it`. `gfx.setStage(.sdfgi, true)` and `addToGraph(.sdfgi)` are refused with that reason,
+the editor's SDFGI checkbox is greyed with it, and `checks3d --check=sdfgi --run=check` skips with it. Use `-Dbackend=vulkan` on Linux for SDFGI.
+
 SDFGI's diffuse light is multiplied by the ambient occlusion map like the sky's ambient light: the contact shading at
 joints and under objects that the probes are too coarse for. The map has no grid in it (a flat surface is exactly 1 and
 the 4 x 4 pattern is blurred away), so it does not show in the light.
@@ -4877,7 +4881,8 @@ can pick host libraries of the wrong format. `check-cross` does not need Nix.
 Windows or `metal` on Linux, stops the build with an error that names the target's own backend;
 no value uses the default of the target. The engine needs compute shaders with four storage
 images per stage, which every backend above has (Direct3D 11 from feature level 11.0); a device
-without them prints the reason and exits at start. All shaders are always compiled for every language, SPIR-V (`spirv_vk`) included,
+without them prints the reason and exits at start. On Linux with OpenGL, a software renderer (llvmpipe, softpipe, swrast) prints one warning line naming it,
+and the rendered checks of `checks3d` fail with that reason. SDFGI needs Metal or Vulkan (see "SDFGI"). All shaders are always compiled for every language, SPIR-V (`spirv_vk`) included,
 so one shader build serves every backend. Vulkan links `libvulkan` instead of `libGL`;
 `flake.nix` adds `vulkan-loader` and `vulkan-headers` to the dev shell and the sysroots.
 `nix run .#check-linux` cross-links the Vulkan variant, and `nix run .#check-linux -- -Dbackend=gl`

@@ -2066,6 +2066,7 @@ var point_slot: ?u16 = null;
 var sky_stage = false;
 var volfog_stage = false;
 var sdfgi_stage = false;
+var sdfgi_logged = false;
 var ssr_stage = false;
 var velocity_stage = false;
 /// What the stage voxelises and lights with this frame: the static meshes, and the lights of the world nearest the
@@ -2179,9 +2180,14 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
         .exposure => exposure.prepare(),
         .particles => particles.prepare(plan, ss),
         .sdfgi => {
-            sdfgi_stage = on;
-            ibl.ensureResources();
-            sdfgi.prepare();
+            if (on and gfx.sdfgiUnsupported() != null) {
+                if (!sdfgi_logged) std.debug.print("gfx: {s}: scenes render without it\n", .{gfx.sdfgiUnsupported().?});
+                sdfgi_logged = true;
+            } else {
+                sdfgi_stage = on;
+                ibl.ensureResources();
+                sdfgi.prepare();
+            }
         },
         .opaque_pass, .transparent_pass => {
             if (ss.stage == .opaque_pass) {

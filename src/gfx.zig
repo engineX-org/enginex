@@ -1815,6 +1815,8 @@ pub fn init(src: GraphSource) void {
     };
     // GL_TIME_ELAPSED queries (gpu_timer_gl.c) are built for Linux only.
     is_gl_timer = sg.queryBackend() == .GLCORE and @import("builtin").os.tag == .linux;
+    if (gl_capture and sg.queryBackend() == .GLCORE) detectSoftwareRenderer();
+    if (sg.queryBackend() == .GLCORE) rg.quality.sdfgi_unsupported = sdfgi_needs;
     // Vulkan timestamps and swapchain readback (gpu_timer_vk.c) need the handles of the device.
     if (build_options.vk_native and sg.queryBackend() == .VULKAN) {
         const env = environment().vulkan;
@@ -1869,6 +1871,42 @@ pub fn gpuTimerBegin() void {
 
 pub fn fbSize() [2]i32 {
     return .{ fb_w, fb_h };
+}
+
+/// The reason shown where SDFGI is unavailable: the OpenGL backend does not run it.
+pub const sdfgi_needs = "SDFGI needs Metal or Vulkan";
+
+/// Why the graphics backend cannot run `feature`, or null when it can.
+pub fn featureUnsupported(feature: QualityFeature) ?[]const u8 {
+    return if (feature == .sdfgi) sdfgiUnsupported() else null;
+}
+
+/// Why the backend cannot run the `sdfgi` stage, or null when it can.
+pub fn sdfgiUnsupported() ?[]const u8 {
+    return rg.quality.sdfgi_unsupported;
+}
+
+var software_renderer: ?[]const u8 = null;
+var renderer_buf: [128]u8 = undefined;
+
+/// The name of the OpenGL renderer when it is a software rasterizer (llvmpipe, softpipe, swrast), else null. Its pictures
+/// and speed say nothing about the graphics card.
+pub fn softwareRenderer() ?[]const u8 {
+    return software_renderer;
+}
+
+fn detectSoftwareRenderer() void {
+    const raw = glGetString(0x1F01) orelse return;
+    const name = std.mem.span(raw);
+    const n = @min(name.len, renderer_buf.len);
+    @memcpy(renderer_buf[0..n], name[0..n]);
+    for ([_][]const u8{ "llvmpipe", "softpipe", "swrast", "software rasterizer" }) |soft| {
+        if (std.ascii.findIgnoreCase(renderer_buf[0..n], soft) != null) {
+            software_renderer = renderer_buf[0..n];
+            std.debug.print("gfx: warning: OpenGL renders in software ({s}), not on the graphics card\n", .{renderer_buf[0..n]});
+            return;
+        }
+    }
 }
 
 pub fn backendName() []const u8 {
@@ -2275,6 +2313,7 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
 // build links no GL.
 const gl_capture = @import("builtin").os.tag == .linux and !build_options.vulkan;
 
+extern "c" fn glGetString(name: c_uint) ?[*:0]const u8;
 extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
 
 /// GL: read the default framebuffer inside the final pass.

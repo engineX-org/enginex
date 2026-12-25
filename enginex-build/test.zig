@@ -81,6 +81,31 @@ fn offscreenVisit(b: *std.Build, step: *std.Build.Step, seen: *std.AutoHashMapUn
     for (step.dependencies.items) |d| offscreenVisit(b, d, seen);
 }
 
+fn limitWindowedRunsToOneAtATime(b: *std.Build) void {
+    const total = std.process.totalSystemMemory() catch return;
+    const exclusive_rss_claim = std.mem.alignForward(u64, total / 2 + 1, 256);
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    for (b.top_level_steps.values()) |tls| serializeVisit(b, &tls.step, &seen, exclusive_rss_claim);
+}
+
+fn serializeVisit(b: *std.Build, step: *std.Build.Step, seen: *std.AutoHashMapUnmanaged(*std.Build.Step, void), claim: u64) void {
+    if ((seen.getOrPut(b.allocator, step) catch @panic("oom")).found_existing) return;
+    if (step.cast(std.Build.Step.Run)) |r| {
+        var windowed = r.argv.items.len > 0 and switch (r.argv.items[0]) {
+            .artifact => |a| a.artifact.kind == .exe,
+            else => false,
+        };
+        for (r.argv.items) |a| switch (a) {
+            .bytes => |s| if (std.mem.eql(u8, s, "--headless") or std.mem.eql(u8, s, "--offscreen")) {
+                windowed = false;
+            },
+            else => {},
+        };
+        if (windowed) step.max_rss = claim;
+    }
+    for (step.dependencies.items) |d| serializeVisit(b, d, seen, claim);
+}
+
 fn forbiddenPaths(b: *std.Build) []const []const u8 {
     var list: std.ArrayList([]const u8) = .empty;
     for ([_][]const u8{ "/Users/", "/home/", "/nix/store/", ".zig-cache" }) |text| {
@@ -1018,5 +1043,5 @@ pub fn add(b: *std.Build, o: Options) void {
         drawn.expectStdErrMatch(b.fmt("hash={s}", .{hash}));
         test_hero3d_render.dependOn(&drawn.step);
     }
-    if (opt_offscreen) offscreenChecks(b);
+    if (opt_offscreen) offscreenChecks(b) else limitWindowedRunsToOneAtATime(b);
 }
