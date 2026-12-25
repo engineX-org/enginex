@@ -64,6 +64,11 @@ Each feature has one example that shows the current way to use it.
 | Jolt                                                                 | physics3d                             |
 | Several outputs                                                      | split_demo                            |
 
+In a 2D example and in Courier, `main.zig` is the game. Its checks, probes and
+benches are in `check_main.zig`, a second program built as `<example>-check`.
+`zig build <example>-check -- <flags>` runs it, and the `test-*` steps do. Add a
+check there, not to `main.zig`.
+
 `lint/scripts/check-example-patterns.sh` fails on a way the engine has
 retired, in `examples/` and in the templates. When a pull request retires a way,
 it adds a rule to that script. An exception is a line in
@@ -81,7 +86,8 @@ area: subarea: summary
 
 - The area is a directory or file name, without its extension, on the path of
   a file the pull request changes. For a change to `src/render3d/occlusion.zig`,
-  `occlusion`, `render3d` and `src` all work. Pick the most specific one that still
+  `occlusion`, `render3d` and `src` all work. Pick the most specific one that
+  still
   names the whole change.
 - Three areas do not match a path. `ci` is for `.github/`, `nix` is for
   `flake.nix` and `flake.lock`, and `treewide` is for a change across more than

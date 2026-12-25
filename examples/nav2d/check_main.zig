@@ -1,0 +1,135 @@
+//! The checks of nav2d: the headless check (`--check`), the bake check (`--nav-check`, `--nav-bake`), the
+//! bench, the fuzz and the editor check (`--editor --editor-nav-check`). `zig build test-nav2d` and
+//! `zig build test-nav2d-editor` run them; `zig build nav2d-check -- <flags>` runs one. The game is `main.zig`.
+const std = @import("std");
+const e = @import("enginex");
+const game = @import("main.zig");
+const level = @import("level.zig");
+const check = @import("check.zig");
+const bench = @import("bench.zig");
+const editor_check = @import("editor_check.zig");
+
+const nav2d = e.nav2d;
+
+var editor_nav: editor_check.Check = .{};
+
+const Check = struct {
+    pub const Flags = struct {
+        check: bool = false,
+        door: game.DoorMode = .open,
+        expect_state: ?[:0]const u8 = null,
+        fuzz: ?u32 = null,
+        fuzz_seed: u64 = 1,
+        fuzz_explain: ?[:0]const u8 = null,
+        nav_check: bool = false,
+        nav_bake: bool = false,
+        editor_nav_check: bool = false,
+        editor_nav_shots: ?[:0]const u8 = null,
+    };
+
+    inner: game.Game,
+    checking: bool,
+
+    pub const components = game.Game.components;
+
+    pub fn tool(ctx: *e.app.Ctx, flags: Flags) ?u8 {
+        if (flags.fuzz) |n| {
+            const rep = nav2d.fuzz.run(e.fileio.alloc, flags.fuzz_seed, n);
+            if (rep.failure) |f| {
+                nav2d.fuzz.describe(e.fileio.alloc, rep.failed_seed.?);
+                std.debug.print("nav2d fuzz: seed {d} failed with {s}\n", .{ rep.failed_seed.?, @errorName(f) });
+            }
+            std.debug.print("nav2d fuzz: {d} cases, {d} triangles, {d} crossings, {d} points, {d} paths ({d} not compared: the reference squeezes through a closed passage), worst length ratio {d:.4} (seed {d}, from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3})): {s}\n", .{ rep.cases, rep.triangles, rep.splits, rep.points, rep.paths, rep.squeezes, rep.max_ratio, rep.max_seed, rep.max_pair[0].x, rep.max_pair[0].y, rep.max_pair[1].x, rep.max_pair[1].y, if (rep.failure == null) "ok" else "FAILED" });
+            return if (rep.failure == null) 0 else 1;
+        }
+        if (flags.fuzz_explain) |v| {
+            var it = std.mem.splitScalar(u8, v, ',');
+            var vals: [5]f32 = undefined;
+            for (&vals) |*x| x.* = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
+            nav2d.fuzz.describe(e.fileio.alloc, @intFromFloat(vals[0]));
+            nav2d.fuzz.explain(e.fileio.alloc, @intFromFloat(vals[0]), .{ .x = vals[1], .y = vals[2] }, .{ .x = vals[3], .y = vals[4] }) catch return 1;
+            return 0;
+        }
+        if (ctx.flags.bench != null) {
+            bench.run(e.fileio.alloc, ctx.source) catch return 1;
+            return 0;
+        }
+        if (flags.nav_check or flags.nav_bake) {
+            if (ctx.flags.assets) |a| e.fileio.setAssetRoot(a) else _ = e.fileio.useDefaultAssetRoot();
+            return bakedFile(ctx.source, flags.nav_bake);
+        }
+        return null;
+    }
+
+    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
+        game.Game.configure(cfg, .{});
+        cfg.lockstep = cfg.lockstep or flags.check;
+    }
+
+    pub fn install(ctx: *e.app.Ctx, _: Flags) void {
+        game.Game.install(ctx, .{});
+    }
+
+    pub fn sceneLoaded(g: *Check, ctx: *e.app.Ctx) void {
+        game.Game.sceneLoaded(&g.inner, ctx);
+    }
+
+    pub fn init(g: *Check, ctx: *e.app.Ctx, flags: Flags) !void {
+        g.checking = flags.check;
+        check.expect(flags.expect_state);
+        try game.Game.init(&g.inner, ctx, .{ .door = flags.door });
+    }
+
+    pub fn tick(g: *Check, ctx: *e.app.Ctx, dt: f32) void {
+        game.step(ctx, dt);
+        if (g.checking) check.tick() else game.drawOverlay();
+    }
+
+    pub fn render(g: *Check, ctx: *e.app.Ctx, alpha: f32) void {
+        game.Game.render(&g.inner, ctx, alpha);
+    }
+
+    pub fn configureEditor(_: *Check, o: *e.editor.Options, flags: Flags) void {
+        if (!flags.editor_nav_check) return;
+        if (flags.editor_nav_shots) |dir| editor_nav.dir = dir;
+        editor_nav.source = &game.scene_source;
+        o.script = editor_nav.hook();
+    }
+};
+
+fn bakedFile(source: e.scene.Source, write: bool) u8 {
+    const gpa = e.fileio.alloc;
+    var fresh: level.Fresh = undefined;
+    fresh.init(source, null) catch return 1;
+    defer fresh.deinit();
+    var mesh = nav2d.bakeLevel(&fresh.world, gpa) catch |err| {
+        std.debug.print("nav2d: the scene does not bake: {s}\n", .{@errorName(err)});
+        return 1;
+    };
+    defer mesh.deinit();
+    const blob = mesh.save(gpa) catch return 1;
+    defer gpa.free(blob);
+    const stamp = nav2d.sourceHash(&fresh.world).?;
+    if (write) {
+        var pb: [1024]u8 = undefined;
+        const path = e.fileio.assetPath(&pb, level.mesh_asset);
+        nav2d.save(path, blob) catch return 1;
+        nav2d.saveStamp(path, stamp) catch return 1;
+        std.debug.print("nav2d: baked {d} triangles, {d} bytes to {s}\n", .{ mesh.tris.len, blob.len, path });
+        return 0;
+    }
+    const committed = e.fileio.readAsset(level.mesh_asset) orelse {
+        std.debug.print("nav2d: nav check FAILED: {s} is missing (zig build nav2d-nav-bake)\n", .{level.mesh_asset});
+        return 1;
+    };
+    defer gpa.free(committed);
+    const same = std.mem.eql(u8, committed, blob);
+    const stamped = nav2d.readStamp(level.mesh_asset);
+    const ok = same and stamped != null and stamped.? == stamp;
+    std.debug.print("nav2d: nav check: {s} has {d} bytes, a fresh bake of the scene {d} ({s}); its stamp is {?x}, the scene hashes to {x} {s}\n", .{ level.mesh_asset, committed.len, blob.len, if (same) "the same bytes" else "other bytes", stamped, stamp, if (ok) "ok" else "FAILED (zig build nav2d-nav-bake)" });
+    return if (ok) 0 else 1;
+}
+
+pub fn main(init: std.process.Init) void {
+    e.app.runGame(Check, init, game.options);
+}

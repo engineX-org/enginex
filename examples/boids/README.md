@@ -28,7 +28,7 @@ down), Space pauses, R resets, F3 shows the profiler, Esc quits.
 | `--grid=serial\|parallel` | How the grid is built. |
 | `--shot=/abs/file.png` | Saves a screenshot. |
 | `--headless`, `--bench=<out.json>`, `--frames=N`, `--warmup=N` | A benchmark run without a window. |
-| `--table <json files>` | Prints a table of benchmark reports. |
+| `--table <json files>` | Prints a table of benchmark reports (`zig build boids-check -- --table <json files>`, `check_main.zig`). |
 | `--assets=<dir>` | Another asset folder. |
 
 `boids-bench` runs 10k, 50k, 100k and 200k boids with no workers and with all

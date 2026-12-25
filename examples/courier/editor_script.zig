@@ -1,4 +1,4 @@
-//! Courier's scripted editor session (`zig build courier -- --editor --editor-shots=<dir>`): the pictures
+//! Courier's scripted editor session (`zig build courier-check -- --editor --editor-shots=<dir>`): the pictures
 //! the README shows. The editor calls `step` once per frame; this file knows Courier's scene (which
 //! entity is the floor, where the hero's capsule is) and the engine only offers the `Session`.
 const std = @import("std");

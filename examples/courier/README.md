@@ -37,6 +37,10 @@ pogoes off an enemy.
 
 ## Arguments
 
+The game takes the engine's flags. The autopilot, the probes, the editor probe, the benches and the tick hash
+belong to `check_main.zig`, which runs the game and drives it: `zig build courier-check -- <flags>` (the
+steps `test`, `bench` and `test-courier-*` use it too).
+
 | Argument | Effect |
 |---|---|
 | `--headless` | No window and no audio. |
@@ -59,9 +63,9 @@ pogoes off an enemy.
 Examples:
 
 ```sh
-zig build courier -- --headless --autopilot=full             # one regression run
-zig build courier -- --headless --probe=jump_probe           # jump heights
-zig build courier -- --autopilot=full --seed=1 --lockstep --shots=/abs/dir
+zig build courier-check -- --headless --autopilot=full       # one regression run
+zig build courier-check -- --headless --probe=jump_probe     # jump heights
+zig build courier-check -- --autopilot=full --seed=1 --lockstep --shots=/abs/dir
 ```
 
 A full autopilot run with seed 1 ends with `done code=0 time=84.0 deaths=0 hp=4`.
@@ -69,7 +73,8 @@ A full autopilot run with seed 1 ends with `done code=0 time=84.0 deaths=0 hp=4`
 ## Folder
 
 ```
-main.zig         arguments, app config, editor hookup
+main.zig         the game: app config, editor hookup
+check_main.zig   the checks: flags, autopilot and probe drivers, tick hash, editor probe and shots
 game.zig         the game state, story and tick
 player.zig       the hero: movement, strikes, pogo, scarf hook
 enemy.zig        rebel, trooper and cave mite state machine

@@ -19,6 +19,14 @@ const build_examples = @import("enginex-build/examples.zig");
 const build_test = @import("enginex-build/test.zig");
 const examples = build_examples.examples;
 const addExample = build_examples.addExample;
+const addCheck = build_examples.addCheck;
+
+/// Builds the checks of an example (`check_main.zig`) and adds the step that runs them with the arguments after `--`.
+fn addChecks(b: *std.Build, ex: build_examples.Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) Game {
+    const g = addCheck(b, ex, target, optimize, .{});
+    b.step(b.fmt("{s}-check", .{ex.name}), b.fmt("Run the checks, benches and probes of {s}: zig build {s}-check -- <flags>", .{ ex.name, ex.name })).dependOn(g.run_step);
+    return g;
+}
 
 pub fn build(b: *std.Build) !void {
     // As a dependency the package only offers `addGame`.
@@ -37,6 +45,7 @@ pub fn build(b: *std.Build) !void {
     const engine_mod = game_build.addEngine(b, b, engine_opts);
 
     const courier = addExample(b, examples.courier, target, optimize, .{});
+    const courier_check = addChecks(b, examples.courier, target, optimize);
     const exe = courier.exe;
     b.installArtifact(exe);
 
@@ -54,7 +63,7 @@ pub fn build(b: *std.Build) !void {
 
     // Headless benchmark: autopilot plays Chapter I, the profiler writes zig-out/bench/headless.json.
     // Pick the build mode with -Doptimize=ReleaseFast.
-    const bench = b.addRunArtifact(exe);
+    const bench = b.addRunArtifact(courier_check.exe);
     bench.setCwd(b.path("."));
     bench.addArgs(&.{ "--headless", "--autopilot=full", "--seed=1", "--bench=zig-out/bench/headless.json", "--frames=4000", "--warmup=0" });
     bench.has_side_effects = true;
@@ -109,26 +118,32 @@ pub fn build(b: *std.Build) !void {
     linux_link.dependOn(&unit_install.step);
 
     const lights2d = addExample(b, examples.lights2d, target, optimize, .{});
+    const lights2d_check = addChecks(b, examples.lights2d, target, optimize);
     b.installArtifact(lights2d.exe);
     b.step("lights2d", "Run the soft 2D lights example (window)").dependOn(lights2d.run_step);
 
     const mesh2d = addExample(b, examples.mesh2d, target, optimize, .{});
+    const mesh2d_check = addChecks(b, examples.mesh2d, target, optimize);
     b.installArtifact(mesh2d.exe);
     b.step("mesh2d", "Run the 2D mesh example (window)").dependOn(mesh2d.run_step);
 
     const sprite2d = addExample(b, examples.sprite2d, target, optimize, .{});
+    const sprite2d_check = addChecks(b, examples.sprite2d, target, optimize);
     b.installArtifact(sprite2d.exe);
     b.step("sprite2d", "Run the built-in sprite and light example (window)").dependOn(sprite2d.run_step);
 
     const skel2d = addExample(b, examples.skel2d, target, optimize, .{});
+    const skel2d_check = addChecks(b, examples.skel2d, target, optimize);
     b.installArtifact(skel2d.exe);
     b.step("skel2d", "Run the 2D skeletal animation example (window)").dependOn(skel2d.run_step);
 
     const culling2d = addExample(b, examples.culling2d, target, optimize, .{});
+    const culling2d_check = addChecks(b, examples.culling2d, target, optimize);
     b.installArtifact(culling2d.exe);
     b.step("culling2d", "Run the canvas culling example (window)").dependOn(culling2d.run_step);
 
     const particles2d = addExample(b, examples.particles2d, target, optimize, .{});
+    const particles2d_check = addChecks(b, examples.particles2d, target, optimize);
     b.installArtifact(particles2d.exe);
     b.step("particles2d", "Run the 2D particles example (window)").dependOn(particles2d.run_step);
 
@@ -136,6 +151,7 @@ pub fn build(b: *std.Build) !void {
     //   zig build boids -- [--count=N] [--workers=N] [--shot=/abs/file.png]
     //   zig build -Doptimize=ReleaseFast boids-bench     headless table, reports in zig-out/bench/boids_*.json
     const boids = addExample(b, examples.boids, target, optimize, .{});
+    const boids_check = addChecks(b, examples.boids, target, optimize);
     b.installArtifact(boids.exe);
     b.step("boids", "Run the boids example (window)").dependOn(boids.run_step);
     const boids_bench = b.step("boids-bench", "Headless boids benchmark: 10k to 200k boids, 0 workers and all workers");
@@ -158,7 +174,7 @@ pub fn build(b: *std.Build) !void {
             boids_files.append(b.allocator, out) catch @panic("oom");
         }
     }
-    const boids_table = b.addRunArtifact(boids.exe);
+    const boids_table = b.addRunArtifact(boids_check.exe);
     boids_table.setCwd(b.path("."));
     boids_table.addArg("--table");
     boids_table.addArgs(boids_files.items);
@@ -168,11 +184,12 @@ pub fn build(b: *std.Build) !void {
     boids_bench.dependOn(&boids_table.step);
 
     const nav2d_demo = addExample(b, examples.nav2d, target, optimize, .{});
+    const nav2d_check = addChecks(b, examples.nav2d, target, optimize);
     b.installArtifact(nav2d_demo.exe);
     b.step("nav2d", "Run the 2D navigation example (window)").dependOn(nav2d_demo.run_step);
     const nav2d_nav_bake = b.step("nav2d-nav-bake", "Bake nav2d's scene to examples/nav2d/assets/nav2d.navmesh2d");
     {
-        const r = b.addRunArtifact(nav2d_demo.exe);
+        const r = b.addRunArtifact(nav2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--headless", "--nav-bake" });
         r.has_side_effects = true;
@@ -180,7 +197,7 @@ pub fn build(b: *std.Build) !void {
         nav2d_nav_bake.dependOn(&r.step);
     }
     const nav2d_bench = b.step("nav2d-bench", "nav2d benchmark: bake, queries, memory and path length on two maps (use -Doptimize=ReleaseFast)");
-    const nav2d_bench_run = b.addRunArtifact(nav2d_demo.exe);
+    const nav2d_bench_run = b.addRunArtifact(nav2d_check.exe);
     nav2d_bench_run.setCwd(b.path("."));
     nav2d_bench_run.addArg("--bench");
     nav2d_bench_run.has_side_effects = true;
@@ -188,13 +205,14 @@ pub fn build(b: *std.Build) !void {
 
     //   zig build steering2d -- [--count=N] [--workers=N] [--debug-draw] [--shot=/abs/file.png]
     const steer_demo = addExample(b, examples.steering2d, target, optimize, .{});
+    const steer_check = addChecks(b, examples.steering2d, target, optimize);
     b.installArtifact(steer_demo.exe);
     b.step("steering2d", "Run the steering example (window)").dependOn(steer_demo.run_step);
     const steer_bench = b.step("steering-bench", "Steering benchmark: agents per millisecond at 1000 and 10000 agents, 0 workers and all workers");
     var steer_bench_prev: ?*std.Build.Step = null;
     for ([_]u32{ 1000, 10000 }) |count| {
         for ([_]?u32{ 0, null }) |workers| {
-            const r = b.addRunArtifact(steer_demo.exe);
+            const r = b.addRunArtifact(steer_check.exe);
             r.setCwd(b.path("."));
             r.addArg(b.fmt("--bench-agents={d}", .{count}));
             if (workers) |wk| r.addArg(b.fmt("--workers={d}", .{wk}));
@@ -274,16 +292,25 @@ pub fn build(b: *std.Build) !void {
         .engine_opts = engine_opts,
         .engine = engine_mod,
         .courier = courier,
+        .courier_check = courier_check,
         .boids = boids,
         .nav2d = nav2d_demo,
+        .nav2d_check = nav2d_check,
         .steering2d = steer_demo,
+        .steering2d_check = steer_check,
         .physics3d = p3_demo,
         .lights2d = lights2d,
+        .lights2d_check = lights2d_check,
         .mesh2d = mesh2d,
+        .mesh2d_check = mesh2d_check,
         .sprite2d = sprite2d,
+        .sprite2d_check = sprite2d_check,
         .skel2d = skel2d,
+        .skel2d_check = skel2d_check,
         .culling2d = culling2d,
+        .culling2d_check = culling2d_check,
         .particles2d = particles2d,
+        .particles2d_check = particles2d_check,
         .split_demo = split_demo,
         .hero3d = hero3d,
         .checks3d = checks3d,

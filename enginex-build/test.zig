@@ -10,6 +10,7 @@ const Profile = game_build.Profile;
 const Example = build_examples.Example;
 const examples = build_examples.examples;
 const addExample = build_examples.addExample;
+const addCheck = build_examples.addCheck;
 
 /// A step that fails when a 2D engine for Linux, built with `backend` (null: from `-Dbackend`), links
 /// other system libraries than `want` needs: `vulkan` and no `GL` for Vulkan, `GL` and no `vulkan`
@@ -140,16 +141,25 @@ pub const Options = struct {
     engine_opts: game_build.EngineOptions,
     engine: *std.Build.Module,
     courier: game_build.Game,
+    courier_check: game_build.Game,
     boids: game_build.Game,
     nav2d: game_build.Game,
+    nav2d_check: game_build.Game,
     steering2d: game_build.Game,
+    steering2d_check: game_build.Game,
     physics3d: game_build.Game,
     lights2d: game_build.Game,
+    lights2d_check: game_build.Game,
     mesh2d: game_build.Game,
+    mesh2d_check: game_build.Game,
     sprite2d: game_build.Game,
+    sprite2d_check: game_build.Game,
     skel2d: game_build.Game,
+    skel2d_check: game_build.Game,
     culling2d: game_build.Game,
+    culling2d_check: game_build.Game,
     particles2d: game_build.Game,
+    particles2d_check: game_build.Game,
     split_demo: game_build.Game,
     hero3d: game_build.Game,
     checks3d: game_build.Game,
@@ -168,7 +178,7 @@ pub fn add(b: *std.Build, o: Options) void {
     const engine_opts = o.engine_opts;
     const engine_mod = o.engine;
     const courier = o.courier;
-    const exe = courier.exe;
+    const exe = o.courier_check.exe;
     const compare = o.bench_compare;
     const cli = o.cli;
     const boids = o.boids;
@@ -222,30 +232,33 @@ pub fn add(b: *std.Build, o: Options) void {
         const linux = t.result.os.tag == .linux;
         const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.checks3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d, examples.skel2d };
         for (checked) |ex| {
-            const name = b.fmt("{s}_{s}", .{ ex.name, triple });
-            const opts: game_build.GameOptions = .{
-                .name = name,
-                .root_source_file = b.path(b.fmt("{s}/main.zig", .{ex.root orelse b.fmt("examples/{s}", .{ex.dir})})),
-                .target = t,
-                .optimize = optimize,
-                .backend = cb.backend,
-                .profile = ex.profile,
-                .standard_steps = false,
-                .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
-                .sheets = ex.sheets,
-            };
-            if (linux) {
-                const made = game_build.addGameObject(b, b, opts);
-                const obj = made.obj;
-                check_cross.dependOn(&obj.step);
-                check_cross.dependOn(addGeneratedCheck(b, obj, made.sheet_runs));
-                if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, obj));
-            } else {
-                const made = game_build.addGame(b, b, opts);
-                const win = made.exe;
-                check_cross.dependOn(&win.step);
-                check_cross.dependOn(addGeneratedCheck(b, win, made.sheet_runs));
-                if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, win));
+            for ([_][]const u8{ "main.zig", "check_main.zig" }) |root_file| {
+                if (!ex.check and std.mem.eql(u8, root_file, "check_main.zig")) continue;
+                const name = b.fmt("{s}_{s}{s}", .{ ex.name, if (std.mem.eql(u8, root_file, "main.zig")) "" else "check_", triple });
+                const opts: game_build.GameOptions = .{
+                    .name = name,
+                    .root_source_file = b.path(b.fmt("{s}/{s}", .{ ex.root orelse b.fmt("examples/{s}", .{ex.dir}), root_file })),
+                    .target = t,
+                    .optimize = optimize,
+                    .backend = cb.backend,
+                    .profile = ex.profile,
+                    .standard_steps = false,
+                    .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
+                    .sheets = ex.sheets,
+                };
+                if (linux) {
+                    const made = game_build.addGameObject(b, b, opts);
+                    const obj = made.obj;
+                    check_cross.dependOn(&obj.step);
+                    check_cross.dependOn(addGeneratedCheck(b, obj, made.sheet_runs));
+                    if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, obj));
+                } else {
+                    const made = game_build.addGame(b, b, opts);
+                    const win = made.exe;
+                    check_cross.dependOn(&win.step);
+                    check_cross.dependOn(addGeneratedCheck(b, win, made.sheet_runs));
+                    if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, win));
+                }
             }
         }
         // The engine's unit tests, with every profile.
@@ -405,7 +418,7 @@ pub fn add(b: *std.Build, o: Options) void {
         test_step.dependOn(&r.step);
     }
 
-    const flag_check = b.addRunArtifact(exe);
+    const flag_check = b.addRunArtifact(courier.exe);
     flag_check.setCwd(b.path("."));
     flag_check.addArgs(&.{ "--headless", "--no-such-flag" });
     flag_check.expectExitCode(2);
@@ -413,7 +426,7 @@ pub fn add(b: *std.Build, o: Options) void {
     test_step.dependOn(&flag_check.step);
 
     // The render graph file is in canonical form: a Save of the render graph panel reads back to the same bytes.
-    const graph_check = b.addRunArtifact(exe);
+    const graph_check = b.addRunArtifact(courier.exe);
     graph_check.setCwd(b.path("."));
     graph_check.addArgs(&.{"--graph-check=examples/courier/render.zon"});
     graph_check.expectExitCode(0);
@@ -460,7 +473,7 @@ pub fn add(b: *std.Build, o: Options) void {
     // series of frames with a light and an occluder moving.
     const test_lights2d = b.step("test-lights2d", "Rendered check of soft 2D lights (window and GPU)");
     {
-        const r = b.addRunArtifact(lights2d.exe);
+        const r = b.addRunArtifact(o.lights2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--check", "--lockstep" });
         r.has_side_effects = true;
@@ -473,7 +486,7 @@ pub fn add(b: *std.Build, o: Options) void {
     // unlit, and compares the screenshots byte for byte.
     const test_mesh2d = b.step("test-mesh2d", "Rendered check of 2D meshes (window and GPU)");
     {
-        const r = b.addRunArtifact(mesh2d.exe);
+        const r = b.addRunArtifact(o.mesh2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--check", "--lockstep" });
         r.has_side_effects = true;
@@ -483,7 +496,7 @@ pub fn add(b: *std.Build, o: Options) void {
 
     const test_sprite2d = b.step("test-sprite2d", "Rendered check of the built-in sprites and lights (window and GPU)");
     {
-        const r = b.addRunArtifact(sprite2d.exe);
+        const r = b.addRunArtifact(o.sprite2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--check", "--lockstep" });
         r.has_side_effects = true;
@@ -493,7 +506,7 @@ pub fn add(b: *std.Build, o: Options) void {
 
     const test_courier_editor = b.step("test-courier-editor", "Open Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone (needs a window and a GPU)");
     if (opt_editor) {
-        const r = b.addRunArtifact(courier.exe);
+        const r = b.addRunArtifact(o.courier_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--editor", "--editor-shadow-check" });
         r.has_side_effects = true;
@@ -515,7 +528,7 @@ pub fn add(b: *std.Build, o: Options) void {
     }
     const test_skel2d_render = b.step("test-skel2d-render", "Rendered check of 2D skeletal animation: golden frame, seams, flicker, normals under bones (offscreen)");
     {
-        const r = b.addRunArtifact(skel2d.exe);
+        const r = b.addRunArtifact(o.skel2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--check", "--lockstep" });
         r.has_side_effects = true;
@@ -525,7 +538,7 @@ pub fn add(b: *std.Build, o: Options) void {
 
     const test_mesh2d_smaa = b.step("test-mesh2d-smaa", "Rendered check of SMAA in a 2D game (window and GPU)");
     {
-        const r = b.addRunArtifact(mesh2d.exe);
+        const r = b.addRunArtifact(o.mesh2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--smaa-check", "--lockstep" });
         r.has_side_effects = true;
@@ -535,7 +548,7 @@ pub fn add(b: *std.Build, o: Options) void {
 
     const test_mesh2d_aa_add = b.step("test-mesh2d-aa-add", "Rendered check of Add to graph for FXAA and SMAA (window and GPU)");
     {
-        const r = b.addRunArtifact(mesh2d.exe);
+        const r = b.addRunArtifact(o.mesh2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--aa-add-check", "--lockstep" });
         r.has_side_effects = true;
@@ -548,7 +561,7 @@ pub fn add(b: *std.Build, o: Options) void {
     // for byte.
     const test_culling2d = b.step("test-culling2d", "Rendered check of 2D culling (window and GPU)");
     {
-        const r = b.addRunArtifact(culling2d.exe);
+        const r = b.addRunArtifact(o.culling2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--check", "--lockstep" });
         r.has_side_effects = true;
@@ -563,7 +576,7 @@ pub fn add(b: *std.Build, o: Options) void {
     {
         var prev_p2d: ?*std.Build.Step = null;
         for ([_][]const u8{ "--check", "--repeat" }) |flag| {
-            const r = b.addRunArtifact(particles2d.exe);
+            const r = b.addRunArtifact(o.particles2d_check.exe);
             r.setCwd(b.path("."));
             r.addArgs(&.{ "--check", "--lockstep" });
             if (std.mem.eql(u8, flag, "--repeat")) r.addArg("--repeat");
@@ -595,7 +608,7 @@ pub fn add(b: *std.Build, o: Options) void {
     };
     for (nav2d_runs) |run| {
         for ([_]u32{ 0, 4 }) |workers| {
-            const r = b.addRunArtifact(nav2d_demo.exe);
+            const r = b.addRunArtifact(o.nav2d_check.exe);
             r.setCwd(b.path("."));
             r.addArgs(&.{ "--headless", "--check", b.fmt("--door={s}", .{run.door}), b.fmt("--workers={d}", .{workers}), b.fmt("--expect-state={s}", .{run.state}) });
             r.expectStdErrMatch(b.fmt("ecs: {d} worker threads (--workers)", .{workers}));
@@ -607,7 +620,7 @@ pub fn add(b: *std.Build, o: Options) void {
         }
     }
     {
-        const r = b.addRunArtifact(nav2d_demo.exe);
+        const r = b.addRunArtifact(o.nav2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--headless", "--nav-check" });
         r.expectExitCode(0);
@@ -617,7 +630,7 @@ pub fn add(b: *std.Build, o: Options) void {
     }
     const test_nav2d_editor = b.step("test-nav2d-editor", "Editor check of 2D navigation on nav2d: bake, stale note, overlay, agent path (window and GPU)");
     if (opt_editor) {
-        const r = b.addRunArtifact(nav2d_demo.exe);
+        const r = b.addRunArtifact(o.nav2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--editor", "--editor-nav-check" });
         r.has_side_effects = true;
@@ -630,7 +643,7 @@ pub fn add(b: *std.Build, o: Options) void {
     const test_steer2d = b.step("test-steering2d", "Headless check of the steering example with 0 and 4 workers");
     var steer_prev: ?*std.Build.Step = null;
     for ([_][]const u8{ "--workers=0", "--workers=4" }) |workers| {
-        const r = b.addRunArtifact(steer_demo.exe);
+        const r = b.addRunArtifact(o.steering2d_check.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--headless", "--check", workers, "--expect-state=0x75d4c8c77bc7a0a2" });
         r.expectExitCode(0);
@@ -794,12 +807,12 @@ pub fn add(b: *std.Build, o: Options) void {
     // screenshots taken with them on and off.
     const test_courier_render = b.step("test-courier-render", "Courier's per-tick state hashes with every frame drawn offscreen equal the headless ones (window and GPU)");
     {
-        const headless = b.addRunArtifact(courier.exe);
+        const headless = b.addRunArtifact(o.courier_check.exe);
         headless.setCwd(b.path("."));
         headless.addArgs(&.{ "--headless", "--autopilot=full", "--seed=1", "--tick-hash=zig-out/courier-hash-headless.txt" });
         headless.has_side_effects = true;
         headless.expectExitCode(0);
-        const drawn = b.addRunArtifact(courier.exe);
+        const drawn = b.addRunArtifact(o.courier_check.exe);
         drawn.setCwd(b.path("."));
         drawn.addArgs(&.{ "--autopilot=full", "--seed=1", "--lockstep", "--offscreen", "--tick-hash=zig-out/courier-hash-drawn.txt" });
         drawn.has_side_effects = true;
@@ -949,14 +962,18 @@ pub fn add(b: *std.Build, o: Options) void {
             const scan = addPathScan(b, path_scan, g.exe);
             check_release.dependOn(scan);
             if (std.mem.eql(u8, ex.name, "courier")) {
+                // The autopilot is a check: the game above has none, so the run uses the shipping build of `check_main.zig`.
+                const check_game = addCheck(b, ex, target, .ReleaseSafe, .{ .name = b.fmt("{s}_check", .{name}), .shipping = true });
+                const checked_scan = addPathScan(b, path_scan, check_game.exe);
+                check_release.dependOn(checked_scan);
                 const run = b.addSystemCommand(&.{"sh"});
                 run.addFileArg(b.path("tools/release-run.sh"));
-                run.addArtifactArg(g.exe);
+                run.addArtifactArg(check_game.exe);
                 run.addDirectoryArg(b.path(b.fmt("examples/{s}/assets", .{ex.dir})));
                 run.addArgs(&.{ "--headless", "--autopilot=full", "--seed=1" });
                 run.has_side_effects = true;
                 run.expectExitCode(0);
-                run.step.dependOn(scan);
+                run.step.dependOn(checked_scan);
                 check_release.dependOn(&run.step);
             }
         }
