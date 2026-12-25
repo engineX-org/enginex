@@ -12,7 +12,6 @@ const Mat4 = e.math3d.Mat4;
 const Rows = render3d.anim.Rows;
 
 pub const Mutation = enum { none, clamp };
-pub var mutation: Mutation = .none;
 
 const joints = 256;
 const old_limit = 64;
@@ -48,13 +47,13 @@ pub const Check = struct {
     duration: f32 = 1,
     vp: Mat4 = Mat4.identity,
     light: Vec3 = Vec3.v(0, -0.866, -0.5),
+    mutation: Mutation = .none,
     can_reload: bool = false,
     move_at: u32 = 0,
     reloaded: bool = false,
 
     pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
-        _ = self;
-        mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+        self.mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
@@ -72,7 +71,7 @@ pub const Check = struct {
             common.setPass("velocity_view", false);
             showChains(world, false);
         }
-        if (mutation == .clamp and self.done_at != 0) for (names) |n| clampPalette(animOf(world, n));
+        if (self.mutation == .clamp and self.done_at != 0) for (names) |n| clampPalette(animOf(world, n));
         switch (k) {
             4 => gfx.requestScreenshot(png.bg),
             8 => showChains(world, true),

@@ -254,9 +254,9 @@ fn lookupOf(ed: *Editor, e: Entity) Lookup {
     return render3d_graph.lookupEntity(ed.doc.world(), e);
 }
 
-fn loadError(asset: []const u8) ?[]const u8 {
-    if (comptime !profile.has3d) return null;
-    return render3d_graph.loadErrorOf(asset);
+fn loadError(g: *const graph.AnimGraph) []const u8 {
+    if (comptime !profile.has3d) return "";
+    return render3d_graph.loadErrorOf(g);
 }
 
 var problem_buf: [400]u8 = undefined;
@@ -326,8 +326,8 @@ pub fn draw(ed: *Editor) void {
             else => |l| {
                 preview = .{};
                 if (l == .load_failed) {
-                    const msg = loadError(g.asset);
-                    const shown_msg = if (msg) |m| (if (m.len > 0) m else "see the Console") else "see the Console";
+                    const msg = loadError(g);
+                    const shown_msg = if (msg.len > 0) msg else "see the Console";
                     setProblem("{s}: {s}: {s}", .{ problemText(l), g.asset, shown_msg });
                 } else setProblem("{s}", .{problemText(l)});
                 ig.textColoredf(dim, "{s}", .{problem()});

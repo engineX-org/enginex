@@ -1280,10 +1280,9 @@ fn dupeLayers(a: std.mem.Allocator, layers: []const schema.Layer) ![]const schem
     return out;
 }
 
-var zone_name_buf: [96]u8 = undefined;
-
 fn zoneFor(name: []const u8) u16 {
-    const s = std.fmt.bufPrint(&zone_name_buf, "gfx.{s}", .{name}) catch return prof.zoneIdFor("gfx.pass");
+    var buf: [96]u8 = undefined;
+    const s = std.fmt.bufPrint(&buf, "gfx.{s}", .{name}) catch return prof.zoneIdFor("gfx.pass");
     return prof.zoneIdFor(s);
 }
 

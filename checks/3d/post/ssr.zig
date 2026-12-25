@@ -77,16 +77,6 @@ const t_taa_on = t_taa + 80;
 const t_taa_off = t_taa_on + frames_n + 60;
 const t_ghost = t_taa_off + frames_n + 80;
 
-fn framePng(taa: bool, on: bool, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [2][2][frames_n][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[@intFromBool(taa)][@intFromBool(on)][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "ssr_f_{s}_{s}_{d}.png", .{ if (taa) "taa" else "msaa", if (on) "on" else "off", i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
 pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
@@ -175,7 +165,7 @@ pub const Check = struct {
                 setSsr(world, true);
                 place(world, "cube", cube_at);
             },
-            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(framePng(false, true, k - t_noise)),
+            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(Check.framePng(false, true, k - t_noise)),
             108 => {
                 place(world, "cube", cube_far);
                 place(world, "tall", tall_at);
@@ -199,9 +189,9 @@ pub const Check = struct {
                 gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
                 gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
             },
-            t_taa_on...t_taa_on + frames_n - 1 => gfx.requestScreenshot(framePng(true, true, k - t_taa_on)),
+            t_taa_on...t_taa_on + frames_n - 1 => gfx.requestScreenshot(Check.framePng(true, true, k - t_taa_on)),
             t_taa_on + frames_n => setSsr(world, false),
-            t_taa_off...t_taa_off + frames_n - 1 => gfx.requestScreenshot(framePng(true, false, k - t_taa_off)),
+            t_taa_off...t_taa_off + frames_n - 1 => gfx.requestScreenshot(Check.framePng(true, false, k - t_taa_off)),
             t_taa_off + frames_n => setSsr(world, true),
             t_ghost - 2 => gfx.requestScreenshot(taa_before_png),
             t_ghost - 1 => place(world, "cube", cube_far),
@@ -352,6 +342,11 @@ pub const Check = struct {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --run=ref has to run first)", .{});
         return 1;
     }
+
+    fn framePng(taa: bool, on: bool, i: usize) [:0]const u8 {
+        const names = comptime common.shotGrid(frames_n, dir ++ "ssr_f_{s}_{s}_{d}.png", .{ .{ "msaa", "off" }, .{ "msaa", "on" }, .{ "taa", "off" }, .{ "taa", "on" } });
+        return names[@as(usize, @intFromBool(taa)) * 2 + @intFromBool(on)][i];
+    }
 };
 
 /// The mean change from frame to frame over the series, in levels.
@@ -359,9 +354,9 @@ fn still(taa: bool, on: bool) ?f32 {
     var sum: f32 = 0;
     var i: usize = 0;
     while (i + 1 < frames_n) : (i += 1) {
-        const a = gfx.readImageFile(framePng(taa, on, i)) orelse return null;
+        const a = gfx.readImageFile(Check.framePng(taa, on, i)) orelse return null;
         defer a.deinit();
-        const b = gfx.readImageFile(framePng(taa, on, i + 1)) orelse return null;
+        const b = gfx.readImageFile(Check.framePng(taa, on, i + 1)) orelse return null;
         defer b.deinit();
         sum += meanAbsIn(a, b, floorRoi(a));
     }

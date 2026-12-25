@@ -92,23 +92,23 @@ pub const Store = struct {
 
     pub fn dataSet(s: *Store) scene.DataSet {
         const Thunks = struct {
-            fn cast(ctx: *anyopaque) *Store {
-                return @ptrCast(@alignCast(ctx));
+            fn cast(ctx: ?*anyopaque) *Store {
+                return @ptrCast(@alignCast(ctx.?));
             }
-            fn get(ctx: *anyopaque, path: []const u8, diag: *Diag) Error![]u8 {
+            fn get(ctx: ?*anyopaque, path: []const u8, diag: *Diag) Error![]u8 {
                 return std.mem.asBytes(try cast(ctx).get(path, diag));
             }
-            fn reload(ctx: *anyopaque, path: []const u8, diag: *Diag) Error!void {
+            fn reload(ctx: ?*anyopaque, path: []const u8, diag: *Diag) Error!void {
                 return cast(ctx).reload(path, diag);
             }
-            fn text(ctx: *anyopaque, path: []const u8, w: *std.Io.Writer) Error!void {
+            fn text(ctx: ?*anyopaque, path: []const u8, w: *std.Io.Writer) Error!void {
                 const v = cast(ctx).find(path) orelse return error.FileNotFound;
                 hum.write(w, v.*) catch return error.WriteFailed;
             }
-            fn dirty(ctx: *anyopaque, path: []const u8) bool {
+            fn dirty(ctx: ?*anyopaque, path: []const u8) bool {
                 return if (cast(ctx).items.get(path)) |it| it.dirty else false;
             }
-            fn setDirty(ctx: *anyopaque, path: []const u8, d: bool) void {
+            fn setDirty(ctx: ?*anyopaque, path: []const u8, d: bool) void {
                 const it = cast(ctx).items.get(path) orelse return;
                 it.dirty = d;
                 if (!d) it.on_disk = true;
@@ -116,7 +116,7 @@ pub const Store = struct {
             fn eql(a: []const u8, b: []const u8) bool {
                 return reflect.eql(hum.File, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)));
             }
-            fn paths(ctx: *anyopaque, gpa: Allocator, out: *std.ArrayList([]const u8)) Error!void {
+            fn paths(ctx: ?*anyopaque, gpa: Allocator, out: *std.ArrayList([]const u8)) Error!void {
                 var it = cast(ctx).items.keyIterator();
                 while (it.next()) |k| try out.append(gpa, k.*);
             }

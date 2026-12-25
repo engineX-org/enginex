@@ -105,6 +105,7 @@ const Phase = enum { warm, forward, free, preroll, back, done };
 pub const Check = struct {
     ref: bool = false,
     failed: bool = false,
+    props: sw.Props = .{},
     phase: Phase = .warm,
     /// Frame at which the phase began.
     t0: u32 = 0,
@@ -142,7 +143,7 @@ pub const Check = struct {
 
     pub fn ready(self: *Check, world: *ecs.World) void {
         if (!self.ref) render3d.streaming.settings = sw.settings(sw.default_budget_mb);
-        sw.populate(world);
+        sw.populate(world, &self.props);
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
@@ -208,7 +209,7 @@ pub const Check = struct {
                     for (windows, 0..) |wd, wi| {
                         const first = windowStart(wd.station, wd.ahead);
                         const j: i32 = i - first;
-                        if (j >= 0 and j < shots_per_window) gfx.requestScreenshot(shotPath(self.ref, wi * shots_per_window + @as(usize, @intCast(j))));
+                        if (j >= 0 and j < shots_per_window) gfx.requestScreenshot(Check.shotPath(self.ref, wi * shots_per_window + @as(usize, @intCast(j))));
                     }
                     self.pos += 1;
                 }
@@ -272,7 +273,7 @@ pub const Check = struct {
         self.stream_wall_max = streaming.stats.update_ms_max;
         self.peak_resident = streaming.stats.peak_bytes;
         const cam = e.camera3d.current(world).pos;
-        for (sw.props[0..sw.n_props]) |*p| {
+        for (self.props.items[0..self.props.n]) |*p| {
             const mr = world.get(render3d.Mesh3D, p.ent) orelse continue;
             const there = mr.rt.asset != render3d.assets.invalid;
             const surf = p.pos.sub(cam).length() - p.radius;
@@ -379,8 +380,8 @@ pub const Check = struct {
             }
             for (0..shots_per_window) |j| {
                 const idx = wi * shots_per_window + j;
-                const s = gfx.readImageFile(shotPath(false, idx)) orelse return self.unreadable();
-                const r = gfx.readImageFile(shotPath(true, idx)) orelse {
+                const s = gfx.readImageFile(Check.shotPath(false, idx)) orelse return self.unreadable();
+                const r = gfx.readImageFile(Check.shotPath(true, idx)) orelse {
                     s.deinit();
                     return self.unreadable();
                 };
@@ -415,6 +416,11 @@ pub const Check = struct {
     fn unreadable(self: *Check) void {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build)", .{});
     }
+
+    fn shotPath(ref: bool, idx: usize) [:0]const u8 {
+        const names = comptime common.shotGrid(n_shots, dir ++ "streaming_{s}_{d}.png", .{ .{"on"}, .{"ref"} });
+        return names[@intFromBool(ref)][idx];
+    }
 };
 
 // Where the camera is when the walk back has `i` frames behind it: the first frame of the window of a station.
@@ -430,16 +436,6 @@ fn windowStart(station: usize, ahead: f32) i32 {
     const z_end = -step_m * @as(f32, @floatFromInt(walk_frames));
     const focus_z = z_station - ahead + 5;
     return @intFromFloat((focus_z - z_end) / step_m);
-}
-
-fn shotPath(ref: bool, idx: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [2][n_shots][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[@intFromBool(ref)][idx];
-    const text = std.fmt.bufPrint(buf, dir ++ "streaming_{s}_{d}.png", .{ if (ref) "ref" else "on", idx }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
 }
 
 fn keyValue(txt: []const u8, key: []const u8) f64 {

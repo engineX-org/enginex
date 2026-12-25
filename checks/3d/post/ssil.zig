@@ -75,26 +75,6 @@ const frames_n = 8;
 const fade_n = 41;
 const FadeStart = enum { stage_switched_on, pass_switched_on, history_reset, half_size };
 
-fn fadePng(kind: FadeStart, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [4][fade_n][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[@backingInt(kind)][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "ssil_fade_{s}_{d}.png", .{ @tagName(kind), i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
-fn stillPng(on: bool, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [2][frames_n][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[@intFromBool(on)][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "ssil_still_{s}_{d}.png", .{ if (on) "on" else "off", i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
 /// A floor point 0.65 m from the red wall (its face is at z = -4), one 1.8 m from it and one 5.2 m from it: the
 /// radius of the scene's Environment is 2.5 m.
 const near_at = Vec3.v(0, 0, -3.35);
@@ -211,9 +191,9 @@ pub const Check = struct {
             T.d10 => self.shot(.a_d10),
             T.d60 => self.shot(.a_d60),
             T.d120 => self.shot(.a_d120),
-            T.still_on...T.still_on + frames_n - 1 => gfx.requestScreenshot(stillPng(true, k - T.still_on)),
+            T.still_on...T.still_on + frames_n - 1 => gfx.requestScreenshot(Check.stillPng(true, k - T.still_on)),
             T.off2 => setSsil(world, false),
-            T.still_off...T.still_off + frames_n - 1 => gfx.requestScreenshot(stillPng(false, k - T.still_off)),
+            T.still_off...T.still_off + frames_n - 1 => gfx.requestScreenshot(Check.stillPng(false, k - T.still_off)),
             T.fade_env => setSsil(world, true),
             T.fade_stage_off => setPass("ssil", false),
             T.fade_stage => setPass("ssil", true),
@@ -288,10 +268,10 @@ pub const Check = struct {
             },
             else => {},
         }
-        if (k + 1 >= T.fade_env and k + 1 < T.fade_env + fade_n) gfx.requestScreenshot(fadePng(.stage_switched_on, k + 1 - T.fade_env));
-        if (k + 1 >= T.fade_stage and k + 1 < T.fade_stage + fade_n) gfx.requestScreenshot(fadePng(.pass_switched_on, k + 1 - T.fade_stage));
-        if (k + 1 >= T.fade_reset and k + 1 < T.fade_reset + fade_n) gfx.requestScreenshot(fadePng(.history_reset, k + 1 - T.fade_reset));
-        if (k + 1 >= T.fade_half and k + 1 < T.fade_half + fade_n) gfx.requestScreenshot(fadePng(.half_size, k + 1 - T.fade_half));
+        if (k + 1 >= T.fade_env and k + 1 < T.fade_env + fade_n) gfx.requestScreenshot(Check.fadePng(.stage_switched_on, k + 1 - T.fade_env));
+        if (k + 1 >= T.fade_stage and k + 1 < T.fade_stage + fade_n) gfx.requestScreenshot(Check.fadePng(.pass_switched_on, k + 1 - T.fade_stage));
+        if (k + 1 >= T.fade_reset and k + 1 < T.fade_reset + fade_n) gfx.requestScreenshot(Check.fadePng(.history_reset, k + 1 - T.fade_reset));
+        if (k + 1 >= T.fade_half and k + 1 < T.fade_half + fade_n) gfx.requestScreenshot(Check.fadePng(.half_size, k + 1 - T.fade_half));
         return self.stepModes(world, k);
     }
 
@@ -519,7 +499,7 @@ pub const Check = struct {
         var st: FadeStats = .{};
         var prev: ?gfx.Rgba = null;
         for (0..fade_n) |i| {
-            const img = gfx.readImageFile(fadePng(kind, i)) orelse return null;
+            const img = gfx.readImageFile(Check.fadePng(kind, i)) orelse return null;
             st.gain[i] = tint(rgbAround(img, near, 4)) - base;
             st.d_set[i] = meanAbs(img, settled);
             st.d_off[i] = meanAbs(img, off);
@@ -552,6 +532,16 @@ pub const Check = struct {
     fn unreadable(self: *Check) u8 {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --run=ref has to run first)", .{});
         return 1;
+    }
+
+    fn fadePng(kind: FadeStart, i: usize) [:0]const u8 {
+        const names = comptime common.shotTags(FadeStart, fade_n, dir ++ "ssil_fade_{s}_{d}.png");
+        return names[@backingInt(kind)][i];
+    }
+
+    fn stillPng(on: bool, i: usize) [:0]const u8 {
+        const names = comptime common.shotGrid(frames_n, dir ++ "ssil_still_{s}_{d}.png", .{ .{"off"}, .{"on"} });
+        return names[@intFromBool(on)][i];
     }
 };
 
@@ -610,9 +600,9 @@ fn still(on: bool) ?f32 {
     var sum: f32 = 0;
     var i: usize = 0;
     while (i + 1 < frames_n) : (i += 1) {
-        const a = gfx.readImageFile(stillPng(on, i)) orelse return null;
+        const a = gfx.readImageFile(Check.stillPng(on, i)) orelse return null;
         defer a.deinit();
-        const b = gfx.readImageFile(stillPng(on, i + 1)) orelse return null;
+        const b = gfx.readImageFile(Check.stillPng(on, i + 1)) orelse return null;
         defer b.deinit();
         sum += meanAbsIn(a, b, floorRoi(a));
     }

@@ -12,7 +12,6 @@ const Mat4 = e.math3d.Mat4;
 const Rows = render3d.anim.Rows;
 
 pub const Mutation = enum { none, four };
-pub var mutation: Mutation = .none;
 
 const joints = 8;
 const n_ent = 2;
@@ -45,10 +44,10 @@ pub const Check = struct {
     vp: Mat4 = Mat4.identity,
     light: Vec3 = Vec3.v(0, -0.866, -0.5),
     move_at: u32 = 0,
+    mutation: Mutation = .none,
 
     pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
-        _ = self;
-        mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+        self.mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
@@ -61,7 +60,7 @@ pub const Check = struct {
         placeCamera(world);
         if (k == 0) {
             if (!self.setup(mr0)) return 1;
-            if (mutation == .four) render3d.render.skin_influence_cap = 4;
+            if (self.mutation == .four) render3d.render.skin_influence_cap = 4;
             common.setPass("taa", false);
             common.setPass("velocity_view", false);
             showRibbons(world, false);

@@ -90,9 +90,7 @@ const n_big = 1_000_000;
 const n_tag = 100_000;
 const n_scripts = 10_000;
 
-var dt: f32 = 1.0 / 60.0; // runtime value so the compiler cannot fold the update away
-
-fn step(p: *Position, v: Velocity) void {
+fn step(dt: f32, p: *Position, v: Velocity) void {
     p.v.x += v.v.x * dt;
     p.v.y += v.v.y * dt;
     p.v.z += v.v.z * dt;
@@ -113,11 +111,10 @@ fn frame(comptime name: []const u8, comptime body: anytype, args: anytype) void 
     prof.frameEnd();
 }
 
-fn runEach(q: Q) void {
-    q.each(step);
+fn runEach(q: Q, dt: f32) void {
+    q.eachCtx(dt, step);
 }
-noinline fn runChunks(q: Q) void {
-    const dtv = dt;
+noinline fn runChunks(q: Q, dtv: f32) void {
     var it = q.chunks();
     while (it.next()) |ch| {
         const ps = ch.slice(Position);
@@ -129,11 +126,10 @@ noinline fn runChunks(q: Q) void {
         }
     }
 }
-fn runParEach(q: Q) void {
-    q.parEach(step);
+fn runParEach(q: Q, dt: f32) void {
+    q.parEachCtx(dt, step);
 }
-noinline fn runSoa(pos: []Vec3, vel: []const Vec3) void {
-    const dtv = dt;
+noinline fn runSoa(pos: []Vec3, vel: []const Vec3, dtv: f32) void {
     for (pos, vel) |*p, v| {
         p.x += v.x * dtv;
         p.y += v.y * dtv;
@@ -141,8 +137,7 @@ noinline fn runSoa(pos: []Vec3, vel: []const Vec3) void {
     }
 }
 const Lanes = struct { px: []f32, py: []f32, pz: []f32, vx: []f32, vy: []f32, vz: []f32 };
-noinline fn runLanes(l: Lanes) void {
-    const dtv = dt;
+noinline fn runLanes(l: Lanes, dtv: f32) void {
     for (l.px, l.py, l.pz, l.vx, l.vy, l.vz) |*x, *y, *z, vx, vy, vz| {
         x.* += vx * dtv;
         y.* += vy * dtv;
@@ -158,7 +153,7 @@ fn addTags(w: *ecs.World, es: []const ecs.Entity) void {
 fn removeTags(w: *ecs.World, es: []const ecs.Entity) void {
     for (es) |ent| w.remove(ent, Tag);
 }
-fn runScripts(w: *ecs.World) void {
+fn runScripts(w: *ecs.World, dt: f32) void {
     w.runPhase(.update, dt);
 }
 
@@ -173,7 +168,7 @@ fn warm(n: usize, comptime body: anytype, args: anytype) void {
 const BenchLayer = enum { world, body };
 const BL = physics2d.Layers(BenchLayer);
 const BenchCollider = BL.Collider2D;
-const Walker = struct { dir: f32 };
+const Walker = struct { dir: f32, dt: f32 };
 
 fn benchMatrix() BL.Matrix {
     var mx = BL.Matrix.none();
@@ -185,10 +180,10 @@ fn benchMatrix() BL.Matrix {
 fn walk(b: *physics2d.Body2D, cs: physics2d.CharacterState2D, wk: *Walker) void {
     if (cs.on_wall) wk.dir = -wk.dir;
     b.velocity.x = wk.dir * 90;
-    b.velocity.y += 900 * dt;
+    b.velocity.y += 900 * wk.dt;
 }
 
-fn tickWorld(w: *ecs.World) void {
+fn tickWorld(w: *ecs.World, dt: f32) void {
     w.update(dt);
 }
 
@@ -196,7 +191,7 @@ fn nowMs() f64 {
     return e.sokol.time.ms(e.sokol.time.now());
 }
 
-fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
+fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32, dt: f32) !void {
     var world = try ecs.World.init(alloc, .{ .threads = threads });
     defer world.deinit();
     const w = &world;
@@ -222,12 +217,12 @@ fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32)
     for (0..30) |_| w.update(dt);
     const measured = 120;
     const t0 = nowMs();
-    for (0..measured) |_| frame(name, tickWorld, .{w});
+    for (0..measured) |_| frame(name, tickWorld, .{ w, dt });
     const avg = (nowMs() - t0) / measured;
     e.log.out("ecs-bench: {s}: {d} bodies, {d} awake, box2d workers {d}, avg tick {d:.3} ms over the last {d} ticks\n", .{ name, p.bodyCount(), p.awakeBodyCount(), p.box2d_workers, avg, measured });
 }
 
-fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
+fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32, dt: f32) !void {
     var world = try ecs.World.init(alloc, .{ .threads = threads });
     defer world.deinit();
     const w = &world;
@@ -250,13 +245,13 @@ fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads:
             physics2d.Body2D{ .kind = .character },
             physics2d.CharacterState2D{},
             BenchCollider{ .shape = .{ .capsule = .{ .a = .{ .y = -8 }, .b = .{ .y = 8 }, .radius = 6 } }, .offset = .{ .y = -14 }, .layer = .body },
-            Walker{ .dir = if (i % 2 == 0) 1 else -1 },
+            Walker{ .dir = if (i % 2 == 0) 1 else -1, .dt = dt },
         });
     }
     for (0..180) |_| w.update(dt);
     const measured = 240;
     const t0 = nowMs();
-    for (0..measured) |_| frame(name, tickWorld, .{w});
+    for (0..measured) |_| frame(name, tickWorld, .{ w, dt });
     const avg = (nowMs() - t0) / measured;
     var floor_n: usize = 0;
     var cq = w.query(.{physics2d.CharacterState2D});
@@ -275,6 +270,8 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const out_path: []const u8 = if (args.len > 1) args[1] else "zig-out/bench/ecs.json";
     const alloc = fileio.alloc;
+    var dt: f32 = 1.0 / 60.0;
+    std.mem.doNotOptimizeAway(&dt);
 
     var world = try ecs.World.init(alloc, .{ .threads = null });
     defer world.deinit();
@@ -295,11 +292,11 @@ pub fn main(init: std.process.Init) !void {
     // Iterate 1M entities.
     spawnAll(w, es);
     const q = w.query(.{ *Position, Velocity });
-    warm(3, runEach, .{q});
-    warm(3, runParEach, .{q});
-    for (0..40) |_| frame("iterate_each_1t", runEach, .{q});
-    for (0..40) |_| frame("iterate_chunks_1t", runChunks, .{q});
-    for (0..40) |_| frame("iterate_parEach", runParEach, .{q});
+    warm(3, runEach, .{ q, dt });
+    warm(3, runParEach, .{ q, dt });
+    for (0..40) |_| frame("iterate_each_1t", runEach, .{ q, dt });
+    for (0..40) |_| frame("iterate_chunks_1t", runChunks, .{ q, dt });
+    for (0..40) |_| frame("iterate_parEach", runParEach, .{ q, dt });
 
     // Baselines: the same update on plain arrays.
     const pos = try alloc.alloc(Vec3, n_big);
@@ -310,8 +307,8 @@ pub fn main(init: std.process.Init) !void {
         p.* = .{ .x = @floatFromInt(i & 1023), .y = 0, .z = 0 };
         v.* = .{ .x = 1, .y = 0.5, .z = 0.25 };
     }
-    warm(3, runSoa, .{ pos, vel });
-    for (0..40) |_| frame("baseline_arrays_1t", runSoa, .{ pos, vel });
+    warm(3, runSoa, .{ pos, vel, dt });
+    for (0..40) |_| frame("baseline_arrays_1t", runSoa, .{ pos, vel, dt });
     const lane_mem = try alloc.alloc(f32, 6 * n_big);
     defer alloc.free(lane_mem);
     @memset(lane_mem, 1);
@@ -323,8 +320,8 @@ pub fn main(init: std.process.Init) !void {
         .vy = lane_mem[4 * n_big ..][0..n_big],
         .vz = lane_mem[5 * n_big ..][0..n_big],
     };
-    warm(3, runLanes, .{lanes});
-    for (0..40) |_| frame("baseline_lanes_1t", runLanes, .{lanes});
+    warm(3, runLanes, .{ lanes, dt });
+    for (0..40) |_| frame("baseline_lanes_1t", runLanes, .{ lanes, dt });
 
     // Position.x started at (i & 1023) and every pass adds 1 * dt.
     const probe = w.get(Position, es[1]).?.v.x;
@@ -347,8 +344,8 @@ pub fn main(init: std.process.Init) !void {
 
     // 10k scripts with an update hook.
     for (0..n_scripts) |i| _ = w.spawn(.{Rotor{ .speed = @floatFromInt(i & 7) }});
-    warm(3, runScripts, .{w});
-    for (0..100) |_| frame("scripts_update_10k", runScripts, .{w});
+    warm(3, runScripts, .{ w, dt });
+    for (0..100) |_| frame("scripts_update_10k", runScripts, .{ w, dt });
 
     // Sanity: the loops above really did the work.
     const rq = w.query(.{Rotor});
@@ -375,10 +372,10 @@ pub fn main(init: std.process.Init) !void {
     e.log.out("ecs-bench: script check ok, {d} hooks ran {d:.0} times each, total angle {d:.1}\n", .{ checked, updates, angle_sum });
 
     // Physics: a pile of 10k dynamic boxes and 1000 character bodies, without and with workers.
-    try benchPile(alloc, "physics_pile_10k_0w", 0);
-    try benchPile(alloc, "physics_pile_10k_nw", null);
-    try benchCharacters(alloc, "physics_characters_1000_0w", 0);
-    try benchCharacters(alloc, "physics_characters_1000_nw", null);
+    try benchPile(alloc, "physics_pile_10k_0w", 0, dt);
+    try benchPile(alloc, "physics_pile_10k_nw", null, dt);
+    try benchCharacters(alloc, "physics_characters_1000_0w", 0, dt);
+    try benchCharacters(alloc, "physics_characters_1000_nw", null, dt);
 
     try benchTransforms(alloc, "transform_100k_0w", 0);
     try benchTransforms(alloc, "transform_100k_nw", null);

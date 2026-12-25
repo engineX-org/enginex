@@ -43,9 +43,6 @@ const dir = "zig-out/";
 
 const Decal = render3d.Decal;
 
-/// Where the decals are on screen when the camera is at rest: the series looks at the blocks inside them.
-var region: [2]Quad = undefined;
-
 const Setup = *const fn (*ecs.World) void;
 
 const Shot = struct { name: []const u8, setup: Setup };
@@ -306,6 +303,8 @@ pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
     vp: Mat4 = Mat4.identity,
+    region: [2]Quad = undefined,
+    swim_vp: [2][series_n]Mat4 = undefined,
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
@@ -318,16 +317,16 @@ pub const Check = struct {
         }
         if (k == t_shots - 1) {
             self.vp = render3d.render.frame.vp_still;
-            region = self.regions();
+            self.region = self.regions();
         }
         if (k >= t_shots and k < t_shots + gap * n_shots) {
             const i = (k - t_shots) / gap;
             const ph = (k - t_shots) % gap;
             if (ph == 0) shots[i].setup(world);
-            if (ph == 5) gfx.requestScreenshot(shotPng(i));
+            if (ph == 5) gfx.requestScreenshot(Check.shotPng(i));
         }
         inline for (0..n_series) |s| {
-            if (k >= t_ser[s] and k < t_ser[s] + series_len) seriesFrame(world, s, k - t_ser[s]);
+            if (k >= t_ser[s] and k < t_ser[s] + series_len) self.seriesFrame(world, s, k - t_ser[s]);
         }
         inline for (0..n_series) |s| {
             if (k == t_ser[s] - 2) {
@@ -355,7 +354,7 @@ pub const Check = struct {
         var got: usize = 0;
         defer for (imgs[0..got]) |im| im.deinit();
         for (0..n_shots) |i| {
-            imgs[i] = gfx.readImageFile(shotPng(i)) orelse return self.unreadable();
+            imgs[i] = gfx.readImageFile(Check.shotPng(i)) orelse return self.unreadable();
             got += 1;
         }
         const w = imgs[0].w;
@@ -439,7 +438,7 @@ pub const Check = struct {
         // The series: the fine checker, then the swim of the target.
         const labels = [_][]const u8{ "no TAA, decals on", "no TAA, decals off", "no TAA, target", "TAA, decals on", "TAA, decals off", "TAA, target" };
         var st: [n_series]SeriesStats = undefined;
-        for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| st[s] = seriesStats(s) orelse return self.unreadable();
+        for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| st[s] = self.seriesStats(s) orelse return self.unreadable();
         for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| log.debug("checks3d: decal check: series, {s}: {d} blocks of 16 x 16 and {d} of 4 x 4 inside the decals; largest step of a block {d:.3} and {d:.3}, largest change of that step {d:.3} and {d:.3} (levels)\n", .{ labels[s], st[s].n16, st[s].n4, st[s].step16, st[s].step4, st[s].second16, st[s].second4 });
         if (st[fine_on].n16 < 20 or st[fine_on].n4 < 400) self.fail("only {d} blocks of 16 x 16 and {d} of 4 x 4 lie inside the decals, wanted at least 20 and 400", .{ st[fine_on].n16, st[fine_on].n4 });
         for ([_]usize{ fine_on, fine_on_taa }) |s| {
@@ -449,8 +448,8 @@ pub const Check = struct {
         }
         // Swim: the red of the target keeps its place on the floor and on the wall as the camera orbits.
         inline for (.{ swim_plain, swim_taa }, 0..) |s, vi| {
-            const floor_sw = swimOf(s, vi, self.regionsSwim(0), Vec3.v(0, 0, 0)) orelse return self.unreadable();
-            const wall_sw = swimOf(s, vi, self.regionsSwim(1), Vec3.v(0, 1.5, -3.9)) orelse return self.unreadable();
+            const floor_sw = self.redCentroidDrift(vi, s, self.regionsSwim(0), Vec3.v(0, 0, 0)) orelse return self.unreadable();
+            const wall_sw = self.redCentroidDrift(vi, s, self.regionsSwim(1), Vec3.v(0, 1.5, -3.9)) orelse return self.unreadable();
             log.debug("checks3d: decal check: swim, {s}: the target's red moves against the floor by at most {d:.3} px, against the wall by {d:.3} px ({d:.0} px of motion)\n", .{ labels[s], floor_sw.dev, wall_sw.dev, wall_sw.travel });
             const bound: f32 = if (s == swim_taa) max_swim_taa else max_swim;
             if (floor_sw.dev > bound or wall_sw.dev > bound) self.fail("{s}: the decal swims against its surface by {d:.3} px on the floor and {d:.3} px on the wall, wanted at most {d:.2}", .{ labels[s], floor_sw.dev, wall_sw.dev, bound });
@@ -500,6 +499,133 @@ pub const Check = struct {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build)", .{});
         return 1;
     }
+
+    fn shotPng(i: usize) [:0]const u8 {
+        const names = comptime common.shotNames(n_shots, dir ++ "decal_shot_{d}.png", .{});
+        return names[i];
+    }
+
+    fn seriesPng(which: usize, i: usize) [:0]const u8 {
+        const names = comptime common.shotRows(n_series, series_len, dir ++ "decal_s{d}_{d}.png");
+        return names[which][i];
+    }
+
+    fn seriesFrame(self: *Check, world: *ecs.World, s: usize, i: usize) void {
+        if (i < series_n) setYaw(world, orbit_step * @as(f32, @floatFromInt(i + 1)));
+        if (i >= 2 and i - 2 < series_n) {
+            gfx.requestScreenshot(Check.seriesPng(s, i - 2));
+            if (s == swim_plain) self.swim_vp[0][i - 2] = render3d.render.frame.vp_still;
+            if (s == swim_taa) self.swim_vp[1][i - 2] = render3d.render.frame.vp_still;
+        }
+        if (i == series_len - 1) setYaw(world, 0);
+    }
+
+    const swim_search_margin_px = 30;
+    const swim_min_red_weight = 20000;
+    const block_inset_px = 25;
+
+    fn redCentroidDrift(self: *const Check, vi: usize, s: usize, q: Quad, world: Vec3) ?Swim {
+        var res: [series_n][2]f32 = undefined;
+        var first: [2]f32 = undefined;
+        var last: [2]f32 = undefined;
+        for (0..series_n) |i| {
+            const img = gfx.readImageFile(Check.seriesPng(s, i)) orelse return null;
+            defer img.deinit();
+            var sx: f64 = 0;
+            var sy: f64 = 0;
+            var n: f64 = 0;
+            for (0..img.h) |y| for (0..img.w) |x| {
+                if (!q.has(@floatFromInt(x), @floatFromInt(y), swim_search_margin_px)) continue;
+                const o = (y * img.w + x) * 4;
+                const r: i32 = img.px[o];
+                const g: i32 = img.px[o + 1];
+                if (r - g < 8) continue;
+                const wgt: f64 = @floatFromInt(r - g);
+                sx += wgt * @as(f64, @floatFromInt(x));
+                sy += wgt * @as(f64, @floatFromInt(y));
+                n += wgt;
+            };
+            if (n < swim_min_red_weight) return null;
+            const c = self.swim_vp[vi][i].transform4(world);
+            const pw = [2]f32{ (c.x / c.w * 0.5 + 0.5) * @as(f32, @floatFromInt(img.w)), (1 - (c.y / c.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(img.h)) };
+            res[i] = .{ @as(f32, @floatCast(sx / n)) - pw[0], @as(f32, @floatCast(sy / n)) - pw[1] };
+            if (i == 0) first = .{ @floatCast(sx / n), @floatCast(sy / n) };
+            last = .{ @floatCast(sx / n), @floatCast(sy / n) };
+        }
+        return .{ .dev = maxSecondDifference(&res), .travel = @max(@abs(last[0] - first[0]), @abs(last[1] - first[1])) };
+    }
+
+    fn maxSecondDifference(res: *const [series_n][2]f32) f32 {
+        var dev: f32 = 0;
+        var t: usize = 1;
+        while (t + 1 < series_n) : (t += 1) {
+            for (0..2) |c| dev = @max(dev, @abs(res[t + 1][c] - 2 * res[t][c] + res[t - 1][c]));
+        }
+        return dev;
+    }
+
+    fn blockInside(self: *const Check, bx: usize, by: usize, size: usize) bool {
+        const x0: f32 = @floatFromInt(bx);
+        const y0: f32 = @floatFromInt(by);
+        const x1: f32 = @floatFromInt(bx + size);
+        const y1: f32 = @floatFromInt(by + size);
+        for (self.region) |q| {
+            if (q.has(x0, y0, -block_inset_px) and q.has(x1, y0, -block_inset_px) and q.has(x0, y1, -block_inset_px) and q.has(x1, y1, -block_inset_px)) return true;
+        }
+        return false;
+    }
+
+    fn seriesBlocks(self: *const Check, s: usize, size: usize, a: std.mem.Allocator) ?[][]f32 {
+        const out = a.alloc([]f32, series_n) catch return null;
+        var made: usize = 0;
+        errdefer {
+            for (out[0..made]) |o| a.free(o);
+            a.free(out);
+        }
+        for (0..series_n) |i| {
+            const img = gfx.readImageFile(Check.seriesPng(s, i)) orelse return null;
+            defer img.deinit();
+            var list: std.ArrayList(f32) = .empty;
+            errdefer list.deinit(a);
+            var by: usize = 0;
+            while (by + size <= img.h) : (by += size) {
+                var bx: usize = 0;
+                while (bx + size <= img.w) : (bx += size) {
+                    if (self.blockInside(bx, by, size)) list.append(a, blockMean(img, bx, by, size)) catch return null;
+                }
+            }
+            out[i] = list.toOwnedSlice(a) catch return null;
+            made += 1;
+        }
+        return out;
+    }
+
+    fn seriesStats(self: *const Check, s: usize) ?SeriesStats {
+        var r = SeriesStats{ .n16 = 0, .n4 = 0, .step16 = 0, .second16 = 0, .step4 = 0, .second4 = 0 };
+        inline for (.{ 16, 4 }) |size| {
+            const b = self.seriesBlocks(s, size, std.heap.page_allocator) orelse return null;
+            defer freeBlocks(b);
+            var worst_step: f32 = 0;
+            var second: f32 = 0;
+            var t: usize = 1;
+            while (t + 1 < series_n) : (t += 1) {
+                for (0..b[t].len) |j| {
+                    worst_step = @max(worst_step, @abs(b[t + 1][j] - b[t][j]));
+                    second = @max(second, @abs(b[t + 1][j] - 2 * b[t][j] + b[t - 1][j]));
+                }
+            }
+            if (size == 16) {
+                r.n16 = b[0].len;
+                r.step16 = worst_step;
+                r.second16 = second;
+            } else {
+                r.n4 = b[0].len;
+                r.step4 = worst_step;
+                r.second4 = second;
+            }
+        }
+        return r;
+    }
 };
 
 /// Bounds on the mean of a block inside the decals (levels of the picture, a checker of black and white that averages to
@@ -521,39 +647,6 @@ fn grade() void {
 fn setYaw(world: *ecs.World, yaw: f32) void {
     const ent = common.byName(world, "orbit camera") orelse return;
     if (world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = yaw;
-}
-
-/// The view-projection each shot of a swim series was taken with.
-var swim_vp: [2][series_n]Mat4 = undefined;
-
-fn seriesFrame(world: *ecs.World, s: usize, i: usize) void {
-    if (i < series_n) setYaw(world, orbit_step * @as(f32, @floatFromInt(i + 1)));
-    if (i >= 2 and i - 2 < series_n) {
-        gfx.requestScreenshot(seriesPng(s, i - 2));
-        if (s == swim_plain) swim_vp[0][i - 2] = render3d.render.frame.vp_still;
-        if (s == swim_taa) swim_vp[1][i - 2] = render3d.render.frame.vp_still;
-    }
-    if (i == series_len - 1) setYaw(world, 0);
-}
-
-fn shotPng(i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [n_shots][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[i];
-    const text = std.fmt.bufPrint(buf, dir ++ "decal_shot_{d}.png", .{i}) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
-fn seriesPng(which: usize, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [n_series][series_len][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[which][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "decal_s{d}_{d}.png", .{ which, i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
 }
 
 // ------------------------------------------------------------------------------ measuring
@@ -695,47 +788,6 @@ fn emissionStats(ref: gfx.Rgba, img: gfx.Rgba, q: Quad) struct { glow: usize, ot
 
 const Swim = struct { dev: f32, travel: f32 };
 
-/// The centroid, weighted by how red they are, of the pixels inside `q` (grown by 30 px, the camera moves) of each shot of series `s`, against where
-/// `world` projects to in the view of that shot: how much the difference of the two departs from a straight line over the shots (the largest second difference). A decal
-/// that is glued to its surface keeps it, however the camera moves.
-fn swimOf(s: usize, vi: usize, q: Quad, world: Vec3) ?Swim {
-    var res: [series_n][2]f32 = undefined;
-    var first: [2]f32 = undefined;
-    var last: [2]f32 = undefined;
-    for (0..series_n) |i| {
-        const img = gfx.readImageFile(seriesPng(s, i)) orelse return null;
-        defer img.deinit();
-        var sx: f64 = 0;
-        var sy: f64 = 0;
-        var n: f64 = 0;
-        for (0..img.h) |y| for (0..img.w) |x| {
-            if (!q.has(@floatFromInt(x), @floatFromInt(y), 30)) continue;
-            const o = (y * img.w + x) * 4;
-            const r: i32 = img.px[o];
-            const g: i32 = img.px[o + 1];
-            if (r - g < 8) continue;
-            const wgt: f64 = @floatFromInt(r - g);
-            sx += wgt * @as(f64, @floatFromInt(x));
-            sy += wgt * @as(f64, @floatFromInt(y));
-            n += wgt;
-        };
-        if (n < 20000) return null;
-        const c = swim_vp[vi][i].transform4(world);
-        const pw = [2]f32{ (c.x / c.w * 0.5 + 0.5) * @as(f32, @floatFromInt(img.w)), (1 - (c.y / c.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(img.h)) };
-        res[i] = .{ @as(f32, @floatCast(sx / n)) - pw[0], @as(f32, @floatCast(sy / n)) - pw[1] };
-        if (i == 0) first = .{ @floatCast(sx / n), @floatCast(sy / n) };
-        last = .{ @floatCast(sx / n), @floatCast(sy / n) };
-    }
-    // The offset drifts slowly as the view turns (a circle seen at an angle): what counts is how far it is from a straight line,
-    // which its second difference shows.
-    var dev: f32 = 0;
-    var t: usize = 1;
-    while (t + 1 < series_n) : (t += 1) {
-        for (0..2) |c| dev = @max(dev, @abs(res[t + 1][c] - 2 * res[t][c] + res[t - 1][c]));
-    }
-    return .{ .dev = dev, .travel = @max(@abs(last[0] - first[0]), @abs(last[1] - first[1])) };
-}
-
 const SeriesStats = struct { n16: usize, n4: usize, step16: f32, second16: f32, step4: f32, second4: f32 };
 
 fn blockMean(img: gfx.Rgba, bx: usize, by: usize, size: usize) f32 {
@@ -746,73 +798,8 @@ fn blockMean(img: gfx.Rgba, bx: usize, by: usize, size: usize) f32 {
     return sum / @as(f32, @floatFromInt(size * size));
 }
 
-/// Whether the block at (bx, by) lies inside a decal's box, 25 px from its sides: the camera moves 20 px in a series.
-fn blockInside(bx: usize, by: usize, size: usize) bool {
-    const x0: f32 = @floatFromInt(bx);
-    const y0: f32 = @floatFromInt(by);
-    const x1: f32 = @floatFromInt(bx + size);
-    const y1: f32 = @floatFromInt(by + size);
-    for (region) |q| {
-        if (q.has(x0, y0, -25) and q.has(x1, y0, -25) and q.has(x0, y1, -25) and q.has(x1, y1, -25)) return true;
-    }
-    return false;
-}
-
-/// The mean of every `size` x `size` block inside the decals, for every shot of a series: `out[t][j]`.
-fn seriesBlocks(s: usize, size: usize, a: std.mem.Allocator) ?[][]f32 {
-    const out = a.alloc([]f32, series_n) catch return null;
-    var made: usize = 0;
-    errdefer {
-        for (out[0..made]) |o| a.free(o);
-        a.free(out);
-    }
-    for (0..series_n) |i| {
-        const img = gfx.readImageFile(seriesPng(s, i)) orelse return null;
-        defer img.deinit();
-        var list: std.ArrayList(f32) = .empty;
-        errdefer list.deinit(a);
-        var by: usize = 0;
-        while (by + size <= img.h) : (by += size) {
-            var bx: usize = 0;
-            while (bx + size <= img.w) : (bx += size) {
-                if (blockInside(bx, by, size)) list.append(a, blockMean(img, bx, by, size)) catch return null;
-            }
-        }
-        out[i] = list.toOwnedSlice(a) catch return null;
-        made += 1;
-    }
-    return out;
-}
-
 fn freeBlocks(b: [][]f32) void {
     const a = std.heap.page_allocator;
     for (b) |x| a.free(x);
     a.free(b);
-}
-
-fn seriesStats(s: usize) ?SeriesStats {
-    var r = SeriesStats{ .n16 = 0, .n4 = 0, .step16 = 0, .second16 = 0, .step4 = 0, .second4 = 0 };
-    inline for (.{ 16, 4 }) |size| {
-        const b = seriesBlocks(s, size, std.heap.page_allocator) orelse return null;
-        defer freeBlocks(b);
-        var step: f32 = 0;
-        var second: f32 = 0;
-        var t: usize = 1;
-        while (t + 1 < series_n) : (t += 1) {
-            for (0..b[t].len) |j| {
-                step = @max(step, @abs(b[t + 1][j] - b[t][j]));
-                second = @max(second, @abs(b[t + 1][j] - 2 * b[t][j] + b[t - 1][j]));
-            }
-        }
-        if (size == 16) {
-            r.n16 = b[0].len;
-            r.step16 = step;
-            r.second16 = second;
-        } else {
-            r.n4 = b[0].len;
-            r.step4 = step;
-            r.second4 = second;
-        }
-    }
-    return r;
 }

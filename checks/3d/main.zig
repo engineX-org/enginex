@@ -34,8 +34,6 @@ const storage_align = blk: {
     break :blk n;
 };
 
-var storage: [storage_size]u8 align(storage_align) = undefined;
-
 const Stepper = struct {
     ptr: *anyopaque,
     stepFn: ?*const fn (*anyopaque, *ecs.World, u32, u32) ?u8,
@@ -102,34 +100,6 @@ fn addFeatures(f: Game.Flags) !void {
     };
 }
 
-fn begin(name: []const u8, run: []const u8, shots: ?[]const u8, loaded: ?*ecs.World) ?Stepper {
-    inline for (0..checks.len) |i| {
-        if (std.mem.eql(u8, checks[i].name, name)) {
-            const M = Module(i);
-            const c: *M.Check = @ptrCast(@alignCast(&storage));
-            c.* = .{};
-            if (@hasDecl(M.Check, "start")) c.start(run, shots);
-            if (@hasDecl(M.Check, "ready")) if (loaded) |w| c.ready(w);
-            const wrap = struct {
-                fn step(p: *anyopaque, world: *ecs.World, frames: u32, ticks: u32) ?u8 {
-                    const self: *M.Check = @ptrCast(@alignCast(p));
-                    return self.step(world, frames, ticks);
-                }
-                fn tick(p: *anyopaque, world: *ecs.World, frames: u32, dt: f32) void {
-                    const self: *M.Check = @ptrCast(@alignCast(p));
-                    self.tick(world, frames, dt);
-                }
-            };
-            return .{
-                .ptr = c,
-                .stepFn = if (@hasDecl(M.Check, "step")) wrap.step else null,
-                .tickFn = if (@hasDecl(M.Check, "tick")) wrap.tick else null,
-            };
-        }
-    }
-    return null;
-}
-
 fn prepare(name: []const u8, run: []const u8) void {
     inline for (0..checks.len) |i| {
         if (std.mem.eql(u8, checks[i].name, name)) {
@@ -144,19 +114,6 @@ fn runBench(name: []const u8, ctx: *e.app.Ctx, f: Game.Flags) ?u8 {
         if (std.mem.eql(u8, checks[i].name, name) and @hasDecl(Module(i), "bench")) return Module(i).bench(ctx, f.crowd, f.only);
     }
     return 2;
-}
-
-fn editorScript(name: []const u8, run: []const u8, shots: ?[]const u8) ?e.editor.ScriptHook {
-    inline for (0..checks.len) |i| {
-        if (std.mem.eql(u8, checks[i].name, name)) {
-            const M = Module(i);
-            if (!@hasDecl(M.Check, "hook")) return null;
-            _ = begin(name, run, shots, null);
-            const c: *M.Check = @ptrCast(@alignCast(&storage));
-            return c.hook();
-        }
-    }
-    return null;
 }
 
 fn listChecks() void {
@@ -178,6 +135,7 @@ pub const Game = struct {
     stepper: ?Stepper,
     ticks: u32,
     frames: u32,
+    storage: [storage_size]u8 align(storage_align),
 
     pub fn install(ctx: *e.app.Ctx, f: Flags) !void {
         log.expect_fail = expectsFail(f);
@@ -192,12 +150,16 @@ pub const Game = struct {
     pub fn init(g: *Game, ctx: *e.app.Ctx, f: Flags) !void {
         if (unsupported(f)) |why| {
             log.info("checks3d: skipped {s}: {s}\n", .{ f.check.?, why });
-            g.* = .{ .stepper = null, .ticks = 0, .frames = 0 };
+            g.stepper = null;
+            g.ticks = 0;
+            g.frames = 0;
             ctx.quit(0);
             return;
         }
         try addFeatures(f);
-        g.* = .{ .stepper = if (f.check) |name| begin(name, runOf(f), ctx.flags.shots, ctx.world) else null, .ticks = 0, .frames = 0 };
+        g.stepper = if (f.check) |name| g.begin(name, runOf(f), ctx.flags.shots, ctx.world) else null;
+        g.ticks = 0;
+        g.frames = 0;
     }
 
     pub fn deinit(g: *Game) void {
@@ -242,10 +204,10 @@ pub const Game = struct {
         return c.graph;
     }
 
-    pub fn configureEditor(_: *Game, o: *e.editor.Options, f: Flags) void {
+    pub fn configureEditor(g: *Game, o: *e.editor.Options, f: Flags) void {
         o.new_entity_components = &.{"Transform3D"};
         o.grid = 1;
-        if (f.check) |name| o.script = editorScript(name, runOf(f), null);
+        if (f.check) |name| o.script = g.editorScript(name, runOf(f), null);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
@@ -261,6 +223,47 @@ pub const Game = struct {
             return;
         };
         if (g.stepper) |s| if (s.stepFn) |f| if (f(s.ptr, ctx.world, g.frames, g.ticks)) |code| ctx.quit(code);
+    }
+
+    fn begin(g: *Game, name: []const u8, run: []const u8, shots: ?[]const u8, loaded: ?*ecs.World) ?Stepper {
+        inline for (0..checks.len) |i| {
+            if (std.mem.eql(u8, checks[i].name, name)) {
+                const M = Module(i);
+                const c: *M.Check = @ptrCast(@alignCast(&g.storage));
+                c.* = .{};
+                if (@hasDecl(M.Check, "start")) c.start(run, shots);
+                if (@hasDecl(M.Check, "ready")) if (loaded) |w| c.ready(w);
+                const wrap = struct {
+                    fn step(p: *anyopaque, world: *ecs.World, frames: u32, ticks: u32) ?u8 {
+                        const self: *M.Check = @ptrCast(@alignCast(p));
+                        return self.step(world, frames, ticks);
+                    }
+                    fn tick(p: *anyopaque, world: *ecs.World, frames: u32, dt: f32) void {
+                        const self: *M.Check = @ptrCast(@alignCast(p));
+                        self.tick(world, frames, dt);
+                    }
+                };
+                return .{
+                    .ptr = c,
+                    .stepFn = if (@hasDecl(M.Check, "step")) wrap.step else null,
+                    .tickFn = if (@hasDecl(M.Check, "tick")) wrap.tick else null,
+                };
+            }
+        }
+        return null;
+    }
+
+    fn editorScript(g: *Game, name: []const u8, run: []const u8, shots: ?[]const u8) ?e.editor.ScriptHook {
+        inline for (0..checks.len) |i| {
+            if (std.mem.eql(u8, checks[i].name, name)) {
+                const M = Module(i);
+                if (!@hasDecl(M.Check, "hook")) return null;
+                _ = g.begin(name, run, shots, null);
+                const c: *M.Check = @ptrCast(@alignCast(&g.storage));
+                return c.hook();
+            }
+        }
+        return null;
     }
 };
 

@@ -5,6 +5,35 @@ const log = e.log;
 const ecs = e.ecs;
 const gfx = e.gfx;
 
+pub fn shotNames(comptime n: usize, comptime fmt: []const u8, comptime lead: anytype) [n][:0]const u8 {
+    @setEvalBranchQuota(10_000_000);
+    var out: [n][:0]const u8 = undefined;
+    for (&out, 0..) |*o, i| o.* = std.fmt.comptimePrint(fmt, lead ++ .{i});
+    return out;
+}
+
+pub fn shotGrid(comptime n: usize, comptime fmt: []const u8, comptime leads: anytype) [leads.len][n][:0]const u8 {
+    @setEvalBranchQuota(10_000_000);
+    var out: [leads.len][n][:0]const u8 = undefined;
+    inline for (leads, 0..) |lead, k| out[k] = shotNames(n, fmt, lead);
+    return out;
+}
+
+pub fn shotRows(comptime rows: usize, comptime n: usize, comptime fmt: []const u8) [rows][n][:0]const u8 {
+    @setEvalBranchQuota(10_000_000);
+    var out: [rows][n][:0]const u8 = undefined;
+    inline for (0..rows) |k| out[k] = shotNames(n, fmt, .{k});
+    return out;
+}
+
+pub fn shotTags(comptime E: type, comptime n: usize, comptime fmt: []const u8) [@typeInfo(E).@"enum".field_names.len][n][:0]const u8 {
+    @setEvalBranchQuota(10_000_000);
+    const names = @typeInfo(E).@"enum".field_names;
+    var out: [names.len][n][:0]const u8 = undefined;
+    inline for (names, 0..) |name, k| out[k] = shotNames(n, fmt, .{name});
+    return out;
+}
+
 pub fn byName(world: *ecs.World, name: []const u8) ?ecs.Entity {
     var it = world.query(.{e.scene.Name}).chunks();
     while (it.next()) |ch| {

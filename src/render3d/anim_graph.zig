@@ -54,15 +54,9 @@ fn makeBinding(c: *const graph.Compiled, md: *const Model, mclips: []const model
     return b;
 }
 
-var load_error: [160]u8 = undefined;
-var load_error_len: usize = 0;
-var load_error_asset: [160]u8 = undefined;
-var load_error_asset_len: usize = 0;
-
-/// What loading `asset` said when it failed; null when the last failure was another asset.
-pub fn loadErrorOf(asset: []const u8) ?[]const u8 {
-    if (!std.mem.eql(u8, load_error_asset[0..load_error_asset_len], asset)) return null;
-    return load_error[0..load_error_len];
+/// Empty when the load has not failed.
+pub fn loadErrorOf(g: *const graph.AnimGraph) []const u8 {
+    return g.rt.failed_msg;
 }
 
 fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const Mesh3D, animator: ?*const anim.Animator3D, bind: bool) void {
@@ -73,10 +67,7 @@ fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const Mesh3D, animat
         const c = an.loadGraph(g.asset) catch {
             const msg = an.message();
             log.err("{s}\n", .{msg});
-            load_error_len = @min(msg.len, load_error.len);
-            @memcpy(load_error[0..load_error_len], msg[0..load_error_len]);
-            load_error_asset_len = @min(g.asset.len, load_error_asset.len);
-            @memcpy(load_error_asset[0..load_error_asset_len], g.asset[0..load_error_asset_len]);
+            g.rt.failed_msg = an.intern(msg[0..@min(msg.len, 160)]);
             g.rt.failed_ptr = @intFromPtr(g.asset.ptr);
             return;
         };

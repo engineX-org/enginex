@@ -43,22 +43,21 @@ pub fn staleNote(out: *scene.Notes, comptime module: []const u8, asset: []const 
 pub fn dataSet(comptime name: []const u8, comptime ext: []const u8) scene.DataSet {
     const T = struct {
         const fields: scene.Field = .{ .name = name, .kind = .@"struct", .type_name = name };
-        var unused: u8 = 0;
-        fn get(_: *anyopaque, _: []const u8, _: *scene.Diag) scene_data.Error![]u8 {
+        fn get(_: ?*anyopaque, _: []const u8, _: *scene.Diag) scene_data.Error![]u8 {
             return error.FileNotFound;
         }
-        fn reload(_: *anyopaque, _: []const u8, _: *scene.Diag) scene_data.Error!void {}
-        fn text(_: *anyopaque, _: []const u8, _: *std.Io.Writer) scene_data.Error!void {
+        fn reload(_: ?*anyopaque, _: []const u8, _: *scene.Diag) scene_data.Error!void {}
+        fn text(_: ?*anyopaque, _: []const u8, _: *std.Io.Writer) scene_data.Error!void {
             return error.FileNotFound;
         }
-        fn dirty(_: *anyopaque, _: []const u8) bool {
+        fn dirty(_: ?*anyopaque, _: []const u8) bool {
             return false;
         }
-        fn setDirty(_: *anyopaque, _: []const u8, _: bool) void {}
+        fn setDirty(_: ?*anyopaque, _: []const u8, _: bool) void {}
         fn eql(a: []const u8, b: []const u8) bool {
             return std.mem.eql(u8, a, b);
         }
-        fn paths(_: *anyopaque, _: std.mem.Allocator, _: *std.ArrayList([]const u8)) scene_data.Error!void {}
+        fn paths(_: ?*anyopaque, _: std.mem.Allocator, _: *std.ArrayList([]const u8)) scene_data.Error!void {}
     };
     return .{
         .name = name,
@@ -67,7 +66,7 @@ pub fn dataSet(comptime name: []const u8, comptime ext: []const u8) scene.DataSe
         .edit = false,
         .root = .assets,
         .size = 0,
-        .ctx = &T.unused,
+        .ctx = null,
         .getFn = T.get,
         .reloadFn = T.reload,
         .textFn = T.text,

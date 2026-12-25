@@ -73,19 +73,19 @@ pub const exposure = struct {
 };
 
 pub const sdfgi = struct {
-    var light: ?ecs.Entity = null;
-
     pub const Check = bench.Staged(.sdfgi, struct {
-        pub fn tune(run: []const u8, world: *ecs.World) void {
-            light = null;
-            if (bench.is(run, "moving")) light = world.spawn(.{
+        pub const State = struct { light: ?ecs.Entity = null };
+
+        pub fn tune(state: *State, run: []const u8, world: *ecs.World) void {
+            state.light = null;
+            if (bench.is(run, "moving")) state.light = world.spawn(.{
                 tr.Transform3D{ .pos = Vec3.v(3, 1.2, -3) },
                 render3d.PointLight3D{ .intensity = 40, .range = 6, .cast_shadows = false },
             });
         }
 
-        pub fn frame(run: []const u8, world: *ecs.World, frames: u32) void {
-            if (light) |ent| {
+        pub fn frame(state: *State, run: []const u8, world: *ecs.World, frames: u32) void {
+            if (state.light) |ent| {
                 const t = @as(f32, @floatFromInt(frames)) * 0.05;
                 world.get(tr.Transform3D, ent).?.pos = Vec3.v(3.0 * @cos(t), 1.2, -3.0 + 2.0 * @sin(t));
             }

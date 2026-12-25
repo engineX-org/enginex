@@ -52,14 +52,14 @@ pub const DataSet = struct {
     /// asset folder (`fileio.assetRoot`) for files the game reads with `fileio.readAsset`.
     root: Root = .source,
     size: u32,
-    ctx: *anyopaque,
-    getFn: *const fn (ctx: *anyopaque, path: []const u8, diag: *Diag) Error![]u8,
-    reloadFn: *const fn (ctx: *anyopaque, path: []const u8, diag: *Diag) Error!void,
-    textFn: *const fn (ctx: *anyopaque, path: []const u8, w: *Writer) Error!void,
-    dirtyFn: *const fn (ctx: *anyopaque, path: []const u8) bool,
-    setDirtyFn: *const fn (ctx: *anyopaque, path: []const u8, dirty: bool) void,
+    ctx: ?*anyopaque,
+    getFn: *const fn (ctx: ?*anyopaque, path: []const u8, diag: *Diag) Error![]u8,
+    reloadFn: *const fn (ctx: ?*anyopaque, path: []const u8, diag: *Diag) Error!void,
+    textFn: *const fn (ctx: ?*anyopaque, path: []const u8, w: *Writer) Error!void,
+    dirtyFn: *const fn (ctx: ?*anyopaque, path: []const u8) bool,
+    setDirtyFn: *const fn (ctx: ?*anyopaque, path: []const u8, dirty: bool) void,
     eqlFn: *const fn (a: []const u8, b: []const u8) bool,
-    paths: *const fn (ctx: *anyopaque, gpa: Allocator, out: *std.ArrayList([]const u8)) Error!void,
+    paths: *const fn (ctx: ?*anyopaque, gpa: Allocator, out: *std.ArrayList([]const u8)) Error!void,
 
     /// True when `path` is a file of this kind.
     pub fn owns(s: DataSet, path: []const u8) bool {
@@ -239,30 +239,30 @@ pub fn Store(comptime T: type) type {
         /// The store as a `DataSet` called `name` for files ending in `ext`.
         pub fn dataSet(s: *Self, comptime name: []const u8, comptime ext: []const u8) DataSet {
             const Thunks = struct {
-                fn cast(ctx: *anyopaque) *Self {
-                    return @ptrCast(@alignCast(ctx));
+                fn cast(ctx: ?*anyopaque) *Self {
+                    return @ptrCast(@alignCast(ctx.?));
                 }
-                fn get(ctx: *anyopaque, path: []const u8, diag: *Diag) Error![]u8 {
+                fn get(ctx: ?*anyopaque, path: []const u8, diag: *Diag) Error![]u8 {
                     const v = try cast(ctx).get(path, diag);
                     return std.mem.asBytes(v);
                 }
-                fn reload(ctx: *anyopaque, path: []const u8, diag: *Diag) Error!void {
+                fn reload(ctx: ?*anyopaque, path: []const u8, diag: *Diag) Error!void {
                     return cast(ctx).reload(path, diag);
                 }
-                fn text(ctx: *anyopaque, path: []const u8, w: *Writer) Error!void {
+                fn text(ctx: ?*anyopaque, path: []const u8, w: *Writer) Error!void {
                     const v = cast(ctx).find(path) orelse return error.FileNotFound;
                     return writeText(w, v);
                 }
-                fn dirty(ctx: *anyopaque, path: []const u8) bool {
+                fn dirty(ctx: ?*anyopaque, path: []const u8) bool {
                     return cast(ctx).isDirty(path);
                 }
-                fn setDirty(ctx: *anyopaque, path: []const u8, d: bool) void {
+                fn setDirty(ctx: ?*anyopaque, path: []const u8, d: bool) void {
                     cast(ctx).setDirty(path, d);
                 }
                 fn eql(a: []const u8, b: []const u8) bool {
                     return reflect.eql(T, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)));
                 }
-                fn paths(ctx: *anyopaque, gpa: Allocator, out: *std.ArrayList([]const u8)) Error!void {
+                fn paths(ctx: ?*anyopaque, gpa: Allocator, out: *std.ArrayList([]const u8)) Error!void {
                     var it = cast(ctx).items.keyIterator();
                     while (it.next()) |k| try out.append(gpa, k.*);
                 }

@@ -40,16 +40,6 @@ const n_shots = std.enums.values(Shot).len;
 pub const series_n = 32;
 const dyaw: f32 = 0.002;
 
-fn seriesPng(on: bool, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [2][series_n][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[@intFromBool(on)][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "ssao_move_{s}_{d}.png", .{ if (on) "on" else "off", i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
 /// A box of world space, sampled on a grid of cell centres. An axis with equal ends is a plane.
 const Patch = struct {
     x: [2]f32,
@@ -171,13 +161,13 @@ pub const Check = struct {
         // The moving camera: one picture per frame, the camera turned a little more each time.
         if (k >= T.m_on and k < T.m_on + series_n) {
             const i = k - T.m_on;
-            gfx.requestScreenshot(seriesPng(true, i));
+            gfx.requestScreenshot(Check.seriesPng(true, i));
             setYaw(world, dyaw * @as(f32, @floatFromInt(i + 1)));
         }
         if (k >= T.m_off_set and k < T.m_off) setYaw(world, 0);
         if (k >= T.m_off and k < T.m_off + series_n) {
             const i = k - T.m_off;
-            gfx.requestScreenshot(seriesPng(false, i));
+            gfx.requestScreenshot(Check.seriesPng(false, i));
             setYaw(world, dyaw * @as(f32, @floatFromInt(i + 1)));
         }
         return null;
@@ -262,6 +252,11 @@ pub const Check = struct {
     fn unreadable(self: *Check) u8 {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build)", .{});
         return 1;
+    }
+
+    fn seriesPng(on: bool, i: usize) [:0]const u8 {
+        const names = comptime common.shotGrid(series_n, dir ++ "ssao_move_{s}_{d}.png", .{ .{"off"}, .{"on"} });
+        return names[@intFromBool(on)][i];
     }
 };
 
@@ -356,7 +351,7 @@ const Blocks = struct {
 };
 
 fn blocksAt(on: bool, i: usize) ?Blocks {
-    const img = gfx.readImageFile(seriesPng(on, i)) orelse return null;
+    const img = gfx.readImageFile(Check.seriesPng(on, i)) orelse return null;
     defer img.deinit();
     return Blocks.of(img);
 }

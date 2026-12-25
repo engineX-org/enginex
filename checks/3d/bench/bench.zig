@@ -17,6 +17,7 @@ pub fn environment(world: *ecs.World) ?*render3d.Environment {
 pub fn Staged(comptime stage: e.gfx.Stage, comptime H: type) type {
     return struct {
         run: []const u8 = "",
+        state: if (@hasDecl(H, "State")) H.State else void = if (@hasDecl(H, "State")) .{} else {},
 
         pub fn start(self: *@This(), run: []const u8, _: ?[]const u8) void {
             self.run = run;
@@ -28,9 +29,9 @@ pub fn Staged(comptime stage: e.gfx.Stage, comptime H: type) type {
                     e.log.err("checks3d: {s} cannot be switched off: {s}\n", .{ @tagName(stage), @errorName(err) });
                     return 1;
                 };
-                if (@hasDecl(H, "tune")) H.tune(self.run, world);
+                if (@hasDecl(H, "tune")) if (@hasDecl(H, "State")) H.tune(&self.state, self.run, world) else H.tune(self.run, world);
             }
-            if (@hasDecl(H, "frame")) H.frame(self.run, world, frames);
+            if (@hasDecl(H, "frame")) if (@hasDecl(H, "State")) H.frame(&self.state, self.run, world, frames) else H.frame(self.run, world, frames);
             return null;
         }
     };

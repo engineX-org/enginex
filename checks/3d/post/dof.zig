@@ -126,7 +126,7 @@ fn seriesBlocks(s: usize, a: std.mem.Allocator) ?[][]f32 {
         a.free(out);
     }
     for (0..series_n) |i| {
-        const img = gfx.readImageFile(seriesPng(s, i)) orelse return null;
+        const img = gfx.readImageFile(Check.seriesPng(s, i)) orelse return null;
         defer img.deinit();
         const bw = img.w / 16;
         const bh = img.h / 16;
@@ -165,26 +165,6 @@ fn diffSecond(on: usize, off: usize) ?f32 {
     return worst;
 }
 
-fn seriesPng(which: usize, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [n_series][series_len][96:0]u8 = undefined;
-    };
-    const buf = &S.bufs[which][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "dof_s{d}_{d}.png", .{ which, i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
-fn shotPng(i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [n_shots + 4][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[i];
-    const text = std.fmt.bufPrint(buf, dir ++ "dof_shot_{d}.png", .{i}) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
 pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
@@ -221,7 +201,7 @@ pub const Check = struct {
                 setDof(world, shots[i].dof);
                 _ = gfx.setPassEnabled("dof", shots[i].stage);
             }
-            if (ph == 6) gfx.requestScreenshot(shotPng(i));
+            if (ph == 6) gfx.requestScreenshot(Check.shotPng(i));
         }
         if (k == t_prepass) {
             for (occlusion) |n| common.setPass(n, false);
@@ -233,9 +213,9 @@ pub const Check = struct {
             place(world, "focus", Vec3.v(0, 0.8, 0));
             if (gfx.passEnabled("ssao_depth") != true) self.fail("the depth prepass stopped while the dof stage reads it", .{});
         }
-        if (k == t_prepass + 4 + 6) gfx.requestScreenshot(shotPng(n_shots + 2));
+        if (k == t_prepass + 4 + 6) gfx.requestScreenshot(Check.shotPng(n_shots + 2));
         if (k == t_prepass + 4 + gap) _ = gfx.setPassEnabled("ssao_depth", true);
-        if (k == t_prepass + 4 + gap + 6) gfx.requestScreenshot(shotPng(n_shots + 3));
+        if (k == t_prepass + 4 + gap + 6) gfx.requestScreenshot(Check.shotPng(n_shots + 3));
         if (k == t_prepass + 4 + gap + 8) for (occlusion) |n| common.setPass(n, true);
         // The series.
         inline for (0..n_series) |s| {
@@ -265,7 +245,7 @@ pub const Check = struct {
             gfx.addToGraph(.render_scale) catch |err| self.fail("addToGraph(.render_scale): {s}", .{@errorName(err)});
             gfx.setUpscaler(.{ .render_scale = 0.5 }) catch |err| self.fail("setUpscaler(render_scale 0.5): {s}", .{@errorName(err)});
         }
-        if (k == t_scale + gap + 6) gfx.requestScreenshot(shotPng(n_shots));
+        if (k == t_scale + gap + 6) gfx.requestScreenshot(Check.shotPng(n_shots));
         if (k == t_fsr2) {
             gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
             gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
@@ -273,7 +253,7 @@ pub const Check = struct {
         if (k == t_fsr2 + 40) {
             if (orderProblem("fsr2")) |why| self.fail("{s}", .{why}) else log.debug("checks3d: dof check: order: after addToGraph(.fsr2) FSR2 comes before the dof stage, which reads what it wrote\n", .{});
         }
-        if (k == t_fsr2 + 42) gfx.requestScreenshot(shotPng(n_shots + 1));
+        if (k == t_fsr2 + 42) gfx.requestScreenshot(Check.shotPng(n_shots + 1));
         if (k == t_end) return self.evaluate();
         return null;
     }
@@ -290,7 +270,7 @@ pub const Check = struct {
                 if (s != @backingInt(Series.plain_off) and s != @backingInt(Series.taa_off)) setFar(world, far_start - far_step * f);
             }
         }
-        if (i >= 2 and i - 2 < series_n) gfx.requestScreenshot(seriesPng(s, i - 2));
+        if (i >= 2 and i - 2 < series_n) gfx.requestScreenshot(Check.seriesPng(s, i - 2));
         if (i == series_len - 1) {
             place(world, "focus", Vec3.v(0, 0.8, 0));
             place(world, "firefly", fire_at);
@@ -310,7 +290,7 @@ pub const Check = struct {
         var got: usize = 0;
         defer for (imgs[0..got]) |im| im.deinit();
         for (0..n_shots + 4) |i| {
-            imgs[i] = gfx.readImageFile(shotPng(i)) orelse return self.unreadable();
+            imgs[i] = gfx.readImageFile(Check.shotPng(i)) orelse return self.unreadable();
             got += 1;
         }
 
@@ -411,7 +391,7 @@ pub const Check = struct {
         var got: usize = 0;
         defer for (imgs[0..got]) |im| im.deinit();
         for (0..series_n) |i| {
-            imgs[i] = gfx.readImageFile(seriesPng(s, i)) orelse return null;
+            imgs[i] = gfx.readImageFile(Check.seriesPng(s, i)) orelse return null;
             got += 1;
         }
         var r = SeriesStats{ .step = 0, .second = 0, .peak_min = 1e9, .peak_max = 0, .energy_min = 1e9, .energy_max = 0 };
@@ -435,6 +415,16 @@ pub const Check = struct {
     fn unreadable(self: *Check) u8 {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build)", .{});
         return 1;
+    }
+
+    fn seriesPng(which: usize, i: usize) [:0]const u8 {
+        const names = comptime common.shotRows(n_series, series_len, dir ++ "dof_s{d}_{d}.png");
+        return names[which][i];
+    }
+
+    fn shotPng(i: usize) [:0]const u8 {
+        const names = comptime common.shotNames(n_shots + 4, dir ++ "dof_shot_{d}.png", .{});
+        return names[i];
     }
 };
 
@@ -508,22 +498,20 @@ fn orderProblem(temporal: []const u8) ?[]const u8 {
 
 /// The HDR value a shot level stands for: the sRGB transfer function and the tonemap's curve undone (exposure 1).
 fn hdrOf(level: u8) f32 {
-    const S = struct {
-        var table: [256]f32 = undefined;
-        var done = false;
-    };
-    if (!S.done) {
+    const table = comptime blk: {
+        @setEvalBranchQuota(100_000);
+        var t: [256]f32 = undefined;
         for (0..256) |l| {
             const c: f32 = @as(f32, @floatFromInt(l)) / 255.0;
             const lin: f32 = if (c <= 0.04045) c / 12.92 else std.math.pow(f32, (c + 0.055) / 1.055, 2.4);
             const qa = 2.51 - 2.43 * lin;
             const qb = 0.03 - 0.59 * lin;
             const qc = -0.14 * lin;
-            S.table[l] = (-qb + @sqrt(@max(qb * qb - 4 * qa * qc, 0))) / (2 * qa);
+            t[l] = (-qb + @sqrt(@max(qb * qb - 4 * qa * qc, 0))) / (2 * qa);
         }
-        S.done = true;
-    }
-    return S.table[level];
+        break :blk t;
+    };
+    return table[level];
 }
 
 fn at(img: gfx.Rgba, x: i32, y: i32) f32 {

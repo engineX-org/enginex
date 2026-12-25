@@ -159,7 +159,7 @@ pub fn pack(d: Decal, world: Mat4, eye: Vec3, tex_layers: [4]i32) ?Packed {
 
 // ------------------------------------------------------------------------------ the texture array
 
-var gpa = fileio.alloc;
+const gpa = fileio.alloc;
 
 /// Side of a layer, a power of two. A change rebuilds the array.
 pub var layer_size: u32 = 512;
