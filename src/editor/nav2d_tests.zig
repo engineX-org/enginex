@@ -7,9 +7,9 @@ const log = @import("../log.zig");
 const m = @import("../math.zig");
 const nav2d = @import("../nav2d/nav2d.zig");
 const phys = @import("../physics2d/components.zig");
-const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
+const test_scratch = @import("../test_scratch.zig");
 const c = ig.c;
 const console_mod = @import("console.zig");
 const doc_mod = @import("doc.zig");
@@ -25,9 +25,8 @@ const Transform2D = phys.Transform2D;
 const Body2D = phys.Body2D;
 const Layer = enum { world };
 const Collider = phys.Collider2D(Layer);
+const Scratch = test_scratch.Scratch;
 
-const nav_assets = if (profile.has3d) ".zig-cache/editor_test_nav2d" else ".zig-cache/editor_test_nav2d_2d";
-const source_dir = nav_assets ++ "/src";
 const asset = "level.navmesh2d";
 const scene_path = "scenes/n2.scene";
 
@@ -116,14 +115,16 @@ const Harness = struct {
     was_headless: bool,
     old_root_buf: [512]u8 = undefined,
     old_root_len: usize = 0,
+    source_buf: [64]u8 = undefined,
 
-    fn create(text: []const u8) !*Harness {
+    fn create(o: struct { dir: []const u8, text: []const u8 }) !*Harness {
         const h = try alloc.create(Harness);
         errdefer alloc.destroy(h);
+        const source_dir = try std.mem.print(&h.source_buf, "{s}/src", .{o.dir});
         const old_root = fileio.assetRoot();
         @memcpy(h.old_root_buf[0..old_root.len], old_root);
         h.old_root_len = old_root.len;
-        fileio.setAssetRoot(nav_assets);
+        fileio.setAssetRoot(o.dir);
         ig.dpi_override = 1;
         h.was_headless = gfx.headless;
         gfx.headless = true;
@@ -131,7 +132,7 @@ const Harness = struct {
         h.game.source = .{ .files = &.{} };
         h.game.reg = registry();
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.source.source());
-        try h.game.load(text);
+        try h.game.load(o.text);
         h.ed = try alloc.create(state.Editor);
         h.ed.* = .{
             .gpa = alloc,
@@ -213,13 +214,14 @@ const path_marks = 2 + 32;
 test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall or a changed setting marks it stale" {
     const reg = registry();
     if (!debug.compiled) return error.SkipZigTest;
+    var s = try Scratch.init();
+    defer s.deinit();
     var pb: [256]u8 = undefined;
-    const file = try std.mem.printSentinel(&pb, "{s}/{s}", .{ nav_assets, asset }, 0);
-    fileio.makeParentDirs(file);
-    try std.testing.expect(fileio.writeFile(file, "not a mesh"));
-    try std.testing.expect(fileio.writeFile(nav_assets ++ "/" ++ asset ++ ".stamp", "old"));
+    const file = try s.pathOf(&pb, asset);
+    try s.write(asset, "not a mesh");
+    try s.write(asset ++ ".stamp", "old");
 
-    var h = try Harness.create(nav_scene);
+    var h = try Harness.create(.{ .dir = s.path(), .text = nav_scene });
     defer h.deinit();
     const doc = &h.ed.doc;
     var nb: [1024]u8 = undefined;
@@ -330,7 +332,9 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
 }
 
 test "editor: a 2D bake says why it cannot run, and a .navmesh2d is a file kind of the asset folder" {
-    var h = try Harness.create(bare_scene);
+    var s = try Scratch.init();
+    defer s.deinit();
+    var h = try Harness.create(.{ .dir = s.path(), .text = bare_scene });
     defer h.deinit();
     const doc = &h.ed.doc;
     try std.testing.expectError(error.NoNavMesh, navigation.bake(doc, .{}));

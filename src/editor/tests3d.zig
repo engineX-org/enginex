@@ -21,6 +21,7 @@ const scene = @import("../scene/scene.zig");
 const state = @import("state.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
+const test_scratch = @import("../test_scratch.zig");
 const tr = @import("../transform.zig");
 const c = ig.c;
 const cam3 = @import("cam3.zig");
@@ -42,6 +43,7 @@ const viewport = @import("viewport.zig");
 const alloc = std.testing.allocator;
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
+const Scratch = test_scratch.Scratch;
 const ImVec2 = ig.ImVec2;
 
 const Layer = enum { world, trigger };
@@ -172,7 +174,7 @@ const Game3 = struct {
     loaded: scene.LoadResult,
     source: scene.EmbeddedSource = .{ .files = &prefab_files },
     /// For tests that save files and read them back through the game: the files live on disk.
-    disk: scene.DiskSource = .{ .root = source_dir },
+    disk: scene.DiskSource = .{ .root = "" },
     on_disk: bool = false,
     nav: bool = false,
     reg: scene.Registry,
@@ -246,10 +248,9 @@ const Game3 = struct {
     }
 };
 
-const source_dir = ".zig-cache/editor_test3d";
-
 /// The document of the 3D game and the headless Dear ImGui context the Scene view is drawn in.
 const Harness = struct {
+    scratch: Scratch,
     game: *Game3,
     ed: *state.Editor,
     ctx: *c.ImGuiContext,
@@ -260,35 +261,41 @@ const Harness = struct {
     inspector: bool = false,
 
     fn create(text: []const u8) !*Harness {
-        return initWith(text, false, false);
+        return initWith(.{ .text = text });
     }
 
     fn initNav(text: []const u8) !*Harness {
-        return initWith(text, false, true);
+        return initWith(.{ .text = text, .nav = true });
     }
 
     /// The prefab and scene files are written to the source directory first and the game reads them
     /// from there, so what the editor saves is what the next load sees.
     fn initDisk(text: []const u8) !*Harness {
-        for (prefab_files) |pf| try writeDisk(pf.path, pf.bytes);
-        try writeDisk("scenes/t3.scene", text);
-        return initWith(text, true, false);
+        return initWith(.{ .text = text, .disk = true });
     }
 
-    fn initWith(text: []const u8, disk: bool, nav: bool) !*Harness {
+    fn initWith(o: struct { text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{} }) !*Harness {
         const h = try alloc.create(Harness);
         errdefer alloc.destroy(h);
+        h.scratch = try Scratch.init();
+        errdefer h.scratch.deinit();
+        const source_dir = h.scratch.path();
+        if (o.disk) {
+            for (prefab_files) |pf| try h.scratch.write(pf.path, pf.bytes);
+            try h.scratch.write("scenes/t3.scene", o.text);
+        }
+        for (o.files) |f| try h.scratch.write(f.path, f.bytes);
         ig.dpi_override = 1;
         h.was_headless = gfx.headless;
         gfx.headless = true;
         h.game = try alloc.create(Game3);
         h.game.source = .{ .files = &prefab_files };
         h.game.disk = .{ .root = source_dir };
-        h.game.on_disk = disk;
-        h.game.nav = nav;
-        h.game.reg = Game3.registry(nav);
+        h.game.on_disk = o.disk;
+        h.game.nav = o.nav;
+        h.game.reg = Game3.registry(o.nav);
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
-        try h.game.load(text);
+        try h.game.load(o.text);
         h.ed = try alloc.create(state.Editor);
         h.ed.* = .{
             .gpa = alloc,
@@ -323,6 +330,7 @@ const Harness = struct {
         render3d_assets.unloadAll();
         ig.dpi_override = null;
         gfx.headless = h.was_headless;
+        h.scratch.deinit();
         alloc.destroy(h);
     }
 
@@ -715,7 +723,7 @@ test "editor: a moved object is saved and comes back from the file" {
     try h.ed.doc.save();
     // The file the editor wrote holds the change: a game built from it has the box there.
     var pb: [256]u8 = undefined;
-    const path = try std.mem.printSentinel(&pb, "{s}/scenes/t3.scene", .{source_dir}, 0);
+    const path = try h.scratch.pathOf(&pb, "scenes/t3.scene");
     const bytes = fileio.readFile(path) orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(bytes);
     var other = try alloc.create(Game3);
@@ -930,7 +938,9 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/t2.scene", z, .{});
     defer stub.loaded.deinit();
     var ed: state.Editor = .{ .gpa = alloc, .doc = undefined, .opts = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} }, .grid = 16 };
-    ed.doc = doc_mod.Doc.init(alloc, ed.opts.host, .{ .scene_path = "scenes/t2.scene", .source_dir = source_dir });
+    var s = try Scratch.init();
+    defer s.deinit();
+    ed.doc = doc_mod.Doc.init(alloc, ed.opts.host, .{ .scene_path = "scenes/t2.scene", .source_dir = s.path() });
     defer ed.doc.deinit();
     defer ed.items.deinit(alloc);
     try ed.doc.list(&ed.items);
@@ -995,13 +1005,6 @@ fn buildViews(h: *Harness) struct { game_camera: usize, game_context: usize, sce
     return .{ .game_camera = g[0], .game_context = g[1], .scene_camera = render3d_render.cameraDraws(), .scene_context = render3d_render.contextDraws() };
 }
 
-fn writeDisk(path: []const u8, bytes: []const u8) !void {
-    var pb: [256]u8 = undefined;
-    const full = try std.mem.printSentinel(&pb, "{s}/{s}", .{ source_dir, path }, 0);
-    fileio.makeParentDirs(full);
-    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
-}
-
 fn contextBox(h: *Harness) ?tr.GlobalTransform3D {
     const cx = h.ed.doc.context orelse return null;
     var q = cx.world.query(.{ scene.Name, tr.GlobalTransform3D }).chunks();
@@ -1012,10 +1015,10 @@ fn contextBox(h: *Harness) ?tr.GlobalTransform3D {
 }
 
 test "editor: a 3D file instanced by a scene shows that scene dimmed around it, in the Scene view only" {
-    try writeDisk("scenes/t3.scene", ctx_scene_a);
-    try writeDisk("scenes/other.scene", ctx_scene_b);
     var h = try Harness.create(ctx_scene_a);
     defer h.deinit();
+    try h.scratch.write("scenes/t3.scene", ctx_scene_a);
+    try h.scratch.write("scenes/other.scene", ctx_scene_b);
     // The main scene has none; the prefab opens with the scene that instances it.
     try std.testing.expect(h.ed.doc.context == null);
     tabs.request(h.ed, "prefabs/cube.scene");
@@ -1068,10 +1071,10 @@ test "editor: a 3D file instanced by a scene shows that scene dimmed around it, 
 }
 
 test "editor: a click on the context selects nothing, and the chooser switches the scene" {
-    try writeDisk("scenes/t3.scene", ctx_scene_a);
-    try writeDisk("scenes/other.scene", ctx_scene_b);
     var h = try Harness.create(ctx_scene_a);
     defer h.deinit();
+    try h.scratch.write("scenes/t3.scene", ctx_scene_a);
+    try h.scratch.write("scenes/other.scene", ctx_scene_b);
     tabs.request(h.ed, "prefabs/cube.scene");
     h.settle();
     try std.testing.expectEqual(@as(usize, 2), h.ed.doc.contextCandidates(h.ed.doc.active_tab).len);
@@ -1171,13 +1174,13 @@ fn namedPos(h: *Harness, name: []const u8) ?Vec3 {
 }
 
 test "editor: a 3D file used through other files shows the scene that holds it, placed through every level" {
-    try writeDisk("prefabs/nest3_leaf.scene", nest3_leaf);
-    try writeDisk("prefabs/nest3_mid.scene", nest3_mid);
-    try writeDisk("prefabs/nest3_wing.scene", nest3_wing);
-    try writeDisk("scenes/nest3_outer.scene", nest3_outer);
-    try writeDisk("scenes/nest3_near.scene", nest3_near);
-    defer writeDisk("scenes/t3.scene", ctx_scene_a) catch {};
-    const h = try Harness.initDisk(nest3_main);
+    const h = try Harness.initWith(.{ .text = nest3_main, .disk = true, .files = &.{
+        .{ .path = "prefabs/nest3_leaf.scene", .bytes = nest3_leaf },
+        .{ .path = "prefabs/nest3_mid.scene", .bytes = nest3_mid },
+        .{ .path = "prefabs/nest3_wing.scene", .bytes = nest3_wing },
+        .{ .path = "scenes/nest3_outer.scene", .bytes = nest3_outer },
+        .{ .path = "scenes/nest3_near.scene", .bytes = nest3_near },
+    } });
     defer h.deinit();
     tabs.request(h.ed, "prefabs/nest3_leaf.scene");
     h.settle();
@@ -1254,12 +1257,6 @@ test "editor: adding a component in the Inspector survives the game building a n
 }
 
 // ---------------------------------------------------------------------------- issue 069: prefab tabs, 3D reparent
-
-fn readDisk(path: []const u8) ![]u8 {
-    var pb: [256]u8 = undefined;
-    const full = try std.mem.printSentinel(&pb, "{s}/{s}", .{ source_dir, path }, 0);
-    return fileio.readFile(full) orelse error.TestUnexpectedResult;
-}
 
 fn expectHas(hay: []const u8, needle: []const u8) !void {
     if (std.mem.find(u8, hay, needle) == null) {
@@ -1373,7 +1370,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     try std.testing.expect(h.ed.doc.dirty);
 
     try h.ed.doc.save();
-    const file = try readDisk("prefabs/shrine.scene");
+    const file = try h.scratch.read("prefabs/shrine.scene");
     defer fileio.alloc.free(file);
     try expectHas(file, ".entities");
     try expectHas(file, ".local = 1");
@@ -1429,7 +1426,7 @@ test "editor: a prefab tab deletes and reparents nodes; a scene's override on an
     try std.testing.expect(h.ed.doc.dirty);
     try h.ed.doc.save();
 
-    const file = try readDisk("prefabs/rig.scene");
+    const file = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(file);
     try expectLacks(file, "hand");
     try expectLacks(file, ".local = 3");
@@ -1475,7 +1472,7 @@ test "editor: a node added to a prefab does not take the place of one that is go
     // The last node of the file goes; the new ones come after the ids it had.
     try h.ed.doc.deleteEntity(h.sid("lamp"));
     try h.ed.doc.save();
-    const file = try readDisk("prefabs/rig.scene");
+    const file = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(file);
     try expectHas(file, ".local = 5");
     try expectHas(file, ".local = 6");
@@ -1538,7 +1535,7 @@ test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and t
     try h.ed.doc.deleteEntity(h.sid("hand"));
     try h.ed.doc.reparent(h.sid("lamp"), doc_mod.prefab_root_id, .world);
     try h.ed.doc.save();
-    const file = try readDisk("prefabs/holder.scene");
+    const file = try h.scratch.read("prefabs/holder.scene");
     defer fileio.alloc.free(file);
     try expectHas(file, ".removed_children = .{ 3 }");
     try expectHas(file, ".local = 4");
@@ -1546,7 +1543,7 @@ test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and t
     try std.testing.expectEqual(@as(u32, 0), h.sid("hand"));
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(h.sid("lamp")).?).?.eql(h.ed.doc.entity(doc_mod.prefab_root_id).?));
     // The rig file itself did not change.
-    const rig = try readDisk("prefabs/rig.scene");
+    const rig = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(rig);
     try expectHas(rig, ".local = 3");
 }
@@ -1565,7 +1562,7 @@ test "editor: Duplicate in a prefab tab copies a node under the same parent, and
     const copy = h.ed.doc.selected.?;
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(copy).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
     try h.ed.doc.save();
-    const file = try readDisk("prefabs/rig.scene");
+    const file = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(file);
     try expectHas(file, ".name = \"hand copy\"");
     try expectHas(file, ".local = 5");
@@ -1656,7 +1653,7 @@ test "editor: a scene entity dragged under a prefab instance, or one of its node
     try h.ed.doc.save();
 
     // A new world, built from the file as saved.
-    const saved = try readDisk("scenes/t3.scene");
+    const saved = try h.scratch.read("scenes/t3.scene");
     defer fileio.alloc.free(saved);
     h.game.editorReload(saved);
     h.ed.doc.reloads +%= 1;
@@ -1713,7 +1710,7 @@ test "editor: saving a 3D selection as a scene keeps the instance's place and st
     try expectVec(before.pos, t.pos, 1e-6);
     try expectVec(before.scale, t.scale, 1e-6);
     try expectNear(before.rot.y, t.rot.y, 1e-6);
-    const file = try readDisk("prefabs/pivot_group.scene");
+    const file = try h.scratch.read("prefabs/pivot_group.scene");
     defer fileio.alloc.free(file);
     try expectLacks(file, ".pos = .{ 6");
     try expectLacks(file, ".scale = .{ 2");
@@ -1738,7 +1735,7 @@ test "editor: a local id of a deleted node is never given to a new node, so a sc
     // The lamp has the highest id (4). It goes, and the file remembers that 4 was taken.
     try h.ed.doc.deleteEntity(h.sid("lamp"));
     try h.ed.doc.save();
-    const first = try readDisk("prefabs/rig.scene");
+    const first = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(first);
     try expectLacks(first, ".local = 4");
     try expectHas(first, ".next_local = 5");
@@ -1746,7 +1743,7 @@ test "editor: a local id of a deleted node is never given to a new node, so a sc
     h.ed.doc.select(doc_mod.prefab_root_id);
     _ = try h.ed.doc.createEntity("fresh");
     try h.ed.doc.save();
-    const second = try readDisk("prefabs/rig.scene");
+    const second = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(second);
     try expectHas(second, ".local = 5");
     try expectLacks(second, ".local = 4");
@@ -1811,7 +1808,7 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     try std.testing.expect(h.sid("Entity") != 0);
     try h.ed.doc.save();
     try std.testing.expect(!h.ed.doc.dirty);
-    const saved = try readDisk("prefabs/rig.scene");
+    const saved = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(saved);
     try expectHas(saved, ".name = \"Entity\"");
     // A save is no step: the history is what the edits made, and saving again changes nothing.
@@ -1823,7 +1820,7 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     try h.ed.doc.undo();
     try std.testing.expectEqual(@as(u32, 0), h.sid("Entity"));
     try std.testing.expect(h.ed.doc.dirty and h.ed.doc.tabDirty(tab_index));
-    const on_disk = try readDisk("prefabs/rig.scene");
+    const on_disk = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(on_disk);
     try expectHas(on_disk, ".name = \"Entity\"");
     // A scene tab still reads the disk: its instance has the part.
@@ -1846,7 +1843,7 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     try std.testing.expect(h.ed.doc.dirty);
     try h.ed.doc.save();
     try std.testing.expect(!h.ed.doc.dirty);
-    const after = try readDisk("prefabs/rig.scene");
+    const after = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(after);
     try expectLacks(after, "Entity");
     tabs.request(h.ed, "scenes/t3.scene");
@@ -1886,8 +1883,6 @@ const nav_scene =
     \\
 ;
 
-const nav_assets = ".zig-cache/editor_test3d_nav";
-
 fn navNotes(h: *Harness, buf: []u8, bad: *usize) []const u8 {
     return (h).notesOf(nav3d.NavMesh3D, 6, buf, bad);
 }
@@ -1903,13 +1898,15 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     if (!debug.compiled) return error.SkipZigTest;
     var rb: [512]u8 = undefined;
     const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot(nav_assets);
+    var s = try Scratch.init();
+    defer s.deinit();
+    fileio.setAssetRoot(s.path());
     defer fileio.setAssetRoot(old_root);
     var pb: [256]u8 = undefined;
     const file = fileio.assetPath(&pb, "level.navmesh");
-    fileio.makeParentDirs(file);
     try std.testing.expect(fileio.writeFile(file, "not a mesh"));
-    try std.testing.expect(fileio.writeFile(nav_assets ++ "/level.navmesh.stamp", "old"));
+    var sb: [256]u8 = undefined;
+    try std.testing.expect(fileio.writeFile(fileio.assetPath(&sb, "level.navmesh.stamp"), "old"));
 
     var h = try Harness.initNav(nav_scene);
     defer h.deinit();
@@ -2031,10 +2028,14 @@ test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game 
 test "editor: a .navmesh is a known file kind in the asset folder, listed for the picker and not opened for editing" {
     var rb: [512]u8 = undefined;
     const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot(nav_assets);
+    var s = try Scratch.init();
+    defer s.deinit();
+    fileio.setAssetRoot(s.path());
     defer fileio.setAssetRoot(old_root);
-    fileio.makeParentDirs(nav_assets ++ "/sub/x");
-    try std.testing.expect(fileio.writeFile(nav_assets ++ "/sub/cave.navmesh", "x"));
+    var pb: [256]u8 = undefined;
+    const cave = fileio.assetPath(&pb, "sub/cave.navmesh");
+    fileio.makeParentDirs(cave);
+    try std.testing.expect(fileio.writeFile(cave, "x"));
     var h = try Harness.initNav(nav_scene);
     defer h.deinit();
     const set = h.ed.doc.dataSetFor("sub/cave.navmesh").?;
@@ -2057,7 +2058,9 @@ test "editor: a .navmesh is a known file kind in the asset folder, listed for th
 test "editor: the stale note hashes the level once per change of the scene, not once per frame, and once for a whole Play" {
     var rb: [512]u8 = undefined;
     const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot(nav_assets);
+    var s = try Scratch.init();
+    defer s.deinit();
+    fileio.setAssetRoot(s.path());
     defer fileio.setAssetRoot(old_root);
     var h = try Harness.initNav(nav_scene);
     defer h.deinit();
@@ -2178,7 +2181,7 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     try std.testing.expect(moved.pos.sub(jw.pos).length() > 1e-3);
 
     try doc.save();
-    const file = try readDisk("scenes/t3.scene");
+    const file = try h.scratch.read("scenes/t3.scene");
     defer fileio.alloc.free(file);
     try expectHas(file, ".joint = \"Bone2\"");
     try expectLacks(file, "joint = 2");
@@ -2305,7 +2308,7 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     try std.testing.expectEqualStrings(".glb", field.field.hint.exts[0]);
 
     try doc.save();
-    const file = try readDisk("scenes/t3.scene");
+    const file = try h.scratch.read("scenes/t3.scene");
     defer fileio.alloc.free(file);
     try expectHas(file, ".libraries = .{ \"lib_clips.glb\" }");
     var again = try Harness.initDisk(file);
