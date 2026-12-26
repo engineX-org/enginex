@@ -3092,7 +3092,7 @@ hero3d opens in it: `zig build hero3d -- --editor`.
 |---|---|
 | Camera | Right mouse drag looks; while it is held WASD fly, Q and E go down and up, Shift is faster, the wheel changes the speed. Alt and left drag orbit the pivot, middle drag pans, the wheel dollies toward the cursor. The view cube (top right, ImGuizmo) turns the view. The camera is editor state, never saved; the first view frames the whole scene, F or a double click in the Hierarchy frames the selection (eased move), a single click there centres on it |
 | Select | Left click casts a ray: model triangles (the box when a model has more than 400k), colliders without a model by their shape (read through the registry, so any `Collider3D` layer enum works), lights, cameras and empty entities by their icon. Clicking the same spot again cycles through the hits. The Hierarchy follows |
-| Gizmo | W move, E rotate, R scale (toolbar buttons show the mode), X or the toolbar switches global and local axes. Ctrl (Cmd) snaps: 0.5 m, 15 degrees, 0.1 (`view3d.snap_*`). The gizmo's matrix is converted into the entity's local `Transform3D` through its parent (`GlobalTransform3D.relativeTo`), only the part the mode changes. A drag is one undo step. Nothing can be edited while the game runs |
+| Gizmo | W move, E rotate, R scale (toolbar buttons show the mode), X or the toolbar switches global and local axes. Ctrl (Cmd) snaps: 0.5 m, 15 degrees, 0.1 (`View3d.snap_*`). The gizmo's matrix is converted into the entity's local `Transform3D` through its parent (`GlobalTransform3D.relativeTo`), only the part the mode changes. A drag is one undo step. Nothing can be edited while the game runs |
 | Overlays | An XZ grid that fades with distance (Grid), light icons with the sun's direction, a point light's range and a spot light's cones, camera frusta, fog volume and decal boxes, collider wireframes (Outlines), the selection's box, the hovered object. All are ImGui lines projected from 3D and clipped at the camera plane |
 | Assets | Dragging a scene file from Assets into the view puts it on the surface under the cursor, else on y = 0 |
 
@@ -3414,9 +3414,10 @@ through
   says otherwise, so two runs offscreen save the same bytes.
 - Tabs. A panel never opens, switches or closes a tab while it draws: the change
   rebuilds the world and
-  the entity list the panel is walking. `tabs.request(ed, path)` and
-  `tabs.requestNew(ed)` queue it, and
-  `tabs.applyRequests` runs it at the start of the next frame, next to the tab
+  the entity list the panel is walking. `ed.tabs.request(ed, path)` and
+  `ed.tabs.requestNew()` queue it, and
+  `ed.tabs.applyRequests(ed)` runs it at the start of the next frame, next to
+  the tab
   bar's own requests.
 - Inspector widgets. Every widget has an ID of its own (a struct, union payload,
   array element or

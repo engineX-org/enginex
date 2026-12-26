@@ -17,8 +17,8 @@ const anim_validate = @import("anim_validate.zig");
 const AnimEditor = @import("AnimEditor.zig");
 const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
+const FieldRows = @import("FieldRows.zig");
 const host_mod = @import("host.zig");
-const inspector = @import("inspector.zig");
 
 const alloc = std.testing.allocator;
 const expect = std.testing.expect;
@@ -955,10 +955,10 @@ test "editor: the Inspector knows the rig and clip files of a Skeleton2D and the
     r.doc.opts.source_dir = skel2d_assets;
     const rig_ext: scene.Hint = .{ .exts = &.{".skel2d"} };
     const clips_ext: scene.Hint = .{ .exts = &.{".clips2d"} };
-    try expectEqual(inspector.DataNote.ok, inspector.dataNote(&r.doc, &rig_ext, "rig/hero.skel2d", assetsExist));
-    try expectEqual(inspector.DataNote.ok, inspector.dataNote(&r.doc, &clips_ext, "rig/hero.clips2d", assetsExist));
-    try expectEqual(inspector.DataNote.wrong_ext, inspector.dataNote(&r.doc, &rig_ext, "rig/hero.clips2d", assetsExist));
-    try expectEqual(inspector.DataNote.wrong_ext, inspector.dataNote(&r.doc, &clips_ext, "rig/hero.png", assetsExist));
+    try expectEqual(FieldRows.DataNote.ok, FieldRows.dataNote(&r.doc, &rig_ext, "rig/hero.skel2d", assetsExist));
+    try expectEqual(FieldRows.DataNote.ok, FieldRows.dataNote(&r.doc, &clips_ext, "rig/hero.clips2d", assetsExist));
+    try expectEqual(FieldRows.DataNote.wrong_ext, FieldRows.dataNote(&r.doc, &rig_ext, "rig/hero.clips2d", assetsExist));
+    try expectEqual(FieldRows.DataNote.wrong_ext, FieldRows.dataNote(&r.doc, &clips_ext, "rig/hero.png", assetsExist));
 
     var listed: std.ArrayList([]u8) = .empty;
     defer {

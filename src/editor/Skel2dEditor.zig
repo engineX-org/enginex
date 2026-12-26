@@ -27,8 +27,8 @@ const transform = @import("../transform.zig");
 const c = ig.c;
 const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
+const Editor = @import("Editor.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
-const state = @import("state.zig");
 const widgets = @import("widgets.zig");
 
 const Allocator = std.mem.Allocator;
@@ -337,7 +337,7 @@ fn previewed(ui: *Ui) ?*const skel2d.CompiledClip {
     return set.find(ui.previewClip());
 }
 
-pub fn draw(ui: *Ui, ed: *state.Editor) void {
+pub fn draw(ui: *Ui, ed: *Editor) void {
     if (ed.doc.world().resource(skel2d.Assets) == null) return;
     if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
     if (!c.igBegin("Skeleton 2D", null, c.ImGuiWindowFlags_NoFocusOnAppearing)) {
@@ -841,10 +841,10 @@ fn panelOpen(ui: *const Ui) bool {
     return c.igGetCurrentContext() != null and c.igGetFrameCount() - ui.seen_frame <= 1;
 }
 
-pub fn overlay(ui: *Ui, ed: *state.Editor) void {
+pub fn overlay(ui: *Ui, ed: *Editor) void {
     if (comptime !debug.compiled) return;
     if (!ui.panelOpen()) return;
-    ui.overlayFor(&ed.doc, ed.cam.zoom);
+    ui.overlayFor(&ed.doc, ed.viewport.cam.zoom);
 }
 
 /// Appends the overlay of the selected entity's rig to the debug list of the edited world, for a Scene

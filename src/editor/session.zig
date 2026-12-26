@@ -17,18 +17,15 @@
 const app = @import("../app.zig");
 const cam3 = @import("cam3.zig");
 const doc_mod = @import("doc.zig");
+const Editor = @import("Editor.zig");
 const focus = @import("focus.zig");
 const gfx = @import("../gfx.zig");
 const GraphPanel = @import("GraphPanel.zig");
 const ig = @import("ig.zig");
 const m = @import("../math.zig");
-const navigation = @import("navigation.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
 const scene = @import("../scene/scene.zig");
-const state = @import("state.zig");
 const std = @import("std");
-const tabs = @import("tabs.zig");
-const viewport = @import("viewport.zig");
 
 pub const Hook = struct {
     ctx: ?*anyopaque = null,
@@ -36,7 +33,7 @@ pub const Hook = struct {
 };
 
 pub const Session = struct {
-    ed: *state.Editor,
+    ed: *Editor,
 
     pub const View = enum(u1) { game = 0, scene = 1 };
 
@@ -71,32 +68,32 @@ pub const Session = struct {
     /// Selects `sid`, scrolls the Hierarchy to it and brings it to the middle of the Scene view.
     pub fn selectAndFrame(s: Session, sid: u32) void {
         s.ed.doc.select(sid);
-        s.ed.scroll_hierarchy_to = sid;
-        viewport.frameSelected(s.ed);
-        focus.finish(&s.ed.cam, &s.ed.cam_move);
+        s.ed.hierarchy.scroll_to = sid;
+        s.ed.viewport.frameSelected(s.ed);
+        focus.finish(&s.ed.viewport.cam, &s.ed.viewport.cam_move);
     }
 
     /// Centres the Scene view on `sid` at once, with `zoom` when given.
     pub fn centerOn(s: Session, sid: u32, zoom: ?f32) void {
-        if (zoom) |z| s.ed.cam.zoom = z;
-        viewport.focusEntity(.{ .ed = s.ed, .sid = sid, .fit = false });
-        focus.finish(&s.ed.cam, &s.ed.cam_move);
+        if (zoom) |z| s.ed.viewport.cam.zoom = z;
+        s.ed.viewport.focusEntity(.{ .ed = s.ed, .sid = sid, .fit = false });
+        focus.finish(&s.ed.viewport.cam, &s.ed.viewport.cam_move);
     }
 
     /// The Inspector scrolls to the component of this name on the next frame.
     pub fn scrollInspectorTo(s: Session, component: []const u8) void {
-        const n = @min(component.len, s.ed.inspector_scroll_to.len - 1);
-        @memcpy(s.ed.inspector_scroll_to[0..n], component[0..n]);
-        s.ed.inspector_scroll_to[n] = 0;
+        const n = @min(component.len, s.ed.inspector.scroll_to.len - 1);
+        @memcpy(s.ed.inspector.scroll_to[0..n], component[0..n]);
+        s.ed.inspector.scroll_to[n] = 0;
     }
 
     /// Opens a scene or prefab file in a tab, or switches to it when it is open.
     pub fn openTab(s: Session, path: []const u8) void {
-        tabs.open(s.ed, path);
+        s.ed.tabs.open(s.ed, path);
     }
 
     pub fn switchTab(s: Session, index: usize) void {
-        tabs.switchTo(s.ed, index);
+        s.ed.tabs.switchTo(s.ed, index);
     }
 
     pub fn setContext(s: Session, o: struct { on: bool }) void {
@@ -110,12 +107,12 @@ pub const Session = struct {
 
     /// Opens the right-click menu of the Hierarchy row of `sid`, with its Open scene submenu open or not.
     pub fn openRowMenu(s: Session, o: struct { sid: u32, submenu: bool }) void {
-        s.ed.script_menu = o.sid;
-        s.ed.script_submenu = o.submenu;
+        s.ed.hierarchy.script_menu = o.sid;
+        s.ed.hierarchy.script_submenu = o.submenu;
     }
 
     pub fn closeRowMenu(s: Session) void {
-        s.ed.script_close_menu = true;
+        s.ed.hierarchy.script_close_menu = true;
     }
 
     /// The Render Graph panel floats over the editor (so it can be photographed) until `hideGraphPanel`.
@@ -140,7 +137,7 @@ pub const Session = struct {
 
     /// Where the Scene view drew its picture last frame, in window pixels (x, y, w, h), or null when it is not shown.
     pub fn sceneViewRect(s: Session) ?[4]f32 {
-        const p = s.ed.scene;
+        const p = s.ed.viewport.scene;
         if (!p.visible) return null;
         const k = s.ed.dpi();
         return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
@@ -149,32 +146,32 @@ pub const Session = struct {
     /// Where the 2D Scene view draws the world point `at`, in window pixels like `sceneViewRect`. The
     /// point may lie outside the view. Null when the view is not shown.
     pub fn sceneViewPoint(s: Session, at: m.Vec2) ?[2]f32 {
-        const p = s.ed.scene;
+        const p = s.ed.viewport.scene;
         if (!p.visible) return null;
         const k = s.ed.dpi();
-        const q = p.toScreen(s.ed.cam, at);
+        const q = p.toScreen(s.ed.viewport.cam, at);
         return .{ q.x * k, q.y * k };
     }
 
     pub fn gameViewRect(s: Session) ?[4]f32 {
-        const p = s.ed.game;
+        const p = s.ed.viewport.game;
         if (!p.visible) return null;
         const k = s.ed.dpi();
         return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
     }
 
     pub fn setCamera3(s: Session, cam: cam3.Cam) void {
-        s.ed.cam3_move.finish(&s.ed.cam3);
-        s.ed.cam3 = cam;
+        s.ed.view3d.cam_move.finish(&s.ed.view3d.cam);
+        s.ed.view3d.cam = cam;
     }
 
     /// With `out_dir` the file and its stamp go to `<out_dir>/<asset>` and the asset folder is not written.
     pub fn bakeNavigation(s: Session, out_dir: ?[]const u8) void {
-        navigation.bakeAndReport(s.ed, .{ .out_dir = out_dir });
+        s.ed.navigation.bakeAndReport(s.ed, .{ .out_dir = out_dir });
     }
 
     pub fn showNavigation(s: Session, o: struct { on: bool }) void {
-        s.ed.show_nav = o.on;
+        s.ed.navigation.show = o.on;
     }
 
     pub fn showSceneOverlays(s: Session, o: struct { on: bool }) void {

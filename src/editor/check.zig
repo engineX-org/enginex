@@ -19,10 +19,8 @@ const scene3 = @import("scene3.zig");
 const skel2d = @import("../skel2d.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
 const Skel2dEditor = @import("Skel2dEditor.zig");
-const state = @import("state.zig");
 const std = @import("std");
 const transform = @import("../transform.zig");
-const view3d = @import("view3d.zig");
 
 const no_value: void = {};
 const BonemapEditor = if (profile.has3d) @import("BonemapEditor.zig") else struct {};
@@ -32,7 +30,7 @@ const render3d_anim = if (profile.has3d) @import("../render3d/anim.zig") else st
 const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
 const attach = if (profile.has3d) @import("../render3d/attach.zig") else struct {};
 
-const Editor = state.Editor;
+const Editor = @import("Editor.zig");
 
 const env_name: [:0]const u8 = "ENGINEX_EDITOR_CHECK";
 const shot_dir = fileio.generated_dir ++ "/editor-check";
@@ -208,8 +206,8 @@ fn wholeWindow(img: gfx.Rgba, k: f32) ?void {
 }
 
 fn ready(e: *Editor) void {
-    if (!e.scene.visible or gfx.viewImage(1) == null or e.items.items.len == 0) return;
-    if (profile.has3d and scene3.modelsPending(e)) return;
+    if (!e.viewport.scene.visible or gfx.viewImage(1) == null or e.items.items.len == 0) return;
+    if (profile.has3d and scene3.modelsPending(&e.doc, e.items.items)) return;
     const path = e.doc.sourcePath(&scene_file, e.opts.scene_path) catch return fail("the scene path is too long", .{});
     scene_len = path.len;
     debug.line_width = overlay_line_width;
@@ -235,7 +233,7 @@ fn projectFiles(e: *Editor) ?void {
         return null;
     }
     var listed = false;
-    for (e.assets.items) |rel| {
+    for (e.assets.scenes.items) |rel| {
         listed = listed or std.mem.eql(u8, rel, e.opts.scene_path);
         const bytes = e.doc.refs().prefabs.source.read(e.gpa, rel) orelse {
             fail("the Assets panel lists {s}, which the game cannot read", .{rel});
@@ -244,7 +242,7 @@ fn projectFiles(e: *Editor) ?void {
         e.gpa.free(bytes);
     }
     if (!listed) {
-        fail("the Assets panel lists {d} scene files of {s}, and {s} is not one of them", .{ e.assets.items.len, e.opts.source_dir, e.opts.scene_path });
+        fail("the Assets panel lists {d} scene files of {s}, and {s} is not one of them", .{ e.assets.scenes.items.len, e.opts.source_dir, e.opts.scene_path });
         return null;
     }
     const h = gfx.graphHost() orelse {
@@ -326,10 +324,10 @@ fn emptiedPicture(e: *Editor) void {
     defer b.deinit();
     if (a.w != b.w or a.h != b.h) return fail("the pictures differ in size", .{});
     const k = e.dpi();
-    const x0: usize = @intFromFloat(@max(0, e.scene.pos.x * k));
-    const y0: usize = @intFromFloat(@max(0, e.scene.pos.y * k));
-    const x1: usize = @min(a.w, x0 + @as(usize, @intFromFloat(@max(0, e.scene.size.x * k))));
-    const y1: usize = @min(a.h, y0 + @as(usize, @intFromFloat(@max(0, e.scene.size.y * k))));
+    const x0: usize = @intFromFloat(@max(0, e.viewport.scene.pos.x * k));
+    const y0: usize = @intFromFloat(@max(0, e.viewport.scene.pos.y * k));
+    const x1: usize = @min(a.w, x0 + @as(usize, @intFromFloat(@max(0, e.viewport.scene.size.x * k))));
+    const y1: usize = @min(a.h, y0 + @as(usize, @intFromFloat(@max(0, e.viewport.scene.size.y * k))));
     if (x1 <= x0 or y1 <= y0) return fail("the Scene view has no area in the picture", .{});
     var differing: usize = 0;
     for (y0..y1) |y| {
@@ -786,7 +784,7 @@ fn afterModels(then: *const fn (e: *Editor) void) void {
 fn models(e: *Editor) void {
     if (frames < models_since + 2) return;
     if (comptime profile.has3d) {
-        if (scene3.modelsPending(e)) return;
+        if (scene3.modelsPending(&e.doc, e.items.items)) return;
     }
     modelsThen(e);
 }
@@ -856,8 +854,8 @@ fn ikOpen(e: *Editor) void {
     };
     d.setField(isid, "IkRig", "", ik.IkRig{ .constraints = &iconstraints }) catch |err| return fail("cannot set the IkRig: {s}", .{@errorName(err)});
     d.select(null);
-    e.cam3_move.cancel();
-    e.cam3 = .{ .eye = .{ .x = 0.7, .y = 1.3, .z = 3.3 }, .yaw = 0, .pitch = -0.08, .dist = 3.8 };
+    e.view3d.cam_move.cancel();
+    e.view3d.cam = .{ .eye = .{ .x = 0.7, .y = 1.3, .z = 3.3 }, .yaw = 0, .pitch = -0.08, .dist = 3.8 };
     ig.c.igSetWindowFocusStr("Scene");
     iwait = frames;
     phase = .ik_off;
@@ -865,7 +863,7 @@ fn ikOpen(e: *Editor) void {
 
 fn ikOff(e: *Editor) void {
     if (frames < iwait + ik_settle_frames) return;
-    if (!e.scene.visible) return fail("the Scene view is hidden", .{});
+    if (!e.viewport.scene.visible) return fail("the Scene view is hidden", .{});
     gfx.requestScreenshot(shotPath(ik_off_png));
     phase = .ik_off_picture;
 }
@@ -894,8 +892,8 @@ fn ikOn(e: *Editor) void {
         foot_r.pos.add(m3.Vec3.up.scale(ik_ray_up)),
     };
     for (&imarks, points) |*mk, p| {
-        mk.at = view3d.screenPos(e, p) orelse return fail("{s} is behind the camera", .{mk.name});
-        const s = e.scene;
+        mk.at = e.view3d.screenPos(e, p) orelse return fail("{s} is behind the camera", .{mk.name});
+        const s = e.viewport.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return fail("{s} is outside the Scene view", .{mk.name});
     }
     gfx.requestScreenshot(shotPath(ik_on_png));
@@ -1014,8 +1012,8 @@ fn boneOpen(e: *Editor) void {
     const ent = d.entity(bsid) orelse return fail("the character with the bone map is gone", .{});
     const g = transform.computeWorld3D(d.world(), ent) orelse return fail("the character has no transform", .{});
     d.select(null);
-    e.cam3_move.cancel();
-    e.cam3 = .{ .eye = g.pos.add(.{ .x = 0, .y = 1.0, .z = 3.4 }), .yaw = 0, .pitch = -0.04, .dist = 3.4 };
+    e.view3d.cam_move.cancel();
+    e.view3d.cam = .{ .eye = g.pos.add(.{ .x = 0, .y = 1.0, .z = 3.4 }), .yaw = 0, .pitch = -0.04, .dist = 3.4 };
     ig.c.igSetWindowFocusStr("Bone Map");
     bwait = frames;
     phase = .bone_off;
@@ -1024,7 +1022,7 @@ fn boneOpen(e: *Editor) void {
 fn boneOff(e: *Editor) void {
     if (comptime !profile.has3d or !debug.compiled) return finish();
     if (frames < bwait + bone_settle_frames) return;
-    if (!e.scene.visible) return fail("the Scene view is hidden", .{});
+    if (!e.viewport.scene.visible) return fail("the Scene view is hidden", .{});
     if (e.bonemap_editor.shown.draws == 0) return fail("the Bone Map panel is not drawn", .{});
     if (e.bonemap_editor.shown.markers != 0) return fail("the bone map overlay drew {d} markers with nothing selected", .{e.bonemap_editor.shown.markers});
     gfx.requestScreenshot(shotPath(bone_off_png));
@@ -1062,8 +1060,8 @@ fn boneOn(e: *Editor) void {
     if (e.bonemap_editor.shown.markers != e.bonemap_editor.shown.mapped or e.bonemap_editor.shown.mapped == 0) return fail("the overlay drew {d} markers for {d} mapped roles", .{ e.bonemap_editor.shown.markers, e.bonemap_editor.shown.mapped });
     for (&bmarks) |*mk| {
         const p = e.bonemap_editor.jointWorld(d, mk.role) orelse return fail("{s} has no place in the world", .{mk.name});
-        mk.at = view3d.screenPos(e, p) orelse return fail("{s} is behind the camera", .{mk.name});
-        const s = e.scene;
+        mk.at = e.view3d.screenPos(e, p) orelse return fail("{s} is behind the camera", .{mk.name});
+        const s = e.viewport.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return fail("{s} is outside the Scene view", .{mk.name});
     }
     gfx.requestScreenshot(shotPath(bone_on_png));
@@ -1112,7 +1110,7 @@ fn skelOpen(e: *Editor) void {
 
 fn skelOff(e: *Editor) void {
     if (frames < swait + skel_settle_frames) return;
-    if (!e.scene.visible) return fail("the Scene view is hidden", .{});
+    if (!e.viewport.scene.visible) return fail("the Scene view is hidden", .{});
     if (e.skel2d_editor.shown.segments != 0) return fail("the skeleton overlay drew {d} segments with nothing selected", .{e.skel2d_editor.shown.segments});
     gfx.requestScreenshot(shotPath(skel_off_png));
     phase = .skel_off_picture;
@@ -1130,13 +1128,13 @@ fn skelClear(e: *Editor, at: m.Vec2, bones: usize) f32 {
     var clear = std.math.inf(f32);
     for (0..bones) |i| {
         const b = e.skel2d_editor.boneWorld(&e.doc, i) orelse continue;
-        clear = @min(clear, skel2d_edit.distToSegment(at, b[0], b[1]) - Skel2dEditor.joint_points / e.cam.zoom);
+        clear = @min(clear, skel2d_edit.distToSegment(at, b[0], b[1]) - Skel2dEditor.joint_points / e.viewport.cam.zoom);
     }
-    return clear * e.cam.zoom;
+    return clear * e.viewport.cam.zoom;
 }
 
 fn skelInView(e: *Editor, at: ig.ImVec2) bool {
-    const sv = e.scene;
+    const sv = e.viewport.scene;
     return at.x >= sv.pos.x + 8 and at.y >= sv.pos.y + 8 and at.x <= sv.pos.x + sv.size.x - 8 and at.y <= sv.pos.y + sv.size.y - 8;
 }
 
@@ -1171,22 +1169,22 @@ fn skelOn(e: *Editor) void {
     }
     const bone = e.skel2d_editor.bone.?;
     const seg = e.skel2d_editor.boneWorld(d, bone) orelse return fail("the selected bone has no place in the world", .{});
-    smarks[0].at = e.scene.toScreen(e.cam, seg[0].lerp(seg[1], 0.6));
+    smarks[0].at = e.viewport.scene.toScreen(e.viewport.cam, seg[0].lerp(seg[1], 0.6));
     var found = [2]f32{ 0, 0 };
     for (rig.parts, 0..) |part, pi| for (part.vertices, 0..) |v, vi| {
         const w = skel2d_edit.Influences.of(v).weightOf(@intCast(bone));
         const k: usize = if (w == 1) 0 else if (w == 0) 1 else continue;
         const at = e.skel2d_editor.vertexWorld(d, pi, vi) orelse continue;
-        if (!skelInView(e, e.scene.toScreen(e.cam, at))) continue;
+        if (!skelInView(e, e.viewport.scene.toScreen(e.viewport.cam, at))) continue;
         var clear = skelClear(e, at, rig.bones.len);
         for (rig.parts, 0..) |other, oi| for (other.vertices, 0..) |ov, ovi| {
             if (skel2d_edit.Influences.of(ov).weightOf(@intCast(bone)) == w) continue;
             const o = e.skel2d_editor.vertexWorld(d, oi, ovi) orelse continue;
-            clear = @min(clear, o.dist(at) * e.cam.zoom);
+            clear = @min(clear, o.dist(at) * e.viewport.cam.zoom);
         };
         if (clear > found[k]) {
             found[k] = clear;
-            smarks[1 + k].at = e.scene.toScreen(e.cam, at);
+            smarks[1 + k].at = e.viewport.scene.toScreen(e.viewport.cam, at);
         }
     };
     for (found, smarks[1..]) |clear, mk| if (clear < skel_clear_points) return fail("no place for {s} is {d} points clear of the bones and of the other dots", .{ mk.name, skel_clear_points });

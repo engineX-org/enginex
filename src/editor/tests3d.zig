@@ -18,7 +18,6 @@ const render3d_attach = @import("../render3d/attach.zig");
 const render3d_comps = @import("../render3d/components.zig");
 const render3d_render = @import("../render3d/render.zig");
 const scene = @import("../scene/scene.zig");
-const state = @import("state.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
 const test_scratch = @import("../test_scratch.zig");
@@ -26,18 +25,16 @@ const tr = @import("../transform.zig");
 const c = ig.c;
 const cam3 = @import("cam3.zig");
 const context_mod = @import("context.zig");
+const Editor = @import("Editor.zig");
+const FieldRows = @import("FieldRows.zig");
 const gizmo = @import("gizmo.zig");
 const ik_overlay = @import("ik_overlay.zig");
-const inspector = @import("inspector.zig");
 const nav3d = @import("../nav3d/nav3d.zig");
-const navigation = @import("navigation.zig");
-const panels = @import("panels.zig");
+const Navigation = @import("Navigation.zig");
 const render3d_collider = @import("../render3d/collider.zig");
 const scene3 = @import("scene3.zig");
 const steering = @import("../steering/steering.zig");
-const tabs = @import("tabs.zig");
-const view3d = @import("view3d.zig");
-const viewport = @import("viewport.zig");
+const View3d = @import("View3d.zig");
 
 const alloc = std.testing.allocator;
 const Vec3 = m3.Vec3;
@@ -253,7 +250,7 @@ const Harness = struct {
     gpa: std.mem.Allocator,
     scratch: Scratch,
     game: *Game3,
-    ed: *state.Editor,
+    ed: *Editor,
     ctx: *c.ImGuiContext,
     was_headless: bool,
     /// Draw the Hierarchy too, as the editor's frame does.
@@ -293,7 +290,7 @@ const Harness = struct {
         h.game.reg = Game3.registry(o.nav);
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
         try h.game.load(o.text);
-        h.ed = try state.Editor.create(.{ .gpa = alloc, .config = .{
+        h.ed = try Editor.create(.{ .gpa = alloc, .config = .{
             .host = host_mod.Host.from(Game3, h.game),
             .scene_path = "scenes/t3.scene",
             .source_dir = source_dir,
@@ -317,10 +314,10 @@ const Harness = struct {
     fn deinit(h: *Harness) void {
         c.igDestroyContext(h.ctx);
         h.ed.doc.deinit();
-        h.ed.hits3.deinit(alloc);
+        h.ed.view3d.hits.deinit(alloc);
         h.ed.items.deinit(alloc);
-        h.ed.tab_cams.deinit(alloc);
-        h.ed.tab_cams3.deinit(alloc);
+        h.ed.tabs.cams.deinit(alloc);
+        h.ed.tabs.cams3.deinit(alloc);
         h.game.destroy();
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
@@ -335,30 +332,30 @@ const Harness = struct {
     fn frame(h: *Harness) void {
         const ed = h.ed;
         c.igNewFrame();
-        view3d.beginFrame();
+        View3d.beginFrame();
         const w = ed.doc.world();
         if (ed.doc.mode == .edit) {
             tr.ensureGlobals3D(w);
             tr.propagate3D(w);
         }
-        ed.cam3_move.step(&ed.cam3, 1.0 / 60.0);
-        if (!c.igIsAnyItemActive() and ed.drag == null and !ed.gz.active) ed.report("edit", ed.doc.closeEdit());
-        tabs.applyRequests(ed);
+        ed.view3d.cam_move.step(&ed.view3d.cam, 1.0 / 60.0);
+        if (!c.igIsAnyItemActive() and ed.viewport.drag == null and !ed.view3d.gz.active) ed.report("edit", ed.doc.closeEdit());
+        ed.tabs.applyRequests(ed);
         context_mod.attach3D(ed.doc.context);
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
-        ed.is3d = scene3.is3d(ed);
+        ed.is3d = scene3.is3d(&ed.doc, ed.items.items);
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(1000, 700), 0);
-        viewport.sceneView(ed);
+        ed.viewport.sceneView(ed);
         if (h.hierarchy) {
             c.igSetNextWindowPos(ig.v2(0, 0), 0);
             c.igSetNextWindowSize(ig.v2(300, 400), 0);
-            panels.hierarchy(ed);
+            ed.hierarchy.draw(ed);
         }
         if (h.inspector) {
             c.igSetNextWindowPos(ig.v2(600, 0), 0);
             c.igSetNextWindowSize(ig.v2(400, 700), 0);
-            inspector.draw(ed);
+            ed.inspector.draw(ed);
         }
         c.igEndFrame();
     }
@@ -420,19 +417,19 @@ const Harness = struct {
 
     /// Where world point `p` is in the window now.
     fn screen(h: *Harness, p: Vec3) ImVec2 {
-        return view3d.screenPos(h.ed, p).?;
+        return h.ed.view3d.screenPos(h.ed, p).?;
     }
 
     /// Puts the camera where the tests expect it: in front of the cubes, close enough that a cube is
     /// large on the screen.
     fn placeCamera(h: *Harness) void {
-        h.ed.cam3 = .{ .eye = Vec3.v(1.47, 1.83, 4.04), .yaw = 0.35, .pitch = -0.3, .dist = 4.5 };
+        h.ed.view3d.cam = .{ .eye = Vec3.v(1.47, 1.83, 4.04), .yaw = 0.35, .pitch = -0.3, .dist = 4.5 };
         h.settle();
     }
 
     /// The whole scene in view, every object small.
     fn wideCamera(h: *Harness) void {
-        h.ed.cam3 = .{ .eye = Vec3.v(2, 5.3, 13.1), .yaw = 0, .pitch = -0.35, .dist = 14 };
+        h.ed.view3d.cam = .{ .eye = Vec3.v(2, 5.3, 13.1), .yaw = 0, .pitch = -0.35, .dist = 14 };
         h.settle();
     }
 
@@ -457,7 +454,7 @@ const Harness = struct {
         const w = h.ed.doc.world();
         const entry = h.ed.doc.reg.indexOf(T).?;
         var notes: scene.Notes = .{};
-        navigation.sync(h.ed);
+        h.ed.navigation.sync(&h.ed.doc);
         fields_mod.notesOf(&h.ed.doc.reg.entries[entry], w, h.ed.doc.entity(scene_id).?, &notes);
         var n: usize = 0;
         bad.* = 0;
@@ -496,21 +493,21 @@ test "editor: a 3D scene opens in the 3D Scene view, framed whole, and the view 
     var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     try std.testing.expect(h.ed.is3d);
-    try std.testing.expect(h.ed.cam3_placed);
+    try std.testing.expect(h.ed.view3d.cam_placed);
     // Everything that has a position is inside the panel on the first view.
     for (h.ed.items.items) |it| {
         const g = h.world(it.sid);
-        const p = view3d.screenPos(h.ed, g.pos) orelse return error.BehindTheCamera;
-        try std.testing.expect(p.x > h.ed.scene.pos.x and p.x < h.ed.scene.pos.x + h.ed.scene.size.x);
-        try std.testing.expect(p.y > h.ed.scene.pos.y and p.y < h.ed.scene.pos.y + h.ed.scene.size.y);
+        const p = h.ed.view3d.screenPos(h.ed, g.pos) orelse return error.BehindTheCamera;
+        try std.testing.expect(p.x > h.ed.viewport.scene.pos.x and p.x < h.ed.viewport.scene.pos.x + h.ed.viewport.scene.size.x);
+        try std.testing.expect(p.y > h.ed.viewport.scene.pos.y and p.y < h.ed.viewport.scene.pos.y + h.ed.viewport.scene.size.y);
     }
     // The Scene view draws from the editor camera; the camera is no part of the document.
     const req = gfx.viewRequest(1);
     try std.testing.expect(req.view3d != null);
-    try expectVec(h.ed.cam3.eye, req.view3d.?.pos, 1e-6);
+    try expectVec(h.ed.view3d.cam.eye, req.view3d.?.pos, 1e-6);
     const before = try h.ed.doc.sceneBytes();
     defer alloc.free(before);
-    h.ed.cam3.eye = h.ed.cam3.eye.add(Vec3.v(1, 2, 3));
+    h.ed.view3d.cam.eye = h.ed.view3d.cam.eye.add(Vec3.v(1, 2, 3));
     h.settle();
     const after = try h.ed.doc.sceneBytes();
     defer alloc.free(after);
@@ -533,7 +530,7 @@ test "editor: a click picks the model under the cursor, a light, and a collider 
     h.click(h.screen(Vec3.v(-5, 1, -4)));
     try std.testing.expectEqual(@as(?u32, h.sid("zone")), h.ed.doc.selected);
     // Empty sky selects nothing.
-    h.click(.{ .x = h.ed.scene.pos.x + 30, .y = h.ed.scene.pos.y + 30 });
+    h.click(.{ .x = h.ed.viewport.scene.pos.x + 30, .y = h.ed.viewport.scene.pos.y + 30 });
     try std.testing.expectEqual(@as(?u32, null), h.ed.doc.selected);
 }
 
@@ -556,7 +553,7 @@ test "editor: clicking the same spot again cycles through what lies behind it" {
     }
     try std.testing.expect(seen_a);
     // The Hierarchy follows the selection.
-    try std.testing.expectEqual(h.ed.doc.selected, h.ed.scroll_hierarchy_to);
+    try std.testing.expectEqual(h.ed.doc.selected, h.ed.hierarchy.scroll_to);
 }
 
 /// Drags the translate handle of the selection `px` pixels along the screen direction of world `axis`.
@@ -636,7 +633,7 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
     const a = h.sid("box a");
     h.click(h.cubeSpot());
     // Rotate: the ring drag turns the box about one axis; with Ctrl the angle is a multiple of 15 degrees.
-    h.ed.gizmo_op = .rotate;
+    h.ed.view3d.gizmo_op = .rotate;
     h.settle();
     const o = h.screen(h.world(a).pos);
     var grab: ?ImVec2 = null;
@@ -672,7 +669,7 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
     // The angle of the turn: 2 acos(w), in degrees, a multiple of the snap step.
     const deg = std.math.radiansToDegrees(2 * std.math.acos(std.math.clamp(@abs(rot.w), 0, 1)));
     try std.testing.expect(deg > 1);
-    try expectNear(0, @mod(deg + view3d.snap_rotate_deg / 2, view3d.snap_rotate_deg) - view3d.snap_rotate_deg / 2, 0.05);
+    try expectNear(0, @mod(deg + View3d.snap_rotate_deg / 2, View3d.snap_rotate_deg) - View3d.snap_rotate_deg / 2, 0.05);
     // Position and scale did not change.
     try expectVec(Vec3.v(0, 0, 0), h.local(a).pos, 1e-5);
     try expectVec(Vec3.one, h.local(a).scale, 1e-5);
@@ -706,7 +703,7 @@ test "editor: a gizmo drag is refused while the game runs or the document is rea
     }
     try expectVec(before.pos, h.local(a).pos, 0);
     try std.testing.expectEqual(steps, h.ed.doc.undo_stack.items.len);
-    try std.testing.expect(!h.ed.gz.active);
+    try std.testing.expect(!h.ed.view3d.gz.active);
 }
 
 test "editor: a moved object is saved and comes back from the file" {
@@ -752,60 +749,60 @@ test "editor: right mouse flies the camera, Alt and left orbits, the wheel dolli
     var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.placeCamera();
-    const empty = ImVec2{ .x = h.ed.scene.pos.x + 400, .y = h.ed.scene.pos.y + 200 };
+    const empty = ImVec2{ .x = h.ed.viewport.scene.pos.x + 400, .y = h.ed.viewport.scene.pos.y + 200 };
     h.mouseTo(empty);
     // Fly: W moves along the view, the mouse turns it.
-    const eye0 = h.ed.cam3.eye;
-    const fwd0 = h.ed.cam3.forward();
-    const yaw0 = h.ed.cam3.yaw;
+    const eye0 = h.ed.view3d.cam.eye;
+    const fwd0 = h.ed.view3d.cam.forward();
+    const yaw0 = h.ed.view3d.cam.yaw;
     h.button(.{ .b = 1, .down = true });
     h.key(.{ .k = c.ImGuiKey_W, .down = true });
     for (0..30) |_| h.frame();
     h.key(.{ .k = c.ImGuiKey_W, .down = false });
-    try std.testing.expect(h.ed.flying);
-    const moved = h.ed.cam3.eye.sub(eye0);
+    try std.testing.expect(h.ed.view3d.flying);
+    const moved = h.ed.view3d.cam.eye.sub(eye0);
     try std.testing.expect(moved.dot(fwd0) > 1.0);
     c.ImGuiIO_AddMousePosEvent(ig.io(), empty.x + 100, empty.y);
     h.frame();
     h.frame();
-    try std.testing.expect(h.ed.cam3.yaw < yaw0 - 0.1);
+    try std.testing.expect(h.ed.view3d.cam.yaw < yaw0 - 0.1);
     // The wheel while flying changes the speed, not the position.
-    const speed0 = h.ed.cam3.speed;
+    const speed0 = h.ed.view3d.cam.speed;
     c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, 2);
     h.frame();
     h.frame();
-    try std.testing.expect(h.ed.cam3.speed > speed0);
+    try std.testing.expect(h.ed.view3d.cam.speed > speed0);
     h.button(.{ .b = 1, .down = false });
-    try std.testing.expect(!h.ed.flying);
+    try std.testing.expect(!h.ed.view3d.flying);
 
     // Alt and left drag orbit: the pivot stays.
-    const pivot0 = h.ed.cam3.pivot();
+    const pivot0 = h.ed.view3d.cam.pivot();
     h.mouseTo(empty);
     h.key(.{ .k = c.ImGuiMod_Alt, .down = true });
     h.button(.{ .b = 0, .down = true });
     h.dragTo(empty, .{ .x = empty.x + 80, .y = empty.y + 20 }, 6);
     h.button(.{ .b = 0, .down = false });
     h.key(.{ .k = c.ImGuiMod_Alt, .down = false });
-    try expectVec(pivot0, h.ed.cam3.pivot(), 1e-3);
-    try std.testing.expect(h.ed.cam3.eye.sub(eye0).length() > 0.5);
+    try expectVec(pivot0, h.ed.view3d.cam.pivot(), 1e-3);
+    try std.testing.expect(h.ed.view3d.cam.eye.sub(eye0).length() > 0.5);
     // Nothing was selected or moved by the camera drags.
     try std.testing.expectEqual(@as(?u32, null), h.ed.doc.selected);
 
     // The wheel dollies toward the cursor.
-    const d0 = h.ed.cam3.dist;
+    const d0 = h.ed.view3d.cam.dist;
     c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, 3);
     h.frame();
     h.frame();
-    try std.testing.expect(h.ed.cam3.dist < d0);
+    try std.testing.expect(h.ed.view3d.cam.dist < d0);
 
     // A middle drag pans: the view direction stays and the eye slides.
-    const f1 = h.ed.cam3.forward();
-    const e1 = h.ed.cam3.eye;
+    const f1 = h.ed.view3d.cam.forward();
+    const e1 = h.ed.view3d.cam.eye;
     h.button(.{ .b = 2, .down = true });
     h.dragTo(empty, .{ .x = empty.x + 60, .y = empty.y }, 5);
     h.button(.{ .b = 2, .down = false });
-    try expectVec(f1, h.ed.cam3.forward(), 1e-5);
-    try std.testing.expect(h.ed.cam3.eye.sub(e1).length() > 0.05);
+    try expectVec(f1, h.ed.view3d.cam.forward(), 1e-5);
+    try std.testing.expect(h.ed.view3d.cam.eye.sub(e1).length() > 0.05);
     try std.testing.expect(!h.ed.doc.dirty);
 }
 
@@ -815,22 +812,22 @@ test "editor: focus frames the selection with a short eased move" {
     h.placeCamera();
     const b = h.sid("box b");
     h.ed.doc.select(b);
-    viewport.frameSelected(h.ed);
-    try std.testing.expect(h.ed.cam3_move.active());
-    const start = h.ed.cam3.eye;
+    h.ed.viewport.frameSelected(h.ed);
+    try std.testing.expect(h.ed.view3d.cam_move.active());
+    const start = h.ed.view3d.cam.eye;
     h.frame();
-    try std.testing.expect(h.ed.cam3.eye.sub(start).length() > 0);
+    try std.testing.expect(h.ed.view3d.cam.eye.sub(start).length() > 0);
     for (0..20) |_| h.frame();
-    try std.testing.expect(!h.ed.cam3_move.active());
+    try std.testing.expect(!h.ed.view3d.cam_move.active());
     // The box is in the middle of the panel, whole.
     const c0 = h.screen(h.world(b).pos.add(Vec3.v(0, 1, 0)));
-    const mid = ImVec2{ .x = h.ed.scene.pos.x + h.ed.scene.size.x / 2, .y = h.ed.scene.pos.y + h.ed.scene.size.y / 2 };
+    const mid = ImVec2{ .x = h.ed.viewport.scene.pos.x + h.ed.viewport.scene.size.x / 2, .y = h.ed.viewport.scene.pos.y + h.ed.viewport.scene.size.y / 2 };
     try std.testing.expect(@abs(c0.x - mid.x) < 4 and @abs(c0.y - mid.y) < 4);
     // The distance is the same on every try: a second F changes nothing.
-    const e = h.ed.cam3.eye;
-    viewport.frameSelected(h.ed);
+    const e = h.ed.view3d.cam.eye;
+    h.ed.viewport.frameSelected(h.ed);
     for (0..20) |_| h.frame();
-    try expectVec(e, h.ed.cam3.eye, 1e-4);
+    try expectVec(e, h.ed.view3d.cam.eye, 1e-4);
 }
 
 test "editor: a prefab dropped into the 3D view lands where the cursor ray meets the ground" {
@@ -839,13 +836,13 @@ test "editor: a prefab dropped into the 3D view lands where the cursor ray meets
     h.wideCamera();
     // Over the ground, away from every object.
     const p = h.screen(Vec3.v(3, 0, 5));
-    const proj = view3d.Proj.init(h.ed.cam3, h.ed.scene.pos, h.ed.scene.size);
-    const at = view3d.dropPoint(h.ed, proj, p);
+    const proj = View3d.Proj.init(h.ed.view3d.cam, h.ed.viewport.scene.pos, h.ed.viewport.scene.size);
+    const at = h.ed.view3d.dropPoint(h.ed, proj, p);
     try expectVec(Vec3.v(3, 0, 5), at, 5e-3);
     const sid = try h.ed.doc.instantiatePrefab3("prefabs/cube.scene", at);
     try expectVec(at, h.local(sid).pos, 1e-5);
     // Over the top of a cube the drop sits on its surface.
-    const top = view3d.dropPoint(h.ed, proj, h.screen(Vec3.v(0, 1.0, 0.1)));
+    const top = h.ed.view3d.dropPoint(h.ed, proj, h.screen(Vec3.v(0, 1.0, 0.1)));
     try expectNear(1.0, top.y, 0.02);
 }
 
@@ -860,10 +857,10 @@ test "editor: the Game view asks for the same image whatever the Scene view over
         h.settle();
         // Slot 0 is the game view; the editor never gives it a camera of its own.
         c.igNewFrame();
-        view3d.beginFrame();
+        View3d.beginFrame();
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(600, 400), 0);
-        viewport.gameView(h.ed);
+        h.ed.viewport.gameView(h.ed);
         c.igEndFrame();
         const game = gfx.viewRequest(0);
         try std.testing.expect(game.view3d == null);
@@ -934,7 +931,7 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     defer alloc.free(z);
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/t2.scene", z, .{});
     defer stub.loaded.deinit();
-    const ed = try state.Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} } });
+    const ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} } });
     defer ed.destroy();
     var s = try Scratch.init();
     defer s.deinit();
@@ -942,7 +939,7 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     defer ed.doc.deinit();
     defer ed.items.deinit(alloc);
     try ed.doc.list(&ed.items);
-    try std.testing.expect(!scene3.is3d(ed));
+    try std.testing.expect(!scene3.is3d(&ed.doc, ed.items.items));
 }
 
 const inst_scene =
@@ -967,19 +964,19 @@ test "editor: Open scene in a row menu opens the tab after the tree is drawn, wi
     h.settle();
     const n = h.ed.items.items.len;
     try std.testing.expect(n >= 6);
-    tabs.request(h.ed, "prefabs/cube.scene");
+    h.ed.tabs.request(h.ed, "prefabs/cube.scene");
     h.settle();
-    tabs.request(h.ed, "prefabs/lamp.scene");
+    h.ed.tabs.request(h.ed, "prefabs/lamp.scene");
     h.settle();
     try std.testing.expectEqual(@as(usize, 3), h.ed.doc.tabCount());
-    tabs.request(h.ed, "scenes/t3.scene");
+    h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
     try std.testing.expectEqual(@as(usize, 0), h.ed.doc.active_tab);
     try std.testing.expectEqual(n, h.ed.items.items.len);
 
     // The right-click menu of the instance row, Open scene open: the first entry is the lamp file.
-    h.ed.script_menu = 1;
-    h.ed.script_submenu = true;
+    h.ed.hierarchy.script_menu = 1;
+    h.ed.hierarchy.script_submenu = true;
     h.frame();
     h.frame();
     const mp = ig.io().*.MousePos;
@@ -999,7 +996,7 @@ fn buildViews(h: *Harness) struct { game_camera: usize, game_context: usize, sce
     render3d_render.beginFrame(h.game.world, .{}, 1);
     render3d_render.prepareView(0, null);
     const g = .{ render3d_render.cameraDraws(), render3d_render.contextDraws() };
-    render3d_render.prepareView(1, h.ed.cam3.view3d());
+    render3d_render.prepareView(1, h.ed.view3d.cam.view3d());
     return .{ .game_camera = g[0], .game_context = g[1], .scene_camera = render3d_render.cameraDraws(), .scene_context = render3d_render.contextDraws() };
 }
 
@@ -1019,7 +1016,7 @@ test "editor: a 3D file instanced by a scene shows that scene dimmed around it, 
     try h.scratch.write("scenes/other.scene", ctx_scene_b);
     // The main scene has none; the prefab opens with the scene that instances it.
     try std.testing.expect(h.ed.doc.context == null);
-    tabs.request(h.ed, "prefabs/cube.scene");
+    h.ed.tabs.request(h.ed, "prefabs/cube.scene");
     h.settle();
     try std.testing.expect(h.ed.is3d);
     const cx = h.ed.doc.context orelse return error.NoContext;
@@ -1073,16 +1070,16 @@ test "editor: a click on the context selects nothing, and the chooser switches t
     defer h.deinit();
     try h.scratch.write("scenes/t3.scene", ctx_scene_a);
     try h.scratch.write("scenes/other.scene", ctx_scene_b);
-    tabs.request(h.ed, "prefabs/cube.scene");
+    h.ed.tabs.request(h.ed, "prefabs/cube.scene");
     h.settle();
     try std.testing.expectEqual(@as(usize, 2), h.ed.doc.contextCandidates(h.ed.doc.active_tab).len);
-    h.ed.cam3 = .{ .eye = Vec3.v(0, 6, 9), .yaw = 0, .pitch = -0.5, .dist = 11 };
+    h.ed.view3d.cam = .{ .eye = Vec3.v(0, 6, 9), .yaw = 0, .pitch = -0.5, .dist = 11 };
     h.settle();
 
     // The context's box is on screen under the pointer, and a click there picks nothing.
     const at = contextBox(h).?.pos;
     const spot = h.screen(at);
-    try std.testing.expect(spot.x > h.ed.scene.pos.x and spot.x < h.ed.scene.pos.x + h.ed.scene.size.x);
+    try std.testing.expect(spot.x > h.ed.viewport.scene.pos.x and spot.x < h.ed.viewport.scene.pos.x + h.ed.viewport.scene.size.x);
     h.ed.doc.select(h.ed.items.items[0].sid);
     h.click(spot);
     try std.testing.expectEqual(@as(?u32, null), h.ed.doc.selected);
@@ -1180,7 +1177,7 @@ test "editor: a 3D file used through other files shows the scene that holds it, 
         .{ .path = "scenes/nest3_near.scene", .bytes = nest3_near },
     } });
     defer h.deinit();
-    tabs.request(h.ed, "prefabs/nest3_leaf.scene");
+    h.ed.tabs.request(h.ed, "prefabs/nest3_leaf.scene");
     h.settle();
     try std.testing.expect(h.ed.is3d);
 
@@ -1346,7 +1343,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     h.hierarchy = true;
     h.inspector = true;
     h.settle();
-    tabs.request(h.ed, "prefabs/shrine.scene");
+    h.ed.tabs.request(h.ed, "prefabs/shrine.scene");
     h.settle();
     try std.testing.expect(h.ed.doc.isPrefabTab());
     try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
@@ -1384,7 +1381,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     try std.testing.expect(h.game.world.has(scene.PrefabChild, h.ed.doc.entity(h.sid("ankara light")).?));
 
     // The scene that instances it has the light as a child of the shrine, where the file puts it.
-    tabs.request(h.ed, "scenes/t3.scene");
+    h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
     const shrine = h.sid("shrine");
     const lamp = h.sid("ankara light");
@@ -1405,7 +1402,7 @@ test "editor: a prefab tab deletes and reparents nodes; a scene's override on an
     h.settle();
     // The scene's override of the lamp.
     try std.testing.expectEqual(@as(f32, 9), try h.ed.doc.getField(f32, h.sid("lamp"), "PointLight3D", "range"));
-    tabs.request(h.ed, "prefabs/rig.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     try std.testing.expect(h.ed.doc.isPrefabTab());
     try std.testing.expectEqual(@as(usize, 4), h.ed.items.items.len);
@@ -1439,7 +1436,7 @@ test "editor: a prefab tab deletes and reparents nodes; a scene's override on an
     try expectHas(file, ".mesh = \"builtin:cube\"");
 
     // The scene: the hand is gone, the lamp is under the arm, and the override on the lamp still holds.
-    tabs.request(h.ed, "scenes/t3.scene");
+    h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
     try std.testing.expectEqual(@as(u32, 0), h.sid("hand"));
     const lamp = h.sid("lamp");
@@ -1458,7 +1455,7 @@ test "editor: a node added to a prefab does not take the place of one that is go
     var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     h.hierarchy = true;
-    tabs.request(h.ed, "prefabs/rig.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     // Under the arm: a new empty node and an instance of the lamp prefab dropped into the tab.
     h.ed.doc.select(h.sid("arm"));
@@ -1477,7 +1474,7 @@ test "editor: a node added to a prefab does not take the place of one that is go
     try expectHas(file, ".prefab = \"prefabs/lamp.scene\"");
     try expectLacks(file, ".local = 4");
     // The file loads as a prefab: the scene that instances it builds from it.
-    tabs.request(h.ed, "scenes/t3.scene");
+    h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
     try std.testing.expect(h.sid("empty") != 0);
     try std.testing.expectEqual(@as(u32, 0), h.sid("lamp"));
@@ -1491,7 +1488,7 @@ test "editor: a node added to a prefab does not take the place of one that is go
 test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
-    tabs.request(h.ed, "prefabs/rig.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     const root = doc_mod.prefab_root_id;
     // The root: no delete, no copy, no parent.
@@ -1505,14 +1502,14 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     try std.testing.expectEqual(@as(usize, 4), h.ed.items.items.len);
 
     // A variant of a prefab that has children keeps the base's ids, so it takes no new node.
-    tabs.request(h.ed, "prefabs/rig_variant.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig_variant.scene");
     h.settle();
     h.ed.doc.select(doc_mod.prefab_root_id);
     try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity("x"));
     try std.testing.expect(!h.ed.doc.dirty);
 
     // Nodes a nested prefab brought: no new node below them, no copy, nothing moved under them.
-    tabs.request(h.ed, "prefabs/holder.scene");
+    h.ed.tabs.request(h.ed, "prefabs/holder.scene");
     h.settle();
     const arm = h.sid("arm");
     try std.testing.expect(arm != 0);
@@ -1527,7 +1524,7 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
 test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and the file says so" {
     var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
-    tabs.request(h.ed, "prefabs/holder.scene");
+    h.ed.tabs.request(h.ed, "prefabs/holder.scene");
     h.settle();
     // The nested rig's hand goes, and its lamp moves under the holder's own root.
     try h.ed.doc.deleteEntity(h.sid("hand"));
@@ -1550,7 +1547,7 @@ test "editor: Duplicate in a prefab tab copies a node under the same parent, and
     var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     h.hierarchy = true;
-    tabs.request(h.ed, "prefabs/rig.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     h.ed.doc.select(h.sid("hand"));
     h.settle();
@@ -1728,7 +1725,7 @@ fn expectWarning(h: *Harness, needle: []const u8) !void {
 test "editor: a local id of a deleted node is never given to a new node, so a scene's old override does not land on it" {
     var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
-    tabs.request(h.ed, "prefabs/rig.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     // The lamp has the highest id (4). It goes, and the file remembers that 4 was taken.
     try h.ed.doc.deleteEntity(h.sid("lamp"));
@@ -1748,7 +1745,7 @@ test "editor: a local id of a deleted node is never given to a new node, so a sc
 
     // The scene still has an override for node 4 (a light with range 9). It is dropped with a warning
     // and does not touch the new node.
-    tabs.request(h.ed, "scenes/t3.scene");
+    h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
     try expectWarning(h, "has no child 4 any more");
     const fresh = h.sid("fresh");
@@ -1779,11 +1776,11 @@ test "editor: a scene entity under a prefab node that the prefab deleted loads, 
     var h = try Harness.createDisk(text);
     defer h.deinit();
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(6).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
-    tabs.request(h.ed, "prefabs/rig.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     try h.ed.doc.deleteEntity(h.sid("arm"));
     try h.ed.doc.save();
-    tabs.request(h.ed, "scenes/t3.scene");
+    h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
     // It loaded: the entity is there, under the instance root, with its own local transform.
     const a = h.sid("a");
@@ -1798,7 +1795,7 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     h.hierarchy = true;
-    tabs.request(h.ed, "prefabs/rig.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     const tab_index = h.ed.doc.active_tab;
     try expectPoint(h.ed.hierarchy.add_entity);
@@ -1822,10 +1819,10 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     defer fileio.alloc.free(on_disk);
     try expectHas(on_disk, ".name = \"Entity\"");
     // A scene tab still reads the disk: its instance has the part.
-    tabs.request(h.ed, "scenes/t3.scene");
+    h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
     try std.testing.expect(h.sid("Entity") != 0);
-    tabs.request(h.ed, "prefabs/rig.scene");
+    h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     try std.testing.expectEqual(@as(u32, 0), h.sid("Entity"));
     try std.testing.expect(h.ed.doc.tabDirty(h.ed.doc.active_tab));
@@ -1844,7 +1841,7 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     const after = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(after);
     try expectLacks(after, "Entity");
-    tabs.request(h.ed, "scenes/t3.scene");
+    h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
     try std.testing.expectEqual(@as(u32, 0), h.sid("Entity"));
     try std.testing.expect(h.sid("lamp") != 0);
@@ -1918,7 +1915,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
 
     const text_before = try doc.sceneBytes();
     defer alloc.free(text_before);
-    const report = try navigation.bake(doc, .{});
+    const report = try Navigation.bake(doc, .{});
     const text_after = try doc.sceneBytes();
     defer alloc.free(text_after);
     try std.testing.expectEqualStrings(text_before, text_after);
@@ -1954,7 +1951,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     var edges: usize = 0;
     for (0..mesh.polygonCount()) |i| edges += mesh.polygon(@intCast(i)).?.len;
     try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
-    h.ed.show_nav = true;
+    h.ed.navigation.show = true;
     try std.testing.expectEqual([2]usize{ edges, 0 }, navFrame(h));
 
     doc.select(4);
@@ -1962,7 +1959,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expect(nav3d.previewPath(doc.world(), doc.entity(4).?, &path));
     try std.testing.expect(path.len >= 3 and @abs(path.corners[1].z) > 4);
     try std.testing.expectEqual([2]usize{ edges + path.len - 1 + 3 + 32, 0 }, navFrame(h));
-    h.ed.show_nav = false;
+    h.ed.navigation.show = false;
     try std.testing.expectEqual([2]usize{ path.len - 1 + 3 + 32, 0 }, navFrame(h));
     debug.frameDone();
     h.frame();
@@ -1992,7 +1989,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try doc.redo();
     try expectHas(navNotes(h, &nb, &bad), "stale");
 
-    const again = try navigation.bake(doc, .{});
+    const again = try Navigation.bake(doc, .{});
     try expectHas(navNotes(h, &nb, &bad), "up to date");
     const rewritten = fileio.readFile(file).?;
     defer fileio.alloc.free(rewritten);
@@ -2001,7 +1998,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expect(doc.canUndo());
 
     try doc.play();
-    try std.testing.expectError(error.NotInEditMode, navigation.bake(doc, .{}));
+    try std.testing.expectError(error.NotInEditMode, Navigation.bake(doc, .{}));
     const walker = doc.entity(4).?;
     doc.world().get(nav3d.NavAgent3D, walker).?.setTarget(Vec3.v(6, 0, 0));
     doc.world().update(1.0 / 60.0);
@@ -2015,11 +2012,11 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
 test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game that never named its layers" {
     var h = try Harness.createNav(scene_text);
     defer h.deinit();
-    try std.testing.expectError(error.NoNavMesh, navigation.bake(&h.ed.doc, .{}));
+    try std.testing.expectError(error.NoNavMesh, Navigation.bake(&h.ed.doc, .{}));
     const sid = try h.ed.doc.createEntity("navigation");
     try h.ed.doc.addComponent(sid, "NavMesh3D");
-    try std.testing.expectError(error.NoAsset, navigation.bake(&h.ed.doc, .{}));
-    navigation.bakeAndReport(h.ed, .{});
+    try std.testing.expectError(error.NoAsset, Navigation.bake(&h.ed.doc, .{}));
+    h.ed.navigation.bakeAndReport(h.ed, .{});
     try expectHas(h.ed.console.at(h.ed.console.len() - 1).slice(), "names no file");
 }
 
@@ -2063,9 +2060,9 @@ test "editor: the stale note hashes the level once per change of the scene, not 
     var h = try Harness.createNav(nav_scene);
     defer h.deinit();
     const doc = &h.ed.doc;
-    _ = try navigation.bake(doc, .{});
+    _ = try Navigation.bake(doc, .{});
     h.inspector = true;
-    h.ed.show_nav = true;
+    h.ed.navigation.show = true;
     doc.select(6);
     h.frame();
     var nb: [1024]u8 = undefined;
@@ -2444,8 +2441,8 @@ fn markCentre(h: *Harness, key: []const u8) !ImVec2 {
 }
 
 fn scrollInspectorTo(h: *Harness, comp: [:0]const u8) void {
-    @memcpy(h.ed.inspector_scroll_to[0..comp.len], comp);
-    h.ed.inspector_scroll_to[comp.len] = 0;
+    @memcpy(h.ed.inspector.scroll_to[0..comp.len], comp);
+    h.ed.inspector.scroll_to[comp.len] = 0;
     h.settle();
 }
 
@@ -2529,7 +2526,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     const source_hint = &fields_mod.locate(&collider_reg.entries[0].fields, "source").?.field.hint;
     try std.testing.expectEqual(scene.AssetKind.other, source_hint.asset.?);
     var eb: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("not a .glb or .gltf file", inspector.extNote(source_hint, &eb));
+    try std.testing.expectEqualStrings("not a .glb or .gltf file", FieldRows.extNote(source_hint, &eb));
 }
 
 test "editor: a rotation typed in the Inspector keeps its numbers, also at pitch 90, and a gizmo turn there reads as yaw 0 with the roll carrying it" {

@@ -15,10 +15,10 @@ const transform = @import("../transform.zig");
 const value = @import("../anim/value.zig");
 const c = ig.c;
 const doc_mod = @import("doc.zig");
+const Editor = @import("Editor.zig");
+const FieldRows = @import("FieldRows.zig");
 const fields = @import("fields.zig");
 const host_mod = @import("host.zig");
-const inspector = @import("inspector.zig");
-const state = @import("state.zig");
 
 const alloc = std.testing.allocator;
 const expect = std.testing.expect;
@@ -111,7 +111,7 @@ const Game = struct {
 const Rig = struct {
     scratch: Scratch,
     game: *Game,
-    ed: *state.Editor,
+    ed: *Editor,
     ctx: *c.ImGuiContext,
 
     fn open() !*Rig {
@@ -124,7 +124,7 @@ const Rig = struct {
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, source.source());
         try r.game.load(scene_text);
-        r.ed = try state.Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() } });
+        r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() } });
         r.ed.dpi_override = 1;
         r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path(), .console = &r.ed.console });
         r.ctx = c.igCreateContext(null).?;
@@ -160,7 +160,7 @@ const Rig = struct {
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(700, 1600), 0);
-        inspector.draw(ed);
+        ed.inspector.draw(ed);
         c.igEndFrame();
     }
 
@@ -536,7 +536,7 @@ test "editor: the clips and variants of a SpriteAnimator2D are the sheet's, and 
     const sheet_field = fields.locate(&doc.reg.entries[doc.reg.find("SpriteAnimator2D").?].fields, "sheet").?.field;
     try expect(!sheet_field.hint.extFits("anim/hero.timeline") and sheet_field.hint.extFits("anim/hero.anim2d"));
     var eb: [64]u8 = undefined;
-    try expectEqualStrings("not a .anim2d file", inspector.extNote(&sheet_field.hint, &eb));
+    try expectEqualStrings("not a .anim2d file", FieldRows.extNote(&sheet_field.hint, &eb));
 }
 
 fn extsOf(reg: *const scene.Registry, comp: []const u8, field: []const u8) []const []const u8 {
@@ -551,7 +551,7 @@ test "editor: the files of a TimelinePlayer, an AnimGraph and a SpriteAnimator2D
     const two: scene.Hint = .{ .exts = &.{ ".glb", ".gltf" } };
     try expect(two.extFits("a/b.gltf") and two.extFits("b.glb") and !two.extFits("b.glb.png"));
     var eb: [64]u8 = undefined;
-    try expectEqualStrings("not a .glb or .gltf file", inspector.extNote(&two, &eb));
+    try expectEqualStrings("not a .glb or .gltf file", FieldRows.extNote(&two, &eb));
 }
 
 const graph_path = "tools/enginex/templates/2d/src/render.zon";
@@ -627,7 +627,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
     try expectEqual(@as(u32, 0b101), cam.mask);
     var sb: [96]u8 = undefined;
     const names = [_][]const u8{ bits.list.items[0], bits.list.items[1], bits.list.items[2] };
-    try expectEqualStrings("world, hud", inspector.bitsSummary(&names, 32, cam.mask, &sb));
+    try expectEqualStrings("world, hud", FieldRows.bitsSummary(&names, 32, cam.mask, &sb));
     r.press(c.ImGuiKey_Escape);
 }
 
@@ -694,11 +694,11 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     const sprite = r.world().get(sprite2d.Sprite2D, r.entity(5)).?;
     try expectEqual(@as(u8, 0b1110), sprite.light_layers);
     var sb: [96]u8 = undefined;
-    try expectEqualStrings("player, bit 2, ui", inspector.bitsSummary(&.{ "world", "player", "", "ui" }, 8, sprite.light_layers, &sb));
+    try expectEqualStrings("player, bit 2, ui", FieldRows.bitsSummary(&.{ "world", "player", "", "ui" }, 8, sprite.light_layers, &sb));
     try r.click("bits-all");
     try expectEqual(@as(u8, 255), sprite.light_layers);
-    try expectEqualStrings("all", inspector.bitsSummary(&.{}, 8, 255, &sb));
-    try expectEqualStrings("none", inspector.bitsSummary(&.{}, 8, 0, &sb));
+    try expectEqualStrings("all", FieldRows.bitsSummary(&.{}, 8, 255, &sb));
+    try expectEqualStrings("none", FieldRows.bitsSummary(&.{}, 8, 0, &sb));
     r.press(c.ImGuiKey_Escape);
 
     const light_field = fields.locate(&reg.entries[reg.find("PointLight2D").?].fields, "light_mask").?.field;

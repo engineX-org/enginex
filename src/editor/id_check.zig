@@ -1,6 +1,6 @@
 //! A headless check of the Inspector: every component of a registry is drawn in a Dear ImGui context
 //! that never reaches a window, and every widget label reports the ID it has in its ID stack
-//! (`inspector.IdProbe`). Two widgets of one frame with one ID make Dear ImGui warn "2 visible items
+//! (`Inspector.IdProbe`). Two widgets of one frame with one ID make Dear ImGui warn "2 visible items
 //! with conflicting ID" and edit the wrong value, so any duplicate is a failure.
 //!
 //!     const r = try editor.id_check.run(gpa, &registry);
@@ -14,10 +14,11 @@ const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const c = ig.c;
 const doc_mod = @import("doc.zig");
+const Editor = @import("Editor.zig");
+const FieldRows = @import("FieldRows.zig");
 const fields = @import("fields.zig");
 const host_mod = @import("host.zig");
-const inspector = @import("inspector.zig");
-const state = @import("state.zig");
+const Inspector = @import("Inspector.zig");
 
 const Allocator = std.mem.Allocator;
 const Field = scene.Field;
@@ -74,7 +75,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/probe.scene", empty, .{});
     defer stub.loaded.deinit();
 
-    const ed = try state.Editor.create(.{ .gpa = gpa, .config = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists } });
+    const ed = try Editor.create(.{ .gpa = gpa, .config = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists } });
     defer ed.destroy();
     ed.doc = doc_mod.Doc.init(gpa, ed.opts.boundHost(), .{ .scene_path = ed.opts.scene_path, .source_dir = ".zig-cache/id_check", .console = &ed.console });
     defer ed.doc.deinit();
@@ -88,7 +89,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     io.*.DeltaTime = 1.0 / 60.0;
     io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
 
-    var probe: inspector.IdProbe = .{ .gpa = gpa };
+    var probe: Inspector.IdProbe = .{ .gpa = gpa };
     defer probe.deinit();
     ed.inspector.id_probe = &probe;
 
@@ -104,7 +105,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
             probe.beginFrame();
             c.igSetNextWindowPos(ig.v2(0, 0), 0);
             c.igSetNextWindowSize(ig.v2(900, 700), 0);
-            if (c.igBegin("Inspector", null, 0)) inspector.drawEntryFields(ed, entry, buf[0..en.size]);
+            if (c.igBegin("Inspector", null, 0)) FieldRows.drawEntryFields(ed, entry, buf[0..en.size]);
             c.igEnd();
             c.igEndFrame();
             rep.frames += 1;

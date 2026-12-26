@@ -41,7 +41,7 @@ const c = ig.c;
 const bonemap_edit = @import("bonemap_edit.zig");
 const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
-const state = @import("state.zig");
+const Editor = @import("Editor.zig");
 const widgets = @import("widgets.zig");
 
 const Doc = doc_mod.Doc;
@@ -402,7 +402,7 @@ fn hasProblem(ui: *Ui, role: Role) bool {
     return false;
 }
 
-pub fn draw(ui: *Ui, ed: *state.Editor) void {
+pub fn draw(ui: *Ui, ed: *Editor) void {
     _ = ed.doc.dataSets();
     if (ed.doc.bonemap_set == null) return;
     if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
@@ -859,7 +859,7 @@ fn panelOpen(ui: *const Ui) bool {
     return c.igGetCurrentContext() != null and c.igGetFrameCount() - ui.seen_frame <= 1;
 }
 
-pub fn overlay(ui: *Ui, ed: *state.Editor) void {
+pub fn overlay(ui: *Ui, ed: *Editor) void {
     if (!ui.panelOpen()) {
         ui.restorePose(&ed.doc);
         ui.shown.markers = 0;
