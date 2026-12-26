@@ -8,7 +8,7 @@
 const log = @import("log.zig");
 const std = @import("std");
 
-pub const MAX_PADS = 4;
+pub const max_pads = 4;
 
 /// Bit order matches GP_BTN_* in gamepad_native.h. Names follow the Xbox layout:
 /// `a` is the bottom face button, `back` is View, `start` is Menu.
@@ -70,7 +70,7 @@ fn bit(b: Button) u32 {
     return @as(u32, 1) << @backingInt(b);
 }
 
-var pads: [MAX_PADS]Pad = @splat(.{});
+var pads: [max_pads]Pad = @splat(.{});
 var enabled = false;
 /// Print connect and disconnect events to stderr.
 pub var log_events = true;
@@ -83,8 +83,8 @@ pub fn init(on: bool) void {
 pub fn poll() void {
     for (&pads) |*p| p.prev_buttons = p.buttons;
     if (!enabled) return;
-    var native: [MAX_PADS]NativePad = undefined;
-    const n: usize = @intCast(@max(gp_native_poll(&native, MAX_PADS), 0));
+    var native: [max_pads]NativePad = undefined;
+    const n: usize = @intCast(@max(gp_native_poll(&native, max_pads), 0));
     // Drop pads that went away.
     for (&pads, 0..) |*p, slot| {
         if (!p.connected) continue;

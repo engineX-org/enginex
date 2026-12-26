@@ -13,7 +13,7 @@ const v2 = m.v2;
 const level = @import("level.zig");
 const alloc = e.fileio.alloc;
 
-const T = level.T;
+const tile = level.tile;
 
 /// What gets drawn: an organic rock mass, or one of the built things.
 pub const Kind = enum { rock, plank, beam, timber };
@@ -228,7 +228,7 @@ pub const Terrain = struct {
                 const rope = gfx.texture(st.rope);
                 for ([2]f32{ r.pos.x + 12, r.end().x - 12 }) |x| {
                     const saved = cv.xf;
-                    cv.xf = saved.mul(gfx.Xform.make(v2(x, r.pos.y), -m.PI * 0.5, Vec2.one));
+                    cv.xf = saved.mul(gfx.Xform.make(v2(x, r.pos.y), -m.pi * 0.5, Vec2.one));
                     cv.texRect(.{ .tex = rope, .r = Rect.r(0, -rope.h * 0.5, 320, rope.h), .tile = true, .col = wood, .flip_h = false });
                     cv.xf = saved;
                 }
@@ -238,7 +238,7 @@ pub const Terrain = struct {
                 cv.texRect(.{ .tex = g, .r = Rect.r(r.pos.x, r.pos.y - 6, r.size.x, g.h), .tile = true, .col = wood, .flip_h = false });
             },
             .timber => {
-                if (r.size.x <= 3.2 * T and r.size.y <= 2.0 * T and r.pos.y < 20.0 * T) {
+                if (r.size.x <= 3.2 * tile and r.size.y <= 2.0 * tile and r.pos.y < 20.0 * tile) {
                     const cr = gfx.texture(st.crates);
                     cv.texRect(.{ .tex = cr, .r = Rect.r(r.pos.x - 4, r.pos.y - 8, r.size.x + 8, r.size.y + 12), .tile = false, .col = Color.white, .flip_h = false });
                     return;
@@ -280,14 +280,14 @@ pub const Terrain = struct {
             cv.polygon(s.poly, st.rock_tint, tex, 1.0 / 512.0);
             // Fade into darkness away from the lit top edge: masses read as foreground rock.
             const fade_h = @min(r.size.y - 18.0, st.shade_height);
-            if (fade_h > 20.0 and r.size.y > 3.2 * T) {
+            if (fade_h > 20.0 and r.size.y > 3.2 * tile) {
                 cv.gradientRect(Rect.r(r.pos.x + 4, r.pos.y + 18, r.size.x - 8, fade_h), fade_top, fade_bot);
                 if (r.size.y - 18.0 > fade_h) {
                     cv.rect(Rect.r(r.pos.x + 4, r.pos.y + 18 + fade_h, r.size.x - 8, r.size.y - 22 - fade_h), fade_bot);
                 }
             }
             cv.rect(Rect.r(r.pos.x + 2, r.pos.y + 2, r.size.x - 4, 12), Color.rgba(1, 1, 1, 0.07));
-            if (r.size.y > 10.0 * T) {
+            if (r.size.y > 10.0 * tile) {
                 // Tall cliff faces: catch light on the exposed sides so they read as rock.
                 for ([2]u1{ 0, 1 }) |side| {
                     const x = if (side == 0) r.pos.x + 3 else r.end().x - 3;

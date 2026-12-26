@@ -2128,8 +2128,8 @@ an.cancelCall(id);
 
 A game that slows or stops time (a hit-stop, a pause) calls
 `world.updateScaled(scaled_dt, real_dt)`. The
-runner does this with `app.TICK * app.time_scale` and `app.TICK`;
-`world.update(dt)` passes `dt` twice. Systems
+runner does this with `app.tick_seconds * app.time_scale` and
+`app.tick_seconds`; `world.update(dt)` passes `dt` twice. Systems
 read the second as `World.real_dt`. A tween or a delayed call made with
 `.unscaled = true` (`Opts.unscaled`,
 `CallOpts.unscaled`) advances by `real_dt` and keeps running under a time scale
@@ -3370,7 +3370,7 @@ through
   once per visible view into
   its own RGBA8 image (`gfx.viewImage`), and the interface is drawn into the
   window afterwards
-  (`gfx.post_frame`). The Scene view has its own camera and draws the world
+  (`gfx.postFrame`). The Scene view has its own camera and draws the world
   layers only (layers the
   graph draws in screen space, like the background, foreground and HUD, are laid
   out for the game's
@@ -5132,7 +5132,7 @@ Render Graph panel switches it on.
 | `volumetric_fog_detail_spread` | 2 | The depth of z coordinate `t` of the grid is `length * t^spread`: 1 is even, higher puts more cells near the camera |
 | `volumetric_fog_ambient_inject` | 0 | Scales the ambient light (the sky's average, `ambient_color`, or the two colour gradient) that the fog scatters |
 | `volumetric_fog_sky_affect` | 1 | How much of the fog at the end of the grid the sky takes |
-| `volumetric_fog_temporal_reprojection` | on | Blends each frame's grid with the last one's at the same place in the world |
+| `volumetric_fog_reprojection` | on | Blends each frame's grid with the last one's at the same place in the world |
 | `volumetric_fog_temporal_amount` | 0.9 | The share of the history that stays, 0 to 0.99 |
 
 `DirectionalLight3D`, `PointLight3D` and `SpotLight3D` have

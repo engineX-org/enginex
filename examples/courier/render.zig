@@ -22,15 +22,16 @@ const Scarf = @import("scarf.zig").Scarf;
 const Transform2D = comps.Transform2D;
 const GpuParticles2D = e.particles2d.GpuParticles2D;
 const PrevTransform2D = comps.PrevTransform2D;
-const T = level.T;
+const tile = level.tile;
 
 /// Where an entity is drawn this frame: between its places at the last two ticks.
 fn placed(t: Global, prev: PrevTransform2D, alpha: f32) Vec2 {
     return Global.interpolate(prev, t, alpha).pos;
 }
-const INK = game_mod.INK;
+const ink = game_mod.ink;
 const alloc = e.fileio.alloc;
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Global = comps.GlobalTransform2D;
 
 const PlankItem = struct { pos: Vec2, pl: comps.Plank };
@@ -60,7 +61,7 @@ pub fn draw(g: *Game, alpha: f32) void {
     const cam = e.camera2d.viewAt(&g.world, 0, alpha).eye();
     gfx.time = g.real_t;
     const vs = v2(gfx.view_w, gfx.view_h);
-    const mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
+    const mine_k = m.clamp01((cam.y - level.mine_top_y * tile) / (4.0 * tile) + 0.5);
 
     // ---------------------------------------------------------------- background
     const bg = gfx.layer("bg");
@@ -151,7 +152,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
             args.cv.xf = saved.mul(gfx.Xform.make(o, rot, Vec2.one));
             const pts = [_]Vec2{ v2(0, 0), v2(pl.w, 0), v2(pl.w, 14), v2(0, 14) };
             args.cv.polygon(&pts, pl.color, null, 0);
-            args.cv.polyline(&.{ pts[0], pts[1], pts[2], pts[3], pts[0] }, INK, 2.5);
+            args.cv.polyline(&.{ pts[0], pts[1], pts[2], pts[3], pts[0] }, ink, 2.5);
             args.cv.xf = saved;
         }
     }
@@ -190,7 +191,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         const r = b.rect;
         args.cv.rect(r, Color.hex("2e333f"));
         args.cv.rect(r.grow(-10), Color.hex("262a34"));
-        args.cv.rectOutline(r, INK, 3);
+        args.cv.rectOutline(r, ink, 3);
         var rng = m.Rng.init(5);
         const n: usize = @intCast(2 + b.dmg * 2);
         for (0..n) |_| {
@@ -230,7 +231,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
     args.cv.z = 0;
     if (hero) |hr| if (hr.h.anchor) |a| {
         const o = ppos.add(v2(-hr.h.facing * 6, -46));
-        args.cv.line(o, a, INK, 9);
+        args.cv.line(o, a, ink, 9);
         args.cv.line(o, a, Color.hex("e2672b"), 5);
     };
     const ring_tex = gfx.texture("art/props/ring.png");
@@ -248,7 +249,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
     while (brq.next()) |ch| {
         for (ch.slice(Global), 0..) |rt, i| bridge_ring_list.add(keyOf(args.w, ch, i), rt.pos);
     }
-    for (bridge_ring_list.sorted()) |it| args.cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), INK, 4);
+    for (bridge_ring_list.sorted()) |it| args.cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), ink, 4);
     if (hero) |hr| hr.h.draw(args.w.get(Scarf, args.g.hero_e).?, args.cv, ppos, args.lift);
     enemy_list.clear();
     var eit = args.w.query(.{ Global, PrevTransform2D, Enemy, ?SceneId }).chunks();
@@ -291,12 +292,12 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
             var pts: [8]Vec2 = undefined;
             for (0..7) |k| {
                 const kf: f32 = @floatFromInt(k);
-                const ang = kf * m.TAU / 7.0;
+                const ang = kf * m.tau / 7.0;
                 pts[k] = rt.pos.add(Vec2.fromAngle(ang).scale(r.r * (0.8 + 0.2 * @sin(kf * 3.7))));
             }
             pts[7] = pts[0];
             args.cv.polygon(pts[0..7], Color.hex("4a4f5c"), null, 0);
-            args.cv.polyline(&pts, INK, 2.5);
+            args.cv.polyline(&pts, ink, 2.5);
         }
     }
     args.cv.z = 0;
@@ -319,7 +320,7 @@ pub fn drawContext(g: *Game, world: *ecs.World, facts: *const scene_load.Facts, 
 /// How deep in the mine the view is (0 outpost, 1 mine), from the game's camera.
 fn mineK(g: *Game) f32 {
     const cam = e.camera2d.current(&g.world).eye();
-    return m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
+    return m.clamp01((cam.y - level.mine_top_y * tile) / (4.0 * tile) + 0.5);
 }
 
 var context_sprites: usize = 0;
@@ -343,9 +344,9 @@ fn background(g: *Game, plates: *gfx.Canvas, mine_k: f32) void {
         for (ch.slice(comps.FogLayer), 0..) |*f, i| fog_list.add(keyOf(w, ch, i), f);
     }
     for (fog_list.sorted()) |it| {
-        const F = it.p;
-        plates.z = F.z;
-        plates.fog(.{ .color = F.color, .depth = F.depth, .speed = 0.01 + F.depth * 0.02, .alpha = realmAlpha(F.realm, mine_k) });
+        const layer = it.p;
+        plates.z = layer.z;
+        plates.fog(.{ .color = layer.color, .depth = layer.depth, .speed = 0.01 + layer.depth * 0.02, .alpha = realmAlpha(layer.realm, mine_k) });
     }
     plates.z = 0;
 }

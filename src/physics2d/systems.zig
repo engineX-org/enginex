@@ -495,7 +495,7 @@ pub fn writeBack(w: *ecs.World) void {
         // Keep the angle continuous instead of jumping by a turn when it passes pi.
         const old_rot = if (g) |gg| gg.rot else t.rot;
         var d = angleOf(me.transform.q) - old_rot;
-        d -= m.TAU * @round(d / m.TAU);
+        d -= m.tau * @round(d / m.tau);
         const wrot = old_rot + d;
         if (g) |gg| {
             gg.pos = wp;

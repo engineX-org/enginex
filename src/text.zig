@@ -12,27 +12,26 @@ const Color = m.Color;
 const v2 = m.v2;
 const alloc = fileio.alloc;
 
-const BASE: f32 = 48.0; // atlas glyph em size in pixels
-const PAD: c_int = 10;
-const ONEDGE: u8 = 128;
-const DIST_SCALE: f32 = 128.0 / 10.0;
-const ATLAS: c_int = 2048;
-/// Normalised SDF units per screen pixel at font size S is UNIT / S.
-const UNIT: f32 = BASE * DIST_SCALE / 255.0;
+const base: f32 = 48.0; // atlas glyph em size in pixels
+const pad: c_int = 10;
+const onedge: u8 = 128;
+const dist_scale: f32 = 128.0 / 10.0;
+const atlas_size: c_int = 2048;
+const sdf_unit: f32 = base * dist_scale / 255.0;
 
 const Glyph = struct {
     uv0: Vec2,
     uv1: Vec2,
-    off: Vec2, // top-left offset from the pen at BASE size
-    size: Vec2, // quad size at BASE size
-    advance: f32, // at BASE size
+    off: Vec2, // top-left offset from the pen at base size
+    size: Vec2, // quad size at base size
+    advance: f32, // at base size
 };
 
 pub const Font = struct {
     info: c.stbtt_fontinfo = undefined,
     data: []u8 = &.{},
-    scale: f32 = 1, // font units -> BASE pixels
-    ascent: f32 = 0, // BASE pixels
+    scale: f32 = 1, // font units -> base pixels
+    ascent: f32 = 0, // base pixels
     descent: f32 = 0,
     glyphs: std.AutoHashMapUnmanaged(u21, Glyph) = .empty,
 
@@ -44,24 +43,24 @@ pub const Font = struct {
         var adv: c_int = 0;
         var lsb: c_int = 0;
         c.stbtt_GetCodepointHMetrics(&f.info, cp, &adv, &lsb);
-        const sdf = c.stbtt_GetCodepointSDF(&f.info, f.scale, cp, PAD, ONEDGE, DIST_SCALE, &w, &h, &xo, &yo);
+        const sdf = c.stbtt_GetCodepointSDF(&f.info, f.scale, cp, pad, onedge, dist_scale, &w, &h, &xo, &yo);
         var g = Glyph{ .uv0 = .{}, .uv1 = .{}, .off = .{}, .size = .{}, .advance = @as(f32, @floatFromInt(adv)) * f.scale };
         if (sdf != null) {
             defer c.stbtt_FreeSDF(sdf, null);
-            if (pen_x + w + 1 >= ATLAS) {
+            if (pen_x + w + 1 >= atlas_size) {
                 pen_x = 1;
                 pen_y += row_h + 1;
                 row_h = 0;
             }
-            if (pen_y + h + 1 >= ATLAS) {
+            if (pen_y + h + 1 >= atlas_size) {
                 log.err("text: atlas full\n", .{});
                 return;
             }
             for (0..@intCast(h)) |row| {
-                const dst = @as(usize, @intCast(pen_y)) * @as(usize, @intCast(ATLAS)) + row * @as(usize, @intCast(ATLAS)) + @as(usize, @intCast(pen_x));
+                const dst = @as(usize, @intCast(pen_y)) * @as(usize, @intCast(atlas_size)) + row * @as(usize, @intCast(atlas_size)) + @as(usize, @intCast(pen_x));
                 @memcpy(atlas_px[dst .. dst + @as(usize, @intCast(w))], sdf[row * @as(usize, @intCast(w)) ..][0..@intCast(w)]);
             }
-            const af: f32 = @floatFromInt(ATLAS);
+            const af: f32 = @floatFromInt(atlas_size);
             g.uv0 = v2(@as(f32, @floatFromInt(pen_x)) / af, @as(f32, @floatFromInt(pen_y)) / af);
             g.uv1 = v2(@as(f32, @floatFromInt(pen_x + w)) / af, @as(f32, @floatFromInt(pen_y + h)) / af);
             g.off = v2(@floatFromInt(xo), @floatFromInt(yo));
@@ -82,7 +81,7 @@ pub const FontVar = struct {
     pub fn measure(fv: *const FontVar, size: f32, s: []const u8) f32 {
         if (gfx.headless) return @as(f32, @floatFromInt(s.len)) * size * 0.5;
         var w: f32 = 0;
-        const k = size / BASE;
+        const k = size / base;
         var it = (std.unicode.Utf8View.init(s) catch return 0).iterator();
         var prev: u21 = 0;
         while (it.nextCodepoint()) |cp| {
@@ -136,11 +135,11 @@ pub fn loadFontUpTo(rel: []const u8, last: u21) *Font {
         return f;
     };
     if (atlas_px.len == 0) {
-        atlas_px = alloc.alloc(u8, @intCast(ATLAS * ATLAS)) catch @panic("oom");
+        atlas_px = alloc.alloc(u8, @intCast(atlas_size * atlas_size)) catch @panic("oom");
         @memset(atlas_px, 0);
     }
     _ = c.stbtt_InitFont(&f.info, f.data.ptr, c.stbtt_GetFontOffsetForIndex(f.data.ptr, 0));
-    f.scale = c.stbtt_ScaleForMappingEmToPixels(&f.info, BASE);
+    f.scale = c.stbtt_ScaleForMappingEmToPixels(&f.info, base);
     var asc: c_int = 0;
     var desc: c_int = 0;
     var gap: c_int = 0;
@@ -159,7 +158,7 @@ pub fn loadFontUpTo(rel: []const u8, last: u21) *Font {
 
 fn upload() void {
     if (atlas.img.id != 0) gfx.destroyTexture(&atlas);
-    atlas = gfx.textureFromPixels(ATLAS, ATLAS, atlas_px, .R8);
+    atlas = gfx.textureFromPixels(atlas_size, atlas_size, atlas_px, .R8);
     dirty = false;
 }
 
@@ -168,11 +167,11 @@ fn glyphOf(f: *const Font, cp: u21) ?Glyph {
 }
 
 pub fn lineHeight(fv: *const FontVar, size: f32) f32 {
-    return (fv.font.ascent - fv.font.descent) * size / BASE;
+    return (fv.font.ascent - fv.font.descent) * size / base;
 }
 
 pub fn ascent(fv: *const FontVar, size: f32) f32 {
-    return fv.font.ascent * size / BASE;
+    return fv.font.ascent * size / base;
 }
 
 /// Draws one line with its box top-left at `pos` (line box: ascent + descent).
@@ -208,8 +207,8 @@ pub fn drawLine(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars:
 
 fn drawPass(o: struct { cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize, col: Color, grow: f32 }) f32 {
     const fv = o.st.font;
-    const k = o.st.size / BASE;
-    const unit = UNIT / o.st.size;
+    const k = o.st.size / base;
+    const unit = sdf_unit / o.st.size;
     const edge = @max(0.502 - fv.embolden - o.grow * unit, 0.03);
     const soft = @max(unit * 0.55 / @max(gfx.pixelScale(), 1.0), 0.004);
     var x = o.pos.x;

@@ -125,6 +125,7 @@ pub const Geometry = struct {
 /// (as in physics) but is already part of a mesh. A game that needs another selection adds the shapes
 /// to a `Geometry` itself.
 pub fn collectStatic(w: *ecs.World, Layer: type, g: *Geometry) Geometry.Error!void {
+    // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
     const Collider = p3.Layers(Layer).Collider3D;
     const phys = w.resource(p3.Physics3D);
     var it = w.query(.{ p3.Body3D, Collider }).chunks();
@@ -183,6 +184,7 @@ const Fnv = struct {
 /// it. Other components (a name, a renderer of an entity with its own collider, a trigger) do not
 /// change it; neither does new content in a model file of the same name.
 pub fn sourceHash(w: *ecs.World, Layer: type, settings: BakeSettings) u64 {
+    // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
     const Collider = p3.Layers(Layer).Collider3D;
     const Model = model_collider.ModelCollider(Layer);
     const phys = w.resource(p3.Physics3D);

@@ -563,7 +563,7 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
         c.igEndPopup();
     }
     if (current.len == 0) return changed;
-    const check = ed.opts.asset_exists orelse defaultAssetExists;
+    const check = ed.opts.assetExists orelse defaultAssetExists;
     switch (kind) {
         .texture => {
             if (!check(current)) {

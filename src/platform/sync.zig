@@ -69,13 +69,13 @@ extern "c" fn pthread_set_qos_class_self_np(qos: c_uint, relative_priority: c_in
 // ---------------------------------------------------------------------------------- Windows
 
 const SRWLOCK = extern struct { ptr: ?*anyopaque = null };
-const CONDITION_VARIABLE = extern struct { ptr: ?*anyopaque = null };
+const ConditionVariable = extern struct { ptr: ?*anyopaque = null };
 
 extern "kernel32" fn AcquireSRWLockExclusive(lock: *SRWLOCK) callconv(.winapi) void;
 extern "kernel32" fn ReleaseSRWLockExclusive(lock: *SRWLOCK) callconv(.winapi) void;
-extern "kernel32" fn SleepConditionVariableSRW(cv: *CONDITION_VARIABLE, lock: *SRWLOCK, ms: u32, flags: u32) callconv(.winapi) c_int;
-extern "kernel32" fn WakeConditionVariable(cv: *CONDITION_VARIABLE) callconv(.winapi) void;
-extern "kernel32" fn WakeAllConditionVariable(cv: *CONDITION_VARIABLE) callconv(.winapi) void;
+extern "kernel32" fn SleepConditionVariableSRW(cv: *ConditionVariable, lock: *SRWLOCK, ms: u32, flags: u32) callconv(.winapi) c_int;
+extern "kernel32" fn WakeConditionVariable(cv: *ConditionVariable) callconv(.winapi) void;
+extern "kernel32" fn WakeAllConditionVariable(cv: *ConditionVariable) callconv(.winapi) void;
 extern "kernel32" fn GetCurrentThread() callconv(.winapi) ?*anyopaque;
 extern "kernel32" fn SetThreadPriority(thread: ?*anyopaque, priority: c_int) callconv(.winapi) c_int;
 
@@ -91,7 +91,7 @@ const WindowsMutex = struct {
 };
 
 const WindowsCondition = struct {
-    inner: CONDITION_VARIABLE = .{},
+    inner: ConditionVariable = .{},
 
     pub fn wait(c: *WindowsCondition, m: *WindowsMutex) void {
         const infinite: u32 = 0xFFFFFFFF;

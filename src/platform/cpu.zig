@@ -99,7 +99,7 @@ fn linuxCores() ?u32 {
     return countPerformance(capacity[0..n], leader[0..n]);
 }
 
-const SYSTEM_CPU_SET_INFORMATION = extern struct {
+const SystemCpuSetInformation = extern struct {
     size: u32,
     kind: u32,
     id: u32,
@@ -116,11 +116,11 @@ const SYSTEM_CPU_SET_INFORMATION = extern struct {
 };
 
 comptime {
-    std.debug.assert(@sizeOf(SYSTEM_CPU_SET_INFORMATION) == 32);
+    std.debug.assert(@sizeOf(SystemCpuSetInformation) == 32);
 }
 
 extern "kernel32" fn GetCurrentProcess() callconv(.winapi) ?*anyopaque;
-extern "kernel32" fn GetSystemCpuSetInformation(info: ?*SYSTEM_CPU_SET_INFORMATION, len: u32, returned: *u32, process: ?*anyopaque, flags: u32) callconv(.winapi) c_int;
+extern "kernel32" fn GetSystemCpuSetInformation(info: ?*SystemCpuSetInformation, len: u32, returned: *u32, process: ?*anyopaque, flags: u32) callconv(.winapi) c_int;
 
 /// `EfficiencyClass` grows with performance; every core of a one-class CPU has class 0.
 fn windowsCores() ?u32 {
@@ -130,8 +130,8 @@ fn windowsCores() ?u32 {
     if (GetSystemCpuSetInformation(@ptrCast(&storage), storage.len, &returned, GetCurrentProcess(), 0) == 0) return null;
     var best: u8 = 0;
     var off: usize = 0;
-    while (off + @sizeOf(SYSTEM_CPU_SET_INFORMATION) <= returned) {
-        const rec: *const SYSTEM_CPU_SET_INFORMATION = @ptrCast(@alignCast(&storage[off]));
+    while (off + @sizeOf(SystemCpuSetInformation) <= returned) {
+        const rec: *const SystemCpuSetInformation = @ptrCast(@alignCast(&storage[off]));
         if (rec.size == 0) return null;
         if (rec.kind == 0) best = @max(best, rec.efficiency_class);
         off += rec.size;
@@ -140,8 +140,8 @@ fn windowsCores() ?u32 {
     var seen: [4096]bool = @splat(false);
     var cores: u32 = 0;
     off = 0;
-    while (off + @sizeOf(SYSTEM_CPU_SET_INFORMATION) <= returned) {
-        const rec: *const SYSTEM_CPU_SET_INFORMATION = @ptrCast(@alignCast(&storage[off]));
+    while (off + @sizeOf(SystemCpuSetInformation) <= returned) {
+        const rec: *const SystemCpuSetInformation = @ptrCast(@alignCast(&storage[off]));
         off += rec.size;
         if (rec.kind != 0 or rec.efficiency_class != best) continue;
         const key = (@as(usize, rec.group) * 256 + rec.core_index) % seen.len;

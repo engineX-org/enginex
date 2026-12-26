@@ -29,7 +29,8 @@ fn collect(b: *Build, root: []const u8, rel: []const u8, out: *std.ArrayList([]c
     var it = d.iterate();
     while (it.next(io) catch null) |entry| {
         if (entry.name.len == 0 or entry.name[0] == '.') continue;
-        const child = if (rel.len == 0) arena.dupe(u8, entry.name) catch @panic("oom") else arena.print("{s}/{s}", .{ rel, entry.name }) catch @panic("oom");
+        const path = if (rel.len == 0) arena.dupe(u8, entry.name) else arena.print("{s}/{s}", .{ rel, entry.name });
+        const child = path catch @panic("oom");
         switch (entry.kind) {
             .directory => if (!skipped(entry.name)) collect(b, root, child, out),
             .file => if (wanted(entry.name)) out.append(arena, child) catch @panic("oom"),

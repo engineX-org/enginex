@@ -8,14 +8,14 @@ const Vec2 = m.Vec2;
 const Color = m.Color;
 const v2 = m.v2;
 
-const SEGMENTS = 10;
-const ROOT_STIFF: f32 = 150.0;
-const TIP_STIFF: f32 = 38.0;
-const DAMPING_RATIO: f32 = 0.86;
+const segments = 10;
+const root_stiff: f32 = 150.0;
+const tip_stiff: f32 = 38.0;
+const damping_ratio: f32 = 0.86;
 
 const Tail = struct {
-    angles: [SEGMENTS]f32 = @splat(m.PI * 0.5),
-    spins: [SEGMENTS]f32 = @splat(0),
+    angles: [segments]f32 = @splat(m.pi * 0.5),
+    spins: [segments]f32 = @splat(0),
     root: Vec2 = .{},
     len: f32,
     width: f32,
@@ -43,7 +43,7 @@ pub const Scarf = struct {
         s.accel = .{};
         s.wave_amp = 0;
         for (&s.tails) |*tail| {
-            const down = m.PI * 0.5 + 0.25 * -s.facing;
+            const down = m.pi * 0.5 + 0.25 * -s.facing;
             tail.angles = @splat(down);
             tail.spins = @splat(0);
             tail.root = at.add(tail.offset);
@@ -71,10 +71,10 @@ pub const Scarf = struct {
 
         for (&s.tails) |*tail| {
             const base_target = want.angle();
-            for (0..SEGMENTS) |si| {
-                const k = @as(f32, @floatFromInt(si)) / (SEGMENTS - 1);
-                const stiff = m.lerp(ROOT_STIFF, TIP_STIFF, k) / tail.lag;
-                const damp = 2.0 * @sqrt(stiff) * DAMPING_RATIO;
+            for (0..segments) |si| {
+                const k = @as(f32, @floatFromInt(si)) / (segments - 1);
+                const stiff = m.lerp(root_stiff, tip_stiff, k) / tail.lag;
+                const damp = 2.0 * @sqrt(stiff) * damping_ratio;
                 var target = if (si == 0) base_target else m.lerpAngle(base_target, tail.angles[si - 1], 0.55);
                 target += m.det.sin(s.wave_phase + tail.phase - @as(f32, @floatFromInt(si)) * 0.7) * s.wave_amp * (0.25 + k);
                 target += idle_sway * (0.3 + k) * (1.0 - m.clamp01(speed_k));
@@ -86,10 +86,10 @@ pub const Scarf = struct {
         }
     }
 
-    fn points(tail: *const Tail, out: *[SEGMENTS + 1]Vec2) void {
+    fn points(tail: *const Tail, out: *[segments + 1]Vec2) void {
         var p = tail.root;
         out[0] = p;
-        for (0..SEGMENTS) |si| {
+        for (0..segments) |si| {
             p = p.add(Vec2.fromAngle(tail.angles[si]).scale(tail.len));
             out[si + 1] = p;
         }
@@ -127,9 +127,9 @@ pub const Scarf = struct {
         for (order) |i| {
             const tail = &s.tails[i];
             const tex = if (i == 0) tex_long else tex_short;
-            var raw: [SEGMENTS + 1]Vec2 = undefined;
+            var raw: [segments + 1]Vec2 = undefined;
             points(tail, &raw);
-            var c: [SEGMENTS * 3 + 1]Vec2 = undefined;
+            var c: [segments * 3 + 1]Vec2 = undefined;
             const n = smooth(&raw, &c);
             for (c[0..n]) |*p| p.* = p.sub(s.origin).add(body);
             const tint = (if (i == 1) Color.rgb(0.8, 0.74, 0.74) else Color.white).mul(tint_mul);

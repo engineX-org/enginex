@@ -127,9 +127,9 @@ pub const Entry = struct {
     pending: std.ArrayList(Entity) = .empty,
     archs: std.ArrayList(u32) = .empty,
     seen: u32 = 0,
-    start_fn: *const fn (*World, *Entry) void,
-    update_fn: *const fn (*World, *Entry) void,
-    destroy_fn: ?*const fn (*World, Entity, *anyopaque) void,
+    startFn: *const fn (*World, *Entry) void,
+    updateFn: *const fn (*World, *Entry) void,
+    destroyFn: ?*const fn (*World, Entity, *anyopaque) void,
     /// Physics hooks, indexed by `EventKind`: (world, this entity, the other entity).
     event_fns: [event_hook_count]?*const fn (*World, Entity, Entity) void,
 
@@ -137,9 +137,9 @@ pub const Entry = struct {
         const e = alloc.create(Entry) catch @panic("ecs: out of memory (script)");
         e.* = .{
             .comp = comp,
-            .start_fn = startAll(T),
-            .update_fn = updateAll(T),
-            .destroy_fn = if (comptime hasOnDestroy(T)) destroyOne(T) else null,
+            .startFn = startAll(T),
+            .updateFn = updateAll(T),
+            .destroyFn = if (comptime hasOnDestroy(T)) destroyOne(T) else null,
             .event_fns = eventFns(T),
         };
         return e;
@@ -242,14 +242,14 @@ pub fn runAll(w: *World) void {
     prof.current_sys = script_sys;
     defer prof.current_sys = prev;
     for (w.scripts.items) |entry| {
-        entry.start_fn(w, entry);
-        entry.update_fn(w, entry);
+        entry.startFn(w, entry);
+        entry.updateFn(w, entry);
     }
 }
 
 pub fn runDestroyHooks(w: *World, a: *const arch_mod.Archetype, e: Entity, chunk: u32, row: u32) void {
     for (w.scripts.items) |entry| {
-        const f = entry.destroy_fn orelse continue;
+        const f = entry.destroyFn orelse continue;
         if (!a.mask.has(entry.comp)) continue;
         const col = a.col_slot[entry.comp];
         const p: *anyopaque = if (col == arch_mod.none_col) @ptrFromInt(1) else a.cellPtr(chunk, row, col);

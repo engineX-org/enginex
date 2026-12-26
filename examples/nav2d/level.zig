@@ -10,6 +10,7 @@ const Body2D = e.physics2d.Body2D;
 const Shape = e.physics2d.Shape;
 
 pub const Layer = enum { world };
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const L = e.physics2d.Layers(Layer);
 pub const Collider2D = L.Collider2D;
 

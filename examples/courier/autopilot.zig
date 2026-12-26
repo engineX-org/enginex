@@ -13,7 +13,7 @@ const Enemy = @import("enemy.zig").Enemy;
 const level = @import("level.zig");
 const player_mod = @import("player.zig");
 const alloc = e.fileio.alloc;
-const T = level.T;
+const tile = level.tile;
 
 pub const Step = union(enum) {
     wait: f32,
@@ -30,7 +30,7 @@ pub const Step = union(enum) {
     quit,
 };
 
-const STEPS = [_]Step{
+const steps = [_]Step{
     .{ .wait = 0.8 },             .{ .shot = "00_title" },  .confirm,                   .{ .wait = 1.4 },         .{ .shot = "01_start" },
     .mark,                        .{ .go = 8.0 },           .{ .shot = "02_briefing" }, .talk,                    .{ .go = 29.0 },
     .{ .shot = "03_yard" },       .{ .go = 34.5 },          .{ .go = 44.0 },            .{ .shot = "04_rebel" },  .{ .go = 76.5 },
@@ -71,7 +71,7 @@ pub const Autopilot = struct {
     }
 
     fn stepName(ap: *const Autopilot, buf: []u8) []const u8 {
-        const s = STEPS[@min(ap.i, STEPS.len - 1)];
+        const s = steps[@min(ap.i, steps.len - 1)];
         return switch (s) {
             .wait => |w| std.mem.print(buf, "[wait, {d}]", .{w}) catch "?",
             .shot => |n| std.mem.print(buf, "[shot, {s}]", .{n}) catch "?",
@@ -95,10 +95,10 @@ pub const Autopilot = struct {
         }
         var sb: [64]u8 = undefined;
         if (ap.ticks % 600 == 0) {
-            log.debug("game_t={d:.1} step={d} {s} x={d:.1} y={d:.1} state={s} timescale={d:.2} hp={d}\n", .{ ap.total, ap.i, ap.stepName(&sb), hr.pos().x / T, hr.pos().y / T, @tagName(g.state), e.app.time_scale, p.hp });
+            log.debug("game_t={d:.1} step={d} {s} x={d:.1} y={d:.1} state={s} timescale={d:.2} hp={d}\n", .{ ap.total, ap.i, ap.stepName(&sb), hr.pos().x / tile, hr.pos().y / tile, @tagName(g.state), e.app.time_scale, p.hp });
         }
         if (@as(i64, @intFromFloat(ap.total * 2)) != @as(i64, @intFromFloat((ap.total - delta) * 2))) {
-            ap.logLine("t={d:.1} step={s} x={d:.1} y={d:.1} hp={d} state={s} floor={}", .{ ap.total, ap.stepName(&sb), hr.pos().x / T, hr.pos().y / T, p.hp, @tagName(g.state), hr.onFloor() });
+            ap.logLine("t={d:.1} step={s} x={d:.1} y={d:.1} hp={d} state={s} floor={}", .{ ap.total, ap.stepName(&sb), hr.pos().x / tile, hr.pos().y / tile, p.hp, @tagName(g.state), hr.onFloor() });
         }
         if (ap.total > 600.0) return ap.fail(g, "timeout");
         if (ap.step_t > 90.0) {
@@ -109,13 +109,13 @@ pub const Autopilot = struct {
         if (g.deaths != ap.seen_deaths and !p.dead and g.screen().fade_a < 0.05) {
             // Respawned: resume from the last movement step.
             ap.seen_deaths = g.deaths;
-            ap.logLine("respawn at x={d:.1}, rewinding from step {d}", .{ hr.pos().x / T, ap.i });
-            while (ap.i > 0 and STEPS[ap.i] != .mark) ap.i -= 1;
+            ap.logLine("respawn at x={d:.1}, rewinding from step {d}", .{ hr.pos().x / tile, ap.i });
+            while (ap.i > 0 and steps[ap.i] != .mark) ap.i -= 1;
             ap.step_t = 0;
             ap.phase = 0;
         }
-        if (ap.i >= STEPS.len) return;
-        switch (STEPS[ap.i]) {
+        if (ap.i >= steps.len) return;
+        switch (steps[ap.i]) {
             .wait => |w| if (ap.step_t >= w) ap.next(p),
             .shot => |n| {
                 requestShot(n);
@@ -138,7 +138,7 @@ pub const Autopilot = struct {
                     if (@mod(@as(i64, @intFromFloat(ap.step_t * 60)), 40) == 0) g.dialogAdvance();
                     return;
                 }
-                if (ap.go(g, x * T)) ap.next(p);
+                if (ap.go(g, x * tile)) ap.next(p);
             },
             .climb => if (ap.climb(g, delta)) ap.next(p),
             .beam => if (ap.beam(g, delta)) ap.next(p),
@@ -221,7 +221,7 @@ pub const Autopilot = struct {
         const hr = g.hero();
         const p = hr.h;
         ap.phase_t += delta;
-        const top = 10.0 * T;
+        const top = 10.0 * tile;
         if (hr.pos().y < top + 4.0 and hr.onFloor()) return true;
         if (hr.pos().y < top + 60.0 and p.anchor == null) {
             p.in_axis = -1;
@@ -233,7 +233,7 @@ pub const Autopilot = struct {
                 p.in_grapple = true;
                 ap.phase_t = 0;
             }
-        } else if (p.rope_len <= player_mod.ROPE_MIN + 1.0 and ap.phase_t > 0.25) {
+        } else if (p.rope_len <= player_mod.rope_min + 1.0 and ap.phase_t > 0.25) {
             if (p.anchor.?.y < top + 20.0) p.in_axis = -1;
             p.in_jump_pressed = true;
             p.in_jump_held = true;
@@ -247,7 +247,7 @@ pub const Autopilot = struct {
         const hr = g.hero();
         const p = hr.h;
         ap.phase_t += delta;
-        if (hr.pos().y < 2.1 * T and hr.onFloor()) return true;
+        if (hr.pos().y < 2.1 * tile and hr.onFloor()) return true;
         switch (ap.phase) {
             0 => if (hr.onFloor()) {
                 p.in_jump_pressed = true;
@@ -266,7 +266,7 @@ pub const Autopilot = struct {
             2 => {
                 if (p.anchor == null) {
                     ap.phase = 0;
-                } else if (p.rope_len <= player_mod.ROPE_MIN + 1.0) {
+                } else if (p.rope_len <= player_mod.rope_min + 1.0) {
                     p.in_axis = 1;
                     if (hr.vel().x > 150.0 and hr.vel().y < 50.0) {
                         p.in_jump_pressed = true;
@@ -279,7 +279,7 @@ pub const Autopilot = struct {
             else => {
                 p.in_axis = 1;
                 p.in_jump_held = true;
-                if (hr.onFloor() and hr.pos().y > 5.0 * T) ap.phase = 0;
+                if (hr.onFloor() and hr.pos().y > 5.0 * tile) ap.phase = 0;
             },
         }
         return false;
@@ -290,12 +290,12 @@ pub const Autopilot = struct {
         const hr = g.hero();
         const p = hr.h;
         ap.phase_t += delta;
-        if (hr.pos().x < 99.5 * T and hr.onFloor()) return true;
+        if (hr.pos().x < 99.5 * tile and hr.onFloor()) return true;
         switch (ap.phase) {
             0 => {
                 if (ap.phase_t > 1.6 and hr.onFloor()) {
                     p.in_axis = -1;
-                    if (hr.pos().x < 106.6 * T) {
+                    if (hr.pos().x < 106.6 * tile) {
                         p.in_jump_pressed = true;
                         p.in_jump_held = true;
                         ap.phase = 1;
@@ -318,8 +318,8 @@ pub const Autopilot = struct {
             2 => {
                 p.in_axis = -1;
                 if (p.anchor == null) {
-                    ap.phase = if (hr.pos().y < 33.0 * T) 3 else 0;
-                } else if (hr.pos().x < 102.0 * T and hr.vel().x < -120.0) {
+                    ap.phase = if (hr.pos().y < 33.0 * tile) 3 else 0;
+                } else if (hr.pos().x < 102.0 * tile and hr.vel().x < -120.0) {
                     p.in_jump_pressed = true;
                     p.in_jump_held = true;
                     ap.phase = 3;
@@ -342,11 +342,11 @@ pub const Autopilot = struct {
         const hr = g.hero();
         const p = hr.h;
         ap.phase_t += delta;
-        if (hr.pos().x > 100.3 * T and hr.onFloor()) return true;
+        if (hr.pos().x > 100.3 * tile and hr.onFloor()) return true;
         switch (ap.phase) {
             0 => if (hr.onFloor()) {
                 p.in_axis = 1;
-                if (hr.pos().x > 89.3 * T) {
+                if (hr.pos().x > 89.3 * tile) {
                     p.in_jump_pressed = true;
                     p.in_jump_held = true;
                     ap.phase = 1;
@@ -365,12 +365,12 @@ pub const Autopilot = struct {
             2 => {
                 p.in_axis = 1;
                 if (p.anchor) |a| {
-                    if (a.x < 95.0 * T and hr.pos().x > a.x + 30.0 and hr.vel().x > 100.0) {
+                    if (a.x < 95.0 * tile and hr.pos().x > a.x + 30.0 and hr.vel().x > 100.0) {
                         p.in_jump_pressed = true;
                         p.in_jump_held = true;
                         ap.phase = 3;
                         ap.phase_t = 0;
-                    } else if (a.x > 95.0 * T and hr.pos().x > a.x + 40.0 and hr.vel().x > 100.0) {
+                    } else if (a.x > 95.0 * tile and hr.pos().x > a.x + 40.0 and hr.vel().x > 100.0) {
                         p.in_jump_pressed = true;
                         p.in_jump_held = true;
                         ap.phase = 4;
@@ -505,7 +505,7 @@ pub const MechProbe = struct {
                 p.in_heal = true;
                 if (p.hp == 4) {
                     pr.check(t - pr.mark >= 45 and t - pr.mark <= 60, std.mem.print(&mb, "holding heal restores one mask in ~0.85 s ({d} ticks)", .{t - pr.mark}) catch "");
-                    pr.check(@abs(p.ember - (1.0 - player_mod.HEAL_COST)) < 0.01, "heal spends one third of the ember");
+                    pr.check(@abs(p.ember - (1.0 - player_mod.heal_cost)) < 0.01, "heal spends one third of the ember");
                     pr.step = 4;
                     pr.mark = t;
                 } else if (t - pr.mark > 120) {
@@ -519,7 +519,7 @@ pub const MechProbe = struct {
                 if (t - pr.mark == 1) p.in_attack = true;
                 if (t - pr.mark == 10) p.in_attack = true;
                 if (t - pr.mark == 20) {
-                    pr.check(p.attack_cd > player_mod.ATTACK_COOLDOWN - 0.1, "buffered strike fires right after cooldown");
+                    pr.check(p.attack_cd > player_mod.attack_cooldown - 0.1, "buffered strike fires right after cooldown");
                     pr.step = 5;
                 }
             },

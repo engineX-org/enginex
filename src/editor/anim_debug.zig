@@ -25,7 +25,7 @@ const AnimGraph = graph.AnimGraph;
 const Compiled = graph.Compiled;
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 const accent = ig.v4(1.0, 0.82, 0.35, 1.0);
-pub const tick_seconds: f32 = @floatCast(app.TICK);
+pub const tick_seconds: f32 = @floatCast(app.tick_seconds);
 pub const max_preview_seconds: f32 = 20;
 const max_preview_ticks: u32 = @intFromFloat(max_preview_seconds / tick_seconds + 0.5);
 
@@ -248,6 +248,7 @@ pub fn clearPreviewParams() void {
 }
 
 const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Lookup = if (profile.has3d) render3d_graph.Lookup else enum { unavailable };
 
 fn lookupOf(ed: *Editor, e: Entity) Lookup {

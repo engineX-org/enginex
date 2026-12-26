@@ -685,8 +685,8 @@ pub const Canvas = struct {
         const v0 = cv.verts.items.len;
         defer cv.endItem(v0, 0);
         for (0..segs) |i| {
-            const a0 = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(segs)) * m.TAU;
-            const a1 = @as(f32, @floatFromInt(i + 1)) / @as(f32, @floatFromInt(segs)) * m.TAU;
+            const a0 = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(segs)) * m.tau;
+            const a1 = @as(f32, @floatFromInt(i + 1)) / @as(f32, @floatFromInt(segs)) * m.tau;
             cv.push(.{ .p = center, .uv = .{}, .col = col, .mode = 0, .edge = 0, .soft = 0 });
             cv.push(.{ .p = center.add(Vec2.fromAngle(a0).scale(radius)), .uv = .{}, .col = col, .mode = 0, .edge = 0, .soft = 0 });
             cv.push(.{ .p = center.add(Vec2.fromAngle(a1).scale(radius)), .uv = .{}, .col = col, .mode = 0, .edge = 0, .soft = 0 });
@@ -716,7 +716,7 @@ pub const Canvas = struct {
         var n: usize = 0;
         for (centers, 0..) |cc, q| {
             for (0..7) |s| {
-                const a = (@as(f32, @floatFromInt(q)) - 1.0 + @as(f32, @floatFromInt(s)) / 6.0) * m.PI * 0.5;
+                const a = (@as(f32, @floatFromInt(q)) - 1.0 + @as(f32, @floatFromInt(s)) / 6.0) * m.pi * 0.5;
                 pts[n] = cc.add(Vec2.fromAngle(a).scale(rad));
                 n += 1;
             }
@@ -2180,7 +2180,7 @@ const ViewSlot = struct {
 var view_slots: [max_views]ViewSlot = @splat(.{});
 
 /// A frame hosted by an editor: nothing is drawn to the window by the graph. Each view the editor
-/// asks for gets its own image, and `post_frame` draws the editor's interface into the window.
+/// asks for gets its own image, and `postFrame` draws the editor's interface into the window.
 pub var editor_mode = false;
 
 /// Where an editor's interface goes besides the window: an image for a screenshot (Metal) or the
@@ -2219,7 +2219,7 @@ pub fn captureNow(path: []const u8) void {
     // The editor calls this inside the window's pass: the image is the window, not the game view.
     if (gl_capture and sg.queryBackend() == .GLCORE) captureGlSized(path, sapp.width(), sapp.height()) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
 }
-pub var post_frame: ?*const fn (ctx: ?*anyopaque, shot: ShotTarget) void = null;
+pub var postFrame: ?*const fn (ctx: ?*anyopaque, shot: ShotTarget) void = null;
 pub var post_ctx: ?*anyopaque = null;
 /// Pixel format of the window, for the screenshot image of an editor frame.
 pub var shot_format: sg.PixelFormat = .BGRA8;
@@ -3615,7 +3615,7 @@ pub fn endFrame() void {
     // The editor draws its interface over the views, into the window.
     var editor_shot = false;
     if (editor_mode) {
-        if (post_frame) |f| {
+        if (postFrame) |f| {
             const ww = windowSize()[0];
             const wh = windowSize()[1];
             var tgt: ShotTarget = .{ .w = ww, .h = wh, .window = !(offscreen and is_metal) };

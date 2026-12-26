@@ -95,13 +95,13 @@ pub const Context = struct {
         c.map2 = place.map2;
         c.instances = place.count;
         c.is3d = place3(&c.world, place.in3);
-        c.state = if (host.context_prepare) |f| f(host.ctx, &c.world, &c.loaded) else null;
+        c.state = if (host.contextPrepare) |f| f(host.ctx, &c.world, &c.loaded) else null;
         transform.settle2D(&c.world);
         return c;
     }
 
     pub fn destroy(c: *Context, host: host_mod.Host) void {
-        if (host.context_free) |f| f(host.ctx, c.state);
+        if (host.contextFree) |f| f(host.ctx, c.state);
         c.loaded.deinit();
         c.world.deinit();
         c.prefabs.deinit();
@@ -128,7 +128,7 @@ pub const Context = struct {
         cv.z_bias = z_back;
         cv.z = 0;
         cv.blend = .alpha;
-        if (host.context_draw) |f| return f(host.ctx, c.state, &c.world, cv, style);
+        if (host.contextDraw) |f| return f(host.ctx, c.state, &c.world, cv, style);
         drawFallback(c, host, cv);
     }
 };
@@ -148,7 +148,7 @@ fn drawFallback(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
     while (q.next()) |ch| {
         for (ch.entities(), ch.slice(transform.GlobalTransform2D)) |e, t| {
             var list: host_mod.ShapeList = .{};
-            if (host.shapes_in) |f| f(host.ctx, &c.world, e, &list);
+            if (host.shapesIn) |f| f(host.ctx, &c.world, e, &list);
             if (c.world.get(sprite2d.Sprite2D, e)) |sp| {
                 var plain = sp.*;
                 plain.lit = false;

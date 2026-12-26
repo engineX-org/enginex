@@ -329,6 +329,7 @@ pub const Enemy = struct {
 
 // ----------------------------------------------------------------------------- ECS glue
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const GameRes = ecs.ResMut(game_mod.GameRef);
 
 /// `.update`: every enemy's state machine, in spawn order.

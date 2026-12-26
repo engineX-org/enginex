@@ -18,6 +18,7 @@ const shd_rcas = @import("shd_fsr2_rcas");
 const shd_reconstruct = @import("shd_fsr2_reconstruct_previous_depth");
 
 /// The constant buffer of the passes (`cbFSR2_t`), the same in each of the shaders.
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Constants = shd_accumulate.Cbfsr2T;
 comptime {
     for ([_]type{ shd_luminance, shd_reconstruct, shd_depth_clip, shd_lock, shd_rcas }) |m| {

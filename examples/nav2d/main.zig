@@ -44,7 +44,7 @@ fn outline(o: *const level.Obstacle, buf: []Vec2) []Vec2 {
             return buf[0..4];
         },
         .circle => |r| {
-            for (0..24) |i| buf[i] = o.pos.add(Vec2.fromAngle(@as(f32, @floatFromInt(i)) * (m.TAU / 24.0)).scale(r));
+            for (0..24) |i| buf[i] = o.pos.add(Vec2.fromAngle(@as(f32, @floatFromInt(i)) * (m.tau / 24.0)).scale(r));
             return buf[0..24];
         },
         .capsule => |cp| {
@@ -54,11 +54,11 @@ fn outline(o: *const level.Obstacle, buf: []Vec2) []Vec2 {
             const base: f32 = if (dir.length() > 0) dir.angle() else 0;
             var n: usize = 0;
             for (0..13) |i| {
-                buf[n] = b.add(Vec2.fromAngle(base - m.PI * 0.5 + @as(f32, @floatFromInt(i)) * (m.PI / 12.0)).scale(cp.radius));
+                buf[n] = b.add(Vec2.fromAngle(base - m.pi * 0.5 + @as(f32, @floatFromInt(i)) * (m.pi / 12.0)).scale(cp.radius));
                 n += 1;
             }
             for (0..13) |i| {
-                buf[n] = a.add(Vec2.fromAngle(base + m.PI * 0.5 + @as(f32, @floatFromInt(i)) * (m.PI / 12.0)).scale(cp.radius));
+                buf[n] = a.add(Vec2.fromAngle(base + m.pi * 0.5 + @as(f32, @floatFromInt(i)) * (m.pi / 12.0)).scale(cp.radius));
                 n += 1;
             }
             return buf[0..n];

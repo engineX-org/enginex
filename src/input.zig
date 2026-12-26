@@ -16,6 +16,7 @@ const sapp = sokol.app;
 pub const gamepad = @import("gamepad.zig");
 const m = @import("math.zig");
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const Key = sapp.Keycode;
 
 pub const AxisDir = struct {
@@ -32,17 +33,17 @@ pub const Source = union(enum) {
 
 // ----------------------------------------------------------------------------- keyboard
 
-const KEYS = 512;
-var keys_down: [KEYS]bool = @splat(false);
+const keys = 512;
+var keys_down: [keys]bool = @splat(false);
 /// Pressed, released or OS-repeated at least once since the last tick. Latches catch taps
 /// shorter than a tick.
-var key_pressed: [KEYS]bool = @splat(false);
-var key_released: [KEYS]bool = @splat(false);
-var key_repeat: [KEYS]bool = @splat(false);
+var key_pressed: [keys]bool = @splat(false);
+var key_released: [keys]bool = @splat(false);
+var key_repeat: [keys]bool = @splat(false);
 
 fn keyIndex(k: Key) ?usize {
     const i = @backingInt(k);
-    if (i < 0 or i >= KEYS) return null;
+    if (i < 0 or i >= keys) return null;
     return @intCast(i);
 }
 
@@ -80,7 +81,7 @@ pub fn onEvent(ev: *const sapp.Event) void {
             mouse_buttons &= ~(@as(u8, 1) << @intCast(@backingInt(ev.mouse_button)));
         },
         .UNFOCUSED => {
-            for (0..KEYS) |i| {
+            for (0..keys) |i| {
                 if (keys_down[i]) key_released[i] = true;
             }
             @memset(&keys_down, false);
@@ -157,33 +158,33 @@ pub fn endTick() void {
 
 // ----------------------------------------------------------------------------- actions
 
-pub const MAX_SOURCES = 8;
+pub const max_sources = 8;
 
 pub fn ActionMap(A: type) type {
-    const N = @typeInfo(A).@"enum".field_names.len;
+    const action_count = @typeInfo(A).@"enum".field_names.len;
     return struct {
         const Self = @This();
 
-        sources: [N][MAX_SOURCES]Source = undefined,
-        counts: [N]u8 = @splat(0),
+        sources: [action_count][max_sources]Source = undefined,
+        counts: [action_count]u8 = @splat(0),
         /// Stick and trigger travel ignored before an action counts as held.
-        deadzone: [N]f32 = @splat(0.5),
-        strength_now: [N]f32 = @splat(0),
-        held: [N]bool = @splat(false),
-        prev_held: [N]bool = @splat(false),
-        key_press_edge: [N]bool = @splat(false),
+        deadzone: [action_count]f32 = @splat(0.5),
+        strength_now: [action_count]f32 = @splat(0),
+        held: [action_count]bool = @splat(false),
+        prev_held: [action_count]bool = @splat(false),
+        key_press_edge: [action_count]bool = @splat(false),
         /// A held stick or trigger action releases only below deadzone * release_ratio, so a
         /// stick resting near the threshold does not flicker between pressed and released.
         release_ratio: f32 = 0.6,
-        pressed_edge: [N]bool = @splat(false),
-        released_edge: [N]bool = @splat(false),
-        repeat_edge: [N]bool = @splat(false),
+        pressed_edge: [action_count]bool = @splat(false),
+        released_edge: [action_count]bool = @splat(false),
+        repeat_edge: [action_count]bool = @splat(false),
 
         /// Adds sources to an action.
         pub fn bind(self: *Self, a: A, srcs: []const Source) void {
             const i = @backingInt(a);
             for (srcs) |s| {
-                if (self.counts[i] >= MAX_SOURCES) return;
+                if (self.counts[i] >= max_sources) return;
                 self.sources[i][self.counts[i]] = s;
                 self.counts[i] += 1;
             }
@@ -199,7 +200,7 @@ pub fn ActionMap(A: type) type {
 
         /// Recomputes held state and edges from the keyboard and every connected pad.
         pub fn update(self: *Self) void {
-            for (0..N) |i| {
+            for (0..action_count) |i| {
                 var amount: f32 = 0;
                 var key_press = false;
                 var key_release = false;

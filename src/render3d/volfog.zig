@@ -301,7 +301,7 @@ pub const Run = struct {
 
         const length = @max(e.volumetric_fog_length, 1);
         const spread = std.math.clamp(e.volumetric_fog_detail_spread, 0.25, 8);
-        var reset = !s.have_history or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts or !e.volumetric_fog_temporal_reprojection;
+        var reset = !s.have_history or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts or !e.volumetric_fog_reprojection;
         if (!reset) {
             const angle = 2 * std.math.acos(std.math.clamp(@abs(s.prev_rot.dot(r.view.rot)), 0, 1));
             if (s.prev_pos.sub(r.view.pos).length() > 5 or angle > 0.9) reset = true;
@@ -314,7 +314,7 @@ pub const Run = struct {
         const p = r.params;
         p.view_inv = r.view_m.inverseAffine().m;
         p.prev_view = s.prev_view_m.m;
-        const jitter: f32 = if (e.volumetric_fog_temporal_reprojection) @mod(@as(f32, @floatFromInt(s.frame_no)) * 0.6180339887, 1.0) else 0;
+        const jitter: f32 = if (e.volumetric_fog_reprojection) @mod(@as(f32, @floatFromInt(s.frame_no)) * 0.6180339887, 1.0) else 0;
         p.grid = .{ @floatFromInt(g.w), @floatFromInt(g.h), @floatFromInt(g.d), jitter };
         p.geom = geom;
         p.atlas = .{ @floatFromInt(g.columns()), @floatFromInt(g.rows()), 0, 0 };

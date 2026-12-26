@@ -20,29 +20,29 @@ const Transform2D = comps.Transform2D;
 const Body2D = comps.Body2D;
 const CharacterState2D = comps.CharacterState2D;
 
-pub const T: f32 = 48.0;
-pub const RUN_SPEED: f32 = 7.6 * T;
-pub const JUMP_SPEED: f32 = 14.5 * T;
-pub const JUMP_HOLD_MAX: f32 = 0.21;
-pub const JUMP_HOLD_MIN: f32 = 0.07;
-pub const GRAVITY: f32 = 92.0 * T;
-pub const MAX_FALL: f32 = 23.0 * T;
-pub const COYOTE_TICKS: i64 = 5;
-pub const BUFFER_TICKS: i64 = 6;
-pub const NEVER: i64 = -1000000;
+pub const tile: f32 = 48.0;
+pub const run_speed: f32 = 7.6 * tile;
+pub const jump_speed: f32 = 14.5 * tile;
+pub const jump_hold_max: f32 = 0.21;
+pub const jump_hold_min: f32 = 0.07;
+pub const gravity: f32 = 92.0 * tile;
+pub const max_fall: f32 = 23.0 * tile;
+pub const coyote_ticks: i64 = 5;
+pub const buffer_ticks: i64 = 6;
+pub const never: i64 = -1000000;
 
-pub const ATTACK_TIME: f32 = 0.12;
-pub const ATTACK_COOLDOWN: f32 = 0.25;
-pub const RECOIL_SPEED: f32 = 260.0;
-pub const POGO_SPEED: f32 = -12.5 * T;
-pub const GRAPPLE_RANGE: f32 = 8.5 * T;
-pub const ROPE_MIN: f32 = 2.4 * T;
-pub const REEL_SPEED: f32 = 9.0 * T;
-pub const CHEST = v2(0, -44);
+pub const attack_time: f32 = 0.12;
+pub const attack_cooldown: f32 = 0.25;
+pub const recoil_speed: f32 = 260.0;
+pub const pogo_speed: f32 = -12.5 * tile;
+pub const grapple_range: f32 = 8.5 * tile;
+pub const rope_min: f32 = 2.4 * tile;
+pub const reel_speed: f32 = 9.0 * tile;
+pub const chest = v2(0, -44);
 
-pub const HEAL_TIME: f32 = 0.85;
-pub const EMBER_PER_HIT: f32 = 0.17;
-pub const HEAL_COST: f32 = 0.33;
+pub const heal_time: f32 = 0.85;
+pub const ember_per_hit: f32 = 0.17;
+pub const heal_cost: f32 = 0.33;
 
 pub const Anim = enum { idle, run, rise, apex, fall, land, slash, slash_up, slash_down, hurt, hang };
 /// What a strike has already hit this swing.
@@ -78,8 +78,8 @@ pub const Hero = struct {
     hp: i32 = 5,
     facing: f32 = 1,
     tick: i64 = 0,
-    last_ground_tick: i64 = NEVER,
-    last_press_tick: i64 = NEVER,
+    last_ground_tick: i64 = never,
+    last_press_tick: i64 = never,
     jump_hold: f32 = 0,
     jump_time: f32 = 0,
     cuttable: bool = false,
@@ -103,7 +103,7 @@ pub const Hero = struct {
     was_on_floor: bool = true,
     fall_peak: f32 = 0,
 
-    slash_t: f32 = SLASH_LIFE,
+    slash_t: f32 = slash_life,
     slash_dir: Vec2 = Vec2.right,
     slash_face: f32 = 1,
     slash_flip: bool = false,
@@ -237,7 +237,7 @@ pub const Hero = struct {
         p.was_on_floor = k.onFloor();
 
         p.animate(k, g);
-        if (p.slash_t < SLASH_LIFE) p.slash_t += delta;
+        if (p.slash_t < slash_life) p.slash_t += delta;
         p.shadow_h = g.heightAbove(k.pos());
         p.in_jump_pressed = false;
         p.in_jump_released = false;
@@ -253,47 +253,47 @@ pub const Hero = struct {
         if (on_floor and k.vel().y >= 0) p.last_ground_tick = p.tick;
         if (p.in_jump_pressed) p.last_press_tick = p.tick;
 
-        if (p.tick - p.last_press_tick <= BUFFER_TICKS and p.tick -
-            p.last_ground_tick <= COYOTE_TICKS) p.launch(k, g);
+        if (p.tick - p.last_press_tick <= buffer_ticks and p.tick -
+            p.last_ground_tick <= coyote_ticks) p.launch(k, g);
         const v = &k.b.velocity;
         if (p.jump_hold > 0) {
             p.jump_time += delta;
             if (k.cs.on_ceiling) {
                 p.jump_hold = 0;
                 v.y = 0;
-            } else if (!p.in_jump_held and p.jump_time >= JUMP_HOLD_MIN) {
+            } else if (!p.in_jump_held and p.jump_time >= jump_hold_min) {
                 // Letting go stops the rise on the spot.
                 p.jump_hold = 0;
                 v.y = 0;
-            } else if (p.jump_time >= JUMP_HOLD_MAX) {
+            } else if (p.jump_time >= jump_hold_max) {
                 p.jump_hold = 0;
             } else {
-                v.y = -JUMP_SPEED;
+                v.y = -jump_speed;
             }
         }
         if (p.jump_hold <= 0) {
             if (p.cuttable and v.y < 0 and !p.in_jump_held) v.y = 0;
-            v.y = @min(v.y + GRAVITY * delta, MAX_FALL);
+            v.y = @min(v.y + gravity * delta, max_fall);
         }
         if (v.y >= 0) p.cuttable = false;
 
-        if (!(p.recoil_t > 0 or p.hurt_timer > 0)) v.x = p.in_axis * RUN_SPEED;
+        if (!(p.recoil_t > 0 or p.hurt_timer > 0)) v.x = p.in_axis * run_speed;
     }
 
     fn launch(p: *Hero, k: Kin, g: *Game) void {
-        k.b.velocity.y = -JUMP_SPEED;
+        k.b.velocity.y = -jump_speed;
         p.jump_hold = 1;
         p.jump_time = 0;
         p.cuttable = true;
-        p.last_press_tick = NEVER;
-        p.last_ground_tick = NEVER;
+        p.last_press_tick = never;
+        p.last_ground_tick = never;
         g.sfx("jump", 0);
         g.dust(k.pos(), 4);
     }
 
     fn startAttack(p: *Hero, k: Kin, g: *Game) void {
-        p.attack_timer = ATTACK_TIME;
-        p.attack_cd = ATTACK_COOLDOWN;
+        p.attack_timer = attack_time;
+        p.attack_cd = attack_cooldown;
         p.swing_hits = .{};
         if (p.in_up) {
             p.attack_dir = Vec2.up;
@@ -312,16 +312,16 @@ pub const Hero = struct {
     }
 
     fn updateHeal(p: *Hero, k: Kin, g: *Game, delta: f32) void {
-        const can = p.in_heal and k.onFloor() and p.ember >= HEAL_COST and p.hp < p.max_hp and
+        const can = p.in_heal and k.onFloor() and p.ember >= heal_cost and p.hp < p.max_hp and
             p.hurt_timer <= 0 and p.attack_timer <= 0 and p.anchor == null and
             !p.frozen;
         if (can) {
             p.heal_t += delta;
             k.b.velocity.x = 0;
-            g.healCharge(k.pos(), p.heal_t / HEAL_TIME);
-            if (p.heal_t >= HEAL_TIME) {
+            g.healCharge(k.pos(), p.heal_t / heal_time);
+            if (p.heal_t >= heal_time) {
                 p.heal_t = 0;
-                p.ember -= HEAL_COST;
+                p.ember -= heal_cost;
                 p.hp = @min(p.hp + 1, p.max_hp);
                 g.healDone(k.pos());
             }
@@ -333,20 +333,20 @@ pub const Hero = struct {
 
     pub fn gainEmber(p: *Hero, g: *Game, k: f32) void {
         const before = p.ember;
-        p.ember = @min(p.ember + EMBER_PER_HIT * k, 1.0);
-        if (before < HEAL_COST and p.ember >= HEAL_COST) g.sfx("ember", 0);
+        p.ember = @min(p.ember + ember_per_hit * k, 1.0);
+        if (before < heal_cost and p.ember >= heal_cost) g.sfx("ember", 0);
     }
 
     fn onStrikeLanded(p: *Hero, k: Kin) void {
         if (p.attack_dir.eql(Vec2.down)) {
             // Pogo: bounce off whatever the blade struck; holding jump carries
             // the rise further.
-            k.b.velocity.y = -JUMP_SPEED;
+            k.b.velocity.y = -jump_speed;
             p.jump_hold = 1;
-            p.jump_time = JUMP_HOLD_MIN;
+            p.jump_time = jump_hold_min;
             p.cuttable = true;
         } else if (p.attack_dir.x != 0) {
-            k.b.velocity.x = -p.attack_dir.x * RECOIL_SPEED;
+            k.b.velocity.x = -p.attack_dir.x * recoil_speed;
             p.recoil_t = 0.09;
         }
     }
@@ -354,8 +354,8 @@ pub const Hero = struct {
     fn tryGrapple(p: *Hero, k: Kin, g: *Game) void {
         var best: ?ecs.Entity = null;
         var best_pos: Vec2 = .{};
-        var best_d: f32 = GRAPPLE_RANGE;
-        const origin = k.pos().add(CHEST);
+        var best_d: f32 = grapple_range;
+        const origin = k.pos().add(chest);
         var best_score: f32 = std.math.inf(f32);
         var it = g.world.query(.{ comps.GlobalTransform2D, comps.Ring }).chunks();
         while (it.next()) |ch| {
@@ -364,7 +364,7 @@ pub const Hero = struct {
                 if (p.released_t > 0 and p.released_ring.eql(re)) continue;
                 const off = ring.sub(origin);
                 const d = off.length();
-                if (d > GRAPPLE_RANGE or off.y > T * 1.5) continue;
+                if (d > grapple_range or off.y > tile * 1.5) continue;
                 const score = d - 0.6 * p.facing * off.x - 0.3 * @max(-off.y, 0);
                 if (score < best_score) {
                     best = re;
@@ -377,7 +377,7 @@ pub const Hero = struct {
         if (best) |be| {
             p.anchor = best_pos;
             p.anchor_e = be;
-            p.rope_len = @max(best_d, ROPE_MIN);
+            p.rope_len = @max(best_d, rope_min);
             k.b.velocity.y = @min(k.b.velocity.y, 200.0);
             p.jump_hold = 0;
             g.sfx("grapple", 0);
@@ -386,12 +386,12 @@ pub const Hero = struct {
 
     fn swingPre(p: *Hero, k: Kin, delta: f32) void {
         const a = p.anchor.?;
-        const o = k.pos().add(CHEST);
+        const o = k.pos().add(chest);
         if (p.in_axis != 0) p.facing = if (p.in_axis > 0) 1 else -1;
         const v = &k.b.velocity;
-        v.y += GRAVITY * 0.62 * delta;
+        v.y += gravity * 0.62 * delta;
         v.x += p.in_axis * 1500.0 * delta;
-        p.rope_len = @max(ROPE_MIN, p.rope_len - REEL_SPEED * delta);
+        p.rope_len = @max(rope_min, p.rope_len - reel_speed * delta);
         var next = o.add(v.scale(delta));
         const off = next.sub(a);
         if (off.length() > p.rope_len) {
@@ -405,13 +405,13 @@ pub const Hero = struct {
         if (p.in_jump_pressed) {
             p.release();
             const v = &k.b.velocity;
-            v.y = @min(v.y * 0.5, 0) - JUMP_SPEED;
+            v.y = @min(v.y * 0.5, 0) - jump_speed;
             v.x *= 1.15;
             p.jump_hold = 1;
             p.jump_time = 0;
             p.cuttable = true;
-            p.last_ground_tick = NEVER;
-            p.last_press_tick = NEVER;
+            p.last_ground_tick = never;
+            p.last_press_tick = never;
             g.sfx("jump", 0);
         }
     }
@@ -424,7 +424,7 @@ pub const Hero = struct {
 
     fn pickAnim(p: *const Hero, k: Kin) Anim {
         if (p.hurt_timer > 0) return .hurt;
-        if (p.attack_timer > 0 or p.attack_cd > ATTACK_COOLDOWN - 0.15) {
+        if (p.attack_timer > 0 or p.attack_cd > attack_cooldown - 0.15) {
             if (p.attack_dir.eql(Vec2.up)) return .slash_up;
             if (p.attack_dir.eql(Vec2.down)) return .slash_down;
             return .slash;
@@ -546,12 +546,12 @@ pub fn drawShadow(cv: *gfx.Canvas, at: Vec2, width: f32, height_above: ?f32) voi
 
 // ----------------------------------------------------------------------------- slash fx
 
-pub const SLASH_LIFE: f32 = 0.14;
+pub const slash_life: f32 = 0.14;
 
 /// A pale crescent smear that sweeps through the strike, then fades.
 fn drawSlash(p: *const Hero, cv: *gfx.Canvas, at: Vec2) void {
-    if (p.slash_t >= SLASH_LIFE) return;
-    const k = p.slash_t / SLASH_LIFE;
+    if (p.slash_t >= slash_life) return;
+    const k = p.slash_t / slash_life;
     const dir = p.slash_dir;
     const face = p.slash_face;
     const base_ang = dir.angle();
@@ -578,7 +578,7 @@ fn drawSlash(p: *const Hero, cv: *gfx.Canvas, at: Vec2) void {
     for (0..n + 1) |i| {
         const u = @as(f32, @floatFromInt(i)) / n;
         const ang = m.lerp(a0, a1, u);
-        const thick = std.math.pow(f32, @sin(u * m.PI), 0.8) * 40.0 * (1.0 - k * 0.45);
+        const thick = std.math.pow(f32, @sin(u * m.pi), 0.8) * 40.0 * (1.0 - k * 0.45);
         outer[i] = at.add(center).add(Vec2.fromAngle(ang).scale(reach + 6.0));
         inner[i] = at.add(center).add(Vec2.fromAngle(ang).scale(reach + 6.0 - thick));
     }
@@ -614,6 +614,7 @@ pub const HeroRef = struct {
     }
 };
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const GameRes = ecs.ResMut(game_mod.GameRef);
 
 /// `.update`: input and gravity to velocity.

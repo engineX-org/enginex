@@ -29,9 +29,10 @@ const game_mod = @import("game.zig");
 const GameRef = game_mod.GameRef;
 const enemy_mod = @import("enemy.zig");
 const player_mod = @import("player.zig");
-const T = level.T;
+const tile = level.tile;
 const Transform2D = comps.Transform2D;
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const GameRes = ecs.ResMut(GameRef);
 
 pub fn install(w: *ecs.World) void {
@@ -92,7 +93,7 @@ fn hazards(gr: GameRes) void {
         if (!hr.h.dead) g.teleportHero(hr.h.last_safe.add(v2(0, -4)));
         return;
     }
-    if (hr.pos().y > 46 * T) g.teleportHero(hr.h.last_safe);
+    if (hr.pos().y > 46 * tile) g.teleportHero(hr.h.last_safe);
 }
 
 /// The relic and the ember vessel are taken by walking up to them.
@@ -135,7 +136,7 @@ fn rocks(q: ecs.Query(.{ *comps.Rock, *Transform2D }), gr: GameRes, cmd: *ecs.Co
                 cmd.destroy(re);
                 hr.?.hurt(g, 1, p.x);
                 g.dust(p, 6);
-            } else if (g.isSolidPoint(t.pos.add(v2(0, r.r))) or t.pos.y > 45.0 * T) {
+            } else if (g.isSolidPoint(t.pos.add(v2(0, r.r))) or t.pos.y > 45.0 * tile) {
                 const p = t.pos.add(v2(0, r.r));
                 cmd.destroy(re);
                 g.dust(p, 8);
@@ -207,7 +208,7 @@ fn bob(q: ecs.Query(.{ *comps.Bob, *e.sprite2d.Sprite2D, Transform2D })) void {
 fn visuals(q: ecs.Query(.{ *e.sprite2d.Sprite2D, comps.Plate }), gr: GameRes) void {
     const g = gr.get().g;
     const cam = camera2d.current(&g.world).eye();
-    const mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
+    const mine_k = m.clamp01((cam.y - level.mine_top_y * tile) / (4.0 * tile) + 0.5);
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.slice(e.sprite2d.Sprite2D), ch.slice(comps.Plate)) |*sp, pl| {

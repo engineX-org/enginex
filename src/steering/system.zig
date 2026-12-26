@@ -96,12 +96,12 @@ fn goalVelocity(c: *const Prepare, e: ecs.Entity, a: *const SteerAgent, g: *Stee
         .idle => return .{},
         .wander => {
             if (!g.rt.heading_set) {
-                g.rt.heading = noise(c.seed ^ 0xA5A5A5A5A5A5A5A5, e, 0) * m.PI;
+                g.rt.heading = noise(c.seed ^ 0xA5A5A5A5A5A5A5A5, e, 0) * m.pi;
                 g.rt.heading_set = true;
             }
             g.rt.heading += noise(c.seed, e, c.tick) * g.wander_turn * c.dt;
-            if (g.rt.heading > m.PI) g.rt.heading -= m.TAU;
-            if (g.rt.heading < -m.PI) g.rt.heading += m.TAU;
+            if (g.rt.heading > m.pi) g.rt.heading -= m.tau;
+            if (g.rt.heading < -m.pi) g.rt.heading += m.tau;
             return Vec2.fromAngle(g.rt.heading).scale(a.max_speed * g.wander_speed);
         },
         .seek, .arrive, .flee => {},

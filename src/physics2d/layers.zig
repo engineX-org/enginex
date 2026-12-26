@@ -58,6 +58,7 @@ pub fn Layers(E: type) type {
         }
     }
     return struct {
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         pub const Layer = E;
         pub const Collider2D = components.Collider2D(E);
 
@@ -73,6 +74,7 @@ pub fn Layers(E: type) type {
 
         /// Which layers collide with which. Symmetric: `collide(a, b)` also makes b collide with a.
         pub const Matrix = struct {
+            // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
             pub const Layer = E;
             rows: [max_layers]u64 = @splat(0),
 

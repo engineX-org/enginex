@@ -82,6 +82,7 @@ pub const SetOrder = struct {
 pub fn Res(T: type) type {
     return struct {
         pub const ecs_res = false;
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         pub const Type = T;
         ptr: *const T,
         pub inline fn get(self: @This()) *const T {
@@ -94,6 +95,7 @@ pub fn Res(T: type) type {
 pub fn ResMut(T: type) type {
     return struct {
         pub const ecs_res = true;
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         pub const Type = T;
         ptr: *T,
         pub inline fn get(self: @This()) *T {
@@ -132,7 +134,7 @@ pub const System = struct {
     state: *anyopaque,
     /// Takes `*World`: runs alone in its own level.
     exclusive: bool,
-    free_state: *const fn (*anyopaque, std.mem.Allocator) void,
+    freeState: *const fn (*anyopaque, std.mem.Allocator) void,
     comp_read: Mask,
     comp_write: Mask,
     res_read: Mask,
@@ -168,6 +170,7 @@ pub fn create(w: *World, comptime f: anytype) System {
         }
         break :blk c;
     };
+    // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
     const States = comptime blk: {
         var tys: [n_queries]type = undefined;
         var k: usize = 0;
@@ -196,6 +199,7 @@ pub fn create(w: *World, comptime f: anytype) System {
             const st: *States = @ptrCast(@alignCast(state_ptr));
             var args: std.meta.ArgsTuple(F) = undefined;
             inline for (info.param_types, 0..) |maybe, i| {
+                // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
                 const P = maybe.?;
                 if (comptime isQuery(P)) {
                     args[i] = P{ .world = world, .state = &st[query_index[i]] };
@@ -219,6 +223,7 @@ pub fn create(w: *World, comptime f: anytype) System {
         fn refresh(world: *World, state_ptr: *anyopaque) void {
             const st: *States = @ptrCast(@alignCast(state_ptr));
             inline for (info.param_types, 0..) |maybe, i| {
+                // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
                 const P = maybe.?;
                 if (comptime isQuery(P)) (P{ .world = world, .state = &st[query_index[i]] }).refresh();
             }
@@ -245,7 +250,7 @@ pub fn create(w: *World, comptime f: anytype) System {
             }
             break :blk false;
         },
-        .free_state = Thunks.freeState,
+        .freeState = Thunks.freeState,
         .comp_read = .{},
         .comp_write = .{},
         .res_read = .{},
@@ -253,6 +258,7 @@ pub fn create(w: *World, comptime f: anytype) System {
     };
     w.next_system_id += 1;
     inline for (info.param_types) |maybe| {
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         const P = maybe.?;
         if (comptime isQuery(P) or isLookup(P)) {
             var acc: query_mod.Access = .{};

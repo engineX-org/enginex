@@ -35,15 +35,15 @@ pub fn add(b: *std.Build, eb: *std.Build, o: Options) Built {
     // The instruction set Jolt compiles for has to match what the compiler may emit, so its
     // JPH_USE_* switches follow the target's CPU features.
     if (target.result.cpu.arch == .x86_64) {
-        const x86 = std.Target.x86.Feature;
+        const X86Feature = std.Target.x86.Feature;
         const cpu = target.result.cpu;
-        if (cpu.has(.x86, x86.sse4_1)) mod.addCMacro("JPH_USE_SSE4_1", "");
-        if (cpu.has(.x86, x86.sse4_2)) mod.addCMacro("JPH_USE_SSE4_2", "");
-        if (cpu.has(.x86, x86.avx)) mod.addCMacro("JPH_USE_AVX", "");
-        if (cpu.has(.x86, x86.avx2)) mod.addCMacro("JPH_USE_AVX2", "");
-        if (cpu.has(.x86, x86.lzcnt)) mod.addCMacro("JPH_USE_LZCNT", "");
-        if (cpu.has(.x86, x86.bmi)) mod.addCMacro("JPH_USE_TZCNT", "");
-        if (cpu.has(.x86, x86.f16c)) mod.addCMacro("JPH_USE_F16C", "");
+        if (cpu.has(.x86, X86Feature.sse4_1)) mod.addCMacro("JPH_USE_SSE4_1", "");
+        if (cpu.has(.x86, X86Feature.sse4_2)) mod.addCMacro("JPH_USE_SSE4_2", "");
+        if (cpu.has(.x86, X86Feature.avx)) mod.addCMacro("JPH_USE_AVX", "");
+        if (cpu.has(.x86, X86Feature.avx2)) mod.addCMacro("JPH_USE_AVX2", "");
+        if (cpu.has(.x86, X86Feature.lzcnt)) mod.addCMacro("JPH_USE_LZCNT", "");
+        if (cpu.has(.x86, X86Feature.bmi)) mod.addCMacro("JPH_USE_TZCNT", "");
+        if (cpu.has(.x86, X86Feature.f16c)) mod.addCMacro("JPH_USE_F16C", "");
     }
 
     mod.addIncludePath(jolt.path("."));

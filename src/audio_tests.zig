@@ -15,8 +15,8 @@ fn wavBytes(comptime frames: usize) [44 + frames * 2]u8 {
     std.mem.writeInt(u32, b[16..20], 16, .little);
     std.mem.writeInt(u16, b[20..22], 1, .little);
     std.mem.writeInt(u16, b[22..24], 1, .little);
-    std.mem.writeInt(u32, b[24..28], audio.RATE, .little);
-    std.mem.writeInt(u32, b[28..32], audio.RATE * 2, .little);
+    std.mem.writeInt(u32, b[24..28], audio.rate, .little);
+    std.mem.writeInt(u32, b[28..32], audio.rate * 2, .little);
     std.mem.writeInt(u16, b[32..34], 2, .little);
     std.mem.writeInt(u16, b[34..36], 16, .little);
     @memcpy(b[36..40], "data");

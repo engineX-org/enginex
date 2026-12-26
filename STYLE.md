@@ -19,6 +19,8 @@ why the rule does not fit this code, not what the code does.
   with a link to each.
 - `zig build lint` fails on a disable that suppresses nothing, so a disable goes
   when its cause does.
+- When a rule does not fit, the code gets a disable with its reason. Do not
+  rewrite working code to dodge a rule.
 - Comments are for the contract of a public declaration and for a reason after
   `zlinter-disable`.
   The rest is code, named well.
@@ -146,6 +148,14 @@ types. Prefer encapsulation.
 - `function_naming`: a function is `camelCase`, a function that returns a type
   is `TitleCase`, an argument is `snake_case`, an argument that is a type is
   `TitleCase`.
+- `declaration_naming`: a `const` or `var` is `snake_case`, a type is
+  `TitleCase`, a function is `camelCase`, and a function that returns a type is
+  `TitleCase`. A struct with no fields is still a type and stays `TitleCase`, so
+  a marker component keeps the name its scene files use. A name is at most 30
+  characters long.
+- `field_naming`: a struct, enum or union field is `snake_case`, a field that
+  holds a function is `camelCase`, and a field name is at most 30 characters
+  long.
 - `file_naming`: a file is `snake_case.zig`, or `TitleCase.zig` when the file is
   itself a struct.
 - `import_ordering`: a block of `@import` constants is sorted by name, public
@@ -190,8 +200,6 @@ types. Prefer encapsulation.
   pull request, with the calls fixed.
 - `no_global_vars`: module-level `var` is global state. It is switched on in a
   later pull request, with the state moved into worlds.
-- `declaration_naming`, `field_naming`: the engine's names are brought to the
-  defaults in a later pull request.
 - `require_fmt`: `zig fmt` already checks layout.
 
 ## Adding a rule

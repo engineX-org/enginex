@@ -1165,6 +1165,7 @@ fn lodIds(a: std.mem.Allocator, src: *allowzero const c.cgltf_node) !?[]const u3
 /// (`extras.MSFT_screencoverage` of the node); halves per level when it gives none.
 fn lodCoverage(a: std.mem.Allocator, src: *allowzero const c.cgltf_node, level: usize) f32 {
     if (src.extras.data != null) {
+        // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
         const parsed = std.json.parseFromSlice(struct { MSFT_screencoverage: []const f32 = &.{} }, a, std.mem.span(src.extras.data), .{ .ignore_unknown_fields = true }) catch null;
         if (parsed) |p| if (level - 1 < p.value.MSFT_screencoverage.len) return @max(p.value.MSFT_screencoverage[level - 1], 1e-4);
     }

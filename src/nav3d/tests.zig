@@ -181,6 +181,7 @@ test "nav: geometry with no floor or no triangles does not bake" {
 
 const Layer = enum { world, trigger };
 const L = p3.Layers(Layer);
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Collider = L.Collider3D;
 
 fn physicsWorld() !ecs.World {

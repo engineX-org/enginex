@@ -133,8 +133,8 @@ fn stepCamera(o: struct { w: *ecs.World, view_size: Vec2, cam: *const Camera2D, 
     if (o.p.shake) |s| {
         if (!o.snapping) {
             s.trauma = @max(s.trauma - o.dt * s.decay, 0);
-            s.phase.x = m.det.mod(s.phase.x + s.frequency.x * o.dt, m.TAU);
-            s.phase.y = m.det.mod(s.phase.y + s.frequency.y * o.dt, m.TAU);
+            s.phase.x = m.det.mod(s.phase.x + s.frequency.x * o.dt, m.tau);
+            s.phase.y = m.det.mod(s.phase.y + s.frequency.y * o.dt, m.tau);
             const sq = s.trauma * s.trauma;
             s.offset = .{ .x = m.det.sin(s.phase.x) * s.amplitude.x * sq, .y = m.det.cos(s.phase.y) * s.amplitude.y * sq };
         }

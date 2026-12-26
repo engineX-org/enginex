@@ -112,12 +112,23 @@ pub fn step(e: *Editor) void {
     if (failed) return;
     frames += 1;
     if (frames > give_up_frames) return fail("still waiting after {d} frames", .{give_up_frames});
-    if (phase == .ready or phase == .picture or phase == .emptied_edit or phase == .emptied_picture) drawMarker();
     switch (phase) {
-        .ready => ready(e),
-        .picture => picture(e),
-        .emptied_edit => emptiedEdit(e),
-        .emptied_picture => emptiedPicture(e),
+        .ready => {
+            drawMarker();
+            ready(e);
+        },
+        .picture => {
+            drawMarker();
+            picture(e);
+        },
+        .emptied_edit => {
+            drawMarker();
+            emptiedEdit(e);
+        },
+        .emptied_picture => {
+            drawMarker();
+            emptiedPicture(e);
+        },
         .saved => saved(e),
         .reloaded => reloaded(e),
         .graph_open => graphOpen(e),
@@ -765,11 +776,11 @@ fn nodeLive(e: *Editor) void {
 }
 
 var models_since: u32 = 0;
-var models_then: *const fn (e: *Editor) void = afterGraph;
+var modelsThen: *const fn (e: *Editor) void = afterGraph;
 
 fn afterModels(then: *const fn (e: *Editor) void) void {
     models_since = frames;
-    models_then = then;
+    modelsThen = then;
     phase = .models;
 }
 
@@ -778,7 +789,7 @@ fn models(e: *Editor) void {
     if (comptime profile.has3d) {
         if (scene3.modelsPending(e)) return;
     }
-    models_then(e);
+    modelsThen(e);
 }
 
 const ik_off_png = "ik_off.png";

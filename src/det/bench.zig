@@ -15,7 +15,7 @@ fn now() f64 {
     return @as(f64, @floatFromInt(ts.sec)) * 1e9 + @as(f64, @floatFromInt(ts.nsec));
 }
 
-const N = 4096;
+const count = 4096;
 
 fn libpow32(x: f32, y: f32) f32 {
     return std.math.pow(f32, x, y);
@@ -45,16 +45,16 @@ fn w1(comptime f: anytype, T: type) fn (T, T) T {
 }
 
 pub fn main() void {
-    var xs: [N]f32 = undefined;
-    var ys: [N]f32 = undefined;
-    var pos: [N]f32 = undefined;
-    var unit: [N]f32 = undefined;
-    var xd: [N]f64 = undefined;
-    var yd: [N]f64 = undefined;
-    var posd: [N]f64 = undefined;
+    var xs: [count]f32 = undefined;
+    var ys: [count]f32 = undefined;
+    var pos: [count]f32 = undefined;
+    var unit: [count]f32 = undefined;
+    var xd: [count]f64 = undefined;
+    var yd: [count]f64 = undefined;
+    var posd: [count]f64 = undefined;
     var prng = std.Random.DefaultPrng.init(1);
     const r = prng.random();
-    for (0..N) |i| {
+    for (0..count) |i| {
         xs[i] = r.float(f32) * 20 - 10;
         ys[i] = r.float(f32) * 20 - 10;
         pos[i] = r.float(f32) * 9.9 + 0.1;

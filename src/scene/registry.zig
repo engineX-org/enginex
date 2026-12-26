@@ -216,7 +216,7 @@ pub const Registry = struct {
     derive_ids: [max_types][max_derives]u16 = undefined,
     /// Entries a component derives, as a mask, for `save` to skip them.
     derived_masks: [max_types]ecs.Mask = undefined,
-    find_fn: *const fn ([]const u8) ?u16,
+    findFn: *const fn ([]const u8) ?u16,
     /// The largest component, for scratch buffers.
     max_size: usize,
     id_scene_id: u16,
@@ -254,7 +254,7 @@ pub const Registry = struct {
         };
         var r: Registry = .{
             .entries = &table,
-            .find_fn = Finder.find,
+            .findFn = Finder.find,
             .max_size = comptime blk: {
                 var mx: usize = 0;
                 for (types) |T| mx = @max(mx, @sizeOf(T));
@@ -291,7 +291,7 @@ pub const Registry = struct {
     }
 
     pub fn find(r: *const Registry, name: []const u8) ?usize {
-        return if (r.find_fn(name)) |i| i else null;
+        return if (r.findFn(name)) |i| i else null;
     }
 
     /// Index of component type `T` in the registry, or null.

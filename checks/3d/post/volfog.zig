@@ -316,7 +316,7 @@ fn moveFocus(world: *ecs.World, x: f32) void {
 
 fn setTemporal(world: *ecs.World, on: bool) void {
     const env = envOf(world) orelse return;
-    env.volumetric_fog_temporal_reprojection = on;
+    env.volumetric_fog_reprojection = on;
 }
 
 fn setPass(name: []const u8, on: bool) void {

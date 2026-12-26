@@ -15,6 +15,7 @@ const dt: f32 = 1.0 / 60.0;
 
 const Layer = enum { world, hero };
 const L = physics3d.Layers(Layer);
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Collider = L.Collider3D;
 const Transform3D = tr.Transform3D;
 const Body3D = physics3d.Body3D;

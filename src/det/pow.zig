@@ -1,3 +1,4 @@
+// zlinter-disable declaration_naming - the names match the upstream musl and FreeBSD sources, so the code can be compared with them
 // Ported from musl's pow.c (MIT), which has it from the ARM optimized-routines
 // (Copyright (c) 2018, Arm Limited. SPDX-License-Identifier: MIT). Only the path without fused
 // multiply-add: the same operations in the same order on every target.

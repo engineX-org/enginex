@@ -126,14 +126,14 @@ pub const Host = struct {
     play: ?*const fn (ctx: *anyopaque) void = null,
     shapes: ?*const fn (ctx: *anyopaque, e: ecs.Entity, out: *ShapeList) void = null,
     data: ?*const fn (ctx: *anyopaque) []const scene.DataSet = null,
-    data_changed: ?*const fn (ctx: *anyopaque, set: usize, path: []const u8) Rebuild = null,
+    dataChanged: ?*const fn (ctx: *anyopaque, set: usize, path: []const u8) Rebuild = null,
     /// Outlines of an entity of another world than the game's (the context preview's), see `shapes`.
-    shapes_in: ?*const fn (ctx: *anyopaque, world: *ecs.World, e: ecs.Entity, out: *ShapeList) void = null,
+    shapesIn: ?*const fn (ctx: *anyopaque, world: *ecs.World, e: ecs.Entity, out: *ShapeList) void = null,
     /// The context preview's hooks (`context.zig`): set up the game's state for the context world, draw
     /// that world with the game's own renderers, free the state.
-    context_prepare: ?*const fn (ctx: *anyopaque, world: *ecs.World, loaded: *const scene.LoadResult) ?*anyopaque = null,
-    context_draw: ?*const fn (ctx: *anyopaque, state: ?*anyopaque, world: *ecs.World, cv: *gfx.Canvas, style: context_mod.DrawStyle) void = null,
-    context_free: ?*const fn (ctx: *anyopaque, state: ?*anyopaque) void = null,
+    contextPrepare: ?*const fn (ctx: *anyopaque, world: *ecs.World, loaded: *const scene.LoadResult) ?*anyopaque = null,
+    contextDraw: ?*const fn (ctx: *anyopaque, state: ?*anyopaque, world: *ecs.World, cv: *gfx.Canvas, style: context_mod.DrawStyle) void = null,
+    contextFree: ?*const fn (ctx: *anyopaque, state: ?*anyopaque) void = null,
     /// Called once per frame while the Scene view is visible, in edit mode and while the game runs. What
     /// it draws with `debug.of(world)` shows in the Scene view only, in 2D and in 3D.
     overlay: ?*const fn (ctx: *anyopaque, world: *ecs.World) void = null,
@@ -193,11 +193,11 @@ pub const Host = struct {
             .play = if (@hasDecl(G, "editorPlay")) T.play else null,
             .shapes = if (@hasDecl(G, "editorShapes")) T.shapes else null,
             .data = if (@hasDecl(G, "editorData")) T.data else null,
-            .data_changed = if (@hasDecl(G, "editorDataChanged")) T.dataChanged else null,
-            .shapes_in = if (@hasDecl(G, "editorShapesIn")) T.shapesIn else null,
-            .context_prepare = if (@hasDecl(G, "editorContextPrepare")) T.contextPrepare else null,
-            .context_draw = if (@hasDecl(G, "editorContextDraw")) T.contextDraw else null,
-            .context_free = if (@hasDecl(G, "editorContextFree")) T.contextFree else null,
+            .dataChanged = if (@hasDecl(G, "editorDataChanged")) T.dataChanged else null,
+            .shapesIn = if (@hasDecl(G, "editorShapesIn")) T.shapesIn else null,
+            .contextPrepare = if (@hasDecl(G, "editorContextPrepare")) T.contextPrepare else null,
+            .contextDraw = if (@hasDecl(G, "editorContextDraw")) T.contextDraw else null,
+            .contextFree = if (@hasDecl(G, "editorContextFree")) T.contextFree else null,
             .overlay = if (@hasDecl(G, "editorOverlay")) T.overlay else null,
         };
     }

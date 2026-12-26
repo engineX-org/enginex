@@ -5,8 +5,8 @@ const std = @import("std");
 /// these; rendering may use the builtins.
 pub const det = @import("det.zig");
 
-pub const TAU: f32 = std.math.tau;
-pub const PI: f32 = std.math.pi;
+pub const tau: f32 = std.math.tau;
+pub const pi: f32 = std.math.pi;
 
 pub const Vec2 = extern struct {
     x: f32 = 0,

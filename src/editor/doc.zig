@@ -1568,7 +1568,7 @@ pub const Doc = struct {
     }
 
     /// Records that the live value of data file `path` changed from `before` (the data twin of
-    /// `commit`): undo, the dirty mark and the game's `data_changed`.
+    /// `commit`): undo, the dirty mark and the game's `dataChanged`.
     pub fn commitData(d: *Doc, o: struct { set: usize, path: []const u8, before: []const u8, merge: bool, label: []const u8 }) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
         const live = try d.dataBytes(o.set, o.path);
@@ -1594,7 +1594,7 @@ pub const Doc = struct {
     /// once the edit ends.
     fn touchData(d: *Doc, set: usize, path: []const u8) void {
         d.dataSets()[set].setDirty(path, true);
-        if (d.host.data_changed) |f| {
+        if (d.host.dataChanged) |f| {
             if (f(d.host.ctx, set, path) == .scene) d.rebuild_pending = true;
         }
     }
@@ -1720,7 +1720,7 @@ pub const Doc = struct {
             console.lines(.err, diag.message());
             return error.NoSuchData;
         };
-        if (d.host.data_changed) |f| {
+        if (d.host.dataChanged) |f| {
             if (f(d.host.ctx, set, path) == .scene) try d.rebuild();
         }
     }
