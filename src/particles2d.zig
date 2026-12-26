@@ -503,7 +503,7 @@ fn prepare(key: u64) void {
         }
     }
     if (e.sim == null) {
-        e.sim = simm.Sim.create(e.amount);
+        e.sim = simm.Sim.init(e.amount);
         e.restart = false;
     } else if (e.restart) {
         e.sim.?.clear();

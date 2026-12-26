@@ -153,13 +153,15 @@ const Fx = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     tick: u32 = 0,
+    gpa: std.mem.Allocator,
 
-    fn create(clip: []const u8, graph: []const u8, count: u32, threads: u32) !*Fx {
-        const text = try sceneText(clip, graph, count);
+    fn create(o: struct { gpa: std.mem.Allocator, clip: []const u8, graph: []const u8, count: u32, threads: u32 }) !*Fx {
+        const text = try sceneText(o.clip, o.graph, o.count);
         defer alloc.free(text);
-        const f = try alloc.create(Fx);
-        errdefer alloc.destroy(f);
-        f.world = try ecs.World.init(alloc, .{ .threads = threads });
+        const f = try o.gpa.create(Fx);
+        errdefer o.gpa.destroy(f);
+        f.gpa = o.gpa;
+        f.world = try ecs.World.init(alloc, .{ .threads = o.threads });
         f.reg = registry();
         f.prefabs = scene.Prefabs.init(alloc, &f.reg, embedded().source());
         f.tick = 0;
@@ -177,7 +179,7 @@ const Fx = struct {
         f.loaded.deinit();
         f.prefabs.deinit();
         f.world.deinit();
-        alloc.destroy(f);
+        f.gpa.destroy(f);
     }
 
     fn arm(f: *Fx, id: u32) Entity {
@@ -205,7 +207,7 @@ fn near(want: f32, got: f32) !void {
 }
 
 test "skel2d: a vertex weighted half and half lands halfway between its two bones, whatever the weights sum to" {
-    const f = try Fx.create("bend", "", 1, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "bend", .graph = "", .count = 1, .threads = 0 });
     defer f.destroy();
     f.step(3);
     var d = try f.vertices(1);
@@ -221,7 +223,7 @@ test "skel2d: a vertex weighted half and half lands halfway between its two bone
 }
 
 test "skel2d: at rest every vertex is where the file puts it" {
-    const f = try Fx.create("idle", "", 1, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "idle", .graph = "", .count = 1, .threads = 0 });
     defer f.destroy();
     f.step(2);
     var d = try f.vertices(1);
@@ -235,7 +237,7 @@ test "skel2d: at rest every vertex is where the file puts it" {
 }
 
 test "skel2d: the normal of a vertex turns with its bone, a half turn flips it" {
-    const f = try Fx.create("flip", "", 1, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "flip", .graph = "", .count = 1, .threads = 0 });
     defer f.destroy();
     f.step(2);
     var d = try f.vertices(1);
@@ -244,7 +246,7 @@ test "skel2d: the normal of a vertex turns with its bone, a half turn flips it" 
 }
 
 test "skel2d: a bone follows the clip at the tick, not at the clock" {
-    const f = try Fx.create("swing", "", 1, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "swing", .graph = "", .count = 1, .threads = 0 });
     defer f.destroy();
     f.step(30);
     const speed = f.skeleton(1).speed;
@@ -254,7 +256,7 @@ test "skel2d: a bone follows the clip at the tick, not at the clock" {
 }
 
 test "skel2d: the graph blends two clips into the pose between them" {
-    const f = try Fx.create("", "r/arm.animgraph", 1, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "", .graph = "r/arm.animgraph", .count = 1, .threads = 0 });
     defer f.destroy();
     f.step(1);
     const g = f.world.get(anim.AnimGraph, f.arm(1)).?;
@@ -271,7 +273,7 @@ test "skel2d: the graph blends two clips into the pose between them" {
 }
 
 fn run(threads: u32, hashes: *std.ArrayList(u64)) !void {
-    const f = try Fx.create("swing", "r/arm.animgraph", 40, threads);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "swing", .graph = "r/arm.animgraph", .count = 40, .threads = threads });
     defer f.destroy();
     f.step(1);
     const g = f.world.get(anim.AnimGraph, f.arm(3)).?;
@@ -301,7 +303,7 @@ test "skel2d: a replay skins the same vertices on every tick, with no workers an
 
 test "skel2d: a saved scene resumes the animation bit for bit" {
     const reg = registry();
-    const f = try Fx.create("swing", "", 2, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "swing", .graph = "", .count = 2, .threads = 0 });
     defer f.destroy();
     f.step(17);
     var out: std.Io.Writer.Allocating = .init(alloc);
@@ -344,7 +346,7 @@ test "skel2d: files that do not hold together are refused with a message" {
 }
 
 test "skel2d: a masked layer of the graph moves its bones and leaves the others to the layer below" {
-    const f = try Fx.create("", "r/layers.animgraph", 1, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "", .graph = "r/layers.animgraph", .count = 1, .threads = 0 });
     defer f.destroy();
     f.step(4);
     try std.testing.expectApproxEqAbs(@as(f32, 0.8), f.skeleton(1).boneLocal("upper").?.angle(), 1e-3);
@@ -361,7 +363,7 @@ fn hitsThisTick(f: *Fx) u32 {
 }
 
 test "skel2d: a clip event of a 2D graph is in AnimEvents on the tick its key is crossed, as for a graph stepped on its own" {
-    const f = try Fx.create("", "r/events.animgraph", 1, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "", .graph = "r/events.animgraph", .count = 1, .threads = 0 });
     defer f.destroy();
     const an = f.world.resource(anim.Anim).?;
     const c = try an.loadGraph("r/events.animgraph");
@@ -384,13 +386,13 @@ test "skel2d: a clip event of a 2D graph is in AnimEvents on the tick its key is
 }
 
 test "skel2d: a character has its first pose before its first tick, from a clip and from a graph" {
-    const f = try Fx.create("bend", "", 1, 0);
+    const f = try Fx.create(.{ .gpa = alloc, .clip = "bend", .graph = "", .count = 1, .threads = 0 });
     defer f.destroy();
     var d = try f.vertices(1);
     defer d.deinit(alloc);
     try near(7.5, d.vertices[0].pos.x);
     try near(-2.5, d.vertices[0].pos.y);
-    const g = try Fx.create("", "r/layers.animgraph", 1, 0);
+    const g = try Fx.create(.{ .gpa = alloc, .clip = "", .graph = "r/layers.animgraph", .count = 1, .threads = 0 });
     defer g.destroy();
     var dg = try g.vertices(1);
     defer dg.deinit(alloc);

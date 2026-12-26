@@ -4,7 +4,7 @@ const Ast = std.zig.Ast;
 
 const R = kit.Rule(.{
     .id = "init_returns_value",
-    .message = "`init(o: struct { ... }) T` returns the value, and neither init nor create takes a pointer to its own struct to fill",
+    .message = "`init(o: struct { ... }) T` returns the value, init and initFoo never return a pointer, and neither init nor create takes a pointer to its own struct to fill",
     .nodes = collect,
 });
 
@@ -19,7 +19,7 @@ fn collect(arena: std.mem.Allocator, tree: Ast, node: Ast.Node.Index, out: *std.
         var buffer: [1]Ast.Node.Index = undefined;
         const proto = tree.fullFnProto(&buffer, member) orelse continue;
         const name = proto.name_token orelse continue;
-        const is_init = kit.isIdentifier(tree, name, "init");
+        const is_init = isInitName(tree.tokenSlice(name)) and tree.tokenTag(name) == .identifier;
         if (!is_init and !kit.isIdentifier(tree, name, "create")) continue;
         const fills_self = proto.ast.params.len > 0 and
             kit.pointsToContainer(tree, proto.ast.params[0], container) and
@@ -27,6 +27,11 @@ fn collect(arena: std.mem.Allocator, tree: Ast, node: Ast.Node.Index, out: *std.
         const returns_pointer = if (proto.ast.return_type.unwrap()) |ret| kit.returnsOwnPointer(tree, ret, container) else false;
         if (fills_self or (is_init and returns_pointer)) try out.append(arena, kit.Span.ofToken(name));
     }
+}
+
+fn isInitName(name: []const u8) bool {
+    if (!std.mem.startsWith(u8, name, "init")) return false;
+    return name.len == 4 or std.ascii.isUpper(name[4]);
 }
 
 fn takesRunnerContext(tree: Ast, rest: []const Ast.Node.Index) bool {
@@ -50,6 +55,11 @@ test "init and create never fill a pointer to their own struct" {
         .{ .source = "const T = struct {\n    pub fn init(a: u32) *T { _ = a; return undefined; }\n};", .hits = &.{"init"} },
         .{ .source = "const T = struct {\n    pub fn init(t: *T) void { _ = t; }\n    pub fn create(t: *T) void { _ = t; }\n};", .hits = &.{ "init", "create" } },
         .{ .source = "const T = struct {\n    pub fn create(o: struct { slot: *T, args: CreateArgs }) void { _ = o; }\n};" },
+        .{ .source = "const T = struct {\n    pub fn initWith(o: struct { a: u32 }) T { return .{ .a = o.a }; }\n};" },
+        .{ .source = "const T = struct {\n    pub fn initNav(o: struct { a: u32 }) !*T { _ = o; return undefined; }\n};", .hits = &.{"initNav"} },
+        .{ .source = "const T = struct {\n    pub fn initDisk(t: *T) void { _ = t; }\n};", .hits = &.{"initDisk"} },
+        .{ .source = "const T = struct {\n    pub fn initialize(o: struct { a: u32 }) *T { _ = o; return undefined; }\n};" },
+        .{ .source = "const T = struct {\n    pub fn createNav(o: struct { gpa: Allocator }) !*T { _ = o; return undefined; }\n};" },
         .{ .source = "const T = struct {\n    pub fn init(o: struct { a: u32 }) T { return .{ .a = o.a }; }\n};" },
         .{ .source = "const T = struct {\n    pub fn init(o: struct { a: u32 }) !T { return .{ .a = o.a }; }\n};" },
         .{ .source = "const T = struct {\n    pub fn init(a: u32) T { return .{ .a = a }; }\n};" },

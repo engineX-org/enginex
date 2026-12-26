@@ -251,6 +251,7 @@ const Game3 = struct {
 
 /// The document of the 3D game and the headless Dear ImGui context the Scene view is drawn in.
 const Harness = struct {
+    gpa: std.mem.Allocator,
     scratch: Scratch,
     game: *Game3,
     ed: *state.Editor,
@@ -261,23 +262,20 @@ const Harness = struct {
     /// Draw the Inspector too.
     inspector: bool = false,
 
-    fn create(text: []const u8) !*Harness {
-        return initWith(.{ .text = text });
-    }
-
-    fn initNav(text: []const u8) !*Harness {
-        return initWith(.{ .text = text, .nav = true });
+    fn createNav(text: []const u8) !*Harness {
+        return create(.{ .gpa = alloc, .text = text, .nav = true });
     }
 
     /// The prefab and scene files are written to the source directory first and the game reads them
     /// from there, so what the editor saves is what the next load sees.
-    fn initDisk(text: []const u8) !*Harness {
-        return initWith(.{ .text = text, .disk = true });
+    fn createDisk(text: []const u8) !*Harness {
+        return create(.{ .gpa = alloc, .text = text, .disk = true });
     }
 
-    fn initWith(o: struct { text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{} }) !*Harness {
-        const h = try alloc.create(Harness);
-        errdefer alloc.destroy(h);
+    fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{} }) !*Harness {
+        const h = try o.gpa.create(Harness);
+        errdefer o.gpa.destroy(h);
+        h.gpa = o.gpa;
         h.scratch = try Scratch.init();
         errdefer h.scratch.deinit();
         const source_dir = h.scratch.path();
@@ -332,7 +330,7 @@ const Harness = struct {
         ig.dpi_override = null;
         gfx.headless = h.was_headless;
         h.scratch.deinit();
-        alloc.destroy(h);
+        h.gpa.destroy(h);
     }
 
     /// One frame of the editor as `hookFrame` runs it, with the Scene view as the only panel.
@@ -497,7 +495,7 @@ fn norm2(a: ImVec2, b: ImVec2) ImVec2 {
 // ---------------------------------------------------------------------------- tests
 
 test "editor: a 3D scene opens in the 3D Scene view, framed whole, and the view is not saved" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     try std.testing.expect(h.ed.is3d);
     try std.testing.expect(h.ed.cam3_placed);
@@ -523,7 +521,7 @@ test "editor: a 3D scene opens in the 3D Scene view, framed whole, and the view 
 }
 
 test "editor: a click picks the model under the cursor, a light, and a collider without a mesh" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.wideCamera();
     h.click(h.screen(Vec3.v(0, 0.5, 0.5)));
@@ -542,7 +540,7 @@ test "editor: a click picks the model under the cursor, a light, and a collider 
 }
 
 test "editor: clicking the same spot again cycles through what lies behind it" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.placeCamera();
     const spot = h.cubeSpot();
@@ -577,7 +575,7 @@ fn dragAxis(h: *Harness, sid: u32, axis: Vec3, px: f32) !void {
 }
 
 test "editor: dragging the translate gizmo moves the local transform and is one undo step" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.placeCamera();
     const a = h.sid("box a");
@@ -603,7 +601,7 @@ test "editor: dragging the translate gizmo moves the local transform and is one 
 }
 
 test "editor: the gizmo edits the local transform of a child under a rotated and scaled parent" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.wideCamera();
     const b = h.sid("box b");
@@ -634,7 +632,7 @@ test "editor: the gizmo edits the local transform of a child under a rotated and
 }
 
 test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.placeCamera();
     const a = h.sid("box a");
@@ -690,7 +688,7 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
 }
 
 test "editor: a gizmo drag is refused while the game runs or the document is read only" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.placeCamera();
     const a = h.sid("box a");
@@ -714,7 +712,7 @@ test "editor: a gizmo drag is refused while the game runs or the document is rea
 }
 
 test "editor: a moved object is saved and comes back from the file" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.placeCamera();
     const a = h.sid("box a");
@@ -753,7 +751,7 @@ test "editor: a moved object is saved and comes back from the file" {
 }
 
 test "editor: right mouse flies the camera, Alt and left orbits, the wheel dollies, middle pans" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.placeCamera();
     const empty = ImVec2{ .x = h.ed.scene.pos.x + 400, .y = h.ed.scene.pos.y + 200 };
@@ -814,7 +812,7 @@ test "editor: right mouse flies the camera, Alt and left orbits, the wheel dolli
 }
 
 test "editor: focus frames the selection with a short eased move" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.placeCamera();
     const b = h.sid("box b");
@@ -838,7 +836,7 @@ test "editor: focus frames the selection with a short eased move" {
 }
 
 test "editor: a prefab dropped into the 3D view lands where the cursor ray meets the ground" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.wideCamera();
     // Over the ground, away from every object.
@@ -854,7 +852,7 @@ test "editor: a prefab dropped into the 3D view lands where the cursor ray meets
 }
 
 test "editor: the Game view asks for the same image whatever the Scene view overlays show" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.wideCamera();
     h.ed.doc.select(h.sid("lamp"));
@@ -878,7 +876,7 @@ test "editor: the Game view asks for the same image whatever the Scene view over
 
 test "editor: the Scene view draws a module's debug shapes for the edited world, the Game view does not" {
     if (!debug.compiled) return error.SkipZigTest;
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     debug.frameDone();
     h.frame();
@@ -964,7 +962,7 @@ const inst_scene =
 ;
 
 test "editor: Open scene in a row menu opens the tab after the tree is drawn, with other tabs open" {
-    var h = try Harness.create(inst_scene);
+    var h = try Harness.create(.{ .gpa = alloc, .text = inst_scene });
     defer h.deinit();
     h.hierarchy = true;
     h.settle();
@@ -1016,7 +1014,7 @@ fn contextBox(h: *Harness) ?tr.GlobalTransform3D {
 }
 
 test "editor: a 3D file instanced by a scene shows that scene dimmed around it, in the Scene view only" {
-    var h = try Harness.create(ctx_scene_a);
+    var h = try Harness.create(.{ .gpa = alloc, .text = ctx_scene_a });
     defer h.deinit();
     try h.scratch.write("scenes/t3.scene", ctx_scene_a);
     try h.scratch.write("scenes/other.scene", ctx_scene_b);
@@ -1072,7 +1070,7 @@ test "editor: a 3D file instanced by a scene shows that scene dimmed around it, 
 }
 
 test "editor: a click on the context selects nothing, and the chooser switches the scene" {
-    var h = try Harness.create(ctx_scene_a);
+    var h = try Harness.create(.{ .gpa = alloc, .text = ctx_scene_a });
     defer h.deinit();
     try h.scratch.write("scenes/t3.scene", ctx_scene_a);
     try h.scratch.write("scenes/other.scene", ctx_scene_b);
@@ -1175,7 +1173,7 @@ fn namedPos(h: *Harness, name: []const u8) ?Vec3 {
 }
 
 test "editor: a 3D file used through other files shows the scene that holds it, placed through every level" {
-    const h = try Harness.initWith(.{ .text = nest3_main, .disk = true, .files = &.{
+    const h = try Harness.create(.{ .gpa = alloc, .text = nest3_main, .disk = true, .files = &.{
         .{ .path = "prefabs/nest3_leaf.scene", .bytes = nest3_leaf },
         .{ .path = "prefabs/nest3_mid.scene", .bytes = nest3_mid },
         .{ .path = "prefabs/nest3_wing.scene", .bytes = nest3_wing },
@@ -1239,7 +1237,7 @@ test "editor: a 3D file used through other files shows the scene that holds it, 
 }
 
 test "editor: adding a component in the Inspector survives the game building a new world" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.inspector = true;
     const pivot = h.sid("pivot");
@@ -1344,7 +1342,7 @@ fn lastConsoleLine() []const u8 {
 }
 
 test "editor: + Entity in a prefab tab adds a node under the root, Save writes it into the file, and the instance shows it" {
-    var h = try Harness.initDisk(shrine_scene);
+    var h = try Harness.createDisk(shrine_scene);
     defer h.deinit();
     h.hierarchy = true;
     h.inspector = true;
@@ -1402,7 +1400,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
 }
 
 test "editor: a prefab tab deletes and reparents nodes; a scene's override on another node still applies" {
-    var h = try Harness.initDisk(rig_scene);
+    var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     h.hierarchy = true;
     h.settle();
@@ -1458,7 +1456,7 @@ test "editor: a prefab tab deletes and reparents nodes; a scene's override on an
 }
 
 test "editor: a node added to a prefab does not take the place of one that is gone, and a nested prefab can be added" {
-    var h = try Harness.initDisk(rig_scene);
+    var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     h.hierarchy = true;
     tabs.request(h.ed, "prefabs/rig.scene");
@@ -1492,7 +1490,7 @@ test "editor: a node added to a prefab does not take the place of one that is go
 }
 
 test "editor: a prefab tab refuses what the file cannot hold, and says why" {
-    var h = try Harness.initDisk(rig_scene);
+    var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
@@ -1528,7 +1526,7 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
 }
 
 test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and the file says so" {
-    var h = try Harness.initDisk(rig_scene);
+    var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     tabs.request(h.ed, "prefabs/holder.scene");
     h.settle();
@@ -1550,7 +1548,7 @@ test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and t
 }
 
 test "editor: Duplicate in a prefab tab copies a node under the same parent, and Save writes the copy" {
-    var h = try Harness.initDisk(rig_scene);
+    var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     h.hierarchy = true;
     tabs.request(h.ed, "prefabs/rig.scene");
@@ -1572,7 +1570,7 @@ test "editor: Duplicate in a prefab tab copies a node under the same parent, and
 }
 
 test "editor: dragging a 3D entity onto another reparents it keeping its world place, or its local one with Alt, and undo restores it" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     h.hierarchy = true;
     h.settle();
@@ -1619,7 +1617,7 @@ test "editor: a failed reparent says so in the console and changes nothing" {
         \\}
         \\
     ;
-    var h = try Harness.create(text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = text });
     defer h.deinit();
     const before = try h.ed.doc.sceneBytes();
     defer alloc.free(before);
@@ -1638,7 +1636,7 @@ test "editor: a failed reparent says so in the console and changes nothing" {
 }
 
 test "editor: a scene entity dragged under a prefab instance, or one of its nodes, is still a child after save and reload" {
-    var h = try Harness.initDisk(rig_scene);
+    var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     h.hierarchy = true;
     h.settle();
@@ -1678,7 +1676,7 @@ test "editor: Revert to scene file on a 3D instance keeps its position, rotation
         \\}
         \\
     ;
-    var h = try Harness.create(text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = text });
     defer h.deinit();
     h.inspector = true;
     h.ed.doc.select(1);
@@ -1701,7 +1699,7 @@ test "editor: Revert to scene file on a 3D instance keeps its position, rotation
 }
 
 test "editor: saving a 3D selection as a scene keeps the instance's place and starts the file at the origin" {
-    var h = try Harness.initDisk(scene_text);
+    var h = try Harness.createDisk(scene_text);
     defer h.deinit();
     const pivot = h.sid("pivot");
     const before = h.local(pivot);
@@ -1729,7 +1727,7 @@ fn expectWarning(h: *Harness, needle: []const u8) !void {
 }
 
 test "editor: a local id of a deleted node is never given to a new node, so a scene's old override does not land on it" {
-    var h = try Harness.initDisk(rig_scene);
+    var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
@@ -1779,7 +1777,7 @@ test "editor: a scene entity under a prefab node that the prefab deleted loads, 
         \\}
         \\
     ;
-    var h = try Harness.initDisk(text);
+    var h = try Harness.createDisk(text);
     defer h.deinit();
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(6).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
     tabs.request(h.ed, "prefabs/rig.scene");
@@ -1798,7 +1796,7 @@ test "editor: a scene entity under a prefab node that the prefab deleted loads, 
 }
 
 test "editor: one undo after a prefab tab's save undoes the edit before it, and the old file is served from memory to that tab only" {
-    var h = try Harness.initDisk(rig_scene);
+    var h = try Harness.createDisk(rig_scene);
     defer h.deinit();
     h.hierarchy = true;
     tabs.request(h.ed, "prefabs/rig.scene");
@@ -1909,7 +1907,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     var sb: [256]u8 = undefined;
     try std.testing.expect(fileio.writeFile(fileio.assetPath(&sb, "level.navmesh.stamp"), "old"));
 
-    var h = try Harness.initNav(nav_scene);
+    var h = try Harness.createNav(nav_scene);
     defer h.deinit();
     const doc = &h.ed.doc;
     var nb: [1024]u8 = undefined;
@@ -2016,7 +2014,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
 }
 
 test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game that never named its layers" {
-    var h = try Harness.initNav(scene_text);
+    var h = try Harness.createNav(scene_text);
     defer h.deinit();
     try std.testing.expectError(error.NoNavMesh, navigation.bake(&h.ed.doc, .{}));
     const sid = try h.ed.doc.createEntity("navigation");
@@ -2037,7 +2035,7 @@ test "editor: a .navmesh is a known file kind in the asset folder, listed for th
     const cave = fileio.assetPath(&pb, "sub/cave.navmesh");
     fileio.makeParentDirs(cave);
     try std.testing.expect(fileio.writeFile(cave, "x"));
-    var h = try Harness.initNav(nav_scene);
+    var h = try Harness.createNav(nav_scene);
     defer h.deinit();
     const set = h.ed.doc.dataSetFor("sub/cave.navmesh").?;
     try std.testing.expect(!h.ed.doc.dataSets()[set].edit);
@@ -2063,7 +2061,7 @@ test "editor: the stale note hashes the level once per change of the scene, not 
     defer s.deinit();
     fileio.setAssetRoot(s.path());
     defer fileio.setAssetRoot(old_root);
-    var h = try Harness.initNav(nav_scene);
+    var h = try Harness.createNav(nav_scene);
     defer h.deinit();
     const doc = &h.ed.doc;
     _ = try navigation.bake(doc, .{});
@@ -2145,7 +2143,7 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("src/testdata/models");
     defer fileio.setAssetRoot(old_root);
-    var h = try Harness.initDisk(attach_scene);
+    var h = try Harness.createDisk(attach_scene);
     defer h.deinit();
     h.inspector = true;
     const doc = &h.ed.doc;
@@ -2187,7 +2185,7 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     try expectHas(file, ".joint = \"Bone2\"");
     try expectLacks(file, "joint = 2");
 
-    var again = try Harness.initDisk(file);
+    var again = try Harness.createDisk(file);
     defer again.deinit();
     try std.testing.expectEqualStrings("Bone2", try again.ed.doc.getString(2, "JointAttachment", "joint"));
     again.ed.doc.select(2);
@@ -2204,7 +2202,7 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
 
 test "editor: the selected entity's steering agent shows its radius, range and both velocities in the Scene view only" {
     if (!debug.compiled) return error.SkipZigTest;
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     const w = h.ed.doc.world();
     const e = h.ed.doc.entity(h.sid("box a")).?;
@@ -2283,7 +2281,7 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("src/testdata/models");
     defer fileio.setAssetRoot(old_root);
-    var h = try Harness.initDisk(library_scene);
+    var h = try Harness.createDisk(library_scene);
     defer h.deinit();
     h.inspector = true;
     const doc = &h.ed.doc;
@@ -2312,7 +2310,7 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     const file = try h.scratch.read("scenes/t3.scene");
     defer fileio.alloc.free(file);
     try expectHas(file, ".libraries = .{ \"lib_clips.glb\" }");
-    var again = try Harness.initDisk(file);
+    var again = try Harness.createDisk(file);
     defer again.deinit();
     again.ed.doc.select(1);
     for (0..3) |_| again.frame();
@@ -2375,7 +2373,7 @@ test "editor: the selected entity's IkRig shows each target, pole, chain, the lo
     const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("examples/anim3d/assets");
     defer fileio.setAssetRoot(old_root);
-    var h = try Harness.create(ik_scene);
+    var h = try Harness.create(.{ .gpa = alloc, .text = ik_scene });
     defer h.deinit();
     const doc = &h.ed.doc;
     const w = doc.world();
@@ -2458,7 +2456,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("examples/anim3d/assets");
     defer fileio.setAssetRoot(old_root);
-    var h = try Harness.create(ik_scene);
+    var h = try Harness.create(.{ .gpa = alloc, .text = ik_scene });
     defer h.deinit();
     h.inspector = true;
     const doc = &h.ed.doc;
@@ -2536,7 +2534,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
 }
 
 test "editor: a rotation typed in the Inspector keeps its numbers, also at pitch 90, and a gizmo turn there reads as yaw 0 with the roll carrying it" {
-    var h = try Harness.create(scene_text);
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
     const a = h.sid("box a");
     const rad = std.math.degreesToRadians;

@@ -361,7 +361,7 @@ pub fn body(doc: *Doc) void {
         if (button("retry", .{}, "Read it again")) ui.load_failed = false;
         c.igSameLine();
         if (button("create", .{}, "Make a new rig file")) {
-            if (skel2d_edit.create(doc, openPath())) {
+            if (skel2d_edit.createFile(doc, openPath())) {
                 ui.load_failed = false;
             } else |err| setStatus("cannot make {s}: {s}", .{ openPath(), if (err == error.NotAllowed) "the file exists" else @errorName(err) });
         }

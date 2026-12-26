@@ -63,8 +63,10 @@ why the rule does not fit this code, not what the code does.
   cannot join `o`; the function then carries a `zlinter-disable` with that
   reason.
   into an options struct passed as `.{ .name = value }`.
-- `no_literal_args`: no `true` or `false` as an argument, because it says nothing
-  at the call site. Put the flag in the options struct (`.{ .flag = true }`), use
+- `no_literal_args`: no `true` or `false` as an argument, because it says
+  nothing
+  at the call site. Put the flag in the options struct (`.{ .flag = true }`),
+  use
   an enum with named tags, or split the function in two. A call into `std`, C or
   an `anytype` parameter takes a `zlinter-disable` with the reason.
 - `no_redundant_comptime`: no `comptime` on a parameter of type `type`, which is
@@ -91,8 +93,11 @@ the benchmarks of its area (`zig build bench-checks3d -Dcheck=...`, `ecs-bench`,
 
 ### `init` returns a value, `create` returns a pointer
 
-Review checks this one; the names follow the standard library. `init` builds a
-struct inside and returns it. It does not take `*T` and fill `self.* = .{...}`.
+The lint rules `init_returns_value` and `create_returns_pointer` check this one;
+the names follow the standard library. `init` builds a struct inside and returns
+it. It does not take `*T` and fill `self.* = .{...}`. The same holds for a
+name that starts with `init` and an upper-case letter, such as `initWith`. A
+function that allocates and returns a pointer is `create` or `createWith`.
 
 ```zig
 pub fn init(o: struct { gpa: Allocator, world: *ecs.World }) T {
@@ -117,6 +122,17 @@ pub fn destroy(self: *T) void {
     self.gpa.destroy(self);
 }
 ```
+
+`create_returns_pointer` accepts two shapes of `create`:
+
+- It takes an `Allocator` or a `*Build` as a parameter or as a field of its
+  argument struct, and returns a pointer, `*T` or `!*T`. `T` may be another
+  type, as in `enginex.create(b)`, which returns `*Enginex`.
+- It returns `void` and takes an argument struct with a `slot: *T` field of its
+  own struct. `World.insertCreate` calls this one, to build a resource in the
+  slot the world keeps for good.
+
+Any other `create` is flagged. Rename a `create` that returns a value to `init`.
 
 ### No new `anytype`
 

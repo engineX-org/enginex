@@ -2,7 +2,7 @@
 //! document (`Doc.undo`) and changes the editor's copy of the file (`Doc.rigs`), never the copy a
 //! running game loaded. `Doc.saveData` writes the file as `skel2d.writeRig` formats it.
 //!
-//!     try skel2d_edit.create(&doc, "rig/arm.skel2d");
+//!     try skel2d_edit.createFile(&doc, "rig/arm.skel2d");
 //!     const e = try skel2d_edit.Edit.open(&doc, "rig/arm.skel2d");
 //!     const lower = try e.addBone("lower", 0, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 0 });
 //!     const part = try e.addPart("arm", m.Rect.r(0, -2, 20, 4), 4, 1);
@@ -266,7 +266,7 @@ fn fullPath(doc: *Doc, path: []const u8, buf: *[1024]u8) Error![:0]const u8 {
 /// A new rig file with one bone, `root`, and no parts, in the folder the game's rigs are in
 /// (`Doc.dataRoot`). Not an undo step.
 /// `error.NotAllowed` when the file exists.
-pub fn create(doc: *Doc, path: []const u8) Error!void {
+pub fn createFile(doc: *Doc, path: []const u8) Error!void {
     var buf: [1024]u8 = undefined;
     const full = try fullPath(doc, path, &buf);
     if (fileio.readFile(full)) |old| {

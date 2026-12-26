@@ -104,7 +104,7 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     };
     if (@hasField(Cfg, "substeps")) pc.substeps = cfg.substeps;
     if (@hasField(Cfg, "workers")) pc.workers = cfg.workers;
-    w.insertResource(Physics2D.create(w.pool, pc));
+    w.insertResource(Physics2D.init(w.pool, pc));
     w.insertResource(CollisionEvents{});
 
     const P = systems.Pipeline(Layer);

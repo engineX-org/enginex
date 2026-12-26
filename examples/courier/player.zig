@@ -136,7 +136,7 @@ pub const Hero = struct {
     pub const state = CharacterState2D{ .floor_snap = 10, .on_floor = true };
     pub const shape = e.physics2d.Shape{ .capsule = .{ .a = v2(0, -55), .b = v2(0, -15), .radius = 15 } };
 
-    pub fn create(at: Vec2) Hero {
+    pub fn init(at: Vec2) Hero {
         return .{ .last_safe = at };
     }
 

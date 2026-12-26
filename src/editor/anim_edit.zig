@@ -107,7 +107,7 @@ pub fn markSubtree(g: *const Graph, id: u32, in: []bool) void {
 }
 
 /// A new, empty graph file in the folder of the game's graphs (`Doc.dataRoot`). `error.NotAllowed` when it exists.
-pub fn create(doc: *Doc, path: []const u8) Error!void {
+pub fn createFile(doc: *Doc, path: []const u8) Error!void {
     if (!std.mem.endsWith(u8, path, ".animgraph") or std.mem.find(u8, path, "..") != null or path.len < 11) return error.BadPath;
     var buf: [1024]u8 = undefined;
     const full = doc.dataPath(&buf, doc.graph_set, path) catch return error.BadPath;

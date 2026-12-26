@@ -67,7 +67,7 @@ pub const Sim = struct {
     height: u32,
     gpu: Gpu,
 
-    pub fn create(amount_: u32) Sim {
+    pub fn init(amount_: u32) Sim {
         const amount = @min(@max(amount_, 1), max_amount);
         const h = proc.stateHeight(amount, state_width);
         pipelines();

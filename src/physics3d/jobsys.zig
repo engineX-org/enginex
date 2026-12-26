@@ -9,7 +9,6 @@
 //! The helpers are tasks of the ECS `jobs.Pool` (the same one Box2D and the systems use), so Jolt and
 //! the ECS share one set of threads instead of Jolt starting its own. With no helpers every job runs
 //! on the calling thread, inside `queueJob`.
-const fileio = @import("../fileio.zig");
 const jc = @import("joltc");
 const jobs = @import("../ecs/jobs.zig");
 const std = @import("std");
@@ -94,6 +93,7 @@ const Queue = struct {
 };
 
 pub const Jobs = struct {
+    gpa: std.mem.Allocator,
     pool: *jobs.Pool,
     jolt: *jc.JPH_JobSystem,
     queue: *Queue,
@@ -104,10 +104,9 @@ pub const Jobs = struct {
     tasks: [max_workers]jobs.Pool.Task = undefined,
     started: u32 = 0,
 
-    pub fn create(pool: *jobs.Pool, helpers: u32) *Jobs {
-        const gpa = fileio.uncounted;
-        const self = gpa.create(Jobs) catch @panic("physics3d: out of memory");
-        self.* = .{ .pool = pool, .jolt = undefined, .queue = Queue.create(.{ .gpa = gpa }) catch @panic("physics3d: out of memory"), .helpers = @min(helpers, max_workers) };
+    pub fn create(o: struct { gpa: std.mem.Allocator, pool: *jobs.Pool, helpers: u32 }) *Jobs {
+        const self = o.gpa.create(Jobs) catch @panic("physics3d: out of memory");
+        self.* = .{ .gpa = o.gpa, .pool = o.pool, .jolt = undefined, .queue = Queue.create(.{ .gpa = o.gpa }) catch @panic("physics3d: out of memory"), .helpers = @min(o.helpers, max_workers) };
         const config: jc.JPH_JobSystemConfig = .{
             .context = self,
             .queueJob = @ptrCast(&queueJob),
@@ -122,7 +121,7 @@ pub const Jobs = struct {
     pub fn destroy(self: *Jobs) void {
         jc.JPH_JobSystem_Destroy(self.jolt);
         self.queue.destroy();
-        fileio.uncounted.destroy(self);
+        self.gpa.destroy(self);
     }
 
     /// Starts the helper threads. Call before `JPH_PhysicsSystem_Update`.
