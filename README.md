@@ -3558,13 +3558,21 @@ map.bind(.left, &.{ .{ .key = .A }, .{ .button = .dpad_left }, .{ .axis = .{ .ax
 map.setDeadzone(.left, 0.3);
 ```
 
-Call `map.update()` at the start of each physics tick. Then `pressed`,
+The runner owns the keyboard, mouse and pad state of the run as an
+`input.State`, and a game gets it as `ctx.input`. Call `map.update(ctx.input)`
+at the start of each physics tick. Then `pressed`,
 `justPressed`,
 `justReleased`, `strength` and `axis(neg, pos)` read the state. Actions
 listen to every connected pad. Courier's bindings are in
 `examples/courier/controls.zig`.
 
-`src/gamepad.zig` gives direct access to up to four pads with an Xbox
+`ctx.input` also answers direct questions: `keyDown`, `keyJustPressed`,
+`mouseDelta`, `mouseScroll`, `mousePos`, `mouseDown`, and `look(dt)`, which
+turns the mouse and the right stick into radians for a 3D camera rig. A test
+makes its own `input.State` and feeds it events with `onEvent`.
+
+`ctx.input.pads` (`gamepad.Pads` in `src/gamepad.zig`) gives direct access to
+up to four pads with an Xbox
 layout. The engine
 polls them once per tick and logs connects and disconnects. The backends are
 the GameController framework on macOS (Xbox, PlayStation and Switch Pro

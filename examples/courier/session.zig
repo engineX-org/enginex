@@ -11,14 +11,15 @@ const alloc = e.fileio.alloc;
 pub const Session = struct {
     gpa: std.mem.Allocator,
     seed: ?u64,
+    input: *const e.input.State,
     scene_override: ?[:0]u8 = null,
     scratch: render.Scratch = .{},
     styles: terrain.Styles,
     data_sets: [1]e.scene.DataSet,
 
-    pub fn create(o: struct { gpa: std.mem.Allocator, seed: ?u64 }) !*Session {
+    pub fn create(o: struct { gpa: std.mem.Allocator, seed: ?u64, input: *const e.input.State }) !*Session {
         const s = try o.gpa.create(Session);
-        s.* = .{ .gpa = o.gpa, .seed = o.seed, .styles = terrain.Styles.init(), .data_sets = undefined };
+        s.* = .{ .gpa = o.gpa, .seed = o.seed, .input = o.input, .styles = terrain.Styles.init(), .data_sets = undefined };
         s.data_sets = .{s.styles.store.dataSet("style", ".style")};
         return s;
     }

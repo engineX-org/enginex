@@ -18,6 +18,7 @@ const startup = @import("startup.zig");
 
 pub const Game = struct {
     ctx: *anyopaque,
+    input: *input.State,
     init: *const fn (ctx: *anyopaque) void,
     /// Fixed tick. `dt` is app.tick_seconds * app.time_scale; `real_dt` is app.tick_seconds.
     tick: *const fn (ctx: *anyopaque, dt: f32, real_dt: f32) void,
@@ -42,12 +43,12 @@ pub const Game = struct {
                 prof.frameBegin();
                 const zf = prof.zone("frame");
                 const zt = prof.zone("tick");
-                input.beginTick();
+                game.input.beginTick();
                 debug.beginTick();
                 game.tick(game.ctx, @floatCast(app.tick_seconds * app.time_scale), @floatCast(app.tick_seconds));
                 audio.advance(@floatCast(app.tick_seconds));
                 debug.endTick();
-                input.endTick();
+                game.input.endTick();
                 zt.end();
                 const zr = prof.zone("render.record");
                 gfx.beginFrame();
@@ -192,14 +193,14 @@ fn initCb() callconv(.c) void {
     undoX11Scale();
     if (builtin.os.tag == .macos and !cfg.offscreen and cfg.unthrottled and !cfg.vsync) gpu_frame_driver_start(sapp.macosGetWindow());
     gfx.hot_reload = gfx.hot_reload and !cfg.lockstep;
-    input.live = !cfg.lockstep;
+    game.input.live = !cfg.lockstep;
     startup.begin("window to init_cb").endAt(run_start);
     const m_gfx = startup.begin("gfx.init");
     gfx.init(cfg.render_graph);
     if (cfg.shot_size) |sz| gfx.setFixedSize(sz);
     m_gfx.end();
     audio.init(.{ .on = cfg.audio and !cfg.offscreen });
-    input.gamepad.init(.{ .on = !cfg.offscreen });
+    game.input.pads.enabled = !cfg.offscreen;
     const m_game = startup.begin("game.init");
     game.init(game.ctx);
     m_game.end();
@@ -244,12 +245,12 @@ fn frameCb() callconv(.c) void {
         ticks += 1;
         acc -= app.tick_seconds;
         const zt = prof.zone("tick");
-        input.beginTick();
+        game.input.beginTick();
         debug.beginTick();
         game.tick(game.ctx, @floatCast(app.tick_seconds * app.time_scale), @floatCast(app.tick_seconds));
         audio.advance(@floatCast(app.tick_seconds));
         debug.endTick();
-        input.endTick();
+        game.input.endTick();
         zt.end();
         if (app.quit_requested) break;
     }
@@ -284,14 +285,14 @@ fn frameCb() callconv(.c) void {
 fn eventCb(ev: [*c]const sapp.Event) callconv(.c) void {
     if (editor_hooks) |h| {
         if (h.event(h.ctx, ev)) return;
-        input.onEvent(ev);
+        game.input.onEvent(ev);
         return;
     }
     if (prof.enabled and ev.*.type == .KEY_DOWN and ev.*.key_code == .F3) {
         if (!ev.*.key_repeat) prof.toggleOverlay();
         return;
     }
-    input.onEvent(ev);
+    game.input.onEvent(ev);
 }
 
 fn cleanupCb() callconv(.c) void {

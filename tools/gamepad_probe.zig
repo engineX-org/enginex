@@ -65,20 +65,21 @@ fn bindAll(map: *input.ActionMap(Act)) void {
 }
 
 pub fn main(init: std.process.Init) !void {
-    gamepad.init(.{ .on = true });
+    var in: input.State = .{};
+    in.pads.enabled = true;
     var map = input.ActionMap(Act){};
     bindAll(&map);
     var raw: [6]f32 = @splat(0);
     e.log.out("gamepad-probe: waiting for pads (Ctrl-C to stop)\n", .{});
     while (true) {
-        input.beginTick();
-        map.update();
+        in.beginTick();
+        map.update(&in);
         for (std.enums.values(Act)) |a| {
             if (map.justPressed(a)) e.log.out("{s} down  strength {d:.2}\n", .{ @tagName(a), map.strength(a) });
             if (map.justReleased(a)) e.log.out("{s} up\n", .{@tagName(a)});
         }
         for (std.enums.values(gamepad.Axis), 0..) |ax, i| {
-            const v = gamepad.anyAxis(ax);
+            const v = in.pads.anyAxis(ax);
             if (@abs(v - raw[i]) >= 0.05 or (v == 0 and raw[i] != 0)) {
                 raw[i] = v;
                 e.log.out("axis {s} = {d:.2}\n", .{ @tagName(ax), v });

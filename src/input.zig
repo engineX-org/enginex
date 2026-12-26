@@ -1,4 +1,4 @@
-//! Keyboard state and a generic action map.
+//! Keyboard, mouse and pad state of a run (`State`) and a generic action map.
 //!
 //! A game declares its own action enum and binds keys, gamepad buttons and stick or trigger
 //! directions to it:
@@ -8,7 +8,7 @@
 //!     map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
 //!     map.bind(.left, &.{ .{ .key = .A }, .{ .button = .dpad_left }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
 //!
-//! Call `map.update()` at the start of every physics tick. Edges then mean "since the last
+//! Call `map.update(ctx.input)` at the start of every physics tick. Edges then mean "since the last
 //! tick". Actions listen to every connected pad.
 const sokol = @import("sokol");
 const std = @import("std");
@@ -34,12 +34,6 @@ pub const Source = union(enum) {
 // ----------------------------------------------------------------------------- keyboard
 
 const keys = 512;
-var keys_down: [keys]bool = @splat(false);
-/// Pressed, released or OS-repeated at least once since the last tick. Latches catch taps
-/// shorter than a tick.
-var key_pressed: [keys]bool = @splat(false);
-var key_released: [keys]bool = @splat(false);
-var key_repeat: [keys]bool = @splat(false);
 
 fn keyIndex(k: Key) ?usize {
     const i = @backingInt(k);
@@ -47,113 +41,136 @@ fn keyIndex(k: Key) ?usize {
     return @intCast(i);
 }
 
-/// false drops device events and gamepad polls, as a lockstep run does.
-pub var live = true;
+/// The keyboard, the mouse and the pads of one run. The runner owns it and a game reads it as `ctx.input`;
+/// the app loop feeds it the window events and calls `beginTick` and `endTick` around every tick.
+pub const State = struct {
+    keys_down: [keys]bool = @splat(false),
+    /// Pressed, released or OS-repeated at least once since the last tick. Latches catch taps
+    /// shorter than a tick.
+    key_pressed: [keys]bool = @splat(false),
+    key_released: [keys]bool = @splat(false),
+    key_repeat: [keys]bool = @splat(false),
+    /// false drops device events and gamepad polls, as a lockstep run does.
+    live: bool = true,
+    mouse_x: f32 = 0,
+    mouse_y: f32 = 0,
+    mouse_dx_acc: f32 = 0,
+    mouse_dy_acc: f32 = 0,
+    mouse_scroll_acc: f32 = 0,
+    mouse_buttons: u8 = 0,
+    mouse_dx_tick: f32 = 0,
+    mouse_dy_tick: f32 = 0,
+    mouse_scroll_tick: f32 = 0,
+    pads: gamepad.Pads = .{},
 
-pub fn onEvent(ev: *const sapp.Event) void {
-    if (!live) return;
-    switch (ev.type) {
-        .KEY_DOWN => {
-            const i = keyIndex(ev.key_code) orelse return;
-            if (ev.key_repeat) {
-                key_repeat[i] = true;
-                return;
-            }
-            keys_down[i] = true;
-            key_pressed[i] = true;
-        },
-        .KEY_UP => {
-            const i = keyIndex(ev.key_code) orelse return;
-            keys_down[i] = false;
-            key_released[i] = true;
-        },
-        .MOUSE_MOVE => {
-            mouse_x = ev.mouse_x;
-            mouse_y = ev.mouse_y;
-            mouse_dx_acc += ev.mouse_dx;
-            mouse_dy_acc += ev.mouse_dy;
-        },
-        .MOUSE_SCROLL => mouse_scroll_acc += ev.scroll_y,
-        .MOUSE_DOWN => if (ev.mouse_button != .INVALID) {
-            mouse_buttons |= @as(u8, 1) << @intCast(@backingInt(ev.mouse_button));
-        },
-        .MOUSE_UP => if (ev.mouse_button != .INVALID) {
-            mouse_buttons &= ~(@as(u8, 1) << @intCast(@backingInt(ev.mouse_button)));
-        },
-        .UNFOCUSED => {
-            for (0..keys) |i| {
-                if (keys_down[i]) key_released[i] = true;
-            }
-            @memset(&keys_down, false);
-        },
-        else => {},
+    pub fn onEvent(s: *State, ev: *const sapp.Event) void {
+        if (!s.live) return;
+        switch (ev.type) {
+            .KEY_DOWN => {
+                const i = keyIndex(ev.key_code) orelse return;
+                if (ev.key_repeat) {
+                    s.key_repeat[i] = true;
+                    return;
+                }
+                s.keys_down[i] = true;
+                s.key_pressed[i] = true;
+            },
+            .KEY_UP => {
+                const i = keyIndex(ev.key_code) orelse return;
+                s.keys_down[i] = false;
+                s.key_released[i] = true;
+            },
+            .MOUSE_MOVE => {
+                s.mouse_x = ev.mouse_x;
+                s.mouse_y = ev.mouse_y;
+                s.mouse_dx_acc += ev.mouse_dx;
+                s.mouse_dy_acc += ev.mouse_dy;
+            },
+            .MOUSE_SCROLL => s.mouse_scroll_acc += ev.scroll_y,
+            .MOUSE_DOWN => if (ev.mouse_button != .INVALID) {
+                s.mouse_buttons |= @as(u8, 1) << @intCast(@backingInt(ev.mouse_button));
+            },
+            .MOUSE_UP => if (ev.mouse_button != .INVALID) {
+                s.mouse_buttons &= ~(@as(u8, 1) << @intCast(@backingInt(ev.mouse_button)));
+            },
+            .UNFOCUSED => {
+                for (0..keys) |i| {
+                    if (s.keys_down[i]) s.key_released[i] = true;
+                }
+                @memset(&s.keys_down, false);
+            },
+            else => {},
+        }
     }
-}
 
-// ----------------------------------------------------------------------------- mouse
+    /// Mouse movement in pixels during the last tick. Only reported while the pointer is locked
+    /// (`lockMouse(true)`): sokol_app gives raw deltas then.
+    pub fn mouseDelta(s: *const State) m.Vec2 {
+        return .{ .x = s.mouse_dx_tick, .y = s.mouse_dy_tick };
+    }
 
-var mouse_x: f32 = 0;
-var mouse_y: f32 = 0;
-var mouse_dx_acc: f32 = 0;
-var mouse_dy_acc: f32 = 0;
-var mouse_scroll_acc: f32 = 0;
-var mouse_buttons: u8 = 0;
-var mouse_dx_tick: f32 = 0;
-var mouse_dy_tick: f32 = 0;
-var mouse_scroll_tick: f32 = 0;
+    /// Scroll wheel steps during the last tick.
+    pub fn mouseScroll(s: *const State) f32 {
+        return s.mouse_scroll_tick;
+    }
 
-/// Mouse movement in pixels during the last tick. Only reported while the pointer is locked
-/// (`lockMouse(true)`): sokol_app gives raw deltas then.
-pub fn mouseDelta() m.Vec2 {
-    return .{ .x = mouse_dx_tick, .y = mouse_dy_tick };
-}
+    pub fn mousePos(s: *const State) m.Vec2 {
+        return .{ .x = s.mouse_x, .y = s.mouse_y };
+    }
 
-/// Scroll wheel steps during the last tick.
-pub fn mouseScroll() f32 {
-    return mouse_scroll_tick;
-}
+    /// Mouse button `i` (0 left, 1 right, 2 middle) is down.
+    pub fn mouseDown(s: *const State, i: u3) bool {
+        return s.mouse_buttons & (@as(u8, 1) << i) != 0;
+    }
 
-pub fn mousePos() m.Vec2 {
-    return .{ .x = mouse_x, .y = mouse_y };
-}
+    pub fn keyDown(s: *const State, k: Key) bool {
+        const i = keyIndex(k) orelse return false;
+        return s.keys_down[i];
+    }
 
-/// Mouse button `i` (0 left, 1 right, 2 middle) is down.
-pub fn mouseDown(i: u3) bool {
-    return mouse_buttons & (@as(u8, 1) << i) != 0;
-}
+    pub fn keyJustPressed(s: *const State, k: Key) bool {
+        const i = keyIndex(k) orelse return false;
+        return s.key_pressed[i];
+    }
+
+    /// Look input of one tick: the mouse (only while the pointer is locked) and the right stick of any
+    /// pad, as radians for `camera3d.ThirdPersonOrbit.look` and `camera3d.FirstPerson.look`. x turns right,
+    /// y looks down on the target (orbit); a first-person rig wants y negated.
+    pub fn look(s: *const State, dt: f32) m.Vec2 {
+        const mouse_sens: f32 = 0.0025;
+        const stick_sens: f32 = 2.8;
+        var d = s.mouseDelta().scale(mouse_sens);
+        const dz: f32 = 0.15;
+        const sx = s.pads.anyAxis(.right_x);
+        const sy = s.pads.anyAxis(.right_y);
+        if (@abs(sx) > dz) d.x += sx * stick_sens * dt;
+        if (@abs(sy) > dz) d.y += sy * stick_sens * dt;
+        return d;
+    }
+
+    /// Engine hook, once per tick before the game runs.
+    pub fn beginTick(s: *State) void {
+        if (s.live) s.pads.poll();
+        s.mouse_dx_tick = s.mouse_dx_acc;
+        s.mouse_dy_tick = s.mouse_dy_acc;
+        s.mouse_scroll_tick = s.mouse_scroll_acc;
+        s.mouse_dx_acc = 0;
+        s.mouse_dy_acc = 0;
+        s.mouse_scroll_acc = 0;
+    }
+
+    /// Engine hook, once per tick after the game ran: keyboard latches are consumed.
+    pub fn endTick(s: *State) void {
+        @memset(&s.key_pressed, false);
+        @memset(&s.key_released, false);
+        @memset(&s.key_repeat, false);
+    }
+};
 
 /// Hides the pointer and reports raw movement (mouse look). Does nothing in headless and offscreen runs.
 pub fn lockMouse(on: bool) void {
     const g = @import("gfx.zig");
     if (!g.headless and !g.offscreen) sapp.lockMouse(on);
-}
-
-pub fn keyDown(k: Key) bool {
-    const i = keyIndex(k) orelse return false;
-    return keys_down[i];
-}
-
-pub fn keyJustPressed(k: Key) bool {
-    const i = keyIndex(k) orelse return false;
-    return key_pressed[i];
-}
-
-/// Engine hook, once per tick before the game runs.
-pub fn beginTick() void {
-    if (live) gamepad.poll();
-    mouse_dx_tick = mouse_dx_acc;
-    mouse_dy_tick = mouse_dy_acc;
-    mouse_scroll_tick = mouse_scroll_acc;
-    mouse_dx_acc = 0;
-    mouse_dy_acc = 0;
-    mouse_scroll_acc = 0;
-}
-
-/// Engine hook, once per tick after the game ran: keyboard latches are consumed.
-pub fn endTick() void {
-    @memset(&key_pressed, false);
-    @memset(&key_released, false);
-    @memset(&key_repeat, false);
 }
 
 // ----------------------------------------------------------------------------- actions
@@ -198,8 +215,7 @@ pub fn ActionMap(A: type) type {
             self.counts[@backingInt(a)] = 0;
         }
 
-        /// Recomputes held state and edges from the keyboard and every connected pad.
-        pub fn update(self: *Self) void {
+        pub fn update(self: *Self, in: *const State) void {
             for (0..action_count) |i| {
                 var amount: f32 = 0;
                 var key_press = false;
@@ -211,16 +227,16 @@ pub fn ActionMap(A: type) type {
                 for (self.sources[i][0..self.counts[i]]) |s| {
                     switch (s) {
                         .key => |k| if (keyIndex(k)) |ki| {
-                            if (keys_down[ki]) amount = 1;
-                            key_press = key_press or key_pressed[ki];
-                            key_release = key_release or key_released[ki];
-                            repeat = repeat or key_repeat[ki];
+                            if (in.keys_down[ki]) amount = 1;
+                            key_press = key_press or in.key_pressed[ki];
+                            key_release = key_release or in.key_released[ki];
+                            repeat = repeat or in.key_repeat[ki];
                         },
-                        .button => |b| if (gamepad.anyDown(b)) {
+                        .button => |b| if (in.pads.anyDown(b)) {
                             amount = 1;
                         },
                         .axis => |ad| {
-                            const v = gamepad.anyAxis(ad.axis) * ad.dir;
+                            const v = in.pads.anyAxis(ad.axis) * ad.dir;
                             if (v > hold_dz) amount = @max(amount, m.clamp((v - dz) / (1.0 - dz), 0.0001, 1.0));
                         },
                     }
@@ -283,36 +299,38 @@ pub fn ActionMap(A: type) type {
 
 test "action map: keys, buttons and stick directions with deadzone" {
     const Act = enum { left, right, jump };
+    var in: State = .{};
     var map = ActionMap(Act){};
     map.bind(.left, &.{ .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
     map.bind(.right, &.{.{ .key = .D }});
     map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
     map.setDeadzone(.left, 0.3);
 
-    keys_down[@intCast(@backingInt(Key.SPACE))] = true;
-    key_pressed[@intCast(@backingInt(Key.SPACE))] = true;
-    map.update();
+    in.keys_down[@intCast(@backingInt(Key.SPACE))] = true;
+    in.key_pressed[@intCast(@backingInt(Key.SPACE))] = true;
+    map.update(&in);
     try std.testing.expect(map.justPressed(.jump) and map.pressed(.jump));
-    endTick();
-    map.update();
+    in.endTick();
+    map.update(&in);
     try std.testing.expect(!map.justPressed(.jump) and map.pressed(.jump));
-    keys_down[@intCast(@backingInt(Key.SPACE))] = false;
-    key_released[@intCast(@backingInt(Key.SPACE))] = true;
-    map.update();
+    in.keys_down[@intCast(@backingInt(Key.SPACE))] = false;
+    in.key_released[@intCast(@backingInt(Key.SPACE))] = true;
+    map.update(&in);
     try std.testing.expect(map.justReleased(.jump) and !map.pressed(.jump));
-    endTick();
+    in.endTick();
 
     // A tap shorter than a tick still produces a press edge.
-    key_pressed[@intCast(@backingInt(Key.D))] = true;
-    key_released[@intCast(@backingInt(Key.D))] = true;
-    map.update();
+    in.key_pressed[@intCast(@backingInt(Key.D))] = true;
+    in.key_released[@intCast(@backingInt(Key.D))] = true;
+    map.update(&in);
     try std.testing.expect(map.justPressed(.right));
     try std.testing.expectEqual(@as(f32, 0), map.axis(.left, .right));
-    endTick();
+    in.endTick();
 }
 
 test "stick actions: hysteresis and one edge for actions sharing a stick" {
     const Act = enum { ui_right, move_right };
+    var in: State = .{};
     var map = ActionMap(Act){};
     map.bind(.ui_right, &.{.{ .axis = .{ .axis = .left_x, .dir = 1 } }});
     map.bind(.move_right, &.{.{ .axis = .{ .axis = .left_x, .dir = 1 } }});
@@ -321,13 +339,12 @@ test "stick actions: hysteresis and one edge for actions sharing a stick" {
     var edges: u32 = 0;
     var ui_edges: u32 = 0;
     for (push) |x| {
-        gamepad.injectForTest(0, 0, .{ x, 0, 0, 0, 0, 0 });
-        map.update();
+        in.pads.injectForTest(0, 0, .{ x, 0, 0, 0, 0, 0 });
+        map.update(&in);
         if (map.justPressedAny(&.{ .ui_right, .move_right })) edges += 1;
         if (map.justPressed(.ui_right)) ui_edges += 1;
-        endTick();
+        in.endTick();
     }
-    gamepad.injectForTest(0, 0, @splat(0));
     // One push of the stick, wobbling around the 0.5 deadzone, is one press.
     try std.testing.expectEqual(@as(u32, 1), edges);
     try std.testing.expectEqual(@as(u32, 1), ui_edges);
@@ -335,17 +352,29 @@ test "stick actions: hysteresis and one edge for actions sharing a stick" {
 
 // The device events of a running app cannot be produced from a test, so this goes through the hook.
 test "a run without live input ignores keys and mouse motion" {
-    live = false;
-    defer live = true;
+    var in: State = .{ .live = false };
     var ev = std.mem.zeroes(sapp.Event);
     ev.type = .KEY_DOWN;
     ev.key_code = .W;
-    onEvent(&ev);
+    in.onEvent(&ev);
     ev.type = .MOUSE_MOVE;
     ev.mouse_dx = 40;
-    onEvent(&ev);
-    beginTick();
-    try std.testing.expect(!keyDown(.W));
-    try std.testing.expectEqual(@as(f32, 0), mouse_dx_tick);
-    endTick();
+    in.onEvent(&ev);
+    in.beginTick();
+    try std.testing.expect(!in.keyDown(.W));
+    try std.testing.expectEqual(@as(f32, 0), in.mouse_dx_tick);
+    in.endTick();
+}
+
+test "two input states do not share keys or pads" {
+    var a: State = .{};
+    var b: State = .{};
+    var ev = std.mem.zeroes(sapp.Event);
+    ev.type = .KEY_DOWN;
+    ev.key_code = .W;
+    a.onEvent(&ev);
+    a.pads.injectForTest(0, 1, @splat(0));
+    try std.testing.expect(a.keyDown(.W) and a.pads.anyDown(.a));
+    try std.testing.expect(!b.keyDown(.W) and !b.pads.anyDown(.a));
+    try std.testing.expectEqual(@as(usize, 0), b.pads.count());
 }

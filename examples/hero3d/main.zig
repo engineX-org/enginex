@@ -227,19 +227,19 @@ const Game = struct {
         e.input.lockMouse(o.on);
     }
 
-    fn readControls(g: *Game) void {
+    fn readControls(g: *Game, in: *const e.input.State) void {
         const sim = g.sim;
         const ctl = sim.controls();
         ctl.* = .{};
-        const look = c3.pollLook(0.0 + 1.0 / 60.0);
+        const look = in.look(0.0 + 1.0 / 60.0);
         if (sim.firstPerson()) {
             sim.world.get(c3.FirstPerson, sim.fp_cam).?.look(.{ .x = look.x, .y = -look.y });
         } else {
             const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
             orbit.look(look);
-            orbit.zoom(-e.input.mouseScroll() * 0.4);
+            orbit.zoom(-in.mouseScroll() * 0.4);
         }
-        const mouse_attack = e.input.mouseDown(0) and g.mouse_captured;
+        const mouse_attack = in.mouseDown(0) and g.mouse_captured;
         ctl.move = game.moveFrom(sim.camYaw(), g.map.axis(.left, .right), g.map.axis(.back, .fwd));
         ctl.jump_pressed = g.map.justPressed(.jump);
         ctl.jump_held = g.map.pressed(.jump);
@@ -248,11 +248,11 @@ const Game = struct {
         g.prev_mouse_attack = mouse_attack;
     }
 
-    pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
         const sim = g.sim;
         g.tick_count += 1;
         if (g.in_editor and !sim.playable()) return;
-        g.map.update();
+        g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) e.app.requestQuit(0);
         if (g.map.justPressed(.cam)) sim.setFirstPerson(.{ .on = !sim.firstPerson() });
         if (g.map.justPressed(.mouse) and !gfx.headless) g.setMouse(.{ .on = !g.mouse_captured });
@@ -262,7 +262,7 @@ const Game = struct {
         }
         if (g.ap) |*a| {
             a.step(sim);
-        } else if (g.shadow_bias_checker == null) g.readControls();
+        } else if (g.shadow_bias_checker == null) g.readControls(ctx.input);
         sim.tick(dt);
         if (g.ap) |*a| {
             a.after(sim);

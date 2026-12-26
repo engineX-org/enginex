@@ -218,7 +218,7 @@ pub const Game = struct {
     }
 
     pub fn step(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        g.map.update();
+        g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) e.app.requestQuit(0);
         if (g.map.justPressed(.door)) g.toggleDoor();
         if (g.map.justPressed(.restart) and !g.in_editor) g.restart(ctx);

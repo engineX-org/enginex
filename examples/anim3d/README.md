@@ -7,7 +7,8 @@ Universal Animation Library mannequin (CC0, see `assets/LICENSES.md`).
 
 Beside it stands a second character, a MakeHuman figure (CC0) with a rich rig:
 163 joints with fingers and a face, up to eight joint influences per vertex and
-52 ARKit face targets. Its `Animator3D` plays `Talk_Loop`, a talk clip that drives
+52 ARKit face targets. Its `Animator3D` plays `Talk_Loop`, a talk clip that
+drives
 the jaw bone and a dozen targets (jaw, mouth, brows, eyes) together, or
 `Idle_Loop` (breath, head turn, finger curls, blinks, a smile). The clips of the
 mannequin use another rig and cannot play on it.
@@ -79,8 +80,9 @@ parameters of the same tick.
 
 ## The check
 
-`check.zig` runs the game headless, presses keys through `input.onEvent` and
-sets the pad with `gamepad.injectForTest`, and asserts the states and weights on
+`check.zig` runs the game headless, presses keys through `ctx.input.onEvent` and
+sets the pad with `ctx.input.pads.injectForTest`, and asserts the states and
+weights on
 given ticks: a half stick tilt gives the walk clip a weight of 1, a full tilt
 the run clip, a tilt in between a mix that adds up to 1, the jump trigger is
 consumed and the states go from start to air, land and the ground, the gesture
@@ -91,14 +93,17 @@ editor saves.
 
 `check.zig` also loads the human character and asserts its 163 joints, the 8
 influences of its skin, the 52 targets on every mesh that has any (the clothes
-have none), finite palettes for both clips, and that the bounds of the model hold
+have none), finite palettes for both clips, and that the bounds of the model
+hold
 every posed vertex.
 
-`zig build test-anim3d-face` (`face_check.zig`, a window and a GPU) poses the human at the start of
+`zig build test-anim3d-face` (`face_check.zig`, a window and a GPU) poses the
+human at the start of
 `Idle_Loop`, takes a shot with every target off, shots with `jawOpen`,
 `browInnerUp` and `mouthFunnel` at weight 1, and a second shot with all off. The
 two shots with everything off must be identical. Each shot with a target on must
-differ from the first in at least 40 pixels (at 1080 lines; fewer on a smaller picture) inside the screen box of the vertices
+differ from the first in at least 40 pixels (at 1080 lines; fewer on a smaller
+picture) inside the screen box of the vertices
 that target moves, and in at most 16 pixels outside it (the moved
 face on the collar). `--face-mutation=ignore` leaves the weights at 0 and must
 fail it.
@@ -115,9 +120,14 @@ between the live graph and the preview.
 `zig build anim3d -- --scene-fmt=examples/anim3d/scenes/main.scene` rewrites the
 scene as the editor would save it.
 
-The character is two files: `assets/character.glb` is the mesh and the skeleton, with no clips, and
-`assets/character_clips.glb` is the library of its ten clips. The scene names the library in
-`Animator3D.libraries`, and the graph binds its clip nodes to the library by name (see "Clips from other
-files" in the engine README). Another mesh with the same joint names could take the same file. The
-human is `assets/human.glb`, which `tools/make_human/` builds. The font is the one of hero3d, a copy in
+The character is two files: `assets/character.glb` is the mesh and the skeleton,
+with no clips, and
+`assets/character_clips.glb` is the library of its ten clips. The scene names
+the library in
+`Animator3D.libraries`, and the graph binds its clip nodes to the library by
+name (see "Clips from other
+files" in the engine README). Another mesh with the same joint names could take
+the same file. The
+human is `assets/human.glb`, which `tools/make_human/` builds. The font is the
+one of hero3d, a copy in
 `assets/fonts`.

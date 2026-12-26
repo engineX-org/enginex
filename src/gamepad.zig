@@ -70,92 +70,87 @@ fn bit(b: Button) u32 {
     return @as(u32, 1) << @backingInt(b);
 }
 
-var pads: [max_pads]Pad = @splat(.{});
-var enabled = false;
-/// Print connect and disconnect events to stderr.
-pub var log_events = true;
+/// The pads of one run. Slots keep their pad while it is connected; a new pad takes the first free slot.
+pub const Pads = struct {
+    slots: [max_pads]Pad = @splat(.{}),
+    /// false never polls the native backend, so a headless run or a test cannot be disturbed by a controller on the desk.
+    enabled: bool = false,
+    log_events: bool = true,
 
-/// Headless runs never poll, so tests cannot be disturbed by a controller on the desk.
-pub fn init(o: struct { on: bool }) void {
-    enabled = o.on;
-}
-
-pub fn poll() void {
-    for (&pads) |*p| p.prev_buttons = p.buttons;
-    if (!enabled) return;
-    var native: [max_pads]NativePad = undefined;
-    const n: usize = @intCast(@max(gp_native_poll(&native, max_pads), 0));
-    // Drop pads that went away.
-    for (&pads, 0..) |*p, slot| {
-        if (!p.connected) continue;
-        var still = false;
+    pub fn poll(ps: *Pads) void {
+        for (&ps.slots) |*p| p.prev_buttons = p.buttons;
+        if (!ps.enabled) return;
+        var native: [max_pads]NativePad = undefined;
+        const n: usize = @intCast(@max(gp_native_poll(&native, max_pads), 0));
+        for (&ps.slots, 0..) |*p, slot| {
+            if (!p.connected) continue;
+            var still = false;
+            for (native[0..n]) |np| {
+                if (np.id == p.id) still = true;
+            }
+            if (!still) {
+                if (ps.log_events) log.info("gamepad {d}: disconnected ({s})\n", .{ slot, p.nameSlice() });
+                p.* = .{};
+            }
+        }
         for (native[0..n]) |np| {
-            if (np.id == p.id) still = true;
+            const slot = ps.findSlot(np.id) orelse continue;
+            const p = &ps.slots[slot];
+            if (!p.connected) {
+                p.* = .{ .connected = true, .id = np.id, .name = np.name };
+                if (ps.log_events) log.info("gamepad {d}: connected ({s})\n", .{ slot, p.nameSlice() });
+            }
+            p.buttons = np.buttons;
+            p.axes = np.axes;
         }
-        if (!still) {
-            if (log_events) log.info("gamepad {d}: disconnected ({s})\n", .{ slot, p.nameSlice() });
-            p.* = .{};
+    }
+
+    fn findSlot(ps: *const Pads, id: u64) ?usize {
+        for (&ps.slots, 0..) |*p, i| if (p.connected and p.id == id) return i;
+        for (&ps.slots, 0..) |*p, i| if (!p.connected) return i;
+        return null;
+    }
+
+    pub fn pad(ps: *const Pads, i: usize) *const Pad {
+        return &ps.slots[i];
+    }
+
+    pub fn count(ps: *const Pads) usize {
+        var n: usize = 0;
+        for (&ps.slots) |*p| {
+            if (p.connected) n += 1;
         }
+        return n;
     }
-    for (native[0..n]) |np| {
-        const slot = findSlot(np.id) orelse continue;
-        const p = &pads[slot];
-        if (!p.connected) {
-            p.* = .{ .connected = true, .id = np.id, .name = np.name };
-            if (log_events) log.info("gamepad {d}: connected ({s})\n", .{ slot, p.nameSlice() });
+
+    pub fn anyDown(ps: *const Pads, b: Button) bool {
+        for (&ps.slots) |*p| if (p.connected and p.down(b)) return true;
+        return false;
+    }
+
+    pub fn anyJustPressed(ps: *const Pads, b: Button) bool {
+        for (&ps.slots) |*p| if (p.connected and p.justPressed(b)) return true;
+        return false;
+    }
+
+    /// The axis value with the largest magnitude across connected pads.
+    pub fn anyAxis(ps: *const Pads, a: Axis) f32 {
+        var best: f32 = 0;
+        for (&ps.slots) |*p| {
+            if (!p.connected) continue;
+            const v = p.axis(a);
+            if (@abs(v) > @abs(best)) best = v;
         }
-        p.buttons = np.buttons;
-        p.axes = np.axes;
+        return best;
     }
-}
 
-fn findSlot(id: u64) ?usize {
-    for (pads, 0..) |p, i| if (p.connected and p.id == id) return i;
-    for (pads, 0..) |p, i| if (!p.connected) return i;
-    return null;
-}
-
-pub fn pad(i: usize) *const Pad {
-    return &pads[i];
-}
-
-pub fn count() usize {
-    var n: usize = 0;
-    for (pads) |p| {
-        if (p.connected) n += 1;
+    pub fn injectForTest(ps: *Pads, slot: usize, buttons: u32, axes: [6]f32) void {
+        if (!@import("builtin").is_test) @compileError("injectForTest is for tests only");
+        const p = &ps.slots[slot];
+        p.connected = true;
+        p.id = 0xfeed + slot;
+        p.prev_buttons = p.buttons;
+        p.buttons = buttons;
+        p.axes = axes;
     }
-    return n;
-}
-
-/// True when the button is down on any connected pad.
-pub fn anyDown(b: Button) bool {
-    for (pads) |p| if (p.connected and p.down(b)) return true;
-    return false;
-}
-
-pub fn anyJustPressed(b: Button) bool {
-    for (pads) |p| if (p.connected and p.justPressed(b)) return true;
-    return false;
-}
-
-/// The axis value with the largest magnitude across connected pads.
-pub fn anyAxis(a: Axis) f32 {
-    var best: f32 = 0;
-    for (pads) |p| {
-        if (!p.connected) continue;
-        const v = p.axis(a);
-        if (@abs(v) > @abs(best)) best = v;
-    }
-    return best;
-}
-
-/// Sets a pad's state directly; only for tests of code above the native backend.
-pub fn injectForTest(slot: usize, buttons: u32, axes: [6]f32) void {
-    if (!@import("builtin").is_test) @compileError("injectForTest is for tests only");
-    const p = &pads[slot];
-    p.connected = true;
-    p.id = 0xfeed + slot;
-    p.prev_buttons = p.buttons;
-    p.buttons = buttons;
-    p.axes = axes;
-}
+};

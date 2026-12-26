@@ -39,6 +39,7 @@ const build_options = @import("build_options");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
+const input = @import("input.zig");
 const log = @import("log.zig");
 const loop = @import("loop.zig");
 const m = @import("math.zig");
@@ -135,6 +136,7 @@ pub const Ctx = struct {
     /// Disk (in a build with a project folder) over the embedded files.
     source: scene.Source,
     loaded: *scene.LoadResult,
+    input: *input.State,
     mode: Mode,
     lockstep: bool,
     flags: StdFlags,
@@ -319,6 +321,7 @@ fn Runner(G: type) type {
         embedded: scene.EmbeddedSource,
         layered: scene.LayeredSource,
         loaded: scene.LoadResult,
+        input: input.State,
         diag: scene.Diag,
         built: bool,
         echo_reports: bool,
@@ -358,6 +361,7 @@ fn Runner(G: type) type {
                 .embedded = .{ .files = o.config.files },
                 .layered = undefined,
                 .loaded = undefined,
+                .input = .{},
                 .diag = .{},
                 .built = false,
                 .echo_reports = true,
@@ -378,6 +382,7 @@ fn Runner(G: type) type {
                 .prefabs = &r.prefabs,
                 .source = r.layered.source(),
                 .loaded = &r.loaded,
+                .input = &r.input,
                 .mode = o.mode,
                 .lockstep = o.flags.lockstep,
                 .flags = o.flags,
@@ -622,7 +627,7 @@ fn Runner(G: type) type {
         }
 
         fn appGame(r: *R) loop.Game {
-            return .{ .ctx = r, .init = appInit, .tick = appTick, .render = appRender, .shutdown = appShutdown };
+            return .{ .ctx = r, .input = &r.input, .init = appInit, .tick = appTick, .render = appRender, .shutdown = appShutdown };
         }
 
         fn wantsShots(r: *R) bool {

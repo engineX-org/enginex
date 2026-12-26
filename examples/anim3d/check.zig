@@ -4,7 +4,6 @@ const std = @import("std");
 
 const testing = std.testing;
 const gfx = e.gfx;
-const input = e.input;
 const sapp = e.sokol.app;
 const Game = game_mod.Game;
 const StateHash = e.math.det.StateHash;
@@ -14,23 +13,22 @@ const dt: f32 = 1.0 / 60.0;
 
 fn setup() !void {
     gfx.headless = true;
-    input.live = true;
     if (!e.fileio.useDefaultAssetRoot()) return error.SkipZigTest;
 }
 
-fn key(o: struct { k: sapp.Keycode, down: bool }) void {
+fn key(g: *Game, o: struct { k: sapp.Keycode, down: bool }) void {
     var ev = sapp.Event{ .type = if (o.down) .KEY_DOWN else .KEY_UP, .key_code = o.k };
-    input.onEvent(&ev);
+    g.input.onEvent(&ev);
 }
 
-fn pad(buttons: u32, axes: [6]f32) void {
-    e.gamepad.injectForTest(0, buttons, axes);
+fn pad(g: *Game, buttons: u32, axes: [6]f32) void {
+    g.input.pads.injectForTest(0, buttons, axes);
 }
 
 fn run(g: *Game, n: usize) void {
     for (0..n) |_| {
         g.step(dt, null);
-        input.endTick();
+        g.input.endTick();
     }
 }
 
@@ -55,7 +53,7 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     try near(1, g.clipWeight(game_mod.clip_idle));
     try testing.expectEqualStrings("ground", path(g, &buf));
 
-    key(.{ .k = .W, .down = true });
+    key(g, .{ .k = .W, .down = true });
     run(g, 60);
     try testing.expectEqual(game_mod.Device.keyboard, g.device);
     try near(game_mod.walk_speed, g.walker().speed);
@@ -63,23 +61,23 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     try near(0, g.clipWeight(game_mod.clip_idle));
     try near(0, g.clipWeight(game_mod.clip_run));
 
-    key(.{ .k = .LEFT_SHIFT, .down = true });
+    key(g, .{ .k = .LEFT_SHIFT, .down = true });
     run(g, 60);
     try near(game_mod.run_speed, g.walker().speed);
     try near(1, g.clipWeight(game_mod.clip_run));
     try near(0, g.clipWeight(game_mod.clip_walk));
 
-    key(.{ .k = .W, .down = false });
-    key(.{ .k = .LEFT_SHIFT, .down = false });
+    key(g, .{ .k = .W, .down = false });
+    key(g, .{ .k = .LEFT_SHIFT, .down = false });
     run(g, 60);
     try near(0, g.walker().speed);
     try near(1, g.clipWeight(game_mod.clip_idle));
     try hashes.append(testing.allocator, hashOf(g));
 
-    key(.{ .k = .SPACE, .down = true });
+    key(g, .{ .k = .SPACE, .down = true });
     g.step(dt, null);
-    input.endTick();
-    key(.{ .k = .SPACE, .down = false });
+    g.input.endTick();
+    key(g, .{ .k = .SPACE, .down = false });
     try near(1.0 / 60.0 / 0.08, g.clipWeight(game_mod.clip_jump_start));
     try testing.expect(!g.animGraph().isSet(g.compiled().param("jump").?));
     run(g, 10);
@@ -100,16 +98,16 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     try near(1, g.clipWeight(game_mod.clip_idle));
 
     const gestures = g.gestures;
-    key(.{ .k = .F, .down = true });
+    key(g, .{ .k = .F, .down = true });
     run(g, 1);
-    key(.{ .k = .F, .down = false });
+    key(g, .{ .k = .F, .down = false });
     run(g, 15);
     try near(1, g.clipWeight(game_mod.clip_gesture));
     run(g, 120);
     try testing.expectEqual(gestures + 1, g.gestures);
     try near(0, g.clipWeight(game_mod.clip_gesture));
 
-    pad(0, .{ 0.56, 0, 0, 0, 0, 0 });
+    pad(g, 0, .{ 0.56, 0, 0, 0, 0, 0 });
     run(g, 40);
     try testing.expectEqual(game_mod.Device.gamepad, g.device);
     try near(game_mod.walk_speed, g.walker().speed);
@@ -117,50 +115,50 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     try near(0, g.clipWeight(game_mod.clip_run));
     try hashes.append(testing.allocator, hashOf(g));
 
-    pad(0, .{ 0.56 + (1.0 - 0.56) * 0.5, 0, 0, 0, 0, 0 });
+    pad(g, 0, .{ 0.56 + (1.0 - 0.56) * 0.5, 0, 0, 0, 0, 0 });
     run(g, 40);
     try testing.expect(g.walker().speed > game_mod.walk_speed and g.walker().speed < game_mod.run_speed);
     try testing.expect(g.clipWeight(game_mod.clip_walk) > 0 and g.clipWeight(game_mod.clip_run) > 0);
     try near(1, g.clipWeight(game_mod.clip_walk) + g.clipWeight(game_mod.clip_run));
 
-    pad(0, .{ 1, 0, 0, 0, 0, 0 });
+    pad(g, 0, .{ 1, 0, 0, 0, 0, 0 });
     run(g, 40);
     try near(game_mod.run_speed, g.walker().speed);
     try near(1, g.clipWeight(game_mod.clip_run));
 
-    pad(0, @splat(0));
+    pad(g, 0, @splat(0));
     run(g, 60);
     try near(1, g.clipWeight(game_mod.clip_idle));
 
-    pad(Pad.a, @splat(0));
+    pad(g, Pad.a, @splat(0));
     run(g, 1);
-    pad(0, @splat(0));
+    pad(g, 0, @splat(0));
     run(g, 10);
     try testing.expectEqualStrings("jump_start", path(g, &buf));
     run(g, 120);
     try testing.expectEqualStrings("ground", path(g, &buf));
 
-    pad(Pad.x, @splat(0));
+    pad(g, Pad.x, @splat(0));
     run(g, 1);
-    pad(0, @splat(0));
+    pad(g, 0, @splat(0));
     run(g, 16);
     try near(1, g.clipWeight(game_mod.clip_gesture));
     run(g, 120);
 
-    pad(0, .{ 0.4, 0, 0, 0, 0, 0 });
+    pad(g, 0, .{ 0.4, 0, 0, 0, 0, 0 });
     run(g, 30);
     const half = g.walker().speed;
-    pad(Pad.b, .{ 0.4, 0, 0, 0, 0, 0 });
+    pad(g, Pad.b, .{ 0.4, 0, 0, 0, 0, 0 });
     run(g, 40);
     try testing.expect(half < game_mod.walk_speed);
     try near(game_mod.run_speed, g.walker().speed);
-    pad(0, @splat(0));
+    pad(g, 0, @splat(0));
     run(g, 60);
 
     const yaw = g.orbit().yaw;
-    key(.{ .k = .E, .down = true });
+    key(g, .{ .k = .E, .down = true });
     run(g, 30);
-    key(.{ .k = .E, .down = false });
+    key(g, .{ .k = .E, .down = false });
     try testing.expect(g.orbit().yaw < yaw);
     try hashes.append(testing.allocator, hashOf(g));
 }
@@ -302,9 +300,9 @@ test "anim3d: the human character has 163 joints, 8 influences and 52 face targe
     var moved = false;
     for (g.world.get(e.render3d.MorphWeights, g.human).?.weights[0..targets]) |w| moved = moved or w > 0.05;
     try testing.expect(moved);
-    key(.{ .k = .T, .down = true });
+    key(g, .{ .k = .T, .down = true });
     run(g, 1);
-    key(.{ .k = .T, .down = false });
+    key(g, .{ .k = .T, .down = false });
     run(g, 30);
     try testing.expectEqualStrings(game_mod.human_idle_clip, g.world.get(e.render3d.Animator3D, g.human).?.currentName(md));
 }

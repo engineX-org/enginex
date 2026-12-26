@@ -11,7 +11,7 @@
 //!         camera3d.ThirdPersonOrbit{ .target = hero, .pivot_offset = .{ .y = 1.4 }, .distance = 4 },
 //!     });
 //!     // each tick, before world.update: feed the rig
-//!     world.get(camera3d.ThirdPersonOrbit, cam).?.look(camera3d.pollLook(dt));
+//!     world.get(camera3d.ThirdPersonOrbit, cam).?.look(ctx.input.look(dt));
 //!     // in the render callback, the view the engine drew this frame:
 //!     const view = camera3d.viewAt(&world, alpha);
 //!
@@ -23,7 +23,6 @@
 //! cast. It returns how far along the segment the way is free (0..1), or null when it is clear.
 const comps2d = @import("camera2d/components.zig");
 const ecs = @import("ecs/ecs.zig");
-const input = @import("input.zig");
 const m = @import("math.zig");
 const m3 = @import("math3d.zig");
 const std = @import("std");
@@ -373,21 +372,6 @@ pub fn snap(w: *ecs.World) void {
 
 pub fn update(w: *ecs.World) void {
     run(.{ .w = w, .dt = w.dt, .snapping = false });
-}
-
-/// Look input of one tick: the mouse (only while the pointer is locked) and the right stick of any
-/// pad, as radians for `ThirdPersonOrbit.look` and `FirstPerson.look`. x turns right, y looks down
-/// on the target (orbit); a first-person rig wants y negated.
-pub fn pollLook(dt: f32) m.Vec2 {
-    const mouse_sens: f32 = 0.0025;
-    const stick_sens: f32 = 2.8;
-    var d = input.mouseDelta().scale(mouse_sens);
-    const dz: f32 = 0.15;
-    const sx = input.gamepad.anyAxis(.right_x);
-    const sy = input.gamepad.anyAxis(.right_y);
-    if (@abs(sx) > dz) d.x += sx * stick_sens * dt;
-    if (@abs(sy) > dz) d.y += sy * stick_sens * dt;
-    return d;
 }
 
 const Cand = struct { e: Entity, cam: Camera3D, view: View3D };
