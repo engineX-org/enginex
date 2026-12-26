@@ -6,7 +6,6 @@
 //! Which files belong to a rig. A file the caller names (the clips and the graph of an entity that
 //! uses the rig) always does. Any other file of the folder does when every name in it is a name the
 //! rig had before the change, so the files of another rig stay as they are.
-const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
 const fileio = @import("../fileio.zig");
 const graph = @import("../anim/graph.zig");
@@ -103,7 +102,7 @@ pub const Batch = struct {
             if (p.len > 0 and !has(out.items, p)) try out.append(a, try a.dupe(u8, p));
         }
         var files: std.ArrayList([]u8) = .empty;
-        fileio.listFiles(a, root, ext, &files) catch |err| console.err("cannot list the {s} files: {s}", .{ ext, @errorName(err) });
+        fileio.listFiles(a, root, ext, &files) catch |err| b.doc.opts.console.err("cannot list the {s} files: {s}", .{ ext, @errorName(err) });
         for (files.items) |p| {
             if (!has(out.items, p)) try out.append(a, p);
         }

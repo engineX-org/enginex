@@ -25,7 +25,7 @@ const c = ig.c;
 const anim_debug = @import("anim_debug.zig");
 const anim_edit = @import("anim_edit.zig");
 const anim_validate = @import("anim_validate.zig");
-const console = @import("console.zig");
+const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
 const state = @import("state.zig");
 const widgets = @import("widgets.zig");
@@ -88,46 +88,46 @@ pub const Shown = struct {
     draws: u32 = 0,
 };
 
-const Ui = struct {
-    gpa: ?Allocator = null,
-    path: [160]u8 = undefined,
-    path_len: usize = 0,
-    machine: u32 = 0,
-    sel: Sel = .none,
-    link: ?struct { machine: u32, from: ?u32 } = null,
-    float: bool = false,
-    pan: [2]f32 = .{ 60, 50 },
-    fit: bool = true,
-    drag: ?struct { id: u32, d: [2]f32 } = null,
-    sample_drag: ?struct { index: usize, at: [2]f32 } = null,
-    w: widgets.State = .{},
-    new_name: [160:0]u8 = @splat(0),
-    load_failed: bool = false,
-    save_asked: bool = false,
-    revert_asked: bool = false,
-    status: [200]u8 = undefined,
-    status_len: usize = 0,
-    files: std.ArrayList([]u8) = .empty,
-    files_listed: bool = false,
+const Ui = @This();
 
-    text: std.ArrayList(u8) = .empty,
-    report: ?anim_validate.Report = null,
-    binding: ?*graph.Binding = null,
-    rig_key: usize = 0,
-    preview: anim_debug.Preview = .{},
-    seek_key: u64 = 0,
-    time: f32 = 0,
-    overrides: [graph.max_params]Override = @splat(.{}),
-    override_n: usize = 0,
-    scratch: ?std.heap.ArenaAllocator = null,
+gpa: ?Allocator = null,
+path: [160]u8 = undefined,
+path_len: usize = 0,
+machine: u32 = 0,
+sel: Sel = .none,
+link: ?struct { machine: u32, from: ?u32 } = null,
+float: bool = false,
+pan: [2]f32 = .{ 60, 50 },
+fit: bool = true,
+drag: ?struct { id: u32, d: [2]f32 } = null,
+sample_drag: ?struct { index: usize, at: [2]f32 } = null,
+w: widgets.State = .{},
+new_name: [160:0]u8 = @splat(0),
+load_failed: bool = false,
+save_asked: bool = false,
+revert_asked: bool = false,
+status: [200]u8 = undefined,
+status_len: usize = 0,
+files: std.ArrayList([]u8) = .empty,
+files_listed: bool = false,
 
-    shown: Shown = .{},
-};
+text: std.ArrayList(u8) = .empty,
+report: ?anim_validate.Report = null,
+binding: ?*graph.Binding = null,
+rig_key: usize = 0,
+preview: anim_debug.Preview = .{},
+seek_key: u64 = 0,
+time: f32 = 0,
+overrides: [graph.max_params]Override = @splat(.{}),
+override_n: usize = 0,
+scratch: ?std.heap.ArenaAllocator = null,
 
-pub var ui: Ui = .{};
+shown: Shown = .{},
+/// Where the panel reports what it could not do. It must outlive the panel.
+console: *Console,
 
 /// Frees what the panel holds and closes its file. A test calls it before its allocator is checked.
-pub fn reset() void {
+pub fn reset(ui: *Ui) void {
     if (ui.gpa) |gpa| {
         for (ui.files.items) |f| gpa.free(f);
         ui.files.deinit(gpa);
@@ -136,10 +136,11 @@ pub fn reset() void {
         if (ui.binding) |b| b.deinit(gpa);
         if (ui.scratch) |*s| s.deinit();
     }
-    ui = .{};
+    const con = ui.console;
+    ui.* = .{ .console = con };
 }
 
-pub fn open(path: []const u8) void {
+pub fn open(ui: *Ui, path: []const u8) void {
     const n = @min(path.len, ui.path.len);
     @memcpy(ui.path[0..n], path[0..n]);
     ui.path_len = n;
@@ -153,16 +154,16 @@ pub fn open(path: []const u8) void {
     ui.seek_key = 0;
 }
 
-pub fn openPath() []const u8 {
+pub fn openPath(ui: *const Ui) []const u8 {
     return ui.path[0..ui.path_len];
 }
 
 /// Where the widget called `key` was drawn in the last frame: x, y, w, h in ImGui points.
-pub fn rect(key: []const u8) ?[4]f32 {
+pub fn rect(ui: *const Ui, key: []const u8) ?[4]f32 {
     return ui.w.rect(key);
 }
 
-pub fn setPreviewParam(name: []const u8, value: f32) void {
+pub fn setPreviewParam(ui: *Ui, name: []const u8, value: f32) void {
     for (ui.overrides[0..ui.override_n]) |*o| if (std.mem.eql(u8, o.name[0..o.len], name)) {
         o.value = value;
         return;
@@ -175,24 +176,24 @@ pub fn setPreviewParam(name: []const u8, value: f32) void {
     ui.override_n += 1;
 }
 
-pub fn clearPreviewParams() void {
+pub fn clearPreviewParams(ui: *Ui) void {
     ui.override_n = 0;
 }
 
-pub fn setPreviewTime(seconds: f32) void {
+pub fn setPreviewTime(ui: *Ui, seconds: f32) void {
     ui.time = seconds;
 }
 
-fn overrideOf(name: []const u8) ?f32 {
+fn overrideOf(ui: *Ui, name: []const u8) ?f32 {
     for (ui.overrides[0..ui.override_n]) |o| if (std.mem.eql(u8, o.name[0..o.len], name)) return o.value;
     return null;
 }
 
-fn setStatus(comptime fmt: []const u8, args: anytype) void {
+fn setStatus(ui: *Ui, comptime fmt: []const u8, args: anytype) void {
     ui.status_len = if (std.mem.print(&ui.status, fmt, args)) |s| s.len else |_| 0;
 }
 
-fn act(r: anytype) void {
+fn act(ui: *Ui, r: anytype) void {
     if (r) |_| {
         ui.status_len = 0;
     } else |err| {
@@ -203,40 +204,42 @@ fn act(r: anytype) void {
             "not possible here (a name that is taken or empty, a list that is full, or the last of its kind)"
         else
             name;
-        setStatus("{s}", .{why});
-        console.warn("animation graph: {s}", .{why});
+        ui.setStatus("{s}", .{why});
+        ui.console.warn("animation graph: {s}", .{why});
     }
 }
 
-fn markRect(r: [4]f32, comptime fmt: []const u8, args: anytype) void {
+fn markRect(ui: *Ui, r: [4]f32, comptime fmt: []const u8, args: anytype) void {
     ui.w.markRect(r, fmt, args);
 }
 
-fn mark(comptime fmt: []const u8, args: anytype) void {
+fn mark(ui: *Ui, comptime fmt: []const u8, args: anytype) void {
     ui.w.mark(fmt, args);
 }
 
-fn button(comptime key: []const u8, label: [:0]const u8) bool {
+fn button(ui: *Ui, comptime key: []const u8, label: [:0]const u8) bool {
     return ui.w.button(key, .{}, label);
 }
 
-fn smallButton(comptime key: []const u8, args: anytype, label: [:0]const u8) bool {
+fn smallButton(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8) bool {
     return ui.w.smallButton(key, args, label);
 }
 
-fn floatField(comptime key: []const u8, args: anytype, label: [:0]const u8, current: f32, width: f32) ?f32 {
+fn floatField(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8, current: f32, width: f32) ?f32 {
     return ui.w.floatField(key, args, label, current, width, "%.3f");
 }
 
-fn textField(comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, width: f32) ?[]const u8 {
+fn textField(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, width: f32) ?[]const u8 {
     return ui.w.textField(key, args, label, current, width);
 }
 
-fn combo(comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, options: []const []const u8, width: f32) ?usize {
+// zlinter-disable-next-line max_positional_args - the comptime key and the anytype args cannot move into an options struct
+fn combo(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, options: []const []const u8, width: f32) ?usize {
     return ui.w.combo(key, args, label, current, options, width);
 }
 
-fn enumCombo(comptime key: []const u8, args: anytype, label: [:0]const u8, E: type, current: E, width: f32) ?E {
+// zlinter-disable-next-line max_positional_args - the comptime key, the anytype args and the type parameter cannot move into an options struct
+fn enumCombo(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8, E: type, current: E, width: f32) ?E {
     return ui.w.enumCombo(key, args, label, E, current, width);
 }
 
@@ -247,9 +250,9 @@ const Rig = struct {
     key: usize = 0,
 };
 
-fn subject(doc: *Doc) ?ecs.Entity {
+fn subject(ui: *Ui, doc: *Doc) ?ecs.Entity {
     const w = doc.world();
-    const path = openPath();
+    const path = ui.openPath();
     if (doc.selectedEntity()) |e| if (w.get(AnimGraph, e)) |g| if (std.mem.eql(u8, g.asset, path)) return e;
     var it = w.query(.{*AnimGraph}).chunks();
     while (it.next()) |ch| {
@@ -322,7 +325,7 @@ const Run = struct {
     }
 };
 
-fn fillShown(run: Run, machine: u32) void {
+fn fillShown(ui: *Ui, run: Run, machine: u32) void {
     const sh = &ui.shown;
     sh.running = true;
     sh.ticks = run.g.logic.ticks;
@@ -336,49 +339,49 @@ fn fillShown(run: Run, machine: u32) void {
     }
 }
 
-fn refresh(doc: *Doc, e: Edit, g: *const Graph, rig: Rig, ent: ?ecs.Entity) ?Run {
+fn refresh(ui: *Ui, o: struct { doc: *Doc, e: Edit, g: *const Graph, rig: Rig, ent: ?ecs.Entity }) ?Run {
     const gpa = ui.gpa.?;
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    graph_text.write(&out.writer, g) catch return null;
+    graph_text.write(&out.writer, o.g) catch return null;
     const changed = ui.report == null or !std.mem.eql(u8, out.written(), ui.text.items);
     if (changed) {
         ui.text.clearRetainingCapacity();
         ui.text.appendSlice(gpa, out.written()) catch return null;
         if (ui.report) |*r| r.deinit();
-        ui.report = anim_validate.check(gpa, e.path, g);
+        ui.report = anim_validate.check(gpa, o.e.path, o.g);
     }
     const report = &ui.report.?;
     ui.shown.problems = report.items.items.len;
     ui.shown.errors = report.errors();
 
-    const w = doc.world();
-    if (doc.mode != .edit) {
-        const en = ent orelse return null;
+    const w = o.doc.world();
+    if (o.doc.mode != .edit) {
+        const en = o.ent orelse return null;
         const live = w.get(AnimGraph, en) orelse return null;
         const cg = live.rt.compiled orelse return null;
-        if (!std.mem.eql(u8, cg.path, e.path)) return null;
+        if (!std.mem.eql(u8, cg.path, o.e.path)) return null;
         ui.shown.live = true;
         return .{ .g = live, .cg = cg };
     }
 
     const cg = report.compiled orelse return null;
-    if (changed or ui.binding == null or ui.rig_key != rig.key) {
+    if (changed or ui.binding == null or ui.rig_key != o.rig.key) {
         if (ui.binding) |b| b.deinit(gpa);
         ui.binding = null;
         ui.seek_key = 0;
         var durs: [graph.max_leaves]graph.ClipDuration = undefined;
         for (cg.clips, 0..) |cl, i| {
-            durs[i] = .{ .name = cl.name, .duration = if (rig.clips.len == 0) 1 else 0 };
-            for (rig.clips) |rc| if (std.mem.eql(u8, rc.name, cl.name)) {
+            durs[i] = .{ .name = cl.name, .duration = if (o.rig.clips.len == 0) 1 else 0 };
+            for (o.rig.clips) |rc| if (std.mem.eql(u8, rc.name, cl.name)) {
                 durs[i].duration = rc.duration;
             };
         }
         ui.binding = graph.Binding.fromDurations(gpa, cg, durs[0..cg.clips.len]) catch return null;
-        ui.rig_key = rig.key;
+        ui.rig_key = o.rig.key;
     }
     var saved: AnimGraph = .{};
-    if (ent) |en| if (w.get(AnimGraph, en)) |sg| {
+    if (o.ent) |en| if (w.get(AnimGraph, en)) |sg| {
         saved = sg.*;
     };
     saved.rt = .{};
@@ -390,29 +393,29 @@ fn refresh(doc: *Doc, e: Edit, g: *const Graph, rig: Rig, ent: ?ecs.Entity) ?Run
     h.update(std.mem.asBytes(&saved.sig));
     h.update(std.mem.asBytes(&saved.speed));
     h.update(&.{@intFromBool(saved.paused)});
-    for (ui.overrides[0..ui.override_n]) |o| {
-        h.update(o.name[0..o.len]);
-        h.update(std.mem.asBytes(&o.value));
+    for (ui.overrides[0..ui.override_n]) |ov| {
+        h.update(ov.name[0..ov.len]);
+        h.update(std.mem.asBytes(&ov.value));
     }
     const key = h.final() | 1;
     if (key != ui.seek_key) {
         ui.preview.set = @splat(null);
-        for (cg.params, 0..) |p, i| ui.preview.set[i] = overrideOf(p.name);
+        for (cg.params, 0..) |p, i| ui.preview.set[i] = ui.overrideOf(p.name);
         ui.preview.seek(&saved, cg, ui.binding.?, ui.time);
         ui.seek_key = key;
     }
     return .{ .g = &ui.preview.sim, .cg = cg };
 }
 
-fn drive(doc: *Doc, run: ?Run, ent: ?ecs.Entity, name: []const u8, value: f32) void {
-    if (doc.mode == .edit) return setPreviewParam(name, value);
-    const r = run orelse return;
-    const en = ent orelse return;
-    const live = doc.world().get(AnimGraph, en) orelse return;
-    for (r.cg.params, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) anim_debug.setParam(live, r.cg, i, value);
+fn drive(ui: *Ui, o: struct { doc: *Doc, run: ?Run, ent: ?ecs.Entity, name: []const u8, value: f32 }) void {
+    if (o.doc.mode == .edit) return ui.setPreviewParam(o.name, o.value);
+    const r = o.run orelse return;
+    const en = o.ent orelse return;
+    const live = o.doc.world().get(AnimGraph, en) orelse return;
+    for (r.cg.params, 0..) |p, i| if (std.mem.eql(u8, p.name, o.name)) anim_debug.setParam(live, r.cg, i, o.value);
 }
 
-pub fn draw(ed: *state.Editor) void {
+pub fn draw(ui: *Ui, ed: *state.Editor) void {
     if (ed.doc.world().resource(anim.Anim) == null) return;
     if (ui.float) {
         const vp = c.igGetMainViewport();
@@ -428,11 +431,11 @@ pub fn draw(ed: *state.Editor) void {
         return;
     }
     defer c.igEnd();
-    body(&ed.doc);
+    ui.body(&ed.doc);
 }
 
-/// The contents of the panel, inside a window the caller began.
-pub fn body(doc: *Doc) void {
+/// The caller has begun the window.
+pub fn body(ui: *Ui, doc: *Doc) void {
     if (ui.gpa == null) ui.gpa = doc.gpa;
     if (ui.scratch == null) ui.scratch = .init(doc.gpa);
     _ = ui.scratch.?.reset(.retain_capacity);
@@ -445,60 +448,60 @@ pub fn body(doc: *Doc) void {
         var it = doc.world().query(.{*AnimGraph}).chunks();
         pick: while (it.next()) |ch| {
             for (ch.slice(AnimGraph)) |*g| if (g.asset.len > 0) {
-                open(g.asset);
+                ui.open(g.asset);
                 break :pick;
             };
         }
-        if (doc.selectedEntity()) |se| if (doc.world().get(AnimGraph, se)) |g| if (g.asset.len > 0) open(g.asset);
+        if (doc.selectedEntity()) |se| if (doc.world().get(AnimGraph, se)) |g| if (g.asset.len > 0) ui.open(g.asset);
     }
-    fileBar(doc);
+    ui.fileBar(doc);
     if (ui.path_len == 0) return ig.textColoredf(dim, "No graph is open. Pick a file, or make a new one.", .{});
     if (ui.load_failed) {
-        ig.textColoredf(red, "{s} does not load, see the Console", .{openPath()});
-        if (button("retry", "Read it again")) ui.load_failed = false;
+        ig.textColoredf(red, "{s} does not load, see the Console", .{ui.openPath()});
+        if (ui.button("retry", "Read it again")) ui.load_failed = false;
         return;
     }
-    const e = Edit.open(doc, openPath()) catch {
+    const e = Edit.open(doc, ui.openPath()) catch {
         ui.load_failed = true;
         return;
     };
     if (ui.save_asked or ui.revert_asked) {
         const reloads = doc.reloads;
-        if (ui.save_asked) act(e.save()) else act(doc.revertData(e.path));
+        if (ui.save_asked) ui.act(e.save()) else ui.act(doc.revertData(e.path));
         ui.save_asked = false;
         ui.revert_asked = false;
         if (doc.reloads != reloads) return;
     }
     const g = e.value() catch return;
-    const ent = subject(doc);
+    const ent = ui.subject(doc);
     const rig: Rig = if (ent) |en| rigOf(doc, en, scratch) else .{};
-    const run = refresh(doc, e, g, rig, ent);
+    const run = ui.refresh(.{ .doc = doc, .e = e, .g = g, .rig = rig, .ent = ent });
 
     if (ui.machine == 0 or anim_edit.find(g, ui.machine) == null or g.nodes[anim_edit.find(g, ui.machine).?].kind != .machine) ui.machine = rootMachine(g, 0);
     ui.shown.machine = ui.machine;
-    if (run) |r| fillShown(r, ui.machine);
+    if (run) |r| ui.fillShown(r, ui.machine);
 
     const avail = c.igGetContentRegionAvail();
     const left = std.math.clamp(avail.x * 0.26, 200, left_w);
     const right = std.math.clamp(avail.x * 0.3, 220, right_w);
     if (c.igBeginChild("##left", ig.v2(left, 0), c.ImGuiChildFlags_Borders, 0)) {
-        params(doc, e, g, run, ent);
-        layers(e, g, run);
-        masks(e, g);
+        ui.params(.{ .doc = doc, .e = e, .g = g, .run = run, .ent = ent });
+        ui.layers(e, g, run);
+        ui.masks(e, g);
     }
     c.igEndChild();
     c.igSameLine();
     const mid_w = @max(avail.x - left - right - 16, 200);
     if (c.igBeginChild("##mid", ig.v2(mid_w, 0), 0, 0)) {
-        canvasBar(e, g);
+        ui.canvasBar(e, g);
         const room = c.igGetContentRegionAvail();
-        canvas(e, g, run, ig.v2(room.x, @max(room.y - @min(bottom_h, room.y * 0.4), 80)));
-        previewBar(doc, run, rig, ent);
-        problems(g);
+        ui.canvas(e, g, run, ig.v2(room.x, @max(room.y - @min(bottom_h, room.y * 0.4), 80)));
+        ui.previewBar(doc, run, rig, ent);
+        ui.problems(g);
     }
     c.igEndChild();
     c.igSameLine();
-    if (c.igBeginChild("##right", ig.v2(0, 0), c.ImGuiChildFlags_Borders, 0)) settings(.{ .doc = doc, .e = e, .g = g, .run = run, .rig = rig, .ent = ent });
+    if (c.igBeginChild("##right", ig.v2(0, 0), c.ImGuiChildFlags_Borders, 0)) ui.settings(.{ .doc = doc, .e = e, .g = g, .run = run, .rig = rig, .ent = ent });
     c.igEndChild();
 }
 
@@ -514,12 +517,12 @@ fn rootMachine(g: *const Graph, layer: usize) u32 {
     return if (g.nodes[ii].kind == .machine) input else 0;
 }
 
-fn fileBar(doc: *Doc) void {
+fn fileBar(ui: *Ui, doc: *Doc) void {
     const gpa = ui.gpa.?;
     var pb: [200]u8 = undefined;
     c.igSetNextItemWidth(300);
-    const is_open = c.igBeginCombo("##file", ig.labelf(&pb, "{s}", .{if (ui.path_len == 0) "(no graph)" else openPath()}).ptr, 0);
-    mark("file", .{});
+    const is_open = c.igBeginCombo("##file", ig.labelf(&pb, "{s}", .{if (ui.path_len == 0) "(no graph)" else ui.openPath()}).ptr, 0);
+    ui.mark("file", .{});
     if (is_open) {
         if (!ui.files_listed) {
             for (ui.files.items) |f| gpa.free(f);
@@ -534,14 +537,14 @@ fn fileBar(doc: *Doc) void {
         }
         for (ui.files.items) |f| {
             var lb: [200]u8 = undefined;
-            if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{f}).ptr, std.mem.eql(u8, f, openPath()), 0, ig.v2(0, 0))) open(f);
-            mark("opt:{s}", .{f});
+            if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{f}).ptr, std.mem.eql(u8, f, ui.openPath()), 0, ig.v2(0, 0))) ui.open(f);
+            ui.mark("opt:{s}", .{f});
         }
         if (ui.files.items.len == 0) ig.textColoredf(dim, "no .animgraph file below the source folder", .{});
         c.igEndCombo();
     } else ui.files_listed = false;
     c.igSameLine();
-    if (button("new", "New...")) {
+    if (ui.button("new", "New...")) {
         _ = c.igOpenPopup("##newgraph", 0);
         const suggestion = "anim/new.animgraph";
         @memcpy(ui.new_name[0..suggestion.len], suggestion);
@@ -551,24 +554,24 @@ fn fileBar(doc: *Doc) void {
         ig.textf("File name below the source folder", .{});
         c.igSetNextItemWidth(300);
         _ = c.igInputText("##newname", &ui.new_name, ui.new_name.len, 0);
-        mark("new_name", .{});
-        if (button("new_create", "Create")) {
+        ui.mark("new_name", .{});
+        if (ui.button("new_create", "Create")) {
             const name = std.mem.sliceTo(&ui.new_name, 0);
             if (anim_edit.createFile(doc, name)) {
-                open(name);
+                ui.open(name);
                 c.igCloseCurrentPopup();
-            } else |err| setStatus("cannot make {s}: {s}", .{ name, if (err == error.NotAllowed) "the file exists" else @errorName(err) });
+            } else |err| ui.setStatus("cannot make {s}: {s}", .{ name, if (err == error.NotAllowed) "the file exists" else @errorName(err) });
         }
         c.igEndPopup();
     }
     if (ui.path_len == 0) return;
-    const dirty = doc.isDataDirty(openPath());
+    const dirty = doc.isDataDirty(ui.openPath());
     c.igSameLine();
-    if (button("save", "Save")) ui.save_asked = true;
+    if (ui.button("save", "Save")) ui.save_asked = true;
     c.igSameLine();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!dirty) c.igBeginDisabled(true);
-    if (button("revert", "Revert")) ui.revert_asked = true;
+    if (ui.button("revert", "Revert")) ui.revert_asked = true;
     if (!dirty) c.igEndDisabled();
     c.igSameLine();
     if (dirty) ig.textColoredf(accent, "unsaved", .{}) else ig.textColoredf(dim, "saved", .{});
@@ -586,25 +589,25 @@ fn kindDefault(kind: graph.ParamKind) graph.CondOp {
     };
 }
 
-fn params(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, ent: ?ecs.Entity) void {
+fn params(ui: *Ui, o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, ent: ?ecs.Entity }) void {
     c.igSeparatorText("Parameters");
     c.igPushID("params");
     defer c.igPopID();
-    for (g.params, 0..) |p, i| {
+    for (o.g.params, 0..) |p, i| {
         c.igPushIDInt(@intCast(i));
         defer c.igPopID();
-        if (textField("param_name:{d}", .{i}, "##name", p.name, 92)) |name| act(e.renameParam(i, name));
+        if (ui.textField("param_name:{d}", .{i}, "##name", p.name, 92)) |name| ui.act(o.e.renameParam(i, name));
         c.igSameLineEx(0, 4);
-        if (enumCombo("param_kind:{d}", .{i}, "##kind", graph.ParamKind, p.kind, 70)) |k| act(e.setParam(i, k, if (k == p.kind) p.default else 0));
+        if (ui.enumCombo("param_kind:{d}", .{i}, "##kind", graph.ParamKind, p.kind, 70)) |k| ui.act(o.e.setParam(i, k, if (k == p.kind) p.default else 0));
         c.igSameLineEx(0, 4);
         if (p.kind != .trigger) {
-            if (floatField("param_default:{d}", .{i}, "##default", p.default, 52)) |v| act(e.setParam(i, p.kind, v));
+            if (ui.floatField("param_default:{d}", .{i}, "##default", p.default, 52)) |v| ui.act(o.e.setParam(i, p.kind, v));
             if (c.igIsItemHovered(0)) c.igSetTooltip("the value the parameter starts with");
             c.igSameLineEx(0, 4);
         }
-        if (smallButton("param_del:{d}", .{i}, "x")) act(e.removeParam(i));
+        if (ui.smallButton("param_del:{d}", .{i}, "x")) ui.act(o.e.removeParam(i));
 
-        const shown_value: f32 = if (run) |r| (r.param(p.name) orelse p.default) else p.default;
+        const shown_value: f32 = if (o.run) |r| (r.param(p.name) orelse p.default) else p.default;
         var v = shown_value;
         var changed = false;
         switch (p.kind) {
@@ -632,28 +635,28 @@ fn params(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, ent: ?ecs.Entity) void
                 ig.textColoredf(dim, "{s}", .{if (shown_value != 0) "set" else "clear"});
             },
         }
-        mark("param_live:{d}", .{i});
-        if (changed) drive(doc, run, ent, p.name, v);
-        if (doc.mode == .edit and overrideOf(p.name) != null) {
+        ui.mark("param_live:{d}", .{i});
+        if (changed) ui.drive(.{ .doc = o.doc, .run = o.run, .ent = o.ent, .name = p.name, .value = v });
+        if (o.doc.mode == .edit and ui.overrideOf(p.name) != null) {
             c.igSameLineEx(0, 6);
             ig.textColoredf(accent, "preview", .{});
         }
     }
-    if (button("add_param", "Add parameter")) {
+    if (ui.button("add_param", "Add parameter")) {
         var nb: [32]u8 = undefined;
-        var k: usize = g.params.len + 1;
+        var k: usize = o.g.params.len + 1;
         var name: []const u8 = "";
         while (true) : (k += 1) {
             name = std.mem.print(&nb, "param{d}", .{k}) catch "param";
             var taken = false;
-            for (g.params) |p| taken = taken or std.mem.eql(u8, p.name, name);
+            for (o.g.params) |p| taken = taken or std.mem.eql(u8, p.name, name);
             if (!taken) break;
         }
-        act(e.addParam(name, .float));
+        ui.act(o.e.addParam(name, .float));
     }
-    if (doc.mode == .edit and ui.override_n > 0) {
+    if (o.doc.mode == .edit and ui.override_n > 0) {
         c.igSameLine();
-        if (button("reset_params", "Reset values")) clearPreviewParams();
+        if (ui.button("reset_params", "Reset values")) ui.clearPreviewParams();
     }
 }
 
@@ -675,7 +678,7 @@ fn motionLabel(n: Node, buf: []u8) []const u8 {
     };
 }
 
-fn layers(e: Edit, g: *const Graph, run: ?Run) void {
+fn layers(ui: *Ui, e: Edit, g: *const Graph, run: ?Run) void {
     c.igSeparatorText("Layers");
     c.igPushID("layers");
     defer c.igPopID();
@@ -699,38 +702,38 @@ fn layers(e: Edit, g: *const Graph, run: ?Run) void {
                 ui.fit = true;
             }
         }
-        mark("layer:{d}", .{i});
+        ui.mark("layer:{d}", .{i});
     }
-    if (button("add_layer", "Add layer")) {
+    if (ui.button("add_layer", "Add layer")) {
         if (e.addLayer()) |id| {
             ui.sel = .{ .layer = id };
-        } else |err| act(@as(anim_edit.Error!void, err));
+        } else |err| ui.act(@as(anim_edit.Error!void, err));
     }
     if (ui.sel == .layer) {
         const id = ui.sel.layer;
         c.igSameLine();
-        if (button("layer_up", "Up")) act(e.moveLayer(.{ .id = id, .up = true }));
+        if (ui.button("layer_up", "Up")) ui.act(e.moveLayer(.{ .id = id, .up = true }));
         c.igSameLine();
-        if (button("layer_down", "Down")) act(e.moveLayer(.{ .id = id, .up = false }));
+        if (ui.button("layer_down", "Down")) ui.act(e.moveLayer(.{ .id = id, .up = false }));
         c.igSameLine();
-        if (button("layer_del", "Remove")) {
-            act(e.removeLayer(id));
+        if (ui.button("layer_del", "Remove")) {
+            ui.act(e.removeLayer(id));
             ui.sel = .none;
             ui.machine = 0;
         }
     }
 }
 
-fn masks(e: Edit, g: *const Graph) void {
+fn masks(ui: *Ui, e: Edit, g: *const Graph) void {
     c.igSeparatorText("Bone masks");
     c.igPushID("masks");
     defer c.igPopID();
     for (g.masks, 0..) |mk, i| {
         var lb: [128]u8 = undefined;
         if (c.igSelectableEx(ig.labelf(&lb, "{s}  ({d} joints)##{d}", .{ mk.name, mk.joints.len, i }).ptr, ui.sel == .mask and ui.sel.mask == i, 0, ig.v2(0, 0))) ui.sel = .{ .mask = i };
-        mark("mask:{d}", .{i});
+        ui.mark("mask:{d}", .{i});
     }
-    if (button("add_mask", "Add mask")) {
+    if (ui.button("add_mask", "Add mask")) {
         var nb: [32]u8 = undefined;
         var k: usize = g.masks.len + 1;
         var name: []const u8 = "";
@@ -740,13 +743,13 @@ fn masks(e: Edit, g: *const Graph) void {
             for (g.masks) |mk| taken = taken or std.mem.eql(u8, mk.name, name);
             if (!taken) break;
         }
-        act(e.addMask(name));
+        ui.act(e.addMask(name));
         ui.sel = .{ .mask = g.masks.len };
     }
     if (ui.sel == .mask and ui.sel.mask < g.masks.len) {
         c.igSameLine();
-        if (button("mask_del", "Remove")) {
-            act(e.removeMask(ui.sel.mask));
+        if (ui.button("mask_del", "Remove")) {
+            ui.act(e.removeMask(ui.sel.mask));
             ui.sel = .none;
         }
     }
@@ -760,7 +763,7 @@ fn machineOf(g: *const Graph, id: u32) ?graph.MachineNode {
     };
 }
 
-fn canvasBar(e: Edit, g: *const Graph) void {
+fn canvasBar(ui: *Ui, e: Edit, g: *const Graph) void {
     const mc = machineOf(g, ui.machine) orelse {
         ig.textColoredf(dim, "The selected layer plays no state machine. Its settings are on the right.", .{});
         return;
@@ -777,7 +780,7 @@ fn canvasBar(e: Edit, g: *const Graph) void {
         at = anim_edit.parentOf(g, st) orelse break;
     }
     if (n > 0) {
-        if (button("up", "Up")) {
+        if (ui.button("up", "Up")) {
             ui.machine = anim_edit.parentOf(g, crumbs[0]) orelse 0;
             ui.sel = .{ .node = crumbs[0] };
             ui.fit = true;
@@ -790,7 +793,7 @@ fn canvasBar(e: Edit, g: *const Graph) void {
             c.igSameLine();
         }
     }
-    if (button("add_state", "Add state")) {
+    if (ui.button("add_state", "Add state")) {
         var y: f32 = 0;
         var x: f32 = 0;
         for (mc.states, 0..) |s, i| if (anim_edit.find(g, s)) |si| {
@@ -801,26 +804,26 @@ fn canvasBar(e: Edit, g: *const Graph) void {
         const name = std.mem.print(&nb, "state{d}", .{mc.states.len + 1}) catch "state";
         if (e.addState(ui.machine, name, .{ x, y })) |id| {
             ui.sel = .{ .node = id };
-        } else |err| act(@as(anim_edit.Error!void, err));
+        } else |err| ui.act(@as(anim_edit.Error!void, err));
     }
     const state_sel: ?u32 = if (ui.sel == .node and std.mem.findScalar(u32, mc.states, ui.sel.node) != null) ui.sel.node else null;
     c.igSameLine();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (state_sel == null) c.igBeginDisabled(true);
-    if (button("add_transition", "Add transition")) ui.link = .{ .machine = ui.machine, .from = state_sel };
+    if (ui.button("add_transition", "Add transition")) ui.link = .{ .machine = ui.machine, .from = state_sel };
     c.igSameLine();
-    if (button("set_entry", "Set entry")) act(e.setEntry(ui.machine, state_sel.?));
+    if (ui.button("set_entry", "Set entry")) ui.act(e.setEntry(ui.machine, state_sel.?));
     if (state_sel == null) c.igEndDisabled();
     c.igSameLine();
-    if (button("add_any", "Add from any")) ui.link = .{ .machine = ui.machine, .from = null };
+    if (ui.button("add_any", "Add from any")) ui.link = .{ .machine = ui.machine, .from = null };
     c.igSameLine();
     const can_delete = state_sel != null or ui.sel == .transition;
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!can_delete) c.igBeginDisabled(true);
-    if (button("delete", "Delete")) {
+    if (ui.button("delete", "Delete")) {
         switch (ui.sel) {
-            .node => |id| act(e.deleteState(id)),
-            .transition => |t| act(e.removeTransition(t.machine, t.index)),
+            .node => |id| ui.act(e.deleteState(id)),
+            .transition => |t| ui.act(e.removeTransition(t.machine, t.index)),
             else => {},
         }
         ui.sel = .none;
@@ -830,7 +833,7 @@ fn canvasBar(e: Edit, g: *const Graph) void {
         c.igSameLine();
         ig.textColoredf(accent, "click the state the transition goes to", .{});
         c.igSameLine();
-        if (button("cancel_link", "Cancel")) ui.link = null;
+        if (ui.button("cancel_link", "Cancel")) ui.link = null;
     }
 }
 
@@ -841,7 +844,7 @@ fn mixColor(a: [3]f32, b: [3]f32, t: f32) u32 {
     return ig.col32(out[0], out[1], out[2], 255);
 }
 
-fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
+fn canvas(ui: *Ui, e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
     if (!c.igBeginChild("##canvas", size, c.ImGuiChildFlags_Borders, c.ImGuiWindowFlags_NoScrollbar | c.ImGuiWindowFlags_NoScrollWithMouse)) {
         c.igEndChild();
         return;
@@ -850,7 +853,7 @@ fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
     const mc = machineOf(g, ui.machine) orelse return;
     const dl = c.igGetWindowDrawList();
     const lo = c.igGetCursorScreenPos();
-    markRect(.{ lo.x, lo.y, size.x, size.y }, "canvas", .{});
+    ui.markRect(.{ lo.x, lo.y, size.x, size.y }, "canvas", .{});
     if (ui.fit and mc.states.len > 0) {
         var min: [2]f32 = .{ std.math.inf(f32), std.math.inf(f32) };
         for (mc.states) |s| if (anim_edit.find(g, s)) |si| {
@@ -868,7 +871,7 @@ fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
     const any_lo = ig.v2(lo.x + 10, lo.y + 10);
     c.ImDrawList_AddRectFilledEx(dl, any_lo, ig.v2(any_lo.x + any_w, any_lo.y + any_h), ig.col32(60, 50, 80, 255), 4, 0);
     c.ImDrawList_AddText(dl, ig.v2(any_lo.x + 8, any_lo.y + 5), white, "Any state");
-    markRect(.{ any_lo.x, any_lo.y, any_w, any_h }, "any", .{});
+    ui.markRect(.{ any_lo.x, any_lo.y, any_w, any_h }, "any", .{});
 
     var centres: [graph.max_nodes][2]f32 = undefined;
     const count = @min(mc.states.len, graph.max_nodes);
@@ -925,7 +928,7 @@ fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
         c.igSetCursorScreenPos(ig.v2(mid.x - 8, mid.y - 8));
         c.igPushIDInt(@intCast(1000 + ti));
         if (c.igInvisibleButton("t", ig.v2(16, 16), 0)) ui.sel = .{ .transition = .{ .machine = ui.machine, .index = ti } };
-        mark("trans:{d}", .{ti});
+        ui.mark("trans:{d}", .{ti});
         if (c.igIsItemHovered(0)) {
             var tb: [200]u8 = undefined;
             c.igSetTooltip(ig.labelf(&tb, "{d} conditions, {d:.2} s{s}", .{ t.conditions.len, t.duration, if (t.exit_time >= 0) ", exit time" else "" }).ptr);
@@ -942,7 +945,7 @@ fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
         c.igSetCursorScreenPos(p0);
         c.igPushIDInt(@intCast(s));
         const clicked = c.igInvisibleButton("n", ig.v2(box_w, box_h), 0);
-        mark("node:{d}", .{s});
+        ui.mark("node:{d}", .{s});
         const motion_i = anim_edit.find(g, n.kind.state.motion);
         if (c.igIsItemActive() and c.igIsMouseDragging(0, -1)) {
             const d = c.igGetMouseDragDelta(0, -1);
@@ -950,12 +953,12 @@ fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
         } else if (ui.drag != null and ui.drag.?.id == s) {
             const d = ui.drag.?.d;
             ui.drag = null;
-            act(e.moveNode(s, .{ n.pos[0] + d[0], n.pos[1] + d[1] }));
+            ui.act(e.moveNode(s, .{ n.pos[0] + d[0], n.pos[1] + d[1] }));
         } else if (clicked) {
             if (ui.link) |lk| {
                 if (e.addTransition(lk.machine, lk.from, s)) |ti| {
                     ui.sel = .{ .transition = .{ .machine = lk.machine, .index = ti } };
-                } else |err| act(@as(anim_edit.Error!void, err));
+                } else |err| ui.act(@as(anim_edit.Error!void, err));
                 ui.link = null;
             } else ui.sel = .{ .node = s };
         }
@@ -992,11 +995,11 @@ fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
     if (mc.states.len == 0) c.ImDrawList_AddText(dl, ig.v2(lo.x + 120, lo.y + 60), grey, "This machine has no state. Add one: the first is the entry state.");
 }
 
-fn previewBar(doc: *Doc, run: ?Run, rig: Rig, ent: ?ecs.Entity) void {
+fn previewBar(ui: *Ui, doc: *Doc, run: ?Run, rig: Rig, ent: ?ecs.Entity) void {
     if (doc.mode != .edit) {
         if (run != null) {
             ig.textColoredf(accent, "live: the running game, tick {d}", .{ui.shown.ticks});
-            if (doc.isDataDirty(openPath())) {
+            if (doc.isDataDirty(ui.openPath())) {
                 c.igSameLine();
                 ig.textColoredf(dim, "(it runs the saved file, not the unsaved edits)", .{});
             }
@@ -1006,7 +1009,7 @@ fn previewBar(doc: *Doc, run: ?Run, rig: Rig, ent: ?ecs.Entity) void {
     if (run == null) return ig.textColoredf(red, "no preview: the game cannot load the graph as it is, see the problems below", .{});
     c.igSetNextItemWidth(260);
     _ = c.igSliderFloatEx("Time (s)", &ui.time, 0, anim_debug.max_preview_seconds, "%.2f", c.ImGuiSliderFlags_AlwaysClamp);
-    mark("time", .{});
+    ui.mark("time", .{});
     c.igSameLine();
     ig.textColoredf(dim, "tick {d}", .{ui.shown.ticks});
     c.igSameLine();
@@ -1017,7 +1020,7 @@ fn previewBar(doc: *Doc, run: ?Run, rig: Rig, ent: ?ecs.Entity) void {
     } else ig.textColoredf(dim, "clips and joints of {s}", .{rig.from});
 }
 
-fn problems(g: *const Graph) void {
+fn problems(ui: *Ui, g: *const Graph) void {
     const report = &(ui.report orelse return);
     if (report.items.items.len == 0) return ig.textColoredf(dim, "no problems", .{});
     if (!c.igBeginChild("##problems", ig.v2(0, 0), 0, 0)) {
@@ -1031,7 +1034,7 @@ fn problems(g: *const Graph) void {
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         const hit = c.igSelectableEx(ig.labelf(&lb, "{s}: {s}##{d}", .{ if (p.severity == .err) "error" else "warning", p.text, i }).ptr, false, 0, ig.v2(0, 0));
         c.igPopStyleColor();
-        mark("problem:{d}", .{i});
+        ui.mark("problem:{d}", .{i});
         if (!hit or p.node == 0) continue;
         const ni = anim_edit.find(g, p.node) orelse continue;
         if (p.transition) |ti| {
@@ -1048,31 +1051,31 @@ fn problems(g: *const Graph) void {
     }
 }
 
-fn settings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity }) void {
+fn settings(ui: *Ui, o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity }) void {
     switch (ui.sel) {
         .none => ig.textColoredf(dim, "Select a state, a transition, a layer or a mask.", .{}),
-        .node => |id| stateSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = id }),
-        .transition => |t| transitionSettings(o.e, o.g, t.machine, t.index),
-        .layer => |id| layerSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = id }),
-        .mask => |i| maskSettings(o.e, o.g, o.rig, i),
+        .node => |id| ui.stateSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = id }),
+        .transition => |t| ui.transitionSettings(o.e, o.g, t.machine, t.index),
+        .layer => |id| ui.layerSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = id }),
+        .mask => |i| ui.maskSettings(o.e, o.g, o.rig, i),
     }
 }
 
-fn stateSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32 }) void {
+fn stateSettings(ui: *Ui, o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32 }) void {
     const ni = anim_edit.find(o.g, o.id) orelse return;
     const n = o.g.nodes[ni];
     if (n.kind != .state) return;
     c.igPushIDInt(@intCast(o.id));
     defer c.igPopID();
     c.igSeparatorText("State");
-    if (textField("state_name", .{}, "Name", n.kind.state.name, 180)) |name| act(o.e.renameState(o.id, name));
-    if (textField("state_comment", .{}, "Comment", n.comment, 180)) |text| act(o.e.setComment(o.id, text));
-    if (textField("state_group", .{}, "Group", n.group, 180)) |text| act(o.e.setGroup(o.id, text));
+    if (ui.textField("state_name", .{}, "Name", n.kind.state.name, 180)) |name| ui.act(o.e.renameState(o.id, name));
+    if (ui.textField("state_comment", .{}, "Comment", n.comment, 180)) |text| ui.act(o.e.setComment(o.id, text));
+    if (ui.textField("state_group", .{}, "Group", n.group, 180)) |text| ui.act(o.e.setGroup(o.id, text));
     ig.textColoredf(dim, "node {d}, at {d:.0}, {d:.0}", .{ o.id, n.pos[0], n.pos[1] });
-    motionSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .parent = o.id, .motion = n.kind.state.motion });
+    ui.motionSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .parent = o.id, .motion = n.kind.state.motion });
 }
 
-fn motionSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, parent: u32, motion: u32 }) void {
+fn motionSettings(ui: *Ui, o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, parent: u32, motion: u32 }) void {
     c.igSeparatorText("Plays");
     const mi = anim_edit.find(o.g, o.motion) orelse return ig.textColoredf(red, "node {d}, which does not exist", .{o.motion});
     const mn = o.g.nodes[mi];
@@ -1084,15 +1087,15 @@ fn motionSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, ri
         else => null,
     };
     if (kind) |k| {
-        if (enumCombo("motion", .{}, "Kind", anim_edit.MotionKind, k, 140)) |nk| act(o.e.setMotionKind(o.parent, nk));
+        if (ui.enumCombo("motion", .{}, "Kind", anim_edit.MotionKind, k, 140)) |nk| ui.act(o.e.setMotionKind(o.parent, nk));
     } else ig.textColoredf(dim, "{s}", .{@tagName(mn.kind)});
     switch (mn.kind) {
-        .clip => |cl| clipSettings(o.e, o.rig, o.motion, cl, "clip"),
-        .blend1d => |b| blend1d(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = o.motion, .b = b }),
-        .blend2d => |b| blend2d(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = o.motion, .b = b }),
+        .clip => |cl| ui.clipSettings(o.e, o.rig, o.motion, cl, "clip"),
+        .blend1d => |b| ui.blend1d(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = o.motion, .b = b }),
+        .blend2d => |b| ui.blend2d(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = o.motion, .b = b }),
         .machine => |mc| {
             ig.textf("A machine with {d} states and {d} transitions.", .{ mc.states.len, mc.transitions.len });
-            if (button("open_machine", "Open")) {
+            if (ui.button("open_machine", "Open")) {
                 ui.machine = o.motion;
                 ui.sel = .none;
                 ui.fit = true;
@@ -1109,18 +1112,19 @@ fn clipNames(rig: Rig, a: Allocator) []const []const u8 {
     return out;
 }
 
-fn clipSettings(e: Edit, rig: Rig, id: u32, cl: graph.ClipNode, comptime key: []const u8) void {
+// zlinter-disable-next-line max_positional_args - the comptime key cannot move into an options struct
+fn clipSettings(ui: *Ui, e: Edit, rig: Rig, id: u32, cl: graph.ClipNode, comptime key: []const u8) void {
     c.igPushIDInt(@intCast(id));
     defer c.igPopID();
     var next = cl;
     var changed = false;
-    if (textField(key ++ "_name", .{}, "Clip", cl.clip, 150)) |name| {
+    if (ui.textField(key ++ "_name", .{}, "Clip", cl.clip, 150)) |name| {
         next.clip = name;
         changed = true;
     }
     if (rig.clips.len > 0) {
         const names = clipNames(rig, ui.scratch.?.allocator());
-        if (combo(key ++ "_pick", .{}, "of the model", cl.clip, names, 150)) |i| {
+        if (ui.combo(key ++ "_pick", .{}, "of the model", cl.clip, names, 150)) |i| {
             next.clip = names[i];
             changed = true;
         }
@@ -1128,7 +1132,7 @@ fn clipSettings(e: Edit, rig: Rig, id: u32, cl: graph.ClipNode, comptime key: []
         for (names) |nm| known = known or std.mem.eql(u8, nm, cl.clip);
         if (!known) ig.textColoredf(red, "the model has no clip called '{s}'", .{cl.clip});
     }
-    if (floatField(key ++ "_speed", .{}, "Speed", cl.speed, 70)) |v| {
+    if (ui.floatField(key ++ "_speed", .{}, "Speed", cl.speed, 70)) |v| {
         next.speed = v;
         changed = true;
     }
@@ -1137,8 +1141,8 @@ fn clipSettings(e: Edit, rig: Rig, id: u32, cl: graph.ClipNode, comptime key: []
         next.loop = loop;
         changed = true;
     }
-    mark(key ++ "_loop", .{});
-    if (textField(key ++ "_sync", .{}, "Sync group", cl.sync, 110)) |text| {
+    ui.mark(key ++ "_loop", .{});
+    if (ui.textField(key ++ "_sync", .{}, "Sync group", cl.sync, 110)) |text| {
         next.sync = text;
         changed = true;
     }
@@ -1151,19 +1155,19 @@ fn clipSettings(e: Edit, rig: Rig, id: u32, cl: graph.ClipNode, comptime key: []
     for (cl.events[0..ne], 0..) |ev, i| {
         c.igPushIDInt(@intCast(i));
         defer c.igPopID();
-        if (floatField(key ++ "_event_t:{d}", .{i}, "##t", ev.t, 60)) |v| {
+        if (ui.floatField(key ++ "_event_t:{d}", .{i}, "##t", ev.t, 60)) |v| {
             evs[i].t = std.math.clamp(v, 0, 1);
             changed = true;
         }
         c.igSameLineEx(0, 4);
-        if (textField(key ++ "_event_name:{d}", .{i}, "##name", ev.name, 110)) |text| {
+        if (ui.textField(key ++ "_event_name:{d}", .{i}, "##name", ev.name, 110)) |text| {
             evs[i].name = text;
             changed = true;
         }
         c.igSameLineEx(0, 4);
-        if (smallButton(key ++ "_event_del:{d}", .{i}, "x")) remove = i;
+        if (ui.smallButton(key ++ "_event_del:{d}", .{i}, "x")) remove = i;
     }
-    if (button(key ++ "_event_add", "Add event")) {
+    if (ui.button(key ++ "_event_add", "Add event")) {
         evs[count] = .{ .t = 0.5, .name = "event" };
         count += 1;
         changed = true;
@@ -1175,7 +1179,7 @@ fn clipSettings(e: Edit, rig: Rig, id: u32, cl: graph.ClipNode, comptime key: []
     }
     if (changed) {
         next.events = evs[0..count];
-        act(e.setClip(id, next));
+        ui.act(e.setClip(id, next));
     }
 }
 
@@ -1195,19 +1199,19 @@ fn sampleClip(g: *const Graph, node: u32) ?graph.ClipNode {
     };
 }
 
-fn valueOf(g: *const Graph, run: ?Run, name: []const u8) f32 {
+fn valueOf(ui: *Ui, g: *const Graph, run: ?Run, name: []const u8) f32 {
     if (run) |r| if (r.param(name)) |v| return v;
-    for (g.params) |p| if (std.mem.eql(u8, p.name, name)) return overrideOf(name) orelse p.default;
+    for (g.params) |p| if (std.mem.eql(u8, p.name, name)) return ui.overrideOf(name) orelse p.default;
     return 0;
 }
 
-fn blend1d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32, b: graph.Blend1D }) void {
+fn blend1d(ui: *Ui, o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32, b: graph.Blend1D }) void {
     c.igPushIDInt(@intCast(o.id));
     defer c.igPopID();
     const a = ui.scratch.?.allocator();
     const names = numberParams(o.g, a);
-    if (combo("blend_param", .{}, "Parameter", o.b.param, names, 140)) |i| act(o.e.setBlendParams(o.id, names[i], ""));
-    const value = valueOf(o.g, o.run, o.b.param);
+    if (ui.combo("blend_param", .{}, "Parameter", o.b.param, names, 140)) |i| ui.act(o.e.setBlendParams(o.id, names[i], ""));
+    const value = ui.valueOf(o.g, o.run, o.b.param);
 
     var lo: f32 = std.math.inf(f32);
     var hi: f32 = -std.math.inf(f32);
@@ -1247,9 +1251,9 @@ fn blend1d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig,
     const p = c.igGetCursorScreenPos();
     const w = @max(c.igGetContentRegionAvail().x - 8, 120);
     _ = c.igInvisibleButton("strip", ig.v2(w, 34), 0);
-    mark("blend_strip", .{});
+    ui.mark("blend_strip", .{});
     const range = hi - lo;
-    if (c.igIsItemActive()) drive(o.doc, o.run, o.ent, o.b.param, lo + range * std.math.clamp((c.igGetMousePos().x - p.x - 8) / (w - 16), 0, 1));
+    if (c.igIsItemActive()) ui.drive(.{ .doc = o.doc, .run = o.run, .ent = o.ent, .name = o.b.param, .value = lo + range * std.math.clamp((c.igGetMousePos().x - p.x - 8) / (w - 16), 0, 1) });
     c.ImDrawList_AddRectFilledEx(dl, p, ig.v2(p.x + w, p.y + 34), ig.col32(30, 32, 40, 255), 3, 0);
     c.ImDrawList_AddLine(dl, ig.v2(p.x + 8, p.y + 22), ig.v2(p.x + w - 8, p.y + 22), ig.col32(120, 120, 130, 255));
     for (o.b.entries[0..count], 0..) |en, i| {
@@ -1264,44 +1268,43 @@ fn blend1d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig,
         c.igPushIDInt(@intCast(i));
         defer c.igPopID();
         if (sampleClip(o.g, en.node)) |cl| {
-            if (textField("sample_clip:{d}", .{i}, "##clip", cl.clip, 120)) |name| {
+            if (ui.textField("sample_clip:{d}", .{i}, "##clip", cl.clip, 120)) |name| {
                 var next = cl;
                 next.clip = name;
-                act(o.e.setClip(en.node, next));
+                ui.act(o.e.setClip(en.node, next));
             }
         } else {
             var mb: [96]u8 = undefined;
             ig.textf("{s}", .{if (anim_edit.find(o.g, en.node)) |ni| motionLabel(o.g.nodes[ni], &mb) else "missing"});
         }
         c.igSameLineEx(0, 4);
-        if (floatField("sample_at:{d}", .{i}, "##at", en.at, 64)) |v| act(o.e.moveSample(o.id, i, v, 0));
+        if (ui.floatField("sample_at:{d}", .{i}, "##at", en.at, 64)) |v| ui.act(o.e.moveSample(o.id, i, v, 0));
         c.igSameLineEx(0, 4);
         ig.textColoredf(if (weights[i] > 0) accent else dim, "{d:.2}", .{weights[i]});
         c.igSameLineEx(0, 6);
-        if (smallButton("sample_del:{d}", .{i}, "x")) act(o.e.removeSample(o.id, i));
+        if (ui.smallButton("sample_del:{d}", .{i}, "x")) ui.act(o.e.removeSample(o.id, i));
     }
-    if (button("add_sample", "Add sample")) {
-        act(o.e.addSample(o.id, "", if (o.b.entries.len == 0) 0 else hi + 1, 0));
+    if (ui.button("add_sample", "Add sample")) {
+        ui.act(o.e.addSample(o.id, "", if (o.b.entries.len == 0) 0 else hi + 1, 0));
     }
-    if (o.rig.clips.len > 0) clipPicker(o.e, o.g, o.rig, o.b.entries.len, o.id);
+    if (o.rig.clips.len > 0) ui.clipPicker(o.e, o.rig, o.b.entries.len, o.id);
 }
 
-fn clipPicker(e: Edit, g: *const Graph, rig: Rig, count: usize, id: u32) void {
-    _ = g;
+fn clipPicker(ui: *Ui, e: Edit, rig: Rig, count: usize, id: u32) void {
     c.igSameLine();
     const names = clipNames(rig, ui.scratch.?.allocator());
-    if (combo("add_sample_clip", .{}, "##addclip", "add a clip of the model", names, 170)) |i| {
-        act(e.addSample(id, names[i], @floatFromInt(count), 0));
+    if (ui.combo("add_sample_clip", .{}, "##addclip", "add a clip of the model", names, 170)) |i| {
+        ui.act(e.addSample(id, names[i], @floatFromInt(count), 0));
     }
 }
 
-fn blend2d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32, b: graph.Blend2D }) void {
+fn blend2d(ui: *Ui, o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32, b: graph.Blend2D }) void {
     c.igPushIDInt(@intCast(o.id));
     defer c.igPopID();
     const a = ui.scratch.?.allocator();
     const names = numberParams(o.g, a);
-    if (combo("blend_x", .{}, "X", o.b.x, names, 140)) |i| act(o.e.setBlendParams(o.id, names[i], o.b.y));
-    if (combo("blend_y", .{}, "Y", o.b.y, names, 140)) |i| act(o.e.setBlendParams(o.id, o.b.x, names[i]));
+    if (ui.combo("blend_x", .{}, "X", o.b.x, names, 140)) |i| ui.act(o.e.setBlendParams(o.id, names[i], o.b.y));
+    if (ui.combo("blend_y", .{}, "Y", o.b.y, names, 140)) |i| ui.act(o.e.setBlendParams(o.id, o.b.x, names[i]));
     const count = @min(o.b.entries.len, 64);
     var pts: [64]graph.Point = undefined;
     var raw: [64][2]f32 = undefined;
@@ -1329,8 +1332,8 @@ fn blend2d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig,
         hi[k] += span * 0.15 + 0.05;
     }
     var tris: std.ArrayList([3]u8) = .empty;
-    graph.triangulate(a, raw[0..count], &tris) catch |err| console.err("cannot triangulate the blend points: {s}", .{@errorName(err)});
-    const value: [2]f32 = .{ valueOf(o.g, o.run, o.b.x), valueOf(o.g, o.run, o.b.y) };
+    graph.triangulate(a, raw[0..count], &tris) catch |err| ui.console.err("cannot triangulate the blend points: {s}", .{@errorName(err)});
+    const value: [2]f32 = .{ ui.valueOf(o.g, o.run, o.b.x), ui.valueOf(o.g, o.run, o.b.y) };
     var weights: [64]f32 = @splat(0);
     graph.blend2dWeights(pts[0..count], tris.items, value, weights[0..count]);
     ui.shown.weight_n = count;
@@ -1342,7 +1345,7 @@ fn blend2d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig,
     const side = @min(@max(c.igGetContentRegionAvail().x - 8, 120), pad_size);
     c.igSetNextItemAllowOverlap();
     _ = c.igInvisibleButton("pad", ig.v2(side, side), 0);
-    mark("blend_pad", .{});
+    ui.mark("blend_pad", .{});
     const Map = struct {
         p: ig.ImVec2,
         side: f32,
@@ -1358,8 +1361,8 @@ fn blend2d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig,
     const map: Map = .{ .p = p, .side = side, .lo = lo, .hi = hi };
     if (c.igIsItemActive()) {
         const v = map.toValue(c.igGetMousePos());
-        drive(o.doc, o.run, o.ent, o.b.x, v[0]);
-        drive(o.doc, o.run, o.ent, o.b.y, v[1]);
+        ui.drive(.{ .doc = o.doc, .run = o.run, .ent = o.ent, .name = o.b.x, .value = v[0] });
+        ui.drive(.{ .doc = o.doc, .run = o.run, .ent = o.ent, .name = o.b.y, .value = v[1] });
     }
     c.ImDrawList_AddRectFilledEx(dl, p, ig.v2(p.x + side, p.y + side), ig.col32(30, 32, 40, 255), 3, 0);
     for (tris.items) |t| c.ImDrawList_AddTriangle(dl, map.screen(pts[t[0]].x, pts[t[0]].y), map.screen(pts[t[1]].x, pts[t[1]].y), map.screen(pts[t[2]].x, pts[t[2]].y), ig.col32(110, 120, 150, 255));
@@ -1369,13 +1372,13 @@ fn blend2d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig,
         c.igSetCursorScreenPos(ig.v2(s.x - 7, s.y - 7));
         c.igPushIDInt(@intCast(i));
         _ = c.igInvisibleButton("pt", ig.v2(14, 14), 0);
-        mark("blend_point:{d}", .{i});
+        ui.mark("blend_point:{d}", .{i});
         if (c.igIsItemActive() and c.igIsMouseDragging(0, -1)) {
             ui.sample_drag = .{ .index = i, .at = map.toValue(c.igGetMousePos()) };
         } else if (ui.sample_drag != null and ui.sample_drag.?.index == i) {
             const at = ui.sample_drag.?.at;
             ui.sample_drag = null;
-            act(o.e.moveSample(o.id, i, at[0], at[1]));
+            ui.act(o.e.moveSample(o.id, i, at[0], at[1]));
         }
         if (c.igIsItemHovered(0)) {
             var tb: [160]u8 = undefined;
@@ -1396,28 +1399,28 @@ fn blend2d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig,
         c.igPushIDInt(@intCast(100 + i));
         defer c.igPopID();
         if (sampleClip(o.g, en.node)) |cl| {
-            if (textField("sample_clip:{d}", .{i}, "##clip", cl.clip, 100)) |name| {
+            if (ui.textField("sample_clip:{d}", .{i}, "##clip", cl.clip, 100)) |name| {
                 var next = cl;
                 next.clip = name;
-                act(o.e.setClip(en.node, next));
+                ui.act(o.e.setClip(en.node, next));
             }
         } else {
             var mb: [96]u8 = undefined;
             ig.textf("{s}", .{if (anim_edit.find(o.g, en.node)) |ni| motionLabel(o.g.nodes[ni], &mb) else "missing"});
         }
         c.igSameLineEx(0, 4);
-        if (floatField("sample_x:{d}", .{i}, "##x", en.x, 56)) |v| act(o.e.moveSample(o.id, i, v, en.y));
+        if (ui.floatField("sample_x:{d}", .{i}, "##x", en.x, 56)) |v| ui.act(o.e.moveSample(o.id, i, v, en.y));
         c.igSameLineEx(0, 4);
-        if (floatField("sample_y:{d}", .{i}, "##y", en.y, 56)) |v| act(o.e.moveSample(o.id, i, en.x, v));
+        if (ui.floatField("sample_y:{d}", .{i}, "##y", en.y, 56)) |v| ui.act(o.e.moveSample(o.id, i, en.x, v));
         c.igSameLineEx(0, 4);
         ig.textColoredf(if (weights[i] > 0) accent else dim, "{d:.2}", .{weights[i]});
         c.igSameLineEx(0, 6);
-        if (smallButton("sample_del:{d}", .{i}, "x")) act(o.e.removeSample(o.id, i));
+        if (ui.smallButton("sample_del:{d}", .{i}, "x")) ui.act(o.e.removeSample(o.id, i));
     }
-    if (button("add_sample", "Add sample")) {
-        act(o.e.addSample(o.id, "", 0, 0));
+    if (ui.button("add_sample", "Add sample")) {
+        ui.act(o.e.addSample(o.id, "", 0, 0));
     }
-    if (o.rig.clips.len > 0) clipPicker(o.e, o.g, o.rig, 0, o.id);
+    if (o.rig.clips.len > 0) ui.clipPicker(o.e, o.rig, 0, o.id);
 }
 
 fn stateLabel(g: *const Graph, id: u32) []const u8 {
@@ -1428,7 +1431,7 @@ fn stateLabel(g: *const Graph, id: u32) []const u8 {
     };
 }
 
-fn transitionSettings(e: Edit, g: *const Graph, machine: u32, index: usize) void {
+fn transitionSettings(ui: *Ui, e: Edit, g: *const Graph, machine: u32, index: usize) void {
     const mc = machineOf(g, machine) orelse return;
     if (index >= mc.transitions.len) return;
     const t = mc.transitions[index];
@@ -1438,7 +1441,7 @@ fn transitionSettings(e: Edit, g: *const Graph, machine: u32, index: usize) void
     ig.textf("{s}  to  {s}", .{ if (t.any) "any state" else stateLabel(g, t.from), stateLabel(g, t.to) });
     var next = t;
     var changed = false;
-    if (floatField("trans_duration", .{}, "Crossfade (s)", t.duration, 80)) |v| {
+    if (ui.floatField("trans_duration", .{}, "Crossfade (s)", t.duration, 80)) |v| {
         next.duration = @max(v, 0);
         changed = true;
     }
@@ -1447,18 +1450,18 @@ fn transitionSettings(e: Edit, g: *const Graph, machine: u32, index: usize) void
         next.exit_time = if (has_exit) 1 else -1;
         changed = true;
     }
-    mark("trans_has_exit", .{});
+    ui.mark("trans_has_exit", .{});
     if (t.exit_time >= 0) {
-        if (floatField("trans_exit", .{}, "Exit time (0 to 1 of the state)", t.exit_time, 80)) |v| {
+        if (ui.floatField("trans_exit", .{}, "Exit time (0 to 1 of the state)", t.exit_time, 80)) |v| {
             next.exit_time = @max(v, 0);
             changed = true;
         }
     }
-    if (floatField("trans_priority", .{}, "Priority", @floatFromInt(t.priority), 80)) |v| {
+    if (ui.floatField("trans_priority", .{}, "Priority", @floatFromInt(t.priority), 80)) |v| {
         next.priority = @intFromFloat(std.math.clamp(@round(v), -1000, 1000));
         changed = true;
     }
-    if (enumCombo("trans_ease", .{}, "Ease", graph.Ease, t.ease, 100)) |ez| {
+    if (ui.enumCombo("trans_ease", .{}, "Ease", graph.Ease, t.ease, 100)) |ez| {
         next.ease = ez;
         changed = true;
     }
@@ -1474,13 +1477,13 @@ fn transitionSettings(e: Edit, g: *const Graph, machine: u32, index: usize) void
     for (t.conditions[0..nc], 0..) |cd, i| {
         c.igPushIDInt(@intCast(i));
         defer c.igPopID();
-        if (combo("cond_param:{d}", .{i}, "##param", cd.param, names, 100)) |pi| {
+        if (ui.combo("cond_param:{d}", .{i}, "##param", cd.param, names, 100)) |pi| {
             conds[i].param = names[pi];
             if (g.params[pi].kind != paramKind(g, cd.param)) conds[i].op = kindDefault(g.params[pi].kind);
             changed = true;
         }
         c.igSameLineEx(0, 4);
-        if (enumCombo("cond_op:{d}", .{i}, "##op", graph.CondOp, cd.op, 84)) |op| {
+        if (ui.enumCombo("cond_op:{d}", .{i}, "##op", graph.CondOp, cd.op, 84)) |op| {
             conds[i].op = op;
             changed = true;
         }
@@ -1488,16 +1491,16 @@ fn transitionSettings(e: Edit, g: *const Graph, machine: u32, index: usize) void
             .is_true, .is_false, .fired => {},
             else => {
                 c.igSameLineEx(0, 4);
-                if (floatField("cond_value:{d}", .{i}, "##value", cd.value, 60)) |v| {
+                if (ui.floatField("cond_value:{d}", .{i}, "##value", cd.value, 60)) |v| {
                     conds[i].value = v;
                     changed = true;
                 }
             },
         }
         c.igSameLineEx(0, 4);
-        if (smallButton("cond_del:{d}", .{i}, "x")) remove = i;
+        if (ui.smallButton("cond_del:{d}", .{i}, "x")) remove = i;
     }
-    if (button("add_cond", "Add condition")) {
+    if (ui.button("add_cond", "Add condition")) {
         const first: ?graph.Param = if (g.params.len > 0) g.params[0] else null;
         conds[count] = .{ .param = if (first) |p| p.name else "", .op = if (first) |p| kindDefault(p.kind) else .gt };
         count += 1;
@@ -1511,7 +1514,7 @@ fn transitionSettings(e: Edit, g: *const Graph, machine: u32, index: usize) void
     }
     if (changed) {
         next.conditions = conds[0..count];
-        act(e.setTransition(machine, index, next));
+        ui.act(e.setTransition(machine, index, next));
     }
 }
 
@@ -1520,7 +1523,7 @@ fn paramKind(g: *const Graph, name: []const u8) ?graph.ParamKind {
     return null;
 }
 
-fn layerSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32 }) void {
+fn layerSettings(ui: *Ui, o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32 }) void {
     const li = anim_edit.find(o.g, o.id) orelse return;
     if (o.g.nodes[li].kind != .layer) return;
     const l = o.g.nodes[li].kind.layer;
@@ -1531,7 +1534,7 @@ fn layerSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig
     if (base) ig.textColoredf(dim, "The base layer: its weight and mask are not used.", .{});
     var next = l;
     var changed = false;
-    if (floatField("layer_weight", .{}, "Weight", l.weight, 80)) |v| {
+    if (ui.floatField("layer_weight", .{}, "Weight", l.weight, 80)) |v| {
         next.weight = std.math.clamp(v, 0, 1);
         changed = true;
     }
@@ -1539,14 +1542,14 @@ fn layerSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig
     var pnames: std.ArrayList([]const u8) = .empty;
     pnames.append(a, "") catch @panic("oom");
     for (numberParams(o.g, a)) |nm| pnames.append(a, nm) catch @panic("oom");
-    if (combo("layer_param", .{}, "Weight parameter", l.weight_param, pnames.items, 140)) |i| {
+    if (ui.combo("layer_param", .{}, "Weight parameter", l.weight_param, pnames.items, 140)) |i| {
         next.weight_param = pnames.items[i];
         changed = true;
     }
     var mnames: std.ArrayList([]const u8) = .empty;
     mnames.append(a, "") catch @panic("oom");
     for (o.g.masks) |mk| mnames.append(a, mk.name) catch @panic("oom");
-    if (combo("layer_mask", .{}, "Bone mask", l.mask, mnames.items, 140)) |i| {
+    if (ui.combo("layer_mask", .{}, "Bone mask", l.mask, mnames.items, 140)) |i| {
         next.mask = mnames.items[i];
         changed = true;
     }
@@ -1555,21 +1558,21 @@ fn layerSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig
         next.additive = additive;
         changed = true;
     }
-    mark("layer_additive", .{});
-    if (changed) act(o.e.setLayer(o.id, next));
-    motionSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .parent = o.id, .motion = l.input });
+    ui.mark("layer_additive", .{});
+    if (changed) ui.act(o.e.setLayer(o.id, next));
+    ui.motionSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .parent = o.id, .motion = l.input });
 }
 
-fn maskSettings(e: Edit, g: *const Graph, rig: Rig, index: usize) void {
+fn maskSettings(ui: *Ui, e: Edit, g: *const Graph, rig: Rig, index: usize) void {
     if (index >= g.masks.len) return;
     const mk = g.masks[index];
     c.igPushIDInt(@intCast(index));
     defer c.igPopID();
     c.igSeparatorText("Bone mask");
-    if (textField("mask_name", .{}, "Name", mk.name, 160)) |name| act(e.renameMask(index, name));
+    if (ui.textField("mask_name", .{}, "Name", mk.name, 160)) |name| ui.act(e.renameMask(index, name));
     var with_children = mk.children;
-    if (c.igCheckbox("With the joints below them", &with_children)) act(e.setMaskChildren(.{ .index = index, .with_children = with_children }));
-    mark("mask_children", .{});
+    if (c.igCheckbox("With the joints below them", &with_children)) ui.act(e.setMaskChildren(.{ .index = index, .with_children = with_children }));
+    ui.mark("mask_children", .{});
     for (mk.joints, 0..) |j, i| {
         var known = rig.joints.len == 0;
         for (rig.joints) |rj| known = known or std.mem.eql(u8, rj, j);
@@ -1578,12 +1581,12 @@ fn maskSettings(e: Edit, g: *const Graph, rig: Rig, index: usize) void {
         defer c.igPopID();
         if (rig.joints.len > 0) ig.textColoredf(red, "{s}: not a joint of the model", .{j}) else ig.textf("{s}", .{j});
         c.igSameLineEx(0, 6);
-        if (smallButton("mask_joint_del:{d}", .{i}, "x")) act(e.setMaskJoint(.{ .index = index, .joint = j, .on = false }));
+        if (ui.smallButton("mask_joint_del:{d}", .{i}, "x")) ui.act(e.setMaskJoint(.{ .index = index, .joint = j, .on = false }));
     }
     if (rig.joints.len == 0) {
         ig.textColoredf(dim, "No model to list joints of: type a joint name.", .{});
-        if (textField("mask_joint_new", .{}, "Add joint", "", 160)) |name| {
-            if (name.len > 0) act(e.setMaskJoint(.{ .index = index, .joint = name, .on = true }));
+        if (ui.textField("mask_joint_new", .{}, "Add joint", "", 160)) |name| {
+            if (name.len > 0) ui.act(e.setMaskJoint(.{ .index = index, .joint = name, .on = true }));
         }
         return;
     }
@@ -1592,7 +1595,7 @@ fn maskSettings(e: Edit, g: *const Graph, rig: Rig, index: usize) void {
         var on = false;
         for (mk.joints) |x| on = on or std.mem.eql(u8, x, j);
         var lb: [128]u8 = undefined;
-        if (c.igCheckbox(ig.labelf(&lb, "{s}##j{d}", .{ j, i }).ptr, &on)) act(e.setMaskJoint(.{ .index = index, .joint = j, .on = on }));
-        mark("mask_joint:{s}", .{j});
+        if (c.igCheckbox(ig.labelf(&lb, "{s}##j{d}", .{ j, i }).ptr, &on)) ui.act(e.setMaskJoint(.{ .index = index, .joint = j, .on = on }));
+        ui.mark("mask_joint:{s}", .{j});
     }
 }

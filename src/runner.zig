@@ -333,6 +333,7 @@ fn Runner(G: type) type {
         shot_list: [64]u32,
         shot_n: usize,
         materials: []const GraphMaterial,
+        editor: ?*(if (build_options.editor) editor.Editor else anyopaque),
 
         fn hasScene(r: *const R) bool {
             return r.opts.scene != null;
@@ -373,6 +374,7 @@ fn Runner(G: type) type {
                 .shot_list = undefined,
                 .shot_n = 0,
                 .materials = &.{},
+                .editor = null,
             };
             r.layered = .{ .first = r.disk.source(), .second = r.embedded.source() };
             r.ctx = .{
@@ -410,17 +412,22 @@ fn Runner(G: type) type {
             r.built = false;
         }
 
-        fn echoStderr(msg: []const u8) void {
+        fn echoStderr(_: ?*anyopaque, msg: []const u8) void {
             log.err("{s}\n", .{msg});
         }
 
-        fn echoConsole(msg: []const u8) void {
-            if (comptime build_options.editor) editor.console.lines(.err, msg);
+        fn echoConsole(ctx: ?*anyopaque, msg: []const u8) void {
+            if (comptime !build_options.editor) return;
+            const con: *editor.console.Console = @ptrCast(@alignCast(ctx.?));
+            con.lines(.err, msg);
         }
 
         fn installReports(r: *R) void {
             const reports = report_mod.of(&r.world);
-            reports.echo = if (!r.echo_reports) null else if (r.ctx.mode == .editor) echoConsole else echoStderr;
+            reports.echo = if (r.echo_reports) .{ .call = echoStderr } else null;
+            if (comptime !build_options.editor) return;
+            const ed = r.editor orelse return;
+            if (r.echo_reports) reports.echo = .{ .ctx = &ed.console, .call = echoConsole };
         }
 
         fn buildScene(r: *R, text: ?[:0]const u8) !void {
@@ -738,7 +745,11 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
             if (@hasDecl(G, "configureEditor")) {
                 if (@hasDecl(G, "Flags")) G.configureEditor(&eo, game_flags) else G.configureEditor(&eo);
             }
-            std.process.exit(editor.run(game, cfg, eo));
+            const ed = editor.Editor.create(.{ .gpa = gpa, .config = eo }) catch @panic("oom");
+            r.editor = ed;
+            const code = ed.run(game, cfg);
+            ed.destroy();
+            std.process.exit(code);
         } else {
             log.err("{s}: this build has no editor (build with -Deditor=true)\n", .{opts.name});
             std.process.exit(2);

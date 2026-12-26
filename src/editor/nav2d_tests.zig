@@ -11,7 +11,6 @@ const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
 const c = ig.c;
-const console_mod = @import("console.zig");
 const doc_mod = @import("doc.zig");
 const fields_mod = @import("fields.zig");
 const host_mod = @import("host.zig");
@@ -127,7 +126,6 @@ const Harness = struct {
         @memcpy(h.old_root_buf[0..old_root.len], old_root);
         h.old_root_len = old_root.len;
         fileio.setAssetRoot(o.dir);
-        ig.dpi_override = 1;
         h.was_headless = gfx.headless;
         gfx.headless = true;
         h.game = try alloc.create(Game);
@@ -135,14 +133,9 @@ const Harness = struct {
         h.game.reg = registry();
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.source.source());
         try h.game.load(o.text);
-        h.ed = try alloc.create(state.Editor);
-        h.ed.* = .{
-            .gpa = alloc,
-            .doc = undefined,
-            .opts = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} },
-            .grid = 16,
-        };
-        h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} });
+        h.ed = try state.Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} } });
+        h.ed.dpi_override = 1;
+        h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"}, .console = &h.ed.console });
         h.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -161,8 +154,7 @@ const Harness = struct {
         h.game.destroy();
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
-        alloc.destroy(h.ed);
-        ig.dpi_override = null;
+        h.ed.destroy();
         gfx.headless = h.was_headless;
         fileio.setAssetRoot(h.old_root_buf[0..h.old_root_len]);
         h.gpa.destroy(h);
@@ -344,7 +336,7 @@ test "editor: a 2D bake says why it cannot run, and a .navmesh2d is a file kind 
     try doc.addComponent(sid, "NavMesh2D");
     try std.testing.expectError(error.NoAsset, navigation.bake(doc, .{}));
     navigation.bakeAndReport(h.ed, .{});
-    try expectHas(console_mod.at(console_mod.len() - 1).slice(), "the NavMesh2D names no file");
+    try expectHas(h.ed.console.at(h.ed.console.len() - 1).slice(), "the NavMesh2D names no file");
 
     const set = doc.dataSetFor("sub/cave.navmesh2d").?;
     try std.testing.expect(!doc.dataSets()[set].edit);

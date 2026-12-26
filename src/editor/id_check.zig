@@ -74,13 +74,9 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/probe.scene", empty, .{});
     defer stub.loaded.deinit();
 
-    var ed: state.Editor = .{
-        .gpa = gpa,
-        .doc = undefined,
-        .opts = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists },
-        .grid = 16,
-    };
-    ed.doc = doc_mod.Doc.init(gpa, ed.opts.boundHost(), .{ .scene_path = ed.opts.scene_path, .source_dir = ".zig-cache/id_check" });
+    const ed = try state.Editor.create(.{ .gpa = gpa, .config = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists } });
+    defer ed.destroy();
+    ed.doc = doc_mod.Doc.init(gpa, ed.opts.boundHost(), .{ .scene_path = ed.opts.scene_path, .source_dir = ".zig-cache/id_check", .console = &ed.console });
     defer ed.doc.deinit();
 
     const ctx = c.igCreateContext(null);
@@ -94,8 +90,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
 
     var probe: inspector.IdProbe = .{ .gpa = gpa };
     defer probe.deinit();
-    inspector.id_probe = &probe;
-    defer inspector.id_probe = null;
+    ed.inspector.id_probe = &probe;
 
     var rep: Report = .{};
     for (reg.entries, 0..) |*en, entry| {
@@ -109,7 +104,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
             probe.beginFrame();
             c.igSetNextWindowPos(ig.v2(0, 0), 0);
             c.igSetNextWindowSize(ig.v2(900, 700), 0);
-            if (c.igBegin("Inspector", null, 0)) inspector.drawEntryFields(&ed, entry, buf[0..en.size]);
+            if (c.igBegin("Inspector", null, 0)) inspector.drawEntryFields(ed, entry, buf[0..en.size]);
             c.igEnd();
             c.igEndFrame();
             rep.frames += 1;

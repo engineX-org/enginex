@@ -1,10 +1,14 @@
 //! The scene editor. A game opts in from its `main`:
 //!
 //!     if (comptime e.build_options.editor) {
-//!         if (hasFlag(args, "editor")) return e.editor.run(app_game, app_config, .{
-//!             .host = e.editor.Host.from(Game, &game),
-//!             .scene_path = "scenes/chapter1.scene",
-//!         });
+//!         if (hasFlag(args, "editor")) {
+//!             const ed = try e.editor.Editor.create(.{ .gpa = gpa, .config = .{
+//!                 .host = e.editor.Host.from(Game, &game),
+//!                 .scene_path = "scenes/chapter1.scene",
+//!             } });
+//!             defer ed.destroy();
+//!             return ed.run(app_game, app_config);
+//!         }
 //!     }
 //!
 //! `run` hosts the app loop: the window shows the editor's panels (Hierarchy, Scene, Game, Inspector,
@@ -46,16 +50,12 @@ const state = @import("state.zig");
 pub const cam3 = @import("cam3.zig");
 
 const anim_debug = @import("anim_debug.zig");
-const anim_editor = @import("anim_editor.zig");
 const check = @import("check.zig");
-const graph_panel = @import("graph_panel.zig");
+const navigation = @import("navigation.zig");
 const scene3 = @import("scene3.zig");
-const skel2d_editor = @import("skel2d_editor.zig");
 const tabs = @import("tabs.zig");
 const view3d = @import("view3d.zig");
 const viewport = @import("viewport.zig");
-const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
-const navigation = @import("navigation.zig");
 
 pub const Host = host.Host;
 pub const SceneRefs = host.SceneRefs;
@@ -70,39 +70,26 @@ pub const ScriptHook = @import("session.zig").Hook;
 pub const Session = @import("session.zig").Session;
 pub const Options = state.Options;
 
-const Editor = state.Editor;
+pub const Editor = state.Editor;
 
-var ed: Editor = undefined;
-var ed_ready = false;
-
-/// Hands the editor what a game provides once it exists: its host, and the hook when `Options.script` is
-/// `.from_game`. The runner calls it after `create`, before the editor's init.
-pub fn bind(o: struct { host: ?Host, script: ?ScriptHook }) void {
-    if (o.host) |h| ed.opts.host = h;
-    if (ed.opts.script == .from_game) {
-        ed.opts.script = .{ .hook = o.script orelse @panic("editor: Options.script is .from_game, but the game has no editorScript or it returned no hook") };
-    }
-}
-
-/// Runs the game inside the editor window. Returns the exit code like `app.runGame`.
+/// Runs the game inside the editor window. Returns the exit code like `app.runGame`. The editor must
+/// outlive the call, and the app loop keeps its address.
 ///
 /// With `config.offscreen`, a session that a script or the editor check drives runs with no window, on
 /// Metal and Vulkan: an image stands in for a window of `width` x `height` points, and screenshots
 /// read it. It has two pixels per point with `config.high_dpi` and one without, whatever the display.
 /// A session with no script says so and opens a window.
-pub fn run(g: loop.Game, config: app.Config, opts: Options) u8 {
-    ed = .{ .gpa = fileio.alloc, .doc = undefined, .opts = opts, .grid = opts.grid };
-    ed_ready = true;
+pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
     loop.editor_hooks = .{
-        .ctx = &ed,
+        .ctx = e,
         .init = hookInit,
         .shutdown = hookShutdown,
         .event = hookEvent,
         .ticking = hookTicking,
         .frame = hookFrame,
         .afterRender = hookAfterRender,
-        .scripted = scripted(opts),
-        .logger = .{ .func = console.sokolLog },
+        .scripted = scripted(e.opts),
+        .logger = .{ .func = console.Console.sokolLog, .user_data = &e.console },
     };
     gfx.editor_mode = true;
     var cfg = config;
@@ -152,14 +139,18 @@ fn hookInit(ctx: *anyopaque) void {
         .scene_path = e.opts.scene_path,
         .source_dir = e.opts.source_dir,
         .new_entity_components = e.opts.new_entity_components,
+        .console = &e.console,
     });
     panels.scanAssets(e);
-    console.info("editor: {s}/{s}, layout in {s}", .{ e.opts.source_dir, e.opts.scene_path, path });
+    e.console.info("editor: {s}/{s}, layout in {s}", .{ e.opts.source_dir, e.opts.scene_path, path });
 }
 
 fn hookShutdown(ctx: *anyopaque) void {
     const e = self(ctx);
     sokol.imgui.shutdown();
+    e.anim_editor.reset();
+    e.skel2d_editor.reset();
+    if (comptime profile.has3d) e.bonemap_editor.reset();
     e.doc.deinit();
     for (e.assets.items) |s| e.gpa.free(s);
     e.assets.deinit(e.gpa);
@@ -267,11 +258,11 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     panels.stylePanel(e);
     panels.consolePanel(e);
     panels.profilerPanel(e);
-    graph_panel.draw(e);
+    e.graph_panel.draw(e);
     anim_debug.draw(e);
-    anim_editor.draw(e);
-    skel2d_editor.draw(e);
-    if (comptime profile.has3d) bonemap_editor.draw(e);
+    e.anim_editor.draw(e);
+    e.skel2d_editor.draw(e);
+    if (comptime profile.has3d) e.bonemap_editor.draw(e);
     e.doc.previewAnimators(if (e.freeze_preview) 0 else dt);
 }
 
@@ -366,7 +357,7 @@ fn reportLoad(e: *Editor) void {
     const id = @intFromPtr(loaded.entities.ptr) ^ loaded.entities.len;
     if (id == e.last_load_id) return;
     e.last_load_id = id;
-    for (loaded.warnings) |w| console.add(.warn, w);
+    for (loaded.warnings) |w| e.console.add(.warn, w);
 }
 
 fn shortcuts(e: *Editor) void {

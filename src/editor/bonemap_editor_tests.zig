@@ -21,7 +21,8 @@ const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
 const tr = @import("../transform.zig");
 const c = ig.c;
-const bonemap_editor = @import("bonemap_editor.zig");
+const BonemapEditor = @import("BonemapEditor.zig");
+const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
 const host_mod = @import("host.zig");
 
@@ -30,7 +31,7 @@ const expect = std.testing.expect;
 const expectEqual = std.testing.expectEqual;
 const expectEqualStrings = std.testing.expectEqualStrings;
 const Doc = doc_mod.Doc;
-const Edit = bonemap_editor.Edit;
+const Edit = BonemapEditor.Edit;
 const Role = hum.Role;
 const Rows = pose_mod.Rows;
 const Scratch = test_scratch.Scratch;
@@ -117,6 +118,8 @@ const Fx = struct {
     game: *Game,
     doc: Doc,
     ctx: *c.ImGuiContext,
+    con: Console,
+    panel: BonemapEditor,
     was_headless: bool,
     root: [256]u8 = undefined,
     root_len: usize = 0,
@@ -155,8 +158,9 @@ const Fx = struct {
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
         try r.game.load(o.scene_text);
-        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.scratch.path() });
-        ig.dpi_override = 1;
+        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.scratch.path(), .console = &r.con });
+        r.con = .{};
+        r.panel = .{ .console = &r.con };
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -165,7 +169,6 @@ const Fx = struct {
         io.*.DeltaTime = dt;
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         io.*.ConfigMacOSXBehaviors = false;
-        bonemap_editor.reset();
         r.doc.select(o.select);
         for (0..3) |_| r.frame();
         return r;
@@ -173,8 +176,7 @@ const Fx = struct {
 
     fn close(r: *Fx) void {
         c.igDestroyContext(r.ctx);
-        ig.dpi_override = null;
-        bonemap_editor.reset();
+        r.panel.reset();
         r.doc.deinit();
         r.game.destroy();
         r.game.prefabs.deinit();
@@ -189,7 +191,7 @@ const Fx = struct {
         c.igNewFrame();
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(1500, 1000), 0);
-        if (c.igBegin("Bone Map", null, c.ImGuiWindowFlags_NoSavedSettings)) bonemap_editor.body(&r.doc);
+        if (c.igBegin("Bone Map", null, c.ImGuiWindowFlags_NoSavedSettings)) r.panel.body(&r.doc);
         c.igEnd();
         c.igEndFrame();
     }
@@ -199,15 +201,15 @@ const Fx = struct {
         r.frame();
     }
 
-    fn rectOf(key: []const u8) ![4]f32 {
-        return bonemap_editor.rect(key) orelse {
+    fn rectOf(r: *const @This(), key: []const u8) ![4]f32 {
+        return r.panel.rect(key) orelse {
             log.err("the panel drew no widget called '{s}'\n", .{key});
             return error.TestUnexpectedResult;
         };
     }
 
     fn click(r: *Fx, key: []const u8) !void {
-        const q = try rectOf(key);
+        const q = try r.rectOf(key);
         c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
         r.settle();
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
@@ -246,21 +248,21 @@ const Fx = struct {
         try r.click(try std.mem.print(&buf, "opt:{s}", .{option}));
     }
     fn role(r: *Fx, which: Role) !void {
-        bonemap_editor.selectRole(@fromBackingInt(@backingInt(which) ^ 1));
+        r.panel.selectRole(@fromBackingInt(@backingInt(which) ^ 1));
         r.settle();
         var buf: [64]u8 = undefined;
         try r.click(try std.mem.print(&buf, "role:{s}", .{which.name()}));
-        try expectEqual(@as(?Role, which), bonemap_editor.ui.role);
+        try expectEqual(@as(?Role, which), r.panel.role);
     }
     fn joint(r: *Fx, name: [:0]const u8) !void {
         try r.typeIn("filter", name);
-        const j = bonemap_editor.jointIndex(name) orelse return error.TestUnexpectedResult;
+        const j = r.panel.jointIndex(name) orelse return error.TestUnexpectedResult;
         var buf: [32]u8 = undefined;
         try r.click(try std.mem.print(&buf, "j:{d}", .{j}));
     }
 
     fn edit(r: *Fx) !Edit {
-        return Edit.open(&r.doc, bonemap_editor.openPath());
+        return Edit.open(&r.doc, r.panel.openPath());
     }
 
     fn text(r: *Fx) ![]u8 {
@@ -298,7 +300,7 @@ const Fx = struct {
 
     fn overlayLines(r: *Fx) []const debug.Line {
         debug.frameDone();
-        bonemap_editor.overlayFor(&r.doc);
+        r.panel.overlayFor(&r.doc);
         const f = debug.collect();
         return f.of(.{ .dim = .d3, .scene_view = true })[f.of(.{ .dim = .d3, .scene_view = false }).len..];
     }
@@ -343,10 +345,10 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
     const r = try Fx.open(.{ .scratch = &s, .select = 1 });
     var open = true;
     defer if (open) r.close();
-    try expectEqualStrings(map_path, bonemap_editor.openPath());
-    try expectEqual(@as(usize, 163), bonemap_editor.ui.shown.joints);
-    try expectEqual(hum.Scheme.makehuman, bonemap_editor.ui.shown.scheme);
-    try expectEqual(@as(usize, 0), bonemap_editor.problems().len);
+    try expectEqualStrings(map_path, r.panel.openPath());
+    try expectEqual(@as(usize, 163), r.panel.shown.joints);
+    try expectEqual(hum.Scheme.makehuman, r.panel.shown.scheme);
+    try expectEqual(@as(usize, 0), r.panel.problems().len);
 
     const first = r.jointNamed("lowerarm01.L");
     const second = r.jointNamed("lowerarm02.L");
@@ -361,10 +363,10 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
     const baked = clip_library.stats.retargets;
 
     try r.role(.lower_arm_l);
-    try expectEqualStrings("lowerarm01.L", bonemap_editor.jointOf(.lower_arm_l).?);
+    try expectEqualStrings("lowerarm01.L", r.panel.jointOf(.lower_arm_l).?);
     try r.joint("lowerarm02.L");
-    try expectEqualStrings("lowerarm02.L", bonemap_editor.jointOf(.lower_arm_l).?);
-    try expectEqual(@as(usize, 0), bonemap_editor.problems().len);
+    try expectEqualStrings("lowerarm02.L", r.panel.jointOf(.lower_arm_l).?);
+    try expectEqual(@as(usize, 0), r.panel.problems().len);
     try expectEqual(@as(usize, 1), r.doc.undo_stack.items.len);
     {
         const t = try r.text();
@@ -408,7 +410,7 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
     open = false;
     const again = try Fx.reopen(.{ .scratch = &s, .select = 1 });
     defer again.close();
-    try expectEqualStrings("lowerarm02.L", bonemap_editor.jointOf(.lower_arm_l).?);
+    try expectEqualStrings("lowerarm02.L", again.panel.jointOf(.lower_arm_l).?);
     again.tick(walk_ticks);
     try expectEqual(after_wrist, worldRows(again, again.jointNamed("wrist.L")));
     const cl = try again.clip(walk);
@@ -427,7 +429,7 @@ test "bonemap editor: the example's map opens and saves to its own bytes" {
     defer alloc.free(t);
     try expectEqualStrings(example, t);
     try expect(!r.doc.anyDataDirty());
-    try expectEqual(@as(usize, Role.count - 1), bonemap_editor.ui.shown.mapped);
+    try expectEqual(@as(usize, Role.count - 1), r.panel.shown.mapped);
     try r.click("save");
     const disk = try s.read("assets/" ++ map_path);
     defer fileio.alloc.free(disk);
@@ -471,21 +473,21 @@ test "bonemap editor: every kind of edit is one undo step and undoes and redoes 
     try r.role(.head);
     try r.joint("neck02");
     try Step.done(r, &texts, ".{ .role = .head, .joint = \"neck02\" }");
-    try expect(bonemap_editor.jointOf(.neck) == null);
+    try expect(r.panel.jointOf(.neck) == null);
     try r.role(.toes_l);
     try r.click("clear");
     try Step.done(r, &texts, ".{ .role = .foot_l, .joint = \"foot.L\" },\n        .{ .role = .shoulder_r");
     try r.click("guess");
     try Step.done(r, &texts, "    .guess = true,\n");
-    try expectEqualStrings("toe3-1.L", bonemap_editor.jointOf(.toes_l).?);
+    try expectEqualStrings("toe3-1.L", r.panel.jointOf(.toes_l).?);
     try r.click("clear");
     try Step.done(r, &texts, ".{ .role = .toes_l, .joint = \"\" }");
-    try expect(bonemap_editor.jointOf(.toes_l) == null);
+    try expect(r.panel.jointOf(.toes_l) == null);
     try r.role(.head);
     try r.click("use");
     try Step.done(r, &texts, ".{ .role = .upper_chest, .joint = \"spine01\" },\n        .{ .role = .jaw");
-    try expectEqualStrings("head", bonemap_editor.jointOf(.head).?);
-    try expectEqualStrings("neck01", bonemap_editor.jointOf(.neck).?);
+    try expectEqualStrings("head", r.panel.jointOf(.head).?);
+    try expectEqualStrings("neck01", r.panel.jointOf(.neck).?);
     try r.pick("retarget", "always");
     try Step.done(r, &texts, "    .retarget = .always,\n");
     try r.click("hips_auto");
@@ -494,7 +496,7 @@ test "bonemap editor: every kind of edit is one undo step and undoes and redoes 
     try Step.done(r, &texts, "    .hips_scale = 0.75,\n");
     try r.click("use_all");
     try Step.done(r, &texts, "    .map = .{\n    },\n    .keep_translation = .{ .hips, .jaw },\n    .hips_scale = 0.75,\n");
-    try expectEqualStrings("neck01", bonemap_editor.jointOf(.neck).?);
+    try expectEqualStrings("neck01", r.panel.jointOf(.neck).?);
 
     const n = texts.items.len;
     for (0..2) |_| {
@@ -552,8 +554,8 @@ const crafted =
     \\
 ;
 
-fn problem(kind: bonemap_editor.ProblemKind, which: Role) ?usize {
-    for (bonemap_editor.problems(), 0..) |p, i| if (p.kind == kind and p.role == which) return i;
+fn problem(r: *const Fx, kind: BonemapEditor.ProblemKind, which: Role) ?usize {
+    for (r.panel.problems(), 0..) |p, i| if (p.kind == kind and p.role == which) return i;
     return null;
 }
 
@@ -570,28 +572,28 @@ test "bonemap editor: a map on the wrong side shows its issue, a click on the is
         defer alloc.free(t);
         try expectEqualStrings(crafted, t);
     }
-    const wrong = problem(.wrong_side, .upper_arm_l) orelse return error.TestUnexpectedResult;
-    try expectEqualStrings("upperarm01.R", bonemap_editor.problems()[wrong].joint[0..bonemap_editor.problems()[wrong].len]);
-    try expect(problem(.unknown_joint, .jaw) != null);
-    try expect(problem(.repeated, .neck) != null);
-    try expect(problem(.not_in_chain, .lower_arm_l) != null);
-    try expect(problem(.missing_required, .upper_arm_r) != null);
-    try expectEqual(@as(usize, 5), bonemap_editor.problems().len);
+    const wrong = problem(r, .wrong_side, .upper_arm_l) orelse return error.TestUnexpectedResult;
+    try expectEqualStrings("upperarm01.R", r.panel.problems()[wrong].joint[0..r.panel.problems()[wrong].len]);
+    try expect(problem(r, .unknown_joint, .jaw) != null);
+    try expect(problem(r, .repeated, .neck) != null);
+    try expect(problem(r, .not_in_chain, .lower_arm_l) != null);
+    try expect(problem(r, .missing_required, .upper_arm_r) != null);
+    try expectEqual(@as(usize, 5), r.panel.problems().len);
 
-    try expect(bonemap_editor.ui.role == null);
+    try expect(r.panel.role == null);
     var buf: [32]u8 = undefined;
     try r.click(try std.mem.print(&buf, "issue:{d}", .{wrong}));
-    try expectEqual(@as(?Role, .upper_arm_l), bonemap_editor.ui.role);
+    try expectEqual(@as(?Role, .upper_arm_l), r.panel.role);
     try r.click("use");
-    try expectEqualStrings("upperarm01.L", bonemap_editor.jointOf(.upper_arm_l).?);
-    try expectEqualStrings("upperarm01.R", bonemap_editor.jointOf(.upper_arm_r).?);
-    try expect(problem(.wrong_side, .upper_arm_l) == null);
-    try expect(problem(.not_in_chain, .lower_arm_l) == null);
-    try expect(problem(.missing_required, .upper_arm_r) == null);
-    try expectEqual(@as(usize, 2), bonemap_editor.problems().len);
+    try expectEqualStrings("upperarm01.L", r.panel.jointOf(.upper_arm_l).?);
+    try expectEqualStrings("upperarm01.R", r.panel.jointOf(.upper_arm_r).?);
+    try expect(problem(r, .wrong_side, .upper_arm_l) == null);
+    try expect(problem(r, .not_in_chain, .lower_arm_l) == null);
+    try expect(problem(r, .missing_required, .upper_arm_r) == null);
+    try expectEqual(@as(usize, 2), r.panel.problems().len);
     try r.doc.undo();
     r.settle();
-    try expectEqual(@as(usize, 5), bonemap_editor.problems().len);
+    try expectEqual(@as(usize, 5), r.panel.problems().len);
 }
 
 fn lineColor(col: m.Color) [4]u8 {
@@ -625,32 +627,32 @@ test "bonemap editor: the Scene view marks the picked role's joint where the mod
     const w = r.doc.world();
     const wrist = render3d_attach.jointWorldLogic(w, r.human(), "wrist.L").?.pos;
     try expect(wrist.sub(Vec3.v(1, 0.5, -2)).length() > 0.5);
-    try expect(bonemap_editor.jointWorld(&r.doc, .hand_l).?.approx(wrist, 1e-3));
+    try expect(r.panel.jointWorld(&r.doc, .hand_l).?.approx(wrist, 1e-3));
     const picked = r.overlayLines();
     try expect(picked.len > 3);
     for (picked) |ln| {
         try expectEqual(@as(u8, 1), ln.scene_only);
         try expectEqual(@as(u8, 0), ln.depth);
-        try expectEqualStrings(&lineColor(bonemap_editor.col_selected), &ln.color);
+        try expectEqualStrings(&lineColor(BonemapEditor.col_selected), &ln.color);
     }
-    try expectEqual(@as(usize, 3), crossesAt(picked, wrist, lineColor(bonemap_editor.col_selected)));
-    try expectEqual(@as(usize, 1), bonemap_editor.ui.shown.markers);
+    try expectEqual(@as(usize, 3), crossesAt(picked, wrist, lineColor(BonemapEditor.col_selected)));
+    try expectEqual(@as(usize, 1), r.panel.shown.markers);
 
     try r.click("show_all");
     const all = r.overlayLines();
-    try expectEqual(@as(usize, Role.count - 1), bonemap_editor.ui.shown.markers);
-    try expectEqual(@as(usize, 3), crossesAt(all, wrist, lineColor(bonemap_editor.col_selected)));
-    try expectEqual(@as(usize, 3 * 23), colored(all, lineColor(bonemap_editor.col_left)));
-    try expectEqual(@as(usize, 3 * 24), colored(all, lineColor(bonemap_editor.col_right)));
-    try expectEqual(@as(usize, 3 * 7), colored(all, lineColor(bonemap_editor.col_centre)));
+    try expectEqual(@as(usize, Role.count - 1), r.panel.shown.markers);
+    try expectEqual(@as(usize, 3), crossesAt(all, wrist, lineColor(BonemapEditor.col_selected)));
+    try expectEqual(@as(usize, 3 * 23), colored(all, lineColor(BonemapEditor.col_left)));
+    try expectEqual(@as(usize, 3 * 24), colored(all, lineColor(BonemapEditor.col_right)));
+    try expectEqual(@as(usize, 3 * 7), colored(all, lineColor(BonemapEditor.col_centre)));
     const other = render3d_attach.jointWorldLogic(w, r.human(), "wrist.R").?.pos;
-    try expectEqual(@as(usize, 3), crossesAt(all, other, lineColor(bonemap_editor.col_right)));
+    try expectEqual(@as(usize, 3), crossesAt(all, other, lineColor(BonemapEditor.col_right)));
     const head = render3d_attach.jointWorldLogic(w, r.human(), "head").?.pos;
-    try expectEqual(@as(usize, 3), crossesAt(all, head, lineColor(bonemap_editor.col_centre)));
+    try expectEqual(@as(usize, 3), crossesAt(all, head, lineColor(BonemapEditor.col_centre)));
 
     try r.click("clear");
-    try expect(bonemap_editor.jointWorld(&r.doc, .hand_l) == null);
-    try expectEqual(@as(usize, 0), crossesAt(r.overlayLines(), wrist, lineColor(bonemap_editor.col_selected)));
+    try expect(r.panel.jointWorld(&r.doc, .hand_l) == null);
+    try expectEqual(@as(usize, 0), crossesAt(r.overlayLines(), wrist, lineColor(BonemapEditor.col_selected)));
     try r.doc.undo();
     r.settle();
 
@@ -676,12 +678,12 @@ test "bonemap editor: the preview shows a library's clip on the model with the m
     const second = r.jointNamed("lowerarm02.L");
 
     try r.pick("library", library);
-    try expectEqualStrings(library, bonemap_editor.previewLibrary());
-    try expect(!bonemap_editor.ui.shown.previewing);
-    bonemap_editor.setPreview(library, "Punch_Jab", 0.3);
+    try expectEqualStrings(library, r.panel.previewLibrary());
+    try expect(!r.panel.shown.previewing);
+    r.panel.setPreview(library, "Punch_Jab", 0.3);
     r.settle();
-    try expect(bonemap_editor.ui.shown.previewing);
-    try expect(bonemap_editor.ui.shown.duration > 0.3);
+    try expect(r.panel.shown.previewing);
+    try expect(r.panel.shown.duration > 0.3);
     const shown = try alloc.dupe(Rows, r.palette());
     defer alloc.free(shown);
     try expect(!std.mem.eql(u8, std.mem.sliceAsBytes(rest), std.mem.sliceAsBytes(shown)));
@@ -704,28 +706,28 @@ test "bonemap editor: the preview shows a library's clip on the model with the m
     try expect(turned(try r.clip(walk), r.model(), first, walk_time) > 1e-3);
 
     try r.click("play");
-    const t0 = bonemap_editor.ui.time;
+    const t0 = r.panel.time;
     r.settle();
-    try expect(bonemap_editor.ui.time > t0);
+    try expect(r.panel.time > t0);
     try r.click("play");
 
     try r.doc.undo();
     r.settle();
-    bonemap_editor.ui.time = 0.3;
+    r.panel.time = 0.3;
     r.settle();
     try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(shown), std.mem.sliceAsBytes(r.palette()));
 
-    bonemap_editor.setPreview(library, "", 0);
+    r.panel.setPreview(library, "", 0);
     r.settle();
-    try expect(!bonemap_editor.ui.shown.previewing);
+    try expect(!r.panel.shown.previewing);
     try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(rest), std.mem.sliceAsBytes(r.palette()));
     const scene_after = try r.doc.sceneBytes();
     defer alloc.free(scene_after);
     try expectEqualStrings(scene_before, scene_after);
 
-    bonemap_editor.setPreview(library, "no_such_clip", 0);
+    r.panel.setPreview(library, "no_such_clip", 0);
     r.settle();
-    try expect(!bonemap_editor.ui.shown.previewing);
+    try expect(!r.panel.shown.previewing);
     try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(rest), std.mem.sliceAsBytes(r.palette()));
 }
 
@@ -739,16 +741,16 @@ test "bonemap editor: the map of a clip library is edited the same way, makes it
     try expect(turned(try r.clip(walk), r.model(), head, walk_time) > 1e-4);
 
     try r.pick("target", library);
-    try expectEqualStrings(library_map_path, bonemap_editor.openPath());
-    try expectEqual(@as(usize, 65), bonemap_editor.ui.shown.joints);
-    try expectEqual(hum.Scheme.ue, bonemap_editor.ui.shown.scheme);
-    try expectEqual(@as(usize, 0), bonemap_editor.problems().len);
-    try expectEqualStrings("Head", bonemap_editor.jointOf(.head).?);
+    try expectEqualStrings(library_map_path, r.panel.openPath());
+    try expectEqual(@as(usize, 65), r.panel.shown.joints);
+    try expectEqual(hum.Scheme.ue, r.panel.shown.scheme);
+    try expectEqual(@as(usize, 0), r.panel.problems().len);
+    try expectEqualStrings("Head", r.panel.jointOf(.head).?);
     try expect(!r.doc.bonemaps.onDisk(library_map_path));
 
     try r.role(.head);
     try r.click("clear");
-    try expect(bonemap_editor.jointOf(.head) == null);
+    try expect(r.panel.jointOf(.head) == null);
     try r.click("save");
     const disk = try s.read("assets/" ++ library_map_path);
     defer fileio.alloc.free(disk);
@@ -848,8 +850,8 @@ const level_scene =
     \\
 ;
 
-fn clickIssue(r: *Fx, kind: bonemap_editor.ProblemKind, which: Role) !void {
-    const at = problem(kind, which) orelse return error.TestUnexpectedResult;
+fn clickIssue(r: *Fx, kind: BonemapEditor.ProblemKind, which: Role) !void {
+    const at = problem(r, kind, which) orelse return error.TestUnexpectedResult;
     var buf: [32]u8 = undefined;
     try r.click(try std.mem.print(&buf, "issue:{d}", .{at}));
 }
@@ -920,8 +922,8 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
 
     try r.doc.reloadFiles();
     r.settle();
-    try expect(problem(.unknown_joint, .jaw) == null);
-    try expectEqualStrings("jaw", bonemap_editor.jointOf(.jaw).?);
+    try expect(problem(r, .unknown_joint, .jaw) == null);
+    try expectEqualStrings("jaw", r.panel.jointOf(.jaw).?);
     try expect(!(try r.edit()).dirty());
     now = resolved(r);
     try expectEqual(render3d_attach.State.ok, now.hat);
@@ -937,19 +939,19 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
     try s.expectFile(level_path, level_scene);
     try s.expectFile(open_path, open_text);
     try expect(!r.doc.dirty);
-    try expect(problem(.unknown_joint, .jaw) != null);
+    try expect(problem(r, .unknown_joint, .jaw) != null);
     now = resolved(r);
     try expectEqual(render3d_attach.State.unknown_joint, now.hat);
 
     try clickIssue(r, .unknown_joint, .jaw);
     try r.click("fix_drop");
-    try expect(bonemap_editor.rect("fix_drop_yes") != null);
+    try expect(r.panel.rect("fix_drop_yes") != null);
     {
-        const asked = bonemap_editor.ui.drop_asked.?;
+        const asked = r.panel.drop_asked.?;
         try expect(std.mem.startsWith(u8, asked.skipped[0..asked.skipped_len], broken_note[8..]));
     }
     try r.click("fix_drop_no");
-    try expect(bonemap_editor.rect("fix_drop_yes") == null);
+    try expect(r.panel.rect("fix_drop_yes") == null);
     try s.expectFile("assets/" ++ map_path, stale);
     try s.expectFile(open_path, open_text);
     try r.click("fix_drop");
@@ -973,7 +975,7 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
     try s.expectReplaced(.{ .rel = rider_path, .original = rider_prefab, .old = "\"chin\"", .new = "\"\"", .expected_count = 2 });
     try s.expectReplaced(.{ .rel = level_path, .original = level_scene, .old = ".JointAttachment = .{ .joint = \"chin\" }", .new = ".JointAttachment = .{ .joint = \"\" }", .expected_count = 1 });
     try s.expectFile(squid_graph_path, squid_graph);
-    try expect(problem(.unknown_joint, .jaw) == null);
+    try expect(problem(r, .unknown_joint, .jaw) == null);
     try r.doc.reloadFiles();
     r.settle();
 
@@ -985,7 +987,7 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
     try s.expectFile(level_path, level_scene);
     try s.expectFile(open_path, open_text);
     try s.expectFile(broken_path, broken_scene);
-    try expect(problem(.unknown_joint, .jaw) != null);
+    try expect(problem(r, .unknown_joint, .jaw) != null);
 }
 
 test "bonemap editor: a map file a rename made is gone after undo and the map shows as not on disk, and redo makes it again" {

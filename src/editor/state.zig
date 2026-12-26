@@ -1,5 +1,6 @@
 //! The editor's state: the document, the scene view's camera and the small bits of UI state the
-//! panels share. One instance lives for the run (`editor.run`).
+//! panels share. One instance lives for the run (`Editor.create`, then `run`).
+const anim_debug = @import("anim_debug.zig");
 const cam3 = @import("cam3.zig");
 const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
@@ -7,20 +8,29 @@ const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const fixed_text = @import("../fixed_text.zig");
 const focus = @import("focus.zig");
+const gfx = @import("../gfx.zig");
 const gizmo = @import("gizmo.zig");
 const host_mod = @import("host.zig");
 const ig = @import("ig.zig");
+const inspector = @import("inspector.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const panels = @import("panels.zig");
+const profile = @import("../profile.zig");
 const session_mod = @import("session.zig");
 const std = @import("std");
 const transform = @import("../transform.zig");
+
+const AnimEditor = @import("AnimEditor.zig");
+const BonemapEditor = if (profile.has3d) @import("BonemapEditor.zig") else struct {};
+const GraphPanel = @import("GraphPanel.zig");
+const Skel2dEditor = @import("Skel2dEditor.zig");
 
 const Allocator = std.mem.Allocator;
 const Vec2 = m.Vec2;
 
 pub const Options = struct {
-    /// The host the editor edits through. Null until `editor.bind` sets it for a game that is its own host.
+    /// The host the editor edits through. Null until `Editor.bind` sets it for a game that is its own host.
     host: ?host_mod.Host = null,
     /// The scene file, relative to the game's source ("scenes/chapter1.scene").
     scene_path: []const u8,
@@ -238,6 +248,53 @@ pub const Editor = struct {
     script_submenu: bool = false,
     script_close_menu: bool = false,
 
+    console: console.Console = .{},
+    hierarchy: panels.Ui = .{},
+    inspector: inspector.Ui = .{},
+    graph_panel: GraphPanel,
+    anim_debug: anim_debug.Panel = .{},
+    anim_editor: AnimEditor,
+    skel2d_editor: Skel2dEditor,
+    bonemap_editor: BonemapEditor,
+    /// Points per pixel of the window, for a test without a window.
+    dpi_override: ?f32 = null,
+
+    /// The editor of one session. `run` hosts the app loop with it, and `destroy` frees it. The
+    /// document is not open yet: `run` opens it, and a caller without the app loop sets `doc` itself.
+    pub fn create(o: struct { gpa: Allocator, config: Options }) !*Editor {
+        const ed = try o.gpa.create(Editor);
+        ed.* = .{
+            .gpa = o.gpa,
+            .doc = undefined,
+            .opts = o.config,
+            .grid = o.config.grid,
+            .graph_panel = .{ .console = &ed.console },
+            .anim_editor = .{ .console = &ed.console },
+            .skel2d_editor = .{ .console = &ed.console },
+            .bonemap_editor = if (profile.has3d) .{ .console = &ed.console } else .{},
+        };
+        return ed;
+    }
+
+    pub fn destroy(ed: *Editor) void {
+        ed.gpa.destroy(ed);
+    }
+
+    /// Hands the editor what a game provides once it exists: its host, and the hook when `Options.script` is
+    /// `.from_game`. The runner calls it after the game's `create`, before the editor's first frame.
+    pub fn bind(ed: *Editor, o: struct { host: ?host_mod.Host, script: ?session_mod.Hook }) void {
+        if (o.host) |h| ed.opts.host = h;
+        if (ed.opts.script == .from_game) {
+            ed.opts.script = .{ .hook = o.script orelse @panic("editor: Options.script is .from_game, but the game has no editorScript or it returned no hook") };
+        }
+    }
+
+    pub const run = @import("editor.zig").run;
+
+    pub fn dpi(ed: *const Editor) f32 {
+        return ed.dpi_override orelse gfx.windowScale();
+    }
+
     pub const PathDialog = enum { none, save_as, save_selection };
 
     /// Opens the file name dialog with a suggestion: the active scene's path, or `prefabs/<name>.scene`.
@@ -274,16 +331,15 @@ pub const Editor = struct {
     pub fn report(ed: *Editor, what: []const u8, r: doc_mod.Error!void) void {
         r catch |err| {
             switch (err) {
-                error.NotInEditMode => console.warn("{s}: stop the game first", .{what}),
-                error.NoTransform => console.err("{s}: both entities need a Transform2D, or both a Transform3D", .{what}),
-                error.Cycle => console.err("{s}: an entity cannot go under itself or its own children", .{what}),
-                error.PrefabRoot => console.err("{s}: not for the root of a prefab file", .{what}),
-                error.NotSavable => console.err("{s}: the prefab file cannot hold this (see the lines above)", .{what}),
-                error.NoHierarchy => console.err("{s}: the game does not register ChildOf", .{what}),
-                else => console.err("{s}: {s}", .{ what, @errorName(err) }),
+                error.NotInEditMode => ed.console.warn("{s}: stop the game first", .{what}),
+                error.NoTransform => ed.console.err("{s}: both entities need a Transform2D, or both a Transform3D", .{what}),
+                error.Cycle => ed.console.err("{s}: an entity cannot go under itself or its own children", .{what}),
+                error.PrefabRoot => ed.console.err("{s}: not for the root of a prefab file", .{what}),
+                error.NotSavable => ed.console.err("{s}: the prefab file cannot hold this (see the lines above)", .{what}),
+                error.NoHierarchy => ed.console.err("{s}: the game does not register ChildOf", .{what}),
+                else => ed.console.err("{s}: {s}", .{ what, @errorName(err) }),
             }
         };
-        _ = ed;
     }
 
     pub fn world(ed: *Editor) *ecs.World {

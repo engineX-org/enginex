@@ -1,4 +1,4 @@
-//! The widgets the data file editors share (`anim_editor`, `skel2d_editor`): fields that commit one
+//! The widgets the data file editors share (`AnimEditor`, `Skel2dEditor`): fields that commit one
 //! edit when the typing or the drag ends, and a name for every widget so that a scripted session or a
 //! test finds where it was drawn.
 //!

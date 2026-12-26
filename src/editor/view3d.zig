@@ -14,7 +14,6 @@ const tr = @import("../transform.zig");
 const volfog = @import("../render3d/volfog.zig");
 const c = ig.c;
 const cam3 = @import("cam3.zig");
-const console = @import("console.zig");
 const gizmo = @import("gizmo.zig");
 const panels = @import("panels.zig");
 const pick3 = @import("pick3.zig");
@@ -51,8 +50,6 @@ const col_camera = ig.col32(120, 190, 255, 230);
 const col_empty = ig.col32(200, 120, 255, 200);
 const col_fog = ig.col32(150, 200, 255, 230);
 const col_decal = ig.col32(255, 170, 70, 230);
-
-const dpi = ig.dpi;
 
 // ---------------------------------------------------------------------------- projection
 
@@ -527,7 +524,7 @@ fn applyGizmo(ed: *Editor, mat: Mat4) void {
         .scale => t.scale = rel.scale,
     }
     ed.doc.setTransform3D(.{ .sid = g.sid, .t = t, .merge = true, .label = label }) catch |err| {
-        console.err("{s}: {s}", .{ label, @errorName(err) });
+        ed.console.err("{s}: {s}", .{ label, @errorName(err) });
         endGizmo(ed);
     };
 }
@@ -589,7 +586,7 @@ pub fn draw(ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         ed.focus3 = null;
         focus(ed, f.sid, f.fit);
     };
-    const k = dpi();
+    const k = ed.dpi();
     gfx.requestView(1, .{
         .w = @intFromFloat(@round(avail.x * k)),
         .h = @intFromFloat(@round(avail.y * k)),
@@ -667,7 +664,7 @@ pub fn draw(ed: *Editor, pos: ImVec2, avail: ImVec2) void {
             if (ed.doc.instantiatePrefab3(path, at)) |sid| {
                 ed.doc.select(sid);
                 ed.scroll_hierarchy_to = sid;
-                console.info("added {s} as #{d}", .{ path, sid });
+                ed.console.info("added {s} as #{d}", .{ path, sid });
             } else |err| ed.report("add scene", err);
         }
     }

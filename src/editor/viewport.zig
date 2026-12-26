@@ -11,7 +11,6 @@ const sokol = @import("sokol");
 const std = @import("std");
 const transform = @import("../transform.zig");
 const c = ig.c;
-const console = @import("console.zig");
 const fields = @import("fields.zig");
 const focus = @import("focus.zig");
 const host_mod = @import("host.zig");
@@ -19,11 +18,9 @@ const ik_overlay = @import("ik_overlay.zig");
 const joint_view = @import("joint_view.zig");
 const navigation = @import("navigation.zig");
 const panels = @import("panels.zig");
-const skel2d_editor = @import("skel2d_editor.zig");
 const state = @import("state.zig");
 const steering_overlay = @import("steering_overlay.zig");
 const view3d = @import("view3d.zig");
-const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
 
 const Vec2 = m.Vec2;
 const Editor = state.Editor;
@@ -35,8 +32,6 @@ const col_marker = ig.col32(200, 120, 255, 230);
 const col_sprite = ig.col32(120, 190, 255, 200);
 const col_select = ig.col32(255, 220, 60, 255);
 const col_hover = ig.col32(255, 255, 255, 150);
-
-const dpi = ig.dpi;
 
 pub fn sceneView(ed: *Editor) void {
     c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
@@ -63,15 +58,15 @@ pub fn sceneView(ed: *Editor) void {
     joint_view.overlay(ed);
     steering_overlay.overlay(ed);
     ik_overlay.overlay(ed);
-    skel2d_editor.overlay(ed);
-    if (comptime profile.has3d) bonemap_editor.overlay(ed);
+    ed.skel2d_editor.overlay(ed);
+    if (comptime profile.has3d) ed.bonemap_editor.overlay(ed);
     if (profile.has3d and ed.is3d) return view3d.draw(ed, pos, avail);
     if (!ed.cam_placed) {
         ed.cam_placed = true;
         placeCamera(ed);
     }
 
-    const k = dpi();
+    const k = ed.dpi();
     gfx.requestView(1, .{
         .w = @intFromFloat(@round(avail.x * k)),
         .h = @intFromFloat(@round(avail.y * k)),
@@ -126,10 +121,10 @@ pub fn sceneView(ed: *Editor) void {
 
     // ---- click selects (and cycles through what lies under the same spot), drag moves
     const dl = c.igGetWindowDrawList();
-    skel2d_editor.hover(if (hovered) world_mouse else null);
-    if (skel2d_editor.busy()) {
-        if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) skel2d_editor.mouseDrag(&ed.doc, world_mouse, ed.cam.zoom) else skel2d_editor.mouseUp(&ed.doc);
-    } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and skel2d_editor.mouseDown(.{ .doc = &ed.doc, .world = world_mouse, .zoom = ed.cam.zoom, .more = io.*.KeyShift })) {
+    ed.skel2d_editor.hover(if (hovered) world_mouse else null);
+    if (ed.skel2d_editor.busy()) {
+        if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) ed.skel2d_editor.mouseDrag(&ed.doc, world_mouse, ed.cam.zoom) else ed.skel2d_editor.mouseUp(&ed.doc);
+    } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and ed.skel2d_editor.mouseDown(.{ .doc = &ed.doc, .world = world_mouse, .zoom = ed.cam.zoom, .more = io.*.KeyShift })) {
         ed.last_click = mp;
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space) {
         const close = @abs(mp.x - ed.last_click.x) < 4 and @abs(mp.y - ed.last_click.y) < 4;
@@ -195,7 +190,7 @@ pub fn gameView(ed: *Editor) void {
     ed.game.pos = pos;
     ed.game.size = avail;
     ed.game.visible = true;
-    const k = dpi();
+    const k = ed.dpi();
     gfx.requestView(0, .{ .w = @intFromFloat(@round(avail.x * k)), .h = @intFromFloat(@round(avail.y * k)) });
     if (gfx.viewImage(0)) |v| {
         const flip = gfx.viewFlipped();
@@ -336,7 +331,7 @@ fn updateDrag(ed: *Editor, world_mouse: Vec2, mp: ig.ImVec2) void {
     const d = &(ed.drag orelse return);
     if (!c.igIsMouseDown(c.ImGuiMouseButton_Left) or !ed.doc.editable()) {
         ed.drag = null;
-        ed.doc.closeEdit() catch |err| console.err("move: {s}", .{@errorName(err)});
+        ed.doc.closeEdit() catch |err| ed.console.err("move: {s}", .{@errorName(err)});
         return;
     }
     if (!d.started) {
@@ -345,7 +340,7 @@ fn updateDrag(ed: *Editor, world_mouse: Vec2, mp: ig.ImVec2) void {
     }
     const target = snapped(.{ .ed = ed, .p = world_mouse.add(d.grab) });
     ed.doc.setPos(.{ .sid = d.sid, .pos = target, .merge = true }) catch |err| {
-        console.err("move: {s}", .{@errorName(err)});
+        ed.console.err("move: {s}", .{@errorName(err)});
         ed.drag = null;
     };
 }

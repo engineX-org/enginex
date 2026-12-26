@@ -25,7 +25,6 @@ const test_scratch = @import("../test_scratch.zig");
 const tr = @import("../transform.zig");
 const c = ig.c;
 const cam3 = @import("cam3.zig");
-const console_mod = @import("console.zig");
 const context_mod = @import("context.zig");
 const gizmo = @import("gizmo.zig");
 const ik_overlay = @import("ik_overlay.zig");
@@ -284,7 +283,6 @@ const Harness = struct {
             try h.scratch.write("scenes/t3.scene", o.text);
         }
         for (o.files) |f| try h.scratch.write(f.path, f.bytes);
-        ig.dpi_override = 1;
         h.was_headless = gfx.headless;
         gfx.headless = true;
         h.game = try alloc.create(Game3);
@@ -295,14 +293,15 @@ const Harness = struct {
         h.game.reg = Game3.registry(o.nav);
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
         try h.game.load(o.text);
-        h.ed = try alloc.create(state.Editor);
-        h.ed.* = .{
-            .gpa = alloc,
-            .doc = undefined,
-            .opts = .{ .host = host_mod.Host.from(Game3, h.game), .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"} },
+        h.ed = try state.Editor.create(.{ .gpa = alloc, .config = .{
+            .host = host_mod.Host.from(Game3, h.game),
+            .scene_path = "scenes/t3.scene",
+            .source_dir = source_dir,
+            .new_entity_components = &.{"Transform3D"},
             .grid = 1,
-        };
-        h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"} });
+        } });
+        h.ed.dpi_override = 1;
+        h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"}, .console = &h.ed.console });
         h.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -325,9 +324,8 @@ const Harness = struct {
         h.game.destroy();
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
-        alloc.destroy(h.ed);
+        h.ed.destroy();
         render3d_assets.unloadAll();
-        ig.dpi_override = null;
         gfx.headless = h.was_headless;
         h.scratch.deinit();
         h.gpa.destroy(h);
@@ -936,14 +934,15 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     defer alloc.free(z);
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/t2.scene", z, .{});
     defer stub.loaded.deinit();
-    var ed: state.Editor = .{ .gpa = alloc, .doc = undefined, .opts = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} }, .grid = 16 };
+    const ed = try state.Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} } });
+    defer ed.destroy();
     var s = try Scratch.init();
     defer s.deinit();
-    ed.doc = doc_mod.Doc.init(alloc, ed.opts.boundHost(), .{ .scene_path = "scenes/t2.scene", .source_dir = s.path() });
+    ed.doc = doc_mod.Doc.init(alloc, ed.opts.boundHost(), .{ .scene_path = "scenes/t2.scene", .source_dir = s.path(), .console = &ed.console });
     defer ed.doc.deinit();
     defer ed.items.deinit(alloc);
     try ed.doc.list(&ed.items);
-    try std.testing.expect(!scene3.is3d(&ed));
+    try std.testing.expect(!scene3.is3d(ed));
 }
 
 const inst_scene =
@@ -1246,11 +1245,11 @@ test "editor: adding a component in the Inspector survives the game building a n
     const light = for (h.ed.doc.reg.entries, 0..) |en, i| {
         if (std.mem.eql(u8, en.name, "PointLight3D")) break i;
     } else return error.NoPointLight;
-    try std.testing.expect(inspector.ui.add_button.x > 0);
-    h.click(inspector.ui.add_button);
-    try std.testing.expect(inspector.ui.add_option[light].x > 0);
+    try std.testing.expect(h.ed.inspector.add_button.x > 0);
+    h.click(h.ed.inspector.add_button);
+    try std.testing.expect(h.ed.inspector.add_option[light].x > 0);
     const before = h.game.world;
-    h.click(inspector.ui.add_option[light]);
+    h.click(h.ed.inspector.add_option[light]);
     try std.testing.expect(h.game.world != before);
     try std.testing.expect(h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(pivot).?));
 }
@@ -1290,8 +1289,8 @@ fn dragRow(h: *Harness, from: u32, to: u32) !void {
 /// `alt` is held when the pointer is let go over the target, which keeps the local transform.
 fn dragRowWith(o: struct { h: *Harness, from: u32, to: u32, alt: bool }) !void {
     o.h.settle();
-    const a = panels.ui.rowOf(o.from) orelse return error.NoRow;
-    const b = panels.ui.rowOf(o.to) orelse return error.NoRow;
+    const a = o.h.ed.hierarchy.rowOf(o.from) orelse return error.NoRow;
+    const b = o.h.ed.hierarchy.rowOf(o.to) orelse return error.NoRow;
     o.h.mouseTo(a);
     o.h.button(.{ .b = 0, .down = true });
     o.h.dragTo(a, b, 8);
@@ -1337,8 +1336,8 @@ const rig_scene =
     \\
 ;
 
-fn lastConsoleLine() []const u8 {
-    return console_mod.at(console_mod.len() - 1).slice();
+fn lastConsoleLine(h: *const Harness) []const u8 {
+    return h.ed.console.at(h.ed.console.len() - 1).slice();
 }
 
 test "editor: + Entity in a prefab tab adds a node under the root, Save writes it into the file, and the instance shows it" {
@@ -1353,16 +1352,16 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
 
     // + Entity, then a PointLight3D from the Inspector's list, as the user did.
-    try expectPoint(panels.ui.add_entity);
-    h.click(panels.ui.add_entity);
+    try expectPoint(h.ed.hierarchy.add_entity);
+    h.click(h.ed.hierarchy.add_entity);
     try std.testing.expectEqual(@as(usize, 2), h.ed.items.items.len);
     const light = h.ed.doc.selected.?;
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(light).?).?.eql(h.ed.doc.entity(doc_mod.prefab_root_id).?));
     h.settle();
     const point_light = try registryIndex(h, "PointLight3D");
-    h.click(inspector.ui.add_button);
-    try expectPoint(inspector.ui.add_option[point_light]);
-    h.click(inspector.ui.add_option[point_light]);
+    h.click(h.ed.inspector.add_button);
+    try expectPoint(h.ed.inspector.add_option[point_light]);
+    h.click(h.ed.inspector.add_option[point_light]);
     try std.testing.expect(h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(light).?));
     try h.ed.doc.rename(light, "ankara light");
     try h.ed.doc.setTransform3D(.{ .sid = light, .t = .{ .pos = Vec3.v(0, 2, 0) }, .label = "Move" });
@@ -1414,8 +1413,8 @@ test "editor: a prefab tab deletes and reparents nodes; a scene's override on an
     // The hand goes (the Delete button), the lamp moves under the arm (a drag in the Hierarchy).
     h.ed.doc.select(h.sid("hand"));
     h.settle();
-    try expectPoint(panels.ui.delete);
-    h.click(panels.ui.delete);
+    try expectPoint(h.ed.hierarchy.delete);
+    h.click(h.ed.hierarchy.delete);
     try std.testing.expectEqual(@as(usize, 3), h.ed.items.items.len);
     try std.testing.expectEqual(@as(u32, 0), h.sid("hand"));
     try dragRow(h, h.sid("lamp"), h.sid("arm"));
@@ -1522,7 +1521,7 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     try std.testing.expectError(error.NotSavable, h.ed.doc.duplicateEntity(arm));
     try std.testing.expectError(error.NotSavable, h.ed.doc.reparent(h.sid("lamp"), arm, .world));
     try std.testing.expect(!h.ed.doc.dirty);
-    try std.testing.expect(std.mem.find(u8, lastConsoleLine(), "nested prefab") != null);
+    try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "nested prefab") != null);
 }
 
 test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and the file says so" {
@@ -1555,8 +1554,8 @@ test "editor: Duplicate in a prefab tab copies a node under the same parent, and
     h.settle();
     h.ed.doc.select(h.sid("hand"));
     h.settle();
-    try expectPoint(panels.ui.duplicate);
-    h.click(panels.ui.duplicate);
+    try expectPoint(h.ed.hierarchy.duplicate);
+    h.click(h.ed.hierarchy.duplicate);
     try std.testing.expectEqual(@as(usize, 5), h.ed.items.items.len);
     const copy = h.ed.doc.selected.?;
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(copy).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
@@ -1623,11 +1622,11 @@ test "editor: a failed reparent says so in the console and changes nothing" {
     defer alloc.free(before);
     // A parent without a transform: the entity stays where it is.
     h.ed.report("reparent", h.ed.doc.reparent(1, 2, .world));
-    try std.testing.expect(std.mem.find(u8, lastConsoleLine(), "reparent") != null);
-    try std.testing.expect(std.mem.find(u8, lastConsoleLine(), "Transform3D") != null);
+    try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "reparent") != null);
+    try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "Transform3D") != null);
     // Under its own child: a cycle.
     h.ed.report("reparent", h.ed.doc.reparent(1, 3, .world));
-    try std.testing.expect(std.mem.find(u8, lastConsoleLine(), "under itself") != null);
+    try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "under itself") != null);
     const after = try h.ed.doc.sceneBytes();
     defer alloc.free(after);
     try std.testing.expectEqualStrings(before, after);
@@ -1682,8 +1681,8 @@ test "editor: Revert to scene file on a 3D instance keeps its position, rotation
     h.ed.doc.select(1);
     h.settle();
     try std.testing.expectEqualStrings("builtin:ground", try h.ed.doc.getString(1, "Mesh3D", "mesh"));
-    try expectPoint(inspector.ui.revert_button);
-    h.click(inspector.ui.revert_button);
+    try expectPoint(h.ed.inspector.revert_button);
+    h.click(h.ed.inspector.revert_button);
     // The file's mesh is back; the place is the scene's.
     try std.testing.expectEqualStrings("builtin:cube", try h.ed.doc.getString(1, "Mesh3D", "mesh"));
     const t = h.local(1);
@@ -1802,8 +1801,8 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     const tab_index = h.ed.doc.active_tab;
-    try expectPoint(panels.ui.add_entity);
-    h.click(panels.ui.add_entity);
+    try expectPoint(h.ed.hierarchy.add_entity);
+    h.click(h.ed.hierarchy.add_entity);
     try std.testing.expect(h.sid("Entity") != 0);
     try h.ed.doc.save();
     try std.testing.expect(!h.ed.doc.dirty);
@@ -2021,7 +2020,7 @@ test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game 
     try h.ed.doc.addComponent(sid, "NavMesh3D");
     try std.testing.expectError(error.NoAsset, navigation.bake(&h.ed.doc, .{}));
     navigation.bakeAndReport(h.ed, .{});
-    try expectHas(console_mod.at(console_mod.len() - 1).slice(), "names no file");
+    try expectHas(h.ed.console.at(h.ed.console.len() - 1).slice(), "names no file");
 }
 
 test "editor: a .navmesh is a known file kind in the asset folder, listed for the picker and not opened for editing" {
@@ -2437,7 +2436,7 @@ test "editor: the selected entity's IkRig shows each target, pole, chain, the lo
 
 fn markCentre(h: *Harness, key: []const u8) !ImVec2 {
     h.frame();
-    const q = inspector.marks.rect(key) orelse {
+    const q = h.ed.inspector.marks.rect(key) orelse {
         log.err("the Inspector drew no widget called '{s}'\n", .{key});
         return error.TestUnexpectedResult;
     };
@@ -2477,15 +2476,15 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     h.settle();
     scrollInspectorTo(h, "IkRig");
     h.click(try markCentre(h, "list:IkRig.constraints"));
-    try std.testing.expect(inspector.marks.rect("pick:IkRig.constraints[0].root") != null);
-    try std.testing.expect(inspector.marks.rect("pick:IkRig.constraints[2].joints[1]") != null);
-    try std.testing.expect(inspector.marks.rect("entity:IkRig.constraints[2].target") != null);
-    try std.testing.expect(inspector.marks.rect("pick:IkRig.constraints[2].root") == null);
+    try std.testing.expect(h.ed.inspector.marks.rect("pick:IkRig.constraints[0].root") != null);
+    try std.testing.expect(h.ed.inspector.marks.rect("pick:IkRig.constraints[2].joints[1]") != null);
+    try std.testing.expect(h.ed.inspector.marks.rect("entity:IkRig.constraints[2].target") != null);
+    try std.testing.expect(h.ed.inspector.marks.rect("pick:IkRig.constraints[2].root") == null);
     h.click(try markCentre(h, "pick:IkRig.constraints[0].root"));
     c.ImGuiIO_AddInputCharactersUTF8(ig.io(), "calf_");
     h.settle();
-    try std.testing.expect(inspector.marks.rect("opt:calf_l") != null and inspector.marks.rect("opt:calf_r") != null);
-    try std.testing.expect(inspector.marks.rect("opt:thigh_l") == null);
+    try std.testing.expect(h.ed.inspector.marks.rect("opt:calf_l") != null and h.ed.inspector.marks.rect("opt:calf_r") != null);
+    try std.testing.expect(h.ed.inspector.marks.rect("opt:thigh_l") == null);
     h.click(try markCentre(h, "opt:calf_r"));
     const rig = doc.world().get(render3d_comps.IkRig, doc.entity(1).?).?;
     try std.testing.expectEqualStrings("calf_r", rig.constraints[0].root);

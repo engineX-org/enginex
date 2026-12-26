@@ -28,7 +28,8 @@ pub fn options(R: type, G: type, r: *R) editor.Options {
 /// Gives the editor what only the game can say once `create` made it: the host of a game that is its
 /// own host, and the hook of a session that is `.from_game`.
 pub fn bind(R: type, G: type, r: *R) void {
-    editor.bind(.{
+    const ed = r.editor orelse @panic("runner: an editor session has no editor");
+    ed.bind(.{
         .host = if (comptime !selfHosted(G)) null else if (comptime @hasDecl(G, "editorHost")) G.editorHost(r.game) else host_mod.Host.from(G, r.game),
         .script = if (comptime @hasDecl(G, "editorScript")) G.editorScript(r.game) else null,
     });

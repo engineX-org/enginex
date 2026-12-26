@@ -90,7 +90,8 @@ pub fn run(p: *Probe, g: *Game) u8 {
     defer alloc.free(file);
     var out_buf: [1024]u8 = undefined;
     const out_dir = e.fileio.projectPath(&out_buf, out_name).?;
-    var d = editor.Doc.init(alloc, editor.Host.from(Game, g), .{ .scene_path = types.scene_path, .source_dir = out_dir });
+    var con: editor.console.Console = .{};
+    var d = editor.Doc.init(alloc, editor.Host.from(Game, g), .{ .scene_path = types.scene_path, .source_dir = out_dir, .console = &con });
     defer d.deinit();
     p.checkProjectFiles();
 

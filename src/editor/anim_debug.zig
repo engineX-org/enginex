@@ -207,8 +207,6 @@ fn ticksFor(seconds: f32) u32 {
     return @min(t, max_preview_ticks);
 }
 
-var preview: Preview = .{};
-
 pub const Shown = struct {
     snap: Snapshot,
     live: bool,
@@ -217,35 +215,48 @@ pub const Shown = struct {
     seeks: u32,
 };
 
-var last: Shown = undefined;
-var has_last = false;
-var draw_no: u32 = 0;
+/// The Animation Graph panel's state between frames. The editor owns one (`Editor.anim_debug`).
+pub const Panel = struct {
+    preview: Preview = .{},
+    last: ?Shown = null,
+    draw_no: u32 = 0,
+    problem_buf: [400]u8 = undefined,
+    problem_len: usize = 0,
 
-/// The last drawn state of the panel; null when nothing was drawn since `forgetShown`.
-pub fn shown() ?*const Shown {
-    return if (has_last) &last else null;
-}
+    /// The last drawn state of the panel; null when nothing was drawn since `forgetShown`.
+    pub fn shown(p: *const Panel) ?*const Shown {
+        return if (p.last) |*s| s else null;
+    }
 
-pub fn forgetShown() void {
-    has_last = false;
-}
+    pub fn forgetShown(p: *Panel) void {
+        p.last = null;
+    }
 
-pub fn drawNo() u32 {
-    return draw_no;
-}
+    pub fn drawNo(p: *const Panel) u32 {
+        return p.draw_no;
+    }
 
-/// Sets preview parameter `index` as the panel's widget does. Ignored for an index the graph does not have.
-pub fn setPreviewParam(index: usize, value: f32) void {
-    if (index < preview.set.len) preview.set[index] = value;
-}
+    /// Sets preview parameter `index` as the panel's widget does. Ignored for an index the graph does not have.
+    pub fn setPreviewParam(p: *Panel, index: usize, value: f32) void {
+        if (index < p.preview.set.len) p.preview.set[index] = value;
+    }
 
-pub fn setPreviewTime(seconds: f32) void {
-    preview.time = seconds;
-}
+    pub fn setPreviewTime(p: *Panel, seconds: f32) void {
+        p.preview.time = seconds;
+    }
 
-pub fn clearPreviewParams() void {
-    preview.clearParams();
-}
+    pub fn clearPreviewParams(p: *Panel) void {
+        p.preview.clearParams();
+    }
+
+    pub fn problem(p: *const Panel) []const u8 {
+        return p.problem_buf[0..p.problem_len];
+    }
+
+    fn setProblem(p: *Panel, comptime fmt: []const u8, args: anytype) void {
+        p.problem_len = ig.labelf(&p.problem_buf, fmt, args).len;
+    }
+};
 
 const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
@@ -259,18 +270,6 @@ fn lookupOf(ed: *Editor, e: Entity) Lookup {
 fn loadError(g: *const graph.AnimGraph) []const u8 {
     if (comptime !profile.has3d) return "";
     return render3d_graph.loadErrorOf(g);
-}
-
-var problem_buf: [400]u8 = undefined;
-var problem_len: usize = 0;
-
-/// The message the panel shows instead of a graph; empty while it shows one.
-pub fn problem() []const u8 {
-    return problem_buf[0..problem_len];
-}
-
-fn setProblem(comptime fmt: []const u8, args: anytype) void {
-    problem_len = ig.labelf(&problem_buf, fmt, args).len;
 }
 
 fn missingPart(w: *ecs.World, e: Entity) ?[]const u8 {
@@ -296,6 +295,7 @@ fn problemText(l: Lookup) []const u8 {
 }
 
 pub fn draw(ed: *Editor) void {
+    const panel = &ed.anim_debug;
     if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
     if (!c.igBegin("Animation Graph", null, 0)) {
         c.igEnd();
@@ -313,7 +313,7 @@ pub fn draw(ed: *Editor) void {
 
     var shown_g: *const AnimGraph = g;
     const cg: *const Compiled = if (live) running: {
-        if (preview.key != null) preview = .{};
+        if (panel.preview.key != null) panel.preview = .{};
         if (missingPart(w, ent)) |msg| return ig.textColoredf(dim, "{s}", .{msg});
         const compiled = g.rt.compiled orelse return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
         if (!std.mem.eql(u8, compiled.path, g.asset)) return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
@@ -323,31 +323,30 @@ pub fn draw(ed: *Editor) void {
             .binding => |b| {
                 const compiled = g.rt.compiled.?;
                 const key: Key = .{ .sid = sid, .entity = ent.toBits(), .reloads = doc.reloads, .tab = doc.active_tab, .compiled = compiled };
-                shown_g = preview.show(key, g, b);
+                shown_g = panel.preview.show(key, g, b);
                 break :stopped compiled;
             },
             else => |l| {
-                preview = .{};
+                panel.preview = .{};
                 if (l == .load_failed) {
                     const msg = loadError(g);
                     const shown_msg = if (msg.len > 0) msg else "see the Console";
-                    setProblem("{s}: {s}: {s}", .{ problemText(l), g.asset, shown_msg });
-                } else setProblem("{s}", .{problemText(l)});
-                ig.textColoredf(dim, "{s}", .{problem()});
+                    panel.setProblem("{s}: {s}: {s}", .{ problemText(l), g.asset, shown_msg });
+                } else panel.setProblem("{s}", .{problemText(l)});
+                ig.textColoredf(dim, "{s}", .{panel.problem()});
                 return;
             },
         }
     };
-    problem_len = 0;
+    panel.problem_len = 0;
     const snap = read(shown_g, cg);
-    draw_no +%= 1;
-    last = .{ .snap = snap, .live = live, .time = preview.time, .overridden = if (live) 0 else preview.overridden(), .seeks = preview.seeks };
-    has_last = true;
+    panel.draw_no +%= 1;
+    panel.last = .{ .snap = snap, .live = live, .time = panel.preview.time, .overridden = if (live) 0 else panel.preview.overridden(), .seeks = panel.preview.seeks };
 
     ig.textf("{s}", .{g.asset});
     ig.textColoredf(dim, "{s}   tick {d}", .{ if (live) "live" else "preview of the saved state", snap.ticks });
     if (!live) {
-        _ = c.igSliderFloatEx("Time (s)", &preview.time, 0, max_preview_seconds, "%.2f", c.ImGuiSliderFlags_AlwaysClamp);
+        _ = c.igSliderFloatEx("Time (s)", &panel.preview.time, 0, max_preview_seconds, "%.2f", c.ImGuiSliderFlags_AlwaysClamp);
     } else if (doc.mode == .playing) {
         ig.textColoredf(dim, "The game may set parameters every tick: an edit lasts until it does.", .{});
     } else {
@@ -367,10 +366,10 @@ pub fn draw(ed: *Editor) void {
         }
     }
     if (c.igCollapsingHeader("Parameters", c.ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (!live and preview.overridden() > 0) {
-            ig.textColoredf(accent, "{d} set in the preview", .{preview.overridden()});
+        if (!live and panel.preview.overridden() > 0) {
+            ig.textColoredf(accent, "{d} set in the preview", .{panel.preview.overridden()});
             c.igSameLineEx(0, 8);
-            if (c.igButton("Reset parameters")) preview.clearParams();
+            if (c.igButton("Reset parameters")) panel.preview.clearParams();
         }
         for (snap.params[0..snap.param_n], 0..) |p, i| {
             var nb: [96]u8 = undefined;
@@ -401,11 +400,11 @@ pub fn draw(ed: *Editor) void {
                 },
             }
             if (changed) {
-                if (live) setParam(g, cg, i, v) else preview.set[i] = v;
+                if (live) setParam(g, cg, i, v) else panel.preview.set[i] = v;
             }
-            if (!live and preview.set[i] != null) {
+            if (!live and panel.preview.set[i] != null) {
                 c.igSameLineEx(0, 6);
-                if (c.igSmallButton("Reset")) preview.set[i] = null;
+                if (c.igSmallButton("Reset")) panel.preview.set[i] = null;
                 c.igSameLineEx(0, 6);
                 ig.textColoredf(accent, "preview", .{});
             }

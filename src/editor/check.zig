@@ -1,6 +1,6 @@
 const anim = @import("../anim/anim.zig");
 const anim_debug = @import("anim_debug.zig");
-const anim_editor = @import("anim_editor.zig");
+const AnimEditor = @import("AnimEditor.zig");
 const app = @import("../app.zig");
 const debug = @import("../debug.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -18,14 +18,14 @@ const scene = @import("../scene/scene.zig");
 const scene3 = @import("scene3.zig");
 const skel2d = @import("../skel2d.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
-const skel2d_editor = @import("skel2d_editor.zig");
+const Skel2dEditor = @import("Skel2dEditor.zig");
 const state = @import("state.zig");
 const std = @import("std");
 const transform = @import("../transform.zig");
 const view3d = @import("view3d.zig");
 
 const no_value: void = {};
-const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
+const BonemapEditor = if (profile.has3d) @import("BonemapEditor.zig") else struct {};
 const render3d_retarget = if (profile.has3d) @import("../render3d/retarget.zig") else struct {};
 const ik = if (profile.has3d) @import("../render3d/ik.zig") else struct {};
 const render3d_anim = if (profile.has3d) @import("../render3d/anim.zig") else struct {};
@@ -178,7 +178,7 @@ fn drawMarker() void {
     ig.c.ImDrawList_AddRectFilled(ig.c.igGetForegroundDrawList(), lo, hi, ig.col32(255, 0, 255, 255));
 }
 
-fn wholeWindow(img: gfx.Rgba) ?void {
+fn wholeWindow(img: gfx.Rgba, k: f32) ?void {
     const ww: u32 = @intCast(gfx.windowSize().w);
     const wh: u32 = @intCast(gfx.windowSize().h);
     if (img.w != ww or img.h != wh) {
@@ -199,7 +199,6 @@ fn wholeWindow(img: gfx.Rgba) ?void {
         fail("the picture does not show the marker", .{});
         return null;
     }
-    const k = ig.dpi();
     const want = markerCentre();
     const got = [2]f32{ @as(f32, @floatFromInt(lo[0] + hi[0])) / 2, @as(f32, @floatFromInt(lo[1] + hi[1])) / 2 };
     if (@abs(got[0] - want[0] * k) > marker_tolerance or @abs(got[1] - want[1] * k) > marker_tolerance) {
@@ -296,10 +295,9 @@ fn sameAsFile(e: *Editor, comptime what: []const u8) ?void {
 }
 
 fn picture(e: *Editor) void {
-    _ = e;
     if (gfx.screenshotPending()) return;
     full = gfx.readImageFile(shotPath(full_png)) orelse return fail("the picture {s} was not written", .{full_png});
-    wholeWindow(full.?) orelse return;
+    wholeWindow(full.?, e.dpi()) orelse return;
     phase = .emptied_edit;
 }
 
@@ -327,7 +325,7 @@ fn emptiedPicture(e: *Editor) void {
     const b = gfx.readImageFile(shotPath(empty_png)) orelse return fail("the picture {s} was not written", .{empty_png});
     defer b.deinit();
     if (a.w != b.w or a.h != b.h) return fail("the pictures differ in size", .{});
-    const k = ig.dpi();
+    const k = e.dpi();
     const x0: usize = @intFromFloat(@max(0, e.scene.pos.x * k));
     const y0: usize = @intFromFloat(@max(0, e.scene.pos.y * k));
     const x1: usize = @min(a.w, x0 + @as(usize, @intFromFloat(@max(0, e.scene.size.x * k))));
@@ -416,14 +414,14 @@ fn graphEntity(e: *Editor) ?u32 {
     return null;
 }
 
-fn freshShown() ?*const anim_debug.Shown {
-    if (anim_debug.drawNo() == gmark) return null;
-    return anim_debug.shown();
+fn freshShown(e: *Editor) ?*const anim_debug.Shown {
+    if (e.anim_debug.drawNo() == gmark) return null;
+    return e.anim_debug.shown();
 }
 
-fn markDraw() void {
-    anim_debug.forgetShown();
-    gmark = anim_debug.drawNo();
+fn markDraw(e: *Editor) void {
+    e.anim_debug.forgetShown();
+    gmark = e.anim_debug.drawNo();
 }
 
 fn sameAsBefore(e: *Editor, comptime what: []const u8) bool {
@@ -460,12 +458,12 @@ fn graphOpen(e: *Editor) void {
     if (std.mem.eql(u8, gbefore.?, original.?)) return fail("the saved graph state is not in the scene text", .{});
     d.select(gsid);
     ig.c.igSetWindowFocusStr("Animation Graph");
-    markDraw();
+    markDraw(e);
     phase = .graph_idle;
 }
 
 fn graphIdle(e: *Editor) void {
-    const sh = freshShown() orelse return;
+    const sh = freshShown(e) orelse return;
     if (sh.live) return fail("the panel is live in edit mode", .{});
     const s = &sh.snap;
     if (s.statePath().len == 0) return fail("the panel shows no state path", .{});
@@ -477,13 +475,13 @@ fn graphIdle(e: *Editor) void {
     if (sh.overridden != 0 or sh.time != 0) return fail("a fresh preview has parameters or a time set", .{});
     if (!sameAsBefore(e, "after the panel opened")) return;
     gseeks = sh.seeks;
-    gmark = anim_debug.drawNo();
+    gmark = e.anim_debug.drawNo();
     phase = .graph_still;
 }
 
 fn graphStill(e: *Editor) void {
-    if (anim_debug.drawNo() < gmark + 5) return;
-    const sh = anim_debug.shown() orelse return fail("the panel stopped drawing", .{});
+    if (e.anim_debug.drawNo() < gmark + 5) return;
+    const sh = e.anim_debug.shown() orelse return fail("the panel stopped drawing", .{});
     if (sh.seeks != gseeks) return fail("the preview replayed {d} times in 5 frames with nothing changed", .{sh.seeks - gseeks});
     if (!sameAsBefore(e, "after idle frames")) return;
     const s = &sh.snap;
@@ -495,14 +493,14 @@ fn graphStill(e: *Editor) void {
     if (gparam_index == s.param_n) return fail("the graph has no float parameter", .{});
     gparam_value = s.params[gparam_index].value;
     for (s.clips[0..s.clip_n], 0..) |cl, i| gweights[i] = cl.weight;
-    anim_debug.setPreviewParam(gparam_index, 5.4);
-    anim_debug.setPreviewTime(1.0);
-    markDraw();
+    e.anim_debug.setPreviewParam(gparam_index, 5.4);
+    e.anim_debug.setPreviewTime(1.0);
+    markDraw(e);
     phase = .graph_scrub;
 }
 
 fn graphScrub(e: *Editor) void {
-    const sh = freshShown() orelse return;
+    const sh = freshShown(e) orelse return;
     const s = &sh.snap;
     if (sh.overridden != 1) return fail("{d} preview parameters are set, want 1", .{sh.overridden});
     if (sh.time != 1.0) return fail("the preview is at {d} s, want 1", .{sh.time});
@@ -513,25 +511,25 @@ fn graphScrub(e: *Editor) void {
     for (s.clips[0..s.clip_n], 0..) |cl, i| moved = @max(moved, @abs(cl.weight - gweights[i]));
     if (moved < 0.1) return fail("the clip weights did not change with the parameter", .{});
     if (!sameAsBefore(e, "after setting a preview parameter")) return;
-    anim_debug.clearPreviewParams();
-    markDraw();
+    e.anim_debug.clearPreviewParams();
+    markDraw(e);
     phase = .graph_reset;
 }
 
 fn graphReset(e: *Editor) void {
-    const sh = freshShown() orelse return;
+    const sh = freshShown(e) orelse return;
     if (sh.overridden != 0) return fail("{d} preview parameters are still set after a reset", .{sh.overridden});
     if (sh.snap.params[gparam_index].value != gparam_value) return fail("the parameter shows {d} after a reset, want {d}", .{ sh.snap.params[gparam_index].value, gparam_value });
     if (!sameAsBefore(e, "after resetting the preview parameters")) return;
-    anim_debug.setPreviewParam(gparam_index, 5.4);
-    anim_debug.setPreviewParam(graph.max_params - 1, 1);
+    e.anim_debug.setPreviewParam(gparam_index, 5.4);
+    e.anim_debug.setPreviewParam(graph.max_params - 1, 1);
     e.doc.setField(gsid, "AnimGraph", "asset", swapped_asset) catch |err| return fail("cannot change the graph asset: {s}", .{@errorName(err)});
-    markDraw();
+    markDraw(e);
     phase = .graph_swap;
 }
 
 fn graphSwap(e: *Editor) void {
-    const sh = freshShown() orelse return;
+    const sh = freshShown(e) orelse return;
     const s = &sh.snap;
     if (s.param_n != 1 or !std.mem.eql(u8, s.params[0].name, "jump")) return fail("the panel shows {d} parameters after the asset changed, want jump alone", .{s.param_n});
     if (sh.overridden != 0) return fail("{d} preview parameters outlived the asset change", .{sh.overridden});
@@ -542,8 +540,8 @@ fn graphSwap(e: *Editor) void {
     phase = .graph_bad;
 }
 
-fn graphBad(_: *Editor) void {
-    const msg = anim_debug.problem();
+fn graphBad(e: *Editor) void {
+    const msg = e.anim_debug.problem();
     if (msg.len == 0) return;
     if (!log.endExpectedErr()) return fail("the panel shows '{s}' but the loader printed no error for {s}", .{ msg, missing_asset });
     if (std.mem.find(u8, msg, "file not found") == null) return fail("the panel says '{s}' for a graph file that is missing, want file not found", .{msg});
@@ -556,22 +554,22 @@ fn graphBack(e: *Editor) void {
     if (!gundone) {
         for (0..2) |_| e.doc.undo() catch |err| return fail("cannot undo the asset change: {s}", .{@errorName(err)});
         gundone = true;
-        markDraw();
+        markDraw(e);
         return;
     }
-    const sh = freshShown() orelse return;
+    const sh = freshShown(e) orelse return;
     if (sh.snap.param_n < 2 or !std.mem.eql(u8, sh.snap.params[0].name, "speed")) return fail("the panel shows {d} parameters after undoing the asset change", .{sh.snap.param_n});
     if (!sameAsBefore(e, "after undoing the asset change")) return;
     while (e.doc.undo_stack.items.len > gundo_base) e.doc.undo() catch return fail("cannot undo the graph edits", .{});
     e.doc.list(&e.items) catch |err| @panic(@errorName(err));
     sameAsFile(e, "the scene after undoing the graph edits") orelse return;
     e.doc.play() catch |err| return fail("cannot play: {s}", .{@errorName(err)});
-    markDraw();
+    markDraw(e);
     phase = .graph_play;
 }
 
 fn graphPlay(e: *Editor) void {
-    const sh = freshShown() orelse return;
+    const sh = freshShown(e) orelse return;
     if (!sh.live) return fail("the panel is not live while the game plays", .{});
     if (sh.snap.ticks < 5) return;
     const ent = e.doc.entity(gsid) orelse return fail("the entity is gone in Play", .{});
@@ -579,28 +577,28 @@ fn graphPlay(e: *Editor) void {
     if (sh.snap.ticks > g.logic.ticks) return fail("the panel shows tick {d}, the game is at {d}", .{ sh.snap.ticks, g.logic.ticks });
     if (sh.snap.statePath().len == 0 or sh.overridden != 0) return fail("the live panel shows no state or a preview parameter", .{});
     e.doc.setPaused(.{ .paused = true });
-    markDraw();
+    markDraw(e);
     phase = .graph_pause;
 }
 
 fn graphPause(e: *Editor) void {
-    if (anim_debug.drawNo() < gmark + 2) return;
-    const sh = anim_debug.shown() orelse return fail("the panel stopped drawing", .{});
+    if (e.anim_debug.drawNo() < gmark + 2) return;
+    const sh = e.anim_debug.shown() orelse return fail("the panel stopped drawing", .{});
     if (!sh.live) return fail("the panel left live mode when paused", .{});
     if (gticks == 0) {
         gticks = sh.snap.ticks;
-        gmark = anim_debug.drawNo();
+        gmark = e.anim_debug.drawNo();
         return;
     }
-    if (anim_debug.drawNo() < gmark + 4) return;
+    if (e.anim_debug.drawNo() < gmark + 4) return;
     if (sh.snap.ticks != gticks) return fail("the paused game ticked from {d} to {d}", .{ gticks, sh.snap.ticks });
     e.doc.stop();
-    markDraw();
+    markDraw(e);
     phase = .graph_stop;
 }
 
 fn graphStop(e: *Editor) void {
-    const sh = freshShown() orelse return;
+    const sh = freshShown(e) orelse return;
     if (sh.live) return fail("the panel is still live after Stop", .{});
     if (sh.overridden != 0 or sh.time != 0) return fail("the preview kept a parameter or a time after Stop", .{});
     if (sh.snap.ticks > 1) return fail("the preview shows tick {d} after Stop, want the saved state", .{sh.snap.ticks});
@@ -662,7 +660,7 @@ fn nodeReference(e: *Editor, ticks: u32, param: ?[]const u8) ?NodeState {
         stepReference(&sim, compiled, binding, ticks, param);
         break :live compiled;
     };
-    const mi = cg.machineOfNode(anim_editor.ui.shown.machine) orelse return null;
+    const mi = cg.machineOfNode(e.anim_editor.shown.machine) orelse return null;
     const ms = sim.logic.machines[mi];
     return .{
         .active = cg.nodeOfState(cg.machineState(mi, ms.cur).index),
@@ -673,7 +671,7 @@ fn nodeReference(e: *Editor, ticks: u32, param: ?[]const u8) ?NodeState {
 }
 
 fn nodeStateNamed(e: *Editor, name: []const u8) u32 {
-    const ed = anim_editor.Edit.open(&e.doc, anim_editor.openPath()) catch return 0;
+    const ed = AnimEditor.Edit.open(&e.doc, e.anim_editor.openPath()) catch return 0;
     const g = ed.value() catch return 0;
     for (g.nodes) |n| switch (n.kind) {
         .state => |s| if (std.mem.eql(u8, s.name, name)) return n.id,
@@ -686,15 +684,15 @@ fn nodeOpen(e: *Editor) void {
     const ent = e.doc.entity(gsid) orelse return fail("the entity with the graph is gone", .{});
     const g = e.doc.world().get(graph.AnimGraph, ent) orelse return fail("the entity has no graph", .{});
     e.doc.select(gsid);
-    anim_editor.open(g.asset);
-    anim_editor.setPreviewTime(node_rest_seconds);
+    e.anim_editor.open(g.asset);
+    e.anim_editor.setPreviewTime(node_rest_seconds);
     ig.c.igSetWindowFocusStr("Animation Graph Editor");
-    nmark = anim_editor.ui.shown.draws;
+    nmark = e.anim_editor.shown.draws;
     phase = .node_rest;
 }
 
 fn nodeMatches(e: *Editor, ticks: u32, param: ?[]const u8) bool {
-    const sh = anim_editor.ui.shown;
+    const sh = e.anim_editor.shown;
     if (sh.live or !sh.running) {
         fail("the graph editor shows no preview in edit mode", .{});
         return false;
@@ -715,34 +713,34 @@ fn nodeMatches(e: *Editor, ticks: u32, param: ?[]const u8) bool {
 }
 
 fn nodeRest(e: *Editor) void {
-    if (anim_editor.ui.shown.draws < nmark + 3) return;
+    if (e.anim_editor.shown.draws < nmark + 3) return;
     const ticks: u32 = @intFromFloat(node_rest_seconds / anim_debug.tick_seconds + 0.5);
     if (!nodeMatches(e, ticks, null)) return;
     const case = nodeCase(e);
     const ground = nodeStateNamed(e, case.rest);
-    if (ground == 0 or anim_editor.ui.shown.active != ground or anim_editor.ui.shown.next != 0) return fail("at rest the graph editor shows state {d}, want '{s}' ({d})", .{ anim_editor.ui.shown.active, case.rest, ground });
-    if (anim_editor.rect("canvas") == null or anim_editor.rect("add_state") == null) return fail("the graph editor drew no canvas", .{});
+    if (ground == 0 or e.anim_editor.shown.active != ground or e.anim_editor.shown.next != 0) return fail("at rest the graph editor shows state {d}, want '{s}' ({d})", .{ e.anim_editor.shown.active, case.rest, ground });
+    if (e.anim_editor.rect("canvas") == null or e.anim_editor.rect("add_state") == null) return fail("the graph editor drew no canvas", .{});
     var key: [24]u8 = undefined;
-    if (anim_editor.rect(std.mem.print(&key, "node:{d}", .{ground}) catch "") == null) return fail("the graph editor drew no box for the state '{s}'", .{case.rest});
+    if (e.anim_editor.rect(std.mem.print(&key, "node:{d}", .{ground}) catch "") == null) return fail("the graph editor drew no box for the state '{s}'", .{case.rest});
     sameAsFile(e, "the scene after the graph editor opened") orelse return;
-    anim_editor.setPreviewParam(case.param, 1);
-    anim_editor.setPreviewTime(@as(f32, @floatFromInt(node_jump_ticks)) * anim_debug.tick_seconds);
-    nmark = anim_editor.ui.shown.draws;
+    e.anim_editor.setPreviewParam(case.param, 1);
+    e.anim_editor.setPreviewTime(@as(f32, @floatFromInt(node_jump_ticks)) * anim_debug.tick_seconds);
+    nmark = e.anim_editor.shown.draws;
     phase = .node_jump;
 }
 
 fn nodeJump(e: *Editor) void {
-    if (anim_editor.ui.shown.draws < nmark + 3) return;
+    if (e.anim_editor.shown.draws < nmark + 3) return;
     const case = nodeCase(e);
     if (!nodeMatches(e, node_jump_ticks, case.param)) return;
-    const sh = anim_editor.ui.shown;
+    const sh = e.anim_editor.shown;
     if (sh.active != nodeStateNamed(e, case.rest) or sh.next != nodeStateNamed(e, case.next) or sh.transition == null) return fail("{d} ticks after '{s}' is set the graph editor shows state {d} going to {d}, want '{s}' going to '{s}'", .{ node_jump_ticks, case.param, sh.active, sh.next, case.rest, case.next });
     if (!(sh.progress > 0 and sh.progress < 1)) return fail("the transition shows as {d:.2} done, want a part of it", .{sh.progress});
-    if (!anim_editor.ui.float) {
-        anim_editor.ui.float = true;
-        anim_editor.ui.sel = .{ .node = sh.active };
-        anim_editor.ui.fit = true;
-        nmark = anim_editor.ui.shown.draws;
+    if (!e.anim_editor.float) {
+        e.anim_editor.float = true;
+        e.anim_editor.sel = .{ .node = sh.active };
+        e.anim_editor.fit = true;
+        nmark = e.anim_editor.shown.draws;
         return;
     }
     gfx.requestScreenshot(shotPath(node_png));
@@ -753,20 +751,20 @@ fn nodePicture(e: *Editor) void {
     if (gfx.screenshotPending()) return;
     const img = gfx.readImageFile(shotPath(node_png)) orelse return fail("the picture {s} was not written", .{node_png});
     defer img.deinit();
-    anim_editor.clearPreviewParams();
-    anim_editor.setPreviewTime(0);
-    anim_editor.ui.float = false;
-    if (anim_editor.Edit.open(&e.doc, anim_editor.openPath())) |ed| {
+    e.anim_editor.clearPreviewParams();
+    e.anim_editor.setPreviewTime(0);
+    e.anim_editor.float = false;
+    if (AnimEditor.Edit.open(&e.doc, e.anim_editor.openPath())) |ed| {
         if (ed.dirty()) return fail("the graph file is marked unsaved though nothing was edited", .{});
     } else |_| return fail("the graph file is not open", .{});
     e.doc.play() catch |err| return fail("cannot play: {s}", .{@errorName(err)});
-    nmark = anim_editor.ui.shown.draws;
+    nmark = e.anim_editor.shown.draws;
     phase = .node_live;
 }
 
 fn nodeLive(e: *Editor) void {
-    if (anim_editor.ui.shown.draws < nmark + 3) return;
-    const sh = anim_editor.ui.shown;
+    if (e.anim_editor.shown.draws < nmark + 3) return;
+    const sh = e.anim_editor.shown;
     if (!sh.running or sh.ticks < 5) return;
     if (!sh.live) return fail("the graph editor is not live while the game plays", .{});
     if (sh.active != nodeStateNamed(e, nodeCase(e).rest)) return fail("the running game shows state {d} in the graph editor, want '{s}'", .{ sh.active, nodeCase(e).rest });
@@ -904,8 +902,7 @@ fn ikOn(e: *Editor) void {
     phase = .ik_on_picture;
 }
 
-fn pixelsLike(img: gfx.Rgba, at: ig.ImVec2, color: m.Color) usize {
-    const k = ig.dpi();
+fn pixelsLike(img: gfx.Rgba, at: ig.ImVec2, color: m.Color, k: f32) usize {
     const r: i64 = @intFromFloat(@ceil(ik_radius_points * k));
     const cx: i64 = @intFromFloat(at.x * k);
     const cy: i64 = @intFromFloat(at.y * k);
@@ -935,8 +932,8 @@ fn ikOnPicture(e: *Editor) void {
     const on = gfx.readImageFile(shotPath(ik_on_png)) orelse return fail("the picture {s} was not written", .{ik_on_png});
     defer on.deinit();
     for (imarks) |mk| {
-        const with = pixelsLike(on, mk.at, mk.color);
-        const without = pixelsLike(off, mk.at, mk.color);
+        const with = pixelsLike(on, mk.at, mk.color, e.dpi());
+        const without = pixelsLike(off, mk.at, mk.color, e.dpi());
         if (with < ik_min_pixels) return fail("{d} pixels of the overlay's colour at {s} ({d:.0}, {d:.0}) with the character selected, want at least {d}", .{ with, mk.name, mk.at.x, mk.at.y, ik_min_pixels });
         if (without != 0) return fail("{d} pixels of the overlay's colour at {s} with nothing selected, want none", .{ without, mk.name });
     }
@@ -960,9 +957,9 @@ var swait: u32 = 0;
 var skel_checked = false;
 var soff: ?gfx.Rgba = null;
 var smarks = [_]SkelMark{
-    .{ .name = "the middle of the selected bone", .color = skel2d_editor.col_selected },
-    .{ .name = "a vertex the selected bone moves alone", .color = skel2d_editor.col_weight_full },
-    .{ .name = "a vertex the selected bone does not move", .color = skel2d_editor.col_weight_none },
+    .{ .name = "the middle of the selected bone", .color = Skel2dEditor.col_selected },
+    .{ .name = "a vertex the selected bone moves alone", .color = Skel2dEditor.col_weight_full },
+    .{ .name = "a vertex the selected bone does not move", .color = Skel2dEditor.col_weight_none },
 };
 
 fn skelEntity(e: *Editor) ?u32 {
@@ -983,11 +980,11 @@ var bsid: u32 = 0;
 var bwait: u32 = 0;
 var bone_checked = false;
 var boff: ?gfx.Rgba = null;
-var bmarks = if (profile.has3d) [_]struct { name: []const u8, role: bonemap_editor.Role, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } }{
-    .{ .name = "the joint of the picked role", .role = .hand_l, .color = bonemap_editor.col_selected },
-    .{ .name = "a mapped joint of the right side", .role = .lower_leg_r, .color = bonemap_editor.col_right },
-    .{ .name = "a mapped joint of the left side", .role = .lower_leg_l, .color = bonemap_editor.col_left },
-    .{ .name = "a mapped joint of the centre", .role = .hips, .color = bonemap_editor.col_centre },
+var bmarks = if (profile.has3d) [_]struct { name: []const u8, role: BonemapEditor.Role, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } }{
+    .{ .name = "the joint of the picked role", .role = .hand_l, .color = BonemapEditor.col_selected },
+    .{ .name = "a mapped joint of the right side", .role = .lower_leg_r, .color = BonemapEditor.col_right },
+    .{ .name = "a mapped joint of the left side", .role = .lower_leg_l, .color = BonemapEditor.col_left },
+    .{ .name = "a mapped joint of the centre", .role = .hips, .color = BonemapEditor.col_centre },
 } else no_value;
 
 fn boneEntity(e: *Editor) ?u32 {
@@ -1028,8 +1025,8 @@ fn boneOff(e: *Editor) void {
     if (comptime !profile.has3d or !debug.compiled) return finish();
     if (frames < bwait + bone_settle_frames) return;
     if (!e.scene.visible) return fail("the Scene view is hidden", .{});
-    if (bonemap_editor.ui.shown.draws == 0) return fail("the Bone Map panel is not drawn", .{});
-    if (bonemap_editor.ui.shown.markers != 0) return fail("the bone map overlay drew {d} markers with nothing selected", .{bonemap_editor.ui.shown.markers});
+    if (e.bonemap_editor.shown.draws == 0) return fail("the Bone Map panel is not drawn", .{});
+    if (e.bonemap_editor.shown.markers != 0) return fail("the bone map overlay drew {d} markers with nothing selected", .{e.bonemap_editor.shown.markers});
     gfx.requestScreenshot(shotPath(bone_off_png));
     phase = .bone_off_picture;
 }
@@ -1039,8 +1036,8 @@ fn boneOffPicture(e: *Editor) void {
     if (gfx.screenshotPending()) return;
     boff = gfx.readImageFile(shotPath(bone_off_png)) orelse return fail("the picture {s} was not written", .{bone_off_png});
     e.doc.select(bsid);
-    bonemap_editor.selectRole(bmarks[0].role);
-    bonemap_editor.setShowAll(.{ .on = true });
+    e.bonemap_editor.selectRole(bmarks[0].role);
+    e.bonemap_editor.setShowAll(.{ .on = true });
     bwait = frames;
     phase = .bone_on;
 }
@@ -1053,18 +1050,18 @@ fn boneOn(e: *Editor) void {
     const asset = scene3.modelOf(d.world(), ent) orelse return fail("the character lost its model", .{});
     var pb: [1024]u8 = undefined;
     const path = render3d_retarget.pathOf(&pb, asset.model.path);
-    if (!std.mem.eql(u8, bonemap_editor.openPath(), path)) return fail("the Bone Map panel shows '{s}', the selected model's map is '{s}'", .{ bonemap_editor.openPath(), path });
-    const ed = bonemap_editor.Edit.open(d, path) catch return fail("the bone map {s} does not open in the editor", .{path});
+    if (!std.mem.eql(u8, e.bonemap_editor.openPath(), path)) return fail("the Bone Map panel shows '{s}', the selected model's map is '{s}'", .{ e.bonemap_editor.openPath(), path });
+    const ed = BonemapEditor.Edit.open(d, path) catch return fail("the bone map {s} does not open in the editor", .{path});
     const on_disk = fileio.readAsset(path) orelse return fail("the bone map {s} is not in the asset folder", .{path});
     defer fileio.alloc.free(on_disk);
     const text = ed.text() catch return fail("the editor cannot write the bone map", .{});
     defer e.gpa.free(text);
     if (!std.mem.eql(u8, text, on_disk)) return fail("the bone map as the editor would save it differs from {s} ({d} bytes, want {d})", .{ path, text.len, on_disk.len });
     if (ed.dirty()) return fail("the bone map is marked unsaved though nothing was edited", .{});
-    if (bonemap_editor.problems().len != 0) return fail("the panel lists {d} issues for {s}", .{ bonemap_editor.problems().len, path });
-    if (bonemap_editor.ui.shown.markers != bonemap_editor.ui.shown.mapped or bonemap_editor.ui.shown.mapped == 0) return fail("the overlay drew {d} markers for {d} mapped roles", .{ bonemap_editor.ui.shown.markers, bonemap_editor.ui.shown.mapped });
+    if (e.bonemap_editor.problems().len != 0) return fail("the panel lists {d} issues for {s}", .{ e.bonemap_editor.problems().len, path });
+    if (e.bonemap_editor.shown.markers != e.bonemap_editor.shown.mapped or e.bonemap_editor.shown.mapped == 0) return fail("the overlay drew {d} markers for {d} mapped roles", .{ e.bonemap_editor.shown.markers, e.bonemap_editor.shown.mapped });
     for (&bmarks) |*mk| {
-        const p = bonemap_editor.jointWorld(d, mk.role) orelse return fail("{s} has no place in the world", .{mk.name});
+        const p = e.bonemap_editor.jointWorld(d, mk.role) orelse return fail("{s} has no place in the world", .{mk.name});
         mk.at = view3d.screenPos(e, p) orelse return fail("{s} is behind the camera", .{mk.name});
         const s = e.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return fail("{s} is outside the Scene view", .{mk.name});
@@ -1084,13 +1081,13 @@ fn boneOnPicture(e: *Editor) void {
     const on = gfx.readImageFile(shotPath(bone_on_png)) orelse return fail("the picture {s} was not written", .{bone_on_png});
     defer on.deinit();
     for (bmarks) |mk| {
-        const with = pixelsLike(on, mk.at, mk.color);
-        const without = pixelsLike(off, mk.at, mk.color);
+        const with = pixelsLike(on, mk.at, mk.color, e.dpi());
+        const without = pixelsLike(off, mk.at, mk.color, e.dpi());
         if (with < ik_min_pixels) return fail("{d} pixels of the marker's colour at {s} ({d:.0}, {d:.0}) with the character selected, want at least {d}", .{ with, mk.name, mk.at.x, mk.at.y, ik_min_pixels });
         if (without != 0) return fail("{d} pixels of the marker's colour at {s} with nothing selected, want none", .{ without, mk.name });
     }
-    bonemap_editor.selectRole(null);
-    bonemap_editor.setShowAll(.{ .on = false });
+    e.bonemap_editor.selectRole(null);
+    e.bonemap_editor.setShowAll(.{ .on = false });
     if (e.doc.anyDataDirty()) return fail("a data file is marked unsaved after looking at the bone map", .{});
     sameAsFile(e, "the scene after the bone map overlay") orelse return;
     bone_checked = true;
@@ -1116,7 +1113,7 @@ fn skelOpen(e: *Editor) void {
 fn skelOff(e: *Editor) void {
     if (frames < swait + skel_settle_frames) return;
     if (!e.scene.visible) return fail("the Scene view is hidden", .{});
-    if (skel2d_editor.ui.shown.segments != 0) return fail("the skeleton overlay drew {d} segments with nothing selected", .{skel2d_editor.ui.shown.segments});
+    if (e.skel2d_editor.shown.segments != 0) return fail("the skeleton overlay drew {d} segments with nothing selected", .{e.skel2d_editor.shown.segments});
     gfx.requestScreenshot(shotPath(skel_off_png));
     phase = .skel_off_picture;
 }
@@ -1132,8 +1129,8 @@ fn skelOffPicture(e: *Editor) void {
 fn skelClear(e: *Editor, at: m.Vec2, bones: usize) f32 {
     var clear = std.math.inf(f32);
     for (0..bones) |i| {
-        const b = skel2d_editor.boneWorld(&e.doc, i) orelse continue;
-        clear = @min(clear, skel2d_edit.distToSegment(at, b[0], b[1]) - skel2d_editor.joint_points / e.cam.zoom);
+        const b = e.skel2d_editor.boneWorld(&e.doc, i) orelse continue;
+        clear = @min(clear, skel2d_edit.distToSegment(at, b[0], b[1]) - Skel2dEditor.joint_points / e.cam.zoom);
     }
     return clear * e.cam.zoom;
 }
@@ -1148,10 +1145,10 @@ fn skelOn(e: *Editor) void {
     const d = &e.doc;
     const ent = d.entity(ssid) orelse return fail("the entity with the skeleton is gone", .{});
     const s = d.world().get(skel2d.Skeleton2D, ent) orelse return fail("the entity lost its Skeleton2D", .{});
-    if (!std.mem.eql(u8, skel2d_editor.openPath(), s.rig)) return fail("the Skeleton 2D panel shows '{s}', the selected entity's rig is '{s}'", .{ skel2d_editor.openPath(), s.rig });
-    const ed = skel2d_editor.Edit.open(d, s.rig) catch return fail("the rig {s} does not open in the editor", .{s.rig});
+    if (!std.mem.eql(u8, e.skel2d_editor.openPath(), s.rig)) return fail("the Skeleton 2D panel shows '{s}', the selected entity's rig is '{s}'", .{ e.skel2d_editor.openPath(), s.rig });
+    const ed = Skel2dEditor.Edit.open(d, s.rig) catch return fail("the rig {s} does not open in the editor", .{s.rig});
     const rig = ed.value() catch return fail("the rig {s} has no value", .{s.rig});
-    if (skel2d_editor.ui.shown.bones != rig.bones.len or rig.bones.len == 0 or skel2d_editor.ui.shown.problem) return fail("the panel shows {d} bones of {d}, or a problem", .{ skel2d_editor.ui.shown.bones, rig.bones.len });
+    if (e.skel2d_editor.shown.bones != rig.bones.len or rig.bones.len == 0 or e.skel2d_editor.shown.problem) return fail("the panel shows {d} bones of {d}, or a problem", .{ e.skel2d_editor.shown.bones, rig.bones.len });
 
     var pb: [1024]u8 = undefined;
     const rig_set = d.dataSetFor(s.rig) orelse return fail("no data set owns {s}", .{s.rig});
@@ -1163,28 +1160,28 @@ fn skelOn(e: *Editor) void {
     if (!std.mem.eql(u8, text, on_disk)) return fail("the rig as the editor would save it differs from {s} ({d} bytes, want {d})", .{ file, text.len, on_disk.len });
     if (ed.dirty()) return fail("the rig is marked unsaved though nothing was edited", .{});
 
-    if (skel2d_editor.ui.bone == null) {
+    if (e.skel2d_editor.bone == null) {
         var best: f32 = 0;
         for (rig.bones, 0..) |b, i| if (b.tip.length() > best) {
             best = b.tip.length();
-            skel2d_editor.ui.bone = i;
+            e.skel2d_editor.bone = i;
         };
         swait = frames;
         return;
     }
-    const bone = skel2d_editor.ui.bone.?;
-    const seg = skel2d_editor.boneWorld(d, bone) orelse return fail("the selected bone has no place in the world", .{});
+    const bone = e.skel2d_editor.bone.?;
+    const seg = e.skel2d_editor.boneWorld(d, bone) orelse return fail("the selected bone has no place in the world", .{});
     smarks[0].at = e.scene.toScreen(e.cam, seg[0].lerp(seg[1], 0.6));
     var found = [2]f32{ 0, 0 };
     for (rig.parts, 0..) |part, pi| for (part.vertices, 0..) |v, vi| {
         const w = skel2d_edit.Influences.of(v).weightOf(@intCast(bone));
         const k: usize = if (w == 1) 0 else if (w == 0) 1 else continue;
-        const at = skel2d_editor.vertexWorld(d, pi, vi) orelse continue;
+        const at = e.skel2d_editor.vertexWorld(d, pi, vi) orelse continue;
         if (!skelInView(e, e.scene.toScreen(e.cam, at))) continue;
         var clear = skelClear(e, at, rig.bones.len);
         for (rig.parts, 0..) |other, oi| for (other.vertices, 0..) |ov, ovi| {
             if (skel2d_edit.Influences.of(ov).weightOf(@intCast(bone)) == w) continue;
-            const o = skel2d_editor.vertexWorld(d, oi, ovi) orelse continue;
+            const o = e.skel2d_editor.vertexWorld(d, oi, ovi) orelse continue;
             clear = @min(clear, o.dist(at) * e.cam.zoom);
         };
         if (clear > found[k]) {
@@ -1194,14 +1191,13 @@ fn skelOn(e: *Editor) void {
     };
     for (found, smarks[1..]) |clear, mk| if (clear < skel_clear_points) return fail("no place for {s} is {d} points clear of the bones and of the other dots", .{ mk.name, skel_clear_points });
     for (smarks) |mk| if (!skelInView(e, mk.at)) return fail("{s} is outside the Scene view", .{mk.name});
-    if (skel2d_editor.ui.shown.segments == 0) return fail("the skeleton overlay drew nothing for the selected entity", .{});
+    if (e.skel2d_editor.shown.segments == 0) return fail("the skeleton overlay drew nothing for the selected entity", .{});
     gfx.requestScreenshot(shotPath(skel_on_png));
     phase = .skel_on_picture;
 }
 
-fn skelPixels(img: gfx.Rgba, at: ig.ImVec2, color: m.Color) usize {
-    const k = ig.dpi();
-    const r: i64 = @intFromFloat(@ceil(skel2d_editor.dot_points * k));
+fn skelPixels(img: gfx.Rgba, at: ig.ImVec2, color: m.Color, k: f32) usize {
+    const r: i64 = @intFromFloat(@ceil(Skel2dEditor.dot_points * k));
     const cx: i64 = @intFromFloat(at.x * k);
     const cy: i64 = @intFromFloat(at.y * k);
     const want = [3]i32{ @intFromFloat(color.r * 255), @intFromFloat(color.g * 255), @intFromFloat(color.b * 255) };
@@ -1229,16 +1225,16 @@ fn skelOnPicture(e: *Editor) void {
     }
     const on = gfx.readImageFile(shotPath(skel_on_png)) orelse return fail("the picture {s} was not written", .{skel_on_png});
     defer on.deinit();
-    const k = ig.dpi();
-    const dot: usize = @intFromFloat(skel2d_editor.dot_points * k * skel2d_editor.dot_points * k);
+    const k = e.dpi();
+    const dot: usize = @intFromFloat(Skel2dEditor.dot_points * k * Skel2dEditor.dot_points * k);
     for (smarks, 0..) |mk, i| {
-        const with = skelPixels(on, mk.at, mk.color);
-        const without = skelPixels(off, mk.at, mk.color);
+        const with = skelPixels(on, mk.at, mk.color, e.dpi());
+        const without = skelPixels(off, mk.at, mk.color, e.dpi());
         const min: usize = if (i == 0) ik_min_pixels else dot;
         if (with < min) return fail("{d} pixels of the overlay's colour at {s} ({d:.0}, {d:.0}) with the entity selected, want at least {d}", .{ with, mk.name, mk.at.x, mk.at.y, min });
         if (without != 0) return fail("{d} pixels of the overlay's colour at {s} with nothing selected, want none", .{ without, mk.name });
     }
-    skel2d_editor.ui.bone = null;
+    e.skel2d_editor.bone = null;
     if (e.doc.anyDataDirty()) return fail("a data file is marked unsaved after looking at the skeleton", .{});
     sameAsFile(e, "the scene after the skeleton overlay") orelse return;
     skel_checked = true;

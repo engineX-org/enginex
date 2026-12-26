@@ -6,7 +6,6 @@ const profile = @import("../profile.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
 const c = ig.c;
-const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
 const panels = @import("panels.zig");
 const state = @import("state.zig");
@@ -165,11 +164,11 @@ fn Impl(B: type) type {
 
         fn runAndReport(ed: *Editor, opt: BakeOptions) void {
             const r = run(&ed.doc, opt) catch |err| {
-                console.err("bake navigation: {s}", .{why(err)});
+                ed.console.err("bake navigation: {s}", .{why(err)});
                 ed.setStatus("navigation bake failed", .{});
                 return;
             };
-            console.info("bake navigation: {d} " ++ B.unit ++ ", {d} bytes in {d:.1} ms, written to {s} (a derived file: not an undo step)", .{ r.polygons, r.bytes, r.ms, r.path() });
+            ed.console.info("bake navigation: {d} " ++ B.unit ++ ", {d} bytes in {d:.1} ms, written to {s} (a derived file: not an undo step)", .{ r.polygons, r.bytes, r.ms, r.path() });
             ed.setStatus("navigation baked: {d} " ++ B.unit, .{r.polygons});
             panels.scanAssets(ed);
         }
@@ -216,7 +215,7 @@ pub fn bake(d: *Doc, opt: BakeOptions) BakeError!Report {
 
 pub fn bakeAndReport(ed: *Editor, opt: BakeOptions) void {
     const kind = kindOf(ed.doc.world()) orelse {
-        console.err("bake navigation: the game does not use navigation (nav3d.install or nav2d.install)", .{});
+        ed.console.err("bake navigation: the game does not use navigation (nav3d.install or nav2d.install)", .{});
         ed.setStatus("navigation bake failed", .{});
         return;
     };
