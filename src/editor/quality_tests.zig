@@ -8,7 +8,8 @@ const profile = @import("../profile.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
 const std = @import("std");
 const c = ig.c;
-const graph_panel = @import("graph_panel.zig");
+const Console = @import("console.zig").Console;
+const GraphPanel = @import("GraphPanel.zig");
 
 const alloc = std.testing.allocator;
 const q = rg.quality;
@@ -18,6 +19,8 @@ const Rig = struct {
     reg: rg.effects.Registry,
     host: rg.host.Host,
     ctx: *c.ImGuiContext,
+    con: Console,
+    panel: GraphPanel,
 
     fn open(path: [:0]const u8, source: ?[:0]const u8) !*Rig {
         const src: rg.host.Source = if (source) |t| .{ .name = "render.zon", .embedded = t } else .{ .name = "render.zon", .path = path, .write = Rig.discard };
@@ -31,7 +34,8 @@ const Rig = struct {
         var d: rg.schema.Diag = .{};
         r.host = try rg.host.Host.init(alloc, &r.reg, src, &one_output, &d);
         errdefer r.host.deinit();
-        ig.dpi_override = 1;
+        r.con = .{};
+        r.panel = .{ .console = &r.con };
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -49,7 +53,6 @@ const Rig = struct {
 
     fn close(r: *Rig) void {
         c.igDestroyContext(r.ctx);
-        ig.dpi_override = null;
         r.host.deinit();
         alloc.destroy(r);
     }
@@ -59,15 +62,15 @@ const Rig = struct {
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(600, 500), 0);
         if (c.igBegin("Render Graph", null, c.ImGuiWindowFlags_NoSavedSettings)) {
-            graph_panel.quality(&r.host);
-            graph_panel.passList(&r.host);
+            r.panel.quality(&r.host);
+            r.panel.passList(&r.host);
         }
         c.igEnd();
         c.igEndFrame();
     }
 
     fn showPass(r: *Rig, name: []const u8) void {
-        graph_panel.selectPass(&r.host, name);
+        r.panel.selectPass(&r.host, name);
         r.settle();
     }
 
@@ -95,11 +98,11 @@ const Rig = struct {
 
     /// Opens list `list` (0 antialiasing, 1 upscaling), unless it is open.
     fn openList(r: *Rig, list: usize) !void {
-        if (graph_panel.ui.q_option[list][0][2] > 0) return;
-        const rect = graph_panel.ui.q_combo[list];
+        if (r.panel.q_option[list][0][2] > 0) return;
+        const rect = r.panel.q_combo[list];
         try std.testing.expect(rect[2] > 0);
         r.click(rect);
-        try std.testing.expect(graph_panel.ui.q_option[list][0][2] > 0);
+        try std.testing.expect(r.panel.q_option[list][0][2] > 0);
     }
 };
 
@@ -110,7 +113,7 @@ test "editor: the Quality section sets the antialiasing, greys out a mode the gr
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     // hero3d starts with MSAA 4x.
     try std.testing.expectEqualDeep(q.Antialiasing{ .msaa = 4 }, q.antialiasing(h));
 
@@ -149,7 +152,7 @@ test "editor: the Quality section's upscaling list drives FSR2 and the render sc
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
 
     try r.openList(1);
     // Off is always there; the others need passes.
@@ -183,7 +186,7 @@ test "editor: the Quality section's Volumetric fog checkbox is greyed until the 
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expect(ui.q_volfog[2] > 0);
     // Not in the graph: a click on the box changes nothing, "Add to graph" puts the stage in, off.
     try std.testing.expect(ui.q_volfog_add[2] > 0);
@@ -204,7 +207,7 @@ test "editor: the Quality section's Screen-space reflections checkbox is greyed 
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expect(ui.q_ssr[2] > 0);
     // Not in the graph: a click on the box changes nothing, "Add to graph" puts the stage in, off.
     try std.testing.expect(ui.q_ssr_add[2] > 0);
@@ -225,7 +228,7 @@ test "editor: the Quality section's Screen-space indirect lighting checkbox is g
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expect(ui.q_ssil[2] > 0);
     // Not in the graph: a click on the box changes nothing, "Add to graph" puts the stage in, off.
     try std.testing.expect(ui.q_ssil_add[2] > 0);
@@ -246,7 +249,7 @@ test "editor: the Quality section's Glow checkbox is greyed until the stage is a
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expect(ui.q_glow[2] > 0);
     try std.testing.expect(ui.q_glow_add[2] > 0);
     r.click(ui.q_glow);
@@ -266,7 +269,7 @@ test "editor: the Quality section's Auto exposure checkbox is greyed until the s
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expect(ui.q_exposure[2] > 0);
     try std.testing.expect(ui.q_exposure_add[2] > 0);
     r.click(ui.q_exposure);
@@ -286,7 +289,7 @@ test "editor: the Quality section's Depth of field checkbox is greyed until the 
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expect(ui.q_dof[2] > 0);
     try std.testing.expect(ui.q_dof_add[2] > 0);
     r.click(ui.q_dof);
@@ -306,7 +309,7 @@ test "editor: the Quality section's SDFGI checkbox is greyed until the stage is 
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expect(ui.q_sdfgi[2] > 0);
     try std.testing.expect(ui.q_sdfgi_add[2] > 0);
     r.click(ui.q_sdfgi);
@@ -326,7 +329,7 @@ test "editor: the Quality section's GPU particles checkbox is greyed until the s
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expect(ui.q_particles[2] > 0);
     try std.testing.expect(ui.q_particles_add[2] > 0);
     r.click(ui.q_particles);
@@ -355,7 +358,7 @@ test "editor: a 2D game's Quality section adds SMAA and sets a preset, and there
     ;
     const r = try Rig.open("", src);
     defer r.close();
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try r.openList(0);
     for (0..6) |i| try std.testing.expect(ui.q_option[0][i][2] > 0);
     try std.testing.expect(ui.q_option[0][6][2] == 0);
@@ -372,7 +375,7 @@ test "editor: the Quality section adds FXAA and SMAA to Courier's graph, which e
     if (!profile.has_smaa) return error.SkipZigTest;
     const r = try Rig.open("examples/courier/render.zon", null);
     defer r.close();
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(&r.host));
     try r.openList(0);
     try std.testing.expect(ui.q_add[0][1][2] > 0);
@@ -396,35 +399,35 @@ test "editor: the pass list's checkbox cannot stop the depth prepass while a pas
     const r = try Rig.open(hero3d_path, null);
     defer r.close();
     const h = &r.host;
-    const ui = &graph_panel.ui;
+    const ui = &r.panel;
     const prepass = passIndex(h, "ssao_depth");
     const ao = passIndex(h, "ssao");
     const blur = passIndex(h, "ssao_blur");
 
     r.showPass("ssao_depth");
     try std.testing.expect(ui.pass_box[prepass][2] > 0);
-    try std.testing.expectEqualStrings("", noteOf(prepass));
+    try std.testing.expectEqualStrings("", noteOf(r, prepass));
     r.click(ui.pass_box[prepass]);
     try std.testing.expect(!h.parsed.graph.passes[prepass].enabled);
     try std.testing.expect(h.isEnabled(prepass));
-    try std.testing.expectEqualStrings("used by: ssao, ssao_blur", noteOf(prepass));
+    try std.testing.expectEqualStrings("used by: ssao, ssao_blur", noteOf(r, prepass));
 
     r.showPass("ssao");
     r.click(ui.pass_box[ao]);
-    try std.testing.expectEqualStrings("used by: ssao_blur", noteOf(prepass));
+    try std.testing.expectEqualStrings("used by: ssao_blur", noteOf(r, prepass));
     try std.testing.expect(h.isEnabled(prepass));
 
     r.showPass("ssao_blur");
     r.click(ui.pass_box[blur]);
     r.showPass("ssao_depth");
     try std.testing.expect(!h.isEnabled(prepass));
-    try std.testing.expectEqualStrings("", noteOf(prepass));
+    try std.testing.expectEqualStrings("", noteOf(r, prepass));
 
     try q.addToGraph(h, .dof);
     try q.setStage(h, .{ .s = .dof, .on = true });
     r.showPass("ssao_depth");
     try std.testing.expect(h.isEnabled(prepass));
-    try std.testing.expectEqualStrings("used by: dof", noteOf(prepass));
+    try std.testing.expectEqualStrings("used by: dof", noteOf(r, prepass));
     r.click(ui.pass_box[prepass]);
     try std.testing.expect(h.isEnabled(prepass));
     try q.setStage(h, .{ .s = .dof, .on = false });
@@ -437,8 +440,8 @@ fn passIndex(h: *rg.host.Host, name: []const u8) usize {
     unreachable;
 }
 
-fn noteOf(pass: usize) []const u8 {
-    return std.mem.sliceTo(&graph_panel.ui.pass_note[pass], 0);
+fn noteOf(r: *const Rig, pass: usize) []const u8 {
+    return std.mem.sliceTo(&r.panel.pass_note[pass], 0);
 }
 
 const File = struct {
@@ -499,9 +502,9 @@ test "editor: Save graph writes the sample count and the switches changed at run
         if (std.mem.eql(u8, t.name, "hdr")) break i;
     } else return error.NoTarget;
     try std.testing.expectEqual(@as(u8, 4), h.parsed.graph.targets[hdr].samples);
-    try std.testing.expect(graph_panel.setTargetSamples(h, hdr, 2));
+    try std.testing.expect(r.panel.setTargetSamples(h, hdr, 2));
     for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) try std.testing.expect(graph_panel.setPassEnabled(.{ .h = h, .pass = i, .on = false }));
+        if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) try std.testing.expect(GraphPanel.setPassEnabled(.{ .h = h, .pass = i, .on = false }));
     }
     try h.save();
 

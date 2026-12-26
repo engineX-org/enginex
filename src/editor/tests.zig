@@ -2,7 +2,7 @@
 //! do and assert on the saved scene text and the world. Names start with "editor:".
 const anim = @import("../anim/anim.zig");
 const audio = @import("../audio.zig");
-const console = @import("console.zig");
+const Console = @import("console.zig").Console;
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const log = @import("../log.zig");
@@ -381,6 +381,7 @@ const Game = struct {
 
 const Fixture = struct {
     scratch: *Scratch,
+    con: *Console,
     game: *Game,
     doc: Doc,
     dir: []const u8,
@@ -405,11 +406,15 @@ const Fixture = struct {
         scratch.* = try Scratch.init();
         errdefer scratch.deinit();
         if (o.disk) for (prefab_files) |pf| try scratch.write(pf.path, pf.bytes);
+        const con = try alloc.create(Console);
+        errdefer alloc.destroy(con);
+        con.* = .{};
         const game = try Game.create(.{ .gpa = alloc, .kind = o.kind, .disk = if (o.disk) scratch.path() else null });
         return .{
             .scratch = scratch,
+            .con = con,
             .game = game,
-            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = scratch.path() }),
+            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = scratch.path(), .console = con }),
             .dir = scratch.path(),
         };
     }
@@ -417,6 +422,7 @@ const Fixture = struct {
     fn deinit(f: *Fixture) void {
         f.doc.deinit();
         f.game.deinit();
+        alloc.destroy(f.con);
         f.scratch.deinit();
         alloc.destroy(f.scratch);
     }
@@ -1417,7 +1423,7 @@ test "editor: a Sprite2D has its fields in the inspector and the context preview
     try std.testing.expect(std.mem.find(u8, text, ".Sprite2D = .{ .texture = \"test/sheet.png\", .region = .{ 16, 0, 16, 16 }, .flip_x = true }") != null);
 
     gfx.registerTexture("test/sheet.png", .{ .w = 64, .h = 32 });
-    const cx = try context_mod.Context.create(alloc, host_mod.Host.from(Game, f.game), .{ .bytes = text, .hide = "scenes/none.scene", .path = "scenes/t.scene" });
+    const cx = try context_mod.Context.create(alloc, host_mod.Host.from(Game, f.game), .{ .bytes = text, .hide = "scenes/none.scene", .path = "scenes/t.scene", .console = f.con });
     defer cx.destroy(host_mod.Host.from(Game, f.game));
     var cv: gfx.Canvas = .{};
     defer {
@@ -1625,7 +1631,7 @@ test "editor: finding a file's scenes ends when scenes name each other" {
     try std.testing.expectEqualStrings("scenes/nest_cyc_a.scene", f.doc.contextCandidates(f.doc.active_tab)[0]);
     try std.testing.expectEqualStrings("scenes/nest_cyc_b.scene (via scenes/nest_cyc_a.scene)", f.doc.contextLabel(f.doc.active_tab, 1, &lb));
     var said = false;
-    for (0..console.len()) |i| said = said or std.mem.find(u8, console.at(i).slice(), "prefab cycle") != null;
+    for (0..f.con.len()) |i| said = said or std.mem.find(u8, f.con.at(i).slice(), "prefab cycle") != null;
     try std.testing.expect(said);
 }
 

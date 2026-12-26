@@ -39,6 +39,8 @@ pub const Request = struct {
     hide: []const u8,
     /// Where `bytes` comes from (for messages).
     path: []const u8,
+    /// Where a context scene that does not load is reported.
+    console: *console.Console,
 };
 
 /// How a context is drawn: `tint` is multiplied into every colour of the canvas, `alpha` is how much
@@ -85,7 +87,7 @@ pub const Context = struct {
         defer gpa.free(z);
         var diag: scene.Diag = .{};
         c.loaded = scene.loadBytes(&c.world, &c.prefabs, req.path, z, .{ .diag = &diag }) catch |err| {
-            console.err("the context scene {s} does not load: {s}", .{ req.path, diag.message() });
+            req.console.err("the context scene {s} does not load: {s}", .{ req.path, diag.message() });
             return err;
         };
         errdefer c.loaded.deinit();

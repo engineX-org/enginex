@@ -19,7 +19,7 @@ const cam3 = @import("cam3.zig");
 const doc_mod = @import("doc.zig");
 const focus = @import("focus.zig");
 const gfx = @import("../gfx.zig");
-const graph_panel = @import("graph_panel.zig");
+const GraphPanel = @import("GraphPanel.zig");
 const ig = @import("ig.zig");
 const navigation = @import("navigation.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
@@ -107,22 +107,22 @@ pub const Session = struct {
     }
 
     /// The Render Graph panel floats over the editor (so it can be photographed) until `hideGraphPanel`.
-    pub fn hideGraphPanel(_: Session) void {
-        graph_panel.script_hidden = true;
-        graph_panel.ui.scripted = false;
+    pub fn hideGraphPanel(s: Session) void {
+        s.ed.graph_panel.script_hidden = true;
+        s.ed.graph_panel.scripted = false;
     }
 
     /// Switches a pass of the render graph on or off, as its checkbox in the panel does.
     pub fn setGraphPassEnabled(_: Session, o: struct { name: []const u8, on: bool }) void {
         const h = gfx.graphHost() orelse return;
         for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, o.name)) {
-            _ = graph_panel.setPassEnabled(.{ .h = h, .pass = i, .on = o.on });
+            _ = GraphPanel.setPassEnabled(.{ .h = h, .pass = i, .on = o.on });
         };
     }
 
     /// Where the panel drew the target preview last frame, in window pixels (x, y, w, h), or null.
-    pub fn graphPreviewRect(_: Session) ?[4]f32 {
-        const r = graph_panel.ui.preview;
+    pub fn graphPreviewRect(s: Session) ?[4]f32 {
+        const r = s.ed.graph_panel.preview;
         return if (r[2] > 0 and r[3] > 0) r else null;
     }
 
@@ -130,14 +130,14 @@ pub const Session = struct {
     pub fn sceneViewRect(s: Session) ?[4]f32 {
         const p = s.ed.scene;
         if (!p.visible) return null;
-        const k = ig.dpi();
+        const k = s.ed.dpi();
         return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
     }
 
     pub fn gameViewRect(s: Session) ?[4]f32 {
         const p = s.ed.game;
         if (!p.visible) return null;
-        const k = ig.dpi();
+        const k = s.ed.dpi();
         return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
     }
 
@@ -184,13 +184,13 @@ pub const Session = struct {
         s.ed.reset_layout = true;
     }
 
-    pub fn selectGraphTarget(_: Session, name: []const u8) void {
-        graph_panel.selectTarget(name);
+    pub fn selectGraphTarget(s: Session, name: []const u8) void {
+        s.ed.graph_panel.selectTarget(name);
     }
 
-    pub fn selectGraphPass(_: Session, name: []const u8) void {
+    pub fn selectGraphPass(s: Session, name: []const u8) void {
         const h = gfx.graphHost() orelse return;
-        graph_panel.selectPass(h, name);
+        s.ed.graph_panel.selectPass(h, name);
     }
 
     /// Sets a parameter of a material of the render graph, as the panel's slider would.

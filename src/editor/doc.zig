@@ -98,6 +98,8 @@ pub const Options = struct {
     source_dir: []const u8,
     /// Components (by name) a new empty entity starts with, when the game registered them.
     new_entity_components: []const []const u8 = &.{"Transform2D"},
+    /// Where the document says why a command failed and what it saved. It must outlive the document.
+    console: *console.Console,
 };
 
 pub const Bytes = []align(16) u8;
@@ -398,8 +400,8 @@ pub const Doc = struct {
         var diag: scene.Diag = .{};
         const r = d.refs();
         scene.save(d.world(), r.prefabs, &out.writer, .{ .diag = &diag }) catch |err| {
-            console.err("cannot write the scene: {s}", .{@errorName(err)});
-            console.lines(.err, diag.message());
+            d.opts.console.err("cannot write the scene: {s}", .{@errorName(err)});
+            d.opts.console.lines(.err, diag.message());
             return error.SceneError;
         };
         return out.toOwnedSlice() catch error.OutOfMemory;
@@ -580,7 +582,7 @@ pub const Doc = struct {
         const t0 = sokol_time.now();
         const refresh = d.files_changed;
         const prefabs = d.refs().prefabs;
-        if (refresh) prefabs.refresh() catch |err| console.err("cannot refresh the prefabs: {s}", .{@errorName(err)});
+        if (refresh) prefabs.refresh() catch |err| d.opts.console.err("cannot refresh the prefabs: {s}", .{@errorName(err)});
         d.host.reload(d.host.ctx, bytes);
         d.reloads +%= 1;
         d.revision +%= 1;
@@ -589,7 +591,7 @@ pub const Doc = struct {
             d.files_changed = false;
         }
         d.last_reload_ms = sokol_time.ms(sokol_time.since(t0));
-        console.info("scene rebuilt in {d:.1} ms", .{d.last_reload_ms});
+        d.opts.console.info("scene rebuilt in {d:.1} ms", .{d.last_reload_ms});
     }
 
     /// Rebuilds the game's scene from the scene as it is now: derived state follows the edits.
@@ -616,12 +618,12 @@ pub const Doc = struct {
         if (parent) |ps| _ = d.entity(ps) orelse return error.NoSuchEntity;
         if (d.isPrefabTab()) {
             if (sid == prefab_root_id) {
-                console.warn("the root of a prefab file has no parent", .{});
+                d.opts.console.warn("the root of a prefab file has no parent", .{});
                 return error.PrefabRoot;
             }
             if (parent == null) parent = prefab_root_id;
             if (!d.isOwnNode(d.entity(parent.?).?)) {
-                console.warn("#{d} comes from a nested prefab: a node cannot be moved under it, because the file could not say where it went", .{parent.?});
+                d.opts.console.warn("#{d} comes from a nested prefab: a node cannot be moved under it, because the file could not say where it went", .{parent.?});
                 return error.NotSavable;
             }
         }
@@ -648,7 +650,7 @@ pub const Doc = struct {
         const own = three or w.has(transform.Transform2D, e);
         const same = if (par) |p| (if (three) w.has(transform.Transform3D, p) else w.has(transform.Transform2D, p)) else true;
         if (!own or !same) {
-            console.warn("#{d} and its new parent need the same kind of transform (Transform2D or Transform3D)", .{d.sidOf(e) orelse 0});
+            d.opts.console.warn("#{d} and its new parent need the same kind of transform (Transform2D or Transform3D)", .{d.sidOf(e) orelse 0});
             return error.NoTransform;
         }
         if (par) |p| if (transform.isDescendantOf(w, p, e)) return error.Cycle;
@@ -665,7 +667,7 @@ pub const Doc = struct {
             error.Cycle => return error.Cycle,
             error.Dead => return error.NoSuchEntity,
             error.NoTransform => {
-                console.warn("#{d} and its new parent need the same kind of transform (Transform2D or Transform3D)", .{d.sidOf(ent) orelse 0});
+                d.opts.console.warn("#{d} and its new parent need the same kind of transform (Transform2D or Transform3D)", .{d.sidOf(ent) orelse 0});
                 return error.NoTransform;
             },
         };
@@ -689,7 +691,7 @@ pub const Doc = struct {
             if (d.entity(s) != null) sid = s;
         }
         if (!d.isOwnNode(d.entity(sid).?)) {
-            console.warn("#{d} comes from a nested prefab: select a node of this file to add under", .{sid});
+            d.opts.console.warn("#{d} comes from a nested prefab: select a node of this file to add under", .{sid});
             return error.NotSavable;
         }
         return sid;
@@ -698,7 +700,7 @@ pub const Doc = struct {
     /// Whether the file of the active prefab tab can hold nodes of its own at all.
     fn tabAddable(d: *Doc) Error!void {
         if (d.reg.indexOf(transform.ChildOf) == null) {
-            console.err("this game does not register ChildOf, so a prefab file has only its root", .{});
+            d.opts.console.err("this game does not register ChildOf, so a prefab file has only its root", .{});
             return error.NoHierarchy;
         }
         const root = d.entity(prefab_root_id) orelse return error.NoSuchEntity;
@@ -706,7 +708,7 @@ pub const Doc = struct {
         var diag: scene.Diag = .{};
         const t = d.refs().prefabs.get(link.path, &diag) catch return error.SceneError;
         if (!t.tree and t.nodes.len > 1) {
-            console.err("{s} is a variant of a prefab that has children: add nodes to the base prefab", .{link.path});
+            d.opts.console.err("{s} is a variant of a prefab that has children: add nodes to the base prefab", .{link.path});
             return error.NotSavable;
         }
     }
@@ -795,7 +797,7 @@ pub const Doc = struct {
                 rf.loaded.next_id += 1;
                 var diag: scene.Diag = .{};
                 const e = scene.instantiate(dd.world(), rf.prefabs, c.path, .{ .id = sid, .next_id = &rf.loaded.next_id, .diag = &diag }) catch {
-                    console.lines(.err, diag.message());
+                    dd.opts.console.lines(.err, diag.message());
                     return error.SceneError;
                 };
                 if (c.at) |p| dd.writePos(e, p);
@@ -816,9 +818,9 @@ pub const Doc = struct {
             for (t.nodes) |n| {
                 for (n.sources) |sp| bad = bad or std.mem.eql(u8, sp, me);
             }
-        } else |err| console.err("{s}: cannot check it for a cycle: {s}", .{ path, @errorName(err) });
+        } else |err| d.opts.console.err("{s}: cannot check it for a cycle: {s}", .{ path, @errorName(err) });
         if (bad) {
-            console.err("{s} contains {s}, so {s} cannot hold an instance of it", .{ path, me, me });
+            d.opts.console.err("{s} contains {s}, so {s} cannot hold an instance of it", .{ path, me, me });
             return error.NotSavable;
         }
     }
@@ -914,11 +916,11 @@ pub const Doc = struct {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         const tab = d.isPrefabTab();
         if (tab and sid == prefab_root_id) {
-            console.warn("the root of a prefab file cannot be deleted: close the tab instead", .{});
+            d.opts.console.warn("the root of a prefab file cannot be deleted: close the tab instead", .{});
             return error.PrefabRoot;
         }
         if (!tab and d.world().has(scene.PrefabChild, e)) {
-            console.warn("entity {d} is a node of a prefab tree; delete the whole instance or change the prefab", .{sid});
+            d.opts.console.warn("entity {d} is a node of a prefab tree; delete the whole instance or change the prefab", .{sid});
             return error.IsTreeChild;
         }
         _ = try d.structural("Delete entity", sid, struct {
@@ -946,12 +948,12 @@ pub const Doc = struct {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         if (d.isPrefabTab()) {
             if (sid == prefab_root_id) {
-                console.warn("the root of a prefab file cannot be duplicated", .{});
+                d.opts.console.warn("the root of a prefab file cannot be duplicated", .{});
                 return error.PrefabRoot;
             }
             try d.tabAddable();
             if (!d.isOwnNode(e) or (d.world().has(scene.PrefabChild, e) and !d.isPlainNode(e))) {
-                console.warn("#{d} comes from a nested prefab and cannot be copied inside this file", .{sid});
+                d.opts.console.warn("#{d} comes from a nested prefab and cannot be copied inside this file", .{sid});
                 return error.NotSavable;
             }
         } else if (d.world().has(scene.PrefabChild, e)) return error.IsTreeChild;
@@ -987,7 +989,7 @@ pub const Doc = struct {
         if (w.get(scene.PrefabLink, old)) |link| {
             var diag: scene.Diag = .{};
             new_root = scene.instantiate(w, rf.prefabs, link.path, .{ .id = new_sid, .next_id = &rf.loaded.next_id, .diag = &diag }) catch {
-                console.lines(.err, diag.message());
+                d.opts.console.lines(.err, diag.message());
                 return error.SceneError;
             };
             try pairs.append(d.gpa, .{ .old = old, .new = new_root });
@@ -1270,7 +1272,7 @@ pub const Doc = struct {
             if (text_to_write) |text| {
                 fileio.makeParentDirs(full);
                 if (!fileio.writeFile(full, text)) {
-                    console.err("cannot write {s}", .{full});
+                    d.opts.console.err("cannot write {s}", .{full});
                     return error.SaveFailed;
                 }
             } else _ = std.c.unlink(full.ptr);
@@ -1286,8 +1288,8 @@ pub const Doc = struct {
             for (o.skipped, 0..) |s, i| w.print("{s} skipped {s} ({s})", .{ if (i == 0 and o.files.len == 0) "" else ",", s.path, s.why }) catch break :fill;
         }
         d.file_report_len = w.buffered().len;
-        console.info("{s}", .{d.fileReport()});
-        for (o.skipped) |s| console.warn("{s}: left {s} as it is: {s}", .{ o.label, s.path, s.why });
+        d.opts.console.info("{s}", .{d.fileReport()});
+        for (o.skipped) |s| d.opts.console.warn("{s}: left {s} as it is: {s}", .{ o.label, s.path, s.why });
     }
 
     /// Puts files a step could not read into `fileReport` and the Console, for a step that wrote no
@@ -1323,7 +1325,7 @@ pub const Doc = struct {
                 const text = tab.text orelse continue;
                 if (!std.mem.eql(u8, tab.path, t.path)) continue;
                 if (!std.mem.eql(u8, text, have)) {
-                    console.warn("{s} changed in its tab since: the tab keeps its text", .{t.path});
+                    d.opts.console.warn("{s} changed in its tab since: the tab keeps its text", .{t.path});
                     continue;
                 }
                 tab.text = try d.gpa.dupe(u8, want);
@@ -1394,7 +1396,7 @@ pub const Doc = struct {
             } else f.new_text = try d.gpa.dupe(u8, e.text orelse return error.NoSuchData);
         }
         d.writeFiles(.{ .files = cmd.files, .backwards = false }) catch |err| {
-            d.writeFiles(.{ .files = cmd.files, .backwards = true }) catch |undo_err| console.err("cannot restore the files: {s}", .{@errorName(undo_err)});
+            d.writeFiles(.{ .files = cmd.files, .backwards = true }) catch |undo_err| d.opts.console.err("cannot restore the files: {s}", .{@errorName(undo_err)});
             return err;
         };
         try d.pushUndo(.{ .label = try pool.dupe(u8, label), .data = .{ .files = cmd } });
@@ -1530,7 +1532,7 @@ pub const Doc = struct {
     /// asset folder): what the asset picker lists.
     pub fn listDataFiles(d: *Doc, out: *std.ArrayList([]u8)) void {
         for (d.dataSets()) |ds| {
-            fileio.listFiles(d.gpa, d.dataRoot(ds), ds.ext, out) catch |err| console.err("cannot list the {s} files: {s}", .{ ds.ext, @errorName(err) });
+            fileio.listFiles(d.gpa, d.dataRoot(ds), ds.ext, out) catch |err| d.opts.console.err("cannot list the {s} files: {s}", .{ ds.ext, @errorName(err) });
         }
     }
 
@@ -1548,7 +1550,7 @@ pub const Doc = struct {
         if (set >= sets.len) return error.NoSuchData;
         var diag: scene.Diag = .{};
         return sets[set].get(path, &diag) catch {
-            console.lines(.err, diag.message());
+            d.opts.console.lines(.err, diag.message());
             return error.NoSuchData;
         };
     }
@@ -1684,11 +1686,11 @@ pub const Doc = struct {
         const full = try d.dataPath(&buf, set, path);
         fileio.makeParentDirs(full);
         if (!fileio.writeFile(full, out.written())) {
-            console.err("cannot write {s}", .{full});
+            d.opts.console.err("cannot write {s}", .{full});
             return error.SaveFailed;
         }
         d.dataSets()[set].setDirty(.{ .path = path, .dirty = false });
-        console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
+        d.opts.console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
         if (comptime profile.has3d) {
             if (set == d.bonemap_set) _ = clip_library.reloadChanged();
         }
@@ -1717,7 +1719,7 @@ pub const Doc = struct {
         try d.closeEdit();
         var diag: scene.Diag = .{};
         d.dataSets()[set].reload(path, &diag) catch {
-            console.lines(.err, diag.message());
+            d.opts.console.lines(.err, diag.message());
             return error.NoSuchData;
         };
         if (d.host.dataChanged) |f| {
@@ -1815,7 +1817,7 @@ pub const Doc = struct {
             }
         }
         const bytes = d.refs().prefabs.source.read(d.gpa, path) orelse {
-            console.err("{s}: file not found", .{path});
+            d.opts.console.err("{s}: file not found", .{path});
             return error.NoSuchTab;
         };
         defer d.gpa.free(bytes);
@@ -1823,7 +1825,7 @@ pub const Doc = struct {
             .scene => .scene,
             .prefab => .prefab,
             .invalid => {
-                console.err("{s}: not a scene or prefab file", .{path});
+                d.opts.console.err("{s}: not a scene or prefab file", .{path});
                 return error.NoSuchTab;
             },
         };
@@ -1881,7 +1883,7 @@ pub const Doc = struct {
             d.mem_file = false;
         }
         if (next.mem_file) |mb| {
-            d.overlay(next.path, mb) catch |err| console.err("cannot keep the unsaved text of {s}: {s}", .{ next.path, @errorName(err) });
+            d.overlay(next.path, mb) catch |err| d.opts.console.err("cannot keep the unsaved text of {s}: {s}", .{ next.path, @errorName(err) });
             d.gpa.free(mb);
             next.mem_file = null;
             d.mem_file = true;
@@ -1913,7 +1915,7 @@ pub const Doc = struct {
             for (files.items) |f| d.gpa.free(f);
             files.deinit(d.gpa);
         }
-        fileio.listFiles(d.gpa, d.opts.source_dir, ".scene", &files) catch |err| console.err("cannot list the scenes: {s}", .{@errorName(err)});
+        fileio.listFiles(d.gpa, d.opts.source_dir, ".scene", &files) catch |err| d.opts.console.err("cannot list the scenes: {s}", .{@errorName(err)});
         const main = d.tabPath(0);
         var order: std.ArrayList([]const u8) = .empty;
         order.append(a, main) catch return out;
@@ -2058,12 +2060,12 @@ pub const Doc = struct {
         d.dropContext();
         const path: []const u8 = (if (d.context_on) d.tabContext() else null) orelse return;
         const bytes = d.refs().prefabs.source.read(d.gpa, path) orelse {
-            console.warn("{s}: context scene not found", .{path});
+            d.opts.console.warn("{s}: context scene not found", .{path});
             return;
         };
         defer d.gpa.free(bytes);
-        d.context = context_mod.Context.create(d.gpa, d.host, .{ .bytes = bytes, .hide = d.activePath(), .path = path }) catch |err| {
-            console.warn("{s}: no context preview ({s})", .{ path, @errorName(err) });
+        d.context = context_mod.Context.create(d.gpa, d.host, .{ .bytes = bytes, .hide = d.activePath(), .path = path, .console = d.opts.console }) catch |err| {
+            d.opts.console.warn("{s}: no context preview ({s})", .{ path, @errorName(err) });
             return;
         };
     }
@@ -2098,7 +2100,7 @@ pub const Doc = struct {
         else
             scene.applyToPrefab(d.world(), d.refs().prefabs, o.root, &out.writer, .{ .diag = &diag });
         written catch |err| {
-            console.lines(.err, diag.message());
+            d.opts.console.lines(.err, diag.message());
             return switch (err) {
                 error.StalePrefab => error.StalePrefab,
                 error.OutOfMemory => error.OutOfMemory,
@@ -2110,11 +2112,11 @@ pub const Doc = struct {
         const full = try d.sourcePath(&buf, link.path);
         fileio.makeParentDirs(full);
         if (!fileio.writeFile(full, out.written())) {
-            console.err("cannot write {s}", .{full});
+            d.opts.console.err("cannot write {s}", .{full});
             return error.SaveFailed;
         }
         d.files_changed = true;
-        console.info("saved prefab {s} ({d} bytes)", .{ full, out.written().len });
+        d.opts.console.info("saved prefab {s} ({d} bytes)", .{ full, out.written().len });
         return out.toOwnedSlice() catch error.OutOfMemory;
     }
 
@@ -2137,7 +2139,7 @@ pub const Doc = struct {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         const link = d.world().get(scene.PrefabLink, e) orelse return error.NotAnInstance;
         if (d.refs().prefabs.isStale(link.path)) {
-            console.err("{s} changed on disk after the scene loaded it; reload the scene before reverting", .{link.path});
+            d.opts.console.err("{s} changed on disk after the scene loaded it; reload the scene before reverting", .{link.path});
             return error.StalePrefab;
         }
         _ = try d.structural("Revert to scene file", sid, struct {
@@ -2366,11 +2368,11 @@ pub const Doc = struct {
         const path = try d.sourcePath(&buf, d.activePath());
         fileio.makeParentDirs(path);
         if (!fileio.writeFile(path, bytes)) {
-            console.err("cannot write {s}", .{path});
+            d.opts.console.err("cannot write {s}", .{path});
             return error.SaveFailed;
         }
         d.dirty = false;
-        console.info("saved {s} ({d} bytes)", .{ path, bytes.len });
+        d.opts.console.info("saved {s} ({d} bytes)", .{ path, bytes.len });
     }
 
     // ------------------------------------------------------------------ new scene, save as
@@ -2418,10 +2420,10 @@ pub const Doc = struct {
         const full = try d.sourcePath(&buf, path);
         fileio.makeParentDirs(full);
         if (!fileio.writeFile(full, bytes)) {
-            console.err("cannot write {s}", .{full});
+            d.opts.console.err("cannot write {s}", .{full});
             return error.SaveFailed;
         }
-        console.info("saved {s} ({d} bytes)", .{ full, bytes.len });
+        d.opts.console.info("saved {s} ({d} bytes)", .{ full, bytes.len });
     }
 
     /// Serves `bytes` as the file `path` to the game's prefab cache from now on (the file was just
@@ -2565,7 +2567,7 @@ pub const Doc = struct {
             }
         }
         if (chk.bad) {
-            console.err("saving #{d} as a scene: an entity points across the selection's edge", .{sid});
+            d.opts.console.err("saving #{d} as a scene: an entity points across the selection's edge", .{sid});
             return error.ReferencesOutside;
         }
 
@@ -2578,7 +2580,7 @@ pub const Doc = struct {
         defer scratch.deinit();
         var diag: scene.Diag = .{};
         var loaded = scene.loadBytes(&scratch, rf.prefabs, "selection", full_z, .{ .diag = &diag }) catch {
-            console.lines(.err, diag.message());
+            d.opts.console.lines(.err, diag.message());
             return error.SceneError;
         };
         defer loaded.deinit();
@@ -2611,7 +2613,7 @@ pub const Doc = struct {
         var out: std.Io.Writer.Allocating = .init(d.gpa);
         defer out.deinit();
         scene.save(&scratch, rf.prefabs, &out.writer, .{ .diag = &diag }) catch {
-            console.lines(.err, diag.message());
+            d.opts.console.lines(.err, diag.message());
             return error.SceneError;
         };
         try d.writeSceneFile(path, out.written());
@@ -2622,7 +2624,7 @@ pub const Doc = struct {
         for (set.items) |x| if (w.isAlive(x)) w.destroy(x);
         var inst_diag: scene.Diag = .{};
         const inst = scene.instantiate(w, rf.prefabs, path, .{ .id = sid, .next_id = &rf.loaded.next_id, .diag = &inst_diag }) catch {
-            console.lines(.err, inst_diag.message());
+            d.opts.console.lines(.err, inst_diag.message());
             return error.SceneError;
         };
         // What pointed at the old root (the button that names the lamp) points at the instance.

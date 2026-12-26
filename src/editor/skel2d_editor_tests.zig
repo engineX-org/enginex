@@ -11,10 +11,11 @@ const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
 const transform = @import("../transform.zig");
 const c = ig.c;
+const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
 const host_mod = @import("host.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
-const skel2d_editor = @import("skel2d_editor.zig");
+const Skel2dEditor = @import("Skel2dEditor.zig");
 
 const alloc = std.testing.allocator;
 const expect = std.testing.expect;
@@ -121,6 +122,8 @@ const Fx = struct {
     game: *Game,
     doc: Doc,
     ctx: *c.ImGuiContext,
+    con: Console,
+    panel: Skel2dEditor,
 
     fn open(o: struct { dir: []const u8, scene_text: []const u8, select: u32 }) !*Fx {
         return openIn(.{ .dir = o.dir, .scene_text = o.scene_text, .select = o.select, .game_dir = o.dir, .root = .source });
@@ -136,8 +139,9 @@ const Fx = struct {
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
         try r.game.load(o.scene_text);
-        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir });
-        ig.dpi_override = 1;
+        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir, .console = &r.con });
+        r.con = .{};
+        r.panel = .{ .console = &r.con };
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -146,7 +150,6 @@ const Fx = struct {
         io.*.DeltaTime = 1.0 / 60.0;
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         io.*.ConfigMacOSXBehaviors = false;
-        skel2d_editor.reset();
         r.doc.select(o.select);
         for (0..3) |_| r.frame();
         return r;
@@ -154,7 +157,6 @@ const Fx = struct {
 
     fn close(r: *Fx) void {
         c.igDestroyContext(r.ctx);
-        ig.dpi_override = null;
         r.doc.deinit();
         r.game.loaded.deinit();
         r.game.world.deinit();
@@ -167,7 +169,7 @@ const Fx = struct {
         c.igNewFrame();
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(1500, 1000), 0);
-        if (c.igBegin("Skeleton 2D", null, c.ImGuiWindowFlags_NoSavedSettings)) skel2d_editor.body(&r.doc);
+        if (c.igBegin("Skeleton 2D", null, c.ImGuiWindowFlags_NoSavedSettings)) r.panel.body(&r.doc);
         c.igEnd();
         c.igEndFrame();
     }
@@ -177,15 +179,15 @@ const Fx = struct {
         r.frame();
     }
 
-    fn rectOf(key: []const u8) ![4]f32 {
-        return skel2d_editor.rect(key) orelse {
+    fn rectOf(r: *const @This(), key: []const u8) ![4]f32 {
+        return r.panel.rect(key) orelse {
             log.err("the panel drew no widget called '{s}'\n", .{key});
             return error.TestUnexpectedResult;
         };
     }
 
     fn click(r: *Fx, key: []const u8) !void {
-        const q = try rectOf(key);
+        const q = try r.rectOf(key);
         c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
         r.settle();
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
@@ -225,14 +227,14 @@ const Fx = struct {
     }
 
     fn stroke(r: *Fx, from: Vec2, via: []const Vec2) !void {
-        try expect(skel2d_editor.mouseDown(.{ .doc = &r.doc, .world = from, .zoom = 1, .more = false }));
-        for (via) |p| skel2d_editor.mouseDrag(&r.doc, p, 1);
-        skel2d_editor.mouseUp(&r.doc);
+        try expect(r.panel.mouseDown(.{ .doc = &r.doc, .world = from, .zoom = 1, .more = false }));
+        for (via) |p| r.panel.mouseDrag(&r.doc, p, 1);
+        r.panel.mouseUp(&r.doc);
         r.settle();
     }
 
     fn edit(r: *Fx) !Edit {
-        return Edit.open(&r.doc, skel2d_editor.openPath());
+        return Edit.open(&r.doc, r.panel.openPath());
     }
 
     fn text(r: *Fx) ![]u8 {
@@ -275,17 +277,17 @@ test "skel2d editor: a two-bone rig built in the panel on a mesh from nothing sa
     try s.write("r/arm.clips2d", arm_clips);
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = arm_scene, .select = 1 });
     defer r.close();
-    defer skel2d_editor.reset();
+    defer r.panel.reset();
 
     try r.click("create");
-    try expectEqualStrings(built_path, skel2d_editor.openPath());
-    try expectEqual(@as(usize, 1), skel2d_editor.ui.shown.bones);
+    try expectEqualStrings(built_path, r.panel.openPath());
+    try expectEqual(@as(usize, 1), r.panel.shown.bones);
 
     try r.click("bone:0");
     try r.typeIn("bone_name", "upper");
     try r.typeIn("bone_tx", "10");
     try r.click("add_bone");
-    try expectEqual(@as(?usize, 1), skel2d_editor.ui.bone);
+    try expectEqual(@as(?usize, 1), r.panel.bone);
     try r.typeIn("bone_name", "lower");
     try r.typeIn("bone_tx", "10");
 
@@ -297,7 +299,7 @@ test "skel2d editor: a two-bone rig built in the panel on a mesh from nothing sa
     try r.typeIn("part_cols", "1");
     try r.typeIn("part_rows", "1");
     try r.click("add_part");
-    try expectEqual(@as(usize, 4), skel2d_editor.ui.shown.vertices);
+    try expectEqual(@as(usize, 4), r.panel.shown.vertices);
 
     const rig = try (try r.edit()).value();
     try r.click("bind_part");
@@ -310,16 +312,16 @@ test "skel2d editor: a two-bone rig built in the panel on a mesh from nothing sa
     try expectWeights(rig.parts[0].vertices[3], &.{ 1, 0 }, &.{ near_w, 1 - near_w });
 
     try r.click("tool:vertices");
-    try expect(skel2d_editor.mouseDown(.{ .doc = &r.doc, .world = .{ .x = 5, .y = 0.5 }, .zoom = 1, .more = false }));
-    skel2d_editor.mouseUp(&r.doc);
+    try expect(r.panel.mouseDown(.{ .doc = &r.doc, .world = .{ .x = 5, .y = 0.5 }, .zoom = 1, .more = false }));
+    r.panel.mouseUp(&r.doc);
     r.settle();
-    try expectEqual(@as(usize, 1), skel2d_editor.pickedVertices().len);
-    try expectEqual(@as(u32, 0), skel2d_editor.pickedVertices()[0].vertex);
+    try expectEqual(@as(usize, 1), r.panel.pickedVertices().len);
+    try expectEqual(@as(u32, 0), r.panel.pickedVertices()[0].vertex);
     try r.pick("va:0", "lower");
     try r.typeIn("vw:0:1", "0.5");
     try expectWeights(rig.parts[0].vertices[0], &.{ 0, 1 }, &.{ 0.5, 0.5 });
 
-    try expect(!skel2d_editor.ui.shown.problem);
+    try expect(!r.panel.shown.problem);
     try expect((try r.edit()).dirty());
     const reloads = r.doc.reloads;
     try r.click("save");
@@ -348,19 +350,19 @@ test "skel2d editor: a two-bone rig built in the panel on a mesh from nothing sa
     try near(near_w * 6 + (1 - near_w) * 15, d.vertices[3].pos.x);
     try near(near_w * 5 + (1 - near_w) * 4, d.vertices[3].pos.y);
 
-    skel2d_editor.setPreview("bend", 0.5);
+    r.panel.setPreview("bend", 0.5);
     r.settle();
-    try expect(skel2d_editor.ui.shown.previewing);
-    try near(1, skel2d_editor.ui.shown.duration);
-    const lower = skel2d_editor.boneWorld(&r.doc, 1).?;
+    try expect(r.panel.shown.previewing);
+    try near(1, r.panel.shown.duration);
+    const lower = r.panel.boneWorld(&r.doc, 1).?;
     try near(10, lower[0].x);
     try near(0, lower[0].y);
     try near(10, lower[1].x);
     try near(10, lower[1].y);
-    const moved = skel2d_editor.vertexWorld(&r.doc, 0, 1).?;
+    const moved = r.panel.vertexWorld(&r.doc, 0, 1).?;
     try near(10, moved.x);
     try near(5, moved.y);
-    try expect(!skel2d_editor.wantsMouse(&r.doc));
+    try expect(!r.panel.wantsMouse(&r.doc));
 }
 
 const strip_path = "r/strip.skel2d";
@@ -393,7 +395,7 @@ test "skel2d editor: a brush stroke changes the weights inside the brush only, a
     try s.write(strip_path, one_bone);
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = strip_scene, .select = 1 });
     defer r.close();
-    defer skel2d_editor.reset();
+    defer r.panel.reset();
     const e = try makeStrip(r);
     const rig = try e.value();
     r.settle();
@@ -402,7 +404,7 @@ test "skel2d editor: a brush stroke changes the weights inside the brush only, a
     try r.click("bone:1");
     try r.typeIn("brush_radius", "6");
     try r.typeIn("brush_strength", "0.5");
-    try expect(skel2d_editor.wantsMouse(&r.doc));
+    try expect(r.panel.wantsMouse(&r.doc));
 
     var before: std.ArrayList(Influences) = .empty;
     defer before.deinit(alloc);
@@ -478,7 +480,7 @@ test "skel2d editor: every kind of edit is one undo step, and undoes and redoes 
     try s.write(strip_path, one_bone);
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = strip_scene, .select = 1 });
     defer r.close();
-    defer skel2d_editor.reset();
+    defer r.panel.reset();
     const e = try r.edit();
     const d = &r.doc;
 
@@ -503,23 +505,23 @@ test "skel2d editor: every kind of edit is one undo step, and undoes and redoes 
             .weight => try e.setWeight(0, 4, 3, 0.3),
             .parent => try expectEqual(@as(usize, 2), try e.setParent(1, 3)),
             .drag_joint => {
-                skel2d_editor.setTool(d, .bones);
-                const joint = skel2d_editor.boneWorld(d, 1).?[0];
+                r.panel.setTool(d, .bones);
+                const joint = r.panel.boneWorld(d, 1).?[0];
                 try r.stroke(joint, &.{ joint.add(.{ .x = 6, .y = 2 }), joint.add(.{ .x = 12, .y = 8 }) });
             },
             .drag_tip => {
-                const tip = skel2d_editor.boneWorld(d, 1).?[1];
+                const tip = r.panel.boneWorld(d, 1).?[1];
                 try r.stroke(tip, &.{ tip.add(.{ .x = 3, .y = 9 }), tip.add(.{ .x = -4, .y = 20 }) });
             },
             .add_by_click => {
-                skel2d_editor.setTool(d, .add);
-                skel2d_editor.ui.bone = 0;
+                r.panel.setTool(d, .add);
+                r.panel.bone = 0;
                 try r.stroke(.{ .x = 60, .y = 90 }, &.{.{ .x = 80, .y = 110 }});
-                try expectEqual(@as(?usize, 4), skel2d_editor.ui.bone);
+                try expectEqual(@as(?usize, 4), r.panel.bone);
             },
             .paint => {
-                skel2d_editor.setTool(d, .paint);
-                skel2d_editor.ui.bone = 0;
+                r.panel.setTool(d, .paint);
+                r.panel.bone = 0;
                 try r.stroke(.{ .x = 140, .y = 50 }, &.{ .{ .x = 150, .y = 50 }, .{ .x = 160, .y = 50 } });
             },
             .delete_keep => try e.deleteBone(1, .reparent, .keep),
@@ -569,7 +571,7 @@ test "skel2d editor: a bone that changes its parent or goes keeps the mesh bound
     try s.write(strip_path, one_bone);
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = strip_scene, .select = 1 });
     defer r.close();
-    defer skel2d_editor.reset();
+    defer r.panel.reset();
     const e = try r.edit();
     _ = try e.addBone("a", 0, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 0 });
     _ = try e.addBone("b", 1, .{ .x = 20, .y = 5 }, .{ .x = 10, .y = 0 });
@@ -639,17 +641,17 @@ test "skel2d editor: the rigs of the example open in the panel and save to their
 
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = hero_scene, .select = 3 });
     defer r.close();
-    defer skel2d_editor.reset();
-    try expectEqualStrings("rig/hero.skel2d", skel2d_editor.openPath());
-    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
-    try expectEqual(@as(usize, 93), skel2d_editor.ui.shown.vertices);
-    try expect(!skel2d_editor.ui.shown.problem);
-    try expect(skel2d_editor.rect("bone:10") != null);
-    try expect(skel2d_editor.rect("opt:walk") == null);
+    defer r.panel.reset();
+    try expectEqualStrings("rig/hero.skel2d", r.panel.openPath());
+    try expectEqual(@as(usize, 11), r.panel.shown.bones);
+    try expectEqual(@as(usize, 93), r.panel.shown.vertices);
+    try expect(!r.panel.shown.problem);
+    try expect(r.panel.rect("bone:10") != null);
+    try expect(r.panel.rect("opt:walk") == null);
     try r.click("clip");
-    try expect(skel2d_editor.rect("opt:walk") != null);
+    try expect(r.panel.rect("opt:walk") != null);
     try r.click("opt:walk");
-    try expectEqualStrings("walk", skel2d_editor.previewClip());
+    try expectEqualStrings("walk", r.panel.previewClip());
 
     const text = try r.text();
     defer alloc.free(text);
@@ -665,19 +667,19 @@ test "skel2d editor: the rigs of the example open in the panel and save to their
     defer alloc.free(plate_text);
     try expectEqualStrings(plate, plate_text);
 
-    try expectEqualStrings("", skel2d_editor.problems());
+    try expectEqualStrings("", r.panel.problems());
     const e = try r.edit();
     const arm = skel2d_edit.boneNamed(try e.value(), "arm_r_up").?;
     try e.deleteBone(arm, .reparent, .keep);
     r.settle();
-    try expect(skel2d_editor.ui.shown.problem);
-    try expect(std.mem.find(u8, skel2d_editor.problems(), "rig/hero.animgraph: the mask 'right_arm' names the bone 'arm_r_up'") != null);
-    try expect(std.mem.find(u8, skel2d_editor.problems(), "rig/hero.clips2d") != null);
-    try expect(std.mem.find(u8, skel2d_editor.problems(), "names the bone 'arm_r_up', which the rig does not have") != null);
-    try expect(skel2d_editor.rect("clip") != null);
+    try expect(r.panel.shown.problem);
+    try expect(std.mem.find(u8, r.panel.problems(), "rig/hero.animgraph: the mask 'right_arm' names the bone 'arm_r_up'") != null);
+    try expect(std.mem.find(u8, r.panel.problems(), "rig/hero.clips2d") != null);
+    try expect(std.mem.find(u8, r.panel.problems(), "names the bone 'arm_r_up', which the rig does not have") != null);
+    try expect(r.panel.rect("clip") != null);
     try r.doc.undo();
     r.settle();
-    try expectEqualStrings("", skel2d_editor.problems());
+    try expectEqualStrings("", r.panel.problems());
 }
 
 const asset_scene =
@@ -707,9 +709,9 @@ test "skel2d editor: a rig of a game that keeps its rigs in the asset folder is 
 
     const r = try Fx.openIn(.{ .dir = s.path(), .scene_text = asset_scene, .select = 1, .game_dir = assets_dir, .root = .assets });
     defer r.close();
-    defer skel2d_editor.reset();
-    try expectEqualStrings(path, skel2d_editor.openPath());
-    try expectEqual(@as(usize, 1), skel2d_editor.ui.shown.bones);
+    defer r.panel.reset();
+    try expectEqualStrings(path, r.panel.openPath());
+    try expectEqual(@as(usize, 1), r.panel.shown.bones);
     const e = try r.edit();
     _ = try e.addBone("tail", 0, .{ .x = 8, .y = 0 }, .{ .x = 4, .y = 0 });
     const want = try r.text();
@@ -742,31 +744,31 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
     try s.write(strip_path, one_bone);
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = strip_scene, .select = 1 });
     defer r.close();
-    defer skel2d_editor.reset();
+    defer r.panel.reset();
     const e = try makeStrip(r);
     try e.bind(0, &.{ 8, 17 }, 1);
     r.settle();
     const w = r.doc.world();
 
     debug.frameDone();
-    skel2d_editor.overlayFor(&r.doc, 1);
+    r.panel.overlayFor(&r.doc, 1);
     var f = debug.collect();
     try expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = false }).len);
     var lines = f.of(.{ .dim = .d2, .scene_view = true });
-    try expectEqual(skel2d_editor.ui.shown.segments, lines.len);
-    try expect(countColor(lines, skel2d_editor.col_bone) >= 2 * 12);
-    try expectEqual(@as(usize, 0), countColor(lines, skel2d_editor.col_selected));
-    try expectEqual(@as(usize, 18 * 5), countColor(lines, skel2d_editor.col_vertex));
-    try expectEqual(@as(usize, 0), countColor(lines, skel2d_editor.weightColor(1)));
+    try expectEqual(r.panel.shown.segments, lines.len);
+    try expect(countColor(lines, Skel2dEditor.col_bone) >= 2 * 12);
+    try expectEqual(@as(usize, 0), countColor(lines, Skel2dEditor.col_selected));
+    try expectEqual(@as(usize, 18 * 5), countColor(lines, Skel2dEditor.col_vertex));
+    try expectEqual(@as(usize, 0), countColor(lines, Skel2dEditor.weightColor(1)));
 
     try r.click("bone:1");
     debug.frameDone();
-    skel2d_editor.overlayFor(&r.doc, 1);
+    r.panel.overlayFor(&r.doc, 1);
     f = debug.collect();
     lines = f.of(.{ .dim = .d2, .scene_view = true });
-    try expectEqual(@as(usize, 12 + 5), countColor(lines, skel2d_editor.col_selected));
-    try expectEqual(@as(usize, 2 * 5), countColor(lines, skel2d_editor.weightColor(1)));
-    try expectEqual(@as(usize, 16 * 5), countColor(lines, skel2d_editor.weightColor(0)));
+    try expectEqual(@as(usize, 12 + 5), countColor(lines, Skel2dEditor.col_selected));
+    try expectEqual(@as(usize, 2 * 5), countColor(lines, Skel2dEditor.weightColor(1)));
+    try expectEqual(@as(usize, 16 * 5), countColor(lines, Skel2dEditor.weightColor(0)));
     var joint = false;
     for (lines) |l| {
         if (@abs(l.a[0] - 140) < 1e-3 and @abs(l.a[1] - 50) < 1e-3 and @abs(l.b[0] - 180) < 1e-3 and @abs(l.b[1] - 50) < 1e-3) joint = true;
@@ -776,9 +778,9 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
     r.doc.select(2);
     r.settle();
     debug.frameDone();
-    skel2d_editor.overlayFor(&r.doc, 1);
+    r.panel.overlayFor(&r.doc, 1);
     try expectEqual(@as(usize, 0), debug.collect().of(.{ .dim = .d2, .scene_view = true }).len);
-    try expectEqual(@as(usize, 0), skel2d_editor.ui.shown.segments);
+    try expectEqual(@as(usize, 0), r.panel.shown.segments);
     debug.clear(w);
     debug.frameDone();
 }
@@ -830,7 +832,7 @@ test "skel2d editor: renaming a bone renames it in the clips and the mask of the
 
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = hero_scene, .select = 3 });
     defer r.close();
-    defer skel2d_editor.reset();
+    defer r.panel.reset();
     try clickBone(r, "arm_r_up");
     const steps = r.doc.undo_stack.items.len;
     try r.typeIn("bone_name", "arm_right");
@@ -847,11 +849,11 @@ test "skel2d editor: renaming a bone renames it in the clips and the mask of the
     try r.click("save");
     try r.doc.reloadFiles();
     r.settle();
-    try expectEqualStrings("", skel2d_editor.problems());
-    skel2d_editor.setPreview("wave", 0.5);
+    try expectEqualStrings("", r.panel.problems());
+    r.panel.setPreview("wave", 0.5);
     r.settle();
-    try expect(skel2d_editor.ui.shown.previewing);
-    skel2d_editor.setPreview("", 0);
+    try expect(r.panel.shown.previewing);
+    r.panel.setPreview("", 0);
     var arms = try waveArms(r, "arm_right");
     try std.testing.expectApproxEqAbs(@as(f32, 2.6), arms.right, 0.01);
     try expect(@abs(arms.left) < 0.1);
@@ -862,7 +864,7 @@ test "skel2d editor: renaming a bone renames it in the clips and the mask of the
     try s.expectFile("rig/hero.skel2d", hero);
     try s.expectFile("rig/hero.clips2d", clips);
     try s.expectFile("rig/hero.animgraph", hero_graph);
-    try expectEqualStrings("", skel2d_editor.problems());
+    try expectEqualStrings("", r.panel.problems());
     try expect(!(try r.edit()).dirty());
     arms = try waveArms(r, "arm_r_up");
     try std.testing.expectApproxEqAbs(@as(f32, 2.6), arms.right, 0.01);
@@ -871,7 +873,7 @@ test "skel2d editor: renaming a bone renames it in the clips and the mask of the
     r.settle();
     try s.expectReplaced(.{ .rel = "rig/hero.clips2d", .original = clips, .old = "arm_r_up", .new = "arm_right" });
     try s.expectReplaced(.{ .rel = "rig/hero.animgraph", .original = hero_graph, .old = "arm_r_up", .new = "arm_right" });
-    try expectEqualStrings("", skel2d_editor.problems());
+    try expectEqualStrings("", r.panel.problems());
     try s.expectFile("rig/other.clips2d", other_rig_clips);
 }
 
@@ -887,36 +889,36 @@ test "skel2d editor: deleting a bone asks before it drops the bone's tracks and 
 
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = hero_scene, .select = 3 });
     defer r.close();
-    defer skel2d_editor.reset();
+    defer r.panel.reset();
     try clickBone(r, "arm_r_up");
     try r.click("delete_all");
-    try expect(skel2d_editor.rect("delete_drop") != null);
-    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
+    try expect(r.panel.rect("delete_drop") != null);
+    try expectEqual(@as(usize, 11), r.panel.shown.bones);
     try r.click("delete_cancel");
-    try expect(skel2d_editor.rect("delete_drop") == null);
-    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
+    try expect(r.panel.rect("delete_drop") == null);
+    try expectEqual(@as(usize, 11), r.panel.shown.bones);
 
     try r.click("delete_all");
     try r.click("delete_stale");
-    try expectEqual(@as(usize, 9), skel2d_editor.ui.shown.bones);
-    try expect(std.mem.find(u8, skel2d_editor.problems(), "the mask 'right_arm' names the bone 'arm_r_up'") != null);
-    try expect(std.mem.find(u8, skel2d_editor.problems(), "rig/hero.clips2d") != null);
+    try expectEqual(@as(usize, 9), r.panel.shown.bones);
+    try expect(std.mem.find(u8, r.panel.problems(), "the mask 'right_arm' names the bone 'arm_r_up'") != null);
+    try expect(std.mem.find(u8, r.panel.problems(), "rig/hero.clips2d") != null);
     try s.expectFile("rig/hero.skel2d", hero);
     try s.expectFile("rig/hero.clips2d", clips);
     try s.expectFile("rig/hero.animgraph", hero_graph);
     try r.doc.undo();
     r.settle();
-    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
-    try expectEqualStrings("", skel2d_editor.problems());
+    try expectEqual(@as(usize, 11), r.panel.shown.bones);
+    try expectEqualStrings("", r.panel.problems());
 
     try clickBone(r, "arm_r_up");
     try r.click("delete_all");
     const steps = r.doc.undo_stack.items.len;
     try r.click("delete_drop");
     try expectEqual(steps + 1, r.doc.undo_stack.items.len);
-    try expectEqual(@as(usize, 9), skel2d_editor.ui.shown.bones);
+    try expectEqual(@as(usize, 9), r.panel.shown.bones);
     try expectEqualStrings("Delete bone: wrote rig/hero.skel2d, rig/hero.clips2d, rig/hero.animgraph", r.doc.fileReport());
-    try expectEqualStrings("", skel2d_editor.problems());
+    try expectEqualStrings("", r.panel.problems());
     const clips_now = try s.read("rig/hero.clips2d");
     defer fileio.alloc.free(clips_now);
     try expect(std.mem.find(u8, clips_now, "arm_r_") == null);
@@ -929,7 +931,7 @@ test "skel2d editor: deleting a bone asks before it drops the bone's tracks and 
 
     try r.doc.reloadFiles();
     r.settle();
-    try expectEqualStrings("", skel2d_editor.problems());
+    try expectEqualStrings("", r.panel.problems());
     const w = &r.game.world;
     w.update(dt);
     try expect(w.get(skel2d.Skeleton2D, r.doc.selectedEntity().?).?.boneLocal("spine") != null);
@@ -940,8 +942,8 @@ test "skel2d editor: deleting a bone asks before it drops the bone's tracks and 
     try s.expectFile("rig/hero.skel2d", hero);
     try s.expectFile("rig/hero.clips2d", clips);
     try s.expectFile("rig/hero.animgraph", hero_graph);
-    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
-    try expectEqualStrings("", skel2d_editor.problems());
+    try expectEqual(@as(usize, 11), r.panel.shown.bones);
+    try expectEqualStrings("", r.panel.problems());
     const arms = try waveArms(r, "arm_r_up");
     try std.testing.expectApproxEqAbs(@as(f32, 2.6), arms.right, 0.01);
 }
@@ -1003,15 +1005,15 @@ test "skel2d editor: a clip that took its length from a dropped track keeps that
     try s.write("r/len.clips2d", len_clips);
     const r = try Fx.open(.{ .dir = s.path(), .scene_text = len_scene, .select = 1 });
     defer r.close();
-    defer skel2d_editor.reset();
+    defer r.panel.reset();
     const e = try r.edit();
     try e.deleteBone(1, .reparent, .drop);
     r.settle();
     try s.expectFile("r/len.clips2d", len_clips_after);
-    try expectEqualStrings("", skel2d_editor.problems());
-    skel2d_editor.setPreview("c", 0);
+    try expectEqualStrings("", r.panel.problems());
+    r.panel.setPreview("c", 0);
     r.settle();
-    try std.testing.expectApproxEqAbs(@as(f32, 2), skel2d_editor.ui.shown.duration, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), r.panel.shown.duration, 1e-6);
     try r.doc.undo();
     try s.expectFile("r/len.clips2d", len_clips);
 }

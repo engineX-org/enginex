@@ -13,8 +13,9 @@ const transform = @import("../transform.zig");
 const c = ig.c;
 const anim_debug = @import("anim_debug.zig");
 const anim_edit = @import("anim_edit.zig");
-const anim_editor = @import("anim_editor.zig");
 const anim_validate = @import("anim_validate.zig");
+const AnimEditor = @import("AnimEditor.zig");
+const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
 const host_mod = @import("host.zig");
 const inspector = @import("inspector.zig");
@@ -83,6 +84,8 @@ const Rig = struct {
     game: *Game,
     doc: Doc,
     ctx: *c.ImGuiContext,
+    con: Console,
+    panel: AnimEditor,
 
     fn open(o: struct { dir: []const u8, rig_root: ?[]const u8 = null }) !*Rig {
         return openIn(.{ .dir = o.dir, .game_dir = o.rig_root orelse o.dir, .with_rig = o.rig_root != null, .root = .source });
@@ -99,8 +102,9 @@ const Rig = struct {
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
         try r.game.load(if (o.with_rig) hero_scene else Doc.empty_scene);
-        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir });
-        ig.dpi_override = 1;
+        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir, .console = &r.con });
+        r.con = .{};
+        r.panel = .{ .console = &r.con };
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -109,15 +113,13 @@ const Rig = struct {
         io.*.DeltaTime = 1.0 / 60.0;
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         io.*.ConfigMacOSXBehaviors = false;
-        anim_editor.reset();
         for (0..3) |_| r.frame();
         return r;
     }
 
     fn close(r: *Rig) void {
-        anim_editor.reset();
+        r.panel.reset();
         c.igDestroyContext(r.ctx);
-        ig.dpi_override = null;
         r.doc.deinit();
         r.game.loaded.deinit();
         r.game.world.deinit();
@@ -130,7 +132,7 @@ const Rig = struct {
         c.igNewFrame();
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(1500, 1000), 0);
-        if (c.igBegin("Animation Graph Editor", null, c.ImGuiWindowFlags_NoSavedSettings)) anim_editor.body(&r.doc);
+        if (c.igBegin("Animation Graph Editor", null, c.ImGuiWindowFlags_NoSavedSettings)) r.panel.body(&r.doc);
         c.igEnd();
         c.igEndFrame();
     }
@@ -140,15 +142,15 @@ const Rig = struct {
         r.frame();
     }
 
-    fn rectOf(key: []const u8) ![4]f32 {
-        return anim_editor.rect(key) orelse {
+    fn rectOf(r: *const @This(), key: []const u8) ![4]f32 {
+        return r.panel.rect(key) orelse {
             log.err("the panel drew no widget called '{s}'\n", .{key});
             return error.TestUnexpectedResult;
         };
     }
 
     fn click(r: *Rig, key: []const u8) !void {
-        const q = try rectOf(key);
+        const q = try r.rectOf(key);
         c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
         r.settle();
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
@@ -188,7 +190,7 @@ const Rig = struct {
     }
 
     fn drag(r: *Rig, key: []const u8, dx: f32, dy: f32) !void {
-        const q = try rectOf(key);
+        const q = try r.rectOf(key);
         const x = q[0] + q[2] * 0.5;
         const y = q[1] + q[3] * 0.5;
         c.ImGuiIO_AddMousePosEvent(ig.io(), x, y);
@@ -207,7 +209,7 @@ const Rig = struct {
     }
 
     fn edit(r: *Rig) !Edit {
-        return Edit.open(&r.doc, anim_editor.openPath());
+        return Edit.open(&r.doc, r.panel.openPath());
     }
 
     fn text(r: *Rig) ![]u8 {
@@ -273,7 +275,7 @@ test "editor: the graph editor builds a graph through its widgets, and the saved
     try r.click("new");
     try r.typeIn("new_name", built_path);
     try r.click("new_create");
-    try expectEqualStrings(built_path, anim_editor.openPath());
+    try expectEqualStrings(built_path, r.panel.openPath());
 
     try r.click("add_param");
     try r.typeIn("param_name:0", "speed");
@@ -306,7 +308,7 @@ test "editor: the graph editor builds a graph through its widgets, and the saved
     try r.pick("cond_op:0", "lt");
     try r.typeIn("cond_value:0", "0.5");
 
-    try expectEqual(@as(usize, 0), anim_editor.ui.shown.errors);
+    try expectEqual(@as(usize, 0), r.panel.shown.errors);
     try expect((try r.edit()).dirty());
     try r.click("save");
     try expect(!(try r.edit()).dirty());
@@ -352,18 +354,18 @@ test "editor: the graph editor builds a graph through its widgets, and the saved
     }
     try expect(moved and back);
 
-    anim_editor.setPreviewParam("speed", 2);
-    anim_editor.setPreviewTime(0.5);
+    r.panel.setPreviewParam("speed", 2);
+    r.panel.setPreviewTime(0.5);
     r.settle();
-    try expect(anim_editor.ui.shown.running and !anim_editor.ui.shown.live);
-    try expectEqual(@as(u32, 7), anim_editor.ui.shown.active);
-    try expectEqual(@as(u32, 30), anim_editor.ui.shown.ticks);
-    anim_editor.setPreviewTime(0.1);
+    try expect(r.panel.shown.running and !r.panel.shown.live);
+    try expectEqual(@as(u32, 7), r.panel.shown.active);
+    try expectEqual(@as(u32, 30), r.panel.shown.ticks);
+    r.panel.setPreviewTime(0.1);
     r.settle();
-    try expectEqual(@as(u32, 5), anim_editor.ui.shown.active);
-    try expectEqual(@as(u32, 7), anim_editor.ui.shown.next);
-    try expectEqual(@as(?usize, 0), anim_editor.ui.shown.transition);
-    try std.testing.expectApproxEqAbs(@as(f32, 6 * dt / 0.25), anim_editor.ui.shown.progress, 1e-4);
+    try expectEqual(@as(u32, 5), r.panel.shown.active);
+    try expectEqual(@as(u32, 7), r.panel.shown.next);
+    try expectEqual(@as(?usize, 0), r.panel.shown.transition);
+    try std.testing.expectApproxEqAbs(@as(f32, 6 * dt / 0.25), r.panel.shown.progress, 1e-4);
 }
 
 test "editor: the graph editor moves a state and a 2D blend sample by dragging, each one undo step" {
@@ -373,7 +375,7 @@ test "editor: the graph editor moves a state and a 2D blend sample by dragging, 
     const r = try Rig.open(.{ .dir = s.path() });
     defer r.close();
     try anim_edit.createFile(&r.doc, path);
-    anim_editor.open(path);
+    r.panel.open(path);
     const e = try Edit.open(&r.doc, path);
     try e.addParam("x", .float);
     try e.addParam("y", .float);
@@ -397,15 +399,15 @@ test "editor: the graph editor moves a state and a 2D blend sample by dragging, 
     try r.typeIn("sample_x:1", "1");
     try r.typeIn("sample_y:2", "1");
     r.settle();
-    try expectEqual(@as(usize, 3), anim_editor.ui.shown.weight_n);
-    try expectEqual(@as(usize, 1), anim_editor.ui.shown.triangles);
-    try expectEqual(@as(f32, 1), anim_editor.ui.shown.weights[0]);
+    try expectEqual(@as(usize, 3), r.panel.shown.weight_n);
+    try expectEqual(@as(usize, 1), r.panel.shown.triangles);
+    try expectEqual(@as(f32, 1), r.panel.shown.weights[0]);
 
-    anim_editor.setPreviewParam("x", 0.5);
+    r.panel.setPreviewParam("x", 0.5);
     r.settle();
-    try std.testing.expectApproxEqAbs(@as(f32, 0.5), anim_editor.ui.shown.weights[0], 1e-5);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.5), anim_editor.ui.shown.weights[1], 1e-5);
-    try expectEqual(@as(f32, 0), anim_editor.ui.shown.weights[2]);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), r.panel.shown.weights[0], 1e-5);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), r.panel.shown.weights[1], 1e-5);
+    try expectEqual(@as(f32, 0), r.panel.shown.weights[2]);
 
     const before = try r.text();
     defer alloc.free(before);
@@ -757,9 +759,9 @@ test "editor: the graph editor reports each kind of problem of a crafted graph, 
     try s.write(path, crafted);
     const r = try Rig.open(.{ .dir = s.path() });
     defer r.close();
-    anim_editor.open(path);
+    r.panel.open(path);
     r.settle();
-    const report = &anim_editor.ui.report.?;
+    const report = &r.panel.report.?;
     try expectProblem(report, .unreachable_state, 4, null, "'island'");
     try expectProblem(report, .missing_state, 20, 9, "node 99, which does not exist");
     try expectProblem(report, .undeclared_param, 20, 9, "'ghost'");
@@ -772,21 +774,21 @@ test "editor: the graph editor reports each kind of problem of a crafted graph, 
     try expectEqual(@as(usize, 1), report.count(.unreachable_state));
     try expectEqual(@as(usize, 1), report.count(.transition_explosion));
     try expectEqual(@as(usize, 1), report.count(.unused_node));
-    try expectEqual(report.items.items.len, anim_editor.ui.shown.problems);
-    try expect(!anim_editor.ui.shown.running);
+    try expectEqual(report.items.items.len, r.panel.shown.problems);
+    try expect(!r.panel.shown.running);
 
     var buf: [32]u8 = undefined;
     for (report.items.items, 0..) |p, i| if (p.kind == .missing_state) {
         try r.click(try std.mem.print(&buf, "problem:{d}", .{i}));
         break;
     };
-    try expectEqual(anim_editor.Sel{ .transition = .{ .machine = 20, .index = 9 } }, anim_editor.ui.sel);
-    try expect(anim_editor.rect("trans_duration") != null);
+    try expectEqual(AnimEditor.Sel{ .transition = .{ .machine = 20, .index = 9 } }, r.panel.sel);
+    try expect(r.panel.rect("trans_duration") != null);
 
     const e = try r.edit();
     try e.removeTransition(20, 8);
     r.settle();
-    try expectEqual(@as(usize, 0), anim_editor.ui.report.?.count(.transition_explosion));
+    try expectEqual(@as(usize, 0), r.panel.report.?.count(.transition_explosion));
     s.remove(path);
 
     var store = scene.Store(graph.Graph).init(alloc, scene.Source.none);
@@ -819,22 +821,22 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     const r = try Rig.open(.{ .dir = s.path(), .rig_root = skel2d_assets });
     defer r.close();
     r.settle();
-    try expectEqualStrings(path, anim_editor.openPath());
+    try expectEqualStrings(path, r.panel.openPath());
     const original = fileio.readFile(skel2d_assets ++ "/" ++ path) orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(original);
     const opened = try r.text();
     defer alloc.free(opened);
     try expectEqualStrings(original, opened);
-    try expectEqual(@as(usize, 0), anim_editor.ui.shown.problems);
+    try expectEqual(@as(usize, 0), r.panel.shown.problems);
 
-    try expect(anim_editor.ui.shown.running);
-    try expectEqual(@as(u32, 3), anim_editor.ui.shown.active);
-    anim_editor.setPreviewParam("speed", 1);
-    anim_editor.setPreviewTime(1);
+    try expect(r.panel.shown.running);
+    try expectEqual(@as(u32, 3), r.panel.shown.active);
+    r.panel.setPreviewParam("speed", 1);
+    r.panel.setPreviewTime(1);
     r.settle();
-    try expectEqual(@as(u32, 4), anim_editor.ui.shown.active);
-    try expectEqual(@as(u32, 0), anim_editor.ui.shown.next);
-    try expectEqual(@as(u32, 60), anim_editor.ui.shown.ticks);
+    try expectEqual(@as(u32, 4), r.panel.shown.active);
+    try expectEqual(@as(u32, 0), r.panel.shown.next);
+    try expectEqual(@as(u32, 60), r.panel.shown.ticks);
 
     const w = r.doc.world();
     const hero = r.doc.entity(3).?;
@@ -849,11 +851,11 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     sim.rt = .{};
     sim.setFloat(cg.param("speed").?, 1);
     for (0..60) |_| sim.step(cg, binding, dt);
-    try expect(std.mem.eql(u8, std.mem.asBytes(&sim.logic), std.mem.asBytes(&anim_editor.ui.preview.sim.logic)));
+    try expect(std.mem.eql(u8, std.mem.asBytes(&sim.logic), std.mem.asBytes(&r.panel.preview.sim.logic)));
 
     try r.click("mask:0");
-    try expect(anim_editor.rect("mask_joint:arm_r_up") != null);
-    try expect(anim_editor.rect("mask_joint:leg_l_lo") != null);
+    try expect(r.panel.rect("mask_joint:arm_r_up") != null);
+    try expect(r.panel.rect("mask_joint:leg_l_lo") != null);
     try r.click("mask_joint:head");
     const g = try (try r.edit()).value();
     try expectEqual(@as(usize, 2), g.masks[0].joints.len);
@@ -891,9 +893,9 @@ test "editor: the graph editor saves a graph of a game that keeps its graphs in 
 
     const r = try Rig.openIn(.{ .dir = s.path(), .game_dir = assets_dir, .with_rig = false, .root = .assets });
     defer r.close();
-    anim_editor.open(path);
+    r.panel.open(path);
     r.settle();
-    try expectEqualStrings(path, anim_editor.openPath());
+    try expectEqualStrings(path, r.panel.openPath());
     try (try r.edit()).addParam("extra", .float);
     r.settle();
     const want = try r.text();

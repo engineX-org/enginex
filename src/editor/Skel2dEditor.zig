@@ -25,7 +25,7 @@ const skel2d = @import("../skel2d.zig");
 const std = @import("std");
 const transform = @import("../transform.zig");
 const c = ig.c;
-const console = @import("console.zig");
+const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
 const state = @import("state.zig");
@@ -101,54 +101,55 @@ const Cache = struct {
     problem_len: usize = 0,
 };
 
-const Ui = struct {
-    gpa: ?Allocator = null,
-    path: [160]u8 = undefined,
-    path_len: usize = 0,
-    bone: ?usize = null,
-    part: ?usize = null,
-    picked: [64]VertexRef = undefined,
-    picked_n: usize = 0,
-    tool: Tool = .off,
-    brush: skel2d_edit.Brush = .{},
-    clip: [48]u8 = undefined,
-    clip_len: usize = 0,
-    time: f32 = 0,
-    playing: bool = false,
-    new_part: NewPart = .{},
-    drag: ?struct { bone: usize, tip: bool, grab: Vec2 } = null,
-    stroke: ?Vec2 = null,
-    hover: ?Vec2 = null,
-    w: widgets.State = .{},
-    load_failed: bool = false,
-    save_asked: bool = false,
-    revert_asked: bool = false,
-    delete_asked: ?DeleteAsked = null,
-    status: [200]u8 = undefined,
-    status_len: usize = 0,
-    cache: Cache = .{},
-    seen_frame: i32 = -10,
-    shown: Shown = .{},
-};
+const Ui = @This();
 
-pub var ui: Ui = .{};
+gpa: ?Allocator = null,
+path: [160]u8 = undefined,
+path_len: usize = 0,
+bone: ?usize = null,
+part: ?usize = null,
+picked: [64]VertexRef = undefined,
+picked_n: usize = 0,
+tool: Tool = .off,
+brush: skel2d_edit.Brush = .{},
+clip: [48]u8 = undefined,
+clip_len: usize = 0,
+time: f32 = 0,
+playing: bool = false,
+new_part: NewPart = .{},
+drag: ?struct { bone: usize, tip: bool, grab: Vec2 } = null,
+stroke: ?Vec2 = null,
+hover_at: ?Vec2 = null,
+w: widgets.State = .{},
+load_failed: bool = false,
+save_asked: bool = false,
+revert_asked: bool = false,
+delete_asked: ?DeleteAsked = null,
+status: [200]u8 = undefined,
+status_len: usize = 0,
+cache: Cache = .{},
+seen_frame: i32 = -10,
+shown: Shown = .{},
+/// Where the panel reports what it could not do. It must outlive the panel.
+console: *Console,
 
-pub fn reset() void {
+pub fn reset(ui: *Ui) void {
     if (ui.cache.arena) |*a| a.deinit();
-    ui = .{};
+    const con = ui.console;
+    ui.* = .{ .console = con };
 }
 
-pub fn openPath() []const u8 {
+pub fn openPath(ui: *const Ui) []const u8 {
     return ui.path[0..ui.path_len];
 }
 
 /// Where the widget called `key` was drawn in the last frame: x, y, w, h in ImGui points.
-pub fn rect(key: []const u8) ?[4]f32 {
+pub fn rect(ui: *const Ui, key: []const u8) ?[4]f32 {
     return ui.w.rect(key);
 }
 
 /// Shows clip `name` of the entity's clips at `seconds`; an empty name goes back to the rest pose.
-pub fn setPreview(name: []const u8, seconds: f32) void {
+pub fn setPreview(ui: *Ui, name: []const u8, seconds: f32) void {
     const n = @min(name.len, ui.clip.len);
     @memcpy(ui.clip[0..n], name[0..n]);
     ui.clip_len = n;
@@ -156,19 +157,19 @@ pub fn setPreview(name: []const u8, seconds: f32) void {
     ui.playing = false;
 }
 
-pub fn previewClip() []const u8 {
+pub fn previewClip(ui: *const Ui) []const u8 {
     return ui.clip[0..ui.clip_len];
 }
 
-pub fn pickedVertices() []const VertexRef {
+pub fn pickedVertices(ui: *const Ui) []const VertexRef {
     return ui.picked[0..ui.picked_n];
 }
 
-fn setStatus(comptime fmt: []const u8, args: anytype) void {
+fn setStatus(ui: *Ui, comptime fmt: []const u8, args: anytype) void {
     ui.status_len = if (std.mem.print(&ui.status, fmt, args)) |s| s.len else |_| 0;
 }
 
-fn act(r: anytype) void {
+fn act(ui: *Ui, r: anytype) void {
     if (r) |_| {
         ui.status_len = 0;
     } else |err| {
@@ -179,28 +180,29 @@ fn act(r: anytype) void {
             "not possible here (a name that is taken or empty, the last bone, a parent below the bone, or a list that is full)"
         else
             name;
-        setStatus("{s}", .{why});
-        console.warn("skeleton 2d: {s}", .{why});
+        ui.setStatus("{s}", .{why});
+        ui.console.warn("skeleton 2d: {s}", .{why});
     }
 }
 
-fn mark(comptime fmt: []const u8, args: anytype) void {
+fn mark(ui: *Ui, comptime fmt: []const u8, args: anytype) void {
     ui.w.mark(fmt, args);
 }
 
-fn button(comptime key: []const u8, args: anytype, label: [:0]const u8) bool {
+fn button(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8) bool {
     return ui.w.button(key, args, label);
 }
 
-fn floatField(comptime key: []const u8, args: anytype, label: [:0]const u8, current: f32, width: f32) ?f32 {
+fn floatField(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8, current: f32, width: f32) ?f32 {
     return ui.w.floatField(key, args, label, current, width, "%.4g");
 }
 
-fn textField(comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, width: f32) ?[]const u8 {
+fn textField(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, width: f32) ?[]const u8 {
     return ui.w.textField(key, args, label, current, width);
 }
 
-fn combo(comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, options: []const []const u8, width: f32) ?usize {
+// zlinter-disable-next-line max_positional_args - the comptime key and the anytype args cannot move into an options struct
+fn combo(ui: *Ui, comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, options: []const []const u8, width: f32) ?usize {
     return ui.w.combo(key, args, label, current, options, width);
 }
 
@@ -220,8 +222,8 @@ fn subject(doc: *Doc) ?Subject {
     return .{ .entity = ent, .rig = s.rig, .clips = s.clips, .xf = Affine.make(g.pos, g.rot, g.scale) };
 }
 
-fn follow(sub: Subject) void {
-    if (std.mem.eql(u8, sub.rig, openPath())) return;
+fn follow(ui: *Ui, sub: Subject) void {
+    if (std.mem.eql(u8, sub.rig, ui.openPath())) return;
     const n = @min(sub.rig.len, ui.path.len);
     @memcpy(ui.path[0..n], sub.rig[0..n]);
     ui.path_len = n;
@@ -238,7 +240,7 @@ fn follow(sub: Subject) void {
     ui.status_len = 0;
 }
 
-fn clampSelection(rig: *const Rig) void {
+fn clampSelection(ui: *Ui, rig: *const Rig) void {
     if (ui.bone) |b| if (b >= rig.bones.len) {
         ui.bone = null;
     };
@@ -254,7 +256,7 @@ fn clampSelection(rig: *const Rig) void {
     ui.picked_n = k;
 }
 
-fn addProblem(comptime fmt: []const u8, args: anytype) void {
+fn addProblem(ui: *Ui, comptime fmt: []const u8, args: anytype) void {
     const cache = &ui.cache;
     if (cache.problem_len > 0 and cache.problem_len < cache.problem.len) {
         cache.problem[cache.problem_len] = '\n';
@@ -266,7 +268,7 @@ fn addProblem(comptime fmt: []const u8, args: anytype) void {
 
 /// What is wrong with the rig as edited, one problem a line: why it does not load, the clip track and
 /// the masks of the entity's graph that name a bone the rig does not have. Empty when nothing is.
-pub fn problems() []const u8 {
+pub fn problems(ui: *Ui) []const u8 {
     return ui.cache.problem[0..ui.cache.problem_len];
 }
 
@@ -279,7 +281,7 @@ fn graphOf(doc: *Doc, sub: Subject) ?struct { asset: []const u8, value: *const g
     return .{ .asset = g.asset, .value = value };
 }
 
-fn refresh(doc: *Doc, sub: Subject, rig: *const Rig) void {
+fn refresh(ui: *Ui, doc: *Doc, sub: Subject, rig: *const Rig) void {
     const gpa = doc.gpa;
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
@@ -309,33 +311,33 @@ fn refresh(doc: *Doc, sub: Subject, rig: *const Rig) void {
     cache.problem_len = 0;
     var diag: scene.Diag = .{};
     const compiled = skel2d.compileRig(arena, sub.rig, rig, &diag) catch {
-        addProblem("{s}", .{diag.message()});
+        ui.addProblem("{s}", .{diag.message()});
         return;
     };
     cache.rig = compiled;
     if (masks) |gr| for (gr.value.masks) |mk| for (mk.joints) |j| {
-        if (compiled.boneIndex(j) == null) addProblem("{s}: the mask '{s}' names the bone '{s}', which the rig does not have", .{ gr.asset, mk.name, j });
+        if (compiled.boneIndex(j) == null) ui.addProblem("{s}: the mask '{s}' names the bone '{s}', which the rig does not have", .{ gr.asset, mk.name, j });
     };
     if (sub.clips.len == 0) return;
     const assets = doc.world().resource(skel2d.Assets) orelse return;
     diag.reset();
     const set = assets.clip_store.get(sub.clips, &diag) catch {
-        addProblem("{s}", .{diag.message()});
+        ui.addProblem("{s}", .{diag.message()});
         return;
     };
     cache.clips = skel2d.compileClips(arena, sub.clips, set, compiled, &diag) catch {
-        addProblem("{s}", .{diag.message()});
+        ui.addProblem("{s}", .{diag.message()});
         return;
     };
 }
 
-fn previewed() ?*const skel2d.CompiledClip {
+fn previewed(ui: *Ui) ?*const skel2d.CompiledClip {
     if (ui.clip_len == 0) return null;
     const set = ui.cache.clips orelse return null;
-    return set.find(previewClip());
+    return set.find(ui.previewClip());
 }
 
-pub fn draw(ed: *state.Editor) void {
+pub fn draw(ui: *Ui, ed: *state.Editor) void {
     if (ed.doc.world().resource(skel2d.Assets) == null) return;
     if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
     if (!c.igBegin("Skeleton 2D", null, c.ImGuiWindowFlags_NoFocusOnAppearing)) {
@@ -343,10 +345,10 @@ pub fn draw(ed: *state.Editor) void {
         return;
     }
     defer c.igEnd();
-    body(&ed.doc);
+    ui.body(&ed.doc);
 }
 
-pub fn body(doc: *Doc) void {
+pub fn body(ui: *Ui, doc: *Doc) void {
     if (ui.gpa == null) ui.gpa = doc.gpa;
     ui.w.begin();
     ui.seen_frame = c.igGetFrameCount();
@@ -355,67 +357,67 @@ pub fn body(doc: *Doc) void {
     ui.shown = .{ .draws = draws, .segments = segments };
 
     const sub = subject(doc) orelse return ig.textColoredf(dim, "Select an entity with a Skeleton2D that names a rig.", .{});
-    follow(sub);
+    ui.follow(sub);
     if (ui.load_failed) {
-        ig.textColoredf(red, "{s} does not load, see the Console", .{openPath()});
-        if (button("retry", .{}, "Read it again")) ui.load_failed = false;
+        ig.textColoredf(red, "{s} does not load, see the Console", .{ui.openPath()});
+        if (ui.button("retry", .{}, "Read it again")) ui.load_failed = false;
         c.igSameLine();
-        if (button("create", .{}, "Make a new rig file")) {
-            if (skel2d_edit.createFile(doc, openPath())) {
+        if (ui.button("create", .{}, "Make a new rig file")) {
+            if (skel2d_edit.createFile(doc, ui.openPath())) {
                 ui.load_failed = false;
-            } else |err| setStatus("cannot make {s}: {s}", .{ openPath(), if (err == error.NotAllowed) "the file exists" else @errorName(err) });
+            } else |err| ui.setStatus("cannot make {s}: {s}", .{ ui.openPath(), if (err == error.NotAllowed) "the file exists" else @errorName(err) });
         }
         if (ui.status_len > 0) ig.textColoredf(red, "{s}", .{ui.status[0..ui.status_len]});
         return;
     }
-    const e = Edit.open(doc, openPath()) catch {
+    const e = Edit.open(doc, ui.openPath()) catch {
         ui.load_failed = true;
         return;
     };
     if (ui.save_asked or ui.revert_asked) {
         const reloads = doc.reloads;
-        if (ui.save_asked) act(e.save()) else act(doc.revertData(e.path));
+        if (ui.save_asked) ui.act(e.save()) else ui.act(doc.revertData(e.path));
         ui.save_asked = false;
         ui.revert_asked = false;
         if (doc.reloads != reloads) return;
     }
     const rig = e.value() catch return;
-    clampSelection(rig);
-    refresh(doc, sub, rig);
+    ui.clampSelection(rig);
+    ui.refresh(doc, sub, rig);
     ui.shown.bones = rig.bones.len;
     ui.shown.parts = rig.parts.len;
     for (rig.parts) |p| ui.shown.vertices += p.vertices.len;
     ui.shown.problem = ui.cache.problem_len > 0;
-    if (previewed()) |cl| {
+    if (ui.previewed()) |cl| {
         ui.shown.previewing = true;
         ui.shown.duration = cl.duration;
         if (ui.playing) ui.time = @mod(ui.time + ig.io().*.DeltaTime, cl.duration);
     } else ui.playing = false;
 
-    fileBar(doc);
+    ui.fileBar(doc);
     const avail = c.igGetContentRegionAvail();
     const col = @max((avail.x - 16) / 3, 180);
     const top = @max(avail.y - 64, 120);
-    if (c.igBeginChild("##bones", ig.v2(col, top), c.ImGuiChildFlags_Borders, 0)) bones(e, rig);
+    if (c.igBeginChild("##bones", ig.v2(col, top), c.ImGuiChildFlags_Borders, 0)) ui.bones(e, rig);
     c.igEndChild();
     c.igSameLine();
-    if (c.igBeginChild("##mesh", ig.v2(col, top), c.ImGuiChildFlags_Borders, 0)) mesh(doc, e, rig);
+    if (c.igBeginChild("##mesh", ig.v2(col, top), c.ImGuiChildFlags_Borders, 0)) ui.mesh(doc, e, rig);
     c.igEndChild();
     c.igSameLine();
-    if (c.igBeginChild("##weights", ig.v2(0, top), c.ImGuiChildFlags_Borders, 0)) weights(e, rig);
+    if (c.igBeginChild("##weights", ig.v2(0, top), c.ImGuiChildFlags_Borders, 0)) ui.weights(e, rig);
     c.igEndChild();
-    previewBar(doc);
+    ui.previewBar(doc);
 }
 
-fn fileBar(doc: *Doc) void {
-    const dirty = doc.isDataDirty(openPath());
-    ig.textf("{s}", .{openPath()});
+fn fileBar(ui: *Ui, doc: *Doc) void {
+    const dirty = doc.isDataDirty(ui.openPath());
+    ig.textf("{s}", .{ui.openPath()});
     c.igSameLine();
-    if (button("save", .{}, "Save")) ui.save_asked = true;
+    if (ui.button("save", .{}, "Save")) ui.save_asked = true;
     c.igSameLine();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!dirty) c.igBeginDisabled(true);
-    if (button("revert", .{}, "Revert")) ui.revert_asked = true;
+    if (ui.button("revert", .{}, "Revert")) ui.revert_asked = true;
     if (!dirty) c.igEndDisabled();
     c.igSameLine();
     if (dirty) ig.textColoredf(accent, "unsaved", .{}) else ig.textColoredf(dim, "saved", .{});
@@ -429,7 +431,7 @@ fn fileBar(doc: *Doc) void {
     }
 }
 
-fn askDelete(e: Edit, bone: usize, children: skel2d_edit.Children) void {
+fn askDelete(ui: *Ui, e: Edit, bone: usize, children: skel2d_edit.Children) void {
     var asked: DeleteAsked = .{ .bone = bone, .children = children };
     var skipped: []u8 = &asked.skipped;
     asked.files_len = if (e.boneUsers(bone, children, &asked.files, &skipped)) |files| files.len else |_| 0;
@@ -438,13 +440,13 @@ fn askDelete(e: Edit, bone: usize, children: skel2d_edit.Children) void {
         ui.delete_asked = asked;
         return;
     }
-    act(e.deleteBone(bone, children, .keep));
+    ui.act(e.deleteBone(bone, children, .keep));
     ui.bone = null;
 }
 
-fn bones(e: Edit, rig: *const Rig) void {
+fn bones(ui: *Ui, e: Edit, rig: *const Rig) void {
     c.igSeparatorText("Bones");
-    if (button("add_bone", .{}, "Add bone")) {
+    if (ui.button("add_bone", .{}, "Add bone")) {
         var at = Vec2{};
         if (ui.bone) |b| {
             var buf: [skel2d.max_bones]Affine = undefined;
@@ -453,7 +455,7 @@ fn bones(e: Edit, rig: *const Rig) void {
         if (e.addBone("", ui.bone, at, .{})) |made| {
             ui.bone = made;
             ui.status_len = 0;
-        } else |err| act(@as(skel2d_edit.Error!void, err));
+        } else |err| ui.act(@as(skel2d_edit.Error!void, err));
         return;
     }
     if (ui.delete_asked) |asked| {
@@ -464,20 +466,20 @@ fn bones(e: Edit, rig: *const Rig) void {
         ig.textColoredf(accent, "{s}", .{asked.files[0..asked.files_len]});
         if (asked.skipped_len > 0) ig.textColoredf(red, "Not read, left as they are: {s}", .{asked.skipped[0..asked.skipped_len]});
         var done: ?skel2d_edit.Users = null;
-        if (button("delete_drop", .{}, "Delete, and drop them from those files")) done = .drop;
-        if (button("delete_stale", .{}, "Delete, leave the files")) done = .keep;
+        if (ui.button("delete_drop", .{}, "Delete, and drop them from those files")) done = .drop;
+        if (ui.button("delete_stale", .{}, "Delete, leave the files")) done = .keep;
         c.igSameLine();
-        if (button("delete_cancel", .{}, "Cancel")) ui.delete_asked = null;
+        if (ui.button("delete_cancel", .{}, "Cancel")) ui.delete_asked = null;
         if (done) |named| {
-            act(e.deleteBone(asked.bone, asked.children, named));
+            ui.act(e.deleteBone(asked.bone, asked.children, named));
             ui.delete_asked = null;
             ui.bone = null;
             return;
         }
     } else if (ui.bone) |b| {
         c.igSameLine();
-        if (button("delete_keep", .{}, "Delete, keep children")) return askDelete(e, b, .reparent);
-        if (button("delete_all", .{}, "Delete with children")) return askDelete(e, b, .delete);
+        if (ui.button("delete_keep", .{}, "Delete, keep children")) return ui.askDelete(e, b, .reparent);
+        if (ui.button("delete_all", .{}, "Delete with children")) return ui.askDelete(e, b, .delete);
     }
     const list_h = @max(c.igGetContentRegionAvail().y - 190, 60);
     if (c.igBeginChild("##bone_list", ig.v2(0, list_h), 0, 0)) {
@@ -486,15 +488,15 @@ fn bones(e: Edit, rig: *const Rig) void {
             const depth = skel2d_edit.depthOf(rig, i);
             if (depth > 0) c.igIndentEx(@as(f32, @floatFromInt(depth)) * 12);
             if (c.igSelectableEx(ig.labelf(&lb, "{s}##bone{d}", .{ b.name, i }).ptr, ui.bone == i, 0, ig.v2(0, 0))) ui.bone = i;
-            mark("bone:{d}", .{i});
+            ui.mark("bone:{d}", .{i});
             if (depth > 0) c.igUnindentEx(@as(f32, @floatFromInt(depth)) * 12);
         }
     }
     c.igEndChild();
     const b = ui.bone orelse return ig.textColoredf(dim, "Pick a bone to edit it.", .{});
     const bone = rig.bones[b];
-    if (textField("bone_name", .{}, "name", bone.name, 150)) |name| {
-        act(e.renameBone(b, name));
+    if (ui.textField("bone_name", .{}, "name", bone.name, 150)) |name| {
+        ui.act(e.renameBone(b, name));
         return;
     }
     var names: [skel2d.max_bones + 1][]const u8 = undefined;
@@ -508,150 +510,150 @@ fn bones(e: Edit, rig: *const Rig) void {
         which[n] = i;
         n += 1;
     }
-    if (combo("bone_parent", .{}, "parent", bone.parent, names[0..n], 150)) |picked| {
+    if (ui.combo("bone_parent", .{}, "parent", bone.parent, names[0..n], 150)) |picked| {
         if (e.setParent(b, which[picked])) |at| {
             ui.bone = at;
             ui.status_len = 0;
-        } else |err| act(@as(skel2d_edit.Error!void, err));
+        } else |err| ui.act(@as(skel2d_edit.Error!void, err));
         return;
     }
     var pose = skel2d_edit.Pose.of(bone);
     var changed = false;
-    if (floatField("bone_x", .{}, "x", pose.pos.x, 70)) |v| {
+    if (ui.floatField("bone_x", .{}, "x", pose.pos.x, 70)) |v| {
         pose.pos.x = v;
         changed = true;
     }
     c.igSameLine();
-    if (floatField("bone_y", .{}, "y", pose.pos.y, 70)) |v| {
+    if (ui.floatField("bone_y", .{}, "y", pose.pos.y, 70)) |v| {
         pose.pos.y = v;
         changed = true;
     }
-    if (floatField("bone_rot", .{}, "turn (degrees)", std.math.radiansToDegrees(pose.rot), 70)) |v| {
+    if (ui.floatField("bone_rot", .{}, "turn (degrees)", std.math.radiansToDegrees(pose.rot), 70)) |v| {
         pose.rot = std.math.degreesToRadians(v);
         changed = true;
     }
-    if (floatField("bone_sx", .{}, "scale x", pose.scale.x, 70)) |v| {
+    if (ui.floatField("bone_sx", .{}, "scale x", pose.scale.x, 70)) |v| {
         pose.scale.x = v;
         changed = true;
     }
     c.igSameLine();
-    if (floatField("bone_sy", .{}, "scale y", pose.scale.y, 70)) |v| {
+    if (ui.floatField("bone_sy", .{}, "scale y", pose.scale.y, 70)) |v| {
         pose.scale.y = v;
         changed = true;
     }
-    if (floatField("bone_tx", .{}, "tip x", pose.tip.x, 70)) |v| {
+    if (ui.floatField("bone_tx", .{}, "tip x", pose.tip.x, 70)) |v| {
         pose.tip.x = v;
         changed = true;
     }
     c.igSameLine();
-    if (floatField("bone_ty", .{}, "tip y", pose.tip.y, 70)) |v| {
+    if (ui.floatField("bone_ty", .{}, "tip y", pose.tip.y, 70)) |v| {
         pose.tip.y = v;
         changed = true;
     }
-    if (changed) act(e.setBone(.{ .bone = b, .pose = pose, .merge = false }));
+    if (changed) ui.act(e.setBone(.{ .bone = b, .pose = pose, .merge = false }));
 }
 
-fn intField(label: [:0]const u8, comptime key: []const u8, v: *i32) void {
+fn intField(ui: *Ui, label: [:0]const u8, comptime key: []const u8, v: *i32) void {
     c.igSetNextItemWidth(70);
     _ = c.igInputInt(label.ptr, v);
-    mark(key, .{});
+    ui.mark(key, .{});
     v.* = std.math.clamp(v.*, 1, 64);
 }
 
-fn plainFloat(label: [:0]const u8, comptime key: []const u8, v: *f32) void {
+fn plainFloat(ui: *Ui, label: [:0]const u8, comptime key: []const u8, v: *f32) void {
     c.igSetNextItemWidth(70);
     _ = c.igInputFloatEx(label.ptr, v, 0, 0, "%.4g", 0);
-    mark(key, .{});
+    ui.mark(key, .{});
 }
 
-fn mesh(doc: *Doc, e: Edit, rig: *const Rig) void {
+fn mesh(ui: *Ui, doc: *Doc, e: Edit, rig: *const Rig) void {
     c.igSeparatorText("Mesh");
     for (rig.parts, 0..) |p, i| {
         var lb: [120]u8 = undefined;
         if (c.igSelectableEx(ig.labelf(&lb, "{s}  ({d} vertices)##part{d}", .{ p.name, p.vertices.len, i }).ptr, ui.part == i, 0, ig.v2(0, 0))) ui.part = i;
-        mark("part:{d}", .{i});
+        ui.mark("part:{d}", .{i});
     }
     if (rig.parts.len == 0) ig.textColoredf(dim, "The rig has no mesh yet. Add a part below.", .{});
     if (c.igTreeNodeEx("New part", c.ImGuiTreeNodeFlags_DefaultOpen)) {
         const np = &ui.new_part;
         c.igSetNextItemWidth(150);
         _ = c.igInputText("name##part", &np.name, np.name.len, 0);
-        mark("part_name", .{});
-        plainFloat("x##part", "part_x", &np.rect[0]);
+        ui.mark("part_name", .{});
+        ui.plainFloat("x##part", "part_x", &np.rect[0]);
         c.igSameLine();
-        plainFloat("y##part", "part_y", &np.rect[1]);
-        plainFloat("width", "part_w", &np.rect[2]);
+        ui.plainFloat("y##part", "part_y", &np.rect[1]);
+        ui.plainFloat("width", "part_w", &np.rect[2]);
         c.igSameLine();
-        plainFloat("height", "part_h", &np.rect[3]);
-        intField("columns", "part_cols", &np.cols);
+        ui.plainFloat("height", "part_h", &np.rect[3]);
+        ui.intField("columns", "part_cols", &np.cols);
         c.igSameLine();
-        intField("rows", "part_rows", &np.rows);
-        if (button("add_part", .{}, "Add part")) {
+        ui.intField("rows", "part_rows", &np.rows);
+        if (ui.button("add_part", .{}, "Add part")) {
             if (e.addPart(std.mem.sliceTo(&np.name, 0), m.Rect.r(np.rect[0], np.rect[1], np.rect[2], np.rect[3]), @intCast(np.cols), @intCast(np.rows))) |made| {
                 ui.part = made;
                 ui.status_len = 0;
-            } else |err| act(@as(skel2d_edit.Error!void, err));
+            } else |err| ui.act(@as(skel2d_edit.Error!void, err));
         }
         c.igTreePop();
     }
     if (ui.part) |p| {
-        if (button("delete_part", .{}, "Delete part")) {
-            act(e.deletePart(p));
+        if (ui.button("delete_part", .{}, "Delete part")) {
+            ui.act(e.deletePart(p));
             ui.part = null;
             return;
         }
         c.igSeparatorText("Binding");
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (ui.bone == null) c.igBeginDisabled(true);
-        if (button("bind_part", .{}, "Bind part to bone")) act(e.bind(p, null, ui.bone.?));
+        if (ui.button("bind_part", .{}, "Bind part to bone")) ui.act(e.bind(p, null, ui.bone.?));
         if (ui.bone == null) c.igEndDisabled();
-        if (button("auto_part", .{}, "Auto weight part")) act(e.autoWeight(p, null));
+        if (ui.button("auto_part", .{}, "Auto weight part")) ui.act(e.autoWeight(p, null));
     }
     if (ui.picked_n > 0) {
         var list: [64]u32 = undefined;
         const part = ui.picked[0].part;
         var n: usize = 0;
-        for (pickedVertices()) |v| if (v.part == part) {
+        for (ui.pickedVertices()) |v| if (v.part == part) {
             list[n] = v.vertex;
             n += 1;
         };
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (ui.bone == null) c.igBeginDisabled(true);
-        if (button("bind_picked", .{}, "Bind picked vertices to bone")) act(e.bind(part, list[0..n], ui.bone.?));
+        if (ui.button("bind_picked", .{}, "Bind picked vertices to bone")) ui.act(e.bind(part, list[0..n], ui.bone.?));
         if (ui.bone == null) c.igEndDisabled();
-        if (button("auto_picked", .{}, "Auto weight picked vertices")) act(e.autoWeight(part, list[0..n]));
+        if (ui.button("auto_picked", .{}, "Auto weight picked vertices")) ui.act(e.autoWeight(part, list[0..n]));
     }
     c.igSeparatorText("Scene view tool");
     inline for (comptime std.enums.values(Tool), .{ "Off", "Move bones", "Add bone", "Pick vertices", "Paint weights" }) |t, label| {
-        if (c.igRadioButton(label, ui.tool == t)) setTool(doc, t);
-        mark("tool:{s}", .{@tagName(t)});
+        if (c.igRadioButton(label, ui.tool == t)) ui.setTool(doc, t);
+        ui.mark("tool:{s}", .{@tagName(t)});
         if (t != .paint and t != .add) c.igSameLine();
     }
     if (ui.tool != .off and ui.clip_len > 0) ig.textColoredf(dim, "The tools work on the rest pose: pick (rest pose) below.", .{});
     if (ui.tool == .paint) {
         if (ui.bone == null) ig.textColoredf(accent, "Pick the bone to paint.", .{});
-        plainFloat("radius", "brush_radius", &ui.brush.radius);
+        ui.plainFloat("radius", "brush_radius", &ui.brush.radius);
         c.igSameLine();
-        plainFloat("strength", "brush_strength", &ui.brush.strength);
+        ui.plainFloat("strength", "brush_strength", &ui.brush.strength);
         ui.brush.radius = @max(ui.brush.radius, 0.01);
         ui.brush.strength = std.math.clamp(ui.brush.strength, 0, 1);
         const modes = comptime std.enums.values(skel2d_edit.BrushMode);
         var mode_names: [modes.len][]const u8 = undefined;
         inline for (modes, 0..) |md, i| mode_names[i] = @tagName(md);
-        if (combo("brush_mode", .{}, "mode", @tagName(ui.brush.mode), &mode_names, 110)) |picked| ui.brush.mode = modes[picked];
+        if (ui.combo("brush_mode", .{}, "mode", @tagName(ui.brush.mode), &mode_names, 110)) |picked| ui.brush.mode = modes[picked];
     }
 }
 
-/// Picks the tool the Scene view's clicks go to. `.off` gives them back to selecting and moving entities.
-pub fn setTool(doc: *Doc, tool: Tool) void {
-    if (ui.drag != null or ui.stroke != null) mouseUp(doc);
+/// `.off` gives the Scene view's clicks back to selecting and moving entities.
+pub fn setTool(ui: *Ui, doc: *Doc, tool: Tool) void {
+    if (ui.drag != null or ui.stroke != null) ui.mouseUp(doc);
     ui.tool = tool;
 }
 
-fn weights(e: Edit, rig: *const Rig) void {
+fn weights(ui: *Ui, e: Edit, rig: *const Rig) void {
     c.igSeparatorText("Weights");
     if (ui.part) |p| {
-        if (button("pick_part", .{}, "Pick the part's vertices")) {
+        if (ui.button("pick_part", .{}, "Pick the part's vertices")) {
             ui.picked_n = 0;
             for (0..@min(rig.parts[p].vertices.len, ui.picked.len)) |i| {
                 ui.picked[i] = .{ .part = @intCast(p), .vertex = @intCast(i) };
@@ -660,12 +662,12 @@ fn weights(e: Edit, rig: *const Rig) void {
         }
         c.igSameLine();
     }
-    if (button("pick_none", .{}, "Pick none")) ui.picked_n = 0;
+    if (ui.button("pick_none", .{}, "Pick none")) ui.picked_n = 0;
     if (ui.picked_n == 0) return ig.textColoredf(dim, "No vertex is picked. Use the Pick vertices tool in the Scene view.", .{});
     var names: [skel2d.max_bones][]const u8 = undefined;
     const count = @min(rig.bones.len, names.len);
     for (rig.bones[0..count], 0..) |b, i| names[i] = b.name;
-    for (pickedVertices(), 0..) |ref, row| {
+    for (ui.pickedVertices(), 0..) |ref, row| {
         if (row == max_rows) {
             ig.textColoredf(dim, "and {d} more", .{ui.picked_n - max_rows});
             break;
@@ -679,8 +681,8 @@ fn weights(e: Edit, rig: *const Rig) void {
         for (inf.bones[0..inf.n], inf.weights[0..inf.n], 0..) |b, w, k| {
             c.igPushIDInt(@intCast(k));
             defer c.igPopID();
-            if (floatField("vw:{d}:{d}", .{ row, k }, "##w", w, 70)) |nv| {
-                act(e.setWeight(ref.part, ref.vertex, b, nv));
+            if (ui.floatField("vw:{d}:{d}", .{ row, k }, "##w", w, 70)) |nv| {
+                ui.act(e.setWeight(ref.part, ref.vertex, b, nv));
                 return;
             }
             c.igSameLine();
@@ -688,22 +690,22 @@ fn weights(e: Edit, rig: *const Rig) void {
             if (inf.n > 1) {
                 c.igSameLine();
                 if (ui.w.smallButton("vx:{d}:{d}", .{ row, k }, "x")) {
-                    act(e.setWeight(ref.part, ref.vertex, b, 0));
+                    ui.act(e.setWeight(ref.part, ref.vertex, b, 0));
                     return;
                 }
             }
         }
         if (inf.n < skel2d_edit.max_influences) {
-            if (combo("va:{d}", .{row}, "add a bone", "", names[0..count], 110)) |picked| {
-                act(e.setWeight(ref.part, ref.vertex, picked, 0.25));
+            if (ui.combo("va:{d}", .{row}, "add a bone", "", names[0..count], 110)) |picked| {
+                ui.act(e.setWeight(ref.part, ref.vertex, picked, 0.25));
                 return;
             }
         }
     }
 }
 
-fn previewBar(doc: *Doc) void {
-    if (ui.cache.problem_len > 0) ig.textColoredf(red, "{s}", .{problems()});
+fn previewBar(ui: *Ui, doc: *Doc) void {
+    if (ui.cache.problem_len > 0) ig.textColoredf(red, "{s}", .{ui.problems()});
     if (doc.mode != .edit) return ig.textColoredf(dim, "The game runs the saved rig. Stop it to edit.", .{});
     var names: [65][]const u8 = undefined;
     names[0] = "";
@@ -714,28 +716,28 @@ fn previewBar(doc: *Doc) void {
         n += 1;
     };
     var cur: [64]u8 = undefined;
-    const current = std.mem.print(&cur, "{s}", .{if (ui.clip_len == 0) "(rest pose)" else previewClip()}) catch "";
+    const current = std.mem.print(&cur, "{s}", .{if (ui.clip_len == 0) "(rest pose)" else ui.previewClip()}) catch "";
     c.igSetNextItemWidth(160);
     var pb: [96]u8 = undefined;
     const is_open = c.igBeginCombo("clip", ig.labelf(&pb, "{s}", .{current}).ptr, 0);
-    mark("clip", .{});
+    ui.mark("clip", .{});
     if (is_open) {
         for (names[0..n]) |name| {
             var ob: [96]u8 = undefined;
             const shown_name = if (name.len == 0) "(rest pose)" else name;
-            if (c.igSelectableEx(ig.labelf(&ob, "{s}", .{shown_name}).ptr, std.mem.eql(u8, name, previewClip()), 0, ig.v2(0, 0))) setPreview(name, 0);
-            mark("opt:{s}", .{name});
+            if (c.igSelectableEx(ig.labelf(&ob, "{s}", .{shown_name}).ptr, std.mem.eql(u8, name, ui.previewClip()), 0, ig.v2(0, 0))) ui.setPreview(name, 0);
+            ui.mark("opt:{s}", .{name});
         }
         c.igEndCombo();
     }
-    const cl = previewed() orelse return;
+    const cl = ui.previewed() orelse return;
     c.igSameLine();
     c.igSetNextItemWidth(260);
     _ = c.igSliderFloatEx("time (s)", &ui.time, 0, cl.duration, "%.2f", c.ImGuiSliderFlags_AlwaysClamp);
-    mark("time", .{});
+    ui.mark("time", .{});
     c.igSameLine();
     const play_label = if (ui.playing) "Pause" else "Play";
-    if (button("play", .{}, play_label)) ui.playing = !ui.playing;
+    if (ui.button("play", .{}, play_label)) ui.playing = !ui.playing;
 }
 
 fn heat(w: f32) Color {
@@ -808,16 +810,16 @@ fn skinned(pal: ?[]const Affine, v: skel2d.SkinVertex) Vec2 {
 
 /// Where the overlay draws vertex `vertex` of part `part`, in the world: skinned by the previewed
 /// clip, then placed by the entity.
-pub fn vertexWorld(doc: *Doc, part: usize, vertex: usize) ?Vec2 {
+pub fn vertexWorld(ui: *Ui, doc: *Doc, part: usize, vertex: usize) ?Vec2 {
     const sub = subject(doc) orelse return null;
     const e = Edit.open(doc, sub.rig) catch return null;
     const rig = e.value() catch return null;
     if (part >= rig.parts.len or vertex >= rig.parts[part].vertices.len) return null;
     var buf: [skel2d.max_bones]Affine = undefined;
-    return sub.xf.apply(skinned(posePalette(&buf), rig.parts[part].vertices[vertex]));
+    return sub.xf.apply(skinned(ui.posePalette(&buf), rig.parts[part].vertices[vertex]));
 }
 
-pub fn boneWorld(doc: *Doc, bone: usize) ?[2]Vec2 {
+pub fn boneWorld(ui: *Ui, doc: *Doc, bone: usize) ?[2]Vec2 {
     const sub = subject(doc) orelse return null;
     const e = Edit.open(doc, sub.rig) catch return null;
     const rig = e.value() catch return null;
@@ -825,29 +827,29 @@ pub fn boneWorld(doc: *Doc, bone: usize) ?[2]Vec2 {
     var rest_buf: [skel2d.max_bones]Affine = undefined;
     var pal_buf: [skel2d.max_bones]Affine = undefined;
     var w = skel2d_edit.restWorlds(rig, &rest_buf)[bone];
-    if (posePalette(&pal_buf)) |pal| w = pal[bone].mul(w);
+    if (ui.posePalette(&pal_buf)) |pal| w = pal[bone].mul(w);
     return .{ sub.xf.apply(w.apply(.{})), sub.xf.apply(w.apply(rig.bones[bone].tip)) };
 }
 
-fn posePalette(buf: *[skel2d.max_bones]Affine) ?[]const Affine {
-    const cl = previewed() orelse return null;
+fn posePalette(ui: *Ui, buf: *[skel2d.max_bones]Affine) ?[]const Affine {
+    const cl = ui.previewed() orelse return null;
     const compiled = ui.cache.rig orelse return null;
     return compiled.paletteAt(cl, ui.time, buf);
 }
 
-fn panelOpen() bool {
+fn panelOpen(ui: *const Ui) bool {
     return c.igGetCurrentContext() != null and c.igGetFrameCount() - ui.seen_frame <= 1;
 }
 
-pub fn overlay(ed: *state.Editor) void {
+pub fn overlay(ui: *Ui, ed: *state.Editor) void {
     if (comptime !debug.compiled) return;
-    if (!panelOpen()) return;
-    overlayFor(&ed.doc, ed.cam.zoom);
+    if (!ui.panelOpen()) return;
+    ui.overlayFor(&ed.doc, ed.cam.zoom);
 }
 
 /// Appends the overlay of the selected entity's rig to the debug list of the edited world, for a Scene
 /// view at `zoom` points a world unit.
-pub fn overlayFor(doc: *Doc, zoom: f32) void {
+pub fn overlayFor(ui: *Ui, doc: *Doc, zoom: f32) void {
     if (comptime !debug.compiled) return;
     ui.shown.segments = 0;
     const sub = subject(doc) orelse return;
@@ -872,8 +874,8 @@ pub fn overlayFor(doc: *Doc, zoom: f32) void {
     const rig = e.value() catch return;
     if (rig.bones.len > skel2d.max_bones) return;
     var pal_buf: [skel2d.max_bones]Affine = undefined;
-    const pal = if (std.mem.eql(u8, sub.rig, openPath())) posePalette(&pal_buf) else null;
-    const sel: ?usize = if (std.mem.eql(u8, sub.rig, openPath())) ui.bone else null;
+    const pal = if (std.mem.eql(u8, sub.rig, ui.openPath())) ui.posePalette(&pal_buf) else null;
+    const sel: ?usize = if (std.mem.eql(u8, sub.rig, ui.openPath())) ui.bone else null;
 
     for (rig.parts, 0..) |part, pi| {
         var t: usize = 0;
@@ -888,7 +890,7 @@ pub fn overlayFor(doc: *Doc, zoom: f32) void {
             const at = sub.xf.apply(skinned(pal, v));
             const col = if (sel) |b| heat(Influences.of(v).weightOf(@intCast(b))) else col_vertex;
             p.dot(at, dot_points * px, col);
-            for (pickedVertices()) |ref| if (ref.part == pi and ref.vertex == vi) {
+            for (ui.pickedVertices()) |ref| if (ref.part == pi and ref.vertex == vi) {
                 p.d.rect2d(.{ .pos = at.sub(.{ .x = (dot_points + 2) * px, .y = (dot_points + 2) * px }), .size = .{ .x = (dot_points + 2) * 2 * px, .y = (dot_points + 2) * 2 * px } }, .{ .color = col_picked });
                 p.n += 4;
             };
@@ -901,26 +903,26 @@ pub fn overlayFor(doc: *Doc, zoom: f32) void {
         p.drawBone(.{ .xf = sub.xf, .bone = if (pal) |pl| pl[i].mul(rw) else rw, .end = rig.bones[i].tip, .col = col_bone, .px = px });
     }
     if (sel) |i| p.drawBone(.{ .xf = sub.xf, .bone = if (pal) |pl| pl[i].mul(worlds[i]) else worlds[i], .end = rig.bones[i].tip, .col = col_selected, .px = px });
-    if (ui.tool == .paint and pal == null) if (ui.hover) |at| {
+    if (ui.tool == .paint and pal == null) if (ui.hover_at) |at| {
         const span = sub.xf.apply(.{ .x = ui.brush.radius, .y = 0 }).dist(sub.xf.apply(.{}));
         p.d.circle2d(at, span, .{ .color = col_brush });
     };
 }
 
-pub fn wantsMouse(doc: *Doc) bool {
+pub fn wantsMouse(ui: *Ui, doc: *Doc) bool {
     if (ui.tool == .off or doc.mode != .edit or ui.clip_len > 0) return false;
-    if (!panelOpen()) return false;
+    if (!ui.panelOpen()) return false;
     const sub = subject(doc) orelse return false;
-    return std.mem.eql(u8, sub.rig, openPath());
+    return std.mem.eql(u8, sub.rig, ui.openPath());
 }
 
-pub fn busy() bool {
+pub fn busy(ui: *const Ui) bool {
     return ui.drag != null or ui.stroke != null;
 }
 
 /// Where the mouse is over the Scene view, in the world, or null when it is elsewhere.
-pub fn hover(world: ?Vec2) void {
-    ui.hover = world;
+pub fn hover(ui: *Ui, world: ?Vec2) void {
+    ui.hover_at = world;
 }
 
 const Reach = struct { e: Edit, rig: *const Rig, local: Vec2, radius: f32 };
@@ -937,8 +939,8 @@ fn reach(doc: *Doc, world: Vec2, zoom: f32) ?Reach {
 
 /// A press of the left button in the Scene view at `world`, at `zoom` points a world unit. `more`
 /// (Shift) adds to the picked vertices. True when a tool took the press.
-pub fn mouseDown(o: struct { doc: *Doc, world: Vec2, zoom: f32, more: bool }) bool {
-    if (!wantsMouse(o.doc)) return false;
+pub fn mouseDown(ui: *Ui, o: struct { doc: *Doc, world: Vec2, zoom: f32, more: bool }) bool {
+    if (!ui.wantsMouse(o.doc)) return false;
     const r = reach(o.doc, o.world, o.zoom) orelse return false;
     var buf: [skel2d.max_bones]Affine = undefined;
     const worlds = skel2d_edit.restWorlds(r.rig, &buf);
@@ -976,7 +978,7 @@ pub fn mouseDown(o: struct { doc: *Doc, world: Vec2, zoom: f32, more: bool }) bo
         },
         .add => {
             const made = r.e.addBoneDragged(ui.bone, r.local) catch |err| {
-                act(@as(skel2d_edit.Error!void, err));
+                ui.act(@as(skel2d_edit.Error!void, err));
                 return true;
             };
             ui.bone = made;
@@ -993,7 +995,7 @@ pub fn mouseDown(o: struct { doc: *Doc, world: Vec2, zoom: f32, more: bool }) bo
             };
             if (!o.more) ui.picked_n = 0;
             const ref = hit orelse return true;
-            for (pickedVertices(), 0..) |pv, k| if (pv.part == ref.part and pv.vertex == ref.vertex) {
+            for (ui.pickedVertices(), 0..) |pv, k| if (pv.part == ref.part and pv.vertex == ref.vertex) {
                 ui.picked[k] = ui.picked[ui.picked_n - 1];
                 ui.picked_n -= 1;
                 return true;
@@ -1006,38 +1008,38 @@ pub fn mouseDown(o: struct { doc: *Doc, world: Vec2, zoom: f32, more: bool }) bo
         },
         .paint => {
             const b = ui.bone orelse {
-                setStatus("pick the bone to paint", .{});
+                ui.setStatus("pick the bone to paint", .{});
                 return true;
             };
-            act(r.e.endStroke());
-            act(dab(r.e, b, r.local));
+            ui.act(r.e.endStroke());
+            ui.act(ui.dab(r.e, b, r.local));
             ui.stroke = r.local;
         },
     }
     return true;
 }
 
-fn dab(e: Edit, bone: usize, at: Vec2) skel2d_edit.Error!void {
+fn dab(ui: *Ui, e: Edit, bone: usize, at: Vec2) skel2d_edit.Error!void {
     _ = try e.paint(null, bone, at, ui.brush);
 }
 
-pub fn mouseDrag(doc: *Doc, world: Vec2, zoom: f32) void {
-    if (!busy()) return;
-    const r = reach(doc, world, zoom) orelse return mouseUp(doc);
+pub fn mouseDrag(ui: *Ui, doc: *Doc, world: Vec2, zoom: f32) void {
+    if (!ui.busy()) return;
+    const r = reach(doc, world, zoom) orelse return ui.mouseUp(doc);
     if (ui.drag) |d| {
-        if (d.bone >= r.rig.bones.len) return mouseUp(doc);
-        act(if (d.tip) r.e.aimBone(.{ .bone = d.bone, .to = r.local, .merge = true }) else r.e.moveBone(.{ .bone = d.bone, .to = r.local.add(d.grab), .merge = true }));
+        if (d.bone >= r.rig.bones.len) return ui.mouseUp(doc);
+        ui.act(if (d.tip) r.e.aimBone(.{ .bone = d.bone, .to = r.local, .merge = true }) else r.e.moveBone(.{ .bone = d.bone, .to = r.local.add(d.grab), .merge = true }));
     } else if (ui.stroke) |last| {
-        const b = ui.bone orelse return mouseUp(doc);
+        const b = ui.bone orelse return ui.mouseUp(doc);
         if (last.dist(r.local) < ui.brush.radius * 0.25) return;
-        act(dab(r.e, b, r.local));
+        ui.act(ui.dab(r.e, b, r.local));
         ui.stroke = r.local;
     }
 }
 
-/// The button is up: the drag or the stroke is one undo step.
-pub fn mouseUp(doc: *Doc) void {
+/// Ends the drag or stroke as one undo step.
+pub fn mouseUp(ui: *Ui, doc: *Doc) void {
     ui.drag = null;
     ui.stroke = null;
-    doc.closeEdit() catch |err| console.err("skeleton 2d: {s}", .{@errorName(err)});
+    doc.closeEdit() catch |err| ui.console.err("skeleton 2d: {s}", .{@errorName(err)});
 }

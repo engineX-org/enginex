@@ -5,7 +5,6 @@ const profiler = @import("../profiler.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const c = ig.c;
-const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
 const fileio = @import("../fileio.zig");
 const inspector = @import("inspector.zig");
@@ -26,7 +25,7 @@ const none: usize = std.math.maxInt(usize);
 
 /// Where the last frame drew the Hierarchy's buttons and rows, as points inside them, for tests that
 /// click and drag them. Zero when not drawn.
-pub var ui: struct {
+pub const Ui = struct {
     add_entity: c.ImVec2 = .{ .x = 0, .y = 0 },
     duplicate: c.ImVec2 = .{ .x = 0, .y = 0 },
     delete: c.ImVec2 = .{ .x = 0, .y = 0 },
@@ -40,7 +39,7 @@ pub var ui: struct {
         for (u.rows[0..u.rows_len]) |r| if (r.sid == sid) return r.at;
         return null;
     }
-} = .{};
+};
 
 fn centreOf() c.ImVec2 {
     const lo = c.igGetItemRectMin();
@@ -49,10 +48,10 @@ fn centreOf() c.ImVec2 {
 }
 
 pub fn hierarchy(ed: *Editor) void {
-    ui.add_entity = .{ .x = 0, .y = 0 };
-    ui.duplicate = .{ .x = 0, .y = 0 };
-    ui.delete = .{ .x = 0, .y = 0 };
-    ui.rows_len = 0;
+    ed.hierarchy.add_entity = .{ .x = 0, .y = 0 };
+    ed.hierarchy.duplicate = .{ .x = 0, .y = 0 };
+    ed.hierarchy.delete = .{ .x = 0, .y = 0 };
+    ed.hierarchy.rows_len = 0;
     if (!c.igBegin("Hierarchy", null, 0)) {
         c.igEnd();
         return;
@@ -65,7 +64,7 @@ pub fn hierarchy(ed: *Editor) void {
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
     const add_pressed = c.igButton("+ Entity");
-    ui.add_entity = centreOf();
+    ed.hierarchy.add_entity = centreOf();
     if (add_pressed) {
         if (doc.createEntity("Entity")) |sid| {
             ed.scroll_hierarchy_to = sid;
@@ -79,7 +78,7 @@ pub fn hierarchy(ed: *Editor) void {
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!has_sel) c.igBeginDisabled(true);
     const dup_pressed = c.igButton("Duplicate");
-    ui.duplicate = centreOf();
+    ed.hierarchy.duplicate = centreOf();
     if (dup_pressed) {
         if (doc.selected) |s| {
             if (doc.duplicateEntity(s)) |n| ed.scroll_hierarchy_to = n else |err| ed.report("duplicate", err);
@@ -87,7 +86,7 @@ pub fn hierarchy(ed: *Editor) void {
     }
     c.igSameLine();
     const del_pressed = c.igButton("Delete");
-    ui.delete = centreOf();
+    ed.hierarchy.delete = centreOf();
     if (del_pressed) {
         if (doc.selected) |s| ed.report("delete", doc.deleteEntity(s));
     }
@@ -145,7 +144,7 @@ pub fn addPrefab(ed: *Editor, path: []const u8, at: ?@import("../math.zig").Vec2
         ed.doc.instantiatePrefab(path, at orelse ed.cam.center);
     if (added) |sid| {
         ed.scroll_hierarchy_to = sid;
-        console.info("added {s} as #{d}", .{ path, sid });
+        ed.console.info("added {s} as #{d}", .{ path, sid });
     } else |err| ed.report("add scene", err);
 }
 
@@ -264,6 +263,7 @@ fn row(o: struct { ed: *Editor, k: usize, leaf: bool, tree: bool }) bool {
     if (is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, prefab_col);
     const open = c.igTreeNodeEx(label.ptr, flags);
     if (is_prefab or is_node) c.igPopStyleColor();
+    const ui = &o.ed.hierarchy;
     if (ui.rows_len < ui.rows.len) {
         const lo = c.igGetItemRectMin();
         const hi = c.igGetItemRectMax();
@@ -382,7 +382,7 @@ pub fn scanAssets(ed: *Editor) void {
     for (ed.style_files.items) |s| ed.gpa.free(s);
     ed.style_files.clearRetainingCapacity();
     fileio.listFiles(ed.gpa, ed.opts.source_dir, ".scene", &ed.assets) catch {
-        console.warn("cannot list {s}", .{ed.opts.source_dir});
+        ed.console.warn("cannot list {s}", .{ed.opts.source_dir});
     };
     ed.doc.listDataFiles(&ed.style_files);
     ed.textures_scanned = false;
@@ -398,7 +398,7 @@ pub fn scanPanoramas(ed: *Editor) void {
     ed.panoramas.clearRetainingCapacity();
     for ([_][]const u8{ ".hdr", ".png", ".jpg" }) |ext| {
         fileio.listFiles(ed.gpa, fileio.assetRoot(), ext, &ed.panoramas) catch {
-            console.warn("cannot list {s}", .{fileio.assetRoot()});
+            ed.console.warn("cannot list {s}", .{fileio.assetRoot()});
             return;
         };
     }
@@ -412,7 +412,7 @@ pub fn scanSounds(ed: *Editor) void {
     ed.sounds.clearRetainingCapacity();
     for ([_][]const u8{ ".wav", ".mp3" }) |ext| {
         fileio.listFiles(ed.gpa, fileio.assetRoot(), ext, &ed.sounds) catch {
-            console.warn("cannot list {s}", .{fileio.assetRoot()});
+            ed.console.warn("cannot list {s}", .{fileio.assetRoot()});
             return;
         };
     }
@@ -425,7 +425,7 @@ pub fn scanTextures(ed: *Editor) void {
     for (ed.textures.items) |s| ed.gpa.free(s);
     ed.textures.clearRetainingCapacity();
     fileio.listFiles(ed.gpa, fileio.assetRoot(), ".png", &ed.textures) catch {
-        console.warn("cannot list {s}", .{fileio.assetRoot()});
+        ed.console.warn("cannot list {s}", .{fileio.assetRoot()});
     };
 }
 
@@ -559,7 +559,7 @@ pub fn consolePanel(ed: *Editor) void {
         return;
     }
     defer c.igEnd();
-    if (c.igButton("Clear")) console.clear();
+    if (c.igButton("Clear")) ed.console.clear();
     inline for (.{ .{ "Info", 1 }, .{ "Warnings", 2 }, .{ "Errors", 4 } }) |lv| {
         c.igSameLine();
         var on = (ed.log_level_mask & lv[1]) != 0;
@@ -567,8 +567,8 @@ pub fn consolePanel(ed: *Editor) void {
     }
     c.igSeparator();
     if (c.igBeginChild("##log", ig.v2(0, 0), 0, c.ImGuiWindowFlags_HorizontalScrollbar)) {
-        for (0..console.len()) |i| {
-            const l = console.at(i);
+        for (0..ed.console.len()) |i| {
+            const l = ed.console.at(i);
             const bit: u8 = switch (l.level) {
                 .info => 1,
                 .warn => 2,
@@ -582,8 +582,8 @@ pub fn consolePanel(ed: *Editor) void {
             };
             ig.textColoredf(col, "{s}", .{l.slice()});
         }
-        if (ed.log_serial != console.serial) {
-            ed.log_serial = console.serial;
+        if (ed.log_serial != ed.console.serial) {
+            ed.log_serial = ed.console.serial;
             c.igSetScrollHereY(1.0);
         }
     }

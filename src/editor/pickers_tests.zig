@@ -124,15 +124,9 @@ const Rig = struct {
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, source.source());
         try r.game.load(scene_text);
-        r.ed = try alloc.create(state.Editor);
-        r.ed.* = .{
-            .gpa = alloc,
-            .doc = undefined,
-            .opts = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() },
-            .grid = 16,
-        };
-        r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() });
-        ig.dpi_override = 1;
+        r.ed = try state.Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() } });
+        r.ed.dpi_override = 1;
+        r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path(), .console = &r.ed.console });
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -148,14 +142,13 @@ const Rig = struct {
 
     fn close(r: *Rig) void {
         c.igDestroyContext(r.ctx);
-        ig.dpi_override = null;
         r.ed.doc.deinit();
         r.ed.items.deinit(alloc);
         r.game.loaded.deinit();
         r.game.world.deinit();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
-        alloc.destroy(r.ed);
+        r.ed.destroy();
         r.scratch.deinit();
         alloc.destroy(r);
     }
@@ -188,8 +181,8 @@ const Rig = struct {
         return r.ed.doc.entity(sid).?;
     }
 
-    fn has(key: []const u8) bool {
-        return inspector.marks.rect(key) != null;
+    fn has(r: *const Rig, key: []const u8) bool {
+        return r.ed.inspector.marks.rect(key) != null;
     }
 
     fn clickAt(r: *Rig, x: f32, y: f32) void {
@@ -205,7 +198,7 @@ const Rig = struct {
 
     fn click(r: *Rig, key: []const u8) !void {
         r.frame();
-        const q = inspector.marks.rect(key) orelse {
+        const q = r.ed.inspector.marks.rect(key) orelse {
             log.err("the Inspector drew no widget called '{s}'\n", .{key});
             return error.TestUnexpectedResult;
         };
@@ -294,9 +287,9 @@ test "editor: a Tween added in the Inspector picks its target and its path from 
     const doc = &r.ed.doc;
     r.select(3);
     const tween_entry = doc.reg.find("Tween").?;
-    r.clickAt(inspector.ui.add_button.x, inspector.ui.add_button.y);
-    try expect(inspector.ui.add_option[tween_entry].x > 0);
-    r.clickAt(inspector.ui.add_option[tween_entry].x, inspector.ui.add_option[tween_entry].y);
+    r.clickAt(r.ed.inspector.add_button.x, r.ed.inspector.add_button.y);
+    try expect(r.ed.inspector.add_option[tween_entry].x > 0);
+    r.clickAt(r.ed.inspector.add_option[tween_entry].x, r.ed.inspector.add_option[tween_entry].y);
     try expect(r.world().has(Tween, r.entity(3)));
     {
         const n = r.notes(3, "Tween");
@@ -304,16 +297,16 @@ test "editor: a Tween added in the Inspector picks its target and its path from 
     }
 
     try r.click("entity:Tween.target");
-    try expect(Rig.has("opt:lamp  #2") and Rig.has("opt:hub  #1") and Rig.has("opt:hero  #5"));
-    try expect(!Rig.has("opt:bare  #4"));
+    try expect(r.has("opt:lamp  #2") and r.has("opt:hub  #1") and r.has("opt:hero  #5"));
+    try expect(!r.has("opt:bare  #4"));
     try r.click("opt:lamp  #2");
     try expect(tweenOf(r).target.eql(r.entity(2)));
 
     try r.click("pick:Tween.path");
-    try expect(Rig.has("opt:Transform2D.pos") and Rig.has("opt:Transform2D.pos.x") and Rig.has("opt:Lamp.energy") and Rig.has("opt:Lamp.tint.a"));
-    try expect(!Rig.has("opt:Sprite2D.z") and !Rig.has("opt:Lamp.label"));
+    try expect(r.has("opt:Transform2D.pos") and r.has("opt:Transform2D.pos.x") and r.has("opt:Lamp.energy") and r.has("opt:Lamp.tint.a"));
+    try expect(!r.has("opt:Sprite2D.z") and !r.has("opt:Lamp.label"));
     r.typeText("form2D.pos");
-    try expect(!Rig.has("opt:Lamp.energy"));
+    try expect(!r.has("opt:Lamp.energy"));
     const before_pick = try doc.sceneBytes();
     defer alloc.free(before_pick);
     try r.click("opt:Transform2D.pos");
@@ -338,7 +331,7 @@ test "editor: a Tween added in the Inspector picks its target and its path from 
     r.settle();
 
     try r.click("variant:Tween.to");
-    try expect(Rig.has("opt:vec2") and !Rig.has("opt:float") and !Rig.has("opt:int") and !Rig.has("opt:color"));
+    try expect(r.has("opt:vec2") and !r.has("opt:float") and !r.has("opt:int") and !r.has("opt:color"));
     r.press(c.ImGuiKey_Escape);
 
     try r.click("pick:Tween.path");
@@ -347,7 +340,7 @@ test "editor: a Tween added in the Inspector picks its target and its path from 
     try expectEqualStrings("Lamp.energy", tweenOf(r).path);
     try expectEqual(anim.Value{ .float = 7 }, tweenOf(r).to);
     try r.click("variant:Tween.to");
-    try expect(Rig.has("opt:float") and Rig.has("opt:int") and !Rig.has("opt:vec2"));
+    try expect(r.has("opt:float") and r.has("opt:int") and !r.has("opt:vec2"));
     r.press(c.ImGuiKey_Escape);
 
     try doc.setField(3, "Tween", "to", anim.Value{ .float = 2 });
@@ -522,7 +515,7 @@ test "editor: the clips and variants of a SpriteAnimator2D are the sheet's, and 
 
     r.select(5);
     try r.click("pick:SpriteAnimator2D.variant");
-    try expect(Rig.has("opt:left") and !Rig.has("opt:walk"));
+    try expect(r.has("opt:left") and !r.has("opt:walk"));
     try r.click("opt:left");
     try expectEqualStrings("left", try doc.getString(5, "SpriteAnimator2D", "variant"));
     {
@@ -592,7 +585,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
     }
     r.select(5);
     try r.click("pick:Sprite2D.layer");
-    try expect(Rig.has("opt:world") and Rig.has("opt:normals") and Rig.has("opt:hud"));
+    try expect(r.has("opt:world") and r.has("opt:normals") and r.has("opt:hud"));
     try r.click("opt:hud");
     try expectEqualStrings("hud", r.world().get(sprite2d.Sprite2D, r.entity(5)).?.layer);
     try doc.setField(5, "Sprite2D", "layer", "wrld");
@@ -655,7 +648,7 @@ test "editor: a camera's output is one of the brain's, and its CameraFollow2D ta
     }
     r.select(6);
     try r.click("pick:Camera2D.output");
-    try expect(Rig.has("opt:0") and Rig.has("opt:1") and !Rig.has("opt:2"));
+    try expect(r.has("opt:0") and r.has("opt:1") and !r.has("opt:2"));
     try r.click("opt:1");
     try expectEqual(@as(u8, 1), r.world().get(camera2d.Camera2D, r.entity(6)).?.output);
     try doc.setField(6, "Camera2D", "output", @as(u8, 3));
@@ -667,8 +660,8 @@ test "editor: a camera's output is one of the brain's, and its CameraFollow2D ta
     const follow = r.request(6, "CameraFollow2D", "target");
     for (r.ed.items.items) |it| try expectEqual(r.world().has(Transform2D, it.e), scene.pick.entityAccepted(&follow, it.e));
     try r.click("entity:CameraFollow2D.target");
-    try expect(Rig.has("opt:hub  #1") and Rig.has("opt:lamp  #2") and Rig.has("opt:hero  #5"));
-    try expect(!Rig.has("opt:bare  #4") and !Rig.has("opt:cam  #6") and !Rig.has("opt:dusk  #7"));
+    try expect(r.has("opt:hub  #1") and r.has("opt:lamp  #2") and r.has("opt:hero  #5"));
+    try expect(!r.has("opt:bare  #4") and !r.has("opt:cam  #6") and !r.has("opt:dusk  #7"));
     try r.click("opt:lamp  #2");
     try expect(r.world().get(camera2d.CameraFollow2D, r.entity(6)).?.target.eql(r.entity(2)));
     {
@@ -692,9 +685,9 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     try r.click("bits:Sprite2D.light_layers");
     for (0..8) |bit| {
         var kb: [16]u8 = undefined;
-        try expect(Rig.has(try std.mem.print(&kb, "bit:{d}", .{bit})));
+        try expect(r.has(try std.mem.print(&kb, "bit:{d}", .{bit})));
     }
-    try expect(!Rig.has("bit:8"));
+    try expect(!r.has("bit:8"));
     try r.click("bit:1");
     try r.click("bit:2");
     try r.click("bit:3");
@@ -719,11 +712,11 @@ test "editor: an angle typed into the Inspector is saved in degrees as typed, an
     defer r.close();
     const doc = &r.ed.doc;
     r.select(1);
-    try expect(Rig.has("num:Transform2D.rot_deg"));
-    try expect(!Rig.has("num:Transform2D.rot"));
+    try expect(r.has("num:Transform2D.rot_deg"));
+    try expect(!r.has("num:Transform2D.rot"));
 
     r.frame();
-    const q = inspector.marks.rect("num:Transform2D.rot_deg").?;
+    const q = r.ed.inspector.marks.rect("num:Transform2D.rot_deg").?;
     c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + 12, q[1] + q[3] * 0.5);
     r.settle();
     c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);

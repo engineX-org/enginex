@@ -10,7 +10,6 @@ const m3 = @import("../math3d.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const c = ig.c;
-const console = @import("console.zig");
 const Doc = @import("doc.zig").Doc;
 const fields = @import("fields.zig");
 const gfx = @import("../gfx.zig");
@@ -27,25 +26,28 @@ const Editor = state.Editor;
 const accent = ig.v4(1.0, 0.72, 0.25, 1.0);
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 
-/// While set, every widget label reports the ID it has in the current ID stack, so a test can
-/// find two widgets of one frame that share one (`id_check.zig`). Null in the editor.
-pub var id_probe: ?*IdProbe = null;
-
-/// Where the last frame drew the "Add component..." button and the entries of its list (by registry
-/// index), and the instance buttons, as centre points, for tests that click them. Zero when not drawn.
-pub var ui: struct {
+pub const Ui = struct {
+    /// Where the last frame drew the "Add component..." button and the entries of its list (by registry
+    /// index), and the instance buttons, as centre points, for tests that click them. Zero when not drawn.
     add_button: c.ImVec2 = .{ .x = 0, .y = 0 },
     apply_button: c.ImVec2 = .{ .x = 0, .y = 0 },
     revert_button: c.ImVec2 = .{ .x = 0, .y = 0 },
     add_option: [128]c.ImVec2 = @splat(.{ .x = 0, .y = 0 }),
-} = .{};
+    /// Where the last frame drew the pickers, for tests that click them: `pick:<Component>.<field>` is
+    /// the list of a field with the `pick` hint (`[i]` for an element), `entity:` and `variant:` the
+    /// lists of an entity and a union field, `bits:` the one of a bit set, `list:` the row that opens an
+    /// array or slice; while a list is open,
+    /// `opt:<name>` is each choice, `bit:<n>` each checkbox and `filter` the text box.
+    marks: widgets.State = .{},
+    /// While set, every widget label reports the ID it has in the current ID stack, so a test can
+    /// find two widgets of one frame that share one (`id_check.zig`). Null in the editor.
+    id_probe: ?*IdProbe = null,
 
-/// Where the last frame drew the pickers, for tests that click them: `pick:<Component>.<field>` is
-/// the list of a field with the `pick` hint (`[i]` for an element), `entity:` and `variant:` the
-/// lists of an entity and a union field, `bits:` the one of a bit set, `list:` the row that opens an
-/// array or slice; while a list is open,
-/// `opt:<name>` is each choice, `bit:<n>` each checkbox and `filter` the text box.
-pub var marks: widgets.State = .{};
+    inline fn lbl(ui: *const Ui, label: [:0]const u8) [*c]const u8 {
+        if (ui.id_probe) |p| p.note(label, c.igGetID(label.ptr));
+        return label.ptr;
+    }
+};
 
 fn centreOf() c.ImVec2 {
     const lo = c.igGetItemRectMin();
@@ -91,12 +93,6 @@ pub const IdProbe = struct {
     }
 };
 
-/// A widget label. Under a probe it records the ID the label has in the current ID stack.
-inline fn lbl(label: [:0]const u8) [*c]const u8 {
-    if (id_probe) |p| p.note(label, c.igGetID(label.ptr));
-    return label.ptr;
-}
-
 /// What the field widgets of one component need to know.
 const Ctx = struct {
     ed: *Editor,
@@ -134,6 +130,7 @@ const Ctx = struct {
 };
 
 pub fn draw(ed: *Editor) void {
+    const ui = &ed.inspector;
     if (!c.igBegin("Inspector", null, 0)) {
         c.igEnd();
         return;
@@ -151,8 +148,11 @@ pub fn draw(ed: *Editor) void {
     const w = doc.world();
     const editable = doc.editable();
     const reloads = doc.reloads;
-    ui = .{};
-    marks.begin();
+    ui.add_button = .{ .x = 0, .y = 0 };
+    ui.apply_button = .{ .x = 0, .y = 0 };
+    ui.revert_button = .{ .x = 0, .y = 0 };
+    ui.add_option = @splat(.{ .x = 0, .y = 0 });
+    ui.marks.begin();
 
     // ---- header: name, id, prefab
     var name_buf: [128:0]u8 = @splat(0);
@@ -163,7 +163,7 @@ pub fn draw(ed: *Editor) void {
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
     c.igSetNextItemWidth(-60);
-    if (c.igInputTextWithHint(lbl("##name"), "name", &name_buf, name_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue)) {
+    if (c.igInputTextWithHint(ui.lbl("##name"), "name", &name_buf, name_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue)) {
         ed.report("rename", doc.rename(sid, std.mem.sliceTo(&name_buf, 0)));
     }
     c.igSameLine();
@@ -256,6 +256,7 @@ pub fn draw(ed: *Editor) void {
 
 /// Apply and revert for the root of an instance: fold its values into the prefab file, or put them back.
 fn instanceButtons(ed: *Editor, sid: u32, path: []const u8, editable: bool) void {
+    const ui = &ed.inspector;
     const doc = &ed.doc;
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
@@ -345,13 +346,14 @@ fn drawComponent(args: struct { ed: *Editor, sid: u32, e: Entity, entry: usize, 
         if (args.en.fromFile) |f| f(live);
         const active = c.igIsAnyItemActive();
         var lb: [64]u8 = undefined;
-        doc.commit(.{ .sid = args.sid, .entry = args.entry, .before = before, .merge = active, .label = ig.labelf(&lb, "Edit {s}", .{args.en.name}) }) catch |err| console.err("edit: {s}", .{@errorName(err)});
+        doc.commit(.{ .sid = args.sid, .entry = args.entry, .before = before, .merge = active, .label = ig.labelf(&lb, "Edit {s}", .{args.en.name}) }) catch |err| doc.opts.console.err("edit: {s}", .{@errorName(err)});
     }
 }
 
 /// The table of a component's fields, three columns: name, value, revert.
 fn drawFieldTable(ctx: *Ctx, en: *const scene.Entry, live: []u8) void {
-    if (id_probe) |p| p.comp = en.name;
+    const ui = &ctx.ed.inspector;
+    if (ui.id_probe) |p| p.comp = en.name;
     if (!c.igBeginTable("fields", 3, c.ImGuiTableFlags_Resizable | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_NoSavedSettings)) return;
     c.igTableSetupColumnEx("name", c.ImGuiTableColumnFlags_WidthStretch, 0.42, 0);
     c.igTableSetupColumnEx("value", c.ImGuiTableColumnFlags_WidthStretch, 0.58, 0);
@@ -372,9 +374,10 @@ fn drawFieldTable(ctx: *Ctx, en: *const scene.Entry, live: []u8) void {
 /// Draws the fields of component `entry` as the Inspector does, from `bytes` (a value of the
 /// component, edited in place), for tests: no entity, no prefab.
 pub fn drawEntryFields(ed: *Editor, entry: usize, bytes: []u8) void {
+    const ui = &ed.inspector;
     const en = &ed.doc.reg.entries[entry];
     var ctx: Ctx = .{ .ed = ed, .sid = 0, .e = Entity.null_entity, .entry = entry, .prefab = false, .readonly = false, .parent = &en.fields, .parent_bytes = bytes };
-    marks.begin();
+    ui.marks.begin();
     c.igPushIDInt(@intCast(entry));
     drawFieldTable(&ctx, en, bytes);
     c.igPopID();
@@ -417,11 +420,12 @@ fn boldLabel(label: [:0]const u8, bold: bool) void {
 }
 
 fn drawField(o: struct { ctx: *Ctx, f: *const Field, bytes: []u8 }) void {
+    const ui = &o.ctx.ed.inspector;
     const old_len = pushPath(o.ctx, o.f.name);
     defer o.ctx.path_len = old_len;
     const old_where = o.ctx.pushWhere(".{s}", .{o.f.name});
     defer o.ctx.where_len = old_where;
-    if (id_probe) |p| p.path = o.ctx.path[0..o.ctx.path_len];
+    if (ui.id_probe) |p| p.path = o.ctx.path[0..o.ctx.path_len];
     c.igPushIDInt(@intCast(o.f.offset));
     c.igPushID(o.f.name.ptr);
     defer {
@@ -440,7 +444,7 @@ fn drawField(o: struct { ctx: *Ctx, f: *const Field, bytes: []u8 }) void {
     switch (o.f.kind) {
         .@"struct" => {
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
-            const open = c.igTreeNodeEx(lbl(label), c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
+            const open = c.igTreeNodeEx(ui.lbl(label), c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
             if (overridden) c.igPopStyleColor();
             if (open) {
                 const outer = .{ o.ctx.parent, o.ctx.parent_bytes };
@@ -459,7 +463,7 @@ fn drawField(o: struct { ctx: *Ctx, f: *const Field, bytes: []u8 }) void {
             var hb: [128]u8 = undefined;
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
             const open = c.igTreeNodeEx(ig.labelf(&hb, "{s}  [{d}]###arr", .{ o.f.name, n }).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
-            marks.mark("list:{s}", .{o.ctx.at()});
+            ui.marks.mark("list:{s}", .{o.ctx.at()});
             if (overridden) c.igPopStyleColor();
             if (open) {
                 const e = o.f.elem.?;
@@ -739,7 +743,7 @@ pub fn drawStyleRows(ed: *Editor, set: usize, path: []const u8, readonly: bool) 
         drawField(.{ .ctx = &sctx, .f = f, .bytes = live[f.offset..][0..f.size] });
     }
     if (sctx.changed) {
-        doc.commitData(.{ .set = set, .path = path, .before = before, .merge = c.igIsAnyItemActive(), .label = "Edit style" }) catch |err| console.err("edit style: {s}", .{@errorName(err)});
+        doc.commitData(.{ .set = set, .path = path, .before = before, .merge = c.igIsAnyItemActive(), .label = "Edit style" }) catch |err| doc.opts.console.err("edit style: {s}", .{@errorName(err)});
     }
 }
 
@@ -749,40 +753,41 @@ fn defaultAssetExists(path: []const u8) bool {
 
 /// One value widget. Returns true when the bytes changed.
 fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
     switch (f.kind) {
-        .bool => return c.igCheckbox(lbl("##v"), @ptrCast(bytes.ptr)),
-        .int => return if (f.hint.bits) |group| bitsWidget(ctx, f, bytes, group) else if (f.hint.pick) |p| pickWidget(ctx, f, bytes, p) else intWidget(f, bytes),
+        .bool => return c.igCheckbox(ui.lbl("##v"), @ptrCast(bytes.ptr)),
+        .int => return if (f.hint.bits) |group| bitsWidget(ctx, f, bytes, group) else if (f.hint.pick) |p| pickWidget(ctx, f, bytes, p) else intWidget(ctx, f, bytes),
         .float => {
             if (f.size == 8) {
                 var v: f64 = fields.readFloat(f, bytes);
-                const ch = c.igDragScalarEx(lbl("##v"), c.ImGuiDataType_Double, &v, hintSpeed(f), null, null, "%.3f", 0);
+                const ch = c.igDragScalarEx(ui.lbl("##v"), c.ImGuiDataType_Double, &v, hintSpeed(f), null, null, "%.3f", 0);
                 if (ch) fields.writeFloat(f, bytes, v);
                 return ch;
             }
             const p: *f32 = @ptrCast(@alignCast(bytes.ptr));
-            const ch = c.igDragFloatEx(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.3f", 0);
-            marks.mark("num:{s}", .{ctx.at()});
+            const ch = c.igDragFloatEx(ui.lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.3f", 0);
+            ui.marks.mark("num:{s}", .{ctx.at()});
             return ch;
         },
-        .@"enum" => return enumWidget(f, bytes),
+        .@"enum" => return enumWidget(ctx, f, bytes),
         .vec2 => {
             const p: *[2]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloat2Ex(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            return c.igDragFloat2Ex(ui.lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
         },
         .vec3 => {
             const p: *[3]f32 = @ptrCast(@alignCast(bytes.ptr));
-            const ch = c.igDragFloat3Ex(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
-            marks.mark("num:{s}", .{ctx.at()});
+            const ch = c.igDragFloat3Ex(ui.lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            ui.marks.mark("num:{s}", .{ctx.at()});
             return ch;
         },
-        .quat => return quatWidget(f, bytes),
+        .quat => return quatWidget(ctx, f, bytes),
         .color => {
             const p: *[4]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igColorEdit4(lbl("##v"), p, c.ImGuiColorEditFlags_AlphaBar | c.ImGuiColorEditFlags_Float);
+            return c.igColorEdit4(ui.lbl("##v"), p, c.ImGuiColorEditFlags_AlphaBar | c.ImGuiColorEditFlags_Float);
         },
         .rect => {
             const p: *[4]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloat4Ex(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            return c.igDragFloat4Ex(ui.lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
         },
         .entity => return entityWidget(ctx, f, bytes),
         .string => return stringWidget(ctx, f, bytes),
@@ -867,11 +872,12 @@ const SliceEdit = struct {
 
 /// A quaternion edited as pitch, yaw and roll in degrees (x, y, z of `Quat.fromEuler`). The stored value
 /// stays a quaternion and is only rewritten when a field changes.
-fn quatWidget(f: *const Field, bytes: []u8) bool {
+fn quatWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
     const q: *m3.Quat = @ptrCast(@alignCast(bytes.ptr));
     const e = q.toEuler();
     var deg: [3]f32 = .{ std.math.radiansToDegrees(e.x), std.math.radiansToDegrees(e.y), std.math.radiansToDegrees(e.z) };
-    const ch = c.igDragFloat3Ex(lbl("##v"), &deg, f.hint.step orelse 0.5, 0, 0, "%.1f", 0);
+    const ch = c.igDragFloat3Ex(ui.lbl("##v"), &deg, f.hint.step orelse 0.5, 0, 0, "%.1f", 0);
     if (ch) q.* = m3.Quat.fromEuler(std.math.degreesToRadians(deg[0]), std.math.degreesToRadians(deg[1]), std.math.degreesToRadians(deg[2])).normalized();
     return ch;
 }
@@ -880,7 +886,8 @@ fn hintSpeed(f: *const Field) f32 {
     return f.hint.step orelse 0.1;
 }
 
-fn intWidget(f: *const Field, bytes: []u8) bool {
+fn intWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
     const dt: c.ImGuiDataType = switch (f.size) {
         1 => if (f.signed) c.ImGuiDataType_S8 else c.ImGuiDataType_U8,
         2 => if (f.signed) c.ImGuiDataType_S16 else c.ImGuiDataType_U16,
@@ -890,7 +897,7 @@ fn intWidget(f: *const Field, bytes: []u8) bool {
     const speed: f32 = f.hint.step orelse 0.2;
     var scratch: [8]u8 align(8) = @splat(0);
     @memcpy(scratch[0..f.size], bytes[0..f.size]);
-    const ch = c.igDragScalarEx(lbl("##v"), dt, &scratch, speed, null, null, null, 0);
+    const ch = c.igDragScalarEx(ui.lbl("##v"), dt, &scratch, speed, null, null, null, 0);
     if (ch) {
         const bits_size: usize = f.size;
         @memcpy(bytes[0..bits_size], scratch[0..bits_size]);
@@ -898,13 +905,14 @@ fn intWidget(f: *const Field, bytes: []u8) bool {
     return ch;
 }
 
-fn enumWidget(f: *const Field, bytes: []u8) bool {
+fn enumWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
     const v = fields.readInt(f, bytes);
     const idx: usize = fields.enumIndex(f, v) orelse f.names.len;
     var pb: [64]u8 = undefined;
     const preview = if (idx < f.names.len) ig.labelf(&pb, "{s}", .{f.names[idx]}) else ig.labelf(&pb, "{d}", .{v});
     var changed = false;
-    if (c.igBeginCombo(lbl("##v"), preview.ptr, 0)) {
+    if (c.igBeginCombo(ui.lbl("##v"), preview.ptr, 0)) {
         for (f.names, 0..) |n, i| {
             var nb: [64]u8 = undefined;
             if (c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0))) {
@@ -931,6 +939,7 @@ const PickList = struct {
     set_field: []const u8 = "",
     set_bytes: [64]u8 = undefined,
     set_len: usize = 0,
+    marks: *widgets.State,
 
     fn add(ctx: *anyopaque, choice: scene.Choice) void {
         const p: *PickList = @ptrCast(@alignCast(ctx));
@@ -950,7 +959,7 @@ const PickList = struct {
         c.igPushIDInt(@intCast(p.n));
         defer c.igPopID();
         const hit = c.igSelectableEx(ig.labelf(&sb, "{s}", .{name}).ptr, std.mem.eql(u8, name, p.current), 0, ig.v2(0, 0));
-        marks.mark("opt:{s}", .{name});
+        p.marks.mark("opt:{s}", .{name});
         if (choice.detail.len > 0) {
             c.igSameLine();
             ig.textColoredf(dim, "{s}", .{choice.detail});
@@ -970,16 +979,18 @@ const PickList = struct {
 };
 
 fn filterBox(ed: *Editor) void {
+    const ui = &ed.inspector;
     if (c.igIsWindowAppearing()) {
         ed.entity_filter[0] = 0;
         c.igSetKeyboardFocusHere();
     }
     c.igSetNextItemWidth(-std.math.floatMin(f32));
     _ = c.igInputTextWithHint("##filter", "filter", &ed.entity_filter, ed.entity_filter.len, 0);
-    marks.mark("filter", .{});
+    ui.marks.mark("filter", .{});
 }
 
 fn pickWidget(ctx: *Ctx, f: *const Field, bytes: []u8, pick: scene.Pick) bool {
+    const ui = &ctx.ed.inspector;
     const ed = ctx.ed;
     var nb: [24]u8 = undefined;
     const current: []const u8 = if (f.kind == .int) std.mem.print(&nb, "{d}", .{fields.readInt(f, bytes)}) catch "" else blk: {
@@ -988,12 +999,12 @@ fn pickWidget(ctx: *Ctx, f: *const Field, bytes: []u8, pick: scene.Pick) bool {
     };
     var pb: [160]u8 = undefined;
     const preview = ig.labelf(&pb, "{s}", .{if (current.len == 0) "(none)" else current});
-    const open = c.igBeginCombo(lbl("##v"), preview.ptr, 0);
-    marks.mark("pick:{s}", .{ctx.at()});
+    const open = c.igBeginCombo(ui.lbl("##v"), preview.ptr, 0);
+    ui.marks.mark("pick:{s}", .{ctx.at()});
     if (!open) return false;
     defer c.igEndCombo();
     filterBox(ed);
-    var p: PickList = .{ .filter = std.mem.sliceTo(&ed.entity_filter, 0), .current = current };
+    var p: PickList = .{ .filter = std.mem.sliceTo(&ed.entity_filter, 0), .current = current, .marks = &ui.marks };
     if (!ctx.e.isNull()) {
         const req = ctx.request(f, pick);
         _ = scene.pick.choices(&req, .{ .ctx = &p, .add = PickList.add });
@@ -1088,6 +1099,7 @@ pub fn bitsSummary(names: []const []const u8, width: u16, mask: u64, buf: []u8) 
 }
 
 fn bitsWidget(ctx: *Ctx, f: *const Field, bytes: []u8, group: []const u8) bool {
+    const ui = &ctx.ed.inspector;
     var bn: BitNames = .{};
     _ = scene.pick.bitNames(ctx.ed.doc.world(), group, .{ .ctx = &bn, .add = BitNames.add });
     var slices: [64][]const u8 = undefined;
@@ -1097,8 +1109,8 @@ fn bitsWidget(ctx: *Ctx, f: *const Field, bytes: []u8, group: []const u8) bool {
     var mask: u64 = @as(u64, @bitCast(fields.readInt(f, bytes))) & all;
     var pb: [200]u8 = undefined;
     var sb: [160]u8 = undefined;
-    const open = c.igBeginCombo(lbl("##v"), ig.labelf(&pb, "{s}", .{bitsSummary(slices[0..bn.n], width, mask, &sb)}).ptr, c.ImGuiComboFlags_HeightLargest);
-    marks.mark("bits:{s}", .{ctx.at()});
+    const open = c.igBeginCombo(ui.lbl("##v"), ig.labelf(&pb, "{s}", .{bitsSummary(slices[0..bn.n], width, mask, &sb)}).ptr, c.ImGuiComboFlags_HeightLargest);
+    ui.marks.mark("bits:{s}", .{ctx.at()});
     if (!open) return false;
     defer c.igEndCombo();
     var changed = false;
@@ -1106,13 +1118,13 @@ fn bitsWidget(ctx: *Ctx, f: *const Field, bytes: []u8, group: []const u8) bool {
         mask = all;
         changed = true;
     }
-    marks.mark("bits-all", .{});
+    ui.marks.mark("bits-all", .{});
     c.igSameLine();
     if (c.igSmallButton("None")) {
         mask = 0;
         changed = true;
     }
-    marks.mark("bits-none", .{});
+    ui.marks.mark("bits-none", .{});
     const rows = (@as(usize, width) + 1) / 2;
     if (c.igBeginTable("bits", 2, c.ImGuiTableFlags_NoSavedSettings | c.ImGuiTableFlags_SizingFixedFit)) {
         for (0..rows) |row| {
@@ -1127,7 +1139,7 @@ fn bitsWidget(ctx: *Ctx, f: *const Field, bytes: []u8, group: []const u8) bool {
                     mask = if (on) mask | @as(u64, 1) << @intCast(bit) else mask & ~(@as(u64, 1) << @intCast(bit));
                     changed = true;
                 }
-                marks.mark("bit:{d}", .{bit});
+                ui.marks.mark("bit:{d}", .{bit});
             }
         }
         c.igEndTable();
@@ -1137,12 +1149,13 @@ fn bitsWidget(ctx: *Ctx, f: *const Field, bytes: []u8, group: []const u8) bool {
 }
 
 fn stringWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
     if (f.hint.pick) |p| return pickWidget(ctx, f, bytes, p);
     var buf: [256:0]u8 = @splat(0);
     const sl = fields.sliceOf(bytes);
     const n = @min(sl.len, buf.len - 1);
     if (n > 0) @memcpy(buf[0..n], sl.ptr[0..n]);
-    if (c.igInputText(lbl("##v"), &buf, buf.len, 0)) {
+    if (c.igInputText(ui.lbl("##v"), &buf, buf.len, 0)) {
         const text = std.mem.sliceTo(&buf, 0);
         const dup = ctx.ed.doc.pool.allocator().dupe(u8, text) catch return false;
         fields.setSlice(bytes, dup.ptr, dup.len);
@@ -1153,11 +1166,12 @@ fn stringWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
 
 /// A union: a combo for the variant, then the payload's widgets.
 fn unionWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
     const idx = fields.unionIndex(f, bytes);
     var pb: [64]u8 = undefined;
     var changed = false;
-    const open = c.igBeginCombo(lbl("##variant"), ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, 0);
-    marks.mark("variant:{s}", .{ctx.at()});
+    const open = c.igBeginCombo(ui.lbl("##variant"), ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, 0);
+    ui.marks.mark("variant:{s}", .{ctx.at()});
     if (open) {
         var allowed: NameSet = .{};
         var filtered = false;
@@ -1169,7 +1183,7 @@ fn unionWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
             if (filtered and i != idx and !allowed.has(n)) continue;
             var nb: [64]u8 = undefined;
             const hit = c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0));
-            marks.mark("opt:{s}", .{n});
+            ui.marks.mark("opt:{s}", .{n});
             if (hit and i != idx) {
                 fields.setUnionIndex(f, bytes, i);
                 changed = true;
@@ -1189,9 +1203,10 @@ fn unionWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
 }
 
 fn optionalWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
     var present = fields.optionalPresent(f, bytes);
     var changed = false;
-    if (c.igCheckbox(lbl("##has"), &present)) {
+    if (c.igCheckbox(ui.lbl("##has"), &present)) {
         fields.setOptionalPresent(f, bytes, present);
         changed = true;
     }
@@ -1208,6 +1223,7 @@ fn optionalWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
 }
 
 fn entityWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
     const ed = ctx.ed;
     const doc = &ed.doc;
     const ent: *Entity = @ptrCast(@alignCast(bytes.ptr));
@@ -1217,8 +1233,8 @@ fn entityWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
         break :blk ig.labelf(&pb, "{s}", .{doc.labelOf(&lb, ent.*)});
     };
     var changed = false;
-    const open = c.igBeginCombo(lbl("##v"), preview.ptr, 0);
-    marks.mark("entity:{s}", .{ctx.at()});
+    const open = c.igBeginCombo(ui.lbl("##v"), preview.ptr, 0);
+    ui.marks.mark("entity:{s}", .{ctx.at()});
     if (open) {
         filterBox(ed);
         if (c.igSelectableEx("None", ent.isNull(), 0, ig.v2(0, 0))) {
@@ -1238,7 +1254,7 @@ fn entityWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
             var sb: [128]u8 = undefined;
             c.igPushIDInt(@intCast(it.sid));
             const hit = c.igSelectableEx(ig.labelf(&sb, "{s}", .{text}).ptr, ent.eql(it.e), 0, ig.v2(0, 0));
-            marks.mark("opt:{s}", .{text});
+            ui.marks.mark("opt:{s}", .{text});
             if (hit) {
                 ent.* = it.e;
                 changed = true;

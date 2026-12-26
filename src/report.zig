@@ -13,14 +13,20 @@ pub const Reports = struct {
     lens: [capacity]u16 = @splat(0),
     total: usize = 0,
     /// Called with every new line. Null in a world that only records.
-    echo: ?*const fn ([]const u8) void = null,
+    echo: ?Echo = null,
+
+    /// Where a new line also goes: `call` gets `ctx` back with the line.
+    pub const Echo = struct {
+        ctx: ?*anyopaque = null,
+        call: *const fn (ctx: ?*anyopaque, text: []const u8) void,
+    };
 
     pub fn add(r: *Reports, comptime fmt: []const u8, args: anytype) void {
         const slot = r.total % capacity;
         const text = std.mem.print(&r.lines[slot], fmt, args) catch r.lines[slot][0..];
         r.lens[slot] = @intCast(text.len);
         r.total += 1;
-        if (r.echo) |f| f(text);
+        if (r.echo) |e| e.call(e.ctx, text);
     }
 
     /// The number of lines still held, at most `capacity`.
