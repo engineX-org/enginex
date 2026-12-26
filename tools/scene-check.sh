@@ -28,7 +28,7 @@ game_for() {
 
 total=0
 stale=0
-for file in $(find examples checks -name '*.scene' | sort); do
+for file in $(find examples checks -name .enginex -prune -o -name '*.scene' -print | sort); do
     total=$((total + 1))
     exe=$(game_for "$file" "$@")
     if [ -z "$exe" ]; then
