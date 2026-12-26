@@ -21,6 +21,7 @@ const render = @import("render.zig");
 const rt = @import("../anim/retarget.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
+const test_scratch = @import("../test_scratch.zig");
 const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
@@ -28,6 +29,7 @@ const Model = model_mod.Model;
 const Role = hum.Role;
 const Rows = pose_mod.Rows;
 const Entity = ecs.Entity;
+const Scratch = test_scratch.Scratch;
 const dt: f32 = 1.0 / 60.0;
 
 const Layer = enum { world };
@@ -606,34 +608,18 @@ test "retarget: a retargeted clip is an ordinary clip: level of detail, shared p
     try std.testing.expectEqualSlices(u8, with[0].pals[3], plain[0].pals[3]);
 }
 
-const Temp = struct {
-    const dir = ".zig-cache/retarget_assets";
-
-    fn copy(name: []const u8) !void {
-        var src_buf: [512]u8 = undefined;
-        var dst_buf: [512]u8 = undefined;
-        const from = try std.mem.printSentinel(&src_buf, "examples/anim3d/assets/{s}", .{name}, 0);
-        const to = try std.mem.printSentinel(&dst_buf, dir ++ "/{s}", .{name}, 0);
-        const data = fileio.readFile(from) orelse return error.SkipZigTest;
-        defer fileio.alloc.free(data);
-        fileio.makeParentDirs(to);
-        try std.testing.expect(fileio.writeFile(to, data));
-    }
-
-    fn put(name: []const u8, text: []const u8) !void {
-        var buf: [512]u8 = undefined;
-        const to = try std.mem.printSentinel(&buf, dir ++ "/{s}", .{name}, 0);
-        try std.testing.expect(fileio.writeFile(to, text));
-    }
-};
-
 test "retarget: the Inspector notes name the roles and the bone map entries that are missing or wrong, and a changed bone map rebakes the library" {
     var env = Env.begin();
     defer env.end();
-    try Temp.copy("human.glb");
-    try Temp.copy("character_clips.glb");
-    try Temp.put("human.bonemap", ".{}");
-    fileio.setAssetRoot(Temp.dir);
+    var s = try Scratch.init();
+    defer s.deinit();
+    inline for (.{ "human.glb", "character_clips.glb" }) |name| {
+        const data = fileio.readFile("examples/anim3d/assets/" ++ name) orelse return error.SkipZigTest;
+        defer fileio.alloc.free(data);
+        try s.write(name, data);
+    }
+    try s.write("human.bonemap", ".{}");
+    fileio.setAssetRoot(s.path());
     clip_library.deinit();
     var w: ecs.World = undefined;
     try newWorld(&w, 0);
@@ -652,7 +638,7 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
     const walk_before = try std.testing.allocator.dupe(u8, paletteBytes(&w, e));
     defer std.testing.allocator.free(walk_before);
 
-    try Temp.put("human.bonemap",
+    try s.write("human.bonemap",
         \\.{
         \\    .guess = true,
         \\    .map = .{

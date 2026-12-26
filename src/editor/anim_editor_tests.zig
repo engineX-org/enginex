@@ -5,10 +5,10 @@ const graph = @import("../anim/graph.zig");
 const graph_text = @import("../anim/graph_text.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
-const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const skel2d = @import("../skel2d.zig");
 const std = @import("std");
+const test_scratch = @import("../test_scratch.zig");
 const transform = @import("../transform.zig");
 const c = ig.c;
 const anim_debug = @import("anim_debug.zig");
@@ -25,8 +25,8 @@ const expectEqual = std.testing.expectEqual;
 const expectEqualStrings = std.testing.expectEqualStrings;
 const Doc = doc_mod.Doc;
 const Edit = anim_edit.Edit;
+const Scratch = test_scratch.Scratch;
 
-const test_dir = if (profile.has3d) ".zig-cache/anim_editor_test" else ".zig-cache/anim_editor_test_2d";
 const skel2d_assets = "examples/skel2d/assets";
 const dt = anim_debug.tick_seconds;
 
@@ -79,46 +79,27 @@ const Game = struct {
     }
 };
 
-fn wipe(path: []const u8) void {
-    var buf: [512]u8 = undefined;
-    const full = std.mem.printSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0) catch return;
-    _ = std.c.unlink(full.ptr);
-}
-
-fn readDisk(path: []const u8) ![]u8 {
-    var buf: [512]u8 = undefined;
-    const full = try std.mem.printSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0);
-    return fileio.readFile(full) orelse error.TestUnexpectedResult;
-}
-
-fn writeDisk(path: []const u8, bytes: []const u8) !void {
-    var buf: [512]u8 = undefined;
-    const full = try std.mem.printSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0);
-    fileio.makeParentDirs(full);
-    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
-}
-
 const Rig = struct {
     game: *Game,
     doc: Doc,
     ctx: *c.ImGuiContext,
 
-    fn open(rig_root: ?[]const u8) !*Rig {
-        return openIn(rig_root orelse test_dir, rig_root != null, .source);
+    fn open(o: struct { dir: []const u8, rig_root: ?[]const u8 = null }) !*Rig {
+        return openIn(.{ .dir = o.dir, .game_dir = o.rig_root orelse o.dir, .with_rig = o.rig_root != null, .root = .source });
     }
 
-    fn openIn(game_dir: []const u8, with_rig: bool, root: scene.data.Root) !*Rig {
+    fn openIn(o: struct { dir: []const u8, game_dir: []const u8, with_rig: bool, root: scene.data.Root }) !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
-        r.game.disk = .{ .root = game_dir };
-        r.game.with_rig = with_rig;
-        r.game.root = root;
+        r.game.disk = .{ .root = o.game_dir };
+        r.game.with_rig = o.with_rig;
+        r.game.root = o.root;
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
-        try r.game.load(if (with_rig) hero_scene else Doc.empty_scene);
-        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
+        try r.game.load(if (o.with_rig) hero_scene else Doc.empty_scene);
+        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
@@ -276,8 +257,9 @@ fn speedAt(tick: usize) f32 {
 }
 
 test "editor: the graph editor builds a graph through its widgets, and the saved file runs like a hand-written one" {
-    wipe(built_path);
-    const r = try Rig.open(null);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Rig.open(.{ .dir = s.path() });
     defer r.close();
 
     try r.click("new");
@@ -323,7 +305,7 @@ test "editor: the graph editor builds a graph through its widgets, and the saved
 
     const want = try canonical(built_by_hand);
     defer alloc.free(want);
-    const saved = try readDisk(built_path);
+    const saved = try s.read(built_path);
     defer fileio.alloc.free(saved);
     try expectEqualStrings(want, saved);
 
@@ -374,13 +356,13 @@ test "editor: the graph editor builds a graph through its widgets, and the saved
     try expectEqual(@as(u32, 7), anim_editor.ui.shown.next);
     try expectEqual(@as(?usize, 0), anim_editor.ui.shown.transition);
     try std.testing.expectApproxEqAbs(@as(f32, 6 * dt / 0.25), anim_editor.ui.shown.progress, 1e-4);
-    wipe(built_path);
 }
 
 test "editor: the graph editor moves a state and a 2D blend sample by dragging, each one undo step" {
+    var s = try Scratch.init();
+    defer s.deinit();
     const path = "anim/drag.animgraph";
-    wipe(path);
-    const r = try Rig.open(null);
+    const r = try Rig.open(.{ .dir = s.path() });
     defer r.close();
     try anim_edit.create(&r.doc, path);
     anim_editor.open(path);
@@ -429,7 +411,6 @@ test "editor: the graph editor moves a state and a 2D blend sample by dragging, 
     const undone = try r.text();
     defer alloc.free(undone);
     try expectEqualStrings(before, undone);
-    wipe(path);
 }
 
 const Step = struct {
@@ -619,9 +600,10 @@ const steps = struct {
 };
 
 test "editor: the graph editor undoes and redoes every kind of edit to the same file bytes" {
+    var s = try Scratch.init();
+    defer s.deinit();
     const path = "anim/undo.animgraph";
-    wipe(path);
-    const r = try Rig.open(null);
+    const r = try Rig.open(.{ .dir = s.path() });
     defer r.close();
     try anim_edit.create(&r.doc, path);
     const e = try Edit.open(&r.doc, path);
@@ -712,7 +694,6 @@ test "editor: the graph editor undoes and redoes every kind of edit to the same 
     const back = try e.text();
     defer alloc.free(back);
     try expectEqualStrings(texts.items[all.len - 2], back);
-    wipe(path);
 }
 
 const crafted: [:0]const u8 =
@@ -762,9 +743,11 @@ fn expectProblem(report: *const anim_validate.Report, kind: anim_validate.Kind, 
 }
 
 test "editor: the graph editor reports each kind of problem of a crafted graph, and none for the example graphs" {
+    var s = try Scratch.init();
+    defer s.deinit();
     const path = "anim/crafted.animgraph";
-    try writeDisk(path, crafted);
-    const r = try Rig.open(null);
+    try s.write(path, crafted);
+    const r = try Rig.open(.{ .dir = s.path() });
     defer r.close();
     anim_editor.open(path);
     r.settle();
@@ -796,7 +779,7 @@ test "editor: the graph editor reports each kind of problem of a crafted graph, 
     try e.removeTransition(20, 8);
     r.settle();
     try expectEqual(@as(usize, 0), anim_editor.ui.report.?.count(.transition_explosion));
-    wipe(path);
+    s.remove(path);
 
     var store = scene.Store(graph.Graph).init(alloc, scene.Source.none);
     defer store.deinit();
@@ -822,9 +805,10 @@ test "editor: the graph editor reports each kind of problem of a crafted graph, 
 }
 
 test "editor: the graph editor edits and previews the graph of a 2D rig with the rig's clips and bones" {
+    var s = try Scratch.init();
+    defer s.deinit();
     const path = "rig/hero.animgraph";
-    wipe(path);
-    const r = try Rig.open(skel2d_assets);
+    const r = try Rig.open(.{ .dir = s.path(), .rig_root = skel2d_assets });
     defer r.close();
     r.settle();
     try expectEqualStrings(path, anim_editor.openPath());
@@ -872,7 +856,7 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     try expectEqualStrings("wave", g.nodes[anim_edit.find(g, 1).?].kind.clip.clip);
 
     try r.click("save");
-    const saved = try readDisk(path);
+    const saved = try s.read(path);
     defer fileio.alloc.free(saved);
     try expect(std.mem.find(u8, saved, ".joints = .{ \"arm_r_up\", \"head\" }") != null);
     const z = try scene.dupeZ(alloc, saved);
@@ -881,24 +865,23 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     defer alloc.free(again);
     try expectEqualStrings(saved, again);
     try expect(!r.doc.isDataDirty(path));
-    wipe(path);
 }
 
 test "editor: the graph editor saves a graph of a game that keeps its graphs in the asset folder where the game reads it" {
+    var s = try Scratch.init();
+    defer s.deinit();
     const path = "anim/kept.animgraph";
-    const assets_dir = test_dir ++ "/assets";
-    const in_assets = assets_dir ++ "/" ++ path;
-    fileio.makeParentDirs(in_assets);
+    var ab: [64]u8 = undefined;
+    const assets_dir = try std.mem.print(&ab, "{s}/assets", .{s.path()});
     const start = try canonical(built_by_hand);
     defer alloc.free(start);
-    try expect(fileio.writeFile(in_assets, start));
-    wipe(path);
+    try s.write("assets/" ++ path, start);
     var rb: [512]u8 = undefined;
     const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(assets_dir);
     defer fileio.setAssetRoot(old_root);
 
-    const r = try Rig.openIn(assets_dir, false, .assets);
+    const r = try Rig.openIn(.{ .dir = s.path(), .game_dir = assets_dir, .with_rig = false, .root = .assets });
     defer r.close();
     anim_editor.open(path);
     r.settle();
@@ -914,10 +897,9 @@ test "editor: the graph editor saves a graph of a game that keeps its graphs in 
     const read = r.game.disk.source().read(alloc, path) orelse return error.TestUnexpectedResult;
     defer alloc.free(read);
     try expectEqualStrings(want, read);
-    try std.testing.expectError(error.TestUnexpectedResult, readDisk(path));
+    try std.testing.expectError(error.TestUnexpectedResult, s.read(path));
     const cg = try r.game.world.resource(anim.Anim).?.loadGraph(path);
     try expect(cg.param("extra") != null);
-    _ = std.c.unlink(in_assets);
 }
 
 fn assetsExist(_: []const u8) bool {
@@ -937,7 +919,9 @@ const ClipList = struct {
 };
 
 test "editor: the clips a Skeleton2D picks from are the clips of its clip file" {
-    const r = try Rig.open(skel2d_assets);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Rig.open(.{ .dir = s.path(), .rig_root = skel2d_assets });
     defer r.close();
     const w = r.doc.world();
     const e = r.doc.entity(3).?;
@@ -954,7 +938,9 @@ test "editor: the clips a Skeleton2D picks from are the clips of its clip file" 
 }
 
 test "editor: the Inspector knows the rig and clip files of a Skeleton2D and the picker lists them" {
-    const r = try Rig.open(skel2d_assets);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Rig.open(.{ .dir = s.path(), .rig_root = skel2d_assets });
     defer r.close();
     r.doc.opts.source_dir = skel2d_assets;
     const rig_ext: scene.Hint = .{ .exts = &.{".skel2d"} };

@@ -18,6 +18,7 @@ const render3d_ik = @import("../render3d/ik.zig");
 const render3d_render = @import("../render3d/render.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
+const test_scratch = @import("../test_scratch.zig");
 const tr = @import("../transform.zig");
 const c = ig.c;
 const bonemap_editor = @import("bonemap_editor.zig");
@@ -32,10 +33,9 @@ const Doc = doc_mod.Doc;
 const Edit = bonemap_editor.Edit;
 const Role = hum.Role;
 const Rows = pose_mod.Rows;
+const Scratch = test_scratch.Scratch;
 const Vec3 = m3.Vec3;
 
-const test_dir = ".zig-cache/bonemap_editor_test";
-const assets_dir = test_dir ++ "/assets";
 const example_dir = "examples/anim3d/assets";
 const dt: f32 = 1.0 / 60.0;
 const walk = "Walk_Loop";
@@ -67,7 +67,7 @@ const Game = struct {
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
-    disk: scene.DiskSource = .{ .root = test_dir },
+    disk: scene.DiskSource,
 
     fn load(g: *Game, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
@@ -113,36 +113,6 @@ fn readFrom(dir: []const u8, path: []const u8) ![]u8 {
     return fileio.readFile(try fullPath(&buf, dir, path)) orelse error.TestUnexpectedResult;
 }
 
-fn readDisk(path: []const u8) ![]u8 {
-    return readFrom(assets_dir, path);
-}
-
-fn writeDisk(path: []const u8, bytes: []const u8) !void {
-    var buf: [512]u8 = undefined;
-    const full = try fullPath(&buf, assets_dir, path);
-    fileio.makeParentDirs(full);
-    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
-}
-
-fn wipe(path: []const u8) void {
-    var buf: [512]u8 = undefined;
-    const full = fullPath(&buf, assets_dir, path) catch return;
-    _ = std.c.unlink(full.ptr);
-}
-
-fn copyExample(path: []const u8, always: bool) !void {
-    const want = try readFrom(example_dir, path);
-    defer fileio.alloc.free(want);
-    if (!always) {
-        var buf: [512]u8 = undefined;
-        if (fileio.readFile(try fullPath(&buf, assets_dir, path))) |have| {
-            defer fileio.alloc.free(have);
-            if (std.mem.eql(u8, have, want)) return;
-        }
-    }
-    try writeDisk(path, want);
-}
-
 const Fx = struct {
     game: *Game,
     doc: Doc,
@@ -150,23 +120,26 @@ const Fx = struct {
     was_headless: bool,
     root: [256]u8 = undefined,
     root_len: usize = 0,
-    fn open(select: ?u32) !*Fx {
-        return openScene(select, human_scene);
+    assets_buf: [64]u8 = undefined,
+
+    fn open(o: struct { scratch: *const Scratch, select: ?u32 }) !*Fx {
+        return openScene(.{ .scratch = o.scratch, .select = o.select, .scene_text = human_scene });
     }
 
-    fn openScene(select: ?u32, scene_text: []const u8) !*Fx {
-        try copyExample("human.glb", false);
-        try copyExample("character_clips.glb", false);
-        try copyExample(map_path, true);
-        wipe(library_map_path);
-        return launch(select, scene_text);
+    fn openScene(o: struct { scratch: *const Scratch, select: ?u32, scene_text: []const u8 }) !*Fx {
+        inline for (.{ "human.glb", "character_clips.glb", map_path }) |name| {
+            const bytes = try readFrom(example_dir, name);
+            defer fileio.alloc.free(bytes);
+            try o.scratch.write("assets/" ++ name, bytes);
+        }
+        return launch(.{ .scratch = o.scratch, .select = o.select, .scene_text = o.scene_text });
     }
 
-    fn reopen(select: ?u32) !*Fx {
-        return launch(select, human_scene);
+    fn reopen(o: struct { scratch: *const Scratch, select: ?u32 }) !*Fx {
+        return launch(.{ .scratch = o.scratch, .select = o.select, .scene_text = human_scene });
     }
 
-    fn launch(select: ?u32, scene_text: []const u8) !*Fx {
+    fn launch(o: struct { scratch: *const Scratch, select: ?u32, scene_text: []const u8 }) !*Fx {
         const r = try alloc.create(Fx);
         errdefer alloc.destroy(r);
         r.was_headless = gfx.headless;
@@ -174,15 +147,15 @@ const Fx = struct {
         const old = fileio.assetRoot();
         @memcpy(r.root[0..old.len], old);
         r.root_len = old.len;
-        fileio.setAssetRoot(assets_dir);
+        fileio.setAssetRoot(try std.mem.print(&r.assets_buf, "{s}/assets", .{o.scratch.path()}));
         render3d_assets.unloadAll();
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
-        r.game.disk = .{ .root = test_dir };
+        r.game.disk = .{ .root = o.scratch.path() };
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
-        try r.game.load(scene_text);
-        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
+        try r.game.load(o.scene_text);
+        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.scratch.path() });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
@@ -193,7 +166,7 @@ const Fx = struct {
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         io.*.ConfigMacOSXBehaviors = false;
         bonemap_editor.reset();
-        r.doc.select(select);
+        r.doc.select(o.select);
         for (0..3) |_| r.frame();
         return r;
     }
@@ -359,7 +332,9 @@ const walk_ticks = 20;
 const walk_time: f32 = 0.4;
 
 test "bonemap editor: a role given another joint through the panel is saved, baked again and moves that joint in the retargeted clip, also after a fresh load" {
-    const r = try Fx.open(1);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Fx.open(.{ .scratch = &s, .select = 1 });
     var open = true;
     defer if (open) r.close();
     try expectEqualStrings(map_path, bonemap_editor.openPath());
@@ -394,7 +369,7 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
     }
     try expect(r.doc.isDataDirty(map_path));
     {
-        const disk = try readDisk(map_path);
+        const disk = try s.read("assets/" ++ map_path);
         defer fileio.alloc.free(disk);
         const example = try readFrom(example_dir, map_path);
         defer fileio.alloc.free(example);
@@ -407,7 +382,7 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
     try r.click("save");
     try expect(!r.doc.isDataDirty(map_path));
     {
-        const disk = try readDisk(map_path);
+        const disk = try s.read("assets/" ++ map_path);
         defer fileio.alloc.free(disk);
         const t = try r.text();
         defer alloc.free(t);
@@ -425,7 +400,7 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
 
     r.close();
     open = false;
-    const again = try Fx.reopen(1);
+    const again = try Fx.reopen(.{ .scratch = &s, .select = 1 });
     defer again.close();
     try expectEqualStrings("lowerarm02.L", bonemap_editor.jointOf(.lower_arm_l).?);
     again.tick(walk_ticks);
@@ -436,7 +411,9 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
 }
 
 test "bonemap editor: the example's map opens and saves to its own bytes" {
-    const r = try Fx.open(1);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Fx.open(.{ .scratch = &s, .select = 1 });
     defer r.close();
     const example = try readFrom(example_dir, map_path);
     defer fileio.alloc.free(example);
@@ -446,14 +423,16 @@ test "bonemap editor: the example's map opens and saves to its own bytes" {
     try expect(!r.doc.anyDataDirty());
     try expectEqual(@as(usize, Role.count - 1), bonemap_editor.ui.shown.mapped);
     try r.click("save");
-    const disk = try readDisk(map_path);
+    const disk = try s.read("assets/" ++ map_path);
     defer fileio.alloc.free(disk);
     try expectEqualStrings(example, disk);
     try expectEqual(@as(usize, 0), r.doc.undo_stack.items.len);
 }
 
 test "bonemap editor: every kind of edit is one undo step and undoes and redoes to the same file bytes" {
-    const r = try Fx.open(1);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Fx.open(.{ .scratch = &s, .select = 1 });
     defer r.close();
     var texts: std.ArrayList([]u8) = .empty;
     defer {
@@ -536,7 +515,7 @@ test "bonemap editor: every kind of edit is one undo step and undoes and redoes 
     }
 
     try r.click("save");
-    const disk = try readDisk(map_path);
+    const disk = try s.read("assets/" ++ map_path);
     defer fileio.alloc.free(disk);
     try expectEqualStrings(texts.items[n - 1], disk);
     var arena = std.heap.ArenaAllocator.init(alloc);
@@ -573,9 +552,11 @@ fn problem(kind: bonemap_editor.ProblemKind, which: Role) ?usize {
 }
 
 test "bonemap editor: a map on the wrong side shows its issue, a click on the issue picks the role, and the guess for the role clears it" {
-    const r = try Fx.open(null);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Fx.open(.{ .scratch = &s, .select = null });
     defer r.close();
-    try writeDisk(map_path, crafted);
+    try s.write("assets/" ++ map_path, crafted);
     r.doc.select(1);
     r.settle();
     {
@@ -628,7 +609,9 @@ fn colored(lines: []const debug.Line, col: [4]u8) usize {
 
 test "bonemap editor: the Scene view marks the picked role's joint where the model has it, every mapped joint by side when asked, and nothing for another entity" {
     if (!debug.compiled) return error.SkipZigTest;
-    const r = try Fx.open(1);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Fx.open(.{ .scratch = &s, .select = 1 });
     defer r.close();
     try expectEqual(@as(usize, 0), r.overlayLines().len);
 
@@ -674,7 +657,9 @@ test "bonemap editor: the Scene view marks the picked role's joint where the mod
 }
 
 test "bonemap editor: the preview shows a library's clip on the model with the map as edited, before a save, and gives the pose back" {
-    const r = try Fx.open(1);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Fx.open(.{ .scratch = &s, .select = 1 });
     defer r.close();
     const scene_before = try r.doc.sceneBytes();
     defer alloc.free(scene_before);
@@ -703,7 +688,7 @@ test "bonemap editor: the preview shows a library's clip on the model with the m
     try expect(rowsDiffer(shown[first], edited[first]) > 1e-3);
     try expect(r.doc.isDataDirty(map_path));
     {
-        const disk = try readDisk(map_path);
+        const disk = try s.read("assets/" ++ map_path);
         defer fileio.alloc.free(disk);
         const example = try readFrom(example_dir, map_path);
         defer fileio.alloc.free(example);
@@ -739,10 +724,11 @@ test "bonemap editor: the preview shows a library's clip on the model with the m
 }
 
 test "bonemap editor: the map of a clip library is edited the same way, makes its file on the first save and the clips are baked with it" {
-    const r = try Fx.open(1);
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Fx.open(.{ .scratch = &s, .select = 1 });
     var open = true;
     defer if (open) r.close();
-    defer wipe(library_map_path);
     const head = r.jointNamed("head");
     try expect(turned(try r.clip(walk), r.model(), head, walk_time) > 1e-4);
 
@@ -758,7 +744,7 @@ test "bonemap editor: the map of a clip library is edited the same way, makes it
     try r.click("clear");
     try expect(bonemap_editor.jointOf(.head) == null);
     try r.click("save");
-    const disk = try readDisk(library_map_path);
+    const disk = try s.read("assets/" ++ library_map_path);
     defer fileio.alloc.free(disk);
     try expectEqualStrings(
         \\.{
@@ -778,7 +764,7 @@ test "bonemap editor: the map of a clip library is edited the same way, makes it
 
     r.close();
     open = false;
-    const again = try Fx.reopen(1);
+    const again = try Fx.reopen(.{ .scratch = &s, .select = 1 });
     defer again.close();
     try expect(turned(try again.clip(walk), again.model(), again.jointNamed("head"), walk_time) < 1e-6);
 }
@@ -856,32 +842,6 @@ const level_scene =
     \\
 ;
 
-fn writeSource(path: []const u8, bytes: []const u8) !void {
-    var buf: [512]u8 = undefined;
-    const full = try fullPath(&buf, test_dir, path);
-    fileio.makeParentDirs(full);
-    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
-}
-
-fn wipeSource(path: []const u8) void {
-    var buf: [512]u8 = undefined;
-    const full = fullPath(&buf, test_dir, path) catch return;
-    _ = std.c.unlink(full.ptr);
-}
-
-fn expectFile(dir: []const u8, path: []const u8, want: []const u8) !void {
-    const got = try readFrom(dir, path);
-    defer fileio.alloc.free(got);
-    try expectEqualStrings(want, got);
-}
-
-fn expectReplaced(path: []const u8, original: []const u8, old: []const u8, new: []const u8, times: usize) !void {
-    try expectEqual(times, std.mem.count(u8, original, old));
-    const want = try std.mem.replaceOwned(u8, alloc, original, old, new);
-    defer alloc.free(want);
-    try expectFile(test_dir, path, want);
-}
-
 fn clickIssue(r: *Fx, kind: bonemap_editor.ProblemKind, which: Role) !void {
     const at = problem(kind, which) orelse return error.TestUnexpectedResult;
     var buf: [32]u8 = undefined;
@@ -902,25 +862,25 @@ fn resolved(r: *Fx) Resolved {
 }
 
 test "bonemap editor: a joint the rig no longer has is renamed or dropped in the map, the masks, the attachments and the IK that name it, and undo puts every file back" {
+    var s = try Scratch.init();
+    defer s.deinit();
     const good = try readFrom(example_dir, map_path);
     defer fileio.alloc.free(good);
     const stale = try std.mem.replaceOwned(u8, alloc, good, "\"jaw\"", "\"chin\"");
     defer alloc.free(stale);
     try expect(!std.mem.eql(u8, stale, good));
-    try writeSource(face_graph_path, face_graph);
-    try writeSource(squid_graph_path, squid_graph);
-    try writeSource(rider_path, rider_prefab);
-    try writeSource(level_path, level_scene);
-    try writeSource(broken_path, broken_scene);
-    defer for ([_][]const u8{ face_graph_path, squid_graph_path, rider_path, level_path, open_path, broken_path }) |p| wipeSource(p);
-
-    const r = try Fx.openScene(null, chin_scene);
+    try s.write(face_graph_path, face_graph);
+    try s.write(squid_graph_path, squid_graph);
+    try s.write(rider_path, rider_prefab);
+    try s.write(level_path, level_scene);
+    try s.write(broken_path, broken_scene);
+    const r = try Fx.openScene(.{ .scratch = &s, .select = null, .scene_text = chin_scene });
     defer r.close();
-    try writeDisk(map_path, stale);
+    try s.write("assets/" ++ map_path, stale);
     const open_text = try r.doc.sceneBytes();
     defer alloc.free(open_text);
     try expectEqual(@as(usize, 4), std.mem.count(u8, open_text, "\"chin\""));
-    try writeSource(open_path, open_text);
+    try s.write(open_path, open_text);
     r.doc.select(1);
     r.settle();
     var now = resolved(r);
@@ -933,14 +893,14 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
     try r.pick("fix_rename", "jaw");
     try expectEqual(steps + 1, r.doc.undo_stack.items.len);
     try expect(std.mem.startsWith(u8, r.doc.fileReport(), "Rename joint: wrote human.bonemap, graphs/face.animgraph, prefabs/rider.scene, scenes/level.scene, scenes/t.scene, " ++ broken_note));
-    try expectFile(test_dir, broken_path, broken_scene);
-    try expectFile(assets_dir, map_path, good);
-    try expectReplaced(face_graph_path, face_graph, "\"chin\"", "\"jaw\"", 1);
-    try expectFile(test_dir, squid_graph_path, squid_graph);
-    try expectReplaced(rider_path, rider_prefab, "\"chin\"", "\"jaw\"", 2);
-    try expectReplaced(level_path, level_scene, ".JointAttachment = .{ .joint = \"chin\" }", ".JointAttachment = .{ .joint = \"jaw\" }", 1);
+    try s.expectFile(broken_path, broken_scene);
+    try s.expectFile("assets/" ++ map_path, good);
+    try s.expectReplaced(.{ .rel = face_graph_path, .original = face_graph, .old = "\"chin\"", .new = "\"jaw\"", .expected_count = 1 });
+    try s.expectFile(squid_graph_path, squid_graph);
+    try s.expectReplaced(.{ .rel = rider_path, .original = rider_prefab, .old = "\"chin\"", .new = "\"jaw\"", .expected_count = 2 });
+    try s.expectReplaced(.{ .rel = level_path, .original = level_scene, .old = ".JointAttachment = .{ .joint = \"chin\" }", .new = ".JointAttachment = .{ .joint = \"jaw\" }", .expected_count = 1 });
     {
-        const on_disk = try readFrom(test_dir, open_path);
+        const on_disk = try s.read(open_path);
         defer fileio.alloc.free(on_disk);
         try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"chin\""));
         try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"jaw\""));
@@ -965,11 +925,11 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
     try r.doc.undo();
     r.settle();
     try expectEqualStrings("Undo Rename joint: restored human.bonemap, graphs/face.animgraph, prefabs/rider.scene, scenes/level.scene, scenes/t.scene", r.doc.fileReport());
-    try expectFile(assets_dir, map_path, stale);
-    try expectFile(test_dir, face_graph_path, face_graph);
-    try expectFile(test_dir, rider_path, rider_prefab);
-    try expectFile(test_dir, level_path, level_scene);
-    try expectFile(test_dir, open_path, open_text);
+    try s.expectFile("assets/" ++ map_path, stale);
+    try s.expectFile(face_graph_path, face_graph);
+    try s.expectFile(rider_path, rider_prefab);
+    try s.expectFile(level_path, level_scene);
+    try s.expectFile(open_path, open_text);
     try expect(!r.doc.dirty);
     try expect(problem(.unknown_joint, .jaw) != null);
     now = resolved(r);
@@ -984,51 +944,51 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
     }
     try r.click("fix_drop_no");
     try expect(bonemap_editor.rect("fix_drop_yes") == null);
-    try expectFile(assets_dir, map_path, stale);
-    try expectFile(test_dir, open_path, open_text);
+    try s.expectFile("assets/" ++ map_path, stale);
+    try s.expectFile(open_path, open_text);
     try r.click("fix_drop");
     try r.click("fix_drop_yes");
     try expect(std.mem.startsWith(u8, r.doc.fileReport(), "Drop joint: wrote human.bonemap, graphs/face.animgraph, prefabs/rider.scene, scenes/level.scene, scenes/t.scene, " ++ broken_note));
-    try expectFile(test_dir, broken_path, broken_scene);
+    try s.expectFile(broken_path, broken_scene);
     {
-        const map_now = try readDisk(map_path);
+        const map_now = try s.read("assets/" ++ map_path);
         defer fileio.alloc.free(map_now);
         try expect(std.mem.find(u8, map_now, "chin") == null);
-        const graph_now = try readFrom(test_dir, face_graph_path);
+        const graph_now = try s.read(face_graph_path);
         defer fileio.alloc.free(graph_now);
         try expect(std.mem.find(u8, graph_now, "chin") == null);
         try expect(std.mem.find(u8, graph_now, "\"head\"") != null);
-        const on_disk = try readFrom(test_dir, open_path);
+        const on_disk = try s.read(open_path);
         defer fileio.alloc.free(on_disk);
         try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"chin\""));
         try expect(std.mem.find(u8, on_disk, ".joints = .{ \"head\" }") != null);
         try expect(std.mem.find(u8, on_disk, ".target = 1, .joint = \"\"") != null or std.mem.find(u8, on_disk, ".JointAttachment = .{ .target = 1 }") != null);
     }
-    try expectReplaced(rider_path, rider_prefab, "\"chin\"", "\"\"", 2);
-    try expectReplaced(level_path, level_scene, ".JointAttachment = .{ .joint = \"chin\" }", ".JointAttachment = .{ .joint = \"\" }", 1);
-    try expectFile(test_dir, squid_graph_path, squid_graph);
+    try s.expectReplaced(.{ .rel = rider_path, .original = rider_prefab, .old = "\"chin\"", .new = "\"\"", .expected_count = 2 });
+    try s.expectReplaced(.{ .rel = level_path, .original = level_scene, .old = ".JointAttachment = .{ .joint = \"chin\" }", .new = ".JointAttachment = .{ .joint = \"\" }", .expected_count = 1 });
+    try s.expectFile(squid_graph_path, squid_graph);
     try expect(problem(.unknown_joint, .jaw) == null);
     try r.doc.reloadFiles();
     r.settle();
 
     try r.doc.undo();
     r.settle();
-    try expectFile(assets_dir, map_path, stale);
-    try expectFile(test_dir, face_graph_path, face_graph);
-    try expectFile(test_dir, rider_path, rider_prefab);
-    try expectFile(test_dir, level_path, level_scene);
-    try expectFile(test_dir, open_path, open_text);
-    try expectFile(test_dir, broken_path, broken_scene);
+    try s.expectFile("assets/" ++ map_path, stale);
+    try s.expectFile(face_graph_path, face_graph);
+    try s.expectFile(rider_path, rider_prefab);
+    try s.expectFile(level_path, level_scene);
+    try s.expectFile(open_path, open_text);
+    try s.expectFile(broken_path, broken_scene);
     try expect(problem(.unknown_joint, .jaw) != null);
 }
 
 test "bonemap editor: a map file a rename made is gone after undo and the map shows as not on disk, and redo makes it again" {
-    try writeSource(face_graph_path, face_graph);
-    defer wipeSource(face_graph_path);
-    const r = try Fx.open(1);
+    var s = try Scratch.init();
+    defer s.deinit();
+    try s.write(face_graph_path, face_graph);
+    const r = try Fx.open(.{ .scratch = &s, .select = 1 });
     defer r.close();
-    wipe(map_path);
-    defer copyExample(map_path, true) catch {};
+    s.remove("assets/" ++ map_path);
     try r.doc.revertData(map_path);
     r.settle();
     const e = try r.edit();
@@ -1043,21 +1003,21 @@ test "bonemap editor: a map file a rename made is gone after undo and the map sh
     try expectEqualStrings("Rename joint: wrote human.bonemap, graphs/face.animgraph", r.doc.fileReport());
     try expect(r.doc.bonemaps.onDisk(map_path));
     try expect(!e.dirty());
-    const made = try readDisk(map_path);
+    const made = try s.read("assets/" ++ map_path);
     defer fileio.alloc.free(made);
     try expect(std.mem.find(u8, made, ".{ .role = .jaw, .joint = \"jaw\" }") != null);
 
     try r.doc.undo();
     r.settle();
     var buf: [512]u8 = undefined;
-    try expect(fileio.readFile(try fullPath(&buf, assets_dir, map_path)) == null);
+    try expect(fileio.readFile(try s.pathOf(&buf, "assets/" ++ map_path)) == null);
     try expect(!r.doc.bonemaps.onDisk(map_path));
     try expect(e.dirty());
-    try expectFile(test_dir, face_graph_path, face_graph);
+    try s.expectFile(face_graph_path, face_graph);
 
     try r.doc.redo();
     r.settle();
-    try expectFile(assets_dir, map_path, made);
+    try s.expectFile("assets/" ++ map_path, made);
     try expect(r.doc.bonemaps.onDisk(map_path));
     try expect(!e.dirty());
 }

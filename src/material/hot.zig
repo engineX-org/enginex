@@ -22,6 +22,7 @@
 const builtin = @import("builtin");
 const sokol = @import("sokol");
 const std = @import("std");
+const test_scratch = @import("../test_scratch.zig");
 const verbosity = @import("../log.zig");
 const sg = sokol.gfx;
 const build_options = @import("build_options");
@@ -308,22 +309,18 @@ fn testBackend() sg.Backend {
     };
 }
 
-/// Paths of the fixtures and of a scratch folder (inside the build's cache folder).
 fn fixture(buf: []u8, name: []const u8) []const u8 {
     const engine_dir = std.Io.Dir.path.dirname(build_options.shader_dir).?;
     return std.mem.print(buf, "{s}/material/testdata/{s}", .{ engine_dir, name }) catch @panic("print buffer too small");
 }
 
-fn scratch(buf: []u8) []const u8 {
-    return std.mem.print(buf, ".zig-cache/enginex_hot_test", .{}) catch @panic("print buffer too small");
-}
-
 test "hot: shdc compiles a shader into a runtime program that a material can use" {
     const gpa = std.testing.allocator;
     var pb: [600]u8 = undefined;
-    var ob: [600]u8 = undefined;
+    var out = try test_scratch.Scratch.init();
+    defer out.deinit();
     var d = shdc.Diag{};
-    var progs = compileFile(gpa, testBackend(), fixture(&pb, "ok.glsl"), scratch(&ob), &d) catch |e| {
+    var progs = compileFile(gpa, testBackend(), fixture(&pb, "ok.glsl"), out.path(), &d) catch |e| {
         verbosity.err("{s}\n", .{d.message()});
         return e;
     };
@@ -361,9 +358,10 @@ test "hot: shdc compiles a shader into a runtime program that a material can use
 test "hot: a broken shader fails with file and line and makes no program" {
     const gpa = std.testing.allocator;
     var pb: [600]u8 = undefined;
-    var ob: [600]u8 = undefined;
+    var out = try test_scratch.Scratch.init();
+    defer out.deinit();
     var d = shdc.Diag{};
-    try std.testing.expectError(error.CompilerFailed, compileFile(gpa, testBackend(), fixture(&pb, "broken.glsl"), scratch(&ob), &d));
+    try std.testing.expectError(error.CompilerFailed, compileFile(gpa, testBackend(), fixture(&pb, "broken.glsl"), out.path(), &d));
     std.testing.expect(std.mem.find(u8, d.message(), "broken.glsl:7:") != null or std.mem.find(u8, d.message(), "broken.glsl:6:") != null) catch |e| {
         verbosity.err("message was: {s}\n", .{d.message()});
         return e;

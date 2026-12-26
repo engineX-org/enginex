@@ -6,11 +6,11 @@ const ig = @import("ig.zig");
 const lights2d = @import("../lights2d.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
-const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
 const std = @import("std");
+const test_scratch = @import("../test_scratch.zig");
 const transform = @import("../transform.zig");
 const value = @import("../anim/value.zig");
 const c = ig.c;
@@ -25,11 +25,11 @@ const expect = std.testing.expect;
 const expectEqual = std.testing.expectEqual;
 const expectEqualStrings = std.testing.expectEqualStrings;
 const Entity = ecs.Entity;
+const Scratch = test_scratch.Scratch;
 const Vec2 = m.Vec2;
 const Transform2D = transform.Transform2D;
 const Tween = anim.Tween;
 
-const test_dir = if (profile.has3d) ".zig-cache/pickers_test" else ".zig-cache/pickers_test_2d";
 const tick: f32 = 1.0 / 60.0;
 
 const Lamp = struct {
@@ -109,6 +109,7 @@ const Game = struct {
 };
 
 const Rig = struct {
+    scratch: Scratch,
     game: *Game,
     ed: *state.Editor,
     ctx: *c.ImGuiContext,
@@ -116,6 +117,8 @@ const Rig = struct {
     fn open() !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
+        r.scratch = try Scratch.init();
+        errdefer r.scratch.deinit();
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
         r.game.reg = registry();
@@ -125,10 +128,10 @@ const Rig = struct {
         r.ed.* = .{
             .gpa = alloc,
             .doc = undefined,
-            .opts = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = test_dir },
+            .opts = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() },
             .grid = 16,
         };
-        r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.host, .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
+        r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.host, .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
@@ -153,6 +156,7 @@ const Rig = struct {
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
         alloc.destroy(r.ed);
+        r.scratch.deinit();
         alloc.destroy(r);
     }
 

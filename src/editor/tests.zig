@@ -13,9 +13,8 @@ const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
+const test_scratch = @import("../test_scratch.zig");
 
-/// The test binaries of the 3D and the 2D profile run side by side, so each writes to its own folder.
-const test_dir = if (@import("../profile.zig").has3d) ".zig-cache/editor_test" else ".zig-cache/editor_test_2d";
 const context_mod = @import("context.zig");
 const doc_mod = @import("doc.zig");
 const editor_ids = @import("id_check.zig");
@@ -27,6 +26,7 @@ const sprite2d = @import("../sprite2d.zig");
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
+const Scratch = test_scratch.Scratch;
 const Vec2 = m.Vec2;
 const Doc = doc_mod.Doc;
 
@@ -380,6 +380,7 @@ const Game = struct {
 };
 
 const Fixture = struct {
+    scratch: *Scratch,
     game: *Game,
     doc: Doc,
     dir: []const u8,
@@ -395,28 +396,29 @@ const Fixture = struct {
     /// The prefab, scene and style files live on disk under the test directory, so a test can change
     /// them behind the editor's back.
     fn initDisk() !Fixture {
-        const dir = test_dir;
-        for (prefab_files) |pf| {
-            var pb: [256]u8 = undefined;
-            const full = try std.mem.printSentinel(&pb, "{s}/{s}", .{ dir, pf.path }, 0);
-            fileio.makeParentDirs(full);
-            if (!fileio.writeFile(full, pf.bytes)) return error.TestUnexpectedResult;
-        }
-        return initWith(.{ .disk = dir });
+        return initWith(.{ .disk = true });
     }
 
-    fn initWith(o: struct { kind: Kind = .full, disk: ?[]const u8 = null }) !Fixture {
-        const game = try Game.create(.{ .gpa = alloc, .kind = o.kind, .disk = o.disk });
+    fn initWith(o: struct { kind: Kind = .full, disk: bool = false }) !Fixture {
+        const scratch = try alloc.create(Scratch);
+        errdefer alloc.destroy(scratch);
+        scratch.* = try Scratch.init();
+        errdefer scratch.deinit();
+        if (o.disk) for (prefab_files) |pf| try scratch.write(pf.path, pf.bytes);
+        const game = try Game.create(.{ .gpa = alloc, .kind = o.kind, .disk = if (o.disk) scratch.path() else null });
         return .{
+            .scratch = scratch,
             .game = game,
-            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir }),
-            .dir = test_dir,
+            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = scratch.path() }),
+            .dir = scratch.path(),
         };
     }
 
     fn deinit(f: *Fixture) void {
         f.doc.deinit();
         f.game.deinit();
+        f.scratch.deinit();
+        alloc.destroy(f.scratch);
     }
 
     fn text(f: *Fixture) ![]u8 {
@@ -437,8 +439,7 @@ test "editor: saving without edits writes the bytes the scene was loaded from" {
     defer f.deinit();
     try f.expectText(scene_text);
     try f.doc.save();
-    const path = test_dir ++ "/scenes/t.scene";
-    const on_disk = fileio.readFile(path) orelse return error.TestUnexpectedResult;
+    const on_disk = try f.scratch.read("scenes/t.scene");
     defer fileio.alloc.free(on_disk);
     try std.testing.expectEqualStrings(scene_text, on_disk);
     try std.testing.expect(!f.doc.dirty);
@@ -794,18 +795,6 @@ test "editor: sparse enums, optional bools and enums, and unions go through the 
 
 // ---------------------------------------------------------------------------- focus, styles, tabs, prefab files
 
-fn readDisk(path: []const u8) ![]u8 {
-    var pb: [256]u8 = undefined;
-    const full = try std.mem.printSentinel(&pb, test_dir ++ "/{s}", .{path}, 0);
-    return fileio.readFile(full) orelse error.TestUnexpectedResult;
-}
-
-fn writeDisk(path: []const u8, bytes: []const u8) !void {
-    var pb: [256]u8 = undefined;
-    const full = try std.mem.printSentinel(&pb, test_dir ++ "/{s}", .{path}, 0);
-    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
-}
-
 test "editor: focus pans keeping the zoom, and a fit zooms to the bounds within the zoom range" {
     var f = try Fixture.init();
     defer f.deinit();
@@ -865,7 +854,7 @@ test "editor: a style edit shows at once, undoes, and saves canonically" {
     // Ctrl+S writes the scene and the style; the file is the canonical text of the live value.
     try f.doc.save();
     try std.testing.expect(!f.doc.isDataDirty(path));
-    const on_disk = try readDisk(path);
+    const on_disk = try f.scratch.read(path);
     defer fileio.alloc.free(on_disk);
     try std.testing.expectEqualStrings(".{\n    .version = 1,\n    .tint = \"ff0000\",\n    .art = \"art/other.png\",\n    .gain = 2.5,\n}\n", on_disk);
 
@@ -901,7 +890,7 @@ test "editor: a prefab opens in its own tab with its own history; saving writes 
 
     try f.doc.save();
     try std.testing.expect(!f.doc.dirty);
-    const file = try readDisk("prefabs/torch.scene");
+    const file = try f.scratch.read("prefabs/torch.scene");
     defer fileio.alloc.free(file);
     try std.testing.expect(std.mem.find(u8, file, ".label = \"lit\"") != null);
 
@@ -923,7 +912,7 @@ test "editor: a prefab opens in its own tab with its own history; saving writes 
     try std.testing.expectEqual(@as(usize, 2), f.game.loaded.entities.len);
     try f.doc.setField(2, "Lamp", "energy", @as(f32, 9));
     try f.doc.save();
-    const cl = try readDisk("scenes/cluster.scene");
+    const cl = try f.scratch.read("scenes/cluster.scene");
     defer fileio.alloc.free(cl);
     try std.testing.expect(std.mem.find(u8, cl, ".energy = 9") != null);
     try std.testing.expect(std.mem.find(u8, cl, ".id = 2,") != null);
@@ -951,7 +940,7 @@ test "editor: apply to prefab writes the file, revert all drops the overrides" {
     try f.doc.setField(3, "Lamp", "label", "porch");
     try f.doc.setField(3, "Lamp", "energy", @as(f32, 6));
     try f.doc.applyInstance(3);
-    const file = try readDisk("prefabs/torch.scene");
+    const file = try f.scratch.read("prefabs/torch.scene");
     defer fileio.alloc.free(file);
     try std.testing.expect(std.mem.find(u8, file, ".label = \"porch\"") != null);
     try std.testing.expect(std.mem.find(u8, file, ".energy = 6") != null);
@@ -978,10 +967,10 @@ test "editor: apply and revert refuse a prefab file that changed on disk, until 
     var f = try Fixture.initDisk();
     defer f.deinit();
     try f.doc.setField(3, "Lamp", "label", "mine");
-    try writeDisk("prefabs/torch.scene", ".{ .version = 1, .components = .{ .Transform2D = .{}, .Lamp = .{ .energy = 5, .label = \"theirs\" } } }");
+    try f.scratch.write("prefabs/torch.scene", ".{ .version = 1, .components = .{ .Transform2D = .{}, .Lamp = .{ .energy = 5, .label = \"theirs\" } } }");
     try std.testing.expectError(error.StalePrefab, f.doc.applyInstance(3));
     try std.testing.expectError(error.StalePrefab, f.doc.revertInstance(3));
-    const file = try readDisk("prefabs/torch.scene");
+    const file = try f.scratch.read("prefabs/torch.scene");
     defer fileio.alloc.free(file);
     try std.testing.expect(std.mem.find(u8, file, "theirs") != null); // nothing was written over it
     try std.testing.expectEqualStrings("mine", try f.doc.getString(3, "Lamp", "label"));
@@ -1160,7 +1149,7 @@ test "editor: a new scene opens in its own tab and Save as writes it under a nam
     try f.doc.saveAs("scenes/hall.scene");
     try std.testing.expectEqualStrings("scenes/hall.scene", f.doc.activePath());
     try std.testing.expect(!f.doc.dirty);
-    const on_disk = fileio.readFile(test_dir ++ "/scenes/hall.scene") orelse return error.TestUnexpectedResult;
+    const on_disk = try f.scratch.read("scenes/hall.scene");
     defer fileio.alloc.free(on_disk);
     try std.testing.expect(std.mem.find(u8, on_disk, ".name = \"hall\"") != null);
     // A second new scene does not reuse a name that is open.
@@ -1176,14 +1165,14 @@ test "editor: Save as takes an absolute path below the source folder as its name
     var f = try Fixture.init();
     defer f.deinit();
     var abs_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const abs_dir = fileio.absolute(&abs_buf, test_dir) orelse return error.TestUnexpectedResult;
+    const abs_dir = fileio.absolute(&abs_buf, f.dir) orelse return error.TestUnexpectedResult;
     f.doc.opts.source_dir = abs_dir;
     _ = try f.doc.newScene();
     var pb: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const typed = try std.mem.print(&pb, "{s}/scenes/typed.scene", .{abs_dir});
     try f.doc.saveAs(typed);
     try std.testing.expectEqualStrings("scenes/typed.scene", f.doc.activePath());
-    const on_disk = fileio.readFile(test_dir ++ "/scenes/typed.scene") orelse return error.TestUnexpectedResult;
+    const on_disk = try f.scratch.read("scenes/typed.scene");
     fileio.alloc.free(on_disk);
     const outside = try std.mem.print(&pb, "{s}_elsewhere/scenes/typed.scene", .{abs_dir});
     try std.testing.expectError(error.BadPath, f.doc.saveAs(outside));
@@ -1214,7 +1203,7 @@ test "editor: saving a selection as a scene replaces it with an instance, and un
     try std.testing.expectEqual(@as(usize, 1), nodes);
     transform.propagate2D(f.doc.world());
     // The file: the lamp first, at the origin, and its child.
-    const file = fileio.readFile(test_dir ++ "/prefabs/lamp_set.scene") orelse return error.TestUnexpectedResult;
+    const file = try f.scratch.read("prefabs/lamp_set.scene");
     defer fileio.alloc.free(file);
     try std.testing.expect(std.mem.find(u8, file, ".id = 1,") != null and std.mem.find(u8, file, ".id = 2,") != null);
     try std.testing.expect(std.mem.find(u8, file, "100, 50") == null);
@@ -1327,7 +1316,7 @@ test "editor: saving a scene opened from the Hierarchy updates its instances exc
     try f.doc.setField(in_tab, "Lamp", "energy", @as(f32, 5));
     try f.doc.setField(in_tab, "Lamp", "label", "desk edit");
     try f.doc.save();
-    const file = try readDisk("prefabs/desk.scene");
+    const file = try f.scratch.read("prefabs/desk.scene");
     defer fileio.alloc.free(file);
     try std.testing.expect(std.mem.find(u8, file, ".energy = 5") != null);
 
@@ -1402,7 +1391,7 @@ test "editor: a sub-scene's tab shows its parent scene as a context the editor b
     // Saving the tab writes that file and no byte of the context.
     try f.doc.setField(2, "Lamp", "energy", @as(f32, 8));
     try f.doc.save();
-    const after = try readDisk("scenes/t.scene");
+    const after = try f.scratch.read("scenes/t.scene");
     defer fileio.alloc.free(after);
     try std.testing.expectEqualStrings(parent_text, after);
 }
@@ -1550,21 +1539,19 @@ const nest_cyc_b: [:0]const u8 =
     \\
 ;
 
-fn writeNestFiles() !void {
-    try writeDisk("prefabs/nest_leaf.scene", nest_leaf);
-    try writeDisk("prefabs/nest_mid.scene", nest_mid);
-    try writeDisk("prefabs/nest_wing.scene", nest_wing);
-    try writeDisk("scenes/nest_outer.scene", nest_outer);
-    try writeDisk("scenes/nest_near.scene", nest_near);
-    try writeDisk("scenes/t.scene", nest_main);
-}
+const nest_files = [_]scene.EmbeddedFile{
+    .{ .path = "prefabs/nest_leaf.scene", .bytes = nest_leaf },
+    .{ .path = "prefabs/nest_mid.scene", .bytes = nest_mid },
+    .{ .path = "prefabs/nest_wing.scene", .bytes = nest_wing },
+    .{ .path = "scenes/nest_outer.scene", .bytes = nest_outer },
+    .{ .path = "scenes/nest_near.scene", .bytes = nest_near },
+    .{ .path = "scenes/t.scene", .bytes = nest_main },
+};
 
 test "editor: a file used through other files shows the scene that holds it, placed through every level" {
-    try writeNestFiles();
-    // The scene on disk is put back for the tests after this one.
-    defer writeDisk("scenes/t.scene", scene_text) catch {};
     var f = try Fixture.initDisk();
     defer f.deinit();
+    for (nest_files) |nf| try f.scratch.write(nf.path, nf.bytes);
     _ = try f.doc.openTab("prefabs/nest_leaf.scene");
 
     // The leaf is two files down from the near scene and three from the outer one and the started-on
@@ -1625,13 +1612,12 @@ test "editor: a file used through other files shows the scene that holds it, pla
 }
 
 test "editor: finding a file's scenes ends when scenes name each other" {
-    try writeNestFiles();
-    try writeDisk("prefabs/nest_cyc_leaf.scene", nest_cyc_leaf);
-    try writeDisk("scenes/nest_cyc_a.scene", nest_cyc_a);
-    try writeDisk("scenes/nest_cyc_b.scene", nest_cyc_b);
-    defer writeDisk("scenes/t.scene", scene_text) catch {};
     var f = try Fixture.initDisk();
     defer f.deinit();
+    for (nest_files) |nf| try f.scratch.write(nf.path, nf.bytes);
+    try f.scratch.write("prefabs/nest_cyc_leaf.scene", nest_cyc_leaf);
+    try f.scratch.write("scenes/nest_cyc_a.scene", nest_cyc_a);
+    try f.scratch.write("scenes/nest_cyc_b.scene", nest_cyc_b);
     _ = try f.doc.openTab("prefabs/nest_cyc_leaf.scene");
     // Each scene of the cycle is a candidate once.
     try std.testing.expectEqual(@as(usize, 2), f.doc.contextCandidates(f.doc.active_tab).len);
@@ -1672,7 +1658,7 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
     try std.testing.expect(f.doc.parentOf(f.doc.entity(copy).?).?.eql(f.doc.entity(doc_mod.prefab_root_id).?));
     try f.doc.save();
 
-    const file = try readDisk("prefabs/desk.scene");
+    const file = try f.scratch.read("prefabs/desk.scene");
     defer fileio.alloc.free(file);
     try std.testing.expect(std.mem.find(u8, file, "torch.scene") == null);
     try std.testing.expect(std.mem.find(u8, file, ".local = 3") != null);
@@ -1898,7 +1884,7 @@ test "editor: the Scene view plays a sprite animator without changing the scene 
     try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
     try f.doc.setField(4, "SpriteAnimator2D", "clip", "walk");
     try f.doc.save();
-    const saved = try readDisk("scenes/t.scene");
+    const saved = try f.scratch.read("scenes/t.scene");
     defer fileio.alloc.free(saved);
     const before = try f.text();
     defer alloc.free(before);
@@ -1917,7 +1903,7 @@ test "editor: the Scene view plays a sprite animator without changing the scene 
     try std.testing.expectEqual(@as(f64, 0), w.get(anim.SpriteAnimator2D, e).?.time);
     try f.expectText(before);
     try f.doc.save();
-    const after = try readDisk("scenes/t.scene");
+    const after = try f.scratch.read("scenes/t.scene");
     defer fileio.alloc.free(after);
     try std.testing.expectEqualStrings(saved, after);
 
