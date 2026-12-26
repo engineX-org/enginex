@@ -129,10 +129,7 @@ fn hookInit(ctx: *anyopaque) void {
     const n = @min(path.len, e.ini_path.len - 1);
     @memcpy(e.ini_path[0..n], path[0..n]);
     e.ini_path[n] = 0;
-    if (scripted(e.opts)) {
-        io.*.IniFilename = null;
-        c.igLoadIniSettingsFromDisk(&e.ini_path);
-    } else io.*.IniFilename = &e.ini_path;
+    io.*.IniFilename = if (scripted(e.opts)) null else &e.ini_path;
     styleUp();
 
     e.doc = doc.Doc.init(e.gpa, e.opts.boundHost(), .{

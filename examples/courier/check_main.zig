@@ -126,9 +126,9 @@ const App = struct {
         tick_hash: ?[:0]const u8 = null,
         editor_shots: ?[:0]const u8 = null,
         editor_select: ?u32 = null,
-        editor_floor: u32 = 1,
+        editor_floor: ?u32 = null,
         editor_prefab: [:0]const u8 = "prefabs/lantern.scene",
-        editor_capsule: u32 = 5,
+        editor_capsule: ?u32 = null,
         editor_subscene: [:0]const u8 = "scenes/mine.scene",
         editor_subfocus: u32 = 0,
         editor_shadow_check: bool = false,
@@ -186,7 +186,8 @@ const App = struct {
             }
         }
         applyPassOff(flags.pass_off);
-        a.inner = try GameApp.create(.{ .gpa = o.gpa, .ctx = ctx, .seed = flags.seed });
+        const scripted_seed: ?u64 = if (a.script == .none) null else 1;
+        a.inner = try GameApp.create(.{ .gpa = o.gpa, .ctx = ctx, .seed = flags.seed orelse scripted_seed });
         a.c.game = &a.inner.game;
         startDriver(&a.c);
         return a;

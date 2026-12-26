@@ -2365,6 +2365,25 @@ pub const Rgba = struct {
     pub fn deinit(self: Rgba) void {
         alloc.free(self.px);
     }
+
+    /// How many texels inside `rect` (x, y, w, h, clipped to the image) differ between two images.
+    /// Null when the images differ in size.
+    pub fn differingIn(a: Rgba, b: Rgba, rect: [4]f32) ?usize {
+        if (a.w != b.w or a.h != b.h) return null;
+        const x0: usize = @intFromFloat(@max(rect[0], 0));
+        const y0: usize = @intFromFloat(@max(rect[1], 0));
+        const x1: usize = @min(@as(usize, @intFromFloat(@max(rect[0] + rect[2], 0))), a.w);
+        const y1: usize = @min(@as(usize, @intFromFloat(@max(rect[1] + rect[3], 0))), a.h);
+        var n: usize = 0;
+        for (y0..y1) |y| {
+            if (x0 >= x1) break;
+            for (x0..x1) |x| {
+                const o = (y * a.w + x) * 4;
+                if (!std.mem.eql(u8, a.px[o .. o + 4], b.px[o .. o + 4])) n += 1;
+            }
+        }
+        return n;
+    }
 };
 
 /// Reads a PNG back, such as a screenshot a check has taken. Null when it cannot be read.

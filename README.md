@@ -3056,8 +3056,9 @@ is not in the project
 folder, because a layout fits one person's screen and would show up as a change
 in version control, and
 it is not in the working directory, because the editor runs from any folder. The
-editor check
-(`ENGINEX_EDITOR_CHECK`) reads the file and never writes it.
+editor check (`ENGINEX_EDITOR_CHECK`) and a scripted session neither read nor
+write the file: they start from the first-run layout, so their pictures do not
+depend on the layout a user saved on that machine.
 
 | Panel | What it does |
 |---|---|
@@ -3396,15 +3397,21 @@ through
   camera). The Game view's size is the size the game records its frame for.
 - Screenshots (`gfx.requestScreenshot`) of an editor frame capture the whole
   window (Metal and GL).
-  `--editor-shots=<dir> --editor-select=<id>` plays Courier's scripted session
-  (`examples/courier/editor_script.zig`) and
-  saves nine: default, selected, moved, a floor with its style
-  (`--editor-floor=<id>`), a prefab
-  tab (`--editor-prefab=<path>`), the Inspector on a capsule collider
-  (`--editor-capsule=<id>`), the row
-  menu of that entity with Open scene open, and a sub-scene tab
-  (`--editor-subscene=<file>`, centred
-  with `--editor-subfocus=<id>`) without and with its context.
+  `--editor-shots=<dir>` plays Courier's scripted session
+  (`examples/courier/editor_script.zig`) and saves thirteen: two of the Render
+  Graph panel, then default, selected, moved (`--editor-select=<id>`), a floor
+  with its style (`--editor-floor=<id>`), a prefab tab
+  (`--editor-prefab=<path>`), the Inspector on a capsule collider
+  (`--editor-capsule=<id>`), the row menu of that entity with Open scene open,
+  a sub-scene tab (`--editor-subscene=<file>`, centred with
+  `--editor-subfocus=<id>`) without and with its context, and the Game view
+  with the context on and off. Without the id flags the session finds its
+  entities by name (`signpost 1`, `parade yard`, `hero`), so it keeps working
+  when the
+  scene's ids change. The session checks itself and exits with 1 when an edit
+  does not show in the document, a picture is missing, or a pair of pictures
+  that must differ or be equal is not. It runs with seed 1 unless `--seed`
+  says otherwise, so two runs offscreen save the same bytes.
 - Tabs. A panel never opens, switches or closes a tab while it draws: the change
   rebuilds the world and
   the entity list the panel is walking. `tabs.request(ed, path)` and
@@ -6717,7 +6724,7 @@ Every `test-*` step and every `check-*` step is added in
 | `test-particles2d` | 2D GPU particles in screenshots. Needs a window and a GPU. |
 | `test-skel2d` | The 2D skeletal animation tests: skinning, weights, normals, graph, replay. |
 | `test-skel2d-render` | 2D skeletal animation in screenshots: a golden frame, seams, flicker and normals under bones. Runs offscreen. |
-| `test-courier-editor` | Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone. Needs a window and a GPU. |
+| `test-courier-editor` | Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone, and the scripted session (`--editor-shots`) makes its edits and takes its pictures to the end. Needs a window and a GPU. |
 | `test-courier-render` | Courier's per-tick state hashes with every frame drawn offscreen equal the headless ones. Needs a window and a GPU. |
 | `test-checks3d-scenes` | Every checks3d scene loads and is in canonical form. Part of `test`. |
 | `test-checks3d-env` | The sky, ambient light and reflections in screenshots. Needs a window and a GPU. |

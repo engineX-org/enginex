@@ -21,8 +21,10 @@ const focus = @import("focus.zig");
 const gfx = @import("../gfx.zig");
 const GraphPanel = @import("GraphPanel.zig");
 const ig = @import("ig.zig");
+const m = @import("../math.zig");
 const navigation = @import("navigation.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
+const scene = @import("../scene/scene.zig");
 const state = @import("state.zig");
 const std = @import("std");
 const tabs = @import("tabs.zig");
@@ -50,6 +52,16 @@ pub const Session = struct {
     /// Saves the whole window to `path` (a PNG) at the end of this frame.
     pub fn screenshot(_: Session, path: []const u8) void {
         gfx.requestScreenshot(path);
+    }
+
+    /// The scene id of the first entity of the active tab's world called `name`, or null. A script names
+    /// its entities with it: the ids of a scene change when the scene is edited, the names stay.
+    pub fn idNamed(s: Session, name: []const u8) ?u32 {
+        var it = s.ed.doc.world().query(.{ scene.Name, scene.SceneId }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(scene.Name), ch.slice(scene.SceneId)) |n, sid| if (std.mem.eql(u8, n.str, name)) return sid.id;
+        }
+        return null;
     }
 
     pub fn select(s: Session, sid: u32) void {
@@ -132,6 +144,16 @@ pub const Session = struct {
         if (!p.visible) return null;
         const k = s.ed.dpi();
         return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
+    }
+
+    /// Where the 2D Scene view draws the world point `at`, in window pixels like `sceneViewRect`. The
+    /// point may lie outside the view. Null when the view is not shown.
+    pub fn sceneViewPoint(s: Session, at: m.Vec2) ?[2]f32 {
+        const p = s.ed.scene;
+        if (!p.visible) return null;
+        const k = s.ed.dpi();
+        const q = p.toScreen(s.ed.cam, at);
+        return .{ q.x * k, q.y * k };
     }
 
     pub fn gameViewRect(s: Session) ?[4]f32 {

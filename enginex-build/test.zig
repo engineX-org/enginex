@@ -606,14 +606,19 @@ pub fn add(b: *std.Build, o: Options) void {
         test_sprite2d.dependOn(&r.step);
     }
 
-    const test_courier_editor = b.step("test-courier-editor", "Open Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone (needs a window and a GPU)");
+    const test_courier_editor = b.step("test-courier-editor", "Open Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone, and the scripted session makes its edits and takes its pictures to the end (needs a window and a GPU)");
     if (opt_editor) {
-        const r = b.addRunArtifact(o.courier_check.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--editor", "--editor-shadow-check" });
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_courier_editor.dependOn(&r.step);
+        var prev: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--editor-shadow-check", "--editor-shots=zig-out/courier_editor_session" }) |session| {
+            const r = b.addRunArtifact(o.courier_check.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ "--editor", session });
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev) |p| r.step.dependOn(p);
+            prev = &r.step;
+            test_courier_editor.dependOn(&r.step);
+        }
     }
 
     const test_skel2d = b.step("test-skel2d", "Only the 2D skeletal animation tests (skinning, weights, normals, graph, replay)");
