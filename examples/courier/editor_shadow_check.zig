@@ -142,20 +142,10 @@ pub const Check = struct {
             return null;
         };
         defer b.deinit();
-        if (a.w != b.w or a.h != b.h) {
+        return a.differingIn(b, rect) orelse {
             self.fail("{s} and {s} differ in size", .{ a_png, b_png });
             return null;
-        }
-        const x0: usize = @intFromFloat(@max(rect[0], 0));
-        const y0: usize = @intFromFloat(@max(rect[1], 0));
-        const x1: usize = @min(@as(usize, @intFromFloat(rect[0] + rect[2])), a.w);
-        const y1: usize = @min(@as(usize, @intFromFloat(rect[1] + rect[3])), a.h);
-        var n: usize = 0;
-        for (y0..y1) |y| for (x0..x1) |x| {
-            const o = (y * a.w + x) * 4;
-            if (!std.mem.eql(u8, a.px[o .. o + 4], b.px[o .. o + 4])) n += 1;
         };
-        return n;
     }
 
     fn compare(self: *Check, comptime what: []const u8, rect: [4]f32, comptime alone_png: [:0]const u8) void {
