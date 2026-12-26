@@ -25,7 +25,8 @@ fn ms(from: u64) f64 {
 }
 
 fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64, stamp: *u64) !nav3d.BakeResult {
-    const sim = try game.Sim.create(gpa, .{ .workers = 0, .wolf_nav = false });
+    var registry = game.initRegistry();
+    const sim = try game.Sim.create(gpa, .{ .registry = &registry, .workers = 0, .wolf_nav = false });
     defer sim.destroy(gpa);
     sim.world.update(0);
     stamp.* = nav3d.sourceHash(&sim.world).?;
@@ -100,7 +101,8 @@ fn horizontal(a: Vec3, b: Vec3) f32 {
 }
 
 fn chase(o: struct { gpa: std.mem.Allocator, workers: ?u32, wolf_nav: bool = true, ticks: u32 }) !Chase {
-    const sim = try game.Sim.create(o.gpa, .{ .workers = o.workers, .scene_text = room_scene, .wolf_nav = o.wolf_nav });
+    var registry = game.initRegistry();
+    const sim = try game.Sim.create(o.gpa, .{ .registry = &registry, .workers = o.workers, .scene_text = room_scene, .wolf_nav = o.wolf_nav });
     defer sim.destroy(o.gpa);
     sim.world.update(0);
     const baked = try nav3d.bakeWorld(&sim.world, game.Layer, o.gpa, null);
@@ -145,7 +147,8 @@ pub fn run(gpa: std.mem.Allocator) u8 {
     failf(&ok, nav3d.readStamp(asset) == stamp, "{s}{s} holds {?x}, the level's static colliders and bake settings give {x}; run `zig build hero3d-nav-bake`", .{ asset, nav3d.stamp_ext, nav3d.readStamp(asset), stamp });
 
     {
-        const sim = game.Sim.create(gpa, .{ .workers = 0 }) catch |err| {
+        var registry = game.initRegistry();
+        const sim = game.Sim.create(gpa, .{ .registry = &registry, .workers = 0 }) catch |err| {
             log.err("hero3d: nav check FAIL: no sim: {s}\n", .{@errorName(err)});
             return 1;
         };

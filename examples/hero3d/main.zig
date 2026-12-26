@@ -25,7 +25,6 @@ const ecs = e.ecs;
 const gfx = e.gfx;
 const editor_nav_check = @import("editor_nav_check.zig");
 const shadow_bias_check = @import("shadow_bias_check.zig");
-var editor_nav: editor_nav_check.Check = .{};
 const prof = e.profiler;
 const m = e.math;
 const render3d = e.render3d;
@@ -33,8 +32,6 @@ const tr = e.transform;
 const text = e.text;
 const c3 = e.camera3d;
 const Vec3 = e.math3d.Vec3;
-
-var opt_debug_draw = false;
 
 fn debugShapes(world: *ecs.World) void {
     const d = e.debug.of(world);
@@ -57,142 +54,6 @@ fn debugShapes(world: *ecs.World) void {
 }
 
 const Act = enum { fwd, back, left, right, jump, dash, attack, cam, debug, mouse, quit };
-
-var map: e.input.ActionMap(Act) = .{};
-// zlinter-disable-next-line no_unsafe_undefined - set in init, before the first frame
-var sim: *game.Sim = undefined;
-var in_editor = false;
-var sim_workers: ?u32 = null;
-/// The text the current `sim` was built from (the editor rebuilds from edited scene text).
-var sim_text: ?[:0]u8 = null;
-var ap: ?autopilot.Autopilot = null;
-var font: text.FontVar = undefined;
-var mouse_captured = false;
-var prev_mouse_attack = false;
-var tick_count: u32 = 0;
-var frames: u32 = 0;
-
-var shadow_bias_checker: ?shadow_bias_check.Check = null;
-var scene_override: ?[:0]const u8 = null;
-var start_fp = false;
-var opt_ticks: u32 = 0;
-var show_trace = false;
-
-fn bindControls() void {
-    map.bind(.fwd, &.{ .{ .key = .W }, .{ .key = .UP }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
-    map.bind(.back, &.{ .{ .key = .S }, .{ .key = .DOWN }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } });
-    map.bind(.left, &.{ .{ .key = .A }, .{ .key = .LEFT }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
-    map.bind(.right, &.{ .{ .key = .D }, .{ .key = .RIGHT }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
-    map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
-    map.bind(.dash, &.{ .{ .key = .LEFT_SHIFT }, .{ .key = .RIGHT_SHIFT }, .{ .button = .b } });
-    map.bind(.attack, &.{ .{ .key = .J }, .{ .button = .x } });
-    map.bind(.cam, &.{ .{ .key = .F }, .{ .button = .y } });
-    map.bind(.debug, &.{.{ .key = .G }});
-    map.bind(.mouse, &.{.{ .key = .TAB }});
-    map.bind(.quit, &.{.{ .key = .ESCAPE }});
-    if (start_fp) sim.setFirstPerson(.{ .on = true });
-    if (!gfx.headless and ap == null and !in_editor) setMouse(.{ .on = true });
-}
-
-fn setMouse(o: struct { on: bool }) void {
-    mouse_captured = o.on;
-    e.input.lockMouse(o.on);
-}
-
-fn shutdownGame() void {
-    render3d.render.shutdown();
-}
-
-/// The controls of this tick from the keyboard, the mouse and the pads.
-fn readControls() void {
-    const ctl = sim.controls();
-    ctl.* = .{};
-    const look = c3.pollLook(0.0 + 1.0 / 60.0);
-    if (sim.firstPerson()) {
-        sim.world.get(c3.FirstPerson, sim.fp_cam).?.look(.{ .x = look.x, .y = -look.y });
-    } else {
-        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
-        orbit.look(look);
-        orbit.zoom(-e.input.mouseScroll() * 0.4);
-    }
-    const mouse_attack = e.input.mouseDown(0) and mouse_captured;
-    ctl.move = game.moveFrom(sim.camYaw(), map.axis(.left, .right), map.axis(.back, .fwd));
-    ctl.jump_pressed = map.justPressed(.jump);
-    ctl.jump_held = map.pressed(.jump);
-    ctl.dash_pressed = map.justPressed(.dash);
-    ctl.attack_pressed = map.justPressed(.attack) or (mouse_attack and !prev_mouse_attack);
-    prev_mouse_attack = mouse_attack;
-}
-
-fn tickGame(dt: f32) void {
-    tick_count += 1;
-    if (in_editor and !sim.playable()) return;
-    map.update();
-    if (map.justPressed(.quit)) e.app.requestQuit(0);
-    if (map.justPressed(.cam)) sim.setFirstPerson(.{ .on = !sim.firstPerson() });
-    if (map.justPressed(.mouse) and !gfx.headless) setMouse(.{ .on = !mouse_captured });
-    if (map.justPressed(.debug)) {
-        const n = @typeInfo(render3d.render.Debug).@"enum".field_names.len;
-        render3d.settings.debug = @fromBackingInt(@intCast((@backingInt(render3d.settings.debug) + 1) % n));
-    }
-    if (ap) |*a| {
-        a.step(sim);
-    } else if (shadow_bias_checker == null) readControls();
-    sim.tick(dt);
-    if (ap) |*a| {
-        a.after(sim);
-        if (opt_ticks != 0 and a.ticks >= opt_ticks) {
-            e.log.out("hero3d: autopilot done ticks={d} crystals={d}/{d} deaths={d} hash=0x{x:0>16}\n", .{ a.ticks, sim.heroState().crystals, sim.stats().crystals_total, sim.heroState().deaths, a.digest() });
-            e.app.requestQuit(0);
-        }
-    }
-}
-
-fn drawHud(cv: *gfx.Canvas) void {
-    if (!sim.playable()) return;
-    const st = sim.stats();
-    const h = sim.heroState();
-    var buf: [96]u8 = undefined;
-    const big: text.Style = .{ .font = &font, .size = 34, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-    const small: text.Style = .{ .font = &font, .size = 22, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-    const l1 = std.mem.print(&buf, "Crystals {d} / {d}", .{ h.crystals, st.crystals_total }) catch "";
-    _ = text.drawLine(cv, big, m.v2(24, 16), l1, null);
-    // Health as pips.
-    var i: u8 = 0;
-    while (i < h.max_hp) : (i += 1) {
-        const col = if (i < h.hp) m.Color.hex("e4604a") else m.Color.rgba(0.2, 0.1, 0.1, 0.7);
-        cv.rect(m.Rect.r(26 + @as(f32, @floatFromInt(i)) * 26, 62, 20, 20), col);
-    }
-    if (h.crystals == st.crystals_total and st.crystals_total > 0) _ = text.drawLine(cv, big, m.v2(24, 92), "All crystals found", null);
-    _ = text.drawLine(cv, small, m.v2(24, gfx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
-}
-
-fn renderGame() void {
-    frames += 1;
-    if (opt_debug_draw and !in_editor) debugShapes(&sim.world);
-    if (prof.enabled) {
-        const s = render3d.render.stats;
-        prof.counter("render3d.draws", s.draws);
-        prof.counter("render3d.instances", s.instances);
-        prof.counter("render3d.visible", s.visible);
-        prof.counter("render3d.lights", s.lights);
-        prof.counter("render3d.shadow_draws", s.shadow_draws);
-        prof.counter("render3d.point_lights", s.point_lights);
-        prof.counter("render3d.point_faces", s.point_faces);
-        prof.counter("render3d.point_draws", s.point_draws);
-        prof.counter("render3d.range_culled", s.range_culled);
-        prof.counter("render3d.faded", s.faded);
-        prof.counter("render3d.triangles", s.triangles);
-        prof.counter("render3d.shadow_triangles", s.shadow_triangles);
-        prof.counter("render3d.skin_meshes", s.skin_meshes);
-        prof.counter("render3d.skin_vertices", s.skin_vertices);
-        prof.counter("render3d.skin_shared", s.skin_shared);
-        prof.counter("render3d.occlusion_culled", s.occlusion_culled);
-        prof.counter("render3d.occluder_triangles", s.occluder_triangles);
-    }
-    if (!gfx.headless) drawHud(gfx.layer("hud"));
-    if (shadow_bias_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-}
 
 fn needWindow(headless: bool, name: []const u8) void {
     if (!headless) return;
@@ -237,6 +98,30 @@ const Game = struct {
         editor_context: ?[:0]const u8 = null,
     };
 
+    gpa: std.mem.Allocator,
+    registry: e.scene.Registry,
+    sim: *game.Sim = undefined,
+    map: e.input.ActionMap(Act) = .{},
+    in_editor: bool = false,
+    sim_workers: ?u32 = null,
+    sim_text: ?[:0]u8 = null,
+    ap: ?autopilot.Autopilot = null,
+    font: text.FontVar,
+    mouse_captured: bool = false,
+    prev_mouse_attack: bool = false,
+    tick_count: u32 = 0,
+    frames: u32 = 0,
+    shadow_bias_checker: ?shadow_bias_check.Check = null,
+    scene_override: ?[:0]const u8 = null,
+    start_fp: bool = false,
+    opt_ticks: u32 = 0,
+    show_trace: bool = false,
+    opt_debug_draw: bool = false,
+    editor_nav: editor_nav_check.Check = .{},
+    trace_buf: std.Io.Writer.Allocating,
+    tick_hash_path: ?[:0]const u8 = null,
+    tick_hash_buf: std.Io.Writer.Allocating,
+
     pub fn tool(ctx: *e.app.Ctx, f: Flags) ?u8 {
         if (ctx.flags.scene_fmt orelse ctx.flags.scene_check) |path| {
             game.format(e.fileio.alloc, path, ctx.flags.scene_check != null) catch |err| {
@@ -263,81 +148,182 @@ const Game = struct {
         cfg.title = "hero3d";
     }
 
-    gpa: std.mem.Allocator,
-
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const ctx = o.ctx;
         const f = o.flags;
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        g.* = .{ .gpa = o.gpa };
         const headless = ctx.flags.headless;
         useAssets(ctx);
-        font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
-        opt_debug_draw = f.debug_draw;
+        g.* = .{
+            .gpa = o.gpa,
+            .registry = game.initRegistry(),
+            .font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) },
+            .trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc),
+            .tick_hash_buf = std.Io.Writer.Allocating.init(e.fileio.alloc),
+        };
+        g.opt_debug_draw = f.debug_draw;
         if (f.shadow_bias_check) {
             needWindow(headless, "shadow-bias-check");
-            shadow_bias_checker = .{ .sun_atlas = f.sun_atlas };
-            scene_override = shadow_bias_check.scene_text;
+            g.shadow_bias_checker = .{ .sun_atlas = f.sun_atlas };
+            g.scene_override = shadow_bias_check.scene_text;
         }
-        start_fp = f.view == .fp;
+        g.start_fp = f.view == .fp;
         if (f.autopilot) {
-            ap = autopilot.Autopilot.init(f.seed);
-            opt_ticks = f.ticks orelse 0;
-            if (headless and opt_ticks == 0) opt_ticks = 1800;
-            if (f.trace or headless) {
-                var wbuf: [256]u8 = undefined;
-                _ = &wbuf;
-                show_trace = true;
-            }
+            g.ap = autopilot.Autopilot.init(f.seed);
+            g.opt_ticks = f.ticks orelse 0;
+            if (headless and g.opt_ticks == 0) g.opt_ticks = 1800;
+            if (f.trace or headless) g.show_trace = true;
         }
 
-        in_editor = ctx.mode == .editor;
-        sim_workers = ctx.flags.workers;
-        sim = try game.Sim.create(e.fileio.alloc, .{ .workers = ctx.flags.workers, .scene_text = scene_override, .editor = in_editor });
-        if (ap != null and show_trace) {
-            trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
-            ap.?.trace = &trace_buf.writer;
-        }
-        if (ap != null) if (f.tick_hash) |path| {
-            tick_hash_path = path;
-            tick_hash_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
-            ap.?.tick_log = &tick_hash_buf.writer;
-            ap.?.full_state = true;
+        g.in_editor = ctx.mode == .editor;
+        g.sim_workers = ctx.flags.workers;
+        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .scene_text = g.scene_override, .editor = g.in_editor });
+        if (g.ap != null and g.show_trace) g.ap.?.trace = &g.trace_buf.writer;
+        if (g.ap != null) if (f.tick_hash) |path| {
+            g.tick_hash_path = path;
+            g.ap.?.tick_log = &g.tick_hash_buf.writer;
+            g.ap.?.full_state = true;
         };
+        if (f.editor_nav_shots) |dir| g.editor_nav.dir = dir;
         if (headless) {
-            sim.world.update(0);
-            c3.snap(&sim.world);
+            g.sim.world.update(0);
+            c3.snap(&g.sim.world);
         }
-        bindControls();
+        g.bindControls();
         return g;
     }
 
     pub fn destroy(g: *Game) void {
-        shutdownGame();
+        render3d.render.shutdown();
+        if (g.show_trace) e.log.out("{s}", .{g.trace_buf.written()});
+        if (g.tick_hash_path) |path| {
+            if (!e.fileio.writeFile(path, g.tick_hash_buf.written())) e.log.err("hero3d: cannot write {s}\n", .{path});
+        }
+        g.trace_buf.deinit();
+        g.tick_hash_buf.deinit();
         g.gpa.destroy(g);
-        if (show_trace) e.log.out("{s}", .{trace_buf.written()});
-        if (tick_hash_path) |path| {
-            if (!e.fileio.writeFile(path, tick_hash_buf.written())) e.log.err("hero3d: cannot write {s}\n", .{path});
+    }
+
+    fn bindControls(g: *Game) void {
+        const map = &g.map;
+        map.bind(.fwd, &.{ .{ .key = .W }, .{ .key = .UP }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
+        map.bind(.back, &.{ .{ .key = .S }, .{ .key = .DOWN }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } });
+        map.bind(.left, &.{ .{ .key = .A }, .{ .key = .LEFT }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
+        map.bind(.right, &.{ .{ .key = .D }, .{ .key = .RIGHT }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
+        map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
+        map.bind(.dash, &.{ .{ .key = .LEFT_SHIFT }, .{ .key = .RIGHT_SHIFT }, .{ .button = .b } });
+        map.bind(.attack, &.{ .{ .key = .J }, .{ .button = .x } });
+        map.bind(.cam, &.{ .{ .key = .F }, .{ .button = .y } });
+        map.bind(.debug, &.{.{ .key = .G }});
+        map.bind(.mouse, &.{.{ .key = .TAB }});
+        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        if (g.start_fp) g.sim.setFirstPerson(.{ .on = true });
+        if (!gfx.headless and g.ap == null and !g.in_editor) g.setMouse(.{ .on = true });
+    }
+
+    fn setMouse(g: *Game, o: struct { on: bool }) void {
+        g.mouse_captured = o.on;
+        e.input.lockMouse(o.on);
+    }
+
+    fn readControls(g: *Game) void {
+        const sim = g.sim;
+        const ctl = sim.controls();
+        ctl.* = .{};
+        const look = c3.pollLook(0.0 + 1.0 / 60.0);
+        if (sim.firstPerson()) {
+            sim.world.get(c3.FirstPerson, sim.fp_cam).?.look(.{ .x = look.x, .y = -look.y });
+        } else {
+            const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+            orbit.look(look);
+            orbit.zoom(-e.input.mouseScroll() * 0.4);
+        }
+        const mouse_attack = e.input.mouseDown(0) and g.mouse_captured;
+        ctl.move = game.moveFrom(sim.camYaw(), g.map.axis(.left, .right), g.map.axis(.back, .fwd));
+        ctl.jump_pressed = g.map.justPressed(.jump);
+        ctl.jump_held = g.map.pressed(.jump);
+        ctl.dash_pressed = g.map.justPressed(.dash);
+        ctl.attack_pressed = g.map.justPressed(.attack) or (mouse_attack and !g.prev_mouse_attack);
+        g.prev_mouse_attack = mouse_attack;
+    }
+
+    pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
+        const sim = g.sim;
+        g.tick_count += 1;
+        if (g.in_editor and !sim.playable()) return;
+        g.map.update();
+        if (g.map.justPressed(.quit)) e.app.requestQuit(0);
+        if (g.map.justPressed(.cam)) sim.setFirstPerson(.{ .on = !sim.firstPerson() });
+        if (g.map.justPressed(.mouse) and !gfx.headless) g.setMouse(.{ .on = !g.mouse_captured });
+        if (g.map.justPressed(.debug)) {
+            const n = @typeInfo(render3d.render.Debug).@"enum".field_names.len;
+            render3d.settings.debug = @fromBackingInt(@intCast((@backingInt(render3d.settings.debug) + 1) % n));
+        }
+        if (g.ap) |*a| {
+            a.step(sim);
+        } else if (g.shadow_bias_checker == null) g.readControls();
+        sim.tick(dt);
+        if (g.ap) |*a| {
+            a.after(sim);
+            if (g.opt_ticks != 0 and a.ticks >= g.opt_ticks) {
+                e.log.out("hero3d: autopilot done ticks={d} crystals={d}/{d} deaths={d} hash=0x{x:0>16}\n", .{ a.ticks, sim.heroState().crystals, sim.stats().crystals_total, sim.heroState().deaths, a.digest() });
+                e.app.requestQuit(0);
+            }
         }
     }
 
-    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
-        tickGame(dt);
+    fn drawHud(g: *Game, cv: *gfx.Canvas) void {
+        const sim = g.sim;
+        if (!sim.playable()) return;
+        const st = sim.stats();
+        const h = sim.heroState();
+        var buf: [96]u8 = undefined;
+        const big: text.Style = .{ .font = &g.font, .size = 34, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
+        const small: text.Style = .{ .font = &g.font, .size = 22, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
+        const l1 = std.mem.print(&buf, "Crystals {d} / {d}", .{ h.crystals, st.crystals_total }) catch "";
+        _ = text.drawLine(cv, big, m.v2(24, 16), l1, null);
+        var i: u8 = 0;
+        while (i < h.max_hp) : (i += 1) {
+            const col = if (i < h.hp) m.Color.hex("e4604a") else m.Color.rgba(0.2, 0.1, 0.1, 0.7);
+            cv.rect(m.Rect.r(26 + @as(f32, @floatFromInt(i)) * 26, 62, 20, 20), col);
+        }
+        if (h.crystals == st.crystals_total and st.crystals_total > 0) _ = text.drawLine(cv, big, m.v2(24, 92), "All crystals found", null);
+        _ = text.drawLine(cv, small, m.v2(24, gfx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
     }
 
-    pub fn render(_: *Game, _: *e.app.Ctx, _: f32) void {
-        renderGame();
+    pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
+        g.frames += 1;
+        if (g.opt_debug_draw and !g.in_editor) debugShapes(&g.sim.world);
+        if (prof.enabled) {
+            const s = render3d.render.stats;
+            prof.counter("render3d.draws", s.draws);
+            prof.counter("render3d.instances", s.instances);
+            prof.counter("render3d.visible", s.visible);
+            prof.counter("render3d.lights", s.lights);
+            prof.counter("render3d.shadow_draws", s.shadow_draws);
+            prof.counter("render3d.point_lights", s.point_lights);
+            prof.counter("render3d.point_faces", s.point_faces);
+            prof.counter("render3d.point_draws", s.point_draws);
+            prof.counter("render3d.range_culled", s.range_culled);
+            prof.counter("render3d.faded", s.faded);
+            prof.counter("render3d.triangles", s.triangles);
+            prof.counter("render3d.shadow_triangles", s.shadow_triangles);
+            prof.counter("render3d.skin_meshes", s.skin_meshes);
+            prof.counter("render3d.skin_vertices", s.skin_vertices);
+            prof.counter("render3d.skin_shared", s.skin_shared);
+            prof.counter("render3d.occlusion_culled", s.occlusion_culled);
+            prof.counter("render3d.occluder_triangles", s.occluder_triangles);
+        }
+        if (!gfx.headless) g.drawHud(gfx.layer("hud"));
+        if (g.shadow_bias_checker) |*hc| if (hc.step(g.sim, g.frames, g.tick_count)) |code| e.app.requestQuit(code);
     }
 
     pub fn configureEditor(o: *e.editor.Options, f: Flags) void {
         o.scene_path = "hero3d.scene";
         o.new_entity_components = &.{"Transform3D"};
         o.grid = 1;
-        o.script = if (f.editor_nav_check) blk: {
-            if (f.editor_nav_shots) |dir| editor_nav.dir = dir;
-            break :blk .{ .hook = editor_nav.hook() };
-        } else .none;
+        o.script = if (f.editor_nav_check) .from_game else .none;
         o.script3 = if (f.editor_shots) |dir| .{
             .dir = dir,
             .select = f.editor_select,
@@ -346,27 +332,31 @@ const Game = struct {
         } else null;
     }
 
-    pub fn editorWorld(_: *Game) *ecs.World {
-        return &sim.world;
+    pub fn editorScript(g: *Game) ?e.editor.ScriptHook {
+        return g.editor_nav.hook();
     }
 
-    pub fn editorScene(_: *Game) e.editor.SceneRefs {
-        return .{ .prefabs = &sim.prefabs, .loaded = &sim.loaded };
+    pub fn editorWorld(g: *Game) *ecs.World {
+        return &g.sim.world;
     }
 
-    pub fn editorReload(_: *Game, bytes: []const u8) void {
+    pub fn editorScene(g: *Game) e.editor.SceneRefs {
+        return .{ .prefabs = &g.sim.prefabs, .loaded = &g.sim.loaded };
+    }
+
+    pub fn editorReload(g: *Game, bytes: []const u8) void {
         const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
-        sim.destroy(e.fileio.alloc);
-        sim = game.Sim.create(e.fileio.alloc, .{ .workers = sim_workers, .scene_text = scene_copy, .editor = true }) catch |err| {
+        g.sim.destroy(e.fileio.alloc);
+        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .scene_text = scene_copy, .editor = true }) catch |err| {
             e.log.err("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
             @panic("scene");
         };
-        if (sim_text) |old| e.fileio.alloc.free(old);
-        sim_text = scene_copy;
+        if (g.sim_text) |old| e.fileio.alloc.free(old);
+        g.sim_text = scene_copy;
     }
 
-    pub fn editorOverlay(_: *Game, world: *ecs.World) void {
-        if (opt_debug_draw) debugShapes(world);
+    pub fn editorOverlay(g: *Game, world: *ecs.World) void {
+        if (g.opt_debug_draw) debugShapes(world);
     }
 };
 
@@ -381,7 +371,3 @@ pub fn main(init: std.process.Init) void {
         .shot_scale = 1,
     });
 }
-
-var trace_buf: std.Io.Writer.Allocating = undefined;
-var tick_hash_path: ?[:0]const u8 = null;
-var tick_hash_buf: std.Io.Writer.Allocating = undefined;

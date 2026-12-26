@@ -1211,6 +1211,7 @@ pub fn add(b: *std.Build, o: Options) void {
     const golden_run = b.addRunArtifact(hero3d_golden);
     golden_run.setCwd(b.path("."));
     test_hero3d_pinned.dependOn(&golden_run.step);
+    test_step.dependOn(&golden_run.step);
     const hash_run = b.addRunArtifact(hero3d_golden);
     hash_run.setCwd(b.path("."));
     hash_run.setEnvironmentVariable("HERO3D_HASH", "1");

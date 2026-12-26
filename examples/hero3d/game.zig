@@ -538,6 +538,8 @@ fn crystalSystem(w: *ecs.World) void {
 // ------------------------------------------------------------------------------ the simulation
 
 pub const Options = struct {
+    /// The registry outlives every `Sim`: the editor keeps a pointer to it across scene rebuilds.
+    registry: *scene.Registry,
     workers: ?u32 = null,
     /// The scene to load instead of the embedded one (text read by the caller).
     scene_text: ?[:0]const u8 = null,
@@ -546,16 +548,8 @@ pub const Options = struct {
     wolf_nav: bool = true,
 };
 
-/// The registry outlives every `Sim`: the editor keeps a pointer to it across scene rebuilds.
-var shared_reg: scene.Registry = undefined;
-var shared_reg_ready = false;
-
-fn sharedRegistry() *scene.Registry {
-    if (!shared_reg_ready) {
-        shared_reg = scene.Registry.init(scene.gameComponents(scene_types));
-        shared_reg_ready = true;
-    }
-    return &shared_reg;
+pub fn initRegistry() scene.Registry {
+    return scene.Registry.init(scene.gameComponents(scene_types));
 }
 
 const embedded_files = [_]scene.EmbeddedFile{
@@ -598,7 +592,7 @@ pub const Sim = struct {
         s.disk = .{ .root = e.fileio.project_dir };
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
         s.anim_layered = .{ .first = s.disk.source(), .second = anim_embedded.source() };
-        s.prefabs = scene.Prefabs.init(gpa, sharedRegistry(), s.layered.source());
+        s.prefabs = scene.Prefabs.init(gpa, opt.registry, s.layered.source());
 
         var mx = L.Matrix.none();
         mx.collide(.player, .world);
@@ -610,7 +604,7 @@ pub const Sim = struct {
         p3.installCameraCollision(w);
         render3d.install(w);
         render3d.collider.install(w, Layer);
-        e.anim.install(w, .{ .registry = sharedRegistry(), .source = s.anim_layered.source() });
+        e.anim.install(w, .{ .registry = opt.registry, .source = s.anim_layered.source() });
         w.insertResource(Controls{});
         w.insertResource(Stats{});
         w.insertResource(Tuning{ .wolf_nav = opt.wolf_nav });
