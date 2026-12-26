@@ -56,8 +56,8 @@
             .lazy = true,
         },
         .fsr2 = .{
-            .url = "git+https://github.com/talhaHavadar/FidelityFX-FSR2#5a54870861a7d0242b88dae3e62ebc5eb1bc9d7f",
-            .hash = "fsr2-2.2.1-p2VOokaqCgDRSmXKZzdTDqcZinP3TrUzLYb1Tb0w2fvh",
+            .url = "git+https://github.com/talhaHavadar/FidelityFX-FSR2#d19c5097d9aa7a2602e2b6b5b06f07de901e8300",
+            .hash = "fsr2-2.2.1-p2VOokCqCgA8irwsFPJ8ev7_cV0AsK6L3tdiREmAQtpV",
             .lazy = true,
         },
         .smaa = .{
