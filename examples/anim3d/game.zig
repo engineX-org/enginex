@@ -174,6 +174,7 @@ pub const Game = struct {
     pub const components = scene_types;
 
     world: *ecs.World = undefined,
+    input: *input.State,
     hero: ecs.Entity = ecs.Entity.null_entity,
     cam: ecs.Entity = ecs.Entity.null_entity,
     human: ecs.Entity = ecs.Entity.null_entity,
@@ -200,7 +201,7 @@ pub const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .world = o.ctx.world, .gpa = o.gpa };
+        g.* = .{ .world = o.ctx.world, .input = o.ctx.input, .gpa = o.gpa };
         g.bindInput();
         return g;
     }
@@ -285,7 +286,7 @@ pub const Game = struct {
 
     fn readControls(g: *Game, dt: f32) void {
         const map = &g.map;
-        map.update();
+        map.update(g.input);
         const run = map.pressed(.run);
         const key = m.v2(map.axis(.kb_left, .kb_right), map.axis(.kb_back, .kb_fwd));
         g.stick = m.v2(map.axis(.st_left, .st_right), map.axis(.st_back, .st_fwd));
@@ -312,12 +313,12 @@ pub const Game = struct {
         ctl.jump = map.justPressed(.jump);
         ctl.gesture = map.justPressed(.gesture);
         if (map.justPressed(.talk)) g.setTalking(!g.talking);
-        if (ctl.jump or ctl.gesture) g.device = if (input.keyJustPressed(.SPACE) or input.keyJustPressed(.F)) .keyboard else .gamepad;
+        if (ctl.jump or ctl.gesture) g.device = if (g.input.keyJustPressed(.SPACE) or g.input.keyJustPressed(.F)) .keyboard else .gamepad;
         g.ctl = ctl;
         g.world.resource(Controls).?.* = ctl;
 
         var look = m.v2(map.axis(.cam_left, .cam_right) * 2.2 * dt, map.axis(.cam_up, .cam_down) * 1.6 * dt);
-        if (g.mouse_locked) look = look.add(input.mouseDelta().scale(0.0025));
+        if (g.mouse_locked) look = look.add(g.input.mouseDelta().scale(0.0025));
         g.orbit().look(look);
     }
 

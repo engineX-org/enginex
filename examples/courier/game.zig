@@ -718,7 +718,7 @@ pub const Game = struct {
     //Tweens run last.
     pub fn physicsTick(g: *Game, delta: f32) void {
         const tick: f32 = @floatCast(app.tick_seconds);
-        g.controls.update();
+        g.controls.update(g.session.input);
         g.real_t += tick;
         if (g.reload_requested) return;
         g.ui.menu.tick(g);

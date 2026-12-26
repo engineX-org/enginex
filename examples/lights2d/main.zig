@@ -68,7 +68,7 @@ const Game = struct {
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        g.map.update();
+        g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         const order = [_]Scene{ .falloff, .shadow, .soft_small, .soft_big, .dir_small, .dir_big, .normal, .masks, .series };
         inline for (.{ .s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8, .s9 }, 0..) |a, i| {

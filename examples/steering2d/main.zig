@@ -106,8 +106,8 @@ pub const Game = struct {
         g.gpa.destroy(g);
     }
 
-    pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
-        g.step(dt);
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        g.step(ctx, dt);
     }
 
     pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
@@ -202,8 +202,8 @@ pub const Game = struct {
         for (doomed.items) |d| g.world.destroy(d);
     }
 
-    pub fn step(g: *Game, dt: f32) void {
-        g.map.update();
+    pub fn step(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) e.app.requestQuit(0);
         if (g.map.justPressed(.debug)) {
             const s = g.world.resource(steering.Steering).?;

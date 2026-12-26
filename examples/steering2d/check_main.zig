@@ -78,8 +78,8 @@ const Check = struct {
         g.gpa.destroy(g);
     }
 
-    pub fn tick(g: *Check, _: *e.app.Ctx, dt: f32) void {
-        g.inner.step(dt);
+    pub fn tick(g: *Check, ctx: *e.app.Ctx, dt: f32) void {
+        g.inner.step(ctx, dt);
         if (g.checking) g.state.tick(g.inner);
     }
 
