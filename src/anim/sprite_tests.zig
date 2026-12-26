@@ -128,6 +128,7 @@ const Fx = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     tick: u32 = 0,
+    gpa: std.mem.Allocator,
 
     fn createClip(clip: []const u8) !*Fx {
         const with = try alloc.print(".clip = \"{s}\"", .{clip});
@@ -136,19 +137,20 @@ const Fx = struct {
         defer alloc.free(text);
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
-        return create(z);
+        return create(.{ .gpa = alloc, .text = z });
     }
 
-    fn create(text: [:0]const u8) !*Fx {
-        const f = try alloc.create(Fx);
-        errdefer alloc.destroy(f);
+    fn create(o: struct { gpa: std.mem.Allocator, text: [:0]const u8 }) !*Fx {
+        const f = try o.gpa.create(Fx);
+        errdefer o.gpa.destroy(f);
+        f.gpa = o.gpa;
         f.world = try ecs.World.init(alloc, .{ .threads = 0 });
         f.reg = registry();
         f.prefabs = scene.Prefabs.init(alloc, &f.reg, embedded().source());
         f.tick = 0;
         anim.install(&f.world, .{ .registry = &f.reg, .source = embedded().source() });
         var diag: scene.Diag = .{};
-        f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", text, .{ .diag = &diag }) catch |e| {
+        f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", o.text, .{ .diag = &diag }) catch |e| {
             log.err("{s}\n", .{diag.message()});
             return e;
         };
@@ -159,7 +161,7 @@ const Fx = struct {
         f.loaded.deinit();
         f.prefabs.deinit();
         f.world.deinit();
-        alloc.destroy(f);
+        f.gpa.destroy(f);
     }
 
     fn hero(f: *Fx) Entity {
@@ -462,7 +464,7 @@ test "anim: a saved scene keeps the animator's state and the run from it replays
     try std.testing.expect(std.mem.find(u8, mid, ".time = ") != null);
     (a).run(60, &eh_a);
 
-    const b = try Fx.create(mid);
+    const b = try Fx.create(.{ .gpa = alloc, .text = mid });
     defer b.destroy();
     var eh_b: StateHash = .{};
     b.tick = 7;
@@ -490,7 +492,7 @@ test "anim: a loaded scene shows the frame of its saved time on the first tick" 
     for (0..27) |_| f.step();
     const text = try f.saved();
     defer alloc.free(text);
-    const g = try Fx.create(text);
+    const g = try Fx.create(.{ .gpa = alloc, .text = text });
     defer g.destroy();
     try std.testing.expectEqual(f.animator().time, g.animator().time);
     g.step();
@@ -583,7 +585,7 @@ test "anim: the editor preview plays the clip on the sprite, leaves the saved sc
 }
 
 test "anim: a sheet that names the frames of an atlas sets the texture, the region and the pivot of the sprite" {
-    var f = try Fx.create(pack_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = pack_scene });
     defer f.destroy();
     f.step();
     try std.testing.expectEqualStrings(".enginex/pack.png", f.sprite().texture);
@@ -596,7 +598,7 @@ test "anim: a sheet that names the frames of an atlas sets the texture, the regi
 }
 
 test "anim: pose shows the frame an animator holds at its time, without stepping or events" {
-    var f = try Fx.create(pack_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = pack_scene });
     defer f.destroy();
     const a = f.world.get(Animator3D, f.hero()).?;
     a.time = 0.1;

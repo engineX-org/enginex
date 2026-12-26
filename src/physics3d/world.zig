@@ -343,7 +343,7 @@ pub const Physics3D = struct {
 
         const want = c.workers orelse pool.n_workers + 1;
         p.workers = @max(1, @min(want, pool.n_workers + 1, jobsys.max_workers + 1));
-        const js = jobsys.Jobs.create(pool, p.workers - 1);
+        const js = jobsys.Jobs.create(.{ .gpa = gpa, .pool = pool, .helpers = p.workers - 1 });
         p.js = js;
         p.job_system = js.jolt;
     }

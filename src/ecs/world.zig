@@ -630,7 +630,7 @@ pub const World = struct {
 
     pub fn addSystemWith(w: *World, comptime phase: Phase, comptime o: SystemOptions, comptime f: anytype) void {
         std.debug.assert(!w.sys_running);
-        var s = system.create(w, f);
+        var s = system.init(w, f);
         s.set = o.set;
         s.name = o.name;
         if (o.timed and prof.enabled) s.zone_id = prof.zoneIdFor("sys." ++ o.name);

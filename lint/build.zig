@@ -85,7 +85,7 @@ fn lintStep(b: *std.Build, mirror: ?std.Build.LazyPath) *std.Build.Step {
     inline for (example_rules) |id| addKitRule(b, &builder, id, .{ .severity = .off });
     addKitRule(b, &builder, "no_debug_print", .{});
     addKitRule(b, &builder, "init_returns_value", .{});
-    addKitRule(b, &builder, "create_returns_pointer", .{ .severity = .off });
+    addKitRule(b, &builder, "create_returns_pointer", .{});
     addKitRule(b, &builder, "no_if_in_if_condition", .{});
     addKitRule(b, &builder, "options_as_one_struct", .{});
 

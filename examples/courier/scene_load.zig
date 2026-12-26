@@ -229,7 +229,7 @@ fn finalizePlayer(g: *Game, ent: ecs.Entity) void {
     const at = worldPos(w, ent);
     g.hero_e = ent;
     g.facts.start = at;
-    w.get(Hero, ent).?.* = Hero.create(at);
+    w.get(Hero, ent).?.* = Hero.init(at);
     w.get(Hero, ent).?.sprite_e = g.spawnVisual(.{ .parent = ent, .sheet = "anim/hero.anim2d", .clip = "idle", .offset = v2(0, 3), .lit = false, .speed = 1 });
     w.get(CharacterState2D, ent).?.* = Hero.state;
     w.get(Scarf, ent).?.reset(at.add(v2(-6, -50)));
@@ -250,7 +250,7 @@ pub fn finalizeEnemy(g: *Game, ent: ecs.Entity, en: *Enemy) void {
 fn makeEnemy(g: *Game, w: *ecs.World, ent: ecs.Entity, en: *Enemy, id: u32) void {
     const authored = en.*;
     const at = worldPos(w, ent);
-    var made = Enemy.create(id, authored.kind, at);
+    var made = Enemy.init(id, authored.kind, at);
     made.patrol_range = authored.patrol_range;
     made.hostile = authored.hostile;
     made.barks_aggro = authored.barks_aggro;

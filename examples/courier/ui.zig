@@ -23,7 +23,7 @@ pub const Ui = struct {
     font_italic: text.FontVar,
     menu: Menu,
 
-    pub fn create(g: *Game) Ui {
+    pub fn init(g: *Game) Ui {
         const cinzel = text.loadFont("fonts/Cinzel.ttf");
         const cormorant = text.loadFont("fonts/Cormorant.ttf");
         const italic = text.loadFont("fonts/Cormorant-Italic.ttf");
@@ -32,7 +32,7 @@ pub const Ui = struct {
             .font_title = .{ .font = cinzel, .embolden = 0.01, .spacing = 2 },
             .font_text = .{ .font = cormorant, .embolden = 0.02 },
             .font_italic = .{ .font = italic, .embolden = 0.0 },
-            .menu = Menu.create(g),
+            .menu = Menu.init(g),
         };
     }
 
@@ -215,7 +215,7 @@ pub const Menu = struct {
     embers: e.ecs.Entity = e.ecs.Entity.null_entity,
     settings: Settings = .{},
 
-    pub fn create(g: *Game) Menu {
+    pub fn init(g: *Game) Menu {
         var mn = Menu{};
         const embers = Color.rgba(1.0, 0.6, 0.25, 0.0);
         mn.embers = g.spawn(.{

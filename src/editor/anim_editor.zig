@@ -554,7 +554,7 @@ fn fileBar(doc: *Doc) void {
         mark("new_name", .{});
         if (button("new_create", "Create")) {
             const name = std.mem.sliceTo(&ui.new_name, 0);
-            if (anim_edit.create(doc, name)) {
+            if (anim_edit.createFile(doc, name)) {
                 open(name);
                 c.igCloseCurrentPopup();
             } else |err| setStatus("cannot make {s}: {s}", .{ name, if (err == error.NotAllowed) "the file exists" else @errorName(err) });

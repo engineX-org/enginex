@@ -108,7 +108,7 @@ pub const Physics2D = struct {
     /// Box2D workers used by the step (1 = single threaded).
     box2d_workers: u32 = 1,
 
-    pub fn create(pool: *jobs.Pool, c: Config) Physics2D {
+    pub fn init(pool: *jobs.Pool, c: Config) Physics2D {
         // Process-wide in Box2D: every world in the process shares it.
         b2.b2SetLengthUnitsPerMeter(c.units_per_meter);
         var def = b2.b2DefaultWorldDef();

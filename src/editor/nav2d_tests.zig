@@ -109,6 +109,7 @@ const Game = struct {
 };
 
 const Harness = struct {
+    gpa: std.mem.Allocator,
     game: *Game,
     ed: *state.Editor,
     ctx: *c.ImGuiContext,
@@ -117,9 +118,10 @@ const Harness = struct {
     old_root_len: usize = 0,
     source_buf: [64]u8 = undefined,
 
-    fn create(o: struct { dir: []const u8, text: []const u8 }) !*Harness {
-        const h = try alloc.create(Harness);
-        errdefer alloc.destroy(h);
+    fn create(o: struct { gpa: std.mem.Allocator, dir: []const u8, text: []const u8 }) !*Harness {
+        const h = try o.gpa.create(Harness);
+        errdefer o.gpa.destroy(h);
+        h.gpa = o.gpa;
         const source_dir = try std.mem.print(&h.source_buf, "{s}/src", .{o.dir});
         const old_root = fileio.assetRoot();
         @memcpy(h.old_root_buf[0..old_root.len], old_root);
@@ -163,7 +165,7 @@ const Harness = struct {
         ig.dpi_override = null;
         gfx.headless = h.was_headless;
         fileio.setAssetRoot(h.old_root_buf[0..h.old_root_len]);
-        alloc.destroy(h);
+        h.gpa.destroy(h);
     }
 
     fn sceneAndGameLines(h: *Harness) [2]usize {
@@ -221,7 +223,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try s.write(asset, "not a mesh");
     try s.write(asset ++ ".stamp", "old");
 
-    var h = try Harness.create(.{ .dir = s.path(), .text = nav_scene });
+    var h = try Harness.create(.{ .gpa = alloc, .dir = s.path(), .text = nav_scene });
     defer h.deinit();
     const doc = &h.ed.doc;
     var nb: [1024]u8 = undefined;
@@ -334,7 +336,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
 test "editor: a 2D bake says why it cannot run, and a .navmesh2d is a file kind of the asset folder" {
     var s = try Scratch.init();
     defer s.deinit();
-    var h = try Harness.create(.{ .dir = s.path(), .text = bare_scene });
+    var h = try Harness.create(.{ .gpa = alloc, .dir = s.path(), .text = bare_scene });
     defer h.deinit();
     const doc = &h.ed.doc;
     try std.testing.expectError(error.NoNavMesh, navigation.bake(doc, .{}));

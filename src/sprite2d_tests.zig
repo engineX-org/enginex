@@ -22,10 +22,12 @@ const Fx = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     was_headless: bool,
+    gpa: std.mem.Allocator,
 
-    fn create(text: [:0]const u8) !*Fx {
-        const f = try alloc.create(Fx);
-        errdefer alloc.destroy(f);
+    fn create(o: struct { gpa: std.mem.Allocator, text: [:0]const u8 }) !*Fx {
+        const f = try o.gpa.create(Fx);
+        errdefer o.gpa.destroy(f);
+        f.gpa = o.gpa;
         f.was_headless = gfx.headless;
         gfx.headless = true;
         errdefer gfx.headless = f.was_headless;
@@ -38,7 +40,7 @@ const Fx = struct {
         camera2d.install(&f.world, .{});
         sprite2d.install(&f.world);
         var diag: scene.Diag = .{};
-        f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", text, .{ .diag = &diag }) catch |e| {
+        f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", o.text, .{ .diag = &diag }) catch |e| {
             log.err("{s}\n", .{diag.message()});
             return e;
         };
@@ -50,7 +52,7 @@ const Fx = struct {
         f.prefabs.deinit();
         f.world.deinit();
         gfx.headless = f.was_headless;
-        alloc.destroy(f);
+        f.gpa.destroy(f);
     }
 
     fn moveCamera(f: *Fx, to: Vec2) void {
@@ -96,7 +98,7 @@ const pivot_scene =
 ;
 
 test "sprite2d: a pivot in texels from the centre puts that texel of the sprite at the entity, scaled with it" {
-    var f = try Fx.create(pivot_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = pivot_scene });
     defer f.destroy();
     const verts = f.draw();
     try std.testing.expectEqual(@as(usize, 18), verts.len);
@@ -121,7 +123,7 @@ const order_scene =
 ;
 
 test "sprite2d: sprites with the same z draw in scene order, whatever archetype holds them" {
-    var f = try Fx.create(order_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = order_scene });
     defer f.destroy();
     const verts = f.draw();
     try std.testing.expectEqual(@as(usize, 30), verts.len);
@@ -147,7 +149,7 @@ const parallax_scene =
 ;
 
 test "sprite2d: a parallax layer moves on the screen by its factor times the camera's motion" {
-    var f = try Fx.create(parallax_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = parallax_scene });
     defer f.destroy();
     const at_origin = f.draw();
     try expectQuad(at_origin, 0, m.v2(98, -2), m.v2(102, 2));
@@ -177,7 +179,7 @@ fn spawnSprite(f: *Fx, x: f32) ecs.Entity {
 }
 
 test "sprite2d: sprites made at run time with the same z draw in the order they were made, also after a slot is reused" {
-    var f = try Fx.create(camera_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = camera_only });
     defer f.destroy();
     const first = spawnSprite(f, 10);
     _ = spawnSprite(f, 20);
@@ -216,7 +218,7 @@ fn expectCovers(verts: []const gfx.Vertex, from: f32, to: f32) !void {
 }
 
 test "sprite2d: a tiled parallax layer covers the view at any camera position" {
-    var f = try Fx.create(repeat_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = repeat_scene });
     defer f.destroy();
     const half = gfx.view_w / 2;
     for ([_]f32{ 0, 37.5, -1234.5, 99999, -300 }) |x| {
@@ -251,7 +253,7 @@ const split_scene =
 test "sprite2d: two outputs each show a parallax layer at the offset of their own view" {
     try std.testing.expect(gfx.initHeadless(.{ .name = "split.zon", .embedded = split_graph }));
     defer gfx.deinitHeadless();
-    var f = try Fx.create(split_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = split_scene });
     defer f.destroy();
     _ = f.world.resource(camera2d.CameraBrain2D).?.addOutput(m.Rect.r(0.5, 0, 0.5, 1)).?;
     f.world.update(dt);
@@ -283,7 +285,7 @@ const flip_scene =
 ;
 
 test "sprite2d: a flip mirrors the pivot with the texels, so the same point of the image stays at the entity" {
-    var f = try Fx.create(flip_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = flip_scene });
     defer f.destroy();
     const verts = f.draw();
     try std.testing.expectEqual(@as(usize, 18), verts.len);
@@ -306,7 +308,7 @@ const cover_scene =
 ;
 
 test "sprite2d: a covering parallax layer never leaves a gap at the view's edge, and a smaller sprite is left alone" {
-    var f = try Fx.create(cover_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = cover_scene });
     defer f.destroy();
     f.moveCamera(m.v2(0, -300));
     const up = f.draw();
@@ -321,7 +323,7 @@ test "sprite2d: a covering parallax layer never leaves a gap at the view's edge,
 }
 
 test "sprite2d: a game's own draw list sorted by orderKey is in the order the engine draws sprites of one z" {
-    var f = try Fx.create(order_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = order_scene });
     defer f.destroy();
     const first = spawnSprite(f, 60);
     _ = spawnSprite(f, 70);
@@ -363,7 +365,7 @@ fn tileResidues(f: *Fx, view_w: f32, cam_x: f32) !struct { lo: f32, hi: f32, off
 }
 
 test "sprite2d: a tiled parallax layer has the same tiling relative to the world at any aspect ratio" {
-    var f = try Fx.create(repeat_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = repeat_scene });
     defer f.destroy();
     const narrow = try tileResidues(f, 1280, 137.5);
     const wide = try tileResidues(f, 2200, 137.5);

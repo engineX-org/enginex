@@ -263,19 +263,16 @@ const Fx = struct {
     prefabs: scene.Prefabs,
     loaded: ?scene.LoadResult = null,
     tick: u32 = 0,
+    gpa: std.mem.Allocator,
 
-    fn create(text: ?[:0]const u8) !*Fx {
-        return createPadded(text, 0);
-    }
-
-    fn createPadded(text: ?[:0]const u8, pad: usize) !*Fx {
-        const f = try alloc.create(Fx);
-        errdefer alloc.destroy(f);
+    fn create(o: struct { gpa: std.mem.Allocator, text: ?[:0]const u8, pad: usize = 0 }) !*Fx {
+        const f = try o.gpa.create(Fx);
+        errdefer o.gpa.destroy(f);
         f.reg = registry();
-        f.* = .{ .reg = f.reg, .world = try ecs.World.init(alloc, .{ .threads = 0 }), .prefabs = scene.Prefabs.init(alloc, &f.reg, embedded.source()) };
+        f.* = .{ .gpa = o.gpa, .reg = f.reg, .world = try ecs.World.init(alloc, .{ .threads = 0 }), .prefabs = scene.Prefabs.init(alloc, &f.reg, embedded.source()) };
         anim.install(&f.world, .{ .registry = &f.reg, .source = embedded.source() });
-        for (0..pad) |_| _ = f.world.spawn(.{Rig{}});
-        if (text) |t| {
+        for (0..o.pad) |_| _ = f.world.spawn(.{Rig{}});
+        if (o.text) |t| {
             var diag: scene.Diag = .{};
             f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", t, .{ .diag = &diag }) catch |e| {
                 log.err("{s}\n", .{diag.message()});
@@ -289,7 +286,7 @@ const Fx = struct {
         if (f.loaded) |*l| l.deinit();
         f.prefabs.deinit();
         f.world.deinit();
-        alloc.destroy(f);
+        f.gpa.destroy(f);
     }
 
     fn an(f: *Fx) *anim.Anim {
@@ -442,7 +439,7 @@ test "anim: a bezier curve matches the reference table within 1 ulp (table test:
 }
 
 test "anim: a 0.5 s tween at 60 Hz ends on tick 30, with the value exactly `to`, and says so on that tick" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
@@ -468,7 +465,7 @@ test "anim: a 0.5 s tween at 60 Hz ends on tick 30, with the value exactly `to`,
 }
 
 test "anim: every field kind reaches its target exactly on the tick it ends" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
@@ -514,7 +511,7 @@ test "anim: every field kind reaches its target exactly on the tick it ends" {
 }
 
 test "anim: a sequence of three tweens ends on the sum of their durations and a parallel group on the longest" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
@@ -567,7 +564,7 @@ test "anim: a sequence of three tweens ends on the sum of their durations and a 
 }
 
 fn series(o: struct { ticks: usize, interrupt: bool, at: usize, out: []f32 }) !void {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
@@ -609,7 +606,7 @@ test "anim: an interrupted tween hands off from the current value, with no step 
 }
 
 test "anim: a cancelled tween and one whose target is gone end with an event and leave the field alone" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
@@ -632,7 +629,7 @@ test "anim: a cancelled tween and one whose target is gone end with an event and
 }
 
 test "anim: a bad path and a kind mismatch are errors with a clear message when the tween is added" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const e = f.entity(1);
     const an = f.an();
@@ -683,7 +680,7 @@ fn expectEvents(f: *Fx, want: []const struct { u32, []const u8 }, ticks: u32) !v
 }
 
 test "anim: a timeline that plays once fires its event keys on the right ticks and ends on the last key" {
-    var f = try Fx.create(rig_once);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_once });
     defer f.destroy();
     const e = f.entity(1);
     try expectEvents(f, &.{ .{ 1, "start" }, .{ 15, "quarter" }, .{ 30, "half" }, .{ 30, "half2" }, .{ 60, "end" }, .{ 60, "<done>" } }, 80);
@@ -704,7 +701,7 @@ test "anim: a timeline that plays once fires its event keys on the right ticks a
 }
 
 test "anim: a timeline samples step, linear, ease and bezier keys of every kind" {
-    var f = try Fx.create(rig_once);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_once });
     defer f.destroy();
     const e = f.entity(1);
     for (0..15) |_| f.step();
@@ -724,7 +721,7 @@ test "anim: a timeline samples step, linear, ease and bezier keys of every kind"
 }
 
 test "anim: a looping timeline fires its keys again each loop, and a faster player ends sooner" {
-    var f = try Fx.create(rig_looping);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_looping });
     defer f.destroy();
     try expectEvents(f, &.{
         .{ 1, "start" },   .{ 15, "quarter" },  .{ 30, "half" },  .{ 30, "half2" },  .{ 60, "end" },
@@ -732,12 +729,12 @@ test "anim: a looping timeline fires its keys again each loop, and a faster play
         .{ 120, "start" }, .{ 135, "quarter" }, .{ 150, "half" }, .{ 150, "half2" },
     }, 150);
 
-    var g = try Fx.create(rig_once);
+    var g = try Fx.create(.{ .gpa = alloc, .text = rig_once });
     defer g.destroy();
     g.world.get(anim.TimelinePlayer, g.entity(1)).?.speed = 2;
     try expectEvents(g, &.{ .{ 1, "start" }, .{ 8, "quarter" }, .{ 15, "half" }, .{ 15, "half2" }, .{ 30, "end" }, .{ 30, "<done>" } }, 40);
 
-    var h = try Fx.create(rig_once);
+    var h = try Fx.create(.{ .gpa = alloc, .text = rig_once });
     defer h.destroy();
     h.world.get(anim.TimelinePlayer, h.entity(1)).?.pause();
     for (0..20) |_| h.step();
@@ -766,14 +763,14 @@ fn worldHash(f: *Fx) u64 {
 
 test "anim: a timeline with every track kind replays byte for byte, also from a saved and reloaded scene" {
     var eh_a: StateHash = .{};
-    var a = try Fx.create(rig_looping);
+    var a = try Fx.create(.{ .gpa = alloc, .text = rig_looping });
     defer a.destroy();
     const start_text = try a.saved();
     defer alloc.free(start_text);
     (a).run(150, &eh_a);
 
     var eh_a2: StateHash = .{};
-    var a2 = try Fx.create(rig_looping);
+    var a2 = try Fx.create(.{ .gpa = alloc, .text = rig_looping });
     defer a2.destroy();
     (a2).run(150, &eh_a2);
     try std.testing.expectEqual(worldHash(a), worldHash(a2));
@@ -782,7 +779,7 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
     const start_z = try scene.dupeZ(alloc, start_text);
     defer alloc.free(start_z);
     var eh_b: StateHash = .{};
-    var b = try Fx.create(start_z);
+    var b = try Fx.create(.{ .gpa = alloc, .text = start_z });
     defer b.destroy();
     (b).run(150, &eh_b);
     try std.testing.expectEqual(worldHash(a), worldHash(b));
@@ -790,7 +787,7 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
 
     var scratch: StateHash = .{};
     var eh_tail_a: StateHash = .{};
-    var c1 = try Fx.create(rig_looping);
+    var c1 = try Fx.create(.{ .gpa = alloc, .text = rig_looping });
     defer c1.destroy();
     (c1).run(70, &scratch);
     const mid_text = try c1.saved();
@@ -799,7 +796,7 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
 
     const mid_z = try scene.dupeZ(alloc, mid_text);
     defer alloc.free(mid_z);
-    var c2 = try Fx.create(mid_z);
+    var c2 = try Fx.create(.{ .gpa = alloc, .text = mid_z });
     defer c2.destroy();
     c2.tick = 70;
     var eh_tail_c: StateHash = .{};
@@ -810,7 +807,7 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
 }
 
 test "anim: a timeline file that does not fit the registry says which track and why" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const an = f.an();
     try std.testing.expectError(error.InvalidTimeline, an.load("anim/bad_kind.timeline"));
@@ -824,9 +821,12 @@ test "anim: a timeline file that does not fit the registry says which track and 
 }
 
 test "anim: a player whose timeline cannot be loaded stops and raises timeline_failed" {
-    var f = try Fx.create(
+    var f = try Fx.create(.{
+        .gpa = alloc,
+        .text =
         \\.{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/bad_field.timeline" } } } } }
-    );
+        ,
+    });
     defer f.destroy();
     f.step();
     try std.testing.expectEqual(@as(usize, 1), countOf(f.events(), .timeline_failed));
@@ -860,7 +860,7 @@ const tween_scene =
 test "anim: tweens and players in a scene round trip, with their state, and keep running after a reload" {
     try expectRoundTripText(tween_scene);
 
-    var whole = try Fx.create(tween_scene);
+    var whole = try Fx.create(.{ .gpa = alloc, .text = tween_scene });
     defer whole.destroy();
     var scratch: StateHash = .{};
     (whole).run(10, &scratch);
@@ -872,7 +872,7 @@ test "anim: tweens and players in a scene round trip, with their state, and keep
     try std.testing.expect(std.mem.find(u8, mid, ".elapsed") != null);
     try expectRoundTripText(mid_z);
 
-    var reloaded = try Fx.create(mid_z);
+    var reloaded = try Fx.create(.{ .gpa = alloc, .text = mid_z });
     defer reloaded.destroy();
     var done_a: u32 = 0;
     var done_b: u32 = 0;
@@ -891,7 +891,7 @@ test "anim: tweens and players in a scene round trip, with their state, and keep
 }
 
 fn expectRoundTripText(text: [:0]const u8) !void {
-    var f = try Fx.create(text);
+    var f = try Fx.create(.{ .gpa = alloc, .text = text });
     defer f.destroy();
     const again = try f.saved();
     defer alloc.free(again);
@@ -931,7 +931,7 @@ fn expectTreeValues(f: *Fx, ids: [5]u32) !void {
 }
 
 test "anim: a timeline drives the target, a child and a grandchild, and lands every value exactly" {
-    var f = try Fx.create(tree_a);
+    var f = try Fx.create(.{ .gpa = alloc, .text = tree_a });
     defer f.destroy();
     for (0..30) |_| f.step();
     const door = f.rig(f.entity(2));
@@ -945,7 +945,7 @@ test "anim: a timeline drives the target, a child and a grandchild, and lands ev
 }
 
 test "anim: a track whose path names no child fails the player with the track and the missing name" {
-    var f = try Fx.create(treeScene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
+    var f = try Fx.create(.{ .gpa = alloc, .text = treeScene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }) });
     defer f.destroy();
     f.step();
     try std.testing.expectEqual(@as(usize, 1), f.events().len);
@@ -959,9 +959,9 @@ test "anim: a track whose path names no child fails the player with the track an
 }
 
 test "anim: paths are names, so a scene with other ids and a saved and reloaded scene bind the same" {
-    var a = try Fx.create(tree_a);
+    var a = try Fx.create(.{ .gpa = alloc, .text = tree_a });
     defer a.destroy();
-    var b = try Fx.createPadded(tree_b, 9);
+    var b = try Fx.create(.{ .gpa = alloc, .text = tree_b, .pad = 9 });
     defer b.destroy();
     var eh: StateHash = .{};
     (a).run(25, &eh);
@@ -970,7 +970,7 @@ test "anim: paths are names, so a scene with other ids and a saved and reloaded 
     defer alloc.free(mid);
     const mid_z = try scene.dupeZ(alloc, mid);
     defer alloc.free(mid_z);
-    var c = try Fx.createPadded(mid_z, 3);
+    var c = try Fx.create(.{ .gpa = alloc, .text = mid_z, .pad = 3 });
     defer c.destroy();
     (a).run(45, &eh);
     (b).run(45, &eh);
@@ -985,7 +985,7 @@ test "anim: a timeline over several entities replays byte for byte" {
     var e: [2]u64 = undefined;
     for (&h, &e) |*hh, *ee| {
         var eh: StateHash = .{};
-        const f = try Fx.create(tree_a);
+        const f = try Fx.create(.{ .gpa = alloc, .text = tree_a });
         defer f.destroy();
         (f).run(80, &eh);
         hh.* = worldHash(f);
@@ -996,7 +996,7 @@ test "anim: a timeline over several entities replays byte for byte" {
 }
 
 test "anim: restart resolves the paths again" {
-    var f = try Fx.create(tree_a);
+    var f = try Fx.create(.{ .gpa = alloc, .text = tree_a });
     defer f.destroy();
     for (0..10) |_| f.step();
     f.world.get(scene.Name, f.entity(2)).?.str = "Gate";
@@ -1008,7 +1008,7 @@ test "anim: restart resolves the paths again" {
 
 test "anim: the inspector notes of a player name the entity of each track or what is not found" {
     const reg = registry();
-    var ok = try Fx.create(tree_a);
+    var ok = try Fx.create(.{ .gpa = alloc, .text = tree_a });
     defer ok.destroy();
     var notes: scene.Notes = .{};
     const en = &reg.entries[reg.find("TimelinePlayer").?];
@@ -1019,7 +1019,7 @@ test "anim: the inspector notes of a player name the entity of each track or wha
     try std.testing.expectEqualStrings("track 3 Rig.n: Hinge", notes.all()[3].message());
     for (notes.all()) |n| try std.testing.expect(n.ok);
 
-    var bad = try Fx.create(treeScene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
+    var bad = try Fx.create(.{ .gpa = alloc, .text = treeScene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }) });
     defer bad.destroy();
     var bn: scene.Notes = .{};
     en.notes.?(&bad.world, bad.entity(1), &bn);
@@ -1054,7 +1054,7 @@ fn kid(f: *Fx, parent: Entity, name: []const u8) Entity {
 }
 
 test "anim: #Name finds the entity in the scene, and a prefab instance's entities do not clash with it" {
-    var f = try Fx.create(hall_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = hall_scene });
     defer f.destroy();
     for (0..70) |_| f.step();
     try std.testing.expectEqual(@as(u32, 0x40400000), bits(f.rig(f.entity(1)).f));
@@ -1065,7 +1065,7 @@ test "anim: #Name finds the entity in the scene, and a prefab instance's entitie
 }
 
 test "anim: one prefab instanced twice, each instance's timeline reaches its own entities" {
-    var f = try Fx.create(hall_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = hall_scene });
     defer f.destroy();
     const lamp_a = kid(f, f.entity(4), "Lamp");
     const lamp_b = kid(f, f.entity(8), "Lamp");
@@ -1087,7 +1087,7 @@ test "anim: one prefab instanced twice, each instance's timeline reaches its own
 test "anim: a scene with prefab instances saved and reloaded binds the same, and replays byte for byte" {
     var h: [3]u64 = undefined;
     for (0..2) |k| {
-        var f = try Fx.create(hall_scene);
+        var f = try Fx.create(.{ .gpa = alloc, .text = hall_scene });
         defer f.destroy();
         var eh: StateHash = .{};
         (f).run(100, &eh);
@@ -1095,7 +1095,7 @@ test "anim: a scene with prefab instances saved and reloaded binds the same, and
     }
     try std.testing.expectEqual(h[0], h[1]);
 
-    var a = try Fx.create(hall_scene);
+    var a = try Fx.create(.{ .gpa = alloc, .text = hall_scene });
     defer a.destroy();
     var eh: StateHash = .{};
     (a).run(30, &eh);
@@ -1103,7 +1103,7 @@ test "anim: a scene with prefab instances saved and reloaded binds the same, and
     defer alloc.free(mid);
     const mid_z = try scene.dupeZ(alloc, mid);
     defer alloc.free(mid_z);
-    var b = try Fx.createPadded(mid_z, 5);
+    var b = try Fx.create(.{ .gpa = alloc, .text = mid_z, .pad = 5 });
     defer b.destroy();
     (a).run(70, &eh);
     (b).run(70, &eh);
@@ -1114,7 +1114,7 @@ test "anim: a scene with prefab instances saved and reloaded binds the same, and
 }
 
 fn failureOf(text: [:0]const u8) !?[]const u8 {
-    const f = try Fx.create(text);
+    const f = try Fx.create(.{ .gpa = alloc, .text = text });
     defer f.destroy();
     f.step();
     for (f.events()) |ev| if (ev.kind == .timeline_failed) return try alloc.dupe(u8, ev.name);
@@ -1152,7 +1152,7 @@ test "anim: a missing name and a duplicate name fail the player with the track a
 }
 
 test "anim: Anim.find and tween paths with #Name take the scope from the entity they are given" {
-    var f = try Fx.create(hall_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = hall_scene });
     defer f.destroy();
     const an = f.an();
     const director = f.entity(3);
@@ -1306,7 +1306,7 @@ fn stepScaled(f: *Fx, scaled: f32) void {
 }
 
 test "anim: a delayed call fires once, on the tick its time ends, with its tag and its callback" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     var counter: Counter = .{};
     var cmd = f.world.commands();
@@ -1331,7 +1331,7 @@ test "anim: a delayed call fires once, on the tick its time ends, with its tag a
 }
 
 test "anim: a cancelled delayed call never fires, and cancelling one that has fired changes nothing" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     var counter: Counter = .{};
     var cmd = f.world.commands();
@@ -1356,7 +1356,7 @@ test "anim: a cancelled delayed call never fires, and cancelling one that has fi
 }
 
 test "anim: a call cancelled in the tick it was made does not fire" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     var counter: Counter = .{};
     var cmd = f.world.commands();
@@ -1367,7 +1367,7 @@ test "anim: a call cancelled in the tick it was made does not fire" {
 }
 
 test "anim: unscaled tweens and calls keep running under a time scale of 0, scaled ones wait" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const e = f.entity(1);
     var scaled_count: Counter = .{};
@@ -1393,7 +1393,7 @@ test "anim: unscaled tweens and calls keep running under a time scale of 0, scal
 }
 
 test "anim: a value that is not a component field is tweened as a field of a component on a named entity" {
-    var f = try Fx.create(screen_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = screen_scene });
     defer f.destroy();
     const other = f.entity(2);
     var cmd = f.world.commands();
@@ -1431,7 +1431,7 @@ const call_scene =
 
 test "anim: a delayed call in a scene round trips with its state and sends its event after a reload" {
     try expectRoundTripText(call_scene);
-    var f = try Fx.create(call_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = call_scene });
     defer f.destroy();
     var done_tick: u32 = 0;
     while (f.tick < 60) {
@@ -1466,7 +1466,7 @@ const two_calls_scene =
 ;
 
 test "anim: delayed calls loaded from a scene get distinct ids, so one can be cancelled and the other fires" {
-    var f = try Fx.create(two_calls_scene);
+    var f = try Fx.create(.{ .gpa = alloc, .text = two_calls_scene });
     defer f.destroy();
     f.step();
     const a = f.world.get(anim.DelayedCall, f.entity(1)).?.id;
@@ -1508,7 +1508,7 @@ const Maker = struct {
 };
 
 test "anim: a call made by a system after the step fires on the tick its delay says" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     f.world.insertResource(Maker{});
     f.world.addSystem(.update, Maker.call);
@@ -1521,7 +1521,7 @@ test "anim: a call made by a system after the step fires on the tick its delay s
 }
 
 test "anim: a tween made by a system after the step ends on the tick its duration says, exactly on its target" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const target = f.entity(1);
     f.world.insertResource(Maker{ .target = target });
@@ -1536,7 +1536,7 @@ test "anim: a tween made by a system after the step ends on the tick its duratio
 }
 
 test "anim: a call made by the game between ticks counts from the next tick, after earlier ticks have run" {
-    var f = try Fx.create(rig_only);
+    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     for (0..5) |_| f.step();
     var cmd = f.world.commands();
@@ -1586,7 +1586,7 @@ fn occurrences(text: []const u8, needle: []const u8) usize {
 }
 
 test "anim: two scenes loaded into one world each reach their own #Gate, through a save and reload, and a clash inside one scene still fails" {
-    var f = try Fx.create(null);
+    var f = try Fx.create(.{ .gpa = alloc, .text = null });
     defer f.destroy();
     var scenes = scene.Scenes.init(alloc, &f.world, &f.prefabs);
     defer scenes.deinit();
@@ -1649,7 +1649,7 @@ test "anim: two scenes loaded into one world each reach their own #Gate, through
 }
 
 test "anim: two Scenes on one world get distinct scopes, so each scene's #Gate binds to its own" {
-    var f = try Fx.create(null);
+    var f = try Fx.create(.{ .gpa = alloc, .text = null });
     defer f.destroy();
     var first = scene.Scenes.init(alloc, &f.world, &f.prefabs);
     defer first.deinit();

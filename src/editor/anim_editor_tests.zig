@@ -372,7 +372,7 @@ test "editor: the graph editor moves a state and a 2D blend sample by dragging, 
     const path = "anim/drag.animgraph";
     const r = try Rig.open(.{ .dir = s.path() });
     defer r.close();
-    try anim_edit.create(&r.doc, path);
+    try anim_edit.createFile(&r.doc, path);
     anim_editor.open(path);
     const e = try Edit.open(&r.doc, path);
     try e.addParam("x", .float);
@@ -613,7 +613,7 @@ test "editor: the graph editor undoes and redoes every kind of edit to the same 
     const path = "anim/undo.animgraph";
     const r = try Rig.open(.{ .dir = s.path() });
     defer r.close();
-    try anim_edit.create(&r.doc, path);
+    try anim_edit.createFile(&r.doc, path);
     const e = try Edit.open(&r.doc, path);
     const start = try e.text();
     defer alloc.free(start);

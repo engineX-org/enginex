@@ -191,7 +191,7 @@ pub const Game = struct {
         physics2d.install(&g.world, .{ .layers = comps.matrix(), .gravity = v2(0, 0), .workers = 1 });
         g.world.insertResource(GameRef{ .g = g });
         systems.install(&g.world);
-        g.ui = ui.Ui.create(g);
+        g.ui = ui.Ui.init(g);
         audio.install(&g.world);
         g.loadAudio();
         scene_load.load(g);

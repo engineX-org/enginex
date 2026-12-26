@@ -158,7 +158,7 @@ pub const System = struct {
     }
 };
 
-pub fn create(w: *World, comptime f: anytype) System {
+pub fn init(w: *World, comptime f: anytype) System {
     const F = @TypeOf(f);
     const info = @typeInfo(F).@"fn";
     const n = info.param_types.len;

@@ -67,7 +67,7 @@ pub const History = struct {
     tex: sg.View,
     store: sg.View,
 
-    pub fn create(amount: u32, points: u32) History {
+    pub fn init(amount: u32, points: u32) History {
         const texels = @as(u64, amount) * points;
         const height: u32 = @intCast((texels + width - 1) / width);
         pipelines();

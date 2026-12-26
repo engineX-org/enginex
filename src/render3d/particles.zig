@@ -538,7 +538,7 @@ fn flush() void {
         }
         var fresh = false;
         if (e.sim == null) {
-            e.sim = simm.Sim.create(e.amount);
+            e.sim = simm.Sim.init(e.amount);
             e.restart = false;
             fresh = true;
         } else if (e.restart) {
@@ -583,7 +583,7 @@ fn syncHistory(e: *Emitter, fresh: bool) void {
         }
     }
     if (e.hist == null and want != 0) {
-        e.hist = ptrail.History.create(e.amount, want);
+        e.hist = ptrail.History.init(e.amount, want);
         e.rec_t = -1.0e30;
     } else if (fresh) {
         if (e.hist) |*h| h.clear();

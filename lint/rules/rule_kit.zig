@@ -257,6 +257,13 @@ pub fn pointsToContainer(tree: Ast, type_node: Ast.Node.Index, container: Contai
     return ptr.size == .one and namesContainer(tree, ptr.ast.child_type, container);
 }
 
+pub fn returnsPointer(tree: Ast, return_type: Ast.Node.Index) bool {
+    var node = return_type;
+    if (tree.nodeTag(node) == .error_union) node = tree.nodeData(node).node_and_node[1];
+    const ptr = tree.fullPtrType(node) orelse return false;
+    return ptr.size == .one;
+}
+
 pub fn returnsOwnPointer(tree: Ast, return_type: Ast.Node.Index, container: Container) bool {
     var node = return_type;
     if (tree.nodeTag(node) == .error_union) node = tree.nodeData(node).node_and_node[1];
@@ -268,15 +275,25 @@ fn isAllocator(tree: Ast, node: Ast.Node.Index) bool {
     return std.mem.eql(u8, last, "Allocator");
 }
 
-pub fn takesAllocator(tree: Ast, params: []const Ast.Node.Index) bool {
+fn isBuild(tree: Ast, node: Ast.Node.Index) bool {
+    const ptr = tree.fullPtrType(node) orelse return false;
+    const last = lastName(tree, ptr.ast.child_type) orelse return false;
+    return std.mem.eql(u8, last, "Build");
+}
+
+fn isOwner(tree: Ast, node: Ast.Node.Index) bool {
+    return isAllocator(tree, node) or isBuild(tree, node);
+}
+
+pub fn takesAllocatorOrBuild(tree: Ast, params: []const Ast.Node.Index) bool {
     for (params) |type_node| {
-        if (isAllocator(tree, type_node)) return true;
+        if (isOwner(tree, type_node)) return true;
         var buffer: [2]Ast.Node.Index = undefined;
         const full = tree.fullContainerDecl(&buffer, type_node) orelse continue;
         for (full.ast.members) |member| {
             const field = tree.fullContainerField(member) orelse continue;
             const field_type = field.ast.type_expr.unwrap() orelse continue;
-            if (isAllocator(tree, field_type)) return true;
+            if (isOwner(tree, field_type)) return true;
         }
     }
     return false;
