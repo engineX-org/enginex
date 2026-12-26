@@ -19,6 +19,7 @@ const startup = @import("startup.zig");
 pub const Game = struct {
     ctx: *anyopaque,
     input: *input.State,
+    audio: *audio.Mixer,
     init: *const fn (ctx: *anyopaque) void,
     /// Fixed tick. `dt` is app.tick_seconds * app.time_scale; `real_dt` is app.tick_seconds.
     tick: *const fn (ctx: *anyopaque, dt: f32, real_dt: f32) void,
@@ -37,7 +38,7 @@ pub const Game = struct {
             gfx.headless = true;
             gfx.setHeadlessSize(1280, 720);
             if (!gfx.initHeadless(c.render_graph)) return 1;
-            audio.init(.{ .on = false });
+            game.audio.open(.{ .on = false });
             game.init(game.ctx);
             while (!app.quit_requested) {
                 prof.frameBegin();
@@ -46,7 +47,7 @@ pub const Game = struct {
                 game.input.beginTick();
                 debug.beginTick();
                 game.tick(game.ctx, @floatCast(app.tick_seconds * app.time_scale), @floatCast(app.tick_seconds));
-                audio.advance(@floatCast(app.tick_seconds));
+                game.audio.advance(@floatCast(app.tick_seconds));
                 debug.endTick();
                 game.input.endTick();
                 zt.end();
@@ -199,7 +200,7 @@ fn initCb() callconv(.c) void {
     gfx.init(cfg.render_graph);
     if (cfg.shot_size) |sz| gfx.setFixedSize(sz);
     m_gfx.end();
-    audio.init(.{ .on = cfg.audio and !cfg.offscreen });
+    game.audio.open(.{ .on = cfg.audio and !cfg.offscreen });
     game.input.pads.enabled = !cfg.offscreen;
     const m_game = startup.begin("game.init");
     game.init(game.ctx);
@@ -248,7 +249,7 @@ fn frameCb() callconv(.c) void {
         game.input.beginTick();
         debug.beginTick();
         game.tick(game.ctx, @floatCast(app.tick_seconds * app.time_scale), @floatCast(app.tick_seconds));
-        audio.advance(@floatCast(app.tick_seconds));
+        game.audio.advance(@floatCast(app.tick_seconds));
         debug.endTick();
         game.input.endTick();
         zt.end();
@@ -299,7 +300,7 @@ fn cleanupCb() callconv(.c) void {
     finishBench(.{ .truncated = true });
     game.shutdown(game.ctx);
     if (editor_hooks) |h| h.shutdown(h.ctx);
-    audio.shutdown();
+    game.audio.close();
     gfx.shutdownTimer();
     sokol.gfx.shutdown();
     // sokol_app does not return from `sapp.run` on macOS, so a failing exit code has to leave here.

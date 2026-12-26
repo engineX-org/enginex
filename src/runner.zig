@@ -137,6 +137,7 @@ pub const Ctx = struct {
     source: scene.Source,
     loaded: *scene.LoadResult,
     input: *input.State,
+    audio: *audio.Mixer,
     mode: Mode,
     lockstep: bool,
     flags: StdFlags,
@@ -322,6 +323,7 @@ fn Runner(G: type) type {
         layered: scene.LayeredSource,
         loaded: scene.LoadResult,
         input: input.State,
+        audio: *audio.Mixer,
         diag: scene.Diag,
         built: bool,
         echo_reports: bool,
@@ -348,6 +350,8 @@ fn Runner(G: type) type {
         }
 
         fn create(o: struct { gpa: std.mem.Allocator, config: Options, mode: Mode, flags: StdFlags, game_flags: Flags, args: []const [:0]const u8 }) !*R {
+            const mixer = try audio.Mixer.create(.{ .gpa = o.gpa });
+            errdefer mixer.destroy();
             const r = try o.gpa.create(R);
             r.* = .{
                 .gpa = o.gpa,
@@ -363,6 +367,7 @@ fn Runner(G: type) type {
                 .layered = undefined,
                 .loaded = undefined,
                 .input = .{},
+                .audio = mixer,
                 .diag = .{},
                 .built = false,
                 .echo_reports = true,
@@ -385,6 +390,7 @@ fn Runner(G: type) type {
                 .source = r.layered.source(),
                 .loaded = &r.loaded,
                 .input = &r.input,
+                .audio = mixer,
                 .mode = o.mode,
                 .lockstep = o.flags.lockstep,
                 .flags = o.flags,
@@ -402,6 +408,11 @@ fn Runner(G: type) type {
                 }
             }
             return r;
+        }
+
+        fn destroy(r: *R) void {
+            r.audio.destroy();
+            r.gpa.destroy(r);
         }
 
         fn teardownScene(r: *R) void {
@@ -438,7 +449,7 @@ fn Runner(G: type) type {
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
             errdefer r.prefabs.deinit();
             r.diag.reset();
-            audio.install(&r.world);
+            r.audio.install(&r.world);
             if (@hasDecl(G, "install")) tryCall(G.install, if (@typeInfo(@TypeOf(G.install)).@"fn".param_types.len == 2) .{ &r.ctx, r.game_flags } else .{&r.ctx}) catch |err| {
                 r.diag.print("{s}: install failed: {s}", .{ r.opts.name, @errorName(err) });
                 return err;
@@ -634,7 +645,7 @@ fn Runner(G: type) type {
         }
 
         fn appGame(r: *R) loop.Game {
-            return .{ .ctx = r, .input = &r.input, .init = appInit, .tick = appTick, .render = appRender, .shutdown = appShutdown };
+            return .{ .ctx = r, .input = &r.input, .audio = r.audio, .init = appInit, .tick = appTick, .render = appRender, .shutdown = appShutdown };
         }
 
         fn wantsShots(r: *R) bool {
@@ -785,7 +796,7 @@ pub fn Harness(G: type) type {
             var o = opts;
             o.workers = workers;
             const r = try R.create(.{ .gpa = gpa, .config = o, .mode = .headless, .flags = .{ .headless = true }, .game_flags = game_flags, .args = &.{} });
-            errdefer gpa.destroy(r);
+            errdefer r.destroy();
             r.echo_reports = false;
             const was = gfx.headless;
             gfx.headless = true;
@@ -797,7 +808,7 @@ pub fn Harness(G: type) type {
         pub fn deinit(h: *Self) void {
             h.r.stop();
             gfx.headless = h.was_headless;
-            h.r.gpa.destroy(h.r);
+            h.r.destroy();
         }
 
         pub fn tick(h: *Self, n: u32) void {

@@ -3510,25 +3510,29 @@ screenshots.
 ## Audio
 
 `enginex.audio` mixes WAV sounds and MP3 streams on three buses (`music`,
-`ambience`, `sfx`). A call that starts one returns a `Handle`. A game keeps the
-handle and passes it to everything else. Two systems that both stream get two
-voices, and a handle whose voice ended does nothing, even when another sound
-has taken the voice since.
+`ambience`, `sfx`). The runner owns the `audio.Mixer` of a run, and a game gets
+it as `ctx.audio`. A call that starts a voice returns a `Handle`. A game keeps
+the handle and passes it to everything else. Two systems that both stream get
+two voices, and a handle whose voice ended does nothing, even when another
+sound has taken the voice since.
 
 ```zig
 const e = @import("enginex");
 const hit = e.audio.loadWav("audio/sfx/hit_0.wav").?;
-_ = e.audio.play(hit, .{ .volume_db = -3, .pitch = 1.05 });
+_ = ctx.audio.play(hit, .{ .volume_db = -3, .pitch = 1.05 });
 
 const song = e.audio.loadStream("audio/music/title.mp3").?;
-const music = e.audio.stream(song, .{ .bus = .music }) orelse .none;
-e.audio.fadeOut(music, 2.0);
+const music = ctx.audio.stream(song, .{ .bus = .music }) orelse .none;
+ctx.audio.fadeOut(music, 2.0);
 ```
 
 `stop`, `isPlaying`, `setVolumeDb`, `fadeTo` and `fadeOut` take the handle.
 `play` and `stream` return null when every voice is busy. A mixer without an
 audio device (`--headless`, or `.audio = false`) still starts and ends voices;
-`activeVoices()` and `activeStreams()` report them.
+`activeVoices()` and `activeStreams()` report them. A mixer opened with
+`device = false` decodes and mixes with no device, and the caller pulls the
+samples with `mix`; `zig build -Doptimize=ReleaseFast audio-bench` times the
+mixer that way.
 
 `AudioSource` plays a sound or stream from a scene file. It has no position:
 positional audio is a later item.
@@ -3550,7 +3554,7 @@ A game starts or stops a source with its `playing` field, which is not saved:
 code, from a tween and from the editor alike, and the voice handle stays inside
 the component. Destroying the entity or removing the component stops the voice.
 The game runner installs the system; a game that makes its own world calls
-`audio.install(&world)`. Courier's ambient loops are `AudioSource` components
+`ctx.audio.install(&world)`. Courier's ambient loops are `AudioSource` components
 on the `outpost` and `mine` prefabs; its music crossfades in code, with handles.
 
 ## Input and gamepads
@@ -6594,6 +6598,7 @@ fixed number of frames and writes a report. The format is in `src/profiler.zig`.
 ```sh
 zig build -Doptimize=ReleaseFast bench                  # Courier, headless: zig-out/bench/headless.json
 zig build -Doptimize=ReleaseFast ecs-bench              # ECS and transform benchmark: zig-out/bench/ecs.json
+zig build -Doptimize=ReleaseFast audio-bench            # the audio mixer on Courier's sounds and music, no device
 zig build -Doptimize=ReleaseFast boids-bench            # 10k to 200k boids: zig-out/bench/boids_*.json
 zig build -Doptimize=ReleaseFast physics3d-bench        # 10k boxes and 100 characters
 zig build -Doptimize=ReleaseFast det-bench              # deterministic math against the builtins
@@ -6731,6 +6736,7 @@ Every `test-*` step and every `check-*` step is added in
 | `det-bench` | ns per call of `enginex.math.det` against the builtins. Use `-Doptimize=ReleaseFast`. |
 | `hero3d-hash` | Prints the hero3d autopilot hash and state hash for seeds 1 and 7, to compare machines. |
 | `gamepad-probe` | Prints every gamepad button, stick and trigger change as the action map sees it. No window. |
+| `audio-bench` | Mixes 120 s of Courier's sounds and music with no audio device and prints the time. Use `-Doptimize=ReleaseFast`. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
 | `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. Links Vulkan, or GL with `-Dbackend=gl`. |

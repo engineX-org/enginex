@@ -195,7 +195,7 @@ pub const Game = struct {
         g.scenes = scene_types.Scenes.init();
         e.anim.install(&g.world, .{ .registry = &g.scenes.registry, .source = g.scenes.source() });
         g.ui = ui.Ui.init(g);
-        audio.install(&g.world);
+        g.session.audio.install(&g.world);
         g.loadAudio();
         scene_load.load(g);
         g.buildEntities();
@@ -204,7 +204,7 @@ pub const Game = struct {
     }
 
     pub fn destroy(g: *Game) void {
-        for (g.music) |h| audio.stop(h);
+        for (g.music) |h| g.session.audio.stop(h);
         g.world.deinit();
         scene_load.unload(g);
     }
@@ -490,8 +490,8 @@ pub const Game = struct {
                 g.snapCamera(-120);
             },
             .hitstop_end => app.time_scale = 1.0,
-            .music_stop_a => audio.stop(g.music[0]),
-            .music_stop_b => audio.stop(g.music[1]),
+            .music_stop_a => g.session.audio.stop(g.music[0]),
+            .music_stop_b => g.session.audio.stop(g.music[1]),
         }
     }
 
@@ -1085,9 +1085,9 @@ pub const Game = struct {
     // ------------------------------------------------------------------ audio
 
     fn loadAudio(g: *Game) void {
-        audio.setBusDb(.music, -5.0);
-        audio.setBusDb(.ambience, -9.0);
-        audio.setBusDb(.sfx, -3.0);
+        g.session.audio.setBusDb(.music, -5.0);
+        g.session.audio.setBusDb(.ambience, -9.0);
+        g.session.audio.setBusDb(.sfx, -3.0);
         // Sound names are the file names minus the trailing _N variant index.
         const names = [_][]const u8{ "blip", "checkpoint", "clang", "cloth", "collapse", "death", "ember", "enemy_swing", "grapple", "heal", "hit", "hurt", "jump", "kill", "land", "relic", "rock", "slash", "step" };
         for (names) |n| {
@@ -1110,7 +1110,7 @@ pub const Game = struct {
         if (g.sfx_cooldown.get(n)) |t| if (now - t < 0.040) return;
         g.sfx_cooldown.put(alloc, n, now) catch @panic("oom");
         const s = list.items[g.rng.below(list.items.len)];
-        _ = audio.play(s, .{ .volume_db = vol_db, .pitch = g.rng.range(0.95, 1.05) });
+        _ = g.session.audio.play(s, .{ .volume_db = vol_db, .pitch = g.rng.range(0.95, 1.05) });
     }
 
     fn streamFor(which: []const u8) ?*audio.StreamData {
@@ -1136,7 +1136,7 @@ pub const Game = struct {
         const new = 1 - old;
         g.music_cur = new;
         g.screen().music_db[new] = -40;
-        g.music[new] = audio.stream(st, .{ .bus = .music, .volume_db = -40 }) orelse .none;
+        g.music[new] = g.session.audio.stream(st, .{ .bus = .music, .volume_db = -40 }) orelse .none;
         const names = [2][]const u8{ "ScreenFx.music_db.0", "ScreenFx.music_db.1" };
         g.tween(names[new], 0, 2.5, 0);
         g.tween(names[old], -80, 2.5, 0);
@@ -1144,8 +1144,8 @@ pub const Game = struct {
     }
 
     fn updateAudio(g: *Game, mine_k: f32) void {
-        audio.setVolumeDb(g.music[0], g.screen().music_db[0]);
-        audio.setVolumeDb(g.music[1], g.screen().music_db[1]);
+        g.session.audio.setVolumeDb(g.music[0], g.screen().music_db[0]);
+        g.session.audio.setVolumeDb(g.music[1], g.screen().music_db[1]);
         if (g.state == .title) return;
         if (!g.amb_started) {
             g.amb_started = true;
@@ -1158,8 +1158,8 @@ pub const Game = struct {
         for (g.amb_e, level_db) |ent, db| if (g.world.get(audio.AudioSource, ent)) |src| {
             src.volume_db = db;
         };
-        audio.reverb.wet = m.lerp(0.06, 0.24, mine_k);
-        audio.reverb.room = m.lerp(0.4, 0.8, mine_k);
+        g.session.audio.reverb.wet = m.lerp(0.06, 0.24, mine_k);
+        g.session.audio.reverb.room = m.lerp(0.4, 0.8, mine_k);
         if (!g.alarm and !g.flags.finale) g.musicPlay(if (mine_k > 0.6) "mine" else "outpost");
     }
 

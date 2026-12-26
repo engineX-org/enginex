@@ -32,12 +32,12 @@ fn match(tree: Ast, node: Ast.Node.Index) ?kit.Span {
 test "audio addressed by slot number" {
     try kit.expectCases(R, &.{
         .{ .source = "fn f() void { audio.streamStart(1); }", .hits = &.{"audio.streamStart"} },
-        .{ .source = "fn f() void { e.audio.streamSetDb(h, -6); }", .hits = &.{"e.audio.streamSetDb"} },
+        .{ .source = "fn f() void { ctx.audio.streamSetDb(h, -6); }", .hits = &.{"ctx.audio.streamSetDb"} },
         .{ .source = "fn f() void { audio.stop(3); }", .hits = &.{"audio.stop"} },
-        .{ .source = "fn f() void { e.audio.fadeOut(0, 1.0); }", .hits = &.{"e.audio.fadeOut"} },
-        .{ .source = "fn f() void { e.audio.stop(handle); }" },
-        .{ .source = "fn f() void { e.audio.isPlaying(slot + 1); }" },
-        .{ .source = "fn f() void { e.audio.play(clip); }" },
+        .{ .source = "fn f() void { ctx.audio.fadeOut(0, 1.0); }", .hits = &.{"ctx.audio.fadeOut"} },
+        .{ .source = "fn f() void { ctx.audio.stop(handle); }" },
+        .{ .source = "fn f() void { ctx.audio.isPlaying(slot + 1); }" },
+        .{ .source = "fn f() void { ctx.audio.play(clip); }" },
         .{ .source = "fn f() void { sound.stop(3); }" },
         .{ .source = "// audio.stop(1)\nconst s = \"audio.stop(1)\";\n" },
     });
