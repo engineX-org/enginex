@@ -10,8 +10,8 @@
 //!
 //! Call `map.update()` at the start of every physics tick. Edges then mean "since the last
 //! tick". Actions listen to every connected pad.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sapp = sokol.app;
 pub const gamepad = @import("gamepad.zig");
 const m = @import("math.zig");
@@ -159,7 +159,7 @@ pub fn endTick() void {
 
 pub const MAX_SOURCES = 8;
 
-pub fn ActionMap(comptime A: type) type {
+pub fn ActionMap(A: type) type {
     const N = @typeInfo(A).@"enum".field_names.len;
     return struct {
         const Self = @This();

@@ -1,20 +1,20 @@
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const tr = @import("../transform.zig");
-const gfx = @import("../gfx.zig");
-const fileio = @import("../fileio.zig");
-const m3 = @import("../math3d.zig");
-const p3 = @import("../physics3d/physics3d.zig");
-const comps = @import("components.zig");
-const camera3d = @import("../camera3d.zig");
-const render = @import("render.zig");
-const assets = @import("assets.zig");
 const anim = @import("anim.zig");
 const anim_lod = @import("anim_lod.zig");
+const assets = @import("assets.zig");
 const attach = @import("attach.zig");
+const camera3d = @import("../camera3d.zig");
+const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
 const ik = @import("ik.zig");
+const m3 = @import("../math3d.zig");
+const p3 = @import("../physics3d/physics3d.zig");
 const pose_mod = @import("../anim/pose.zig");
+const render = @import("render.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -68,22 +68,22 @@ fn newWorld(w: *ecs.World, workers: u32, physics: bool) !void {
     w.addSystem(.update, walkSystem);
 }
 
-fn ground(w: *ecs.World, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, rot: Quat) void {
-    _ = w.spawn(.{
-        p3.Transform3D{ .pos = .{ .x = x, .y = y, .z = z }, .rot = rot },
+fn ground(o: struct { w: *ecs.World, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, rot: Quat }) void {
+    _ = o.w.spawn(.{
+        p3.Transform3D{ .pos = .{ .x = o.x, .y = o.y, .z = o.z }, .rot = o.rot },
         p3.Body3D{ .kind = .static },
-        L.Collider3D{ .shape = .{ .box = .{ .x = hx, .y = hy, .z = hz } }, .layer = .world },
+        L.Collider3D{ .shape = .{ .box = .{ .x = o.hx, .y = o.hy, .z = o.hz } }, .layer = .world },
     });
 }
 
 fn floor(w: *ecs.World) void {
-    ground(w, 0, -0.5, 0, 60, 0.5, 60, Quat.identity);
+    ground(.{ .w = w, .x = 0, .y = -0.5, .z = 0, .hx = 60, .hy = 0.5, .hz = 60, .rot = Quat.identity });
 }
 
 fn ramp(w: *ecs.World, x0: f32, deg: f32, len: f32) void {
     const th = std.math.degreesToRadians(deg);
     const half_t: f32 = 0.1;
-    ground(w, x0 + @cos(th) * len / 2 + @sin(th) * half_t, @sin(th) * len / 2 - @cos(th) * half_t, 0, len / 2, half_t, 4, Quat.axisAngle(.{ .z = 1 }, th));
+    ground(.{ .w = w, .x = x0 + @cos(th) * len / 2 + @sin(th) * half_t, .y = @sin(th) * len / 2 - @cos(th) * half_t, .z = 0, .hx = len / 2, .hy = half_t, .hz = 4, .rot = Quat.axisAngle(.{ .z = 1 }, th) });
 }
 
 const legs = [_]ik.Constraint{
@@ -206,7 +206,7 @@ test "ik: a target out of reach leaves the arm at full extension and the Inspect
     ik.IkRig.sceneNotes(rig, &w, hero, &notes);
     var found = false;
     for (notes.all()) |n| {
-        if (!n.ok and std.mem.indexOf(u8, n.message(), "no joint 'elbow'") != null) found = true;
+        if (!n.ok and std.mem.find(u8, n.message(), "no joint 'elbow'") != null) found = true;
     }
     try std.testing.expect(found);
     try std.testing.expect(!rig.rt.active);
@@ -341,8 +341,8 @@ test "ik: the hips drop by what the lower foot needs on a ledge and both feet st
     try newWorld(&w, 0, true);
     defer w.deinit();
     defer anim_lod.deinit();
-    ground(&w, -3, -0.5, 0, 3, 0.5, 20, Quat.identity);
-    ground(&w, 3, -0.7, 0, 3, 0.5, 20, Quat.identity);
+    ground(.{ .w = &w, .x = -3, .y = -0.5, .z = 0, .hx = 3, .hy = 0.5, .hz = 20, .rot = Quat.identity });
+    ground(.{ .w = &w, .x = 3, .y = -0.7, .z = 0, .hx = 3, .hy = 0.5, .hz = 20, .rot = Quat.identity });
     const rig = ik.IkRig{ .hips = "pelvis", .constraints = &legs };
     const hero = spawnChar(&w, .{ .z = 0 }, Quat.identity, "Idle_Loop", rig);
     const plain = spawnChar(&w, .{ .z = 8, .x = -2 }, Quat.identity, "Idle_Loop", null);

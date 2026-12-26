@@ -7,8 +7,8 @@
 //!
 //! One tick, in order: `.pre_update` transforms and models, `heroSystem`, `wolfSystem`, `crystalSystem` in
 //! `.update`, then physics and cameras in `.post_update`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const ecs = e.ecs;
 const m = e.math;
@@ -190,7 +190,7 @@ fn fadeOf(st: HeroState) f32 {
     return switch (st) {
         .idle, .run => 0.18,
         .attack1, .attack2, .dash => 0.06,
-        else => 0.1,
+        .jump, .fall, .land, .hurt => 0.1,
     };
 }
 
@@ -209,118 +209,118 @@ fn heroSystem(w: *ecs.World) void {
     var it = w.query(.{ *Hero, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *render3d.Animator3D }).chunks();
     while (it.next()) |ch| {
         for (ch.entities(), ch.slice(Hero), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(render3d.Animator3D)) |ent, *h, *t, *b, *cs, *an| {
-            stepHero(w, ent, h, t, b, cs, an, ctl, dt);
+            stepHero(.{ .w = w, .ent = ent, .h = h, .t = t, .b = b, .cs = cs, .an = an, .ctl = ctl, .dt = dt });
         }
     }
 }
 
-fn stepHero(w: *ecs.World, ent: ecs.Entity, h: *Hero, t: *tr.Transform3D, b: *p3.Body3D, cs: *p3.CharacterState3D, an: *render3d.Animator3D, ctl: Controls, dt: f32) void {
-    if (!h.spawned) {
-        h.spawned = true;
-        h.spawn = t.pos;
-        h.hp = h.max_hp;
-        h.heading = 2 * m.det.atan2(t.rot.y, t.rot.w);
+fn stepHero(o: struct { w: *ecs.World, ent: ecs.Entity, h: *Hero, t: *tr.Transform3D, b: *p3.Body3D, cs: *p3.CharacterState3D, an: *render3d.Animator3D, ctl: Controls, dt: f32 }) void {
+    if (!o.h.spawned) {
+        o.h.spawned = true;
+        o.h.spawn = o.t.pos;
+        o.h.hp = o.h.max_hp;
+        o.h.heading = 2 * m.det.atan2(o.t.rot.y, o.t.rot.w);
     }
-    h.hit_pending = false;
-    h.state_t += dt;
-    h.dash_cd = @max(0, h.dash_cd - dt);
-    h.invuln = @max(0, h.invuln - dt);
-    h.jump_buf = if (ctl.jump_pressed) h.jump_buffer else @max(0, h.jump_buf - dt);
-    h.attack_buf = if (ctl.attack_pressed) 0.25 else @max(0, h.attack_buf - dt);
-    const on_floor = cs.on_floor;
-    const move = ctl.move;
+    o.h.hit_pending = false;
+    o.h.state_t += o.dt;
+    o.h.dash_cd = @max(0, o.h.dash_cd - o.dt);
+    o.h.invuln = @max(0, o.h.invuln - o.dt);
+    o.h.jump_buf = if (o.ctl.jump_pressed) o.h.jump_buffer else @max(0, o.h.jump_buf - o.dt);
+    o.h.attack_buf = if (o.ctl.attack_pressed) 0.25 else @max(0, o.h.attack_buf - o.dt);
+    const on_floor = o.cs.on_floor;
+    const move = o.ctl.move;
     const moving = move.lengthSq() > 0.04;
-    var v = b.velocity;
-    const busy = h.state == .dash or h.state == .attack1 or h.state == .attack2 or h.state == .hurt;
+    var v = o.b.velocity;
+    const busy = o.h.state == .dash or o.h.state == .attack1 or o.h.state == .attack2 or o.h.state == .hurt;
 
     // Dash: a short burst along the stick (or the way the hero faces); one per jump in the air.
-    if (ctl.dash_pressed and h.dash_cd == 0 and h.state != .hurt and (on_floor or !h.air_dash_used)) {
-        h.dash_dir = if (moving) move.normalized() else forwardOf(h.heading);
-        h.heading = headingOf(h.dash_dir);
-        h.dash_cd = h.dash_cooldown;
-        if (!on_floor) h.air_dash_used = true;
-        enter(h, .dash);
+    if (o.ctl.dash_pressed and o.h.dash_cd == 0 and o.h.state != .hurt and (on_floor or !o.h.air_dash_used)) {
+        o.h.dash_dir = if (moving) move.normalized() else forwardOf(o.h.heading);
+        o.h.heading = headingOf(o.h.dash_dir);
+        o.h.dash_cd = o.h.dash_cooldown;
+        if (!on_floor) o.h.air_dash_used = true;
+        enter(o.h, .dash);
         v.y = 0;
-    } else if (h.attack_buf > 0 and h.state != .hurt and h.state != .dash) {
+    } else if (o.h.attack_buf > 0 and o.h.state != .hurt and o.h.state != .dash) {
         // Attack: a swing, then a second one when pressed again during the first.
-        if (h.state != .attack1 and h.state != .attack2) {
-            enter(h, .attack1);
-            h.attack_buf = 0;
-        } else if (h.state == .attack1 and h.state_t > 0.2) {
-            enter(h, .attack2);
-            h.attack_buf = 0;
+        if (o.h.state != .attack1 and o.h.state != .attack2) {
+            enter(o.h, .attack1);
+            o.h.attack_buf = 0;
+        } else if (o.h.state == .attack1 and o.h.state_t > 0.2) {
+            enter(o.h, .attack2);
+            o.h.attack_buf = 0;
         }
     }
 
     // Jump: pressed a moment before landing, or a moment after leaving a ledge.
-    if (h.jump_buf > 0 and !busy and v.y < 1.0 and (on_floor or cs.air_time < h.coyote)) {
-        v.y = h.jump_speed;
-        h.jump_buf = 0;
-        h.jump_cut = false;
-        enter(h, .jump);
+    if (o.h.jump_buf > 0 and !busy and v.y < 1.0 and (on_floor or o.cs.air_time < o.h.coyote)) {
+        v.y = o.h.jump_speed;
+        o.h.jump_buf = 0;
+        o.h.jump_cut = false;
+        enter(o.h, .jump);
     }
-    if (h.state == .jump and !ctl.jump_held and !h.jump_cut and v.y > h.jump_speed * 0.4) {
+    if (o.h.state == .jump and !o.ctl.jump_held and !o.h.jump_cut and v.y > o.h.jump_speed * 0.4) {
         v.y *= 0.5;
-        h.jump_cut = true;
+        o.h.jump_cut = true;
     }
 
     // Horizontal motion by state.
-    switch (h.state) {
+    switch (o.h.state) {
         .dash => {
-            v = .{ .x = h.dash_dir.x * h.dash_speed, .y = if (on_floor) v.y else 0, .z = h.dash_dir.z * h.dash_speed };
-            if (h.state_t >= h.dash_time) enter(h, if (on_floor) .idle else .fall);
+            v = .{ .x = o.h.dash_dir.x * o.h.dash_speed, .y = if (on_floor) v.y else 0, .z = o.h.dash_dir.z * o.h.dash_speed };
+            if (o.h.state_t >= o.h.dash_time) enter(o.h, if (on_floor) .idle else .fall);
         },
         .attack1, .attack2 => {
-            const lunge: f32 = if (h.state_t < 0.2) 1.6 else 0;
-            v = accelerate(v, forwardOf(h.heading).scale(lunge), 40, dt);
+            const lunge: f32 = if (o.h.state_t < 0.2) 1.6 else 0;
+            v = accelerate(v, forwardOf(o.h.heading).scale(lunge), 40, o.dt);
             // The sword lands once per swing.
-            const hit_at: f32 = if (h.state == .attack1) 0.16 else 0.2;
-            if (h.state_t - dt < hit_at and h.state_t >= hit_at) h.hit_pending = true;
-            const len: f32 = if (h.state == .attack1) 0.5 else 0.6;
-            if (h.state_t >= len) enter(h, if (on_floor) .idle else .fall);
+            const hit_at: f32 = if (o.h.state == .attack1) 0.16 else 0.2;
+            if (o.h.state_t - o.dt < hit_at and o.h.state_t >= hit_at) o.h.hit_pending = true;
+            const len: f32 = if (o.h.state == .attack1) 0.5 else 0.6;
+            if (o.h.state_t >= len) enter(o.h, if (on_floor) .idle else .fall);
         },
         .hurt => {
-            v = accelerate(v, h.knock, 30, dt);
-            h.knock = h.knock.scale(@max(0, 1 - 5 * dt));
-            if (h.state_t >= 0.4) enter(h, if (on_floor) .idle else .fall);
+            v = accelerate(v, o.h.knock, 30, o.dt);
+            o.h.knock = o.h.knock.scale(@max(0, 1 - 5 * o.dt));
+            if (o.h.state_t >= 0.4) enter(o.h, if (on_floor) .idle else .fall);
         },
-        else => {
-            const want = if (moving) move.scale(h.run_speed) else Vec3.zero;
-            v = accelerate(v, want, if (on_floor) h.accel else h.air_accel, dt);
-            if (moving) h.heading = m.lerpAngle(h.heading, headingOf(move), @min(1, dt * 14));
+        .idle, .run, .jump, .fall, .land => {
+            const want = if (moving) move.scale(o.h.run_speed) else Vec3.zero;
+            v = accelerate(v, want, if (on_floor) o.h.accel else o.h.air_accel, o.dt);
+            if (moving) o.h.heading = m.lerpAngle(o.h.heading, headingOf(move), @min(1, o.dt * 14));
         },
     }
-    v.y -= h.gravity * dt;
-    b.velocity = v;
-    t.rot = Quat.axisAngle(Vec3.up, h.heading);
+    v.y -= o.h.gravity * o.dt;
+    o.b.velocity = v;
+    o.t.rot = Quat.axisAngle(Vec3.up, o.h.heading);
 
     // Ground and air states.
     const speed = flat(v).length();
-    switch (h.state) {
+    switch (o.h.state) {
         .idle, .run => {
-            if (!on_floor and cs.air_time > 0.1) enter(h, .fall) else if (speed > 0.4 and moving) {
-                if (h.state != .run) enter(h, .run);
-            } else if (h.state != .idle) enter(h, .idle);
+            if (!on_floor and o.cs.air_time > 0.1) enter(o.h, .fall) else if (speed > 0.4 and moving) {
+                if (o.h.state != .run) enter(o.h, .run);
+            } else if (o.h.state != .idle) enter(o.h, .idle);
         },
         .jump => {
-            if (v.y < 0) enter(h, .fall);
+            if (v.y < 0) enter(o.h, .fall);
         },
         .fall => {
-            if (on_floor) enter(h, .land);
+            if (on_floor) enter(o.h, .land);
         },
         .land => {
-            if (!on_floor) enter(h, .fall) else if (h.state_t > 0.2) enter(h, .idle);
+            if (!on_floor) enter(o.h, .fall) else if (o.h.state_t > 0.2) enter(o.h, .idle);
         },
-        else => {},
+        .dash, .attack1, .attack2, .hurt => {},
     }
-    if (on_floor) h.air_dash_used = false;
+    if (on_floor) o.h.air_dash_used = false;
     // Fell out of the world: back to the start.
-    if (t.pos.y < -15) respawnHero(w, ent, h);
-    if (h.hp == 0) respawnHero(w, ent, h);
+    if (o.t.pos.y < -15) respawnHero(o.w, o.ent, o.h);
+    if (o.h.hp == 0) respawnHero(o.w, o.ent, o.h);
 
-    if (h.anim != h.state) {
-        h.anim = h.state;
-        an.play(clipOf(h.state), fadeOf(h.state));
+    if (o.h.anim != o.h.state) {
+        o.h.anim = o.h.state;
+        o.an.play(clipOf(o.h.state), fadeOf(o.h.state));
     }
 }
 
@@ -729,16 +729,19 @@ pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) !
 /// canonical form. With `check_only` (`--scene-check=<file>`) it writes nothing and fails with `error.NotCanonical`
 /// when it would.
 pub fn format(gpa: std.mem.Allocator, path: []const u8, check_only: bool) !void {
-    const rel = if (std.mem.indexOf(u8, path, "examples/hero3d/")) |at| path[at + "examples/hero3d/".len ..] else path;
+    const rel = if (std.mem.find(u8, path, "examples/hero3d/")) |at| path[at + "examples/hero3d/".len ..] else path;
     var z_path_buf: [512]u8 = undefined;
-    const zp = try std.fmt.bufPrintSentinel(&z_path_buf, "{s}", .{path}, 0);
+    const zp = try std.mem.printSentinel(&z_path_buf, "{s}", .{path}, 0);
     const text0 = e.fileio.readFile(zp) orelse return error.FileNotFound;
     defer e.fileio.alloc.free(text0);
     const bytes = try scene.dupeZ(gpa, text0);
     defer gpa.free(bytes);
     const out = try canonical(gpa, rel, bytes);
     defer gpa.free(out);
-    if (check_only) return if (std.mem.eql(u8, out, text0)) {} else error.NotCanonical;
+    if (check_only) {
+        if (!std.mem.eql(u8, out, text0)) return error.NotCanonical;
+        return;
+    }
     if (!e.fileio.writeFile(zp, out)) return error.WriteFailed;
 }
 

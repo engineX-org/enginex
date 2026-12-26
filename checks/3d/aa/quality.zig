@@ -8,8 +8,8 @@
 //! after FSR2 and the render scale with the upscaler off. They must be the same pixels: off is the native
 //! resolution, and the passes that were added copy their input while they are off. The box around the
 //! hero is left out of that comparison: its idle animation runs with the ticks.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 
 const ecs = e.ecs;

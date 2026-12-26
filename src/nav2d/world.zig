@@ -1,16 +1,16 @@
-const std = @import("std");
-const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
-const prof = @import("../ecs/prof.zig");
 const fileio = @import("../fileio.zig");
-const m = @import("../math.zig");
-const navfile = @import("../navfile.zig");
-const scene = @import("../scene/scene.zig");
 const geometry = @import("geometry.zig");
+const log = @import("../log.zig");
+const m = @import("../math.zig");
 const mesh = @import("mesh.zig");
+const navfile = @import("../navfile.zig");
+const prof = @import("../ecs/prof.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
-const gpa = std.heap.c_allocator;
+const gpa = fileio.uncounted;
 
 pub const Error = mesh.Error || error{
     FileNotFound,
@@ -164,7 +164,7 @@ pub fn dataSets() [1]scene.DataSet {
 
 /// Lets the module read the static colliders of the world: `Layer` is the game's collider layer
 /// enum. Call it after `install`.
-pub fn bakeFrom(w: *ecs.World, comptime Layer: type) void {
+pub fn bakeFrom(w: *ecs.World, Layer: type) void {
     const T = struct {
         fn collect(world: *ecs.World, alloc: std.mem.Allocator, out: *std.ArrayList(geometry.Obstacle)) anyerror!void {
             return geometry.collectStatic(world, Layer, alloc, out);
@@ -188,7 +188,7 @@ fn levelSettings(w: *ecs.World) mesh.BakeSettings {
 /// Bakes the static colliders of the world (see `geometry.collectStatic`). With `settings` null the
 /// first `NavMesh2D` gives them, else the defaults. The caller owns the mesh: `Mesh.save` makes the
 /// bytes of the file, `setMesh` hands it to the world.
-pub fn bakeWorld(w: *ecs.World, comptime Layer: type, alloc: std.mem.Allocator, settings: ?mesh.BakeSettings) Error!mesh.Mesh {
+pub fn bakeWorld(w: *ecs.World, Layer: type, alloc: std.mem.Allocator, settings: ?mesh.BakeSettings) Error!mesh.Mesh {
     var obstacles: std.ArrayList(geometry.Obstacle) = .empty;
     defer obstacles.deinit(alloc);
     geometry.collectStatic(w, Layer, alloc, &obstacles) catch return error.OutOfMemory;

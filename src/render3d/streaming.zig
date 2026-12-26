@@ -26,22 +26,22 @@
 //!   in it and the swap changes no pixel. Textures never shrink while the model stays.
 //!
 //! Models that something else loaded (`assets.load`, a collider) stay where they are and are not counted.
-const std = @import("std");
-const log = @import("../log.zig");
 const builtin = @import("builtin");
-const sokol = @import("sokol");
 const clock = @import("../clock.zig");
+const log = @import("../log.zig");
+const sokol = @import("sokol");
+const std = @import("std");
 const stm = sokol.time;
-const ecs = @import("../ecs/ecs.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const fileio = @import("../fileio.zig");
-const gfx = @import("../gfx.zig");
-const profiler = @import("../profiler.zig");
 const assets = @import("assets.zig");
-const jobs = @import("../ecs/jobs.zig");
 const cam3d = @import("../camera3d.zig");
 const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const jobs = @import("../ecs/jobs.zig");
+const m3 = @import("../math3d.zig");
+const profiler = @import("../profiler.zig");
+const tr = @import("../transform.zig");
 
 const Mesh3D = comps.Mesh3D;
 const Vec3 = m3.Vec3;
@@ -270,7 +270,7 @@ fn finishScan(e: *Entry, mr: *Mesh3D) void {
             if (mr.rt.asset != e.handle) mr.rt.asset = e.handle;
         },
         .failed => mr.rt.failed = true,
-        else => {
+        .absent, .loading => {
             if (mr.rt.asset != assets.invalid) mr.rt.asset = assets.invalid;
         },
     }
@@ -379,30 +379,30 @@ fn jobFn(ctx: *anyopaque, _: u32, _: u32) void {
     j.done.store(1, .release);
 }
 
-fn startJob(pool: ?*jobs.Pool, inline_ran: *bool, kind: Kind, e: *Entry, cap: u32, reserved: usize) void {
+fn startJob(o: struct { pool: ?*jobs.Pool, inline_ran: *bool, kind: Kind, e: *Entry, cap: u32, reserved: usize }) void {
     const j = alloc.create(Job) catch @panic("oom");
-    j.* = .{ .kind = kind, .entry = e, .cap = cap, .reserved = reserved };
-    if (kind == .upgrade) {
-        const a = assets.get(e.handle);
+    j.* = .{ .kind = o.kind, .entry = o.e, .cap = o.cap, .reserved = o.reserved };
+    if (o.kind == .upgrade) {
+        const a = assets.get(o.e.handle);
         j.asset = a;
         j.mips = alloc.alloc(?assets.Mipped, a.model.images.len) catch @panic("oom");
         @memset(j.mips, null);
-    } else e.phase = .loading;
-    e.job = j;
-    const workers = if (pool) |p| p.n_workers else 0;
+    } else o.e.phase = .loading;
+    o.e.job = j;
+    const workers = if (o.pool) |p| p.n_workers else 0;
     if (workers > 0) {
-        if (!pool.?.spawnBackground(j, jobFn)) {
+        if (!o.pool.?.spawnBackground(j, jobFn)) {
             cancelJob(j);
             return;
         }
         running.append(alloc, j) catch @panic("oom");
     } else {
         // No worker threads: do it here, one job per update.
-        if (inline_ran.*) {
+        if (o.inline_ran.*) {
             cancelJob(j);
             return;
         }
-        inline_ran.* = true;
+        o.inline_ran.* = true;
         running.append(alloc, j) catch @panic("oom");
         jobFn(j, 0, 0);
         stats.inline_jobs += 1;
@@ -556,8 +556,8 @@ fn startJobs(w: *ecs.World) void {
         if (running.items.len >= @max(settings.max_jobs, 1)) break;
         const e = c.e;
         const budget = budgetBytes();
-        var need: usize = undefined;
-        var cap: u32 = undefined;
+        var need: usize = 0;
+        var cap: u32 = 0;
         if (e.phase == .absent) {
             need = if (e.known_bytes > 0) e.known_bytes else (fileio.assetSize(e.path) orelse 0) * 2;
             cap = initialCap();
@@ -579,7 +579,7 @@ fn startJobs(w: *ecs.World) void {
             stats.starved += 1;
             continue;
         }
-        startJob(pool, &inline_ran, if (e.phase == .absent) .load else .upgrade, e, cap, need);
+        startJob(.{ .pool = pool, .inline_ran = &inline_ran, .kind = if (e.phase == .absent) .load else .upgrade, .e = e, .cap = cap, .reserved = need });
     }
 }
 

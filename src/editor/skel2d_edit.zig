@@ -17,14 +17,14 @@
 //! (`Doc.commitFiles`), so the files on disk never disagree; `Doc.fileReport` names them. The files of
 //! a rig are the clips and the graph of each entity of the edited scene that uses it, and the files
 //! of the folder that name no bone the rig lacks.
-const std = @import("std");
+const doc_mod = @import("doc.zig");
+const fileio = @import("../fileio.zig");
+const graph = @import("../anim/graph.zig");
+const joint_refs = @import("joint_refs.zig");
 const m = @import("../math.zig");
 const scene = @import("../scene/scene.zig");
 const skel2d = @import("../skel2d.zig");
-const graph = @import("../anim/graph.zig");
-const fileio = @import("../fileio.zig");
-const doc_mod = @import("doc.zig");
-const joint_refs = @import("joint_refs.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Doc = doc_mod.Doc;
@@ -258,7 +258,7 @@ fn finite(p: Pose) bool {
 }
 
 fn fullPath(doc: *Doc, path: []const u8, buf: *[1024]u8) Error![:0]const u8 {
-    if (!std.mem.endsWith(u8, path, ".skel2d") or std.mem.indexOf(u8, path, "..") != null or path.len < 8) return error.BadPath;
+    if (!std.mem.endsWith(u8, path, ".skel2d") or std.mem.find(u8, path, "..") != null or path.len < 8) return error.BadPath;
     const set = doc.rig_set orelse return error.NoRigs;
     return doc.dataPath(buf, set, path) catch error.BadPath;
 }
@@ -299,7 +299,7 @@ const Tx = struct {
     }
 
     fn commit(tx: *Tx, label: []const u8) Error!void {
-        try tx.doc.commitData(tx.set, tx.path, tx.before, tx.merge, label);
+        try tx.doc.commitData(.{ .set = tx.set, .path = tx.path, .before = tx.before, .merge = tx.merge, .label = label });
         if (!tx.merge) try tx.doc.closeEdit();
         tx.doc.freeBytes(tx.before);
     }
@@ -365,7 +365,7 @@ const Tx = struct {
         } + 1;
         while (true) : (n += 1) {
             var buf: [32]u8 = undefined;
-            const name = std.fmt.bufPrint(&buf, "{s}_{d}", .{ @tagName(kind), n }) catch return error.NotAllowed;
+            const name = std.mem.print(&buf, "{s}_{d}", .{ @tagName(kind), n }) catch return error.NotAllowed;
             const taken = switch (kind) {
                 .bone => boneNamed(tx.rig, name) != null,
                 .part => blk: {
@@ -545,28 +545,28 @@ pub const Edit = struct {
     /// Adds a bone whose joint is at `at`, as a child of `parent` or as a root, and returns its index.
     /// `tip` is where it ends, from its joint. An empty name gets one that is free.
     pub fn addBone(e: Edit, name: []const u8, parent: ?usize, at: Vec2, tip: Vec2) Error!usize {
-        return e.addBoneAs(name, parent, at, tip, false);
+        return e.addBoneAs(.{ .name = name, .parent = parent, .at = at, .tip = tip, .merge = false });
     }
 
     /// `addBone` as the start of a drag: the `aimBone` calls with `merge` that follow are the same
     /// undo step, until `endStroke`.
     pub fn addBoneDragged(e: Edit, parent: ?usize, at: Vec2) Error!usize {
         try e.doc.closeEdit();
-        return e.addBoneAs("", parent, at, .{}, true);
+        return e.addBoneAs(.{ .name = "", .parent = parent, .at = at, .tip = .{}, .merge = true });
     }
 
-    fn addBoneAs(e: Edit, name: []const u8, parent: ?usize, at: Vec2, tip: Vec2, merge: bool) Error!usize {
-        var tx = try e.begin(merge);
+    fn addBoneAs(e: Edit, o: struct { name: []const u8, parent: ?usize, at: Vec2, tip: Vec2, merge: bool }) Error!usize {
+        var tx = try e.begin(o.merge);
         errdefer tx.abort();
         const n = tx.rig.bones.len;
-        if (n >= skel2d.max_bones or !std.math.isFinite(at.x) or !std.math.isFinite(at.y) or !std.math.isFinite(tip.x) or !std.math.isFinite(tip.y)) return error.NotAllowed;
-        var bone: Bone = .{ .name = try tx.freeName(.bone, name), .pos = at, .tip = tip };
-        if (parent) |p| {
+        if (n >= skel2d.max_bones or !std.math.isFinite(o.at.x) or !std.math.isFinite(o.at.y) or !std.math.isFinite(o.tip.x) or !std.math.isFinite(o.tip.y)) return error.NotAllowed;
+        var bone: Bone = .{ .name = try tx.freeName(.bone, o.name), .pos = o.at, .tip = o.tip };
+        if (o.parent) |p| {
             if (p >= n) return error.NoSuchBone;
             var buf: [skel2d.max_bones]Affine = undefined;
             const inv = restWorlds(tx.rig, &buf)[p].inverse() orelse return error.NotAllowed;
             bone.parent = tx.rig.bones[p].name;
-            bone.pos = inv.apply(at);
+            bone.pos = inv.apply(o.at);
         }
         const out = tx.a.alloc(Bone, n + 1) catch return error.OutOfMemory;
         @memcpy(out[0..n], tx.rig.bones);

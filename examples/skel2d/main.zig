@@ -11,9 +11,9 @@
 //!   zig build skel2d -- --editor                 open the hero scene in the editor (Debug builds)
 //!
 //! Keys: hold D or Right to walk, W to wave, Esc quits.
-const std = @import("std");
 const e = @import("enginex");
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
+const std = @import("std");
 
 const gfx = e.gfx;
 const Scene = Scenes.Scene;

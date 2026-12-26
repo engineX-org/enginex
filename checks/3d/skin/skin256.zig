@@ -1,6 +1,6 @@
 //! Rendered check of skins with more than 64 joints: `checks3d --check=skin256 [--run=clamp]`, needs a window and a GPU.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

@@ -10,8 +10,8 @@
 //!             .{ .name = "present", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
 //!         },
 //!     }
-const std = @import("std");
 const profile = @import("../profile.zig");
+const std = @import("std");
 
 /// `depth` is a 32 bit float depth buffer (3D passes); the others are colour formats.
 pub const Format = enum { rgba8, rgba16f, rgba32f, r8, rg8, r16f, rg16f, depth };
@@ -334,7 +334,7 @@ pub const Diag = struct {
     }
 
     pub fn print(d: *Diag, comptime fmt: []const u8, args: anytype) void {
-        const s = std.fmt.bufPrint(d.buf[d.len..], fmt, args) catch {
+        const s = std.mem.print(d.buf[d.len..], fmt, args) catch {
             d.len = d.buf.len;
             return;
         };
@@ -363,9 +363,8 @@ pub fn parseFor(gpa: std.mem.Allocator, file: []const u8, source: [:0]const u8, 
     }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseZon => {
-            var w = std.Io.Writer.fixed(diag.buf[diag.len..]);
-            w.print("{f}", .{zd.fmt(file)}) catch {};
-            diag.len += w.end;
+            const room = diag.buf[diag.len..];
+            diag.len += (std.mem.print(room, "{f}", .{zd.fmt(file)}) catch room).len;
             return error.InvalidGraph;
         },
     };

@@ -2,8 +2,8 @@
 // (Copyright (c) 2018, Arm Limited. SPDX-License-Identifier: MIT). Only the path without fused
 // multiply-add: the same operations in the same order on every target.
 //! x^y for f64. Worst-case error about 0.54 ULP.
-const std = @import("std");
 const data = @import("pow_data.zig");
+const std = @import("std");
 
 const exp_table_bits = 7;
 const log_table_bits = 7;
@@ -203,7 +203,7 @@ pub fn pow64(x: f64, y: f64) f64 {
         }
     }
 
-    var lo: f64 = undefined;
+    var lo: f64 = 0;
     const hi = logInline(ix, &lo);
     const yhi: f64 = @bitCast(iy & (~@as(u64, 0) << 27));
     const ylo = y - yhi;

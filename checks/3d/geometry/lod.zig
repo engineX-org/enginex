@@ -14,8 +14,8 @@
 //! levels' error is a pixel at most), and from one frame to the next it may change no more than ref does by the
 //! camera's motion, within a bound: a level switch is not a visible pop. The same check with a far too coarse level, or
 //! without hysteresis (`--run=coarse|hysteresis`), must fail.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -138,7 +138,7 @@ pub const Check = struct {
         return switch (run.kind) {
             .wobble => self.cross_z * (1 + 0.04 * @sin(@as(f32, @floatFromInt(shot)) * 0.9)),
             .hook => start_z,
-            else => start_z * std.math.pow(f32, end_z / start_z, t),
+            .ref, .hidden, .on => start_z * std.math.pow(f32, end_z / start_z, t),
         };
     }
 
@@ -323,7 +323,7 @@ fn prop(world: *ecs.World) ?*render3d.Mesh3D {
 }
 
 fn shotName(buf: *[64]u8, run: usize, shot: usize) [:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "zig-out/lod_{d}_{d:0>2}.png", .{ run, shot }, 0) catch unreachable;
+    return std.mem.printSentinel(buf, "zig-out/lod_{d}_{d:0>2}.png", .{ run, shot }, 0) catch @panic("print buffer too small");
 }
 
 fn blockLuma(alloc: std.mem.Allocator, img: gfx.Rgba, grid: [2]usize) []f32 {

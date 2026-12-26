@@ -27,11 +27,11 @@ pub fn write(w: *std.Io.Writer, value: anytype) Error!void {
 fn topValue(w: *std.Io.Writer, v: anytype) Error!void {
     const T = @TypeOf(v);
     if (comptime T == []const u8) {
-        if (std.mem.indexOfScalar(u8, v, '\n') != null) return multiline(w, v);
+        if (std.mem.findScalar(u8, v, '\n') != null) return multiline(w, v);
     }
     try w.writeAll(" ");
     if (comptime listOfStructs(T)) return listLines(w, v);
-    return inline_(w, v);
+    return inlineValue(w, v);
 }
 
 /// The text of `value` in a fresh buffer owned by the caller.
@@ -42,18 +42,18 @@ pub fn toOwned(gpa: std.mem.Allocator, value: anytype) std.mem.Allocator.Error![
     return aw.toOwnedSlice();
 }
 
-fn listOfStructs(comptime T: type) bool {
+fn listOfStructs(T: type) bool {
     const ti = @typeInfo(T);
     if (ti != .pointer or ti.pointer.size != .slice) return false;
     return @typeInfo(ti.pointer.child) == .@"struct";
 }
 
-fn isDefault(comptime FT: type, comptime attrs: std.builtin.Type.Struct.FieldAttributes, v: FT) bool {
+fn isDefault(FT: type, comptime attrs: std.lang.Type.Struct.FieldAttributes, v: FT) bool {
     if (comptime attrs.defaultValue(FT)) |def| return eqlValue(FT, v, def);
     return false;
 }
 
-fn eqlValue(comptime T: type, a: T, b: T) bool {
+fn eqlValue(T: type, a: T, b: T) bool {
     switch (@typeInfo(T)) {
         .pointer => |p| {
             if (p.size != .slice) return a == b;
@@ -87,14 +87,14 @@ fn listLines(w: *std.Io.Writer, items: anytype) Error!void {
     }
     if (items.len == 1) {
         try w.writeAll(".{");
-        try inline_(w, items[0]);
+        try inlineValue(w, items[0]);
         try w.writeAll("}");
         return;
     }
     try w.writeAll(".{\n");
     for (items) |it| {
         try w.writeAll(spaces[0..8]);
-        try inline_(w, it);
+        try inlineValue(w, it);
         try w.writeAll(",\n");
     }
     try w.writeAll(spaces[0..4] ++ "}");
@@ -112,14 +112,14 @@ fn multiline(w: *std.Io.Writer, s: []const u8) Error!void {
     try w.writeAll(spaces[0..4]);
 }
 
-fn inline_(w: *std.Io.Writer, v: anytype) Error!void {
+fn inlineValue(w: *std.Io.Writer, v: anytype) Error!void {
     const T = @TypeOf(v);
     switch (@typeInfo(T)) {
         .bool => try w.writeAll(if (v) "true" else "false"),
         .int, .comptime_int => try w.print("{d}", .{v}),
         .float => try float(w, v),
         .@"enum" => try w.print(".{s}", .{@tagName(v)}),
-        .optional => if (v) |x| try inline_(w, x) else try w.writeAll("null"),
+        .optional => if (v) |x| try inlineValue(w, x) else try w.writeAll("null"),
         .pointer => |p| {
             if (p.size != .slice) @compileError("writer: cannot write " ++ @typeName(T));
             if (p.child == u8) {
@@ -144,7 +144,7 @@ fn inline_(w: *std.Io.Writer, v: anytype) Error!void {
                     try w.writeAll(if (first) " ." else ", .");
                     first = false;
                     try w.writeAll(name ++ " = ");
-                    try inline_(w, fv);
+                    try inlineValue(w, fv);
                 }
             }
             try w.writeAll(if (first) "}" else " }");
@@ -154,7 +154,7 @@ fn inline_(w: *std.Io.Writer, v: anytype) Error!void {
             inline for (u.field_names) |name| {
                 if (tag == @field(std.meta.Tag(T), name)) {
                     try w.writeAll(".{ ." ++ name ++ " = ");
-                    try inline_(w, @field(v, name));
+                    try inlineValue(w, @field(v, name));
                     try w.writeAll(" }");
                 }
             }
@@ -170,14 +170,14 @@ fn list(w: *std.Io.Writer, items: anytype) Error!void {
     }
     if (items.len == 1) {
         try w.writeAll(".{");
-        try inline_(w, items[0]);
+        try inlineValue(w, items[0]);
         try w.writeAll("}");
         return;
     }
     try w.writeAll(".{ ");
     for (items, 0..) |it, i| {
         if (i > 0) try w.writeAll(", ");
-        try inline_(w, it);
+        try inlineValue(w, it);
     }
     try w.writeAll(" }");
 }

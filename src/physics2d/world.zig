@@ -1,16 +1,17 @@
 //! `Physics2D`: the resource that owns the Box2D world, plus the queries on it.
-const std = @import("std");
 const b2 = @import("box2d");
-const m = @import("../math.zig");
-const jobs = @import("../ecs/jobs.zig");
 const cfg = @import("../ecs/config.zig");
-const layers = @import("layers.zig");
 const events = @import("events.zig");
+const fileio = @import("../fileio.zig");
+const jobs = @import("../ecs/jobs.zig");
+const layers = @import("layers.zig");
+const m = @import("../math.zig");
 const Shape = @import("components.zig").Shape;
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 const Entity = cfg.Entity;
-const gpa = std.heap.c_allocator;
+const gpa = fileio.uncounted;
 
 /// Per Box2D shape, indexed by the shape's slot: which entity owns it and what it is. A flat array
 /// so that a query result or an event maps to an entity without hashing or touching Box2D.
@@ -256,11 +257,11 @@ pub const Physics2D = struct {
     /// Fills `out` with the entities whose colliders overlap `shape` placed at `pos` and turned by
     /// `rot` radians, in order of entity bits, and returns how many. A box is given by its half
     /// extents, a capsule by its two end points relative to `pos`. Stops when `out` is full.
-    pub fn overlap(p: *const Physics2D, shape: Shape, pos: Vec2, rot: f32, mask: layers.LayerMask, opt: QueryOptions, out: []Entity) usize {
+    pub fn overlap(p: *const Physics2D, o: struct { shape: Shape, pos: Vec2, rot: f32, mask: layers.LayerMask, ignore: ?Entity = null, out: []Entity }) usize {
         var pts: [4]b2.b2Vec2 = undefined;
         var count: c_int = 0;
         var radius: f32 = 0;
-        switch (shape) {
+        switch (o.shape) {
             .box => |h| {
                 pts = .{
                     .{ .x = -h.x, .y = -h.y },
@@ -282,10 +283,10 @@ pub const Physics2D = struct {
                 radius = c.radius;
             },
         }
-        const proxy = b2.b2MakeOffsetProxy(&pts, count, radius, .{ .x = pos.x, .y = pos.y }, b2.b2MakeRot(rot));
-        var ctx: OverlapCtx = .{ .p = p, .out = out, .ignore = opt.ignore };
-        _ = b2.b2World_OverlapShape(p.id, .{ .x = 0, .y = 0 }, &proxy, queryFilter(mask), overlapCb, &ctx);
-        std.mem.sort(Entity, out[0..ctx.n], {}, entityLess);
+        const proxy = b2.b2MakeOffsetProxy(&pts, count, radius, .{ .x = o.pos.x, .y = o.pos.y }, b2.b2MakeRot(o.rot));
+        var ctx: OverlapCtx = .{ .p = p, .out = o.out, .ignore = o.ignore };
+        _ = b2.b2World_OverlapShape(p.id, .{ .x = 0, .y = 0 }, &proxy, queryFilter(o.mask), overlapCb, &ctx);
+        std.mem.sort(Entity, o.out[0..ctx.n], {}, entityLess);
         return ctx.n;
     }
 

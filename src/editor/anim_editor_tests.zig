@@ -1,23 +1,23 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
 const graph = @import("../anim/graph.zig");
 const graph_text = @import("../anim/graph_text.zig");
-const skel2d = @import("../skel2d.zig");
-const transform = @import("../transform.zig");
-const fileio = @import("../fileio.zig");
-const profile = @import("../profile.zig");
 const ig = @import("ig.zig");
+const log = @import("../log.zig");
+const profile = @import("../profile.zig");
+const scene = @import("../scene/scene.zig");
+const skel2d = @import("../skel2d.zig");
+const std = @import("std");
+const transform = @import("../transform.zig");
 const c = ig.c;
-const host_mod = @import("host.zig");
-const doc_mod = @import("doc.zig");
-const anim_edit = @import("anim_edit.zig");
-const anim_validate = @import("anim_validate.zig");
-const anim_editor = @import("anim_editor.zig");
-const inspector = @import("inspector.zig");
 const anim_debug = @import("anim_debug.zig");
+const anim_edit = @import("anim_edit.zig");
+const anim_editor = @import("anim_editor.zig");
+const anim_validate = @import("anim_validate.zig");
+const doc_mod = @import("doc.zig");
+const host_mod = @import("host.zig");
+const inspector = @import("inspector.zig");
 
 const alloc = std.testing.allocator;
 const expect = std.testing.expect;
@@ -81,19 +81,19 @@ const Game = struct {
 
 fn wipe(path: []const u8) void {
     var buf: [512]u8 = undefined;
-    const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0) catch return;
+    const full = std.mem.printSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0) catch return;
     _ = std.c.unlink(full.ptr);
 }
 
 fn readDisk(path: []const u8) ![]u8 {
     var buf: [512]u8 = undefined;
-    const full = try std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0);
+    const full = try std.mem.printSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0);
     return fileio.readFile(full) orelse error.TestUnexpectedResult;
 }
 
 fn writeDisk(path: []const u8, bytes: []const u8) !void {
     var buf: [512]u8 = undefined;
-    const full = try std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0);
+    const full = try std.mem.printSentinel(&buf, "{s}/{s}", .{ test_dir, path }, 0);
     fileio.makeParentDirs(full);
     if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
 }
@@ -197,7 +197,7 @@ const Rig = struct {
     fn pick(r: *Rig, key: []const u8, option: []const u8) !void {
         try r.click(key);
         var buf: [96]u8 = undefined;
-        try r.click(try std.fmt.bufPrint(&buf, "opt:{s}", .{option}));
+        try r.click(try std.mem.print(&buf, "opt:{s}", .{option}));
     }
 
     fn drag(r: *Rig, key: []const u8, dx: f32, dy: f32) !void {
@@ -348,8 +348,8 @@ test "editor: the graph editor builds a graph through its widgets, and the saved
     for (0..200) |tick| {
         g1.setFloat(from_file.param("speed").?, speedAt(tick));
         g2.setFloat(by_hand.param("speed").?, speedAt(tick));
-        graph.step(&g1, from_file, b1, dt);
-        graph.step(&g2, by_hand, b2, dt);
+        g1.step(from_file, b1, dt);
+        g2.step(by_hand, b2, dt);
         try expect(std.mem.eql(u8, std.mem.asBytes(&g1.logic), std.mem.asBytes(&g2.logic)));
         try expectEqual(g1.view.leaf, g2.view.leaf);
         if (tick == 19) try expectEqual(@as(u8, 0), g1.logic.machines[0].cur);
@@ -680,8 +680,8 @@ test "editor: the graph editor undoes and redoes every kind of edit to the same 
     };
     for (all) |st| try stepCheck(&r.doc, e, st, &texts);
 
-    try expect(std.mem.indexOf(u8, texts.items[26], "\"speed\"") == null);
-    try expect(std.mem.indexOf(u8, texts.items[38], "\"upper\"") == null);
+    try expect(std.mem.find(u8, texts.items[26], "\"speed\"") == null);
+    try expect(std.mem.find(u8, texts.items[38], "\"upper\"") == null);
     const last = try e.addState(1, "late", .{ 0, 0 });
     try expect(last > 20);
     try r.doc.undo();
@@ -754,7 +754,7 @@ const crafted: [:0]const u8 =
 
 fn expectProblem(report: *const anim_validate.Report, kind: anim_validate.Kind, node: u32, transition: ?usize, needle: []const u8) !void {
     for (report.items.items) |p| {
-        if (p.kind == kind and p.node == node and p.transition == transition and std.mem.indexOf(u8, p.text, needle) != null) return;
+        if (p.kind == kind and p.node == node and p.transition == transition and std.mem.find(u8, p.text, needle) != null) return;
     }
     log.err("no {s} problem on node {d} that says '{s}'. The report:\n", .{ @tagName(kind), node, needle });
     for (report.items.items) |p| log.err("  {s} node {d}: {s}\n", .{ @tagName(p.kind), p.node, p.text });
@@ -786,7 +786,7 @@ test "editor: the graph editor reports each kind of problem of a crafted graph, 
 
     var buf: [32]u8 = undefined;
     for (report.items.items, 0..) |p, i| if (p.kind == .missing_state) {
-        try r.click(try std.fmt.bufPrint(&buf, "problem:{d}", .{i}));
+        try r.click(try std.mem.print(&buf, "problem:{d}", .{i}));
         break;
     };
     try expectEqual(anim_editor.Sel{ .transition = .{ .machine = 20, .index = 9 } }, anim_editor.ui.sel);
@@ -856,7 +856,7 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     var sim: graph.AnimGraph = w.get(graph.AnimGraph, hero).?.*;
     sim.rt = .{};
     sim.setFloat(cg.param("speed").?, 1);
-    for (0..60) |_| graph.step(&sim, cg, binding, dt);
+    for (0..60) |_| sim.step(cg, binding, dt);
     try expect(std.mem.eql(u8, std.mem.asBytes(&sim.logic), std.mem.asBytes(&anim_editor.ui.preview.sim.logic)));
 
     try r.click("mask:0");
@@ -874,7 +874,7 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     try r.click("save");
     const saved = try readDisk(path);
     defer fileio.alloc.free(saved);
-    try expect(std.mem.indexOf(u8, saved, ".joints = .{ \"arm_r_up\", \"head\" }") != null);
+    try expect(std.mem.find(u8, saved, ".joints = .{ \"arm_r_up\", \"head\" }") != null);
     const z = try scene.dupeZ(alloc, saved);
     defer alloc.free(z);
     const again = try canonical(z);
@@ -894,7 +894,7 @@ test "editor: the graph editor saves a graph of a game that keeps its graphs in 
     try expect(fileio.writeFile(in_assets, start));
     wipe(path);
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(assets_dir);
     defer fileio.setAssetRoot(old_root);
 

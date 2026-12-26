@@ -1,8 +1,8 @@
 //! The scenes of the particles2d example: bursts, a sprite sheet, blending and draw order, off-screen emitters, a
 //! fountain, lights, a showcase and a fill bench, each one a situation `check.zig` measures. World units are logical
 //! pixels; the camera looks at the origin and everything stays within +-600 x +-340 (unless a scene says so).
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const gfx = e.gfx;
 const p2d = e.particles2d;
@@ -22,7 +22,6 @@ pub const Scene = enum { burst, sheet, blend, cull, fountain, lit, demo, bench }
 const Scenes = @This();
 
 gpa: std.mem.Allocator,
-/// The tick the world is stepped with, as the app gives it.
 tick_dt: f32,
 world: ecs.World,
 ents: std.ArrayList(ecs.Entity),
@@ -34,7 +33,6 @@ fn v3(x: f32, y: f32) m3.Vec3 {
     return .{ .x = x, .y = y, .z = 0 };
 }
 
-// ---- burst: 64 white squares thrown in every direction, all at once, one cycle
 pub const burst_pos = v2(0, 0);
 pub const burst_steps = 60;
 pub const burst_gone_steps = 150;
@@ -53,12 +51,10 @@ pub fn burstEmitter() Emitter {
     };
 }
 
-// ---- sheet: six squares that play a 4 x 2 sheet of flat colours over two seconds, each from its own frame
 pub const sheet_steps = [4]u32{ 15, 45, 75, 105 };
 pub const sheet_size: f32 = 48;
 pub const sheet_cols = 4;
 pub const sheet_rows = 2;
-/// Colours of the frames, in the order the sheet plays.
 pub const sheet_colors = [8][3]u8{
     .{ 255, 0, 0 },   .{ 0, 255, 0 },   .{ 0, 0, 255 },     .{ 255, 255, 0 },
     .{ 0, 255, 255 }, .{ 255, 0, 255 }, .{ 255, 255, 255 }, .{ 255, 128, 0 },
@@ -83,14 +79,12 @@ pub fn sheetEmitter() Emitter {
     };
 }
 
-// ---- blend: alpha and additive over a blue floor, a rect drawn between two emitters by z
 pub const floor_color = Color.rgb(0, 0, 0.4);
 pub const blend_size: f32 = 80;
 pub const blend_alpha_pos = v2(-300, 0);
 pub const blend_add_pos = v2(0, 0);
 pub const blend_top_pos = v2(-250, 0);
 pub const blend_top_size: f32 = 40;
-/// The rect that covers the right half of the alpha emitter (z 5, between the emitters' z 0 and 10).
 pub const blend_rect = Rect.r(-300, -40, 40, 80);
 pub const particle_color = Color.rgba(1, 0, 0, 0.5);
 
@@ -106,10 +100,8 @@ fn holdEmitter(size: f32, col: Color, blend: Emitter.Blend, z: i32) Emitter {
     };
 }
 
-// ---- cull: a burst in view and the same burst 6000 units to the right
 pub const cull_far = v2(6000, 0);
 
-// ---- fountain: the series that must not flicker when the emitter starts, moves and stops
 pub const fountain_pos = v2(0, 250);
 
 pub fn fountainEmitter() Emitter {
@@ -133,7 +125,6 @@ pub fn fountainEmitter() Emitter {
     };
 }
 
-// ---- lit: two squares, one lit by a point light and one not
 pub const lit_ambient: f32 = 0.25;
 pub const lit_light = v2(-100, -60);
 pub const lit_pos = v2(-100, 60);
@@ -149,8 +140,6 @@ pub fn litEmitter(lit: bool) Emitter {
     p.lit = lit;
     return p;
 }
-
-// ---- the world
 
 pub fn create(o: struct { gpa: std.mem.Allocator, bench_amount: u32 = 10_000, bench_additive: bool = false }) !*Scenes {
     const sc = try o.gpa.create(Scenes);
@@ -212,10 +201,9 @@ pub fn comp(sc: *Scenes, ent: ecs.Entity) *Emitter {
 }
 
 fn setAmbient(a: f32) void {
-    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch {};
+    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
 }
 
-/// The emitters of the current scene, in the order they were made.
 pub fn emitters(sc: *const Scenes) []const ecs.Entity {
     return sc.ents.items;
 }
@@ -253,7 +241,6 @@ fn ramp(a: Color, b: Color, c: Color, d: Color) [4]Color {
 }
 
 fn spawnDemo(sc: *Scenes) void {
-    // A fire, its smoke and its sparks.
     _ = sc.spawn(v2(-380, 200), .{
         .amount = 160,
         .lifetime = 1.3,
@@ -321,7 +308,6 @@ fn spawnDemo(sc: *Scenes) void {
             .color_ramp = ramp(Color.rgba(1, 0.95, 0.7, 1), Color.rgba(1, 0.7, 0.2, 1), Color.rgba(1, 0.4, 0.1, 0.6), Color.rgba(0.8, 0.2, 0.05, 0)),
         },
     });
-    // A portal: a ring of light that swirls.
     _ = sc.spawn(v2(220, 0), .{
         .amount = 600,
         .lifetime = 1.8,
@@ -348,7 +334,6 @@ fn spawnDemo(sc: *Scenes) void {
             .color_ramp = ramp(Color.rgba(0.3, 0.9, 1, 0), Color.rgba(0.35, 0.8, 1, 0.9), Color.rgba(0.6, 0.4, 1, 0.7), Color.rgba(0.7, 0.2, 1, 0)),
         },
     });
-    // Confetti out of the sheet.
     _ = sc.spawn(v2(430, -330), .{
         .amount = 60,
         .lifetime = 4,
@@ -394,7 +379,6 @@ fn spawnBench(sc: *Scenes) void {
     });
 }
 
-/// Records the frame.
 pub fn record(sc: *const Scenes, eye: Vec2) void {
     gfx.setView(eye, 1);
     const w = gfx.layer("world");
@@ -404,7 +388,7 @@ pub fn record(sc: *const Scenes, eye: Vec2) void {
     w.rect(Rect.r(eye.x - 1000, eye.y - 600, 2000, 1200), switch (sc.current) {
         .blend => floor_color,
         .demo => Color.rgb(0.035, 0.04, 0.07),
-        else => Color.rgb(0, 0, 0),
+        .burst, .sheet, .cull, .fountain, .lit, .bench => Color.rgb(0, 0, 0),
     });
     if (sc.current == .blend) {
         w.z = 5;
@@ -420,6 +404,6 @@ pub fn record(sc: *const Scenes, eye: Vec2) void {
             .radius = 700,
             .kind = .point,
             .height = 100,
-        }) catch {};
+        }) catch @panic("oom");
     }
 }

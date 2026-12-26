@@ -1,11 +1,11 @@
 //! Tests of the camera system through its public API: components in, `world.update`, views out.
 //! Names start with "ecs:" so `zig build test-ecs` runs them too.
+const camera2d = @import("camera2d.zig");
+const ecs = @import("../ecs/ecs.zig");
+const m = @import("../math.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
-const ecs = @import("../ecs/ecs.zig");
-const physics2d = @import("../physics2d/physics2d.zig");
-const m = @import("../math.zig");
-const camera2d = @import("camera2d.zig");
 
 const World = ecs.World;
 const Entity = ecs.Entity;

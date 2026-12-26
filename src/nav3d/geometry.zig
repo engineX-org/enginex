@@ -1,12 +1,12 @@
-const std = @import("std");
+const BakeSettings = @import("mesh.zig").BakeSettings;
+const det = @import("../math.zig").det;
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const p3 = @import("../physics3d/physics3d.zig");
-const det = @import("../math.zig").det;
 const model_collider = @import("../render3d/collider.zig");
+const p3 = @import("../physics3d/physics3d.zig");
 const render3d_comps = @import("../render3d/components.zig");
-const BakeSettings = @import("mesh.zig").BakeSettings;
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -124,7 +124,7 @@ pub const Geometry = struct {
 /// exist. Colliders under a parent use their world transform; scale does not change a shape's size
 /// (as in physics) but is already part of a mesh. A game that needs another selection adds the shapes
 /// to a `Geometry` itself.
-pub fn collectStatic(w: *ecs.World, comptime Layer: type, g: *Geometry) Geometry.Error!void {
+pub fn collectStatic(w: *ecs.World, Layer: type, g: *Geometry) Geometry.Error!void {
     const Collider = p3.Layers(Layer).Collider3D;
     const phys = w.resource(p3.Physics3D);
     var it = w.query(.{ p3.Body3D, Collider }).chunks();
@@ -182,7 +182,7 @@ const Fnv = struct {
 /// model, mode, place and scale), so the number is the same before and after the collider system built
 /// it. Other components (a name, a renderer of an entity with its own collider, a trigger) do not
 /// change it; neither does new content in a model file of the same name.
-pub fn sourceHash(w: *ecs.World, comptime Layer: type, settings: BakeSettings) u64 {
+pub fn sourceHash(w: *ecs.World, Layer: type, settings: BakeSettings) u64 {
     const Collider = p3.Layers(Layer).Collider3D;
     const Model = model_collider.ModelCollider(Layer);
     const phys = w.resource(p3.Physics3D);

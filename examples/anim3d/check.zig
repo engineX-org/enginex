@@ -1,6 +1,6 @@
-const std = @import("std");
 const e = @import("enginex");
 const game_mod = @import("game.zig");
+const std = @import("std");
 
 const testing = std.testing;
 const gfx = e.gfx;
@@ -272,8 +272,8 @@ test "anim3d: the human character has 163 joints, 8 influences and 52 face targe
         var a: e.render3d.Animator3D = .{ .clip = name };
         var t: f32 = 0;
         while (t <= clip.duration + 0.1) : (t += 0.1) {
-            e.render3d.anim.step(&a, md, if (t == 0) 0.001 else 0.1, null);
-            e.render3d.anim.evaluate(&a, md, &pal);
+            a.step(md, if (t == 0) 0.001 else 0.1, null);
+            a.evaluate(md, &pal);
             for (pal) |rows| for (rows) |x| try testing.expect(std.math.isFinite(x));
             for (md.meshes) |mesh| {
                 if (!mesh.skinned()) continue;

@@ -84,13 +84,13 @@
 //! of every machine (current, next, transition, elapsed, duration), clip phases, time in each state, which
 //! clips were active and the tick count. Not hashed: weights, history, poses and palettes (derived or
 //! presentation), and the asset name.
-const std = @import("std");
-const scene = @import("../scene/scene.zig");
-const ecs = @import("../ecs/ecs.zig");
-const pose_mod = @import("pose.zig");
 const clip_mod = @import("clip.zig");
+const ecs = @import("../ecs/ecs.zig");
 const kernel = @import("kernel.zig");
+const pose_mod = @import("pose.zig");
+const scene = @import("../scene/scene.zig");
 const StateHash = @import("../det/statehash.zig").StateHash;
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Pose = pose_mod.Pose;
@@ -341,7 +341,7 @@ pub const CompileError = error{ InvalidGraph, OutOfMemory };
 
 fn fail(diag: *scene.Diag, path: []const u8, comptime fmt: []const u8, args: anytype) CompileError {
     var buf: [600]u8 = undefined;
-    const msg = std.fmt.bufPrint(&buf, fmt, args) catch "";
+    const msg = std.mem.print(&buf, fmt, args) catch "";
     diag.reset();
     diag.print("{s}: error: {s}", .{ path, msg });
     return error.InvalidGraph;
@@ -1005,6 +1005,132 @@ pub const AnimGraph = struct {
     pub fn hashInto(g: *const AnimGraph, h: *StateHash) void {
         h.update(g.logic);
     }
+
+    fn fireEvents(g: *AnimGraph, o: struct { cl: CClip, node_id: u32, p0: f32, p1: f32, loop: bool }) void {
+        if (o.cl.events.len == 0) return;
+        var k: f32 = 0;
+        const last = if (o.loop) @floor(o.p1) else 0;
+        while (k <= last) : (k += 1) {
+            for (o.cl.events) |ev| {
+                const at = ev.t + k;
+                if (at > o.p0 and at <= o.p1) pushFired(g, ev.name, o.node_id);
+            }
+        }
+    }
+
+    /// The pose of `g` from its last `step`, in scratch poses of `arena`.
+    pub fn evaluatePose(g: *const AnimGraph, o: struct { c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, arena: *pose_mod.PoseArena }) Pose {
+        return (g).evaluatePoseDetail(.{ .c = o.c, .b = o.b, .sk = o.sk, .dt = o.dt, .arena = o.arena, .detail = .full });
+    }
+
+    pub fn evaluatePoseDetail(g: *const AnimGraph, o: struct { c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, arena: *pose_mod.PoseArena, detail: Detail }) Pose {
+        var e: Eval = .{ .c = o.c, .b = o.b, .g = g, .sk = o.sk, .arena = o.arena, .wt = undefined, .dt = o.dt, .base_only = o.detail == .base };
+        computeWeights(o.c, &g.logic, &e.wt);
+        return e.evalLayers();
+    }
+
+    pub fn evaluateDetail(g: *const AnimGraph, o: struct { c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, out: []pose_mod.Rows, detail: Detail }) void {
+        var arena: pose_mod.PoseArena = undefined;
+        arena.reset();
+        const p = evaluatePoseDetail(g, o.c, o.b, o.sk, o.dt, &arena, o.detail);
+        o.sk.palette(p, o.out[0..o.sk.joints]);
+    }
+
+    /// Evaluates the pose of `g` from its last `step` and writes the palette (`sk.joints` rows).
+    pub fn evaluate(g: *const AnimGraph, o: struct { c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, out: []pose_mod.Rows }) void {
+        g.evaluateDetail(.{ .c = o.c, .b = o.b, .sk = o.sk, .dt = o.dt, .out = o.out, .detail = .full });
+    }
+
+    pub fn step(g: *AnimGraph, c: *const Compiled, b: *const Binding, dt: f32) void {
+        const l = &g.logic;
+        if (!l.started) {
+            l.started = true;
+            for (c.params, 0..) |p, i| if ((l.written >> @intCast(i)) & 1 == 0) {
+                l.params[i] = p.default;
+            };
+            for (c.machines, 0..) |m, i| l.machines[i] = .{ .cur = m.entry };
+            g.sig = .{ c.param_sig, c.state_sig };
+        }
+        const gdt: f32 = if (g.paused) 0 else dt * g.speed;
+        for (c.layers[1..], 1..) |ly, i| {
+            const on = layerWeight(ly, &l.params) > 0;
+            const bit = @as(u8, 1) << @intCast(i);
+            if (on and l.layer_on & bit == 0) resetBelow(c, l, ly.input);
+            if (on) l.layer_on |= bit else l.layer_on &= ~bit;
+        }
+        var wt: Weights = undefined;
+        computeWeights(c, l, &wt);
+        startTransitions(c, g, &wt);
+        advanceTransitions(c, l, gdt);
+        computeWeights(c, l, &wt);
+
+        var lead: [16]u8 = @splat(none);
+        var lead_w: [16]f32 = @splat(0);
+        for (c.clips, 0..) |cl, i| {
+            if (cl.sync == none or b.clips[i].duration <= 0) continue;
+            const w = wt.sw[cl.node];
+            if (w > lead_w[cl.sync]) {
+                lead_w[cl.sync] = w;
+                lead[cl.sync] = @intCast(i);
+            }
+        }
+
+        var dphase: [max_leaves]f32 = @splat(0);
+        var lead_phase: [16]f32 = @splat(0);
+        var lead_d: [16]f32 = @splat(0);
+        for (lead, 0..) |li, gi| {
+            if (li == none) continue;
+            lead_phase[gi] = l.phase[li];
+            lead_d[gi] = gdt * c.clips[li].speed / b.clips[li].duration;
+        }
+        var new_active: u16 = 0;
+        for (c.clips, 0..) |cl, i| {
+            const w = wt.sw[cl.node];
+            if (w <= 0) continue;
+            new_active |= @as(u16, 1) << @intCast(i);
+            const dur = b.clips[i].duration;
+            const was = (l.active >> @intCast(i)) & 1 != 0;
+            var p0 = l.phase[i];
+            var d: f32 = 0;
+            if (dur > 0) {
+                if (cl.sync != none) {
+                    if (!was) p0 = lead_phase[cl.sync];
+                    d = lead_d[cl.sync];
+                } else {
+                    d = gdt * cl.speed / dur;
+                }
+            }
+            dphase[i] = d;
+            var p1 = p0 + d;
+            if (cl.loop) {
+                l.phase[i] = p1 - @floor(p1);
+            } else {
+                p1 = @min(p1, 1);
+                l.phase[i] = p1;
+            }
+            if (wt.ew[cl.node] > 0) (g).fireEvents(.{ .cl = cl, .node_id = c.nodes[cl.node].id, .p0 = p0, .p1 = p1, .loop = cl.loop });
+        }
+        l.active = new_active;
+        for (c.states) |s| {
+            if (wt.sw[s.node] <= 0) continue;
+            const r = c.ranges[s.node];
+            var best: i32 = -1;
+            var bw: f32 = 0;
+            for (r.leaf0..r.leaf1) |i| {
+                const w = wt.sw[c.clips[i].node];
+                if (w > bw) {
+                    bw = w;
+                    best = @intCast(i);
+                }
+            }
+            if (best >= 0) l.state_time[s.index] += dphase[@intCast(best)];
+        }
+        l.ticks +%= 1;
+
+        for (c.clips, 0..) |cl, i| g.view.leaf[i] = wt.ew[cl.node];
+        for (c.states) |s| g.view.state[s.index] = wt.ew[s.node];
+        for (c.layers, 0..) |ly, i| g.view.layer[i] = if (i == 0) 1 else wt.ew[ly.node];
+    }
 };
 
 fn easeOf(e: Ease, x: f32) f32 {
@@ -1057,7 +1183,7 @@ fn blendWeights(c: *const Compiled, bl: CBlend, params: []const f32, out: *[64]f
     weights2d(CEntry, es, c.tris[bl.tri0..bl.tri1], .{ params[bl.px], params[bl.py] }, out[0..bl.n]);
 }
 
-fn weights2d(comptime E: type, es: []const E, tris: []const [3]u8, p: [2]f32, out: []f32) void {
+fn weights2d(E: type, es: []const E, tris: []const [3]u8, p: [2]f32, out: []f32) void {
     if (tris.len == 0) {
         var best: usize = 0;
         var bd: f32 = std.math.inf(f32);
@@ -1233,18 +1359,6 @@ fn pushFired(g: *AnimGraph, name: []const u8, node: u32) void {
     g.rt.fired_n += 1;
 }
 
-fn fireEvents(g: *AnimGraph, cl: CClip, node_id: u32, p0: f32, p1: f32, loop: bool) void {
-    if (cl.events.len == 0) return;
-    var k: f32 = 0;
-    const last = if (loop) @floor(p1) else 0;
-    while (k <= last) : (k += 1) {
-        for (cl.events) |ev| {
-            const at = ev.t + k;
-            if (at > p0 and at <= p1) pushFired(g, ev.name, node_id);
-        }
-    }
-}
-
 /// Ties `g` to the graph it runs: saved state from another version of the asset restarts. Parameters
 /// restart when the parameters changed, everything else when the structure changed.
 pub fn bindTo(g: *AnimGraph, c: *const Compiled) void {
@@ -1263,97 +1377,6 @@ pub fn bindTo(g: *AnimGraph, c: *const Compiled) void {
         g.view = .{};
     }
     g.sig = .{ c.param_sig, c.state_sig };
-}
-
-pub fn step(g: *AnimGraph, c: *const Compiled, b: *const Binding, dt: f32) void {
-    const l = &g.logic;
-    if (!l.started) {
-        l.started = true;
-        for (c.params, 0..) |p, i| if ((l.written >> @intCast(i)) & 1 == 0) {
-            l.params[i] = p.default;
-        };
-        for (c.machines, 0..) |m, i| l.machines[i] = .{ .cur = m.entry };
-        g.sig = .{ c.param_sig, c.state_sig };
-    }
-    const gdt: f32 = if (g.paused) 0 else dt * g.speed;
-    for (c.layers[1..], 1..) |ly, i| {
-        const on = layerWeight(ly, &l.params) > 0;
-        const bit = @as(u8, 1) << @intCast(i);
-        if (on and l.layer_on & bit == 0) resetBelow(c, l, ly.input);
-        if (on) l.layer_on |= bit else l.layer_on &= ~bit;
-    }
-    var wt: Weights = undefined;
-    computeWeights(c, l, &wt);
-    startTransitions(c, g, &wt);
-    advanceTransitions(c, l, gdt);
-    computeWeights(c, l, &wt);
-
-    var lead: [16]u8 = @splat(none);
-    var lead_w: [16]f32 = @splat(0);
-    for (c.clips, 0..) |cl, i| {
-        if (cl.sync == none or b.clips[i].duration <= 0) continue;
-        const w = wt.sw[cl.node];
-        if (w > lead_w[cl.sync]) {
-            lead_w[cl.sync] = w;
-            lead[cl.sync] = @intCast(i);
-        }
-    }
-
-    var dphase: [max_leaves]f32 = @splat(0);
-    var lead_phase: [16]f32 = @splat(0);
-    var lead_d: [16]f32 = @splat(0);
-    for (lead, 0..) |li, gi| {
-        if (li == none) continue;
-        lead_phase[gi] = l.phase[li];
-        lead_d[gi] = gdt * c.clips[li].speed / b.clips[li].duration;
-    }
-    var new_active: u16 = 0;
-    for (c.clips, 0..) |cl, i| {
-        const w = wt.sw[cl.node];
-        if (w <= 0) continue;
-        new_active |= @as(u16, 1) << @intCast(i);
-        const dur = b.clips[i].duration;
-        const was = (l.active >> @intCast(i)) & 1 != 0;
-        var p0 = l.phase[i];
-        var d: f32 = 0;
-        if (dur > 0) {
-            if (cl.sync != none) {
-                if (!was) p0 = lead_phase[cl.sync];
-                d = lead_d[cl.sync];
-            } else {
-                d = gdt * cl.speed / dur;
-            }
-        }
-        dphase[i] = d;
-        var p1 = p0 + d;
-        if (cl.loop) {
-            l.phase[i] = p1 - @floor(p1);
-        } else {
-            p1 = @min(p1, 1);
-            l.phase[i] = p1;
-        }
-        if (wt.ew[cl.node] > 0) fireEvents(g, cl, c.nodes[cl.node].id, p0, p1, cl.loop);
-    }
-    l.active = new_active;
-    for (c.states) |s| {
-        if (wt.sw[s.node] <= 0) continue;
-        const r = c.ranges[s.node];
-        var best: i32 = -1;
-        var bw: f32 = 0;
-        for (r.leaf0..r.leaf1) |i| {
-            const w = wt.sw[c.clips[i].node];
-            if (w > bw) {
-                bw = w;
-                best = @intCast(i);
-            }
-        }
-        if (best >= 0) l.state_time[s.index] += dphase[@intCast(best)];
-    }
-    l.ticks +%= 1;
-
-    for (c.clips, 0..) |cl, i| g.view.leaf[i] = wt.ew[cl.node];
-    for (c.states) |s| g.view.state[s.index] = wt.ew[s.node];
-    for (c.layers, 0..) |ly, i| g.view.layer[i] = if (i == 0) 1 else wt.ew[ly.node];
 }
 
 const Eval = struct {
@@ -1429,7 +1452,7 @@ const Eval = struct {
             const full = JointMask{ .groups = @splat(@as(kernel.Mask4, @splat(true))) };
             const mask = if (ly.mask == none) &full else &e.b.masks[ly.mask];
             if (ly.additive) {
-                Pose.addMasked(base, base, p, rest, w, mask);
+                Pose.addMasked(base, .{ .base = base, .add = p, .rest = rest, .w = w, .mask = mask });
             } else {
                 Pose.blendMasked(base, base, p, w, mask);
             }
@@ -1440,29 +1463,6 @@ const Eval = struct {
 };
 
 pub const Detail = enum { full, base };
-
-/// The pose of `g` from its last `step`, in scratch poses of `arena`.
-pub fn evaluatePose(g: *const AnimGraph, c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, arena: *pose_mod.PoseArena) Pose {
-    return evaluatePoseDetail(g, c, b, sk, dt, arena, .full);
-}
-
-pub fn evaluatePoseDetail(g: *const AnimGraph, c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, arena: *pose_mod.PoseArena, detail: Detail) Pose {
-    var e: Eval = .{ .c = c, .b = b, .g = g, .sk = sk, .arena = arena, .wt = undefined, .dt = dt, .base_only = detail == .base };
-    computeWeights(c, &g.logic, &e.wt);
-    return e.evalLayers();
-}
-
-/// Evaluates the pose of `g` from its last `step` and writes the palette (`sk.joints` rows).
-pub fn evaluate(g: *const AnimGraph, c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, out: []pose_mod.Rows) void {
-    evaluateDetail(g, c, b, sk, dt, out, .full);
-}
-
-pub fn evaluateDetail(g: *const AnimGraph, c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, out: []pose_mod.Rows, detail: Detail) void {
-    var arena: pose_mod.PoseArena = undefined;
-    arena.reset();
-    const p = evaluatePoseDetail(g, c, b, sk, dt, &arena, detail);
-    sk.palette(p, out[0..sk.joints]);
-}
 
 /// True when two graphs of one compiled asset and binding make the same pose from their last `step`: the
 /// pose is a function of the parameters, the machines and the clips' phases, and of nothing else, so equal values there give equal poses. A graph with a pose source is never the same as

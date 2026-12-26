@@ -1,13 +1,13 @@
 //! Scene tests, all through the public API (`Registry`, `load`, `save`, `instantiate`). Names start
 //! with "scene:" so `zig build test-scene` can run just these.
-const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
 const log = @import("../log.zig");
-const stm = @import("sokol").time;
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
-const ecs = @import("../ecs/ecs.zig");
 const physics2d = @import("../physics2d/physics2d.zig");
 const scene = @import("scene.zig");
+const std = @import("std");
+const stm = @import("sokol").time;
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
@@ -49,6 +49,11 @@ const Kitchen = struct {
         .ratio = .{ .min = 0, .max = 1, .step = 0.01 },
         .art = .{ .asset = .texture },
     };
+
+    fn sceneEql(a: Kitchen, b: Kitchen) bool {
+        return a.flag == b.flag and a.count == b.count and std.mem.eql(u8, a.label, b.label) and
+            a.words.len == b.words.len and a.friends.len == b.friends.len and a.inner.x == b.inner.x;
+    }
 };
 
 /// A field without a default.
@@ -188,7 +193,7 @@ test "scene: a Vec3 and a Quat load from the named form and save as lists" {
     try std.testing.expectApproxEqAbs(@as(f32, 1), k.turn.y, 1e-6);
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".pos3 = .{ 1, 0, 2 }, .turn_deg = .{ 0, 180, 0 }") != null);
+    try std.testing.expect(std.mem.find(u8, saved, ".pos3 = .{ 1, 0, 2 }, .turn_deg = .{ 0, 180, 0 }") != null);
 }
 
 test "scene: load, save, load gives the same world" {
@@ -221,16 +226,11 @@ test "scene: load, save, load gives the same world" {
         _ = id;
         const k1 = w1.get(Kitchen, e1).?;
         const k2 = w2.get(Kitchen, e2).?;
-        try std.testing.expect(scene_eql(k1.*, k2.*));
+        try std.testing.expect((k1.*).sceneEql(k2.*));
     }
     const s2 = try saveToString(&w2, &p2);
     defer alloc.free(s2);
     try std.testing.expectEqualStrings(s1, s2);
-}
-
-fn scene_eql(a: Kitchen, b: Kitchen) bool {
-    return a.flag == b.flag and a.count == b.count and std.mem.eql(u8, a.label, b.label) and
-        a.words.len == b.words.len and a.friends.len == b.friends.len and a.inner.x == b.inner.x;
 }
 
 test "scene: fields missing from a file keep their defaults" {
@@ -261,7 +261,7 @@ fn expectError(text: [:0]const u8, expected_err: anyerror, expected_msg: []const
         o.deinit();
         return error.TestExpectedError;
     } else |err| try std.testing.expectEqual(expected_err, err);
-    if (std.mem.indexOf(u8, diag.message(), expected_msg) == null) {
+    if (std.mem.find(u8, diag.message(), expected_msg) == null) {
         log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
         return error.TestUnexpectedMessage;
     }
@@ -333,8 +333,8 @@ test "scene: references work across entities and ChildOf builds a hierarchy" {
     try std.testing.expect(w.get(physics2d.ChildOf, child).?.parent.eql(parent));
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".Transform2D = .{ .pos = .{ 6, -52 } }") != null);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".ChildOf = .{ .parent = 11 }") != null);
+    try std.testing.expect(std.mem.find(u8, saved, ".Transform2D = .{ .pos = .{ 6, -52 } }") != null);
+    try std.testing.expect(std.mem.find(u8, saved, ".ChildOf = .{ .parent = 11 }") != null);
 }
 
 test "scene: saving a reference to an entity without an id fails" {
@@ -351,13 +351,13 @@ test "scene: saving a reference to an entity without an id fails" {
     defer out.deinit();
     var diag: scene.Diag = .{};
     try std.testing.expectError(error.UnsavedReference, scene.save(&w, &prefabs, &out.writer, .{ .diag = &diag }));
-    try std.testing.expect(std.mem.indexOf(u8, diag.message(), "no scene id") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message(), "no scene id") != null);
     // A dead entity saves as null.
     w.destroy(stray);
     var out2: std.Io.Writer.Allocating = .init(alloc);
     defer out2.deinit();
     try scene.save(&w, &prefabs, &out2.writer, .{});
-    try std.testing.expect(std.mem.indexOf(u8, out2.written(), ".target = null") != null);
+    try std.testing.expect(std.mem.find(u8, out2.written(), ".target = null") != null);
 }
 
 test "scene: prefab values are the baseline and only overrides are saved" {
@@ -425,7 +425,7 @@ test "scene: prefab values are the baseline and only overrides are saved" {
     w.get(Kitchen, one).?.count = 1;
     const edited = try saveToString(&w, &prefabs);
     defer alloc.free(edited);
-    try std.testing.expect(std.mem.indexOf(u8, edited, ".Kitchen = .{ .count = 1 }") != null);
+    try std.testing.expect(std.mem.find(u8, edited, ".Kitchen = .{ .count = 1 }") != null);
 }
 
 test "scene: instantiate makes a runtime entity from a prefab" {
@@ -441,13 +441,13 @@ test "scene: instantiate makes a runtime entity from a prefab" {
     try std.testing.expect(w.has(Wheel, e)); // derived
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, "Kitchen") == null);
+    try std.testing.expect(std.mem.find(u8, saved, "Kitchen") == null);
 
     const e2 = try scene.instantiate(&w, &prefabs, "prefabs/rock.scene", .{ .id = 40, .name = "r" });
     try std.testing.expectEqual(@as(u32, 40), w.get(scene.SceneId, e2).?.id);
     var diag: scene.Diag = .{};
     try std.testing.expectError(error.FileNotFound, scene.instantiate(&w, &prefabs, "nope.zon", .{ .diag = &diag }));
-    try std.testing.expect(std.mem.indexOf(u8, diag.message(), "nope.zon: error: prefab file not found") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message(), "nope.zon: error: prefab file not found") != null);
 }
 
 test "scene: a prefab that is missing or broken is reported with its own file name" {
@@ -459,11 +459,11 @@ test "scene: a prefab that is missing or broken is reported with its own file na
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "s.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/bad.scene\" } } }", .{ .diag = &diag }));
-    try std.testing.expect(std.mem.indexOf(u8, diag.message(), "prefabs/bad.scene:3:3: error: unknown component .Nope") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message(), "prefabs/bad.scene:3:3: error: unknown component .Nope") != null);
     var diag2: scene.Diag = .{};
     try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "s.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/none.scene\" } } }", .{ .diag = &diag2 }));
-    try std.testing.expect(std.mem.indexOf(u8, diag2.message(), "s.zon:1:") != null);
-    try std.testing.expect(std.mem.indexOf(u8, diag2.message(), "prefab \"prefabs/none.scene\" not found") != null);
+    try std.testing.expect(std.mem.find(u8, diag2.message(), "s.zon:1:") != null);
+    try std.testing.expect(std.mem.find(u8, diag2.message(), "prefab \"prefabs/none.scene\" not found") != null);
 }
 
 test "scene: derived components exist after load and are not saved" {
@@ -480,8 +480,8 @@ test "scene: derived components exist after load and are not saved" {
     w.get(Wheel, e).?.turns = 99;
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, "Wheel") == null and std.mem.indexOf(u8, saved, "Axle") == null);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".Car = .{ .speed = 3 }") != null);
+    try std.testing.expect(std.mem.find(u8, saved, "Wheel") == null and std.mem.find(u8, saved, "Axle") == null);
+    try std.testing.expect(std.mem.find(u8, saved, ".Car = .{ .speed = 3 }") != null);
 }
 
 test "scene: the registry describes fields for an inspector" {
@@ -569,7 +569,7 @@ fn loadFails(prefabs: *scene.Prefabs, text: [:0]const u8, expected_msg: []const 
         o.deinit();
         return error.TestExpectedError;
     } else |err| try std.testing.expectEqual(error.InvalidScene, err);
-    if (std.mem.indexOf(u8, diag.message(), expected_msg) == null) {
+    if (std.mem.find(u8, diag.message(), expected_msg) == null) {
         log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
         return error.TestUnexpectedMessage;
     }
@@ -692,8 +692,8 @@ test "scene: a variant chain applies base first and the last layer wins" {
     // The scene saves only what the whole chain does not already say.
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".Kitchen = .{ .ratio = 0.9 }") != null);
-    try std.testing.expect(std.mem.indexOf(u8, saved, "Needs") == null and std.mem.indexOf(u8, saved, "Tag") == null);
+    try std.testing.expect(std.mem.find(u8, saved, ".Kitchen = .{ .ratio = 0.9 }") != null);
+    try std.testing.expect(std.mem.find(u8, saved, "Needs") == null and std.mem.find(u8, saved, "Tag") == null);
     try expectRoundTrip(files.source(), saved);
 }
 
@@ -765,7 +765,7 @@ test "scene: removing a component at the scene and at a variant" {
     reg.entries[reg.find("Car").?].remove(&w, c);
     const edited = try saveToString(&w, &prefabs);
     defer alloc.free(edited);
-    try std.testing.expect(std.mem.indexOf(u8, edited, ".remove = .{ .Car },") != null);
+    try std.testing.expect(std.mem.find(u8, edited, ".remove = .{ .Car },") != null);
 }
 
 test "scene: a component a variant removed can be added again by the scene, from defaults" {
@@ -954,7 +954,7 @@ test "scene: child scene ids survive a reordered prefab, new nodes get fresh ids
         try std.testing.expectEqualStrings("new", w.get(scene.Name, l.find(41).?).?.str);
         const saved = try saveToString(&w, &prefabs);
         defer alloc.free(saved);
-        try std.testing.expect(std.mem.indexOf(u8, saved, ".{ .local = 4, .id = 41 },") != null);
+        try std.testing.expect(std.mem.find(u8, saved, ".{ .local = 4, .id = 41 },") != null);
         try expectRoundTrip(files.source(), saved);
     }
     {
@@ -978,7 +978,7 @@ test "scene: child scene ids survive a reordered prefab, new nodes get fresh ids
         try std.testing.expect(l.find(30) == null);
         const saved = try saveToString(&w, &prefabs);
         defer alloc.free(saved);
-        try std.testing.expect(std.mem.indexOf(u8, saved, "30") == null);
+        try std.testing.expect(std.mem.find(u8, saved, "30") == null);
     }
 }
 
@@ -1086,11 +1086,11 @@ test "scene: instantiate spawns a tree and gives its nodes ids from next_id" {
     try std.testing.expectEqual(@as(u32, 99), w.get(scene.SceneId, r2).?.id);
     var diag: scene.Diag = .{};
     try std.testing.expectError(error.InvalidScene, scene.instantiate(&w, &prefabs, "prefabs/lamp.scene", .{ .id = 5, .diag = &diag }));
-    try std.testing.expect(std.mem.indexOf(u8, diag.message(), "needs InstanceOptions.next_id") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message(), "needs InstanceOptions.next_id") != null);
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".{ .local = 2, .id = 100 },") != null);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".{ .local = 3, .id = 101 },") != null);
+    try std.testing.expect(std.mem.find(u8, saved, ".{ .local = 2, .id = 100 },") != null);
+    try std.testing.expect(std.mem.find(u8, saved, ".{ .local = 3, .id = 101 },") != null);
 }
 
 test "scene: save writes the differences from the whole chain, also for children" {
@@ -1397,7 +1397,7 @@ test "scene: a scene instance deletes children of its prefab with their descenda
 
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, "            .removed_children = .{ .{ 2, 2 }, 3 },\n") != null);
+    try std.testing.expect(std.mem.find(u8, saved, "            .removed_children = .{ .{ 2, 2 }, 3 },\n") != null);
     try expectRoundTrip(files.source(), saved);
 }
 
@@ -1414,8 +1414,8 @@ test "scene: removing a node removes what is nested in it and what hangs on it" 
     try std.testing.expectEqual(@as(usize, 1), w.entityCount());
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".removed_children = .{ 2 },") != null);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".children") == null);
+    try std.testing.expect(std.mem.find(u8, saved, ".removed_children = .{ 2 },") != null);
+    try std.testing.expect(std.mem.find(u8, saved, ".children") == null);
 }
 
 test "scene: destroying a prefab child in the world saves as removed_children" {
@@ -1688,7 +1688,7 @@ test "scene: applyToPrefab folds what an instance changed into its prefab file" 
     // Nothing of it is an override any more.
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".Kitchen") == null);
+    try std.testing.expect(std.mem.find(u8, saved, ".Kitchen") == null);
 }
 
 test "scene: applyToPrefab on a tree prefab writes local ids for references and refuses outside ones" {
@@ -1708,8 +1708,8 @@ test "scene: applyToPrefab on a tree prefab writes local ids for references and 
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.applyToPrefab(&w, &prefabs, l.find(1).?, &out.writer, .{});
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".Kitchen = .{ .count = 2, .label = \"bulb\", .target = 3 },") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".Transform2D = .{ .pos = .{ 4, 5 } },") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), ".Kitchen = .{ .count = 2, .label = \"bulb\", .target = 3 },") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), ".Transform2D = .{ .pos = .{ 4, 5 } },") != null);
 
     // A reference outside the instance has no local id.
     const outside = w.spawn(.{Tag{}});
@@ -1860,8 +1860,8 @@ test "scene: a scene file used as a prefab saves back with its ids, and removed_
     defer out.deinit();
     try scene.savePrefab(&prefabs, "scenes/inner.scene", &out.writer, .{});
     // In prefab form the nodes are keyed by .local; the removed child is still listed.
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".local = 2,") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".removed_children = .{ 3 },") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), ".local = 2,") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), ".removed_children = .{ 3 },") != null);
     const kind = scene.fileKind(alloc, inner_scene);
     try std.testing.expect(kind == .scene);
     try std.testing.expect(scene.fileKind(alloc, ".{ .version = 1, .components = .{} }") == .prefab);
@@ -1895,7 +1895,7 @@ test "scene: applyToPrefab refuses a prefab file that changed on disk after it w
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.applyToPrefab(&w, &prefabs, root, &out.writer, .{});
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".count = 6") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), ".count = 6") != null);
     try std.testing.expect(!prefabs.isStale("prefabs/live.scene"));
 
     live.text = ".{ .version = 1, .components = .{ .Kitchen = .{ .count = 4 }, .Tag = .{} } }";
@@ -1904,7 +1904,7 @@ test "scene: applyToPrefab refuses a prefab file that changed on disk after it w
     var out2: std.Io.Writer.Allocating = .init(alloc);
     defer out2.deinit();
     try std.testing.expectError(error.StalePrefab, scene.applyToPrefab(&w, &prefabs, root, &out2.writer, .{ .diag = &diag }));
-    try std.testing.expect(std.mem.indexOf(u8, diag.message(), "changed on disk") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message(), "changed on disk") != null);
     try std.testing.expectEqual(@as(usize, 0), out2.written().len);
 }
 
@@ -1980,12 +1980,12 @@ test "scene: Scenes loads scenes beside each other, unloads one, and changes to 
     // A scene that does not load changes nothing.
     var broken: scene.Diag = .{};
     try std.testing.expectError(error.InvalidScene, scenes.change("scenes/broken.scene", .{ .diag = &broken }));
-    try std.testing.expect(std.mem.indexOf(u8, broken.message(), "unknown component .Nope") != null);
+    try std.testing.expect(std.mem.find(u8, broken.message(), "unknown component .Nope") != null);
     try std.testing.expectEqual(@as(usize, 1), scenes.count());
     try std.testing.expect(w.isAlive(b.find(1).?));
     var missing: scene.Diag = .{};
     try std.testing.expectError(error.FileNotFound, scenes.change("scenes/missing.scene", .{ .diag = &missing }));
-    try std.testing.expect(std.mem.indexOf(u8, missing.message(), "scene file not found") != null);
+    try std.testing.expect(std.mem.find(u8, missing.message(), "scene file not found") != null);
     try std.testing.expectEqual(@as(usize, 1), w.entityCount());
 
     // Change: the new scene is in, every other one is out.

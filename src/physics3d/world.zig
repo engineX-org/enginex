@@ -1,15 +1,16 @@
 //! `Physics3D`: the resource that owns the Jolt physics system, its jobs, the body table and the
 //! event bookkeeping, plus the queries on it.
-const std = @import("std");
-const log = @import("../log.zig");
+const cfg = @import("../ecs/config.zig");
+const components = @import("components.zig");
+const fileio = @import("../fileio.zig");
 const jc = @import("joltc");
 const jobs = @import("../ecs/jobs.zig");
-const cfg = @import("../ecs/config.zig");
-const prof = @import("../ecs/prof.zig");
-const layers = @import("../physics2d/layers.zig");
-const components = @import("components.zig");
-const pose = @import("pose.zig");
 const jobsys = @import("jobsys.zig");
+const layers = @import("../physics2d/layers.zig");
+const log = @import("../log.zig");
+const pose = @import("pose.zig");
+const prof = @import("../ecs/prof.zig");
+const std = @import("std");
 
 const Vec3 = pose.Vec3;
 const Quat = pose.Quat;
@@ -18,7 +19,7 @@ const Shape = components.Shape;
 const MeshId = components.MeshId;
 const Body3D = components.Body3D;
 pub const LayerMask = layers.LayerMask;
-const gpa = std.heap.c_allocator;
+const gpa = fileio.uncounted;
 
 /// Jolt object layers are `layer << 2 | trigger << 1 | moving`: the game's layer plus whether the
 /// body is a trigger and whether it can move. Static bodies of any layer share one broad phase layer,
@@ -762,15 +763,15 @@ pub const Physics3D = struct {
     /// Sweeps `shape` placed at `pos` and `rot` along `motion` and returns the first thing it hits.
     /// `Hit.fraction` is the fraction of `motion` travelled. A shape that starts inside something
     /// reports fraction 0.
-    pub fn shapeCast(p: *Physics3D, shape: Shape, pos: Vec3, rot: Quat, motion: Vec3, mask: LayerMask, opt: QueryOptions) ?Hit {
-        const qs = p.queryShape(shape) orelse return null;
+    pub fn shapeCast(p: *Physics3D, o: struct { shape: Shape, pos: Vec3, rot: Quat, motion: Vec3, mask: LayerMask, ignore: ?Entity = null }) ?Hit {
+        const qs = p.queryShape(o.shape) orelse return null;
         defer qs.release();
-        const f = p.setQuery(mask, opt);
+        const f = p.setQuery(o.mask, .{ .ignore = o.ignore });
         var m: jc.JPH_RMat4 = undefined;
-        const pv = v3(pos);
-        const rv = q4(rot);
+        const pv = v3(o.pos);
+        const rv = q4(o.rot);
         jc.JPH_Mat4_RotationTranslation(&m, &rv, &pv);
-        const dir = v3(motion);
+        const dir = v3(o.motion);
         var settings: jc.JPH_ShapeCastSettings = undefined;
         jc.JPH_ShapeCastSettings_Init(&settings);
         var base = jc.JPH_RVec3{ .x = 0, .y = 0, .z = 0 };
@@ -805,21 +806,21 @@ pub const Physics3D = struct {
 
     /// Fills `out` with the entities whose colliders overlap `shape` placed at `pos` and `rot`, in
     /// order of entity bits, and returns how many. Stops when `out` is full.
-    pub fn overlap(p: *Physics3D, shape: Shape, pos: Vec3, rot: Quat, mask: LayerMask, opt: QueryOptions, out: []Entity) usize {
-        const qs = p.queryShape(shape) orelse return 0;
+    pub fn overlap(p: *Physics3D, o: struct { shape: Shape, pos: Vec3, rot: Quat, mask: LayerMask, ignore: ?Entity = null, out: []Entity }) usize {
+        const qs = p.queryShape(o.shape) orelse return 0;
         defer qs.release();
-        const f = p.setQuery(mask, opt);
+        const f = p.setQuery(o.mask, .{ .ignore = o.ignore });
         var m: jc.JPH_RMat4 = undefined;
-        const pv = v3(pos);
-        const rv = q4(rot);
+        const pv = v3(o.pos);
+        const rv = q4(o.rot);
         jc.JPH_Mat4_RotationTranslation(&m, &rv, &pv);
         const sc = v3(.one);
         var settings: jc.JPH_CollideShapeSettings = undefined;
         jc.JPH_CollideShapeSettings_Init(&settings);
         var base = jc.JPH_RVec3{ .x = 0, .y = 0, .z = 0 };
-        var ctx: OverlapCtx = .{ .p = p, .out = out };
+        var ctx: OverlapCtx = .{ .p = p, .out = o.out };
         _ = jc.JPH_NarrowPhaseQuery_CollideShape(p.narrow, qs.shape, &sc, &m, &settings, &base, @ptrCast(&overlapCb), &ctx, null, f.of, f.bf, null);
-        std.mem.sort(Entity, out[0..ctx.n], {}, entityLess);
+        std.mem.sort(Entity, o.out[0..ctx.n], {}, entityLess);
         return ctx.n;
     }
 };
@@ -909,8 +910,10 @@ fn charPersisted(_: ?*anyopaque, _: ?*const jc.JPH_CharacterVirtual, _: [*c]cons
 
 fn charVsCharRemoved(_: ?*anyopaque, _: ?*const jc.JPH_CharacterVirtual, _: u32, _: u32) callconv(.c) void {}
 
+// zlinter-disable-next-line max_positional_args - a C callback has the parameters of its C signature
 fn charSolve(_: ?*anyopaque, _: ?*const jc.JPH_CharacterVirtual, _: u32, _: u32, _: [*c]const jc.JPH_RVec3, _: [*c]const jc.JPH_Vec3, _: [*c]const jc.JPH_Vec3, _: ?*const jc.JPH_PhysicsMaterial, _: [*c]const jc.JPH_Vec3, _: [*c]jc.JPH_Vec3) callconv(.c) void {}
 
+// zlinter-disable-next-line max_positional_args - a C callback has the parameters of its C signature
 fn charVsCharSolve(_: ?*anyopaque, _: ?*const jc.JPH_CharacterVirtual, _: ?*const jc.JPH_CharacterVirtual, _: u32, _: [*c]const jc.JPH_RVec3, _: [*c]const jc.JPH_Vec3, _: [*c]const jc.JPH_Vec3, _: ?*const jc.JPH_PhysicsMaterial, _: [*c]const jc.JPH_Vec3, _: [*c]jc.JPH_Vec3) callconv(.c) void {}
 
 const char_procs: jc.JPH_CharacterContactListener_Procs = .{

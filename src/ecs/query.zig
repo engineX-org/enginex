@@ -7,26 +7,26 @@
 //! A query is a view of a world plus a cache the world owns. In a system it arrives as a
 //! parameter; elsewhere `world.query(.{ ... })` returns it. A query caches the archetypes that match, with the column offset of every data term, and only
 //! looks at archetypes created since its last use. Iteration never hashes and never allocates.
-const std = @import("std");
-const cfg = @import("config.zig");
-const reg = @import("registry.zig");
-const prof = @import("prof.zig");
 const arch_mod = @import("archetype.zig");
-const World = @import("world.zig").World;
+const cfg = @import("config.zig");
 const Commands = @import("commands.zig").Commands;
+const prof = @import("prof.zig");
+const reg = @import("registry.zig");
+const std = @import("std");
+const World = @import("world.zig").World;
 
 const Entity = cfg.Entity;
 const Mask = cfg.Mask;
 const ChunkRef = arch_mod.ChunkRef;
 
-pub fn With(comptime T: type) type {
+pub fn With(T: type) type {
     return struct {
         pub const ecs_filter = .with;
         pub const Type = T;
     };
 }
 
-pub fn Without(comptime T: type) type {
+pub fn Without(T: type) type {
     return struct {
         pub const ecs_filter = .without;
         pub const Type = T;
@@ -36,17 +36,17 @@ pub fn Without(comptime T: type) type {
 const Kind = enum { write, read, opt_write, opt_read, with, without };
 const Term = struct { T: type, kind: Kind };
 
-fn isContainer(comptime T: type) bool {
+fn isContainer(T: type) bool {
     return switch (@typeInfo(T)) {
         .@"struct", .@"union", .@"enum", .@"opaque" => true,
         else => false,
     };
 }
 
-fn parseTerm(comptime t: type) Term {
-    switch (@typeInfo(t)) {
+fn parseTerm(T: type) Term {
+    switch (@typeInfo(T)) {
         .pointer => |p| {
-            if (p.size != .one) @compileError("query term must be a single-item pointer: " ++ @typeName(t));
+            if (p.size != .one) @compileError("query term must be a single-item pointer: " ++ @typeName(T));
             return .{ .T = p.child, .kind = if (p.attrs.@"const") .read else .write };
         },
         .optional => |o| switch (@typeInfo(o.child)) {
@@ -55,10 +55,10 @@ fn parseTerm(comptime t: type) Term {
         },
         else => {},
     }
-    if (comptime isContainer(t) and @hasDecl(t, "ecs_filter")) {
-        return .{ .T = t.Type, .kind = if (t.ecs_filter == .with) .with else .without };
+    if (comptime isContainer(T) and @hasDecl(T, "ecs_filter")) {
+        return .{ .T = T.Type, .kind = if (T.ecs_filter == .with) .with else .without };
     }
-    return .{ .T = t, .kind = .read };
+    return .{ .T = T, .kind = .read };
 }
 
 fn isData(k: Kind) bool {
@@ -195,14 +195,14 @@ pub fn Query(comptime terms: anytype) type {
 
         // ------------------------------------------------------------------ chunk views
 
-        fn termIndex(comptime T: type) usize {
+        fn termIndex(T: type) usize {
             inline for (data, 0..) |t, k| {
                 if (t.T == T) return k;
             }
             @compileError(@typeName(T) ++ " is not a data term of this query");
         }
 
-        fn SliceOf(comptime T: type) type {
+        fn SliceOf(T: type) type {
             const t = data[termIndex(T)];
             return if (comptime isWriteKind(t.kind)) []T else []const T;
         }
@@ -226,7 +226,7 @@ pub fn Query(comptime terms: anytype) type {
 
             /// The column of `T` in this chunk: `[]T` for write terms, `[]const T` for read terms,
             /// empty for an optional term the archetype lacks.
-            pub inline fn slice(self: Chunk, comptime T: type) SliceOf(T) {
+            pub inline fn slice(self: Chunk, T: type) SliceOf(T) {
                 const k = comptime termIndex(T);
                 const Out = SliceOf(T);
                 const off = self.offs[k];
@@ -278,7 +278,7 @@ pub fn Query(comptime terms: anytype) type {
         const ParamKind = enum { ctx, entity, cmd, term };
         const Param = struct { kind: ParamKind, term: usize = 0, by_ptr: bool = false };
 
-        fn plan(comptime F: type, comptime with_ctx: bool) []const Param {
+        fn plan(F: type, comptime with_ctx: bool) []const Param {
             const info = @typeInfo(F).@"fn";
             comptime var out: [info.param_types.len]Param = undefined;
             comptime var next_term: usize = 0;
@@ -346,6 +346,7 @@ pub fn Query(comptime terms: anytype) type {
         }
 
         /// Runs `f` for rows `lo..hi` of one chunk. Always inlined into the loop.
+        // zlinter-disable-next-line max_positional_args - the comptime function and parameter list cannot move into an options struct
         inline fn runChunk(comptime f: anytype, comptime pl: []const Param, ctx: anytype, ch: ChunkRef, lo: u32, hi: u32, m: *const Match, flat: u32, cmd: ?*Commands) void {
             const ColsT = comptime blk: {
                 var tys: [n_data]type = undefined;
@@ -420,7 +421,7 @@ pub fn Query(comptime terms: anytype) type {
             }
         }
 
-        fn JobCtx(comptime C: type) type {
+        fn JobCtx(C: type) type {
             return struct {
                 q: Self,
                 w: *World,
@@ -548,19 +549,19 @@ pub fn Lookup(comptime terms: anytype) type {
             }
         }
 
-        fn kindOf(comptime T: type) Kind {
+        fn kindOf(T: type) Kind {
             inline for (parsed) |t| {
                 if (t.T == T) return t.kind;
             }
             @compileError(@typeName(T) ++ " is not a term of this Lookup");
         }
 
-        pub inline fn get(self: Self, comptime T: type, e: Entity) if (kindOf(T) == .write) ?*T else ?*const T {
+        pub inline fn get(self: Self, T: type, e: Entity) if (kindOf(T) == .write) ?*T else ?*const T {
             return self.world.get(T, e);
         }
 
         /// Presence only. Entities change archetype at sync points, never while systems run.
-        pub fn has(self: Self, comptime T: type, e: Entity) bool {
+        pub fn has(self: Self, T: type, e: Entity) bool {
             return self.world.has(T, e);
         }
 

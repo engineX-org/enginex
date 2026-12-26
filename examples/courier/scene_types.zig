@@ -4,9 +4,9 @@
 //! Scene, prefab and style files are read from `examples/courier/` on disk in Debug builds (edit, restart, no
 //! rebuild) and fall back to the copies compiled into the binary; other builds use only the
 //! embedded copies, like render.zon.
-const std = @import("std");
 const builtin = @import("builtin");
 const e = @import("enginex");
+const std = @import("std");
 const scene = e.scene;
 const comps = @import("components.zig");
 const enemy = @import("enemy.zig");

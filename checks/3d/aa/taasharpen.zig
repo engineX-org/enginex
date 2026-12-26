@@ -11,8 +11,8 @@
 //!   what one level of the 8 bit shot hides).
 //! - Overflow: no pixel is at the top of the 8 bit range, where the mapping back has no value.
 //! - Sharpen: the bound is not met by turning the sharpening off. Some rim pixel is above the unsharpened maximum.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

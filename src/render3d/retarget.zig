@@ -1,19 +1,20 @@
 //! Bone maps of models (`human.glb` has `human.bonemap`) and the rigs that retargeting reads. `mappingOf` is the API
 //! for an editor: the joints, the map in use, the guess and the issues; `save` writes the file.
-const std = @import("std");
 const fileio = @import("../fileio.zig");
 const hum = @import("../anim/humanoid.zig");
-const rt = @import("../anim/retarget.zig");
-const pose_mod = @import("../anim/pose.zig");
+const log = @import("../log.zig");
 const model_mod = @import("model.zig");
+const pose_mod = @import("../anim/pose.zig");
+const rt = @import("../anim/retarget.zig");
+const std = @import("std");
 
 pub const Model = model_mod.Model;
 pub const File = hum.File;
 pub const Role = hum.Role;
 
 pub fn pathOf(buf: []u8, asset_path: []const u8) []const u8 {
-    const stem = if (std.mem.lastIndexOfScalar(u8, asset_path, '.')) |i| (if (std.mem.indexOfScalar(u8, asset_path[i..], '/') == null) asset_path[0..i] else asset_path) else asset_path;
-    return std.fmt.bufPrint(buf, "{s}.bonemap", .{stem}) catch asset_path;
+    const stem = if (std.mem.findScalarLast(u8, asset_path, '.')) |i| (if (std.mem.findScalar(u8, asset_path[i..], '/') == null) asset_path[0..i] else asset_path) else asset_path;
+    return std.mem.print(buf, "{s}.bonemap", .{stem}) catch asset_path;
 }
 
 pub const Loaded = struct {
@@ -95,7 +96,7 @@ pub fn mappingOf(a: std.mem.Allocator, md: *const Model) ?Mapping {
     const loaded = load(a, md.path);
     var cur = hum.resolve(names, sk.parent, loaded.file);
     if (cur.n_issues < hum.max_issues) {
-        if (rigOfModel(a, md)) |rig| sideIssues(&rig, &cur) else |_| {}
+        if (rigOfModel(a, md)) |rig| sideIssues(&rig, &cur) else |err| log.warn("retarget: cannot read the rig of {s}: {s}", .{ md.path, @errorName(err) });
     }
     return .{
         .names = names,

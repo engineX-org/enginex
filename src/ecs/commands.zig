@@ -5,12 +5,13 @@
 //!
 //! The buffers use the C allocator: workers grow them, and the engine's counting allocator is not
 //! thread-safe. Capacity is kept across frames, so steady state does not allocate.
-const std = @import("std");
 const cfg = @import("config.zig");
+const fileio = @import("../fileio.zig");
+const std = @import("std");
 const World = @import("world.zig").World;
 
 const Entity = cfg.Entity;
-const gpa = std.heap.c_allocator;
+const gpa = fileio.uncounted;
 
 pub const ApplyFn = *const fn (*World, *anyopaque) void;
 
@@ -52,7 +53,8 @@ pub const CmdBuf = struct {
         b.bytes = mem;
     }
 
-    pub fn record(b: *CmdBuf, sys: u32, job: u32, comptime P: type, apply: ApplyFn, value: P) void {
+    // zlinter-disable-next-line max_positional_args - the type parameter cannot move into an options struct
+    pub fn record(b: *CmdBuf, sys: u32, job: u32, P: type, apply: ApplyFn, value: P) void {
         comptime if (@alignOf(P) > 16) @compileError("command payload is over-aligned");
         if (!b.open or b.cur_sys != sys or b.cur_job != job) {
             b.segs.append(gpa, .{ .sys = sys, .job = job, .start = b.len }) catch @panic("ecs: out of memory (command buffer)");
@@ -116,7 +118,7 @@ pub const Commands = struct {
         self.buf.record(self.sys, self.job, P, Thunk.run, .{ .e = e, .c = comp });
     }
 
-    pub fn remove(self: *Commands, e: Entity, comptime T: type) void {
+    pub fn remove(self: *Commands, e: Entity, T: type) void {
         const Thunk = struct {
             fn run(w: *World, p: *anyopaque) void {
                 const ent: *Entity = @ptrCast(@alignCast(p));

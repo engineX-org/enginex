@@ -1,20 +1,20 @@
 //! What Courier hands the scene editor (`zig build run -- --editor`): its world and scene, how to
 //! rebuild itself from scene text, what an edit has to refresh, and the outlines of its objects.
 //! `Game` exposes these as the `editor*` methods the engine's `Host.from` looks for.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const editor = e.editor;
 const m = e.math;
 const ecs = e.ecs;
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const v2 = m.v2;
-const Game = @import("game.zig").Game;
-const scene_load = @import("scene_load.zig");
 const comps = @import("components.zig");
-const level = @import("level.zig");
-const terrain = @import("terrain.zig");
 const Enemy = @import("enemy.zig").Enemy;
+const Game = @import("game.zig").Game;
+const level = @import("level.zig");
+const scene_load = @import("scene_load.zig");
+const terrain = @import("terrain.zig");
 
 pub fn world(g: *Game) *ecs.World {
     return &g.world;

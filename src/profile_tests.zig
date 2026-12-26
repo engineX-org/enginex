@@ -1,11 +1,11 @@
 //! The project profile through the places that read it: Add component, render graph files and materials.
-const std = @import("std");
-const profile = @import("profile.zig");
-const scene = @import("scene/scene.zig");
-const tr = @import("transform.zig");
-const schema = @import("rendergraph/schema.zig");
 const effects = @import("rendergraph/effects.zig");
 const material = @import("material/material.zig");
+const profile = @import("profile.zig");
+const scene = @import("scene/scene.zig");
+const schema = @import("rendergraph/schema.zig");
+const std = @import("std");
+const tr = @import("transform.zig");
 
 const gpa = std.testing.allocator;
 
@@ -59,7 +59,7 @@ const scene3d_graph =
 test "profile: a 2D project refuses a scene3d pass and names the pass and the file" {
     var refused = schema.Diag{};
     try std.testing.expectError(error.InvalidGraph, schema.parseFor(gpa, "render.zon", scene3d_graph, false, &refused));
-    try std.testing.expect(std.mem.indexOf(u8, refused.message(), "render.zon: pass 'sun' is a scene3d pass") != null);
+    try std.testing.expect(std.mem.find(u8, refused.message(), "render.zon: pass 'sun' is a scene3d pass") != null);
     var accepted = schema.Diag{};
     var parsed = try schema.parseFor(gpa, "render.zon", scene3d_graph, true, &accepted);
     parsed.deinit();
@@ -73,7 +73,7 @@ test "profile: the loader of this build applies its own profile to a graph file"
         parsed.deinit();
     } else {
         try std.testing.expectError(error.InvalidGraph, result);
-        try std.testing.expect(std.mem.indexOf(u8, d.message(), "hero.zon: pass 'sun'") != null);
+        try std.testing.expect(std.mem.find(u8, d.message(), "hero.zon: pass 'sun'") != null);
     }
 }
 
@@ -88,5 +88,5 @@ test "profile: a 2D build refuses a mesh material layout and names the layout" {
     var reg = effects.Registry.withBuiltins();
     var d = schema.Diag{};
     try std.testing.expectError(error.InvalidMaterial, material.load(gpa, "m.material", ".{ .shader = \"post\", .layout = .static_mesh }", &reg, &d));
-    try std.testing.expect(std.mem.indexOf(u8, d.message(), "layout .static_mesh is a 3D layout") != null);
+    try std.testing.expect(std.mem.find(u8, d.message(), "layout .static_mesh is a 3D layout") != null);
 }

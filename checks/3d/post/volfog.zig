@@ -16,8 +16,8 @@
 //!   it a frame holds less noise and the wall's shadowed air stays at its level, steady.
 //! - Cuts: after a change of the fog, the next frame still shows most of the old fog (the history), unless
 //!   the camera cut or the game reset the history.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -304,7 +304,7 @@ fn envOf(world: *ecs.World) ?*render3d.Environment {
 /// `volumetric` and `analytic` switch the two kinds of fog, `density` is the volumetric one's.
 fn setEnv(world: *ecs.World, volumetric: bool, analytic: bool, density: f32) void {
     const env = envOf(world) orelse return;
-    if (gfx.stageEnabled(.volumetric_fog) != volumetric) gfx.setStage(.volumetric_fog, volumetric) catch {};
+    if (gfx.stageEnabled(.volumetric_fog) != volumetric) gfx.setStage(.volumetric_fog, volumetric) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
     env.fog = analytic;
     env.volumetric_fog_density = density;
 }

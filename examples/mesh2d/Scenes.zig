@@ -2,8 +2,8 @@
 //! rectangle, as trimmed meshes and as `Mesh2D` components, unlit and lit, plus a few of Courier's
 //! art files and a stack of layers for the fill bench. World units are logical pixels, the camera
 //! looks at the origin and everything stays within +-800 x +-450.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const gfx = e.gfx;
 const l2d = e.lights2d;
@@ -19,14 +19,10 @@ const alloc = e.fileio.alloc;
 
 pub const Scene = enum { quad, rect, trim, comp, lit_quad, lit_rect, lit_trim, lit_comp, real_quad, real_trim, odd_quad, odd_trim, odd_grid, bench, smaa, aa_add };
 
-/// How a sprite is drawn.
 pub const Mode = enum { quad, rect, trim, comp, grid };
 
 pub const test_w = 128;
 pub const test_h = 96;
-/// Scales whose texel positions at pixel centres are whole multiples of 1/6, so a linear sampler's
-/// weights do not change when interpolation differs in the last bits; the `odd` scenes use scales
-/// that are not.
 pub const scales = [3]f32{ 1, 2, 1.5 };
 pub const odd_scales = [3]f32{ 1.37, 1.13, 1.71 };
 pub const names = [4][]const u8{ "blob", "ring", "islands", "thin" };
@@ -39,10 +35,8 @@ pub const Img = struct {
     tex: gfx.Texture,
     normal: gfx.Texture,
     rect: mesh2d.Mesh,
-    /// The rectangle in 8 x 6 cells: the same area as the quad with other triangles.
     grid: mesh2d.Mesh,
     trimmed: mesh2d.Mesh,
-    /// The name the textures are registered under, for components.
     art: []const u8,
     art_normal: []const u8,
 };
@@ -65,7 +59,6 @@ pub const real_paths = [_][:0]const u8{
     "examples/courier/assets/art/fg/stalactites.png",
 };
 
-/// Light of the lit scenes.
 pub const light_pos = v2(0, -120);
 pub const ambient: f32 = 0.25;
 
@@ -93,7 +86,6 @@ fn distTo(kind: usize, x: f32, y: f32) f32 {
             return best;
         },
         else => {
-            // A diagonal line, 3 texels wide.
             const ax: f32 = 10;
             const ay: f32 = 10;
             const bx: f32 = 118;
@@ -124,7 +116,6 @@ fn makeTest(kind: usize) !Img {
                 @intFromFloat(@min(255, 230 - 150 * fx / test_w)),
                 a,
             };
-            // A normal that turns smoothly over the image.
             const nx = @cos(fx * 0.11);
             const ny = @sin(fy * 0.13);
             const nz: f32 = 0.9;
@@ -161,8 +152,8 @@ fn enc(v: f32) u8 {
 
 fn finish(name: []const u8, w: u32, h: u32, px: []u8, npx: []u8) !Img {
     var buf: [128]u8 = undefined;
-    const art = try alloc.dupe(u8, try std.fmt.bufPrint(&buf, "mesh2d/{s}.png", .{name}));
-    const art_n = try alloc.dupe(u8, try std.fmt.bufPrint(&buf, "mesh2d/{s}_n.png", .{name}));
+    const art = try alloc.dupe(u8, try std.mem.print(&buf, "mesh2d/{s}.png", .{name}));
+    const art_n = try alloc.dupe(u8, try std.mem.print(&buf, "mesh2d/{s}_n.png", .{name}));
     const img: Img = .{
         .name = name,
         .w = w,
@@ -182,7 +173,6 @@ fn finish(name: []const u8, w: u32, h: u32, px: []u8, npx: []u8) !Img {
     return img;
 }
 
-/// A file of Courier's art, with the normal map of a dome over its alpha (a lit scene needs one).
 fn loadReal(path: [:0]const u8) !?Img {
     const rgba = gfx.readImageFile(path) orelse return null;
     const npx = try alloc.alloc(u8, rgba.w * rgba.h * 4);
@@ -195,7 +185,7 @@ fn loadReal(path: [:0]const u8) !?Img {
         const l = @sqrt(nx * nx + ny * ny + 0.81);
         npx[o..][0..4].* = .{ enc(nx / l), enc(ny / l), enc(0.9 / l), rgba.px[o + 3] };
     };
-    const base = std.fs.path.basename(path);
+    const base = std.Io.Dir.path.basename(path);
     return try finish(try alloc.dupe(u8, base[0 .. base.len - 4]), @intCast(rgba.w), @intCast(rgba.h), rgba.px, npx);
 }
 
@@ -223,7 +213,7 @@ pub fn deinit(sc: *Scenes) void {
 }
 
 fn setAmbient(a: f32) void {
-    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch {};
+    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
 }
 
 fn spawnComp(sc: *Scenes, img: *const Img, pos: Vec2, scale: f32) void {
@@ -246,8 +236,6 @@ pub fn testCells(sc: *const Scenes, out: *[12]Cell, odd: bool) []const Cell {
     return out[0..12];
 }
 
-/// The real art one texel per pixel (the plates run past the view), the plates one above the other and
-/// the rest on top of them.
 pub fn realCells(sc: *const Scenes, out: *[8]Cell) []const Cell {
     var n: usize = 0;
     var y: f32 = -450;
@@ -272,13 +260,13 @@ fn drawCell(w: *gfx.Canvas, n: ?*gfx.Canvas, c: Cell, mode: Mode, lit: bool) voi
     if (lit) {
         const cd: l2d.CanvasTexture = .{ .diffuse = &img.tex, .normal = &img.normal };
         switch (mode) {
-            .quad => l2d.drawSprite(w, n.?, null, cd, r, .white, 0),
-            .rect => l2d.drawMesh(w, n.?, null, cd, .clamp, img.rect.vertices, img.rect.indices, 0),
-            .trim => l2d.drawMesh(w, n.?, null, cd, .clamp, img.trimmed.vertices, img.trimmed.indices, 0),
+            .quad => l2d.drawSprite(.{ .world = w, .normals = n.?, .speculars = null, .tex = cd, .r = r, .tint = .white, .light_layers = 0 }),
+            .rect => l2d.drawMesh(.{ .world = w, .normals = n.?, .speculars = null, .tex = cd, .wrap = .clamp, .verts = img.rect.vertices, .indices = img.rect.indices, .light_layers = 0 }),
+            .trim => l2d.drawMesh(.{ .world = w, .normals = n.?, .speculars = null, .tex = cd, .wrap = .clamp, .verts = img.trimmed.vertices, .indices = img.trimmed.indices, .light_layers = 0 }),
             .comp, .grid => {},
         }
     } else switch (mode) {
-        .quad => w.texRect(&img.tex, r, false, .white, false),
+        .quad => w.texRect(.{ .tex = &img.tex, .r = r, .tile = false, .col = .white, .flip_h = false }),
         .rect => w.mesh(&img.tex, .clamp, img.rect.vertices, img.rect.indices),
         .trim => w.mesh(&img.tex, .clamp, img.trimmed.vertices, img.trimmed.indices),
         .grid => w.mesh(&img.tex, .clamp, img.grid.vertices, img.grid.indices),
@@ -294,7 +282,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
     sc.current = s;
     const lit = switch (s) {
         .lit_quad, .lit_rect, .lit_trim, .lit_comp => true,
-        else => false,
+        .quad, .rect, .trim, .comp, .real_quad, .real_trim, .odd_quad, .odd_trim, .odd_grid, .bench, .smaa, .aa_add => false,
     };
     setAmbient(if (lit) ambient else 1);
     if (s == .comp or s == .lit_comp) {
@@ -314,7 +302,6 @@ fn scenePlaces(s: Scene) ?Mode {
     };
 }
 
-/// Records the frame.
 pub fn record(sc: *Scenes, alpha: f32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
@@ -324,7 +311,7 @@ pub fn record(sc: *Scenes, alpha: f32) void {
     const mode = scenePlaces(sc.current).?;
     const lit = switch (sc.current) {
         .lit_quad, .lit_rect, .lit_trim, .lit_comp => true,
-        else => false,
+        .quad, .rect, .trim, .comp, .real_quad, .real_trim, .odd_quad, .odd_trim, .odd_grid, .bench, .smaa, .aa_add => false,
     };
     w.lit = lit;
     w.light_layers = 0;
@@ -348,7 +335,7 @@ pub fn record(sc: *Scenes, alpha: f32) void {
             .radius = 1100,
             .kind = .point,
             .height = 120,
-        }) catch {};
+        }) catch @panic("oom");
     }
 }
 
@@ -366,9 +353,6 @@ fn recordSmaa(w: *gfx.Canvas) void {
     w.xf = .{};
 }
 
-/// The overdraw bench: `bench_layers` copies of one big image, each a little to the side, so every
-/// pixel of the view is covered many times. A quad shades the whole rectangle, a trimmed mesh only
-/// what is near an opaque texel.
 fn recordBench(sc: *const Scenes, w: *gfx.Canvas) void {
     const img = &(sc.bench_img orelse return);
     const k: f32 = gfx.view_h / @as(f32, @floatFromInt(img.h));
@@ -381,7 +365,7 @@ fn recordBench(sc: *const Scenes, w: *gfx.Canvas) void {
         const tint = Color.rgb(1, 1, 1).withAlpha(0.9);
         w.modulate = tint;
         switch (sc.bench_mode) {
-            .quad, .comp, .grid => w.texRect(&img.tex, Rect.r(0, 0, @floatFromInt(img.w), @floatFromInt(img.h)), false, .white, false),
+            .quad, .comp, .grid => w.texRect(.{ .tex = &img.tex, .r = Rect.r(0, 0, @floatFromInt(img.w), @floatFromInt(img.h)), .tile = false, .col = .white, .flip_h = false }),
             .rect => w.mesh(&img.tex, .clamp, img.rect.vertices, img.rect.indices),
             .trim => w.mesh(&img.tex, .clamp, img.trimmed.vertices, img.trimmed.indices),
         }

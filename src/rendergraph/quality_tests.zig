@@ -1,16 +1,16 @@
 //! Tests of the antialiasing and upscaling settings through `quality.zig`: every mode on the graph of the
 //! hero3d example and on the graph of the `enginex init --3d` template, after "Add to graph". Graph files
 //! are read from the repository (the tests run from its root). No GPU.
-const std = @import("std");
-const log = @import("../log.zig");
-const m = @import("../math.zig");
-const profile = @import("../profile.zig");
-const schema = @import("schema.zig");
-const plan_mod = @import("plan.zig");
 const fx = @import("effects.zig");
 const host_mod = @import("host.zig");
-const writer_mod = @import("writer.zig");
+const log = @import("../log.zig");
+const m = @import("../math.zig");
+const plan_mod = @import("plan.zig");
+const profile = @import("../profile.zig");
 const q = @import("quality.zig");
+const schema = @import("schema.zig");
+const std = @import("std");
+const writer_mod = @import("writer.zig");
 
 const gpa = std.testing.allocator;
 const one_output = [_]m.Rect{m.Rect.r(0, 0, 1, 1)};
@@ -243,7 +243,7 @@ test "rendergraph: quality: a mode the graph lacks is refused with a reason and 
     defer gpa.free(before);
     const gen = h.generation;
 
-    try std.testing.expect(std.mem.indexOf(u8, q.antialiasingAvailability(h, .taa).?, "no velocity stage") != null);
+    try std.testing.expect(std.mem.find(u8, q.antialiasingAvailability(h, .taa).?, "no velocity stage") != null);
     try std.testing.expect(q.antialiasingAvailability(h, .{ .smaa = .high }) != null);
     try std.testing.expect(q.antialiasingAvailability(h, .{ .msaa = 3 }) != null);
     try std.testing.expect(q.upscalerAvailability(h, .{ .fsr2 = .balanced }) != null);
@@ -252,7 +252,7 @@ test "rendergraph: quality: a mode the graph lacks is refused with a reason and 
     try std.testing.expect(q.antialiasingAvailability(h, .fxaa) == null);
     try std.testing.expect(q.antialiasingAvailability(h, .{ .msaa = 8 }) == null);
     try std.testing.expectError(error.Unavailable, q.setAntialiasing(h, .taa));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "no velocity stage") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "no velocity stage") != null);
     try std.testing.expectError(error.Unavailable, q.setUpscaler(h, .{ .fsr2 = .quality }));
     try std.testing.expectError(error.Unavailable, q.setUpscaler(h, .{ .render_scale = 0.5 }));
     try std.testing.expectEqual(gen, h.generation);
@@ -305,7 +305,7 @@ test "rendergraph: quality: a graph with no 3D scene refuses what needs one" {
         try std.testing.expect(h.diag.len > 0);
     }
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .taa));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "opaque_pass") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "opaque_pass") != null);
     try std.testing.expect(q.antialiasingAvailability(&h, .{ .msaa = 4 }) != null);
     const after = try h.graphText(gpa);
     defer gpa.free(after);
@@ -366,7 +366,7 @@ fn expectRoundTrip(h: *host_mod.Host) !void {
     const out = try writer_mod.toOwned(gpa, parsed.graph);
     defer gpa.free(out);
     try std.testing.expectEqualStrings(text, out);
-    var plan = plan_mod.compile(gpa, "again.zon", &parsed.graph, h.reg.slice(), &one_output, &d, .{}) catch |err| {
+    var plan = plan_mod.compile(.{ .gpa = gpa, .file = "again.zon", .graph = &parsed.graph, .reg = h.reg.slice(), .viewports = &one_output, .diag = &d }) catch |err| {
         log.err("{s}\n", .{d.message()});
         return err;
     };
@@ -443,7 +443,7 @@ test "rendergraph: quality: volumetric fog is added before the opaque pass, off,
         defer r.close();
         const h = r.h();
         try std.testing.expect(!q.has(h, .volumetric_fog));
-        try std.testing.expect(std.mem.indexOf(u8, q.stageAvailability(h, .volumetric_fog).?, "no volumetric_fog stage") != null);
+        try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .volumetric_fog).?, "no volumetric_fog stage") != null);
         try std.testing.expectError(error.Unavailable, q.setStage(h, .volumetric_fog, true));
         try std.testing.expect(!q.stageEnabled(h, .volumetric_fog));
         try q.setStage(h, .volumetric_fog, false);
@@ -487,7 +487,7 @@ test "rendergraph: quality: SDFGI is added before the opaque pass, off, and swit
         defer r.close();
         const h = r.h();
         try std.testing.expect(!q.has(h, .sdfgi));
-        try std.testing.expect(std.mem.indexOf(u8, q.stageAvailability(h, .sdfgi).?, "no sdfgi stage") != null);
+        try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .sdfgi).?, "no sdfgi stage") != null);
         try std.testing.expectError(error.Unavailable, q.setStage(h, .sdfgi, true));
         try std.testing.expect(!q.stageEnabled(h, .sdfgi));
         try q.setStage(h, .sdfgi, false);
@@ -523,7 +523,7 @@ test "rendergraph: quality: particles are added after the transparent pass, off,
         defer r.close();
         const h = r.h();
         try std.testing.expect(!q.has(h, .particles));
-        try std.testing.expect(std.mem.indexOf(u8, q.stageAvailability(h, .particles).?, "no particles stage") != null);
+        try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .particles).?, "no particles stage") != null);
         try std.testing.expectError(error.Unavailable, q.setStage(h, .particles, true));
         try q.setStage(h, .particles, false);
 
@@ -557,13 +557,13 @@ test "rendergraph: an sdfgi stage takes no targets and no material" {
     const keep = h.parsed.graph.passes[gi].kind.scene3d;
     h.passMut(gi).kind = .{ .scene3d = .{ .stage = .sdfgi, .reads = &.{"sun_shadow"} } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage sdfgi reads nothing") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage sdfgi reads nothing") != null);
     h.passMut(gi).kind = .{ .scene3d = .{ .stage = .sdfgi, .material = "materials/pbr.material" } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage sdfgi draws no meshes") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage sdfgi draws no meshes") != null);
     h.passMut(gi).kind = .{ .scene3d = .{ .stage = .sdfgi, .depth = "depth" } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage sdfgi draws no depth") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage sdfgi draws no depth") != null);
     h.passMut(gi).kind = .{ .scene3d = keep };
     try std.testing.expect(h.recompile(&.{}));
 }
@@ -575,7 +575,7 @@ test "rendergraph: quality: screen space reflections are added after the meshes,
         defer r.close();
         const h = r.h();
         try std.testing.expect(!q.has(h, .ssr));
-        try std.testing.expect(std.mem.indexOf(u8, q.stageAvailability(h, .ssr).?, "no ssr stage") != null);
+        try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .ssr).?, "no ssr stage") != null);
         try std.testing.expectError(error.Unavailable, q.setStage(h, .ssr, true));
         try std.testing.expect(!q.stageEnabled(h, .ssr));
         try q.setStage(h, .ssr, false);
@@ -649,7 +649,7 @@ test "rendergraph: quality: glow is added before the tonemap, off, and switches 
         defer r.close();
         const h = r.h();
         try std.testing.expect(!q.has(h, .glow));
-        try std.testing.expect(std.mem.indexOf(u8, q.stageAvailability(h, .glow).?, "no glow stage") != null);
+        try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .glow).?, "no glow stage") != null);
         try std.testing.expectError(error.Unavailable, q.setStage(h, .glow, true));
         try std.testing.expect(!q.stageEnabled(h, .glow));
         try q.setStage(h, .glow, false);
@@ -742,10 +742,10 @@ test "rendergraph: a glow stage reads one target and draws no meshes" {
     const keep = h.parsed.graph.passes[gi].kind.scene3d;
     h.passMut(gi).kind = .{ .scene3d = .{ .stage = .glow, .color = keep.color, .reads = &.{ "hdr", "ao" } } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage glow reads the HDR scene colour") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage glow reads the HDR scene colour") != null);
     h.passMut(gi).kind = .{ .scene3d = .{ .stage = .glow, .color = keep.color, .reads = keep.reads, .depth = "depth" } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage glow draws no depth") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage glow draws no depth") != null);
     h.passMut(gi).kind = .{ .scene3d = keep };
     try std.testing.expect(h.recompile(&.{}));
 }
@@ -757,7 +757,7 @@ test "rendergraph: quality: exposure is added before the tonemap, off, and switc
         defer r.close();
         const h = r.h();
         try std.testing.expect(!q.has(h, .exposure));
-        try std.testing.expect(std.mem.indexOf(u8, q.stageAvailability(h, .exposure).?, "no exposure stage") != null);
+        try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .exposure).?, "no exposure stage") != null);
         try std.testing.expectError(error.Unavailable, q.setStage(h, .exposure, true));
         try std.testing.expect(!q.stageEnabled(h, .exposure));
         try q.setStage(h, .exposure, false);
@@ -853,7 +853,7 @@ test "rendergraph: quality: screen space indirect lighting goes in before the op
         defer r.close();
         const h = r.h();
         try std.testing.expect(!q.has(h, .ssil));
-        try std.testing.expect(std.mem.indexOf(u8, q.stageAvailability(h, .ssil).?, "no ssil stage") != null);
+        try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .ssil).?, "no ssil stage") != null);
         try std.testing.expectError(error.Unavailable, q.setStage(h, .ssil, true));
         try std.testing.expect(!q.stageEnabled(h, .ssil));
         try q.setStage(h, .ssil, false);
@@ -970,13 +970,13 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
     var d: schema.Diag = .{};
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
     defer h.deinit();
-    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .volumetric_fog).?, "no 3D scene") != null);
+    try std.testing.expect(std.mem.find(u8, q.canAdd(&h, .volumetric_fog).?, "no 3D scene") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .volumetric_fog));
     try std.testing.expectError(error.Unavailable, q.setStage(&h, .volumetric_fog, true));
-    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .sdfgi).?, "no 3D scene") != null);
+    try std.testing.expect(std.mem.find(u8, q.canAdd(&h, .sdfgi).?, "no 3D scene") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .sdfgi));
     try std.testing.expectError(error.Unavailable, q.setStage(&h, .sdfgi, true));
-    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .ssr).?, "opaque_pass") != null);
+    try std.testing.expect(std.mem.find(u8, q.canAdd(&h, .ssr).?, "opaque_pass") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .ssr));
     try std.testing.expectError(error.Unavailable, q.setStage(&h, .ssr, true));
 }
@@ -1016,7 +1016,7 @@ test "rendergraph: quality: depth of field is added before the tonemap, off, and
         defer r.close();
         const h = r.h();
         try std.testing.expect(!q.has(h, .dof));
-        try std.testing.expect(std.mem.indexOf(u8, q.stageAvailability(h, .dof).?, "no dof stage") != null);
+        try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .dof).?, "no dof stage") != null);
         try std.testing.expectError(error.Unavailable, q.setStage(h, .dof, true));
         try std.testing.expect(!q.stageEnabled(h, .dof));
         try q.setStage(h, .dof, false);
@@ -1062,7 +1062,7 @@ test "rendergraph: quality: depth of field goes after the temporal pass and befo
         .{ .fsr2, .glow, .dof, .ssr },
     };
     for (orders) |order| {
-        const temporal = if (std.mem.indexOfScalar(q.Feature, &order, .taa) != null) "taa" else "fsr2";
+        const temporal = if (std.mem.findScalar(q.Feature, &order, .taa) != null) "taa" else "fsr2";
         const r = try Rig.open(hero3d_path);
         defer r.close();
         const h = r.h();
@@ -1180,13 +1180,13 @@ test "rendergraph: a dof stage reads the scene and one single-sample depth and d
     const keep = h.parsed.graph.passes[di].kind.scene3d;
     h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = &.{"hdr"} } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage dof reads the HDR scene colour and a depth") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage dof reads the HDR scene colour and a depth") != null);
     h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = &.{ "hdr", "depth" } } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "must be a single-sample .depth target") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "must be a single-sample .depth target") != null);
     h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = keep.reads, .depth = "depth" } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage dof draws no depth") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage dof draws no depth") != null);
     h.passMut(di).kind = .{ .scene3d = keep };
     try std.testing.expect(h.recompile(&.{}));
 }
@@ -1205,7 +1205,7 @@ const graph_2d_fxaa: [:0]const u8 =
 fn expectSmaaWarning(h: *host_mod.Host, smaa_on: bool) !void {
     if (profile.has_smaa or !smaa_on) return expectNoWarnings(h);
     try std.testing.expectEqual(@as(usize, 1), h.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, h.plan.warnings[0], "SMAA is not in this build: rebuild to use it") != null);
+    try std.testing.expect(std.mem.find(u8, h.plan.warnings[0], "SMAA is not in this build: rebuild to use it") != null);
 }
 
 test "rendergraph: quality: a 2D graph adds SMAA, sets its presets and reads them back; a build without SMAA refuses it" {
@@ -1213,9 +1213,9 @@ test "rendergraph: quality: a 2D graph adds SMAA, sets its presets and reads the
     defer r.close();
     const h = r.h();
     if (!profile.has_smaa) {
-        try std.testing.expect(std.mem.indexOf(u8, q.canAdd(h, .smaa).?, "GameOptions.smaa = true") != null);
+        try std.testing.expect(std.mem.find(u8, q.canAdd(h, .smaa).?, "GameOptions.smaa = true") != null);
         try std.testing.expectError(error.Refused, q.addToGraph(h, .smaa));
-        try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "GameOptions.smaa = true") != null);
+        try std.testing.expect(std.mem.find(u8, h.diag.message(), "GameOptions.smaa = true") != null);
         try std.testing.expect(!q.has(h, .smaa));
         return;
     }
@@ -1376,7 +1376,7 @@ const Edited = struct {
         var out: std.ArrayList(u8) = .empty;
         var lines = std.mem.splitScalar(u8, text, '\n');
         next_line: while (lines.next()) |line| {
-            for (e.drop_lines) |d| if (std.mem.indexOf(u8, line, d) != null) continue :next_line;
+            for (e.drop_lines) |d| if (std.mem.find(u8, line, d) != null) continue :next_line;
             out.appendSlice(alloc, line) catch return null;
             out.append(alloc, '\n') catch return null;
         }
@@ -1536,7 +1536,7 @@ fn graphAfter(path: [:0]const u8, order: []const q.Feature) ![]u8 {
         for (lines.items) |l| gpa.free(l);
         lines.deinit(gpa);
     }
-    for (h.parsed.graph.targets) |t| try lines.append(gpa, try std.fmt.allocPrint(gpa, "target {s} {any} {d}\n", .{ t.name, t.scaled, t.samples }));
+    for (h.parsed.graph.targets) |t| try lines.append(gpa, try gpa.print("target {s} {any} {d}\n", .{ t.name, t.scaled, t.samples }));
     std.mem.sort([]u8, lines.items, {}, struct {
         fn less(_: void, a: []u8, b: []u8) bool {
             return std.mem.lessThan(u8, a, b);
@@ -1668,8 +1668,8 @@ test "rendergraph: quality: FXAA and SMAA added in either order give FXAA on in 
     const b = try graphAfter(hero3d_path, &.{ .smaa, .fxaa });
     defer gpa.free(b);
     try std.testing.expectEqualStrings(a, b);
-    try std.testing.expect(std.mem.indexOf(u8, a, "fxaa true") != null);
-    try std.testing.expect(std.mem.indexOf(u8, a, "smaa false") != null);
+    try std.testing.expect(std.mem.find(u8, a, "fxaa true") != null);
+    try std.testing.expect(std.mem.find(u8, a, "smaa false") != null);
 }
 
 test "rendergraph: settings: capture, text, parse and apply carry the run-time values to another graph" {
@@ -1710,7 +1710,7 @@ test "rendergraph: quality: FSR2 at the graph's render scale is refused above 1,
     const h = r.h();
     try addAll(h);
     try q.setUpscaler(h, .{ .render_scale = 1.5 });
-    try std.testing.expect(std.mem.indexOf(u8, q.upscalerAvailability(h, .{ .fsr2 = .custom }).?, "only upscales") != null);
+    try std.testing.expect(std.mem.find(u8, q.upscalerAvailability(h, .{ .fsr2 = .custom }).?, "only upscales") != null);
     try std.testing.expectError(error.Unavailable, q.setUpscaler(h, .{ .fsr2 = .custom }));
     try std.testing.expectEqualDeep(q.Upscaler{ .render_scale = 1.5 }, q.upscaler(h));
     try q.setUpscaler(h, .{ .fsr2 = .quality });

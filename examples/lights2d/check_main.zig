@@ -1,10 +1,10 @@
 //! The rendered check and the bench of lights2d. `zig build test-lights2d` runs `--check`; `zig build
 //! lights2d-check -- --bench=out.json --lights=16 --occluders=500` runs the bench. The game is `main.zig`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
+const Scenes = @import("Scenes.zig");
 
 const Game = struct {
     pub const Flags = struct {

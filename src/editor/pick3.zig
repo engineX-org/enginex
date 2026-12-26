@@ -1,8 +1,8 @@
 //! Ray tests for picking in the 3D Scene view: boxes, spheres, oriented boxes and the triangles of a
 //! model. Everything returns the distance along the ray, or null for a miss. No ImGui.
-const std = @import("std");
-const m3 = @import("../math3d.zig");
 const assets = @import("../render3d/assets.zig");
+const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 const Vec3 = m3.Vec3;
 const Mat4 = m3.Mat4;

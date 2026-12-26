@@ -16,7 +16,7 @@ extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 
 fn say(comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    const s = std.mem.print(&buf, fmt, args) catch return;
     _ = write(2, s.ptr, s.len);
 }
 

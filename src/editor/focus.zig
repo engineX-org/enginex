@@ -1,7 +1,7 @@
 //! The scene view's camera and how it moves to something: a short eased pan that keeps the zoom, or a
 //! pan and zoom that fit a rectangle. Nothing here knows ImGui, so the editor tests drive it.
-const std = @import("std");
 const m = @import("../math.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
@@ -10,6 +10,12 @@ pub const Camera = struct {
     center: Vec2 = .{},
     /// Logical points of the panel per world unit.
     zoom: f32 = 0.5,
+
+    pub fn step(cam: *Camera, mv: *Move, dt: f32) void {
+        if (!mv.active()) return;
+        mv.t = @min(1, mv.t + dt / duration);
+        cam.* = (mv.*).at();
+    }
 };
 
 /// The zoom range of a fit.
@@ -37,6 +43,15 @@ pub const Move = struct {
     pub fn cancel(mv: *Move) void {
         mv.t = 1;
     }
+
+    fn at(mv: Move) Camera {
+        if (mv.t >= 1) return mv.to;
+        const k = 1 - std.math.pow(f32, 1 - mv.t, 3);
+        return .{
+            .center = mv.from.center.lerp(mv.to.center, k),
+            .zoom = mv.from.zoom * std.math.pow(f32, mv.to.zoom / mv.from.zoom, k),
+        };
+    }
 };
 
 /// The zoom at which `b` fits a view of `view` points with room around it, within the zoom range.
@@ -56,25 +71,8 @@ pub fn fit(cam: Camera, mv: *Move, b: Rect, view: Vec2) void {
     mv.* = .{ .from = cam, .to = .{ .center = b.center(), .zoom = fitZoom(b, view) }, .t = 0 };
 }
 
-/// Advances a move by `dt` seconds and puts the camera where it is.
-pub fn step(cam: *Camera, mv: *Move, dt: f32) void {
-    if (!mv.active()) return;
-    mv.t = @min(1, mv.t + dt / duration);
-    cam.* = at(mv.*);
-}
-
 /// Jumps to the end of the move.
 pub fn finish(cam: *Camera, mv: *Move) void {
     mv.t = 1;
     cam.* = mv.to;
-}
-
-fn at(mv: Move) Camera {
-    if (mv.t >= 1) return mv.to;
-    const k = 1 - std.math.pow(f32, 1 - mv.t, 3);
-    return .{
-        .center = mv.from.center.lerp(mv.to.center, k),
-        // The zoom moves by ratio, so a zoom out feels as quick as a zoom in.
-        .zoom = mv.from.zoom * std.math.pow(f32, mv.to.zoom / mv.from.zoom, k),
-    };
 }

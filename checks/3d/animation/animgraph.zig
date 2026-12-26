@@ -1,8 +1,8 @@
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const world_mod = @import("world.zig");
 const common = @import("../common.zig");
+const world_mod = @import("world.zig");
 
 const ecs = e.ecs;
 const anim = e.anim;
@@ -90,7 +90,7 @@ const Run = struct {
     }
 
     fn compiled(r: *Run) *const graph.Compiled {
-        return r.sim.world.resource(anim.Anim).?.loadGraph(asset) catch unreachable;
+        return r.sim.world.resource(anim.Anim).?.loadGraph(asset) catch |err| @panic(@errorName(err));
     }
 
     fn capture(r: *Run) void {

@@ -18,9 +18,9 @@
 //!    the occluder so that a mesh standing against a wall stays drawn.
 //!  - A mesh whose bounds reach the near plane, and every triangle that is only partly in front of the near
 //!    plane (it is clipped), count as in view.
-const std = @import("std");
-const m3 = @import("../math3d.zig");
 const fileio = @import("../fileio.zig");
+const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 const Mat4 = m3.Mat4;
 const Aabb = m3.Aabb;
@@ -255,7 +255,7 @@ pub fn finish() void {
 }
 
 /// The screen rectangle (in texels) and the nearest depth of the box under `vp`.
-pub fn project_box(vp: Mat4, b: Aabb) Rect {
+pub fn projectBox(vp: Mat4, b: Aabb) Rect {
     var r = Rect{ .x0 = std.math.inf(f32), .y0 = std.math.inf(f32), .x1 = -std.math.inf(f32), .y1 = -std.math.inf(f32), .near = std.math.inf(f32), .crosses_near = false };
     const fw: f32 = @floatFromInt(width);
     const fh: f32 = @floatFromInt(height);
@@ -300,7 +300,7 @@ fn margin(depth: f32) f32 {
 
 /// True when the box is hidden behind the occluders of the buffer. `vp` is the matrix the buffer was made with.
 pub fn occluded(vp: Mat4, b: Aabb) bool {
-    const r = project_box(vp, b);
+    const r = projectBox(vp, b);
     if (r.crosses_near) return false;
     const fw: f32 = @floatFromInt(width);
     const fh: f32 = @floatFromInt(height);

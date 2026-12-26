@@ -9,8 +9,8 @@
 //! Two chains never cross, and two outlines that run side by side, one grid step apart or on top of
 //! each other, are cut at the same pixels, so they cannot split each other again. The triangulation
 //! then needs no crossing code.
-const std = @import("std");
 const cdt = @import("cdt.zig");
+const std = @import("std");
 
 const P = cdt.P;
 const I = [2]i64;

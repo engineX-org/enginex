@@ -9,8 +9,8 @@
 //!
 //! The YAML has no names for the members of a uniform block (only vec4 arrays); those come from
 //! `reflect.zig`, which reads the GLSL file itself.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 const fileio = @import("../fileio.zig");
 const reflect = @import("reflect.zig");
@@ -77,7 +77,7 @@ pub fn parseYaml(a: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error
             try lines.append(a, .{ .indent = indent, .key = "-", .val = std.mem.trim(u8, t[1..], " ") });
             continue;
         }
-        const colon = std.mem.indexOfScalar(u8, t, ':') orelse {
+        const colon = std.mem.findScalar(u8, t, ':') orelse {
             try lines.append(a, .{ .indent = indent, .key = t, .val = "" });
             continue;
         };
@@ -185,43 +185,43 @@ fn funcSource(a: std.mem.Allocator, f: *const Node, file: []const u8, what: []co
 
 /// Builds the programs of `yaml_text` (the reflection of one shdc run for one language) for
 /// `refl`, the reflection of the same `.glsl` file. `file` names the file in messages.
-pub fn build(gpa: std.mem.Allocator, out: *std.ArrayList(Dyn), file: []const u8, refl: *const reflect.File, yaml_text: []const u8, d: *Diag) BuildError!void {
-    var tmp = std.heap.ArenaAllocator.init(gpa);
+pub fn build(args: struct { gpa: std.mem.Allocator, out: *std.ArrayList(Dyn), file: []const u8, refl: *const reflect.File, rel: []const u8, load_opts: *Diag }) BuildError!void {
+    var tmp = std.heap.ArenaAllocator.init(args.gpa);
     defer tmp.deinit();
-    const root = try parseYaml(tmp.allocator(), yaml_text);
+    const root = try parseYaml(tmp.allocator(), args.rel);
     const shaders = root.get("shaders") orelse {
-        d.print("{s}: the reflection file has no shaders\n", .{file});
+        args.load_opts.print("{s}: the reflection file has no shaders\n", .{args.file});
         return error.InvalidShader;
     };
     if (shaders.kids.len == 0) {
-        d.print("{s}: the reflection file lists no shader language\n", .{file});
+        args.load_opts.print("{s}: the reflection file lists no shader language\n", .{args.file});
         return error.InvalidShader;
     }
     const first = shaders.kids[0];
     var ok = true;
     for (first.items("programs")) |pn| {
         const name = pn.str("name") orelse continue;
-        const info = refl.find(name) orelse {
-            d.print("{s}: shdc made program '{s}', which the parser did not find\n", .{ file, name });
+        const info = args.refl.find(name) orelse {
+            args.load_opts.print("{s}: shdc made program '{s}', which the parser did not find\n", .{ args.file, name });
             ok = false;
             continue;
         };
-        const dyn = buildOne(gpa, file, info, &pn, d) catch |e| switch (e) {
+        const dyn = buildOne(args.gpa, args.file, info, &pn, args.load_opts) catch |e| switch (e) {
             error.InvalidShader => {
                 ok = false;
                 continue;
             },
             error.OutOfMemory => return e,
         };
-        try out.append(gpa, dyn);
+        try args.out.append(args.gpa, dyn);
     }
     if (!ok) {
-        for (out.items) |*o| o.deinit();
-        out.clearRetainingCapacity();
+        for (args.out.items) |*o| o.deinit();
+        args.out.clearRetainingCapacity();
         return error.InvalidShader;
     }
-    if (out.items.len == 0) {
-        d.print("{s}: shdc made no program\n", .{file});
+    if (args.out.items.len == 0) {
+        args.load_opts.print("{s}: shdc made no program\n", .{args.file});
         return error.InvalidShader;
     }
 }

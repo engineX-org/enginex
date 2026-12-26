@@ -1,5 +1,5 @@
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 
 const ecs = e.ecs;
@@ -26,7 +26,7 @@ pub fn shotRows(comptime rows: usize, comptime n: usize, comptime fmt: []const u
     return out;
 }
 
-pub fn shotTags(comptime E: type, comptime n: usize, comptime fmt: []const u8) [@typeInfo(E).@"enum".field_names.len][n][:0]const u8 {
+pub fn shotTags(E: type, comptime n: usize, comptime fmt: []const u8) [@typeInfo(E).@"enum".field_names.len][n][:0]const u8 {
     @setEvalBranchQuota(10_000_000);
     const names = @typeInfo(E).@"enum".field_names;
     var out: [names.len][n][:0]const u8 = undefined;

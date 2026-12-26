@@ -3,8 +3,8 @@
 //! check takes a screenshot with MSAA and FXAA off, one with 4x MSAA and one with FXAA only, then
 //! looks at the pixels around the block's silhouette: without antialiasing the step from sky to
 //! block happens in one pixel, with it some pixels along the edge take values in between.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

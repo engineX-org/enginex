@@ -68,22 +68,23 @@
 //! on one machine and binary, for any number of workers, and not bit-identical across CPUs. A lockstep
 //! game must not drive gameplay from `boneLocal`. `vertexHash` hashes the skinned vertices of an
 //! entity for replay checks.
-const std = @import("std");
-const log = @import("log.zig");
-const m = @import("math.zig");
-const gfx = @import("gfx.zig");
-const ecs = @import("ecs/ecs.zig");
-const scene = @import("scene/scene.zig");
-const transform = @import("transform.zig");
 const anim = @import("anim/anim.zig");
-const graph = @import("anim/graph.zig");
-const pose_mod = @import("anim/pose.zig");
 const clip_mod = @import("anim/clip.zig");
+const ecs = @import("ecs/ecs.zig");
+const fileio = @import("fileio.zig");
+const gfx = @import("gfx.zig");
+const graph = @import("anim/graph.zig");
 const kernel = @import("anim/kernel.zig");
 const lights2d = @import("lights2d.zig");
+const log = @import("log.zig");
+const m = @import("math.zig");
+const pose_mod = @import("anim/pose.zig");
 const reflect = @import("scene/reflect.zig");
+const scene = @import("scene/scene.zig");
+const std = @import("std");
+const transform = @import("transform.zig");
 
-const gpa = std.heap.c_allocator;
+const gpa = fileio.uncounted;
 const Allocator = std.mem.Allocator;
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -270,7 +271,7 @@ pub const Error = error{ InvalidRig, InvalidClips, FileNotFound, OutOfMemory };
 
 fn fail(diag: *scene.Diag, path: []const u8, err: Error, comptime fmt: []const u8, args: anytype) Error {
     var buf: [600]u8 = undefined;
-    const msg = std.fmt.bufPrint(&buf, fmt, args) catch "";
+    const msg = std.mem.print(&buf, fmt, args) catch "";
     diag.reset();
     diag.print("{s}: error: {s}", .{ path, msg });
     return err;
@@ -474,7 +475,7 @@ pub fn compileClips(arena: Allocator, path: []const u8, set: *const ClipSet, rig
         const duration = if (cd.duration > 0) cd.duration else last;
         if (!(duration > 0) or !std.math.isFinite(duration)) return fail(diag, path, error.InvalidClips, "clip '{s}' has no duration: give .duration or keys after time 0", .{cd.name});
         if (last > duration) return fail(diag, path, error.InvalidClips, "clip '{s}': a key at {d} is after the clip's duration {d}", .{ cd.name, last, duration });
-        const baked = try clip_mod.bake(arena, rig.skeleton.rest, rig.skeleton.joints, duration, raw.items, .{});
+        const baked = try clip_mod.bake(.{ .alloc = arena, .rest = rig.skeleton.rest, .joints = rig.skeleton.joints, .duration = duration, .raw = raw.items, .tol = .{} });
         o.* = .{ .name = try arena.dupe(u8, cd.name), .duration = duration, .baked = baked };
     }
     const c = try arena.create(CompiledClips);
@@ -674,7 +675,8 @@ pub const Assets = struct {
     /// hold together is an error, with the message in `message()`.
     pub fn load(a: *Assets, rig_path: []const u8, clips_path: []const u8) Error!*const Loaded {
         for (a.loaded.items) |l| {
-            if (std.mem.eql(u8, l.rig.path, rig_path) and (if (l.clips) |c| std.mem.eql(u8, c.path, clips_path) else clips_path.len == 0)) return l;
+            const same_clips = if (l.clips) |c| std.mem.eql(u8, c.path, clips_path) else clips_path.len == 0;
+            if (std.mem.eql(u8, l.rig.path, rig_path) and same_clips) return l;
         }
         a.diag.reset();
         const ar = a.arena.allocator();
@@ -764,7 +766,7 @@ pub fn install(w: *ecs.World, cfg: Config) void {
 }
 
 fn pushGraphEvent(events: *anim.AnimEvents, ent: Entity, f: graph.Fired) void {
-    anim.push(events, .{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
+    (events).push(.{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
 }
 
 const Rt = struct {
@@ -956,8 +958,8 @@ fn updateOne(s: *Skeleton2D, g: ?*graph.AnimGraph) void {
     const dt = tick_dt;
     if (g != null and g.?.rt.binding != null and g.?.rt.compiled != null) {
         const gr = g.?;
-        graph.step(gr, gr.rt.compiled.?, gr.rt.binding.?, dt);
-        pose = graph.evaluatePose(gr, gr.rt.compiled.?, gr.rt.binding.?, sk, dt, &arena);
+        (gr).step(gr.rt.compiled.?, gr.rt.binding.?, dt);
+        pose = (gr).evaluatePose(.{ .c = gr.rt.compiled.?, .b = gr.rt.binding.?, .sk = sk, .dt = dt, .arena = &arena });
     } else {
         pose = arena.pose(sk);
         const cl = if (l.clips) |set| set.find(s.clip) else null;
@@ -1032,14 +1034,17 @@ fn startingPalette(s: *const Skeleton2D, g: ?*const graph.AnimGraph, out: []Affi
     var done = false;
     if (g) |gr| if (gr.rt.binding != null and gr.rt.compiled != null) {
         var copy = gr.*;
-        graph.step(&copy, gr.rt.compiled.?, gr.rt.binding.?, 0);
-        pose = graph.evaluatePose(&copy, gr.rt.compiled.?, gr.rt.binding.?, sk, 0, &arena);
+        copy.step(gr.rt.compiled.?, gr.rt.binding.?, 0);
+        pose = copy.evaluatePose(.{ .c = gr.rt.compiled.?, .b = gr.rt.binding.?, .sk = sk, .dt = 0, .arena = &arena });
         done = true;
     };
-    if (!done) if (if (l.clips) |set| set.find(s.clip) else null) |c| {
-        const t: f64 = if (s.loop) @mod(s.time, c.duration) else @min(s.time, c.duration);
-        c.baked.sample(pose, @floatCast(t));
-    };
+    if (!done) {
+        const found = if (l.clips) |set| set.find(s.clip) else null;
+        if (found) |c| {
+            const t: f64 = if (s.loop) @mod(s.time, c.duration) else @min(s.time, c.duration);
+            c.baked.sample(pose, @floatCast(t));
+        }
+    }
     var rows: [max_bones]pose_mod.Rows = undefined;
     sk.palette(pose, rows[0..sk.joints]);
     for (0..sk.joints) |i| out[i] = Affine.fromRows(rows[i]);
@@ -1117,39 +1122,39 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
             skin_verts.resize(gpa, nv) catch return;
             skin_turn.resize(gpa, nv) catch return;
             skin(l.rig, pal, skin_verts.items, skin_turn.items);
-            drawOne(gfx.layer(s.layer), gfx.tryLayer(s.normal_layer, 0), gfx.tryLayer(s.specular_layer, 0), s, l.rig, t);
+            drawOne(.{ .cv = gfx.layer(s.layer), .normals = gfx.tryLayer(s.normal_layer, 0), .speculars = gfx.tryLayer(s.specular_layer, 0), .s = s, .r = l.rig, .t = t });
         }
     }
 }
 
-fn drawOne(cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig, t: transform.Transform2D) void {
-    const was_xf = cv.xf;
-    const was_z = cv.z;
-    const was_mod = cv.modulate;
-    const was_lit = cv.lit;
-    const was_mask = cv.light_layers;
-    cv.xf = was_xf.mul(gfx.Xform.make(t.pos, t.rot, t.scale));
-    cv.z = s.z;
-    cv.modulate = was_mod.mul(s.modulate);
-    const tex: ?*const gfx.Texture = if (s.art.len > 0) gfx.texture(s.art) else null;
-    const has_maps = s.normal_art.len > 0 or s.specular_art.len > 0;
-    const lit_maps = normals != null and tex != null and (s.lit or has_maps);
-    cv.lit = s.lit or (lit_maps and has_maps);
-    cv.light_layers = s.light_layers;
-    cv.mesh(tex, s.wrap, skin_verts.items, r.indices);
+fn drawOne(o: struct { cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig, t: transform.Transform2D }) void {
+    const was_xf = o.cv.xf;
+    const was_z = o.cv.z;
+    const was_mod = o.cv.modulate;
+    const was_lit = o.cv.lit;
+    const was_mask = o.cv.light_layers;
+    o.cv.xf = was_xf.mul(gfx.Xform.make(o.t.pos, o.t.rot, o.t.scale));
+    o.cv.z = o.s.z;
+    o.cv.modulate = was_mod.mul(o.s.modulate);
+    const tex: ?*const gfx.Texture = if (o.s.art.len > 0) gfx.texture(o.s.art) else null;
+    const has_maps = o.s.normal_art.len > 0 or o.s.specular_art.len > 0;
+    const lit_maps = o.normals != null and tex != null and (o.s.lit or has_maps);
+    o.cv.lit = o.s.lit or (lit_maps and has_maps);
+    o.cv.light_layers = o.s.light_layers;
+    o.cv.mesh(tex, o.s.wrap, skin_verts.items, o.r.indices);
     if (lit_maps) {
         const maps: lights2d.CanvasTexture = .{
             .diffuse = tex.?,
-            .normal = if (s.normal_art.len > 0) gfx.texture(s.normal_art) else null,
-            .specular = if (s.specular_art.len > 0) gfx.texture(s.specular_art) else null,
-            .specular_color = s.specular_color,
-            .specular_shininess = s.specular_shininess,
+            .normal = if (o.s.normal_art.len > 0) gfx.texture(o.s.normal_art) else null,
+            .specular = if (o.s.specular_art.len > 0) gfx.texture(o.s.specular_art) else null,
+            .specular_color = o.s.specular_color,
+            .specular_shininess = o.s.specular_shininess,
         };
-        lights2d.drawMaps(cv, normals, speculars, maps, s.wrap, skin_verts.items, skin_turn.items, r.indices);
+        lights2d.drawMaps(.{ .world = o.cv, .normals = o.normals, .speculars = o.speculars, .tex = maps, .wrap = o.s.wrap, .verts = skin_verts.items, .turns = skin_turn.items, .indices = o.r.indices });
     }
-    cv.xf = was_xf;
-    cv.z = was_z;
-    cv.modulate = was_mod;
-    cv.lit = was_lit;
-    cv.light_layers = was_mask;
+    o.cv.xf = was_xf;
+    o.cv.z = was_z;
+    o.cv.modulate = was_mod;
+    o.cv.lit = was_lit;
+    o.cv.light_layers = was_mask;
 }

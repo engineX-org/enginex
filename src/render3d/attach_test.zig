@@ -1,18 +1,18 @@
-const std = @import("std");
-const report = @import("../report.zig");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const tr = @import("../transform.zig");
-const gfx = @import("../gfx.zig");
-const fileio = @import("../fileio.zig");
-const m3 = @import("../math3d.zig");
-const comps = @import("components.zig");
-const camera3d = @import("../camera3d.zig");
-const render = @import("render.zig");
-const assets = @import("assets.zig");
 const anim = @import("anim.zig");
 const anim_lod = @import("anim_lod.zig");
+const assets = @import("assets.zig");
 const attach = @import("attach.zig");
+const camera3d = @import("../camera3d.zig");
+const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const m3 = @import("../math3d.zig");
+const render = @import("render.zig");
+const report = @import("../report.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -148,10 +148,10 @@ test "render3d: an unknown joint name leaves the entity at the target's origin a
     JointAttachment.sceneNotes(att, &w, r.sword, &notes);
     try std.testing.expect(!notes.all()[0].ok);
     const msg = notes.all()[0].message();
-    try std.testing.expect(std.mem.indexOf(u8, msg, "rig.glb") != null and std.mem.indexOf(u8, msg, "Elbow") != null);
+    try std.testing.expect(std.mem.find(u8, msg, "rig.glb") != null and std.mem.find(u8, msg, "Elbow") != null);
     try std.testing.expectEqual(@as(usize, 1), report.of(&w).total);
     const said = report.last(&w).?;
-    try std.testing.expect(std.mem.indexOf(u8, said, "rig.glb") != null and std.mem.indexOf(u8, said, "'Elbow'") != null);
+    try std.testing.expect(std.mem.find(u8, said, "rig.glb") != null and std.mem.find(u8, said, "'Elbow'") != null);
 
     att.joint = "Bone1";
     for (0..3) |_| w.update(dt);
@@ -205,7 +205,7 @@ test "render3d: a reloaded or swapped model re-resolves the joint, and the picke
     for (0..3) |_| w.update(dt);
     try std.testing.expectEqual(attach.State.unknown_joint, att.rt.state);
     try std.testing.expectEqual(@as(usize, 1), report.of(&w).total);
-    try std.testing.expect(std.mem.indexOf(u8, report.last(&w).?, "morph_skinned.glb") != null);
+    try std.testing.expect(std.mem.find(u8, report.last(&w).?, "morph_skinned.glb") != null);
 }
 
 test "render3d: the children of an attached entity follow it through the hierarchy" {

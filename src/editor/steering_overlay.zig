@@ -1,6 +1,6 @@
 const debug = @import("../debug.zig");
-const steering = @import("../steering/steering.zig");
 const state = @import("state.zig");
+const steering = @import("../steering/steering.zig");
 
 const Editor = state.Editor;
 

@@ -27,18 +27,18 @@
 //! do not survive that, so a game refreshes them in `sceneLoaded`. Tier 2 (`scene` null): the game owns its
 //! world; the runner gives flags, config, embedded files, modes and editor wiring (`configureEditor` sets
 //! `host` and `scene_path`).
-const std = @import("std");
-const build_options = @import("build_options");
 const app = @import("app.zig");
-const loop = @import("loop.zig");
-const gfx = @import("gfx.zig");
 const audio = @import("audio.zig");
-const fileio = @import("fileio.zig");
+const build_options = @import("build_options");
 const ecs = @import("ecs/ecs.zig");
-const scene = @import("scene/scene.zig");
+const fileio = @import("fileio.zig");
+const gfx = @import("gfx.zig");
 const log = @import("log.zig");
-const report_mod = @import("report.zig");
+const loop = @import("loop.zig");
 const profiler = @import("profiler.zig");
+const report_mod = @import("report.zig");
+const scene = @import("scene/scene.zig");
+const std = @import("std");
 const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
 const runner_editor = if (build_options.editor) @import("runner_editor.zig") else struct {};
 
@@ -159,7 +159,7 @@ pub const Ctx = struct {
     pub fn shot(ctx: *Ctx, name: []const u8) void {
         const dir = ctx.flags.shots orelse return;
         var buf: [1024]u8 = undefined;
-        const path = std.fmt.bufPrint(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
+        const path = std.mem.print(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
         gfx.requestScreenshot(path);
     }
 };
@@ -179,7 +179,7 @@ fn dashed(comptime s: []const u8) *const [s.len:0]u8 {
     return &out;
 }
 
-fn parseValue(comptime T: type, out: *T, val: ?[]const u8) bool {
+fn parseValue(T: type, out: *T, val: ?[]const u8) bool {
     switch (@typeInfo(T)) {
         .bool => {
             const v = val orelse {
@@ -216,7 +216,7 @@ fn parseValue(comptime T: type, out: *T, val: ?[]const u8) bool {
     }
 }
 
-fn setFlag(comptime S: type, out: *S, who: []const u8, name: []const u8, val: ?[]const u8) bool {
+fn setFlag(S: type, out: *S, who: []const u8, name: []const u8, val: ?[]const u8) bool {
     const info = @typeInfo(S).@"struct";
     inline for (info.field_names, info.field_types) |fname, ft| {
         if (std.mem.eql(u8, dashed(fname), name)) {
@@ -230,11 +230,11 @@ fn setFlag(comptime S: type, out: *S, who: []const u8, name: []const u8, val: ?[
     return false;
 }
 
-fn printNames(comptime S: type) void {
+fn printNames(S: type) void {
     inline for (@typeInfo(S).@"struct".field_names) |fname| log.err(" --{s}", .{dashed(fname)});
 }
 
-fn checkClash(comptime G: type) void {
+fn checkClash(G: type) void {
     if (!@hasDecl(G, "Flags")) return;
     @setEvalBranchQuota(1_000_000);
     inline for (@typeInfo(G.Flags).@"struct".field_names) |gn| {
@@ -244,15 +244,15 @@ fn checkClash(comptime G: type) void {
     }
 }
 
-fn GameFlags(comptime G: type) type {
+fn GameFlags(G: type) type {
     return if (@hasDecl(G, "Flags")) G.Flags else struct {};
 }
 
-fn parseArgs(comptime G: type, who: []const u8, args: []const [:0]const u8, std_flags: *StdFlags, game_flags: *GameFlags(G)) void {
+fn parseArgs(G: type, who: []const u8, args: []const [:0]const u8, std_flags: *StdFlags, game_flags: *GameFlags(G)) void {
     for (args[1..]) |a| {
         const bad = !std.mem.startsWith(u8, a, "--") or a.len < 3;
         const body = if (bad) a else a[2..];
-        const eq = std.mem.indexOfScalar(u8, body, '=');
+        const eq = std.mem.findScalar(u8, body, '=');
         const name = if (eq) |i| body[0..i] else body;
         const val: ?[]const u8 = if (eq) |i| body[i + 1 ..] else null;
         if (!bad and (setFlag(StdFlags, std_flags, who, name, val) or setFlag(GameFlags(G), game_flags, who, name, val))) continue;
@@ -294,7 +294,7 @@ fn embeddedMaterials(gpa: std.mem.Allocator, files: []const scene.EmbeddedFile) 
     return list.toOwnedSlice(gpa) catch @panic("oom");
 }
 
-fn Runner(comptime G: type) type {
+fn Runner(G: type) type {
     return struct {
         const R = @This();
         const Flags = GameFlags(G);
@@ -336,18 +336,19 @@ fn Runner(comptime G: type) type {
             return r.opts.scene.?;
         }
 
-        fn setup(r: *R, gpa: std.mem.Allocator, opts: Options, mode: Mode, flags: StdFlags, game_flags: Flags, args: []const [:0]const u8) void {
+        fn create(o: struct { gpa: std.mem.Allocator, config: Options, mode: Mode, flags: StdFlags, game_flags: Flags, args: []const [:0]const u8 }) !*R {
+            const r = try o.gpa.create(R);
             r.* = .{
-                .gpa = gpa,
-                .opts = opts,
+                .gpa = o.gpa,
+                .opts = o.config,
                 .ctx = undefined,
-                .game_flags = game_flags,
+                .game_flags = o.game_flags,
                 .game = undefined,
                 .world = undefined,
                 .registry = scene.Registry.init(scene.gameComponents(if (@hasDecl(G, "components")) G.components else .{})),
                 .prefabs = undefined,
                 .disk = .{ .root = fileio.project_dir },
-                .embedded = .{ .files = opts.files },
+                .embedded = .{ .files = o.config.files },
                 .layered = undefined,
                 .loaded = undefined,
                 .diag = .{},
@@ -357,35 +358,36 @@ fn Runner(comptime G: type) type {
                 .cur_text = null,
                 .ticks = 0,
                 .frames = 0,
-                .max_ticks = if (flags.bench == null) flags.frames else null,
+                .max_ticks = if (o.flags.bench == null) o.flags.frames else null,
                 .shot_list = undefined,
                 .shot_n = 0,
                 .materials = &.{},
             };
             r.layered = .{ .first = r.disk.source(), .second = r.embedded.source() };
             r.ctx = .{
-                .gpa = gpa,
+                .gpa = o.gpa,
                 .world = &r.world,
                 .registry = &r.registry,
                 .prefabs = &r.prefabs,
                 .source = r.layered.source(),
                 .loaded = &r.loaded,
-                .mode = mode,
-                .lockstep = flags.lockstep,
-                .flags = flags,
-                .args = args,
+                .mode = o.mode,
+                .lockstep = o.flags.lockstep,
+                .flags = o.flags,
+                .args = o.args,
             };
-            if (flags.shot_frames) |list| {
+            if (o.flags.shot_frames) |list| {
                 var it = std.mem.tokenizeScalar(u8, list, ',');
                 while (it.next()) |n| {
                     if (r.shot_n == r.shot_list.len) break;
                     r.shot_list[r.shot_n] = std.fmt.parseInt(u32, n, 10) catch {
-                        log.err("{s}: --shot-frames needs numbers like 1,30,60\n", .{opts.name});
+                        log.err("{s}: --shot-frames needs numbers like 1,30,60\n", .{o.config.name});
                         std.process.exit(2);
                     };
                     r.shot_n += 1;
                 }
             }
+            return r;
         }
 
         fn teardownScene(r: *R) void {
@@ -530,7 +532,7 @@ fn Runner(comptime G: type) type {
             var out: std.Io.Writer.Allocating = .init(r.gpa);
             defer out.deinit();
             if (prefab) {
-                var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+                var abs_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
                 const rel = fileio.below(fileio.project_dir, fileio.absolute(&abs_buf, path) orelse path) orelse path;
                 scene.savePrefab(&r.prefabs, rel, &out.writer, .{ .diag = &r.diag }) catch |err| {
                     log.err("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
@@ -596,7 +598,7 @@ fn Runner(comptime G: type) type {
             if (r.ctx.flags.shots == null or r.shot_n == 0 or gfx.headless) return;
             for (r.shot_list[0..r.shot_n]) |f| if (f == r.frames) {
                 var name: [32]u8 = undefined;
-                r.ctx.shot(std.fmt.bufPrint(&name, "frame_{d:0>5}", .{f}) catch return);
+                r.ctx.shot(std.mem.print(&name, "frame_{d:0>5}", .{f}) catch return);
             };
             var last: u32 = 0;
             for (r.shot_list[0..r.shot_n]) |f| last = @max(last, f);
@@ -644,7 +646,7 @@ fn Runner(comptime G: type) type {
             const graph = r.graphFile(flags);
             const embedded = embeddedFile(o.files, graph) orelse "";
             r.materials = embeddedMaterials(r.gpa, o.files);
-            var graph_buf: [std.fs.max_path_bytes]u8 = undefined;
+            var graph_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
             const path: ?[:0]const u8 = flags.graph orelse if (fileio.projectPath(&graph_buf, graph)) |p| r.gpa.dupeSentinel(u8, p, 0) catch @panic("oom") else null;
             if (embedded.len == 0 and path == null) {
                 log.err("{s}: the render graph {s} is not in the embedded project files\n", .{ name, graph });
@@ -676,7 +678,7 @@ fn Runner(comptime G: type) type {
     };
 }
 
-pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn {
+pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
     comptime checkClash(G);
     const R = Runner(G);
     const gpa = fileio.alloc;
@@ -692,8 +694,7 @@ pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn
         std.process.exit(0);
     }
     const mode = flags.mode(gfx.offscreenSupported());
-    const r = gpa.create(R) catch @panic("oom");
-    r.setup(gpa, opts, mode, flags, game_flags, args);
+    const r = R.create(.{ .gpa = gpa, .config = opts, .mode = mode, .flags = flags, .game_flags = game_flags, .args = args }) catch @panic("oom");
 
     if (@hasDecl(G, "tool")) {
         const code = if (@hasDecl(G, "Flags")) G.tool(&r.ctx, game_flags) else G.tool(&r.ctx);
@@ -710,7 +711,7 @@ pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn
         log.err("{s}: cannot find the assets folder (pass --assets=<dir>)\n", .{opts.name});
         std.process.exit(2);
     }
-    if (flags.shots) |dir| fileio.makeDir(std.fmt.allocPrintSentinel(gpa, "{s}", .{dir}, 0) catch @panic("oom"));
+    if (flags.shots) |dir| fileio.makeDir(gpa.printSentinel("{s}", .{dir}, 0) catch @panic("oom"));
     gfx.headless = flags.headless;
     const cfg = r.config(flags);
     const game = r.appGame();
@@ -726,12 +727,12 @@ pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn
             std.process.exit(2);
         }
     }
-    std.process.exit(loop.run(game, cfg));
+    std.process.exit((game).run(cfg));
 }
 
 /// The runner with no loop and no window, for tests of a game: the same world, scene and callbacks in
 /// headless mode.
-pub fn Harness(comptime G: type) type {
+pub fn Harness(G: type) type {
     return struct {
         const Self = @This();
         const R = Runner(G);
@@ -755,9 +756,8 @@ pub fn Harness(comptime G: type) type {
         pub fn initFlags(gpa: std.mem.Allocator, opts: Options, workers: ?u32, game_flags: GameFlags(G)) !Self {
             var o = opts;
             o.workers = workers;
-            const r = try gpa.create(R);
+            const r = try R.create(.{ .gpa = gpa, .config = o, .mode = .headless, .flags = .{ .headless = true }, .game_flags = game_flags, .args = &.{} });
             errdefer gpa.destroy(r);
-            r.setup(gpa, o, .headless, .{ .headless = true }, game_flags, &.{});
             r.echo_reports = false;
             const was = gfx.headless;
             gfx.headless = true;

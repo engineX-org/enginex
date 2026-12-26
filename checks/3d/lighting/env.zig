@@ -6,8 +6,8 @@
 //! reflects the ground is blue, the up-facing floor takes the red of the sky as ambient light, and the
 //! top of the picture shows the sky instead of the clear colour. The thresholds are about colour
 //! (which channel dominates), so they hold across the tonemap and the backends.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

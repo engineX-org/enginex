@@ -2,8 +2,8 @@
 //! with TAA added. `scenes/shadowedge.scene` has four rigs far apart: a sun and a spot light at a grazing angle to a wall through
 //! a slit (the edge cuts across the texels of the shadow map at a small angle), a plank above a long ground under a sun
 //! (the edge runs across the seams of the cascades), and the same ground with a second plank a centimetre above it.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -242,8 +242,8 @@ fn teeth(img: gfx.Rgba) ?[2]f32 {
     const win: usize = (w / 5) | 1;
     for (0..2) |k| {
         const y0: usize = @intFromFloat(@round(rows[k] / n));
-        var line = std.heap.page_allocator.alloc(f32, w) catch return null;
-        defer std.heap.page_allocator.free(line);
+        var line = e.fileio.uncounted.alloc(f32, w) catch return null;
+        defer e.fileio.uncounted.free(line);
         for (0..w) |x| {
             var s: f32 = 0;
             for (0..5) |j| s += luma(img, x, y0 + j - 2);
@@ -267,7 +267,7 @@ fn teeth(img: gfx.Rgba) ?[2]f32 {
 
 fn rampEdge(img: gfx.Rgba, cam: Cam, h: f32, reach: f32) ?f32 {
     const z = -h / 0.2;
-    return edgeWidthAt(img, cam, 183 + 0.75 * (h + 0.098), z, reach, 4);
+    return edgeWidthAt(.{ .img = img, .cam = cam, .x = 183 + 0.75 * (h + 0.098), .z = z, .reach = reach, .band = 4 });
 }
 
 fn edgeWidthDepth(img: gfx.Rgba, cam: Cam, depth: f32, reach: f32, band: usize) ?f32 {
@@ -279,29 +279,29 @@ fn edgeWidthDepth(img: gfx.Rgba, cam: Cam, depth: f32, reach: f32, band: usize) 
         const d = -(vm[2] * 120.2 + vm[10] * z + vm[14]);
         if (d > depth) z_lo = z else z_hi = z;
     }
-    return edgeWidthAt(img, cam, 120.2, 0.5 * (z_lo + z_hi), reach, band);
+    return edgeWidthAt(.{ .img = img, .cam = cam, .x = 120.2, .z = 0.5 * (z_lo + z_hi), .reach = reach, .band = band });
 }
 
 /// The width in metres of the edge on the ground at world (`x`, `z`), between 10 and 90 percent of the way from one side
 /// to the other (in light), over `band` rows each side of its row.
-fn edgeWidthAt(img: gfx.Rgba, cam: Cam, x: f32, z: f32, reach: f32, band: usize) ?f32 {
-    const p0 = cam.vp.transform4(Vec3.v(x, 0, z));
-    const p1 = cam.vp.transform4(Vec3.v(x + 1, 0, z));
-    const fw: f32 = @floatFromInt(img.w);
-    const fh: f32 = @floatFromInt(img.h);
+fn edgeWidthAt(o: struct { img: gfx.Rgba, cam: Cam, x: f32, z: f32, reach: f32, band: usize }) ?f32 {
+    const p0 = o.cam.vp.transform4(Vec3.v(o.x, 0, o.z));
+    const p1 = o.cam.vp.transform4(Vec3.v(o.x + 1, 0, o.z));
+    const fw: f32 = @floatFromInt(o.img.w);
+    const fh: f32 = @floatFromInt(o.img.h);
     const cx = (p0.x / p0.w * 0.5 + 0.5) * fw;
     const cy = (1 - (p0.y / p0.w * 0.5 + 0.5)) * fh;
     const ppm = @abs((p1.x / p1.w - p0.x / p0.w) * 0.5 * fw);
-    if (cx < ppm or cy < @as(f32, @floatFromInt(band)) + 2 or cy > fh - @as(f32, @floatFromInt(band)) - 2 or ppm < 5) return null;
-    const xs: usize = @intFromFloat(@max(0, cx - reach * ppm));
-    const xe: usize = @min(img.w - 1, @as(usize, @intFromFloat(cx + reach * ppm)));
+    if (cx < ppm or cy < @as(f32, @floatFromInt(o.band)) + 2 or cy > fh - @as(f32, @floatFromInt(o.band)) - 2 or ppm < 5) return null;
+    const xs: usize = @intFromFloat(@max(0, cx - o.reach * ppm));
+    const xe: usize = @min(o.img.w - 1, @as(usize, @intFromFloat(cx + o.reach * ppm)));
     const row: usize = @intFromFloat(cy);
     var prof: [4096]f32 = undefined;
     if (xe - xs >= prof.len) return null;
     for (xs..xe + 1) |px| {
         var s: f32 = 0;
-        for (row - band..row + band + 1) |y| s += linear(luma(img, px, y));
-        prof[px - xs] = s / @as(f32, @floatFromInt(2 * band + 1));
+        for (row - o.band..row + o.band + 1) |y| s += linear(luma(o.img, px, y));
+        prof[px - xs] = s / @as(f32, @floatFromInt(2 * o.band + 1));
     }
     const n = xe - xs + 1;
     var imin: usize = 0;

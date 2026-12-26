@@ -1,11 +1,11 @@
-const std = @import("std");
-const e = @import("enginex");
-const test_env = @import("test_env.zig");
 const anim = @import("animation/anim.zig");
 const animgraph = @import("animation/animgraph.zig");
 const animlod = @import("animation/animlod.zig");
 const attach = @import("animation/attach.zig");
+const e = @import("enginex");
 const lodsync = @import("animation/lodsync.zig");
+const std = @import("std");
+const test_env = @import("test_env.zig");
 
 fn expectPass(code: u8) !void {
     try std.testing.expectEqual(@as(u8, 0), code);

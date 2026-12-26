@@ -13,8 +13,8 @@
 //!
 //! There is no window: the 3D renderer is a separate piece of work, and a debug view of a 3D scene on the
 //! 2D canvas would say less than the trace does.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 
 const ecs = e.ecs;
@@ -48,20 +48,20 @@ fn matrix() L.Matrix {
 // ---------------------------------------------------------------------------------- output
 
 var out: std.ArrayList(u8) = .empty;
-const gpa = std.heap.c_allocator;
+const gpa = e.fileio.uncounted;
 
 fn say(comptime f: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, f, args) catch return;
-    out.appendSlice(gpa, s) catch {};
-    out.append(gpa, '\n') catch {};
+    const s = std.mem.print(&buf, f, args) catch return;
+    out.appendSlice(gpa, s) catch @panic("oom");
+    out.append(gpa, '\n') catch @panic("oom");
     if (out.items.len > 64 * 1024) flush();
 }
 
 var io_: std.Io = undefined;
 
 fn flush() void {
-    std.Io.File.stdout().writeStreamingAll(io_, out.items) catch {};
+    std.Io.File.stdout().writeStreamingAll(io_, out.items) catch |err| @panic(@errorName(err));
     out.clearRetainingCapacity();
 }
 
@@ -76,11 +76,11 @@ fn staticBox(w: *ecs.World, c: Vec3, half: Vec3, rot: p3.Quat, layer: Layer) Ent
 }
 
 /// A slab whose top surface rises from (x0, y0, z) at `deg` degrees towards +x.
-fn ramp(w: *ecs.World, x0: f32, y0: f32, z: f32, deg: f32, len: f32) Entity {
-    const th = std.math.degreesToRadians(deg);
+fn ramp(o: struct { w: *ecs.World, x0: f32, y0: f32, z: f32, deg: f32, len: f32 }) Entity {
+    const th = std.math.degreesToRadians(o.deg);
     const half_t: f32 = 0.1;
-    const c: Vec3 = .{ .x = x0 + e.math.det.cos(th) * len / 2 + e.math.det.sin(th) * half_t, .y = y0 + e.math.det.sin(th) * len / 2 - e.math.det.cos(th) * half_t, .z = z };
-    return staticBox(w, c, .{ .x = len / 2, .y = half_t, .z = 1.5 }, p3.Quat.axisAngle(.{ .z = 1 }, th), .world);
+    const c: Vec3 = .{ .x = o.x0 + e.math.det.cos(th) * o.len / 2 + e.math.det.sin(th) * half_t, .y = o.y0 + e.math.det.sin(th) * o.len / 2 - e.math.det.cos(th) * half_t, .z = o.z };
+    return staticBox(o.w, c, .{ .x = o.len / 2, .y = half_t, .z = 1.5 }, p3.Quat.axisAngle(.{ .z = 1 }, th), .world);
 }
 
 fn hero(w: *ecs.World, x: f32, y: f32, z: f32) Entity {
@@ -126,7 +126,7 @@ const Scene = struct {
     }
 
     fn label(s: *Scene, en: Entity, n: []const u8) void {
-        s.names.append(gpa, .{ .e = en, .name = n }) catch {};
+        s.names.append(gpa, .{ .e = en, .name = n }) catch @panic("oom");
     }
 };
 
@@ -140,7 +140,7 @@ fn build(w: *ecs.World, s: *Scene) void {
     // Five ramp lanes along z, each 6 m long, from 10 to 70 degrees, a walker at the foot of each.
     for (s.walker_deg, 0..) |deg, i| {
         const z = -22.0 + @as(f32, @floatFromInt(i)) * 4.0;
-        const r = ramp(w, 2, 0, z, deg, 6);
+        const r = ramp(.{ .w = w, .x0 = 2, .y0 = 0, .z = z, .deg = deg, .len = 6 });
         s.label(r, "ramp");
         s.walkers[i] = hero(w, 0, 0, z);
         s.label(s.walkers[i], walker_names[i]);
@@ -159,7 +159,7 @@ fn build(w: *ecs.World, s: *Scene) void {
         Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 1, .z = 2 } }, .layer = .zone, .is_trigger = true },
     });
     s.label(s.zone, "zone");
-    const steep = ramp(w, 14, 1.6, 0, 65, 6);
+    const steep = ramp(.{ .w = w, .x0 = 14, .y0 = 1.6, .z = 0, .deg = 65, .len = 6 });
     s.label(steep, "steep");
     s.hero = hero(w, 0, 0, 0);
     s.label(s.hero, "hero");
@@ -197,7 +197,7 @@ fn traceLine(w: *ecs.World, s: *const Scene, tick_n: u32) void {
     var n: usize = 0;
     for (s.walkers, 0..) |wk, i| {
         const p = posOf(w, wk);
-        const part = std.fmt.bufPrint(buf[n..], " {d:.0}deg=({d:.2},{d:.2})", .{ s.walker_deg[i], p.x, p.y }) catch break;
+        const part = std.mem.print(buf[n..], " {d:.0}deg=({d:.2},{d:.2})", .{ s.walker_deg[i], p.x, p.y }) catch break;
         n += part.len;
     }
     say("        walkers{s}", .{buf[0..n]});

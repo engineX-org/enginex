@@ -2,23 +2,23 @@
 //! blocks. The graph compiler reads only the descriptions. `gfx` uses the shader functions.
 //!
 //! Games register their own effects with `Registry.add` (see `gfx.registerEffect`).
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 
+const shd_bloom = @import("shd_bloom");
 const shd_composite = @import("shd_composite");
 const shd_fog = @import("shd_fog");
-const shd_post = @import("shd_post");
-const shd_bloom = @import("shd_bloom");
 const shd_fxaa = @import("shd_fxaa");
 const shd_pbr = @import("shd_pbr");
-const shd_tonemap = @import("shd_tonemap");
+const shd_post = @import("shd_post");
+const shd_resample = @import("shd_resample");
 const shd_ssao = @import("shd_ssao");
 const shd_taa = @import("shd_taa");
-const shd_resample = @import("shd_resample");
+const shd_tonemap = @import("shd_tonemap");
 const shd_smaa = if (profile.has_smaa) @import("shd_smaa") else struct {};
-const reflect = @import("../material/reflect.zig");
 const profile = @import("../profile.zig");
+const reflect = @import("../material/reflect.zig");
 
 pub const BlendMode = enum { none, alpha, add, premul };
 
@@ -230,19 +230,19 @@ comptime {
     }
 }
 
-fn checkProgram(comptime p: *const reflect.Program, comptime mod: type) void {
+fn checkProgram(comptime p: *const reflect.Program, Mod: type) void {
     for (p.blockList()) |b| {
-        if (@field(mod, "UB_" ++ b.name) != b.slot) @compileError("reflection of " ++ p.name ++ ": block " ++ b.name ++ " has another slot in the generated module");
+        if (@field(Mod, "UB_" ++ b.name) != b.slot) @compileError("reflection of " ++ p.name ++ ": block " ++ b.name ++ " has another slot in the generated module");
     }
     for (p.imageList()) |im| {
-        if (@field(mod, "VIEW_" ++ im.name) != im.slot) @compileError("reflection of " ++ p.name ++ ": texture " ++ im.name ++ " has another slot in the generated module");
+        if (@field(Mod, "VIEW_" ++ im.name) != im.slot) @compileError("reflection of " ++ p.name ++ ": texture " ++ im.name ++ " has another slot in the generated module");
     }
 }
 
 /// Indices of the built-in effects in `builtin`.
 pub const Builtin = enum(u8) { composite, post, bloom_down, bloom_blur, bloom_final, fog, fxaa };
 
-fn off(comptime T: type, comptime field: []const u8) u16 {
+fn off(T: type, comptime field: []const u8) u16 {
     return @offsetOf(T, field);
 }
 
@@ -475,11 +475,11 @@ pub const Registry = struct {
             r.items[r.len] = e;
             r.len += 1;
         }
-        for (builtin_programs) |p| r.addProgram(p) catch unreachable;
+        for (builtin_programs) |p| r.addProgram(p) catch |err| @panic(@errorName(err));
         if (profile.has3d) {
-            r.add(fsr2_effect) catch unreachable;
+            r.add(fsr2_effect) catch |err| @panic(@errorName(err));
         }
-        r.add(smaa_effect) catch unreachable;
+        r.add(smaa_effect) catch |err| @panic(@errorName(err));
         return r;
     }
 

@@ -1,10 +1,10 @@
 //! The headless check of nav2d (`--check`): every agent reaches the target around the walls, no path
 //! comes closer to a wall than the agent's radius, and the positions of all ticks hash to `--expect-state`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const level = @import("level.zig");
 const game = @import("main.zig");
+const level = @import("level.zig");
 
 const m = e.math;
 const steering = e.steering;

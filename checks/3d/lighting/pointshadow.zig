@@ -2,8 +2,8 @@
 //! `scenes/pointshadow.scene` has two shadowed point lights, each with a caster between it and a
 //! patch of ground. The check takes a screenshot with the shadows on and one with them off, and
 //! compares the brightness of the shadowed patches and of lit patches next to them.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

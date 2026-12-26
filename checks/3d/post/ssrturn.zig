@@ -2,8 +2,8 @@
 //! turns from yaw 0 (its plane holds the view direction) to 90 (it faces the camera) while a glowing box stands where
 //! its reflection shows at the wall's middle. At 45 the reflected ray leaves sideways. The energy there must be close to
 //! the value at 0 and fall away smoothly to nothing at 90. `max_block_step` is what `tools/godot-ssr` measures in Godot.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -61,7 +61,7 @@ fn wallRot(yaw_deg: f32) Quat {
 }
 
 fn pngPath(buf: *[64:0]u8, comptime tag: []const u8, i: usize) [:0]const u8 {
-    const text = std.fmt.bufPrint(buf, dir ++ "ssr_turn_" ++ tag ++ "_{d}.png", .{i}) catch unreachable;
+    const text = std.mem.print(buf, dir ++ "ssr_turn_" ++ tag ++ "_{d}.png", .{i}) catch @panic("print buffer too small");
     buf[text.len] = 0;
     return buf[0..text.len :0];
 }
@@ -196,7 +196,7 @@ fn moveBox(world: *ecs.World, at: Vec3) void {
 
 fn setSsr(world: *ecs.World, on: bool) void {
     _ = world;
-    if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch {};
+    if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn linear(v: u8) f64 {

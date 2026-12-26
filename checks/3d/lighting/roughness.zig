@@ -13,8 +13,8 @@
 //!   are the same with it on and off, while the floor's are not.
 //! - Amount 0: a limiter that widens by nothing draws what the limiter off draws, to `max_zero_diff` levels (the
 //!   orbit camera has not quite stopped easing in the first frame of each series).
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

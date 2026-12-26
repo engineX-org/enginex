@@ -20,11 +20,11 @@
 //!
 //! Everything runs in fragment shaders. Memory is 8 bytes per pixel for the picture with
 //! its radius, and for the box and the hexagon at full size another 8, otherwise 2 * 8 / 4 for the half size images.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const gfx = @import("../gfx.zig");
 const cam3d = @import("../camera3d.zig");
+const gfx = @import("../gfx.zig");
 
 const shd = @import("shd_dof");
 
@@ -145,6 +145,73 @@ pub const Run = struct {
     depth_w: i32,
     depth_h: i32,
     p: Params,
+
+    pub fn run(r: Run) void {
+        const d = r.p.dof;
+        const s = &sets[r.set];
+        s.base.want(r.w, r.h);
+
+        var cp = std.mem.zeroes(shd.DofCocParams);
+        cp.cam = .{ r.p.near, r.p.far, if (r.p.ortho) 1 else 0, 0 };
+        cp.far_ = sideUniform(d.far, true);
+        cp.near_ = sideUniform(d.near, false);
+        cp.misc = .{ @floatFromInt(r.depth_w), @floatFromInt(r.depth_h), 0, 0 };
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_co_scene] = r.scene;
+        bind.views[shd.VIEW_co_depth] = r.depth;
+        bind.samplers[shd.SMP_co_fetch] = smp_fetch;
+        begin(s.base.att, pipe_coc, bind, r.w, r.h);
+        sg.applyUniforms(shd.UB_dof_coc_params, sg.asRange(&cp));
+        sg.draw(0, 3, 1);
+        sg.endPass();
+
+        const q: usize = @backingInt(d.quality);
+        const blur = gatherSize(d);
+        const circle = d.shape == .circle;
+        const half = circle or d.quality == .very_low or d.quality == .low;
+        if (!half) {
+            s.full.want(r.w, r.h);
+            const steps = line_steps[q];
+            const dirs = if (d.shape == .box) [4]f32{ 1, 0, 0, 0 } else [4]f32{ 0, 1, 0, 0 };
+            linePass(.{ .src = s.base.tex, .dst = s.full, .w = r.w, .h = r.h, .steps = steps, .blur = blur, .dirs = dirs, .ratio = 1, .last = false, .first = true });
+            const dir2 = if (d.shape == .box) [4]f32{ 0, 1, 0, 0 } else blk: {
+                const a = dirOf(1, 0.577350269189626);
+                const b = dirOf(-1, 0.577350269189626);
+                break :blk [4]f32{ a[0], a[1], b[0], b[1] };
+            };
+            linePass(.{ .src = s.full.tex, .dst = .{ .att = r.out, .w = r.w, .h = r.h }, .w = r.w, .h = r.h, .steps = steps, .blur = blur, .dirs = dir2, .ratio = 1, .last = true, .first = false });
+            return;
+        }
+        const hw = halfOf(r.w);
+        const hh = halfOf(r.h);
+        s.half_a.want(hw, hh);
+        if (circle) {
+            var bc = sg.Bindings{};
+            bc.views[shd.VIEW_ci_src] = s.base.tex;
+            bc.samplers[shd.SMP_ci_smp] = smp_linear;
+            begin(s.half_a.att, pipe_circle, bc, hw, hh);
+            const cc = shd.DofCircleParams{
+                .texel = .{ 1.0 / @as(f32, @floatFromInt(hw)), 1.0 / @as(f32, @floatFromInt(hh)), blur, circle_scale[q] },
+                .mode = .{ 0, luminance_cap, 0, 0 },
+            };
+            sg.applyUniforms(shd.UB_dof_circle_params, sg.asRange(&cc));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+            mixOut(r, s.base.tex, s.half_a.tex, hw, hh);
+            return;
+        }
+        s.half_b.want(hw, hh);
+        const steps = line_steps[q];
+        const dirs = if (d.shape == .box) [4]f32{ 1, 0, 0, 0 } else [4]f32{ 0, 1, 0, 0 };
+        linePass(.{ .src = s.base.tex, .dst = s.half_a, .w = hw, .h = hh, .steps = steps, .blur = blur * 0.5, .dirs = dirs, .ratio = 0.5, .last = false, .first = true });
+        const dir2 = if (d.shape == .box) [4]f32{ 0, 1, 0, 0 } else blk: {
+            const a = dirOf(1, 0.577350269189626);
+            const b = dirOf(-1, 0.577350269189626);
+            break :blk [4]f32{ a[0], a[1], b[0], b[1] };
+        };
+        linePass(.{ .src = s.half_a.tex, .dst = s.half_b, .w = hw, .h = hh, .steps = steps, .blur = blur * 0.5, .dirs = dir2, .ratio = 0.5, .last = false, .first = false });
+        mixOut(r, s.base.tex, s.half_b.tex, hw, hh);
+    }
 };
 
 /// Whether the settings ask for any blur.
@@ -182,87 +249,19 @@ fn dirOf(x: f32, y: f32) [2]f32 {
 }
 
 /// One pass of the box or the hexagon from `src` into `dst`.
-fn linePass(src: sg.View, dst: Img, w: i32, h: i32, steps: f32, blur: f32, dirs: [4]f32, ratio: f32, last: bool, first: bool) void {
+fn linePass(o: struct { src: sg.View, dst: Img, w: i32, h: i32, steps: f32, blur: f32, dirs: [4]f32, ratio: f32, last: bool, first: bool }) void {
     var bind = sg.Bindings{};
-    bind.views[shd.VIEW_ln_src] = src;
+    bind.views[shd.VIEW_ln_src] = o.src;
     bind.samplers[shd.SMP_ln_smp] = smp_linear;
-    begin(dst.att, pipe_line, bind, w, h);
+    begin(o.dst.att, pipe_line, bind, o.w, o.h);
     const lp = shd.DofLineParams{
-        .texel = .{ 1.0 / @as(f32, @floatFromInt(w)), 1.0 / @as(f32, @floatFromInt(h)), steps, blur },
-        .dir = dirs,
-        .mode = .{ ratio, if (last) 1 else 0, luminance_cap, if (first) 1 else 0 },
+        .texel = .{ 1.0 / @as(f32, @floatFromInt(o.w)), 1.0 / @as(f32, @floatFromInt(o.h)), o.steps, o.blur },
+        .dir = o.dirs,
+        .mode = .{ o.ratio, if (o.last) 1 else 0, luminance_cap, if (o.first) 1 else 0 },
     };
     sg.applyUniforms(shd.UB_dof_line_params, sg.asRange(&lp));
     sg.draw(0, 3, 1);
     sg.endPass();
-}
-
-/// The picture with the radius of every pixel in alpha, then the blur, into `r.out`.
-pub fn run(r: Run) void {
-    const d = r.p.dof;
-    const s = &sets[r.set];
-    s.base.want(r.w, r.h);
-
-    var cp = std.mem.zeroes(shd.DofCocParams);
-    cp.cam = .{ r.p.near, r.p.far, if (r.p.ortho) 1 else 0, 0 };
-    cp.far_ = sideUniform(d.far, true);
-    cp.near_ = sideUniform(d.near, false);
-    cp.misc = .{ @floatFromInt(r.depth_w), @floatFromInt(r.depth_h), 0, 0 };
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_co_scene] = r.scene;
-    bind.views[shd.VIEW_co_depth] = r.depth;
-    bind.samplers[shd.SMP_co_fetch] = smp_fetch;
-    begin(s.base.att, pipe_coc, bind, r.w, r.h);
-    sg.applyUniforms(shd.UB_dof_coc_params, sg.asRange(&cp));
-    sg.draw(0, 3, 1);
-    sg.endPass();
-
-    const q: usize = @backingInt(d.quality);
-    const blur = gatherSize(d);
-    const circle = d.shape == .circle;
-    const half = circle or d.quality == .very_low or d.quality == .low;
-    if (!half) {
-        s.full.want(r.w, r.h);
-        const steps = line_steps[q];
-        const dirs = if (d.shape == .box) [4]f32{ 1, 0, 0, 0 } else [4]f32{ 0, 1, 0, 0 };
-        linePass(s.base.tex, s.full, r.w, r.h, steps, blur, dirs, 1, false, true);
-        const dir2 = if (d.shape == .box) [4]f32{ 0, 1, 0, 0 } else blk: {
-            const a = dirOf(1, 0.577350269189626);
-            const b = dirOf(-1, 0.577350269189626);
-            break :blk [4]f32{ a[0], a[1], b[0], b[1] };
-        };
-        linePass(s.full.tex, .{ .att = r.out, .w = r.w, .h = r.h }, r.w, r.h, steps, blur, dir2, 1, true, false);
-        return;
-    }
-    const hw = halfOf(r.w);
-    const hh = halfOf(r.h);
-    s.half_a.want(hw, hh);
-    if (circle) {
-        var bc = sg.Bindings{};
-        bc.views[shd.VIEW_ci_src] = s.base.tex;
-        bc.samplers[shd.SMP_ci_smp] = smp_linear;
-        begin(s.half_a.att, pipe_circle, bc, hw, hh);
-        const cc = shd.DofCircleParams{
-            .texel = .{ 1.0 / @as(f32, @floatFromInt(hw)), 1.0 / @as(f32, @floatFromInt(hh)), blur, circle_scale[q] },
-            .mode = .{ 0, luminance_cap, 0, 0 },
-        };
-        sg.applyUniforms(shd.UB_dof_circle_params, sg.asRange(&cc));
-        sg.draw(0, 3, 1);
-        sg.endPass();
-        mixOut(r, s.base.tex, s.half_a.tex, hw, hh);
-        return;
-    }
-    s.half_b.want(hw, hh);
-    const steps = line_steps[q];
-    const dirs = if (d.shape == .box) [4]f32{ 1, 0, 0, 0 } else [4]f32{ 0, 1, 0, 0 };
-    linePass(s.base.tex, s.half_a, hw, hh, steps, blur * 0.5, dirs, 0.5, false, true);
-    const dir2 = if (d.shape == .box) [4]f32{ 0, 1, 0, 0 } else blk: {
-        const a = dirOf(1, 0.577350269189626);
-        const b = dirOf(-1, 0.577350269189626);
-        break :blk [4]f32{ a[0], a[1], b[0], b[1] };
-    };
-    linePass(s.half_a.tex, s.half_b, hw, hh, steps, blur * 0.5, dir2, 0.5, false, false);
-    mixOut(r, s.base.tex, s.half_b.tex, hw, hh);
 }
 
 /// The half size blur mixed with the sharp picture, into `r.out`.

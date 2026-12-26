@@ -21,14 +21,14 @@
 //!
 //! A `Parallax2D` on a sprite makes it scroll at a factor of the camera's motion. It reads the views that `gfx`
 //! holds, which the camera system sets in its render hook (the hook of `camera2d` runs first, whatever the install order).
-const std = @import("std");
-const m = @import("math.zig");
-const gfx = @import("gfx.zig");
 const ecs = @import("ecs/ecs.zig");
-const transform = @import("transform.zig");
+const gfx = @import("gfx.zig");
 const lights2d = @import("lights2d.zig");
+const m = @import("math.zig");
 const reflect = @import("scene/reflect.zig");
 const scene_components = @import("scene/components.zig");
+const std = @import("std");
+const transform = @import("transform.zig");
 
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -171,7 +171,7 @@ pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, t
         lights2d.drawQuad(cv, normals, speculars, .{ .diffuse = tex, .normal = n, .specular = spec, .specular_color = sp.specular_color, .specular_shininess = sp.specular_shininess }, q);
     } else {
         cv.lit = false;
-        cv.quadWrap(tex, q.wrap, .{ q.rect.pos, v2(q.rect.end().x, q.rect.pos.y), q.rect.end(), v2(q.rect.pos.x, q.rect.end().y) }, .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, @splat(q.tint));
+        cv.quadWrap(.{ .tex = tex, .repeat = q.wrap, .p = .{ q.rect.pos, v2(q.rect.end().x, q.rect.pos.y), q.rect.end(), v2(q.rect.pos.x, q.rect.end().y) }, .uv = .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, .col = @splat(q.tint) });
     }
     cv.xf = was[0];
     cv.z = was[1];
@@ -194,7 +194,7 @@ pub fn orderKey(w: *const ecs.World, ent: ecs.Entity, scene_id: ?u32) u64 {
 }
 
 /// Things to draw, collected with their `orderKey` and read back in that order. Keep one between frames: it reuses its memory.
-pub fn DrawList(comptime P: type) type {
+pub fn DrawList(P: type) type {
     return struct {
         const Self = @This();
         pub const ListItem = struct { key: u64, p: P };
@@ -269,8 +269,8 @@ fn drawParallax(item: Item, px: Parallax2D) void {
         var base = item.t.pos.add(view.center.sub(px.origin).mul(Vec2.one.sub(px.factor)));
         const half = m.v2(gfx.view_w, gfx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
         const lo = quad.pos.mul(item.t.scale);
-        base.x = covered(base.x, lo.x, size.x, view.center.x - half.x, view.center.x + half.x, px.cover_x);
-        base.y = covered(base.y, lo.y, size.y, view.center.y - half.y, view.center.y + half.y, px.cover_y);
+        base.x = covered(.{ .base = base.x, .low_offset = lo.x, .extent = size.x, .view_lo = view.center.x - half.x, .view_hi = view.center.x + half.x, .mode = px.cover_x });
+        base.y = covered(.{ .base = base.y, .low_offset = lo.y, .extent = size.y, .view_lo = view.center.y - half.y, .view_hi = view.center.y + half.y, .mode = px.cover_y });
         const first_x, const count_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
         const first_y, const count_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
         const cv = gfx.layerFor(sp.layer, out);
@@ -288,16 +288,16 @@ fn drawParallax(item: Item, px: Parallax2D) void {
     }
 }
 
-fn covered(base: f32, low_offset: f32, extent: f32, view_lo: f32, view_hi: f32, mode: Cover) f32 {
-    if (mode == .none or extent < view_hi - view_lo) return base;
-    var b = base;
-    if (mode == .low or mode == .both) {
-        const lo = b + low_offset;
-        if (lo > view_lo) b -= lo - view_lo;
+fn covered(o: struct { base: f32, low_offset: f32, extent: f32, view_lo: f32, view_hi: f32, mode: Cover }) f32 {
+    if (o.mode == .none or o.extent < o.view_hi - o.view_lo) return o.base;
+    var b = o.base;
+    if (o.mode == .low or o.mode == .both) {
+        const lo = b + o.low_offset;
+        if (lo > o.view_lo) b -= lo - o.view_lo;
     }
-    if (mode == .high or mode == .both) {
-        const hi = b + low_offset + extent;
-        if (hi < view_hi) b += view_hi - hi;
+    if (o.mode == .high or o.mode == .both) {
+        const hi = b + o.low_offset + o.extent;
+        if (hi < o.view_hi) b += o.view_hi - hi;
     }
     return b;
 }

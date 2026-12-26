@@ -84,7 +84,7 @@ pub fn slerpLane(a: [4]f32, b: [4]f32, u: f32) [4]f32 {
     return q;
 }
 
-pub fn Kern(comptime T: type) type {
+pub fn Kern(T: type) type {
     const is_vec = T != f32;
     return struct {
         pub inline fn at(v: Vec4, lane: usize) T {
@@ -131,45 +131,45 @@ pub fn Kern(comptime T: type) type {
             } else q.* = v;
         }
 
-        inline fn slerpLanes(q: *[4]T, ra: [4]T, rb: [4]T, u: T, mask: u8, lane: usize) void {
+        inline fn slerpLanes(o: struct { q: *[4]T, ra: [4]T, rb: [4]T, u: T, mask: u8, lane: usize }) void {
             if (is_vec) {
                 inline for (0..lanes) |l| {
-                    if ((mask >> l) & 1 != 0) setLane(q, l, slerpLane(laneOf(ra, l), laneOf(rb, l), u[l]));
+                    if ((o.mask >> l) & 1 != 0) setLane(o.q, l, slerpLane(laneOf(o.ra, l), laneOf(o.rb, l), o.u[l]));
                 }
-            } else if ((mask >> @intCast(lane)) & 1 != 0) setLane(q, 0, slerpLane(ra, rb, u));
+            } else if ((o.mask >> @intCast(o.lane)) & 1 != 0) setLane(o.q, 0, slerpLane(o.ra, o.rb, o.u));
         }
 
         /// One group of a baked clip at fraction `u` of the pair `a`, `b`. `ta` and `tb` are the
         /// tangents of the two samples when the group has cubic channels.
-        pub inline fn sampleGroup(meta: *const GroupMeta, a: *const Group, b: *const Group, ta: ?*const Group, tb: ?*const Group, slerp_mask: u8, u: f32, out: *Group, lane: usize) void {
+        pub inline fn sampleGroup(o: struct { meta: *const GroupMeta, a: *const Group, b: *const Group, ta: ?*const Group, tb: ?*const Group, slerp_mask: u8, u: f32, out: *Group, lane: usize }) void {
             {
-                const uv = splat(u) * at(meta.live[0], lane);
-                const ra = load4(a.r, lane);
-                const rb = load4(b.r, lane);
+                const uv = splat(o.u) * at(o.meta.live[0], o.lane);
+                const ra = load4(o.a.r, o.lane);
+                const rb = load4(o.b.r, o.lane);
                 var q: [4]T = undefined;
-                if (meta.mode[0] == .linear or ta == null) {
+                if (o.meta.mode[0] == .linear or o.ta == null) {
                     inline for (0..4) |k| q[k] = lerp(ra[k], rb[k], uv);
                     q = normalize(q);
-                    if (slerp_mask != 0) slerpLanes(&q, ra, rb, uv, slerp_mask, lane);
+                    if (o.slerp_mask != 0) slerpLanes(.{ .q = &q, .ra = ra, .rb = rb, .u = uv, .mask = o.slerp_mask, .lane = o.lane });
                 } else {
                     const h = hermCoef(uv);
-                    inline for (0..4) |k| q[k] = herm(ra[k], at(ta.?.r[k], lane), rb[k], at(tb.?.r[k], lane), h);
+                    inline for (0..4) |k| q[k] = herm(ra[k], at(o.ta.?.r[k], o.lane), rb[k], at(o.tb.?.r[k], o.lane), h);
                     q = normalize(q);
                 }
-                inline for (0..4) |k| put(&out.r[k], lane, q[k]);
+                inline for (0..4) |k| put(&o.out.r[k], o.lane, q[k]);
             }
             inline for (.{ 1, 2 }) |attr| {
-                const pa = if (attr == 1) &a.t else &a.s;
-                const pb = if (attr == 1) &b.t else &b.s;
-                const po = if (attr == 1) &out.t else &out.s;
-                const uv = splat(u) * at(meta.live[attr], lane);
-                if (meta.mode[attr] == .linear or ta == null) {
-                    inline for (0..3) |k| put(&po[k], lane, lerp(at(pa[k], lane), at(pb[k], lane), uv));
+                const pa = if (attr == 1) &o.a.t else &o.a.s;
+                const pb = if (attr == 1) &o.b.t else &o.b.s;
+                const po = if (attr == 1) &o.out.t else &o.out.s;
+                const uv = splat(o.u) * at(o.meta.live[attr], o.lane);
+                if (o.meta.mode[attr] == .linear or o.ta == null) {
+                    inline for (0..3) |k| put(&po[k], o.lane, lerp(at(pa[k], o.lane), at(pb[k], o.lane), uv));
                 } else {
                     const h = hermCoef(uv);
-                    const tga = if (attr == 1) &ta.?.t else &ta.?.s;
-                    const tgb = if (attr == 1) &tb.?.t else &tb.?.s;
-                    inline for (0..3) |k| put(&po[k], lane, herm(at(pa[k], lane), at(tga[k], lane), at(pb[k], lane), at(tgb[k], lane), h));
+                    const tga = if (attr == 1) &o.ta.?.t else &o.ta.?.s;
+                    const tgb = if (attr == 1) &o.tb.?.t else &o.tb.?.s;
+                    inline for (0..3) |k| put(&po[k], o.lane, herm(at(pa[k], o.lane), at(tga[k], o.lane), at(pb[k], o.lane), at(tgb[k], o.lane), h));
                 }
             }
         }

@@ -1,15 +1,15 @@
-const std = @import("std");
-const ecs = @import("ecs/ecs.zig");
-const scene = @import("scene/scene.zig");
-const gfx = @import("gfx.zig");
-const fileio = @import("fileio.zig");
-const editor = @import("editor/editor.zig");
-const host_mod = @import("editor/host.zig");
 const context_mod = @import("editor/context.zig");
+const ecs = @import("ecs/ecs.zig");
+const editor = @import("editor/editor.zig");
+const fileio = @import("fileio.zig");
+const gfx = @import("gfx.zig");
+const host_mod = @import("editor/host.zig");
+const scene = @import("scene/scene.zig");
+const std = @import("std");
 
 /// A tier 1 game's host reads the runner's world and scene and forwards the optional `editor*` methods;
 /// a tier 2 game is its own host and sets `scene_path` in `configureEditor`.
-pub fn options(comptime R: type, comptime G: type, r: *R) editor.Options {
+pub fn options(R: type, G: type, r: *R) editor.Options {
     const o: editor.Options = .{
         .host = if (comptime @hasDecl(G, "editorWorld")) host_mod.Host.from(G, &r.game) else host(R, G, r),
         .scene_path = if (r.opts.scene != null) r.sceneFile() else "",
@@ -21,7 +21,7 @@ pub fn options(comptime R: type, comptime G: type, r: *R) editor.Options {
     return o;
 }
 
-fn host(comptime R: type, comptime G: type, r: *R) host_mod.Host {
+fn host(R: type, G: type, r: *R) host_mod.Host {
     const T = struct {
         fn cast(ctx: *anyopaque) *R {
             return @ptrCast(@alignCast(ctx));

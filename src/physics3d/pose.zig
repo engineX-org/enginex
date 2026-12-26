@@ -12,8 +12,8 @@
 //!                       is made a root where it stands (and the log says so).
 //!
 //! Bodies never scale: Jolt shapes are fixed at creation, `scale` is visual.
-const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
+const std = @import("std");
 const tr = @import("../transform.zig");
 
 pub const Vec3 = tr.Vec3;
@@ -98,7 +98,7 @@ pub fn writePos(w: *ecs.World, e: ecs.Entity, pos: Vec3) void {
 }
 
 /// True when an ancestor of `e` is a dynamic or character body.
-pub fn hasSimulatedAncestor(w: *ecs.World, comptime Body: type, e: ecs.Entity) bool {
+pub fn hasSimulatedAncestor(w: *ecs.World, Body: type, e: ecs.Entity) bool {
     var cur = e;
     var n: u32 = 0;
     while (n < tr.max_depth) : (n += 1) {

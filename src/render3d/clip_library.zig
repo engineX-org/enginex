@@ -30,16 +30,16 @@
 //! each file and reads it only when one differs (a backend without a modification time compares sizes). The
 //! renderer calls it once a second while `gfx.hot_reload` is on. Animators playing a clip of a changed library
 //! keep their place by clip name.
-const std = @import("std");
-const log = @import("../log.zig");
-const c = @import("cgltf");
-const fileio = @import("../fileio.zig");
-const model_mod = @import("model.zig");
 const anim_clip = @import("../anim/clip.zig");
 const anim_pose = @import("../anim/pose.zig");
-const hum = @import("../anim/humanoid.zig");
-const rt = @import("../anim/retarget.zig");
+const c = @import("cgltf");
+const fileio = @import("../fileio.zig");
 const glue = @import("retarget.zig");
+const hum = @import("../anim/humanoid.zig");
+const log = @import("../log.zig");
+const model_mod = @import("model.zig");
+const rt = @import("../anim/retarget.zig");
+const std = @import("std");
 
 const Model = model_mod.Model;
 const Clip = model_mod.Clip;
@@ -64,7 +64,7 @@ const Message = struct {
     len: usize = 0,
 
     fn set(m: *Message, comptime fmt: []const u8, args: anytype) void {
-        const text = std.fmt.bufPrint(&m.buf, fmt, args) catch m.buf[0..];
+        const text = std.mem.print(&m.buf, fmt, args) catch m.buf[0..];
         m.len = text.len;
     }
 
@@ -571,11 +571,11 @@ pub fn roleNames(buf: []u8, roles: []const hum.Role) []const u8 {
     var n: usize = 0;
     for (roles, 0..) |r, i| {
         if (i == 4) {
-            const more = std.fmt.bufPrint(buf[n..], " and {d} more", .{roles.len - 4}) catch "";
+            const more = std.mem.print(buf[n..], " and {d} more", .{roles.len - 4}) catch "";
             n += more.len;
             break;
         }
-        const piece = std.fmt.bufPrint(buf[n..], "{s}{s}", .{ if (i == 0) "" else ", ", r.name() }) catch break;
+        const piece = std.mem.print(buf[n..], "{s}{s}", .{ if (i == 0) "" else ", ", r.name() }) catch break;
         n += piece.len;
     }
     return buf[0..n];
@@ -603,13 +603,13 @@ fn carry(t: std.mem.Allocator, a: std.mem.Allocator, l: *const Library, md: *con
     var miss: [hum.Role.count]hum.Role = undefined;
     var mb: [160]u8 = undefined;
     const sm = sres.map.missingRequired(&miss);
-    if (sm > 0) return .{ .refused = try std.fmt.allocPrint(a, "{s} has no joint for {s}", .{ l.path, roleNames(&mb, miss[0..sm]) }) };
+    if (sm > 0) return .{ .refused = try a.print("{s} has no joint for {s}", .{ l.path, roleNames(&mb, miss[0..sm]) }) };
     const tm = tres.map.missingRequired(&miss);
-    if (tm > 0) return .{ .refused = try std.fmt.allocPrint(a, "{s} has no joint for {s}", .{ md.path, roleNames(&mb, miss[0..tm]) }) };
+    if (tm > 0) return .{ .refused = try a.print("{s} has no joint for {s}", .{ md.path, roleNames(&mb, miss[0..tm]) }) };
     var keep: std.ArrayList(hum.Role) = .empty;
     for ([_]?hum.File{ job.model_map, job.library_map }) |f| if (f) |ff| try keep.appendSlice(t, ff.keep_translation);
     const ratio: ?f32 = if (job.model_map) |f| f.hips_scale orelse (if (job.library_map) |lf| lf.hips_scale else null) else (if (job.library_map) |lf| lf.hips_scale else null);
-    const p = rt.plan(t, &lib.rig, sres.map, &tgt, tres.map, .{ .ratio = ratio, .keep = keep.items }) catch |e| return switch (e) {
+    const p = rt.plan(.{ .a = t, .src = &lib.rig, .src_map = sres.map, .tgt = &tgt, .tgt_map = tres.map, .ratio = ratio, .keep = keep.items }) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         error.NoHips => .{ .refused = "a rig has no hips joint" },
         error.NoSharedRoles => .{ .refused = "the rigs share no bone role" },
@@ -629,7 +629,7 @@ fn carry(t: std.mem.Allocator, a: std.mem.Allocator, l: *const Library, md: *con
                 .values = ch.values,
             });
         }
-        const sclip = try anim_clip.bake(t, lib.rig.rest_groups, lib.rig.joints(), src.duration, raw.items, .{});
+        const sclip = try anim_clip.bake(.{ .alloc = t, .rest = lib.rig.rest_groups, .joints = lib.rig.joints(), .duration = src.duration, .raw = raw.items, .tol = .{} });
         const baked = try p.bake(a, &sclip, src.duration);
         try out.append(a, .{ .name = src.name, .duration = src.duration, .baked = baked, .morph = null });
     }
@@ -745,12 +745,12 @@ fn warnDropped(lib: []const u8, model: []const u8, b: *const Bake) void {
     var buf: [400]u8 = undefined;
     var len: usize = 0;
     for (b.dropped, 0..) |name, i| {
-        const piece = std.fmt.bufPrint(buf[len..], "{s}'{s}'", .{ if (i == 0) "" else ", ", name }) catch break;
+        const piece = std.mem.print(buf[len..], "{s}'{s}'", .{ if (i == 0) "" else ", ", name }) catch break;
         len += piece.len;
     }
     const more = b.dropped_total - @as(u32, @intCast(b.dropped.len));
     if (more > 0) {
-        const piece = std.fmt.bufPrint(buf[len..], " and {d} more", .{more}) catch "";
+        const piece = std.mem.print(buf[len..], " and {d} more", .{more}) catch "";
         len += piece.len;
     }
     b.lib.warning("{s}: the channels of the joints {s} are dropped, {s} has no joint of that name\n", .{ lib, buf[0..len], model });

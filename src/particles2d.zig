@@ -23,21 +23,21 @@
 //! (`bounds`); the canvas keeps the draw for the views that see it and leaves it out of the others, like a sprite. Particles are not lit unless the emitter says
 //! `lit`: then an alpha blended particle takes the diffuse light of the scene lights like a sprite
 //! without a normal map. Additive particles are never lit.
-const std = @import("std");
-const log = @import("log.zig");
 const lights2d = @import("lights2d.zig");
+const log = @import("log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
+const cpu = @import("particles/cpu.zig");
 const ecs = @import("ecs/ecs.zig");
-const m = @import("math.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
-const transform = @import("transform.zig");
-const reflect = @import("scene/reflect.zig");
+const m = @import("math.zig");
 const process = @import("particles/process.zig");
+const reflect = @import("scene/reflect.zig");
 const scene_components = @import("scene/components.zig");
-const cpu = @import("particles/cpu.zig");
 const simm = @import("particles/sim.zig");
+const transform = @import("transform.zig");
 
 const shd = @import("shd_particles2d");
 
@@ -204,7 +204,7 @@ const Emitter = struct {
     canvas_bounds: Rect = .{},
 };
 
-var emitters: std.AutoArrayHashMapUnmanaged(u64, *Emitter) = .empty;
+var emitters: std.array_hash_map.Auto(u64, *Emitter) = .empty;
 
 /// Ticks `advance` has seen, and the count at the last frame.
 var ticks: u64 = 0;
@@ -468,23 +468,23 @@ pub fn info(entity: ecs.Entity) ?Info {
 /// The state the CPU reference makes of `p` after the preprocess steps and `steps` steps of `dt` with the emitter
 /// standing at `xf` all the time, as the render would after that many ticks of an emitter that does not move.
 /// The caller frees it.
-pub fn replay(a: std.mem.Allocator, p: GpuParticles2D, salt: u32, xf: process.Xf, steps: u32, dt: f32) !cpu.State {
-    const amount = std.math.clamp(p.amount, 1, simm.max_amount);
-    const cfg = configOf(p, salt, amount);
-    const pr = processOf(p);
-    var st = try cpu.State.init(a, amount, simm.state_width);
-    errdefer st.deinit(a);
+pub fn replay(o: struct { a: std.mem.Allocator, p: GpuParticles2D, salt: u32, xf: process.Xf, steps: u32, dt: f32 }) !cpu.State {
+    const amount = std.math.clamp(o.p.amount, 1, simm.max_amount);
+    const cfg = configOf(o.p, o.salt, amount);
+    const pr = processOf(o.p);
+    var st = try cpu.State.init(o.a, amount, simm.state_width);
+    errdefer st.deinit(o.a);
     var t: f32 = 0;
-    const pre: u32 = if (p.emitting) @intFromFloat(std.math.clamp(@round(p.preprocess * pre_hz), 0, max_pre_steps)) else 0;
+    const pre: u32 = if (o.p.emitting) @intFromFloat(std.math.clamp(@round(o.p.preprocess * pre_hz), 0, max_pre_steps)) else 0;
     for (0..pre) |_| {
-        const sp = process.pack(&pr, cfg, .{ .t0 = t, .t1 = t + 1.0 / pre_hz, .dt = 1.0 / pre_hz, .prev = xf, .cur = xf }, &.{});
-        cpu.step(&st, &sp);
+        const sp = process.pack(&pr, cfg, .{ .t0 = t, .t1 = t + 1.0 / pre_hz, .dt = 1.0 / pre_hz, .prev = o.xf, .cur = o.xf }, &.{});
+        st.step(&sp);
         t += 1.0 / pre_hz;
     }
-    const h = dt * p.speed_scale;
-    for (0..steps) |_| {
-        const sp = process.pack(&pr, cfg, .{ .t0 = t, .t1 = t + h, .dt = h, .prev = xf, .cur = xf }, &.{});
-        cpu.step(&st, &sp);
+    const h = o.dt * o.p.speed_scale;
+    for (0..o.steps) |_| {
+        const sp = process.pack(&pr, cfg, .{ .t0 = t, .t1 = t + h, .dt = h, .prev = o.xf, .cur = o.xf }, &.{});
+        st.step(&sp);
         t += h;
     }
     return st;

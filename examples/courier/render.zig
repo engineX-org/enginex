@@ -1,23 +1,23 @@
 //! World drawing for a frame: background plates and fog, the lit world canvas, scene lights,
 //! the foreground layer and post-process parameters.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const Color = m.Color;
 const v2 = m.v2;
-const level = @import("level.zig");
 const game_mod = @import("game.zig");
+const level = @import("level.zig");
 const Game = game_mod.Game;
 const comps = @import("components.zig");
 const scene_load = @import("scene_load.zig");
 const ecs = e.ecs;
 const Terrain = @import("terrain.zig").Terrain;
 const SceneId = e.scene.SceneId;
-const Hero = @import("player.zig").Hero;
 const Enemy = @import("enemy.zig").Enemy;
+const Hero = @import("player.zig").Hero;
 const Scarf = @import("scarf.zig").Scarf;
 const Transform2D = comps.Transform2D;
 const GpuParticles2D = e.particles2d.GpuParticles2D;
@@ -74,7 +74,7 @@ pub fn draw(g: *Game, alpha: f32) void {
 
     const cv = gfx.layer("world");
     cv.lit = true;
-    const ppos = drawWorld(g, &g.world, &g.facts, cv, alpha, mine_k, lift, .{});
+    const ppos = drawWorld(.{ .g = g, .w = &g.world, .facts = &g.facts, .cv = cv, .alpha = alpha, .mine_k = mine_k, .lift = lift, .ctx = .{} });
     const hero = g.heroOpt();
 
     // ---------------------------------------------------------------- foreground + post
@@ -93,49 +93,49 @@ pub fn draw(g: *Game, alpha: f32) void {
 /// `ctx.shift`, with its lights dimmed and only for the Scene view.
 const Ctx = struct { on: bool = false, shift: Vec2 = .{}, dim: f32 = 1 };
 
-fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.Canvas, alpha: f32, mine_k: f32, lift: Color, ctx: Ctx) Vec2 {
-    const hero = if (ctx.on) null else g.heroOpt();
-    const ppos = if (hero) |hr| placed(hr.k.g.*, w.get(PrevTransform2D, g.hero_e).?.*, alpha) else Vec2{};
+fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.Canvas, alpha: f32, mine_k: f32, lift: Color, ctx: Ctx }) Vec2 {
+    const hero = if (args.ctx.on) null else args.g.heroOpt();
+    const ppos = if (hero) |hr| placed(hr.k.g.*, args.w.get(PrevTransform2D, args.g.hero_e).?.*, args.alpha) else Vec2{};
 
     // Light shafts over the outpost (additive, z -4).
-    cv.z = -4;
-    cv.blend = .add;
+    args.cv.z = -4;
+    args.cv.blend = .add;
     const shafts = [_]Vec2{ v2(9, -6), v2(31, -6), v2(52, -6), v2(72, -6), v2(95, -8) };
-    for (if (ctx.on) shafts[0..0] else shafts[0..], 0..) |s, i| {
+    for (if (args.ctx.on) shafts[0..0] else shafts[0..], 0..) |s, i| {
         const fi: f32 = @floatFromInt(i);
         const top = s.scale(48.0);
-        const a = 0.07 + 0.035 * @sin(g.real_t * 0.6 + fi * 1.9);
+        const a = 0.07 + 0.035 * @sin(args.g.real_t * 0.6 + fi * 1.9);
         const w0: f32 = 60.0 + 20.0 * @as(f32, @floatFromInt(i % 2));
         const w1: f32 = 220.0 + 40.0 * @as(f32, @floatFromInt(i % 3));
         const slant = v2(260, 0);
         const h: f32 = 760.0;
         const c0 = Color.rgba(1.0, 0.92, 0.78, a);
         const c1 = Color.rgba(1.0, 0.9, 0.75, 0.0);
-        cv.quad(null, false, .{ top.add(v2(-w0, 0)), top.add(v2(w0, 0)), top.add(slant).add(v2(w1, h)), top.add(slant).add(v2(-w1, h)) }, .{ .{}, .{}, .{}, .{} }, .{ c0, c0, c1, c1 });
+        args.cv.quad(.{ .tex = null, .repeat = false, .p = .{ top.add(v2(-w0, 0)), top.add(v2(w0, 0)), top.add(slant).add(v2(w1, h)), top.add(slant).add(v2(-w1, h)) }, .uv = .{ .{}, .{}, .{}, .{} }, .col = .{ c0, c0, c1, c1 } });
     }
-    cv.blend = .alpha;
+    args.cv.blend = .alpha;
 
-    cv.z = -3;
-    Terrain.drawBackdrops(cv, facts.backdropRects());
+    args.cv.z = -3;
+    Terrain.drawBackdrops(args.cv, args.facts.backdropRects());
     terrain_list.clear();
-    var tit = w.query(.{ comps.TerrainArt, ?SceneId }).chunks();
+    var tit = args.w.query(.{ comps.TerrainArt, ?SceneId }).chunks();
     while (tit.next()) |ch| {
-        for (ch.slice(comps.TerrainArt), 0..) |*art, i| terrain_list.add(keyOf(w, ch, i), art);
+        for (ch.slice(comps.TerrainArt), 0..) |*art, i| terrain_list.add(keyOf(args.w, ch, i), art);
     }
-    for (terrain_list.sorted()) |it| Terrain.drawShape(cv, it.p);
+    for (terrain_list.sorted()) |it| Terrain.drawShape(args.cv, it.p);
     hazard_list.clear();
-    var hit = w.query(.{ comps.Hazard, ?SceneId }).chunks();
+    var hit = args.w.query(.{ comps.Hazard, ?SceneId }).chunks();
     while (hit.next()) |ch| {
-        for (ch.slice(comps.Hazard), 0..) |hz, i| hazard_list.add(keyOf(w, ch, i), hz.rect);
+        for (ch.slice(comps.Hazard), 0..) |hz, i| hazard_list.add(keyOf(args.w, ch, i), hz.rect);
     }
-    for (hazard_list.sorted()) |it| Terrain.drawHazard(cv, it.p);
+    for (hazard_list.sorted()) |it| Terrain.drawHazard(args.cv, it.p);
 
     // Rope bridge (z -2): planks fall with the collapse, the side ropes drop and fade with them.
-    cv.z = -2;
+    args.cv.z = -2;
     plank_list.clear();
-    var plit = w.query(.{ Global, comps.Plank, ?SceneId }).chunks();
+    var plit = args.w.query(.{ Global, comps.Plank, ?SceneId }).chunks();
     while (plit.next()) |ch| {
-        for (ch.slice(Global), ch.slice(comps.Plank), 0..) |pt, pl, i| plank_list.add(keyOf(w, ch, i), .{ .pos = pt.pos, .pl = pl });
+        for (ch.slice(Global), ch.slice(comps.Plank), 0..) |pt, pl, i| plank_list.add(keyOf(args.w, ch, i), .{ .pos = pt.pos, .pl = pl });
     }
     {
         for (plank_list.sorted()) |item| {
@@ -147,24 +147,24 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
                 o = o.add(pl.drop.scale(k * k));
                 rot = pl.rot * k;
             }
-            const saved = cv.xf;
-            cv.xf = saved.mul(gfx.Xform.make(o, rot, Vec2.one));
+            const saved = args.cv.xf;
+            args.cv.xf = saved.mul(gfx.Xform.make(o, rot, Vec2.one));
             const pts = [_]Vec2{ v2(0, 0), v2(pl.w, 0), v2(pl.w, 14), v2(0, 14) };
-            cv.polygon(&pts, pl.color, null, 0);
-            cv.polyline(&.{ pts[0], pts[1], pts[2], pts[3], pts[0] }, INK, 2.5);
-            cv.xf = saved;
+            args.cv.polygon(&pts, pl.color, null, 0);
+            args.cv.polyline(&.{ pts[0], pts[1], pts[2], pts[3], pts[0] }, INK, 2.5);
+            args.cv.xf = saved;
         }
     }
     {
-        const r = facts.bridge;
+        const r = args.facts.bridge;
         // After the collapse each end falls like a plank (ease-in over 0.9 s after its own delay);
         // the middle follows the average, and the rope fades out as it drops.
         var drop = [2]f32{ 0, 0 };
         var fade: f32 = 1;
-        if (g.bridge_gone) {
+        if (args.g.bridge_gone) {
             var kk: f32 = 0;
             for (0..2) |i| {
-                const k = std.math.clamp((g.rope_t - g.rope_delay[i]) / 0.9, 0, 1);
+                const k = std.math.clamp((args.g.rope_t - args.g.rope_delay[i]) / 0.9, 0, 1);
                 drop[i] = 420 * k * k;
                 kk += k * 0.5;
             }
@@ -174,23 +174,23 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
             const col = Color.hex("3b3128").withAlpha(fade);
             const mid_drop = (drop[0] + drop[1]) * 0.5;
             for ([2]f32{ 0, 1 }) |side| {
-                cv.polyline(&.{ v2(r.pos.x, r.pos.y - 28 + drop[0]), v2((r.pos.x + r.end().x) * 0.5, r.pos.y - 6 + side * 3 + mid_drop), v2(r.end().x, r.pos.y - 28 + drop[1]) }, col, 3);
+                args.cv.polyline(&.{ v2(r.pos.x, r.pos.y - 28 + drop[0]), v2((r.pos.x + r.end().x) * 0.5, r.pos.y - 6 + side * 3 + mid_drop), v2(r.end().x, r.pos.y - 28 + drop[1]) }, col, 3);
             }
         }
     }
     // Cracked wall.
     breakable_list.clear();
-    var brit = w.query(.{ comps.Breakable, ?SceneId }).chunks();
+    var brit = args.w.query(.{ comps.Breakable, ?SceneId }).chunks();
     while (brit.next()) |ch| {
-        for (ch.slice(comps.Breakable), 0..) |*b, i| breakable_list.add(keyOf(w, ch, i), b);
+        for (ch.slice(comps.Breakable), 0..) |*b, i| breakable_list.add(keyOf(args.w, ch, i), b);
     }
     for (breakable_list.sorted()) |item| {
         const b = item.p;
         if (b.hp <= 0) continue;
         const r = b.rect;
-        cv.rect(r, Color.hex("2e333f"));
-        cv.rect(r.grow(-10), Color.hex("262a34"));
-        cv.rectOutline(r, INK, 3);
+        args.cv.rect(r, Color.hex("2e333f"));
+        args.cv.rect(r.grow(-10), Color.hex("262a34"));
+        args.cv.rectOutline(r, INK, 3);
         var rng = m.Rng.init(5);
         const n: usize = @intCast(2 + b.dmg * 2);
         for (0..n) |_| {
@@ -202,78 +202,78 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
                 a = a.clampTo(r.pos.add(v2(3, 3)), r.end().sub(v2(3, 3)));
                 pts[k] = a;
             }
-            cv.polyline(&pts, Color.hex("0d0d12"), 2.5);
-            cv.polyline(&pts, Color.rgba(0.55, 0.6, 0.7, 0.35), 1.0);
+            args.cv.polyline(&pts, Color.hex("0d0d12"), 2.5);
+            args.cv.polyline(&pts, Color.rgba(0.55, 0.6, 0.7, 0.35), 1.0);
         }
     }
 
-    if (ctx.on) {
-        var spit = w.query(.{ Global, e.sprite2d.Sprite2D }).chunks();
+    if (args.ctx.on) {
+        var spit = args.w.query(.{ Global, e.sprite2d.Sprite2D }).chunks();
         while (spit.next()) |ch| {
             for (ch.slice(Global), ch.slice(e.sprite2d.Sprite2D)) |st, sp| {
-                e.sprite2d.drawIn(cv, null, null, st.local(), sp);
+                e.sprite2d.drawIn(args.cv, null, null, st.local(), sp);
                 context_sprites += 1;
             }
         }
     }
 
     // Hidden hollow veil (z 3).
-    if (g.screen().veil_a > 0.001) {
-        cv.z = 3;
-        const r = facts.hollow;
+    if (args.g.screen().veil_a > 0.001) {
+        args.cv.z = 3;
+        const r = args.facts.hollow;
         const pts = [_]Vec2{ r.pos, v2(r.end().x, r.pos.y), r.end(), v2(r.pos.x, r.end().y) };
-        cv.polygon(&pts, Color.rgb(0.78, 0.82, 0.9).withAlpha(g.screen().veil_a), gfx.texture("art/rock_mine.png"), 1.0 / 512.0);
-        cv.rect(r, Color.rgba(0.035, 0.04, 0.055, 0.55 * g.screen().veil_a));
+        args.cv.polygon(&pts, Color.rgb(0.78, 0.82, 0.9).withAlpha(args.g.screen().veil_a), gfx.texture("art/rock_mine.png"), 1.0 / 512.0);
+        args.cv.rect(r, Color.rgba(0.035, 0.04, 0.055, 0.55 * args.g.screen().veil_a));
     }
 
     // z 0: the hook rope (drawn by the root node, so first), rings, then bodies.
-    cv.z = 0;
+    args.cv.z = 0;
     if (hero) |hr| if (hr.h.anchor) |a| {
         const o = ppos.add(v2(-hr.h.facing * 6, -46));
-        cv.line(o, a, INK, 9);
-        cv.line(o, a, Color.hex("e2672b"), 5);
+        args.cv.line(o, a, INK, 9);
+        args.cv.line(o, a, Color.hex("e2672b"), 5);
     };
     const ring_tex = gfx.texture("art/props/ring.png");
     ring_list.clear();
-    var rit = w.query(.{ Global, comps.Ring, ?SceneId }).chunks();
+    var rit = args.w.query(.{ Global, comps.Ring, ?SceneId }).chunks();
     while (rit.next()) |ch| {
-        for (ch.slice(Global), 0..) |rt, i| ring_list.add(keyOf(w, ch, i), rt.pos);
+        for (ch.slice(Global), 0..) |rt, i| ring_list.add(keyOf(args.w, ch, i), rt.pos);
     }
     for (ring_list.sorted()) |it| {
         const sz = ring_tex.size().scale(0.55);
-        cv.texRect(ring_tex, .{ .pos = it.p.add(v2(0, -14)).sub(sz.scale(0.5)), .size = sz }, false, Color.white, false);
+        args.cv.texRect(.{ .tex = ring_tex, .r = .{ .pos = it.p.add(v2(0, -14)).sub(sz.scale(0.5)), .size = sz }, .tile = false, .col = Color.white, .flip_h = false });
     }
     bridge_ring_list.clear();
-    var brq = w.query(.{ Global, comps.BridgeRing, ?SceneId }).chunks();
+    var brq = args.w.query(.{ Global, comps.BridgeRing, ?SceneId }).chunks();
     while (brq.next()) |ch| {
-        for (ch.slice(Global), 0..) |rt, i| bridge_ring_list.add(keyOf(w, ch, i), rt.pos);
+        for (ch.slice(Global), 0..) |rt, i| bridge_ring_list.add(keyOf(args.w, ch, i), rt.pos);
     }
-    for (bridge_ring_list.sorted()) |it| cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), INK, 4);
-    if (hero) |hr| hr.h.draw(w.get(Scarf, g.hero_e).?, cv, ppos, lift);
+    for (bridge_ring_list.sorted()) |it| args.cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), INK, 4);
+    if (hero) |hr| hr.h.draw(args.w.get(Scarf, args.g.hero_e).?, args.cv, ppos, args.lift);
     enemy_list.clear();
-    var eit = w.query(.{ Global, PrevTransform2D, Enemy, ?SceneId }).chunks();
+    var eit = args.w.query(.{ Global, PrevTransform2D, Enemy, ?SceneId }).chunks();
     while (eit.next()) |ch| {
         for (ch.slice(Global), ch.slice(PrevTransform2D), ch.slice(Enemy), 0..) |et, ep, *en, i| {
-            enemy_list.add(keyOf(w, ch, i), .{ .en = en, .t = et, .prev = ep });
+            enemy_list.add(keyOf(args.w, ch, i), .{ .en = en, .t = et, .prev = ep });
         }
     }
     for (enemy_list.sorted()) |it| {
-        cv.z = 0;
-        it.p.en.draw(g, cv, placed(it.p.t, it.p.prev, alpha));
+        args.cv.z = 0;
+        it.p.en.draw(args.g, args.cv, placed(it.p.t, it.p.prev, args.alpha));
     }
-    cv.z = 0;
+    args.cv.z = 0;
 
     // Particles and falling rocks.
-    const mote_color = Color.rgba(0.95, 0.92, 0.85, 0.35).lerp(Color.rgba(0.6, 0.95, 1.0, 0.4), mine_k);
-    var mit = w.query(.{ *GpuParticles2D, comps.FollowCamera }).chunks();
+    const mote_color = Color.rgba(0.95, 0.92, 0.85, 0.35).lerp(Color.rgba(0.6, 0.95, 1.0, 0.4), args.mine_k);
+    var mit = args.w.query(.{ *GpuParticles2D, comps.FollowCamera }).chunks();
     while (mit.next()) |ch| {
         for (ch.slice(GpuParticles2D)) |*em| em.modulate = mote_color;
     }
-    cv.z = 3;
+    args.cv.z = 3;
     rock_list.clear();
-    var rkit = w.query(.{ Global, comps.Rock, ?SceneId }).chunks();
+    var rkit = args.w.query(.{ Global, comps.Rock, ?SceneId }).chunks();
     while (rkit.next()) |ch| {
-        for (ch.slice(Global), ch.slice(comps.Rock), 0..) |rt, r, i| rock_list.add(keyOf(w, ch, i), .{ .pos = rt.pos, .r = r });
+        for (ch.slice(Global), ch.slice(comps.Rock), 0..) |rt, r, i| rock_list.add(keyOf(args.w, ch, i), .{ .pos = rt.pos, .r = r });
     }
     {
         for (rock_list.sorted()) |item| {
@@ -284,7 +284,7 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
                 const a = 0.35 + 0.35 * @sin(r.warn * 40.0);
                 for (0..4) |k| {
                     const kf: f32 = @floatFromInt(k);
-                    cv.circle(rt.pos.add(v2(@sin(kf * 2.1 + r.warn * 9.0) * 6.0, 8.0 + kf * 14.0)), 2.5, Color.rgba(0.8, 0.8, 0.8, a));
+                    args.cv.circle(rt.pos.add(v2(@sin(kf * 2.1 + r.warn * 9.0) * 6.0, 8.0 + kf * 14.0)), 2.5, Color.rgba(0.8, 0.8, 0.8, a));
                 }
                 continue;
             }
@@ -295,13 +295,13 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
                 pts[k] = rt.pos.add(Vec2.fromAngle(ang).scale(r.r * (0.8 + 0.2 * @sin(kf * 3.7))));
             }
             pts[7] = pts[0];
-            cv.polygon(pts[0..7], Color.hex("4a4f5c"), null, 0);
-            cv.polyline(&pts, INK, 2.5);
+            args.cv.polygon(pts[0..7], Color.hex("4a4f5c"), null, 0);
+            args.cv.polyline(&pts, INK, 2.5);
         }
     }
-    cv.z = 0;
+    args.cv.z = 0;
 
-    if (ctx.on) e.lights2d.gatherWorld(w, alpha, .{ .context = true, .shift = ctx.shift, .dim = ctx.dim });
+    if (args.ctx.on) e.lights2d.gatherWorld(args.w, args.alpha, .{ .context = true, .shift = args.ctx.shift, .dim = args.ctx.dim });
     return ppos;
 }
 
@@ -311,7 +311,7 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
 /// `g` gives the state the draw reads that is not the scene's (time, alarm); lights are dimmed.
 pub fn drawContext(g: *Game, world: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.Canvas, style: e.editor.DrawStyle) void {
     context_sprites = 0;
-    _ = drawWorld(g, world, facts, cv, 1, mineK(g), Color.white, .{ .on = true, .shift = style.shift, .dim = style.alpha });
+    _ = drawWorld(.{ .g = g, .w = world, .facts = facts, .cv = cv, .alpha = 1, .mine_k = mineK(g), .lift = Color.white, .ctx = .{ .on = true, .shift = style.shift, .dim = style.alpha } });
     context_drawn = .{ .terrain = terrain_list.list.items.len, .sprites = context_sprites, .enemies = enemy_list.list.items.len, .lights = 0 };
     for (gfx.lights.items) |l| context_drawn.lights += @intFromBool(l.context);
 }

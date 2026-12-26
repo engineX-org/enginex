@@ -2,12 +2,12 @@
 //! scene into a world of its own and draws it behind the tab's, in the Scene view only; Courier says
 //! how its scene is built (`finalizeContext`: rectangles, terrain, enemies in their first frame) and
 //! draws that world with `render.zig`, the code the real world uses.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const ecs = e.ecs;
-const scene_load = @import("scene_load.zig");
-const render = @import("render.zig");
 const Game = @import("game.zig").Game;
+const render = @import("render.zig");
+const scene_load = @import("scene_load.zig");
 const alloc = e.fileio.alloc;
 
 /// What drawing the context reads besides the scene's components.

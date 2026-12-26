@@ -2,8 +2,8 @@
 //! background and HUD canvas, and a layer that only the left camera shows.
 //!
 //!   zig build split-demo -- [--shot=/abs/file.png] [--graph=examples/split_demo/split.zon]
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const gfx = e.gfx;
 const m = e.math;
 const Color = m.Color;

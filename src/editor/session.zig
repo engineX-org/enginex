@@ -14,19 +14,19 @@
 //!
 //! `frame` counts editor frames from 0. The Render Graph panel starts floating, and stays so until
 //! the script calls `hideGraphPanel`; a script that photographs other panels hides it first.
-const std = @import("std");
 const app = @import("../app.zig");
-const gfx = @import("../gfx.zig");
-const rg = @import("../rendergraph/rendergraph.zig");
-const ig = @import("ig.zig");
-const state = @import("state.zig");
+const cam3 = @import("cam3.zig");
 const doc_mod = @import("doc.zig");
+const focus = @import("focus.zig");
+const gfx = @import("../gfx.zig");
+const graph_panel = @import("graph_panel.zig");
+const ig = @import("ig.zig");
+const navigation = @import("navigation.zig");
+const rg = @import("../rendergraph/rendergraph.zig");
+const state = @import("state.zig");
+const std = @import("std");
 const tabs = @import("tabs.zig");
 const viewport = @import("viewport.zig");
-const focus = @import("focus.zig");
-const graph_panel = @import("graph_panel.zig");
-const navigation = @import("navigation.zig");
-const cam3 = @import("cam3.zig");
 
 pub const Hook = struct {
     ctx: ?*anyopaque = null,

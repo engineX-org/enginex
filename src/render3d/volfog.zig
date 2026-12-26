@@ -10,14 +10,14 @@
 //! last frame's froxel at the same place in the world), `integrate` sums each column front to back
 //! into the light and transmittance up to each depth, and the lit passes and the sky read that
 //! volume with one filtered lookup per pixel (`vf_lookup` in `pbr.glsl` and `sky.glsl`).
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const m = @import("../math.zig");
-const m3 = @import("../math3d.zig");
-const gfx = @import("../gfx.zig");
 const cam3d = @import("../camera3d.zig");
 const envm = @import("environment.zig");
+const gfx = @import("../gfx.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 
 const shd = @import("shd_volfog");
 
@@ -289,102 +289,102 @@ pub const Run = struct {
     params: *VfParams,
     bindings: Bindings,
     volumes: []const Packed,
+
+    /// Runs the three passes for one view. Returns false (and leaves the view without fog) for a
+    /// camera the grid cannot follow.
+    pub fn run(r: Run) bool {
+        if (r.view.ortho) return false;
+        const s = &sets[r.set];
+        const e = r.env;
+        const g = r.grid.clamped();
+        if (!s.grid.eql(g)) allocate(s, g);
+
+        const length = @max(e.volumetric_fog_length, 1);
+        const spread = std.math.clamp(e.volumetric_fog_detail_spread, 0.25, 8);
+        var reset = !s.have_history or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts or !e.volumetric_fog_temporal_reprojection;
+        if (!reset) {
+            const angle = 2 * std.math.acos(std.math.clamp(@abs(s.prev_rot.dot(r.view.rot)), 0, 1));
+            if (s.prev_pos.sub(r.view.pos).length() > 5 or angle > 0.9) reset = true;
+        }
+        s.prev_epoch = r.epoch;
+        s.prev_cuts = r.cuts;
+
+        s.frame_no +%= 1;
+        const geom = [4]f32{ r.tan[0], r.tan[1], length, spread };
+        const p = r.params;
+        p.view_inv = r.view_m.inverseAffine().m;
+        p.prev_view = s.prev_view_m.m;
+        const jitter: f32 = if (e.volumetric_fog_temporal_reprojection) @mod(@as(f32, @floatFromInt(s.frame_no)) * 0.6180339887, 1.0) else 0;
+        p.grid = .{ @floatFromInt(g.w), @floatFromInt(g.h), @floatFromInt(g.d), jitter };
+        p.geom = geom;
+        p.atlas = .{ @floatFromInt(g.columns()), @floatFromInt(g.rows()), 0, 0 };
+        p.prev_geom = s.prev_geom;
+        p.temporal = .{ if (reset) 0 else std.math.clamp(e.volumetric_fog_temporal_amount, 0, 0.99), if (gfx.originTopLeft()) 1 else 0, 0, 0 };
+        p.fog_a = .{ e.volumetric_fog_density, e.fog_height_falloff, e.fog_height, e.volumetric_fog_anisotropy };
+        p.fog_albedo = .{ e.volumetric_fog_albedo.r, e.volumetric_fog_albedo.g, e.volumetric_fog_albedo.b, 0 };
+        p.fog_emit = .{ e.volumetric_fog_emission.r, e.volumetric_fog_emission.g, e.volumetric_fog_emission.b, 0 };
+        const nv = @min(r.volumes.len, max_volumes);
+        p.counts = .{ @floatFromInt(nv), 0, 0, 0 };
+        for (r.volumes[0..nv], 0..) |v, i| {
+            p.vol_row0[i] = v.row0;
+            p.vol_row1[i] = v.row1;
+            p.vol_row2[i] = v.row2;
+            p.vol_a[i] = v.a;
+            p.vol_albedo[i] = v.albedo;
+            p.vol_emit[i] = v.emit;
+        }
+
+        const hist = s.scatter[s.cur ^ 1];
+        const out = s.scatter[s.cur];
+        {
+            sg.beginPass(.{ .compute = true });
+            sg.applyPipeline(pipe_inject);
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_light_tex] = r.bindings.light;
+            bind.views[shd.VIEW_cl_tex] = r.bindings.clusters;
+            bind.views[shd.VIEW_sun_shadow_tex] = r.bindings.sun_shadow;
+            bind.views[shd.VIEW_spot_shadow_tex] = r.bindings.spot_shadow;
+            bind.views[shd.VIEW_point_shadow_tex] = r.bindings.point_shadow;
+            bind.views[shd.VIEW_history_tex] = hist.tex;
+            bind.views[shd.VIEW_out_scatter] = out.store;
+            bind.samplers[shd.SMP_fetch_smp] = r.bindings.fetch;
+            bind.samplers[shd.SMP_shadow_smp] = r.bindings.shadow;
+            bind.samplers[shd.SMP_history_smp] = smp_lookup;
+            sg.applyBindings(bind);
+            sg.applyUniforms(shd.UB_vf_params, sg.asRange(p));
+            sg.dispatch(@intCast((g.w + 7) / 8), @intCast((g.h + 7) / 8), @intCast(g.d));
+            sg.endPass();
+        }
+        {
+            sg.beginPass(.{ .compute = true });
+            sg.applyPipeline(pipe_integrate);
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_scatter_tex] = out.tex;
+            bind.views[shd.VIEW_out_volume] = s.integrated.store;
+            bind.samplers[shd.SMP_int_fetch_smp] = smp_fetch;
+            sg.applyBindings(bind);
+            var ip = std.mem.zeroes(shd.VfIntParams);
+            ip.grid = p.grid;
+            ip.geom = geom;
+            ip.atlas = p.atlas;
+            sg.applyUniforms(shd.UB_vf_int_params, sg.asRange(&ip));
+            sg.dispatch(@intCast((g.w + 7) / 8), @intCast((g.h + 7) / 8), 1);
+            sg.endPass();
+        }
+
+        s.cur ^= 1;
+        s.have_history = true;
+        s.prev_view_m = r.view_m;
+        s.prev_geom = geom;
+        s.prev_pos = r.view.pos;
+        s.prev_rot = r.view.rot;
+        s.length = length;
+        s.spread = spread;
+        s.sky_affect = std.math.clamp(e.volumetric_fog_sky_affect, 0, 1);
+        s.ready = true;
+        return true;
+    }
 };
-
-/// Runs the three passes for one view. Returns false (and leaves the view without fog) for a
-/// camera the grid cannot follow.
-pub fn run(r: Run) bool {
-    if (r.view.ortho) return false;
-    const s = &sets[r.set];
-    const e = r.env;
-    const g = r.grid.clamped();
-    if (!s.grid.eql(g)) allocate(s, g);
-
-    const length = @max(e.volumetric_fog_length, 1);
-    const spread = std.math.clamp(e.volumetric_fog_detail_spread, 0.25, 8);
-    var reset = !s.have_history or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts or !e.volumetric_fog_temporal_reprojection;
-    if (!reset) {
-        const angle = 2 * std.math.acos(std.math.clamp(@abs(s.prev_rot.dot(r.view.rot)), 0, 1));
-        if (s.prev_pos.sub(r.view.pos).length() > 5 or angle > 0.9) reset = true;
-    }
-    s.prev_epoch = r.epoch;
-    s.prev_cuts = r.cuts;
-
-    s.frame_no +%= 1;
-    const geom = [4]f32{ r.tan[0], r.tan[1], length, spread };
-    const p = r.params;
-    p.view_inv = r.view_m.inverseAffine().m;
-    p.prev_view = s.prev_view_m.m;
-    const jitter: f32 = if (e.volumetric_fog_temporal_reprojection) @mod(@as(f32, @floatFromInt(s.frame_no)) * 0.6180339887, 1.0) else 0;
-    p.grid = .{ @floatFromInt(g.w), @floatFromInt(g.h), @floatFromInt(g.d), jitter };
-    p.geom = geom;
-    p.atlas = .{ @floatFromInt(g.columns()), @floatFromInt(g.rows()), 0, 0 };
-    p.prev_geom = s.prev_geom;
-    p.temporal = .{ if (reset) 0 else std.math.clamp(e.volumetric_fog_temporal_amount, 0, 0.99), if (gfx.originTopLeft()) 1 else 0, 0, 0 };
-    p.fog_a = .{ e.volumetric_fog_density, e.fog_height_falloff, e.fog_height, e.volumetric_fog_anisotropy };
-    p.fog_albedo = .{ e.volumetric_fog_albedo.r, e.volumetric_fog_albedo.g, e.volumetric_fog_albedo.b, 0 };
-    p.fog_emit = .{ e.volumetric_fog_emission.r, e.volumetric_fog_emission.g, e.volumetric_fog_emission.b, 0 };
-    const nv = @min(r.volumes.len, max_volumes);
-    p.counts = .{ @floatFromInt(nv), 0, 0, 0 };
-    for (r.volumes[0..nv], 0..) |v, i| {
-        p.vol_row0[i] = v.row0;
-        p.vol_row1[i] = v.row1;
-        p.vol_row2[i] = v.row2;
-        p.vol_a[i] = v.a;
-        p.vol_albedo[i] = v.albedo;
-        p.vol_emit[i] = v.emit;
-    }
-
-    const hist = s.scatter[s.cur ^ 1];
-    const out = s.scatter[s.cur];
-    {
-        sg.beginPass(.{ .compute = true });
-        sg.applyPipeline(pipe_inject);
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_light_tex] = r.bindings.light;
-        bind.views[shd.VIEW_cl_tex] = r.bindings.clusters;
-        bind.views[shd.VIEW_sun_shadow_tex] = r.bindings.sun_shadow;
-        bind.views[shd.VIEW_spot_shadow_tex] = r.bindings.spot_shadow;
-        bind.views[shd.VIEW_point_shadow_tex] = r.bindings.point_shadow;
-        bind.views[shd.VIEW_history_tex] = hist.tex;
-        bind.views[shd.VIEW_out_scatter] = out.store;
-        bind.samplers[shd.SMP_fetch_smp] = r.bindings.fetch;
-        bind.samplers[shd.SMP_shadow_smp] = r.bindings.shadow;
-        bind.samplers[shd.SMP_history_smp] = smp_lookup;
-        sg.applyBindings(bind);
-        sg.applyUniforms(shd.UB_vf_params, sg.asRange(p));
-        sg.dispatch(@intCast((g.w + 7) / 8), @intCast((g.h + 7) / 8), @intCast(g.d));
-        sg.endPass();
-    }
-    {
-        sg.beginPass(.{ .compute = true });
-        sg.applyPipeline(pipe_integrate);
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_scatter_tex] = out.tex;
-        bind.views[shd.VIEW_out_volume] = s.integrated.store;
-        bind.samplers[shd.SMP_int_fetch_smp] = smp_fetch;
-        sg.applyBindings(bind);
-        var ip = std.mem.zeroes(shd.VfIntParams);
-        ip.grid = p.grid;
-        ip.geom = geom;
-        ip.atlas = p.atlas;
-        sg.applyUniforms(shd.UB_vf_int_params, sg.asRange(&ip));
-        sg.dispatch(@intCast((g.w + 7) / 8), @intCast((g.h + 7) / 8), 1);
-        sg.endPass();
-    }
-
-    s.cur ^= 1;
-    s.have_history = true;
-    s.prev_view_m = r.view_m;
-    s.prev_geom = geom;
-    s.prev_pos = r.view.pos;
-    s.prev_rot = r.view.rot;
-    s.length = length;
-    s.spread = spread;
-    s.sky_affect = std.math.clamp(e.volumetric_fog_sky_affect, 0, 1);
-    s.ready = true;
-    return true;
-}
 
 /// Frees the images and pipelines (shutdown, tests). Pipelines also go when shaders reload.
 pub fn invalidatePipelines() void {

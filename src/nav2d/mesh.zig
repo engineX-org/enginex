@@ -7,12 +7,12 @@
 //! Everything a query does is arithmetic and square roots, so paths do not depend on the machine or
 //! on the number of worker threads. The mesh is a blob of bytes with a checked header: `Mesh.load`
 //! reads what `Mesh.save` wrote.
-const std = @import("std");
-const m = @import("../math.zig");
-const geometry = @import("geometry.zig");
-const cdt = @import("cdt.zig");
-const path_mod = @import("path.zig");
 const arrange = @import("arrange.zig");
+const cdt = @import("cdt.zig");
+const geometry = @import("geometry.zig");
+const m = @import("../math.zig");
+const path_mod = @import("path.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 const Obstacle = geometry.Obstacle;
@@ -730,23 +730,23 @@ pub const Query = struct {
         }
     }
 
-    fn queue(q: *Query, root: Vec2, root_v: u32, right: Vec2, left: Vec2, g: f32, parent: u32, next: u32, from: u32) bool {
-        if (next == none) return false;
-        const j = q.entryEdge(next, from);
-        const on_edge = q.rootOnEdge(root, root_v, next, j);
-        if (!on_edge and right.dist(left) < tiny) {
+    fn queue(q: *Query, o: struct { root: Vec2, root_v: u32, right: Vec2, left: Vec2, g: f32, parent: u32, next: u32, from: u32 }) bool {
+        if (o.next == none) return false;
+        const j = q.entryEdge(o.next, o.from);
+        const on_edge = q.rootOnEdge(o.root, o.root_v, o.next, j);
+        if (!on_edge and o.right.dist(o.left) < tiny) {
             q.stats.narrow += 1;
             return false;
         }
-        if (next != q.goal_tri and q.deadEnd(next, from)) {
+        if (o.next != q.goal_tri and q.deadEnd(o.next, o.from)) {
             q.stats.dead_end += 1;
             return false;
         }
         q.stats.made += 1;
-        const f = g + heuristic(root, right, left, q.goal, on_edge);
+        const f = o.g + heuristic(o.root, o.right, o.left, q.goal, on_edge);
         const id: u32 = @intCast(q.nodes.items.len);
-        q.nodes.append(q.gpa, .{ .root = root, .right = right, .left = left, .g = g, .f = f, .parent = parent, .next = next, .from = from, .root_v = root_v }) catch return false;
-        q.note(right, left, id);
+        q.nodes.append(q.gpa, .{ .root = o.root, .right = o.right, .left = o.left, .g = o.g, .f = f, .parent = o.parent, .next = o.next, .from = o.from, .root_v = o.root_v }) catch return false;
+        q.note(o.right, o.left, id);
         q.succ[q.n_succ] = id;
         q.n_succ += 1;
         return true;
@@ -814,8 +814,8 @@ pub const Query = struct {
         }
 
         if (on_edge) {
-            _ = q.queue(root, node.root_v, er, w, node.g, id, nr, node.next);
-            _ = q.queue(root, node.root_v, w, el, node.g, id, nl, node.next);
+            _ = q.queue(.{ .root = root, .root_v = node.root_v, .right = er, .left = w, .g = node.g, .parent = id, .next = nr, .from = node.next });
+            _ = q.queue(.{ .root = root, .root_v = node.root_v, .right = w, .left = el, .g = node.g, .parent = id, .next = nl, .from = node.next });
             return;
         }
 
@@ -826,27 +826,27 @@ pub const Query = struct {
         const slack_r = 1e-4 * root.dist(right);
         const slack_l = 1e-4 * root.dist(left);
         if (cw_r > slack_r and cw_l < -slack_l) {
-            _ = q.queue(root, node.root_v, hit(root, right, er, w), w, node.g, id, nr, node.next);
-            _ = q.queue(root, node.root_v, w, hit(root, left, w, el), node.g, id, nl, node.next);
+            _ = q.queue(.{ .root = root, .root_v = node.root_v, .right = hit(root, right, er, w), .left = w, .g = node.g, .parent = id, .next = nr, .from = node.next });
+            _ = q.queue(.{ .root = root, .root_v = node.root_v, .right = w, .left = hit(root, left, w, el), .g = node.g, .parent = id, .next = nl, .from = node.next });
         } else if (cw_r <= slack_r) {
-            _ = q.queue(root, node.root_v, hit(root, right, w, el), hit(root, left, w, el), node.g, id, nl, node.next);
+            _ = q.queue(.{ .root = root, .root_v = node.root_v, .right = hit(root, right, w, el), .left = hit(root, left, w, el), .g = node.g, .parent = id, .next = nl, .from = node.next });
         } else {
-            _ = q.queue(root, node.root_v, hit(root, right, er, w), hit(root, left, er, w), node.g, id, nr, node.next);
+            _ = q.queue(.{ .root = root, .root_v = node.root_v, .right = hit(root, right, er, w), .left = hit(root, left, er, w), .g = node.g, .parent = id, .next = nr, .from = node.next });
         }
 
         if (cw_r <= slack_r and mesh.corner[v_r] and right.dist(er) < 1e-3) {
             const g2 = node.g + root.dist(er);
             if (!q.rootKnown(v_r, g2)) {
-                const a = q.queue(er, v_r, er, w, g2, id, nr, node.next);
-                const b = q.queue(er, v_r, w, hit(root, right, w, el), g2, id, nl, node.next);
+                const a = q.queue(.{ .root = er, .root_v = v_r, .right = er, .left = w, .g = g2, .parent = id, .next = nr, .from = node.next });
+                const b = q.queue(.{ .root = er, .root_v = v_r, .right = w, .left = hit(root, right, w, el), .g = g2, .parent = id, .next = nl, .from = node.next });
                 if (a or b) q.setRoot(v_r, g2);
             }
         }
         if (cw_l >= -slack_l and mesh.corner[v_l] and left.dist(el) < 1e-3) {
             const g2 = node.g + root.dist(el);
             if (!q.rootKnown(v_l, g2)) {
-                const a = q.queue(el, v_l, w, el, g2, id, nl, node.next);
-                const b = q.queue(el, v_l, hit(root, left, er, w), w, g2, id, nr, node.next);
+                const a = q.queue(.{ .root = el, .root_v = v_l, .right = w, .left = el, .g = g2, .parent = id, .next = nl, .from = node.next });
+                const b = q.queue(.{ .root = el, .root_v = v_l, .right = hit(root, left, er, w), .left = w, .g = g2, .parent = id, .next = nr, .from = node.next });
                 if (a or b) q.setRoot(v_l, g2);
             }
         }
@@ -885,11 +885,11 @@ pub const Query = struct {
         q.n_succ = 0;
         const tr0 = mesh.tris[s.tri];
         for (0..3) |i| {
-            _ = q.queue(s.pos, none, mesh.verts[tr0.v[i]], mesh.verts[
+            _ = q.queue(.{ .root = s.pos, .root_v = none, .right = mesh.verts[tr0.v[i]], .left = mesh.verts[
                 tr0.v[
                     (i + 1) % 3
                 ]
-            ], 0, none, tr0.n[i], s.tri);
+            ], .g = 0, .parent = none, .next = tr0.n[i], .from = s.tri });
         }
         var expanded: u32 = 0;
         q.flush();
@@ -933,8 +933,9 @@ pub const Query = struct {
         while (n != none) : (n = q.nodes.items[n].parent) {
             const r = q.nodes.items[n].root;
             const prev = q.corners.items[q.corners.items.len - 1];
-            if (r.x != prev.x or r.y != prev.y) q.corners.append(q.gpa, r) catch
+            if (r.x != prev.x or r.y != prev.y) q.corners.append(q.gpa, r) catch {
                 return;
+            };
         }
         const prev = q.corners.items[q.corners.items.len - 1];
         if (prev.x != start.x or prev.y != start.y) q.corners.append(q.gpa, start) catch return;

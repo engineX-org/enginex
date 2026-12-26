@@ -5,8 +5,8 @@
 //!
 //! Only add, subtract, multiply, divide, square root and comparisons are used, so the result is the
 //! same on every machine. Neighbours are taken in the order given, so the caller fixes the order.
-const std = @import("std");
 const m = @import("../math.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 
@@ -29,15 +29,15 @@ fn det(a: Vec2, b: Vec2) f32 {
     return a.x * b.y - a.y * b.x;
 }
 
-fn lp1(lines: []const Line, line_no: usize, radius: f32, opt: Vec2, direction_opt: bool, result: *Vec2) bool {
-    const l = lines[line_no];
+fn lp1(args: struct { lines: []const Line, line_no: usize, radius: f32, optimum: Vec2, direction_opt: bool, result: *Vec2 }) bool {
+    const l = args.lines[args.line_no];
     const dotp = l.point.dot(l.direction);
-    const disc = dotp * dotp + radius * radius - l.point.lengthSq();
+    const disc = dotp * dotp + args.radius * args.radius - l.point.lengthSq();
     if (disc < 0) return false;
     const sq = @sqrt(disc);
     var t_left = -dotp - sq;
     var t_right = -dotp + sq;
-    for (lines[0..line_no]) |o| {
+    for (args.lines[0..args.line_no]) |o| {
         const denom = det(l.direction, o.direction);
         const numer = det(o.direction, l.point.sub(o.point));
         if (@abs(denom) <= eps) {
@@ -48,12 +48,12 @@ fn lp1(lines: []const Line, line_no: usize, radius: f32, opt: Vec2, direction_op
         if (denom >= 0) t_right = @min(t_right, t) else t_left = @max(t_left, t);
         if (t_left > t_right) return false;
     }
-    if (direction_opt) {
-        result.* = if (opt.dot(l.direction) > 0) l.point.add(l.direction.scale(t_right)) else l.point.add(l.direction.scale(t_left));
+    if (args.direction_opt) {
+        args.result.* = if (args.optimum.dot(l.direction) > 0) l.point.add(l.direction.scale(t_right)) else l.point.add(l.direction.scale(t_left));
     } else {
-        const t = l.direction.dot(opt.sub(l.point));
+        const t = l.direction.dot(args.optimum.sub(l.point));
         const c = if (t < t_left) t_left else if (t > t_right) t_right else t;
-        result.* = l.point.add(l.direction.scale(c));
+        args.result.* = l.point.add(l.direction.scale(c));
     }
     return true;
 }
@@ -69,7 +69,7 @@ fn lp2(lines: []const Line, radius: f32, opt: Vec2, direction_opt: bool, result:
     for (lines, 0..) |l, i| {
         if (det(l.direction, l.point.sub(result.*)) > 0) {
             const saved = result.*;
-            if (!lp1(lines, i, radius, opt, direction_opt, result)) {
+            if (!lp1(.{ .lines = lines, .line_no = i, .radius = radius, .optimum = opt, .direction_opt = direction_opt, .result = result })) {
                 result.* = saved;
                 return i;
             }
@@ -148,12 +148,12 @@ pub fn halfPlane(vel: Vec2, radius: f32, nb: Neighbor, time_horizon: f32, dt: f3
 
 /// The velocity of length at most `max_speed` closest to `preferred` that every neighbour allows.
 /// When the half-planes leave no such velocity it picks the one that violates them least.
-pub fn solve(vel: Vec2, radius: f32, preferred: Vec2, max_speed: f32, neighbors: []const Neighbor, time_horizon: f32, dt: f32) Vec2 {
+pub fn solve(o: struct { vel: Vec2, radius: f32, preferred: Vec2, max_speed: f32, neighbors: []const Neighbor, time_horizon: f32, dt: f32 }) Vec2 {
     var lines: [max_neighbors]Line = undefined;
-    const n = @min(neighbors.len, max_neighbors);
-    for (neighbors[0..n], 0..) |nb, i| lines[i] = halfPlane(vel, radius, nb, time_horizon, dt);
+    const n = @min(o.neighbors.len, max_neighbors);
+    for (o.neighbors[0..n], 0..) |nb, i| lines[i] = halfPlane(o.vel, o.radius, nb, o.time_horizon, o.dt);
     var out: Vec2 = undefined;
-    const fail = lp2(lines[0..n], max_speed, preferred, false, &out);
-    if (fail < n) lp3(lines[0..n], fail, max_speed, &out);
+    const fail = lp2(lines[0..n], o.max_speed, o.preferred, false, &out);
+    if (fail < n) lp3(lines[0..n], fail, o.max_speed, &out);
     return out;
 }

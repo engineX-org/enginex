@@ -1,8 +1,8 @@
 //! The particle simulation on the CPU: the reference the GPU's result is checked against (`replay` of the
 //! emitters). It is `src/shaders/particles_sim.glsl` line by line,
 //! on the same `StepParams`, so a change to one is a change to the other.
-const std = @import("std");
 const proc = @import("process.zig");
+const std = @import("std");
 
 const StepParams = proc.StepParams;
 const V4 = [4]f32;
@@ -39,6 +39,14 @@ pub const State = struct {
         @memset(s.a, .{ 0, 0, 0, -1 });
         @memset(s.b, .{ 0, 0, 0, -1 });
         @memset(s.c, .{ 1, 0, 0, 0 });
+    }
+
+    pub fn step(state: *State, p: *const StepParams) void {
+        const amount = p.p0[0];
+        const n: u32 = @intFromFloat(amount);
+        const seed: u32 = @bitCast(p.ip[0]);
+        var i: u32 = 0;
+        while (i < n) : (i += 1) stepOne(state, p, amount, seed, i);
     }
 };
 
@@ -169,30 +177,30 @@ fn sampleShape(p: *const StepParams, r0: f32, r1: f32, r2: f32) V3 {
     return splat(0);
 }
 
-fn sampleCone(d: V3, spread: f32, flatness: f32, r1: f32, r2: f32, planar: bool) V3 {
-    if (planar) {
-        const ang = std.math.atan2(d[1], d[0]) + (r1 * 2.0 - 1.0) * spread;
+fn sampleCone(o: struct { d: V3, spread: f32, flatness: f32, r1: f32, r2: f32, planar: bool }) V3 {
+    if (o.planar) {
+        const ang = std.math.atan2(o.d[1], o.d[0]) + (o.r1 * 2.0 - 1.0) * o.spread;
         return v3(@cos(ang), @sin(ang), 0.0);
     }
-    const cs = 1.0 - r1 * (1.0 - @cos(spread));
+    const cs = 1.0 - o.r1 * (1.0 - @cos(o.spread));
     const sn = @sqrt(@max(0.0, 1.0 - cs * cs));
-    const phi = 6.2831853 * r2;
-    const up = if (@abs(d[1]) < 0.99) v3(0, 1, 0) else v3(1, 0, 0);
-    const t1 = normalize(cross(up, d));
-    const t2 = cross(d, t1);
-    return normalize(d * splat(cs) + t1 * splat(sn * @cos(phi)) + t2 * splat(sn * @sin(phi) * (1.0 - flatness)));
+    const phi = 6.2831853 * o.r2;
+    const up = if (@abs(o.d[1]) < 0.99) v3(0, 1, 0) else v3(1, 0, 0);
+    const t1 = normalize(cross(up, o.d));
+    const t2 = cross(o.d, t1);
+    return normalize(o.d * splat(cs) + t1 * splat(sn * @cos(phi)) + t2 * splat(sn * @sin(phi) * (1.0 - o.flatness)));
 }
 
-fn integrate(p: *const StepParams, pos: *V3, vlc: *V3, h: f32, seed: u32, i: u32, c: u32, time: f32) bool {
-    const lin = mix(p.acc0[0], p.acc0[1], rnd(seed, i, c, 7));
-    const rad = mix(p.acc0[2], p.acc0[3], rnd(seed, i, c, 8));
-    const tan_a = mix(p.acc1[0], p.acc1[1], rnd(seed, i, c, 9));
-    const damp = mix(p.acc1[2], p.acc1[3], rnd(seed, i, c, 10));
-    const planar = p.vel[3] > 0.5;
-    var force = v3(p.grav[0], p.grav[1], p.grav[2]);
-    const speed = len(vlc.*);
-    if (lin != 0.0 and speed > 1e-6) force += vlc.* / splat(speed) * splat(lin);
-    const away = pos.* - v3(p.origin[0], p.origin[1], p.origin[2]);
+fn integrate(args: struct { p: *const StepParams, pos: *V3, vlc: *V3, h: f32, seed: u32, i: u32, c: u32, time: f32 }) bool {
+    const lin = mix(args.p.acc0[0], args.p.acc0[1], rnd(args.seed, args.i, args.c, 7));
+    const rad = mix(args.p.acc0[2], args.p.acc0[3], rnd(args.seed, args.i, args.c, 8));
+    const tan_a = mix(args.p.acc1[0], args.p.acc1[1], rnd(args.seed, args.i, args.c, 9));
+    const damp = mix(args.p.acc1[2], args.p.acc1[3], rnd(args.seed, args.i, args.c, 10));
+    const planar = args.p.vel[3] > 0.5;
+    var force = v3(args.p.grav[0], args.p.grav[1], args.p.grav[2]);
+    const speed = len(args.vlc.*);
+    if (lin != 0.0 and speed > 1e-6) force += args.vlc.* / splat(speed) * splat(lin);
+    const away = args.pos.* - v3(args.p.origin[0], args.p.origin[1], args.p.origin[2]);
     const dist = len(away);
     if (dist > 1e-6) {
         const r = away / splat(dist);
@@ -201,37 +209,37 @@ fn integrate(p: *const StepParams, pos: *V3, vlc: *V3, h: f32, seed: u32, i: u32
         const tl = len(t);
         if (tl > 1e-6) force += t / splat(tl) * splat(tan_a);
     }
-    if (p.turb[0] != 0.0) {
-        const q = pos.* * splat(p.turb[1]) + splat(time * p.turb[2]);
-        var n = v3(noise3(q, seed), noise3(q + v3(31.4, 17.3, 47.9), seed), noise3(q + v3(-23.1, 61.7, 5.3), seed));
+    if (args.p.turb[0] != 0.0) {
+        const q = args.pos.* * splat(args.p.turb[1]) + splat(args.time * args.p.turb[2]);
+        var n = v3(noise3(q, args.seed), noise3(q + v3(31.4, 17.3, 47.9), args.seed), noise3(q + v3(-23.1, 61.7, 5.3), args.seed));
         if (planar) n[2] = 0.0;
-        force += n * splat(p.turb[0] * p.turb[3]);
+        force += n * splat(args.p.turb[0] * args.p.turb[3]);
     }
-    vlc.* += force * splat(h);
+    args.vlc.* += force * splat(args.h);
     if (damp > 0.0) {
-        const s = len(vlc.*);
-        if (s > 1e-6) vlc.* *= splat(@max(s - damp * h, 0.0) / s);
+        const s = len(args.vlc.*);
+        if (s > 1e-6) args.vlc.* *= splat(@max(s - damp * args.h, 0.0) / s);
     }
-    pos.* += vlc.* * splat(h);
-    const mode: i32 = @intFromFloat(p.p2[3] + 0.5);
-    if (mode != 0 and p.p2[2] < 0.5) {
-        const n: usize = @intFromFloat(p.off[3] + 0.5);
-        const radius = p.ext[3];
+    args.pos.* += args.vlc.* * splat(args.h);
+    const mode: i32 = @intFromFloat(args.p.p2[3] + 0.5);
+    if (mode != 0 and args.p.p2[2] < 0.5) {
+        const n: usize = @intFromFloat(args.p.off[3] + 0.5);
+        const radius = args.p.ext[3];
         for (0..n) |k| {
-            const rows = [3]V4{ p.col0[k], p.col1[k], p.col2[k] };
-            const lp = xfPoint(rows, pos.*);
-            const kind: i32 = @intFromFloat(p.colp[k][0] + 0.5);
-            var sd: f32 = undefined;
+            const rows = [3]V4{ args.p.col0[k], args.p.col1[k], args.p.col2[k] };
+            const lp = xfPoint(rows, args.pos.*);
+            const kind: i32 = @intFromFloat(args.p.colp[k][0] + 0.5);
+            var sd: f32 = 0;
             var nl: V3 = undefined;
             if (kind == 0) {
                 sd = lp[1];
                 nl = v3(0, 1, 0);
             } else if (kind == 1) {
                 const l = len(lp);
-                sd = l - p.colp[k][1];
+                sd = l - args.p.colp[k][1];
                 nl = if (l > 1e-6) lp / splat(l) else v3(0, 1, 0);
             } else {
-                const hx = v3(p.colp[k][1], p.colp[k][2], p.colp[k][3]);
+                const hx = v3(args.p.colp[k][1], args.p.colp[k][2], args.p.colp[k][3]);
                 const q = @abs(lp) - hx;
                 const s = v3(if (lp[0] < 0) -1 else 1, if (lp[1] < 0) -1 else 1, if (lp[2] < 0) -1 else 1);
                 if (@max(q[0], @max(q[1], q[2])) < 0.0) {
@@ -252,26 +260,17 @@ fn integrate(p: *const StepParams, pos: *V3, vlc: *V3, h: f32, seed: u32, i: u32
             if (sd < radius) {
                 if (mode == 2) return false;
                 const nw = splat(nl[0]) * v3(rows[0][0], rows[0][1], rows[0][2]) + splat(nl[1]) * v3(rows[1][0], rows[1][1], rows[1][2]) + splat(nl[2]) * v3(rows[2][0], rows[2][1], rows[2][2]);
-                pos.* += nw * splat(radius - sd);
-                const vn = dot(vlc.*, nw);
+                args.pos.* += nw * splat(radius - sd);
+                const vn = dot(args.vlc.*, nw);
                 if (vn < 0.0) {
-                    vlc.* -= splat((1.0 + p.p3[2]) * vn) * nw;
-                    const vt = vlc.* - nw * splat(dot(vlc.*, nw));
-                    vlc.* -= vt * splat(p.p3[3]);
+                    args.vlc.* -= splat((1.0 + args.p.p3[2]) * vn) * nw;
+                    const vt = args.vlc.* - nw * splat(dot(args.vlc.*, nw));
+                    args.vlc.* -= vt * splat(args.p.p3[3]);
                 }
             }
         }
     }
     return true;
-}
-
-/// Runs one step on every particle of `state`, reading and writing it in place.
-pub fn step(state: *State, p: *const StepParams) void {
-    const amount = p.p0[0];
-    const n: u32 = @intFromFloat(amount);
-    const seed: u32 = @bitCast(p.ip[0]);
-    var i: u32 = 0;
-    while (i < n) : (i += 1) stepOne(state, p, amount, seed, i);
 }
 
 fn stepOne(state: *State, p: *const StepParams, amount: f32, seed: u32, i: u32) void {
@@ -301,7 +300,7 @@ fn stepOne(state: *State, p: *const StepParams, amount: f32, seed: u32, i: u32) 
             const s: f32 = if (dt > 0.0) 1.0 - elapsed / dt else 1.0;
             const rows = mixRows(p.prev, p.cur, s);
             const lp = sampleShape(p, rnd(seed, i, c, 1), rnd(seed, i, c, 2), rnd(seed, i, c, 3)) + v3(p.off[0], p.off[1], p.off[2]);
-            const d = sampleCone(v3(p.dir[0], p.dir[1], p.dir[2]), p.dir[3], p.vel[0], rnd(seed, i, c, 4), rnd(seed, i, c, 5), p.vel[3] > 0.5);
+            const d = sampleCone(.{ .d = v3(p.dir[0], p.dir[1], p.dir[2]), .spread = p.dir[3], .flatness = p.vel[0], .r1 = rnd(seed, i, c, 4), .r2 = rnd(seed, i, c, 5), .planar = p.vel[3] > 0.5 });
             const v = d * splat(mix(p.vel[1], p.vel[2], rnd(seed, i, c, 6)));
             if (local) {
                 pos = lp;
@@ -314,12 +313,12 @@ fn stepOne(state: *State, p: *const StepParams, amount: f32, seed: u32, i: u32) 
             rands = v3(rnd(seed, i, c, 11), rnd(seed, i, c, 12), rnd(seed, i, c, 13));
             age = 0.0;
             if (elapsed > 0.0) {
-                age = if (integrate(p, &pos, &vlc, elapsed, seed, i, c, t1)) elapsed else -1.0;
+                age = if (integrate(.{ .p = p, .pos = &pos, .vlc = &vlc, .h = elapsed, .seed = seed, .i = i, .c = c, .time = t1 })) elapsed else -1.0;
             }
         }
     } else if (age >= 0.0) {
         const c: u32 = @intFromFloat(@max(stored, 0.0));
-        if (integrate(p, &pos, &vlc, dt, seed, i, c, t1)) {
+        if (integrate(.{ .p = p, .pos = &pos, .vlc = &vlc, .h = dt, .seed = seed, .i = i, .c = c, .time = t1 })) {
             age += dt;
         } else age = life;
     }
@@ -348,7 +347,7 @@ test "particles: a burst with gravity lands where the parabola says" {
     const dt: f32 = 1.0 / 60.0;
     var t: f32 = 0;
     for (0..60) |_| {
-        step(&s, &testParams(pr, cfg, t, t + dt));
+        s.step(&testParams(pr, cfg, t, t + dt));
         t += dt;
     }
     // After a second: y = v t - g t^2 / 2 with the half step of the semi-implicit scheme added.
@@ -371,8 +370,8 @@ test "particles: the same steps give the same bits" {
     var t: f32 = 0;
     for (0..90) |_| {
         const p = testParams(pr, cfg, t, t + 1.0 / 60.0);
-        step(&s1, &p);
-        step(&s2, &p);
+        s1.step(&p);
+        s2.step(&p);
         t += 1.0 / 60.0;
     }
     try std.testing.expectEqualSlices(V4, s1.a, s2.a);

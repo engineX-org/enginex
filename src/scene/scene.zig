@@ -11,14 +11,14 @@
 const std = @import("std");
 
 const loader = @import("loader.zig");
-const reflect = @import("reflect.zig");
 const origin = @import("origin.zig");
+const reflect = @import("reflect.zig");
 
-pub const Registry = @import("registry.zig").Registry;
 pub const Entry = @import("registry.zig").Entry;
 pub const Note = @import("registry.zig").Note;
 pub const Notes = @import("registry.zig").Notes;
 pub const pick = @import("pick.zig");
+pub const Registry = @import("registry.zig").Registry;
 pub const Pick = reflect.Pick;
 pub const Choice = pick.Choice;
 pub const ChoiceSink = pick.ChoiceSink;

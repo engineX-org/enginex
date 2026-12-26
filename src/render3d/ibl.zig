@@ -9,13 +9,13 @@
 //! cube face has a different orientation on each backend, an equirect image has none (v = 0 is the
 //! first row everywhere, which is `gl_FragCoord.y = 0` while rendering). The price is stretched
 //! texels near the poles.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const gfx = @import("../gfx.zig");
-const fileio = @import("../fileio.zig");
-const m3 = @import("../math3d.zig");
 const envm = @import("environment.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const m3 = @import("../math3d.zig");
 
 const shd_envfilter = @import("shd_envfilter");
 const shd_sky = @import("shd_sky");

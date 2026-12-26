@@ -1,10 +1,10 @@
-const ecs = @import("../ecs/ecs.zig");
 const debug = @import("../debug.zig");
+const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
-const tr = @import("../transform.zig");
 const mesh = @import("mesh.zig");
-const world = @import("world.zig");
 const NavAgent2D = @import("agent.zig").NavAgent2D;
+const tr = @import("../transform.zig");
+const world = @import("world.zig");
 
 const Vec2 = m.Vec2;
 

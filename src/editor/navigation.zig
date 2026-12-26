@@ -1,15 +1,15 @@
-const std = @import("std");
-const stm = @import("sokol").time;
-const ecs = @import("../ecs/ecs.zig");
-const profile = @import("../profile.zig");
 const debug = @import("../debug.zig");
+const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
+const profile = @import("../profile.zig");
+const std = @import("std");
+const stm = @import("sokol").time;
 const c = ig.c;
 const console = @import("console.zig");
-const state = @import("state.zig");
 const doc_mod = @import("doc.zig");
 const panels = @import("panels.zig");
+const state = @import("state.zig");
 
 const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
@@ -107,7 +107,7 @@ pub fn present(ed: *Editor) bool {
     return shown(ed) != null;
 }
 
-fn Impl(comptime B: type) type {
+fn Impl(B: type) type {
     return struct {
         fn run(d: *Doc, opt: BakeOptions) BakeError!Report {
             const w = d.world();
@@ -135,7 +135,7 @@ fn Impl(comptime B: type) type {
             if (!B.update_first) report.ms = stm.ms(stm.since(t0));
 
             const path = if (opt.out_dir) |dir|
-                std.fmt.bufPrintSentinel(&report.path_buf, "{s}/{s}", .{ dir, asset }, 0) catch return error.WriteFailed
+                std.mem.printSentinel(&report.path_buf, "{s}/{s}", .{ dir, asset }, 0) catch return error.WriteFailed
             else
                 fileio.assetPath(&report.path_buf, asset);
             report.path_len = path.len;

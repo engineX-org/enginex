@@ -1,15 +1,15 @@
 //! A 3D scene through the public scene API: every 3D component loads from a `.scene` file, the world
 //! gets what the loader derives (`GlobalTransform3D`), and load then save then load then save gives
 //! the same text.
-const std = @import("std");
-const log = @import("../log.zig");
-const stm = @import("sokol").time;
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const tr = @import("../transform.zig");
-const comps = @import("components.zig");
 const camera3d = @import("../camera3d.zig");
+const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const log = @import("../log.zig");
 const m3 = @import("../math3d.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const stm = @import("sokol").time;
+const tr = @import("../transform.zig");
 
 const alloc = std.testing.allocator;
 
@@ -149,10 +149,10 @@ test "render3d: a 3D scene file loads every 3D component and round trips" {
     defer alloc.free(second);
     try std.testing.expectEqualStrings(first, second);
     // And the values survive.
-    try std.testing.expect(std.mem.indexOf(u8, first, "\"art/hero.glb\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, first, ".FirstPerson") != null);
+    try std.testing.expect(std.mem.find(u8, first, "\"art/hero.glb\"") != null);
+    try std.testing.expect(std.mem.find(u8, first, ".FirstPerson") != null);
     // Vec3 and Quat are written like Vec2: lists, not named fields.
-    try std.testing.expect(std.mem.indexOf(u8, first, ".pos = .{ 1, 0, -3 }, .rot_deg = .{ 0, 90, 0 }") != null);
+    try std.testing.expect(std.mem.find(u8, first, ".pos = .{ 1, 0, -3 }, .rot_deg = .{ 0, 90, 0 }") != null);
 }
 
 const gi_text =
@@ -196,9 +196,9 @@ test "render3d: gi_mode and the SDFGI settings load, gi_mode defaults to static,
     const first = try alloc.dupeSentinel(u8, first_raw, 0);
     defer alloc.free(first);
     // The default is not written, the other two are.
-    try std.testing.expect(std.mem.indexOf(u8, first, ".gi_mode = .dynamic") != null);
-    try std.testing.expect(std.mem.indexOf(u8, first, ".gi_mode = .disabled") != null);
-    try std.testing.expect(std.mem.indexOf(u8, first, ".gi_mode = .static") == null);
+    try std.testing.expect(std.mem.find(u8, first, ".gi_mode = .dynamic") != null);
+    try std.testing.expect(std.mem.find(u8, first, ".gi_mode = .disabled") != null);
+    try std.testing.expect(std.mem.find(u8, first, ".gi_mode = .static") == null);
     var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w2.deinit();
     var prefabs2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
@@ -249,7 +249,7 @@ test "render3d: decals load with their defaults, mesh layers load, and both roun
     try std.testing.expect(oil.size.z == 4 and oil.normal_fade == 0.4 and oil.mask == 6 and oil.distance_fade);
     const first = try saveToString(&w, &prefabs);
     defer alloc.free(first);
-    try std.testing.expect(std.mem.indexOf(u8, first, "\"decals/oil_n.png\"") != null);
+    try std.testing.expect(std.mem.find(u8, first, "\"decals/oil_n.png\"") != null);
     const first0 = try alloc.dupeSentinel(u8, first, 0);
     defer alloc.free(first0);
     var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
@@ -273,6 +273,6 @@ test "render3d: the Environment has no switch of its own for an effect, so a sce
         var diag: scene.Diag = .{};
         const old_scene = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"environment\", .components = .{ .Environment = .{ ." ++ field ++ " = true } } } } }";
         try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "old.scene", old_scene, .{ .diag = &diag }));
-        try std.testing.expect(std.mem.indexOf(u8, diag.message(), "unknown field ." ++ field ++ " of Environment") != null);
+        try std.testing.expect(std.mem.find(u8, diag.message(), "unknown field ." ++ field ++ " of Environment") != null);
     }
 }

@@ -1,7 +1,7 @@
 //! Rendered check of the face targets of the human character: `--face-check [--face-mutation=ignore|stray]`, needs a window and a GPU.
 //! The sun casts no shadows here: the check is about which pixels the morph changes, and a moved jaw would also change the shadow it throws on the neck and collar, far outside the vertices it moves. Shadows of morphed meshes are checked in test-hero3d-morph.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const game_mod = @import("game.zig");
 

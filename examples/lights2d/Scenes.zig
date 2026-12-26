@@ -1,8 +1,8 @@
 //! The scenes of the lights2d example: a gray floor, lights, occluders and sprites, each one a
 //! situation `check.zig` measures. World units are logical pixels; the camera looks at the origin.
 //! Everything stays within +-600 x +-340 so it shows at any window size of 16:9 or wider.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const gfx = e.gfx;
 const l2d = e.lights2d;
@@ -20,30 +20,24 @@ pub const Scene = enum { falloff, shadow, soft_small, soft_big, dir_small, dir_b
 pub const floor_gray: f32 = 0.5;
 pub const ambient: f32 = 0.2;
 
-// ---- falloff: one point light, no shadows
 pub const falloff_light = v2(0, 0);
 pub const falloff_range: f32 = 300;
 pub const falloff_energy: f32 = 1;
 
-// ---- shadow and soft shadows: a wall under the light's x, receivers on a line far below
 pub const shadow_light = v2(0, -200);
 pub const shadow_range: f32 = 1000;
 pub const shadow_energy: f32 = 1;
-/// The wall: x from 0 to 300, y from -100 (the side facing the light) to -90.
 pub const wall_poly = [_]Vec2{ v2(0, -100), v2(300, -100), v2(300, -90), v2(0, -90) };
-/// The line the penumbra is measured on.
 pub const shadow_line_y: f32 = 100;
 pub const soft_small_size: f32 = 4;
 pub const soft_big_size: f32 = 16;
 
-// ---- directional: a block, the light shines straight down
 pub const dir_energy: f32 = 0.8;
 pub const block_poly = [_]Vec2{ v2(0, -150), v2(200, -150), v2(200, -100), v2(0, -100) };
 pub const dir_line_y: f32 = 150;
 pub const dir_small_size: f32 = 1;
 pub const dir_big_size: f32 = 4;
 
-// ---- normal map: a dome and a flat sprite
 pub const dome_center = v2(120, 0);
 pub const dome_radius: f32 = 100;
 pub const flat_center = v2(-250, 0);
@@ -53,7 +47,6 @@ pub const normal_range: f32 = 800;
 pub const normal_energy: f32 = 1;
 pub const sprite_gray: f32 = 0.6;
 
-// ---- masks: sprites A and B, lights red and green
 pub const mask_a = v2(-220, 20);
 pub const mask_b = v2(220, 20);
 pub const mask_c = v2(0, 200);
@@ -73,7 +66,6 @@ dome_diffuse: gfx.Texture,
 dome_normal: gfx.Texture,
 square: gfx.Texture,
 current: Scene,
-/// Entities the scene moves: the light and the wall of the series.
 mover_light: ecs.Entity,
 mover_wall: ecs.Entity,
 bench: Opts,
@@ -137,7 +129,7 @@ fn spawnDirectional(sc: *Scenes, rot: f32, l: l2d.DirectionalLight2D) ecs.Entity
 }
 
 pub fn setAmbient(a: f32) void {
-    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch {};
+    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
 }
 
 /// Empties the world and builds `s`. Call it between frames.
@@ -192,7 +184,6 @@ fn rng(state: *u32) f32 {
     return @as(f32, @floatFromInt(state.* >> 8)) / 16777216.0;
 }
 
-/// Records the frame: floor, sprites and the lights and occluders of the scene.
 pub fn record(sc: *const Scenes, frame: u32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
@@ -203,16 +194,16 @@ pub fn record(sc: *const Scenes, frame: u32) void {
     switch (sc.current) {
         .normal => {
             const r = dome_radius;
-            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.dome_diffuse, .normal = &sc.dome_normal }, Rect.r(dome_center.x - r, dome_center.y - r, 2 * r, 2 * r), .white, 0);
-            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.dome_diffuse }, Rect.r(flat_center.x - r, flat_center.y - r, 2 * r, 2 * r), .white, 0);
+            l2d.drawSprite(.{ .world = w, .normals = n, .speculars = null, .tex = .{ .diffuse = &sc.dome_diffuse, .normal = &sc.dome_normal }, .r = Rect.r(dome_center.x - r, dome_center.y - r, 2 * r, 2 * r), .tint = .white, .light_layers = 0 });
+            l2d.drawSprite(.{ .world = w, .normals = n, .speculars = null, .tex = .{ .diffuse = &sc.dome_diffuse }, .r = Rect.r(flat_center.x - r, flat_center.y - r, 2 * r, 2 * r), .tint = .white, .light_layers = 0 });
         },
         .masks => {
             const sz: f32 = 80;
-            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.square }, Rect.r(mask_a.x - sz / 2, mask_a.y - sz / 2, sz, sz), .white, 1);
-            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.square }, Rect.r(mask_b.x - sz / 2, mask_b.y - sz / 2, sz, sz), .white, 2);
-            l2d.drawSprite(w, n, null, .{ .diffuse = &sc.square }, Rect.r(mask_c.x - sz / 2, mask_c.y - sz / 2, sz, sz), .white, 0);
+            l2d.drawSprite(.{ .world = w, .normals = n, .speculars = null, .tex = .{ .diffuse = &sc.square }, .r = Rect.r(mask_a.x - sz / 2, mask_a.y - sz / 2, sz, sz), .tint = .white, .light_layers = 1 });
+            l2d.drawSprite(.{ .world = w, .normals = n, .speculars = null, .tex = .{ .diffuse = &sc.square }, .r = Rect.r(mask_b.x - sz / 2, mask_b.y - sz / 2, sz, sz), .tint = .white, .light_layers = 2 });
+            l2d.drawSprite(.{ .world = w, .normals = n, .speculars = null, .tex = .{ .diffuse = &sc.square }, .r = Rect.r(mask_c.x - sz / 2, mask_c.y - sz / 2, sz, sz), .tint = .white, .light_layers = 0 });
         },
-        else => {},
+        .falloff, .shadow, .soft_small, .soft_big, .dir_small, .dir_big, .series, .bench => {},
     }
     w.lit = false;
     if (sc.current == .bench) sc.recordBench(frame);
@@ -241,7 +232,7 @@ fn recordBench(sc: *const Scenes, frame: u32) void {
             .radius = 220,
             .shadow = 1,
             .size = 8,
-        }) catch {};
+        }) catch @panic("oom");
     }
 }
 

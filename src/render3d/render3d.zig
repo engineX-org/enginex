@@ -1,36 +1,36 @@
 //! The 3D renderer and its parts, exported as `enginex.render3d`.
 const std = @import("std");
 
-pub const model = @import("model.zig");
 pub const anim = @import("anim.zig");
-pub const clip_library = @import("clip_library.zig");
 pub const anim_lod = @import("anim_lod.zig");
 pub const attach = @import("attach.zig");
+pub const clip_library = @import("clip_library.zig");
 pub const ik = @import("ik.zig");
+pub const model = @import("model.zig");
 pub const retarget = @import("retarget.zig");
 pub const IkRig = ik.IkRig;
 pub const JointAttachment = attach.JointAttachment;
 pub const Animator3D = anim.Animator3D;
 pub const morph = @import("morph.zig");
 pub const MorphWeights = morph.MorphWeights;
-pub const lights = @import("lights.zig");
-pub const cluster = @import("cluster.zig");
-pub const shadow = @import("shadow.zig");
 pub const assets = @import("assets.zig");
-pub const lod = @import("lod.zig");
-pub const streaming = @import("streaming.zig");
+pub const cluster = @import("cluster.zig");
 pub const collider = @import("collider.zig");
+pub const lights = @import("lights.zig");
+pub const lod = @import("lod.zig");
+pub const shadow = @import("shadow.zig");
+pub const streaming = @import("streaming.zig");
 const comps = @import("components.zig");
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = comps.all;
 pub const mesh_bits = comps.mesh_bits;
-pub const occlusion = @import("occlusion.zig");
-pub const render = @import("render.zig");
+pub const decal = @import("decal.zig");
 pub const environment = @import("environment.zig");
 pub const hdr = @import("hdr.zig");
 pub const ibl = @import("ibl.zig");
+pub const occlusion = @import("occlusion.zig");
+pub const render = @import("render.zig");
 pub const volfog = @import("volfog.zig");
-pub const decal = @import("decal.zig");
 pub const Environment = environment.Environment;
 pub const FogVolume = volfog.FogVolume;
 pub const Decal = decal.Decal;

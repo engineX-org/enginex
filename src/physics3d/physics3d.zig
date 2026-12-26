@@ -59,17 +59,19 @@
 //! `!on_floor`. The physics layer writes the slid velocity back to `Body3D.velocity`, so a game that
 //! only adds gravity and input to it keeps correct values. Characters are moved one after the other
 //! in ECS order for determinism.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const tr = @import("../transform.zig");
 const camera3d = @import("../camera3d.zig");
+const ecs = @import("../ecs/ecs.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
-pub const pose = @import("pose.zig");
-const comps = @import("components.zig");
 pub const events = @import("events.zig");
+pub const pose = @import("pose.zig");
+
 pub const systems = @import("systems.zig");
-const world_mod = @import("world.zig");
+
+const comps = @import("components.zig");
 const physics_layers = @import("../physics2d/layers.zig");
+const world_mod = @import("world.zig");
 
 pub const Vec3 = pose.Vec3;
 pub const Quat = pose.Quat;
@@ -102,7 +104,7 @@ pub const EventKind = events.EventKind;
 
 /// A game's layers: `Layers(enum { world, player })` gives `Matrix`, `mask` and `Collider3D`. The
 /// matrix and masks are the same types as in 2D.
-pub fn Layers(comptime E: type) type {
+pub fn Layers(E: type) type {
     const L2 = physics_layers.Layers(E);
     return struct {
         pub const Layer = E;
@@ -166,7 +168,7 @@ fn cameraCast(ctx: ?*anyopaque, from: Vec3, to: Vec3, radius: f32) ?f32 {
     const p = w.resource(Physics3D) orelse return null;
     const motion = to.sub(from);
     if (motion.lengthSq() < 1e-12) return null;
-    const hit = p.shapeCast(.{ .sphere = radius }, from, .identity, motion, p.camera_mask, .{}) orelse return null;
+    const hit = p.shapeCast(.{ .shape = .{ .sphere = radius }, .pos = from, .rot = .identity, .motion = motion, .mask = p.camera_mask }) orelse return null;
     return hit.fraction;
 }
 
@@ -223,13 +225,13 @@ pub fn raycast(w: *ecs.World, from: Vec3, to: Vec3, mask: LayerMask, opt: QueryO
 }
 
 /// Sweeps `shape` placed at `pos` and `rot` along `motion`; returns the first thing it hits.
-pub fn shapeCast(w: *ecs.World, shape: Shape, pos: Vec3, rot: Quat, motion: Vec3, mask: LayerMask, opt: QueryOptions) ?Hit {
-    return physics(w).shapeCast(shape, pos, rot, motion, mask, opt);
+pub fn shapeCast(o: struct { w: *ecs.World, shape: Shape, pos: Vec3, rot: Quat, motion: Vec3, mask: LayerMask, ignore: ?ecs.Entity = null }) ?Hit {
+    return physics(o.w).shapeCast(.{ .shape = o.shape, .pos = o.pos, .rot = o.rot, .motion = o.motion, .mask = o.mask, .ignore = o.ignore });
 }
 
 /// Entities whose colliders overlap `shape`, in order of entity bits; returns how many were written.
-pub fn overlap(w: *ecs.World, shape: Shape, pos: Vec3, rot: Quat, mask: LayerMask, opt: QueryOptions, out: []ecs.Entity) usize {
-    return physics(w).overlap(shape, pos, rot, mask, opt, out);
+pub fn overlap(o: struct { w: *ecs.World, shape: Shape, pos: Vec3, rot: Quat, mask: LayerMask, ignore: ?ecs.Entity = null, out: []ecs.Entity }) usize {
+    return physics(o.w).overlap(.{ .shape = o.shape, .pos = o.pos, .rot = o.rot, .mask = o.mask, .ignore = o.ignore, .out = o.out });
 }
 
 /// How far a camera can travel from `from` towards `to` before a sphere of `radius` meters touches the
@@ -244,7 +246,7 @@ pub fn cameraProbe(w: *ecs.World, from: Vec3, to: Vec3, radius: f32) f32 {
     const motion = to.sub(from);
     const dist = motion.length();
     if (dist < 1e-6) return 0;
-    const hit = p.shapeCast(.{ .sphere = radius }, from, .identity, motion, p.camera_mask, .{}) orelse return dist;
+    const hit = p.shapeCast(.{ .shape = .{ .sphere = radius }, .pos = from, .rot = .identity, .motion = motion, .mask = p.camera_mask }) orelse return dist;
     return hit.fraction * dist;
 }
 

@@ -17,7 +17,7 @@ extern "c" fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
 
 fn say(comptime fmt: []const u8, args: anytype) void {
     var buf: [2048]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    const s = std.mem.print(&buf, fmt, args) catch return;
     _ = write(2, s.ptr, s.len);
 }
 
@@ -34,7 +34,7 @@ fn readAll(alloc: std.mem.Allocator, path: [:0]const u8) ![]u8 {
     return list.items;
 }
 
-fn le(comptime T: type, data: []const u8, at: usize) ?T {
+fn le(T: type, data: []const u8, at: usize) ?T {
     if (at + @sizeOf(T) > data.len) return null;
     return std.mem.readInt(T, data[at..][0..@sizeOf(T)], .little);
 }
@@ -122,7 +122,7 @@ pub fn main(init_: std.process.Init) !u8 {
         if (ignore_debug) blankDebugSections(data);
         for (needles.items) |needle| {
             var from: usize = 0;
-            while (std.mem.indexOfPos(u8, data, from, needle)) |at| {
+            while (std.mem.findPos(u8, data, from, needle)) |at| {
                 say("{s}: contains \"{s}\" in: {s}\n", .{ path, needle, around(data, at) });
                 found += 1;
                 from = at + needle.len;

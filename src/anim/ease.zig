@@ -3,8 +3,8 @@
 //! The five curves the camera always had keep their f32 formulas bit for bit. The others are
 //! evaluated in f64 with `enginex.math.det` and rounded once to f32, so they give the same bits on
 //! every target and are within 1 ulp of the exact value.
-const std = @import("std");
 const det = @import("../det.zig");
+const std = @import("std");
 
 pub const Ease = enum {
     linear,
@@ -50,7 +50,7 @@ pub const Ease = enum {
             .out_quad => return t * (2.0 - t),
             .in_out_quad => return if (t < 0.5) 2.0 * t * t else 1.0 - 2.0 * (1.0 - t) * (1.0 - t),
             .smooth => return t * t * (3.0 - 2.0 * t),
-            else => {},
+            .smoother, .in_cubic, .out_cubic, .in_out_cubic, .in_quart, .out_quart, .in_out_quart, .in_quint, .out_quint, .in_out_quint, .in_sine, .out_sine, .in_out_sine, .in_expo, .out_expo, .in_out_expo, .in_circ, .out_circ, .in_out_circ, .in_back, .out_back, .in_out_back, .in_elastic, .out_elastic, .in_out_elastic, .in_bounce, .out_bounce, .in_out_bounce => {},
         }
         if (t == 0) return 0;
         if (t == 1) return 1;

@@ -1,5 +1,5 @@
-const std = @import("std");
 const m = @import("../math.zig");
+const std = @import("std");
 
 pub const Vec2 = m.Vec2;
 

@@ -11,14 +11,14 @@
 //! per file, at most `max_joints` joints (a vertex names its joints with one byte), at most
 //! `max_nodes` nodes in a skinned file. A vertex has up to `max_influences` joint weights: `JOINTS_0` and `JOINTS_1`; a file
 //! with more sets keeps the 8 largest weights of each vertex.
-const std = @import("std");
-const log = @import("../log.zig");
-const c = @import("cgltf");
-const fileio = @import("../fileio.zig");
-const m3 = @import("../math3d.zig");
-const lod = @import("lod.zig");
 const anim_clip = @import("../anim/clip.zig");
 const anim_pose = @import("../anim/pose.zig");
+const c = @import("cgltf");
+const fileio = @import("../fileio.zig");
+const lod = @import("lod.zig");
+const log = @import("../log.zig");
+const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 pub const Vec3 = m3.Vec3;
 pub const Quat = m3.Quat;
@@ -363,49 +363,49 @@ pub const Model = struct {
             .clips = &.{},
             .bounds = .{},
         };
-        try md.build(a, gpa, g, rel_path, opts_in);
+        try md.build(.{ .a = a, .gpa = gpa, .g = g, .rel = rel_path, .load_opts = opts_in });
         md.arena = arena;
         return md;
     }
 
-    fn build(md: *Model, a: std.mem.Allocator, gpa: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, load_opts: LoadOptions) LoadError!void {
+    fn build(md: *Model, args: struct { a: std.mem.Allocator, gpa: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, load_opts: LoadOptions }) LoadError!void {
         // Images.
-        md.images = try a.alloc(Image, g.images_count);
+        md.images = try args.a.alloc(Image, args.g.images_count);
         for (md.images, 0..) |*im, i| {
-            const src = &g.images[i];
-            im.* = .{ .name = try dupeZ(a, src.name) };
+            const src = &args.g.images[i];
+            im.* = .{ .name = try dupeZ(args.a, src.name) };
             if (src.buffer_view != null) {
                 const bv = src.buffer_view.?;
                 const base: [*]const u8 = @ptrCast(bv.*.buffer.*.data.?);
-                im.bytes = try a.dupe(u8, base[bv.*.offset..][0..bv.*.size]);
+                im.bytes = try args.a.dupe(u8, base[bv.*.offset..][0..bv.*.size]);
             } else if (src.uri != null) {
                 const uri = std.mem.span(src.uri);
                 if (std.mem.startsWith(u8, uri, "data:")) {
-                    problem(load_opts.diag, "model: {s}: data: URIs for images are not supported\n", .{rel});
+                    problem(args.load_opts.diag, "model: {s}: data: URIs for images are not supported\n", .{args.rel});
                     return error.Unsupported;
                 }
-                const dir = if (std.mem.lastIndexOfScalar(u8, rel, '/')) |s| rel[0 .. s + 1] else "";
-                im.path = try std.fmt.allocPrint(a, "{s}{s}", .{ dir, uri });
+                const dir = if (std.mem.findScalarLast(u8, args.rel, '/')) |s| args.rel[0 .. s + 1] else "";
+                im.path = try args.a.print("{s}{s}", .{ dir, uri });
             }
         }
 
         // Materials.
-        md.materials = try a.alloc(Material, @max(g.materials_count, 1));
+        md.materials = try args.a.alloc(Material, @max(args.g.materials_count, 1));
         md.materials[0] = .{};
-        for (0..g.materials_count) |i| {
-            const src = &g.materials[i];
-            var mt = Material{ .name = try dupeZ(a, src.name) };
+        for (0..args.g.materials_count) |i| {
+            const src = &args.g.materials[i];
+            var mt = Material{ .name = try dupeZ(args.a, src.name) };
             if (src.has_pbr_metallic_roughness != 0) {
                 const p = &src.pbr_metallic_roughness;
                 mt.base_color = p.base_color_factor;
                 mt.metallic = p.metallic_factor;
                 mt.roughness = p.roughness_factor;
-                mt.base_color_image = imageOf(g, p.base_color_texture.texture);
-                mt.orm_image = imageOf(g, p.metallic_roughness_texture.texture);
+                mt.base_color_image = imageOf(args.g, p.base_color_texture.texture);
+                mt.orm_image = imageOf(args.g, p.metallic_roughness_texture.texture);
             }
-            mt.normal_image = imageOf(g, src.normal_texture.texture);
+            mt.normal_image = imageOf(args.g, src.normal_texture.texture);
             mt.normal_scale = if (src.normal_texture.texture != null) src.normal_texture.scale else 1;
-            mt.emissive_image = imageOf(g, src.emissive_texture.texture);
+            mt.emissive_image = imageOf(args.g, src.emissive_texture.texture);
             mt.emissive = src.emissive_factor;
             if (src.has_emissive_strength != 0) mt.emissive_strength = src.emissive_strength.emissive_strength;
             mt.alpha_mode = switch (src.alpha_mode) {
@@ -419,13 +419,13 @@ pub const Model = struct {
         }
 
         // Nodes, parents first.
-        if (g.nodes_count > max_nodes and g.skins_count > 0) {
-            problem(load_opts.diag, "model: {s}: {d} nodes, a skinned file may have at most {d}\n", .{ rel, g.nodes_count, max_nodes });
+        if (args.g.nodes_count > max_nodes and args.g.skins_count > 0) {
+            problem(args.load_opts.diag, "model: {s}: {d} nodes, a skinned file may have at most {d}\n", .{ args.rel, args.g.nodes_count, max_nodes });
             return error.Unsupported;
         }
-        md.nodes = try a.alloc(Node, g.nodes_count);
+        md.nodes = try args.a.alloc(Node, args.g.nodes_count);
         for (md.nodes, 0..) |*n, i| {
-            const src = &g.nodes[i];
+            const src = &args.g.nodes[i];
             var t = Vec3{};
             var r = Quat{};
             var s = Vec3.one;
@@ -437,19 +437,19 @@ pub const Model = struct {
                 if (src.has_scale != 0) s = .{ .x = src.scale[0], .y = src.scale[1], .z = src.scale[2] };
             }
             n.* = .{
-                .name = try dupeZ(a, src.name),
-                .parent = if (src.parent != null) @intCast(c.cgltf_node_index(g, src.parent)) else -1,
+                .name = try dupeZ(args.a, src.name),
+                .parent = if (src.parent != null) @intCast(c.cgltf_node_index(args.g, src.parent)) else -1,
                 .t = t,
                 .r = r,
                 .s = s,
-                .mesh = if (src.mesh != null) @intCast(c.cgltf_mesh_index(g, src.mesh)) else -1,
-                .skin = if (src.skin != null) @intCast(c.cgltf_skin_index(g, src.skin)) else -1,
+                .mesh = if (src.mesh != null) @intCast(c.cgltf_mesh_index(args.g, src.mesh)) else -1,
+                .skin = if (src.skin != null) @intCast(c.cgltf_skin_index(args.g, src.skin)) else -1,
             };
         }
-        md.order = try a.alloc(u32, md.nodes.len);
+        md.order = try args.a.alloc(u32, md.nodes.len);
         {
             var n: usize = 0;
-            const placed = try a.alloc(bool, md.nodes.len);
+            const placed = try args.a.alloc(bool, md.nodes.len);
             @memset(placed, false);
             var progress = true;
             while (n < md.nodes.len and progress) {
@@ -468,24 +468,24 @@ pub const Model = struct {
         }
 
         // Skin.
-        if (g.skins_count > 1) {
-            problem(load_opts.diag, "model: {s}: {d} skins, the engine reads one per file\n", .{ rel, g.skins_count });
+        if (args.g.skins_count > 1) {
+            problem(args.load_opts.diag, "model: {s}: {d} skins, the engine reads one per file\n", .{ args.rel, args.g.skins_count });
             return error.Unsupported;
         }
-        if (g.skins_count == 1) {
-            const src = &g.skins[0];
+        if (args.g.skins_count == 1) {
+            const src = &args.g.skins[0];
             if (src.joints_count > max_joints) {
-                problem(load_opts.diag, "model: {s}: {d} joints, at most {d}\n", .{ rel, src.joints_count, max_joints });
+                problem(args.load_opts.diag, "model: {s}: {d} joints, at most {d}\n", .{ args.rel, src.joints_count, max_joints });
                 return error.Unsupported;
             }
-            const joints = try a.alloc(u32, src.joints_count);
-            for (joints, 0..) |*j, i| j.* = @intCast(c.cgltf_node_index(g, src.joints[i]));
-            const ibm = try a.alloc(Mat4, src.joints_count);
+            const joints = try args.a.alloc(u32, src.joints_count);
+            for (joints, 0..) |*j, i| j.* = @intCast(c.cgltf_node_index(args.g, src.joints[i]));
+            const ibm = try args.a.alloc(Mat4, src.joints_count);
             for (ibm) |*mm| mm.* = Mat4.identity;
             if (src.inverse_bind_matrices != null) {
                 _ = c.cgltf_accessor_unpack_floats(src.inverse_bind_matrices, @ptrCast(ibm.ptr), src.joints_count * 16);
             }
-            md.skin = .{ .name = try dupeZ(a, src.name), .joints = joints, .inverse_bind = ibm };
+            md.skin = .{ .name = try dupeZ(args.a, src.name), .joints = joints, .inverse_bind = ibm };
             // The root joint: the first one whose parent node is not a joint.
             for (joints, 0..) |jn, ji| {
                 const par = md.nodes[jn].parent;
@@ -501,58 +501,58 @@ pub const Model = struct {
         }
 
         // Meshes.
-        md.meshes = try a.alloc(Mesh, g.meshes_count);
+        md.meshes = try args.a.alloc(Mesh, args.g.meshes_count);
         var warned_influences = false;
-        for (md.meshes, 0..) |*mesh, i| try buildMesh(a, &g.meshes[i], g, rel, mesh, &warned_influences, load_opts.diag);
+        for (md.meshes, 0..) |*mesh, i| try buildMesh(.{ .a = args.a, .src = &args.g.meshes[i], .g = args.g, .rel = args.rel, .out = mesh, .warned_influences = &warned_influences, .diag = args.load_opts.diag });
 
         // Rest-pose world matrices, then the instances of the scene.
-        const world = try a.alloc(Mat4, md.nodes.len);
+        const world = try args.a.alloc(Mat4, md.nodes.len);
         for (md.order) |ni| {
             const nd = md.nodes[ni];
             const local = Mat4.compose(nd.t, nd.r, nd.s);
             world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else local;
         }
-        try md.buildSkeleton(a, world);
-        const lod_node = try a.alloc(bool, md.nodes.len);
+        try md.buildSkeleton(args.a, world);
+        const lod_node = try args.a.alloc(bool, md.nodes.len);
         @memset(lod_node, false);
-        try attachNodeLods(a, md, g, world, lod_node);
+        try attachNodeLods(args.a, md, args.g, world, lod_node);
         var insts: std.ArrayList(Instance) = .empty;
         for (md.nodes, 0..) |nd, ni| {
             if (nd.mesh < 0 or lod_node[ni]) continue;
             const mesh = &md.meshes[@intCast(nd.mesh)];
             const skinned = mesh.skinned();
             if (skinned and md.skin == null) {
-                problem(load_opts.diag, "model: {s}: mesh '{s}' has joints but the file has no skin\n", .{ rel, mesh.name });
+                problem(args.load_opts.diag, "model: {s}: mesh '{s}' has joints but the file has no skin\n", .{ args.rel, mesh.name });
                 return error.Invalid;
             }
             const off = if (skinned) Mat4.identity else world[ni];
-            try insts.append(a, .{ .mesh = @intCast(nd.mesh), .node = @intCast(ni), .offset = off });
+            try insts.append(args.a, .{ .mesh = @intCast(nd.mesh), .node = @intCast(ni), .offset = off });
             const bb = mesh.bounds.transformed(off);
             md.bounds.grow(bb.min);
             md.bounds.grow(bb.max);
         }
         md.instances = insts.items;
 
-        errdefer for (md.meshes) |*mesh| lod.drop(gpa, mesh);
+        errdefer for (md.meshes) |*mesh| lod.drop(args.gpa, mesh);
         for (md.meshes) |*mesh| {
-            if (mesh.lod_levels == 1 and mesh.morph == null) try lod.generate(gpa, mesh);
+            if (mesh.lod_levels == 1 and mesh.morph == null) try lod.generate(args.gpa, mesh);
         }
         md.lod_built = lod.wanted();
         md.sumLods();
 
         for (md.meshes) |mesh| if (mesh.morph) |m| {
             if (md.morph_reach.len != 0 and md.morph_reach.len != m.targets) {
-                problem(load_opts.diag, "model: {s}: its meshes have {d} and {d} morph targets, and an entity has one set of weights\n", .{ rel, md.morph_reach.len, m.targets });
+                problem(args.load_opts.diag, "model: {s}: its meshes have {d} and {d} morph targets, and an entity has one set of weights\n", .{ args.rel, md.morph_reach.len, m.targets });
                 return error.Unsupported;
             }
-            if (md.morph_reach.len == 0) md.morph_reach = try a.alloc(f32, m.targets);
+            if (md.morph_reach.len == 0) md.morph_reach = try args.a.alloc(f32, m.targets);
         };
         if (md.morph_reach.len > 0) {
-            for (0..g.meshes_count) |mi| {
-                const gm = &g.meshes[mi];
+            for (0..args.g.meshes_count) |mi| {
+                const gm = &args.g.meshes[mi];
                 if (gm.primitives_count == 0 or gm.primitives[0].targets_count != md.morph_reach.len or gm.target_names_count != md.morph_reach.len) continue;
-                const names = try a.alloc([]const u8, gm.target_names_count);
-                for (names, 0..) |*n, i| n.* = try a.dupe(u8, std.mem.span(gm.target_names[i]));
+                const names = try args.a.alloc([]const u8, gm.target_names_count);
+                for (names, 0..) |*n, i| n.* = try args.a.dupe(u8, std.mem.span(gm.target_names[i]));
                 md.morph_names = names;
                 break;
             }
@@ -564,8 +564,8 @@ pub const Model = struct {
         }
 
         // Animations.
-        md.clips = try a.alloc(Clip, g.animations_count);
-        for (md.clips, 0..) |*clip, i| try buildClip(a, md, &g.animations[i], g, clip, load_opts.keep_raw);
+        md.clips = try args.a.alloc(Clip, args.g.animations_count);
+        for (md.clips, 0..) |*clip, i| try buildClip(.{ .a = args.a, .md = md, .src = &args.g.animations[i], .g = args.g, .out = clip, .keep_raw = args.load_opts.keep_raw });
         for (md.clips) |clip| md.morph_clips = md.morph_clips or clip.morph != null;
         try md.buildAnimBounds();
     }
@@ -897,7 +897,7 @@ fn quantiseWeights(w: []const f32) [8]u8 {
     return q;
 }
 
-fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, out: *Mesh, warned_influences: *bool, diag: ?*Diag) LoadError!void {
+fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, out: *Mesh, warned_influences: *bool, diag: ?*Diag }) LoadError!void {
     var verts: std.ArrayList(Vertex) = .empty;
     var skin_verts: std.ArrayList(SkinVertex) = .empty;
     var skin_verts1: std.ArrayList(SkinVertex) = .empty;
@@ -909,10 +909,10 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
     var targets: u32 = 0;
     var deltas: std.ArrayList(MorphDelta) = .empty;
     defer deltas.deinit(fileio.alloc);
-    for (0..src.primitives_count) |pi| {
-        const p = &src.primitives[pi];
+    for (0..o.src.primitives_count) |pi| {
+        const p = &o.src.primitives[pi];
         if (p.type != c.cgltf_primitive_type_triangles) {
-            log.warn("model: {s}: mesh '{s}' has a primitive that is not a triangle list (skipped)\n", .{ rel, if (src.name != null) std.mem.span(src.name) else "?" });
+            log.warn("model: {s}: mesh '{s}' has a primitive that is not a triangle list (skipped)\n", .{ o.rel, if (o.src.name != null) std.mem.span(o.src.name) else "?" });
             continue;
         }
         var pos_acc: ?*c.cgltf_accessor = null;
@@ -937,10 +937,10 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         const pa = pos_acc orelse return error.Invalid;
         const n = pa.count;
         const base: u32 = @intCast(verts.items.len);
-        try verts.resize(a, verts.items.len + n);
+        try verts.resize(o.a, verts.items.len + n);
         const vs = verts.items[base..];
-        const tmp = try a.alloc(f32, n * 4);
-        defer a.free(tmp);
+        const tmp = try o.a.alloc(f32, n * 4);
+        defer o.a.free(tmp);
         _ = c.cgltf_accessor_unpack_floats(pa, tmp.ptr, n * 3);
         for (vs, 0..) |*v, i| {
             v.* = std.mem.zeroes(Vertex);
@@ -963,7 +963,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         const first_index: u32 = @intCast(indices.items.len);
         var idx_count: usize = n;
         if (p.indices) |ia| idx_count = ia.*.count;
-        try indices.resize(a, indices.items.len + idx_count);
+        try indices.resize(o.a, indices.items.len + idx_count);
         const is = indices.items[first_index..];
         if (p.indices) |ia| {
             _ = c.cgltf_accessor_unpack_indices(ia, is.ptr, 4, idx_count);
@@ -978,31 +978,31 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         if (tan_acc == null) computeTangents(vs, is, base);
         if (p.targets_count > 0) {
             if (targets != 0 and targets != p.targets_count) {
-                problem(diag, "model: {s}: the primitives of mesh '{s}' have different numbers of morph targets\n", .{ rel, if (src.name != null) std.mem.span(src.name) else "?" });
+                problem(o.diag, "model: {s}: the primitives of mesh '{s}' have different numbers of morph targets\n", .{ o.rel, if (o.src.name != null) std.mem.span(o.src.name) else "?" });
                 return error.Invalid;
             }
             targets = @intCast(p.targets_count);
-            try readTargets(p, base, n, &deltas, diag);
+            try readTargets(p, base, n, &deltas, o.diag);
         }
 
         var sets: usize = 0;
         while (sets < max_sets and joint_accs[sets] != null and weight_accs[sets] != null) sets += 1;
         if (sets > 0) {
             any_skin = true;
-            const njoints: u32 = if (g.skins_count > 0) @intCast(g.skins[0].joints_count) else 0;
-            try skin_verts.resize(a, base + n);
+            const njoints: u32 = if (o.g.skins_count > 0) @intCast(o.g.skins[0].joints_count) else 0;
+            try skin_verts.resize(o.a, base + n);
             const sv = skin_verts.items[base..];
             const wide = sets > 1;
             if (wide) {
                 const old = skin_verts1.items.len;
-                try skin_verts1.resize(a, base + n);
+                try skin_verts1.resize(o.a, base + n);
                 @memset(skin_verts1.items[old..], std.mem.zeroes(SkinVertex));
             }
             const sv1 = if (wide) skin_verts1.items[base..] else sv[0..0];
-            const wtmp = try a.alloc(f32, n * 4);
-            defer a.free(wtmp);
-            const wsets = try a.alloc(f32, n * sets * 4);
-            defer a.free(wsets);
+            const wtmp = try o.a.alloc(f32, n * 4);
+            defer o.a.free(wtmp);
+            const wsets = try o.a.alloc(f32, n * sets * 4);
+            defer o.a.free(wsets);
             for (0..sets) |si| {
                 _ = c.cgltf_accessor_unpack_floats(weight_accs[si].?, wtmp.ptr, n * 4);
                 for (0..n) |i| @memcpy(wsets[(i * sets + si) * 4 ..][0..4], wtmp[i * 4 ..][0..4]);
@@ -1022,9 +1022,9 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
                 if (sets > 2) {
                     var nonzero: usize = 0;
                     for (wall[0..total]) |x| nonzero += @intFromBool(x > 0);
-                    if (nonzero > max_influences and !warned_influences.*) {
-                        warned_influences.* = true;
-                        log.warn("model: {s}: a vertex has {d} joint weights, the engine keeps the {d} largest of each vertex\n", .{ rel, nonzero, max_influences });
+                    if (nonzero > max_influences and !o.warned_influences.*) {
+                        o.warned_influences.* = true;
+                        log.warn("model: {s}: a vertex has {d} joint weights, the engine keeps the {d} largest of each vertex\n", .{ o.rel, nonzero, max_influences });
                     }
                     var order: [max_sets * 4]u8 = undefined;
                     for (0..total) |k| order[k] = @intCast(k);
@@ -1051,7 +1051,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
                     if (jall[k] < njoints) {
                         jq[k] = @intCast(jall[k]);
                     } else if (q[k] > 0) {
-                        problem(diag, "model: {s}: vertex {d} is weighted to joint {d}, the skin has {d} joints\n", .{ rel, i, jall[k], njoints });
+                        problem(o.diag, "model: {s}: vertex {d} is weighted to joint {d}, the skin has {d} joints\n", .{ o.rel, i, jall[k], njoints });
                         return error.Invalid;
                     }
                 }
@@ -1061,24 +1061,24 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         } else {
             all_skin = false;
         }
-        const mat_idx: u32 = if (p.material != null) @intCast(c.cgltf_material_index(g, p.material)) else 0;
-        try prims.append(a, .{ .first_index = first_index, .index_count = @intCast(idx_count), .material = mat_idx });
+        const mat_idx: u32 = if (p.material != null) @intCast(c.cgltf_material_index(o.g, p.material)) else 0;
+        try prims.append(o.a, .{ .first_index = first_index, .index_count = @intCast(idx_count), .material = mat_idx });
     }
     if (skin_verts1.items.len != 0 and skin_verts1.items.len < verts.items.len) {
         const old = skin_verts1.items.len;
-        try skin_verts1.resize(a, verts.items.len);
+        try skin_verts1.resize(o.a, verts.items.len);
         @memset(skin_verts1.items[old..], std.mem.zeroes(SkinVertex));
     }
     if (any_skin and !all_skin) {
-        problem(diag, "model: {s}: mesh mixes skinned and unskinned primitives\n", .{rel});
+        problem(o.diag, "model: {s}: mesh mixes skinned and unskinned primitives\n", .{o.rel});
         return error.Unsupported;
     }
     var morph: ?Morph = null;
     if (targets > 0 and verts.items.len > 0) {
-        morph = try buildMorph(a, src, targets, verts.items.len, deltas.items);
+        morph = try buildMorph(o.a, o.src, targets, verts.items.len, deltas.items);
     }
-    out.* = .{
-        .name = try dupeZ(a, src.name),
+    o.out.* = .{
+        .name = try dupeZ(o.a, o.src.name),
         .vertices = verts.items,
         .skin_vertices = skin_verts.items,
         .skin_vertices1 = skin_verts1.items,
@@ -1261,11 +1261,11 @@ fn computeNormals(vs: []Vertex, idx: []const u32, base: u32) void {
 
 /// Per-vertex tangents from the UVs (accumulated over faces, orthogonalised against the normal).
 fn computeTangents(vs: []Vertex, idx: []const u32, base: u32) void {
-    var tan_sum = std.heap.c_allocator.alloc(Vec3, vs.len * 2) catch {
+    var tan_sum = fileio.uncounted.alloc(Vec3, vs.len * 2) catch {
         for (vs) |*v| v.tangent = .{ 1, 0, 0, 1 };
         return;
     };
-    defer std.heap.c_allocator.free(tan_sum);
+    defer fileio.uncounted.free(tan_sum);
     @memset(tan_sum, .{});
     var i: usize = 0;
     while (i + 2 < idx.len) : (i += 3) {
@@ -1383,17 +1383,17 @@ pub fn bakeClip(a: std.mem.Allocator, sk: *const anim_pose.Skeleton, joint_of: [
             .values = ch.values,
         });
     }
-    return anim_clip.bake(a, sk.rest, sk.joints, src.duration, raw.items, .{});
+    return anim_clip.bake(.{ .alloc = a, .rest = sk.rest, .joints = sk.joints, .duration = src.duration, .raw = raw.items, .tol = .{} });
 }
 
-fn buildClip(a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_animation, g: *c.cgltf_data, out: *Clip, keep_raw: bool) LoadError!void {
-    const cs = try readClip(a, src, g);
-    out.* = .{ .name = cs.name, .duration = cs.duration, .baked = anim_clip.empty, .raw = if (keep_raw) cs.channels else &.{}, .morph = cs.morph };
-    const sk = md.skeleton orelse return;
-    const sks = md.skin.?;
+fn buildClip(o: struct { a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_animation, g: *c.cgltf_data, out: *Clip, keep_raw: bool }) LoadError!void {
+    const cs = try readClip(o.a, o.src, o.g);
+    o.out.* = .{ .name = cs.name, .duration = cs.duration, .baked = anim_clip.empty, .raw = if (o.keep_raw) cs.channels else &.{}, .morph = cs.morph };
+    const sk = o.md.skeleton orelse return;
+    const sks = o.md.skin.?;
     var joint_of: [max_nodes]i16 = @splat(-1);
     for (sks.joints, 0..) |nd, j| joint_of[nd] = @intCast(j);
-    out.baked = try bakeClip(a, &sk, joint_of[0..md.nodes.len], cs);
+    o.out.baked = try bakeClip(o.a, &sk, joint_of[0..o.md.nodes.len], cs);
 }
 
 // ------------------------------------------------------------------------------ tests
@@ -1405,7 +1405,7 @@ pub const test_art = "src/testdata/models/";
 /// Loads a model of `src/testdata/models` for tests; null (test skipped) when the folder is absent.
 pub fn loadTestFile(name: []const u8) ?Model {
     var buf: [512]u8 = undefined;
-    const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ test_art, name }, 0) catch return null;
+    const p = std.mem.printSentinel(&buf, "{s}{s}", .{ test_art, name }, 0) catch return null;
     const data = fileio.readFile(p) orelse return null;
     return Model.loadBytes(testing.allocator, name, data) catch |e| {
         log.err("gltf: {s}: {s}\n", .{ name, @errorName(e) });
@@ -1415,25 +1415,25 @@ pub fn loadTestFile(name: []const u8) ?Model {
 
 test "gltf: a vertex weighted to a joint the skin does not have is refused (malformed input that a game cannot make through the API)" {
     var buf: [512]u8 = undefined;
-    const p = std.fmt.bufPrintSentinel(&buf, "{s}bad_joint_index.glb", .{test_art}, 0) catch unreachable;
+    const p = std.mem.printSentinel(&buf, "{s}bad_joint_index.glb", .{test_art}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
     var d: Diag = .{};
     try testing.expectError(error.Invalid, Model.loadBytesOpts(testing.allocator, "bad_joint_index.glb", data, .{ .diag = &d }));
-    try testing.expect(std.mem.indexOf(u8, d.message(), "is weighted to joint") != null);
+    try testing.expect(std.mem.find(u8, d.message(), "is weighted to joint") != null);
 }
 
 test "gltf: a vertex weighted to a joint that only JOINTS_1 names is refused when the skin lacks it (malformed input that a game cannot make through the API)" {
     var buf: [512]u8 = undefined;
-    const p = std.fmt.bufPrintSentinel(&buf, "{s}bad_joint_index1.glb", .{test_art}, 0) catch unreachable;
+    const p = std.mem.printSentinel(&buf, "{s}bad_joint_index1.glb", .{test_art}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
     var d: Diag = .{};
     try testing.expectError(error.Invalid, Model.loadBytesOpts(testing.allocator, "bad_joint_index1.glb", data, .{ .diag = &d }));
-    try testing.expect(std.mem.indexOf(u8, d.message(), "is weighted to joint") != null);
+    try testing.expect(std.mem.find(u8, d.message(), "is weighted to joint") != null);
 }
 
 fn loadCheckModel(name: []const u8) !Model {
     var buf: [512]u8 = undefined;
-    const p = std.fmt.bufPrintSentinel(&buf, "assets/3d/checks/{s}", .{name}, 0) catch unreachable;
+    const p = std.mem.printSentinel(&buf, "assets/3d/checks/{s}", .{name}, 0) catch @panic("print buffer too small");
     const data = fileio.readFile(p) orelse return error.SkipZigTest;
     return Model.loadBytes(testing.allocator, name, data);
 }
@@ -1517,11 +1517,11 @@ test "gltf: a sparse morph target with an index past the vertices, and meshes wi
         .{ .file = "two_morph_meshes.glb", .err = error.Unsupported, .why = "morph targets" },
     }) |case| {
         var buf: [512]u8 = undefined;
-        const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ test_art, case.file }, 0) catch unreachable;
+        const p = std.mem.printSentinel(&buf, "{s}{s}", .{ test_art, case.file }, 0) catch unreachable;
         const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
         var d: Diag = .{};
         try testing.expectError(case.err, Model.loadBytesOpts(testing.allocator, case.file, data, .{ .diag = &d }));
-        try testing.expect(std.mem.indexOf(u8, d.message(), case.why) != null);
+        try testing.expect(std.mem.find(u8, d.message(), case.why) != null);
     }
 }
 

@@ -12,22 +12,22 @@
 //! Particles are drawn as camera facing quads, alpha blended or added, after the meshes, against the
 //! depth of the scene. They are not lit and take no fog. With `trail_enabled` every particle also draws a ribbon
 //! behind it from the history of its positions (see `trail.zig`).
-const std = @import("std");
 const log = @import("../log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
+const cpu = @import("../particles/cpu.zig");
 const ecs = @import("../ecs/ecs.zig");
-const m = @import("../math.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 const pl = @import("../rendergraph/plan.zig");
 const process = @import("../particles/process.zig");
-const scene_components = @import("../scene/components.zig");
-const cpu = @import("../particles/cpu.zig");
-const simm = @import("../particles/sim.zig");
 const ptrail = @import("../particles/trail.zig");
+const scene_components = @import("../scene/components.zig");
+const simm = @import("../particles/sim.zig");
+const tr = @import("../transform.zig");
 const trailm = @import("trail.zig");
 
 const shd = @import("shd_particles");
@@ -201,9 +201,95 @@ const Emitter = struct {
     pending: [max_pending]process.Step = undefined,
     n_pending: u32 = 0,
     warned: bool = false,
+
+    fn drawTrails(e: *Emitter, o: struct { view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool }) void {
+        const p = &e.comp;
+        if (!p.trail_enabled) return;
+        const h = &(e.hist orelse return);
+        const back = e.last_dt * (1 - frame_alpha);
+        const pr = &p.process;
+        (trailm.ParticleStrips{
+            .sim = &e.sim.?,
+            .hist = h,
+            .look = p.trail,
+            .time = e.t - back,
+            .clock = e.t,
+            .lifetime = @max(p.trail_lifetime, 0.01),
+            .back = back,
+            .move_dt = @max(gfx.frame_dt, 0) * @max(p.speed_scale, 0),
+            .xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, frame_alpha) else process.xf_identity,
+            .scale_min = pr.scale_min,
+            .scale_max = pr.scale_max,
+            .scale_curve = pr.scale_curve,
+            .ramp = pr.color_ramp,
+        }).drawParticles(.{ .view = o.view, .fmt = o.fmt, .samples = o.samples, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity });
+    }
+
+    fn drawEmitter(e: *Emitter, o: struct { view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool }) void {
+        const p = &e.comp;
+        const s = &e.sim.?;
+        (e).drawTrails(.{ .view = o.view, .fmt = o.fmt, .samples = o.samples, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity });
+        sg.applyPipeline(pipeline(.{ .color = o.fmt, .samples = o.samples, .additive = p.blend == .additive, .velocity = o.velocity }));
+        var vs = std.mem.zeroes(shd.PdVs);
+        vs.view_proj = o.view.view_proj.m;
+        vs.cam_right = .{ o.view.right.x, o.view.right.y, o.view.right.z, @floatFromInt(simm.state_width) };
+        vs.cam_up = .{ o.view.up.x, o.view.up.y, o.view.up.z, @floatFromInt(s.amount) };
+        vs.cam_pos = .{ o.view.pos.x, o.view.pos.y, o.view.pos.z, e.last_dt * (1 - frame_alpha) };
+        const xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, frame_alpha) else process.xf_identity;
+        vs.xf0 = xf[0];
+        vs.xf1 = xf[1];
+        vs.xf2 = xf[2];
+        const pr = &p.process;
+        vs.size = .{ p.size.x, p.size.y, pr.scale_min, pr.scale_max };
+        vs.scale_curve = pr.scale_curve;
+        for (0..4) |k| {
+            const c = pr.color_ramp[k].toLinear();
+            vs.ramp[k] = .{ c.r, c.g, c.b, c.a };
+        }
+        vs.spin = .{ rad(pr.angle_min_deg), rad(pr.angle_max_deg), rad(pr.angular_velocity_min_deg), rad(pr.angular_velocity_max_deg) };
+        const textured = p.texture.len > 0;
+        vs.mode = .{ @floatFromInt(@backingInt(p.billboard)), p.stretch, @floatFromInt(@max(p.h_frames, 1)), @floatFromInt(@max(p.v_frames, 1)) };
+        vs.anim = .{ p.anim_speed, p.anim_offset, p.energy, if (textured) 1 else 0 };
+        var fs = std.mem.zeroes(shd.PdFs);
+        fs.shape = .{ if (textured) 2 else if (p.square) 1 else 0, p.edge_softness, 0, 0 };
+        fs.soft = .{ p.softness, o.view.near, o.view.far, if (o.depth_view != null) 1 else 0 };
+        fs.depth_px = .{ o.depth_ratio[0], o.depth_ratio[1], 0, 0 };
+        var bind = sg.Bindings{};
+        const tx = s.textures();
+        bind.views[shd.VIEW_st_a] = tx[0];
+        bind.views[shd.VIEW_st_b] = tx[1];
+        bind.views[shd.VIEW_st_c] = tx[2];
+        bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else gfx.white_tex.view;
+        bind.samplers[shd.SMP_st_smp] = simm.sampler();
+        bind.samplers[shd.SMP_tex_smp] = smp_tex;
+        if (!o.velocity) {
+            bind.views[shd.VIEW_scene_depth] = o.depth_view orelse gfx.white_tex.view;
+            bind.samplers[shd.SMP_depth_smp] = simm.sampler();
+        }
+        sg.applyBindings(bind);
+        sg.applyUniforms(shd.UB_pd_vs, sg.asRange(&vs));
+        if (o.velocity) {
+            var vv = std.mem.zeroes(shd.PdVel);
+            vv.cur_vp = o.view.cur_vp.m;
+            vv.prev_vp = o.view.prev_vp.m;
+            vv.move = .{ @max(gfx.frame_dt, 0) * @max(p.speed_scale, 0), 0, 0, 0 };
+            sg.applyUniforms(shd.UB_pd_vel, sg.asRange(&vv));
+        }
+        sg.applyUniforms(shd.UB_pd_fs, sg.asRange(&fs));
+        sg.draw(0, 6, @intCast(s.amount));
+    }
+
+    /// After a step that ended at clock `t1`: takes the positions into the history when a point is due.
+    fn record(e: *Emitter, s: *const simm.Sim, t1: f32) void {
+        const h = &(e.hist orelse return);
+        const interval = @max(e.comp.trail_lifetime, 0.01) / @as(f32, @floatFromInt(h.points - 1));
+        if (t1 - e.rec_t < interval * 0.999) return;
+        h.record(s, t1);
+        e.rec_t = t1;
+    }
 };
 
-var emitters: std.AutoArrayHashMapUnmanaged(u64, *Emitter) = .empty;
+var emitters: std.array_hash_map.Auto(u64, *Emitter) = .empty;
 var colliders: [max_colliders]process.Collider = undefined;
 var n_colliders: u32 = 0;
 
@@ -416,22 +502,22 @@ pub fn info(entity: ecs.Entity) ?Info {
 /// The state the CPU reference makes of `p` after the preprocess steps and `steps` steps of `dt` with the emitter
 /// standing at `xf` all the time, as the render would after that many ticks of an emitter that does not move.
 /// The caller frees it. `colliders_in` are the colliders of the world.
-pub fn replay(a: std.mem.Allocator, p: GpuParticles3D, salt: u32, xf: process.Xf, steps: u32, dt: f32, colliders_in: []const process.Collider) !cpu.State {
-    const amount = std.math.clamp(p.amount, 1, simm.max_amount);
-    const cfg = configOf(p, salt, amount);
-    var st = try cpu.State.init(a, amount, simm.state_width);
-    errdefer st.deinit(a);
+pub fn replay(o: struct { a: std.mem.Allocator, p: GpuParticles3D, salt: u32, xf: process.Xf, steps: u32, dt: f32, colliders_in: []const process.Collider }) !cpu.State {
+    const amount = std.math.clamp(o.p.amount, 1, simm.max_amount);
+    const cfg = configOf(o.p, o.salt, amount);
+    var st = try cpu.State.init(o.a, amount, simm.state_width);
+    errdefer st.deinit(o.a);
     var t: f32 = 0;
-    const pre: u32 = if (p.emitting) @intFromFloat(std.math.clamp(@round(p.preprocess * pre_hz), 0, max_pre_steps)) else 0;
+    const pre: u32 = if (o.p.emitting) @intFromFloat(std.math.clamp(@round(o.p.preprocess * pre_hz), 0, max_pre_steps)) else 0;
     for (0..pre) |_| {
-        const sp = process.pack(&p.process, cfg, .{ .t0 = t, .t1 = t + 1.0 / pre_hz, .dt = 1.0 / pre_hz, .prev = xf, .cur = xf }, colliders_in);
-        cpu.step(&st, &sp);
+        const sp = process.pack(&o.p.process, cfg, .{ .t0 = t, .t1 = t + 1.0 / pre_hz, .dt = 1.0 / pre_hz, .prev = o.xf, .cur = o.xf }, o.colliders_in);
+        st.step(&sp);
         t += 1.0 / pre_hz;
     }
-    const h = dt * p.speed_scale;
-    for (0..steps) |_| {
-        const sp = process.pack(&p.process, cfg, .{ .t0 = t, .t1 = t + h, .dt = h, .prev = xf, .cur = xf }, colliders_in);
-        cpu.step(&st, &sp);
+    const h = o.dt * o.p.speed_scale;
+    for (0..o.steps) |_| {
+        const sp = process.pack(&o.p.process, cfg, .{ .t0 = t, .t1 = t + h, .dt = h, .prev = o.xf, .cur = o.xf }, o.colliders_in);
+        st.step(&sp);
         t += h;
     }
     return st;
@@ -468,13 +554,13 @@ fn flush() void {
             const t0 = @as(f32, @floatFromInt(k)) / pre_hz;
             var sp = process.pack(&e.comp.process, e.cfg, .{ .t0 = t0, .t1 = t0 + 1.0 / pre_hz, .dt = 1.0 / pre_hz, .prev = xf, .cur = xf }, colliders[0..n_colliders]);
             s.step(&sp);
-            record(e, s, t0 + 1.0 / pre_hz);
+            (e).record(s, t0 + 1.0 / pre_hz);
         }
         e.pre_steps = 0;
         for (e.pending[0..e.n_pending]) |st| {
             var sp = process.pack(&e.comp.process, e.cfg, st, colliders[0..n_colliders]);
             s.step(&sp);
-            record(e, s, st.t1);
+            (e).record(s, st.t1);
         }
         e.n_pending = 0;
     }
@@ -503,15 +589,6 @@ fn syncHistory(e: *Emitter, fresh: bool) void {
         if (e.hist) |*h| h.clear();
         e.rec_t = -1.0e30;
     }
-}
-
-/// After a step that ended at clock `t1`: takes the positions into the history when a point is due.
-fn record(e: *Emitter, s: *const simm.Sim, t1: f32) void {
-    const h = &(e.hist orelse return);
-    const interval = @max(e.comp.trail_lifetime, 0.01) / @as(f32, @floatFromInt(h.points - 1));
-    if (t1 - e.rec_t < interval * 0.999) return;
-    h.record(s, t1);
-    e.rec_t = t1;
 }
 
 const PipeKey = struct { color: sg.PixelFormat, samples: u8, additive: bool, velocity: bool = false };
@@ -656,8 +733,8 @@ pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
     const fmt = gfx.slotFormat(plan, cu.slot);
-    trailm.drawRibbons(view, fmt, samples, depth_view, depth_ratio, false);
-    for (order.items) |e| drawEmitter(e, view, fmt, samples, depth_view, depth_ratio, false);
+    (view).drawRibbons(.{ .fmt = fmt, .samples = samples, .depth_view = depth_view, .depth_ratio = depth_ratio, .velocity = false });
+    for (order.items) |e| (e).drawEmitter(.{ .view = view, .fmt = fmt, .samples = samples, .depth_view = depth_view, .depth_ratio = depth_ratio, .velocity = false });
     sg.endPass();
 }
 
@@ -671,85 +748,7 @@ pub fn drawVelocity(view: View, fmt: sg.PixelFormat) void {
         if (e.sim != null and e.comp.visible) order.append(alloc, e) catch @panic("oom");
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
-    trailm.drawRibbons(view, fmt, 1, null, .{ 1, 1 }, true);
-    for (order.items) |e| drawEmitter(e, view, fmt, 1, null, .{ 1, 1 }, true);
+    (view).drawRibbons(.{ .fmt = fmt, .samples = 1, .depth_view = null, .depth_ratio = .{ 1, 1 }, .velocity = true });
+    for (order.items) |e| (e).drawEmitter(.{ .view = view, .fmt = fmt, .samples = 1, .depth_view = null, .depth_ratio = .{ 1, 1 }, .velocity = true });
     velocity_draws = @intCast(order.items.len);
-}
-
-fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool) void {
-    const p = &e.comp;
-    const s = &e.sim.?;
-    drawTrails(e, view, fmt, samples, depth_view, depth_ratio, velocity);
-    sg.applyPipeline(pipeline(.{ .color = fmt, .samples = samples, .additive = p.blend == .additive, .velocity = velocity }));
-    var vs = std.mem.zeroes(shd.PdVs);
-    vs.view_proj = view.view_proj.m;
-    vs.cam_right = .{ view.right.x, view.right.y, view.right.z, @floatFromInt(simm.state_width) };
-    vs.cam_up = .{ view.up.x, view.up.y, view.up.z, @floatFromInt(s.amount) };
-    vs.cam_pos = .{ view.pos.x, view.pos.y, view.pos.z, e.last_dt * (1 - frame_alpha) };
-    const xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, frame_alpha) else process.xf_identity;
-    vs.xf0 = xf[0];
-    vs.xf1 = xf[1];
-    vs.xf2 = xf[2];
-    const pr = &p.process;
-    vs.size = .{ p.size.x, p.size.y, pr.scale_min, pr.scale_max };
-    vs.scale_curve = pr.scale_curve;
-    for (0..4) |k| {
-        const c = pr.color_ramp[k].toLinear();
-        vs.ramp[k] = .{ c.r, c.g, c.b, c.a };
-    }
-    vs.spin = .{ rad(pr.angle_min_deg), rad(pr.angle_max_deg), rad(pr.angular_velocity_min_deg), rad(pr.angular_velocity_max_deg) };
-    const textured = p.texture.len > 0;
-    vs.mode = .{ @floatFromInt(@backingInt(p.billboard)), p.stretch, @floatFromInt(@max(p.h_frames, 1)), @floatFromInt(@max(p.v_frames, 1)) };
-    vs.anim = .{ p.anim_speed, p.anim_offset, p.energy, if (textured) 1 else 0 };
-    var fs = std.mem.zeroes(shd.PdFs);
-    fs.shape = .{ if (textured) 2 else if (p.square) 1 else 0, p.edge_softness, 0, 0 };
-    fs.soft = .{ p.softness, view.near, view.far, if (depth_view != null) 1 else 0 };
-    fs.depth_px = .{ depth_ratio[0], depth_ratio[1], 0, 0 };
-    var bind = sg.Bindings{};
-    const tx = s.textures();
-    bind.views[shd.VIEW_st_a] = tx[0];
-    bind.views[shd.VIEW_st_b] = tx[1];
-    bind.views[shd.VIEW_st_c] = tx[2];
-    bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else gfx.white_tex.view;
-    bind.samplers[shd.SMP_st_smp] = simm.sampler();
-    bind.samplers[shd.SMP_tex_smp] = smp_tex;
-    if (!velocity) {
-        bind.views[shd.VIEW_scene_depth] = depth_view orelse gfx.white_tex.view;
-        bind.samplers[shd.SMP_depth_smp] = simm.sampler();
-    }
-    sg.applyBindings(bind);
-    sg.applyUniforms(shd.UB_pd_vs, sg.asRange(&vs));
-    if (velocity) {
-        var vv = std.mem.zeroes(shd.PdVel);
-        vv.cur_vp = view.cur_vp.m;
-        vv.prev_vp = view.prev_vp.m;
-        vv.move = .{ @max(gfx.frame_dt, 0) * @max(p.speed_scale, 0), 0, 0, 0 };
-        sg.applyUniforms(shd.UB_pd_vel, sg.asRange(&vv));
-    }
-    sg.applyUniforms(shd.UB_pd_fs, sg.asRange(&fs));
-    sg.draw(0, 6, @intCast(s.amount));
-}
-
-/// The ribbons behind the particles of `e`, before its quads.
-fn drawTrails(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool) void {
-    const p = &e.comp;
-    if (!p.trail_enabled) return;
-    const h = &(e.hist orelse return);
-    const back = e.last_dt * (1 - frame_alpha);
-    const pr = &p.process;
-    trailm.drawParticles(.{
-        .sim = &e.sim.?,
-        .hist = h,
-        .look = p.trail,
-        .time = e.t - back,
-        .clock = e.t,
-        .lifetime = @max(p.trail_lifetime, 0.01),
-        .back = back,
-        .move_dt = @max(gfx.frame_dt, 0) * @max(p.speed_scale, 0),
-        .xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, frame_alpha) else process.xf_identity,
-        .scale_min = pr.scale_min,
-        .scale_max = pr.scale_max,
-        .scale_curve = pr.scale_curve,
-        .ramp = pr.color_ramp,
-    }, view, fmt, samples, depth_view, depth_ratio, velocity);
 }

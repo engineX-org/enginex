@@ -4,8 +4,8 @@
 //! at the fog's reference height, and the fog colour is black, so the radiance with the fog over the radiance without
 //! it is `1 - amount`. The amount at the middle of the picture must match the optical depth integrated here from the
 //! formula, within 2 %, for a ray 30 degrees up and one 30 degrees down, on the wall and on the sky behind it.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -90,26 +90,26 @@ pub const Check = struct {
     }
 
     fn evaluate(self: *Check) u8 {
-        self.compare("wall, ray up", .wall_up_base, .wall_up_fog, slope, wall_dist);
-        self.compare("wall, ray down", .wall_down_base, .wall_down_fog, -slope, wall_dist);
-        self.compare("sky, ray up", .sky_up_base, .sky_up_fog, slope, far);
-        self.compare("sky, ray down", .sky_down_base, .sky_down_fog, -slope, far);
+        self.compare(.{ .what = "wall, ray up", .base = .wall_up_base, .fogged = .wall_up_fog, .dir_y = slope, .dist = wall_dist });
+        self.compare(.{ .what = "wall, ray down", .base = .wall_down_base, .fogged = .wall_down_fog, .dir_y = -slope, .dist = wall_dist });
+        self.compare(.{ .what = "sky, ray up", .base = .sky_up_base, .fogged = .sky_up_fog, .dir_y = slope, .dist = far });
+        self.compare(.{ .what = "sky, ray down", .base = .sky_down_base, .fogged = .sky_down_fog, .dir_y = -slope, .dist = far });
         if (!self.failed) log.debug("checks3d: fogstart check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
-    fn compare(self: *Check, what: []const u8, base: Shot, fogged: Shot, dir_y: f64, dist: f64) void {
-        const a = gfx.readImageFile(path(base)) orelse return self.unreadable(base);
+    fn compare(self: *Check, o: struct { what: []const u8, base: Shot, fogged: Shot, dir_y: f64, dist: f64 }) void {
+        const a = gfx.readImageFile(path(o.base)) orelse return self.unreadable(o.base);
         defer a.deinit();
-        const b = gfx.readImageFile(path(fogged)) orelse return self.unreadable(fogged);
+        const b = gfx.readImageFile(path(o.fogged)) orelse return self.unreadable(o.fogged);
         defer b.deinit();
         const clear = radiance(a);
         const seen = radiance(b);
-        const depth = densityFor(dir_y) * integral(dir_y, fog_start, dist);
+        const depth = densityFor(o.dir_y) * integral(o.dir_y, fog_start, o.dist);
         const want = 1 - @exp(-depth);
         const got = 1 - seen / clear;
-        log.debug("checks3d: fogstart check: {s}: fog amount {d:.4}, wanted {d:.4} (radiance {d:.3} -> {d:.3})\n", .{ what, got, want, clear, seen });
-        if (@abs(got / want - 1) > tolerance) self.fail("{s}: fog amount {d:.4}, wanted {d:.4} within {d:.0} %", .{ what, got, want, tolerance * 100 });
+        log.debug("checks3d: fogstart check: {s}: fog amount {d:.4}, wanted {d:.4} (radiance {d:.3} -> {d:.3})\n", .{ o.what, got, want, clear, seen });
+        if (@abs(got / want - 1) > tolerance) self.fail("{s}: fog amount {d:.4}, wanted {d:.4} within {d:.0} %", .{ o.what, got, want, tolerance * 100 });
     }
 
     fn unreadable(self: *Check, s: Shot) void {

@@ -1,11 +1,11 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const StateHash = @import("../det/statehash.zig").StateHash;
 const anim = @import("anim.zig");
-const sprite_anim = @import("sprite_anim.zig");
+const ecs = @import("../ecs/ecs.zig");
+const log = @import("../log.zig");
+const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
+const sprite_anim = @import("sprite_anim.zig");
+const StateHash = @import("../det/statehash.zig").StateHash;
+const std = @import("std");
 const tr = @import("../transform.zig");
 
 const alloc = std.testing.allocator;
@@ -130,7 +130,7 @@ const Fx = struct {
     tick: u32 = 0,
 
     fn createClip(clip: []const u8) !*Fx {
-        const with = try std.fmt.allocPrint(alloc, ".clip = \"{s}\"", .{clip});
+        const with = try alloc.print(".clip = \"{s}\"", .{clip});
         defer alloc.free(with);
         const text = try std.mem.replaceOwned(u8, alloc, hero_scene, ".clip = \"walk\"", with);
         defer alloc.free(text);
@@ -194,6 +194,20 @@ const Fx = struct {
         const bytes = try out.toOwnedSlice();
         defer alloc.free(bytes);
         return scene.dupeZ(alloc, bytes);
+    }
+
+    fn run(f: *Fx, n: u32, eh: *StateHash) void {
+        for (0..n) |_| {
+            f.step();
+            eh.update(f.tick);
+            eh.update(worldHash(f));
+            for (f.events()) |ev| {
+                eh.update(f.tick);
+                eh.update(ev.kind);
+                eh.update(ev.tag);
+                for (ev.name) |c| eh.update(c);
+            }
+        }
     }
 };
 
@@ -434,39 +448,25 @@ fn worldHash(f: *Fx) u64 {
     return h.final();
 }
 
-fn run(f: *Fx, n: u32, eh: *StateHash) void {
-    for (0..n) |_| {
-        f.step();
-        eh.update(f.tick);
-        eh.update(worldHash(f));
-        for (f.events()) |ev| {
-            eh.update(f.tick);
-            eh.update(ev.kind);
-            eh.update(ev.tag);
-            for (ev.name) |c| eh.update(c);
-        }
-    }
-}
-
 test "anim: a saved scene keeps the animator's state and the run from it replays byte for byte" {
     var eh_a: StateHash = .{};
     const a = try Fx.createClip("hit");
     defer a.destroy();
     var scratch: StateHash = .{};
-    run(a, 7, &scratch);
+    (a).run(7, &scratch);
     const mid = try a.saved();
     defer alloc.free(mid);
-    try std.testing.expect(std.mem.indexOf(u8, mid, "SpriteAnimator2D") != null);
-    try std.testing.expect(std.mem.indexOf(u8, mid, "anim/hero.anim2d") != null);
-    try std.testing.expect(std.mem.indexOf(u8, mid, ".clip = \"hit\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, mid, ".time = ") != null);
-    run(a, 60, &eh_a);
+    try std.testing.expect(std.mem.find(u8, mid, "SpriteAnimator2D") != null);
+    try std.testing.expect(std.mem.find(u8, mid, "anim/hero.anim2d") != null);
+    try std.testing.expect(std.mem.find(u8, mid, ".clip = \"hit\"") != null);
+    try std.testing.expect(std.mem.find(u8, mid, ".time = ") != null);
+    (a).run(60, &eh_a);
 
     const b = try Fx.create(mid);
     defer b.destroy();
     var eh_b: StateHash = .{};
     b.tick = 7;
-    run(b, 60, &eh_b);
+    (b).run(60, &eh_b);
     try std.testing.expectEqual(worldHash(a), worldHash(b));
     try std.testing.expectEqual(eh_a.final(), eh_b.final());
 
@@ -479,8 +479,8 @@ test "anim: a saved scene keeps the animator's state and the run from it replays
     var eh_c: StateHash = .{};
     const c = try Fx.createClip("hit");
     defer c.destroy();
-    run(c, 7, &scratch);
-    run(c, 60, &eh_c);
+    (c).run(7, &scratch);
+    (c).run(60, &eh_c);
     try std.testing.expectEqual(eh_a.final(), eh_c.final());
 }
 
@@ -505,8 +505,8 @@ test "anim: a sheet that does not fit says which clip and why, and an animator w
     for (bad_sheets) |b| {
         const an = f.world.resource(anim.Anim).?;
         try std.testing.expectError(error.InvalidSheet, an.loadSheet(b.path));
-        try std.testing.expect(std.mem.indexOf(u8, an.message(), b.message) != null);
-        try std.testing.expect(std.mem.indexOf(u8, an.message(), b.path) != null);
+        try std.testing.expect(std.mem.find(u8, an.message(), b.message) != null);
+        try std.testing.expect(std.mem.find(u8, an.message(), b.path) != null);
     }
     try std.testing.expectError(error.FileNotFound, f.world.resource(anim.Anim).?.loadSheet("anim/none.anim2d"));
 
@@ -514,7 +514,7 @@ test "anim: a sheet that does not fit says which clip and why, and an animator w
     f.step();
     try std.testing.expectEqual(@as(usize, 1), f.events().len);
     try std.testing.expectEqual(anim.EventKind.sprite_failed, f.events()[0].kind);
-    try std.testing.expect(std.mem.indexOf(u8, f.events()[0].name, "outside the grid") != null);
+    try std.testing.expect(std.mem.find(u8, f.events()[0].name, "outside the grid") != null);
     try std.testing.expect(!f.animator().playing);
     f.step();
     try std.testing.expectEqual(@as(usize, 0), f.events().len);

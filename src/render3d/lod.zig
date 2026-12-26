@@ -9,8 +9,8 @@
 //! LOD is off until `settings.enabled` is set; with it off no level is generated and every mesh draws
 //! level 0. Changing `enabled`, `levels`, `ratio` or `max_error` takes effect on the next frame: models
 //! that are already loaded get their generated levels made, dropped or remade.
-const std = @import("std");
 const model = @import("model.zig");
+const std = @import("std");
 
 /// Levels a mesh can have, level 0 (the full mesh) included.
 pub const max_levels = 6;

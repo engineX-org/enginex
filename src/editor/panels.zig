@@ -1,19 +1,19 @@
 //! The Hierarchy, Assets, Console and Profiler panels.
-const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const profiler = @import("../profiler.zig");
 const ig = @import("ig.zig");
+const profiler = @import("../profiler.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 const c = ig.c;
-const state = @import("state.zig");
 const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
-const viewport = @import("viewport.zig");
 const fileio = @import("../fileio.zig");
 const inspector = @import("inspector.zig");
+const profile = @import("../profile.zig");
+const state = @import("state.zig");
 const tabs = @import("tabs.zig");
 const transform = @import("../transform.zig");
-const profile = @import("../profile.zig");
+const viewport = @import("viewport.zig");
 
 const Entity = ecs.Entity;
 const Editor = state.Editor;
@@ -200,7 +200,7 @@ fn drawTree(ed: *Editor) void {
     var any_cycle_guard: u32 = 0;
     for (0..n) |k| {
         if (parent[k] != none) continue;
-        drawNode(ed, k, first, next, &any_cycle_guard, reloads);
+        drawNode(.{ .ed = ed, .k = k, .first = first, .next = next, .guard = &any_cycle_guard, .reloads = reloads });
         if (doc.reloads != reloads) return;
     }
 }
@@ -213,14 +213,14 @@ pub fn beginRename(ed: *Editor, e: Entity, sid: u32) void {
     ed.rename_buf[l] = 0;
 }
 
-fn drawNode(ed: *Editor, k: usize, first: []const usize, next: []const usize, guard: *u32, reloads: u32) void {
-    guard.* += 1;
-    if (guard.* > 100_000) return;
-    const has_kids = first[k] != none;
-    const open = row(ed, k, !has_kids, true);
-    if (open and has_kids and ed.doc.reloads == reloads) {
-        var ch = first[k];
-        while (ch != none and ed.doc.reloads == reloads) : (ch = next[ch]) drawNode(ed, ch, first, next, guard, reloads);
+fn drawNode(o: struct { ed: *Editor, k: usize, first: []const usize, next: []const usize, guard: *u32, reloads: u32 }) void {
+    o.guard.* += 1;
+    if (o.guard.* > 100_000) return;
+    const has_kids = o.first[o.k] != none;
+    const open = row(o.ed, o.k, !has_kids, true);
+    if (open and has_kids and o.ed.doc.reloads == o.reloads) {
+        var ch = o.first[o.k];
+        while (ch != none and o.ed.doc.reloads == o.reloads) : (ch = o.next[ch]) drawNode(.{ .ed = o.ed, .k = ch, .first = o.first, .next = o.next, .guard = o.guard, .reloads = o.reloads });
     }
     if (open and has_kids) c.igTreePop();
 }
@@ -444,7 +444,7 @@ pub fn assets(ed: *Editor) void {
     var last_dir: []const u8 = "";
     var open_dir = true;
     for (ed.assets.items, 0..) |path, i| {
-        const slash = std.mem.indexOfScalar(u8, path, '/');
+        const slash = std.mem.findScalar(u8, path, '/');
         const dirname: []const u8 = if (slash) |s| path[0..s] else "";
         if (!std.mem.eql(u8, dirname, last_dir) or i == 0) {
             if (i > 0 and last_dir.len > 0 and open_dir) c.igTreePop();
@@ -484,7 +484,8 @@ pub fn assets(ed: *Editor) void {
             const open_now = std.mem.eql(u8, std.mem.sliceTo(&ed.open_style, 0), path);
             c.igPushIDInt(@intCast(1000 + i));
             const dirty = ed.doc.isDataDirty(path);
-            if (c.igSelectableEx(ig.labelf(&lb, "{s}{s}", .{ path, if (dirty) "*" else "" }).ptr, open_now, c.ImGuiSelectableFlags_AllowDoubleClick, ig.v2(0, 0))) {
+            const dirty_mark = if (dirty) "*" else "";
+            if (c.igSelectableEx(ig.labelf(&lb, "{s}{s}", .{ path, dirty_mark }).ptr, open_now, c.ImGuiSelectableFlags_AllowDoubleClick, ig.v2(0, 0))) {
                 if (c.igIsMouseDoubleClicked(0) or open_now) setOpenStyle(ed, path);
             }
             if (c.igIsItemHovered(0)) c.igSetTooltip("Double click to edit this style");

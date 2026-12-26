@@ -3,9 +3,9 @@
 //! reads) is `rendergraph/effects.zig`; `gfx` records the passes. Compiled only when the build has SMAA.
 const sokol = @import("sokol");
 const sg = sokol.gfx;
-const shd = @import("shd_smaa");
 const area_data = @import("smaa_area");
 const search_data = @import("smaa_search");
+const shd = @import("shd_smaa");
 
 /// Formats of the two images between the passes: the edges (red: left edge, green: top edge of a
 /// pixel) and the blending weights.

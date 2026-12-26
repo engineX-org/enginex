@@ -1,7 +1,7 @@
 //! Collision and trigger events of one tick. The event type is the one of the 2D layer, so scripts get
 //! the same hooks (`onCollisionEnter`, `onTriggerEnter`, ...) for 3D bodies.
-const std = @import("std");
 const events2d = @import("../physics2d/events.zig");
+const std = @import("std");
 
 pub const Entity = events2d.Entity;
 pub const EventKind = events2d.EventKind;

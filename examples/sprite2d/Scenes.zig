@@ -1,6 +1,6 @@
 // zlinter-disable example_scene_source - backlog 135: the scene browser owns its worlds and builds their sources
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const gfx = e.gfx;
 const ecs = e.ecs;

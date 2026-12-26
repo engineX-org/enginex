@@ -1,9 +1,9 @@
-const std = @import("std");
-const profile = @import("../profile.zig");
 const debug = @import("../debug.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const profile = @import("../profile.zig");
 const state = @import("state.zig");
+const std = @import("std");
 
 const ik = if (profile.has3d) @import("../render3d/ik.zig") else struct {};
 
@@ -45,14 +45,14 @@ fn style(c: Color, weight: f32) debug.Style {
     return .{ .depth_test = false, .color = .rgba(c.r * k, c.g * k, c.b * k, k) };
 }
 
-fn cone(d: debug.Draw, apex: Vec3, axis: Vec3, half_angle: f32, length: f32, s: debug.Style) void {
-    const center = apex.add(axis.scale(@cos(half_angle) * length));
-    const r = @sin(half_angle) * length;
-    d.circle(center, axis, r, s);
-    const other: Vec3 = if (@abs(axis.y) < 0.9) Vec3.up else Vec3.right;
-    const u = axis.cross(other).normalized();
-    const v = axis.cross(u);
-    for ([4]Vec3{ u, u.neg(), v, v.neg() }) |side| d.line(apex, center.add(side.scale(r)), s);
+fn cone(o: struct { d: debug.Draw, apex: Vec3, axis: Vec3, half_angle: f32, length: f32, s: debug.Style }) void {
+    const center = o.apex.add(o.axis.scale(@cos(o.half_angle) * o.length));
+    const r = @sin(o.half_angle) * o.length;
+    o.d.circle(center, o.axis, r, o.s);
+    const other: Vec3 = if (@abs(o.axis.y) < 0.9) Vec3.up else Vec3.right;
+    const u = o.axis.cross(other).normalized();
+    const v = o.axis.cross(u);
+    for ([4]Vec3{ u, u.neg(), v, v.neg() }) |side| o.d.line(o.apex, center.add(side.scale(r)), o.s);
 }
 
 fn draw(d: debug.Draw, p: *const ik.Probe) void {
@@ -75,8 +75,8 @@ fn draw(d: debug.Draw, p: *const ik.Probe) void {
     }
     const limit = style(col_limit, p.weight);
     switch (p.kind) {
-        .look_at => cone(d, tip, p.aim, p.max_angle, cone_length, limit),
-        .chain => for (joints[0 .. joints.len - 1], p.limit_axes[0 .. joints.len - 1]) |j, axis| cone(d, j, axis, p.limit, limit_length, limit),
+        .look_at => cone(.{ .d = d, .apex = tip, .axis = p.aim, .half_angle = p.max_angle, .length = cone_length, .s = limit }),
+        .chain => for (joints[0 .. joints.len - 1], p.limit_axes[0 .. joints.len - 1]) |j, axis| cone(.{ .d = d, .apex = j, .axis = axis, .half_angle = p.limit, .length = limit_length, .s = limit }),
         else => {},
     }
     if (p.ray) |ray| d.line(ray[0], ray[1], style(col_ray, p.weight));

@@ -12,20 +12,20 @@
 //! is lower than the tick rate does not thin the history: a fast swing is as round at 15 frames per second as at
 //! 60. The pieces between two points are a curve through them that only looks back (it never changes once a
 //! tick has made it), so a trail does not wobble as it grows.
-const std = @import("std");
 const log = @import("../log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 const ecs = @import("../ecs/ecs.zig");
-const m = @import("../math.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 const pl = @import("../rendergraph/plan.zig");
 const process = @import("../particles/process.zig");
-const simm = @import("../particles/sim.zig");
 const ptrail = @import("../particles/trail.zig");
+const simm = @import("../particles/sim.zig");
+const tr = @import("../transform.zig");
 
 const shd = @import("shd_trails");
 
@@ -72,6 +72,21 @@ pub const Look = struct {
         .edge_softness = .{ .min = 0, .max = 1, .step = 0.01 },
         .softness = .{ .min = 0, .max = 10, .step = 0.01 },
     };
+
+    fn applyFragment(look: Look, o: struct { view: View, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool, bind: *sg.Bindings }) shd.TlFs {
+        const textured = look.texture.len > 0;
+        var fs = std.mem.zeroes(shd.TlFs);
+        fs.shape = .{ if (textured) 1 else 0, look.edge_softness, 0, 0 };
+        fs.soft = .{ look.softness, o.view.near, o.view.far, if (o.depth_view != null) 1 else 0 };
+        fs.depth_px = .{ o.depth_ratio[0], o.depth_ratio[1], 0, 0 };
+        o.bind.views[shd.VIEW_tex] = if (textured) gfx.texture(look.texture).view else gfx.white_tex.view;
+        o.bind.samplers[shd.SMP_tex_smp] = smp_tex;
+        if (!o.velocity) {
+            o.bind.views[shd.VIEW_scene_depth] = o.depth_view orelse gfx.white_tex.view;
+            o.bind.samplers[shd.SMP_depth_smp] = smp_depth;
+        }
+        return fs;
+    }
 };
 
 /// A ribbon that follows the entity: the path of the point `offset` (in the entity's space) over the last `lifetime`
@@ -114,6 +129,33 @@ pub const View = struct {
     /// The projections without the jitter, this frame's and the last frame's (for the velocity target).
     cur_vp: Mat4 = Mat4.identity,
     prev_vp: Mat4 = Mat4.identity,
+
+    /// Draws the strips of the `Trail3D` components into the pass that is open (the stage's colour and depth, or the velocity
+    /// target).
+    pub fn drawRibbons(view: View, o: struct { fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool }) void {
+        if (draws.items.len == 0 or vbuf.id == 0) return;
+        for (draws.items) |d| {
+            const look = d.hist.comp.look;
+            sg.applyPipeline(pipeline(.{ .color = o.fmt, .samples = o.samples, .additive = look.blend == .additive, .velocity = o.velocity, .kind = .ribbon }));
+            var vs = std.mem.zeroes(shd.TlVs);
+            applyLook(&vs, look, view);
+            var bind = sg.Bindings{};
+            bind.vertex_buffers[0] = vbuf;
+            bind.vertex_buffer_offsets[0] = @intCast(d.first * @sizeOf(Vertex));
+            const fs = (look).applyFragment(.{ .view = view, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity, .bind = &bind });
+            sg.applyBindings(bind);
+            sg.applyUniforms(shd.UB_tl_vs, sg.asRange(&vs));
+            if (o.velocity) {
+                var vv = std.mem.zeroes(shd.TlVel);
+                vv.cur_vp = view.cur_vp.m;
+                vv.prev_vp = view.prev_vp.m;
+                sg.applyUniforms(shd.UB_tl_vel, sg.asRange(&vv));
+            }
+            sg.applyUniforms(shd.UB_tl_fs, sg.asRange(&fs));
+            sg.draw(0, @intCast(d.count), 1);
+        }
+        if (o.velocity) velocity_ribbons = @intCast(draws.items.len);
+    }
 };
 
 // ------------------------------------------------------------------------------ the history
@@ -145,9 +187,45 @@ const Hist = struct {
     pending_break: bool = true,
     last_head: Vec3 = .{},
     have_head: bool = false,
+
+    /// Builds the strips of the run `dense[a..b]` for the frame at time `r`. Returns false when there is nothing to draw.
+    fn buildRun(h: *Hist, o: struct { a: usize, b: usize, r: f64, head_move: Vec3, is_newest: bool }) bool {
+        const life: f64 = h.comp.lifetime;
+        const raw_oldest = dense.items[o.a].t;
+        run_pts.clearRetainingCapacity();
+        var k = o.b;
+        while (k > o.a) {
+            k -= 1;
+            const p = dense.items[k];
+            const age = o.r - p.t;
+            if (age <= life) {
+                if (run_pts.items.len > 0 and run_pts.items[run_pts.items.len - 1].pos.sub(p.pos).lengthSq() < 1e-10) continue;
+                run_pts.append(alloc, p) catch @panic("oom");
+            } else {
+                if (run_pts.items.len == 0) return false;
+                const q = run_pts.items[run_pts.items.len - 1];
+                const f: f32 = @floatCast(std.math.clamp((life - (o.r - q.t)) / @max(o.r - p.t - (o.r - q.t), 1e-9), 0, 1));
+                run_pts.append(alloc, .{ .pos = lerp3(q.pos, p.pos, f), .t = o.r - life }) catch @panic("oom");
+                break;
+            }
+        }
+        const np = run_pts.items.len;
+        if (np < 2) return false;
+        const span = @max(@min(life, o.r - raw_oldest), 1e-4);
+        for (run_pts.items, 0..) |p, i| {
+            const lo = run_pts.items[if (i == 0) 0 else i - 1].pos;
+            const hi = run_pts.items[if (i + 1 == np) np - 1 else i + 1].pos;
+            const t = lo.sub(hi);
+            const u: f32 = @floatCast(std.math.clamp((o.r - p.t) / span, 0, 1));
+            const mv = if (i == 0 and o.is_newest) o.head_move else Vec3{};
+            verts.append(alloc, vertexOf(p.pos, t, u, -1, mv)) catch @panic("oom");
+            verts.append(alloc, vertexOf(p.pos, t, u, 1, mv)) catch @panic("oom");
+        }
+        return true;
+    }
 };
 
-var hists: std.AutoArrayHashMapUnmanaged(u64, *Hist) = .empty;
+var hists: std.array_hash_map.Auto(u64, *Hist) = .empty;
 var ticks: u64 = 0;
 var ticks_at_frame: u64 = 0;
 var frame_alpha: f32 = 1;
@@ -356,43 +434,6 @@ fn vertexOf(p: Vec3, dir: Vec3, u: f32, side: f32, mv: Vec3) Vertex {
     return .{ .pos = .{ p.x, p.y, p.z, u }, .dir = .{ dir.x, dir.y, dir.z, side }, .move = .{ mv.x, mv.y, mv.z, 0 } };
 }
 
-/// Builds the strips of the run `dense[a..b]` for the frame at time `r`. Returns false when there is nothing to draw.
-fn buildRun(h: *Hist, a: usize, b: usize, r: f64, head_move: Vec3, is_newest: bool) bool {
-    const life: f64 = h.comp.lifetime;
-    const raw_oldest = dense.items[a].t;
-    run_pts.clearRetainingCapacity();
-    var k = b;
-    while (k > a) {
-        k -= 1;
-        const p = dense.items[k];
-        const age = r - p.t;
-        if (age <= life) {
-            // Two points on the same spot make a zero length piece: the tangent would be lost.
-            if (run_pts.items.len > 0 and run_pts.items[run_pts.items.len - 1].pos.sub(p.pos).lengthSq() < 1e-10) continue;
-            run_pts.append(alloc, p) catch @panic("oom");
-        } else {
-            if (run_pts.items.len == 0) return false;
-            const q = run_pts.items[run_pts.items.len - 1];
-            const f: f32 = @floatCast(std.math.clamp((life - (r - q.t)) / @max(r - p.t - (r - q.t), 1e-9), 0, 1));
-            run_pts.append(alloc, .{ .pos = lerp3(q.pos, p.pos, f), .t = r - life }) catch @panic("oom");
-            break;
-        }
-    }
-    const np = run_pts.items.len;
-    if (np < 2) return false;
-    const span = @max(@min(life, r - raw_oldest), 1e-4);
-    for (run_pts.items, 0..) |p, i| {
-        const lo = run_pts.items[if (i == 0) 0 else i - 1].pos;
-        const hi = run_pts.items[if (i + 1 == np) np - 1 else i + 1].pos;
-        const t = lo.sub(hi);
-        const u: f32 = @floatCast(std.math.clamp((r - p.t) / span, 0, 1));
-        const mv = if (i == 0 and is_newest) head_move else Vec3{};
-        verts.append(alloc, vertexOf(p.pos, t, u, -1, mv)) catch @panic("oom");
-        verts.append(alloc, vertexOf(p.pos, t, u, 1, mv)) catch @panic("oom");
-    }
-    return true;
-}
-
 fn lessHist(_: void, a: *Hist, b: *Hist) bool {
     return a.key < b.key;
 }
@@ -426,7 +467,7 @@ fn buildStrips() void {
             const start = breaks.items[run];
             if (verts.items.len + 2 * (end - start) + 2 > max_verts) break;
             const first: u32 = @intCast(verts.items.len);
-            if (buildRun(h, start, end, r, head_move, run + 1 == breaks.items.len)) {
+            if ((h).buildRun(.{ .a = start, .b = end, .r = r, .head_move = head_move, .is_newest = run + 1 == breaks.items.len })) {
                 draws.append(alloc, .{ .hist = h, .first = first, .count = @as(u32, @intCast(verts.items.len)) - first }) catch @panic("oom");
                 stats.runs += 1;
                 drew = true;
@@ -557,48 +598,6 @@ fn applyLook(vs: *shd.TlVs, look: Look, view: View) void {
     }
 }
 
-fn applyFragment(look: Look, view: View, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool, bind: *sg.Bindings) shd.TlFs {
-    const textured = look.texture.len > 0;
-    var fs = std.mem.zeroes(shd.TlFs);
-    fs.shape = .{ if (textured) 1 else 0, look.edge_softness, 0, 0 };
-    fs.soft = .{ look.softness, view.near, view.far, if (depth_view != null) 1 else 0 };
-    fs.depth_px = .{ depth_ratio[0], depth_ratio[1], 0, 0 };
-    bind.views[shd.VIEW_tex] = if (textured) gfx.texture(look.texture).view else gfx.white_tex.view;
-    bind.samplers[shd.SMP_tex_smp] = smp_tex;
-    if (!velocity) {
-        bind.views[shd.VIEW_scene_depth] = depth_view orelse gfx.white_tex.view;
-        bind.samplers[shd.SMP_depth_smp] = smp_depth;
-    }
-    return fs;
-}
-
-/// Draws the strips of the `Trail3D` components into the pass that is open (the stage's colour and depth, or the velocity
-/// target).
-pub fn drawRibbons(view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool) void {
-    if (draws.items.len == 0 or vbuf.id == 0) return;
-    for (draws.items) |d| {
-        const look = d.hist.comp.look;
-        sg.applyPipeline(pipeline(.{ .color = fmt, .samples = samples, .additive = look.blend == .additive, .velocity = velocity, .kind = .ribbon }));
-        var vs = std.mem.zeroes(shd.TlVs);
-        applyLook(&vs, look, view);
-        var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = vbuf;
-        bind.vertex_buffer_offsets[0] = @intCast(d.first * @sizeOf(Vertex));
-        const fs = applyFragment(look, view, depth_view, depth_ratio, velocity, &bind);
-        sg.applyBindings(bind);
-        sg.applyUniforms(shd.UB_tl_vs, sg.asRange(&vs));
-        if (velocity) {
-            var vv = std.mem.zeroes(shd.TlVel);
-            vv.cur_vp = view.cur_vp.m;
-            vv.prev_vp = view.prev_vp.m;
-            sg.applyUniforms(shd.UB_tl_vel, sg.asRange(&vv));
-        }
-        sg.applyUniforms(shd.UB_tl_fs, sg.asRange(&fs));
-        sg.draw(0, @intCast(d.count), 1);
-    }
-    if (velocity) velocity_ribbons = @intCast(draws.items.len);
-}
-
 /// Strips the last velocity pass drew (for checks).
 pub var velocity_ribbons: u32 = 0;
 
@@ -620,50 +619,50 @@ pub const ParticleStrips = struct {
     scale_max: f32,
     scale_curve: [4]f32,
     ramp: [4]m.Color,
-};
 
-/// Draws the strips behind the particles of one emitter into the pass that is open.
-pub fn drawParticles(p: ParticleStrips, view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool) void {
-    const s = p.sim;
-    const k = p.hist.points;
-    sg.applyPipeline(pipeline(.{ .color = fmt, .samples = samples, .additive = p.look.blend == .additive, .velocity = velocity, .kind = .particles }));
-    var vs = std.mem.zeroes(shd.TlVs);
-    applyLook(&vs, p.look, view);
-    var tp = std.mem.zeroes(shd.TpVs);
-    tp.state = .{ @floatFromInt(simm.state_width), @floatFromInt(s.amount), @floatFromInt(k), @floatFromInt(p.hist.headSlot()) };
-    tp.clock = .{ p.time, p.clock, p.lifetime, @floatFromInt(ptrail.width) };
-    tp.xf0 = p.xf[0];
-    tp.xf1 = p.xf[1];
-    tp.xf2 = p.xf[2];
-    tp.scale = .{ p.scale_min, p.scale_max, 0, p.back };
-    tp.scale_curve = p.scale_curve;
-    for (0..4) |i| {
-        const c = p.ramp[i].toLinear();
-        tp.pramp[i] = .{ c.r, c.g, c.b, c.a };
+    /// Draws the strips behind the particles of one emitter into the pass that is open.
+    pub fn drawParticles(p: ParticleStrips, o: struct { view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool }) void {
+        const s = p.sim;
+        const k = p.hist.points;
+        sg.applyPipeline(pipeline(.{ .color = o.fmt, .samples = o.samples, .additive = p.look.blend == .additive, .velocity = o.velocity, .kind = .particles }));
+        var vs = std.mem.zeroes(shd.TlVs);
+        applyLook(&vs, p.look, o.view);
+        var tp = std.mem.zeroes(shd.TpVs);
+        tp.state = .{ @floatFromInt(simm.state_width), @floatFromInt(s.amount), @floatFromInt(k), @floatFromInt(p.hist.headSlot()) };
+        tp.clock = .{ p.time, p.clock, p.lifetime, @floatFromInt(ptrail.width) };
+        tp.xf0 = p.xf[0];
+        tp.xf1 = p.xf[1];
+        tp.xf2 = p.xf[2];
+        tp.scale = .{ p.scale_min, p.scale_max, 0, p.back };
+        tp.scale_curve = p.scale_curve;
+        for (0..4) |i| {
+            const c = p.ramp[i].toLinear();
+            tp.pramp[i] = .{ c.r, c.g, c.b, c.a };
+        }
+        var bind = sg.Bindings{};
+        const tx = s.textures();
+        bind.views[shd.VIEW_st_a] = tx[0];
+        bind.views[shd.VIEW_st_b] = tx[1];
+        bind.views[shd.VIEW_st_c] = tx[2];
+        bind.views[shd.VIEW_hist] = p.hist.tex;
+        bind.samplers[shd.SMP_st_smp] = simm.sampler();
+        const fs = (p.look).applyFragment(.{ .view = o.view, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity, .bind = &bind });
+        sg.applyBindings(bind);
+        sg.applyUniforms(shd.UB_tl_vs, sg.asRange(&vs));
+        sg.applyUniforms(shd.UB_tp_vs, sg.asRange(&tp));
+        if (o.velocity) {
+            var vv = std.mem.zeroes(shd.TlVel);
+            vv.cur_vp = o.view.cur_vp.m;
+            vv.prev_vp = o.view.prev_vp.m;
+            sg.applyUniforms(shd.UB_tl_vel, sg.asRange(&vv));
+            var mv = std.mem.zeroes(shd.TpMove);
+            mv.move = .{ p.move_dt, 0, 0, 0 };
+            sg.applyUniforms(shd.UB_tp_move, sg.asRange(&mv));
+        }
+        sg.applyUniforms(shd.UB_tl_fs, sg.asRange(&fs));
+        sg.draw(0, @intCast(2 * (k + 1)), @intCast(s.amount));
     }
-    var bind = sg.Bindings{};
-    const tx = s.textures();
-    bind.views[shd.VIEW_st_a] = tx[0];
-    bind.views[shd.VIEW_st_b] = tx[1];
-    bind.views[shd.VIEW_st_c] = tx[2];
-    bind.views[shd.VIEW_hist] = p.hist.tex;
-    bind.samplers[shd.SMP_st_smp] = simm.sampler();
-    const fs = applyFragment(p.look, view, depth_view, depth_ratio, velocity, &bind);
-    sg.applyBindings(bind);
-    sg.applyUniforms(shd.UB_tl_vs, sg.asRange(&vs));
-    sg.applyUniforms(shd.UB_tp_vs, sg.asRange(&tp));
-    if (velocity) {
-        var vv = std.mem.zeroes(shd.TlVel);
-        vv.cur_vp = view.cur_vp.m;
-        vv.prev_vp = view.prev_vp.m;
-        sg.applyUniforms(shd.UB_tl_vel, sg.asRange(&vv));
-        var mv = std.mem.zeroes(shd.TpMove);
-        mv.move = .{ p.move_dt, 0, 0, 0 };
-        sg.applyUniforms(shd.UB_tp_move, sg.asRange(&mv));
-    }
-    sg.applyUniforms(shd.UB_tl_fs, sg.asRange(&fs));
-    sg.draw(0, @intCast(2 * (k + 1)), @intCast(s.amount));
-}
+};
 
 /// Makes the pipelines of the strips of particles for a colour format, when the graph is activated.
 pub fn preparePipelines(fmt: sg.PixelFormat, samples: u8) void {

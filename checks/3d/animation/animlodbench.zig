@@ -1,6 +1,6 @@
-const std = @import("std");
-const e = @import("enginex");
 const animlod = @import("animlod.zig");
+const e = @import("enginex");
+const std = @import("std");
 
 pub const Check = struct {};
 

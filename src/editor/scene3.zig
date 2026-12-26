@@ -1,17 +1,17 @@
 //! What the editor knows of the 3D entities of a document: whether a scene is 3D, where an entity is,
 //! the box its model fills, its collider shape. Read from the live world through the registry, so any
 //! game that registers the engine's 3D components works. No ImGui.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
 const assets = @import("../render3d/assets.zig");
-const components = @import("../render3d/components.zig");
-const lights = @import("../render3d/lights.zig");
 const camera3d = @import("../camera3d.zig");
-const scene = @import("../scene/scene.zig");
+const components = @import("../render3d/components.zig");
+const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
+const lights = @import("../render3d/lights.zig");
+const m3 = @import("../math3d.zig");
+const scene = @import("../scene/scene.zig");
 const state = @import("state.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;

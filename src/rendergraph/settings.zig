@@ -13,8 +13,8 @@
 //!             .{ .name = "fsr2", .set = .{ .{ .name = "sharpness", .value = .{0.5} } } },
 //!         },
 //!     }
-const std = @import("std");
 const schema = @import("schema.zig");
+const std = @import("std");
 const writer = @import("writer.zig");
 
 pub const TargetSettings = struct {

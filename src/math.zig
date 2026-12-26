@@ -152,7 +152,7 @@ pub const Color = extern struct {
     }
     /// "14131a" style hex.
     pub fn hex(comptime s: []const u8) Color {
-        const p = comptime std.fmt.parseInt(u32, s, 16) catch unreachable;
+        const p = comptime std.fmt.parseInt(u32, s, 16) catch @compileError("Color.hex: " ++ s ++ " is not a hex number");
         return .{
             .r = @as(f32, @floatFromInt((p >> 16) & 0xff)) / 255.0,
             .g = @as(f32, @floatFromInt((p >> 8) & 0xff)) / 255.0,

@@ -10,12 +10,12 @@
 //!         .added => ...,      // the chain has no such component (or the entity has no prefab)
 //!         .removed => ...,    // the chain has it and the entity does not
 //!     }
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
 const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
 const loader = @import("loader.zig");
 const prefab = @import("prefab.zig");
 const reflect = @import("reflect.zig");
+const std = @import("std");
 
 const Entity = ecs.Entity;
 const Template = prefab.Template;

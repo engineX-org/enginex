@@ -1,28 +1,28 @@
 //! The Scene and Game views: the frame the render graph draws into an image of the panel's size,
 //! shown in an ImGui panel, with the editor camera, grid, outlines, picking and moving on top.
-const std = @import("std");
-const sokol = @import("sokol");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const m = @import("../math.zig");
-const gfx = @import("../gfx.zig");
-const transform = @import("../transform.zig");
-const profile = @import("../profile.zig");
 const debug = @import("../debug.zig");
+const ecs = @import("../ecs/ecs.zig");
+const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
+const m = @import("../math.zig");
+const profile = @import("../profile.zig");
+const scene = @import("../scene/scene.zig");
+const sokol = @import("sokol");
+const std = @import("std");
+const transform = @import("../transform.zig");
 const c = ig.c;
-const state = @import("state.zig");
-const host_mod = @import("host.zig");
-const fields = @import("fields.zig");
-const panels = @import("panels.zig");
 const console = @import("console.zig");
+const fields = @import("fields.zig");
 const focus = @import("focus.zig");
-const view3d = @import("view3d.zig");
-const navigation = @import("navigation.zig");
-const joint_view = @import("joint_view.zig");
-const steering_overlay = @import("steering_overlay.zig");
+const host_mod = @import("host.zig");
 const ik_overlay = @import("ik_overlay.zig");
+const joint_view = @import("joint_view.zig");
+const navigation = @import("navigation.zig");
+const panels = @import("panels.zig");
 const skel2d_editor = @import("skel2d_editor.zig");
+const state = @import("state.zig");
+const steering_overlay = @import("steering_overlay.zig");
+const view3d = @import("view3d.zig");
 const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
 
 const Vec2 = m.Vec2;
@@ -255,11 +255,12 @@ fn tabBar(ed: *Editor) void {
     for (0..n) |i| {
         var lb: [200]u8 = undefined;
         const path = doc.tabPath(i);
-        const label = ig.labelf(&lb, "{s}{s}###tab{d}", .{ std.fs.path.basename(path), if (doc.tabDirty(i)) "*" else "", i });
+        const label = ig.labelf(&lb, "{s}{s}###tab{d}", .{ std.Io.Dir.path.basename(path), if (doc.tabDirty(i)) "*" else "", i });
         var keep_open = true;
         var flags: c.ImGuiTabItemFlags = 0;
         if (ed.tab_sync and i == doc.active_tab) flags |= c.ImGuiTabItemFlags_SetSelected;
-        if (c.igBeginTabItem(label.ptr, if (i == 0) null else &keep_open, flags)) {
+        const close_flag = if (i == 0) null else &keep_open;
+        if (c.igBeginTabItem(label.ptr, close_flag, flags)) {
             if (i != doc.active_tab and !ed.tab_sync) ed.tab_switch = i;
             c.igEndTabItem();
         }

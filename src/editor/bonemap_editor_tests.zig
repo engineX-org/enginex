@@ -1,28 +1,28 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const tr = @import("../transform.zig");
-const gfx = @import("../gfx.zig");
-const fileio = @import("../fileio.zig");
+const clip_library = @import("../render3d/clip_library.zig");
 const debug = @import("../debug.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const hum = @import("../anim/humanoid.zig");
+const ig = @import("ig.zig");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
-const hum = @import("../anim/humanoid.zig");
-const pose_mod = @import("../anim/pose.zig");
-const render3d_comps = @import("../render3d/components.zig");
-const render3d_render = @import("../render3d/render.zig");
-const render3d_assets = @import("../render3d/assets.zig");
-const render3d_anim = @import("../render3d/anim.zig");
-const render3d_attach = @import("../render3d/attach.zig");
-const render3d_ik = @import("../render3d/ik.zig");
-const clip_library = @import("../render3d/clip_library.zig");
 const model_mod = @import("../render3d/model.zig");
-const ig = @import("ig.zig");
+const pose_mod = @import("../anim/pose.zig");
+const render3d_anim = @import("../render3d/anim.zig");
+const render3d_assets = @import("../render3d/assets.zig");
+const render3d_attach = @import("../render3d/attach.zig");
+const render3d_comps = @import("../render3d/components.zig");
+const render3d_ik = @import("../render3d/ik.zig");
+const render3d_render = @import("../render3d/render.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 const c = ig.c;
-const host_mod = @import("host.zig");
-const doc_mod = @import("doc.zig");
 const bonemap_editor = @import("bonemap_editor.zig");
+const doc_mod = @import("doc.zig");
+const host_mod = @import("host.zig");
 
 const alloc = std.testing.allocator;
 const expect = std.testing.expect;
@@ -105,7 +105,7 @@ const Game = struct {
 };
 
 fn fullPath(buf: *[512]u8, dir: []const u8, path: []const u8) ![:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ dir, path }, 0);
+    return std.mem.printSentinel(buf, "{s}/{s}", .{ dir, path }, 0);
 }
 
 fn readFrom(dir: []const u8, path: []const u8) ![]u8 {
@@ -264,20 +264,20 @@ const Fx = struct {
     fn pick(r: *Fx, key: []const u8, option: []const u8) !void {
         try r.click(key);
         var buf: [96]u8 = undefined;
-        try r.click(try std.fmt.bufPrint(&buf, "opt:{s}", .{option}));
+        try r.click(try std.mem.print(&buf, "opt:{s}", .{option}));
     }
     fn role(r: *Fx, which: Role) !void {
         bonemap_editor.selectRole(@fromBackingInt(@backingInt(which) ^ 1));
         r.settle();
         var buf: [64]u8 = undefined;
-        try r.click(try std.fmt.bufPrint(&buf, "role:{s}", .{which.name()}));
+        try r.click(try std.mem.print(&buf, "role:{s}", .{which.name()}));
         try expectEqual(@as(?Role, which), bonemap_editor.ui.role);
     }
     fn joint(r: *Fx, name: [:0]const u8) !void {
         try r.typeIn("filter", name);
         const j = bonemap_editor.jointIndex(name) orelse return error.TestUnexpectedResult;
         var buf: [32]u8 = undefined;
-        try r.click(try std.fmt.bufPrint(&buf, "j:{d}", .{j}));
+        try r.click(try std.mem.print(&buf, "j:{d}", .{j}));
     }
 
     fn edit(r: *Fx) !Edit {
@@ -326,7 +326,7 @@ const Fx = struct {
 };
 
 fn has(hay: []const u8, needle: []const u8) !void {
-    if (std.mem.indexOf(u8, hay, needle) == null) {
+    if (std.mem.find(u8, hay, needle) == null) {
         log.err("missing '{s}' in:\n{s}\n", .{ needle, hay });
         return error.TestUnexpectedResult;
     }
@@ -389,7 +389,7 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
         const t = try r.text();
         defer alloc.free(t);
         try has(t, "        .{ .role = .lower_arm_l, .joint = \"lowerarm02.L\" },\n");
-        try expect(std.mem.indexOf(u8, t, "lowerarm01.L") == null);
+        try expect(std.mem.find(u8, t, "lowerarm01.L") == null);
         try has(t, ".{ .role = .lower_arm_r, .joint = \"lowerarm01.R\" }");
     }
     try expect(r.doc.isDataDirty(map_path));
@@ -593,7 +593,7 @@ test "bonemap editor: a map on the wrong side shows its issue, a click on the is
 
     try expect(bonemap_editor.ui.role == null);
     var buf: [32]u8 = undefined;
-    try r.click(try std.fmt.bufPrint(&buf, "issue:{d}", .{wrong}));
+    try r.click(try std.mem.print(&buf, "issue:{d}", .{wrong}));
     try expectEqual(@as(?Role, .upper_arm_l), bonemap_editor.ui.role);
     try r.click("use");
     try expectEqualStrings("upperarm01.L", bonemap_editor.jointOf(.upper_arm_l).?);
@@ -885,7 +885,7 @@ fn expectReplaced(path: []const u8, original: []const u8, old: []const u8, new: 
 fn clickIssue(r: *Fx, kind: bonemap_editor.ProblemKind, which: Role) !void {
     const at = problem(kind, which) orelse return error.TestUnexpectedResult;
     var buf: [32]u8 = undefined;
-    try r.click(try std.fmt.bufPrint(&buf, "issue:{d}", .{at}));
+    try r.click(try std.mem.print(&buf, "issue:{d}", .{at}));
 }
 
 const Resolved = struct { hat: render3d_attach.State, sticker: render3d_attach.State, look: bool };
@@ -944,8 +944,8 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
         defer fileio.alloc.free(on_disk);
         try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"chin\""));
         try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"jaw\""));
-        try expect(std.mem.indexOf(u8, on_disk, ".IkRig = .{ .hips = \"chin\" }") != null);
-        try expect(std.mem.indexOf(u8, on_disk, ".target = 2, .joint = \"chin\"") != null);
+        try expect(std.mem.find(u8, on_disk, ".IkRig = .{ .hips = \"chin\" }") != null);
+        try expect(std.mem.find(u8, on_disk, ".target = 2, .joint = \"chin\"") != null);
         const in_tab = try r.doc.sceneBytes();
         defer alloc.free(in_tab);
         try expectEqualStrings(on_disk, in_tab);
@@ -993,16 +993,16 @@ test "bonemap editor: a joint the rig no longer has is renamed or dropped in the
     {
         const map_now = try readDisk(map_path);
         defer fileio.alloc.free(map_now);
-        try expect(std.mem.indexOf(u8, map_now, "chin") == null);
+        try expect(std.mem.find(u8, map_now, "chin") == null);
         const graph_now = try readFrom(test_dir, face_graph_path);
         defer fileio.alloc.free(graph_now);
-        try expect(std.mem.indexOf(u8, graph_now, "chin") == null);
-        try expect(std.mem.indexOf(u8, graph_now, "\"head\"") != null);
+        try expect(std.mem.find(u8, graph_now, "chin") == null);
+        try expect(std.mem.find(u8, graph_now, "\"head\"") != null);
         const on_disk = try readFrom(test_dir, open_path);
         defer fileio.alloc.free(on_disk);
         try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"chin\""));
-        try expect(std.mem.indexOf(u8, on_disk, ".joints = .{ \"head\" }") != null);
-        try expect(std.mem.indexOf(u8, on_disk, ".target = 1, .joint = \"\"") != null or std.mem.indexOf(u8, on_disk, ".JointAttachment = .{ .target = 1 }") != null);
+        try expect(std.mem.find(u8, on_disk, ".joints = .{ \"head\" }") != null);
+        try expect(std.mem.find(u8, on_disk, ".target = 1, .joint = \"\"") != null or std.mem.find(u8, on_disk, ".JointAttachment = .{ .target = 1 }") != null);
     }
     try expectReplaced(rider_path, rider_prefab, "\"chin\"", "\"\"", 2);
     try expectReplaced(level_path, level_scene, ".JointAttachment = .{ .joint = \"chin\" }", ".JointAttachment = .{ .joint = \"\" }", 1);
@@ -1045,7 +1045,7 @@ test "bonemap editor: a map file a rename made is gone after undo and the map sh
     try expect(!e.dirty());
     const made = try readDisk(map_path);
     defer fileio.alloc.free(made);
-    try expect(std.mem.indexOf(u8, made, ".{ .role = .jaw, .joint = \"jaw\" }") != null);
+    try expect(std.mem.find(u8, made, ".{ .role = .jaw, .joint = \"jaw\" }") != null);
 
     try r.doc.undo();
     r.settle();

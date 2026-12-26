@@ -1,19 +1,19 @@
-const std = @import("std");
 const log = @import("log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sapp = sokol.app;
 const stm = sokol.time;
-const clock = @import("clock.zig");
-const gfx = @import("gfx.zig");
-const audio = @import("audio.zig");
-const input = @import("input.zig");
-const fileio = @import("fileio.zig");
-const prof = @import("profiler.zig");
-const builtin = @import("builtin");
-const startup = @import("startup.zig");
-const debug = @import("debug.zig");
 const app = @import("app.zig");
+const audio = @import("audio.zig");
+const builtin = @import("builtin");
+const clock = @import("clock.zig");
+const debug = @import("debug.zig");
 const ecs = @import("ecs/ecs.zig");
+const fileio = @import("fileio.zig");
+const gfx = @import("gfx.zig");
+const input = @import("input.zig");
+const prof = @import("profiler.zig");
+const startup = @import("startup.zig");
 
 pub const Game = struct {
     ctx: *anyopaque,
@@ -24,6 +24,65 @@ pub const Game = struct {
     /// (`ecs.World.addRenderHook`) have run just before, with the same `alpha`, so the built-in components are drawn.
     render: *const fn (ctx: *anyopaque, alpha: f32, frame_dt: f32) void,
     shutdown: *const fn (ctx: *anyopaque) void,
+
+    pub fn run(g: Game, c: app.Config) u8 {
+        game = g;
+        cfg = c;
+        clock.ensure();
+        run_start = stm.now();
+        fileio.setAppName(c.app_name);
+        if (c.headless) {
+            gfx.headless = true;
+            gfx.setHeadlessSize(1280, 720);
+            if (!gfx.initHeadless(c.render_graph)) return 1;
+            audio.init(false);
+            game.init(game.ctx);
+            while (!app.quit_requested) {
+                prof.frameBegin();
+                const zf = prof.zone("frame");
+                const zt = prof.zone("tick");
+                input.beginTick();
+                debug.beginTick();
+                game.tick(game.ctx, @floatCast(app.TICK * app.time_scale), @floatCast(app.TICK));
+                audio.advance(@floatCast(app.TICK));
+                debug.endTick();
+                input.endTick();
+                zt.end();
+                const zr = prof.zone("render.record");
+                gfx.beginFrame();
+                ecs.runRenderHooks(0);
+                game.render(game.ctx, 0, @floatCast(app.TICK));
+                zr.end();
+                app.frame_count += 1;
+                zf.end();
+                sampleMem();
+                prof.frameEnd();
+                if (benchFrameDone()) break;
+            }
+            finishBench(true);
+            game.shutdown(game.ctx);
+            return app.exit_code;
+        }
+        if (offscreenWanted(c)) return runOffscreen();
+        cfg.offscreen = false;
+        // sokol_app cannot ask GLX for swap interval 0; Mesa honours this variable when the context is made.
+        if (builtin.os.tag == .linux and !c.vsync) _ = setenv("vblank_mode", "0", 1);
+        sapp.run(.{
+            .init_cb = initCb,
+            .frame_cb = frameCb,
+            .event_cb = eventCb,
+            .cleanup_cb = cleanupCb,
+            .width = c.width,
+            .height = c.height,
+            .high_dpi = c.high_dpi,
+            .metal = .{ .disable_display_sync = !c.vsync },
+            // Vulkan has no swap interval; this picks the immediate present mode instead of FIFO.
+            .disable_vsync = !c.vsync,
+            .window_title = c.title,
+            .logger = if (editor_hooks) |h| h.logger else .{ .func = sokol.log.func },
+        });
+        return app.exit_code;
+    }
 };
 
 /// An editor that hosts the frame (see `editor/`). The app loop asks it before each tick and frame,
@@ -85,7 +144,7 @@ fn finishBench(truncated: bool) void {
         return;
     };
     var path_buf: [1024]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{b.out_path}, 0) catch return;
+    const path = std.mem.printSentinel(&path_buf, "{s}", .{b.out_path}, 0) catch return;
     fileio.makeParentDirs(path);
     if (fileio.writeFile(path, w.buffered())) {
         log.info("bench: wrote {s} ({d} frames{s})\n", .{ b.out_path, prof.measuredFrames(), if (truncated) ", truncated" else "" });
@@ -120,7 +179,7 @@ fn fixedClock(c: app.Config) bool {
 }
 
 test "a lockstep benchmark times real work" {
-    const g: gfx.GraphSource = undefined;
+    const g: gfx.GraphSource = .{ .name = "test" };
     try std.testing.expect(fixedClock(.{ .lockstep = true, .render_graph = g }));
     try std.testing.expect(!fixedClock(.{ .lockstep = true, .bench = .{ .frames = 1, .out_path = "x" }, .render_graph = g }));
     try std.testing.expect(!fixedClock(.{ .render_graph = g }));
@@ -205,7 +264,8 @@ fn frameCb() callconv(.c) void {
     const zs = prof.zone("render.submit");
     gfx.endFrame();
     zs.end();
-    if (app.frame_count == (if (cfg.loading_frame and !cfg.lockstep and cfg.bench == null) @as(u64, 1) else 0) and cfg.report_startup) {
+    const first_frame = if (cfg.loading_frame and !cfg.lockstep and cfg.bench == null) @as(u64, 1) else 0;
+    if (app.frame_count == first_frame and cfg.report_startup) {
         startup.begin("first frame").endAt(frame0_start);
         log.info("startup: first presented frame {d:.1} ms after run()\n", .{stm.ms(stm.since(run_start))});
         startup.report();
@@ -288,64 +348,5 @@ fn runOffscreen() u8 {
     }
     cleanupCb();
     gfx.destroyOffscreenDevice();
-    return app.exit_code;
-}
-
-pub fn run(g: Game, c: app.Config) u8 {
-    game = g;
-    cfg = c;
-    clock.ensure();
-    run_start = stm.now();
-    fileio.setAppName(c.app_name);
-    if (c.headless) {
-        gfx.headless = true;
-        gfx.setHeadlessSize(1280, 720);
-        if (!gfx.initHeadless(c.render_graph)) return 1;
-        audio.init(false);
-        game.init(game.ctx);
-        while (!app.quit_requested) {
-            prof.frameBegin();
-            const zf = prof.zone("frame");
-            const zt = prof.zone("tick");
-            input.beginTick();
-            debug.beginTick();
-            game.tick(game.ctx, @floatCast(app.TICK * app.time_scale), @floatCast(app.TICK));
-            audio.advance(@floatCast(app.TICK));
-            debug.endTick();
-            input.endTick();
-            zt.end();
-            const zr = prof.zone("render.record");
-            gfx.beginFrame();
-            ecs.runRenderHooks(0);
-            game.render(game.ctx, 0, @floatCast(app.TICK));
-            zr.end();
-            app.frame_count += 1;
-            zf.end();
-            sampleMem();
-            prof.frameEnd();
-            if (benchFrameDone()) break;
-        }
-        finishBench(true);
-        game.shutdown(game.ctx);
-        return app.exit_code;
-    }
-    if (offscreenWanted(c)) return runOffscreen();
-    cfg.offscreen = false;
-    // sokol_app cannot ask GLX for swap interval 0; Mesa honours this variable when the context is made.
-    if (builtin.os.tag == .linux and !c.vsync) _ = setenv("vblank_mode", "0", 1);
-    sapp.run(.{
-        .init_cb = initCb,
-        .frame_cb = frameCb,
-        .event_cb = eventCb,
-        .cleanup_cb = cleanupCb,
-        .width = c.width,
-        .height = c.height,
-        .high_dpi = c.high_dpi,
-        .metal = .{ .disable_display_sync = !c.vsync },
-        // Vulkan has no swap interval; this picks the immediate present mode instead of FIFO.
-        .disable_vsync = !c.vsync,
-        .window_title = c.title,
-        .logger = if (editor_hooks) |h| h.logger else .{ .func = sokol.log.func },
-    });
     return app.exit_code;
 }

@@ -15,10 +15,10 @@
 //!   a sprite with mask 0 by both.
 //! - series: with a light and an occluder moving, no 16 x 16 block of the picture changes by more than a
 //!   bound from one frame to the next.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
 
 const gfx = e.gfx;
 const Scene = Scenes.Scene;
@@ -42,7 +42,7 @@ fn scenePath(s: Scene) [:0]const u8 {
 }
 
 fn seriesPath(buf: []u8, i: usize) [:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, dir ++ "lights2d_series_{d:0>2}.png", .{i}, 0) catch unreachable;
+    return std.mem.printSentinel(buf, dir ++ "lights2d_series_{d:0>2}.png", .{i}, 0) catch @panic("print buffer too small");
 }
 
 pub const Check = struct {
@@ -128,6 +128,29 @@ const Shot = struct {
         }
         return out[0..n];
     }
+
+    fn edgeWidth(shot: Shot, o: struct { y: f32, lit_at: [2]f32, dark_at: [2]f32, x0: f32, x1: f32, mid: *f32 }) ?f32 {
+        var buf: [1024]f32 = undefined;
+        const prof = shot.row(o.y, o.x0, o.x1, &buf);
+        const lit = mean(shot, o.y, o.lit_at);
+        const dark = mean(shot, o.y, o.dark_at);
+        if (lit - dark < 0.1) return null;
+        var hi: ?f32 = null;
+        var lo: ?f32 = null;
+        var half: ?f32 = null;
+        for (prof[1..], 1..) |v, i| {
+            const f0 = (prof[i - 1] - dark) / (lit - dark);
+            const f1 = (v - dark) / (lit - dark);
+            const xa = o.x0 + @as(f32, @floatFromInt(i - 1)) / shot.kx;
+            const step = 1.0 / shot.kx;
+            if (hi == null and f0 >= 0.9 and f1 < 0.9) hi = xa + step * (f0 - 0.9) / (f0 - f1);
+            if (half == null and f0 >= 0.5 and f1 < 0.5) half = xa + step * (f0 - 0.5) / (f0 - f1);
+            if (lo == null and f0 >= 0.1 and f1 < 0.1) lo = xa + step * (f0 - 0.1) / (f0 - f1);
+        }
+        if (hi == null or lo == null or half == null) return null;
+        o.mid.* = half.?;
+        return lo.? - hi.?;
+    }
 };
 
 const Report = struct {
@@ -152,31 +175,6 @@ fn floor(light: f32) f32 {
 
 fn falloff(d: f32, range: f32, power: f32) f32 {
     return power * std.math.clamp(1 - d / range, 0, 1);
-}
-
-/// Width in world units over which a profile that goes from `lit` to `dark` falls from 90 % to 10 %, and where
-/// it is at 50 %. A profile that is not monotone at the edge gives null.
-fn edgeWidth(shot: Shot, y: f32, lit_at: [2]f32, dark_at: [2]f32, x0: f32, x1: f32, mid: *f32) ?f32 {
-    var buf: [1024]f32 = undefined;
-    const prof = shot.row(y, x0, x1, &buf);
-    const lit = mean(shot, y, lit_at);
-    const dark = mean(shot, y, dark_at);
-    if (lit - dark < 0.1) return null;
-    var hi: ?f32 = null;
-    var lo: ?f32 = null;
-    var half: ?f32 = null;
-    for (prof[1..], 1..) |v, i| {
-        const f0 = (prof[i - 1] - dark) / (lit - dark);
-        const f1 = (v - dark) / (lit - dark);
-        const xa = x0 + @as(f32, @floatFromInt(i - 1)) / shot.kx;
-        const step = 1.0 / shot.kx;
-        if (hi == null and f0 >= 0.9 and f1 < 0.9) hi = xa + step * (f0 - 0.9) / (f0 - f1);
-        if (half == null and f0 >= 0.5 and f1 < 0.5) half = xa + step * (f0 - 0.5) / (f0 - f1);
-        if (lo == null and f0 >= 0.1 and f1 < 0.1) lo = xa + step * (f0 - 0.1) / (f0 - f1);
-    }
-    if (hi == null or lo == null or half == null) return null;
-    mid.* = half.?;
-    return lo.? - hi.?;
 }
 
 fn mean(shot: Shot, y: f32, span: [2]f32) f32 {
@@ -223,7 +221,7 @@ fn evaluate() u8 {
         defer s.deinit();
         inline for (.{ 0, 100, 200, 280, 400 }) |d| {
             var nm: [48]u8 = undefined;
-            const name = std.fmt.bufPrint(&nm, "falloff at {d} px", .{d}) catch "falloff";
+            const name = std.mem.print(&nm, "falloff at {d} px", .{d}) catch "falloff";
             const got = s.at(.{ .x = Scenes.falloff_light.x + d, .y = Scenes.falloff_light.y })[0];
             r.near(name, got, floor(falloff(d, Scenes.falloff_range, Scenes.falloff_energy)), tol);
         }
@@ -241,7 +239,7 @@ fn evaluate() u8 {
         r.near("shadow: beside the wall", s.at(lit1)[0], floor(falloff(std.math.hypot(lit1.x - l.x, lit1.y - l.y), range, 1)), tol);
         r.near("shadow: between the light and the wall", s.at(lit2)[0], floor(falloff(std.math.hypot(lit2.x - l.x, lit2.y - l.y), range, 1)), tol);
         var mid: f32 = 0;
-        if (edgeWidth(s, Scenes.shadow_line_y, .{ -72, -48 }, .{ 48, 72 }, -90, 90, &mid)) |w| {
+        if (s.edgeWidth(.{ .y = Scenes.shadow_line_y, .lit_at = .{ -72, -48 }, .dark_at = .{ 48, 72 }, .x0 = -90, .x1 = 90, .mid = &mid })) |w| {
             r.range("shadow: hard edge, width from 90 % to 10 % (px)", w, 0, 3);
             r.range("shadow: hard edge, position (px)", mid, -2.5, 2.5);
         } else {
@@ -259,10 +257,10 @@ fn evaluate() u8 {
             const db: f32 = -100 - Scenes.shadow_light.y;
             const want = 1.6 * c[1] * (dr - db) / db;
             var mid: f32 = 0;
-            if (edgeWidth(s, Scenes.shadow_line_y, .{ -72, -48 }, .{ 48, 72 }, -90, 90, &mid)) |w| {
+            if (s.edgeWidth(.{ .y = Scenes.shadow_line_y, .lit_at = .{ -72, -48 }, .dark_at = .{ 48, 72 }, .x0 = -90, .x1 = 90, .mid = &mid })) |w| {
                 widths[k] = w;
                 var nm: [64]u8 = undefined;
-                r.near(std.fmt.bufPrint(&nm, "soft: penumbra of a light of size {d} (px)", .{c[1]}) catch "soft", w, want, want * 0.25 + 1.5);
+                r.near(std.mem.print(&nm, "soft: penumbra of a light of size {d} (px)", .{c[1]}) catch "soft", w, want, want * 0.25 + 1.5);
                 r.range("soft: edge position (px)", mid, -3, 3);
             } else {
                 log.err("lights2d: FAIL soft: no edge found for size {d}\n", .{c[1]});
@@ -282,10 +280,10 @@ fn evaluate() u8 {
             r.near("directional: behind the block", s.at(.{ .x = 100, .y = Scenes.dir_line_y })[0], floor(0), tol);
             const want = 1.6 * @tan(c[1] * std.math.pi / 180.0) * (Scenes.dir_line_y - (-150));
             var mid: f32 = 0;
-            if (edgeWidth(s, Scenes.dir_line_y, .{ -60, -35 }, .{ 35, 60 }, -80, 80, &mid)) |w| {
+            if (s.edgeWidth(.{ .y = Scenes.dir_line_y, .lit_at = .{ -60, -35 }, .dark_at = .{ 35, 60 }, .x0 = -80, .x1 = 80, .mid = &mid })) |w| {
                 dwidths[k] = w;
                 var nm: [64]u8 = undefined;
-                r.near(std.fmt.bufPrint(&nm, "directional: penumbra of {d} degrees (px)", .{c[1]}) catch "dir", w, want, want * 0.25 + 1.5);
+                r.near(std.mem.print(&nm, "directional: penumbra of {d} degrees (px)", .{c[1]}) catch "dir", w, want, want * 0.25 + 1.5);
                 r.range("directional: edge position (px)", mid, -3, 3);
             } else {
                 log.err("lights2d: FAIL directional: no edge found for {d} degrees\n", .{c[1]});
@@ -315,7 +313,7 @@ fn evaluate() u8 {
             const got = s.at(p)[0];
             if (off > 0) right_v = got else left_v = got;
             var nm: [64]u8 = undefined;
-            r.near(std.fmt.bufPrint(&nm, "normal: dome {s} of the centre", .{if (off > 0) "right" else "left"}) catch "dome", got, want, 0.04);
+            r.near(std.mem.print(&nm, "normal: dome {s} of the centre", .{if (off > 0) "right" else "left"}) catch "dome", got, want, 0.04);
         }
         r.range("normal: the side facing the light is brighter by", right_v - left_v, 0.25, 1);
     } else r.failed = true;
@@ -342,7 +340,7 @@ fn evaluate() u8 {
 
     // frames of a moving light and occluder
     {
-        const kx = @as(f32, @floatFromInt(prev_w())) / gfx.view_w;
+        const kx = @as(f32, @floatFromInt(prevW())) / gfx.view_w;
         var worst: f32 = 0;
         var worst_at: usize = 0;
         var moved: f32 = 0;
@@ -393,7 +391,7 @@ fn evaluate() u8 {
     return 0;
 }
 
-fn prev_w() u32 {
+fn prevW() u32 {
     var b: [96]u8 = undefined;
     const img = gfx.readImageFile(seriesPath(&b, 2)) orelse return 1;
     defer img.deinit();

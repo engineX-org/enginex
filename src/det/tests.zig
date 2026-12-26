@@ -3,17 +3,17 @@
 //! The golden tables (golden.zig) hold random inputs with the bits the implementation gave when they were
 //! made. A machine that gives other bits fails, so the same tests running on x86_64 and arm64 are the
 //! cross-machine check. The tables also hold the correctly rounded result, to keep the accuracy honest.
-const std = @import("std");
-const log = @import("../log.zig");
 const det = @import("../det.zig");
 const golden = @import("golden.zig");
+const log = @import("../log.zig");
+const std = @import("std");
 
-fn Bits(comptime T: type) type {
+fn Bits(T: type) type {
     return if (T == f32) u32 else u64;
 }
 
 /// Distance in representable numbers (0 for equal values and for two NaNs).
-fn ulps(comptime T: type, a: T, b: T) u64 {
+fn ulps(T: type, a: T, b: T) u64 {
     if (std.math.isNan(a) and std.math.isNan(b)) return 0;
     if (a == b) return 0;
     const U = Bits(T);
@@ -23,12 +23,12 @@ fn ulps(comptime T: type, a: T, b: T) u64 {
     return @intCast(@abs(ka - kb));
 }
 
-fn key(comptime U: type, bits: U, sign_bit: U) i128 {
+fn key(U: type, bits: U, sign_bit: U) i128 {
     const mag: i128 = bits & ~sign_bit;
     return if (bits & sign_bit != 0) -mag else mag;
 }
 
-fn run(comptime name: []const u8, comptime T: type, table: anytype, comptime max_ulps: u64, comptime f: anytype) !void {
+fn run(comptime name: []const u8, T: type, table: anytype, comptime max_ulps: u64, comptime f: anytype) !void {
     var worst: u64 = 0;
     for (table, 0..) |c, i| {
         var args: [c.x.len]T = undefined;
@@ -58,7 +58,7 @@ test "det: golden tables, f32: bit identical and within 1 ulp" {
     try run("cos", f32, golden.cos32, 1, I.cos32);
     try run("tan", f32, golden.tan32, 1, I.tan32);
     try run("atan", f32, golden.atan32, 1, I.atan32);
-    try run("atan2", f32, golden.atan232, 1, I.atan2_32);
+    try run("atan2", f32, golden.atan232, 1, I.atan2F32);
     try run("asin", f32, golden.asin32, 1, I.asin32);
     try run("acos", f32, golden.acos32, 1, I.acos32);
     try run("exp", f32, golden.exp32, 1, I.exp32);
@@ -73,7 +73,7 @@ test "det: golden tables, f64: bit identical and within 1 ulp" {
     try run("cos", f64, golden.cos64, 1, I.cos64);
     try run("tan", f64, golden.tan64, 1, I.tan64);
     try run("atan", f64, golden.atan64, 1, I.atan64);
-    try run("atan2", f64, golden.atan264, 1, I.atan2_64);
+    try run("atan2", f64, golden.atan264, 1, I.atan2F64);
     try run("asin", f64, golden.asin64, 1, I.asin64);
     try run("acos", f64, golden.acos64, 1, I.acos64);
     try run("exp", f64, golden.exp64, 1, I.exp64);
@@ -89,7 +89,7 @@ test "det: the public functions are the implementation" {
         try std.testing.expectEqual(I.sin32(x), det.sin(x));
         try std.testing.expectEqual(I.cos32(x), det.cos(x));
         try std.testing.expectEqual(I.exp32(@mod(x, 50)), det.exp(@mod(x, 50)));
-        try std.testing.expectEqual(I.atan2_32(x, 1.5), det.atan2(x, 1.5));
+        try std.testing.expectEqual(I.atan2F32(x, 1.5), det.atan2(x, 1.5));
         try std.testing.expectEqual(I.pow32(@abs(x), 1.5), det.pow(@abs(x), 1.5));
     }
     try std.testing.expectEqual(I.sin64(0.3), det.sin(@as(f64, 0.3)));
@@ -111,9 +111,9 @@ test "det: special values follow C" {
     try std.testing.expectEqual(@as(f32, 0), I.log32(1));
     try std.testing.expectEqual(-inf, I.log32(0));
     try std.testing.expect(std.math.isNan(I.log32(-1)));
-    try std.testing.expectEqual(@as(f32, std.math.pi / 2.0), I.atan2_32(1, 0));
-    try std.testing.expectEqual(@as(f32, std.math.pi), I.atan2_32(0, -1));
-    try std.testing.expectEqual(@as(f32, 0), I.atan2_32(0, 1));
+    try std.testing.expectEqual(@as(f32, std.math.pi / 2.0), I.atan2F32(1, 0));
+    try std.testing.expectEqual(@as(f32, std.math.pi), I.atan2F32(0, -1));
+    try std.testing.expectEqual(@as(f32, 0), I.atan2F32(0, 1));
     try std.testing.expect(std.math.isNan(I.asin32(1.5)) and std.math.isNan(I.acos32(-2)));
     try std.testing.expectEqual(@as(f32, 0), I.acos32(1));
     try std.testing.expectEqual(@as(f64, 1), I.pow64(123.5, 0));

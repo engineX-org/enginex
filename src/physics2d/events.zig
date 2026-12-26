@@ -1,7 +1,7 @@
 //! Collision and trigger events of one tick.
-const std = @import("std");
 const cfg = @import("../ecs/config.zig");
 const script = @import("../ecs/script.zig");
+const std = @import("std");
 
 pub const Entity = cfg.Entity;
 pub const EventKind = script.EventKind;

@@ -1,11 +1,11 @@
 //! Replaces shader programs of a running graph by recompiled ones (shader hot reload), without a
 //! GPU: the checks and the registry and plan changes live here, so tests can drive them. `gfx`
 //! then rebuilds the GPU objects.
-const std = @import("std");
 const fx = @import("effects.zig");
-const plan_mod = @import("plan.zig");
 const host_mod = @import("host.zig");
 const material = @import("../material/material.zig");
+const plan_mod = @import("plan.zig");
+const std = @import("std");
 
 const Host = host_mod.Host;
 const Material = material.Material;
@@ -88,7 +88,7 @@ pub fn updatePrograms(h: *Host, entries: []const fx.ProgramEntry) Error!void {
         tmp.put(nm.desc) catch return error.OutOfMemory;
     }
     // The graph must still compile with them.
-    var trial = plan_mod.compile(h.gpa, h.source.name, &h.parsed.graph, tmp.slice(), h.plan.viewports[0..h.plan.outputs], &h.diag, .{}) catch return error.InvalidGraph;
+    var trial = plan_mod.compile(.{ .gpa = h.gpa, .file = h.source.name, .graph = &h.parsed.graph, .reg = tmp.slice(), .viewports = h.plan.viewports[0..h.plan.outputs], .diag = &h.diag }) catch return error.InvalidGraph;
     trial.deinit();
 
     // Commit.
@@ -97,7 +97,7 @@ pub fn updatePrograms(h: *Host, entries: []const fx.ProgramEntry) Error!void {
     var n_fresh: usize = 0;
     for (fresh_mats.items, which.items) |nm, i| {
         const slot = &h.mats.items[i];
-        h.reg.put(nm.desc) catch unreachable;
+        h.reg.put(nm.desc) catch |err| @panic(@errorName(err));
         slot.mat.deinit();
         slot.mat.* = nm;
         if (h.reg.find(nm.name)) |ei| {

@@ -1,3 +1,4 @@
+// zlinter-disable no_empty_block - every function stands in for the 3D renderer in a 2D project and does nothing
 //! What `gfx` calls in place of the 3D renderer when the project has no 3D half (profile `2d`). A
 //! graph with a `scene3d` pass never gets this far: the render graph loader refuses it.
 pub fn invalidatePipelines() void {}

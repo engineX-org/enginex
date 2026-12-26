@@ -1,8 +1,8 @@
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const world_mod = @import("world.zig");
 const common = @import("../common.zig");
+const world_mod = @import("world.zig");
 
 const ecs = e.ecs;
 const anim = e.anim;
@@ -45,7 +45,7 @@ fn once(gpa: std.mem.Allocator, workers: ?u32) !Result {
     });
     const an = w.resource(anim.Anim).?;
     var cmd = w.commands();
-    try an.tween(&cmd, door, "Transform3D.pos.y", 2.5, 0.5, .{ .ease = .out_quad, .tag = 7 });
+    try an.tween(.{ .cmd = &cmd, .target = door, .path = "Transform3D.pos.y", .to = .of(2.5), .seconds = 0.5, .ease = .out_quad, .tag = 7 });
 
     var r: Result = .{};
     var tick: u32 = 0;

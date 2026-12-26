@@ -1,18 +1,18 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
-const skel2d = @import("../skel2d.zig");
-const transform = @import("../transform.zig");
-const fileio = @import("../fileio.zig");
-const profile = @import("../profile.zig");
 const debug = @import("../debug.zig");
-const m = @import("../math.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
+const log = @import("../log.zig");
+const m = @import("../math.zig");
+const profile = @import("../profile.zig");
+const scene = @import("../scene/scene.zig");
+const skel2d = @import("../skel2d.zig");
+const std = @import("std");
+const transform = @import("../transform.zig");
 const c = ig.c;
-const host_mod = @import("host.zig");
 const doc_mod = @import("doc.zig");
+const host_mod = @import("host.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
 const skel2d_editor = @import("skel2d_editor.zig");
 
@@ -119,7 +119,7 @@ const Game = struct {
 };
 
 fn fullPath(buf: *[512]u8, path: []const u8) ![:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ test_dir, path }, 0);
+    return std.mem.printSentinel(buf, "{s}/{s}", .{ test_dir, path }, 0);
 }
 
 fn wipe(path: []const u8) void {
@@ -238,7 +238,7 @@ const Fx = struct {
     fn pick(r: *Fx, key: []const u8, option: []const u8) !void {
         try r.click(key);
         var buf: [96]u8 = undefined;
-        try r.click(try std.fmt.bufPrint(&buf, "opt:{s}", .{option}));
+        try r.click(try std.mem.print(&buf, "opt:{s}", .{option}));
     }
 
     fn stroke(r: *Fx, from: Vec2, via: []const Vec2) !void {
@@ -344,8 +344,8 @@ test "skel2d editor: a two-bone rig built in the panel on a mesh from nothing sa
 
     const saved = try readDisk(built_path);
     defer fileio.alloc.free(saved);
-    try expect(std.mem.indexOf(u8, saved, ".{ .name = \"upper\", .tip = .{ 10, 0 } },\n        .{ .name = \"lower\", .parent = \"upper\", .pos = .{ 10, 0 }, .tip = .{ 10, 0 } },") != null);
-    try expect(std.mem.indexOf(u8, saved, ".{ .pos = .{ 5, 0 }, .uv = .{ 0, 0 }, .bones = .{ 0, 1 }, .weights = .{ 0.5, 0.5 } },") != null);
+    try expect(std.mem.find(u8, saved, ".{ .name = \"upper\", .tip = .{ 10, 0 } },\n        .{ .name = \"lower\", .parent = \"upper\", .pos = .{ 10, 0 }, .tip = .{ 10, 0 } },") != null);
+    try expect(std.mem.find(u8, saved, ".{ .pos = .{ 5, 0 }, .uv = .{ 0, 0 }, .bones = .{ 0, 1 }, .weights = .{ 0.5, 0.5 } },") != null);
     const again = try canonical(built_path, saved);
     defer alloc.free(again);
     try expectEqualStrings(saved, again);
@@ -632,7 +632,7 @@ test "skel2d editor: a bone that changes its parent or goes keeps the mesh bound
 
 fn copyExample(path: []const u8) ![]u8 {
     var buf: [512]u8 = undefined;
-    const from = try std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ example_dir, path }, 0);
+    const from = try std.mem.printSentinel(&buf, "{s}/{s}", .{ example_dir, path }, 0);
     const bytes = fileio.readFile(from) orelse return error.TestUnexpectedResult;
     errdefer fileio.alloc.free(bytes);
     try writeDisk(path, bytes);
@@ -683,9 +683,9 @@ test "skel2d editor: the rigs of the example open in the panel and save to their
     try e.deleteBone(arm, .reparent, .keep);
     r.settle();
     try expect(skel2d_editor.ui.shown.problem);
-    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "rig/hero.animgraph: the mask 'right_arm' names the bone 'arm_r_up'") != null);
-    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "rig/hero.clips2d") != null);
-    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "names the bone 'arm_r_up', which the rig does not have") != null);
+    try expect(std.mem.find(u8, skel2d_editor.problems(), "rig/hero.animgraph: the mask 'right_arm' names the bone 'arm_r_up'") != null);
+    try expect(std.mem.find(u8, skel2d_editor.problems(), "rig/hero.clips2d") != null);
+    try expect(std.mem.find(u8, skel2d_editor.problems(), "names the bone 'arm_r_up', which the rig does not have") != null);
     try expect(skel2d_editor.rect("clip") != null);
     try r.doc.undo();
     r.settle();
@@ -713,12 +713,12 @@ const asset_scene =
 test "skel2d editor: a rig of a game that keeps its rigs in the asset folder is saved where the game reads it" {
     const path = "rig/kept.skel2d";
     var ab: [512]u8 = undefined;
-    const in_assets = try std.fmt.bufPrintSentinel(&ab, "{s}/{s}", .{ assets_dir, path }, 0);
+    const in_assets = try std.mem.printSentinel(&ab, "{s}/{s}", .{ assets_dir, path }, 0);
     fileio.makeParentDirs(in_assets);
     try expect(fileio.writeFile(in_assets, one_bone));
     wipe(path);
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(assets_dir);
     defer fileio.setAssetRoot(old_root);
 
@@ -817,7 +817,7 @@ fn expectRenamed(path: []const u8, original: []const u8, old: []const u8, new: [
 fn clickBone(r: *Fx, name: []const u8) !void {
     const bone = skel2d_edit.boneNamed(try (try r.edit()).value(), name).?;
     var key: [24]u8 = undefined;
-    try r.click(try std.fmt.bufPrint(&key, "bone:{d}", .{bone}));
+    try r.click(try std.mem.print(&key, "bone:{d}", .{bone}));
 }
 
 const WavedArms = struct { right: f32, left: f32 };
@@ -928,8 +928,8 @@ test "skel2d editor: deleting a bone asks before it drops the bone's tracks and 
     try r.click("delete_all");
     try r.click("delete_stale");
     try expectEqual(@as(usize, 9), skel2d_editor.ui.shown.bones);
-    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "the mask 'right_arm' names the bone 'arm_r_up'") != null);
-    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "rig/hero.clips2d") != null);
+    try expect(std.mem.find(u8, skel2d_editor.problems(), "the mask 'right_arm' names the bone 'arm_r_up'") != null);
+    try expect(std.mem.find(u8, skel2d_editor.problems(), "rig/hero.clips2d") != null);
     try expectDisk("rig/hero.skel2d", hero);
     try expectDisk("rig/hero.clips2d", clips);
     try expectDisk("rig/hero.animgraph", hero_graph);
@@ -948,13 +948,13 @@ test "skel2d editor: deleting a bone asks before it drops the bone's tracks and 
     try expectEqualStrings("", skel2d_editor.problems());
     const clips_now = try readDisk("rig/hero.clips2d");
     defer fileio.alloc.free(clips_now);
-    try expect(std.mem.indexOf(u8, clips_now, "arm_r_") == null);
-    try expect(std.mem.indexOf(u8, clips_now, "        .{ .name = \"wave\", .duration = 1 },\n") != null);
-    try expect(std.mem.indexOf(u8, clips_now, ".{ .bone = \"arm_l_up\", .rotate = .{ .{ .t = 0, .angle = 0.06 }") != null);
+    try expect(std.mem.find(u8, clips_now, "arm_r_") == null);
+    try expect(std.mem.find(u8, clips_now, "        .{ .name = \"wave\", .duration = 1 },\n") != null);
+    try expect(std.mem.find(u8, clips_now, ".{ .bone = \"arm_l_up\", .rotate = .{ .{ .t = 0, .angle = 0.06 }") != null);
     const graph_now = try readDisk("rig/hero.animgraph");
     defer fileio.alloc.free(graph_now);
-    try expect(std.mem.indexOf(u8, graph_now, "arm_r_up") == null);
-    try expect(std.mem.indexOf(u8, graph_now, ".{ .name = \"right_arm\", .joints = .{} }") != null);
+    try expect(std.mem.find(u8, graph_now, "arm_r_up") == null);
+    try expect(std.mem.find(u8, graph_now, ".{ .name = \"right_arm\", .joints = .{} }") != null);
 
     try r.doc.reloadFiles();
     r.settle();

@@ -23,10 +23,10 @@
 //! A `Store` keeps every file it read, in memory, for the life of the process: the editor edits that
 //! copy (the value drawn this frame), marks it dirty and writes the file on save. Pointers from `get`
 //! stay valid until `deinit`.
-const std = @import("std");
-const reflect = @import("reflect.zig");
 const parse = @import("parse.zig");
+const reflect = @import("reflect.zig");
 const src = @import("source.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
@@ -100,7 +100,7 @@ fn noEntity(_: *anyopaque, _: reflect.Entity) error{UnsavedReference}!?u32 {
 }
 
 /// The files of one struct type `T`.
-pub fn Store(comptime T: type) type {
+pub fn Store(T: type) type {
     comptime {
         if (@typeInfo(T) != .@"struct") @compileError("scene: a data file type must be a struct");
         reflect.validate(T, reflect.shortTypeName(T));
@@ -178,22 +178,21 @@ pub fn Store(comptime T: type) type {
             for (root.names, 0..) |_, i| {
                 const key = root.name(&ctx, i);
                 if (std.mem.eql(u8, key, "version")) continue;
-                if (!readField(&ctx, key, root.val(i), out)) return error.InvalidData;
+                readField(&ctx, key, root.val(i), out) catch return error.InvalidData;
             }
         }
 
-        fn readField(ctx: *reflect.ReadCtx, key: []const u8, node: std.zig.Zoir.Node.Index, out: *T) bool {
+        fn readField(ctx: *reflect.ReadCtx, key: []const u8, node: std.zig.Zoir.Node.Index, out: *T) error{InvalidScene}!void {
             const info = @typeInfo(T).@"struct";
             inline for (info.field_names, info.field_types, info.field_attrs) |fname, ft, attrs| {
                 if (comptime (!attrs.@"comptime" and !reflect.isSkipped(T, fname))) {
                     if (std.mem.eql(u8, fname, key)) {
-                        reflect.readValue(ft, ctx, node, &@field(out, fname), false) catch return false;
-                        return true;
+                        reflect.readValue(ft, ctx, node, &@field(out, fname), false) catch return error.InvalidScene;
+                        return;
                     }
                 }
             }
-            _ = ctx.fail(ctx.doc.nameLoc(node), "unknown field .{s} (a {s} file has: " ++ fieldList() ++ ")", .{ key, reflect.shortTypeName(T) }) catch {};
-            return false;
+            return ctx.fail(ctx.doc.nameLoc(node), "unknown field .{s} (a {s} file has: " ++ fieldList() ++ ")", .{ key, reflect.shortTypeName(T) });
         }
 
         fn fieldList() []const u8 {

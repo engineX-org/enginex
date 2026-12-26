@@ -36,15 +36,19 @@
 //! characters are not pushed by moving platforms and do not push dynamic bodies (dynamic bodies are
 //! walls to them); body shapes are fixed at creation (set `Body2D.rebuild` after edits); at most
 //! 61 layers. There are no joints.
-const std = @import("std");
-const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
+const m = @import("../math.zig");
+const std = @import("std");
+
+pub const layers = @import("layers.zig");
+
+pub const events = @import("events.zig");
+
+pub const transform = @import("../transform.zig");
+
+pub const systems = @import("systems.zig");
 
 const comps = @import("components.zig");
-pub const layers = @import("layers.zig");
-pub const events = @import("events.zig");
-pub const transform = @import("../transform.zig");
-pub const systems = @import("systems.zig");
 const world_mod = @import("world.zig");
 
 pub const Transform2D = comps.Transform2D;
@@ -132,8 +136,8 @@ pub fn raycast(w: *ecs.World, from: m.Vec2, to: m.Vec2, mask: LayerMask, opt: Qu
 
 /// Entities whose colliders overlap `shape` placed at `pos` and turned by `rot` radians, in order of
 /// entity bits; returns how many were written.
-pub fn overlap(w: *ecs.World, shape: Shape, pos: m.Vec2, rot: f32, mask: LayerMask, opt: QueryOptions, out: []ecs.Entity) usize {
-    return w.resource(Physics2D).?.overlap(shape, pos, rot, mask, opt, out);
+pub fn overlap(o: struct { w: *ecs.World, shape: Shape, pos: m.Vec2, rot: f32, mask: LayerMask, ignore: ?ecs.Entity = null, out: []ecs.Entity }) usize {
+    return o.w.resource(Physics2D).?.overlap(.{ .shape = o.shape, .pos = o.pos, .rot = o.rot, .mask = o.mask, .ignore = o.ignore, .out = o.out });
 }
 
 /// Moves an entity to `pos` without sweeping: Box2D bodies jump, an interpolated entity is not drawn

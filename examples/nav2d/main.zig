@@ -12,9 +12,9 @@
 //!   zig build test-nav2d-editor                            (the editor check of Bake navigation, see editor_check.zig)
 //!
 //! Keys: O closes or opens the door (the mesh is baked again), R restarts, Esc quits.
-const std = @import("std");
 const e = @import("enginex");
 const level = @import("level.zig");
+const std = @import("std");
 
 const ecs = e.ecs;
 const gfx = e.gfx;

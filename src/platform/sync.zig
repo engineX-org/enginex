@@ -2,8 +2,8 @@
 //! calls pthreads or Win32 directly. A console port adds a backend here.
 //!
 //! `Mutex` and `Condition` must not move while in use. Both start in their unlocked, empty state.
-const std = @import("std");
 const builtin = @import("builtin");
+const std = @import("std");
 
 const posix_oses = [_]std.Target.Os.Tag{ .macos, .ios, .tvos, .watchos, .visionos, .linux, .freebsd, .netbsd, .openbsd, .dragonfly };
 
@@ -12,10 +12,10 @@ fn isPosix() bool {
     return false;
 }
 
-pub const Mutex = if (isPosix()) PosixMutex else if (builtin.os.tag == .windows) WindowsMutex else unsupported();
-pub const Condition = if (isPosix()) PosixCondition else if (builtin.os.tag == .windows) WindowsCondition else unsupported();
+pub const Mutex = if (isPosix()) PosixMutex else if (builtin.os.tag == .windows) WindowsMutex else Unsupported();
+pub const Condition = if (isPosix()) PosixCondition else if (builtin.os.tag == .windows) WindowsCondition else Unsupported();
 
-fn unsupported() type {
+fn Unsupported() type {
     @compileError("platform/sync.zig has no backend for " ++ @tagName(builtin.os.tag) ++ ": add a backend in platform/sync.zig (Mutex, Condition, setThreadHighPriority)");
 }
 

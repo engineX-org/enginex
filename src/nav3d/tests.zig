@@ -1,10 +1,10 @@
-const std = @import("std");
+const debug = @import("../debug.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const p3 = @import("../physics3d/physics3d.zig");
 const nav3d = @import("nav3d.zig");
-const debug = @import("../debug.zig");
+const p3 = @import("../physics3d/physics3d.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const alloc = std.testing.allocator;

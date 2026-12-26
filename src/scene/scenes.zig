@@ -20,9 +20,9 @@
 //! Call these between ticks, not from a system: they spawn and destroy entities directly. Entity
 //! handles from an unloaded scene are dead; find entities again in the `LoadResult` the call returns
 //! (`result.find(id)`), which stays valid until the scene is unloaded.
-const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const loader = @import("loader.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
@@ -75,7 +75,7 @@ pub const Scenes = struct {
         // A scene that is loaded is replaced by a fresh load of itself: take the old one out of the
         // list while the new one loads, so a failure puts it back.
         if (again) |a| {
-            const idx = std.mem.indexOfScalar(*Slot, s.slots.items, a).?;
+            const idx = std.mem.findScalar(*Slot, s.slots.items, a).?;
             _ = s.slots.orderedRemove(idx);
             const res = s.load(path, opts) catch |err| {
                 s.slots.insert(s.gpa, idx, a) catch @panic("scene: out of memory");

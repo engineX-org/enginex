@@ -1,13 +1,13 @@
 //! Tests of the render graph through its public pieces: parse, compile, uniforms, reload. No GPU.
-const std = @import("std");
+const fx = @import("effects.zig");
+const host_mod = @import("host.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
-const schema = @import("schema.zig");
 const plan_mod = @import("plan.zig");
-const fx = @import("effects.zig");
 const profile = @import("../profile.zig");
-const host_mod = @import("host.zig");
 const reload = @import("reload.zig");
+const schema = @import("schema.zig");
+const std = @import("std");
 const writer_mod = @import("writer.zig");
 
 const gpa = std.testing.allocator;
@@ -62,7 +62,7 @@ fn build(source: [:0]const u8, vps: []const m.Rect, opt: plan_mod.Options, diag:
     var parsed = try schema.parse(gpa, "test.zon", source, diag);
     errdefer parsed.deinit();
     const reg = fx.Registry.withBuiltins();
-    const p = try plan_mod.compile(gpa, "test.zon", &parsed.graph, reg.slice(), vps, diag, opt);
+    const p = try plan_mod.compile(.{ .gpa = gpa, .file = "test.zon", .graph = &parsed.graph, .reg = reg.slice(), .viewports = vps, .diag = diag, .alias = opt.alias, .merge = opt.merge });
     return .{ .parsed = parsed, .plan = p, .reg = reg };
 }
 
@@ -73,7 +73,7 @@ fn expectRejected(source: [:0]const u8, needle: []const u8) !void {
         bb.deinit();
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
-    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+    if (std.mem.find(u8, d.message(), needle) == null) {
         log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
@@ -278,11 +278,11 @@ test "rendergraph: parse errors name the file, line and field" {
     var d: schema.Diag = .{};
     const r = schema.parse(gpa, "render.zon", ".{ .passes = .{ .{ .name = \"a\", .kynd = .{} } } }", &d);
     try std.testing.expectError(error.InvalidGraph, r);
-    try std.testing.expect(std.mem.indexOf(u8, d.message(), "render.zon:1:") != null);
-    try std.testing.expect(std.mem.indexOf(u8, d.message(), "kynd") != null);
+    try std.testing.expect(std.mem.find(u8, d.message(), "render.zon:1:") != null);
+    try std.testing.expect(std.mem.find(u8, d.message(), "kynd") != null);
     d.reset();
     try std.testing.expectError(error.InvalidGraph, schema.parse(gpa, "render.zon", ".{ .targets = .{} }", &d));
-    try std.testing.expect(std.mem.indexOf(u8, d.message(), "passes") != null);
+    try std.testing.expect(std.mem.find(u8, d.message(), "passes") != null);
     d.reset();
     try std.testing.expectError(error.InvalidGraph, schema.parse(gpa, "render.zon", ".{ .passes = .{} ", &d));
 }
@@ -333,9 +333,9 @@ test "rendergraph: a custom effect is registered by name and usable in a graph" 
     var parsed = try schema.parse(gpa, "t.zon", ok, &d);
     defer parsed.deinit();
     // `b` is read before it is written, so this graph is rejected; the effect itself resolved.
-    try std.testing.expectError(error.InvalidGraph, plan_mod.compile(gpa, "t.zon", &parsed.graph, reg.slice(), &one_output, &d, .{}));
-    try std.testing.expect(std.mem.indexOf(u8, d.message(), "before any pass writes it") != null);
-    try std.testing.expect(std.mem.indexOf(u8, d.message(), "unknown effect") == null);
+    try std.testing.expectError(error.InvalidGraph, plan_mod.compile(.{ .gpa = gpa, .file = "t.zon", .graph = &parsed.graph, .reg = reg.slice(), .viewports = &one_output, .diag = &d }));
+    try std.testing.expect(std.mem.find(u8, d.message(), "before any pass writes it") != null);
+    try std.testing.expect(std.mem.find(u8, d.message(), "unknown effect") == null);
 }
 
 // ---- hot reload
@@ -389,14 +389,14 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
     try std.testing.expectEqual(host_mod.PollResult.rejected, h.poll(5000));
     try std.testing.expectEqual(@as(u32, 2), h.generation);
     try std.testing.expectEqual(@as(u8, 0), h.plan.steps[9].data.present.n_overlay);
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "last pass must be a 'present'") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "last pass must be a 'present'") != null);
     // The same broken text is not reported again.
     try std.testing.expectEqual(host_mod.PollResult.unchanged, h.poll(7000));
 
     // A syntax error is rejected too, then a fixed file loads.
     file.text = ".{ .passes = ";
     try std.testing.expectEqual(host_mod.PollResult.rejected, h.poll(9000));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "render.zon:1:") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "render.zon:1:") != null);
     file.text = good;
     try std.testing.expectEqual(host_mod.PollResult.reloaded, h.poll(11000));
     try std.testing.expectEqual(@as(u8, 1), h.plan.steps[9].data.present.n_overlay);
@@ -477,8 +477,8 @@ test "rendergraph: a pass draws with a material, its parameters change live and 
     try std.testing.expect(h.setConstant(6, "bright_pass", &.{0}));
     const t1 = try h.graphText(gpa);
     defer gpa.free(t1);
-    try std.testing.expect(std.mem.indexOf(u8, t1, ".enabled = false") != null);
-    try std.testing.expect(std.mem.indexOf(u8, t1, ".material = \"m.material\"") != null);
+    try std.testing.expect(std.mem.find(u8, t1, ".enabled = false") != null);
+    try std.testing.expect(std.mem.find(u8, t1, ".material = \"m.material\"") != null);
     const t1z = try gpa.dupeSentinel(u8, t1, 0);
     defer gpa.free(t1z);
     var d2 = schema.Diag{};
@@ -495,11 +495,11 @@ test "rendergraph: a missing or wrong material is refused with its file and line
     var reg = fx.Registry.withBuiltins();
     var d = schema.Diag{};
     try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text }, &one_output, &d));
-    try std.testing.expect(std.mem.indexOf(u8, d.message(), "material 'm.material': no such file") != null);
+    try std.testing.expect(std.mem.find(u8, d.message(), "material 'm.material': no such file") != null);
     d.reset();
     const bad: [:0]const u8 = ".{ .shader = \"post\", .params = .{ .{ .name = \"vignette\", .value = .{ 1, 2 } } } }";
     try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = bad }} }, &one_output, &d));
-    try std.testing.expect(std.mem.indexOf(u8, d.message(), "m.material:1:") != null);
+    try std.testing.expect(std.mem.find(u8, d.message(), "m.material:1:") != null);
 }
 
 const Poison = struct {
@@ -551,9 +551,9 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     try reflect.parse(&f_extra, "post.glsl", extra, &d);
     const gen = h.generation;
     try std.testing.expectError(error.InvalidMaterial, reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_extra.find("post").?, .shader = null, .file = "post.glsl" }}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "parameter 'extra' of shader 'post' is missing") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "parameter 'extra' of shader 'post' is missing") != null);
     try std.testing.expectEqual(gen, h.generation);
-    try std.testing.expect(h.reg.findProgram("post").?.info.findBlock("fs_params").?.members[0].has_range);
+    try std.testing.expect(h.reg.findProgram("post").?.info.blockNamed("fs_params").?.members[0].has_range);
     try std.testing.expectEqual(@as(f32, 1), h.findMaterial("m.material").?.params[1].hint.max * 5);
 
     // A layout the code of a built-in effect cannot follow.
@@ -562,7 +562,7 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     var f_big: reflect.File = undefined;
     try reflect.parse(&f_big, "post.glsl", big, &d);
     try std.testing.expectError(error.Incompatible, reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_big.find("post").?, .shader = null, .file = "post.glsl" }}));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "needs a rebuild") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "needs a rebuild") != null);
 
     // A change that keeps the interface (a new slider range) goes through; the material follows.
     const len_before = h.reg.len;
@@ -635,7 +635,7 @@ test "rendergraph: the sample count must be 1, 2, 4 or 8" {
     try expectRejected(mutate(".{ .name = \"scene\", .clear = .{ 0, 0, 0, 1 } }", ".{ .name = \"scene\", .samples = 0, .clear = .{ 0, 0, 0, 1 } }"), "samples must be 1, 2, 4 or 8, got 0");
     for ([_][]const u8{ "1", "2", "4", "8" }) |n| {
         var nb: [32]u8 = undefined;
-        const swapped = try std.mem.replaceOwned(u8, gpa, msaa_2d, ".samples = 4", std.fmt.bufPrint(&nb, ".samples = {s}", .{n}) catch unreachable);
+        const swapped = try std.mem.replaceOwned(u8, gpa, msaa_2d, ".samples = 4", std.mem.print(&nb, ".samples = {s}", .{n}) catch unreachable);
         defer gpa.free(swapped);
         const text = try gpa.dupeSentinel(u8, swapped, 0);
         defer gpa.free(text);
@@ -686,7 +686,7 @@ fn build3dWith(source: [:0]const u8, diag: *schema.Diag, opt: plan_mod.Options) 
         .{ .name = "sys_history", .view = 3, .history = true },
     }, .blocks = &.{} });
     try reg.put(fx.fsr2_effect);
-    const p = try plan_mod.compile(gpa, "scene.zon", &parsed.graph, reg.slice(), &one_output, diag, opt);
+    const p = try plan_mod.compile(.{ .gpa = gpa, .file = "scene.zon", .graph = &parsed.graph, .reg = reg.slice(), .viewports = &one_output, .diag = diag, .alias = opt.alias, .merge = opt.merge });
     return .{ .parsed = parsed, .plan = p, .reg = fx.Registry.withBuiltins() };
 }
 
@@ -705,7 +705,7 @@ fn expectRejected3d(from: []const u8, to: []const u8, needle: []const u8) !void 
         bb.deinit();
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
-    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+    if (std.mem.find(u8, d.message(), needle) == null) {
         log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
@@ -781,7 +781,7 @@ fn expectRejectedSsr(pass: []const u8, needle: []const u8) !void {
         bb.deinit();
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
-    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+    if (std.mem.find(u8, d.message(), needle) == null) {
         log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
@@ -841,7 +841,7 @@ fn expectRejectedSsil(pass: []const u8, needle: []const u8) !void {
         bb.deinit();
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
-    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+    if (std.mem.find(u8, d.message(), needle) == null) {
         log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
@@ -937,7 +937,7 @@ test "rendergraph: an ssr stage in a graph without a sky stage warns, and an off
     var b = try build3d(text, &d);
     defer b.deinit();
     try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "no sky stage") != null);
+    try std.testing.expect(std.mem.find(u8, b.plan.warnings[0], "no sky stage") != null);
     const off = try std.mem.replaceOwned(u8, gpa, text, ".{ .name = \"ssr\", .kind", ".{ .name = \"ssr\", .enabled = false, .kind");
     defer gpa.free(off);
     const off0 = try gpa.dupeSentinel(u8, off, 0);
@@ -1021,12 +1021,12 @@ test "rendergraph: the panel changes samples and bypasses FXAA, and a bad count 
     // Refused: the old count and plan stay, and the reason is in the diag.
     try std.testing.expect(!h.setSamples(0, 3));
     try std.testing.expectEqual(@as(u8, 4), h.parsed.graph.targets[0].samples);
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "samples must be 1, 2, 4 or 8, got 3") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "samples must be 1, 2, 4 or 8, got 3") != null);
 
     // The saved file carries the count.
     const text = try h.graphText(gpa);
     defer gpa.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".samples = 4") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".samples = 4") != null);
 
     // FXAA is a present pass that can be switched off; a pass whose effect cannot be bypassed cannot.
     try std.testing.expect(h.canBypass(h.parsed.graph.passes[1]));
@@ -1098,7 +1098,7 @@ fn expectRejectedAo(from: []const u8, to: []const u8, needle: []const u8) !void 
         bb.deinit();
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
-    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+    if (std.mem.find(u8, d.message(), needle) == null) {
         log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
@@ -1175,7 +1175,7 @@ fn expectRejectedTaa(from: []const u8, to: []const u8, needle: []const u8) !void
         bb.deinit();
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
-    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+    if (std.mem.find(u8, d.message(), needle) == null) {
         log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
@@ -1255,14 +1255,14 @@ test "rendergraph: temporal antialiasing on multisampled colour, or with FXAA, i
     var b = try build3d(text, &d);
     defer b.deinit();
     try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "4x multisampled colour target") != null);
+    try std.testing.expect(std.mem.find(u8, b.plan.warnings[0], "4x multisampled colour target") != null);
 
     const fxaa = try withTaa(".effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }}", ".effect = \"fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"hdr_taa\" }}");
     defer gpa.free(fxaa);
     var b2 = try build3d(fxaa, &d);
     defer b2.deinit();
     try std.testing.expectEqual(@as(usize, 1), b2.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b2.plan.warnings[0], "FXAA after temporal antialiasing") != null);
+    try std.testing.expect(std.mem.find(u8, b2.plan.warnings[0], "FXAA after temporal antialiasing") != null);
 
     // A pass that is switched off warns about nothing.
     const off = try withTaa(".{ .name = \"taa\",", ".{ .name = \"taa\", .enabled = false,");
@@ -1300,11 +1300,11 @@ test "rendergraph: the panel changes the render scale, and a bad value changes n
     // The saved file carries it, and a graph at 1 does not.
     const text = try h.graphText(gpa);
     defer gpa.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".render_scale = 0.75") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".render_scale = 0.75") != null);
     try std.testing.expect(h.setRenderScale(1));
     const text1 = try h.graphText(gpa);
     defer gpa.free(text1);
-    try std.testing.expect(std.mem.indexOf(u8, text1, "render_scale") == null);
+    try std.testing.expect(std.mem.find(u8, text1, "render_scale") == null);
 }
 
 /// A 3D frame with FSR2: the scene into `hdr` at the render scale, a velocity stage, and the `fsr2` pass
@@ -1345,7 +1345,7 @@ fn expectRejectedFsr2(from: []const u8, to: []const u8, needle: []const u8) !voi
         bb.deinit();
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
-    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+    if (std.mem.find(u8, d.message(), needle) == null) {
         log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
@@ -1378,7 +1378,7 @@ test "rendergraph: the quality of an FSR2 pass sets the render scale, and 0 leav
         .{ .q = "4", .scale = 1.0 / 3.0 },
     };
     for (cases) |cs| {
-        const set = try std.fmt.allocPrint(gpa, ".target = \"hdr_up\", .set = .{{ .{{ .name = \"quality\", .value = .{{{s}}} }} }}, .inputs", .{cs.q});
+        const set = try gpa.print(".target = \"hdr_up\", .set = .{{ .{{ .name = \"quality\", .value = .{{{s}}} }} }}, .inputs", .{cs.q});
         defer gpa.free(set);
         const text = try withFsr2(".target = \"hdr_up\", .inputs", set);
         defer gpa.free(text);
@@ -1424,7 +1424,7 @@ test "rendergraph: FSR2 with FXAA after it is allowed and warned about" {
     var b = try build3d(fxaa, &d);
     defer b.deinit();
     try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "FXAA after FSR2") != null);
+    try std.testing.expect(std.mem.find(u8, b.plan.warnings[0], "FXAA after FSR2") != null);
 }
 
 const graph_smaa =
@@ -1466,7 +1466,7 @@ fn expectRejectedText(text: [:0]const u8, needle: []const u8) !void {
         bb.deinit();
         return error.TestExpectedRejection;
     } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
-    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+    if (std.mem.find(u8, d.message(), needle) == null) {
         log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
         return error.TestUnexpectedMessage;
     }
@@ -1529,7 +1529,7 @@ test "rendergraph: SMAA with FXAA or with a temporal pass is allowed and warned 
     var b = try build3d(fxaa_text, &d);
     defer b.deinit();
     try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "SMAA and FXAA (pass 'fxaa') both blur edges") != null);
+    try std.testing.expect(std.mem.find(u8, b.plan.warnings[0], "SMAA and FXAA (pass 'fxaa') both blur edges") != null);
     // With FXAA switched off there is nothing to warn about.
     const fxaa_off = try replaced(fxaa_text, ".{ .name = \"fxaa\",", ".{ .name = \"fxaa\", .enabled = false,");
     defer gpa.free(fxaa_off);
@@ -1547,7 +1547,7 @@ test "rendergraph: SMAA with FXAA or with a temporal pass is allowed and warned 
     var b3 = try build3d(taa_text, &d);
     defer b3.deinit();
     try std.testing.expectEqual(@as(usize, 1), b3.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b3.plan.warnings[0], "SMAA after temporal antialiasing (pass 'taa')") != null);
+    try std.testing.expect(std.mem.find(u8, b3.plan.warnings[0], "SMAA after temporal antialiasing (pass 'taa')") != null);
 }
 
 test "rendergraph: a soft lights pass reads the lit mask and the normals, and rejects what it cannot read" {

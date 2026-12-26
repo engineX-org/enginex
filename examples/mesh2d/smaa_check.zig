@@ -12,8 +12,8 @@
 //!   within 1 level per channel of it, with SMAA on.
 //! - An edge threshold of 0.4 leaves the weak edge (a luma step of 0.23) alone and keeps softening
 //!   the two strong ones.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 
 const gfx = e.gfx;

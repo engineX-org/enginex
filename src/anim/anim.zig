@@ -6,12 +6,12 @@
 //!     // A tween: `Component.field`, a value of the field's kind, seconds, options.
 //!     const an = world.resource(anim.Anim).?;
 //!     var cmd = world.commands();
-//!     try an.tween(&cmd, door, "Transform3D.pos.y", 3.0, 0.5, .{ .ease = .out_quad });
+//!     try an.tween(.{ .cmd = &cmd, .target = door, .path = "Transform3D.pos.y", .to = .of(3.0), .seconds = 0.5, .ease = .out_quad });
 //!
 //!     // Steps one after another, or all at once, with one event at the end.
 //!     var seq = an.sequence(&cmd);
-//!     try seq.tween(door, "Transform3D.pos.y", 3.0, 0.5, .{});
-//!     try seq.tween(door, "Transform3D.rot", turn, 0.25, .{});
+//!     try seq.tween(.{ .target = door, .path = "Transform3D.pos.y", .to = .of(3.0), .seconds = 0.5 });
+//!     try seq.tween(.{ .target = door, .path = "Transform3D.rot", .to = .of(turn), .seconds = 0.25 });
 //!
 //!     for (world.resource(anim.AnimEvents).?.all()) |ev| switch (ev.kind) { ... };
 //!
@@ -22,8 +22,8 @@
 //! the values it animates (a screen fade, a HUD alpha, a volume) as fields of a component of its own, on
 //! one named entity, and reads them from there:
 //!
-//!     try an.tween(&cmd, screen, "Fade.alpha", 1.0, 0.5, .{});
-//!     try an.tween(&cmd, any_entity, "#Screen.Fade.alpha", 1.0, 0.5, .{});    // by name, from any entity
+//!     try an.tween(.{ .cmd = &cmd, .target = screen, .path = "Fade.alpha", .to = .of(1.0), .seconds = 0.5 });
+//!     try an.tween(.{ .cmd = &cmd, .target = any_entity, .path = "#Screen.Fade.alpha", .to = .of(1.0), .seconds = 0.5 });    // by name, from any entity
 //!
 //! The tween is saved with the scene, cancels by field and cannot outlive its value.
 //!
@@ -61,21 +61,37 @@
 //! Determinism. Easing and curve evaluation use `enginex.math.det`, ordering depends only on creation
 //! order and entity ids, and the state of tweens and players is saved in scenes, so a reloaded scene
 //! continues bit for bit.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const value = @import("value.zig");
-const timeline = @import("timeline.zig");
 pub const sprite_anim = @import("sprite_anim.zig");
+
+const fileio = @import("../fileio.zig");
+
+const fixed_text = @import("../fixed_text.zig");
+
+const ecs = @import("../ecs/ecs.zig");
+
+const scene = @import("../scene/scene.zig");
+
+const std = @import("std");
+
+const timeline = @import("timeline.zig");
+
 pub const graph = @import("graph.zig");
+
 pub const graph_text = @import("graph_text.zig");
-const tr = @import("../transform.zig");
+
 pub const curve = @import("curve.zig");
+
+const tr = @import("../transform.zig");
+
 pub const ease = @import("ease.zig");
+
 pub const humanoid = @import("humanoid.zig");
+
 pub const retarget = @import("retarget.zig");
 
-const gpa = std.heap.c_allocator;
+const value = @import("value.zig");
+
+const gpa = fileio.uncounted;
 
 pub const Entity = ecs.Entity;
 pub const Ease = ease.Ease;
@@ -359,16 +375,17 @@ pub const AnimEvents = struct {
     pub fn deinit(self: *AnimEvents) void {
         self.list.deinit(gpa);
     }
-};
 
-pub const Opts = struct {
-    ease: Ease = .linear,
-    /// Seconds to wait before the tween starts.
-    delay: f32 = 0,
-    tag: u32 = 0,
-    /// Advance by the unscaled time of the tick (`World.real_dt`): the tween keeps running while the game's time scale
-    /// slows or stops everything else.
-    unscaled: bool = false,
+    fn fire(events: *AnimEvents, o: struct { c: *const Compiled, e: Entity, target: Entity, lo: f64, hi: f64, eps: f64 }) void {
+        for (o.c.events) |ev| {
+            const t: f64 = ev.t;
+            if (t <= o.hi + o.eps and !(t <= o.lo + o.eps)) push(events, .{ .kind = .timeline_event, .entity = o.e, .target = o.target, .name = ev.name });
+        }
+    }
+
+    pub fn push(events: *AnimEvents, ev: Event) void {
+        events.list.append(gpa, ev) catch @panic("oom");
+    }
 };
 
 /// Steps that run one after another (`Anim.sequence`) or all at once (`Anim.parallel`). The
@@ -381,15 +398,10 @@ pub const Group = struct {
     cursor: f64 = 0,
 
     /// Adds a step. On an error the steps added before it stay.
-    pub fn tween(g: *Group, target: Entity, path: []const u8, to: anytype, seconds: f32, opts: Opts) Error!void {
-        var o = opts;
-        if (g.sequential) {
-            o.delay = opts.delay + @as(f32, @floatCast(g.cursor));
-            try g.an.spawnTween(g.cmd, target, path, Value.of(to), seconds, o, g.id);
-            g.cursor += @as(f64, opts.delay) + seconds;
-        } else {
-            try g.an.spawnTween(g.cmd, target, path, Value.of(to), seconds, o, g.id);
-        }
+    pub fn tween(g: *Group, o: struct { target: Entity, path: []const u8, to: Value, seconds: f32, ease: Ease = .linear, delay: f32 = 0, tag: u32 = 0, unscaled: bool = false }) Error!void {
+        const delay = if (g.sequential) o.delay + @as(f32, @floatCast(g.cursor)) else o.delay;
+        try g.an.spawnTween(.{ .cmd = g.cmd, .target = o.target, .path = o.path, .to = o.to, .seconds = o.seconds, .ease = o.ease, .delay = delay, .tag = o.tag, .unscaled = o.unscaled, .group = g.id });
+        if (g.sequential) g.cursor += @as(f64, o.delay) + o.seconds;
     }
 
     pub fn wait(g: *Group, seconds: f32) void {
@@ -480,41 +492,41 @@ pub const Anim = struct {
         return copy;
     }
 
-    fn buildTween(an: *Anim, target: Entity, path: []const u8, to: Value, seconds: f32, opts: Opts, group: u32) Error!Tween {
+    fn buildTween(an: *Anim, o: struct { target: Entity, path: []const u8, to: Value, seconds: f32, ease: Ease = .linear, delay: f32 = 0, tag: u32 = 0, unscaled: bool = false, group: u32 }) Error!Tween {
         an.diag.reset();
-        var target_e = target;
-        var fpath = path;
-        if (path.len > 0 and path[0] == '#') {
-            const dot = std.mem.indexOfScalar(u8, path, '.') orelse {
-                an.diag.print("anim: '{s}' needs a field after the entity, like #Lamp.PointLight3D.intensity", .{path});
+        var target_e = o.target;
+        var fpath = o.path;
+        if (o.path.len > 0 and o.path[0] == '#') {
+            const dot = std.mem.findScalar(u8, o.path, '.') orelse {
+                an.diag.print("anim: '{s}' needs a field after the entity, like #Lamp.PointLight3D.intensity", .{o.path});
                 return error.UnknownField;
             };
-            target_e = try an.find(target, path[0..dot]);
-            fpath = path[dot + 1 ..];
+            target_e = try an.find(o.target, o.path[0..dot]);
+            fpath = o.path[dot + 1 ..];
         }
         const slot = try value.resolve(an.reg, fpath, &an.diag);
-        const v = try fit(slot, path, to, &an.diag);
+        const v = try fit(slot, o.path, o.to, &an.diag);
         const seq = an.next_seq;
         an.next_seq += 1;
         return .{
             .target = target_e,
             .path = an.intern(fpath),
             .to = v,
-            .duration = seconds,
-            .delay = opts.delay,
-            .ease = opts.ease,
-            .tag = opts.tag,
-            .unscaled = opts.unscaled,
+            .duration = o.seconds,
+            .delay = o.delay,
+            .ease = o.ease,
+            .tag = o.tag,
+            .unscaled = o.unscaled,
             .born = an.born(),
-            .group = group,
+            .group = o.group,
             .seq = seq,
             .bound = .{ .ok = true, .slot = slot },
         };
     }
 
-    fn spawnTween(an: *Anim, cmd: *ecs.Commands, target: Entity, path: []const u8, to: Value, seconds: f32, opts: Opts, group: u32) Error!void {
-        const t = try an.buildTween(target, path, to, seconds, opts, group);
-        cmd.spawn(.{t});
+    fn spawnTween(an: *Anim, o: struct { cmd: *ecs.Commands, target: Entity, path: []const u8, to: Value, seconds: f32, ease: Ease = .linear, delay: f32 = 0, tag: u32 = 0, unscaled: bool = false, group: u32 }) Error!void {
+        const t = try an.buildTween(.{ .target = o.target, .path = o.path, .to = o.to, .seconds = o.seconds, .ease = o.ease, .delay = o.delay, .tag = o.tag, .unscaled = o.unscaled, .group = o.group });
+        o.cmd.spawn(.{t});
     }
 
     /// Animates the field `path` (`Component.field`) of `target` to `to` over `seconds`. `to` is a
@@ -522,8 +534,8 @@ pub const Anim = struct {
     /// also fills a float field). A path that names nothing, or a value of the wrong kind, is an error
     /// now, with the message in `an.diag`. The tween is spawned through `cmd`, so it exists after the
     /// next sync point.
-    pub fn tween(an: *Anim, cmd: *ecs.Commands, target: Entity, path: []const u8, to: anytype, seconds: f32, opts: Opts) Error!void {
-        try an.spawnTween(cmd, target, path, Value.of(to), seconds, opts, 0);
+    pub fn tween(an: *Anim, o: struct { cmd: *ecs.Commands, target: Entity, path: []const u8, to: Value, seconds: f32, ease: Ease = .linear, delay: f32 = 0, tag: u32 = 0, unscaled: bool = false }) Error!void {
+        try an.spawnTween(.{ .cmd = o.cmd, .target = o.target, .path = o.path, .to = o.to, .seconds = o.seconds, .ease = o.ease, .delay = o.delay, .tag = o.tag, .unscaled = o.unscaled, .group = 0 });
     }
 
     /// Sends `call_done` with `opts.tag` after `seconds`, and runs `opts.callback` if there is one. The call
@@ -726,7 +738,7 @@ fn step(w: *ecs.World) void {
 }
 
 fn pushGraphEvent(events: *AnimEvents, ent: Entity, f: graph.Fired) void {
-    push(events, .{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
+    (events).push(.{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
 }
 
 fn lessItem(_: void, a: Anim.Item, b: Anim.Item) bool {
@@ -734,13 +746,9 @@ fn lessItem(_: void, a: Anim.Item, b: Anim.Item) bool {
     return a.e.toBits() < b.e.toBits();
 }
 
-pub fn push(events: *AnimEvents, ev: Event) void {
-    events.list.append(gpa, ev) catch @panic("oom");
-}
-
 fn end(w: *ecs.World, events: *AnimEvents, it: *Anim.Item, kind: EventKind) void {
     it.ended = true;
-    push(events, .{ .kind = kind, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = it.t.group });
+    (events).push(.{ .kind = kind, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = it.t.group });
     var cmd = w.commands();
     cmd.destroy(it.e);
 }
@@ -851,7 +859,7 @@ fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64)
         for (items) |*o| if (!o.ended and o.t.group == g) {
             alive = true;
         };
-        if (!alive) push(events, .{ .kind = .group_done, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = g });
+        if (!alive) (events).push(.{ .kind = .group_done, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = g });
     }
 }
 
@@ -866,7 +874,7 @@ fn madeBefore(w: *ecs.World, a: Anim.CallItem, b: Anim.CallItem) bool {
 
 fn endCall(w: *ecs.World, events: *AnimEvents, it: *Anim.CallItem, kind: EventKind) void {
     it.ended = true;
-    push(events, .{ .kind = kind, .entity = it.e, .target = Entity.null_entity, .tag = it.c.tag });
+    (events).push(.{ .kind = kind, .entity = it.e, .target = Entity.null_entity, .tag = it.c.tag });
     var cmd = w.commands();
     cmd.destroy(it.e);
 }
@@ -952,30 +960,23 @@ fn stepPlayers(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
             return a.e.toBits() < b.e.toBits();
         }
     }.less);
-    for (an.players.items) |pi| stepPlayer(w, an, events, pi.e, pi.p, dt);
+    for (an.players.items) |pi| stepPlayer(.{ .w = w, .an = an, .events = events, .e = pi.e, .p = pi.p, .dt = dt });
 }
 
-fn fire(events: *AnimEvents, c: *const Compiled, e: Entity, target: Entity, lo: f64, hi: f64, eps: f64) void {
-    for (c.events) |ev| {
-        const t: f64 = ev.t;
-        if (t <= hi + eps and !(t <= lo + eps)) push(events, .{ .kind = .timeline_event, .entity = e, .target = target, .name = ev.name });
-    }
-}
-
-fn stepPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer, dt: f64) void {
-    if (!p.playing) return;
-    const speed: f64 = @max(p.speed, 0);
+fn stepPlayer(o: struct { w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer, dt: f64 }) void {
+    if (!o.p.playing) return;
+    const speed: f64 = @max(o.p.speed, 0);
     if (speed == 0) return;
-    const c = bindPlayer(w, an, events, e, p) orelse return;
-    const eps = dt * 1e-3;
-    const target = if (p.target.isNull()) e else p.target;
+    const c = bindPlayer(o.w, o.an, o.events, o.e, o.p) orelse return;
+    const eps = o.dt * 1e-3;
+    const target = if (o.p.target.isNull()) o.e else o.p.target;
     const length: f64 = c.duration;
-    var lo: f64 = if (p.begun) p.time else -std.math.inf(f64);
-    var now = p.time + dt * speed;
+    var lo: f64 = if (o.p.begun) o.p.time else -std.math.inf(f64);
+    var now = o.p.time + o.dt * speed;
     var finished = false;
     while (now + eps >= length) {
-        fire(events, c, e, target, lo, length, eps);
-        if (p.loop and length > 0) {
+        (o.events).fire(.{ .c = c, .e = o.e, .target = target, .lo = lo, .hi = length, .eps = eps });
+        if (o.p.loop and length > 0) {
             now = @max(now - length, 0);
             lo = -std.math.inf(f64);
         } else {
@@ -984,17 +985,17 @@ fn stepPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
             break;
         }
     }
-    if (!finished) fire(events, c, e, target, lo, now, eps);
-    p.time = now;
-    p.begun = true;
+    if (!finished) (o.events).fire(.{ .c = c, .e = o.e, .target = target, .lo = lo, .hi = now, .eps = eps });
+    o.p.time = now;
+    o.p.begun = true;
     const at: f32 = @floatCast(now);
-    for (c.tracks, an.bindings.get(e.toBits()).?) |*track, te| {
-        const bytes = w.componentBytes(te, track.slot.comp) orelse continue;
+    for (c.tracks, o.an.bindings.get(o.e.toBits()).?) |*track, te| {
+        const bytes = o.w.componentBytes(te, track.slot.comp) orelse continue;
         track.slot.write(bytes, timeline.sample(track, at));
     }
     if (finished) {
-        p.playing = false;
-        push(events, .{ .kind = .timeline_done, .entity = e, .target = target });
+        o.p.playing = false;
+        (o.events).push(.{ .kind = .timeline_done, .entity = o.e, .target = target });
     }
 }
 
@@ -1076,7 +1077,7 @@ fn walk(w: *ecs.World, scope_entity: Entity, root: Entity, path: []const u8) Wal
     var cur = root;
     var rest = path;
     if (path.len > 0 and path[0] == '#') {
-        const slash = std.mem.indexOfScalar(u8, path, '/') orelse path.len;
+        const slash = std.mem.findScalar(u8, path, '/') orelse path.len;
         const r = entityNamed(w, scopeOf(w, scope_entity), scopeNumber(w, scope_entity), path[1..slash]);
         if (r != .found) return r;
         cur = r.found;
@@ -1091,28 +1092,28 @@ fn walk(w: *ecs.World, scope_entity: Entity, root: Entity, path: []const u8) Wal
 }
 
 fn describeEntity(w: *ecs.World, out: *std.Io.Writer, e: Entity) void {
-    if (w.get(scene.SceneId, e)) |sid| out.print("scene id {d}", .{sid.id}) catch {} else out.print("no scene id", .{}) catch {};
+    if (w.get(scene.SceneId, e)) |sid| fixed_text.print(out, "scene id {d}", .{sid.id}) else fixed_text.print(out, "no scene id", .{});
     if (w.get(tr.ChildOf, e)) |co| {
         if (!co.parent.isNull()) {
-            out.print(" (parent '{s}')", .{nameOf(w, co.parent)}) catch {};
+            fixed_text.print(out, " (parent '{s}')", .{nameOf(w, co.parent)});
             return;
         }
     }
-    out.print(" (no parent)", .{}) catch {};
+    fixed_text.print(out, " (no parent)", .{});
 }
 
 fn describe(w: *ecs.World, r: Walk, buf: []u8) []const u8 {
     var out = std.Io.Writer.fixed(buf);
     switch (r) {
         .found => {},
-        .no_child => |m| out.print("no child '{s}' under '{s}'", .{ m.name, nameOf(w, m.parent) }) catch {},
-        .no_entity => |m| out.print("no entity called '{s}' in this {s}", .{ m.name, if (m.scope == null) "scene" else "prefab instance" }) catch {},
+        .no_child => |m| fixed_text.print(&out, "no child '{s}' under '{s}'", .{ m.name, nameOf(w, m.parent) }),
+        .no_entity => |m| fixed_text.print(&out, "no entity called '{s}' in this {s}", .{ m.name, if (m.scope == null) "scene" else "prefab instance" }),
         .ambiguous => |m| {
-            out.print("'{s}' is called by {d} entities in this {s}: ", .{ m.name, m.count, if (m.scope == null) "scene" else "prefab instance" }) catch {};
+            fixed_text.print(&out, "'{s}' is called by {d} entities in this {s}: ", .{ m.name, m.count, if (m.scope == null) "scene" else "prefab instance" });
             describeEntity(w, &out, m.first[0]);
-            out.print(" and ", .{}) catch {};
+            fixed_text.print(&out, " and ", .{});
             describeEntity(w, &out, m.first[1]);
-            if (m.count > 2) out.print(" and {d} more", .{m.count - 2}) catch {};
+            if (m.count > 2) fixed_text.print(&out, " and {d} more", .{m.count - 2});
         },
     }
     return out.buffered();
@@ -1125,7 +1126,7 @@ fn bindPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
     }
     const c = an.load(p.asset) catch {
         p.playing = false;
-        push(events, .{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(an.diag.message()) });
+        (events).push(.{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(an.diag.message()) });
         return null;
     };
     const root = if (p.target.isNull()) e else p.target;
@@ -1140,8 +1141,8 @@ fn bindPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
         p.playing = false;
         var why: [400]u8 = undefined;
         var buf: [560]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "{s}: track {d} ({s}): {s}", .{ c.path, i, track.label, describe(w, r, &why) }) catch buf[0..];
-        push(events, .{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(msg) });
+        const msg = std.mem.print(&buf, "{s}: track {d} ({s}): {s}", .{ c.path, i, track.label, describe(w, r, &why) }) catch buf[0..];
+        (events).push(.{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(msg) });
         return null;
     }
     if (an.bindings.fetchPut(gpa, e.toBits(), ents) catch @panic("oom")) |old| gpa.free(old.value);

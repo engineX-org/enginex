@@ -65,7 +65,7 @@ pub fn dirUsesSmaa(b: *Build, dir: []const u8) bool {
     var it = d.iterate();
     while (it.next(io) catch null) |entry| {
         if (entry.name.len == 0 or entry.name[0] == '.') continue;
-        const path = std.fs.path.join(arena, &.{ dir, entry.name }) catch @panic("oom");
+        const path = std.Io.Dir.path.join(arena, &.{ dir, entry.name }) catch @panic("oom");
         switch (entry.kind) {
             .directory => if (!skipped(entry.name)) {
                 if (dirUsesSmaa(b, path)) found = true;

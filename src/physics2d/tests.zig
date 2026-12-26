@@ -1,10 +1,10 @@
 //! Tests of the 2D physics layer, through the public API only: components in, `world.update`, components
 //! and events out. Names start with "ecs:" so `zig build test-ecs` runs them too.
+const ecs = @import("../ecs/ecs.zig");
+const m = @import("../math.zig");
+const physics2d = @import("physics2d.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
-const ecs = @import("../ecs/ecs.zig");
-const physics2d = @import("physics2d.zig");
-const m = @import("../math.zig");
 
 const World = ecs.World;
 const Entity = ecs.Entity;
@@ -87,11 +87,11 @@ fn tick(w: *World, n: usize) void {
     for (0..n) |_| w.update(dt);
 }
 
-fn spawnStatic(w: *World, x: f32, y: f32, hx: f32, hy: f32, layer: Layer) Entity {
-    return w.spawn(.{
-        Transform2D{ .pos = .{ .x = x, .y = y } },
+fn spawnStatic(o: struct { w: *World, x: f32, y: f32, hx: f32, hy: f32, layer: Layer }) Entity {
+    return o.w.spawn(.{
+        Transform2D{ .pos = .{ .x = o.x, .y = o.y } },
         Body2D{ .kind = .static },
-        Collider{ .shape = .{ .box = .{ .x = hx, .y = hy } }, .layer = layer },
+        Collider{ .shape = .{ .box = .{ .x = o.hx, .y = o.hy } }, .layer = o.layer },
     });
 }
 
@@ -137,7 +137,7 @@ fn state(w: *World, e: Entity) CharacterState2D {
 test "ecs: physics a dynamic box falls onto a static floor and rests on it" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world); // top edge at y = 90
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world }); // top edge at y = 90
     const box = spawnBox(&w, 0, 0, 10, .player);
     tick(&w, 180);
     const p = pos(&w, box);
@@ -171,9 +171,9 @@ test "ecs: physics a dynamic body keeps the rotation it is given and angles stay
 test "ecs: physics a character lands, walks into a wall and bumps a ceiling" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world); // floor, top at y = 90
-    _ = spawnStatic(&w, 200, 40, 10, 100, .world); // wall, left face at x = 190
-    _ = spawnStatic(&w, -100, 10, 40, 5, .world); // ceiling, bottom face at y = 15, x -140..-60
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world }); // floor, top at y = 90
+    _ = spawnStatic(.{ .w = &w, .x = 200, .y = 40, .hx = 10, .hy = 100, .layer = .world }); // wall, left face at x = 190
+    _ = spawnStatic(.{ .w = &w, .x = -100, .y = 10, .hx = 40, .hy = 5, .layer = .world }); // ceiling, bottom face at y = 15, x -140..-60
     const hero = spawnHero(&w, 0, 50, .player);
 
     // Falls 40 px and lands.
@@ -220,7 +220,7 @@ test "ecs: physics a character lands, walks into a wall and bumps a ceiling" {
 test "ecs: physics a one-way platform lets a character up and holds it from above" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world); // floor, top at y = 90
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world }); // floor, top at y = 90
     const plat = w.spawn(.{
         Transform2D{ .pos = .{ .x = 0, .y = 20 } },
         Body2D{ .kind = .static },
@@ -255,7 +255,7 @@ test "ecs: physics a one-way platform lets a character up and holds it from abov
 test "ecs: physics characters of a character body with a box collider move as a capsule" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world);
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const hero = w.spawn(.{
         Transform2D{ .pos = .{ .x = 0, .y = 60 } },
         Body2D{ .kind = .character },
@@ -273,7 +273,7 @@ test "ecs: physics characters of a character body with a box collider move as a 
 test "ecs: physics a character spawned without CharacterState2D gets one" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world);
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const hero = w.spawn(.{
         Transform2D{ .pos = .{ .x = 0, .y = 80 } },
         Body2D{ .kind = .character },
@@ -293,7 +293,7 @@ test "ecs: physics a character spawned without CharacterState2D gets one" {
 fn stackedBoxes(player_enemy: bool) !f32 {
     var w = try newWorld(0, matrix(player_enemy));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world);
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     _ = spawnBox(&w, 0, 80, 10, .enemy);
     const player = spawnBox(&w, 0, 0, 10, .player);
     tick(&w, 200);
@@ -310,8 +310,8 @@ test "ecs: physics layers decide whether dynamic bodies meet" {
 fn walkIntoEnemy(player_enemy: bool) !f32 {
     var w = try newWorld(0, matrix(player_enemy));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world);
-    _ = spawnStatic(&w, 100, 60, 10, 30, .enemy); // spans x 90..110, y 30..90
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
+    _ = spawnStatic(.{ .w = &w, .x = 100, .y = 60, .hx = 10, .hy = 30, .layer = .enemy }); // spans x 90..110, y 30..90
     const hero = spawnHero(&w, 0, 90, .player);
     for (0..150) |_| {
         drive(&w, hero, 120);
@@ -328,8 +328,8 @@ test "ecs: physics layers decide whether a character is blocked" {
 test "ecs: physics raycasts and overlaps respect the layer mask" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    const floor = spawnStatic(&w, 0, 100, 400, 10, .world);
-    const enemy = spawnStatic(&w, 0, 80, 10, 10, .enemy);
+    const floor = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
+    const enemy = spawnStatic(.{ .w = &w, .x = 0, .y = 80, .hx = 10, .hy = 10, .layer = .enemy });
     const zone = w.spawn(.{
         Transform2D{ .pos = .{ .x = 50, .y = 80 } },
         Body2D{ .kind = .static },
@@ -355,13 +355,13 @@ test "ecs: physics raycasts and overlaps respect the layer mask" {
     try std.testing.expectApproxEqAbs(@as(f32, 90), down.point.y, 0.01);
 
     var out: [4]Entity = undefined;
-    const n = physics2d.overlap(&w, .{ .box = .{ .x = 15, .y = 15 } }, .{ .x = 0, .y = 90 }, 0, L.mask(&.{ .world, .enemy }), .{}, &out);
+    const n = physics2d.overlap(.{ .w = &w, .shape = .{ .box = .{ .x = 15, .y = 15 } }, .pos = .{ .x = 0, .y = 90 }, .rot = 0, .mask = L.mask(&.{ .world, .enemy }), .out = &out });
     try std.testing.expectEqual(@as(usize, 2), n);
     try std.testing.expect(out[0].toBits() < out[1].toBits());
-    const only_world = physics2d.overlap(&w, .{ .circle = 5 }, .{ .x = 0, .y = 90 }, 0, L.mask(&.{.world}), .{}, &out);
+    const only_world = physics2d.overlap(.{ .w = &w, .shape = .{ .circle = 5 }, .pos = .{ .x = 0, .y = 90 }, .rot = 0, .mask = L.mask(&.{.world}), .out = &out });
     try std.testing.expectEqual(@as(usize, 1), only_world);
     try std.testing.expect(out[0].eql(floor));
-    try std.testing.expectEqual(@as(usize, 0), physics2d.overlap(&w, .{ .circle = 5 }, .{ .x = 0, .y = -200 }, 0, L.mask(&.{ .world, .enemy }), .{}, &out));
+    try std.testing.expectEqual(@as(usize, 0), physics2d.overlap(.{ .w = &w, .shape = .{ .circle = 5 }, .pos = .{ .x = 0, .y = -200 }, .rot = 0, .mask = L.mask(&.{ .world, .enemy }), .out = &out }));
 }
 
 fn contains(found: []const Entity, e: Entity) bool {
@@ -372,36 +372,36 @@ fn contains(found: []const Entity, e: Entity) bool {
 test "ecs: physics overlap takes a rotated box, a capsule, a mask and an ignore" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    const diag = spawnStatic(&w, 30, 30, 3, 3, .world);
-    const east = spawnStatic(&w, 35, 0, 3, 3, .enemy);
-    const side = spawnStatic(&w, 25, 63, 2, 2, .world);
-    const far = spawnStatic(&w, 50, 60, 2, 2, .world);
-    const down = spawnStatic(&w, 0, 85, 2, 2, .world);
+    const diag = spawnStatic(.{ .w = &w, .x = 30, .y = 30, .hx = 3, .hy = 3, .layer = .world });
+    const east = spawnStatic(.{ .w = &w, .x = 35, .y = 0, .hx = 3, .hy = 3, .layer = .enemy });
+    const side = spawnStatic(.{ .w = &w, .x = 25, .y = 63, .hx = 2, .hy = 2, .layer = .world });
+    const far = spawnStatic(.{ .w = &w, .x = 50, .y = 60, .hx = 2, .hy = 2, .layer = .world });
+    const down = spawnStatic(.{ .w = &w, .x = 0, .y = 85, .hx = 2, .hy = 2, .layer = .world });
     tick(&w, 1);
     const all = L.mask(&.{ .world, .enemy });
     var out: [8]Entity = undefined;
 
     const bar: physics2d.Shape = .{ .box = .{ .x = 40, .y = 3 } };
-    var n = physics2d.overlap(&w, bar, .{}, 0, all, .{}, &out);
+    var n = physics2d.overlap(.{ .w = &w, .shape = bar, .pos = .{}, .rot = 0, .mask = all, .out = &out });
     try std.testing.expect(contains(out[0..n], east) and !contains(out[0..n], diag));
 
-    n = physics2d.overlap(&w, bar, .{}, std.math.pi / 4.0, all, .{}, &out);
+    n = physics2d.overlap(.{ .w = &w, .shape = bar, .pos = .{}, .rot = std.math.pi / 4.0, .mask = all, .out = &out });
     try std.testing.expectEqual(@as(usize, 1), n);
     try std.testing.expect(out[0].eql(diag));
 
-    n = physics2d.overlap(&w, bar, .{}, std.math.pi / 4.0, L.mask(&.{.enemy}), .{}, &out);
+    n = physics2d.overlap(.{ .w = &w, .shape = bar, .pos = .{}, .rot = std.math.pi / 4.0, .mask = L.mask(&.{.enemy}), .out = &out });
     try std.testing.expectEqual(@as(usize, 0), n);
-    n = physics2d.overlap(&w, bar, .{}, 0, all, .{ .ignore = east }, &out);
+    n = physics2d.overlap(.{ .w = &w, .shape = bar, .pos = .{}, .rot = 0, .mask = all, .ignore = east, .out = &out });
     try std.testing.expectEqual(@as(usize, 0), n);
 
     const cap: physics2d.Shape = .{ .capsule = .{ .a = .{ .x = -30, .y = 0 }, .b = .{ .x = 30, .y = 0 }, .radius = 4 } };
-    n = physics2d.overlap(&w, cap, .{ .x = 0, .y = 60 }, 0, all, .{}, &out);
+    n = physics2d.overlap(.{ .w = &w, .shape = cap, .pos = .{ .x = 0, .y = 60 }, .rot = 0, .mask = all, .out = &out });
     try std.testing.expectEqual(@as(usize, 1), n);
     try std.testing.expect(out[0].eql(side));
     try std.testing.expect(!contains(out[0..n], far));
-    n = physics2d.overlap(&w, .{ .circle = 4 }, .{ .x = 0, .y = 60 }, 0, all, .{}, &out);
+    n = physics2d.overlap(.{ .w = &w, .shape = .{ .circle = 4 }, .pos = .{ .x = 0, .y = 60 }, .rot = 0, .mask = all, .out = &out });
     try std.testing.expectEqual(@as(usize, 0), n);
-    n = physics2d.overlap(&w, cap, .{ .x = 0, .y = 60 }, std.math.pi / 2.0, all, .{}, &out);
+    n = physics2d.overlap(.{ .w = &w, .shape = cap, .pos = .{ .x = 0, .y = 60 }, .rot = std.math.pi / 2.0, .mask = all, .out = &out });
     try std.testing.expectEqual(@as(usize, 1), n);
     try std.testing.expect(out[0].eql(down));
 }
@@ -409,8 +409,8 @@ test "ecs: physics overlap takes a rotated box, a capsule, a mask and an ignore"
 test "ecs: physics raycast takes options that skip an entity" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    const near = spawnStatic(&w, 50, 0, 5, 5, .enemy);
-    const behind = spawnStatic(&w, 100, 0, 5, 5, .world);
+    const near = spawnStatic(.{ .w = &w, .x = 50, .y = 0, .hx = 5, .hy = 5, .layer = .enemy });
+    const behind = spawnStatic(.{ .w = &w, .x = 100, .y = 0, .hx = 5, .hy = 5, .layer = .world });
     tick(&w, 1);
     const from: Vec2 = .{ .x = 0, .y = 0 };
     const to: Vec2 = .{ .x = 200, .y = 0 };
@@ -429,7 +429,7 @@ test "ecs: physics raycast takes options that skip an entity" {
 test "ecs: physics a character walking through a trigger raises one enter and one exit" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world);
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const zone = w.spawn(.{
         Transform2D{ .pos = .{ .x = 100, .y = 50 } },
         Body2D{ .kind = .static },
@@ -472,7 +472,7 @@ test "ecs: physics a character walking through a trigger raises one enter and on
 test "ecs: physics collision enter and exit between two dynamic bodies" {
     var w = try newWorld(0, matrix(true));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 400, 10, .world);
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const below = spawnBox(&w, 0, 80, 10, .enemy);
     const above = spawnBox(&w, 0, 0, 10, .player);
     w.add(above, Rec{});
@@ -500,8 +500,8 @@ test "ecs: physics collision enter and exit between two dynamic bodies" {
 test "ecs: physics a character raises collision enter and exit when it rests against solids" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    const floor = spawnStatic(&w, 0, 100, 400, 10, .world);
-    const wall = spawnStatic(&w, 100, 40, 10, 100, .world); // left face at x = 90
+    const floor = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
+    const wall = spawnStatic(.{ .w = &w, .x = 100, .y = 40, .hx = 10, .hy = 100, .layer = .world }); // left face at x = 90
     const hero = spawnHero(&w, 0, 90, .player);
     w.add(hero, Rec{});
     for (0..120) |_| {
@@ -684,7 +684,7 @@ test "ecs: physics destroying entities, or removing a component, destroys their 
     var es: [40]Entity = undefined;
     for (&es, 0..) |*e, i| {
         const x: f32 = @floatFromInt(i * 30);
-        e.* = if (i % 2 == 0) spawnStatic(&w, x, 100, 10, 10, .world) else spawnBox(&w, x, 0, 10, .player);
+        e.* = if (i % 2 == 0) spawnStatic(.{ .w = &w, .x = x, .y = 100, .hx = 10, .hy = 10, .layer = .world }) else spawnBox(&w, x, 0, 10, .player);
     }
     tick(&w, 1);
     const p = phys(&w);
@@ -712,7 +712,7 @@ test "ecs: physics destroying entities, or removing a component, destroys their 
 test "ecs: physics writing Transform2D teleports static bodies and Body2D.rebuild applies collider edits" {
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
-    const wall = spawnStatic(&w, 0, 0, 10, 50, .world);
+    const wall = spawnStatic(.{ .w = &w, .x = 0, .y = 0, .hx = 10, .hy = 50, .layer = .world });
     tick(&w, 1);
     const p = phys(&w);
     try std.testing.expect(physics2d.raycast(&w, .{ .x = -100, .y = 0 }, .{ .x = 100, .y = 0 }, L.mask(&.{.world}), .{}) != null);
@@ -755,9 +755,9 @@ fn pileHash(threads: u32) !u64 {
     defer w.deinit();
     // Box2D really uses the workers the ECS has.
     try std.testing.expectEqual(if (threads == 0) 1 else threads + 1, phys(&w).box2d_workers);
-    _ = spawnStatic(&w, 0, 400, 300, 10, .world);
-    _ = spawnStatic(&w, -300, 250, 10, 160, .world);
-    _ = spawnStatic(&w, 300, 250, 10, 160, .world);
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 400, .hx = 300, .hy = 10, .layer = .world });
+    _ = spawnStatic(.{ .w = &w, .x = -300, .y = 250, .hx = 10, .hy = 160, .layer = .world });
+    _ = spawnStatic(.{ .w = &w, .x = 300, .y = 250, .hx = 10, .hy = 160, .layer = .world });
     var seed: u32 = 12345;
     for (0..300) |i| {
         seed = seed *% 1664525 +% 1013904223;
@@ -800,9 +800,9 @@ test "ecs: physics the same scene gives bit-identical bodies with 0 and many wor
 fn crowdHash(threads: u32) !u64 {
     var w = try newWorld(threads, matrix(false));
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 100, 600, 10, .world);
-    _ = spawnStatic(&w, -300, 40, 10, 100, .world);
-    _ = spawnStatic(&w, 300, 40, 10, 100, .world);
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 600, .hy = 10, .layer = .world });
+    _ = spawnStatic(.{ .w = &w, .x = -300, .y = 40, .hx = 10, .hy = 100, .layer = .world });
+    _ = spawnStatic(.{ .w = &w, .x = 300, .y = 40, .hx = 10, .hy = 100, .layer = .world });
     var heroes: [64]Entity = undefined;
     for (&heroes, 0..) |*h, i| {
         const x: f32 = -250 + @as(f32, @floatFromInt(i)) * 8;

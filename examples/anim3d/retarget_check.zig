@@ -4,8 +4,8 @@
 //! (hands, feet, head) projected to pixels, relative to the hips and to the height of each figure, agree within a bound,
 //! the pixels around them are covered by the figure, and the two silhouettes have the same proportions.
 //! `--retarget-mutation=own` lets the second character play its own idle clip: the check must fail.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const game_mod = @import("game.zig");
 

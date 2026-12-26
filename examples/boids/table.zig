@@ -1,17 +1,17 @@
 //! Prints the bench reports (profiler JSON written by `--bench=`) as one table.
 //!
 //!   boids --table zig-out/bench/boids_10000_w0.json ...
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 fn after(json: []const u8, key: []const u8, field: []const u8) ?f64 {
     var buf: [96]u8 = undefined;
-    const needle = std.fmt.bufPrint(&buf, "\"{s}\": {{", .{key}) catch return null;
-    const at = std.mem.indexOf(u8, json, needle) orelse return null;
+    const needle = std.mem.print(&buf, "\"{s}\": {{", .{key}) catch return null;
+    const at = std.mem.find(u8, json, needle) orelse return null;
     const rest = json[at + needle.len ..];
     var fbuf: [32]u8 = undefined;
-    const fneedle = std.fmt.bufPrint(&fbuf, "\"{s}\":", .{field}) catch return null;
-    const f = std.mem.indexOf(u8, rest, fneedle) orelse return null;
+    const fneedle = std.mem.print(&fbuf, "\"{s}\":", .{field}) catch return null;
+    const f = std.mem.find(u8, rest, fneedle) orelse return null;
     const num = rest[f + fneedle.len ..];
     var end: usize = 0;
     while (end < num.len and (std.ascii.isDigit(num[end]) or num[end] == '.' or num[end] == '-')) end += 1;

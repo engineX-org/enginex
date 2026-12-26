@@ -1,7 +1,7 @@
-const std = @import("std");
-const profile = @import("../profile.zig");
 const debug = @import("../debug.zig");
+const profile = @import("../profile.zig");
 const state = @import("state.zig");
+const std = @import("std");
 
 const attach = if (profile.has3d) @import("../render3d/attach.zig") else struct {};
 

@@ -1,6 +1,6 @@
 //! Rendered check of vertices with 8 joint influences: `checks3d --check=influence8 [--run=four]`, needs a window and a GPU.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -206,15 +206,15 @@ pub const Check = struct {
         return Vec3.v(acc.x / sum + x_off, acc.y / sum, acc.z / sum);
     }
 
-    fn ringCentre(self: *const Check, mesh: *const render3d.model.Mesh, pal: *const [joints]Rows, ring: usize, use: Use, i: usize) Vec3 {
+    fn ringCentre(self: *const Check, o: struct { mesh: *const render3d.model.Mesh, pal: *const [joints]Rows, ring: usize, use: Use, i: usize }) Vec3 {
         _ = self;
-        const a = vertex(mesh, pal, 2 * ring, use, xs[i]);
-        const b = vertex(mesh, pal, 2 * ring + 1, use, xs[i]);
+        const a = vertex(o.mesh, o.pal, 2 * o.ring, o.use, xs[o.i]);
+        const b = vertex(o.mesh, o.pal, 2 * o.ring + 1, o.use, xs[o.i]);
         return a.add(b).scale(0.5);
     }
 
-    fn place(self: *const Check, mesh: *const render3d.model.Mesh, pal: *const [joints]Rows, i: usize, use: Use, img: gfx.Rgba, out: []Px) void {
-        for (0..self.rings) |r| out[r] = project(self.vp, img, self.ringCentre(mesh, pal, r, use, i));
+    fn place(self: *const Check, o: struct { mesh: *const render3d.model.Mesh, pal: *const [joints]Rows, i: usize, use: Use, img: gfx.Rgba, out: []Px }) void {
+        for (0..self.rings) |r| o.out[r] = project(self.vp, o.img, self.ringCentre(.{ .mesh = o.mesh, .pal = o.pal, .ring = r, .use = o.use, .i = o.i }));
     }
 
     fn readAll(self: *Check, paths: []const [:0]const u8, out: []gfx.Rgba) bool {
@@ -250,15 +250,15 @@ pub const Check = struct {
         const n = self.rings;
 
         for (0..n_ent) |i| {
-            self.place(mesh, &self.rest_pal, i, .all8, bg, &rest_px);
+            self.place(.{ .mesh = mesh, .pal = &self.rest_pal, .i = i, .use = .all8, .img = bg, .out = &rest_px });
             const hit = hits(imgs[1], bg, rest_px[0..n]);
             log.debug("checks3d: influence8 check rest: ribbon {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, n });
             if (hit < n * 98 / 100) self.fail("rest: ribbon {d}: only {d} of {d} ring centres are on the ribbon", .{ i + 1, hit, n });
         }
 
         for (0..n_ent) |i| {
-            self.place(mesh, &self.pal[i], i, .all8, bg, &px8[i]);
-            self.place(mesh, &self.pal[i], i, .first4, bg, &px4[i]);
+            self.place(.{ .mesh = mesh, .pal = &self.pal[i], .i = i, .use = .all8, .img = bg, .out = &px8[i] });
+            self.place(.{ .mesh = mesh, .pal = &self.pal[i], .i = i, .use = .first4, .img = bg, .out = &px4[i] });
             const hit = hits(imgs[2], bg, px8[i][0..n]);
             log.debug("checks3d: influence8 check spread: ribbon {d}: {d} of {d} ring centres are where the 8 weights put them\n", .{ i + 1, hit, n });
             if (hit < n * 98 / 100) self.fail("spread: ribbon {d}: only {d} of {d} ring centres are where the 8 weights put them", .{ i + 1, hit, n });
@@ -279,7 +279,7 @@ pub const Check = struct {
             for (0..n_ent) |i| {
                 for (0..n) |r| {
                     if (r % 2 != 0) continue;
-                    const w = self.ringCentre(mesh, &self.pal[i], r, .all8, i);
+                    const w = self.ringCentre(.{ .mesh = mesh, .pal = &self.pal[i], .ring = r, .use = .all8, .i = i });
                     const t = (w.y - ground_y) / -self.light.y;
                     const g = Vec3.v(w.x + self.light.x * t, ground_y, w.z + self.light.z * t);
                     const p = project(self.vp, bg, g);
@@ -316,8 +316,8 @@ pub const Check = struct {
             var now: [max_rings]Px = undefined;
             var before: [max_rings]Px = undefined;
             for (0..n_ent) |i| {
-                self.place(mesh, &self.pal_move[i], i, .all8, bg, &now);
-                self.place(mesh, &self.pal_prev[i], i, .all8, bg, &before);
+                self.place(.{ .mesh = mesh, .pal = &self.pal_move[i], .i = i, .use = .all8, .img = bg, .out = &now });
+                self.place(.{ .mesh = mesh, .pal = &self.pal_prev[i], .i = i, .use = .all8, .img = bg, .out = &before });
                 for (0..n) |r| {
                     if (!inside(bg, now[r])) continue;
                     const o = (@as(usize, @intCast(now[r][1])) * imgs[5].w + @as(usize, @intCast(now[r][0]))) * 4;

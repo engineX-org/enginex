@@ -3,11 +3,11 @@
 //!
 //!     const p = try plan(a, &src_rig, src_map, &tgt_rig, tgt_map, .{});
 //!     const clip = try p.bake(a, &source_clip, duration);
-const std = @import("std");
-const hum = @import("humanoid.zig");
 const clip_mod = @import("clip.zig");
-const pose_mod = @import("pose.zig");
+const hum = @import("humanoid.zig");
 const kernel = @import("kernel.zig");
+const pose_mod = @import("pose.zig");
+const std = @import("std");
 
 pub const Role = hum.Role;
 pub const BoneMap = hum.BoneMap;
@@ -415,7 +415,7 @@ pub const Plan = struct {
             if (rot_keys[j].len > 0) try raw.append(s, .{ .joint = @intCast(j), .path = .rotation, .interp = .linear, .times = times, .values = rot_keys[j] });
             if (pos_keys[j].len > 0) try raw.append(s, .{ .joint = @intCast(j), .path = .translation, .interp = .linear, .times = times, .values = pos_keys[j] });
         }
-        return clip_mod.bake(a, tgt.rest_groups, nt, duration, raw.items, .{});
+        return clip_mod.bake(.{ .alloc = a, .rest = tgt.rest_groups, .joints = nt, .duration = duration, .raw = raw.items, .tol = .{} });
     }
 };
 
@@ -468,65 +468,65 @@ fn scale3(v: Vec, k: f64) Vec {
 
 /// Pairs the joints of two rigs by role and works out the swings. `src_map` indexes the joints of `src`,
 /// `tgt_map` those of `tgt`.
-pub fn plan(a: std.mem.Allocator, src: *const Rig, src_map: BoneMap, tgt: *const Rig, tgt_map: BoneMap, opts: Options) PlanError!Plan {
-    const nt = tgt.joints();
-    const src_of = try a.alloc(i16, nt);
+pub fn plan(o: struct { a: std.mem.Allocator, src: *const Rig, src_map: BoneMap, tgt: *const Rig, tgt_map: BoneMap, ratio: ?f32 = null, keep: []const Role = &.{} }) PlanError!Plan {
+    const nt = o.tgt.joints();
+    const src_of = try o.a.alloc(i16, nt);
     @memset(src_of, -1);
-    const role_of = try a.alloc(?Role, nt);
+    const role_of = try o.a.alloc(?Role, nt);
     @memset(role_of, null);
     var shared: u32 = 0;
     for (Role.all) |r| {
-        const tj = tgt_map.joint(r) orelse continue;
-        const sj = src_map.joint(r) orelse continue;
+        const tj = o.tgt_map.joint(r) orelse continue;
+        const sj = o.src_map.joint(r) orelse continue;
         src_of[tj] = @intCast(sj);
         role_of[tj] = r;
         shared += 1;
     }
-    if (src_map.joint(.hips) == null or tgt_map.joint(.hips) == null) return error.NoHips;
+    if (o.src_map.joint(.hips) == null or o.tgt_map.joint(.hips) == null) return error.NoHips;
     if (shared == 0) return error.NoSharedRoles;
 
-    const absolute = try a.alloc(bool, nt);
-    const keep = try a.alloc(bool, nt);
+    const absolute = try o.a.alloc(bool, nt);
+    const keep = try o.a.alloc(bool, nt);
     @memset(absolute, false);
     @memset(keep, false);
     for (0..nt) |j| {
         const r = role_of[j] orelse continue;
         absolute[j] = r == .root or r == .hips;
     }
-    for (opts.keep) |r| if (tgt_map.joint(r)) |j| {
+    for (o.keep) |r| if (o.tgt_map.joint(r)) |j| {
         if (src_of[j] >= 0 and !absolute[j]) keep[j] = true;
     };
 
-    const swing_q = try a.alloc(Quat, nt);
-    for (tgt.order) |j| {
+    const swing_q = try o.a.alloc(Quat, nt);
+    for (o.tgt.order) |j| {
         swing_q[j] = q_id;
         const r = role_of[j] orelse continue;
-        if (r == .hips) if (hipsFrame(src, src_map, tgt, tgt_map)) |q| {
+        if (r == .hips) if (hipsFrame(o.src, o.src_map, o.tgt, o.tgt_map)) |q| {
             swing_q[j] = q;
             continue;
         };
         var found = false;
         for (r.aims()) |part_name| {
             const ar = aimRole(r, part_name) orelse continue;
-            const tc = tgt_map.joint(ar) orelse continue;
-            const sc = src_map.joint(ar) orelse continue;
-            const dt = unit(sub3(transM(tgt.rest_world[tc]), transM(tgt.rest_world[j])));
-            const ds = unit(sub3(transM(src.rest_world[sc]), transM(src.rest_world[@intCast(src_of[j])])));
+            const tc = o.tgt_map.joint(ar) orelse continue;
+            const sc = o.src_map.joint(ar) orelse continue;
+            const dt = unit(sub3(transM(o.tgt.rest_world[tc]), transM(o.tgt.rest_world[j])));
+            const ds = unit(sub3(transM(o.src.rest_world[sc]), transM(o.src.rest_world[@intCast(src_of[j])])));
             if (len3(dt) < 0.5 or len3(ds) < 0.5) continue;
             swing_q[j] = swing(dt, ds);
             found = true;
             break;
         }
         if (!found) {
-            if (nearestMapped(tgt, src_of, j)) |pj| swing_q[j] = swing_q[pj];
+            if (nearestMapped(o.tgt, src_of, j)) |pj| swing_q[j] = swing_q[pj];
         }
     }
 
     var ratio: f64 = 1;
-    if (opts.ratio) |x| {
+    if (o.ratio) |x| {
         ratio = x;
-    } else if (src.hipsHeight(src_map)) |hs| {
-        if (tgt.hipsHeight(tgt_map)) |ht| ratio = ht / hs;
+    } else if (o.src.hipsHeight(o.src_map)) |hs| {
+        if (o.tgt.hipsHeight(o.tgt_map)) |ht| ratio = ht / hs;
     }
-    return .{ .src = src, .tgt = tgt, .src_of = src_of, .absolute = absolute, .keep = keep, .swing_q = swing_q, .ratio = ratio, .shared = shared };
+    return .{ .src = o.src, .tgt = o.tgt, .src_of = src_of, .absolute = absolute, .keep = keep, .swing_q = swing_q, .ratio = ratio, .shared = shared };
 }

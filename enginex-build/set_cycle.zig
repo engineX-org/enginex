@@ -1,6 +1,6 @@
 //! Declares a system order that contradicts itself. Exits with 7 and a message that names both systems and their sets.
-const std = @import("std");
 const enginex = @import("enginex");
+const std = @import("std");
 const ecs = enginex.ecs;
 
 pub const panic = std.debug.FullPanic(failed);
@@ -10,7 +10,9 @@ fn failed(msg: []const u8, _: ?usize) noreturn {
     std.process.exit(7);
 }
 
+// zlinter-disable-next-line no_empty_block - the check orders two systems that do nothing
 fn first(_: *ecs.World) void {}
+// zlinter-disable-next-line no_empty_block - the check orders two systems that do nothing
 fn second(_: *ecs.World) void {}
 
 pub fn main() !void {

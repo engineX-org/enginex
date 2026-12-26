@@ -1,8 +1,8 @@
 //! Prints what the action map sees from the connected gamepads, with no window.
 //!
 //!   zig build gamepad-probe     runs until Ctrl-C
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const input = e.input;
 const gamepad = e.gamepad;

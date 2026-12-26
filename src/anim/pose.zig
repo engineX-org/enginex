@@ -14,8 +14,9 @@
 //! A scratch pose lives in a `PoseArena` on the stack of the code that evaluates one entity; only the
 //! palette that comes out is kept, in the frame's palette buffer. The arithmetic runs in optimized float
 //! mode: it is deterministic on one machine and binary, and not bit-identical across CPUs.
-const std = @import("std");
 pub const kernel = @import("kernel.zig");
+
+const std = @import("std");
 
 pub const Group = kernel.Group;
 pub const Vec4 = kernel.Vec4;
@@ -66,10 +67,10 @@ pub const Pose = struct {
     /// The joints of `mask` get the difference between `add` and `rest` put on top of `base`, scaled by
     /// `w`; the others keep `base`. Rotations compose as `base * nlerp(identity, rest^-1 * add, w)`.
     /// `out` may be `base`.
-    pub fn addMasked(out: Pose, base: Pose, add: Pose, rest: Pose, w: f32, mask: *const JointMask) void {
-        for (out.groups, base.groups, add.groups, rest.groups, mask.groups[0..out.groups.len]) |*o, *x, *y, *r, m| {
+    pub fn addMasked(out: Pose, args: struct { base: Pose, add: Pose, rest: Pose, w: f32, mask: *const JointMask }) void {
+        for (out.groups, args.base.groups, args.add.groups, args.rest.groups, args.mask.groups[0..out.groups.len]) |*o, *x, *y, *r, m| {
             var t: Group = undefined;
-            addGroup(&t, x, y, r, w);
+            addGroup(&t, x, y, r, args.w);
             selectGroup(o, m, &t, x);
         }
     }
@@ -279,7 +280,7 @@ inline fn laneArr3(v: [3]Vec4, l: usize) [3]f32 {
 }
 
 /// The 3x4 matrix of translate * rotate * scale, rows of four, for one joint (`T = f32`) or four (`T = Vec4`).
-pub fn composeRows(comptime T: type, r: [4]T, t: [3]T, s: [3]T) [12]T {
+pub fn composeRows(T: type, r: [4]T, t: [3]T, s: [3]T) [12]T {
     @setFloatMode(.optimized);
     const one: T = if (T == f32) 1 else @splat(1);
     const two: T = if (T == f32) 2 else @splat(2);
@@ -300,7 +301,7 @@ pub fn composeRows(comptime T: type, r: [4]T, t: [3]T, s: [3]T) [12]T {
 }
 
 /// `a * b` for 3x4 affine matrices.
-pub fn mulRows(comptime T: type, a: [12]T, b: [12]T) [12]T {
+pub fn mulRows(T: type, a: [12]T, b: [12]T) [12]T {
     @setFloatMode(.optimized);
     var c: [12]T = undefined;
     inline for (0..3) |i| {

@@ -24,12 +24,12 @@
 //!
 //! `editorReload` must read the scene and prefab files again (the editor writes them): a game that
 //! keeps its `Prefabs` across a reload gets them refreshed by the editor first.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const m = @import("../math.zig");
 const context_mod = @import("context.zig");
+const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
+const m = @import("../math.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 
 pub const SceneRefs = struct {
     prefabs: *scene.Prefabs,
@@ -139,7 +139,7 @@ pub const Host = struct {
     overlay: ?*const fn (ctx: *anyopaque, world: *ecs.World) void = null,
 
     /// Wires the methods of `G` (see the top of this file) to a host.
-    pub fn from(comptime G: type, game: *G) Host {
+    pub fn from(G: type, game: *G) Host {
         const T = struct {
             fn cast(ctx: *anyopaque) *G {
                 return @ptrCast(@alignCast(ctx));

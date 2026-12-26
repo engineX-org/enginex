@@ -13,11 +13,11 @@
 //! worker threads.
 const ecs = @import("../ecs/ecs.zig");
 
+pub const agent = @import("agent.zig");
+pub const draw = @import("draw.zig");
 pub const geometry = @import("geometry.zig");
 pub const mesh = @import("mesh.zig");
 pub const world = @import("world.zig");
-pub const agent = @import("agent.zig");
-pub const draw = @import("draw.zig");
 
 pub const Geometry = geometry.Geometry;
 pub const collectStatic = geometry.collectStatic;

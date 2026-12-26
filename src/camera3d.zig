@@ -21,13 +21,13 @@
 //! wants to be. The engine does not know the physics world, so it calls a plain function you give
 //! the brain (`CameraBrain3D.collision`), which the physics step implements with a ray or sphere
 //! cast. It returns how far along the segment the way is free (0..1), or null when it is clear.
-const std = @import("std");
+const comps2d = @import("camera2d/components.zig");
+const ecs = @import("ecs/ecs.zig");
+const input = @import("input.zig");
 const m = @import("math.zig");
 const m3 = @import("math3d.zig");
-const ecs = @import("ecs/ecs.zig");
+const std = @import("std");
 const tr = @import("transform.zig");
-const input = @import("input.zig");
-const comps2d = @import("camera2d/components.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -292,7 +292,7 @@ pub const View3D = struct {
     }
 
     pub fn projection(v: View3D, aspect: f32) Mat4 {
-        if (v.ortho) return Mat4.orthographic(-v.ortho_half_h * aspect, v.ortho_half_h * aspect, -v.ortho_half_h, v.ortho_half_h, v.near, v.far);
+        if (v.ortho) return Mat4.orthographic(.{ .l = -v.ortho_half_h * aspect, .r_ = v.ortho_half_h * aspect, .b = -v.ortho_half_h, .t = v.ortho_half_h, .near = v.near, .far = v.far });
         return Mat4.perspective(v.fov, aspect, v.near, v.far);
     }
 
@@ -419,7 +419,7 @@ fn run(w: *ecs.World, dt: f32, snapping: bool) void {
                 cam.rt.was_enabled = true;
                 cam.rt.enabled_tick = b.tick;
             }
-            if (w.get(ThirdPersonOrbit, e)) |o| stepOrbit(w, b, o, xf, dt, snapping);
+            if (w.get(ThirdPersonOrbit, e)) |o| stepOrbit(.{ .w = w, .b = b, .o = o, .xf = xf, .dt = dt, .snapping = snapping });
             if (w.get(FirstPerson, e)) |f| stepFirstPerson(w, f, xf);
             // A camera under a parent still reports its world transform.
             const g = tr.computeWorld3D(w, e) orelse tr.GlobalTransform3D.of(xf.*);
@@ -447,35 +447,35 @@ fn targetPoint(w: *ecs.World, target: Entity, offset: Vec3) ?Vec3 {
     return g.pos.add(offset);
 }
 
-fn stepOrbit(w: *ecs.World, b: *CameraBrain3D, o: *ThirdPersonOrbit, xf: *tr.Transform3D, dt: f32, snapping: bool) void {
-    if (targetPoint(w, o.target, o.pivot_offset)) |want| {
-        if (!o.rt.have_pivot or snapping) {
-            o.rt.pivot = want;
-            o.rt.have_pivot = true;
-            o.rt.eff_distance = o.distance;
+fn stepOrbit(args: struct { w: *ecs.World, b: *CameraBrain3D, o: *ThirdPersonOrbit, xf: *tr.Transform3D, dt: f32, snapping: bool }) void {
+    if (targetPoint(args.w, args.o.target, args.o.pivot_offset)) |want| {
+        if (!args.o.rt.have_pivot or args.snapping) {
+            args.o.rt.pivot = want;
+            args.o.rt.have_pivot = true;
+            args.o.rt.eff_distance = args.o.distance;
         } else {
-            o.rt.pivot = o.rt.pivot.lerp(want, dampFactor(o.damping, dt, snapping));
+            args.o.rt.pivot = args.o.rt.pivot.lerp(want, dampFactor(args.o.damping, args.dt, args.snapping));
         }
     }
-    if (!o.rt.have_pivot) return;
-    const rot = o.rotation();
-    const back = rot.rotate(Vec3.v(o.shoulder, 0, 1));
-    var dist = o.distance;
-    if (b.collision) |hook| {
-        const want_pos = o.rt.pivot.add(rot.rotate(Vec3.v(o.shoulder, 0, dist)));
-        if (hook.cast(hook.ctx, o.rt.pivot, want_pos, o.collision_radius)) |f| {
+    if (!args.o.rt.have_pivot) return;
+    const rot = args.o.rotation();
+    const back = rot.rotate(Vec3.v(args.o.shoulder, 0, 1));
+    var dist = args.o.distance;
+    if (args.b.collision) |hook| {
+        const want_pos = args.o.rt.pivot.add(rot.rotate(Vec3.v(args.o.shoulder, 0, dist)));
+        if (hook.cast(hook.ctx, args.o.rt.pivot, want_pos, args.o.collision_radius)) |f| {
             dist = std.math.clamp(dist * f, 0.05, dist);
         }
     }
     // Pull in at once, ease back out.
-    if (snapping or dist < o.rt.eff_distance) {
-        o.rt.eff_distance = dist;
+    if (args.snapping or dist < args.o.rt.eff_distance) {
+        args.o.rt.eff_distance = dist;
     } else {
-        o.rt.eff_distance = @min(dist, o.rt.eff_distance + o.recover_speed * dt);
+        args.o.rt.eff_distance = @min(dist, args.o.rt.eff_distance + args.o.recover_speed * args.dt);
     }
     _ = back;
-    xf.pos = o.rt.pivot.add(rot.rotate(Vec3.v(o.shoulder, 0, o.rt.eff_distance)));
-    xf.rot = rot;
+    args.xf.pos = args.o.rt.pivot.add(rot.rotate(Vec3.v(args.o.shoulder, 0, args.o.rt.eff_distance)));
+    args.xf.rot = rot;
 }
 
 fn stepFirstPerson(w: *ecs.World, f: *FirstPerson, xf: *tr.Transform3D) void {

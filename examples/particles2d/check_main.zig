@@ -1,11 +1,11 @@
 //! The rendered check and the fill bench of particles2d. `zig build test-particles2d` runs `--check` and
 //! `--check --repeat`; `zig build particles2d-check -- --bench=out.json --amount=100000` runs the bench. The game is
 //! `main.zig`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
+const Scenes = @import("Scenes.zig");
 
 const Game = struct {
     pub const Flags = struct {

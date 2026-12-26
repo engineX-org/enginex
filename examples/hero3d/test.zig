@@ -1,9 +1,9 @@
-const std = @import("std");
+const autopilot = @import("autopilot.zig");
 const e = @import("enginex");
 const game = @import("game.zig");
-const autopilot = @import("autopilot.zig");
 const ids_check = @import("ids_check.zig");
 const nav_check = @import("nav_check.zig");
+const std = @import("std");
 const test_env = @import("test_env.zig");
 
 const c3 = e.camera3d;
@@ -33,11 +33,11 @@ test "autopilot: the same seed and every worker count give one trace" {
     defer guard.leave();
     for ([_]struct { seed: u32, ticks: u32 }{ .{ .seed = 1, .ticks = 1500 }, .{ .seed = 7, .ticks = 900 } }) |c| {
         const gpa = e.fileio.alloc;
-        const first = try autopilot.run(gpa, c.seed, c.ticks, 0, null, null);
+        const first = try autopilot.run(.{ .gpa = gpa, .seed = c.seed, .ticks = c.ticks, .workers = 0, .scene_text = null, .tick_log = null });
         defer gpa.free(first.trace);
         try std.testing.expect(first.crystals >= 3);
         for ([_]?u32{ 0, null }) |workers| {
-            const again = try autopilot.run(gpa, c.seed, c.ticks, workers, null, null);
+            const again = try autopilot.run(.{ .gpa = gpa, .seed = c.seed, .ticks = c.ticks, .workers = workers, .scene_text = null, .tick_log = null });
             defer gpa.free(again.trace);
             try std.testing.expectEqual(first.hash, again.hash);
             try std.testing.expectEqual(first.state, again.state);
@@ -118,7 +118,7 @@ test "hero3d: the wolf and the props are what the art folder promises" {
     }
     for ([_][]const u8{ "arch", "boulder_moss", "crystal_cluster", "lantern_shrine", "pillar_broken", "root_tree", "training_dummy" }) |prop| {
         var nb: [64]u8 = undefined;
-        const name = try std.fmt.bufPrint(&nb, "props/{s}.glb", .{prop});
+        const name = try std.mem.print(&nb, "props/{s}.glb", .{prop});
         var md = try Model.load(gpa, name, .{});
         defer md.deinit();
         const mt = md.materials[md.meshes[0].primitives[0].material];

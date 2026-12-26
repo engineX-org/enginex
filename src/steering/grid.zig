@@ -20,18 +20,18 @@ const std = @import("std");
 
 pub const Range = struct { lo: u32, hi: u32 };
 
-pub fn Grid(comptime D: u2, comptime T: type) type {
-    if (D < 2) @compileError("steering.Grid: D is 2 or 3");
+pub fn Grid(comptime dim_count: u2, T: type) type {
+    if (dim_count < 2) @compileError("steering.Grid: D is 2 or 3");
     return struct {
         const Self = @This();
-        pub const dims = D;
-        pub const Point = [D]f32;
-        pub const rows = if (D == 2) 3 else 9;
+        pub const dims = dim_count;
+        pub const Point = [dims]f32;
+        pub const rows = if (dims == 2) 3 else 9;
 
         origin: Point = @splat(0),
         cell: f32 = 1,
         inv: f32 = 1,
-        size: [D]u32 = @splat(1),
+        size: [dims]u32 = @splat(1),
         start: []u32 = &.{},
         cursor: []u32 = &.{},
         items: []T = &.{},
@@ -87,7 +87,7 @@ pub fn Grid(comptime D: u2, comptime T: type) type {
             const cap: f32 = @floatFromInt(g.cap_cells);
             while (true) {
                 var cells: f32 = 1;
-                inline for (0..D) |a| {
+                inline for (0..dims) |a| {
                     const extent = @max(hi[a] - lo[a], 0);
                     const n = @min(@max(@ceil(extent / edge), 1), cap + 1);
                     g.size[a] = @intFromFloat(n);
@@ -100,7 +100,7 @@ pub fn Grid(comptime D: u2, comptime T: type) type {
             g.cell = edge;
             g.inv = 1.0 / edge;
             var total: usize = 1;
-            inline for (0..D) |a| total *= g.size[a];
+            inline for (0..dims) |a| total *= g.size[a];
             g.start.len = total + 1;
             g.cursor.len = total;
             g.n = 0;
@@ -112,7 +112,7 @@ pub fn Grid(comptime D: u2, comptime T: type) type {
         }
 
         inline fn cellOf(g: *const Self, p: Point) usize {
-            if (D == 2) return @as(usize, g.cellAt(1, p[1])) * g.size[0] + g.cellAt(0, p[0]);
+            if (dims == 2) return @as(usize, g.cellAt(1, p[1])) * g.size[0] + g.cellAt(0, p[0]);
             return (@as(usize, g.cellAt(2, p[2])) * g.size[1] + g.cellAt(1, p[1])) * g.size[0] + g.cellAt(0, p[0]);
         }
 
@@ -169,7 +169,7 @@ pub fn Grid(comptime D: u2, comptime T: type) type {
             const x1 = @min(cx + 1, g.size[0] - 1);
             var out: [rows]Range = undefined;
             const cy = g.cellAt(1, p[1]);
-            if (D == 2) {
+            if (dims == 2) {
                 inline for (0..3) |i| {
                     const row: i64 = @as(i64, cy) + @as(i64, i) - 1;
                     out[i] = g.rowRange(row, 0, x0, x1);
@@ -206,7 +206,7 @@ pub fn Grid(comptime D: u2, comptime T: type) type {
                 if (here == 0) continue;
                 var p: Point = undefined;
                 var rest = c;
-                inline for (0..D) |a| {
+                inline for (0..dims) |a| {
                     const i = rest % g.size[a];
                     rest /= g.size[a];
                     p[a] = g.origin[a] + (@as(f32, @floatFromInt(i)) + 0.5) * g.cell;
@@ -222,21 +222,22 @@ pub fn Grid(comptime D: u2, comptime T: type) type {
 
 const Item = struct { p: [3]f32, id: u32 };
 
-fn expectNeighbours(comptime D: u2, alloc: std.mem.Allocator, seed: u64, lo: [D]f32, hi: [D]f32, n: usize, cell: f32, max_cells: usize) !void {
+// zlinter-disable-next-line max_positional_args - the comptime dimension types the other parameters, so it stays positional
+fn expectNeighbours(comptime dims: u2, alloc: std.mem.Allocator, seed: u64, lo: [dims]f32, hi: [dims]f32, n: usize, cell: f32, max_cells: usize) !void {
     var prng = std.Random.DefaultPrng.init(seed);
     const rnd = prng.random();
-    const pts = try alloc.alloc([D]f32, n);
+    const pts = try alloc.alloc([dims]f32, n);
     defer alloc.free(pts);
     const items = try alloc.alloc(Item, n);
     defer alloc.free(items);
     for (pts, items, 0..) |*p, *it, i| {
         it.* = .{ .p = @splat(0), .id = @intCast(i) };
-        inline for (0..D) |a| {
+        inline for (0..dims) |a| {
             p[a] = lo[a] + rnd.float(f32) * (hi[a] - lo[a]);
             it.p[a] = p[a];
         }
     }
-    var g: Grid(D, Item) = .{};
+    var g: Grid(dims, Item) = .{};
     defer g.deinit(alloc);
     try g.configure(alloc, max_cells, n);
     g.fit(lo, hi, cell);
@@ -245,8 +246,8 @@ fn expectNeighbours(comptime D: u2, alloc: std.mem.Allocator, seed: u64, lo: [D]
     try std.testing.expectEqual(@as(u32, @intCast(n)), g.n);
 
     for (0..150) |_| {
-        var q: [D]f32 = undefined;
-        inline for (0..D) |a| q[a] = switch (rnd.uintLessThan(u8, 4)) {
+        var q: [dims]f32 = undefined;
+        inline for (0..dims) |a| q[a] = switch (rnd.uintLessThan(u8, 4)) {
             0 => lo[a],
             1 => hi[a],
             else => lo[a] + rnd.float(f32) * (hi[a] - lo[a]),
@@ -255,14 +256,14 @@ fn expectNeighbours(comptime D: u2, alloc: std.mem.Allocator, seed: u64, lo: [D]
         for (g.ranges(q)) |r| {
             for (g.items[r.lo..r.hi]) |it| {
                 var d2: f32 = 0;
-                inline for (0..D) |a| d2 += (it.p[a] - q[a]) * (it.p[a] - q[a]);
+                inline for (0..dims) |a| d2 += (it.p[a] - q[a]) * (it.p[a] - q[a]);
                 if (d2 <= cell * cell) found += 1;
             }
         }
         var expect: usize = 0;
         for (pts) |p| {
             var d2: f32 = 0;
-            inline for (0..D) |a| d2 += (p[a] - q[a]) * (p[a] - q[a]);
+            inline for (0..dims) |a| d2 += (p[a] - q[a]) * (p[a] - q[a]);
             if (d2 <= cell * cell) expect += 1;
         }
         try std.testing.expectEqual(expect, found);

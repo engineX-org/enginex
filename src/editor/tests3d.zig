@@ -2,42 +2,42 @@
 //! trigger box) is opened in the document, and the real Scene view is drawn in a headless Dear ImGui
 //! context that is fed mouse and key events frame by frame: the tests click, drag the gizmo, fly the
 //! camera and check what the document and the world hold afterwards. Names start with "editor:".
-const std = @import("std");
-const log = @import("../log.zig");
-const stm = @import("sokol").time;
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const fileio = @import("../fileio.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const gfx = @import("../gfx.zig");
 const debug = @import("../debug.zig");
+const doc_mod = @import("doc.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fields_mod = @import("fields.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const host_mod = @import("host.zig");
+const ig = @import("ig.zig");
+const log = @import("../log.zig");
+const m3 = @import("../math3d.zig");
 const p3 = @import("../physics3d/physics3d.zig");
-const render3d_comps = @import("../render3d/components.zig");
-const render3d_render = @import("../render3d/render.zig");
 const render3d_assets = @import("../render3d/assets.zig");
 const render3d_attach = @import("../render3d/attach.zig");
-const host_mod = @import("host.zig");
-const fields_mod = @import("fields.zig");
-const doc_mod = @import("doc.zig");
+const render3d_comps = @import("../render3d/components.zig");
+const render3d_render = @import("../render3d/render.zig");
+const scene = @import("../scene/scene.zig");
 const state = @import("state.zig");
-const ig = @import("ig.zig");
+const std = @import("std");
+const stm = @import("sokol").time;
+const tr = @import("../transform.zig");
 const c = ig.c;
-const viewport = @import("viewport.zig");
-const view3d = @import("view3d.zig");
-const scene3 = @import("scene3.zig");
 const cam3 = @import("cam3.zig");
-const gizmo = @import("gizmo.zig");
-const panels = @import("panels.zig");
-const context_mod = @import("context.zig");
 const console_mod = @import("console.zig");
-const tabs = @import("tabs.zig");
-const inspector = @import("inspector.zig");
-const navigation = @import("navigation.zig");
+const context_mod = @import("context.zig");
+const gizmo = @import("gizmo.zig");
 const ik_overlay = @import("ik_overlay.zig");
-const steering = @import("../steering/steering.zig");
+const inspector = @import("inspector.zig");
 const nav3d = @import("../nav3d/nav3d.zig");
+const navigation = @import("navigation.zig");
+const panels = @import("panels.zig");
 const render3d_collider = @import("../render3d/collider.zig");
+const scene3 = @import("scene3.zig");
+const steering = @import("../steering/steering.zig");
+const tabs = @import("tabs.zig");
+const view3d = @import("view3d.zig");
+const viewport = @import("viewport.zig");
 
 const alloc = std.testing.allocator;
 const Vec3 = m3.Vec3;
@@ -340,7 +340,7 @@ const Harness = struct {
         if (!c.igIsAnyItemActive() and ed.drag == null and !ed.gz.active) ed.report("edit", ed.doc.closeEdit());
         tabs.applyRequests(ed);
         context_mod.attach3D(ed.doc.context);
-        ed.doc.list(&ed.items) catch {};
+        ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = scene3.is3d(ed);
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(1000, 700), 0);
@@ -371,7 +371,7 @@ const Harness = struct {
     }
 
     fn local(h: *Harness, sid_: u32) tr.Transform3D {
-        return h.ed.doc.getTransform3D(sid_) catch unreachable;
+        return h.ed.doc.getTransform3D(sid_) catch |err| @panic(@errorName(err));
     }
 
     fn world(h: *Harness, sid_: u32) tr.GlobalTransform3D {
@@ -446,6 +446,22 @@ const Harness = struct {
             if (gizmo.isOver()) return p;
         }
         return null;
+    }
+
+    fn notesOf(h: *Harness, T: type, scene_id: u32, buf: []u8, bad: *usize) []const u8 {
+        const w = h.ed.doc.world();
+        const entry = h.ed.doc.reg.indexOf(T).?;
+        var notes: scene.Notes = .{};
+        navigation.sync(h.ed);
+        fields_mod.notesOf(&h.ed.doc.reg.entries[entry], w, h.ed.doc.entity(scene_id).?, &notes);
+        var n: usize = 0;
+        bad.* = 0;
+        for (notes.all()) |*row| {
+            const line = std.mem.print(buf[n..], "{s}\n", .{row.message()}) catch break;
+            n += line.len;
+            if (!row.ok) bad.* += 1;
+        }
+        return buf[0..n];
     }
 };
 
@@ -660,8 +676,8 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
     try std.testing.expect(back.approx(rot, 1e-4) or back.approx(.{ .x = -rot.x, .y = -rot.y, .z = -rot.z, .w = -rot.w }, 1e-4));
     const text = try h.ed.doc.sceneBytes();
     defer alloc.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = .{") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".rot = ") == null);
+    try std.testing.expect(std.mem.find(u8, text, ".rot_deg = .{") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".rot = ") == null);
 }
 
 test "editor: a gizmo drag is refused while the game runs or the document is read only" {
@@ -699,7 +715,7 @@ test "editor: a moved object is saved and comes back from the file" {
     try h.ed.doc.save();
     // The file the editor wrote holds the change: a game built from it has the box there.
     var pb: [256]u8 = undefined;
-    const path = try std.fmt.bufPrintSentinel(&pb, "{s}/scenes/t3.scene", .{source_dir}, 0);
+    const path = try std.mem.printSentinel(&pb, "{s}/scenes/t3.scene", .{source_dir}, 0);
     const bytes = fileio.readFile(path) orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(bytes);
     var other = try alloc.create(Game3);
@@ -981,7 +997,7 @@ fn buildViews(h: *Harness) struct { game_camera: usize, game_context: usize, sce
 
 fn writeDisk(path: []const u8, bytes: []const u8) !void {
     var pb: [256]u8 = undefined;
-    const full = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ source_dir, path }, 0);
+    const full = try std.mem.printSentinel(&pb, "{s}/{s}", .{ source_dir, path }, 0);
     fileio.makeParentDirs(full);
     if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
 }
@@ -1013,7 +1029,7 @@ test "editor: a 3D file instanced by a scene shows that scene dimmed around it, 
     try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
     const before = try h.ed.doc.sceneBytes();
     defer alloc.free(before);
-    try std.testing.expect(std.mem.indexOf(u8, before, "floor") == null);
+    try std.testing.expect(std.mem.find(u8, before, "floor") == null);
 
     // The instance the tab stands for is left out and the rest is placed so the file's root (the
     // origin) is where the instance was: it sat at (6, 0, 2) turned a quarter about y.
@@ -1241,19 +1257,19 @@ test "editor: adding a component in the Inspector survives the game building a n
 
 fn readDisk(path: []const u8) ![]u8 {
     var pb: [256]u8 = undefined;
-    const full = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ source_dir, path }, 0);
+    const full = try std.mem.printSentinel(&pb, "{s}/{s}", .{ source_dir, path }, 0);
     return fileio.readFile(full) orelse error.TestUnexpectedResult;
 }
 
 fn expectHas(hay: []const u8, needle: []const u8) !void {
-    if (std.mem.indexOf(u8, hay, needle) == null) {
+    if (std.mem.find(u8, hay, needle) == null) {
         log.err("missing {s} in:\n{s}\n", .{ needle, hay });
         return error.TestExpectedContains;
     }
 }
 
 fn expectLacks(hay: []const u8, needle: []const u8) !void {
-    if (std.mem.indexOf(u8, hay, needle) != null) {
+    if (std.mem.find(u8, hay, needle) != null) {
         log.err("unexpected {s} in:\n{s}\n", .{ needle, hay });
         return error.TestExpectedLacks;
     }
@@ -1421,7 +1437,7 @@ test "editor: a prefab tab deletes and reparents nodes; a scene's override on an
     try expectHas(file, ".local = 4");
     try expectHas(file, ".range = 7");
     // The lamp's parent is the arm, local id 2.
-    const lamp_at = std.mem.indexOf(u8, file, ".local = 4").?;
+    const lamp_at = std.mem.find(u8, file, ".local = 4").?;
     try expectHas(file[lamp_at..], ".ChildOf = .{ .parent = 2 }");
     // The root and arm keep their ids and their components.
     try expectHas(file, ".local = 1");
@@ -1510,7 +1526,7 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     try std.testing.expectError(error.NotSavable, h.ed.doc.duplicateEntity(arm));
     try std.testing.expectError(error.NotSavable, h.ed.doc.reparent(h.sid("lamp"), arm, .world));
     try std.testing.expect(!h.ed.doc.dirty);
-    try std.testing.expect(std.mem.indexOf(u8, lastConsoleLine(), "nested prefab") != null);
+    try std.testing.expect(std.mem.find(u8, lastConsoleLine(), "nested prefab") != null);
 }
 
 test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and the file says so" {
@@ -1611,11 +1627,11 @@ test "editor: a failed reparent says so in the console and changes nothing" {
     defer alloc.free(before);
     // A parent without a transform: the entity stays where it is.
     h.ed.report("reparent", h.ed.doc.reparent(1, 2, .world));
-    try std.testing.expect(std.mem.indexOf(u8, lastConsoleLine(), "reparent") != null);
-    try std.testing.expect(std.mem.indexOf(u8, lastConsoleLine(), "Transform3D") != null);
+    try std.testing.expect(std.mem.find(u8, lastConsoleLine(), "reparent") != null);
+    try std.testing.expect(std.mem.find(u8, lastConsoleLine(), "Transform3D") != null);
     // Under its own child: a cycle.
     h.ed.report("reparent", h.ed.doc.reparent(1, 3, .world));
-    try std.testing.expect(std.mem.indexOf(u8, lastConsoleLine(), "under itself") != null);
+    try std.testing.expect(std.mem.find(u8, lastConsoleLine(), "under itself") != null);
     const after = try h.ed.doc.sceneBytes();
     defer alloc.free(after);
     try std.testing.expectEqualStrings(before, after);
@@ -1707,7 +1723,7 @@ test "editor: saving a 3D selection as a scene keeps the instance's place and st
 
 fn expectWarning(h: *Harness, needle: []const u8) !void {
     for (h.game.loaded.warnings) |wn| {
-        if (std.mem.indexOf(u8, wn, needle) != null) return;
+        if (std.mem.find(u8, wn, needle) != null) return;
     }
     log.err("no warning with {s}; warnings:\n", .{needle});
     for (h.game.loaded.warnings) |wn| log.err("  {s}\n", .{wn});
@@ -1873,23 +1889,7 @@ const nav_scene =
 const nav_assets = ".zig-cache/editor_test3d_nav";
 
 fn navNotes(h: *Harness, buf: []u8, bad: *usize) []const u8 {
-    return notesOf(h, nav3d.NavMesh3D, 6, buf, bad);
-}
-
-fn notesOf(h: *Harness, comptime T: type, sid: u32, buf: []u8, bad: *usize) []const u8 {
-    const w = h.ed.doc.world();
-    const entry = h.ed.doc.reg.indexOf(T).?;
-    var notes: scene.Notes = .{};
-    navigation.sync(h.ed);
-    fields_mod.notesOf(&h.ed.doc.reg.entries[entry], w, h.ed.doc.entity(sid).?, &notes);
-    var n: usize = 0;
-    bad.* = 0;
-    for (notes.all()) |*row| {
-        const line = std.fmt.bufPrint(buf[n..], "{s}\n", .{row.message()}) catch break;
-        n += line.len;
-        if (!row.ok) bad.* += 1;
-    }
-    return buf[0..n];
+    return (h).notesOf(nav3d.NavMesh3D, 6, buf, bad);
 }
 
 fn navFrame(h: *Harness) [2]usize {
@@ -1902,7 +1902,7 @@ fn navFrame(h: *Harness) [2]usize {
 test "editor: Bake navigation writes the mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall marks it stale" {
     if (!debug.compiled) return error.SkipZigTest;
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(nav_assets);
     defer fileio.setAssetRoot(old_root);
     var pb: [256]u8 = undefined;
@@ -1952,7 +1952,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expectEqual(want.polygons, mesh.polygonCount());
     var lb: [64]u8 = undefined;
     const notes = navNotes(h, &nb, &bad);
-    try expectHas(notes, try std.fmt.bufPrint(&lb, "{d} polygons, {d} bytes", .{ want.polygons, want.blob.len }));
+    try expectHas(notes, try std.mem.print(&lb, "{d} polygons, {d} bytes", .{ want.polygons, want.blob.len }));
     try expectHas(notes, "up to date");
     try std.testing.expectEqual(@as(usize, 0), bad);
 
@@ -1978,8 +1978,8 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
     doc.select(7);
     try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
-    try expectHas(notesOf(h, nav3d.NavAgent3D, 7, &nb, &bad), "no target set, so no path preview");
-    try std.testing.expectEqualStrings("", notesOf(h, nav3d.NavAgent3D, 4, &nb, &bad));
+    try expectHas((h).notesOf(nav3d.NavAgent3D, 7, &nb, &bad), "no target set, so no path preview");
+    try std.testing.expectEqualStrings("", (h).notesOf(nav3d.NavAgent3D, 4, &nb, &bad));
 
     var t = h.local(5);
     t.pos = Vec3.v(3, 3, 3);
@@ -2030,7 +2030,7 @@ test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game 
 
 test "editor: a .navmesh is a known file kind in the asset folder, listed for the picker and not opened for editing" {
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(nav_assets);
     defer fileio.setAssetRoot(old_root);
     fileio.makeParentDirs(nav_assets ++ "/sub/x");
@@ -2056,7 +2056,7 @@ test "editor: a .navmesh is a known file kind in the asset folder, listed for th
 
 test "editor: the stale note hashes the level once per change of the scene, not once per frame, and once for a whole Play" {
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot(nav_assets);
     defer fileio.setAssetRoot(old_root);
     var h = try Harness.initNav(nav_scene);
@@ -2138,7 +2138,7 @@ const Listed = struct {
 test "editor: pick a joint of the target's model, save and reload: the scene keeps the joint's name, the Scene view draws the joint and the Inspector says why a typo fails" {
     if (!debug.compiled) return error.SkipZigTest;
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("src/testdata/models");
     defer fileio.setAssetRoot(old_root);
     var h = try Harness.initDisk(attach_scene);
@@ -2159,7 +2159,7 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     var bad: usize = 0;
     doc.select(2);
     for (0..3) |_| h.frame();
-    try expectHas(notesOf(h, render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 1 of rig.glb");
+    try expectHas((h).notesOf(render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 1 of rig.glb");
     try std.testing.expectEqual(@as(usize, 0), bad);
     const drawn = sceneLines(h);
     try std.testing.expect(drawn.len > 4);
@@ -2173,7 +2173,7 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
 
     try doc.setField(2, "JointAttachment", "joint", @as([]const u8, "Bone2"));
     for (0..3) |_| h.frame();
-    try expectHas(notesOf(h, render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
+    try expectHas((h).notesOf(render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
     const moved = render3d_attach.jointWorld(w, doc.entity(2).?).?;
     try std.testing.expect(moved.pos.sub(jw.pos).length() > 1e-3);
 
@@ -2188,11 +2188,11 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     try std.testing.expectEqualStrings("Bone2", try again.ed.doc.getString(2, "JointAttachment", "joint"));
     again.ed.doc.select(2);
     for (0..3) |_| again.frame();
-    try expectHas(notesOf(again, render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
+    try expectHas((again).notesOf(render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
 
     doc.select(3);
     for (0..3) |_| h.frame();
-    const note = notesOf(h, render3d_comps.JointAttachment, 3, &nb, &bad);
+    const note = (h).notesOf(render3d_comps.JointAttachment, 3, &nb, &bad);
     try expectHas(note, "rig.glb has no joint 'Elbow'");
     try std.testing.expectEqual(@as(usize, 1), bad);
     try std.testing.expectEqual(@as(usize, 0), sceneLines(h).len);
@@ -2276,7 +2276,7 @@ const ClipNames = struct {
 test "editor: the Inspector lists the clips an entity can play with its libraries, and the libraries are a list of .glb files that a save keeps" {
     if (!debug.compiled) return error.SkipZigTest;
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("src/testdata/models");
     defer fileio.setAssetRoot(old_root);
     var h = try Harness.initDisk(library_scene);
@@ -2368,7 +2368,7 @@ fn startsAt(lines: []const debug.Line, p: Vec3, col: [4]u8) ?debug.Line {
 test "editor: the selected entity's IkRig shows each target, pole, chain, the look-at cone and the foot rays in the Scene view, dimmed at weight 0, and nothing when another entity is selected" {
     if (!debug.compiled) return error.SkipZigTest;
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("examples/anim3d/assets");
     defer fileio.setAssetRoot(old_root);
     var h = try Harness.create(ik_scene);
@@ -2451,7 +2451,7 @@ fn scrollInspectorTo(h: *Harness, comp: [:0]const u8) void {
 test "editor: the joints of an IkRig and of each constraint in its list are picked from the model's joints, a clip the model lacks is noted, and model files are picked by extension" {
     if (!debug.compiled) return error.SkipZigTest;
     var rb: [512]u8 = undefined;
-    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     fileio.setAssetRoot("examples/anim3d/assets");
     defer fileio.setAssetRoot(old_root);
     var h = try Harness.create(ik_scene);
@@ -2502,7 +2502,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
         const entry = doc.reg.indexOf(render3d_comps.Animator3D).?;
         const e = doc.entity(1).?;
         var notes: scene.Notes = .{};
-        fields_mod.pickNotes(doc.reg, doc.world(), e, &doc.reg.entries[entry], doc.world().componentBytes(e, doc.reg.ids[entry]).?, &notes);
+        fields_mod.pickNotes(.{ .reg = doc.reg, .w = doc.world(), .e = e, .en = &doc.reg.entries[entry], .bytes = doc.world().componentBytes(e, doc.reg.ids[entry]).?, .out = &notes });
         try std.testing.expectEqual(@as(usize, 1), notes.len);
         try std.testing.expectEqualStrings("clip: no clip 'Moonwalk'", notes.all()[0].message());
     }
@@ -2515,7 +2515,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
         const entry = doc.reg.indexOf(render3d_comps.Mesh3D).?;
         const e = doc.entity(1).?;
         var notes: scene.Notes = .{};
-        fields_mod.pickNotes(doc.reg, doc.world(), e, &doc.reg.entries[entry], doc.world().componentBytes(e, doc.reg.ids[entry]).?, &notes);
+        fields_mod.pickNotes(.{ .reg = doc.reg, .w = doc.world(), .e = e, .en = &doc.reg.entries[entry], .bytes = doc.world().componentBytes(e, doc.reg.ids[entry]).?, .out = &notes });
         try std.testing.expectEqualStrings("visibility_parent: gaze has no Mesh3D", notes.all()[0].message());
     }
 
@@ -2542,15 +2542,15 @@ test "editor: a rotation typed in the Inspector keeps its numbers, also at pitch
     {
         const text = try h.ed.doc.sceneBytes();
         defer alloc.free(text);
-        try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = .{ 90, 30, 40 }") != null);
-        try std.testing.expect(std.mem.indexOf(u8, text, ".rot = ") == null);
+        try std.testing.expect(std.mem.find(u8, text, ".rot_deg = .{ 90, 30, 40 }") != null);
+        try std.testing.expect(std.mem.find(u8, text, ".rot = ") == null);
     }
 
     try h.ed.doc.setField(a, "Transform3D", "rot_deg", Vec3.v(450, -270, 720));
     {
         const text = try h.ed.doc.sceneBytes();
         defer alloc.free(text);
-        try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = .{ 450, -270, 720 }") != null);
+        try std.testing.expect(std.mem.find(u8, text, ".rot_deg = .{ 450, -270, 720 }") != null);
     }
 
     var t = h.local(a);

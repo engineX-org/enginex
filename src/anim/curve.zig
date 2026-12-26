@@ -7,8 +7,8 @@
 //!
 //! All of it is plain f32 arithmetic and `enginex.math.det`, so the same keys give the same bits on every
 //! target.
-const std = @import("std");
 const ease_mod = @import("ease.zig");
+const std = @import("std");
 
 pub const Ease = ease_mod.Ease;
 
@@ -50,10 +50,10 @@ pub inline fn lerp(a: f32, b: f32, u: f32) f32 {
     return a + (b - a) * u;
 }
 
-pub fn hermite(p0: f32, m0: f32, p1: f32, m1: f32, dt: f32, u: f32) f32 {
-    const uu = u * u;
-    const uuu = uu * u;
-    return (2 * uuu - 3 * uu + 1) * p0 + (uuu - 2 * uu + u) * dt * m0 + (-2 * uuu + 3 * uu) * p1 + (uuu - uu) * dt * m1;
+pub fn hermite(o: struct { p0: f32, m0: f32, p1: f32, m1: f32, dt: f32, u: f32 }) f32 {
+    const uu = o.u * o.u;
+    const uuu = uu * o.u;
+    return (2 * uuu - 3 * uu + 1) * o.p0 + (uuu - 2 * uu + o.u) * o.dt * o.m0 + (-2 * uuu + 3 * uu) * o.p1 + (uuu - uu) * o.dt * o.m1;
 }
 
 /// The progress `y` of the Bezier `(x1, y1, x2, y2)` at position `x`. 0 and 1 map to themselves.

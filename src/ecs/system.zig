@@ -11,12 +11,12 @@
 //! it conflicts with (a write overlapping the other's read or write of the same component or
 //! resource). Levels run one after another, the systems of one level run in parallel. The levels
 //! only depend on the registered systems, so they are computed once when the set changes.
-const std = @import("std");
 const cfg = @import("config.zig");
-const reg = @import("registry.zig");
-const prof = @import("prof.zig");
 const cmds = @import("commands.zig");
+const prof = @import("prof.zig");
 const query_mod = @import("query.zig");
+const reg = @import("registry.zig");
+const std = @import("std");
 const World = @import("world.zig").World;
 
 const Mask = cfg.Mask;
@@ -49,7 +49,7 @@ pub const Set = enum {
     view,
 };
 pub const set_count = @typeInfo(Set).@"enum".field_names.len;
-pub const SetMask = std.bit_set.IntegerBitSet(set_count);
+pub const SetMask = std.bit_set.Integer(set_count);
 
 /// For every set the sets that must run before it in one phase, closed over chains (`a` before `b` before `c` also
 /// makes `a` before `c`).
@@ -79,7 +79,7 @@ pub const SetOrder = struct {
 };
 
 /// Read access to the singleton of type `T`.
-pub fn Res(comptime T: type) type {
+pub fn Res(T: type) type {
     return struct {
         pub const ecs_res = false;
         pub const Type = T;
@@ -91,7 +91,7 @@ pub fn Res(comptime T: type) type {
 }
 
 /// Write access to the singleton of type `T`.
-pub fn ResMut(comptime T: type) type {
+pub fn ResMut(T: type) type {
     return struct {
         pub const ecs_res = true;
         pub const Type = T;
@@ -102,22 +102,22 @@ pub fn ResMut(comptime T: type) type {
     };
 }
 
-fn isContainer(comptime T: type) bool {
+fn isContainer(T: type) bool {
     return switch (@typeInfo(T)) {
         .@"struct", .@"union", .@"enum", .@"opaque" => true,
         else => false,
     };
 }
 
-fn isQuery(comptime T: type) bool {
+fn isQuery(T: type) bool {
     return isContainer(T) and @hasDecl(T, "ecs_query");
 }
 
-fn isLookup(comptime T: type) bool {
+fn isLookup(T: type) bool {
     return isContainer(T) and @hasDecl(T, "ecs_lookup");
 }
 
-fn isRes(comptime T: type) bool {
+fn isRes(T: type) bool {
     return isContainer(T) and @hasDecl(T, "ecs_res");
 }
 

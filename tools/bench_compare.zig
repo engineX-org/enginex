@@ -18,7 +18,7 @@ const min_abs_ms = 0.01;
 
 fn out(comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    const s = std.mem.print(&buf, fmt, args) catch return;
     _ = write(1, s.ptr, s.len);
 }
 
@@ -86,7 +86,7 @@ fn validate(root: Value) !void {
     var zi = zones.object.iterator();
     while (zi.next()) |e| {
         var nb: [128]u8 = undefined;
-        const where = std.fmt.bufPrint(&nb, "zones.{s}", .{e.key_ptr.*}) catch "zones.?";
+        const where = std.mem.print(&nb, "zones.{s}", .{e.key_ptr.*}) catch "zones.?";
         try needNumbers(where, e.value_ptr.*, &.{ "avg_ms", "p50_ms", "p95_ms", "max_ms", "calls_per_frame" });
     }
     const counters = field(o, "counters") orelse return fail("counters is missing", .{});
@@ -94,7 +94,7 @@ fn validate(root: Value) !void {
     var ci = counters.object.iterator();
     while (ci.next()) |e| {
         var nb: [128]u8 = undefined;
-        const where = std.fmt.bufPrint(&nb, "counters.{s}", .{e.key_ptr.*}) catch "counters.?";
+        const where = std.mem.print(&nb, "counters.{s}", .{e.key_ptr.*}) catch "counters.?";
         try needNumbers(where, e.value_ptr.*, &.{ "avg", "max" });
     }
 }
@@ -117,19 +117,19 @@ fn pct(old: f64, new: f64) f64 {
     return (new - old) / old * 100.0;
 }
 
-fn row(name: []const u8, old: ?f64, new: ?f64, threshold: f64, check: bool, unit: []const u8) bool {
-    if (old == null or new == null) {
-        const only = if (old == null) "new only" else "old only";
-        out("{s:<28} {s:>12} {s:>12}   {s}\n", .{ name, "-", "-", only });
+fn row(args: struct { name: []const u8, old: ?f64, new: ?f64, threshold: f64, check: bool, unit: []const u8 }) bool {
+    if (args.old == null or args.new == null) {
+        const only = if (args.old == null) "new only" else "old only";
+        out("{s:<28} {s:>12} {s:>12}   {s}\n", .{ args.name, "-", "-", only });
         return false;
     }
-    const o = old.?;
-    const n = new.?;
+    const o = args.old.?;
+    const n = args.new.?;
     const p = pct(o, n);
-    const bad = check and p > threshold and (n - o) > min_abs_ms;
+    const bad = args.check and p > args.threshold and (n - o) > min_abs_ms;
     var pb: [24]u8 = undefined;
-    const ps = if (std.math.isFinite(p)) std.fmt.bufPrint(&pb, "{s}{d:.1}%", .{ if (p >= 0) "+" else "", p }) catch "?" else "new";
-    out("{s:<28} {d:>12.4} {d:>12.4} {s:>9} {s}{s}\n", .{ name, o, n, ps, unit, if (bad) "  REGRESSION" else "" });
+    const ps = if (std.math.isFinite(p)) std.mem.print(&pb, "{s}{d:.1}%", .{ if (p >= 0) "+" else "", p }) catch "?" else "new";
+    out("{s:<28} {d:>12.4} {d:>12.4} {s:>9} {s}{s}\n", .{ args.name, o, n, ps, args.unit, if (bad) "  REGRESSION" else "" });
     return bad;
 }
 
@@ -148,13 +148,13 @@ fn compare(a: Value, b: Value, threshold: f64) bool {
     out("{s:<28} {s:>12} {s:>12} {s:>9}\n", .{ "", "old", "new", "change" });
     const fa = num(a.object.get("frame_ms").?.object.get("p95").?);
     const fb = num(b.object.get("frame_ms").?.object.get("p95").?);
-    bad = row("frame p95", fa, fb, threshold, true, "ms") or bad;
+    bad = row(.{ .name = "frame p95", .old = fa, .new = fb, .threshold = threshold, .check = true, .unit = "ms" }) or bad;
     const fa2 = num(a.object.get("frame_ms").?.object.get("avg").?);
     const fb2 = num(b.object.get("frame_ms").?.object.get("avg").?);
-    _ = row("frame avg", fa2, fb2, threshold, false, "ms");
+    _ = row(.{ .name = "frame avg", .old = fa2, .new = fb2, .threshold = threshold, .check = false, .unit = "ms" });
     const ga = a.object.get("gpu_ms").?;
     const gb = b.object.get("gpu_ms").?;
-    if (ga == .object and gb == .object) _ = row("gpu avg", num(ga.object.get("avg").?), num(gb.object.get("avg").?), threshold, false, "ms");
+    if (ga == .object and gb == .object) _ = row(.{ .name = "gpu avg", .old = num(ga.object.get("avg").?), .new = num(gb.object.get("avg").?), .threshold = threshold, .check = false, .unit = "ms" });
     out("zones (avg ms per frame it ran)\n", .{});
     var seen = std.StringHashMap(void).init(std.heap.c_allocator);
     for ([_]Value{ a, b }) |side| {
@@ -162,7 +162,7 @@ fn compare(a: Value, b: Value, threshold: f64) bool {
         while (it.next()) |e| {
             const name = e.key_ptr.*;
             if ((seen.getOrPut(name) catch continue).found_existing) continue;
-            bad = row(name, zoneAvg(a, name), zoneAvg(b, name), threshold, true, "ms") or bad;
+            bad = row(.{ .name = name, .old = zoneAvg(a, name), .new = zoneAvg(b, name), .threshold = threshold, .check = true, .unit = "ms" }) or bad;
         }
     }
     out("counters (avg per frame)\n", .{});
@@ -170,7 +170,7 @@ fn compare(a: Value, b: Value, threshold: f64) bool {
         const ca = counterAvg(a, name);
         const cb = counterAvg(b, name);
         if (ca == null and cb == null) continue;
-        _ = row(name, ca, cb, threshold, false, "");
+        _ = row(.{ .name = name, .old = ca, .new = cb, .threshold = threshold, .check = false, .unit = "" });
     }
     if (bad) out("regression above {d:.1}% found\n", .{threshold}) else out("no regression above {d:.1}%\n", .{threshold});
     return bad;

@@ -12,8 +12,8 @@
 //! Every frame with culling on must equal the same frame with it off: in blocks of 16 x 16 pixels the average luma differs
 //! by no more than `bound` levels. The second run with culling off bounds what the renderer does on its own. Draw counts must
 //! drop where the wall hides props and must add up (drawn plus culled is what the run without culling draws).
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -223,7 +223,7 @@ pub const Check = struct {
 };
 
 fn shotName(buf: *[64]u8, run: usize, shot: usize) [:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "zig-out/occlusion_{d}_{d:0>3}.png", .{ run, shot }, 0) catch unreachable;
+    return std.mem.printSentinel(buf, "zig-out/occlusion_{d}_{d:0>3}.png", .{ run, shot }, 0) catch @panic("print buffer too small");
 }
 
 fn blockLuma(alloc: std.mem.Allocator, img: gfx.Rgba, grid: [2]usize) []f32 {

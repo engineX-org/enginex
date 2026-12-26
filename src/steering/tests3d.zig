@@ -1,12 +1,12 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
 const det = @import("../det.zig");
+const ecs = @import("../ecs/ecs.zig");
+const log = @import("../log.zig");
 const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
 const nav3d = @import("../nav3d/nav3d.zig");
 const p3 = @import("../physics3d/physics3d.zig");
+const std = @import("std");
 const steering = @import("steering.zig");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const alloc = std.testing.allocator;

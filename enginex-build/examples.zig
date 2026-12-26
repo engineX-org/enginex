@@ -1,6 +1,6 @@
 //! The examples of this repository and the helper that builds one of them.
-const std = @import("std");
 const game_build = @import("game.zig");
+const std = @import("std");
 const Profile = game_build.Profile;
 const Game = game_build.Game;
 
@@ -42,24 +42,29 @@ pub const examples = struct {
 
 /// One example through the same helper a user's game calls. The repository root is the working
 /// directory of every run, and the source folder of the example is its project folder.
-pub fn addExample(eng: *game_build.Enginex, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
+pub fn addExample(o: struct {
+    eng: *game_build.Enginex,
+    ex: Example,
+    target: std.Build.ResolvedTarget,
+    optimize: std.lang.Optimize,
     name: ?[]const u8 = null,
     profiler: ?bool = null,
     shipping: bool = false,
     main: []const u8 = "main.zig",
 }) Game {
-    const b = eng.b;
-    return eng.addGame(.{
-        .name = over.name orelse ex.name,
-        .root_source_file = b.path(b.fmt("{s}/{s}", .{ ex.root orelse b.fmt("examples/{s}", .{ex.dir}), over.main })),
-        .target = target,
-        .optimize = optimize,
+    const b = o.eng.b;
+    const ex = o.ex;
+    return o.eng.addGame(.{
+        .name = o.name orelse ex.name,
+        .root_source_file = b.path(b.fmt("{s}/{s}", .{ ex.root orelse b.fmt("examples/{s}", .{ex.dir}), o.main })),
+        .target = o.target,
+        .optimize = o.optimize,
         .profile = ex.profile,
         .assets = if (ex.assets) b.path(ex.assets_dir orelse b.fmt("examples/{s}/assets", .{ex.dir})) else null,
         .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
         .standard_steps = false,
-        .profiler = over.profiler,
-        .shipping = over.shipping,
+        .profiler = o.profiler,
+        .shipping = o.shipping,
         .sheets = ex.sheets,
         .smaa = ex.smaa,
     });
@@ -67,9 +72,13 @@ pub fn addExample(eng: *game_build.Enginex, ex: Example, target: std.Build.Resol
 
 /// The checks of an example: its `check_main.zig` next to its `main.zig`, built as `<name>-check` with the same
 /// engine options. The game's own executable has none of that code.
-pub fn addCheck(eng: *game_build.Enginex, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
+pub fn addCheck(o: struct {
+    eng: *game_build.Enginex,
+    ex: Example,
+    target: std.Build.ResolvedTarget,
+    optimize: std.lang.Optimize,
     name: ?[]const u8 = null,
     shipping: bool = false,
 }) Game {
-    return addExample(eng, ex, target, optimize, .{ .name = over.name orelse eng.b.fmt("{s}-check", .{ex.name}), .main = "check_main.zig", .shipping = over.shipping });
+    return addExample(.{ .eng = o.eng, .ex = o.ex, .target = o.target, .optimize = o.optimize, .name = o.name orelse o.eng.b.fmt("{s}-check", .{o.ex.name}), .main = "check_main.zig", .shipping = o.shipping });
 }

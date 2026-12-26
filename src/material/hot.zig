@@ -19,17 +19,17 @@
 //!
 //! shdc runs as a child process through `system()` and blocks the frame for the length of one
 //! compile (about 0.2 s for the engine's shaders).
-const std = @import("std");
-const verbosity = @import("../log.zig");
 const builtin = @import("builtin");
 const sokol = @import("sokol");
+const std = @import("std");
+const verbosity = @import("../log.zig");
 const sg = sokol.gfx;
 const build_options = @import("build_options");
 const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
 const paths = @import("../platform/paths.zig");
 const reflect = @import("reflect.zig");
 const shdc = @import("shdc.zig");
-const gfx = @import("../gfx.zig");
 
 const alloc = fileio.alloc;
 
@@ -92,14 +92,14 @@ pub const CompileError = error{ NoCompiler, CompilerFailed, InvalidShader, OutOf
 fn includedText(gpa: std.mem.Allocator, glsl_path: []const u8, src: []const u8) std.mem.Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    const dir = std.fs.path.dirname(glsl_path) orelse "";
+    const dir = std.Io.Dir.path.dirname(glsl_path) orelse "";
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
         if (!std.mem.startsWith(u8, line, "@include ")) continue;
         const name = std.mem.trim(u8, line["@include ".len..], " \t");
         var pb: [1024]u8 = undefined;
-        const path = std.fmt.bufPrintSentinel(&pb, "{s}{s}{s}", .{ dir, if (dir.len > 0) "/" else "", name }, 0) catch continue;
+        const path = std.mem.printSentinel(&pb, "{s}{s}{s}", .{ dir, if (dir.len > 0) "/" else "", name }, 0) catch continue;
         const text = fileio.readFile(path) orelse continue;
         defer fileio.alloc.free(text);
         try out.appendSlice(gpa, text);
@@ -138,12 +138,12 @@ pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []con
     var refl: reflect.File = undefined;
     reflect.parseWith(&refl, glsl_path, included, src, diag) catch return error.InvalidShader;
 
-    const base = std.fs.path.stem(glsl_path);
+    const base = std.Io.Dir.path.stem(glsl_path);
     var mb: [1100]u8 = undefined;
-    fileio.makeParentDirs(std.fmt.bufPrint(&mb, "{s}/x", .{out_dir}) catch return error.OutOfMemory);
+    fileio.makeParentDirs(std.mem.print(&mb, "{s}/x", .{out_dir}) catch return error.OutOfMemory);
     var cb: [2048]u8 = undefined;
-    const log_path = std.fmt.bufPrint(&cb, "{s}/{s}.log", .{ out_dir, base }) catch return error.OutOfMemory;
-    const cmd = try std.fmt.allocPrintSentinel(gpa, "{s}\"{s}\" -i \"{s}\" -o \"{s}/{s}\" -l {s} -f bare_yaml --errfmt=gcc --no-log-cmdline > \"{s}\" 2>&1{s}", .{
+    const log_path = std.mem.print(&cb, "{s}/{s}.log", .{ out_dir, base }) catch return error.OutOfMemory;
+    const cmd = try gpa.printSentinel("{s}\"{s}\" -i \"{s}\" -o \"{s}/{s}\" -l {s} -f bare_yaml --errfmt=gcc --no-log-cmdline > \"{s}\" 2>&1{s}", .{
         if (builtin.os.tag == .windows) "\"" else "",
         tool,
         glsl_path,
@@ -168,13 +168,13 @@ pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []con
     }
 
     var yb: [2048]u8 = undefined;
-    const yaml_path = std.fmt.bufPrintSentinel(&yb, "{s}/{s}_reflection.yaml", .{ out_dir, base }, 0) catch return error.OutOfMemory;
+    const yaml_path = std.mem.printSentinel(&yb, "{s}/{s}_reflection.yaml", .{ out_dir, base }, 0) catch return error.OutOfMemory;
     const yaml = fileio.readFile(yaml_path) orelse {
         diag.print("{s}: sokol-shdc wrote no reflection file at {s}\n", .{ glsl_path, yaml_path });
         return error.InvalidShader;
     };
     defer fileio.alloc.free(yaml);
-    shdc.build(gpa, &progs, glsl_path, &refl, yaml, diag) catch |e| switch (e) {
+    shdc.build(.{ .gpa = gpa, .out = &progs, .file = glsl_path, .refl = &refl, .rel = yaml, .load_opts = diag }) catch |e| switch (e) {
         error.InvalidShader => return error.InvalidShader,
         error.OutOfMemory => return error.OutOfMemory,
     };
@@ -211,7 +211,7 @@ fn scan() void {
         var it = dir.iterate();
         while (it.next(io) catch null) |entry| {
             if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".glsl")) continue;
-            const full = std.fmt.allocPrintSentinel(alloc, "{s}/{s}", .{ dpath, entry.name }, 0) catch continue;
+            const full = alloc.printSentinel("{s}/{s}", .{ dpath, entry.name }, 0) catch continue;
             var known = false;
             for (files.items) |f| if (std.mem.eql(u8, f.path, full)) {
                 known = true;
@@ -236,7 +236,7 @@ fn start() void {
     addDir(build_options.shader_dir);
     var pb: [512]u8 = undefined;
     const p = fileio.userPath(&pb, "shader_cache/x");
-    const dir = std.fs.path.dirname(p) orelse ".";
+    const dir = std.Io.Dir.path.dirname(p) orelse ".";
     @memcpy(out_dir_buf[0..dir.len], dir);
     out_dir_len = dir.len;
     scan();
@@ -245,7 +245,7 @@ fn start() void {
 pub fn reloadEngineFile(name: []const u8) bool {
     if (!started) start();
     var pb: [1024]u8 = undefined;
-    return reload(std.fmt.bufPrint(&pb, "{s}/{s}", .{ build_options.shader_dir, name }) catch return false);
+    return reload(std.mem.print(&pb, "{s}/{s}", .{ build_options.shader_dir, name }) catch return false);
 }
 
 /// Call once per frame from `gfx.beginFrame` with a millisecond clock. Compiles a watched file
@@ -291,7 +291,7 @@ pub fn reload(path: []const u8) bool {
         // The renderer keeps the programs it took; the rest is freed here.
         progs.clearRetainingCapacity();
         var buf: [256]u8 = undefined;
-        emit(true, std.fmt.bufPrint(&buf, "reloaded {s}", .{std.fs.path.basename(path)}) catch "reloaded");
+        emit(true, std.mem.print(&buf, "reloaded {s}", .{std.Io.Dir.path.basename(path)}) catch "reloaded");
         return true;
     }
     emit(false, std.mem.trim(u8, d2.message(), "\n"));
@@ -310,12 +310,12 @@ fn testBackend() sg.Backend {
 
 /// Paths of the fixtures and of a scratch folder (inside the build's cache folder).
 fn fixture(buf: []u8, name: []const u8) []const u8 {
-    const engine_dir = std.fs.path.dirname(build_options.shader_dir).?;
-    return std.fmt.bufPrint(buf, "{s}/material/testdata/{s}", .{ engine_dir, name }) catch unreachable;
+    const engine_dir = std.Io.Dir.path.dirname(build_options.shader_dir).?;
+    return std.mem.print(buf, "{s}/material/testdata/{s}", .{ engine_dir, name }) catch @panic("print buffer too small");
 }
 
 fn scratch(buf: []u8) []const u8 {
-    return std.fmt.bufPrint(buf, ".zig-cache/enginex_hot_test", .{}) catch unreachable;
+    return std.mem.print(buf, ".zig-cache/enginex_hot_test", .{}) catch @panic("print buffer too small");
 }
 
 test "hot: shdc compiles a shader into a runtime program that a material can use" {
@@ -343,7 +343,7 @@ test "hot: shdc compiles a shader into a runtime program that a material can use
     try std.testing.expectEqual(@as(u32, 16), p.desc.uniform_blocks[1].size);
     try std.testing.expectEqual(sg.ShaderStage.FRAGMENT, p.desc.uniform_blocks[1].stage);
     try std.testing.expectEqual(sg.ShaderStage.FRAGMENT, p.desc.views[0].texture.stage);
-    const blk = p.info.findBlock("fs_params").?;
+    const blk = p.info.blockNamed("fs_params").?;
     try std.testing.expectEqual(@as(u16, 12), blk.members[1].offset);
 
     // The editor reads the new program as a material parameter set.
@@ -364,7 +364,7 @@ test "hot: a broken shader fails with file and line and makes no program" {
     var ob: [600]u8 = undefined;
     var d = shdc.Diag{};
     try std.testing.expectError(error.CompilerFailed, compileFile(gpa, testBackend(), fixture(&pb, "broken.glsl"), scratch(&ob), &d));
-    std.testing.expect(std.mem.indexOf(u8, d.message(), "broken.glsl:7:") != null or std.mem.indexOf(u8, d.message(), "broken.glsl:6:") != null) catch |e| {
+    std.testing.expect(std.mem.find(u8, d.message(), "broken.glsl:7:") != null or std.mem.find(u8, d.message(), "broken.glsl:6:") != null) catch |e| {
         verbosity.err("message was: {s}\n", .{d.message()});
         return e;
     };

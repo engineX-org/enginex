@@ -44,21 +44,21 @@
 //!
 //! `attach.jointWorldLogic` and `anim.jointWorldLogic` stay the pose of the clip or graph without IK: they are the logic side, the same for
 //! 0 and N workers and every level of detail, and IK depends on the world (rays) and on the tick history (smoothing).
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const scene = @import("../scene/scene.zig");
-const pose_mod = @import("../anim/pose.zig");
-const ikm = @import("../anim/ik.zig");
-const p3 = @import("../physics3d/physics3d.zig");
 const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
-const attach = @import("attach.zig");
 const assets = @import("assets.zig");
-const model_mod = @import("model.zig");
+const attach = @import("attach.zig");
+const ecs = @import("../ecs/ecs.zig");
+const ikm = @import("../anim/ik.zig");
+const m3 = @import("../math3d.zig");
 const Mesh3D = @import("components.zig").Mesh3D;
+const model_mod = @import("model.zig");
+const p3 = @import("../physics3d/physics3d.zig");
+const pose_mod = @import("../anim/pose.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -191,6 +191,21 @@ pub const IkRig = struct {
             if (w.resource(p3.Physics3D) == null) out.add(false, "foot placement needs physics3d.install: without it no ray hits", .{});
         }
     }
+
+    fn keyOf(rig: *const IkRig, mr: *const Mesh3D, md: *const Model) u64 {
+        var h = std.hash.Wyhash.init(mr.rt.asset);
+        h.update(md.path);
+        h.update(rig.hips);
+        if (md.skin) |s| h.update(std.mem.asBytes(&@intFromPtr(s.joints.ptr)));
+        for (rig.constraints[0..@min(rig.constraints.len, max_constraints)]) |c| {
+            h.update(&.{@backingInt(c.kind)});
+            h.update(c.root);
+            h.update(c.mid);
+            h.update(c.tip);
+            for (c.joints) |j| h.update(j);
+        }
+        return h.final();
+    }
 };
 
 pub const State = enum(u8) { unresolved, ok, no_model, not_skinned };
@@ -273,28 +288,13 @@ fn namesOf(c: Constraint, buf: *[max_names][]const u8) [][]const u8 {
     return buf[0..n];
 }
 
-fn keyOf(rig: *const IkRig, mr: *const Mesh3D, md: *const Model) u64 {
-    var h = std.hash.Wyhash.init(mr.rt.asset);
-    h.update(md.path);
-    h.update(rig.hips);
-    if (md.skin) |s| h.update(std.mem.asBytes(&@intFromPtr(s.joints.ptr)));
-    for (rig.constraints[0..@min(rig.constraints.len, max_constraints)]) |c| {
-        h.update(&.{@backingInt(c.kind)});
-        h.update(c.root);
-        h.update(c.mid);
-        h.update(c.tip);
-        for (c.joints) |j| h.update(j);
-    }
-    return h.final();
-}
-
 fn resolve(rig: *IkRig, mr: *const Mesh3D, md: *const Model) bool {
     const rt = &rig.rt;
     const sk = if (md.skeleton) |*s| s else {
         rt.state = .not_skinned;
         return false;
     };
-    const key = keyOf(rig, mr, md);
+    const key = (rig).keyOf(mr, md);
     if (key == rt.key and rt.state == .ok) return true;
     rt.key = key;
     rt.stale = true;
@@ -395,7 +395,7 @@ fn rad(deg: f32) f32 {
 fn animatedPose(w: *ecs.World, e: Entity, an: *const Animator3D, md: *const Model, arena: *pose_mod.PoseArena) ?pose_mod.Pose {
     const sk = if (md.skeleton) |*s| s else return null;
     if (w.get(anim_graph.graph.AnimGraph, e)) |g| if (g.rt.binding) |b| if (g.rt.compiled) |c| {
-        return anim_graph.graph.evaluatePoseDetail(g, c, b, sk, 0, arena, .full);
+        return (g).evaluatePoseDetail(.{ .c = c, .b = b, .sk = sk, .dt = 0, .arena = arena, .detail = .full });
     };
     return anim.logicPose(an, md, arena);
 }
@@ -421,6 +421,56 @@ const Walk = struct {
             s.pose = animatedPose(s.w, s.e, s.an, s.md, &s.arena);
         }
         return s.pose;
+    }
+
+    fn footStep(s: *Walk, o: struct { c: Constraint, slot: *Slot, cw: f32, drop: *f32, drop_weight: *f32, feet: *u32, trivial: *bool }) ?ikm.Step {
+        const pose = s.animated() orelse return null;
+        const sk = s.sk;
+        const gt = s.gt;
+        const up_m = gt.rot.conjugate().rotate(Vec3.up).normalized();
+        const foot_j = o.slot.joints[2];
+        const foot_rows = sk.jointWorld(pose, foot_j);
+        const foot_m = ikm.positionOf(foot_rows);
+        const foot_w = toWorld(gt, foot_m);
+        const height = foot_m.dot(up_m);
+        var want_delta: f32 = 0;
+        var want_normal = Vec3.up;
+        if (groundHit(s.w, s.e, footRay(o.c, foot_w))) |hit| {
+            want_delta = groundDelta(gt, up_m, hit.point);
+            want_normal = hit.normal.normalized();
+        }
+        const tau = s.rig.ground_smooth;
+        if (!o.slot.has_ground or s.snap) {
+            o.slot.delta = want_delta;
+            o.slot.normal = arr3(want_normal);
+        } else {
+            o.slot.delta = follow(o.slot.delta, want_delta, s.dt, tau);
+            const nn = v3(.{ follow(o.slot.normal[0], want_normal.x, s.dt, tau), follow(o.slot.normal[1], want_normal.y, s.dt, tau), follow(o.slot.normal[2], want_normal.z, s.dt, tau) }).normalized();
+            o.slot.normal = arr3(if (nn.lengthSq() > 0.5) nn else Vec3.up);
+        }
+        o.slot.has_ground = true;
+        o.drop.* = @min(o.drop.*, o.slot.delta);
+        o.drop_weight.* += o.cw;
+        o.feet.* += 1;
+        const normal_m = gt.rot.conjugate().rotate(v3(o.slot.normal)).normalized();
+        const tilt_full = ikm.fromTo(up_m, normal_m);
+        const max_tilt = rad(o.c.max_tilt_deg);
+        const tilt_angle = ikm.angleOf(tilt_full);
+        const clearance = @max(height - o.slot.rest_height, 0);
+        const planted = std.math.clamp(1 - clearance / @max(o.c.plant_height, 1e-4), 0, 1);
+        var tilt = Quat.identity;
+        if (max_tilt > 0 and tilt_angle > 1e-4) {
+            const f = @min(1, max_tilt / tilt_angle) * planted;
+            tilt = Quat.identity.slerp(tilt_full, f);
+        }
+        o.trivial.* = @abs(o.slot.delta) < 1e-5 and ikm.angleOf(tilt) < 1e-4;
+        const target = foot_m.add(up_m.scale(o.slot.delta));
+        var step = ikm.Step.twoBone(o.slot.joints[0..3].*, target, null, o.c.soft, o.cw);
+        if (ikm.angleOf(tilt) > 1e-4) {
+            const world_rot = ikm.rotationOf(foot_rows);
+            step = step.withTip(.target, tilt.mul(world_rot).normalized());
+        }
+        return step;
     }
 };
 
@@ -458,7 +508,7 @@ pub fn gather(w: *ecs.World, dt: f32) void {
                 rig.rt.active = false;
                 continue;
             }
-            gatherOne(w, e, rig, &mrs[i], &ans[i], dt);
+            gatherOne(.{ .w = w, .e = e, .rig = rig, .mr = &mrs[i], .an = &ans[i], .dt = dt });
         }
     }
 }
@@ -471,7 +521,7 @@ pub fn gatherDrawn(w: *ecs.World, frame: u32) void {
         const ans = ch.slice(Animator3D);
         for (ch.entities(), 0..) |e, i| {
             if (!ans[i].lod.stale or ans[i].lod.drawn != frame) continue;
-            gatherOne(w, e, &rigs[i], &mrs[i], &ans[i], 0);
+            gatherOne(.{ .w = w, .e = e, .rig = &rigs[i], .mr = &mrs[i], .an = &ans[i], .dt = 0 });
         }
     }
 }
@@ -480,35 +530,35 @@ pub fn gatherEntity(w: *ecs.World, e: Entity) void {
     const rig = w.get(IkRig, e) orelse return;
     const mr = w.get(Mesh3D, e) orelse return;
     const an = w.get(Animator3D, e) orelse return;
-    gatherOne(w, e, rig, mr, an, 0);
+    gatherOne(.{ .w = w, .e = e, .rig = rig, .mr = mr, .an = an, .dt = 0 });
 }
 
-fn gatherOne(w: *ecs.World, e: Entity, rig: *IkRig, mr: *const Mesh3D, an: *const Animator3D, dt: f32) void {
-    const rt = &rig.rt;
+fn gatherOne(o: struct { w: *ecs.World, e: Entity, rig: *IkRig, mr: *const Mesh3D, an: *const Animator3D, dt: f32 }) void {
+    const rt = &o.rig.rt;
     rt.active = false;
     rt.plan.n = 0;
     rt.hips_drop = 0;
-    if (mr.rt.asset == assets.invalid) {
+    if (o.mr.rt.asset == assets.invalid) {
         rt.state = .no_model;
         return;
     }
-    const md = &assets.get(mr.rt.asset).model;
-    if (!resolve(rig, mr, md)) return;
-    const rw = std.math.clamp(rig.weight, 0, 1);
+    const md = &assets.get(o.mr.rt.asset).model;
+    if (!resolve(o.rig, o.mr, md)) return;
+    const rw = std.math.clamp(o.rig.weight, 0, 1);
     if (!(rw > 0)) {
         rt.stale = true;
         return;
     }
     var s: Walk = .{
-        .w = w,
-        .e = e,
-        .rig = rig,
-        .gt = globalOf(w, e) orelse GlobalTransform3D.of(.{}),
-        .dt = dt,
+        .w = o.w,
+        .e = o.e,
+        .rig = o.rig,
+        .gt = globalOf(o.w, o.e) orelse GlobalTransform3D.of(.{}),
+        .dt = o.dt,
         .snap = rt.stale,
         .sk = &md.skeleton.?,
         .md = md,
-        .an = an,
+        .an = o.an,
     };
     rt.stale = false;
     var steps: [max_constraints]?ikm.Step = @splat(null);
@@ -516,8 +566,8 @@ fn gatherOne(w: *ecs.World, e: Entity, rig: *IkRig, mr: *const Mesh3D, an: *cons
     var drop: f32 = 0;
     var drop_weight: f32 = 0;
     var feet: u32 = 0;
-    const n = @min(rig.constraints.len, max_constraints);
-    for (rig.constraints[0..n], 0..) |c, i| {
+    const n = @min(o.rig.constraints.len, max_constraints);
+    for (o.rig.constraints[0..n], 0..) |c, i| {
         const slot = &rt.slots[i];
         const cw = std.math.clamp(c.weight, 0, 1) * rw;
         if (!slot.ok or !(cw > 0)) {
@@ -527,7 +577,7 @@ fn gatherOne(w: *ecs.World, e: Entity, rig: *IkRig, mr: *const Mesh3D, an: *cons
             continue;
         }
         steps[i] = switch (c.kind) {
-            .foot => footStep(&s, c, slot, cw, &drop, &drop_weight, &feet, &trivial[i]),
+            .foot => s.footStep(.{ .c = c, .slot = slot, .cw = cw, .drop = &drop, .drop_weight = &drop_weight, .feet = &feet, .trivial = &trivial[i] }),
             .twist => ikm.Step.twist(slot.source, slot.joints[0..slot.n], v3(slot.axis), cw),
             else => aimStep(&s, c, slot, cw),
         };
@@ -535,7 +585,7 @@ fn gatherOne(w: *ecs.World, e: Entity, rig: *IkRig, mr: *const Mesh3D, an: *cons
     if (feet > 0 and rt.hips_ok) {
         const mean_w = drop_weight / @as(f32, @floatFromInt(feet));
         const up_m = s.gt.rot.conjugate().rotate(Vec3.up).normalized();
-        const h = std.math.clamp(drop, -@max(rig.max_drop, 0), 0);
+        const h = std.math.clamp(drop, -@max(o.rig.max_drop, 0), 0);
         if (h != 0) {
             rt.hips_drop = h * mean_w;
             rt.plan.add(ikm.Step.offset(rt.hips, up_m.scale(h), mean_w));
@@ -576,61 +626,11 @@ fn aimStep(s: *Walk, c: Constraint, slot: *Slot, cw: f32) ?ikm.Step {
             }
             break :blk st;
         },
-        else => unreachable,
+        .twist, .foot => unreachable,
     };
     if (c.match_rotation and !c.target.isNull()) if (globalOf(s.w, c.target)) |tg| {
         step = step.withTip(.target, s.gt.rot.conjugate().mul(tg.rot).normalized());
     };
-    return step;
-}
-
-fn footStep(s: *Walk, c: Constraint, slot: *Slot, cw: f32, drop: *f32, drop_weight: *f32, feet: *u32, trivial: *bool) ?ikm.Step {
-    const pose = s.animated() orelse return null;
-    const sk = s.sk;
-    const gt = s.gt;
-    const up_m = gt.rot.conjugate().rotate(Vec3.up).normalized();
-    const foot_j = slot.joints[2];
-    const foot_rows = sk.jointWorld(pose, foot_j);
-    const foot_m = ikm.positionOf(foot_rows);
-    const foot_w = toWorld(gt, foot_m);
-    const height = foot_m.dot(up_m);
-    var want_delta: f32 = 0;
-    var want_normal = Vec3.up;
-    if (groundHit(s.w, s.e, footRay(c, foot_w))) |hit| {
-        want_delta = groundDelta(gt, up_m, hit.point);
-        want_normal = hit.normal.normalized();
-    }
-    const tau = s.rig.ground_smooth;
-    if (!slot.has_ground or s.snap) {
-        slot.delta = want_delta;
-        slot.normal = arr3(want_normal);
-    } else {
-        slot.delta = follow(slot.delta, want_delta, s.dt, tau);
-        const nn = v3(.{ follow(slot.normal[0], want_normal.x, s.dt, tau), follow(slot.normal[1], want_normal.y, s.dt, tau), follow(slot.normal[2], want_normal.z, s.dt, tau) }).normalized();
-        slot.normal = arr3(if (nn.lengthSq() > 0.5) nn else Vec3.up);
-    }
-    slot.has_ground = true;
-    drop.* = @min(drop.*, slot.delta);
-    drop_weight.* += cw;
-    feet.* += 1;
-    const normal_m = gt.rot.conjugate().rotate(v3(slot.normal)).normalized();
-    const tilt_full = ikm.fromTo(up_m, normal_m);
-    const max_tilt = rad(c.max_tilt_deg);
-    const tilt_angle = ikm.angleOf(tilt_full);
-    const clearance = @max(height - slot.rest_height, 0);
-    const planted = std.math.clamp(1 - clearance / @max(c.plant_height, 1e-4), 0, 1);
-    var tilt = Quat.identity;
-    if (max_tilt > 0 and tilt_angle > 1e-4) {
-        const f = @min(1, max_tilt / tilt_angle) * planted;
-        tilt = Quat.identity.slerp(tilt_full, f);
-    }
-    trivial.* = @abs(slot.delta) < 1e-5 and ikm.angleOf(tilt) < 1e-4;
-    const target = foot_m.add(up_m.scale(slot.delta));
-    var step = ikm.Step.twoBone(slot.joints[0..3].*, target, null, c.soft, cw);
-    if (ikm.angleOf(tilt) > 1e-4) {
-        const world_rot = ikm.rotationOf(foot_rows);
-        step = step.withTip(.target, tilt.mul(world_rot).normalized());
-    }
     return step;
 }
 

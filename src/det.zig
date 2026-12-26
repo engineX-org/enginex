@@ -24,10 +24,10 @@
 const std = @import("std");
 
 pub const impl = struct {
-    pub const trig = @import("det/trig.zig");
     pub const explog = @import("det/explog.zig");
     pub const invtrig = @import("det/invtrig.zig");
     pub const powmod = @import("det/pow.zig");
+    pub const trig = @import("det/trig.zig");
 
     pub const sin32 = trig.sin32;
     pub const sin64 = trig.sin64;
@@ -37,8 +37,8 @@ pub const impl = struct {
     pub const tan64 = trig.tan64;
     pub const atan32 = invtrig.atan32;
     pub const atan64 = invtrig.atan64;
-    pub const atan2_32 = invtrig.atan2_32;
-    pub const atan2_64 = invtrig.atan2_64;
+    pub const atan2F32 = invtrig.atan2F32;
+    pub const atan2F64 = invtrig.atan2F64;
     pub const asin32 = invtrig.asin32;
     pub const asin64 = invtrig.asin64;
     pub const acos32 = invtrig.acos32;
@@ -55,7 +55,7 @@ pub const impl = struct {
     }
 };
 
-inline fn check(comptime T: type) void {
+inline fn check(T: type) void {
     if (T != f32 and T != f64) @compileError("enginex.math.det works on f32 and f64, not " ++ @typeName(T));
 }
 
@@ -86,7 +86,7 @@ pub inline fn sincos(x: anytype) struct { sin: @TypeOf(x), cos: @TypeOf(x) } {
 pub inline fn atan2(y: anytype, x: @TypeOf(y)) @TypeOf(y) {
     const T = @TypeOf(y);
     check(T);
-    return if (T == f32) impl.atan2_32(y, x) else impl.atan2_64(y, x);
+    return if (T == f32) impl.atan2F32(y, x) else impl.atan2F64(y, x);
 }
 
 pub inline fn atan(x: anytype) @TypeOf(x) {

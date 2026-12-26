@@ -1,11 +1,11 @@
-const std = @import("std");
+const draw = @import("draw.zig");
 const ecs = @import("../ecs/ecs.zig");
-const tr = @import("../transform.zig");
 const m = @import("../math.zig");
 const mesh = @import("mesh.zig");
-const world = @import("world.zig");
-const draw = @import("draw.zig");
 const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
+const world = @import("world.zig");
 
 const Vec2 = m.Vec2;
 const gpa = std.heap.c_allocator;

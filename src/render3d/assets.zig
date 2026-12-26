@@ -6,18 +6,18 @@
 //!     const a = assets.get(h);
 //!
 //! A `Mesh3D` names its model by path; the renderer's `resolve` loads it on first sight.
-const std = @import("std");
 const log = @import("../log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 const c = @import("cdeps");
+const clip_library = @import("clip_library.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
-const model_mod = @import("model.zig");
-const clip_library = @import("clip_library.zig");
-const startup = @import("../startup.zig");
 const jobs = @import("../ecs/jobs.zig");
 const lod = @import("lod.zig");
+const model_mod = @import("model.zig");
+const startup = @import("../startup.zig");
 
 pub const Model = model_mod.Model;
 pub const ModelDiag = model_mod.Diag;
@@ -128,6 +128,13 @@ pub const Asset = struct {
     pub fn skinned(a: *const Asset) bool {
         return a.model.skin != null;
     }
+
+    /// Counts the bytes a model holds, once its textures are made (`Asset.bytes`).
+    fn measure(a: *Asset) void {
+        var geo: usize = 0;
+        for (a.model.meshes) |mesh| geo += mesh.vertices.len * @sizeOf(Vertex) + (mesh.skin_vertices.len + mesh.skin_vertices1.len) * @sizeOf(SkinVertex) + mesh.indices.len * 4;
+        a.bytes += a.model.arena.queryCapacity() + a.model.file.len + if (a.has_gpu) geo else 0;
+    }
 };
 
 /// A handle is a slot; an unloaded asset leaves its slot empty and a later load may take it.
@@ -207,7 +214,7 @@ pub fn loadMany(pool: ?*jobs.Pool, paths: []const []const u8) void {
             log.err("render3d: cannot build '{s}'\n", .{a.path});
             continue;
         };
-        measure(a);
+        (a).measure();
         _ = insert(a);
     }
 }
@@ -241,13 +248,6 @@ fn parseCpu(path: []const u8, timed: bool, diag: *ModelDiag) LoadError!*Asset {
     @memset(a.tex_linear, .{});
     for (a.meshes) |*m| m.* = .{};
     return a;
-}
-
-/// Counts the bytes a model holds, once its textures are made (`Asset.bytes`).
-fn measure(a: *Asset) void {
-    var geo: usize = 0;
-    for (a.model.meshes) |mesh| geo += mesh.vertices.len * @sizeOf(Vertex) + (mesh.skin_vertices.len + mesh.skin_vertices1.len) * @sizeOf(SkinVertex) + mesh.indices.len * 4;
-    a.bytes += a.model.arena.queryCapacity() + a.model.file.len + if (a.has_gpu) geo else 0;
 }
 
 fn freeAsset(a: *Asset) void {
@@ -612,7 +612,7 @@ fn preJob(ctx: *anyopaque, index: u32, _: u32) void {
 fn usedImages(a: *const Asset, out: *std.ArrayList(u32)) bool {
     for (a.model.materials) |mt| {
         for ([_]u32{ mt.base_color_image, mt.normal_image, mt.orm_image, mt.emissive_image }) |im| {
-            if (im == model_mod.none or std.mem.indexOfScalar(u32, out.items, im) != null) continue;
+            if (im == model_mod.none or std.mem.findScalar(u32, out.items, im) != null) continue;
             out.append(alloc, im) catch return false;
         }
     }
@@ -689,7 +689,7 @@ pub fn finish(a: *Asset) ?Handle {
         return null;
     };
     freePre(a);
-    measure(a);
+    (a).measure();
     return insert(a);
 }
 

@@ -1,6 +1,6 @@
 //! Rendered check of morph targets (`checks3d --check=morph`, needs a window and a GPU). `--run=ignore|double|order|noprev|nonormals` each must make it fail.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -121,7 +121,7 @@ pub const Check = struct {
         const scale: f32 = switch (self.mutation) {
             .ignore => 0,
             .double => 2,
-            else => 1,
+            .none, .order, .noprev, .nonormals => 1,
         };
         mw.weights = @splat(0);
         for (w, 0..) |x, i| mw.weights[i] = x * scale;
@@ -301,7 +301,7 @@ pub const Check = struct {
             }
         }
         if (self.case_step == per_case - 2) {
-            self.record(world, self.case, c.model, c.w, c.curl, Vec3.v(c.dx, 0, 0));
+            self.record(.{ .world = world, .slot = self.case, .model = c.model, .w_in = c.w, .curled = c.curl, .off = Vec3.v(c.dx, 0, 0) });
             gfx.requestScreenshot(Check.casePath(self.case));
         }
         self.advanceCase();
@@ -341,7 +341,7 @@ pub const Check = struct {
     fn stepHand(self: *Check, world: *ecs.World) void {
         const s = self.phase_step;
         if (s >= 1) {
-            self.record(world, cases.len + s - 1, .cube, handWeights(s - 1), false, Vec3.v(0, 0, 0));
+            self.record(.{ .world = world, .slot = cases.len + s - 1, .model = .cube, .w_in = handWeights(s - 1), .curled = false, .off = Vec3.v(0, 0, 0) });
             gfx.requestScreenshot(Check.seriesPath("hand", s - 1));
         }
         if (s == 0) showOnly(world, .cube);
@@ -370,7 +370,7 @@ pub const Check = struct {
                 self.clip_lo = @min(self.clip_lo, mw.weights[i]);
                 self.clip_hi = @max(self.clip_hi, mw.weights[i]);
             }
-            self.record(world, cases.len + series_len + s - 1, .cube, .{ mw.weights[0], mw.weights[1], 0 }, false, Vec3.v(0, 0, 0));
+            self.record(.{ .world = world, .slot = cases.len + series_len + s - 1, .model = .cube, .w_in = .{ mw.weights[0], mw.weights[1], 0 }, .curled = false, .off = Vec3.v(0, 0, 0) });
             gfx.requestScreenshot(Check.seriesPath("clip", s - 1));
         }
         self.phase_step += 1;
@@ -380,22 +380,22 @@ pub const Check = struct {
         }
     }
 
-    fn record(self: *Check, world: *ecs.World, slot: usize, model: Model, w_in: [nt]f32, curled: bool, off: Vec3) void {
-        self.recordInto(world, &self.shots[slot], model, w_in, curled, off);
+    fn record(self: *Check, o: struct { world: *ecs.World, slot: usize, model: Model, w_in: [nt]f32, curled: bool, off: Vec3 }) void {
+        self.recordInto(.{ .world = o.world, .s = &self.shots[o.slot], .model = o.model, .w_in = o.w_in, .curled = o.curled, .off = o.off });
     }
 
-    fn recordInto(self: *Check, world: *ecs.World, s: *Shot, model: Model, w_in: [nt]f32, curled: bool, off: Vec3) void {
-        const ref = &self.refs[@backingInt(model)];
-        var w = w_in;
-        if (model == .grid_default) w = ref.defaults;
-        if (curled) {
-            const ent = common.byName(world, "ribbon").?;
-            w[0] = world.get(render3d.MorphWeights, ent).?.weights[0];
-            self.ribbonPalette(world);
+    fn recordInto(self: *Check, o: struct { world: *ecs.World, s: *Shot, model: Model, w_in: [nt]f32, curled: bool, off: Vec3 }) void {
+        const ref = &self.refs[@backingInt(o.model)];
+        var w = o.w_in;
+        if (o.model == .grid_default) w = ref.defaults;
+        if (o.curled) {
+            const ent = common.byName(o.world, "ribbon").?;
+            w[0] = o.world.get(render3d.MorphWeights, ent).?.weights[0];
+            self.ribbonPalette(o.world);
         }
         const vp = render3d.render.frame.vp;
         self.vp = vp;
-        s.* = .{ .w = w, .n = ref.pos.len };
+        o.s.* = .{ .w = w, .n = ref.pos.len };
         for (ref.pos, 0..) |base, i| {
             var delta: [3]f32 = .{ 0, 0, 0 };
             for (ref.targets, 0..) |t, ti| for (0..3) |a| {
@@ -403,15 +403,15 @@ pub const Check = struct {
             };
             var right = [3]f32{ base[0] + delta[0], base[1] + delta[1], base[2] + delta[2] };
             var wrong = right;
-            if (model == .ribbon) {
-                const rows: Rows = if (curled) self.pal[i / 2] else render3d.anim.identity_rows;
+            if (o.model == .ribbon) {
+                const rows: Rows = if (o.curled) self.pal[i / 2] else render3d.anim.identity_rows;
                 right = Check.applyRows(rows, right);
                 const sk = Check.applyRows(rows, base);
                 wrong = .{ sk[0] + delta[0], sk[1] + delta[1], sk[2] + delta[2] };
             }
-            if (model == .ribbon and self.mutation == .order) std.mem.swap([3]f32, &right, &wrong);
-            s.pts[i] = project(vp, ref.world(right).add(off));
-            s.wrong[i] = project(vp, ref.world(wrong).add(off));
+            if (o.model == .ribbon and self.mutation == .order) std.mem.swap([3]f32, &right, &wrong);
+            o.s.pts[i] = project(vp, ref.world(right).add(o.off));
+            o.s.wrong[i] = project(vp, ref.world(wrong).add(o.off));
         }
     }
 
@@ -436,8 +436,8 @@ pub const Check = struct {
                     self.setWeights(world, .grid2, x.w2);
                 }
                 if (s == extra_len - 2) {
-                    self.recordInto(world, &self.shots[base], .grid, x.w, false, Vec3.v(-2.5, 0, 0));
-                    self.recordInto(world, &self.shots[base + 1], .grid2, x.w2, false, Vec3.v(2.5, 0, 0));
+                    self.recordInto(.{ .world = world, .s = &self.shots[base], .model = .grid, .w_in = x.w, .curled = false, .off = Vec3.v(-2.5, 0, 0) });
+                    self.recordInto(.{ .world = world, .s = &self.shots[base + 1], .model = .grid2, .w_in = x.w2, .curled = false, .off = Vec3.v(2.5, 0, 0) });
                     gfx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
@@ -451,7 +451,7 @@ pub const Check = struct {
                     setShadows(world, x.kind == .shadow and x.shadows);
                 }
                 if (s == extra_len - 2) {
-                    self.recordInto(world, &self.shots[base], .grid, x.w, false, Vec3.v(0, 0, 0));
+                    self.recordInto(.{ .world = world, .s = &self.shots[base], .model = .grid, .w_in = x.w, .curled = false, .off = Vec3.v(0, 0, 0) });
                     gfx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
@@ -465,7 +465,7 @@ pub const Check = struct {
                 }
                 if (x.kind == .vel_move and s >= 1 and s < 24) self.setWeights(world, .cube, .{ 0.03 * @as(f32, @floatFromInt(s)), 0, 0 });
                 if (s == extra_len + 6) {
-                    self.recordInto(world, &self.shots[base], .cube, .{ 0.03 * @as(f32, @floatFromInt(s - 1)), 0, 0 }, false, Vec3.v(0, 0, 0));
+                    self.recordInto(.{ .world = world, .s = &self.shots[base], .model = .cube, .w_in = .{ 0.03 * @as(f32, @floatFromInt(s - 1)), 0, 0 }, .curled = false, .off = Vec3.v(0, 0, 0) });
                     gfx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
@@ -654,7 +654,8 @@ pub const Check = struct {
             var far: u32 = 0;
             for (s.pts[0..s.n]) |p| far += @intFromBool(inside(bg, p, 0) and !near(img, bg, p[0], p[1], near_tol));
             log.debug("checks3d: morph check {s}: weights {d:.2} {d:.2} {d:.2}, pixels {d}, box x {d} to {d} y {d} to {d}, expected x {d} to {d} y {d} to {d}, off by {d} px, {d} of {d} vertices off the model\n", .{ c.name, s.w[0], s.w[1], s.w[2], got.count, got.x0, got.x1, got.y0, got.y1, want.x0, want.x1, want.y0, want.y1, err, far, s.n });
-            if (got.count < (if (c.edge) @as(u32, 100) else 500)) self.fail("{s}: only {d} pixels differ from the background", .{ c.name, got.count });
+            const min_pixels = if (c.edge) @as(u32, 100) else 500;
+            if (got.count < min_pixels) self.fail("{s}: only {d} pixels differ from the background", .{ c.name, got.count });
             if (err > box_tol) self.fail("{s}: the box of the model is {d} px from the expected box", .{ c.name, err });
             if (far > 0) self.fail("{s}: {d} expected vertices have no model pixel within {d} px", .{ c.name, far, near_tol });
             if (c.model == .ribbon and c.curl) {
@@ -666,7 +667,7 @@ pub const Check = struct {
                 if (d < 8) self.fail("the ribbon cannot tell the order of blend and skin: the boxes differ by {d} px", .{d});
             }
         }
-        if (boxes[0].count * 20 > boxes[4].count * 21 or boxes[4].count * 20 > boxes[0].count * 21) {} else self.fail("the cube at angle 1 covers {d} pixels and at weight 0 {d}: the check would see no difference", .{ boxes[4].count, boxes[0].count });
+        if (!(boxes[0].count * 20 > boxes[4].count * 21 or boxes[4].count * 20 > boxes[0].count * 21)) self.fail("the cube at angle 1 covers {d} pixels and at weight 0 {d}: the check would see no difference", .{ boxes[4].count, boxes[0].count });
         for ([_][2]usize{ .{ 0, 2 }, .{ 6, 7 }, .{ 6, 8 }, .{ 6, 9 }, .{ 12, 13 } }) |pair| {
             if (boxes[pair[0]].count == 0 or boxes[pair[1]].count == 0) continue;
             const d = boxError(boxes[pair[0]], boxes[pair[1]]);

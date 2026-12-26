@@ -20,7 +20,7 @@ extern "c" fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
 
 fn say(comptime fmt: []const u8, args: anytype) void {
     var buf: [2048]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    const s = std.mem.print(&buf, fmt, args) catch return;
     _ = write(2, s.ptr, s.len);
 }
 
@@ -183,7 +183,7 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer out.close(io);
-    const png_path = std.fmt.allocPrintSentinel(arena, "{s}/{s}.png", .{ out_dir, name }, 0) catch return 2;
+    const png_path = arena.printSentinel("{s}/{s}.png", .{ out_dir, name }, 0) catch return 2;
     if (stbi_write_png(png_path.ptr, @intCast(aw), @intCast(ah), 4, atlas.ptr, @intCast(aw * 4)) == 0) {
         say("sheetpack: cannot write {s}\n", .{png_path});
         return 1;
@@ -196,7 +196,7 @@ pub fn main(init: std.process.Init) u8 {
         text.writer.print("        .{{ .name = \"{s}\", .rect = .{{ {d}, {d}, {d}, {d} }} }},\n", .{ f.name, p.col * lay.cell_w, p.row * lay.cell_h, lay.cell_w, lay.cell_h }) catch return 2;
     }
     text.writer.writeAll("    },\n}\n") catch return 2;
-    out.writeFile(io, .{ .sub_path = std.fmt.allocPrint(arena, "{s}.atlas", .{name}) catch return 2, .data = text.written() }) catch {
+    out.writeFile(io, .{ .sub_path = arena.print("{s}.atlas", .{name}) catch return 2, .data = text.written() }) catch {
         say("sheetpack: cannot write the atlas\n", .{});
         return 1;
     };

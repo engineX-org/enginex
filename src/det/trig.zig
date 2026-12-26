@@ -3,7 +3,7 @@
 // the bits do not change when the Zig standard library does. Only +, -, *, /, comparisons and bit
 // operations on IEEE floats: no libm, no fused multiply-add.
 //! Sine, cosine and tangent of f32 and f64 (`sin32`, `sin64`, ...). Kernels, argument reduction by pi/2
-//! (Cody-Waite for medium arguments, Payne-Hanek `rem_pio2_large` for huge ones).
+//! (Cody-Waite for medium arguments, Payne-Hanek `remPio2Large` for huge ones).
 const std = @import("std");
 const math = std.math;
 
@@ -44,7 +44,7 @@ const want_float_exceptions = false;
 ///         expression for cos().  Retention happens in all cases tested
 ///         under FreeBSD, so don't pessimize things by forcibly clipping
 ///         any extra precision in w.
-fn k_cos(x: f64, y: f64) f64 {
+fn kCos(x: f64, y: f64) f64 {
     const C1 = 4.16666666666666019037e-02; // 0x3FA55555, 0x5555554C
     const C2 = -1.38888888888741095749e-03; // 0xBF56C16C, 0x16C15177
     const C3 = 2.48015872894767294178e-05; // 0x3EFA01A0, 0x19CB1590
@@ -60,7 +60,7 @@ fn k_cos(x: f64, y: f64) f64 {
     return w + (((1.0 - w) - hz) + (z * r - x * y));
 }
 
-fn k_cosdf(x: f64) f32 {
+fn kCosdf(x: f64) f32 {
     // |cos(x) - c(x)| < 2**-34.1 (~[-5.37e-11, 5.295e-11]).
     const C0 = -0x1ffffffd0c5e81.0p-54; // -0.499999997251031003120
     const C1 = 0x155553e1053a42.0p-57; //  0.0416666233237390631894
@@ -101,7 +101,7 @@ fn k_cosdf(x: f64) f32 {
 ///              r = x *(S2+x *(S3+x *(S4+x *(S5+x *S6))))
 ///         then                   3    2
 ///              sin(x) = x + (S1*x + (x *(r-y/2)+y))
-fn k_sin(x: f64, y: f64, iy: i32) f64 {
+fn kSin(x: f64, y: f64, iy: i32) f64 {
     const S1 = -1.66666666666666324348e-01; // 0xBFC55555, 0x55555549
     const S2 = 8.33333333332248946124e-03; // 0x3F811111, 0x1110F8A6
     const S3 = -1.98412698298579493134e-04; // 0xBF2A01A0, 0x19C161D5
@@ -120,7 +120,7 @@ fn k_sin(x: f64, y: f64, iy: i32) f64 {
     }
 }
 
-fn k_sindf(x: f64) f32 {
+fn kSindf(x: f64) f32 {
     // |sin(x)/x - s(x)| < 2**-37.5 (~[-4.89e-12, 4.824e-12]).
     const S1 = -0x15555554cbac77.0p-55; // -0.166666666416265235595
     const S2 = 0x111110896efbb2.0p-59; //  0.0083333293858894631756
@@ -167,7 +167,7 @@ fn k_sindf(x: f64) f32 {
 ///      4. For x in [0.67434,pi/4],  let y = pi/4 - x, then
 ///              tan(x) = tan(pi/4-y) = (1-tan(y))/(1+tan(y))
 ///                     = 1 - 2*(tan(y) - (tan(y)^2)/(1+tan(y)))
-fn k_tan(x_: f64, y_: f64, odd: bool) f64 {
+fn kTan(x_: f64, y_: f64, odd: bool) f64 {
     var x = x_;
     var y = y_;
 
@@ -189,16 +189,16 @@ fn k_tan(x_: f64, y_: f64, odd: bool) f64 {
     const pio4 = 7.85398163397448278999e-01; // 3FE921FB, 54442D18
     const pio4lo = 3.06161699786838301793e-17; // 3C81A626, 33145C07
 
-    var z: f64 = undefined;
-    var r: f64 = undefined;
-    var v: f64 = undefined;
-    var w: f64 = undefined;
-    var s: f64 = undefined;
-    var a: f64 = undefined;
-    var w0: f64 = undefined;
-    var a0: f64 = undefined;
-    var hx: u32 = undefined;
-    var sign: bool = undefined;
+    var z: f64 = 0;
+    var r: f64 = 0;
+    var v: f64 = 0;
+    var w: f64 = 0;
+    var s: f64 = 0;
+    var a: f64 = 0;
+    var w0: f64 = 0;
+    var a0: f64 = 0;
+    var hx: u32 = 0;
+    var sign: bool = false;
 
     hx = @intCast(@as(u64, @bitCast(x)) >> 32);
     const big = (hx & 0x7fffffff) >= 0x3FE59428; // |x| >= 0.6744
@@ -240,7 +240,7 @@ fn k_tan(x_: f64, y_: f64, odd: bool) f64 {
     return a0 + a * (1.0 + a0 * w0 + a0 * v);
 }
 
-fn k_tandf(x: f64, odd: bool) f32 {
+fn kTandf(x: f64, odd: bool) f32 {
     // |tan(x)/x - t(x)| < 2**-25.5 (~[-2e-08, 2e-08]).
     const T = [_]f64{
         0x15554d3418c99f.0p-54, // 0.333331395030791399758
@@ -273,7 +273,6 @@ fn k_tandf(x: f64, odd: bool) f32 {
     return @floatCast(if (odd) -1.0 / r0 else r0);
 }
 
-// ---- rem_pio2_large
 const init_jk = [_]i32{ 3, 4, 4, 6 }; // initial value for jk
 
 ///
@@ -519,24 +518,24 @@ const PIo2 = [_]f64{
 /// compiler will convert from decimal to binary accurately enough
 /// to produce the hexadecimal values shown.
 ///
-pub fn rem_pio2_large(x: []const f64, y: []f64, e0: i32, nx: i32, prec: usize) i32 {
-    var jz: i32 = undefined;
-    var jx: i32 = undefined;
-    var jv: i32 = undefined;
-    var jp: i32 = undefined;
-    var jk: i32 = undefined;
-    var carry: i32 = undefined;
-    var n: i32 = undefined;
+pub fn remPio2Large(x: []const f64, y: []f64, e0: i32, nx: i32, prec: usize) i32 {
+    var jz: i32 = 0;
+    var jx: i32 = 0;
+    var jv: i32 = 0;
+    var jp: i32 = 0;
+    var jk: i32 = 0;
+    var carry: i32 = 0;
+    var n: i32 = 0;
     var iq: [20]i32 = undefined;
-    var i: i32 = undefined;
-    var j: i32 = undefined;
-    var k: i32 = undefined;
-    var m: i32 = undefined;
-    var q0: i32 = undefined;
-    var ih: i32 = undefined;
+    var i: i32 = 0;
+    var j: i32 = 0;
+    var k: i32 = 0;
+    var m: i32 = 0;
+    var q0: i32 = 0;
+    var ih: i32 = 0;
 
-    var z: f64 = undefined;
-    var fw: f64 = undefined;
+    var z: f64 = 0;
+    var fw: f64 = 0;
     var f: [20]f64 = undefined;
     var fq: [20]f64 = undefined;
     var q: [20]f64 = undefined;
@@ -770,7 +769,6 @@ pub fn rem_pio2_large(x: []const f64, y: []f64, e0: i32, nx: i32, prec: usize) i
     }
 }
 
-// ---- rem_pio2 (f64)
 const d_toint = 1.5 / math.floatEps(f64);
 // pi/4
 const d_pio4 = 0x1.921fb54442d18p-1;
@@ -790,14 +788,14 @@ const d_pio2_3 = 2.02226624871116645580e-21; // 0x3BA3198A, 0x2E000000
 const d_pio2_3t = 8.47842766036889956997e-32; // 0x397B839A, 0x252049C1
 
 fn medium(ix: u32, x: f64, y: *[2]f64) i32 {
-    var w: f64 = undefined;
-    var t: f64 = undefined;
-    var r: f64 = undefined;
-    var @"fn": f64 = undefined;
-    var n: i32 = undefined;
-    var ex: i32 = undefined;
-    var ey: i32 = undefined;
-    var ui: u64 = undefined;
+    var w: f64 = 0;
+    var t: f64 = 0;
+    var r: f64 = 0;
+    var @"fn": f64 = 0;
+    var n: i32 = 0;
+    var ex: i32 = 0;
+    var ey: i32 = 0;
+    var ui: u64 = 0;
 
     // rint(x/(pi/2))
     @"fn" = x * d_invpio2 + d_toint - d_toint;
@@ -842,18 +840,16 @@ fn medium(ix: u32, x: f64, y: *[2]f64) i32 {
 
 // Returns the remainder of x rem pi/2 in y[0]+y[1]
 //
-// use rem_pio2_large() for large x
-//
 // caller must handle the case when reduction is not needed: |x| ~<= pi/4 */
-pub fn rem_pio2(x: f64, y: *[2]f64) i32 {
-    var z: f64 = undefined;
+pub fn remPio2(x: f64, y: *[2]f64) i32 {
+    var z: f64 = 0;
     var tx: [3]f64 = undefined;
     var ty: [2]f64 = undefined;
-    var n: i32 = undefined;
-    var ix: u32 = undefined;
-    var sign: bool = undefined;
-    var i: i32 = undefined;
-    var ui: u64 = undefined;
+    var n: i32 = 0;
+    var ix: u32 = 0;
+    var sign: bool = false;
+    var i: i32 = 0;
+    var ui: u64 = 0;
 
     ui = @bitCast(x);
     sign = ui >> 63 != 0;
@@ -946,7 +942,7 @@ pub fn rem_pio2(x: f64, y: *[2]f64) i32 {
     while (tx[@intCast(i)] == 0.0) {
         i -= 1;
     }
-    n = rem_pio2_large(tx[0..], ty[0..], @as(i32, @intCast((ix >> 20))) - (0x3ff + 23), i + 1, 1);
+    n = remPio2Large(tx[0..], ty[0..], @as(i32, @intCast((ix >> 20))) - (0x3ff + 23), i + 1, 1);
     if (sign) {
         y[0] = -ty[0];
         y[1] = -ty[1];
@@ -957,7 +953,6 @@ pub fn rem_pio2(x: f64, y: *[2]f64) i32 {
     return n;
 }
 
-// ---- rem_pio2f
 const f_toint = 1.5 / math.floatEps(f64);
 // pi/4
 const f_pio4 = 0x1.921fb6p-1;
@@ -970,16 +965,15 @@ const f_pio2_1t = 1.58932547735281966916e-08; // 0x3E5110b4, 0x611A6263
 
 // Returns the remainder of x rem pi/2 in *y
 // use double precision for everything except passing x
-// use rem_pio2_large() for large x
-pub fn rem_pio2f(x: f32, y: *f64) i32 {
+pub fn remPio2f(x: f32, y: *f64) i32 {
     var tx: [1]f64 = undefined;
     var ty: [1]f64 = undefined;
-    var @"fn": f64 = undefined;
-    var ix: u32 = undefined;
-    var n: i32 = undefined;
-    var sign: bool = undefined;
-    var e0: u32 = undefined;
-    var ui: u32 = undefined;
+    var @"fn": f64 = 0;
+    var ix: u32 = 0;
+    var n: i32 = 0;
+    var sign: bool = false;
+    var e0: u32 = 0;
+    var ui: u32 = 0;
 
     ui = @bitCast(x);
     ix = ui & 0x7fffffff;
@@ -1011,7 +1005,7 @@ pub fn rem_pio2f(x: f32, y: *f64) i32 {
     e0 = (ix >> 23) - (0x7f + 23); // e0 = ilogb(|x|)-23, positive
     ui = ix - (e0 << 23);
     tx[0] = @as(f32, @bitCast(ui));
-    n = rem_pio2_large(&tx, &ty, @as(i32, @intCast(e0)), 1, 0);
+    n = remPio2Large(&tx, &ty, @as(i32, @intCast(e0)), 1, 0);
     if (sign) {
         y.* = -ty[0];
         return -n;
@@ -1044,27 +1038,27 @@ pub fn sin32(x: f32) f32 {
             }
             return x;
         }
-        return k_sindf(x);
+        return kSindf(x);
     }
     if (ix <= 0x407b53d1) { // |x| ~<= 5*pi/4
         if (ix <= 0x4016cbe3) { // |x| ~<= 3pi/4
             if (sign) {
-                return -k_cosdf(x + s1pio2);
+                return -kCosdf(x + s1pio2);
             } else {
-                return k_cosdf(x - s1pio2);
+                return kCosdf(x - s1pio2);
             }
         }
-        return k_sindf(if (sign) -(x + s2pio2) else -(x - s2pio2));
+        return kSindf(if (sign) -(x + s2pio2) else -(x - s2pio2));
     }
     if (ix <= 0x40e231d5) { // |x| ~<= 9*pi/4
         if (ix <= 0x40afeddf) { // |x| ~<= 7*pi/4
             if (sign) {
-                return k_cosdf(x + s3pio2);
+                return kCosdf(x + s3pio2);
             } else {
-                return -k_cosdf(x - s3pio2);
+                return -kCosdf(x - s3pio2);
             }
         }
-        return k_sindf(if (sign) x + s4pio2 else x - s4pio2);
+        return kSindf(if (sign) x + s4pio2 else x - s4pio2);
     }
 
     // sin(Inf or NaN) is NaN
@@ -1072,13 +1066,13 @@ pub fn sin32(x: f32) f32 {
         return x - x;
     }
 
-    var y: f64 = undefined;
-    const n = rem_pio2f(x, &y);
+    var y: f64 = 0;
+    const n = remPio2f(x, &y);
     return switch (n & 3) {
-        0 => k_sindf(y),
-        1 => k_cosdf(y),
-        2 => k_sindf(-y),
-        else => -k_cosdf(y),
+        0 => kSindf(y),
+        1 => kCosdf(y),
+        2 => kSindf(-y),
+        else => -kCosdf(y),
     };
 }
 
@@ -1099,7 +1093,7 @@ pub fn sin64(x: f64) f64 {
             }
             return x;
         }
-        return k_sin(x, 0.0, 0);
+        return kSin(x, 0.0, 0);
     }
 
     // sin(Inf or NaN) is NaN
@@ -1108,12 +1102,12 @@ pub fn sin64(x: f64) f64 {
     }
 
     var y: [2]f64 = undefined;
-    const n = rem_pio2(x, &y);
+    const n = remPio2(x, &y);
     return switch (n & 3) {
-        0 => k_sin(y[0], y[1], 1),
-        1 => k_cos(y[0], y[1]),
-        2 => -k_sin(y[0], y[1], 1),
-        else => -k_cos(y[0], y[1]),
+        0 => kSin(y[0], y[1], 1),
+        1 => kCos(y[0], y[1]),
+        2 => -kSin(y[0], y[1], 1),
+        else => -kCos(y[0], y[1]),
     };
 }
 
@@ -1134,27 +1128,27 @@ pub fn cos32(x: f32) f32 {
             if (want_float_exceptions) std.mem.doNotOptimizeAway(x + 0x1p120);
             return 1.0;
         }
-        return k_cosdf(x);
+        return kCosdf(x);
     }
     if (ix <= 0x407b53d1) { // |x| ~<= 5*pi/4
         if (ix > 0x4016cbe3) { // |x|  ~> 3*pi/4
-            return -k_cosdf(if (sign) x + c2pio2 else x - c2pio2);
+            return -kCosdf(if (sign) x + c2pio2 else x - c2pio2);
         } else {
             if (sign) {
-                return k_sindf(x + c1pio2);
+                return kSindf(x + c1pio2);
             } else {
-                return k_sindf(c1pio2 - x);
+                return kSindf(c1pio2 - x);
             }
         }
     }
     if (ix <= 0x40e231d5) { // |x| ~<= 9*pi/4
         if (ix > 0x40afeddf) { // |x| ~> 7*pi/4
-            return k_cosdf(if (sign) x + c4pio2 else x - c4pio2);
+            return kCosdf(if (sign) x + c4pio2 else x - c4pio2);
         } else {
             if (sign) {
-                return k_sindf(-x - c3pio2);
+                return kSindf(-x - c3pio2);
             } else {
-                return k_sindf(x - c3pio2);
+                return kSindf(x - c3pio2);
             }
         }
     }
@@ -1164,13 +1158,13 @@ pub fn cos32(x: f32) f32 {
         return x - x;
     }
 
-    var y: f64 = undefined;
-    const n = rem_pio2f(x, &y);
+    var y: f64 = 0;
+    const n = remPio2f(x, &y);
     return switch (n & 3) {
-        0 => k_cosdf(y),
-        1 => k_sindf(-y),
-        2 => -k_cosdf(y),
-        else => k_sindf(y),
+        0 => kCosdf(y),
+        1 => kSindf(-y),
+        2 => -kCosdf(y),
+        else => kSindf(y),
     };
 }
 
@@ -1185,7 +1179,7 @@ pub fn cos64(x: f64) f64 {
             if (want_float_exceptions) std.mem.doNotOptimizeAway(x + 0x1p120);
             return 1.0;
         }
-        return k_cos(x, 0);
+        return kCos(x, 0);
     }
 
     // cos(Inf or NaN) is NaN
@@ -1194,12 +1188,12 @@ pub fn cos64(x: f64) f64 {
     }
 
     var y: [2]f64 = undefined;
-    const n = rem_pio2(x, &y);
+    const n = remPio2(x, &y);
     return switch (n & 3) {
-        0 => k_cos(y[0], y[1]),
-        1 => -k_sin(y[0], y[1], 1),
-        2 => -k_cos(y[0], y[1]),
-        else => k_sin(y[0], y[1], 1),
+        0 => kCos(y[0], y[1]),
+        1 => -kSin(y[0], y[1], 1),
+        2 => -kCos(y[0], y[1]),
+        else => kSin(y[0], y[1], 1),
     };
 }
 
@@ -1226,20 +1220,20 @@ pub fn tan32(x: f32) f32 {
             }
             return x;
         }
-        return k_tandf(x, false);
+        return kTandf(x, false);
     }
     if (ix <= 0x407b53d1) { // |x| ~<= 5*pi/4
         if (ix <= 0x4016cbe3) { // |x| ~<= 3pi/4
-            return k_tandf((if (sign) x + t1pio2 else x - t1pio2), true);
+            return kTandf((if (sign) x + t1pio2 else x - t1pio2), true);
         } else {
-            return k_tandf((if (sign) x + t2pio2 else x - t2pio2), false);
+            return kTandf((if (sign) x + t2pio2 else x - t2pio2), false);
         }
     }
     if (ix <= 0x40e231d5) { // |x| ~<= 9*pi/4
         if (ix <= 0x40afeddf) { // |x| ~<= 7*pi/4
-            return k_tandf((if (sign) x + t3pio2 else x - t3pio2), true);
+            return kTandf((if (sign) x + t3pio2 else x - t3pio2), true);
         } else {
-            return k_tandf((if (sign) x + t4pio2 else x - t4pio2), false);
+            return kTandf((if (sign) x + t4pio2 else x - t4pio2), false);
         }
     }
 
@@ -1248,9 +1242,9 @@ pub fn tan32(x: f32) f32 {
         return x - x;
     }
 
-    var y: f64 = undefined;
-    const n = rem_pio2f(x, &y);
-    return k_tandf(y, n & 1 != 0);
+    var y: f64 = 0;
+    const n = remPio2f(x, &y);
+    return kTandf(y, n & 1 != 0);
 }
 
 pub fn tan64(x: f64) f64 {
@@ -1270,7 +1264,7 @@ pub fn tan64(x: f64) f64 {
             }
             return x;
         }
-        return k_tan(x, 0.0, false);
+        return kTan(x, 0.0, false);
     }
 
     // tan(Inf or NaN) is NaN
@@ -1279,6 +1273,6 @@ pub fn tan64(x: f64) f64 {
     }
 
     var y: [2]f64 = undefined;
-    const n = rem_pio2(x, &y);
-    return k_tan(y[0], y[1], n & 1 != 0);
+    const n = remPio2(x, &y);
+    return kTan(y[0], y[1], n & 1 != 0);
 }

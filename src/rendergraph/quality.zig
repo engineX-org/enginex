@@ -20,12 +20,12 @@
 //!
 //! FSR2 and TAA resolve the image themselves, MSAA and the filters would soften or repeat it.
 //! Switching FSR2 off, by any of these, restores the native resolution.
-const std = @import("std");
-const profile = @import("../profile.zig");
-const schema = @import("schema.zig");
-const plan_mod = @import("plan.zig");
 const fx = @import("effects.zig");
 const host_mod = @import("host.zig");
+const plan_mod = @import("plan.zig");
+const profile = @import("../profile.zig");
+const schema = @import("schema.zig");
+const std = @import("std");
 
 const Host = host_mod.Host;
 
@@ -455,7 +455,7 @@ fn passOn(h: *const Host, i: ?usize) bool {
 
 fn uniform(h: *const Host, pass: []const u8, field: []const u8) ?f32 {
     var nm: [160]u8 = undefined;
-    const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ pass, field }) catch return null;
+    const full = std.mem.print(&nm, "{s}.{s}", .{ pass, field }) catch return null;
     var v: [4]f32 = undefined;
     _ = h.plan.getUniform(h.reg.slice(), full, &v) orelse return null;
     return v[0];
@@ -495,7 +495,7 @@ pub fn upscaler(h: *const Host) Upscaler {
             .balanced => .balanced,
             .performance => .performance,
             .ultra_performance => .ultra_performance,
-            else => .custom,
+            .custom => .custom,
         } };
     };
     const rs = h.parsed.graph.render_scale;
@@ -802,7 +802,7 @@ const Builder = struct {
     fn unique(b: *Builder, base: []const u8, comptime of_targets: bool) ![]const u8 {
         var n: usize = 1;
         while (true) : (n += 1) {
-            const name = if (n == 1) base else try std.fmt.allocPrint(b.a, "{s}_{d}", .{ base, n });
+            const name = if (n == 1) base else try b.a.print("{s}_{d}", .{ base, n });
             const taken = if (of_targets) b.tIdx(name) != null else b.pIdx(name) != null;
             if (!taken) return name;
         }
@@ -905,6 +905,23 @@ const Builder = struct {
         }
         h.dirty = true;
     }
+
+    fn build(b: *Builder, f: Feature) AddError!void {
+        switch (f) {
+            .fxaa, .smaa => try buildAa(b, f),
+            .taa, .fsr2 => try buildTemporal(b, f),
+            .velocity_view => try buildVelocityView(b),
+            .render_scale => try buildRenderScale(b),
+            .volumetric_fog => try buildVolfog(b),
+            .ssr => try buildSsr(b),
+            .ssil => try buildSsil(b),
+            .sdfgi => try buildSdfgi(b),
+            .glow => try buildGlow(b),
+            .dof => try buildDof(b),
+            .exposure => try buildExposure(b),
+            .particles => try buildParticles(b),
+        }
+    }
 };
 
 fn refuse(h: *Host, comptime fmt: []const u8, args: anytype) error{Refused} {
@@ -929,7 +946,7 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
             if (f == .smaa and !profile.has_smaa) return no_smaa_build;
             return aaPresent(h, f).no;
         },
-        else => {
+        .taa, .fsr2, .velocity_view, .render_scale, .volumetric_fog, .ssr, .ssil, .sdfgi, .glow, .dof, .exposure, .particles => {
             if (!profile.has3d) return only_3d;
             if (f == .volumetric_fog) {
                 if (findOpaque(h) == null) return volfog_needs_opaque;
@@ -1013,7 +1030,7 @@ fn swapShape(h: *const Host, f: Feature, g: *const schema.Graph, p: schema.Pass)
     const other = switch (f) {
         .smaa => isFxaa(h, p),
         .fxaa => isSmaa(h, p),
-        else => false,
+        .taa, .fsr2, .velocity_view, .render_scale, .volumetric_fog, .ssr, .ssil, .sdfgi, .glow, .dof, .exposure, .particles => false,
     };
     if (!other or p.kind.present.inputs.len != 1) return null;
     const src = for (p.kind.present.inputs, 0..) |inp, k| {
@@ -1055,26 +1072,9 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
     if (h.parsed.graph.passes.len > max_passes) return refuse(h, "the graph has too many passes", .{});
     if (h.adding_for_game) try h.keepFileGraph();
     var b = try Builder.init(h);
-    try build(&b, f);
+    try b.build(f);
     try b.commit();
     if (!h.adding_for_game and h.file_graph != null) try addToFileGraph(h, f);
-}
-
-fn build(b: *Builder, f: Feature) AddError!void {
-    switch (f) {
-        .fxaa, .smaa => try buildAa(b, f),
-        .taa, .fsr2 => try buildTemporal(b, f),
-        .velocity_view => try buildVelocityView(b),
-        .render_scale => try buildRenderScale(b),
-        .volumetric_fog => try buildVolfog(b),
-        .ssr => try buildSsr(b),
-        .ssil => try buildSsil(b),
-        .sdfgi => try buildSdfgi(b),
-        .glow => try buildGlow(b),
-        .dof => try buildDof(b),
-        .exposure => try buildExposure(b),
-        .particles => try buildParticles(b),
-    }
 }
 
 fn addToFileGraph(h: *Host, f: Feature) AddError!void {
@@ -1083,7 +1083,7 @@ fn addToFileGraph(h: *Host, f: Feature) AddError!void {
     defer h.parsed.graph = live;
     if (has(h, f) or canAdd(h, f) != null) return;
     var b = try Builder.init(h);
-    try build(&b, f);
+    try b.build(f);
     var g = h.parsed.graph;
     g.targets = b.targets.items;
     g.passes = b.passes.items;

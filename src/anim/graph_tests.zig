@@ -1,12 +1,12 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const scene = @import("../scene/scene.zig");
-const ecs = @import("../ecs/ecs.zig");
-const StateHash = @import("../det/statehash.zig").StateHash;
-const graph = @import("graph.zig");
 const clip_mod = @import("clip.zig");
-const pose_mod = @import("pose.zig");
+const ecs = @import("../ecs/ecs.zig");
+const graph = @import("graph.zig");
 const kernel = @import("kernel.zig");
+const log = @import("../log.zig");
+const pose_mod = @import("pose.zig");
+const scene = @import("../scene/scene.zig");
+const StateHash = @import("../det/statehash.zig").StateHash;
+const std = @import("std");
 
 const testing = std.testing;
 const AnimGraph = graph.AnimGraph;
@@ -128,7 +128,7 @@ const Fixture = struct {
             &.{rawT(arm_joint, &times[6], &arm_lean)},
         };
         for (0..7) |i| {
-            f.clips[i] = try clip_mod.bake(a, &f.rest, nj, durations[i], chans[i], .{});
+            f.clips[i] = try clip_mod.bake(.{ .alloc = a, .rest = &f.rest, .joints = nj, .duration = durations[i], .raw = chans[i], .tol = .{} });
             f.rig_clips[i] = .{ .name = clip_names[i], .duration = durations[i], .baked = &f.clips[i] };
         }
         f.store = scene.Store(graph.Graph).init(testing.allocator, scene.Source.none);
@@ -169,7 +169,7 @@ const Run = struct {
 
     fn tick(r: *Run) void {
         r.g.rt.fired_n = 0;
-        graph.step(&r.g, r.f.compiled, r.f.binding, dt);
+        r.g.step(r.f.compiled, r.f.binding, dt);
     }
 
     fn ticks(r: *Run, n: usize) void {
@@ -428,7 +428,7 @@ fn jointPositions(f: *const Fixture, p: Pose, out: *[nj][3]f32) void {
 
 fn poseOf(f: *const Fixture, g: *const AnimGraph, ar: *pose_mod.PoseArena) Pose {
     ar.reset();
-    return graph.evaluatePose(g, f.compiled, f.binding, &f.sk, dt, ar);
+    return (g).evaluatePose(.{ .c = f.compiled, .b = f.binding, .sk = &f.sk, .dt = dt, .arena = ar });
 }
 
 const StepSeries = struct {
@@ -633,7 +633,7 @@ fn runScript(f: *Fixture, g: *AnimGraph, from: usize, to: usize) void {
         if (i % 211 == 5) g.trigger(comp.param("jump").?);
         if (i % 301 == 9) g.trigger(comp.param("hurt").?);
         if (i % 97 == 3) g.trigger(comp.param("stop").?);
-        graph.step(g, comp, f.binding, dt);
+        (g).step(comp, f.binding, dt);
     }
 }
 
@@ -708,7 +708,7 @@ test "anim: graph evaluating a tick allocates nothing and uses a bounded pose ar
         if (i == 100) r.fire("jump");
         r.tick();
         ar.reset();
-        _ = graph.evaluatePose(&r.g, f.compiled, f.binding, &f.sk, dt, &ar);
+        _ = r.g.evaluatePose(.{ .c = f.compiled, .b = f.binding, .sk = &f.sk, .dt = dt, .arena = &ar });
         worst = @max(worst, ar.peak);
     }
     try testing.expect(worst <= 3 * f.sk.rest.len);
@@ -760,7 +760,7 @@ test "anim: graph a graph that does not hold together is refused with a message"
         var g: graph.Graph = undefined;
         try store.parseText("bad.animgraph", z, &g, &diag);
         try testing.expectError(error.InvalidGraph, graph.compile(arena.allocator(), "bad.animgraph", &g, &diag));
-        try testing.expect(std.mem.indexOf(u8, diag.message(), c.message) != null);
+        try testing.expect(std.mem.find(u8, diag.message(), c.message) != null);
     }
 }
 

@@ -3,7 +3,7 @@
 //!
 //!     world.add(hero, render3d.MorphWeights{});                                 // all targets off
 //!     world.get(render3d.MorphWeights, hero).?.weights[2] = 0.5;                // target 2 half on
-//!     try anim.tween(&cmd, hero, "MorphWeights.weights.2", 1.0, 0.3, .{}); // or a tween or timeline track
+//!     try anim.tween(.{ .cmd = &cmd, .target = hero, .path = "MorphWeights.weights.2", .to = .of(1.0), .seconds = 0.3 }); // or a tween or timeline track
 //!
 //! A mesh with targets and no `MorphWeights` on its entity draws with the weights the file gives it. The
 //! `weights` channel of a glTF clip (`Clip.morph`) drives the component while the `Animator3D` plays that clip.
@@ -12,8 +12,8 @@
 //! the tangent and the texture coordinates are the mesh's own. A skinned mesh is morphed first and skinned after,
 //! so a target moves with the joints. The renderer blends into a per-frame vertex buffer with a compute shader
 //! (`morph.glsl`, any number of targets, one thread per vertex). A component holds `max_weights` weights; targets after those blend at weight 0.
-const std = @import("std");
 const model = @import("model.zig");
+const std = @import("std");
 
 pub const max_weights = 64;
 

@@ -1,16 +1,19 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
 pub const graph = @import("../anim/graph.zig");
-const anim_mod = @import("../anim/anim.zig");
-const pose_mod = @import("../anim/pose.zig");
-const ikm = @import("../anim/ik.zig");
-const fileio = @import("../fileio.zig");
-const assets = @import("assets.zig");
-const model_mod = @import("model.zig");
+
+const ecs = @import("../ecs/ecs.zig");
+
+const log = @import("../log.zig");
+
 const anim = @import("anim.zig");
+const anim_mod = @import("../anim/anim.zig");
+const assets = @import("assets.zig");
 const clip_library = @import("clip_library.zig");
+const fileio = @import("../fileio.zig");
+const ikm = @import("../anim/ik.zig");
 const Mesh3D = @import("components.zig").Mesh3D;
+const model_mod = @import("model.zig");
+const pose_mod = @import("../anim/pose.zig");
+const std = @import("std");
 
 const Model = model_mod.Model;
 
@@ -28,7 +31,7 @@ fn bindingFor(c: *const graph.Compiled, h: assets.Handle, md: *const Model, clip
     for (bound.items) |*b| {
         if (b.compiled == c and b.asset == h and b.clips == clips.ptr) return b.binding;
     }
-    const nb = makeBinding(c, md, clips, sk, skin, sources) orelse return null;
+    const nb = makeBinding(.{ .c = c, .md = md, .mclips = clips, .sk = sk, .skin = skin, .sources = sources }) orelse return null;
     for (bound.items) |*b| {
         if (b.compiled == c and b.asset == h) {
             b.binding.deinit(fileio.alloc);
@@ -41,16 +44,16 @@ fn bindingFor(c: *const graph.Compiled, h: assets.Handle, md: *const Model, clip
     return nb;
 }
 
-fn makeBinding(c: *const graph.Compiled, md: *const Model, mclips: []const model_mod.Clip, sk: *const pose_mod.Skeleton, skin: model_mod.Skin, sources: []const graph.NamedSource) ?*graph.Binding {
+fn makeBinding(args: struct { c: *const graph.Compiled, md: *const Model, mclips: []const model_mod.Clip, sk: *const pose_mod.Skeleton, skin: model_mod.Skin, sources: []const graph.NamedSource }) ?*graph.Binding {
     const gpa = fileio.alloc;
-    const clips = gpa.alloc(graph.RigClip, mclips.len) catch return null;
+    const clips = gpa.alloc(graph.RigClip, args.mclips.len) catch return null;
     defer gpa.free(clips);
-    for (mclips, clips) |*cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration, .baked = &cl.baked };
-    const names = gpa.alloc([]const u8, skin.joints.len) catch return null;
+    for (args.mclips, clips) |*cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration, .baked = &cl.baked };
+    const names = gpa.alloc([]const u8, args.skin.joints.len) catch return null;
     defer gpa.free(names);
-    for (skin.joints, names) |nd, *o| o.* = md.nodes[nd].name;
-    const b = graph.Binding.create(gpa, c, .{ .skeleton = sk, .clips = clips, .joint_names = names }, sources) catch return null;
-    if (b.missing.len > 0) log.err("anim graph: {s}: the model {s} has no '{s}'\n", .{ c.path, md.path, b.missing });
+    for (args.skin.joints, names) |nd, *o| o.* = args.md.nodes[nd].name;
+    const b = graph.Binding.create(gpa, args.c, .{ .skeleton = args.sk, .clips = clips, .joint_names = names }, args.sources) catch return null;
+    if (b.missing.len > 0) log.err("anim graph: {s}: the model {s} has no '{s}'\n", .{ args.c.path, args.md.path, b.missing });
     return b;
 }
 
@@ -128,17 +131,17 @@ pub fn update(g: *graph.AnimGraph, md: *const Model, dt: f32, out: []anim.Rows, 
     const b = g.rt.binding orelse return false;
     const c = g.rt.compiled orelse return false;
     const sk = if (md.skeleton) |*s| s else return false;
-    graph.step(g, c, b, dt);
-    evaluateIk(g, c, b, sk, dt, out, .full, plan);
+    (g).step(c, b, dt);
+    evaluateIk(.{ .g = g, .c = c, .b = b, .sk = sk, .dt = dt, .out = out, .detail = .full, .plan = plan });
     return true;
 }
 
-pub fn evaluateIk(g: *const graph.AnimGraph, c: *const graph.Compiled, b: *const graph.Binding, sk: *const pose_mod.Skeleton, dt: f32, out: []anim.Rows, detail: graph.Detail, plan: ?*const ikm.Plan) void {
+pub fn evaluateIk(o: struct { g: *const graph.AnimGraph, c: *const graph.Compiled, b: *const graph.Binding, sk: *const pose_mod.Skeleton, dt: f32, out: []anim.Rows, detail: graph.Detail, plan: ?*const ikm.Plan }) void {
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
-    const p = graph.evaluatePoseDetail(g, c, b, sk, dt, &arena, detail);
-    if (plan) |pl| ikm.apply(sk, p, pl);
-    sk.palette(p, out[0..sk.joints]);
+    const p = (o.g).evaluatePoseDetail(.{ .c = o.c, .b = o.b, .sk = o.sk, .dt = o.dt, .arena = &arena, .detail = o.detail });
+    if (o.plan) |pl| ikm.apply(o.sk, p, pl);
+    o.sk.palette(p, o.out[0..o.sk.joints]);
 }
 
 /// The model-space matrix of joint `joint` in the pose the graph's logic state makes, as `anim.jointWorldLogic` does for
@@ -150,6 +153,6 @@ pub fn jointWorldLogic(g: *const graph.AnimGraph, md: *const Model, joint: usize
     if (joint >= sk.joints) return null;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
-    const p = graph.evaluatePoseDetail(g, c, b, sk, 0, &arena, .full);
+    const p = (g).evaluatePoseDetail(.{ .c = c, .b = b, .sk = sk, .dt = 0, .arena = &arena, .detail = .full });
     return sk.jointWorld(p, joint);
 }

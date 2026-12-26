@@ -46,6 +46,14 @@ files = '^lint/scripts/check-pr-message'
 pass_filenames = false
 
 [[repos.hooks]]
+id = "lint-disables-table-test"
+name = "lint-disables-table self-test"
+language = "system"
+entry = "lint/scripts/lint-disables-table-test.sh"
+files = '^lint/scripts/lint-disables-table'
+pass_filenames = false
+
+[[repos.hooks]]
 id = "shellcheck"
 name = "shellcheck"
 language = "system"

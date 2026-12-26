@@ -4,8 +4,8 @@
 //! occlusion on, fog on. The floor at the foot of the wall must darken with occlusion while an open
 //! patch of floor does not, and the far block must shift towards the fog's orange while the near
 //! block, inside the fog's start distance, does not.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

@@ -30,21 +30,21 @@
 //!
 //! Update rate, shared poses and skipped hidden entities are on by default and the budget is off (0); with every switch
 //! off (`off`) `render.animateSystem` evaluates every animator in full.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const tr = @import("../transform.zig");
-const m3 = @import("../math3d.zig");
-const fileio = @import("../fileio.zig");
-const clock = @import("../clock.zig");
-const stm = @import("sokol").time;
 const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
-const ik = @import("ik.zig");
 const assets = @import("assets.zig");
 const camera3d = @import("../camera3d.zig");
+const clock = @import("../clock.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const ik = @import("ik.zig");
+const m3 = @import("../math3d.zig");
+const Mesh3D = @import("components.zig").Mesh3D;
 const model_mod = @import("model.zig");
 const morph = @import("morph.zig");
-const Mesh3D = @import("components.zig").Mesh3D;
+const std = @import("std");
+const stm = @import("sokol").time;
+const tr = @import("../transform.zig");
 
 const graph = anim_graph.graph;
 const Animator3D = anim.Animator3D;
@@ -245,7 +245,96 @@ const max_job_rows = 128;
 
 const Job = struct { ch: PlanQuery.Chunk, lo: u32, hi: u32, base: u32 };
 
-const JobOut = struct { n: u32 = 0, animated: u32 = 0, hidden: u32 = 0, seen: u32 = 0, need: u128 = 0, pad: [32]u8 = undefined };
+const JobOut = struct {
+    n: u32 = 0,
+    animated: u32 = 0,
+    hidden: u32 = 0,
+    seen: u32 = 0,
+    need: u128 = 0,
+    pad: [32]u8 = undefined,
+    fn planRow(acc: *JobOut, o: struct { base: u32, row: u32, e: ecs.Entity, a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig }) void {
+        o.a.lod.plan = .none;
+        if (o.mr.rt.asset == assets.invalid) return;
+        const md = &assets.get(o.mr.rt.asset).model;
+        const sk = if (md.skeleton) |*s| s else {
+            if (!md.morph_clips or o.a.pal_tick != anim.palettes.epoch) return;
+            (o.a).step(md, tc.dt, o.xf);
+            if (o.mw) |wts| anim.updateMorph(o.a, md, wts);
+            return;
+        };
+        const st = tc.st;
+        if (st.needsCache()) {
+            slotCheck(acc, o.row, o.e, o.a, sk.joints);
+        } else if (o.a.lod.slot != anim.FramePalettes.none) {
+            o.a.lod.slot = anim.FramePalettes.none;
+            o.a.lod.has = false;
+        }
+        if (o.a.pal_tick != anim.palettes.epoch) return;
+        const use_graph = useGraph(o.g);
+        if (use_graph) {
+            (o.g.?).step(o.g.?.rt.compiled.?, o.g.?.rt.binding.?, tc.dt);
+        } else {
+            (o.a).step(md, tc.dt, o.xf);
+            if (o.mw) |wts| anim.updateMorph(o.a, md, wts);
+        }
+        acc.animated += 1;
+        o.a.lod.acc_dt += tc.dt;
+        if (st.skip_hidden and !o.a.lod_pin and o.a.lod.drawn != tc.frame) {
+            o.a.lod.plan = .hidden;
+            o.a.lod.stale = true;
+            o.a.lod.has = false;
+            acc.hidden += 1;
+            return;
+        }
+        if (o.a.lod.stale) {
+            o.a.lod.stale = false;
+            o.a.lod.has = false;
+        }
+
+        var rate: u8 = 1;
+        var size: f32 = 1;
+        var forced = o.a.lod_pin;
+        if (!o.a.lod_pin and tc.have_cam) {
+            const g3 = if (o.gt) |p| p.* else if (o.xf) |t| tr.GlobalTransform3D.of(t.*) else tr.GlobalTransform3D.of(.{});
+            const bb = md.bounds;
+            const sc = @max(@abs(g3.scale.x), @max(@abs(g3.scale.y), @abs(g3.scale.z)));
+            const center = g3.pos.add(g3.rot.rotate(bb.center().mul(g3.scale)));
+            const radius = bb.extents().length() * sc;
+            size = if (tc.ortho) radius / tc.ortho_half else radius / (@max(center.sub(tc.eye).length(), 0.1) * tc.tan_half);
+            size *= st.bias * o.a.lod_bias;
+            if (st.rate_lod) rate = rateFor(st, size, o.a.lod.rate);
+        }
+        o.a.lod.rate = rate;
+        o.a.lod.base_only = st.rate_lod and !o.a.lod_pin and rate >= st.base_rate;
+        o.a.lod.age = if (o.a.lod.age < std.math.maxInt(u16)) o.a.lod.age + 1 else o.a.lod.age;
+        const due = !o.a.lod.has or o.a.lod.age >= rate;
+        if (!due) {
+            o.a.lod.plan = .hold;
+            return;
+        }
+        if (!o.a.lod.has) {
+            o.a.lod.age = @intCast(o.e.index % rate);
+        }
+        forced = forced or !o.a.lod.has or (st.budget > 0 and o.a.lod.age >= st.max_defer);
+        o.a.lod.plan = .pending;
+        const pos = o.base + acc.n;
+        acc.n += 1;
+        o.a.lod.cand = pos;
+        const plan_ik = ikPlan(o.a, o.rig);
+        cands.items[pos] = .{
+            .a = o.a,
+            .g = if (use_graph) o.g else null,
+            .asset = o.mr.rt.asset,
+            .set = @intFromPtr(anim.setOf(o.a, md)),
+            .id = o.e.index,
+            .key = if (st.share_poses) keyOf(.{ .a = o.a, .g = o.g, .use_graph = use_graph, .asset = o.mr.rt.asset, .set = anim.setOf(o.a, md), .base = o.a.lod.base_only, .plan = plan_ik }) else 0,
+            .score = size * @as(f32, @floatFromInt(o.a.lod.age)),
+            .forced = forced,
+            .base_only = o.a.lod.base_only,
+            .plan_ik = plan_ik,
+        };
+    }
+};
 
 var cands: std.ArrayList(Cand) = .empty;
 var order: std.ArrayList(u32) = .empty;
@@ -332,113 +421,30 @@ fn rateFor(st: Settings, size: f32, prev: u8) u8 {
     return @as(u8, 1) << lvl;
 }
 
-fn planRow(acc: *JobOut, base: u32, row: u32, e: ecs.Entity, a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig) void {
-    a.lod.plan = .none;
-    if (mr.rt.asset == assets.invalid) return;
-    const md = &assets.get(mr.rt.asset).model;
-    const sk = if (md.skeleton) |*s| s else {
-        if (!md.morph_clips or a.pal_tick != anim.palettes.epoch) return;
-        anim.step(a, md, tc.dt, xf);
-        if (mw) |wts| anim.updateMorph(a, md, wts);
-        return;
-    };
-    const st = tc.st;
-    if (st.needsCache()) {
-        slotCheck(acc, row, e, a, sk.joints);
-    } else if (a.lod.slot != anim.FramePalettes.none) {
-        a.lod.slot = anim.FramePalettes.none;
-        a.lod.has = false;
-    }
-    if (a.pal_tick != anim.palettes.epoch) return;
-    const use_graph = useGraph(g);
-    if (use_graph) {
-        graph.step(g.?, g.?.rt.compiled.?, g.?.rt.binding.?, tc.dt);
-    } else {
-        anim.step(a, md, tc.dt, xf);
-        if (mw) |wts| anim.updateMorph(a, md, wts);
-    }
-    acc.animated += 1;
-    a.lod.acc_dt += tc.dt;
-    if (st.skip_hidden and !a.lod_pin and a.lod.drawn != tc.frame) {
-        a.lod.plan = .hidden;
-        a.lod.stale = true;
-        a.lod.has = false;
-        acc.hidden += 1;
-        return;
-    }
-    if (a.lod.stale) {
-        a.lod.stale = false;
-        a.lod.has = false;
-    }
-
-    var rate: u8 = 1;
-    var size: f32 = 1;
-    var forced = a.lod_pin;
-    if (!a.lod_pin and tc.have_cam) {
-        const g3 = if (gt) |p| p.* else if (xf) |t| tr.GlobalTransform3D.of(t.*) else tr.GlobalTransform3D.of(.{});
-        const bb = md.bounds;
-        const sc = @max(@abs(g3.scale.x), @max(@abs(g3.scale.y), @abs(g3.scale.z)));
-        const center = g3.pos.add(g3.rot.rotate(bb.center().mul(g3.scale)));
-        const radius = bb.extents().length() * sc;
-        size = if (tc.ortho) radius / tc.ortho_half else radius / (@max(center.sub(tc.eye).length(), 0.1) * tc.tan_half);
-        size *= st.bias * a.lod_bias;
-        if (st.rate_lod) rate = rateFor(st, size, a.lod.rate);
-    }
-    a.lod.rate = rate;
-    a.lod.base_only = st.rate_lod and !a.lod_pin and rate >= st.base_rate;
-    a.lod.age = if (a.lod.age < std.math.maxInt(u16)) a.lod.age + 1 else a.lod.age;
-    const due = !a.lod.has or a.lod.age >= rate;
-    if (!due) {
-        a.lod.plan = .hold;
-        return;
-    }
-    if (!a.lod.has) {
-        a.lod.age = @intCast(e.index % rate);
-    }
-    forced = forced or !a.lod.has or (st.budget > 0 and a.lod.age >= st.max_defer);
-    a.lod.plan = .pending;
-    const pos = base + acc.n;
-    acc.n += 1;
-    a.lod.cand = pos;
-    const plan_ik = ikPlan(a, rig);
-    cands.items[pos] = .{
-        .a = a,
-        .g = if (use_graph) g else null,
-        .asset = mr.rt.asset,
-        .set = @intFromPtr(anim.setOf(a, md)),
-        .id = e.index,
-        .key = if (st.share_poses) keyOf(a, g, use_graph, mr.rt.asset, anim.setOf(a, md), a.lod.base_only, plan_ik) else 0,
-        .score = size * @as(f32, @floatFromInt(a.lod.age)),
-        .forced = forced,
-        .base_only = a.lod.base_only,
-        .plan_ik = plan_ik,
-    };
-}
-
 fn ikPlan(a: *const Animator3D, rig: ?*const ik.IkRig) ?*const ik.Plan {
     if (a.lod.base_only) return null;
     return if (rig) |r| ik.planOf(r) else null;
 }
 
-fn keyOf(a: *const Animator3D, g: ?*const graph.AnimGraph, use_graph: bool, asset: u32, set: ?*const clip_library.Set, base: bool, plan: ?*const ik.Plan) u64 {
-    var h = std.hash.Wyhash.init(asset);
-    h.update(std.mem.asBytes(&@intFromPtr(set)));
-    h.update(&.{@intFromBool(base)});
-    if (plan) |p| h.update(p.bytes());
-    h.update(&.{@intFromBool(plan != null)});
-    if (use_graph) {
-        h.update(std.mem.asBytes(&graph.poseHash(g.?)));
+fn keyOf(o: struct { a: *const Animator3D, g: ?*const graph.AnimGraph, use_graph: bool, asset: u32, set: ?*const clip_library.Set, base: bool, plan: ?*const ik.Plan }) u64 {
+    var h = std.hash.Wyhash.init(o.asset);
+    h.update(std.mem.asBytes(&@intFromPtr(o.set)));
+    h.update(&.{@intFromBool(o.base)});
+    if (o.plan) |p| h.update(p.bytes());
+    h.update(&.{@intFromBool(o.plan != null)});
+    if (o.use_graph) {
+        h.update(std.mem.asBytes(&graph.poseHash(o.g.?)));
     } else {
-        h.update(std.mem.asBytes(&a.cur.clip));
-        h.update(std.mem.asBytes(&bits(a.cur.time)));
-        h.update(&.{@intFromBool(a.root_motion == .off)});
-        const fading = a.fade_dur > 0;
+        h.update(std.mem.asBytes(&o.a.cur.clip));
+        h.update(std.mem.asBytes(&bits(o.a.cur.time)));
+        h.update(&.{@intFromBool(o.a.root_motion == .off)});
+        const fading = o.a.fade_dur > 0;
         h.update(&.{@intFromBool(fading)});
         if (fading) {
-            h.update(std.mem.asBytes(&bits(a.fade_dur)));
-            h.update(std.mem.asBytes(&bits(a.fade_t)));
-            h.update(std.mem.asBytes(&a.prev.clip));
-            h.update(std.mem.asBytes(&bits(a.prev.time)));
+            h.update(std.mem.asBytes(&bits(o.a.fade_dur)));
+            h.update(std.mem.asBytes(&bits(o.a.fade_t)));
+            h.update(std.mem.asBytes(&o.a.prev.clip));
+            h.update(std.mem.asBytes(&bits(o.a.prev.time)));
         }
     }
     return h.final();
@@ -485,7 +491,7 @@ fn select(n: usize) void {
     if (limited) std.sort.pdq(u32, list, @as([]const Cand, cs), higher);
     var mask: usize = 0;
     if (st.share_poses) {
-        const size = std.math.ceilPowerOfTwo(usize, @max(2 * n, 16)) catch unreachable;
+        const size = std.math.ceilPowerOfTwo(usize, @max(2 * n, 16)) catch @panic("anim lod: pose table size overflows");
         if (table.items.len < size) table.resize(fileio.alloc, size) catch @panic("oom (anim lod)");
         @memset(table.items[0..size], .{});
         mask = size - 1;
@@ -505,12 +511,14 @@ fn select(n: usize) void {
                 continue;
             }
         }
-        if (!limited or used < st.budget) {} else if (c.forced) {
-            tick_stats.forced += 1;
-        } else {
-            c.plan = .deferred;
-            tick_stats.deferred += 1;
-            continue;
+        if (limited and used >= st.budget) {
+            if (c.forced) {
+                tick_stats.forced += 1;
+            } else {
+                c.plan = .deferred;
+                tick_stats.deferred += 1;
+                continue;
+            }
         }
         used += 1;
         c.plan = .leader;
@@ -578,9 +586,9 @@ fn leadFn(a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const 
     const detail: Detail = if (a.lod.base_only) .base else .full;
     const plan = ikPlan(a, rig);
     if (useGraph(g)) {
-        anim_graph.evaluateIk(g.?, g.?.rt.compiled.?, g.?.rt.binding.?, sk, a.lod.acc_dt, out, detail, plan);
+        anim_graph.evaluateIk(.{ .g = g.?, .c = g.?.rt.compiled.?, .b = g.?.rt.binding.?, .sk = sk, .dt = a.lod.acc_dt, .out = out, .detail = detail, .plan = plan });
     } else {
-        anim.evaluateIk(a, md, out, plan);
+        (a).evaluateIk(md, out, plan);
     }
     a.lod.acc_dt = 0;
     if (first and a.lod.slot != anim.FramePalettes.none) @memcpy(fromRows(a, n), toRows(a, n));
@@ -589,7 +597,7 @@ fn leadFn(a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const 
 fn showFn(a: *Animator3D, mr: *const Mesh3D) void {
     switch (a.lod.plan) {
         .none, .hidden, .pending => return,
-        else => {},
+        .hold, .leader, .member, .deferred => {},
     }
     const sk = &assets.get(mr.rt.asset).model.skeleton.?;
     const n: usize = sk.joints;
@@ -658,7 +666,7 @@ fn planJob(j: *const Job, ji: usize) void {
     var acc: JobOut = .{};
     var i: usize = j.lo;
     while (i < j.hi) : (i += 1) {
-        planRow(&acc, j.base, @intCast(i - j.lo), ents[i], &as[i], &mrs[i], if (xfs.len > 0) &xfs[i] else null, if (gs.len > 0) &gs[i] else null, if (gts.len > 0) &gts[i] else null, if (mws.len > 0) &mws[i] else null, if (rgs.len > 0) &rgs[i] else null);
+        acc.planRow(.{ .base = j.base, .row = @intCast(i - j.lo), .e = ents[i], .a = &as[i], .mr = &mrs[i], .xf = if (xfs.len > 0) &xfs[i] else null, .g = if (gs.len > 0) &gs[i] else null, .gt = if (gts.len > 0) &gts[i] else null, .mw = if (mws.len > 0) &mws[i] else null, .rig = if (rgs.len > 0) &rgs[i] else null });
     }
     outs.items[ji] = acc;
 }
@@ -790,9 +798,9 @@ fn catchFn(a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const
     const out = target(a, n);
     const plan = if (rig) |r| ik.planOf(r) else null;
     if (useGraph(g)) {
-        anim_graph.evaluateIk(g.?, g.?.rt.compiled.?, g.?.rt.binding.?, sk, a.lod.acc_dt, out, .full, plan);
+        anim_graph.evaluateIk(.{ .g = g.?, .c = g.?.rt.compiled.?, .b = g.?.rt.binding.?, .sk = sk, .dt = a.lod.acc_dt, .out = out, .detail = .full, .plan = plan });
     } else {
-        anim.evaluateIk(a, md, out, plan);
+        (a).evaluateIk(md, out, plan);
     }
     if (a.lod.slot != anim.FramePalettes.none) {
         @memcpy(fromRows(a, n), out);

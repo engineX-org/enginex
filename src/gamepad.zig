@@ -5,8 +5,8 @@
 //! takes the first free slot. Backends: macOS GameController (gamepad_macos.m), Windows XInput
 //! (gamepad_windows.c), Linux evdev (gamepad_linux.c). Other targets use gamepad_none.c and report
 //! no pads. Any backend implements gamepad_native.h.
-const std = @import("std");
 const log = @import("log.zig");
+const std = @import("std");
 
 pub const MAX_PADS = 4;
 

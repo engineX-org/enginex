@@ -6,14 +6,14 @@
 //! the shaders in the registry, and added to the registry as effects. They are watched like the
 //! graph. The host also holds the edits of the render graph panel (pass switches, values) in the
 //! parsed graph, and writes the graph back canonically (`graphText`, `save`).
-const std = @import("std");
+const fx = @import("effects.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
-const schema = @import("schema.zig");
 const plan_mod = @import("plan.zig");
-const fx = @import("effects.zig");
-const writer = @import("writer.zig");
+const schema = @import("schema.zig");
 const settings_mod = @import("settings.zig");
+const std = @import("std");
+const writer = @import("writer.zig");
 
 pub const Settings = settings_mod.Settings;
 const material = @import("../material/material.zig");
@@ -126,7 +126,7 @@ pub const Host = struct {
         };
         errdefer h.freeMaterials();
         try h.loadMaterials(&parsed.graph, diag);
-        h.plan = try plan_mod.compile(gpa, name, &parsed.graph, reg.slice(), viewports, diag, .{});
+        h.plan = try plan_mod.compile(.{ .gpa = gpa, .file = name, .graph = &parsed.graph, .reg = reg.slice(), .viewports = viewports, .diag = diag });
         return h;
     }
 
@@ -156,9 +156,9 @@ pub const Host = struct {
 
     fn materialDiskPath(h: *const Host, name: []const u8) ?[:0]u8 {
         const gp = h.source.path orelse return null;
-        const slash = std.mem.lastIndexOfAny(u8, gp, "/\\");
+        const slash = std.mem.findLastAny(u8, gp, "/\\");
         const dir = if (slash) |s| gp[0 .. s + 1] else "";
-        return std.fmt.allocPrintSentinel(h.gpa, "{s}{s}", .{ dir, name }, 0) catch null;
+        return h.gpa.printSentinel("{s}{s}", .{ dir, name }, 0) catch null;
     }
 
     /// Loads the materials the graph names that are not loaded yet.
@@ -251,7 +251,7 @@ pub const Host = struct {
     /// Builds the plan again for new output viewports. Values set by the game stay.
     pub fn setOutputs(h: *Host, viewports: []const m.Rect) bool {
         var d: schema.Diag = .{};
-        var np = plan_mod.compile(h.gpa, h.source.name, &h.parsed.graph, h.reg.slice(), viewports, &d, .{}) catch {
+        var np = plan_mod.compile(.{ .gpa = h.gpa, .file = h.source.name, .graph = &h.parsed.graph, .reg = h.reg.slice(), .viewports = viewports, .diag = &d }) catch {
             h.diag = d;
             return false;
         };
@@ -266,7 +266,7 @@ pub const Host = struct {
     /// defaults again (a material or a shader changed) instead of the values of the old plan.
     pub fn recompile(h: *Host, fresh: []const u16) bool {
         var d: schema.Diag = .{};
-        var np = plan_mod.compile(h.gpa, h.source.name, &h.parsed.graph, h.reg.slice(), h.plan.viewports[0..h.plan.outputs], &d, .{}) catch {
+        var np = plan_mod.compile(.{ .gpa = h.gpa, .file = h.source.name, .graph = &h.parsed.graph, .reg = h.reg.slice(), .viewports = h.plan.viewports[0..h.plan.outputs], .diag = &d }) catch {
             h.diag = d;
             return false;
         };
@@ -343,7 +343,7 @@ pub const Host = struct {
                 pn.deinit();
                 return .rejected;
             };
-            var np = plan_mod.compile(h.gpa, path, &pn.graph, h.reg.slice(), h.plan.viewports[0..h.plan.outputs], &h.diag, .{}) catch {
+            var np = plan_mod.compile(.{ .gpa = h.gpa, .file = path, .graph = &pn.graph, .reg = h.reg.slice(), .viewports = h.plan.viewports[0..h.plan.outputs], .diag = &h.diag }) catch {
                 pn.deinit();
                 return .rejected;
             };
@@ -535,7 +535,7 @@ pub const Host = struct {
     pub fn setConstant(h: *Host, pass: usize, field: []const u8, vals: []const f32) bool {
         if (pass >= h.parsed.graph.passes.len) return false;
         var nm: [128]u8 = undefined;
-        const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ h.parsed.graph.passes[pass].name, field }) catch return false;
+        const full = std.mem.print(&nm, "{s}.{s}", .{ h.parsed.graph.passes[pass].name, field }) catch return false;
         h.plan.setUniform(h.reg.slice(), full, vals) catch return false;
         defer if (std.mem.eql(u8, field, "quality") and h.plan.passes[pass].effect != null and h.reg.items[h.plan.passes[pass].effect.?].fsr2) {
             // The quality of an FSR2 pass sets the size of the scene targets.
@@ -616,7 +616,7 @@ pub const Host = struct {
         s.apply(h.parsed.arena.allocator(), g) catch return false;
         h.diag.reset();
         if (!h.recompile(&.{})) {
-            before.apply(h.parsed.arena.allocator(), g) catch {};
+            before.apply(h.parsed.arena.allocator(), g) catch |err| log.err("rendergraph: cannot restore the settings: {s}", .{@errorName(err)});
             _ = h.recompile(&.{});
             return false;
         }
@@ -724,8 +724,8 @@ pub fn setMaterialParam(h: *Host, material_name: []const u8, field: []const u8, 
             else => continue,
         };
         if (!std.mem.eql(u8, ref, material_name)) continue;
-        const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ p.name, field }) catch continue;
-        h.plan.setUniform(h.reg.slice(), full, vals) catch {};
+        const full = std.mem.print(&nm, "{s}.{s}", .{ p.name, field }) catch continue;
+        h.plan.setUniform(h.reg.slice(), full, vals) catch |err| log.warn("rendergraph: cannot set {s}: {s}", .{ full, @errorName(err) });
     }
     h.mat_dirty = true;
     return true;

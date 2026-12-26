@@ -1,28 +1,30 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const app = @import("../app.zig");
-const gfx = @import("../gfx.zig");
-const fileio = @import("../fileio.zig");
-const paths = @import("../platform/paths.zig");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const profile = @import("../profile.zig");
-const state = @import("state.zig");
-const scene3 = @import("scene3.zig");
-const ig = @import("ig.zig");
+const anim = @import("../anim/anim.zig");
 const anim_debug = @import("anim_debug.zig");
 const anim_editor = @import("anim_editor.zig");
-const graph = @import("../anim/graph.zig");
-const anim = @import("../anim/anim.zig");
-const skel2d = @import("../skel2d.zig");
+const app = @import("../app.zig");
 const debug = @import("../debug.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const graph = @import("../anim/graph.zig");
+const ig = @import("ig.zig");
+const ik_overlay = @import("ik_overlay.zig");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const paths = @import("../platform/paths.zig");
+const profile = @import("../profile.zig");
+const scene = @import("../scene/scene.zig");
+const scene3 = @import("scene3.zig");
+const skel2d = @import("../skel2d.zig");
+const skel2d_edit = @import("skel2d_edit.zig");
+const skel2d_editor = @import("skel2d_editor.zig");
+const state = @import("state.zig");
+const std = @import("std");
 const transform = @import("../transform.zig");
 const view3d = @import("view3d.zig");
-const ik_overlay = @import("ik_overlay.zig");
-const skel2d_editor = @import("skel2d_editor.zig");
-const skel2d_edit = @import("skel2d_edit.zig");
+
+const no_value: void = {};
 const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
 const render3d_retarget = if (profile.has3d) @import("../render3d/retarget.zig") else struct {};
 const ik = if (profile.has3d) @import("../render3d/ik.zig") else struct {};
@@ -109,10 +111,7 @@ pub fn step(e: *Editor) void {
     if (failed) return;
     frames += 1;
     if (frames > give_up_frames) return fail("still waiting after {d} frames", .{give_up_frames});
-    switch (phase) {
-        .ready, .picture, .emptied_edit, .emptied_picture => drawMarker(),
-        else => {},
-    }
+    if (phase == .ready or phase == .picture or phase == .emptied_edit or phase == .emptied_picture) drawMarker();
     switch (phase) {
         .ready => ready(e),
         .picture => picture(e),
@@ -219,7 +218,7 @@ fn ready(e: *Editor) void {
 }
 
 fn projectFiles(e: *Editor) ?void {
-    if (!std.fs.path.isAbsolute(e.opts.source_dir)) {
+    if (!std.Io.Dir.path.isAbsolute(e.opts.source_dir)) {
         fail("the source folder '{s}' is relative: the editor would read and save in the working directory", .{e.opts.source_dir});
         return null;
     }
@@ -293,13 +292,13 @@ fn picture(e: *Editor) void {
 
 fn emptiedEdit(e: *Editor) void {
     const d = &e.doc;
-    d.closeEdit() catch {};
+    d.closeEdit() catch |err| @panic(@errorName(err));
     undo_base = d.undo_stack.items.len;
     var sids: std.ArrayList(u32) = .empty;
     defer sids.deinit(e.gpa);
     for (e.items.items) |it| sids.append(e.gpa, it.sid) catch return fail("out of memory", .{});
-    for (sids.items) |sid| d.deleteEntity(sid) catch {};
-    d.list(&e.items) catch {};
+    for (sids.items) |sid| d.deleteEntity(sid) catch |err| @panic(@errorName(err));
+    d.list(&e.items) catch |err| @panic(@errorName(err));
     if (e.items.items.len != 0) return fail("{d} entities are left after deleting them all", .{e.items.items.len});
     gfx.requestScreenshot(shotPath(empty_png));
     phase = .emptied_picture;
@@ -333,7 +332,7 @@ fn emptiedPicture(e: *Editor) void {
     changed_percent = 100.0 * @as(f64, @floatFromInt(differing)) / @as(f64, @floatFromInt((x1 - x0) * (y1 - y0)));
     if (changed_percent < min_changed_percent) return fail("the Scene view shows no entities: {d:.2} percent of it changes without them, want at least {d:.2}", .{ changed_percent, min_changed_percent });
     while (e.doc.undo_stack.items.len > undo_base) e.doc.undo() catch return fail("cannot undo the deletes", .{});
-    e.doc.list(&e.items) catch {};
+    e.doc.list(&e.items) catch |err| @panic(@errorName(err));
     if (e.items.items.len != file_entities) return fail("{d} entities after undoing the deletes, want {d}", .{ e.items.items.len, file_entities });
     sameAsFile(e, "the scene after undoing the deletes") orelse return;
     phase = .saved;
@@ -531,8 +530,8 @@ fn graphSwap(e: *Editor) void {
 fn graphBad(_: *Editor) void {
     const msg = anim_debug.problem();
     if (msg.len == 0) return;
-    if (std.mem.indexOf(u8, msg, missing_asset) == null) return fail("the panel says '{s}' for a graph that does not load, want the asset path", .{msg});
-    if (std.mem.indexOf(u8, msg, "idle_only") != null) return fail("the panel shows the error of another asset: {s}", .{msg});
+    if (std.mem.find(u8, msg, missing_asset) == null) return fail("the panel says '{s}' for a graph that does not load, want the asset path", .{msg});
+    if (std.mem.find(u8, msg, "idle_only") != null) return fail("the panel shows the error of another asset: {s}", .{msg});
     phase = .graph_back;
 }
 
@@ -547,7 +546,7 @@ fn graphBack(e: *Editor) void {
     if (sh.snap.param_n < 2 or !std.mem.eql(u8, sh.snap.params[0].name, "speed")) return fail("the panel shows {d} parameters after undoing the asset change", .{sh.snap.param_n});
     if (!sameAsBefore(e, "after undoing the asset change")) return;
     while (e.doc.undo_stack.items.len > gundo_base) e.doc.undo() catch return fail("cannot undo the graph edits", .{});
-    e.doc.list(&e.items) catch {};
+    e.doc.list(&e.items) catch |err| @panic(@errorName(err));
     sameAsFile(e, "the scene after undoing the graph edits") orelse return;
     e.doc.play() catch |err| return fail("cannot play: {s}", .{@errorName(err)});
     markDraw();
@@ -616,7 +615,7 @@ fn stepReference(sim: *graph.AnimGraph, cg: *const graph.Compiled, binding: *con
     sim.view = .{};
     graph.bindTo(sim, cg);
     if (param) |name| for (cg.params, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) anim_debug.setParam(sim, cg, i, 1);
-    for (0..ticks) |_| graph.step(sim, cg, binding, anim_debug.tick_seconds);
+    for (0..ticks) |_| (sim).step(cg, binding, anim_debug.tick_seconds);
 }
 
 fn nodeReference(e: *Editor, ticks: u32, param: ?[]const u8) ?NodeState {
@@ -624,27 +623,28 @@ fn nodeReference(e: *Editor, ticks: u32, param: ?[]const u8) ?NodeState {
     const ent = e.doc.entity(gsid) orelse return null;
     const g = w.get(graph.AnimGraph, ent) orelse return null;
     var sim = g.*;
-    var cg: *const graph.Compiled = undefined;
-    if (w.get(skel2d.Skeleton2D, ent)) |sk| {
+    const cg: *const graph.Compiled = if (w.get(skel2d.Skeleton2D, ent)) |sk| loaded: {
         const an = w.resource(anim.Anim) orelse return null;
-        cg = an.loadGraph(g.asset) catch return null;
+        const compiled = an.loadGraph(g.asset) catch return null;
         const loaded = w.resource(skel2d.Assets).?.load(sk.rig, sk.clips) catch return null;
         const set = loaded.clips orelse return null;
         var durs: [graph.max_leaves]graph.ClipDuration = undefined;
         const n = @min(set.clips.len, durs.len);
         for (set.clips[0..n], durs[0..n]) |cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration };
-        const binding = graph.Binding.fromDurations(e.gpa, cg, durs[0..n]) catch return null;
+        const binding = graph.Binding.fromDurations(e.gpa, compiled, durs[0..n]) catch return null;
         defer binding.deinit(e.gpa);
-        stepReference(&sim, cg, binding, ticks, param);
-    } else {
+        stepReference(&sim, compiled, binding, ticks, param);
+        break :loaded compiled;
+    } else live: {
         if (comptime !profile.has3d) return null;
         const binding = switch (render3d_graph.lookupEntity(w, ent)) {
             .binding => |b| b,
             else => return null,
         };
-        cg = g.rt.compiled orelse return null;
-        stepReference(&sim, cg, binding, ticks, param);
-    }
+        const compiled = g.rt.compiled orelse return null;
+        stepReference(&sim, compiled, binding, ticks, param);
+        break :live compiled;
+    };
     const mi = cg.machineOfNode(anim_editor.ui.shown.machine) orelse return null;
     const ms = sim.logic.machines[mi];
     return .{
@@ -706,7 +706,7 @@ fn nodeRest(e: *Editor) void {
     if (ground == 0 or anim_editor.ui.shown.active != ground or anim_editor.ui.shown.next != 0) return fail("at rest the graph editor shows state {d}, want '{s}' ({d})", .{ anim_editor.ui.shown.active, case.rest, ground });
     if (anim_editor.rect("canvas") == null or anim_editor.rect("add_state") == null) return fail("the graph editor drew no canvas", .{});
     var key: [24]u8 = undefined;
-    if (anim_editor.rect(std.fmt.bufPrint(&key, "node:{d}", .{ground}) catch "") == null) return fail("the graph editor drew no box for the state '{s}'", .{case.rest});
+    if (anim_editor.rect(std.mem.print(&key, "node:{d}", .{ground}) catch "") == null) return fail("the graph editor drew no box for the state '{s}'", .{case.rest});
     sameAsFile(e, "the scene after the graph editor opened") orelse return;
     anim_editor.setPreviewParam(case.param, 1);
     anim_editor.setPreviewTime(@as(f32, @floatFromInt(node_jump_ticks)) * anim_debug.tick_seconds);
@@ -923,7 +923,7 @@ fn ikOnPicture(e: *Editor) void {
         if (without != 0) return fail("{d} pixels of the overlay's colour at {s} with nothing selected, want none", .{ without, mk.name });
     }
     while (e.doc.undo_stack.items.len > iundo_base) e.doc.undo() catch return fail("cannot undo the IkRig", .{});
-    e.doc.list(&e.items) catch {};
+    e.doc.list(&e.items) catch |err| @panic(@errorName(err));
     sameAsFile(e, "the scene after undoing the IkRig") orelse return;
     ik_checked = true;
     afterModels(afterIk);
@@ -970,7 +970,7 @@ var bmarks = if (profile.has3d) [_]struct { name: []const u8, role: bonemap_edit
     .{ .name = "a mapped joint of the right side", .role = .lower_leg_r, .color = bonemap_editor.col_right },
     .{ .name = "a mapped joint of the left side", .role = .lower_leg_l, .color = bonemap_editor.col_left },
     .{ .name = "a mapped joint of the centre", .role = .hips, .color = bonemap_editor.col_centre },
-} else {};
+} else no_value;
 
 fn boneEntity(e: *Editor) ?u32 {
     if (comptime !profile.has3d or !debug.compiled) return null;

@@ -9,11 +9,11 @@
 //!
 //! Paths are relative to the asset folder. An entry of the file keeps its place when its joint
 //! changes, and a new entry goes where the order of the roles puts it.
-const std = @import("std");
-const hum = @import("../anim/humanoid.zig");
 const doc_mod = @import("doc.zig");
+const hum = @import("../anim/humanoid.zig");
 const joint_refs = @import("joint_refs.zig");
 const joint_scenes = @import("joint_scenes.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Doc = doc_mod.Doc;
@@ -86,7 +86,7 @@ const Tx = struct {
     }
 
     fn commit(tx: *Tx, label: []const u8) Error!void {
-        try tx.doc.commitData(tx.set, tx.path, tx.before, false, label);
+        try tx.doc.commitData(.{ .set = tx.set, .path = tx.path, .before = tx.before, .merge = false, .label = label });
         try tx.doc.closeEdit();
         tx.doc.freeBytes(tx.before);
     }
@@ -205,17 +205,17 @@ pub const Edit = struct {
     /// The graph, scene and prefab files `dropJoint` would change beside the map: their paths
     /// separated by ", ". `skipped` gets the files that do not load, each with its reason: a drop
     /// leaves them as they are.
-    pub fn jointUsers(e: Edit, old: []const u8, names: []const []const u8, users: ?Users, buf: []u8, skipped: *[]u8) Error![]const u8 {
-        const u = users orelse {
-            skipped.* = skipped.*[0..0];
+    pub fn jointUsers(e: Edit, o: struct { old: []const u8, names: []const []const u8, users: ?Users, buf: []u8, skipped: *[]u8 }) Error![]const u8 {
+        const u = o.users orelse {
+            o.skipped.* = o.skipped.*[0..0];
             return "";
         };
         var batch = joint_refs.Batch.init(e.doc, true);
         defer batch.deinit();
-        try batch.masks(names, &.{u.graph}, .{ .drop = &.{old} });
-        try joint_scenes.scenes(&batch, u.model, .{ .drop = &.{old} });
-        skipped.* = skipped.*[0..batch.listSkipped(skipped.*).len];
-        return batch.list(buf);
+        try batch.masks(o.names, &.{u.graph}, .{ .drop = &.{o.old} });
+        try joint_scenes.scenes(&batch, u.model, .{ .drop = &.{o.old} });
+        o.skipped.* = o.skipped.*[0..batch.listSkipped(o.skipped.*).len];
+        return batch.list(o.buf);
     }
 
     /// Leaves `role` without a joint. `names` are the joints of the rig: when the guess would fill

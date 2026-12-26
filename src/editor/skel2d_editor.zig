@@ -15,21 +15,21 @@
 //!
 //! A scripted session or a test finds every widget by name: `rect("add_bone")` is where it was drawn in
 //! the last frame.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const m = @import("../math.zig");
 const debug = @import("../debug.zig");
-const scene = @import("../scene/scene.zig");
-const transform = @import("../transform.zig");
-const skel2d = @import("../skel2d.zig");
+const ecs = @import("../ecs/ecs.zig");
 const graph = @import("../anim/graph.zig");
 const ig = @import("ig.zig");
+const m = @import("../math.zig");
+const scene = @import("../scene/scene.zig");
+const skel2d = @import("../skel2d.zig");
+const std = @import("std");
+const transform = @import("../transform.zig");
 const c = ig.c;
-const state = @import("state.zig");
-const doc_mod = @import("doc.zig");
 const console = @import("console.zig");
-const widgets = @import("widgets.zig");
+const doc_mod = @import("doc.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
+const state = @import("state.zig");
+const widgets = @import("widgets.zig");
 
 const Allocator = std.mem.Allocator;
 const Doc = doc_mod.Doc;
@@ -165,7 +165,7 @@ pub fn pickedVertices() []const VertexRef {
 }
 
 fn setStatus(comptime fmt: []const u8, args: anytype) void {
-    ui.status_len = if (std.fmt.bufPrint(&ui.status, fmt, args)) |s| s.len else |_| 0;
+    ui.status_len = if (std.mem.print(&ui.status, fmt, args)) |s| s.len else |_| 0;
 }
 
 fn act(r: anytype) void {
@@ -260,7 +260,7 @@ fn addProblem(comptime fmt: []const u8, args: anytype) void {
         cache.problem[cache.problem_len] = '\n';
         cache.problem_len += 1;
     }
-    const line = std.fmt.bufPrint(cache.problem[cache.problem_len..], fmt, args) catch return;
+    const line = std.mem.print(cache.problem[cache.problem_len..], fmt, args) catch return;
     cache.problem_len += line.len;
 }
 
@@ -711,7 +711,7 @@ fn previewBar(doc: *Doc) void {
         n += 1;
     };
     var cur: [64]u8 = undefined;
-    const current = std.fmt.bufPrint(&cur, "{s}", .{if (ui.clip_len == 0) "(rest pose)" else previewClip()}) catch "";
+    const current = std.mem.print(&cur, "{s}", .{if (ui.clip_len == 0) "(rest pose)" else previewClip()}) catch "";
     c.igSetNextItemWidth(160);
     var pb: [96]u8 = undefined;
     const is_open = c.igBeginCombo("clip", ig.labelf(&pb, "{s}", .{current}).ptr, 0);
@@ -719,7 +719,8 @@ fn previewBar(doc: *Doc) void {
     if (is_open) {
         for (names[0..n]) |name| {
             var ob: [96]u8 = undefined;
-            if (c.igSelectableEx(ig.labelf(&ob, "{s}", .{if (name.len == 0) "(rest pose)" else name}).ptr, std.mem.eql(u8, name, previewClip()), 0, ig.v2(0, 0))) setPreview(name, 0);
+            const shown_name = if (name.len == 0) "(rest pose)" else name;
+            if (c.igSelectableEx(ig.labelf(&ob, "{s}", .{shown_name}).ptr, std.mem.eql(u8, name, previewClip()), 0, ig.v2(0, 0))) setPreview(name, 0);
             mark("opt:{s}", .{name});
         }
         c.igEndCombo();
@@ -730,7 +731,8 @@ fn previewBar(doc: *Doc) void {
     _ = c.igSliderFloatEx("time (s)", &ui.time, 0, cl.duration, "%.2f", c.ImGuiSliderFlags_AlwaysClamp);
     mark("time", .{});
     c.igSameLine();
-    if (button("play", .{}, if (ui.playing) "Pause" else "Play")) ui.playing = !ui.playing;
+    const play_label = if (ui.playing) "Pause" else "Play";
+    if (button("play", .{}, play_label)) ui.playing = !ui.playing;
 }
 
 fn heat(w: f32) Color {
@@ -768,6 +770,23 @@ const Painter = struct {
             p.line(prev, q, col);
             prev = q;
         }
+    }
+
+    fn drawBone(p: *Painter, o: struct { xf: Affine, bone: Affine, end: Vec2, col: Color, px: f32 }) void {
+        const joint = o.xf.apply(o.bone.apply(.{}));
+        p.ring(joint, joint_points * o.px, o.col);
+        if (o.end.x == 0 and o.end.y == 0) return;
+        const tip = o.xf.apply(o.bone.apply(o.end));
+        const along = tip.sub(joint);
+        const len = along.length();
+        if (len < 1e-6) return;
+        const side = along.orthogonal().scale(@min(len * 0.12, joint_points * o.px) / len);
+        const neck = joint.add(along.scale(0.18));
+        p.line(joint, tip, o.col);
+        p.line(joint, neck.add(side), o.col);
+        p.line(joint, neck.sub(side), o.col);
+        p.line(neck.add(side), tip, o.col);
+        p.line(neck.sub(side), tip, o.col);
     }
 };
 
@@ -842,7 +861,7 @@ pub fn overlayFor(doc: *Doc, zoom: f32) void {
         const pal = s.palette() orelse return;
         for (0..loaded.rig.names.len) |i| {
             const bw = pal[i].mul(loaded.rig.rest(i));
-            drawBone(&p, sub.xf, bw, loaded.rig.tips[i], col_bone, px);
+            p.drawBone(.{ .xf = sub.xf, .bone = bw, .end = loaded.rig.tips[i], .col = col_bone, .px = px });
         }
         return;
     }
@@ -876,30 +895,13 @@ pub fn overlayFor(doc: *Doc, zoom: f32) void {
     const worlds = skel2d_edit.restWorlds(rig, &rest_buf);
     for (worlds, 0..) |rw, i| {
         if (sel == i) continue;
-        drawBone(&p, sub.xf, if (pal) |pl| pl[i].mul(rw) else rw, rig.bones[i].tip, col_bone, px);
+        p.drawBone(.{ .xf = sub.xf, .bone = if (pal) |pl| pl[i].mul(rw) else rw, .end = rig.bones[i].tip, .col = col_bone, .px = px });
     }
-    if (sel) |i| drawBone(&p, sub.xf, if (pal) |pl| pl[i].mul(worlds[i]) else worlds[i], rig.bones[i].tip, col_selected, px);
+    if (sel) |i| p.drawBone(.{ .xf = sub.xf, .bone = if (pal) |pl| pl[i].mul(worlds[i]) else worlds[i], .end = rig.bones[i].tip, .col = col_selected, .px = px });
     if (ui.tool == .paint and pal == null) if (ui.hover) |at| {
         const span = sub.xf.apply(.{ .x = ui.brush.radius, .y = 0 }).dist(sub.xf.apply(.{}));
         p.d.circle2d(at, span, .{ .color = col_brush });
     };
-}
-
-fn drawBone(p: *Painter, xf: Affine, bone: Affine, end: Vec2, col: Color, px: f32) void {
-    const joint = xf.apply(bone.apply(.{}));
-    p.ring(joint, joint_points * px, col);
-    if (end.x == 0 and end.y == 0) return;
-    const tip = xf.apply(bone.apply(end));
-    const along = tip.sub(joint);
-    const len = along.length();
-    if (len < 1e-6) return;
-    const side = along.orthogonal().scale(@min(len * 0.12, joint_points * px) / len);
-    const neck = joint.add(along.scale(0.18));
-    p.line(joint, tip, col);
-    p.line(joint, neck.add(side), col);
-    p.line(joint, neck.sub(side), col);
-    p.line(neck.add(side), tip, col);
-    p.line(neck.sub(side), tip, col);
 }
 
 pub fn wantsMouse(doc: *Doc) bool {
@@ -1004,7 +1006,7 @@ pub fn mouseDown(doc: *Doc, world: Vec2, zoom: f32, more: bool) bool {
                 setStatus("pick the bone to paint", .{});
                 return true;
             };
-            r.e.endStroke() catch {};
+            act(r.e.endStroke());
             act(dab(r.e, b, r.local));
             ui.stroke = r.local;
         },

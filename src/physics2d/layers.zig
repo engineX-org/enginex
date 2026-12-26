@@ -9,8 +9,8 @@
 //!
 //! Box2D filters with 64 category bits. A layer is one category bit. The top three bits are
 //! reserved for query classes (see `Class`), so a game has up to 61 layers.
-const std = @import("std");
 const components = @import("components.zig");
+const std = @import("std");
 
 pub const max_layers = 61;
 
@@ -45,15 +45,16 @@ pub const LayerMask = struct {
     }
 };
 
-pub fn Layers(comptime E: type) type {
+pub fn Layers(E: type) type {
     const info = @typeInfo(E);
     if (info != .@"enum") @compileError("physics2d.Layers expects an enum, found " ++ @typeName(E));
     const n = info.@"enum".field_names.len;
     comptime {
         if (n == 0) @compileError("physics2d.Layers needs at least one layer");
         for (std.enums.values(E)) |v| {
-            if (@backingInt(v) < 0 or @backingInt(v) >= max_layers)
+            if (@backingInt(v) < 0 or @backingInt(v) >= max_layers) {
                 @compileError("layer " ++ @tagName(v) ++ " of " ++ @typeName(E) ++ " has a value outside 0.." ++ std.fmt.comptimePrint("{d}", .{max_layers - 1}) ++ " (at most " ++ std.fmt.comptimePrint("{d}", .{max_layers}) ++ " layers)");
+            }
         }
     }
     return struct {

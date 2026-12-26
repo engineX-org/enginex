@@ -1467,7 +1467,7 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
   their parent's world transform; dynamic and character bodies are simulated in world space and their
   local transform is derived from the result.
 - Queries: `physics2d.raycast(world, from, to, mask, .{})` and
-  `physics2d.overlap(world, shape, pos, rot, mask, .{}, out)`, as in 3D. `shape` is a
+  `physics2d.overlap(.{ .w = world, .shape = shape, .pos = pos, .rot = rot, .mask = mask, .query = .{}, .out = out })`, as in 3D. `shape` is a
   box, circle or capsule; `rot` is in radians. `.{ .ignore = e }` skips one entity.
   Masks come from `L.mask(&.{ .world, .enemy })`; triggers are skipped unless
   `.withTriggers()`.
@@ -1581,7 +1581,7 @@ enginex.anim.install(&world, .{ .registry = &reg, .source = source });
 ```zig
 const an = world.resource(enginex.anim.Anim).?;
 var cmd = world.commands();
-try an.tween(&cmd, door, "Transform3D.pos.y", 3.0, 0.5, .{ .ease = .out_quad });
+try an.tween(.{ .cmd = &cmd, .target = door, .path = "Transform3D.pos.y", .to = .of(3.0), .seconds = 0.5, .ease = .out_quad });
 ```
 
 The path is `Component.field`, with the names scene files use. A vector, quaternion or colour field opens
@@ -1612,8 +1612,8 @@ code made it, so it ends on the tick its duration says.
 
 ```zig
 var seq = an.sequence(&cmd);
-try seq.tween(door, "Transform3D.pos.y", 3.0, 0.5, .{});
-try seq.tween(door, "Transform3D.rot", turned, 0.25, .{ .ease = .smooth });
+try seq.tween(.{ .target = door, .path = "Transform3D.pos.y", .to = .of(3.0), .seconds = 0.5 });
+try seq.tween(.{ .target = door, .path = "Transform3D.rot", .to = .of(turned), .seconds = 0.25, .ease = .smooth });
 // seq.id is the `group` of the events
 ```
 
@@ -1629,7 +1629,7 @@ scene, and could not be cancelled by field, so tweens have no pointer target.
 ```zig
 const Fade = struct { alpha: f32 = 0 };                       // a game component, registered with the others
 // the scene has an entity named Screen with .Fade = .{}
-try an.tween(&cmd, any_entity, "#Screen.Fade.alpha", 1.0, 0.5, .{});
+try an.tween(.{ .cmd = &cmd, .target = any_entity, .path = "#Screen.Fade.alpha", .to = .of(1.0), .seconds = 0.5 });
 const alpha = world.get(Fade, screen).?.alpha;               // read it where you draw
 ```
 
@@ -1721,7 +1721,7 @@ anim/door.timeline: track 3 (Transform3D.rot): 'Camera' is called by 2 entities 
 
 In code, `an.find(scope_entity, "#Lamp")` returns the entity, or `error.NotFound` or `error.Ambiguous`
 with the message in `an.message()`; a path without `#` goes down from `scope_entity`. A tween path may
-start with an entity too: `an.tween(&cmd, some_entity, "#Lamp.PointLight3D.intensity", 40, 0.5, .{})`. With
+start with an entity too: `an.tween(.{ .cmd = &cmd, .target = some_entity, .path = "#Lamp.PointLight3D.intensity", .to = .of(40), .seconds = 0.5 })`. With
 `#`, the entity argument only picks the scope, and the tween animates the entity that is named. The entity
 part ends at the first `.`, so names in paths cannot contain one.
 
@@ -3078,7 +3078,7 @@ file's default weights when the entity has none:
 ```zig
 world.add(face, render3d.MorphWeights{});                                       // every target off
 world.get(render3d.MorphWeights, face).?.weights[2] = 0.5;                       // target 2 half on
-try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // or a tween or a timeline track
+try anim.tween(.{ .cmd = &cmd, .target = face, .path = "MorphWeights.weights.2", .to = .of(1.0), .seconds = 0.3 });        // or a tween or a timeline track
 ```
 
 - The loader reads the POSITION and NORMAL deltas of every target, sparse accessors included, and the mesh's default

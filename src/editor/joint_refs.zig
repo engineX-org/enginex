@@ -6,11 +6,12 @@
 //! Which files belong to a rig. A file the caller names (the clips and the graph of an entity that
 //! uses the rig) always does. Any other file of the folder does when every name in it is a name the
 //! rig had before the change, so the files of another rig stay as they are.
-const std = @import("std");
-const scene = @import("../scene/scene.zig");
-const graph = @import("../anim/graph.zig");
-const fileio = @import("../fileio.zig");
+const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
+const fileio = @import("../fileio.zig");
+const graph = @import("../anim/graph.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Doc = doc_mod.Doc;
@@ -75,7 +76,7 @@ pub const Batch = struct {
     /// Notes a file that does not load, with the first line of `why` (a diagnostic) without the
     /// file's own name in front. The file stays as it is; `commit` and `listSkipped` name it.
     pub fn skip(b: *Batch, path: []const u8, why: []const u8) Error!void {
-        var line = why[0 .. std.mem.indexOfScalar(u8, why, '\n') orelse why.len];
+        var line = why[0 .. std.mem.findScalar(u8, why, '\n') orelse why.len];
         if (std.mem.startsWith(u8, line, path) and line.len > path.len and line[path.len] == ':') line = std.mem.trimStart(u8, line[path.len + 1 ..], " ");
         try b.skipped.append(b.scratch(), .{ .path = try b.scratch().dupe(u8, path), .why = try b.scratch().dupe(u8, line) });
     }
@@ -102,7 +103,7 @@ pub const Batch = struct {
             if (p.len > 0 and !has(out.items, p)) try out.append(a, try a.dupe(u8, p));
         }
         var files: std.ArrayList([]u8) = .empty;
-        fileio.listFiles(a, root, ext, &files) catch {};
+        fileio.listFiles(a, root, ext, &files) catch |err| console.err("cannot list the {s} files: {s}", .{ ext, @errorName(err) });
         for (files.items) |p| {
             if (!has(out.items, p)) try out.append(a, p);
         }

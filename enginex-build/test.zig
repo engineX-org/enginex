@@ -1,11 +1,11 @@
 //! The test steps of this repository: `test`, every `test-*` step, and the `check-*` steps that
 //! build something and fail on a wrong result.
-const std = @import("std");
-const game_build = @import("game.zig");
 const build_examples = @import("examples.zig");
-const hero3d_pins = @import("../examples/hero3d/pins.zig");
 const checks3d_manifest = @import("../checks/3d/manifest.zig");
+const game_build = @import("game.zig");
+const hero3d_pins = @import("../examples/hero3d/pins.zig");
 const log = @import("../src/log.zig");
+const std = @import("std");
 
 const Profile = game_build.Profile;
 const Example = build_examples.Example;
@@ -16,7 +16,7 @@ const addCheck = build_examples.addCheck;
 /// A step that fails when a 2D engine for Linux, built with `backend` (null: from `-Dbackend`), links
 /// other system libraries than `want` needs: `vulkan` and no `GL` for Vulkan, `GL` and no `vulkan`
 /// for GL.
-fn addBackendLinkCheck(eng: *game_build.Enginex, t: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, backend: ?game_build.Backend, want: game_build.Backend) *std.Build.Step {
+fn addBackendLinkCheck(eng: *game_build.Enginex, t: std.Build.ResolvedTarget, optimize: std.lang.Optimize, backend: ?game_build.Backend, want: game_build.Backend) *std.Build.Step {
     const b = eng.b;
     const mod = eng.addEngine(.{ .target = t, .optimize = optimize, .profile = .@"2d", .backend = backend, .smaa = false });
     var vulkan = false;
@@ -28,7 +28,7 @@ fn addBackendLinkCheck(eng: *game_build.Enginex, t: std.Build.ResolvedTarget, op
     const ok = switch (want) {
         .vulkan => vulkan and !gl,
         .gl => gl and !vulkan,
-        else => false,
+        .metal, .d3d11 => false,
     };
     if (ok) return &b.addWriteFiles().step;
     return &b.addFail(b.fmt("a Linux build for the {s} backend links vulkan={} and GL={}", .{ @tagName(want), vulkan, gl })).step;
@@ -58,6 +58,50 @@ fn reaches(a: std.mem.Allocator, from: []const *std.Build.Step, to: *std.Build.S
         todo.appendSlice(a, s.dependencies.items) catch @panic("oom");
     }
     return false;
+}
+
+const rendered_exceptions = [_]struct { step: []const u8, reason: []const u8 }{
+    .{ .step = "test-init", .reason = "builds two generated games from a release archive before it renders anything" },
+};
+
+fn rendersRun(step: *std.Build.Step) bool {
+    const r = step.cast(std.Build.Step.Run) orelse return false;
+    for (r.argv.items) |arg| switch (arg) {
+        .bytes => |bytes| if (std.mem.eql(u8, bytes, "--lockstep") or std.mem.eql(u8, bytes, "--editor")) return true,
+        else => {},
+    };
+    return false;
+}
+
+fn requireRenderedChecksInTestRendered(b: *std.Build, test_rendered: *std.Build.Step) void {
+    var covered: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    var todo: std.ArrayList(*std.Build.Step) = .empty;
+    todo.append(b.allocator, test_rendered) catch @panic("oom");
+    while (todo.pop()) |s| {
+        if ((covered.getOrPut(b.allocator, s) catch @panic("oom")).found_existing) continue;
+        todo.appendSlice(b.allocator, s.dependencies.items) catch @panic("oom");
+    }
+    var top_level: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    for (b.top_level_steps.values()) |tls| top_level.put(b.allocator, &tls.step, {}) catch @panic("oom");
+
+    var missing: std.ArrayList(u8) = .empty;
+    top: for (b.top_level_steps.values()) |tls| {
+        for (rendered_exceptions) |ex| {
+            if (std.mem.eql(u8, ex.step, tls.step.name)) continue :top;
+        }
+        var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+        todo.clearRetainingCapacity();
+        todo.appendSlice(b.allocator, tls.step.dependencies.items) catch @panic("oom");
+        while (todo.pop()) |s| {
+            if (top_level.contains(s) or (seen.getOrPut(b.allocator, s) catch @panic("oom")).found_existing) continue;
+            if (rendersRun(s) and !covered.contains(s)) {
+                missing.print(b.allocator, " {s}", .{tls.step.name}) catch @panic("oom");
+                continue :top;
+            }
+            todo.appendSlice(b.allocator, s.dependencies.items) catch @panic("oom");
+        }
+    }
+    if (missing.items.len > 0) std.process.fatal("these steps run a rendered check that test-rendered does not run:{s}\nadd each to test-rendered, or to rendered_exceptions in enginex-build/test.zig with the reason", .{missing.items});
 }
 
 /// With `-Doffscreen`, every lockstep run of a check and every run of the editor (`--editor`, which a
@@ -154,7 +198,7 @@ fn addPathScan(b: *std.Build, scan: *std.Build.Step.Compile, artifact: *std.Buil
 /// What the steps need from `build.zig`: the options it read, the engine and every example it built.
 pub const Options = struct {
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     eng: *game_build.Enginex,
     editor: bool,
     offscreen: bool,
@@ -221,13 +265,13 @@ pub fn add(b: *std.Build, o: Options) void {
     const path_scan = b.addExecutable(.{ .name = "release-paths-scan", .root_module = b.createModule(.{
         .root_source_file = b.path("enginex-build/release_paths_scan.zig"),
         .target = b.graph.host,
-        .optimize = .ReleaseSafe,
+        .optimize = .safe,
         .link_libc = true,
     }) });
     const pixel_probe_mod = b.createModule(.{
         .root_source_file = b.path("enginex-build/pixel_probe.zig"),
         .target = b.graph.host,
-        .optimize = .ReleaseSafe,
+        .optimize = .safe,
         .link_libc = true,
     });
     pixel_probe_mod.addIncludePath(b.path("third_party"));
@@ -249,7 +293,7 @@ pub fn add(b: *std.Build, o: Options) void {
     };
     for (cross_builds) |cb| {
         const triple = b.fmt("{s}_{s}", .{ cb.triple, @tagName(cb.backend) });
-        const query = std.Target.Query.parse(.{ .arch_os_abi = cb.triple }) catch unreachable;
+        const query = std.Target.Query.parse(.{ .arch_os_abi = cb.triple }) catch |err| @panic(@errorName(err));
         const t = b.resolveTargetQuery(query);
         const linux = t.result.os.tag == .linux;
         const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.checks3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d, examples.skel2d };
@@ -299,7 +343,7 @@ pub fn add(b: *std.Build, o: Options) void {
     // `-Dbackend=vulkan` as given. `check-backend` runs this for the option as the command line sets
     // it; `check-cross` adds the two backends by name.
     const check_backend = b.step("check-backend", "Check that a Linux build links Vulkan by default and GL with -Dbackend=gl");
-    const linux_x64 = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "x86_64-linux-gnu" }) catch unreachable);
+    const linux_x64 = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "x86_64-linux-gnu" }) catch |err| @panic(@errorName(err)));
     const want_backend = eng.backend orelse game_build.Backend.vulkan;
     check_backend.dependOn(addBackendLinkCheck(eng, linux_x64, optimize, null, want_backend));
     check_cross.dependOn(check_backend);
@@ -322,14 +366,14 @@ pub fn add(b: *std.Build, o: Options) void {
     };
     for (cross_c_builds) |cc| {
         if (std.mem.endsWith(u8, cc.triple, "windows-gnu") and eng.backend != .vulkan) continue;
-        const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = cc.triple }) catch unreachable);
+        const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = cc.triple }) catch |err| @panic(@errorName(err)));
         const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .vulkan = cc.vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
         if (opt_editor) dep.artifact("sokol_clib").root_module.addIncludePath(b.dependency("cimgui", .{ .target = t, .optimize = optimize }).path("src-docking"));
         check_cross_c.dependOn(&dep.artifact("sokol_clib").step);
     }
 
     // The profile=false build must keep compiling.
-    const noprof = addExample(eng, examples.courier, target, optimize, .{ .name = "courier_noprofile", .profiler = false });
+    const noprof = addExample(.{ .eng = eng, .ex = examples.courier, .target = target, .optimize = optimize, .name = "courier_noprofile", .profiler = false });
     const check_noprofile = b.step("check-noprofile", "Compile the game with -Dprofiler=false");
     check_noprofile.dependOn(&noprof.exe.step);
 
@@ -338,7 +382,7 @@ pub fn add(b: *std.Build, o: Options) void {
     const unit = b.addTest(.{ .root_module = engine_mod });
     test_step.dependOn(&b.addRunArtifact(unit).step);
 
-    const sheetpack_test_mod = b.createModule(.{ .root_source_file = b.path("enginex-build/sheetpack.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true });
+    const sheetpack_test_mod = b.createModule(.{ .root_source_file = b.path("enginex-build/sheetpack.zig"), .target = b.graph.host, .optimize = .safe, .link_libc = true });
     sheetpack_test_mod.addIncludePath(b.path("third_party"));
     sheetpack_test_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = sheetpack_test_mod })).step);
@@ -1040,12 +1084,12 @@ pub fn add(b: *std.Build, o: Options) void {
         const release_games = [_]Example{ examples.courier, examples.hero3d };
         for (release_games) |ex| {
             const name = b.fmt("{s}_release", .{ex.name});
-            const g = addExample(eng, ex, target, .ReleaseSafe, .{ .name = name, .shipping = true });
+            const g = addExample(.{ .eng = eng, .ex = ex, .target = target, .optimize = .ReleaseSafe, .name = name, .shipping = true });
             const scan = addPathScan(b, path_scan, g.exe);
             check_release.dependOn(scan);
             if (std.mem.eql(u8, ex.name, "courier")) {
                 // The autopilot is a check: the game above has none, so the run uses the shipping build of `check_main.zig`.
-                const check_game = addCheck(eng, ex, target, .ReleaseSafe, .{ .name = b.fmt("{s}_check", .{name}), .shipping = true });
+                const check_game = addCheck(.{ .eng = eng, .ex = ex, .target = target, .optimize = .ReleaseSafe, .name = b.fmt("{s}_check", .{name}), .shipping = true });
                 const checked_scan = addPathScan(b, path_scan, check_game.exe);
                 check_release.dependOn(checked_scan);
                 const run = b.addSystemCommand(&.{"sh"});
@@ -1060,13 +1104,13 @@ pub fn add(b: *std.Build, o: Options) void {
             }
         }
         for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
-            const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
+            const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch |err| @panic(@errorName(err)));
             const opts: game_build.GameOptions = .{
                 .name = b.fmt("courier_{s}_release", .{triple}),
                 .root_source_file = b.path("examples/courier/main.zig"),
                 .target = t,
                 .backend = game_build.Backend.platformDefault(t.result.os.tag),
-                .optimize = .ReleaseSafe,
+                .optimize = .safe,
                 .profile = examples.courier.profile,
                 .standard_steps = false,
                 .project_dir = b.path("examples/courier"),
@@ -1105,7 +1149,15 @@ pub fn add(b: *std.Build, o: Options) void {
     install_test.addArg(b.graph.zig_exe);
     install_test.addDirectoryArg(b.path("."));
     install_test.addDirectoryArg(std.Build.LazyPath.cache_root.path(b, "test-install"));
-    install_test.addArg(cli.out_filename);
+    const cli_target = cli.rootModuleTarget();
+    install_test.addArg(std.zig.binNameAlloc(b.allocator, .{
+        .root_name = cli.name,
+        .cpu_arch = cli_target.cpu.arch,
+        .os_tag = cli_target.os.tag,
+        .ofmt = cli_target.ofmt,
+        .abi = cli_target.abi,
+        .output_mode = .Exe,
+    }) catch @panic("OOM"));
     if (cli.producesPdbFile()) install_test.addArg(b.fmt("{s}.pdb", .{cli.name}));
     install_test.has_side_effects = true;
     b.step("test-install", "Install the CLI, run `enginex init`, run the game: only enginex is installed and no 3D library is built (needs the network)").dependOn(&install_test.step);
@@ -1153,9 +1205,10 @@ pub fn add(b: *std.Build, o: Options) void {
         test_hero3d_render.dependOn(&drawn.step);
     }
     const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");
-    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_hero3d_render, test_hero3d_shadow_bias, test_anim3d, test_anim3d_face, test_culling2d, test_lights2d, test_skel2d_render, test_courier_render }) |step| {
+    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor }) |step| {
         test_rendered.dependOn(step);
     }
+    requireRenderedChecksInTestRendered(b, test_rendered);
     verbosityChecks(b, opt_verbosity);
     if (opt_offscreen) offscreenChecks(b) else limitWindowedRunsToOneAtATime(b);
 }

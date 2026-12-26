@@ -1,8 +1,8 @@
 //! The `.timeline` file: tracks that animate component fields over time, and events that fire at
 //! times. `compile` checks a file against the registry and turns it into what a player samples.
-const std = @import("std");
-const scene = @import("../scene/scene.zig");
 const curve = @import("curve.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 const value = @import("value.zig");
 
 const Allocator = std.mem.Allocator;
@@ -84,7 +84,7 @@ pub fn compile(arena: Allocator, reg: *const scene.Registry, path: []const u8, t
     var end: f32 = tl.duration;
     const tracks = try arena.alloc(CompiledTrack, tl.tracks.len);
     for (tl.tracks, tracks, 0..) |tr, *out, ti| {
-        const full = try std.fmt.allocPrint(arena, "{s}.{s}", .{ tr.component, tr.field });
+        const full = try arena.print("{s}.{s}", .{ tr.component, tr.field });
         const slot = value.resolve(reg, full, diag) catch {
             return fail(diag, path, ti, full, "{s}", .{diag.message()});
         };
@@ -125,7 +125,7 @@ pub fn compile(arena: Allocator, reg: *const scene.Registry, path: []const u8, t
 
 fn fail(diag: *scene.Diag, path: []const u8, track: usize, full: []const u8, comptime fmt: []const u8, args: anytype) error{InvalidTimeline} {
     var buf: [1024]u8 = undefined;
-    const msg = std.fmt.bufPrint(&buf, fmt, args) catch "";
+    const msg = std.mem.print(&buf, fmt, args) catch "";
     diag.reset();
     diag.print("{s}: error: track {d} ({s}): {s}", .{ path, track, full, msg });
     return error.InvalidTimeline;

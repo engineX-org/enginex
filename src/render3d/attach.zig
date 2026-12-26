@@ -19,20 +19,20 @@
 //!
 //! The pose is presentation and deterministic on one machine only (see `Animator3D`). Gameplay that needs a joint where
 //! the logic puts it, for 0 and N workers alike and whatever the level of detail does, reads `jointWorldLogic`.
-const std = @import("std");
-const report = @import("../report.zig");
-const ecs = @import("../ecs/ecs.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const scene = @import("../scene/scene.zig");
-const fileio = @import("../fileio.zig");
-const pose_mod = @import("../anim/pose.zig");
 const anim = @import("anim.zig");
-const anim_lod = @import("anim_lod.zig");
 const anim_graph = @import("anim_graph.zig");
+const anim_lod = @import("anim_lod.zig");
 const assets = @import("assets.zig");
-const model_mod = @import("model.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const m3 = @import("../math3d.zig");
 const Mesh3D = @import("components.zig").Mesh3D;
+const model_mod = @import("model.zig");
+const pose_mod = @import("../anim/pose.zig");
+const report = @import("../report.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -213,11 +213,11 @@ fn boundsReach(w: *ecs.World, target: Entity, md: *const Model, t: Transform3D, 
     return fr.intersectsAabb(b);
 }
 
-fn jointFrame(w: *ecs.World, att: *JointAttachment, target: Entity, md: *const Model, tw: Transform3D, fr: ?*const m3.Frustum) Rows {
-    const rt = &att.rt;
-    const an = w.get(anim.Animator3D, target);
-    if (an) |a| if (a.lod.stale) if (fr) |f| {
-        if (boundsReach(w, target, md, tw, f.*)) anim_lod.wake(w, target);
+fn jointFrame(o: struct { w: *ecs.World, att: *JointAttachment, target: Entity, md: *const Model, tw: Transform3D, fr: ?*const m3.Frustum }) Rows {
+    const rt = &o.att.rt;
+    const an = o.w.get(anim.Animator3D, o.target);
+    if (an) |a| if (a.lod.stale) if (o.fr) |f| {
+        if (boundsReach(o.w, o.target, o.md, o.tw, f.*)) anim_lod.wake(o.w, o.target);
     };
     if (an) |a| if (anim.palettes.current(a)) |rows| if (rt.joint < rows.len) {
         rt.last = pose_mod.mulRows(f32, rows[rt.joint], rt.bind);
@@ -254,7 +254,7 @@ fn place(w: *ecs.World, e: Entity, att: *JointAttachment, alpha: f32, fr: ?*cons
     var joint: Transform3D = .{};
     if (att.rt.state == .ok) {
         const md = &assets.get(mr.rt.asset).model;
-        joint = transformOf(jointFrame(w, att, target, md, tw, fr));
+        joint = transformOf(jointFrame(.{ .w = w, .att = att, .target = target, .md = md, .tw = tw, .fr = fr }));
     }
     const jw = joint.under(GlobalTransform3D.of(tw));
     g.* = att.offset.under(jw);
@@ -276,6 +276,7 @@ const Sub = struct {
     w: *ecs.World,
 };
 
+// zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn subtreeFn(s: *Sub, e: Entity, c: tr.ChildOf, t: Transform3D, g: *GlobalTransform3D, p: ?*PrevTransform3D) void {
     if (c.rt.depth != s.level) return;
     if (!placed.contains(entityKey(c.parent)) or placed.contains(entityKey(e))) return;
@@ -370,5 +371,5 @@ pub fn jointWorld(w: *ecs.World, e: Entity) ?GlobalTransform3D {
     if (att.rt.state != .ok) return null;
     const tw = displayed(w, target, 1);
     const md = &assets.get(mr.rt.asset).model;
-    return transformOf(jointFrame(w, att, target, md, tw, null)).under(GlobalTransform3D.of(tw));
+    return transformOf(jointFrame(.{ .w = w, .att = att, .target = target, .md = md, .tw = tw, .fr = null })).under(GlobalTransform3D.of(tw));
 }

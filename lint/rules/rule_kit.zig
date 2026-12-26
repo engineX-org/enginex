@@ -120,11 +120,10 @@ pub fn tokenBefore(tree: Ast, token: Ast.TokenIndex, tag: std.zig.Token.Tag) boo
 }
 
 pub fn lastName(tree: Ast, node: Ast.Node.Index) ?[]const u8 {
-    return switch (tree.nodeTag(node)) {
-        .identifier => tree.tokenSlice(tree.nodeMainToken(node)),
-        .field_access => tree.tokenSlice(tree.nodeData(node).node_and_token[1]),
-        else => null,
-    };
+    const tag = tree.nodeTag(node);
+    if (tag == .identifier) return tree.tokenSlice(tree.nodeMainToken(node));
+    if (tag == .field_access) return tree.tokenSlice(tree.nodeData(node).node_and_token[1]);
+    return null;
 }
 
 pub fn endsWithPath(tree: Ast, node: Ast.Node.Index, names: []const []const u8) bool {
@@ -140,15 +139,16 @@ fn matchPath(tree: Ast, node: Ast.Node.Index, names: []const []const u8, whole: 
     var i = names.len;
     while (i > 0) {
         i -= 1;
-        switch (tree.nodeTag(current)) {
-            .field_access => {
-                const lhs, const name = tree.nodeData(current).node_and_token;
-                if (!isIdentifier(tree, name, names[i])) return false;
-                if (i == 0) return !whole;
-                current = lhs;
-            },
-            .identifier => return i == 0 and isIdentifier(tree, tree.nodeMainToken(current), names[0]),
-            else => return false,
+        const tag = tree.nodeTag(current);
+        if (tag == .field_access) {
+            const lhs, const name = tree.nodeData(current).node_and_token;
+            if (!isIdentifier(tree, name, names[i])) return false;
+            if (i == 0) return !whole;
+            current = lhs;
+        } else if (tag == .identifier) {
+            return i == 0 and isIdentifier(tree, tree.nodeMainToken(current), names[0]);
+        } else {
+            return false;
         }
     }
     return false;
@@ -182,7 +182,7 @@ pub const Case = struct {
     hits: []const []const u8 = &.{},
 };
 
-pub fn expectCases(comptime R: type, cases: []const Case) !void {
+pub fn expectCases(R: type, cases: []const Case) !void {
     for (cases) |case| {
         var expected: std.ArrayList(zlinter.testing.LintProblemExpectation) = .empty;
         defer expected.deinit(std.testing.allocator);

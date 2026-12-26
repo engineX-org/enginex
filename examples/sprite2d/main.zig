@@ -9,9 +9,9 @@
 //!   zig build test-sprite2d                      (window and GPU: the rendered check, `--check`)
 //!
 //! Keys: 1 to 9 pick one of the first nine scenes, Esc quits.
-const std = @import("std");
 const e = @import("enginex");
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
+const std = @import("std");
 
 const gfx = e.gfx;
 const Scene = Scenes.Scene;

@@ -6,10 +6,10 @@
 //! asserts that culling left draws out (in every view of the split scene), and that it left none out
 //! when it is off. Two more scenes draw each camera of the split scene alone in its half of the window,
 //! and each half of the split picture must equal that picture: two outputs in one frame draw what one does.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
 
 const gfx = e.gfx;
 const Scene = Scenes.Scene;
@@ -37,7 +37,7 @@ const Report = struct {
 
 fn comparePair(r: *Report, s: Scene) void {
     var name_buf: [64]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "{s}: culled == unculled", .{@tagName(s)}) catch "pair";
+    const name = std.mem.print(&name_buf, "{s}: culled == unculled", .{@tagName(s)}) catch "pair";
     const a = gfx.readImageFile(variantPath(s, false)) orelse return r.is(name, false, "cannot read {s} (a screenshot needs Metal, or a GL build)", .{variantPath(s, false)});
     defer a.deinit();
     const b = gfx.readImageFile(variantPath(s, true)) orelse return r.is(name, false, "cannot read {s}", .{variantPath(s, true)});
@@ -65,7 +65,7 @@ fn comparePair(r: *Report, s: Scene) void {
 
 fn compareHalf(r: *Report, half: Scene) void {
     var name_buf: [64]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "split output {d} == {s} alone", .{ @intFromBool(half == .right), @tagName(half) }) catch "half";
+    const name = std.mem.print(&name_buf, "split output {d} == {s} alone", .{ @intFromBool(half == .right), @tagName(half) }) catch "half";
     const a = gfx.readImageFile(variantPath(.split, true)) orelse return r.is(name, false, "cannot read {s}", .{variantPath(.split, true)});
     defer a.deinit();
     const b = gfx.readImageFile(variantPath(half, true)) orelse return r.is(name, false, "cannot read {s}", .{variantPath(half, true)});

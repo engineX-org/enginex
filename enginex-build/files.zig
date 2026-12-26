@@ -22,14 +22,14 @@ fn skipped(name: []const u8) bool {
 fn collect(b: *Build, root: []const u8, rel: []const u8, out: *std.ArrayList([]const u8)) void {
     const io = b.graph.io;
     const arena = b.allocator;
-    const dir_path = if (rel.len == 0) root else std.fs.path.join(arena, &.{ root, rel }) catch @panic("oom");
+    const dir_path = if (rel.len == 0) root else std.Io.Dir.path.join(arena, &.{ root, rel }) catch @panic("oom");
     var d = std.Io.Dir.openDirAbsolute(io, dir_path, .{ .iterate = true }) catch return;
     defer d.close(io);
     b.dependOnDirectoryContents(.{ .cwd_relative = dir_path });
     var it = d.iterate();
     while (it.next(io) catch null) |entry| {
         if (entry.name.len == 0 or entry.name[0] == '.') continue;
-        const child = if (rel.len == 0) arena.dupe(u8, entry.name) catch @panic("oom") else std.fmt.allocPrint(arena, "{s}/{s}", .{ rel, entry.name }) catch @panic("oom");
+        const child = if (rel.len == 0) arena.dupe(u8, entry.name) catch @panic("oom") else arena.print("{s}/{s}", .{ rel, entry.name }) catch @panic("oom");
         switch (entry.kind) {
             .directory => if (!skipped(entry.name)) collect(b, root, child, out),
             .file => if (wanted(entry.name)) out.append(arena, child) catch @panic("oom"),
@@ -60,7 +60,7 @@ pub fn addGameFiles(b: *Build, engine: *Build.Module, project_dir: []const u8, g
     var src: std.Io.Writer.Allocating = .init(arena);
     src.writer.writeAll("const enginex = @import(\"enginex\");\n\npub const files: []const enginex.scene.EmbeddedFile = &.{\n") catch @panic("oom");
     for (list.items) |rel| {
-        _ = wf.addCopyFile(.{ .cwd_relative = std.fs.path.join(arena, &.{ project_dir, rel }) catch @panic("oom") }, rel);
+        _ = wf.addCopyFile(.{ .cwd_relative = std.Io.Dir.path.join(arena, &.{ project_dir, rel }) catch @panic("oom") }, rel);
         src.writer.print("    .{{ .path = \"{s}\", .bytes = @embedFile(\"{s}\") }},\n", .{ rel, rel }) catch @panic("oom");
     }
     for (generated) |g| {

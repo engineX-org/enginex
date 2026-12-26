@@ -13,19 +13,22 @@
 //!
 //! `-Ddebug-draw=false` (the default outside Debug builds) compiles every call to nothing.
 //! `enabled = false` turns it off at run time.
-const std = @import("std");
-const log = @import("log.zig");
 const build_options = @import("build_options");
 const ecs = @import("ecs/ecs.zig");
-const prof = @import("ecs/prof.zig");
+const fileio = @import("fileio.zig");
+const log = @import("log.zig");
 const m = @import("math.zig");
 const m3 = @import("math3d.zig");
+const prof = @import("ecs/prof.zig");
+const std = @import("std");
+
+const no_value: void = {};
 
 const Vec2 = m.Vec2;
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
 const Aabb = m3.Aabb;
-const gpa = std.heap.c_allocator;
+const gpa = fileio.uncounted;
 
 /// False in a build without debug drawing: `of` returns a handle whose calls are empty.
 pub const compiled = build_options.debug_draw;
@@ -125,6 +128,12 @@ pub const List = struct {
             k.shrinkRetainingCapacity(n);
         }
     }
+
+    /// The handle for a system that takes `ecs.Res(debug.List)`, which lets it run beside other systems.
+    pub fn from(l: *const List) Draw {
+        if (!compiled) return .{};
+        return .{ .list = if (enabled) @constCast(l) else null, .unordered = true };
+    }
 };
 
 var lists: std.ArrayList(*List) = .empty;
@@ -155,12 +164,6 @@ pub fn of(w: *ecs.World) Draw {
     }
     install(w);
     return .{ .list = w.resource(List).?, .unordered = false };
-}
-
-/// The handle for a system that takes `ecs.Res(debug.List)`, which lets it run beside other systems.
-pub fn from(l: *const List) Draw {
-    if (!compiled) return .{};
-    return .{ .list = if (enabled) @constCast(l) else null, .unordered = true };
 }
 
 /// The segments `w` holds now, merged. Valid until the next append.
@@ -261,8 +264,8 @@ fn perpendicular(d: Vec3) Vec3 {
 
 /// Appends shapes to one world's list. Safe from parallel systems.
 pub const Draw = struct {
-    list: if (compiled) ?*List else void = if (compiled) null else {},
-    unordered: if (compiled) bool else void = if (compiled) false else {},
+    list: if (compiled) ?*List else void = if (compiled) null else no_value,
+    unordered: if (compiled) bool else void = if (compiled) false else no_value,
 
     inline fn active(d: Draw) bool {
         return compiled and d.list != null;
@@ -326,24 +329,24 @@ pub const Draw = struct {
         if (!d.active()) return;
         const n = normal.normalized();
         const u = perpendicular(n);
-        d.ring(center, u, n.cross(u), r, s);
+        d.ring(.{ .center = center, .u = u, .v = n.cross(u), .r = r, .s = s });
     }
 
-    fn ring(d: Draw, center: Vec3, u: Vec3, v: Vec3, r: f32, s: Style) void {
-        var prev = center.add(u.scale(r));
+    fn ring(d: Draw, o: struct { center: Vec3, u: Vec3, v: Vec3, r: f32, s: Style }) void {
+        var prev = o.center.add(o.u.scale(o.r));
         for (1..circle_segments + 1) |i| {
             const a = std.math.tau * @as(f32, @floatFromInt(i)) / circle_segments;
-            const q = center.add(u.scale(@cos(a) * r)).add(v.scale(@sin(a) * r));
-            d.push(.d3, prev, q, s);
+            const q = o.center.add(o.u.scale(@cos(a) * o.r)).add(o.v.scale(@sin(a) * o.r));
+            d.push(.d3, prev, q, o.s);
             prev = q;
         }
     }
 
     pub fn sphere(d: Draw, center: Vec3, r: f32, s: Style) void {
         if (!d.active()) return;
-        d.ring(center, Vec3.right, Vec3.up, r, s);
-        d.ring(center, Vec3.up, .{ .z = 1 }, r, s);
-        d.ring(center, Vec3.right, .{ .z = 1 }, r, s);
+        d.ring(.{ .center = center, .u = Vec3.right, .v = Vec3.up, .r = r, .s = s });
+        d.ring(.{ .center = center, .u = Vec3.up, .v = .{ .z = 1 }, .r = r, .s = s });
+        d.ring(.{ .center = center, .u = Vec3.right, .v = .{ .z = 1 }, .r = r, .s = s });
     }
 
     pub fn cross(d: Draw, p: Vec3, size: f32, s: Style) void {
@@ -431,7 +434,7 @@ fn testDrawOne(d: Draw, pos: *const TestPos) void {
 }
 
 fn testSystem(q: ecs.Query(.{TestPos}), list: ecs.Res(List)) void {
-    q.parEachCtx(from(list.get()), testDrawOne);
+    q.parEachCtx((list.get()).from(), testDrawOne);
 }
 
 fn testFill(alloc: std.mem.Allocator, threads: u32, out: *[2]std.ArrayList(Line)) !void {

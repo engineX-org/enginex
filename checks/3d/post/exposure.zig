@@ -16,8 +16,8 @@
 //! The tonemap runs the linear curve at an exposure of `texp`, saturation 1 and no vignette, so a shot level maps back to
 //! the value the camera's exposure gave. The mean level of every frame and the largest 16 x 16 block step are written to
 //! `zig-out/exposure_curve.csv`, for comparing with another renderer's adaptation.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -210,7 +210,7 @@ pub const Check = struct {
                 const got = centreLevel(img);
                 const want = referenceLevel(cv, x);
                 worst = @max(worst, @as(i32, @intCast(@abs(@as(i32, got) - @as(i32, want)))));
-                const t = std.fmt.bufPrint(line[n..], "{d} ", .{got}) catch break;
+                const t = std.mem.print(line[n..], "{d} ", .{got}) catch break;
                 n += t.len;
             }
             log.debug("checks3d: exposure check: curve {s} (white {d}): levels at 0.05 0.18 0.5 1 4: {s}(worst {d} off the reference)\n", .{ cv.name, cv.white, line[0..n], worst });
@@ -263,7 +263,8 @@ pub const Check = struct {
             const v = linOf(f[i].mean);
             if (falling) peak = @max(peak, v) else peak = @min(peak, v);
             const half = (peak + final) / 2;
-            if (t_half == 0 and (if (falling) v <= half else v >= half)) t_half = i - turn_n;
+            const reached = if (falling) v <= half else v >= half;
+            if (t_half == 0 and reached) t_half = i - turn_n;
             if (@abs(v - final) > 0.1 * final) t90 = i - turn_n + 1;
             if (i + 1 < series_n) {
                 const d = f[i + 1].mean - f[i].mean;
@@ -293,10 +294,10 @@ pub const Check = struct {
         _ = self;
         var buf: [96 * 1024]u8 = undefined;
         var n: usize = 0;
-        n += (std.fmt.bufPrint(buf[n..], "series,frame,mean_level,block_step\n", .{}) catch return).len;
+        n += (std.mem.print(buf[n..], "series,frame,mean_level,block_step\n", .{}) catch return).len;
         const sets = [_]struct { name: []const u8, f: []const Frame }{ .{ .name = "still", .f = still }, .{ .name = "up", .f = up }, .{ .name = "down", .f = down } };
         for (sets) |s| for (s.f, 0..) |fr, i| {
-            n += (std.fmt.bufPrint(buf[n..], "{s},{d},{d:.3},{d:.3}\n", .{ s.name, i, fr.mean, fr.block_prev }) catch break).len;
+            n += (std.mem.print(buf[n..], "{s},{d},{d:.3},{d:.3}\n", .{ s.name, i, fr.mean, fr.block_prev }) catch break).len;
         };
         if (!e.fileio.writeFile(csv_path, buf[0..n])) log.debug("checks3d: cannot write {s}\n", .{csv_path});
     }

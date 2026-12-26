@@ -66,7 +66,7 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Image {
 fn nextLine(bytes: []const u8, pos: *usize) ?[]const u8 {
     if (pos.* >= bytes.len) return null;
     const rest = bytes[pos.*..];
-    const nl = std.mem.indexOfScalar(u8, rest, '\n') orelse return null;
+    const nl = std.mem.findScalar(u8, rest, '\n') orelse return null;
     pos.* += nl + 1;
     return std.mem.trimEnd(u8, rest[0..nl], "\r");
 }

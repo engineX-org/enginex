@@ -83,7 +83,8 @@ way, it adds a rule (see "Zig lint rules" below). An exception is a
 
 `zig build lint` runs [zlinter](https://github.com/KurtWagner/zlinter) on every
 Zig file of the repository except `third_party/`: the built-in rules and the
-custom rules in `lint/rules/`. Pass zlinter flags after `--`, for example
+custom rules in `lint/rules/`. [STYLE.md](STYLE.md) lists every rule and how to
+allow an exception. Pass zlinter flags after `--`, for example
 `zig build lint -- --rule example_fx --format json`. It lives in the child
 build `lint/`, so `zig build lint` and `zig build test-lint-rules` are the only
 steps that fetch zlinter. A game that depends on the engine never sees it, and
@@ -104,8 +105,15 @@ A rule is one file, `lint/rules/<rule_id>.zig`. Copy a small one such as
    turned on by a `zlinter.zon` in that directory. The `example_*` rules do so in
    `examples/zlinter.zon` and `tools/enginex/templates/zlinter.zon`.
 
-To allow a violation, put `// zlinter-disable <rule> - <reason>` above it, or at
-the top of a file for the whole file. Review checks the reason.
+To allow a violation, put `// zlinter-disable-next-line <rule> - <reason>` above
+it, or `// zlinter-disable <rule> - <reason>` at the top of a file for the whole
+file. Review checks the reason. The pull request workflow lists the disables a
+pull request adds in a comment, and `zig build lint` fails on a disable that
+suppresses nothing.
+
+A step that renders must be a dependency of `test-rendered`, or the build fails
+to configure. Add the step there, or to `rendered_exceptions` in
+`enginex-build/test.zig` with the reason.
 
 ## Pull request title
 

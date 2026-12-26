@@ -20,8 +20,8 @@
 //!   fresh (a reset, what a camera cut does) after the frames that history needs to converge plus the fade, and no
 //!   16 x 16 block changes by more between two frames than it does in a camera cut. A resize (half size) starts
 //!   fresh the same way.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -449,7 +449,7 @@ pub const Check = struct {
         self.mode("a render scale of 0.6", true, imgs[@backingInt(Shot.rs_on)], imgs[@backingInt(Shot.rs_off)], .rs_on, .rs_off, g_settled);
         self.mode("FSR2", true, imgs[@backingInt(Shot.fsr_on)], imgs[@backingInt(Shot.fsr_off)], .fsr_on, .fsr_off, g_settled);
 
-        self.evalFade(imgs[@backingInt(Shot.fade_ref)].?, a_on, a_off, near, g_settled) orelse return self.unreadable();
+        self.evalFade(.{ .settled = imgs[@backingInt(Shot.fade_ref)].?, .a_on = a_on, .off = a_off, .near = near, .g_settled = g_settled }) orelse return self.unreadable();
 
         if (!self.failed) log.debug("checks3d: ssil check ok\n", .{});
         return if (self.failed) 1 else 0;
@@ -457,17 +457,17 @@ pub const Check = struct {
 
     /// The fade-in series (see the header): `settled` is the picture a history that started fresh converges to, `a_on` an
     /// earlier settled picture of the same view, `off` the picture without the light and `g_settled` its bounce.
-    fn evalFade(self: *Check, settled: gfx.Rgba, a_on: gfx.Rgba, off: gfx.Rgba, near: [2]i32, g_settled: f32) ?void {
-        const base = tint(rgbAround(off, near, 4));
+    fn evalFade(self: *Check, o: struct { settled: gfx.Rgba, a_on: gfx.Rgba, off: gfx.Rgba, near: [2]i32, g_settled: f32 }) ?void {
+        const base = tint(rgbAround(o.off, o.near, 4));
         // The bound: two settled pictures of one view, 100 frames apart, differ by `floor` from the noise of the trace and the
         // slow growth of the bounce; the fade-in must come within three times that. The effect it fades in is `effect`.
-        const floor = meanAbs(a_on, settled);
-        const effect = meanAbs(settled, off);
+        const floor = meanAbs(o.a_on, o.settled);
+        const effect = meanAbs(o.settled, o.off);
         const bound = 3 * floor;
         log.debug("checks3d: ssil check: fade in: the light changes the picture by {d:.3} levels; two settled pictures differ by {d:.4}, the bound is {d:.4}\n", .{ effect, floor, bound });
         var st: [4]FadeStats = undefined;
         inline for (.{ FadeStart.stage_switched_on, FadeStart.pass_switched_on, FadeStart.history_reset, FadeStart.half_size }, 0..) |kind, n| {
-            st[n] = self.fadeSeries(kind, settled, off, near, base) orelse return null;
+            st[n] = self.fadeSeries(kind, o.settled, o.off, o.near, base) orelse return null;
         }
         const reset = st[@backingInt(FadeStart.history_reset)];
         // The frames the history of a fresh start needs to come within the bound, and stay there.
@@ -479,8 +479,8 @@ pub const Check = struct {
             const f = st[@backingInt(kind)];
             const n_fade = f.converged(f.first_on, bound);
             const limit = n_hist + ssil_fade_frames + 2;
-            log.debug("checks3d: ssil check: fade in ({s}): the picture first differs from the one without light at frame {d}; the bounce is {d:.1} levels 2 frames on ({d:.1} settled), within the bound after {d} frames (limit {d}); largest block step {d:.2} levels (a cut: {d:.2})\n", .{ @tagName(kind), f.first_on, f.gain[f.first_on + 2], g_settled, n_fade, limit, f.max_step, cut_step });
-            if (f.first_on + 2 >= fade_n or f.gain[f.first_on + 2] < 0.15 * g_settled) self.fail("switching the light on ({s}) adds only {d:.1} of the {d:.1} levels of bounce 2 frames after it shows", .{ @tagName(kind), f.gain[@min(f.first_on + 2, fade_n - 1)], g_settled });
+            log.debug("checks3d: ssil check: fade in ({s}): the picture first differs from the one without light at frame {d}; the bounce is {d:.1} levels 2 frames on ({d:.1} settled), within the bound after {d} frames (limit {d}); largest block step {d:.2} levels (a cut: {d:.2})\n", .{ @tagName(kind), f.first_on, f.gain[f.first_on + 2], o.g_settled, n_fade, limit, f.max_step, cut_step });
+            if (f.first_on + 2 >= fade_n or f.gain[f.first_on + 2] < 0.15 * o.g_settled) self.fail("switching the light on ({s}) adds only {d:.1} of the {d:.1} levels of bounce 2 frames after it shows", .{ @tagName(kind), f.gain[@min(f.first_on + 2, fade_n - 1)], o.g_settled });
             var i = f.first_on;
             while (i + 1 < fade_n and i < f.first_on + ssil_fade_frames) : (i += 1) {
                 if (f.d_off[i + 1] < f.d_off[i] - 0.005) self.fail("switching the light on ({s}): the picture moves back towards the one without light at frame {d} ({d:.3} then {d:.3} levels)", .{ @tagName(kind), i + 1, f.d_off[i], f.d_off[i + 1] });
@@ -491,9 +491,10 @@ pub const Check = struct {
         const half = st[@backingInt(FadeStart.half_size)];
         log.debug("checks3d: ssil check: fade in (half size switched on in a settled view): largest block step {d:.2} levels (a cut: {d:.2}), bounce {d:.1} levels 12 frames on\n", .{ half.max_step, cut_step, half.gain[14] });
         if (half.max_step > 1.25 * cut_step) self.fail("a resize changes a 16 x 16 block by {d:.2} levels between two frames, a camera cut by {d:.2}", .{ half.max_step, cut_step });
-        if (half.gain[14] < 0.6 * g_settled) self.fail("12 frames after a resize the bounce is {d:.1} levels, wanted {d:.1}", .{ half.gain[14], 0.6 * g_settled });
+        if (half.gain[14] < 0.6 * o.g_settled) self.fail("12 frames after a resize the bounce is {d:.1} levels, wanted {d:.1}", .{ half.gain[14], 0.6 * o.g_settled });
     }
 
+    // zlinter-disable-next-line max_positional_args - the comptime kind cannot move into an options struct
     fn fadeSeries(self: *Check, comptime kind: FadeStart, settled: gfx.Rgba, off: gfx.Rgba, near: [2]i32, base: f32) ?FadeStats {
         _ = self;
         var st: FadeStats = .{};
@@ -515,6 +516,7 @@ pub const Check = struct {
         return st;
     }
 
+    // zlinter-disable-next-line max_positional_args - the comptime shot parameters cannot move into an options struct
     fn mode(self: *Check, name: []const u8, available: bool, on: ?gfx.Rgba, off: ?gfx.Rgba, comptime s_on: Shot, comptime s_off: Shot, settled: f32) void {
         _ = s_off;
         if (!available) {
@@ -628,7 +630,7 @@ fn setRadius(world: *ecs.World, metres: f32) void {
 
 fn setSsil(world: *ecs.World, on: bool) void {
     _ = world;
-    if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch {};
+    if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.

@@ -3,8 +3,8 @@
 //!   zig build run                          play
 //!   zig build run -- --editor              open the scene editor (Debug builds)
 //!   zig build run -- --headless --frames=60   run 60 ticks without a window
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const m = e.math;
 const text = e.text;

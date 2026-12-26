@@ -4,23 +4,23 @@
 //!
 //!     pub const components = .{ Mover, Enemy };            // Game.components: the game's own
 //!     const reg = scene.Registry.init(scene.gameComponents(.{ Mover, Enemy }));
-const std = @import("std");
 const profile = @import("../profile.zig");
 const reflect = @import("reflect.zig");
 const registry = @import("registry.zig");
+const std = @import("std");
 
-const transform = @import("../transform.zig");
-const camera2d = @import("../camera2d/camera2d.zig");
-const physics2d = @import("../physics2d/physics2d.zig");
-const sprite2d = @import("../sprite2d.zig");
-const lights2d = @import("../lights2d.zig");
-const mesh2d = @import("../mesh2d.zig");
-const particles2d = @import("../particles2d.zig");
-const skel2d = @import("../skel2d.zig");
 const anim = @import("../anim/anim.zig");
 const audio = @import("../audio.zig");
+const camera2d = @import("../camera2d/camera2d.zig");
+const lights2d = @import("../lights2d.zig");
+const mesh2d = @import("../mesh2d.zig");
 const nav2d = @import("../nav2d/nav2d.zig");
+const particles2d = @import("../particles2d.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
+const skel2d = @import("../skel2d.zig");
+const sprite2d = @import("../sprite2d.zig");
 const steering = @import("../steering/steering.zig");
+const transform = @import("../transform.zig");
 const render3d = if (profile.has3d) @import("../render3d/render3d.zig") else struct {};
 const physics3d = if (profile.has3d) @import("../physics3d/physics3d.zig") else struct {};
 const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};

@@ -16,18 +16,18 @@
 //! milliseconds at run time (and again when a collider changes), or baked once to a file that ships.
 //! Searches use arithmetic and square roots only, so paths do not depend on the machine or on the
 //! number of worker threads.
-const ecs = @import("../ecs/ecs.zig");
 const debug = @import("../debug.zig");
+const ecs = @import("../ecs/ecs.zig");
 
+pub const agent = @import("agent.zig");
+pub const arrange = @import("arrange.zig");
+pub const cdt = @import("cdt.zig");
+pub const draw = @import("draw.zig");
+pub const fuzz = @import("fuzz.zig");
 pub const geometry = @import("geometry.zig");
 pub const mesh = @import("mesh.zig");
-pub const world = @import("world.zig");
-pub const agent = @import("agent.zig");
-pub const draw = @import("draw.zig");
-pub const cdt = @import("cdt.zig");
-pub const arrange = @import("arrange.zig");
 pub const reference = @import("reference.zig");
-pub const fuzz = @import("fuzz.zig");
+pub const world = @import("world.zig");
 
 pub const Obstacle = geometry.Obstacle;
 pub const Rect = geometry.Rect;

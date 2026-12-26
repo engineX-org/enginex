@@ -29,10 +29,10 @@
 //!         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
 //!         .light_mask = .{ .bits = "light2d" },            // a checkbox per named bit (`pick.nameBits`)
 //!     };
-const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
-const ecs = @import("../ecs/ecs.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Zoir = std.zig.Zoir;
@@ -206,7 +206,7 @@ pub fn locate(root: *const Field, path: []const u8) ?Located {
     var rest = path;
     if (std.mem.endsWith(u8, path, ".")) return null;
     while (rest.len > 0) {
-        const dot = std.mem.indexOfScalar(u8, rest, '.') orelse rest.len;
+        const dot = std.mem.findScalar(u8, rest, '.') orelse rest.len;
         const head = rest[0..dot];
         rest = if (dot < rest.len) rest[dot + 1 ..] else "";
         if (f.kind != .@"struct") return null;
@@ -242,7 +242,7 @@ pub const Diag = struct {
     /// Appends. Only the first error of a run is kept.
     pub fn print(d: *Diag, comptime fmt: []const u8, args: anytype) void {
         if (d.len != 0) return;
-        const s = std.fmt.bufPrint(&d.buf, fmt, args) catch {
+        const s = std.mem.print(&d.buf, fmt, args) catch {
             d.len = d.buf.len;
             return;
         };
@@ -301,11 +301,36 @@ pub const ReadCtx = struct {
     fn failAt(ctx: *ReadCtx, node: Zoir.Node.Index, comptime fmt: []const u8, args: anytype) error{InvalidScene} {
         return ctx.fail(ctx.doc.loc(node), fmt, args);
     }
+
+    fn numberNode(ctx: *ReadCtx, T: type, node: Zoir.Node.Index) ReadError!T {
+        switch (@typeInfo(T)) {
+            .int => switch (node.get(ctx.doc.zoir)) {
+                .int_literal => |lit| switch (lit) {
+                    .small => |v| return std.math.cast(T, v) orelse ctx.failAt(node, "integer {d} does not fit {s}", .{ v, @typeName(T) }),
+                    .big => |b| return b.toInt(T) catch ctx.failAt(node, "integer does not fit {s}", .{@typeName(T)}),
+                },
+                .char_literal => |c| return std.math.cast(T, c) orelse ctx.failAt(node, "value does not fit {s}", .{@typeName(T)}),
+                else => return ctx.failAt(node, "expected an integer", .{}),
+            },
+            .float => switch (node.get(ctx.doc.zoir)) {
+                .int_literal => |lit| switch (lit) {
+                    .small => |v| return @floatFromInt(v),
+                    .big => return ctx.failAt(node, "number is too large", .{}),
+                },
+                .float_literal => |f| return @floatCast(f),
+                .pos_inf => return std.math.inf(T),
+                .neg_inf => return -std.math.inf(T),
+                .nan => return std.math.nan(T),
+                else => return ctx.failAt(node, "expected a number", .{}),
+            },
+            else => comptime unreachable,
+        }
+    }
 };
 
 // ---------------------------------------------------------------------------- type rules
 
-pub fn kindOf(comptime T: type) Kind {
+pub fn kindOf(T: type) Kind {
     if (T == m.Vec2) return .vec2;
     if (T == m3.Vec3) return .vec3;
     if (T == m3.Quat) return .quat;
@@ -331,26 +356,26 @@ pub fn kindOf(comptime T: type) Kind {
 }
 
 /// True for a field the file does not hold: in `scene_skip`, or in `scene_runtime` (its twin is in the file).
-pub fn isSkipped(comptime T: type, comptime name: []const u8) bool {
+pub fn isSkipped(T: type, comptime name: []const u8) bool {
     return comptime isOmitted(T, name) or isRuntime(T, name);
 }
 
 /// True for a field in `scene_skip`: neither the file nor the inspector knows it.
-pub fn isOmitted(comptime T: type, comptime name: []const u8) bool {
+pub fn isOmitted(T: type, comptime name: []const u8) bool {
     @setEvalBranchQuota(1_000_000);
     if (!@hasDecl(T, "scene_skip")) return false;
     inline for (T.scene_skip) |s| if (comptime std.mem.eql(u8, s, name)) return true;
     return false;
 }
 
-pub fn isRuntime(comptime T: type, comptime name: []const u8) bool {
+pub fn isRuntime(T: type, comptime name: []const u8) bool {
     @setEvalBranchQuota(1_000_000);
     if (!@hasDecl(T, "scene_runtime")) return false;
     inline for (T.scene_runtime) |s| if (comptime std.mem.eql(u8, s, name)) return true;
     return false;
 }
 
-pub fn hasRuntime(comptime T: type) bool {
+pub fn hasRuntime(T: type) bool {
     return comptime @typeInfo(T) == .@"struct" and @hasDecl(T, "scene_runtime") and T.scene_runtime.len > 0;
 }
 
@@ -378,7 +403,7 @@ fn quatNear(a: m3.Quat, b: m3.Quat) bool {
 
 /// Makes the `_deg` twin of every `scene_runtime` field of `v` agree with the runtime field: a twin that
 /// still describes it stays as it is, any other is derived from it (rounded to 1e-4 degrees).
-pub fn toFile(comptime T: type, v: *T) void {
+pub fn toFile(T: type, v: *T) void {
     inline for (T.scene_runtime) |name| {
         const twin = name ++ "_deg";
         const R = @TypeOf(@field(v.*, name));
@@ -390,8 +415,9 @@ pub fn toFile(comptime T: type, v: *T) void {
         } else if (R == m3.Vec3) {
             const want: m3.Vec3 = .{ .x = std.math.degreesToRadians(deg.x), .y = std.math.degreesToRadians(deg.y), .z = std.math.degreesToRadians(deg.z) };
             const tol = angle_slack * @max(1, @max(@abs(cur.x), @max(@abs(cur.y), @abs(cur.z))));
-            if (!(@abs(cur.x - want.x) <= tol and @abs(cur.y - want.y) <= tol and @abs(cur.z - want.z) <= tol))
+            if (!(@abs(cur.x - want.x) <= tol and @abs(cur.y - want.y) <= tol and @abs(cur.z - want.z) <= tol)) {
                 deg.* = .{ .x = degOf(cur.x), .y = degOf(cur.y), .z = degOf(cur.z) };
+            }
         } else {
             if (!quatNear(eulerQuat(deg.*), cur.*)) deg.* = eulerDeg(cur.*);
         }
@@ -399,7 +425,7 @@ pub fn toFile(comptime T: type, v: *T) void {
 }
 
 /// Sets every `scene_runtime` field of `v` from its `_deg` twin.
-pub fn fromFile(comptime T: type, v: *T) void {
+pub fn fromFile(T: type, v: *T) void {
     inline for (T.scene_runtime) |name| {
         const deg = @field(v.*, name ++ "_deg");
         const R = @TypeOf(@field(v.*, name));
@@ -413,17 +439,17 @@ pub fn fromFile(comptime T: type, v: *T) void {
     }
 }
 
-fn variantName(comptime fname: []const u8, comptime ft: type) []const u8 {
-    return if (ft == m3.Quat) fname ++ "_deg" else fname;
+fn variantName(comptime fname: []const u8, Ft: type) []const u8 {
+    return if (Ft == m3.Quat) fname ++ "_deg" else fname;
 }
 
-fn hasDefault(comptime T: type, comptime i: usize) bool {
+fn hasDefault(T: type, comptime i: usize) bool {
     const info = @typeInfo(T).@"struct";
     return info.field_attrs[i].defaultValue(info.field_types[i]) != null;
 }
 
 /// Compile error unless `T` can be read and written. `path` names the field for the message.
-pub fn validate(comptime T: type, comptime path: []const u8) void {
+pub fn validate(T: type, comptime path: []const u8) void {
     comptime {
         @setEvalBranchQuota(100_000);
         if (T == m.Vec2 or T == m3.Vec3 or T == m3.Quat or T == m.Color or T == m.Rect or T == Entity) return;
@@ -433,8 +459,9 @@ pub fn validate(comptime T: type, comptime path: []const u8) void {
             .optional => |o| validate(o.child, path),
             .array => |a| validate(a.child, path ++ "[]"),
             .pointer => |p| {
-                if (p.size != .slice or !p.attrs.@"const")
+                if (p.size != .slice or !p.attrs.@"const") {
                     @compileError("scene: " ++ path ++ " has type " ++ @typeName(T) ++ ", which cannot be saved. Add it to `scene_skip` or use a `[]const` slice");
+                }
                 if (p.child != u8) validate(p.child, path ++ "[]");
             },
             .@"struct" => |s| {
@@ -455,7 +482,8 @@ pub fn validate(comptime T: type, comptime path: []const u8) void {
                             for (s.field_names, s.field_types) |tn, tt| {
                                 if (!std.mem.eql(u8, tn, rn ++ "_deg")) continue;
                                 twin = true;
-                                if (tt != (if (ft == f32) f32 else m3.Vec3)) @compileError("scene: " ++ @typeName(T) ++ "." ++ tn ++ " must be " ++ (if (ft == f32) "an f32" else "a Vec3") ++ " of degrees");
+                                const expected = if (ft == f32) f32 else m3.Vec3;
+                                if (tt != expected) @compileError("scene: " ++ @typeName(T) ++ "." ++ tn ++ " must be " ++ (if (ft == f32) "an f32" else "a Vec3") ++ " of degrees");
                                 if (isSkipped(T, tn)) @compileError("scene: " ++ @typeName(T) ++ "." ++ tn ++ " is the file's twin of " ++ rn ++ " and cannot be skipped");
                             }
                             if (!twin) @compileError("scene: " ++ @typeName(T) ++ "." ++ rn ++ " is in `scene_runtime` and needs a field `" ++ rn ++ "_deg` for the file");
@@ -484,7 +512,7 @@ pub fn validate(comptime T: type, comptime path: []const u8) void {
 
 /// A value with every byte zero, for memory that is about to be filled. (`std.mem.zeroes` refuses
 /// unions.)
-pub fn zeroed(comptime T: type) T {
+pub fn zeroed(T: type) T {
     var v: T = undefined;
     @memset(std.mem.asBytes(&v), 0);
     return v;
@@ -492,7 +520,7 @@ pub fn zeroed(comptime T: type) T {
 
 /// Assigns the declared defaults of every field that has one. Fields without a default are left as
 /// they are (zero in freshly spawned memory).
-pub fn applyDefaults(comptime T: type, out: *T) void {
+pub fn applyDefaults(T: type, out: *T) void {
     @setEvalBranchQuota(1_000_000);
     const info = @typeInfo(T).@"struct";
     inline for (info.field_names, info.field_types, info.field_attrs) |name, ft, attrs| {
@@ -502,7 +530,7 @@ pub fn applyDefaults(comptime T: type, out: *T) void {
 }
 
 /// True when every field has a default, so `T{}` is a complete value.
-pub fn allDefaults(comptime T: type) bool {
+pub fn allDefaults(T: type) bool {
     @setEvalBranchQuota(1_000_000);
     const info = @typeInfo(T).@"struct";
     inline for (info.field_types, info.field_attrs) |ft, attrs| {
@@ -513,31 +541,6 @@ pub fn allDefaults(comptime T: type) bool {
 }
 
 // ---------------------------------------------------------------------------- reading
-
-fn numberNode(ctx: *ReadCtx, comptime T: type, node: Zoir.Node.Index) ReadError!T {
-    switch (@typeInfo(T)) {
-        .int => switch (node.get(ctx.doc.zoir)) {
-            .int_literal => |lit| switch (lit) {
-                .small => |v| return std.math.cast(T, v) orelse ctx.failAt(node, "integer {d} does not fit {s}", .{ v, @typeName(T) }),
-                .big => |b| return b.toInt(T) catch ctx.failAt(node, "integer does not fit {s}", .{@typeName(T)}),
-            },
-            .char_literal => |c| return std.math.cast(T, c) orelse ctx.failAt(node, "value does not fit {s}", .{@typeName(T)}),
-            else => return ctx.failAt(node, "expected an integer", .{}),
-        },
-        .float => switch (node.get(ctx.doc.zoir)) {
-            .int_literal => |lit| switch (lit) {
-                .small => |v| return @floatFromInt(v),
-                .big => return ctx.failAt(node, "number is too large", .{}),
-            },
-            .float_literal => |f| return @floatCast(f),
-            .pos_inf => return std.math.inf(T),
-            .neg_inf => return -std.math.inf(T),
-            .nan => return std.math.nan(T),
-            else => return ctx.failAt(node, "expected a number", .{}),
-        },
-        else => comptime unreachable,
-    }
-}
 
 fn arrayItems(ctx: *ReadCtx, node: Zoir.Node.Index, what: []const u8) ReadError!Zoir.Node.Index.Range {
     return switch (node.get(ctx.doc.zoir)) {
@@ -559,14 +562,14 @@ fn hexNibble(c: u8) ?u32 {
 /// Reads `node` into `out`. With `fresh` the memory behind `out` holds no value yet: defaults are
 /// assigned and every field without one must be given. Without it `out` already holds a complete value
 /// (a default or a prefab's) and only the fields named in the file change.
-pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: bool) ReadError!void {
+pub fn readValue(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: bool) ReadError!void {
     switch (comptime kindOf(T)) {
         .bool => out.* = switch (node.get(ctx.doc.zoir)) {
             .true => true,
             .false => false,
             else => return ctx.failAt(node, "expected true or false", .{}),
         },
-        .int, .float => out.* = try numberNode(ctx, T, node),
+        .int, .float => out.* = try (ctx).numberNode(T, node),
         .@"enum" => {
             const name = switch (node.get(ctx.doc.zoir)) {
                 .enum_literal => |s| s.get(ctx.doc.zoir),
@@ -579,17 +582,17 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
         .vec2 => switch (node.get(ctx.doc.zoir)) {
             .array_literal => |r| {
                 if (r.len != 2) return ctx.failAt(node, "a Vec2 needs 2 numbers, found {d}", .{r.len});
-                out.x = try numberNode(ctx, f32, r.at(0));
-                out.y = try numberNode(ctx, f32, r.at(1));
+                out.x = try (ctx).numberNode(f32, r.at(0));
+                out.y = try (ctx).numberNode(f32, r.at(1));
             },
             else => try readStruct(T, ctx, node, out, fresh),
         },
         .vec3 => switch (node.get(ctx.doc.zoir)) {
             .array_literal => |r| {
                 if (r.len != 3) return ctx.failAt(node, "a Vec3 needs 3 numbers, found {d}", .{r.len});
-                out.x = try numberNode(ctx, f32, r.at(0));
-                out.y = try numberNode(ctx, f32, r.at(1));
-                out.z = try numberNode(ctx, f32, r.at(2));
+                out.x = try (ctx).numberNode(f32, r.at(0));
+                out.y = try (ctx).numberNode(f32, r.at(1));
+                out.z = try (ctx).numberNode(f32, r.at(2));
             },
             else => try readStruct(T, ctx, node, out, fresh),
         },
@@ -597,9 +600,9 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
             .array_literal => |r| {
                 if (r.len != 3) return ctx.failAt(node, "a rotation is 3 angles in degrees (pitch, yaw, roll), found {d} numbers", .{r.len});
                 out.* = eulerQuat(.{
-                    .x = try numberNode(ctx, f32, r.at(0)),
-                    .y = try numberNode(ctx, f32, r.at(1)),
-                    .z = try numberNode(ctx, f32, r.at(2)),
+                    .x = try (ctx).numberNode(f32, r.at(0)),
+                    .y = try (ctx).numberNode(f32, r.at(1)),
+                    .z = try (ctx).numberNode(f32, r.at(2)),
                 });
             },
             else => return ctx.failAt(node, "a rotation is .{{ pitch, yaw, roll }} in degrees", .{}),
@@ -607,10 +610,10 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
         .rect => switch (node.get(ctx.doc.zoir)) {
             .array_literal => |r| {
                 if (r.len != 4) return ctx.failAt(node, "a Rect needs 4 numbers (x, y, w, h), found {d}", .{r.len});
-                out.pos.x = try numberNode(ctx, f32, r.at(0));
-                out.pos.y = try numberNode(ctx, f32, r.at(1));
-                out.size.x = try numberNode(ctx, f32, r.at(2));
-                out.size.y = try numberNode(ctx, f32, r.at(3));
+                out.pos.x = try (ctx).numberNode(f32, r.at(0));
+                out.pos.y = try (ctx).numberNode(f32, r.at(1));
+                out.size.x = try (ctx).numberNode(f32, r.at(2));
+                out.size.y = try (ctx).numberNode(f32, r.at(3));
             },
             else => try readStruct(T, ctx, node, out, fresh),
         },
@@ -630,10 +633,10 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
             },
             .array_literal => |r| {
                 if (r.len != 3 and r.len != 4) return ctx.failAt(node, "a Color needs 3 or 4 numbers, found {d}", .{r.len});
-                out.r = try numberNode(ctx, f32, r.at(0));
-                out.g = try numberNode(ctx, f32, r.at(1));
-                out.b = try numberNode(ctx, f32, r.at(2));
-                out.a = if (r.len == 4) try numberNode(ctx, f32, r.at(3)) else 1.0;
+                out.r = try (ctx).numberNode(f32, r.at(0));
+                out.g = try (ctx).numberNode(f32, r.at(1));
+                out.b = try (ctx).numberNode(f32, r.at(2));
+                out.a = if (r.len == 4) try (ctx).numberNode(f32, r.at(3)) else 1.0;
             },
             else => try readStruct(T, ctx, node, out, fresh),
         },
@@ -644,7 +647,7 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
             },
             .int_literal => {
                 const fx = ctx.fixups orelse return ctx.failAt(node, "an entity reference is not allowed here", .{});
-                const id = try numberNode(ctx, u32, node);
+                const id = try (ctx).numberNode(u32, node);
                 out.* = Entity.null_entity;
                 try fx.append(ctx.gpa, .{ .dest = out, .id = id, .node = node });
             },
@@ -689,7 +692,7 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
     }
 }
 
-fn readStruct(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: bool) ReadError!void {
+fn readStruct(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: bool) ReadError!void {
     @setEvalBranchQuota(1_000_000);
     const info = @typeInfo(T).@"struct";
     const names: []const Zoir.NullTerminatedString, const vals: Zoir.Node.Index.Range = switch (node.get(ctx.doc.zoir)) {
@@ -736,7 +739,7 @@ fn readStruct(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, f
     if (comptime hasRuntime(T)) fromFile(T, out);
 }
 
-fn readUnion(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T) ReadError!void {
+fn readUnion(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T) ReadError!void {
     const info = @typeInfo(T).@"union";
     switch (node.get(ctx.doc.zoir)) {
         .enum_literal => |s| {
@@ -766,7 +769,7 @@ fn readUnion(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T) Re
     }
 }
 
-fn enumList(comptime T: type) []const u8 {
+fn enumList(T: type) []const u8 {
     comptime {
         var s: []const u8 = "";
         for (@typeInfo(T).@"enum".field_names, 0..) |n, i| s = s ++ (if (i > 0) ", " else "") ++ "." ++ n;
@@ -774,7 +777,7 @@ fn enumList(comptime T: type) []const u8 {
     }
 }
 
-fn unionList(comptime T: type) []const u8 {
+fn unionList(T: type) []const u8 {
     comptime {
         var s: []const u8 = "";
         for (@typeInfo(T).@"union".field_names, @typeInfo(T).@"union".field_types, 0..) |n, ft, i| s = s ++ (if (i > 0) ", " else "") ++ "." ++ variantName(n, ft);
@@ -782,7 +785,7 @@ fn unionList(comptime T: type) []const u8 {
     }
 }
 
-fn fieldList(comptime T: type) []const u8 {
+fn fieldList(T: type) []const u8 {
     comptime {
         var s: []const u8 = "";
         var first = true;
@@ -796,21 +799,21 @@ fn fieldList(comptime T: type) []const u8 {
 }
 
 /// `components.Enemy` -> `Enemy`, `Collider2D(game.Layer)` -> `Collider2D`.
-pub fn shortTypeName(comptime T: type) []const u8 {
+pub fn shortTypeName(T: type) []const u8 {
     return comptime shortName(@typeName(T));
 }
 
 fn shortName(comptime full: []const u8) []const u8 {
-    const end = std.mem.indexOfScalar(u8, full, '(') orelse full.len;
+    const end = std.mem.findScalar(u8, full, '(') orelse full.len;
     const head = full[0..end];
-    const dot = std.mem.lastIndexOfScalar(u8, head, '.') orelse return head;
+    const dot = std.mem.findScalarLast(u8, head, '.') orelse return head;
     return head[dot + 1 ..];
 }
 
 // ---------------------------------------------------------------------------- comparing
 
 /// Deep equality over the fields that are saved.
-pub fn eql(comptime T: type, a: *const T, b: *const T) bool {
+pub fn eql(T: type, a: *const T, b: *const T) bool {
     if (comptime hasRuntime(T)) {
         var x = a.*;
         var y = b.*;
@@ -821,7 +824,7 @@ pub fn eql(comptime T: type, a: *const T, b: *const T) bool {
     return eqlFields(T, a, b);
 }
 
-fn eqlFields(comptime T: type, a: *const T, b: *const T) bool {
+fn eqlFields(T: type, a: *const T, b: *const T) bool {
     @setEvalBranchQuota(1_000_000);
     switch (comptime kindOf(T)) {
         .bool, .int, .@"enum" => return a.* == b.*,
@@ -873,7 +876,7 @@ fn eqlFields(comptime T: type, a: *const T, b: *const T) bool {
 /// Only struct fields are addressed: arrays, slices, optionals, unions, `Vec2`, `Vec3`, `Quat`, `Color` and `Rect`
 /// are compared whole, so a path that goes into one compares that whole value. Null for a name that
 /// is not a field.
-pub fn eqlPath(comptime T: type, a: *const T, b: *const T, path: []const u8) ?bool {
+pub fn eqlPath(T: type, a: *const T, b: *const T, path: []const u8) ?bool {
     if (comptime hasRuntime(T)) {
         var x = a.*;
         var y = b.*;
@@ -884,10 +887,10 @@ pub fn eqlPath(comptime T: type, a: *const T, b: *const T, path: []const u8) ?bo
     return eqlPathFields(T, a, b, path);
 }
 
-fn eqlPathFields(comptime T: type, a: *const T, b: *const T, path: []const u8) ?bool {
+fn eqlPathFields(T: type, a: *const T, b: *const T, path: []const u8) ?bool {
     @setEvalBranchQuota(1_000_000);
     if (path.len == 0 or comptime kindOf(T) != .@"struct") return eql(T, a, b);
-    const dot = std.mem.indexOfScalar(u8, path, '.') orelse path.len;
+    const dot = std.mem.findScalar(u8, path, '.') orelse path.len;
     const head = path[0..dot];
     const rest = if (dot < path.len) path[dot + 1 ..] else "";
     const info = @typeInfo(T).@"struct";
@@ -931,7 +934,7 @@ fn colorHex(c: m.Color, buf: *[8]u8) ?[]const u8 {
 }
 
 /// Writes `v` as a ZON expression (the whole value, no comparison with a base).
-pub fn writeValue(comptime T: type, w: *Writer, names: EntityNames, v: *const T) WriteError!void {
+pub fn writeValue(T: type, w: *Writer, names: EntityNames, v: *const T) WriteError!void {
     switch (comptime kindOf(T)) {
         .bool => try w.writeAll(if (v.*) "true" else "false"),
         .int => try w.print("{d}", .{v.*}),
@@ -1032,7 +1035,8 @@ pub fn writeValue(comptime T: type, w: *Writer, names: EntityNames, v: *const T)
 /// A struct as `.{ .a = 1, .b = 2 }` with only the fields that differ from `base`. With a null
 /// `base` every field is written. A field with no default is written unless `meaningful` says `base`
 /// is a complete value (a prefab's, or a default the parent field carries).
-pub fn writeStruct(comptime T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool) WriteError!void {
+// zlinter-disable-next-line max_positional_args - the type parameter cannot move into an options struct
+pub fn writeStruct(T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool) WriteError!void {
     if (comptime hasRuntime(T)) {
         var x = v.*;
         toFile(T, &x);
@@ -1046,7 +1050,8 @@ pub fn writeStruct(comptime T: type, w: *Writer, names: EntityNames, v: *const T
     return writeFields(T, w, names, v, base, meaningful);
 }
 
-fn writeFields(comptime T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool) WriteError!void {
+// zlinter-disable-next-line max_positional_args - the type parameter cannot move into an options struct
+fn writeFields(T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool) WriteError!void {
     @setEvalBranchQuota(1_000_000);
     const info = @typeInfo(T).@"struct";
     try w.writeAll(".{");
@@ -1086,7 +1091,7 @@ fn writeFields(comptime T: type, w: *Writer, names: EntityNames, v: *const T, ba
 
 // ---------------------------------------------------------------------------- describing
 
-fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
+fn hintOf(Parent: type, comptime name: []const u8) Hint {
     comptime {
         if (!@hasDecl(Parent, "scene_hints")) return .{};
         const hs = Parent.scene_hints;
@@ -1144,7 +1149,7 @@ fn strings(comptime v: anytype) []const []const u8 {
     }
 }
 
-fn fromLiteral(comptime T: type, comptime v: anytype) T {
+fn fromLiteral(T: type, comptime v: anytype) T {
     comptime {
         const V = @TypeOf(v);
         if (V == T) return v;
@@ -1179,18 +1184,18 @@ fn fromLiteral(comptime T: type, comptime v: anytype) T {
     }
 }
 
-fn nameOfType(comptime C: type) []const u8 {
+fn nameOfType(C: type) []const u8 {
     return if (@hasDecl(C, "scene_name")) C.scene_name else shortTypeName(C);
 }
 
 /// A value of `T` with every field at its declared default, and zero for the rest.
-fn defaultValue(comptime T: type) T {
+fn defaultValue(T: type) T {
     var v = zeroed(T);
     if (@typeInfo(T) == .@"struct") applyDefaults(T, &v);
     return v;
 }
 
-fn optionalOps(comptime T: type) *const OptionalOps {
+fn optionalOps(T: type) *const OptionalOps {
     const Child = @typeInfo(T).optional.child;
     const S = struct {
         fn isSet(bytes: []const u8) bool {
@@ -1211,7 +1216,7 @@ fn optionalOps(comptime T: type) *const OptionalOps {
     return &S.ops;
 }
 
-fn unionOps(comptime U: type) *const UnionOps {
+fn unionOps(U: type) *const UnionOps {
     const info = @typeInfo(U).@"union";
     const S = struct {
         fn tag(bytes: []const u8) usize {
@@ -1246,7 +1251,7 @@ fn staticField(comptime f: Field) *const Field {
 }
 
 /// The inspector description of `T`, named `name`.
-pub fn describe(comptime T: type, comptime name: []const u8, comptime hint: Hint) Field {
+pub fn describe(T: type, comptime name: []const u8, comptime hint: Hint) Field {
     comptime {
         @setEvalBranchQuota(100_000);
         const kind = kindOf(T);

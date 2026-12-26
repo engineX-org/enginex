@@ -1,9 +1,9 @@
 //! ECS benchmark. Every scenario runs in its own profiler zone, one profiler frame per repetition,
 //! and the report (the same format as an example's `--bench`) goes to the path in argv[1]
 //! (default zig-out/bench/ecs.json). Run with `zig build -Doptimize=ReleaseFast ecs-bench`.
-const std = @import("std");
 const builtin = @import("builtin");
 const e = @import("enginex");
+const std = @import("std");
 
 const ecs = e.ecs;
 const prof = e.profiler;
@@ -390,7 +390,7 @@ pub fn main(init: std.process.Init) !void {
         .truncated = false,
     });
     var path_buf: [1024]u8 = undefined;
-    const path = try std.fmt.bufPrintSentinel(&path_buf, "{s}", .{out_path}, 0);
+    const path = try std.mem.printSentinel(&path_buf, "{s}", .{out_path}, 0);
     fileio.makeParentDirs(path);
     if (!fileio.writeFile(path, wr.buffered())) {
         e.log.err("ecs-bench: cannot write {s}\n", .{out_path});

@@ -7,11 +7,11 @@
 //! have steeper steps. Ghosting: the mover rests, goes away and comes back; some frames later the pixels
 //! of the place it left show what a picture where it never went shows. Cut: the view jumps to the first
 //! person camera, and one frame later the picture has none of the old view in it.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const common = @import("../common.zig");
 const aa = @import("aa.zig");
+const common = @import("../common.zig");
 const taa = @import("taa.zig");
 
 const ecs = e.ecs;

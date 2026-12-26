@@ -1,7 +1,7 @@
 //! The check and the bench of steering2d. Agents cross an arena in opposite directions: by tick 1500 they must
 //! have arrived, never overlapped by more than 1.5 units, and `--expect-state` pins the hash of all positions.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const game = @import("main.zig");
 

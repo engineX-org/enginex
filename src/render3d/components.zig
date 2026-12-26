@@ -1,17 +1,17 @@
-const std = @import("std");
-const tr = @import("../transform.zig");
 const anim = @import("anim.zig");
 const attach = @import("attach.zig");
-const morph = @import("morph.zig");
-const lights = @import("lights.zig");
 const camera3d = @import("../camera3d.zig");
-const environment = @import("environment.zig");
-const volfog = @import("volfog.zig");
 const decal = @import("decal.zig");
-const particles = @import("particles.zig");
-const trail = @import("trail.zig");
-const ecs = @import("../ecs/ecs.zig");
 const distance = @import("distance.zig");
+const ecs = @import("../ecs/ecs.zig");
+const environment = @import("environment.zig");
+const lights = @import("lights.zig");
+const morph = @import("morph.zig");
+const particles = @import("particles.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
+const trail = @import("trail.zig");
+const volfog = @import("volfog.zig");
 
 pub const mesh_bits = "mesh3d";
 

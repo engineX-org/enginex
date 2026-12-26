@@ -1,14 +1,14 @@
 //! The checks of nav2d: the headless check (`--check`), the bake check (`--nav-check`, `--nav-bake`), the
 //! bench, the fuzz and the editor check (`--editor --editor-nav-check`). `zig build test-nav2d` and
 //! `zig build test-nav2d-editor` run them; `zig build nav2d-check -- <flags>` runs one. The game is `main.zig`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
+const bench = @import("bench.zig");
+const check = @import("check.zig");
+const editor_check = @import("editor_check.zig");
 const game = @import("main.zig");
 const level = @import("level.zig");
-const check = @import("check.zig");
-const bench = @import("bench.zig");
-const editor_check = @import("editor_check.zig");
 
 const nav2d = e.nav2d;
 
