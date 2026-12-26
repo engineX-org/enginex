@@ -100,6 +100,20 @@ pub fn build(b: *std.Build) !void {
     ecs_bench_run.expectExitCode(0);
     b.step("ecs-bench", "ECS benchmark report in zig-out/bench/ecs.json").dependOn(&ecs_bench_run.step);
 
+    const audio_bench = eng.addGame(.{
+        .name = "audio-bench",
+        .root_source_file = b.path("tools/audio_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .profile = .@"2d",
+        .smaa = false,
+        .standard_steps = false,
+    });
+    const audio_bench_run = b.addRunArtifact(audio_bench.exe);
+    audio_bench_run.setCwd(b.path("."));
+    audio_bench_run.has_side_effects = true;
+    b.step("audio-bench", "Time the audio mixer on Courier's sounds and music with no audio device").dependOn(&audio_bench_run.step);
+
     // Gamepad probe (tools/gamepad_probe.zig): the action map's view of every connected pad, no window.
     //   zig build gamepad-probe
     const gp_probe = eng.addGame(.{

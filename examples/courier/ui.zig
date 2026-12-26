@@ -363,9 +363,9 @@ pub const Menu = struct {
 
     pub fn applySettings(mn: *Menu, g: *Game) void {
         const s = mn.settings;
-        e.audio.setBusDb(.music, -5.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.music)) / 10.0, 0.0001)));
-        e.audio.setBusDb(.sfx, -3.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.sfx)) / 10.0, 0.0001)));
-        e.audio.setBusDb(.ambience, -9.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.sfx)) / 10.0, 0.0001)));
+        g.session.audio.setBusDb(.music, -5.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.music)) / 10.0, 0.0001)));
+        g.session.audio.setBusDb(.sfx, -3.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.sfx)) / 10.0, 0.0001)));
+        g.session.audio.setBusDb(.ambience, -9.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.sfx)) / 10.0, 0.0001)));
         e.app.setFullscreen(s.fullscreen);
         e.camera2d.setShakeScale(&g.world, if (s.shake) 1.0 else 0.0);
     }

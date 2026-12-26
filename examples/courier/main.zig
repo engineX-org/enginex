@@ -52,7 +52,7 @@ pub const App = struct {
         const a = try o.gpa.create(App);
         errdefer o.gpa.destroy(a);
         a.* = .{ .game = undefined, .gpa = o.gpa };
-        a.game.session = try Session.create(.{ .gpa = o.gpa, .seed = o.seed, .input = o.ctx.input });
+        a.game.session = try Session.create(.{ .gpa = o.gpa, .seed = o.seed, .input = o.ctx.input, .audio = o.ctx.audio });
         a.game.load();
         return a;
     }
