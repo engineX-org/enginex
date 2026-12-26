@@ -22,6 +22,7 @@ const std = @import("std");
 const sg = sokol.gfx;
 const cam3d = @import("../camera3d.zig");
 const gfx = @import("../gfx.zig");
+const m = @import("../math.zig");
 
 const shd = @import("shd_exposure");
 
@@ -108,8 +109,8 @@ fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc, forma
     return sg.makePipeline(d);
 }
 
-fn levelSize(size: [2]i32) [2]i32 {
-    return .{ @divTrunc(size[0] + 3, 4), @divTrunc(size[1] + 3, 4) };
+fn levelSize(size: m.Size) m.Size {
+    return .{ .w = @divTrunc(size.w + 3, 4), .h = @divTrunc(size.h + 3, 4) };
 }
 
 fn ensure(set: usize, w: i32, h: i32) *Set {
@@ -118,12 +119,12 @@ fn ensure(set: usize, w: i32, h: i32) *Set {
     s.destroy();
     s.w = w;
     s.h = h;
-    var size = [2]i32{ w, h };
+    var size: m.Size = .{ .w = w, .h = h };
     while (s.n_levels < max_levels) {
         size = levelSize(size);
-        s.level[s.n_levels] = Img.make(size[0], size[1]);
+        s.level[s.n_levels] = Img.make(size.w, size.h);
         s.n_levels += 1;
-        if (size[0] == 1 and size[1] == 1) break;
+        if (size.w == 1 and size.h == 1) break;
     }
     // The state is read before it is written in the first frame (the shader ignores it then): give it a value.
     for (&s.state) |*st| {
@@ -222,7 +223,7 @@ pub const Run = struct {
         s.rot = r.rot;
 
         var src = r.scene;
-        var src_size = [2]i32{ r.w, r.h };
+        var src_size: m.Size = .{ .w = r.w, .h = r.h };
         for (0..s.n_levels) |i| {
             const sz = levelSize(src_size);
             reduce(src, s.level[i], sz, src_size, i == 0);
@@ -248,12 +249,12 @@ pub const Run = struct {
     }
 };
 
-fn reduce(from: sg.View, to: Img, size: [2]i32, src_size: [2]i32, scene: bool) void {
+fn reduce(from: sg.View, to: Img, size: m.Size, src_size: m.Size, scene: bool) void {
     var bind = sg.Bindings{};
     bind.views[shd.VIEW_rd_src] = from;
     bind.samplers[shd.SMP_rd_fetch] = smp_fetch;
-    drawPass(to.att, pipe_reduce, bind, size[0], size[1]);
-    const rp = shd.ExpReduceParams{ .src = .{ @floatFromInt(src_size[0]), @floatFromInt(src_size[1]), if (scene) 1 else 0, 0 } };
+    drawPass(to.att, pipe_reduce, bind, size.w, size.h);
+    const rp = shd.ExpReduceParams{ .src = .{ @floatFromInt(src_size.w), @floatFromInt(src_size.h), if (scene) 1 else 0, 0 } };
     sg.applyUniforms(shd.UB_exp_reduce_params, sg.asRange(&rp));
     sg.draw(0, 3, 1);
     sg.endPass();

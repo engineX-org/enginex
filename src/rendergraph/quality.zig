@@ -1387,7 +1387,7 @@ fn sharedPrepass(passes: []const schema.Pass, targets: []const schema.Target) ?u
         if (std.mem.eql(u8, t.name, op.depth)) continue;
         if (t.samples != 1 or t.format != .depth or t.scaled != scene_t.scaled or t.scale != scene_t.scale) continue;
         if ((t.size == null) != (scene_t.size == null)) continue;
-        if (t.size) |sz| if (scene_t.size.?[0] != sz[0] or scene_t.size.?[1] != sz[1]) continue;
+        if (t.size) |sz| if (scene_t.size.?.w != sz.w or scene_t.size.?.h != sz.h) continue;
         return i;
     }
     return null;

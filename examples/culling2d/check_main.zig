@@ -26,7 +26,7 @@ const Game = struct {
         cfg.title = "culling2d";
         if (flags.check) {
             cfg.lockstep = true;
-            cfg.shot_size = .{ 1600, 900 };
+            cfg.shot_size = .{ .w = 1600, .h = 900 };
         }
     }
 

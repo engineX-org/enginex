@@ -1072,8 +1072,8 @@ pub fn slotResolve(slot: u16) sg.View {
     return slot_imgs[slot].res_att;
 }
 
-pub fn slotSize(slot: u16) [2]i32 {
-    return .{ slot_imgs[slot].w, slot_imgs[slot].h };
+pub fn slotSize(slot: u16) m.Size {
+    return .{ .w = slot_imgs[slot].w, .h = slot_imgs[slot].h };
 }
 
 pub fn slotFormat(plan: *const pl.Plan, slot: u16) sg.PixelFormat {
@@ -1555,9 +1555,9 @@ pub var offscreen = false;
 pub var offscreen_scale: f32 = 1;
 
 /// The size in pixels of the window, or of the image an offscreen run draws instead of one.
-pub fn windowSize() [2]i32 {
-    if (offscreen) return fixed_size orelse .{ fb_w, fb_h };
-    return .{ sapp.width(), sapp.height() };
+pub fn windowSize() m.Size {
+    if (offscreen) return fixed_size orelse .{ .w = fb_w, .h = fb_h };
+    return .{ .w = sapp.width(), .h = sapp.height() };
 }
 
 /// Pixels per point of the window, or of the image an offscreen run draws instead of one.
@@ -1945,8 +1945,8 @@ pub fn gpuTimerBegin() void {
     if (!headless and gpuTiming()) gpu_timer_begin(timerQueue());
 }
 
-pub fn fbSize() [2]i32 {
-    return .{ fb_w, fb_h };
+pub fn fbSize() m.Size {
+    return .{ .w = fb_w, .h = fb_h };
 }
 
 /// The reason shown where SDFGI is unavailable: the OpenGL backend does not run it.
@@ -2115,7 +2115,7 @@ fn realizeSlots() void {
     for (plan.slots, slot_imgs) |s, *img| {
         const px = s.size.pixels(fb_w, fb_h);
         img.storage = s.storage and profile.has3d;
-        img.makeMs(px[0], px[1], sgFormat(s.format), effectiveSamples(s.samples, s.format));
+        img.makeMs(px.w, px.h, sgFormat(s.format), effectiveSamples(s.samples, s.format));
     }
 }
 
@@ -2295,7 +2295,7 @@ fn worldOnlyMask(plan: *const pl.Plan) u32 {
 // ----------------------------------------------------------------------------- screenshots
 
 /// Framebuffer size the frame is drawn at whatever the window is (`setFixedSize`).
-var fixed_size: ?[2]i32 = null;
+var fixed_size: ?m.Size = null;
 
 /// Draws the whole frame, every frame, into an offscreen image of w x h pixels instead of the
 /// window, so a screenshot has the same size and the same pixels on every display. The window shows
@@ -2303,10 +2303,10 @@ var fixed_size: ?[2]i32 = null;
 /// the frame is drawn into the window as before and a screenshot is the size of the window.
 /// In an offscreen run, on Metal and Vulkan, it is the size of the image that stands in for the
 /// window (`windowSize`), with the editor too.
-pub fn setFixedSize(w: i32, h: i32) void {
+pub fn setFixedSize(size: m.Size) void {
     if (headless) return;
     if (offscreen) {
-        fixed_size = .{ w, h };
+        fixed_size = size;
         return;
     }
     if (editor_mode) return;
@@ -2314,7 +2314,7 @@ pub fn setFixedSize(w: i32, h: i32) void {
         log.warn("gfx: a fixed frame size needs Metal, drawing at the size of the window\n", .{});
         return;
     }
-    fixed_size = .{ w, h };
+    fixed_size = size;
 }
 
 const shot_slots = 4;
@@ -2425,7 +2425,7 @@ pub fn frameSwapchain() sg.Swapchain {
     if (is_vk and vk_swapchain_taken) return vk_swapchain;
     if (offscreen) {
         offscreen_vk.acquire();
-        vk_swapchain = offscreen_vk.swapchain(fixed_size.?[0], fixed_size.?[1]);
+        vk_swapchain = offscreen_vk.swapchain(fixed_size.?.w, fixed_size.?.h);
         vk_swapchain_taken = true;
         return vk_swapchain;
     }
@@ -2486,8 +2486,8 @@ fn readbackMetal(path: []const u8, bgra: bool) void {
 pub fn beginFrame() void {
     frame_count += 1;
     if (!headless) {
-        fb_w = if (fixed_size) |f| f[0] else sapp.width();
-        fb_h = if (fixed_size) |f| f[1] else sapp.height();
+        fb_w = if (fixed_size) |f| f.w else sapp.width();
+        fb_h = if (fixed_size) |f| f.h else sapp.height();
         if (editor_mode) applyViewSizes();
     } else debug.frameDone();
     const scale = @min(@as(f32, @floatFromInt(fb_w)) / 1280.0, @as(f32, @floatFromInt(fb_h)) / 720.0);
@@ -3087,21 +3087,21 @@ fn runFsr2(o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.C
     var view_color: sg.View = .{};
     var view_vel: sg.View = .{};
     var view_depth: sg.View = .{};
-    var render: [2]i32 = .{ 0, 0 };
+    var render: m.Size = .{ .w = 0, .h = 0 };
     for (o.fs.inputs[0..o.fs.n_inputs]) |inp| {
         const img = &slot_imgs[inp.slot];
         switch (inp.view) {
             0 => {
                 view_color = img.tex;
-                render = .{ img.w, img.h };
+                render = .{ .w = img.w, .h = img.h };
             },
             1 => view_vel = img.tex,
             else => view_depth = img.tex,
         }
     }
-    const display: [2]i32 = .{ tgt.w, tgt.h };
+    const display: m.Size = .{ .w = tgt.w, .h = tgt.h };
     const camera_ok = cam[1] > 0 and cam[2] > 0 and cam[3] > cam[2];
-    const can = o.on and camera_ok and render[0] > 0 and render[0] <= display[0] and render[1] <= display[1];
+    const can = o.on and camera_ok and render.w > 0 and render.w <= display.w and render.h <= display.h;
     if (!can) {
         runFsr2Resample(o.fs, fsr2_resample_pipe);
         return;
@@ -3120,7 +3120,7 @@ fn runFsr2(o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.C
         .output = tgt.store,
         .render = render,
         .display = display,
-        .jitter = .{ jit[0] * @as(f32, @floatFromInt(render[0])) * 0.5, ys * jit[1] * @as(f32, @floatFromInt(render[1])) * 0.5 },
+        .jitter = .{ jit[0] * @as(f32, @floatFromInt(render.w)) * 0.5, ys * jit[1] * @as(f32, @floatFromInt(render.h)) * 0.5 },
         .motion_scale = .{ -1, -ys },
         .near = cam[2],
         .far = cam[3],
@@ -3136,7 +3136,7 @@ pub const TaaConfig = struct {
     /// Jitter positions before the sequence repeats (1: no jitter).
     phases: u32,
     /// Size in pixels of the image the pass resolves, which the jitter is a fraction of.
-    size: [2]i32,
+    size: m.Size,
     fsr2: bool = false,
 };
 
@@ -3148,12 +3148,12 @@ pub fn taaConfig() ?TaaConfig {
     const st = plan.steps[si];
     if (!plan.passes[st.pass].on) return null;
     if (st.data.fullscreen.fsr2) {
-        var render: [2]i32 = .{ 1, 1 };
+        var render: m.Size = .{ .w = 1, .h = 1 };
         for (st.data.fullscreen.inputs[0..st.data.fullscreen.n_inputs]) |inp| if (inp.view == 0) {
             render = plan.slots[inp.slot].size.pixels(fb_w, fb_h);
         };
         const display = plan.slots[st.data.fullscreen.target.slot].size.pixels(fb_w, fb_h);
-        return .{ .phases = @intCast(@max(1, fsr2.jitterPhaseCount(render[0], display[0]))), .size = render, .fsr2 = true };
+        return .{ .phases = @intCast(@max(1, fsr2.jitterPhaseCount(render.w, display.w))), .size = render, .fsr2 = true };
     }
     var v: [4]f32 = undefined;
     var nm: [128]u8 = undefined;
@@ -3619,8 +3619,8 @@ pub fn endFrame() void {
     var editor_shot = false;
     if (editor_mode) {
         if (postFrame) |f| {
-            const ww = windowSize()[0];
-            const wh = windowSize()[1];
+            const ww = windowSize().w;
+            const wh = windowSize().h;
             var tgt: ShotTarget = .{ .w = ww, .h = wh, .window = !(offscreen and is_metal) };
             if (is_metal and (shot != null or offscreen)) {
                 rt_shot.make(ww, wh, shot_format);

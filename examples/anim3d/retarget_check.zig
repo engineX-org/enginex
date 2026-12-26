@@ -16,7 +16,7 @@ const Mat4 = e.math3d.Mat4;
 const Role = e.anim.humanoid.Role;
 const Game = game_mod.Game;
 
-pub const shot_size = [2]i32{ 1600, 900 };
+pub const shot_size = e.math.Size{ .w = 1600, .h = 900 };
 
 pub const Mutation = enum { none, own };
 

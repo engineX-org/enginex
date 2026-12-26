@@ -806,8 +806,8 @@ fn project(vp: Mat4, p: Vec3) [2]i32 {
     const clip = vp.transform4(p);
     const fb = gfx.fbSize();
     return .{
-        @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(fb[0]))),
-        @intFromFloat((1 - (clip.y / clip.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(fb[1]))),
+        @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(fb.w))),
+        @intFromFloat((1 - (clip.y / clip.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(fb.h))),
     };
 }
 

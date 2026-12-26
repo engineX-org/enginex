@@ -189,40 +189,77 @@ test "retarget: the name guess maps every humanoid role each rig has, with the l
     try std.testing.expectEqualStrings("finger2-2.L", b.rig.names[b.joint(.index_intermediate_l)]);
 }
 
-const SchemeCase = struct { names: []const []const u8, scheme: hum.Scheme, roles: []const struct { Role, []const u8 } };
+const SchemeCase = struct { names: []const []const u8, scheme: hum.Scheme, roles: []const struct { role: Role, bone: []const u8 } };
 
 test "retarget: the guess knows the naming of Mixamo, Rigify, MakeHuman and the Unreal mannequin (a table: the names of other tools cannot be reached through the example rigs)" {
     const cases = [_]SchemeCase{
         .{
             .scheme = .mixamo,
             .names = &.{ "mixamorig:Hips", "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2", "mixamorig:Neck", "mixamorig:Head", "mixamorig:LeftShoulder", "mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand", "mixamorig:LeftHandIndex1", "mixamorig:LeftHandThumb2", "mixamorig:RightUpLeg", "mixamorig:RightLeg", "mixamorig:RightFoot", "mixamorig:RightToeBase", "mixamorig:LeftToe_End" },
-            .roles = &.{ .{ .hips, "mixamorig:Hips" }, .{ .chest, "mixamorig:Spine1" }, .{ .upper_arm_l, "mixamorig:LeftArm" }, .{ .lower_arm_l, "mixamorig:LeftForeArm" }, .{ .index_proximal_l, "mixamorig:LeftHandIndex1" }, .{ .thumb_proximal_l, "mixamorig:LeftHandThumb2" }, .{ .upper_leg_r, "mixamorig:RightUpLeg" }, .{ .toes_r, "mixamorig:RightToeBase" } },
+            .roles = &.{
+                .{ .role = .hips, .bone = "mixamorig:Hips" },
+                .{ .role = .chest, .bone = "mixamorig:Spine1" },
+                .{ .role = .upper_arm_l, .bone = "mixamorig:LeftArm" },
+                .{ .role = .lower_arm_l, .bone = "mixamorig:LeftForeArm" },
+                .{ .role = .index_proximal_l, .bone = "mixamorig:LeftHandIndex1" },
+                .{ .role = .thumb_proximal_l, .bone = "mixamorig:LeftHandThumb2" },
+                .{ .role = .upper_leg_r, .bone = "mixamorig:RightUpLeg" },
+                .{ .role = .toes_r, .bone = "mixamorig:RightToeBase" },
+            },
         },
         .{
             .scheme = .rigify,
             .names = &.{ "DEF-spine", "DEF-spine.001", "DEF-spine.002", "DEF-spine.003", "DEF-spine.004", "DEF-spine.005", "DEF-spine.006", "DEF-shoulder.L", "DEF-upper_arm.L", "DEF-upper_arm.L.001", "DEF-forearm.L", "DEF-hand.L", "DEF-f_index.01.L", "DEF-thumb.02.R", "DEF-thigh.R", "DEF-shin.R", "DEF-foot.R", "DEF-toe.R" },
-            .roles = &.{ .{ .hips, "DEF-spine" }, .{ .spine, "DEF-spine.001" }, .{ .head, "DEF-spine.006" }, .{ .upper_arm_l, "DEF-upper_arm.L" }, .{ .lower_arm_l, "DEF-forearm.L" }, .{ .index_proximal_l, "DEF-f_index.01.L" }, .{ .thumb_proximal_r, "DEF-thumb.02.R" }, .{ .lower_leg_r, "DEF-shin.R" }, .{ .toes_r, "DEF-toe.R" } },
+            .roles = &.{
+                .{ .role = .hips, .bone = "DEF-spine" },
+                .{ .role = .spine, .bone = "DEF-spine.001" },
+                .{ .role = .head, .bone = "DEF-spine.006" },
+                .{ .role = .upper_arm_l, .bone = "DEF-upper_arm.L" },
+                .{ .role = .lower_arm_l, .bone = "DEF-forearm.L" },
+                .{ .role = .index_proximal_l, .bone = "DEF-f_index.01.L" },
+                .{ .role = .thumb_proximal_r, .bone = "DEF-thumb.02.R" },
+                .{ .role = .lower_leg_r, .bone = "DEF-shin.R" },
+                .{ .role = .toes_r, .bone = "DEF-toe.R" },
+            },
         },
         .{
             .scheme = .ue,
             .names = &.{ "root", "pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head", "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "index_01_l", "thumb_03_r", "thigh_r", "calf_r", "foot_r", "ball_r" },
-            .roles = &.{ .{ .root, "root" }, .{ .hips, "pelvis" }, .{ .upper_chest, "spine_03" }, .{ .shoulder_l, "clavicle_l" }, .{ .index_proximal_l, "index_01_l" }, .{ .thumb_distal_r, "thumb_03_r" }, .{ .lower_leg_r, "calf_r" }, .{ .toes_r, "ball_r" } },
+            .roles = &.{
+                .{ .role = .root, .bone = "root" },
+                .{ .role = .hips, .bone = "pelvis" },
+                .{ .role = .upper_chest, .bone = "spine_03" },
+                .{ .role = .shoulder_l, .bone = "clavicle_l" },
+                .{ .role = .index_proximal_l, .bone = "index_01_l" },
+                .{ .role = .thumb_distal_r, .bone = "thumb_03_r" },
+                .{ .role = .lower_leg_r, .bone = "calf_r" },
+                .{ .role = .toes_r, .bone = "ball_r" },
+            },
         },
         .{
             .scheme = .makehuman,
             .names = &.{ "root", "spine03", "spine02", "spine01", "neck01", "head", "clavicle.L", "upperarm01.L", "lowerarm01.L", "wrist.L", "finger3-1.L", "finger1-1.R", "upperleg01.R", "lowerleg01.R", "foot.R", "toe3-1.R", "eye.L", "jaw" },
-            .roles = &.{ .{ .hips, "root" }, .{ .upper_chest, "spine01" }, .{ .upper_arm_l, "upperarm01.L" }, .{ .middle_proximal_l, "finger3-1.L" }, .{ .thumb_metacarpal_r, "finger1-1.R" }, .{ .toes_r, "toe3-1.R" }, .{ .eye_l, "eye.L" }, .{ .jaw, "jaw" } },
+            .roles = &.{
+                .{ .role = .hips, .bone = "root" },
+                .{ .role = .upper_chest, .bone = "spine01" },
+                .{ .role = .upper_arm_l, .bone = "upperarm01.L" },
+                .{ .role = .middle_proximal_l, .bone = "finger3-1.L" },
+                .{ .role = .thumb_metacarpal_r, .bone = "finger1-1.R" },
+                .{ .role = .toes_r, .bone = "toe3-1.R" },
+                .{ .role = .eye_l, .bone = "eye.L" },
+                .{ .role = .jaw, .bone = "jaw" },
+            },
         },
     };
     for (cases) |cs| {
         const g = hum.guess(cs.names);
         try std.testing.expectEqual(cs.scheme, g.scheme);
         for (cs.roles) |want| {
-            const j = g.map.joint(want[0]) orelse {
-                log.err("{s}: no joint for {s}\n", .{ @tagName(cs.scheme), want[0].name() });
+            const j = g.map.joint(want.role) orelse {
+                log.err("{s}: no joint for {s}\n", .{ @tagName(cs.scheme), want.role.name() });
                 return error.TestUnexpectedResult;
             };
-            try std.testing.expectEqualStrings(want[1], cs.names[j]);
+            try std.testing.expectEqualStrings(want.bone, cs.names[j]);
         }
     }
 }

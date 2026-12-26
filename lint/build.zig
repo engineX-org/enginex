@@ -88,6 +88,7 @@ fn lintStep(b: *std.Build, mirror: ?std.Build.LazyPath) *std.Build.Step {
     addKitRule(b, &builder, "create_returns_pointer", .{});
     addKitRule(b, &builder, "no_if_in_if_condition", .{});
     addKitRule(b, &builder, "options_as_one_struct", .{});
+    addKitRule(b, &builder, "no_tuple_types", .{});
 
     builder.addRule(.{ .builtin = .no_todo }, .{ .severity = .@"error" });
     builder.addRule(.{ .builtin = .no_orelse_unreachable }, .{ .severity = .@"error" });

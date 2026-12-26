@@ -29,7 +29,7 @@ const Game = struct {
         cfg.title = "particles2d";
         if (flags.check) {
             cfg.lockstep = true;
-            if (cfg.shot_size == null) cfg.shot_size = .{ 1280, 720 };
+            if (cfg.shot_size == null) cfg.shot_size = .{ .w = 1280, .h = 720 };
         }
     }
 

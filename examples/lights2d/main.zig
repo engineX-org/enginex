@@ -18,11 +18,11 @@ const std = @import("std");
 const gfx = e.gfx;
 const Scene = Scenes.Scene;
 
-fn parseSize(text: []const u8) ?[2]i32 {
+fn parseSize(text: []const u8) ?e.math.Size {
     var it = std.mem.splitScalar(u8, text, 'x');
     const w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
     const h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
-    if (w > 0 and h > 0) return .{ w, h };
+    if (w > 0 and h > 0) return .{ .w = w, .h = h };
     return null;
 }
 

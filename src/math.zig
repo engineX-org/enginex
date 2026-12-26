@@ -81,6 +81,12 @@ pub inline fn v2(x: f32, y: f32) Vec2 {
     return .{ .x = x, .y = y };
 }
 
+pub fn SizeOf(T: type) type {
+    return struct { w: T, h: T };
+}
+
+pub const Size = SizeOf(i32);
+
 pub const Rect = struct {
     pos: Vec2 = .{},
     size: Vec2 = .{},

@@ -11,7 +11,7 @@ const Vec3 = e.math3d.Vec3;
 const Mat4 = e.math3d.Mat4;
 const Game = game_mod.Game;
 
-pub const shot_size = [2]i32{ 1920, 1080 };
+pub const shot_size = e.math.Size{ .w = 1920, .h = 1080 };
 
 pub const Mutation = enum { none, ignore, stray };
 

@@ -25,7 +25,7 @@ const Game = struct {
         cfg.title = "lights2d";
         if (flags.check) {
             cfg.lockstep = true;
-            if (cfg.shot_size == null) cfg.shot_size = .{ 1600, 900 };
+            if (cfg.shot_size == null) cfg.shot_size = .{ .w = 1600, .h = 900 };
         }
     }
 

@@ -6,6 +6,7 @@
 //! The images FSR2 keeps are formats sokol can bind as storage images: `r32f` where the package
 //! uses `r16f`, `r8` or `rg8`, and `rgba16f` where it uses `rg16f`, `rgba8` or `rgba16`.
 const fileio = @import("../fileio.zig");
+const math = @import("../math.zig");
 const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
@@ -202,8 +203,8 @@ pub const Params = struct {
     depth: sg.View,
     /// The rgba16f image of display size the upscaled picture goes to, as a storage image view.
     output: sg.View,
-    render: [2]i32,
-    display: [2]i32,
+    render: math.Size,
+    display: math.Size,
     /// This frame's jitter: the picture is moved right and down by it, in render pixels.
     jitter: [2]f32,
     /// Motion vector units to UV: -1 for x, and y with the sign of the image's rows.
@@ -221,8 +222,8 @@ pub const Params = struct {
 
 /// The state of one upscaler: its images and buffers, sized for a render and a display size.
 pub const Context = struct {
-    render: [2]i32 = .{ 0, 0 },
-    display: [2]i32 = .{ 0, 0 },
+    render: math.Size = .{ .w = 0, .h = 0 },
+    display: math.Size = .{ .w = 0, .h = 0 },
     dil_depth: Img = .{},
     dil_mv: [2]Img = .{ .{}, .{} },
     lock_luma: Img = .{},
@@ -244,14 +245,16 @@ pub const Context = struct {
 
     /// Makes the images again when the sizes changed. Returns true when it did, which means the
     /// history is empty.
-    pub fn ensure(c: *Context, render: [2]i32, display: [2]i32) bool {
+    pub fn ensure(c: *Context, render: math.Size, display: math.Size) bool {
         ensureShared();
-        if (c.dil_depth.img.id != 0 and std.mem.eql(i32, &c.render, &render) and std.mem.eql(i32, &c.display, &display)) return false;
+        if (c.dil_depth.img.id != 0 and std.meta.eql(c.render, render) and std.meta.eql(c.display, display)) return false;
         c.destroy();
         c.render = render;
         c.display = display;
-        const rw, const rh = render;
-        const dw, const dh = display;
+        const rw = render.w;
+        const rh = render.h;
+        const dw = display.w;
+        const dh = display.h;
         c.dil_depth = Img.make(rw, rh, .R32F);
         c.dil_mv = .{ Img.make(rw, rh, .RGBA16F), Img.make(rw, rh, .RGBA16F) };
         c.lock_luma = Img.make(rw, rh, .R32F);
@@ -296,8 +299,8 @@ pub const Context = struct {
 
     fn constants(c: *Context, p: Params, reset: bool) Constants {
         var k = std.mem.zeroes(Constants);
-        const aspect = @as(f32, @floatFromInt(p.render[0])) / @as(f32, @floatFromInt(p.render[1]));
-        const target: f32 = @floatFromInt(jitterPhaseCount(p.render[0], p.display[0]));
+        const aspect = @as(f32, @floatFromInt(p.render.w)) / @as(f32, @floatFromInt(p.render.h));
+        const target: f32 = @floatFromInt(jitterPhaseCount(p.render.w, p.display.w));
         if (reset or c.jitter_phases == 0) {
             c.jitter_phases = target;
         } else if (target > c.jitter_phases) {
@@ -306,12 +309,12 @@ pub const Context = struct {
             c.jitter_phases -= 1;
         }
         const div: i32 = 2 << shading_change_mip;
-        k.iSizes0 = .{ p.render[0], p.render[1], p.render[0], p.render[1] };
-        k.iSizes1 = .{ p.display[0], p.display[1], p.render[0], p.render[1] };
-        k.iLuma = .{ @divTrunc(p.render[0], div), @divTrunc(p.render[1], div), shading_change_mip, if (reset) 0 else @intCast(c.frame_index +% 1) };
+        k.iSizes0 = .{ p.render.w, p.render.h, p.render.w, p.render.h };
+        k.iSizes1 = .{ p.display.w, p.display.h, p.render.w, p.render.h };
+        k.iLuma = .{ @divTrunc(p.render.w, div), @divTrunc(p.render.h, div), shading_change_mip, if (reset) 0 else @intCast(c.frame_index +% 1) };
         k.fDeviceToViewDepth = deviceToView(p.near, p.far, p.tan_half_y, aspect);
         k.fJitterMv = .{ p.jitter[0], p.jitter[1], p.motion_scale[0], p.motion_scale[1] };
-        k.fDownscaleMvj = .{ @as(f32, @floatFromInt(p.render[0])) / @as(f32, @floatFromInt(p.display[0])), @as(f32, @floatFromInt(p.render[1])) / @as(f32, @floatFromInt(p.display[1])), 0, 0 };
+        k.fDownscaleMvj = .{ @as(f32, @floatFromInt(p.render.w)) / @as(f32, @floatFromInt(p.display.w)), @as(f32, @floatFromInt(p.render.h)) / @as(f32, @floatFromInt(p.display.h)), 0, 0 };
         k.fExposure = .{ 1, 1, p.tan_half_y * aspect, c.jitter_phases };
         k.fMisc = .{ std.math.clamp(p.dt, 0, 1), 0, 1, 0 };
         return k;
@@ -337,8 +340,8 @@ pub const Context = struct {
         const k = c.constants(p, reset);
         c.frame_index = @intCast(k.iLuma[3]);
 
-        const rw: u32 = @intCast(p.render[0]);
-        const rh: u32 = @intCast(p.render[1]);
+        const rw: u32 = @intCast(p.render.w);
+        const rh: u32 = @intCast(p.render.h);
         const gx = (rw + 7) / 8;
         const gy = (rh + 7) / 8;
 
@@ -346,7 +349,7 @@ pub const Context = struct {
         // Metal does not show one threadgroup's device writes to another within a dispatch, so the last
         // group's pass over every group's mip runs alone in a second dispatch: the first one claims N+1 groups.
         const tail = spd.mips > 6;
-        var spd_k = shd_luminance.CbspdT{ .mips = @intCast(spd.mips), .numWorkGroups = @intCast(spd.num_groups + @intFromBool(tail)), .workGroupOffset = .{ 0, 0 }, .renderSize = .{ p.render[0], p.render[1] } };
+        var spd_k = shd_luminance.CbspdT{ .mips = @intCast(spd.mips), .numWorkGroups = @intCast(spd.num_groups + @intFromBool(tail)), .workGroupOffset = .{ 0, 0 }, .renderSize = .{ p.render.w, p.render.h } };
         const spd_grids = [_][2]u32{ spd.groups, .{ 1, 1 } };
         for (spd_grids[0 .. 1 + @as(usize, @intFromBool(tail))]) |grid| {
             sg.beginPass(.{ .compute = true });
@@ -438,7 +441,7 @@ pub const Context = struct {
             b.samplers[shd_accumulate.SMP_s_LinearClamp] = shared.linear;
             sg.applyBindings(b);
             sg.applyUniforms(shd_accumulate.UB_cbFSR2_t, sg.asRange(&k));
-            sg.dispatch(@intCast((p.display[0] + 7) >> 3), @intCast((p.display[1] + 7) >> 3), 1);
+            sg.dispatch(@intCast((p.display.w + 7) >> 3), @intCast((p.display.h + 7) >> 3), 1);
             sg.endPass();
         }
         {
@@ -452,7 +455,7 @@ pub const Context = struct {
             sg.applyBindings(b);
             sg.applyUniforms(shd_rcas.UB_cbFSR2_t, sg.asRange(&k));
             sg.applyUniforms(shd_rcas.UB_cbRCAS_t, sg.asRange(&shd_rcas.CbrcasT{ .rcasConfig = rcasConfig(p.sharpness) }));
-            sg.dispatch(@intCast((p.display[0] + 15) >> 4), @intCast((p.display[1] + 15) >> 4), 1);
+            sg.dispatch(@intCast((p.display.w + 15) >> 4), @intCast((p.display.h + 15) >> 4), 1);
             sg.endPass();
         }
     }

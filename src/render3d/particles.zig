@@ -704,7 +704,7 @@ pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
         depth_view = gfx.slotTexture(ss.reads[0]);
         const ds = gfx.slotSize(ss.reads[0]);
         const cs = gfx.slotSize(ss.color.?.slot);
-        depth_ratio = .{ @as(f32, @floatFromInt(ds[0])) / @as(f32, @floatFromInt(cs[0])), @as(f32, @floatFromInt(ds[1])) / @as(f32, @floatFromInt(cs[1])) };
+        depth_ratio = .{ @as(f32, @floatFromInt(ds.w)) / @as(f32, @floatFromInt(cs.w)), @as(f32, @floatFromInt(ds.h)) / @as(f32, @floatFromInt(cs.h)) };
     }
     const cu = ss.color.?;
     const du = ss.depth.?;
@@ -724,7 +724,7 @@ pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
     }
     at.depth_stencil = gfx.slotAttachment(du.slot);
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, size[0], size[1], gfx.originTopLeft());
+    sg.applyViewport(0, 0, size.w, size.h, gfx.originTopLeft());
 
     var order: std.ArrayList(*Emitter) = .empty;
     defer order.deinit(alloc);

@@ -16,6 +16,7 @@ const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const jobs = @import("../ecs/jobs.zig");
 const lod = @import("lod.zig");
+const math = @import("../math.zig");
 const model_mod = @import("model.zig");
 const startup = @import("../startup.zig");
 
@@ -699,14 +700,14 @@ pub fn discard(a: *Asset) void {
 }
 
 /// Where `cap` leaves an image of `w` x `h`: halved until the longest side fits.
-fn fit(w: u32, h: u32, cap: u32) [2]u32 {
+fn fit(w: u32, h: u32, cap: u32) math.SizeOf(u32) {
     var fw = w;
     var fh = h;
     while (fw > cap or fh > cap) {
         fw = @max(1, fw / 2);
         fh = @max(1, fh / 2);
     }
-    return .{ fw, fh };
+    return .{ .w = fw, .h = fh };
 }
 
 /// Decodes again, for the textures of `a` that are smaller than `cap` would make them, the images at `cap`
@@ -722,7 +723,7 @@ pub fn decodeUpgrade(a: *const Asset, cap: u32, out: []?Mipped) void {
             var comp: c_int = 0;
             if (c.stbi_info_from_memory(im.bytes.ptr, @intCast(im.bytes.len), &w, &h, &comp) != 0) {
                 const want = fit(@intCast(w), @intCast(h), @min(cap, max_texture_size));
-                if (want[0] == cur.w and want[1] == cur.h) continue;
+                if (want.w == cur.w and want.h == cur.h) continue;
             }
         }
         out[i] = decodeImage(im, @min(cap, max_texture_size));

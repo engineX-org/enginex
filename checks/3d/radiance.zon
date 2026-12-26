@@ -6,9 +6,9 @@
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{
-        .{ .name = "sun_shadow", .format = .depth, .size = .{ 4096, 4096 }, .clear = .{ 1, 0, 0, 0 } },
-        .{ .name = "spot_shadow", .format = .depth, .size = .{ 2048, 2048 }, .clear = .{ 1, 0, 0, 0 } },
-        .{ .name = "point_shadow", .format = .depth, .size = .{ 3072, 2048 }, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "sun_shadow", .format = .depth, .size = .{ .w = 4096, .h = 4096 }, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "spot_shadow", .format = .depth, .size = .{ .w = 2048, .h = 2048 }, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "point_shadow", .format = .depth, .size = .{ .w = 3072, .h = 2048 }, .clear = .{ 1, 0, 0, 0 } },
         .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
         .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0, 0, 0, 1 }, .note = "Linear radiance, one sample." },
         .{ .name = "ldr", .note = "The radiance of hdr in 8 bits, clamped to 1: what the window shows." },
