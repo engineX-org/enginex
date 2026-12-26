@@ -14,6 +14,11 @@ pub const work_unit: usize = 16 * 1024;
 /// Alignment of every chunk and of every column start inside it: one cache line (128 bytes on
 /// Apple silicon), so two workers writing different chunks never share a line.
 pub const column_align: usize = std.atomic.cache_line;
+/// Alignment of the functions that hold the hot loops: job thunks, system thunks and the pool's
+/// claim loops. On Apple M4 a loop of a few instructions runs measurably slower when it crosses a
+/// 64-byte boundary. LLVM does not align functions or loops beyond 4 bytes for Apple CPUs and Zig
+/// 0.17 has no flag for it, so without this an unrelated change moves where each loop lands.
+pub const hot_fn_align = 64;
 pub const max_components: usize = 256;
 pub const max_resources: usize = 256;
 

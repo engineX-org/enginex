@@ -5,6 +5,7 @@
 //!
 //! Jobs may be submitted from inside a job (a system calling `parEach`): the submitter always
 //! works on its own job and helps with other open jobs while it waits, so nesting cannot deadlock.
+const cfg = @import("config.zig");
 const prof = @import("prof.zig");
 const std = @import("std");
 
@@ -143,7 +144,7 @@ pub const Pool = struct {
     }
 
     /// Runs indices of any open job. Returns true when it ran at least one.
-    fn helpOne(p: *Pool, thread: u32) bool {
+    fn helpOne(p: *Pool, thread: u32) align(cfg.hot_fn_align) bool {
         if (p.helpTask(thread)) return true;
         if (thread != 0 and p.helpBackground(thread)) return true;
         if (p.open_count.load(.acquire) == 0) return false;
@@ -174,7 +175,7 @@ pub const Pool = struct {
 
     /// Calls `f(ctx, i, thread)` for every i in [0, count), spread over the workers and the calling
     /// thread, and returns when all calls finished.
-    pub fn run(p: *Pool, count: u32, ctx: *anyopaque, f: RunFn) void {
+    pub fn run(p: *Pool, count: u32, ctx: *anyopaque, f: RunFn) align(cfg.hot_fn_align) void {
         const thread = prof.thread_index;
         if (count == 0) return;
         const s = if (p.n_workers == 0 or count == 1) null else p.acquireSlot();
