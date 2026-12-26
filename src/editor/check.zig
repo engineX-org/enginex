@@ -201,6 +201,7 @@ fn ready(e: *Editor) void {
     if (profile.has3d and scene3.modelsPending(e)) return;
     const path = e.doc.sourcePath(&scene_file, e.opts.scene_path) catch return fail("the scene path is too long", .{});
     scene_len = path.len;
+    debug.line_width = overlay_line_width;
     shot_dir_len = (fileio.pathIn(&shot_dir_buf, e.opts.source_dir, shot_dir) orelse return fail("the source folder path is too long", .{})).len;
     original = fileio.readFile(scenePath()) orelse return fail("cannot read the scene file {s}", .{scenePath()});
     const p = parse(e, original.?, 0, "") orelse return fail("the scene file {s} does not parse", .{scenePath()});
@@ -787,6 +788,7 @@ const ik_settle_frames: u32 = 4;
 const ik_radius_points: f32 = 3;
 const ik_min_pixels: usize = 4;
 const ik_tolerance: i32 = 60;
+const overlay_line_width: f32 = 4;
 
 const IkMark = struct { name: []const u8, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } };
 
