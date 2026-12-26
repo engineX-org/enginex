@@ -49,6 +49,7 @@ pub const volfogbench = effects.volfog;
 pub const sdfgibench = effects.sdfgi;
 pub const particlesbench = effects.particles;
 pub const trailsbench = effects.particles;
+pub const fsr2bench = effects.fsr2;
 pub const decalbench = scale.decal;
 pub const distancebench = scale.distance;
 pub const lodbench = scale.lod;

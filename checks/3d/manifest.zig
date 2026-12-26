@@ -26,6 +26,7 @@ pub const Check = struct {
     /// Extra command line arguments of every run.
     args: []const []const u8 = &.{},
     bench: Bench = .none,
+    determinism: bool = false,
     about: []const u8,
 };
 
@@ -120,6 +121,7 @@ pub const checks = [_]Check{
         .scene = "scenes/taa.scene",
         .features = &.{"fsr2"},
         .msaa = false,
+        .determinism = true,
         .about = "Rendered check of FSR2 upscaling (window and GPU)",
     },
     .{
@@ -133,6 +135,7 @@ pub const checks = [_]Check{
     .{
         .name = "quality",
         .scene = "scenes/taa.scene",
+        .determinism = true,
         .about = "Rendered check of the antialiasing and upscaling settings (window and GPU)",
     },
     .{
@@ -196,6 +199,7 @@ pub const checks = [_]Check{
         .scene = "scenes/ssil.scene",
         .features = &.{"ssil"},
         .runs = &.{ .{ .name = "ref", .features = &.{} }, .{ .name = "check" } },
+        .determinism = true,
         .about = "Rendered check of screen space indirect lighting (window and GPU)",
     },
     .{
@@ -203,6 +207,7 @@ pub const checks = [_]Check{
         .scene = "scenes/sdfgi.scene",
         .features = &.{"sdfgi"},
         .runs = &.{ .{ .name = "ref", .features = &.{} }, .{ .name = "check" } },
+        .determinism = true,
         .about = "Rendered check of SDFGI (window and GPU)",
     },
     .{
@@ -271,6 +276,7 @@ pub const checks = [_]Check{
         .scene = "scenes/particles.scene",
         .features = &.{"particles"},
         .runs = &.{ .{ .name = "ref", .features = &.{} }, .{ .name = "check" }, .{ .name = "repeat" }, .{ .name = "pop", .fails = true }, .{ .name = "ghost", .fails = true } },
+        .determinism = true,
         .about = "Rendered check of GPU particles (window and GPU)",
     },
     .{
@@ -278,6 +284,7 @@ pub const checks = [_]Check{
         .scene = "scenes/trails.scene",
         .features = &.{"particles"},
         .runs = &.{ .{ .name = "ref", .features = &.{} }, .{ .name = "check" }, .{ .name = "repeat" } },
+        .determinism = true,
         .about = "Rendered check of trails (window and GPU)",
     },
     .{
@@ -335,6 +342,15 @@ pub const checks = [_]Check{
         .runs = &.{ .{ .name = "nostage", .features = &.{} }, .{ .name = "off" }, .{ .name = "on" } },
         .bench = .rendered,
         .about = "Time of GPU particles: the graph without the stage, the stage off and on (window and GPU)",
+    },
+    .{
+        .name = "fsr2bench",
+        .scene = "scenes/taa.scene",
+        .features = &.{"fsr2"},
+        .msaa = false,
+        .runs = &.{.{ .name = "on" }},
+        .bench = .rendered,
+        .about = "Time of FSR2 upscaling at a render scale of 0.5 (window and GPU)",
     },
     .{
         .name = "trailsbench",

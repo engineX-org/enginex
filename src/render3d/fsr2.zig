@@ -343,8 +343,12 @@ pub const Context = struct {
         const gy = (rh + 7) / 8;
 
         const spd = spdSetup(rw, rh);
-        var spd_k = shd_luminance.CbspdT{ .mips = @intCast(spd.mips), .numWorkGroups = @intCast(spd.num_groups), .workGroupOffset = .{ 0, 0 }, .renderSize = .{ p.render[0], p.render[1] } };
-        {
+        // Metal does not show one threadgroup's device writes to another within a dispatch, so the last
+        // group's pass over every group's mip runs alone in a second dispatch: the first one claims N+1 groups.
+        const tail = spd.mips > 6;
+        var spd_k = shd_luminance.CbspdT{ .mips = @intCast(spd.mips), .numWorkGroups = @intCast(spd.num_groups + @intFromBool(tail)), .workGroupOffset = .{ 0, 0 }, .renderSize = .{ p.render[0], p.render[1] } };
+        const spd_grids = [_][2]u32{ spd.groups, .{ 1, 1 } };
+        for (spd_grids[0 .. 1 + @as(usize, @intFromBool(tail))]) |grid| {
             sg.beginPass(.{ .compute = true });
             sg.applyPipeline(shared.luminance.pipe);
             var b = sg.Bindings{};
@@ -357,7 +361,7 @@ pub const Context = struct {
             sg.applyBindings(b);
             sg.applyUniforms(shd_luminance.UB_cbFSR2_t, sg.asRange(&k));
             sg.applyUniforms(shd_luminance.UB_cbSPD_t, sg.asRange(&spd_k));
-            sg.dispatch(@intCast(spd.groups[0]), @intCast(spd.groups[1]), 1);
+            sg.dispatch(@intCast(grid[0]), @intCast(grid[1]), 1);
             sg.endPass();
         }
         {
