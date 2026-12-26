@@ -351,6 +351,11 @@ pub fn Query(comptime terms: anytype) type {
             return p;
         }
 
+        inline fn colAdd(comptime k: usize, c: ColPtr(k), rows: u32) ColPtr(k) {
+            if (comptime isOptional(data[k].kind)) return if (c) |p| p + rows else null;
+            return c + rows;
+        }
+
         /// Runs `f` for rows `lo..hi` of one chunk. Always inlined into the loop.
         // zlinter-disable-next-line max_positional_args - the comptime function and parameter list cannot move into an options struct
         inline fn runChunk(comptime f: anytype, comptime pl: []const Param, ctx: anytype, ch: ChunkRef, lo: u32, hi: u32, m: *const Match, flat: u32, cmd: ?*Commands) void {
@@ -361,32 +366,36 @@ pub fn Query(comptime terms: anytype) type {
                 break :blk @Tuple(&tys);
             };
             var cols: ColsT = undefined;
-            inline for (0..n_data) |k| cols[k] = colPtr(k, ch.data, m.offs[k]);
-            const ents: [*]const Entity = @ptrCast(@alignCast(ch.data));
+            inline for (0..n_data) |k| cols[k] = colAdd(k, colPtr(k, ch.data, m.offs[k]), lo);
+            var ent = @as([*]const Entity, @ptrCast(@alignCast(ch.data))) + lo;
             if (comptime usesCmd(pl)) cmd.?.job = flat;
             const Args = std.meta.ArgsTuple(@TypeOf(f));
-            var i: u32 = lo;
-            while (i < hi) : (i += 1) {
+            // The LLVM of Zig 0.17 does not turn `col[row]` into a moving pointer on aarch64. It
+            // multiplies the row by the component size for every column on every row.
+            var left = hi -| lo;
+            while (left != 0) : (left -= 1) {
                 var args: Args = undefined;
                 inline for (pl, 0..) |p, pi| {
                     switch (comptime p.kind) {
                         .ctx => args[pi] = ctx,
-                        .entity => args[pi] = ents[i],
+                        .entity => args[pi] = ent[0],
                         .cmd => args[pi] = cmd.?,
                         .term => {
                             const t = data[p.term];
                             const c = cols[p.term];
                             switch (comptime t.kind) {
-                                .write => args[pi] = &c[i],
-                                .read => args[pi] = if (comptime p.by_ptr) &c[i] else c[i],
-                                .opt_write => args[pi] = if (c) |ptr| &ptr[i] else null,
-                                .opt_read => args[pi] = if (c) |ptr| (if (comptime p.by_ptr) &ptr[i] else ptr[i]) else null,
+                                .write => args[pi] = &c[0],
+                                .read => args[pi] = if (comptime p.by_ptr) &c[0] else c[0],
+                                .opt_write => args[pi] = if (c) |ptr| &ptr[0] else null,
+                                .opt_read => args[pi] = if (c) |ptr| (if (comptime p.by_ptr) &ptr[0] else ptr[0]) else null,
                                 else => unreachable,
                             }
                         },
                     }
                 }
                 @call(.always_inline, f, args);
+                ent += 1;
+                inline for (0..n_data) |k| cols[k] = colAdd(k, cols[k], 1);
             }
         }
 
