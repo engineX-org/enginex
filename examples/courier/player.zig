@@ -5,7 +5,6 @@ const e = @import("enginex");
 const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
-const controls = @import("controls.zig");
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const Color = m.Color;
@@ -52,8 +51,12 @@ pub const HitSet = struct {
     breakables: u32 = 0,
     hazard: bool = false,
 
+    pub fn liveEnemies(h: *const HitSet) []const u32 {
+        return h.enemies[0..h.n];
+    }
+
     pub fn has(h: *const HitSet, id: u32) bool {
-        for (h.enemies[0..h.n]) |x| if (x == id) return true;
+        for (h.liveEnemies()) |x| if (x == id) return true;
         return false;
     }
     pub fn add(h: *HitSet, id: u32) void {
@@ -142,15 +145,15 @@ pub const Hero = struct {
 
     pub fn readInput(p: *Hero, g: *Game) void {
         if (g.autopilot_on) return;
-        p.in_axis = controls.map.axis(.move_left, .move_right);
-        p.in_up = controls.map.pressed(.move_up);
-        p.in_down = controls.map.pressed(.move_down);
-        p.in_jump_pressed = controls.map.justPressed(.jump);
-        p.in_jump_held = controls.map.pressed(.jump);
-        p.in_jump_released = controls.map.justReleased(.jump);
-        p.in_attack = controls.map.justPressed(.attack);
-        p.in_grapple = controls.map.justPressed(.grapple);
-        p.in_heal = controls.map.pressed(.heal);
+        p.in_axis = g.controls.axis(.move_left, .move_right);
+        p.in_up = g.controls.pressed(.move_up);
+        p.in_down = g.controls.pressed(.move_down);
+        p.in_jump_pressed = g.controls.justPressed(.jump);
+        p.in_jump_held = g.controls.pressed(.jump);
+        p.in_jump_released = g.controls.justReleased(.jump);
+        p.in_attack = g.controls.justPressed(.attack);
+        p.in_grapple = g.controls.justPressed(.grapple);
+        p.in_heal = g.controls.pressed(.heal);
     }
 
     /// First half of the hero's tick, in `.update`: input to velocity. The

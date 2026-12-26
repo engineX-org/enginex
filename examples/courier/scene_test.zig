@@ -34,7 +34,8 @@ fn count(w: *ecs.World, T: type) usize {
 test "scene: Courier's chapter loads with the objects the old level tables had" {
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var sc = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var l = scene.loadBytes(&w, &prefabs, types.scene_path, text, .{ .diag = &diag }) catch |err| {
@@ -69,7 +70,8 @@ test "scene: Courier's chapter loads with the objects the old level tables had" 
 test "scene: Courier's chapter saves back to the same bytes" {
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var sc = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
     defer l.deinit();
@@ -94,7 +96,8 @@ test "scene: Courier's chapter saves back to the same bytes" {
 test "scene: every prefab file of the game parses and instantiates" {
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var sc = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
     defer prefabs.deinit();
     var n: usize = 0;
     for (types.file_names) |path| {
@@ -110,13 +113,14 @@ test "scene: every prefab file of the game parses and instantiates" {
 }
 
 test "scene: every prefab file of the game saves back to the same bytes" {
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var sc = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
     defer prefabs.deinit();
     var n: usize = 0;
     var bad: usize = 0;
     for (types.file_names) |path| {
         if (!std.mem.startsWith(u8, path, "prefabs/")) continue;
-        const original = types.source().read(alloc, path) orelse return error.FileNotFound;
+        const original = sc.source().read(alloc, path) orelse return error.FileNotFound;
         defer alloc.free(original);
         var out: std.Io.Writer.Allocating = .init(alloc);
         defer out.deinit();
@@ -173,7 +177,8 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
 }
 
 test "draw order: the sorted list of a draw loop does not depend on the archetypes" {
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var sc = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
     defer prefabs.deinit();
     var la: ?scene.LoadResult = null;
     var wa = try orderWorld(false, &la, &prefabs);
@@ -209,7 +214,8 @@ test "draw order: the sorted list of a draw loop does not depend on the archetyp
 
 test "scene: every style file of the game reads and saves back to the same bytes" {
     const terrain = @import("terrain.zig");
-    var store = scene.Store(terrain.Style).init(alloc, types.source());
+    var sc = types.Scenes.init();
+    var store = scene.Store(terrain.Style).init(alloc, sc.source());
     defer store.deinit();
     var n: usize = 0;
     for (types.file_names) |name| {
@@ -223,7 +229,7 @@ test "scene: every style file of the game reads and saves back to the same bytes
         var out: std.Io.Writer.Allocating = .init(alloc);
         defer out.deinit();
         try scene.Store(terrain.Style).writeText(&out.writer, v);
-        const file = types.source().read(alloc, name).?;
+        const file = sc.source().read(alloc, name).?;
         defer alloc.free(file);
         try std.testing.expectEqualStrings(file, out.written());
     }
@@ -234,7 +240,8 @@ test "scene: the hero is a prefab with three child lights, and a teleport moves 
     var w = try newWorld();
     defer w.deinit();
     transform.install2D(&w);
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var sc = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
     defer l.deinit();
@@ -270,7 +277,8 @@ test "scene: the hero is a prefab with three child lights, and a teleport moves 
 test "scene: the background plates and fog bands are entities of backdrop.scene" {
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var sc = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
     defer l.deinit();
@@ -287,7 +295,8 @@ test "scene: the background plates and fog bands are entities of backdrop.scene"
 test "scene: the inspector shows only the style fields that belong to the style's kind" {
     if (comptime !e.build_options.editor) return error.SkipZigTest;
     const terrain = @import("terrain.zig");
-    var store = scene.Store(terrain.Style).init(alloc, types.source());
+    var sc = types.Scenes.init();
+    var store = scene.Store(terrain.Style).init(alloc, sc.source());
     defer store.deinit();
     const set = store.dataSet("style", ".style");
     const fields = e.editor.fields;
@@ -315,7 +324,8 @@ test "scene: the inspector shows only the style fields that belong to the style'
 test "scene: Courier's levels load and unload as scenes of their own" {
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var sc = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
     defer prefabs.deinit();
     var scenes = scene.Scenes.init(alloc, &w, &prefabs);
     defer scenes.deinit();
@@ -342,7 +352,8 @@ test "scene: Courier's levels load and unload as scenes of their own" {
 test "scene: the Inspector draws every Courier component with a unique ID per widget" {
     // Headless Dear ImGui: Collider2D.shape = capsule has two Vec2 payload fields, which once shared an ID.
     if (comptime !e.build_options.editor) return error.SkipZigTest;
-    const r = try e.editor.id_check.run(alloc, types.registry());
+    var sc = types.Scenes.init();
+    const r = try e.editor.id_check.run(alloc, &sc.registry);
     if (r.duplicates > 0) e.log.err("duplicate widget ID: {s}\n", .{r.firstText()});
     try std.testing.expectEqual(@as(u32, 0), r.duplicates);
     try std.testing.expect(r.components > 20);

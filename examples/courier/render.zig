@@ -37,15 +37,23 @@ const Global = comps.GlobalTransform2D;
 const PlankItem = struct { pos: Vec2, pl: comps.Plank };
 const EnemyItem = struct { en: *const Enemy, t: Global, prev: PrevTransform2D };
 const RockItem = struct { pos: Vec2, r: comps.Rock };
-var fog_list: e.sprite2d.DrawList(*const comps.FogLayer) = .{};
-var terrain_list: e.sprite2d.DrawList(*const comps.TerrainArt) = .{};
-var hazard_list: e.sprite2d.DrawList(Rect) = .{};
-var plank_list: e.sprite2d.DrawList(PlankItem) = .{};
-var breakable_list: e.sprite2d.DrawList(*const comps.Breakable) = .{};
-var ring_list: e.sprite2d.DrawList(Vec2) = .{};
-var bridge_ring_list: e.sprite2d.DrawList(Vec2) = .{};
-var enemy_list: e.sprite2d.DrawList(EnemyItem) = .{};
-var rock_list: e.sprite2d.DrawList(RockItem) = .{};
+pub const Scratch = struct {
+    fog: e.sprite2d.DrawList(*const comps.FogLayer) = .{},
+    terrain: e.sprite2d.DrawList(*const comps.TerrainArt) = .{},
+    hazard: e.sprite2d.DrawList(Rect) = .{},
+    plank: e.sprite2d.DrawList(PlankItem) = .{},
+    breakable: e.sprite2d.DrawList(*const comps.Breakable) = .{},
+    ring: e.sprite2d.DrawList(Vec2) = .{},
+    bridge_ring: e.sprite2d.DrawList(Vec2) = .{},
+    enemy: e.sprite2d.DrawList(EnemyItem) = .{},
+    rock: e.sprite2d.DrawList(RockItem) = .{},
+    context_sprites: usize = 0,
+    context_drawn: struct { terrain: usize = 0, sprites: usize = 0, enemies: usize = 0, lights: usize = 0 } = .{},
+
+    pub fn deinit(s: *Scratch) void {
+        inline for (.{ &s.fog, &s.terrain, &s.hazard, &s.plank, &s.breakable, &s.ring, &s.bridge_ring, &s.enemy, &s.rock }) |l| l.deinit();
+    }
+};
 
 fn keyOf(w: *ecs.World, ch: anytype, i: usize) u64 {
     const sids = ch.slice(SceneId);
@@ -95,6 +103,7 @@ pub fn draw(g: *Game, alpha: f32) void {
 const Ctx = struct { on: bool = false, shift: Vec2 = .{}, dim: f32 = 1 };
 
 fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.Canvas, alpha: f32, mine_k: f32, lift: Color, ctx: Ctx }) Vec2 {
+    const sc = &args.g.session.scratch;
     const hero = if (args.ctx.on) null else args.g.heroOpt();
     const ppos = if (hero) |hr| placed(hr.k.g.*, args.w.get(PrevTransform2D, args.g.hero_e).?.*, args.alpha) else Vec2{};
 
@@ -118,28 +127,28 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
 
     args.cv.z = -3;
     Terrain.drawBackdrops(args.cv, args.facts.backdropRects());
-    terrain_list.clear();
+    sc.terrain.clear();
     var tit = args.w.query(.{ comps.TerrainArt, ?SceneId }).chunks();
     while (tit.next()) |ch| {
-        for (ch.slice(comps.TerrainArt), 0..) |*art, i| terrain_list.add(keyOf(args.w, ch, i), art);
+        for (ch.slice(comps.TerrainArt), 0..) |*art, i| sc.terrain.add(keyOf(args.w, ch, i), art);
     }
-    for (terrain_list.sorted()) |it| Terrain.drawShape(args.cv, it.p);
-    hazard_list.clear();
+    for (sc.terrain.sorted()) |it| Terrain.drawShape(args.cv, it.p);
+    sc.hazard.clear();
     var hit = args.w.query(.{ comps.Hazard, ?SceneId }).chunks();
     while (hit.next()) |ch| {
-        for (ch.slice(comps.Hazard), 0..) |hz, i| hazard_list.add(keyOf(args.w, ch, i), hz.rect);
+        for (ch.slice(comps.Hazard), 0..) |hz, i| sc.hazard.add(keyOf(args.w, ch, i), hz.rect);
     }
-    for (hazard_list.sorted()) |it| Terrain.drawHazard(args.cv, it.p);
+    for (sc.hazard.sorted()) |it| Terrain.drawHazard(args.cv, it.p);
 
     // Rope bridge (z -2): planks fall with the collapse, the side ropes drop and fade with them.
     args.cv.z = -2;
-    plank_list.clear();
+    sc.plank.clear();
     var plit = args.w.query(.{ Global, comps.Plank, ?SceneId }).chunks();
     while (plit.next()) |ch| {
-        for (ch.slice(Global), ch.slice(comps.Plank), 0..) |pt, pl, i| plank_list.add(keyOf(args.w, ch, i), .{ .pos = pt.pos, .pl = pl });
+        for (ch.slice(Global), ch.slice(comps.Plank), 0..) |pt, pl, i| sc.plank.add(keyOf(args.w, ch, i), .{ .pos = pt.pos, .pl = pl });
     }
     {
-        for (plank_list.sorted()) |item| {
+        for (sc.plank.sorted()) |item| {
             const pl = item.p.pl;
             var o = item.p.pos;
             var rot: f32 = 0;
@@ -180,12 +189,12 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         }
     }
     // Cracked wall.
-    breakable_list.clear();
+    sc.breakable.clear();
     var brit = args.w.query(.{ comps.Breakable, ?SceneId }).chunks();
     while (brit.next()) |ch| {
-        for (ch.slice(comps.Breakable), 0..) |*b, i| breakable_list.add(keyOf(args.w, ch, i), b);
+        for (ch.slice(comps.Breakable), 0..) |*b, i| sc.breakable.add(keyOf(args.w, ch, i), b);
     }
-    for (breakable_list.sorted()) |item| {
+    for (sc.breakable.sorted()) |item| {
         const b = item.p;
         if (b.hp <= 0) continue;
         const r = b.rect;
@@ -213,7 +222,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         while (spit.next()) |ch| {
             for (ch.slice(Global), ch.slice(e.sprite2d.Sprite2D)) |st, sp| {
                 e.sprite2d.drawIn(args.cv, null, null, st.local(), sp);
-                context_sprites += 1;
+                sc.context_sprites += 1;
             }
         }
     }
@@ -235,30 +244,30 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         args.cv.line(o, a, Color.hex("e2672b"), 5);
     };
     const ring_tex = gfx.texture("art/props/ring.png");
-    ring_list.clear();
+    sc.ring.clear();
     var rit = args.w.query(.{ Global, comps.Ring, ?SceneId }).chunks();
     while (rit.next()) |ch| {
-        for (ch.slice(Global), 0..) |rt, i| ring_list.add(keyOf(args.w, ch, i), rt.pos);
+        for (ch.slice(Global), 0..) |rt, i| sc.ring.add(keyOf(args.w, ch, i), rt.pos);
     }
-    for (ring_list.sorted()) |it| {
+    for (sc.ring.sorted()) |it| {
         const sz = ring_tex.size().scale(0.55);
         args.cv.texRect(.{ .tex = ring_tex, .r = .{ .pos = it.p.add(v2(0, -14)).sub(sz.scale(0.5)), .size = sz }, .tile = false, .col = Color.white, .flip_h = false });
     }
-    bridge_ring_list.clear();
+    sc.bridge_ring.clear();
     var brq = args.w.query(.{ Global, comps.BridgeRing, ?SceneId }).chunks();
     while (brq.next()) |ch| {
-        for (ch.slice(Global), 0..) |rt, i| bridge_ring_list.add(keyOf(args.w, ch, i), rt.pos);
+        for (ch.slice(Global), 0..) |rt, i| sc.bridge_ring.add(keyOf(args.w, ch, i), rt.pos);
     }
-    for (bridge_ring_list.sorted()) |it| args.cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), ink, 4);
+    for (sc.bridge_ring.sorted()) |it| args.cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), ink, 4);
     if (hero) |hr| hr.h.draw(args.w.get(Scarf, args.g.hero_e).?, args.cv, ppos, args.lift);
-    enemy_list.clear();
+    sc.enemy.clear();
     var eit = args.w.query(.{ Global, PrevTransform2D, Enemy, ?SceneId }).chunks();
     while (eit.next()) |ch| {
         for (ch.slice(Global), ch.slice(PrevTransform2D), ch.slice(Enemy), 0..) |et, ep, *en, i| {
-            enemy_list.add(keyOf(args.w, ch, i), .{ .en = en, .t = et, .prev = ep });
+            sc.enemy.add(keyOf(args.w, ch, i), .{ .en = en, .t = et, .prev = ep });
         }
     }
-    for (enemy_list.sorted()) |it| {
+    for (sc.enemy.sorted()) |it| {
         args.cv.z = 0;
         it.p.en.draw(args.g, args.cv, placed(it.p.t, it.p.prev, args.alpha));
     }
@@ -271,13 +280,13 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         for (ch.slice(GpuParticles2D)) |*em| em.modulate = mote_color;
     }
     args.cv.z = 3;
-    rock_list.clear();
+    sc.rock.clear();
     var rkit = args.w.query(.{ Global, comps.Rock, ?SceneId }).chunks();
     while (rkit.next()) |ch| {
-        for (ch.slice(Global), ch.slice(comps.Rock), 0..) |rt, r, i| rock_list.add(keyOf(args.w, ch, i), .{ .pos = rt.pos, .r = r });
+        for (ch.slice(Global), ch.slice(comps.Rock), 0..) |rt, r, i| sc.rock.add(keyOf(args.w, ch, i), .{ .pos = rt.pos, .r = r });
     }
     {
-        for (rock_list.sorted()) |item| {
+        for (sc.rock.sorted()) |item| {
             const rt = item.p;
             const r = rt.r;
             if (r.warn > 0) {
@@ -311,10 +320,11 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
 /// (commands for the Scene view only, behind the tab's, tinted, shifted by minus `style.shift`).
 /// `g` gives the state the draw reads that is not the scene's (time, alarm); lights are dimmed.
 pub fn drawContext(g: *Game, world: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.Canvas, style: e.editor.DrawStyle) void {
-    context_sprites = 0;
+    const sc = &g.session.scratch;
+    sc.context_sprites = 0;
     _ = drawWorld(.{ .g = g, .w = world, .facts = facts, .cv = cv, .alpha = 1, .mine_k = mineK(g), .lift = Color.white, .ctx = .{ .on = true, .shift = style.shift, .dim = style.alpha } });
-    context_drawn = .{ .terrain = terrain_list.list.items.len, .sprites = context_sprites, .enemies = enemy_list.list.items.len, .lights = 0 };
-    for (gfx.lights.items) |l| context_drawn.lights += @intFromBool(l.context);
+    sc.context_drawn = .{ .terrain = sc.terrain.list.items.len, .sprites = sc.context_sprites, .enemies = sc.enemy.list.items.len, .lights = 0 };
+    for (gfx.lights.items) |l| sc.context_drawn.lights += @intFromBool(l.context);
 }
 
 /// How deep in the mine the view is (0 outpost, 1 mine), from the game's camera.
@@ -322,11 +332,6 @@ fn mineK(g: *Game) f32 {
     const cam = e.camera2d.current(&g.world).eye();
     return m.clamp01((cam.y - level.mine_top_y * tile) / (4.0 * tile) + 0.5);
 }
-
-var context_sprites: usize = 0;
-
-/// What the last `drawContext` drew, for tests.
-pub var context_drawn: struct { terrain: usize = 0, sprites: usize = 0, enemies: usize = 0, lights: usize = 0 } = .{};
 
 pub fn realmAlpha(r: comps.Realm, mine_k: f32) f32 {
     return switch (r) {
@@ -338,12 +343,13 @@ pub fn realmAlpha(r: comps.Realm, mine_k: f32) f32 {
 
 fn background(g: *Game, plates: *gfx.Canvas, mine_k: f32) void {
     const w = &g.world;
-    fog_list.clear();
+    const sc = &g.session.scratch;
+    sc.fog.clear();
     var fit = w.query(.{ comps.FogLayer, ?SceneId }).chunks();
     while (fit.next()) |ch| {
-        for (ch.slice(comps.FogLayer), 0..) |*f, i| fog_list.add(keyOf(w, ch, i), f);
+        for (ch.slice(comps.FogLayer), 0..) |*f, i| sc.fog.add(keyOf(w, ch, i), f);
     }
-    for (fog_list.sorted()) |it| {
+    for (sc.fog.sorted()) |it| {
         const layer = it.p;
         plates.z = layer.z;
         plates.fog(.{ .color = layer.color, .depth = layer.depth, .speed = 0.01 + layer.depth * 0.02, .alpha = realmAlpha(layer.realm, mine_k) });

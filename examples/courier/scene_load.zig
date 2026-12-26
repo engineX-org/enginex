@@ -54,23 +54,13 @@ pub const Facts = struct {
     }
 };
 
-/// Scene text to load instead of the file (the editor's current scene). Null: read the file.
-var override: ?[:0]u8 = null;
-
-/// Makes `load` read `bytes` instead of `scenes/chapter1.scene`, until the process ends. The editor sets it.
-pub fn setOverride(bytes: []const u8) void {
-    const copy = scene.dupeZ(alloc, bytes) catch @panic("oom");
-    if (override) |old| alloc.free(old);
-    override = copy;
-}
-
 /// Loads the scene and builds the world. Stops with the message (file, line, column) when the file is
 /// wrong: there is no game without it.
 pub fn load(g: *Game) void {
-    g.prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
-    terrain_mod.useSource(types.source());
+    g.prefabs = scene.Prefabs.init(alloc, &g.scenes.registry, g.scenes.source());
+    g.session.styles.store.source = g.scenes.source();
     var diag: scene.Diag = .{};
-    const loaded = if (override) |bytes|
+    const loaded = if (g.session.scene_override) |bytes|
         scene.loadBytes(&g.world, &g.prefabs, types.scene_path, bytes, .{ .diag = &diag })
     else
         scene.load(&g.world, &g.prefabs, types.scene_path, .{ .diag = &diag });
@@ -106,7 +96,7 @@ fn finalize(g: *Game, res: *scene.LoadResult) void {
             c.layer = if (s.one_way) .one_way else .world;
             c.one_way = s.one_way;
             if (w.get(comps.Terrain, ent)) |t| {
-                specs.append(alloc, .{ .r = s.tiles, .style = terrain_mod.style(t.style) }) catch @panic("oom");
+                specs.append(alloc, .{ .r = s.tiles, .style = g.session.styles.get(t.style) }) catch @panic("oom");
                 terrain_ents.append(alloc, ent) catch @panic("oom");
             }
             if (w.get(comps.Breakable, ent)) |b| b.rect = r;
@@ -163,7 +153,7 @@ pub fn finalizeContext(g: *Game, w: *ecs.World, arena: std.mem.Allocator, res: *
             const r = level.rpx(s.tiles);
             s.rect = r;
             if (w.get(comps.Terrain, ent)) |t| {
-                specs.append(alloc, .{ .r = s.tiles, .style = terrain_mod.style(t.style) }) catch @panic("oom");
+                specs.append(alloc, .{ .r = s.tiles, .style = g.session.styles.get(t.style) }) catch @panic("oom");
                 terrain_ents.append(alloc, ent) catch @panic("oom");
             }
             if (w.get(comps.Breakable, ent)) |b| b.rect = r;
@@ -320,8 +310,8 @@ pub fn format(path: []const u8, check: bool) !void {
     if (scene.fileKind(alloc, bytes0) == .prefab) return formatPrefab(path, rel, check);
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
     defer world.deinit();
-    var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
+    var scenes = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &scenes.registry, scenes.disk.source());
     defer prefabs.deinit();
     const text = e.fileio.readFile(try alloc.printSentinel("{s}", .{path}, 0)) orelse return error.FileNotFound;
     const bytes = try scene.dupeZ(alloc, text);
@@ -363,8 +353,8 @@ fn formatStyle(path: []const u8, rel: []const u8, check: bool) !void {
 }
 
 fn formatPrefab(path: []const u8, rel: []const u8, check: bool) !void {
-    var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
+    var scenes = types.Scenes.init();
+    var prefabs = scene.Prefabs.init(alloc, &scenes.registry, scenes.disk.source());
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var out: std.Io.Writer.Allocating = .init(alloc);

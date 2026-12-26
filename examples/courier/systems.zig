@@ -23,7 +23,6 @@ const v2 = m.v2;
 const comps = @import("components.zig");
 const level = @import("level.zig");
 const render = @import("render.zig");
-const scene_types = @import("scene_types.zig");
 const Game = game_mod.Game;
 const game_mod = @import("game.zig");
 const GameRef = game_mod.GameRef;
@@ -56,7 +55,6 @@ pub fn install(w: *ecs.World) void {
     w.addSystemIn(.post_update, .view, "courier.visuals", visuals);
     e.sprite2d.install(w);
     e.particles2d.install(w);
-    e.anim.install(w, .{ .registry = scene_types.registry(), .source = scene_types.source() });
 }
 
 /// Lanterns light up when the hero comes near; a lit lantern becomes the respawn point.

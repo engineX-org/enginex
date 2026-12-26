@@ -23,6 +23,7 @@ const e = @import("enginex");
 const Game = @import("game.zig").Game;
 const level = @import("level.zig");
 const scene_load = @import("scene_load.zig");
+const Session = @import("session.zig").Session;
 const std = @import("std");
 
 pub const App = struct {
@@ -47,14 +48,17 @@ pub const App = struct {
         cfg.title = "Courier \u{2014} Chapter I: The Seal of Veyra";
     }
 
-    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*App {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, seed: ?u64 = null }) !*App {
         const a = try o.gpa.create(App);
+        errdefer o.gpa.destroy(a);
         a.* = .{ .game = undefined, .gpa = o.gpa };
+        a.game.session = try Session.create(.{ .gpa = o.gpa, .seed = o.seed });
         a.game.load();
         return a;
     }
 
     pub fn destroy(a: *App) void {
+        a.game.session.destroy();
         a.gpa.destroy(a);
     }
 

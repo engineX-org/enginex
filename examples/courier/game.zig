@@ -40,6 +40,8 @@ const editor_support = @import("editor_support.zig");
 const Foreground = @import("foreground.zig").Foreground;
 const Scarf = @import("scarf.zig").Scarf;
 const scene_load = @import("scene_load.zig");
+const scene_types = @import("scene_types.zig");
+const Session = @import("session.zig").Session;
 const scene = e.scene;
 const render_mod = @import("render.zig");
 const ui = @import("ui.zig");
@@ -84,14 +86,13 @@ pub const Action = enum(u32) {
 
 pub const Mode = enum { normal, autopilot, probe };
 
-/// Fixed random seed for reproducible runs (--seed=N); time-based otherwise,
-//like randomize().
-pub var seed_override: ?u64 = null;
-
 /// The resource that gives systems the game.
 pub const GameRef = struct { g: *Game };
 
 pub const Game = struct {
+    session: *Session,
+    controls: controls.Map,
+    scenes: scene_types.Scenes = undefined,
     rng: m.Rng,
     world: ecs.World,
     hero_e: ecs.Entity = ecs.Entity.null_entity,
@@ -183,14 +184,16 @@ pub const Game = struct {
     pub const editorContextFree = editor_context.free;
 
     pub fn load(g: *Game) void {
-        controls.setup();
-        g.* = .{ .rng = m.Rng.init(seed_override orelse e.fileio.timeSeed()), .world = ecs.World.init(alloc, .{ .threads = 0 }) catch @panic("ecs: cannot start the world") };
+        const session = g.session;
+        g.* = .{ .session = session, .controls = controls.init(), .rng = m.Rng.init(session.seed orelse e.fileio.timeSeed()), .world = ecs.World.init(alloc, .{ .threads = 0 }) catch @panic("ecs: cannot start the world") };
         // Characters are moved by the physics layer in `.post_update`. Box2D
         // has a few dozen bodies
         // here, so it steps on the calling thread.
         physics2d.install(&g.world, .{ .layers = comps.matrix(), .gravity = v2(0, 0), .workers = 1 });
         g.world.insertResource(GameRef{ .g = g });
         systems.install(&g.world);
+        g.scenes = scene_types.Scenes.init();
+        e.anim.install(&g.world, .{ .registry = &g.scenes.registry, .source = g.scenes.source() });
         g.ui = ui.Ui.init(g);
         audio.install(&g.world);
         g.loadAudio();
@@ -715,7 +718,7 @@ pub const Game = struct {
     //Tweens run last.
     pub fn physicsTick(g: *Game, delta: f32) void {
         const tick: f32 = @floatCast(app.tick_seconds);
-        controls.map.update();
+        g.controls.update();
         g.real_t += tick;
         if (g.reload_requested) return;
         g.ui.menu.tick(g);
@@ -730,9 +733,9 @@ pub const Game = struct {
                     e.text.richCharCount(g.currentLine().?.text)) g.dlg_visible =
                     -1;
             }
-            if (controls.map.justPressed(.confirm) or
-                controls.map.justPressed(.interact)) g.dialogAdvance();
-        } else if (g.state == .end and controls.map.justPressed(.confirm) and
+            if (g.controls.justPressed(.confirm) or
+                g.controls.justPressed(.interact)) g.dialogAdvance();
+        } else if (g.state == .end and g.controls.justPressed(.confirm) and
             g.end_ready)
         {
             g.reload_requested = true;
