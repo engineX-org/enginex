@@ -493,7 +493,7 @@ pub fn Query(comptime terms: anytype) type {
             const n_jobs = (total + batch - 1) / batch;
 
             const Thunk = struct {
-                fn run(ctx_ptr: *anyopaque, job: u32, thread: u32) void {
+                fn run(ctx_ptr: *anyopaque, job: u32, thread: u32) align(cfg.hot_fn_align) void {
                     const ctx: *JC = @ptrCast(@alignCast(ctx_ptr));
                     const q = ctx.q;
                     const world = ctx.w;

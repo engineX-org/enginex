@@ -195,7 +195,7 @@ pub fn create(w: *World, comptime f: anytype) System {
     };
 
     const Thunks = struct {
-        fn run(world: *World, state_ptr: *anyopaque, cmd: *cmds.Commands) void {
+        fn run(world: *World, state_ptr: *anyopaque, cmd: *cmds.Commands) align(cfg.hot_fn_align) void {
             const st: *States = @ptrCast(@alignCast(state_ptr));
             var args: std.meta.ArgsTuple(F) = undefined;
             inline for (info.param_types, 0..) |maybe, i| {
@@ -217,7 +217,7 @@ pub fn create(w: *World, comptime f: anytype) System {
                     @compileError("unsupported system parameter " ++ @typeName(P) ++ "; use Query, Lookup, Res, ResMut, *Commands or *World");
                 }
             }
-            @call(.auto, f, args);
+            @call(.always_inline, f, args);
         }
 
         fn refresh(world: *World, state_ptr: *anyopaque) void {

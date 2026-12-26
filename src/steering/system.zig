@@ -194,7 +194,15 @@ const rest_speed: f32 = 1e-3;
 const queue_contact: f32 = 1;
 const queue_speed: f32 = 0.25;
 
-const Cand = struct { d2: f32, slot: u32, idx: u32 };
+const Cand = struct {
+    d2: f32,
+    slot: u32,
+    idx: u32,
+
+    fn before(c: Cand, o: Cand) bool {
+        return c.d2 < o.d2 or (c.d2 == o.d2 and c.slot < o.slot);
+    }
+};
 
 fn shareOf(a: *const SteerAgent, it: *const Item) f32 {
     if ((it.mask & a.layers) == 0) return 1;
@@ -249,13 +257,11 @@ fn solveOne(c: *const Solve, a: *SteerAgent) void {
             const dy = it.py - r.pos.y;
             const d2 = dx * dx + dy * dy;
             if (d2 >= reach2) continue;
-            var at = n;
-            while (at > 0 and (best[at - 1].d2 > d2 or (best[at - 1].d2 == d2 and best[at - 1].slot > it.slot))) at -= 1;
-            if (at >= k) continue;
-            const last = @min(n, k - 1);
-            var j = last;
-            while (j > at) : (j -= 1) best[j] = best[j - 1];
-            best[at] = .{ .d2 = d2, .slot = it.slot, .idx = @intCast(idx) };
+            const cand: Cand = .{ .d2 = d2, .slot = it.slot, .idx = @intCast(idx) };
+            if (n == k and !cand.before(best[k - 1])) continue;
+            var at = @min(n, k - 1);
+            while (at > 0 and cand.before(best[at - 1])) : (at -= 1) best[at] = best[at - 1];
+            best[at] = cand;
             n = @min(n + 1, k);
         }
     }
