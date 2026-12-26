@@ -242,7 +242,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             s.focusWindow("Scene");
         },
         505 => s.switchTab(0),
-        530 => e.app.requestQuit(sc.finish(s)),
+        530 => s.quit(sc.finish(s)),
         else => {},
     }
 }

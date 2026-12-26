@@ -104,7 +104,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             var buf: [600]u8 = undefined;
             s.screenshot(std.mem.print(&buf, "{s}/editor_panel_aa.png", .{dir}) catch return);
         },
-        240 => e.app.requestQuit((self).evaluate()),
+        240 => s.quit((self).evaluate()),
         else => {},
     }
 }

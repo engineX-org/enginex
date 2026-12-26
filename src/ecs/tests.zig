@@ -21,7 +21,7 @@ const Enemy = struct {};
 const Dead = struct {};
 
 fn newWorld(threads: u32) !World {
-    return World.init(alloc, .{ .threads = threads });
+    return World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
 }
 
 // ---------------------------------------------------------------------------------- entities
@@ -673,7 +673,7 @@ test "ecs: a component with an update method of another signature is not a scrip
     };
     try std.testing.expect(!ecs_script.hasHooks(Ticker));
     try std.testing.expect(ecs_script.hasHooks(Spin));
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
     defer w.deinit();
     const a = w.spawn(.{Ticker{}});
     const b = w.spawn(.{Spin{}});
@@ -692,7 +692,7 @@ test "ecs: making a world does not send the clock back" {
 }
 
 test "ecs: a world takes the default worker count unless the game sets one" {
-    var auto = try World.init(alloc, .{});
+    var auto = try World.init(.{ .gpa = alloc, .draw = null });
     defer auto.deinit();
     const cpus: u32 = @intCast(try std.Thread.getCpuCount());
     try std.testing.expectEqual(ecs.defaultWorkers(), auto.workerCount());
@@ -727,17 +727,43 @@ const HookTap = struct {
 
 test "ecs: render hooks run once each, in registration order, with the alpha, and stop with their world" {
     var hooks: HookLog = .{};
-    var w = try newWorld(0);
+    var list: ecs.RenderList = .{ .gpa = alloc };
+    defer list.deinit();
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = &list });
     w.insertResource(HookTap{ .log = &hooks });
+    list.run(0.25);
+    try std.testing.expectEqual(@as(usize, 0), hooks.n);
     w.addRenderHook(.draw, HookTap.b);
     w.addRenderHook(.draw, HookTap.a);
     w.addRenderHook(.draw, HookTap.b);
-    ecs.runRenderHooks(0.25);
+    list.run(0.25);
     try std.testing.expectEqualStrings("ba", hooks.text[0..hooks.n]);
     try std.testing.expectEqual(@as(f32, 0.25), hooks.alpha);
     w.deinit();
-    ecs.runRenderHooks(1);
+    list.run(1);
     try std.testing.expectEqual(@as(usize, 2), hooks.n);
+}
+
+test "ecs: a render list draws the worlds that named it, in the order of their first hook, and no others" {
+    var hooks: HookLog = .{};
+    var list: ecs.RenderList = .{ .gpa = alloc };
+    defer list.deinit();
+    var first = try World.init(.{ .gpa = alloc, .threads = 0, .draw = &list });
+    defer first.deinit();
+    var second = try World.init(.{ .gpa = alloc, .threads = 0, .draw = &list });
+    defer second.deinit();
+    var undrawn = try newWorld(0);
+    defer undrawn.deinit();
+    first.insertResource(HookTap{ .log = &hooks });
+    second.insertResource(HookTap{ .log = &hooks });
+    undrawn.insertResource(HookTap{ .log = &hooks });
+    second.addRenderHook(.draw, HookTap.b);
+    undrawn.addRenderHook(.draw, HookTap.b);
+    first.addRenderHook(.draw, HookTap.a);
+    list.run(0);
+    try std.testing.expectEqualStrings("ba", hooks.text[0..hooks.n]);
+    undrawn.runRenderHooks(0);
+    try std.testing.expectEqualStrings("bab", hooks.text[0..hooks.n]);
 }
 
 test "ecs: a world that has render hooks reports being moved" {
@@ -822,7 +848,7 @@ test "ecs: render hooks run by stage, and in the order they were added within a 
     w.insertResource(HookTap{ .log = &hooks });
     w.addRenderHook(.draw, HookTap.b);
     w.addRenderHook(.views, HookTap.a);
-    ecs.runRenderHooks(0);
+    w.runRenderHooks(0);
     try std.testing.expectEqualStrings("ab", hooks.text[0..hooks.n]);
     w.deinit();
 }

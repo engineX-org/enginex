@@ -36,6 +36,7 @@
 const app = @import("app.zig");
 const audio = @import("audio.zig");
 const build_options = @import("build_options");
+const cpu = @import("platform/cpu.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
@@ -138,6 +139,7 @@ pub const Ctx = struct {
     loaded: *scene.LoadResult,
     input: *input.State,
     audio: *audio.Mixer,
+    run: *app.Run,
     mode: Mode,
     lockstep: bool,
     flags: StdFlags,
@@ -150,8 +152,8 @@ pub const Ctx = struct {
         ctx.reload_requested = true;
     }
 
-    pub fn quit(_: *Ctx, code: u8) void {
-        app.requestQuit(code);
+    pub fn quit(ctx: *Ctx, code: u8) void {
+        ctx.run.requestQuit(code);
     }
 
     /// An error line, recorded in the world's `report.Reports`. A game prints it to stderr, and the editor
@@ -324,6 +326,7 @@ fn Runner(G: type) type {
         loaded: scene.LoadResult,
         input: input.State,
         audio: *audio.Mixer,
+        run: app.Run,
         diag: scene.Diag,
         built: bool,
         echo_reports: bool,
@@ -368,6 +371,7 @@ fn Runner(G: type) type {
                 .loaded = undefined,
                 .input = .{},
                 .audio = mixer,
+                .run = .{ .draw = .{ .gpa = o.gpa } },
                 .diag = .{},
                 .built = false,
                 .echo_reports = true,
@@ -391,6 +395,7 @@ fn Runner(G: type) type {
                 .loaded = &r.loaded,
                 .input = &r.input,
                 .audio = mixer,
+                .run = &r.run,
                 .mode = o.mode,
                 .lockstep = o.flags.lockstep,
                 .flags = o.flags,
@@ -412,6 +417,7 @@ fn Runner(G: type) type {
 
         fn destroy(r: *R) void {
             r.audio.destroy();
+            r.run.draw.deinit();
             r.gpa.destroy(r);
         }
 
@@ -443,7 +449,7 @@ fn Runner(G: type) type {
 
         fn buildScene(r: *R, text: ?[:0]const u8) !void {
             r.teardownScene();
-            r.world = try ecs.World.init(r.gpa, .{ .threads = r.ctx.flags.workers orelse r.opts.workers });
+            r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = r.ctx.flags.workers orelse r.opts.workers, .draw = &r.run.draw });
             errdefer r.world.deinit();
             r.installReports();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
@@ -467,7 +473,7 @@ fn Runner(G: type) type {
 
         fn buildBare(r: *R, file: ?struct { path: []const u8, bytes: [:0]const u8 }) !void {
             r.teardownScene();
-            r.world = try ecs.World.init(r.gpa, .{ .threads = 0 });
+            r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = 0, .draw = &r.run.draw });
             errdefer r.world.deinit();
             r.installReports();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
@@ -489,7 +495,12 @@ fn Runner(G: type) type {
         fn start(r: *R) !void {
             if (r.hasScene()) {
                 r.buildScene(null) catch r.fail();
-                if (r.ctx.flags.workers != null) log.info("ecs: {d} worker threads (--workers)\n", .{r.world.workerCount()});
+                if (r.ctx.flags.workers != null) {
+                    log.info("ecs: {d} worker threads (--workers)\n", .{r.world.workerCount()});
+                } else if (r.opts.workers == null) {
+                    var reason: [64]u8 = undefined;
+                    log.info("ecs: {d} worker threads ({s})\n", .{ r.world.workerCount(), cpu.defaultWorkers(&reason).reason });
+                }
             }
             if (@hasDecl(G, "create")) {
                 r.game = if (@hasDecl(G, "Flags")) try G.create(.{ .gpa = r.gpa, .ctx = &r.ctx, .flags = r.game_flags }) else try G.create(.{ .gpa = r.gpa, .ctx = &r.ctx });
@@ -619,7 +630,7 @@ fn Runner(G: type) type {
                     r.sceneLoaded();
                 }
             }
-            if (r.max_ticks) |n| if (r.ticks >= n) app.requestQuit(0);
+            if (r.max_ticks) |n| if (r.ticks >= n) r.run.requestQuit(0);
         }
 
         fn appRender(p: *anyopaque, alpha: f32, _: f32) void {
@@ -637,7 +648,7 @@ fn Runner(G: type) type {
             };
             var last: u32 = 0;
             for (r.shot_list[0..r.shot_n]) |f| last = @max(last, f);
-            if (r.frames == last + 8) app.requestQuit(0);
+            if (r.frames == last + 8) r.run.requestQuit(0);
         }
 
         fn appShutdown(p: *anyopaque) void {
@@ -645,7 +656,7 @@ fn Runner(G: type) type {
         }
 
         fn appGame(r: *R) loop.Game {
-            return .{ .ctx = r, .input = &r.input, .audio = r.audio, .init = appInit, .tick = appTick, .render = appRender, .shutdown = appShutdown };
+            return .{ .ctx = r, .input = &r.input, .audio = r.audio, .run = &r.run, .init = appInit, .tick = appTick, .render = appRender, .shutdown = appShutdown };
         }
 
         fn wantsShots(r: *R) bool {
@@ -766,7 +777,7 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
             std.process.exit(2);
         }
     }
-    std.process.exit((game).run(cfg));
+    std.process.exit(game.start(.{ .cfg = cfg }));
 }
 
 /// The runner with no loop and no window, for tests of a game: the same world, scene and callbacks in

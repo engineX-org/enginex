@@ -672,7 +672,7 @@ pub fn setParent2D(w: *ecs.World, e: Entity, parent: ?Entity, keep: Keep) Parent
 const testing = std.testing;
 
 fn testWorld() !ecs.World {
-    return ecs.World.init(testing.allocator, .{ .threads = 2 });
+    return ecs.World.init(.{ .gpa = testing.allocator, .threads = 2, .draw = null });
 }
 
 fn approx(a: f32, b: f32) !void {

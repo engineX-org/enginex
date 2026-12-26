@@ -24,7 +24,7 @@ pub const Report = struct {
 };
 
 fn newWorld(workers: u32) !ecs.World {
-    var w = try ecs.World.init(alloc, .{ .threads = workers });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = workers, .draw = null });
     steering.install(&w, .{ .seed = 7 });
     return w;
 }
@@ -387,7 +387,7 @@ test "steering: a crowd of 3000 agents, more than one worker piece, gets the sam
 
 test "steering: with the game flag every agent draws its radius, range and both velocities, and without it nothing is drawn" {
     if (!debug.compiled) return error.SkipZigTest;
-    var w = try ecs.World.init(alloc, .{ .threads = 2 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 2, .draw = null });
     defer w.deinit();
     steering.install(&w, .{ .debug_draw = false });
     _ = spawn2d(&w, .{ .x = 0, .y = 0 }, .{ .x = 50, .y = 0 }, .{});

@@ -104,6 +104,7 @@ const Game = struct {
     map: e.input.ActionMap(Act) = .{},
     in_editor: bool = false,
     sim_workers: ?u32 = null,
+    draw: ?*e.ecs.RenderList = null,
     sim_text: ?[:0]u8 = null,
     ap: ?autopilot.Autopilot = null,
     font: text.FontVar,
@@ -178,7 +179,8 @@ const Game = struct {
 
         g.in_editor = ctx.mode == .editor;
         g.sim_workers = ctx.flags.workers;
-        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .scene_text = g.scene_override, .editor = g.in_editor });
+        g.draw = &ctx.run.draw;
+        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .draw = g.draw, .scene_text = g.scene_override, .editor = g.in_editor });
         if (g.ap != null and g.show_trace) g.ap.?.trace = &g.trace_buf.writer;
         if (g.ap != null) if (f.tick_hash) |path| {
             g.tick_hash_path = path;
@@ -253,7 +255,7 @@ const Game = struct {
         g.tick_count += 1;
         if (g.in_editor and !sim.playable()) return;
         g.map.update(ctx.input);
-        if (g.map.justPressed(.quit)) e.app.requestQuit(0);
+        if (g.map.justPressed(.quit)) ctx.quit(0);
         if (g.map.justPressed(.cam)) sim.setFirstPerson(.{ .on = !sim.firstPerson() });
         if (g.map.justPressed(.mouse) and !gfx.headless) g.setMouse(.{ .on = !g.mouse_captured });
         if (g.map.justPressed(.debug)) {
@@ -268,7 +270,7 @@ const Game = struct {
             a.after(sim);
             if (g.opt_ticks != 0 and a.ticks >= g.opt_ticks) {
                 e.log.out("hero3d: autopilot done ticks={d} crystals={d}/{d} deaths={d} hash=0x{x:0>16}\n", .{ a.ticks, sim.heroState().crystals, sim.stats().crystals_total, sim.heroState().deaths, a.digest() });
-                e.app.requestQuit(0);
+                ctx.quit(0);
             }
         }
     }
@@ -292,7 +294,7 @@ const Game = struct {
         _ = text.drawLine(cv, small, m.v2(24, gfx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
     }
 
-    pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         g.frames += 1;
         if (g.opt_debug_draw and !g.in_editor) debugShapes(&g.sim.world);
         if (prof.enabled) {
@@ -316,7 +318,7 @@ const Game = struct {
             prof.counter("render3d.occluder_triangles", s.occluder_triangles);
         }
         if (!gfx.headless) g.drawHud(gfx.layer("hud"));
-        if (g.shadow_bias_checker) |*hc| if (hc.step(g.sim, g.frames, g.tick_count)) |code| e.app.requestQuit(code);
+        if (g.shadow_bias_checker) |*hc| if (hc.step(g.sim, g.frames, g.tick_count)) |code| ctx.quit(code);
     }
 
     pub fn configureEditor(o: *e.editor.Options, f: Flags) void {
@@ -347,7 +349,7 @@ const Game = struct {
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
         g.sim.destroy(e.fileio.alloc);
-        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .scene_text = scene_copy, .editor = true }) catch |err| {
+        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .draw = g.draw, .scene_text = scene_copy, .editor = true }) catch |err| {
             e.log.err("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
             @panic("scene");
         };

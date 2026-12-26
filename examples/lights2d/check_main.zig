@@ -36,7 +36,7 @@ const Game = struct {
         }
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        const scenes = try Scenes.create(.{ .gpa = o.gpa });
+        const scenes = try Scenes.create(.{ .gpa = o.gpa, .draw = &o.ctx.run.draw });
         g.* = .{ .flags = o.flags, .opts = .{ .lights = o.flags.lights, .occluders = o.flags.occluders }, .frame = 0, .scenes = scenes, .check = .{ .scenes = scenes }, .gpa = o.gpa };
         e.lights2d.bench_repeat = o.flags.repeat;
         return g;

@@ -23,7 +23,7 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .frame = 0, .scenes = Scenes.init(), .check = .{}, .gpa = o.gpa };
+        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .draw = &o.ctx.run.draw }), .check = .{}, .gpa = o.gpa };
         if (!o.flags.check) {
             log.err("sprite2d-check: needs --check\n", .{});
             std.process.exit(2);

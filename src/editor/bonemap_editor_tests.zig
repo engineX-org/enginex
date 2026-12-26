@@ -73,7 +73,7 @@ const Game = struct {
     fn load(g: *Game, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
         errdefer alloc.destroy(w);
-        w.* = try ecs.World.init(alloc, .{ .threads = 0 });
+        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
         g.world = w;
         tr.install3D(w);
         render3d_render.install(w);

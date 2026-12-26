@@ -142,13 +142,13 @@ pub fn litEmitter(o: struct { lit: bool }) Emitter {
     return p;
 }
 
-pub fn create(o: struct { gpa: std.mem.Allocator, bench_amount: u32 = 10_000, bench_additive: bool = false }) !*Scenes {
+pub fn create(o: struct { gpa: std.mem.Allocator, draw: *ecs.RenderList, bench_amount: u32 = 10_000, bench_additive: bool = false }) !*Scenes {
     const sc = try o.gpa.create(Scenes);
     errdefer o.gpa.destroy(sc);
     sc.* = .{
         .gpa = o.gpa,
         .tick_dt = 1.0 / 60.0,
-        .world = try ecs.World.init(alloc, .{ .threads = 0 }),
+        .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = o.draw }),
         .ents = .empty,
         .current = .burst,
         .bench_amount = o.bench_amount,

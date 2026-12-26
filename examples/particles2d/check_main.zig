@@ -40,7 +40,7 @@ const Game = struct {
         }
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        const scenes = try Scenes.create(.{ .gpa = o.gpa, .bench_amount = o.flags.amount, .bench_additive = o.flags.additive });
+        const scenes = try Scenes.create(.{ .gpa = o.gpa, .draw = &o.ctx.run.draw, .bench_amount = o.flags.amount, .bench_additive = o.flags.additive });
         g.* = .{ .check = o.flags.check, .frame = 0, .scenes = scenes, .check_state = .{ .scenes = scenes, .repeat = o.flags.repeat }, .gpa = o.gpa };
         return g;
     }

@@ -1,6 +1,7 @@
 //! The editor's state: the document, the scene view's camera and the small bits of UI state the
 //! panels share. One instance lives for the run (`Editor.create`, then `run`).
 const anim_debug = @import("anim_debug.zig");
+const app = @import("../app.zig");
 const cam3 = @import("cam3.zig");
 const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
@@ -258,6 +259,8 @@ pub const Editor = struct {
     bonemap_editor: BonemapEditor,
     /// Points per pixel of the window, for a test without a window.
     dpi_override: ?f32 = null,
+    /// The run this editor hosts, from `run` on. A script or the editor check ends the run through it.
+    app_run: ?*app.Run = null,
 
     /// The editor of one session. `run` hosts the app loop with it, and `destroy` frees it. The
     /// document is not open yet: `run` opens it, and a caller without the app loop sets `doc` itself.

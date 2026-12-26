@@ -175,7 +175,7 @@ fn afterPlay(self: *Check, s: *e.editor.Session, frame: u32) void {
     if (self.path_frame) |found| {
         if (frame - found == path_settle_frames) self.shot(s, "editor_nav_path_play.png");
         if (frame - found == path_settle_frames + 5) s.doc().stop();
-        if (frame - found == path_settle_frames + 15) e.app.requestQuit((self).evaluate());
+        if (frame - found == path_settle_frames + 15) s.quit((self).evaluate());
         return;
     }
     if (followsPath(s)) {
@@ -184,6 +184,6 @@ fn afterPlay(self: *Check, s: *e.editor.Session, frame: u32) void {
         self.fail("the wolf follows no path {d} frames after Play", .{path_wait_frames});
         self.shot(s, "editor_nav_path_play.png");
         s.doc().stop();
-        e.app.requestQuit(1);
+        s.quit(1);
     }
 }

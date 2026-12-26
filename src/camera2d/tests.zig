@@ -40,7 +40,7 @@ fn posOf(w: *World, e: Entity) Vec2 {
 }
 
 test "ecs: camera follow with lerp damping matches the hand-written smoothing and converges" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 50);
@@ -55,10 +55,10 @@ test "ecs: camera follow with lerp damping matches the hand-written smoothing an
 }
 
 test "ecs: camera exponential damping gives the same motion at any tick rate" {
-    var a = try World.init(alloc, .{ .threads = 0 });
+    var a = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&a);
     defer a.deinit();
-    var b = try World.init(alloc, .{ .threads = 0 });
+    var b = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&b);
     defer b.deinit();
     const ta = target(&a, 200, 0);
@@ -72,7 +72,7 @@ test "ecs: camera exponential damping gives the same motion at any tick rate" {
 }
 
 test "ecs: camera follow offset is added to the target" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 10, 20);
@@ -83,7 +83,7 @@ test "ecs: camera follow offset is added to the target" {
 }
 
 test "ecs: camera look-ahead leads by the distance in the facing direction and holds when slow" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = w.spawn(.{ Transform2D{}, Body2D{ .kind = .kinematic, .velocity = v2(120, 0) }, camera2d.Facing{ .dir = -1 } });
@@ -105,7 +105,7 @@ test "ecs: camera look-ahead leads by the distance in the facing direction and h
 }
 
 test "ecs: camera look-ahead estimates speed from movement when the target has no body" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 0, 0);
@@ -118,7 +118,7 @@ test "ecs: camera look-ahead estimates speed from movement when the target has n
 }
 
 test "ecs: camera dead zone holds the camera until the target leaves it" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 0, 0);
@@ -143,7 +143,7 @@ const regions = [_]camera2d.Region{
 };
 
 test "ecs: camera confiner clamps inside a large region and centres in a small one" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 100);
@@ -164,7 +164,7 @@ test "ecs: camera confiner clamps inside a large region and centres in a small o
 }
 
 test "ecs: camera confiner probe point can differ from the target" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 100);
@@ -176,7 +176,7 @@ test "ecs: camera confiner probe point can differ from the target" {
 
 test "ecs: camera region rule frees an axis and scales the offset (the shaft)" {
     const shaft = [_]camera2d.Region{.{ .rect = Rect.r(0, 0, 2000, 4000), .free_y = true, .offset_scale = v2(1, 0.5) }};
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 3000);
@@ -187,7 +187,7 @@ test "ecs: camera region rule frees an axis and scales the offset (the shaft)" {
 }
 
 test "ecs: camera world limits clamp after damping and centre when the world is smaller than the view" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, -1000, 5000);
@@ -201,7 +201,7 @@ test "ecs: camera world limits clamp after damping and centre when the world is 
 }
 
 test "ecs: camera zoom shrinks the visible area the confiner works with" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 0, 0);
@@ -211,10 +211,10 @@ test "ecs: camera zoom shrinks the visible area the confiner works with" {
 }
 
 test "ecs: camera shake is deterministic, follows the formula and decays to zero" {
-    var a = try World.init(alloc, .{ .threads = 0 });
+    var a = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&a);
     defer a.deinit();
-    var b = try World.init(alloc, .{ .threads = 0 });
+    var b = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&b);
     defer b.deinit();
     const ca = a.spawn(.{ Transform2D{}, camera2d.Camera2D{}, camera2d.CameraShake2D{} });
@@ -245,7 +245,7 @@ test "ecs: camera shake is deterministic, follows the formula and decays to zero
 }
 
 test "ecs: camera trauma is clamped to 1 and the shake scale turns it off" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera2d.Camera2D{}, camera2d.CameraShake2D{} });
@@ -267,7 +267,7 @@ test "ecs: camera trauma is clamped to 1 and the shake scale turns it off" {
 }
 
 test "ecs: camera brain shows the highest priority camera with a cut" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const low = w.spawn(.{ Transform2D{ .pos = v2(100, 100) }, camera2d.Camera2D{ .priority = 0 } });
@@ -287,7 +287,7 @@ test "ecs: camera brain shows the highest priority camera with a cut" {
 }
 
 test "ecs: camera ties go to the camera enabled last, then to the lower entity" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const a = w.spawn(.{ Transform2D{ .pos = v2(1, 0) }, camera2d.Camera2D{} });
@@ -304,7 +304,7 @@ test "ecs: camera ties go to the camera enabled last, then to the lower entity" 
 }
 
 test "ecs: camera eased blend passes through intermediate views and arrives exactly" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     _ = w.spawn(.{ Transform2D{ .pos = v2(0, 0) }, camera2d.Camera2D{ .priority = 0 } });
@@ -334,7 +334,7 @@ test "ecs: camera eased blend passes through intermediate views and arrives exac
 
 test "ecs: camera path reaches its end at the duration and stops" {
     const route = [_]Vec2{ v2(0, 0), v2(300, 0), v2(300, 100) };
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera2d.Camera2D{}, camera2d.CameraPath2D{ .points = &route, .duration = 2.0 } });
@@ -352,7 +352,7 @@ test "ecs: camera path reaches its end at the duration and stops" {
 
 test "ecs: camera path loops and ping-pongs" {
     const route = [_]Vec2{ v2(0, 0), v2(100, 0) };
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const lp = w.spawn(.{ Transform2D{}, camera2d.Camera2D{ .priority = 0 }, camera2d.CameraPath2D{ .points = &route, .duration = 1.0, .mode = .loop } });
@@ -368,7 +368,7 @@ test "ecs: camera path loops and ping-pongs" {
 
 test "ecs: camera path eases" {
     const route = [_]Vec2{ v2(0, 0), v2(100, 0) };
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera2d.Camera2D{}, camera2d.CameraPath2D{ .points = &route, .duration = 1.0, .ease = .in_quad } });
@@ -377,7 +377,7 @@ test "ecs: camera path eases" {
 }
 
 test "ecs: camera game code can drive a camera by writing its transform" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
@@ -389,7 +389,7 @@ test "ecs: camera game code can drive a camera by writing its transform" {
 }
 
 test "ecs: camera views interpolate between the previous and the current tick" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
@@ -407,7 +407,7 @@ test "ecs: camera views interpolate between the previous and the current tick" {
 }
 
 test "ecs: camera snap places cameras at once and cuts the view" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 100);
@@ -424,7 +424,7 @@ test "ecs: camera snap places cameras at once and cuts the view" {
 }
 
 test "ecs: camera snapCamera leaves other cameras alone" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 100);
@@ -438,7 +438,7 @@ test "ecs: camera snapCamera leaves other cameras alone" {
 }
 
 test "ecs: camera outputs pick their own cameras" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const brain = w.resource(camera2d.CameraBrain2D).?;
@@ -452,7 +452,7 @@ test "ecs: camera outputs pick their own cameras" {
 }
 
 test "ecs: camera follow survives a destroyed target" {
-    var w = try World.init(alloc, .{ .threads = 0 });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 0);
@@ -469,7 +469,7 @@ test "ecs: camera confiner clamps the view by default and the target on request"
     // clamped, so the camera eases in from outside.
     const region = [_]camera2d.Region{.{ .rect = Rect.r(0, 0, 4000, 2000) }};
     inline for (.{ .view, .target }) |mode| {
-        var w = try World.init(alloc, .{ .threads = 0 });
+        var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
         installCamera(&w);
         defer w.deinit();
         const t = target(&w, 2000, 1000);

@@ -49,6 +49,7 @@ project_first: scene.LayeredSource = undefined,
 reg: scene.Registry,
 current: ?*Loaded = null,
 plain: ?*ecs.World = null,
+draw: *ecs.RenderList,
 which: Scene = .hero,
 ticks: u32 = 0,
 hero: ecs.Entity = ecs.Entity.null_entity,
@@ -61,8 +62,8 @@ seams_found: bool = true,
 
 pub const seam_names = [_][]const u8{ "leg_l", "leg_r", "arm_l", "arm_r" };
 
-pub fn init() Scenes {
-    return .{ .reg = scene.Registry.init(scene.builtin_components) };
+pub fn init(o: struct { draw: *ecs.RenderList }) Scenes {
+    return .{ .reg = scene.Registry.init(scene.builtin_components), .draw = o.draw };
 }
 
 fn worldPtr(sc: *Scenes) *ecs.World {
@@ -99,7 +100,7 @@ pub fn setWave(sc: *Scenes, s: f32) void {
 fn plateScene(sc: *Scenes, s: Scene) void {
     const gpa = e.fileio.alloc;
     const w = gpa.create(ecs.World) catch @panic("oom");
-    w.* = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
+    w.* = ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = sc.draw }) catch @panic("oom");
     anim.install(w, .{ .registry = &sc.reg, .source = sc.source.source() });
     skel2d.install(w, .{ .source = sc.source.source() });
     sc.plain = w;
@@ -145,7 +146,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
         .hero, .still, .seam, .mixed => {
             const gpa = e.fileio.alloc;
             const l = gpa.create(Loaded) catch @panic("oom");
-            l.world = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
+            l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = sc.draw }) catch @panic("oom");
             l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.source.source());
             anim.install(&l.world, .{ .registry = &sc.reg, .source = sc.source.source() });
             skel2d.install(&l.world, .{ .source = sc.source.source() });
@@ -195,7 +196,7 @@ pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
     sc.wave = 0;
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
-    l.world = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
+    l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = sc.draw }) catch @panic("oom");
     sc.disk = .{ .root = e.fileio.assetRoot() };
     sc.disk_first = .{ .first = sc.disk.source(), .second = sc.source.source() };
     const edited = sc.disk_first.source();

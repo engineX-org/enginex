@@ -92,10 +92,10 @@ fn startDriver(c: *Ctx) void {
         .editor_probe => {
             if (comptime e.build_options.editor) {
                 var probe: @import("EditorProbe.zig") = .{};
-                e.app.requestQuit(probe.run(c.game));
+                c.game.session.ctx.run.requestQuit(probe.run(c.game));
             } else {
                 log.err("courier: this build has no editor\n", .{});
-                e.app.requestQuit(2);
+                c.game.session.ctx.run.requestQuit(2);
             }
         },
     }

@@ -82,7 +82,7 @@ const Game = struct {
     loaded: scene.LoadResult,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(alloc, .{ .threads = 0 });
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
         anim.install(&g.world, .{ .registry = &g.reg, .source = source.source() });
         sprite2d.install(&g.world);
         camera2d.install(&g.world, .{});

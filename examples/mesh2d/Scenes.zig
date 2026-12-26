@@ -194,7 +194,7 @@ pub fn init(o: struct { want_real: bool, bench_path: ?[:0]const u8 = null, bench
         .tests = undefined,
         .real = .empty,
         .bench_img = null,
-        .world = try ecs.World.init(alloc, .{ .threads = 0 }),
+        .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null }),
         .comp_ents = .empty,
         .current = .quad,
         .bench_layers = o.bench_layers,

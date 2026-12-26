@@ -36,7 +36,7 @@ const Game = struct {
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = o.gpa }), .gpa = o.gpa };
+        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = o.gpa, .draw = &o.ctx.run.draw }), .gpa = o.gpa };
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         g.map.bind(.s1, &.{.{ .key = ._1 }});
         g.map.bind(.s2, &.{.{ .key = ._2 }});

@@ -229,7 +229,7 @@ fn runDemo(args: []const [:0]const u8) !void {
     const ticks = argInt(args, "ticks", 1500);
     const every = @max(1, argInt(args, "every", 60));
     const threads: ?u32 = if (argValue(args, "workers")) |v| (std.fmt.parseInt(u32, v, 10) catch null) else null;
-    var w = try ecs.World.init(gpa, .{ .threads = threads });
+    var w = try ecs.World.init(.{ .gpa = gpa, .threads = threads, .draw = null });
     defer w.deinit();
     p3.install(&w, .{ .layers = matrix() });
     var s: Scene = .{};
@@ -275,7 +275,7 @@ fn runDemo(args: []const [:0]const u8) !void {
 const BenchResult = struct { avg: f64, p50: f64, p95: f64, max: f64, bodies: usize };
 
 fn benchOnce(boxes: u32, characters: u32, workers: u32, ticks: u32) !BenchResult {
-    var w = try ecs.World.init(gpa, .{ .threads = workers });
+    var w = try ecs.World.init(.{ .gpa = gpa, .threads = workers, .draw = null });
     defer w.deinit();
     p3.install(&w, .{ .layers = matrix(), .max_bodies = boxes + characters * 2 + 64 });
     _ = staticBox(&w, .{ .y = -0.5 }, .{ .x = 300, .y = 0.5, .z = 300 }, .identity, .world);
