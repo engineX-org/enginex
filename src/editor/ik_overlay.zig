@@ -59,7 +59,7 @@ fn draw(d: debug.Draw, p: *const ik.Probe) void {
     const chain = style(col_chain, p.weight);
     const joints = p.joints[0..p.n];
     for (joints) |j| d.cross(j, joint_size, chain);
-    if (p.kind != .twist) d.polyline(joints, false, chain);
+    if (p.kind != .twist) d.polyline(.{ .pts = joints, .closed = false, .s = chain });
     const tip = joints[joints.len - 1];
     if (p.target) |t| {
         const s = style(col_target, p.weight);

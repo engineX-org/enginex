@@ -566,21 +566,21 @@ test "anim: a sequence of three tweens ends on the sum of their durations and a 
     try std.testing.expectEqual(@as(usize, 0), tweenCount(f));
 }
 
-fn series(ticks: usize, interrupt: bool, at: usize, out: []f32) !void {
+fn series(o: struct { ticks: usize, interrupt: bool, at: usize, out: []f32 }) !void {
     var f = try Fx.create(rig_only);
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
     try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.f", .to = .of(100.0), .seconds = 1.0 });
-    out[0] = 0;
-    for (1..ticks + 1) |i| {
+    o.out[0] = 0;
+    for (1..o.ticks + 1) |i| {
         f.step();
-        out[i] = f.rig(e).f;
-        if (interrupt and i == at) {
+        o.out[i] = f.rig(e).f;
+        if (o.interrupt and i == o.at) {
             var c2 = f.world.commands();
             try f.an().tween(.{ .cmd = &c2, .target = e, .path = "Rig.f", .to = .of(0.0), .seconds = 1.0 });
         }
-        if (interrupt and i == at + 1) {
+        if (o.interrupt and i == o.at + 1) {
             try std.testing.expectEqual(@as(usize, 1), countOf(f.events(), .tween_cancelled));
         }
     }
@@ -595,8 +595,8 @@ fn largestStep(v: []const f32) f32 {
 test "anim: an interrupted tween hands off from the current value, with no step larger than the uninterrupted one" {
     var plain: [101]f32 = undefined;
     var cut: [101]f32 = undefined;
-    try series(100, false, 0, &plain);
-    try series(100, true, 20, &cut);
+    try series(.{ .ticks = 100, .interrupt = false, .at = 0, .out = &plain });
+    try series(.{ .ticks = 100, .interrupt = true, .at = 20, .out = &cut });
     const biggest = largestStep(&plain);
     try std.testing.expect(@abs(biggest - 100.0 / 60.0) < 1e-5);
     try std.testing.expectEqualSlices(f32, plain[0..21], cut[0..21]);
@@ -676,7 +676,7 @@ fn expectEvents(f: *Fx, want: []const struct { u32, []const u8 }, ticks: u32) !v
         for (f.events()) |ev| switch (ev.kind) {
             .timeline_event => try got.print(alloc, "{d}:{s} ", .{ f.tick, ev.name }),
             .timeline_done => try got.print(alloc, "{d}:<done> ", .{f.tick}),
-            else => try std.testing.expect(false),
+            else => return error.TestUnexpectedResult,
         };
     }
     try std.testing.expectEqualStrings(exp.items, got.items);

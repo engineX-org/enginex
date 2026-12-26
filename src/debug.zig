@@ -116,11 +116,11 @@ pub const List = struct {
         for (l.bufs) |*b| b.unordered = false;
     }
 
-    fn prune(l: *List, frame_over: bool) void {
+    fn prune(l: *List, o: struct { frame_over: bool }) void {
         for (&l.kept) |*k| {
             var n: usize = 0;
             for (k.items) |ln| {
-                const alive = if (ln.frame_only != 0) !frame_over else tick_no -% ln.born < @max(ln.ticks, 1);
+                const alive = if (ln.frame_only != 0) !o.frame_over else tick_no -% ln.born < @max(ln.ticks, 1);
                 if (!alive) continue;
                 k.items[n] = ln;
                 n += 1;
@@ -171,7 +171,7 @@ pub fn lines(w: *ecs.World, dim: Dim) []const Line {
     if (!compiled) return &.{};
     const l = w.resource(List) orelse return &.{};
     l.merge();
-    l.prune(false);
+    l.prune(.{ .frame_over = false });
     return l.kept[@backingInt(dim)].items;
 }
 
@@ -203,9 +203,9 @@ pub const Frame = struct {
     depth: [2]bool = .{ false, false },
 
     /// The segments of `dim` a view draws. `scene_view` adds the ones only an editor's Scene view shows.
-    pub fn of(f: Frame, dim: Dim, scene_view: bool) []const Line {
-        const d = @backingInt(dim);
-        return f.lines[f.first[d]..][0..if (scene_view) f.all[d] else f.game[d]];
+    pub fn of(f: Frame, o: struct { dim: Dim, scene_view: bool }) []const Line {
+        const d = @backingInt(o.dim);
+        return f.lines[f.first[d]..][0..if (o.scene_view) f.all[d] else f.game[d]];
     }
 };
 
@@ -220,7 +220,7 @@ pub fn collect() Frame {
     if (!enabled) return f;
     for (lists.items) |l| {
         l.merge();
-        l.prune(false);
+        l.prune(.{ .frame_over = false });
     }
     for (0..2) |d| {
         f.first[d] = @intCast(frame_lines.items.len);
@@ -246,7 +246,7 @@ pub fn frameDone() void {
     if (!compiled) return;
     for (lists.items) |l| {
         l.merge();
-        l.prune(true);
+        l.prune(.{ .frame_over = true });
     }
 }
 
@@ -358,10 +358,10 @@ pub const Draw = struct {
     }
 
     /// The points joined in order. `closed` joins the last to the first.
-    pub fn polyline(d: Draw, pts: []const Vec3, closed: bool, s: Style) void {
-        if (!d.active() or pts.len < 2) return;
-        for (pts[0 .. pts.len - 1], pts[1..]) |a, b| d.push(.d3, a, b, s);
-        if (closed) d.push(.d3, pts[pts.len - 1], pts[0], s);
+    pub fn polyline(d: Draw, o: struct { pts: []const Vec3, closed: bool, s: Style }) void {
+        if (!d.active() or o.pts.len < 2) return;
+        for (o.pts[0 .. o.pts.len - 1], o.pts[1..]) |a, b| d.push(.d3, a, b, o.s);
+        if (o.closed) d.push(.d3, o.pts[o.pts.len - 1], o.pts[0], o.s);
     }
 
     fn push2(d: Draw, a: Vec2, b: Vec2, s: Style) void {
@@ -418,10 +418,10 @@ pub const Draw = struct {
         d.push2(p.sub(m.v2(0, h)), p.add(m.v2(0, h)), s);
     }
 
-    pub fn polyline2d(d: Draw, pts: []const Vec2, closed: bool, s: Style) void {
-        if (!d.active() or pts.len < 2) return;
-        for (pts[0 .. pts.len - 1], pts[1..]) |a, b| d.push2(a, b, s);
-        if (closed) d.push2(pts[pts.len - 1], pts[0], s);
+    pub fn polyline2d(d: Draw, o: struct { pts: []const Vec2, closed: bool, s: Style }) void {
+        if (!d.active() or o.pts.len < 2) return;
+        for (o.pts[0 .. o.pts.len - 1], o.pts[1..]) |a, b| d.push2(a, b, o.s);
+        if (o.closed) d.push2(o.pts[o.pts.len - 1], o.pts[0], o.s);
     }
 };
 
@@ -481,10 +481,10 @@ test "debug: a shape lives for a frame or for its ticks, and the Scene view's sh
     scene_view_only = false;
 
     var f = collect();
-    try std.testing.expectEqual(@as(usize, 2), f.of(.d3, false).len);
-    try std.testing.expectEqual(@as(usize, 3), f.of(.d3, true).len);
-    try std.testing.expectEqual(@as(usize, 0), f.of(.d2, false).len);
-    try std.testing.expectEqual(@as(usize, 1), f.of(.d2, true).len);
+    try std.testing.expectEqual(@as(usize, 2), f.of(.{ .dim = .d3, .scene_view = false }).len);
+    try std.testing.expectEqual(@as(usize, 3), f.of(.{ .dim = .d3, .scene_view = true }).len);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = false }).len);
+    try std.testing.expectEqual(@as(usize, 1), f.of(.{ .dim = .d2, .scene_view = true }).len);
     try std.testing.expectEqual([2]bool{ true, true }, f.depth);
     frameDone();
     try std.testing.expectEqual(@as(usize, 1), lines(&w, .d3).len);
@@ -499,7 +499,7 @@ test "debug: a shape lives for a frame or for its ticks, and the Scene view's sh
     beginTick();
     endTick();
     f = collect();
-    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, true).len);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = true }).len);
     try std.testing.expectEqual([2]bool{ false, false }, f.depth);
 
     enabled = false;

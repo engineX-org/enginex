@@ -58,14 +58,14 @@ fn walkSystem(w: *ecs.World) void {
     w.query(.{ *tr.Transform3D, *const Walker }).each(walkFn);
 }
 
-fn newWorld(w: *ecs.World, workers: u32, physics: bool) !void {
-    w.* = try ecs.World.init(std.testing.allocator, .{ .threads = workers });
-    if (physics) p3.install(w, .{ .layers = L.Matrix.none() });
-    tr.install3D(w);
-    camera3d.install(w);
-    render.install(w);
-    ik.install(w, L.mask(&.{.world}));
-    w.addSystem(.update, walkSystem);
+fn newWorld(o: struct { w: *ecs.World, workers: u32, physics: bool }) !void {
+    o.w.* = try ecs.World.init(std.testing.allocator, .{ .threads = o.workers });
+    if (o.physics) p3.install(o.w, .{ .layers = L.Matrix.none() });
+    tr.install3D(o.w);
+    camera3d.install(o.w);
+    render.install(o.w);
+    ik.install(o.w, L.mask(&.{.world}));
+    o.w.addSystem(.update, walkSystem);
 }
 
 fn ground(o: struct { w: *ecs.World, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, rot: Quat }) void {
@@ -150,7 +150,7 @@ test "ik: an arm reaches an entity that moves, an attachment on its hand follows
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0, false);
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 5 }, Quat.identity, "Idle_Loop", null);
@@ -183,7 +183,7 @@ test "ik: a target out of reach leaves the arm at full extension and the Inspect
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0, false);
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
     defer w.deinit();
     defer anim_lod.deinit();
     const far = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 0.3, .y = 1.2, .z = 5 } }, tr.PrevTransform3D{} });
@@ -236,7 +236,7 @@ test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight
         anim_lod.defaults = if (lod) .{} else anim_lod.off;
         defer anim_lod.defaults = .{};
         var w: ecs.World = undefined;
-        try newWorld(&w, 0, false);
+        try newWorld(.{ .w = &w, .workers = 0, .physics = false });
         defer w.deinit();
         defer anim_lod.deinit();
         const reach_probe = spawnChar(&w, .{ .x = 9 }, Quat.identity, "Walk_Loop", null);
@@ -291,7 +291,7 @@ const Run = struct { hash: u64 = 0, worst_ik: f32 = 0, worst_plain: f32 = 0, hip
 
 fn slopeRun(workers: u32, deg: f32, with_ik: bool) !Run {
     var w: ecs.World = undefined;
-    try newWorld(&w, workers, true);
+    try newWorld(.{ .w = &w, .workers = workers, .physics = true });
     defer w.deinit();
     defer anim_lod.deinit();
     floor(&w);
@@ -338,7 +338,7 @@ test "ik: the hips drop by what the lower foot needs on a ledge and both feet st
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0, true);
+    try newWorld(.{ .w = &w, .workers = 0, .physics = true });
     defer w.deinit();
     defer anim_lod.deinit();
     ground(.{ .w = &w, .x = -3, .y = -0.5, .z = 0, .hx = 3, .hy = 0.5, .hz = 20, .rot = Quat.identity });
@@ -364,7 +364,7 @@ test "ik: an entity with IK never shares a pose with one without, and two with t
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0, false);
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20 }, Quat.identity, "Idle_Loop", null);
@@ -386,7 +386,7 @@ test "ik: a far entity skips IK at its low level of detail and shows the pose of
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0, false);
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
     defer w.deinit();
     defer anim_lod.deinit();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .fov_deg = 55, .far = 200 } });
@@ -408,7 +408,7 @@ test "ik: an entity that was hidden gets its IK pose in the frame that draws it 
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0, false);
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20, .z = -4 }, Quat.identity, "Idle_Loop", null);
@@ -458,7 +458,7 @@ test "ik: look-at and chain constraints on a character keep every joint inside i
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0, false);
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
     defer w.deinit();
     defer anim_lod.deinit();
     const gaze = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 1.5, .y = 1.7, .z = 2 } }, tr.PrevTransform3D{} });
@@ -490,7 +490,7 @@ test "ik: probe gives a constraint's chain, target, pole and foot ray in world s
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0, true);
+    try newWorld(.{ .w = &w, .workers = 0, .physics = true });
     defer w.deinit();
     defer anim_lod.deinit();
     floor(&w);

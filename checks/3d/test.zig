@@ -49,7 +49,7 @@ test "graph: the features of every entry and run go into the graph of their chec
                     return err;
                 };
                 if (std.meta.stringToEnum(q.Stage, name)) |stage| {
-                    try q.setStage(&h, stage, true);
+                    try q.setStage(&h, .{ .s = stage, .on = true });
                     try std.testing.expect(q.stageEnabled(&h, stage));
                 }
             }

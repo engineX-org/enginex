@@ -153,7 +153,7 @@ pub const Edit = struct {
     }
 
     fn commitWith(tx: *Tx, label: []const u8, names: []const []const u8, users: ?Users, change: joint_refs.Change) Error!void {
-        var batch = joint_refs.Batch.init(tx.doc, false);
+        var batch = joint_refs.Batch.init(.{ .doc = tx.doc, .dry = false });
         defer batch.deinit();
         try batch.add(.{ .set = tx.set, .path = tx.path, .before = tx.before });
         if (users) |u| {
@@ -210,7 +210,7 @@ pub const Edit = struct {
             o.skipped.* = o.skipped.*[0..0];
             return "";
         };
-        var batch = joint_refs.Batch.init(e.doc, true);
+        var batch = joint_refs.Batch.init(.{ .doc = e.doc, .dry = true });
         defer batch.deinit();
         try batch.masks(o.names, &.{u.graph}, .{ .drop = &.{o.old} });
         try joint_scenes.scenes(&batch, u.model, .{ .drop = &.{o.old} });

@@ -24,8 +24,10 @@ pub const StateHash = struct {
             .array => for (v) |x| s.update(x),
             .vector => for (0..@typeInfo(T).vector.len) |i| s.update(v[i]),
             .optional => if (v) |p| {
+                // zlinter-disable-next-line no_literal_args - update hashes any value; this one is the bool that marks a present optional, not a flag
                 s.update(true);
                 s.update(p);
+                // zlinter-disable-next-line no_literal_args - update hashes any value; this one is the bool that marks an absent optional, not a flag
             } else s.update(false),
             .@"union" => switch (v) {
                 inline else => |payload, tag| {

@@ -54,13 +54,13 @@ pub fn brainOf(w: *ecs.World) *CameraBrain2D {
 pub fn update(w: *ecs.World) void {
     const brain = brainOf(w);
     brain.tick +%= 1;
-    run(w, brain, w.dt, false, null);
+    run(.{ .w = w, .brain = brain, .dt = w.dt, .snapping = false, .only = null });
 }
 
 /// Places cameras at where they want to be, without damping, dead zone or look-ahead movement, and
 /// cuts every output to its live camera. `only` limits the placing to one camera.
 pub fn snap(w: *ecs.World, only: ?Entity) void {
-    run(w, brainOf(w), 0, true, only);
+    run(.{ .w = w, .brain = brainOf(w), .dt = 0, .snapping = true, .only = only });
 }
 
 fn targetPos(w: *ecs.World, e: Entity) ?Vec2 {
@@ -68,9 +68,9 @@ fn targetPos(w: *ecs.World, e: Entity) ?Vec2 {
     return (tf.world2D(w, e) orelse return null).pos;
 }
 
-fn run(w: *ecs.World, brain: *CameraBrain2D, dt: f32, snapping: bool, only: ?Entity) void {
+fn run(o: struct { w: *ecs.World, brain: *CameraBrain2D, dt: f32, snapping: bool, only: ?Entity }) void {
     var best: [brain_mod.max_outputs]?Cand = @splat(null);
-    const q = w.query(.{ *Camera2D, *Transform2D, ?*CameraFollow2D, ?*CameraLookAhead2D, ?CameraDeadZone2D, ?CameraConfiner2D, ?*CameraShake2D, ?*CameraPath2D });
+    const q = o.w.query(.{ *Camera2D, *Transform2D, ?*CameraFollow2D, ?*CameraLookAhead2D, ?CameraDeadZone2D, ?CameraConfiner2D, ?*CameraShake2D, ?*CameraPath2D });
     var it = q.chunks();
     while (it.next()) |ch| {
         const ents = ch.entities();
@@ -87,24 +87,24 @@ fn run(w: *ecs.World, brain: *CameraBrain2D, dt: f32, snapping: bool, only: ?Ent
             }
             if (!cam.rt.was_enabled) {
                 cam.rt.was_enabled = true;
-                cam.rt.enabled_tick = brain.tick;
+                cam.rt.enabled_tick = o.brain.tick;
             }
-            const oi = @min(cam.output, brain.output_count - 1);
-            const out = &brain.outputs[oi];
+            const oi = @min(cam.output, o.brain.output_count - 1);
+            const out = &o.brain.outputs[oi];
             // A camera under a parent keeps its Transform2D local to it; it is steered in world space.
-            const pg: ?tf.GlobalTransform2D = if (w.get(tf.ChildOf, ents[i])) |co| (if (co.parent.isNull()) null else tf.computeWorld2D(w, co.parent)) else null;
+            const pg: ?tf.GlobalTransform2D = if (o.w.get(tf.ChildOf, ents[i])) |co| (if (co.parent.isNull()) null else tf.computeWorld2D(o.w, co.parent)) else null;
             var wt: Transform2D = if (pg) |g| tr.under(g).local() else tr.*;
             const follow: ?*CameraFollow2D = if (fs.len > 0) &fs[i] else null;
             const shake: ?*CameraShake2D = if (ss.len > 0) &ss[i] else null;
-            if (only == null or ents[i].eql(only.?)) {
-                stepCamera(.{ .w = w, .view_size = out.view_size, .cam = cam, .tr = &wt, .p = .{
+            if (o.only == null or ents[i].eql(o.only.?)) {
+                stepCamera(.{ .w = o.w, .view_size = out.view_size, .cam = cam, .tr = &wt, .p = .{
                     .follow = follow,
                     .look = if (ls.len > 0) &ls[i] else null,
                     .dead = if (ds.len > 0) &ds[i] else null,
                     .conf = if (cs.len > 0) &cs[i] else null,
                     .shake = shake,
                     .path = if (ps.len > 0) &ps[i] else null,
-                }, .dt = dt, .snapping = snapping });
+                }, .dt = o.dt, .snapping = o.snapping });
             }
             if (pg) |g| tr.* = tf.GlobalTransform2D.of(wt).relativeTo(g) else tr.* = wt;
             const cand: Cand = .{
@@ -117,7 +117,7 @@ fn run(w: *ecs.World, brain: *CameraBrain2D, dt: f32, snapping: bool, only: ?Ent
             if (best[oi] == null or better(cand, best[oi].?)) best[oi] = cand;
         }
     }
-    for (brain.outputs[0..brain.output_count], 0..) |*out, oi| resolve(out, best[oi], dt, snapping);
+    for (o.brain.outputs[0..o.brain.output_count], 0..) |*out, oi| resolve(out, best[oi], o.dt, o.snapping);
 }
 
 const Parts = struct {

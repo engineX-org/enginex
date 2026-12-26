@@ -115,13 +115,13 @@ const NoteWalk = struct {
                 const ent = std.mem.bytesToValue(Entity, bytes[0..@sizeOf(Entity)]);
                 if (ent.isNull()) return;
                 const req = pickRequest(.{ .reg = s.reg, .w = s.w, .e = s.e, .p = p, .f = f, .parent = parent, .parent_bytes = parent_bytes });
-                if (!s.w.isAlive(ent)) return s.out.add(false, "{s}: the entity is gone", .{s.where()});
+                if (!s.w.isAlive(ent)) return s.out.problem("{s}: the entity is gone", .{s.where()});
                 if (scene.pick.entityAccepted(&req, ent)) return;
                 var lb: [24]u8 = undefined;
                 const name: []const u8 = if (s.w.get(scene.Name, ent)) |n| n.str else std.mem.print(&lb, "entity {d}", .{ent.toBits()}) catch "the entity";
                 if (scene.pick.entityComponent(&req)) |ci| {
-                    s.out.add(false, "{s}: {s} has no {s}", .{ s.where(), name, s.reg.entries[ci].name });
-                } else s.out.add(false, "{s}: {s} has no component", .{ s.where(), name });
+                    s.out.problem("{s}: {s} has no {s}", .{ s.where(), name, s.reg.entries[ci].name });
+                } else s.out.problem("{s}: {s} has no component", .{ s.where(), name });
             },
             .bool, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .void => {},
         }
@@ -133,12 +133,12 @@ const NoteWalk = struct {
         if (scene.pick.accepts(&req, o.value) orelse true) return;
         const at = s.where();
         switch (o.p) {
-            .field_path => if (o.f.kind == .@"union") s.out.add(false, "{s}: the field takes no {s}", .{ at, o.value }) else s.out.add(false, "{s}: '{s}' is not a field that can be animated", .{ at, o.value }),
-            .joint => s.out.add(false, "{s}: the model has no joint '{s}'", .{ at, o.value }),
-            .clip => |c| if (c.variant_of.len > 0) s.out.add(false, "{s}: the clip has no variant '{s}', so it plays without one", .{ at, o.value }) else s.out.add(false, "{s}: no clip '{s}'", .{ at, o.value }),
-            .layer => s.out.add(false, "{s}: the render graph has no layer '{s}'", .{ at, o.value }),
-            .render_pass => |r| if (r.effect.len > 0) s.out.add(false, "{s}: the render graph has no '{s}' pass called '{s}'", .{ at, r.effect, o.value }) else s.out.add(false, "{s}: the render graph has no pass '{s}'", .{ at, o.value }),
-            .output => s.out.add(false, "{s}: the camera brain has no output {s}", .{ at, o.value }),
+            .field_path => if (o.f.kind == .@"union") s.out.problem("{s}: the field takes no {s}", .{ at, o.value }) else s.out.problem("{s}: '{s}' is not a field that can be animated", .{ at, o.value }),
+            .joint => s.out.problem("{s}: the model has no joint '{s}'", .{ at, o.value }),
+            .clip => |c| if (c.variant_of.len > 0) s.out.problem("{s}: the clip has no variant '{s}', so it plays without one", .{ at, o.value }) else s.out.problem("{s}: no clip '{s}'", .{ at, o.value }),
+            .layer => s.out.problem("{s}: the render graph has no layer '{s}'", .{ at, o.value }),
+            .render_pass => |r| if (r.effect.len > 0) s.out.problem("{s}: the render graph has no '{s}' pass called '{s}'", .{ at, r.effect, o.value }) else s.out.problem("{s}: the render graph has no pass '{s}'", .{ at, o.value }),
+            .output => s.out.problem("{s}: the camera brain has no output {s}", .{ at, o.value }),
             .entity_with => {},
         }
     }

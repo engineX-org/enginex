@@ -190,22 +190,22 @@ pub const Check = struct {
                 if (self.pk == 3) gfx.requestScreenshot(empty_png);
                 if (self.pk >= 8 and self.pk < 36) {
                     if (self.pk == 8) {
-                        setStage(false);
-                        emit(world, "line", true);
+                        setStage(.{ .on = false });
+                        emit(.{ .world = world, .name = "line", .on = true });
                     }
                     place(world, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0));
                 }
                 if (self.pk == 40) gfx.requestScreenshot(stage_off_png);
                 if (self.pk == 44) {
-                    setStage(true);
-                    emit(world, "line", false);
+                    setStage(.{ .on = true });
+                    emit(.{ .world = world, .name = "line", .on = false });
                     reset(world, "line");
                     place(world, "line", Vec3.v(line_from, 1.5, 0));
                     self.go(.line);
                 }
             },
             .line => {
-                if (self.pk == 1) emit(world, "line", true);
+                if (self.pk == 1) emit(.{ .world = world, .name = "line", .on = true });
                 if (self.pk <= 80) place(world, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0));
                 if (self.pk == 70) {
                     self.line_head = line_from + line_speed * 69;
@@ -213,12 +213,12 @@ pub const Check = struct {
                     gfx.requestScreenshot(line_png);
                 }
                 if (self.pk == 76) {
-                    emit(world, "line", false);
+                    emit(.{ .world = world, .name = "line", .on = false });
                     self.go(.taper);
                 }
             },
             .taper => {
-                if (self.pk == 1) emit(world, "taper", true);
+                if (self.pk == 1) emit(.{ .world = world, .name = "taper", .on = true });
                 place(world, "taper", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 0.5, 0));
                 if (self.pk == 100) {
                     self.taper_head = line_from + line_speed * 99;
@@ -226,12 +226,12 @@ pub const Check = struct {
                     gfx.requestScreenshot(taper_png);
                 }
                 if (self.pk == 106) {
-                    emit(world, "taper", false);
+                    emit(.{ .world = world, .name = "taper", .on = false });
                     self.go(.circle);
                 }
             },
             .circle => {
-                if (self.pk == 1) emit(world, "circle", true);
+                if (self.pk == 1) emit(.{ .world = world, .name = "circle", .on = true });
                 if (self.pk <= 100) place(world, "circle", circlePos(@floatFromInt(self.pk)));
                 if (self.pk == 60) {
                     self.circle_j = 59;
@@ -239,7 +239,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(if (self.repeat) circle_repeat_png else circle_png);
                 }
                 if (self.pk == 66) {
-                    emit(world, "circle", false);
+                    emit(.{ .world = world, .name = "circle", .on = false });
                     if (self.repeat) {
                         startEmitter(world, "cloud");
                         self.go(.cloud_gpu);
@@ -251,7 +251,7 @@ pub const Check = struct {
                 // One tick a frame: the sample made by the next tick is number `pk`.
                 if (self.pk == 1) {
                     reset(world, "swing");
-                    emit(world, "swing", true);
+                    emit(.{ .world = world, .name = "swing", .on = true });
                 }
                 if (self.pk <= swing_n + 1) place(world, "swing", swingPos(@floatFromInt(self.pk)));
                 if (self.pk == swing_n + 1) {
@@ -260,7 +260,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(swing_a_png);
                 }
                 if (self.pk == swing_n + 8) {
-                    emit(world, "swing", false);
+                    emit(.{ .world = world, .name = "swing", .on = false });
                     self.go(.swing_wait);
                 }
             },
@@ -271,7 +271,7 @@ pub const Check = struct {
                 if (self.pk <= 3) {
                     if (self.pk == 1) {
                         reset(world, "swing");
-                        emit(world, "swing", true);
+                        emit(.{ .world = world, .name = "swing", .on = true });
                     }
                     const base: f32 = @floatFromInt(4 * (self.pk - 1));
                     for (1..4) |s| {
@@ -287,7 +287,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(swing_b_png);
                 }
                 if (self.pk == 12) {
-                    emit(world, "swing", false);
+                    emit(.{ .world = world, .name = "swing", .on = false });
                     self.go(.gap);
                 }
             },
@@ -295,13 +295,13 @@ pub const Check = struct {
                 // Records for 20 ticks, stops for 8 while it goes on moving, records again.
                 if (self.pk == 40) {
                     reset(world, "swing");
-                    emit(world, "swing", false);
+                    emit(.{ .world = world, .name = "swing", .on = false });
                 }
                 const k: u32 = if (self.pk >= 40) self.pk - 40 else 0;
                 if (self.pk >= 40) {
-                    if (k == 1) emit(world, "swing", true);
-                    if (k == 21) emit(world, "swing", false);
-                    if (k == 29) emit(world, "swing", true);
+                    if (k == 1) emit(.{ .world = world, .name = "swing", .on = true });
+                    if (k == 21) emit(.{ .world = world, .name = "swing", .on = false });
+                    if (k == 29) emit(.{ .world = world, .name = "swing", .on = true });
                     place(world, "swing", Vec3.v(line_from + 0.08 * @as(f32, @floatFromInt(k)), 3, 0));
                     if (k == 40) {
                         self.gap_vp = render3d.render.frame.vp_still;
@@ -309,7 +309,7 @@ pub const Check = struct {
                         gfx.requestScreenshot(gap_png);
                     }
                     if (k == 46) {
-                        emit(world, "swing", false);
+                        emit(.{ .world = world, .name = "swing", .on = false });
                         self.soft_n = 0;
                         self.go(.soft_on);
                     }
@@ -320,7 +320,7 @@ pub const Check = struct {
                 if (self.pk == 1) {
                     reset(world, "soft");
                     if (world.get(render3d.Trail3D, entity(world, "soft") orelse return null)) |t| t.look.softness = if (on) 3 else 0;
-                    emit(world, "soft", true);
+                    emit(.{ .world = world, .name = "soft", .on = true });
                 }
                 place(world, "soft", Vec3.v(2.5 + 0.06 * @as(f32, @floatFromInt(self.pk)), 0.2, 0));
                 if (self.pk == 60) {
@@ -328,7 +328,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(if (on) soft_on_png else soft_off_png);
                 }
                 if (self.pk == 66) {
-                    emit(world, "soft", false);
+                    emit(.{ .world = world, .name = "soft", .on = false });
                     if (on) {
                         self.go(.soft_off);
                     } else {
@@ -346,7 +346,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(probe_png);
                 }
                 if (self.probe_n != 0 and self.pk > 8 + probe_steps) {
-                    enableParticles(world, "probe", false);
+                    enableParticles(.{ .world = world, .name = "probe" });
                     startEmitter(world, "cloud");
                     self.go(.cloud_gpu);
                 }
@@ -367,7 +367,7 @@ pub const Check = struct {
                 if (self.pk == 1) {
                     reset(world, "flick");
                     self.fx = -5;
-                    emit(world, "flick", true);
+                    emit(.{ .world = world, .name = "flick", .on = true });
                 }
                 self.moveFlick(world);
                 self.sample(s);
@@ -381,7 +381,7 @@ pub const Check = struct {
             },
             .series_stop => {
                 const s = self.sr(2);
-                if (self.pk == 1) emit(world, "flick", false);
+                if (self.pk == 1) emit(.{ .world = world, .name = "flick", .on = false });
                 self.moveFlick(world);
                 self.sample(s);
                 if (done(s)) self.go(.drain);
@@ -421,7 +421,7 @@ pub const Check = struct {
                 if (self.pk < 60) return null;
                 if (self.pk == 60) {
                     reset(world, "ghost");
-                    emit(world, "ghost", true);
+                    emit(.{ .world = world, .name = "ghost", .on = true });
                     self.ghost_x = -3;
                 }
                 if (self.pk > 66) {
@@ -443,7 +443,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(ghost_pngs[self.aa][1]);
                 }
                 if (self.pk == 60 + 40 and self.ghost_n == 2) {
-                    emit(world, "ghost", false);
+                    emit(.{ .world = world, .name = "ghost", .on = false });
                     self.ghost_n = 3;
                     self.ghost_pk = self.pk;
                 }
@@ -452,7 +452,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(ghost_pngs[self.aa][2]);
                 }
                 if (self.ghost_n == 4 and self.pk == self.ghost_pk + 48) {
-                    enableParticles(world, "noise", false);
+                    enableParticles(.{ .world = world, .name = "noise" });
                     if (self.aa == 2) {
                         self.go(.evaluate);
                     } else {
@@ -467,7 +467,7 @@ pub const Check = struct {
     }
 
     fn afterCloud(self: *Check, world: *ecs.World) void {
-        enableParticles(world, "cloud", false);
+        enableParticles(.{ .world = world, .name = "cloud" });
         self.fx = -5;
         self.go(.series_start);
     }
@@ -492,7 +492,7 @@ pub const Check = struct {
         self.pk += 1;
         switch (self.pk) {
             1 => {
-                emit(world, "line", true);
+                emit(.{ .world = world, .name = "line", .on = true });
                 startEmitter(world, "probe");
                 startEmitter(world, "cloud");
             },
@@ -942,9 +942,9 @@ fn entity(world: *ecs.World, name: []const u8) ?e.ecs.Entity {
 }
 
 /// Starts or stops the recording of a `Trail3D`.
-fn emit(world: *ecs.World, name: []const u8, on: bool) void {
-    const ent = entity(world, name) orelse return;
-    if (world.get(render3d.Trail3D, ent)) |t| t.emitting = on;
+fn emit(o: struct { world: *ecs.World, name: []const u8, on: bool }) void {
+    const ent = entity(o.world, o.name) orelse return;
+    if (o.world.get(render3d.Trail3D, ent)) |t| t.emitting = o.on;
 }
 
 /// Forgets what a trail recorded.
@@ -953,11 +953,11 @@ fn reset(world: *ecs.World, name: []const u8) void {
     trail.reset(ent);
 }
 
-fn enableParticles(world: *ecs.World, name: []const u8, on: bool) void {
-    const ent = entity(world, name) orelse return;
-    if (world.get(render3d.GpuParticles3D, ent)) |p| {
-        p.emitting = on;
-        p.visible = on;
+fn enableParticles(o: struct { world: *ecs.World, name: []const u8, on: bool = false }) void {
+    const ent = entity(o.world, o.name) orelse return;
+    if (o.world.get(render3d.GpuParticles3D, ent)) |p| {
+        p.emitting = o.on;
+        p.visible = o.on;
     }
 }
 
@@ -971,8 +971,8 @@ fn startEmitter(world: *ecs.World, name: []const u8) void {
     }
 }
 
-fn setStage(on: bool) void {
-    _ = gfx.setStage(.particles, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setStage(o: struct { on: bool }) void {
+    _ = gfx.setStage(.{ .s = .particles, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

@@ -80,11 +80,11 @@ pub const Check = struct {
             const i = n / frames_per_angle;
             switch (n % frames_per_angle) {
                 0 => {
-                    setSsr(world, true);
+                    setSsr(.{ .world = world, .on = true });
                     place(world, angles[i]);
                 },
                 6 => gfx.requestScreenshot(pngPath(&buf, "on", i)),
-                7 => setSsr(world, false),
+                7 => setSsr(.{ .world = world, .on = false }),
                 13 => gfx.requestScreenshot(pngPath(&buf, "off", i)),
                 else => {},
             }
@@ -92,7 +92,7 @@ pub const Check = struct {
         }
         const j = n - sweep_end;
         if (j < series_settle) {
-            setSsr(world, true);
+            setSsr(.{ .world = world, .on = true });
             placeWall(world, series_from);
             moveBox(world, boxFor(series_box_yaw));
             return null;
@@ -194,9 +194,9 @@ fn moveBox(world: *ecs.World, at: Vec3) void {
     world.get(tr.Transform3D, ent).?.pos = Vec3.v(at.x, at.y - 0.2, at.z);
 }
 
-fn setSsr(world: *ecs.World, on: bool) void {
-    _ = world;
-    if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setSsr(o: struct { world: *ecs.World, on: bool }) void {
+    _ = o.world;
+    if (gfx.stageEnabled(.ssr) != o.on) gfx.setStage(.{ .s = .ssr, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn linear(v: u8) f64 {

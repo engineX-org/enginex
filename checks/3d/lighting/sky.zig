@@ -87,21 +87,21 @@ pub const Check = struct {
             22 => gfx.requestScreenshot(path(.sky_b)),
             24 => {
                 setSky(world, Color.black);
-                light(world, "sun", true);
+                light(.{ .world = world, .name = "sun", .on = true });
             },
             34 => gfx.requestScreenshot(path(.sun)),
             36 => {
-                light(world, "sun", false);
-                light(world, "point", true);
+                light(.{ .world = world, .name = "sun", .on = false });
+                light(.{ .world = world, .name = "point", .on = true });
             },
             46 => gfx.requestScreenshot(path(.point)),
             48 => {
-                light(world, "point", false);
-                light(world, "spot", true);
+                light(.{ .world = world, .name = "point", .on = false });
+                light(.{ .world = world, .name = "spot", .on = true });
             },
             58 => gfx.requestScreenshot(path(.spot)),
             60 => {
-                light(world, "spot", false);
+                light(.{ .world = world, .name = "spot", .on = false });
                 setGradient(world);
             },
             70 => gfx.requestScreenshot(path(.grad_floor)),
@@ -172,21 +172,21 @@ fn setSky(world: *ecs.World, col: Color) void {
 
 /// Turns the light `name` on or off. A lit one gets the check's colour and, for the sun, a direction that
 /// makes N.L on the floor `sun_n_l`.
-fn light(world: *ecs.World, name: []const u8, on: bool) void {
-    const ent = common.byName(world, name) orelse return;
-    if (world.get(render3d.DirectionalLight3D, ent)) |l| {
-        l.enabled = on;
+fn light(o: struct { world: *ecs.World, name: []const u8, on: bool }) void {
+    const ent = common.byName(o.world, o.name) orelse return;
+    if (o.world.get(render3d.DirectionalLight3D, ent)) |l| {
+        l.enabled = o.on;
         l.color = light_colour;
-        const t = world.get(e.transform.Transform3D, ent).?;
+        const t = o.world.get(e.transform.Transform3D, ent).?;
         const shine = Vec3.v(@sqrt(1 - sun_n_l * sun_n_l), -sun_n_l, 0);
         t.rot = m3.Quat.lookRotation(shine, Vec3.up);
     }
-    if (world.get(render3d.PointLight3D, ent)) |l| {
-        l.enabled = on;
+    if (o.world.get(render3d.PointLight3D, ent)) |l| {
+        l.enabled = o.on;
         l.color = light_colour;
     }
-    if (world.get(render3d.SpotLight3D, ent)) |l| {
-        l.enabled = on;
+    if (o.world.get(render3d.SpotLight3D, ent)) |l| {
+        l.enabled = o.on;
         l.color = light_colour;
     }
 }

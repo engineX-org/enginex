@@ -97,10 +97,14 @@ const Probe = struct {
         if (p.verbose) say(fmt, args);
     }
 
+    fn fail(p: *Probe, comptime what: []const u8, args: anytype) void {
+        say("pixel-probe: FAIL " ++ what ++ "\n", args);
+        p.failed = true;
+    }
+
     fn expect(p: *Probe, ok: bool, comptime what: []const u8, args: anytype) void {
         if (ok) return p.value("pixel-probe: ok   " ++ what ++ "\n", args);
-        say("pixel-probe: FAIL " ++ what ++ "\n", args);
-        if (!ok) p.failed = true;
+        p.fail(what, args);
     }
 
     fn checkText(p: *Probe) void {
@@ -111,7 +115,7 @@ const Probe = struct {
         p.expect(ink.n >= 150, "the hint text shows on the first frame: {d} ink pixels", .{ink.n});
     }
 
-    fn check2d(p: *Probe, print_only: bool) void {
+    fn check2d(p: *Probe, o: struct { print_only: bool }) void {
         const im = p.im;
         const world = region(im, 0, 0.2, 1, 1);
         const bright = sum(im, world, lit);
@@ -119,7 +123,7 @@ const Probe = struct {
         const crate_r = mean(bright.r, bright.n);
         const crate_b = mean(bright.b, bright.n);
         p.value("pixel-probe: crate {d} lit pixels of {d} (red {d:.0}, blue {d:.0})\n", .{ bright.n, area, crate_r, crate_b });
-        if (print_only) return;
+        if (o.print_only) return;
         p.checkText();
         p.expect(bright.n > area / 200 and bright.n < area / 6, "the crate shows: {d} lit pixels of {d}", .{ bright.n, area });
         p.expect(crate_r > crate_b * 1.3, "the crate is brown: red {d:.0}, blue {d:.0}", .{ crate_r, crate_b });
@@ -134,7 +138,7 @@ const Probe = struct {
                 hi_x = @max(hi_x, x);
             }
         }
-        if (hi_x <= lo_x) return p.expect(false, "no crate to measure", .{});
+        if (hi_x <= lo_x) return p.fail("no crate to measure", .{});
         const mid = (lo_x + hi_x) / 2;
         const left = sum(im, .{ .x0 = lo_x, .y0 = world.y0, .x1 = mid, .y1 = world.y1 }, lit);
         const right = sum(im, .{ .x0 = mid, .y0 = world.y0, .x1 = hi_x + 1, .y1 = world.y1 }, lit);
@@ -143,7 +147,7 @@ const Probe = struct {
         p.expect(rl > ll + 2, "the side that faces the lamp is lighter: left {d:.1}, right {d:.1}", .{ ll, rl });
     }
 
-    fn check3d(p: *Probe, print_only: bool) void {
+    fn check3d(p: *Probe, o: struct { print_only: bool }) void {
         const im = p.im;
         const block = region(im, 0.46, 0.34, 0.54, 0.46);
         const area: u64 = (block.x1 - block.x0) * (block.y1 - block.y0);
@@ -153,7 +157,7 @@ const Probe = struct {
         const sky_blue = mean(sky.b, sky.n) - mean(sky.r, sky.n);
         const floor_blue = mean(floor.b, floor.n) - mean(floor.r, floor.n);
         p.value("pixel-probe: cube {d} white pixels of {d}; sky blue minus red {d:.1}, floor {d:.1}\n", .{ white.n, area, sky_blue, floor_blue });
-        if (print_only) return;
+        if (o.print_only) return;
         p.checkText();
         p.expect(white.n * 100 >= area * 40, "the cube shows in the middle: {d} white pixels of {d}", .{ white.n, area });
         p.expect(sky_blue > 8 and sky_blue > floor_blue + 10, "the sky is bluer than the floor: {d:.1} against {d:.1}", .{ sky_blue, floor_blue });
@@ -179,12 +183,12 @@ pub fn main(init: std.process.Init) u8 {
     const im: Image = .{ .w = @intCast(w), .h = @intCast(h), .px = px[0..@intCast(w * h * 4)] };
     var probe: Probe = .{ .im = im, .verbose = verbose };
     if (std.mem.eql(u8, args[1], "2d")) {
-        probe.check2d(false);
+        probe.check2d(.{ .print_only = false });
     } else if (std.mem.eql(u8, args[1], "3d")) {
-        probe.check3d(false);
+        probe.check3d(.{ .print_only = false });
     } else if (std.mem.eql(u8, args[1], "stats")) {
-        probe.check2d(true);
-        probe.check3d(true);
+        probe.check2d(.{ .print_only = true });
+        probe.check3d(.{ .print_only = true });
         const ink = sum(im, region(im, 0.02, 0.03, 0.45, 0.12), inkish);
         probe.value("pixel-probe: text {d} ink pixels\n", .{ink.n});
     } else {

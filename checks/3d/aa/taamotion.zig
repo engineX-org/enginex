@@ -115,19 +115,19 @@ pub const Check = struct {
         }
         switch (k) {
             0 => {
-                common.setPass("taa", true);
-                common.setPass("velocity_view", false);
+                common.setPass(.{ .name = "taa", .on = true });
+                common.setPass(.{ .name = "velocity_view", .on = false });
                 setParam("materials/velocity_view.material", "scale", velocity_scale);
             },
-            20 => common.setPass("velocity_view", true),
+            20 => common.setPass(.{ .name = "velocity_view", .on = true }),
             21 => gfx.requestScreenshot(vel_leaf_png),
-            22 => common.setPass("velocity_view", false),
+            22 => common.setPass(.{ .name = "velocity_view", .on = false }),
             sway_k1 - 2 => setParam("materials/velocity_view.material", "scale", sway_velocity_scale),
-            sway_k1 - 1, sway_k2 - 1 => common.setPass("velocity_view", true),
+            sway_k1 - 1, sway_k2 - 1 => common.setPass(.{ .name = "velocity_view", .on = true }),
             sway_k2 + 2 => setParam("materials/velocity_view.material", "scale", velocity_scale),
             sway_k1 => gfx.requestScreenshot(sway1_png),
             sway_k2 => gfx.requestScreenshot(sway2_png),
-            sway_k1 + 1, sway_k2 + 1 => common.setPass("velocity_view", false),
+            sway_k1 + 1, sway_k2 + 1 => common.setPass(.{ .name = "velocity_view", .on = false }),
             40 => gfx.requestScreenshot(ref_png),
             else => {},
         }
@@ -150,17 +150,17 @@ pub const Check = struct {
 
     fn poseShots(_: *Check, p: u32) void {
         switch (p) {
-            14 => common.setPass("velocity_view", true),
+            14 => common.setPass(.{ .name = "velocity_view", .on = true }),
             15 => gfx.requestScreenshot(vel_sk_png),
-            16 => common.setPass("velocity_view", false),
+            16 => common.setPass(.{ .name = "velocity_view", .on = false }),
             24 => gfx.requestScreenshot(col_sk_png),
-            40 => common.setPass("velocity_view", true),
+            40 => common.setPass(.{ .name = "velocity_view", .on = true }),
             41 => gfx.requestScreenshot(vel_st_png),
-            42 => common.setPass("velocity_view", false),
+            42 => common.setPass(.{ .name = "velocity_view", .on = false }),
             50 => gfx.requestScreenshot(col_st_png),
-            66 => common.setPass("velocity_view", true),
+            66 => common.setPass(.{ .name = "velocity_view", .on = true }),
             67 => gfx.requestScreenshot(vel_lf_png),
-            68 => common.setPass("velocity_view", false),
+            68 => common.setPass(.{ .name = "velocity_view", .on = false }),
             76 => gfx.requestScreenshot(col_lf_png),
             else => {},
         }

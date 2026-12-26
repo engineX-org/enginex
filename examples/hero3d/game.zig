@@ -663,9 +663,9 @@ pub const Sim = struct {
         return s.world.resource(Controls).?;
     }
 
-    pub fn setFirstPerson(s: *Sim, on: bool) void {
-        s.world.get(c3.Camera3D, s.fp_cam).?.enabled = on;
-        if (s.world.get(render3d.Mesh3D, s.hero)) |mr| mr.visible = !on;
+    pub fn setFirstPerson(s: *Sim, o: struct { on: bool }) void {
+        s.world.get(c3.Camera3D, s.fp_cam).?.enabled = o.on;
+        if (s.world.get(render3d.Mesh3D, s.hero)) |mr| mr.visible = !o.on;
     }
 
     pub fn firstPerson(s: *Sim) bool {

@@ -452,6 +452,7 @@ fn weightSum(s: *const anim_debug.Snapshot) f32 {
 fn graphOpen(e: *Editor) void {
     const d = &e.doc;
     gundo_base = d.undo_stack.items.len;
+    // zlinter-disable-next-line no_literal_args - setField takes the field's own value, and this field is a bool
     d.setField(gsid, "AnimGraph", "logic.started", true) catch |err| return fail("cannot set a saved graph state: {s}", .{@errorName(err)});
     d.setField(gsid, "AnimGraph", "logic.ticks", @as(u32, 7)) catch |err| return fail("cannot set the saved graph ticks: {s}", .{@errorName(err)});
     gbefore = d.sceneBytes() catch return fail("the editor cannot write the scene", .{});
@@ -577,7 +578,7 @@ fn graphPlay(e: *Editor) void {
     const g = e.doc.world().get(graph.AnimGraph, ent) orelse return fail("the entity lost its graph in Play", .{});
     if (sh.snap.ticks > g.logic.ticks) return fail("the panel shows tick {d}, the game is at {d}", .{ sh.snap.ticks, g.logic.ticks });
     if (sh.snap.statePath().len == 0 or sh.overridden != 0) return fail("the live panel shows no state or a preview parameter", .{});
-    e.doc.setPaused(true);
+    e.doc.setPaused(.{ .paused = true });
     markDraw();
     phase = .graph_pause;
 }
@@ -847,7 +848,7 @@ fn ikOpen(e: *Editor) void {
     const d = &e.doc;
     const ent = d.entity(isid) orelse return fail("the character is gone", .{});
     iundo_base = d.undo_stack.items.len;
-    d.setTransform3D(isid, .{ .pos = .{ .x = 0.7, .y = 0, .z = -0.5 }, .rot = m3.Quat.axisAngle(m3.Vec3.up, 0.6) }, false, "Move") catch |err| return fail("cannot move the character: {s}", .{@errorName(err)});
+    d.setTransform3D(.{ .sid = isid, .t = .{ .pos = .{ .x = 0.7, .y = 0, .z = -0.5 }, .rot = m3.Quat.axisAngle(m3.Vec3.up, 0.6) }, .label = "Move" }) catch |err| return fail("cannot move the character: {s}", .{@errorName(err)});
     d.addComponent(isid, "IkRig") catch |err| return fail("cannot add an IkRig: {s}", .{@errorName(err)});
     iconstraints = .{
         .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l", .ray_up = ik_ray_up },
@@ -1039,7 +1040,7 @@ fn boneOffPicture(e: *Editor) void {
     boff = gfx.readImageFile(shotPath(bone_off_png)) orelse return fail("the picture {s} was not written", .{bone_off_png});
     e.doc.select(bsid);
     bonemap_editor.selectRole(bmarks[0].role);
-    bonemap_editor.setShowAll(true);
+    bonemap_editor.setShowAll(.{ .on = true });
     bwait = frames;
     phase = .bone_on;
 }
@@ -1089,7 +1090,7 @@ fn boneOnPicture(e: *Editor) void {
         if (without != 0) return fail("{d} pixels of the marker's colour at {s} with nothing selected, want none", .{ without, mk.name });
     }
     bonemap_editor.selectRole(null);
-    bonemap_editor.setShowAll(false);
+    bonemap_editor.setShowAll(.{ .on = false });
     if (e.doc.anyDataDirty()) return fail("a data file is marked unsaved after looking at the bone map", .{});
     sameAsFile(e, "the scene after the bone map overlay") orelse return;
     bone_checked = true;

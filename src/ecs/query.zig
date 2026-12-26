@@ -280,14 +280,16 @@ pub fn Query(comptime terms: anytype) type {
         const ParamKind = enum { ctx, entity, cmd, term };
         const Param = struct { kind: ParamKind, term: usize = 0, by_ptr: bool = false };
 
-        fn plan(F: type, comptime with_ctx: bool) []const Param {
+        const CtxMode = enum { none, caller };
+
+        fn plan(F: type, comptime ctx_mode: CtxMode) []const Param {
             const info = @typeInfo(F).@"fn";
             comptime var out: [info.param_types.len]Param = undefined;
             comptime var next_term: usize = 0;
             inline for (info.param_types, 0..) |maybe, i| {
                 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
                 const P = maybe orelse @compileError("query callback parameters must have concrete types");
-                if (with_ctx and i == 0) {
+                if (ctx_mode == .caller and i == 0) {
                     out[i] = .{ .kind = .ctx };
                 } else if (P == Entity) {
                     out[i] = .{ .kind = .entity };
@@ -392,7 +394,7 @@ pub fn Query(comptime terms: anytype) type {
         /// the query: an optional `Entity`, one parameter per data term in order, and optionally a
         /// `*Commands`. `f` is inlined into the loop.
         pub fn each(self: Self, comptime f: anytype) void {
-            self.eachImpl({}, f, false);
+            self.eachImpl({}, f, .none);
         }
 
         /// `each` with caller data: `f` takes `ctx` (any value, normally a pointer to the caller's
@@ -400,12 +402,12 @@ pub fn Query(comptime terms: anytype) type {
         /// convention `ctx` is read-only shared state; keep per-entity results in the entity's own
         /// components.
         pub fn eachCtx(self: Self, ctx: anytype, comptime f: anytype) void {
-            self.eachImpl(ctx, f, true);
+            self.eachImpl(ctx, f, .caller);
         }
 
-        fn eachImpl(self: Self, ctx: anytype, comptime f: anytype, comptime with_ctx: bool) void {
+        fn eachImpl(self: Self, ctx: anytype, comptime f: anytype, comptime ctx_mode: CtxMode) void {
             const w = self.world;
-            const pl = comptime plan(@TypeOf(f), with_ctx);
+            const pl = comptime plan(@TypeOf(f), ctx_mode);
             const z = prof.zone("ecs.each");
             defer z.end();
             self.refresh();
@@ -442,29 +444,29 @@ pub fn Query(comptime terms: anytype) type {
         /// shared state without synchronisation; use the `*Commands` parameter for structural
         /// changes.
         pub fn parEach(self: Self, comptime f: anytype) void {
-            self.parEachImpl({}, f, 1024, false);
+            self.parEachImpl({}, f, 1024, .none);
         }
 
         /// `parEach` with caller data, see `eachCtx`. `ctx` is copied once and every worker gets the
         /// same value, so it must be safe to read from all threads at once.
         pub fn parEachCtx(self: Self, ctx: anytype, comptime f: anytype) void {
-            self.parEachImpl(ctx, f, 1024, true);
+            self.parEachImpl(ctx, f, 1024, .caller);
         }
 
         pub fn parEachCtxMin(self: Self, ctx: anytype, comptime f: anytype, min_rows: u32) void {
-            self.parEachImpl(ctx, f, min_rows, true);
+            self.parEachImpl(ctx, f, min_rows, .caller);
         }
 
         /// `parEach` for rows that cost a lot: a job gets at least `min_rows` rows (when the
         /// pieces are that small) instead of 1024, so a few hundred heavy rows still spread over
         /// the workers.
         pub fn parEachMin(self: Self, comptime f: anytype, min_rows: u32) void {
-            self.parEachImpl({}, f, min_rows, false);
+            self.parEachImpl({}, f, min_rows, .none);
         }
 
-        fn parEachImpl(self: Self, ctx_val: anytype, comptime f: anytype, min_rows: u32, comptime with_ctx: bool) void {
+        fn parEachImpl(self: Self, ctx_val: anytype, comptime f: anytype, min_rows: u32, comptime ctx_mode: CtxMode) void {
             const w = self.world;
-            const pl = comptime plan(@TypeOf(f), with_ctx);
+            const pl = comptime plan(@TypeOf(f), ctx_mode);
             const JC = JobCtx(@TypeOf(ctx_val));
             const z = prof.zone("ecs.parEach");
             defer z.end();

@@ -256,20 +256,20 @@ fn frameAndTick(sim: *Sim) void {
 
 const Hidden = struct { palettes: u32 = 0, evaluated_hidden_run: u32 = 0, hidden: u32 = 0, caught_up: u32 = 0, occlusion_culled: u32 = 0, equal: bool = false, evaluated_visible: u32 = 0 };
 
-fn hiddenRun(gpa: std.mem.Allocator, features: bool, wall_at_start: bool) !struct { h: Hidden, pal: u64 } {
-    lodm.defaults = if (features) only(.{ .skip_hidden = true }) else lodm.off;
+fn hiddenRun(o: struct { gpa: std.mem.Allocator, features: bool, wall_at_start: bool }) !struct { h: Hidden, pal: u64 } {
+    lodm.defaults = if (o.features) only(.{ .skip_hidden = true }) else lodm.off;
     defer lodm.defaults = lodm.off;
     render3d.settings.occlusion_culling = true;
     defer render3d.settings.occlusion_culling = false;
-    const sim = try newSim(gpa, 0);
-    defer sim.destroy(gpa);
+    const sim = try newSim(o.gpa, 0);
+    defer sim.destroy(o.gpa);
     sim.tick(dt);
     sim.tick(dt);
     const view = e.camera3d.current(sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const wall_pos = view.pos.add(fwd.scale(8));
     const wall = sim.world.spawn(.{
-        tr.Transform3D{ .pos = if (wall_at_start) Vec3.v(wall_pos.x, 0, wall_pos.z) else Vec3.v(wall_pos.x + 500, 0, wall_pos.z), .scale = Vec3.v(60, 40, 1), .rot = view.rot },
+        tr.Transform3D{ .pos = if (o.wall_at_start) Vec3.v(wall_pos.x, 0, wall_pos.z) else Vec3.v(wall_pos.x + 500, 0, wall_pos.z), .scale = Vec3.v(60, 40, 1), .rot = view.rot },
         render3d.Mesh3D{ .mesh = "builtin:cube", .cast_shadows = false },
     });
     try spawnCrowd(sim, .{ .n = 30, .near = 20, .far = 26, .speeds = &.{ 1.6, 3.2 } });
@@ -725,8 +725,8 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     failf(&f, same(all0.logic.items, alln.logic.items) and same(all0.logic.items[0..90], off.logic.items[0..90]), "the graph state hashes change with the features on or the worker count", .{});
     failf(&f, same(all0.palette.items, alln.palette.items), "the palettes differ between 0 and all workers with every feature on", .{});
 
-    const with_wall = try hiddenRun(gpa, true, true);
-    const reference = try hiddenRun(gpa, false, true);
+    const with_wall = try hiddenRun(.{ .gpa = gpa, .features = true, .wall_at_start = true });
+    const reference = try hiddenRun(.{ .gpa = gpa, .features = false, .wall_at_start = true });
     log.debug("checks3d: animlod hidden: {d} entities of the crowd not evaluated behind a wall that culled {d} meshes, {d} evaluated after it moved, {d} caught up\n", .{ with_wall.h.hidden, with_wall.h.occlusion_culled, with_wall.h.evaluated_hidden_run, with_wall.h.caught_up });
     failf(&f, with_wall.h.hidden >= 30, "{d} of 30 entities behind the wall were left out of the tick", .{with_wall.h.hidden});
     failf(&f, reference.h.hidden == 0, "with the feature off {d} entities were hidden", .{reference.h.hidden});

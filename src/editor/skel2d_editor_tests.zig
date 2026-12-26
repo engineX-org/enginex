@@ -188,23 +188,29 @@ const Fx = struct {
         const q = try rectOf(key);
         c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
         r.settle();
     }
 
     fn press(r: *Fx, key: c.ImGuiKey) void {
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, false);
         r.settle();
     }
 
     fn typeIn(r: *Fx, key: []const u8, chars: [:0]const u8) !void {
         try r.click(key);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);
         r.press(c.ImGuiKey_A);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, false);
         r.settle();
         c.ImGuiIO_AddInputCharactersUTF8(ig.io(), chars.ptr);
@@ -219,7 +225,7 @@ const Fx = struct {
     }
 
     fn stroke(r: *Fx, from: Vec2, via: []const Vec2) !void {
-        try expect(skel2d_editor.mouseDown(&r.doc, from, 1, false));
+        try expect(skel2d_editor.mouseDown(.{ .doc = &r.doc, .world = from, .zoom = 1, .more = false }));
         for (via) |p| skel2d_editor.mouseDrag(&r.doc, p, 1);
         skel2d_editor.mouseUp(&r.doc);
         r.settle();
@@ -304,7 +310,7 @@ test "skel2d editor: a two-bone rig built in the panel on a mesh from nothing sa
     try expectWeights(rig.parts[0].vertices[3], &.{ 1, 0 }, &.{ near_w, 1 - near_w });
 
     try r.click("tool:vertices");
-    try expect(skel2d_editor.mouseDown(&r.doc, .{ .x = 5, .y = 0.5 }, 1, false));
+    try expect(skel2d_editor.mouseDown(.{ .doc = &r.doc, .world = .{ .x = 5, .y = 0.5 }, .zoom = 1, .more = false }));
     skel2d_editor.mouseUp(&r.doc);
     r.settle();
     try expectEqual(@as(usize, 1), skel2d_editor.pickedVertices().len);
@@ -490,7 +496,7 @@ test "skel2d editor: every kind of edit is one undo step, and undoes and redoes 
             .add_child => try expectEqual(@as(usize, 2), try e.addBone("b", 1, .{ .x = 20, .y = 0 }, .{ .x = 10, .y = 0 })),
             .add_leaf => try expectEqual(@as(usize, 3), try e.addBone("", null, .{ .x = 0, .y = 30 }, .{ .x = 0, .y = 5 })),
             .rename => try e.renameBone(1, "mid"),
-            .set_bone => try e.setBone(3, .{ .pos = .{ .x = 4, .y = 30 }, .rot = 0.5, .scale = .{ .x = 2, .y = 1 }, .tip = .{ .x = 6, .y = 0 } }, false),
+            .set_bone => try e.setBone(.{ .bone = 3, .pose = .{ .pos = .{ .x = 4, .y = 30 }, .rot = 0.5, .scale = .{ .x = 2, .y = 1 }, .tip = .{ .x = 6, .y = 0 } }, .merge = false }),
             .add_part => try expectEqual(@as(usize, 0), try e.addPart("strip", m.Rect.r(0, -2, 40, 4), 8, 1)),
             .bind => try e.bind(0, &.{ 0, 1, 9, 10 }, 1),
             .auto => try e.autoWeight(0, null),
@@ -568,7 +574,7 @@ test "skel2d editor: a bone that changes its parent or goes keeps the mesh bound
     _ = try e.addBone("a", 0, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 0 });
     _ = try e.addBone("b", 1, .{ .x = 20, .y = 5 }, .{ .x = 10, .y = 0 });
     _ = try e.addBone("c", null, .{ .x = 30, .y = -5 }, .{ .x = 10, .y = 0 });
-    try e.setBone(3, .{ .pos = .{ .x = 30, .y = -5 }, .rot = 1, .tip = .{ .x = 0, .y = 10 } }, false);
+    try e.setBone(.{ .bone = 3, .pose = .{ .pos = .{ .x = 30, .y = -5 }, .rot = 1, .tip = .{ .x = 0, .y = 10 } }, .merge = false });
     _ = try e.addPart("strip", m.Rect.r(0, -2, 40, 4), 4, 1);
     try e.autoWeight(0, null);
     const rig = try e.value();
@@ -745,8 +751,8 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
     debug.frameDone();
     skel2d_editor.overlayFor(&r.doc, 1);
     var f = debug.collect();
-    try expectEqual(@as(usize, 0), f.of(.d2, false).len);
-    var lines = f.of(.d2, true);
+    try expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = false }).len);
+    var lines = f.of(.{ .dim = .d2, .scene_view = true });
     try expectEqual(skel2d_editor.ui.shown.segments, lines.len);
     try expect(countColor(lines, skel2d_editor.col_bone) >= 2 * 12);
     try expectEqual(@as(usize, 0), countColor(lines, skel2d_editor.col_selected));
@@ -757,7 +763,7 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
     debug.frameDone();
     skel2d_editor.overlayFor(&r.doc, 1);
     f = debug.collect();
-    lines = f.of(.d2, true);
+    lines = f.of(.{ .dim = .d2, .scene_view = true });
     try expectEqual(@as(usize, 12 + 5), countColor(lines, skel2d_editor.col_selected));
     try expectEqual(@as(usize, 2 * 5), countColor(lines, skel2d_editor.weightColor(1)));
     try expectEqual(@as(usize, 16 * 5), countColor(lines, skel2d_editor.weightColor(0)));
@@ -771,7 +777,7 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
     r.settle();
     debug.frameDone();
     skel2d_editor.overlayFor(&r.doc, 1);
-    try expectEqual(@as(usize, 0), debug.collect().of(.d2, true).len);
+    try expectEqual(@as(usize, 0), debug.collect().of(.{ .dim = .d2, .scene_view = true }).len);
     try expectEqual(@as(usize, 0), skel2d_editor.ui.shown.segments);
     debug.clear(w);
     debug.frameDone();

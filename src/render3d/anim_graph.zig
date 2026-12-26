@@ -62,27 +62,27 @@ pub fn loadErrorOf(g: *const graph.AnimGraph) []const u8 {
     return g.rt.failed_msg;
 }
 
-fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const Mesh3D, animator: ?*const anim.Animator3D, bind: bool) void {
-    g.rt.binding = null;
-    if (g.asset.len == 0 or mr.rt.asset == assets.invalid) return;
-    if (g.rt.compiled == null or !std.mem.eql(u8, g.rt.compiled.?.path, g.asset)) {
-        if (g.rt.failed_ptr == @intFromPtr(g.asset.ptr)) return;
-        const c = an.loadGraph(g.asset) catch {
-            const msg = an.message();
+fn resolveOne(o: struct { an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const Mesh3D, animator: ?*const anim.Animator3D, bind: bool }) void {
+    o.g.rt.binding = null;
+    if (o.g.asset.len == 0 or o.mr.rt.asset == assets.invalid) return;
+    if (o.g.rt.compiled == null or !std.mem.eql(u8, o.g.rt.compiled.?.path, o.g.asset)) {
+        if (o.g.rt.failed_ptr == @intFromPtr(o.g.asset.ptr)) return;
+        const c = o.an.loadGraph(o.g.asset) catch {
+            const msg = o.an.message();
             log.err("{s}\n", .{msg});
-            g.rt.failed_msg = an.intern(msg[0..@min(msg.len, 160)]);
-            g.rt.failed_ptr = @intFromPtr(g.asset.ptr);
+            o.g.rt.failed_msg = o.an.intern(msg[0..@min(msg.len, 160)]);
+            o.g.rt.failed_ptr = @intFromPtr(o.g.asset.ptr);
             return;
         };
-        g.rt.compiled = c;
-        g.rt.bound = false;
+        o.g.rt.compiled = c;
+        o.g.rt.bound = false;
     }
-    if (bind and !g.rt.bound) {
-        graph.bindTo(g, g.rt.compiled.?);
-        g.rt.bound = true;
+    if (o.bind and !o.g.rt.bound) {
+        graph.bindTo(o.g, o.g.rt.compiled.?);
+        o.g.rt.bound = true;
     }
-    const md = &assets.get(mr.rt.asset).model;
-    g.rt.binding = bindingFor(g.rt.compiled.?, mr.rt.asset, md, clipsFor(animator, md), an.pose_sources.items);
+    const md = &assets.get(o.mr.rt.asset).model;
+    o.g.rt.binding = bindingFor(o.g.rt.compiled.?, o.mr.rt.asset, md, clipsFor(o.animator, md), o.an.pose_sources.items);
 }
 
 /// Serial part of a tick: loads the graph of each entity and binds it to the entity's model. An entity
@@ -92,7 +92,7 @@ pub fn resolve(w: *ecs.World) void {
     var it = w.query(.{ *graph.AnimGraph, Mesh3D, ?*const anim.Animator3D }).chunks();
     while (it.next()) |ch| {
         const animators = ch.slice(anim.Animator3D);
-        for (ch.slice(graph.AnimGraph), ch.slice(Mesh3D), 0..) |*g, *mr, i| resolveOne(an, g, mr, if (i < animators.len) &animators[i] else null, true);
+        for (ch.slice(graph.AnimGraph), ch.slice(Mesh3D), 0..) |*g, *mr, i| resolveOne(.{ .an = an, .g = g, .mr = mr, .animator = if (i < animators.len) &animators[i] else null, .bind = true });
     }
 }
 
@@ -117,7 +117,7 @@ pub fn lookupEntity(w: *ecs.World, e: ecs.Entity) Lookup {
     if (w.get(anim.Animator3D, e) == null) return .no_animator;
     @import("render.zig").resolveOne(w.pool, mr);
     if (w.get(anim.Animator3D, e)) |animator| if (mr.rt.asset != assets.invalid) anim.resolveClips(w, animator, &assets.get(mr.rt.asset).model);
-    resolveOne(an, g, mr, w.get(anim.Animator3D, e), false);
+    resolveOne(.{ .an = an, .g = g, .mr = mr, .animator = w.get(anim.Animator3D, e), .bind = false });
     if (g.rt.binding) |b| return .{ .binding = b };
     if (mr.rt.failed) return .load_failed;
     if (mr.rt.asset == assets.invalid) return .model_not_ready;

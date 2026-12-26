@@ -29,8 +29,8 @@ pub const ObjLayer = struct {
     pub const trigger_bit: u32 = 2;
     pub const count: u32 = layers.max_layers * 4;
 
-    pub inline fn make(layer: u32, trigger: bool, moving: bool) u32 {
-        return (layer << 2) | (@as(u32, @intFromBool(trigger)) << 1) | @intFromBool(moving);
+    pub inline fn make(o: struct { layer: u32, trigger: bool, moving: bool }) u32 {
+        return (o.layer << 2) | (@as(u32, @intFromBool(o.trigger)) << 1) | @intFromBool(o.moving);
     }
     pub inline fn game(obj: u32) u32 {
         return obj >> 2;
@@ -583,14 +583,16 @@ pub const Physics3D = struct {
         const moving = trigger or d.kind != .static;
         const pos = v3(d.pos);
         const rot = q4(d.rot);
-        const bcs = jc.JPH_BodyCreationSettings_Create3(shape, &pos, &rot, motion, ObjLayer.make(d.layer, trigger, moving)).?;
+        const bcs = jc.JPH_BodyCreationSettings_Create3(shape, &pos, &rot, motion, ObjLayer.make(.{ .layer = d.layer, .trigger = trigger, .moving = moving })).?;
         defer jc.JPH_BodyCreationSettings_Destroy(bcs);
         jc.JPH_BodyCreationSettings_SetUserData(bcs, userData(e));
         jc.JPH_BodyCreationSettings_SetFriction(bcs, d.friction);
         jc.JPH_BodyCreationSettings_SetRestitution(bcs, d.restitution);
         jc.JPH_BodyCreationSettings_SetAllowSleeping(bcs, d.can_sleep);
         if (trigger) {
+            // zlinter-disable-next-line no_literal_args - Jolt C function with a positional bool
             jc.JPH_BodyCreationSettings_SetIsSensor(bcs, true);
+            // zlinter-disable-next-line no_literal_args - Jolt C function with a positional bool
             jc.JPH_BodyCreationSettings_SetAllowSleeping(bcs, false);
         }
         if (motion == jc.JPH_MotionType_Dynamic) {
@@ -653,7 +655,7 @@ pub const Physics3D = struct {
         s.maxStrength = cs.push_strength;
         s.characterPadding = cs.padding;
         s.innerBodyShape = shape;
-        s.innerBodyLayer = ObjLayer.make(d.layer, false, true);
+        s.innerBodyLayer = ObjLayer.make(.{ .layer = d.layer, .trigger = false, .moving = true });
         const pos = v3(d.pos);
         const rot = q4(d.rot);
         const ch = jc.JPH_CharacterVirtual_Create(&s, &pos, &rot, userData(e), p.system) orelse return null;

@@ -66,27 +66,27 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
-        if (k == 0) setLimiter(false, default_amount);
+        if (k == 0) setLimiter(.{ .on = false, .amount = default_amount });
         if (k < T.off0) {
             place(world, 0);
         } else if (k < T.on_set) {
             self.series(world, .off, k - T.off0);
         } else if (k == T.on_set) {
-            setLimiter(true, default_amount);
+            setLimiter(.{ .on = true, .amount = default_amount });
             place(world, 0);
         } else if (k < T.on0) {
             place(world, 0);
         } else if (k < T.zero_set) {
             self.series(world, .on, k - T.on0);
         } else if (k == T.zero_set) {
-            setLimiter(true, 0);
+            setLimiter(.{ .on = true, .amount = 0 });
             place(world, 0);
         } else if (k < T.zero0) {
             place(world, 0);
         } else if (k < T.zero0 + n_frames) {
             self.series(world, .zero, k - T.zero0);
         } else if (k >= T.end) {
-            setLimiter(false, default_amount);
+            setLimiter(.{ .on = false, .amount = default_amount });
             return self.evaluate();
         }
         return null;
@@ -267,9 +267,9 @@ fn blockStep(a: gfx.Rgba, b: gfx.Rgba, r: Roi) f32 {
 
 const default_amount = (render3d.render.Settings{}).roughness_limiter_amount;
 
-fn setLimiter(on: bool, amount: f32) void {
-    render3d.settings.roughness_limiter = on;
-    render3d.settings.roughness_limiter_amount = amount;
+fn setLimiter(o: struct { on: bool, amount: f32 }) void {
+    render3d.settings.roughness_limiter = o.on;
+    render3d.settings.roughness_limiter_amount = o.amount;
 }
 
 /// The camera follows the focus entity: `dx` is how far the focus is from where the series start.

@@ -42,11 +42,11 @@ pub const NavMesh3D = struct {
     pub fn sceneNotes(n: *const NavMesh3D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
         _ = e;
         const state = w.resource(Nav) orelse return;
-        if (firstNavMesh(w) != @constCast(n)) return out.add(true, "not used: a scene has one navigation mesh, the first NavMesh3D", .{});
-        if (n.asset.len == 0) return out.add(true, "no file: name one in asset, then bake", .{});
+        if (firstNavMesh(w) != @constCast(n)) return out.info("not used: a scene has one navigation mesh, the first NavMesh3D", .{});
+        if (n.asset.len == 0) return out.info("no file: name one in asset, then bake", .{});
         resolve(w);
-        const loaded = state.mesh orelse return out.add(false, "{s} is missing or does not load: bake it", .{n.asset});
-        out.add(true, "{d} polygons, {d} bytes", .{ loaded.polygonCount(), state.bytes });
+        const loaded = state.mesh orelse return out.problem("{s} is missing or does not load: bake it", .{n.asset});
+        out.info("{d} polygons, {d} bytes", .{ loaded.polygonCount(), state.bytes });
         navfile.staleNote(out, "nav3d", n.asset, levelHash(w), state.stamp);
     }
 

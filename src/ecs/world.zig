@@ -27,6 +27,7 @@ pub const Config = struct {
 pub const Phase = system.Phase;
 pub const Set = system.Set;
 
+// zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
 var default_logged: std.atomic.Value(bool) = .init(false);
 
 /// A function the engine runs on a world once per rendered frame, after the frame's tick work and before the
@@ -57,6 +58,7 @@ pub fn runRenderHooks(alpha: f32) void {
 pub fn defaultWorkers() u32 {
     var reason: [64]u8 = undefined;
     const d = cpu.defaultWorkers(&reason);
+    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     if (!default_logged.swap(true, .monotonic)) log.info("ecs: {d} worker threads ({s})\n", .{ d.workers, d.reason });
     return d.workers;
 }

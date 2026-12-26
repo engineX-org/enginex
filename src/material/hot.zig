@@ -63,10 +63,10 @@ var ring: [ring_len]Event = undefined;
 var ring_head: usize = 0;
 var ring_count: usize = 0;
 
-fn emit(ok: bool, text: []const u8) void {
-    var e = Event{ .ok = ok, .len = 0, .text = undefined };
-    const n = @min(text.len, e.text.len);
-    @memcpy(e.text[0..n], text[0..n]);
+fn emit(o: struct { ok: bool, text: []const u8 }) void {
+    var e = Event{ .ok = o.ok, .len = 0, .text = undefined };
+    const n = @min(o.text.len, e.text.len);
+    @memcpy(e.text[0..n], o.text[0..n]);
     e.len = @intCast(n);
     if (ring_count == ring_len) {
         ring_head = (ring_head + 1) % ring_len;
@@ -74,7 +74,7 @@ fn emit(ok: bool, text: []const u8) void {
     }
     ring[(ring_head + ring_count) % ring_len] = e;
     ring_count += 1;
-    verbosity.info("shaders: {s}\n", .{text});
+    verbosity.info("shaders: {s}\n", .{o.text});
 }
 
 /// The oldest message not taken yet. The editor shows them in its Console and as a toast.
@@ -278,7 +278,7 @@ pub fn poll(now_ms: u64) void {
 pub fn reload(path: []const u8) bool {
     var d: shdc.Diag = .{};
     var progs = compileFile(alloc, sg.queryBackend(), path, out_dir_buf[0..out_dir_len], &d) catch {
-        emit(false, std.mem.trim(u8, d.message(), "\n"));
+        emit(.{ .ok = false, .text = std.mem.trim(u8, d.message(), "\n") });
         return false;
     };
     defer {
@@ -292,10 +292,10 @@ pub fn reload(path: []const u8) bool {
         // The renderer keeps the programs it took; the rest is freed here.
         progs.clearRetainingCapacity();
         var buf: [256]u8 = undefined;
-        emit(true, std.mem.print(&buf, "reloaded {s}", .{std.Io.Dir.path.basename(path)}) catch "reloaded");
+        emit(.{ .ok = true, .text = std.mem.print(&buf, "reloaded {s}", .{std.Io.Dir.path.basename(path)}) catch "reloaded" });
         return true;
     }
-    emit(false, std.mem.trim(u8, d2.message(), "\n"));
+    emit(.{ .ok = false, .text = std.mem.trim(u8, d2.message(), "\n") });
     return false;
 }
 

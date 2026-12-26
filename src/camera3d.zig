@@ -368,11 +368,11 @@ pub fn viewAt(w: *ecs.World, alpha: f32) View3D {
 
 /// Places every camera now and cuts the view.
 pub fn snap(w: *ecs.World) void {
-    run(w, 0, true);
+    run(.{ .w = w, .dt = 0, .snapping = true });
 }
 
 pub fn update(w: *ecs.World) void {
-    run(w, w.dt, false);
+    run(.{ .w = w, .dt = w.dt, .snapping = false });
 }
 
 /// Look input of one tick: the mouse (only while the pointer is locked) and the right stick of any
@@ -402,11 +402,11 @@ fn dampFactor(d: Damping, dt: f32, snapping: bool) f32 {
     return if (snapping) 1 else d.factor(dt);
 }
 
-fn run(w: *ecs.World, dt: f32, snapping: bool) void {
-    const b = brain(w);
+fn run(o: struct { w: *ecs.World, dt: f32, snapping: bool }) void {
+    const b = brain(o.w);
     b.tick +%= 1;
     var best: ?Cand = null;
-    var q = w.query(.{ *Camera3D, *tr.Transform3D }).chunks();
+    var q = o.w.query(.{ *Camera3D, *tr.Transform3D }).chunks();
     while (q.next()) |ch| {
         const cams = ch.slice(Camera3D);
         const xfs = ch.slice(tr.Transform3D);
@@ -419,10 +419,10 @@ fn run(w: *ecs.World, dt: f32, snapping: bool) void {
                 cam.rt.was_enabled = true;
                 cam.rt.enabled_tick = b.tick;
             }
-            if (w.get(ThirdPersonOrbit, e)) |o| stepOrbit(.{ .w = w, .b = b, .o = o, .xf = xf, .dt = dt, .snapping = snapping });
-            if (w.get(FirstPerson, e)) |f| stepFirstPerson(w, f, xf);
+            if (o.w.get(ThirdPersonOrbit, e)) |orbit| stepOrbit(.{ .w = o.w, .b = b, .o = orbit, .xf = xf, .dt = o.dt, .snapping = o.snapping });
+            if (o.w.get(FirstPerson, e)) |f| stepFirstPerson(o.w, f, xf);
             // A camera under a parent still reports its world transform.
-            const g = tr.computeWorld3D(w, e) orelse tr.GlobalTransform3D.of(xf.*);
+            const g = tr.computeWorld3D(o.w, e) orelse tr.GlobalTransform3D.of(xf.*);
             const view = View3D{
                 .pos = g.pos,
                 .rot = g.rot,
@@ -438,7 +438,7 @@ fn run(w: *ecs.World, dt: f32, snapping: bool) void {
             if (best == null or better(cand, best.?)) best = cand;
         }
     }
-    resolve(b, best, dt, snapping);
+    resolve(b, best, o.dt, o.snapping);
 }
 
 fn targetPoint(w: *ecs.World, target: Entity, offset: Vec3) ?Vec3 {

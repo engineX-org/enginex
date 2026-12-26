@@ -129,27 +129,26 @@ pub fn lastName(tree: Ast, node: Ast.Node.Index) ?[]const u8 {
 }
 
 pub fn endsWithPath(tree: Ast, node: Ast.Node.Index, names: []const []const u8) bool {
-    return matchPath(tree, node, names, false);
+    return matchPath(.{ .tree = tree, .node = node, .names = names, .whole = false });
 }
 
 pub fn isPath(tree: Ast, node: Ast.Node.Index, names: []const []const u8) bool {
-    return matchPath(tree, node, names, true);
+    return matchPath(.{ .tree = tree, .node = node, .names = names, .whole = true });
 }
 
-fn matchPath(tree: Ast, node: Ast.Node.Index, names: []const []const u8, whole: bool) bool {
-    var current = node;
-    var i = names.len;
+fn matchPath(o: struct { tree: Ast, node: Ast.Node.Index, names: []const []const u8, whole: bool }) bool {
+    var current = o.node;
+    var i = o.names.len;
     while (i > 0) {
         i -= 1;
-        switch (tree.nodeTag(current)) {
+        switch (o.tree.nodeTag(current)) {
             .field_access => {
-                const lhs, const name = tree.nodeData(current).node_and_token;
-                if (!isIdentifier(tree, name, names[i])) return false;
-                if (i == 0) return !whole;
+                const lhs, const name = o.tree.nodeData(current).node_and_token;
+                if (!isIdentifier(o.tree, name, o.names[i])) return false;
+                if (i == 0) return !o.whole;
                 current = lhs;
             },
-            .identifier => return i == 0 and isIdentifier(tree, tree.nodeMainToken(current), names[0]),
-            // zlinter-disable-next-line require_exhaustive_enum_switch - Ast.Node.Tag has more than 200 tags and a path is only identifiers and field accesses
+            .identifier => return i == 0 and isIdentifier(o.tree, o.tree.nodeMainToken(current), o.names[0]),
             else => return false,
         }
     }

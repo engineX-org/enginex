@@ -41,6 +41,11 @@ const Report = struct {
         if (!ok) r.failed = true;
     }
 
+    fn fail(r: *Report, what: []const u8, comptime fmt: []const u8, args: anytype) void {
+        log.err("mesh2d: FAIL {s}: " ++ fmt ++ "\n", .{what} ++ args);
+        r.failed = true;
+    }
+
     fn measure(r: *Report, img: *const Scenes.Img, max_fraction: f64) void {
         const gpa = e.fileio.alloc;
         const cov = mesh2d.coverageGaps(.{ .a = gpa, .mesh = img.trimmed, .rgba = img.rgba, .w = img.w, .h = img.h, .alpha_threshold = 0 }) catch return;
@@ -81,13 +86,13 @@ fn compare(a: gfx.Rgba, b: gfx.Rgba) ?Diff {
 
 /// `first` and `second` are the same picture to within one step on at most this share of the pixels.
 fn pairNear(r: *Report, first: Scene, second: Scene, share: f64) void {
-    const a = gfx.readImageFile(scenePath(first)) orelse return r.is(@tagName(second), false, "cannot read {s}", .{scenePath(first)});
+    const a = gfx.readImageFile(scenePath(first)) orelse return r.fail(@tagName(second), "cannot read {s}", .{scenePath(first)});
     defer a.deinit();
-    const b = gfx.readImageFile(scenePath(second)) orelse return r.is(@tagName(second), false, "cannot read {s}", .{scenePath(second)});
+    const b = gfx.readImageFile(scenePath(second)) orelse return r.fail(@tagName(second), "cannot read {s}", .{scenePath(second)});
     defer b.deinit();
     var name_buf: [64]u8 = undefined;
     const name = std.mem.print(&name_buf, "{s} ~ {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
-    const d = compare(a, b) orelse return r.is(name, false, "the pictures differ in size", .{});
+    const d = compare(a, b) orelse return r.fail(name, "the pictures differ in size", .{});
     const frac = @as(f64, @floatFromInt(d.px)) / @as(f64, @floatFromInt(@as(u64, a.w) * a.h));
     r.is(name, d.max <= (if (wholeScale(a)) @as(u8, 1) else 16) and frac <= share, "{d} pixels differ ({d:.3} % of the picture), largest step {d}", .{ d.px, frac * 100, d.max });
 }
@@ -102,28 +107,28 @@ fn wholeScale(a: gfx.Rgba) bool {
 // differ in the last bits, and a sampler that rounds its weights, as RADV's does, turns a weight that is
 // a tie into a step of 1 on a pixel: at a whole scale at most 1 pixel in 100000 may be a step off, at
 // another scale a step of 16 on 0.2 % of the pixels.
-fn pair(r: *Report, first: Scene, second: Scene, bands: bool, same_triangles: bool) void {
-    const a = gfx.readImageFile(scenePath(first)) orelse {
-        r.is(@tagName(second), false, "cannot read {s} (a screenshot needs Metal, or a GL build)", .{scenePath(first)});
+fn pair(o: struct { r: *Report, first: Scene, second: Scene, bands: bool = true, same_triangles: bool }) void {
+    const a = gfx.readImageFile(scenePath(o.first)) orelse {
+        o.r.fail(@tagName(o.second), "cannot read {s} (a screenshot needs Metal, or a GL build)", .{scenePath(o.first)});
         return;
     };
     defer a.deinit();
-    const b = gfx.readImageFile(scenePath(second)) orelse {
-        r.is(@tagName(second), false, "cannot read {s}", .{scenePath(second)});
+    const b = gfx.readImageFile(scenePath(o.second)) orelse {
+        o.r.fail(@tagName(o.second), "cannot read {s}", .{scenePath(o.second)});
         return;
     };
     defer b.deinit();
     var name_buf: [64]u8 = undefined;
-    const name = std.mem.print(&name_buf, "{s} == {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
+    const name = std.mem.print(&name_buf, "{s} == {s}", .{ @tagName(o.second), @tagName(o.first) }) catch "pair";
     const d = compare(a, b) orelse {
-        r.is(name, false, "the pictures differ in size", .{});
+        o.r.fail(name, "the pictures differ in size", .{});
         return;
     };
     const pixels: u64 = @as(u64, a.w) * a.h;
-    const strict = same_triangles or wholeScale(a);
-    const equal = if (same_triangles) d.px == 0 else if (strict) d.max <= 1 and d.px * 100_000 <= pixels else d.max <= 16 and d.px * 500 <= pixels;
-    r.is(name, equal and d.ink * 20 > pixels, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ d.px, pixels, d.max, @as(f64, @floatFromInt(d.ink)) * 100.0 / @as(f64, @floatFromInt(pixels)) });
-    if (bands and d.px != 0) log.debug("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
+    const strict = o.same_triangles or wholeScale(a);
+    const equal = if (o.same_triangles) d.px == 0 else if (strict) d.max <= 1 and d.px * 100_000 <= pixels else d.max <= 16 and d.px * 500 <= pixels;
+    o.r.is(name, equal and d.ink * 20 > pixels, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ d.px, pixels, d.max, @as(f64, @floatFromInt(d.ink)) * 100.0 / @as(f64, @floatFromInt(pixels)) });
+    if (o.bands and d.px != 0) log.debug("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
 }
 
 pub const Check = struct {
@@ -147,12 +152,12 @@ pub const Check = struct {
         const fractions = [4]f64{ 0.85, 0.9, 0.6, 0.35 };
         for (&c.scenes.tests, fractions) |*img, f| r.measure(img, f);
         for (c.scenes.real.items) |*img| r.measure(img, 1.0);
-        pair(&r, .quad, .rect, true, true);
-        pair(&r, .quad, .trim, true, false);
-        pair(&r, .trim, .comp, true, true);
-        pair(&r, .lit_quad, .lit_rect, true, true);
-        pair(&r, .lit_quad, .lit_trim, true, false);
-        pair(&r, .lit_trim, .lit_comp, true, true);
+        pair(.{ .r = &r, .first = .quad, .second = .rect, .same_triangles = true });
+        pair(.{ .r = &r, .first = .quad, .second = .trim, .same_triangles = false });
+        pair(.{ .r = &r, .first = .trim, .second = .comp, .same_triangles = true });
+        pair(.{ .r = &r, .first = .lit_quad, .second = .lit_rect, .same_triangles = true });
+        pair(.{ .r = &r, .first = .lit_quad, .second = .lit_trim, .same_triangles = false });
+        pair(.{ .r = &r, .first = .lit_trim, .second = .lit_comp, .same_triangles = true });
         // Courier's art is up to 1629 texels wide: the UVs of other triangles differ in the last bits and a linear
         // sampler turns that into a step on a few pixels. The measure above (no texel missed) is the exact one.
         pairNear(&r, .real_quad, .real_trim, 0.001);

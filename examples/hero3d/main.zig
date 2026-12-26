@@ -43,7 +43,7 @@ fn debugShapes(world: *ecs.World) void {
     while (wolves.next()) |ch| {
         for (ch.slice(game.Wolf), ch.slice(tr.Transform3D)) |wf, t| {
             const route = [3]Vec3{ wf.route[0].add(lift), wf.route[1].add(lift), wf.route[2].add(lift) };
-            d.polyline(&route, true, .{ .color = m.Color.hex("ffa630") });
+            d.polyline(.{ .pts = &route, .closed = true, .s = .{ .color = m.Color.hex("ffa630") } });
             for (route) |p| d.cross(p, 0.5, .{ .color = m.Color.hex("ffa630"), .depth_test = false });
             d.circle(t.pos.add(lift), Vec3.up, wf.sight, .{ .color = m.Color.hex("ffe14d") });
             d.circle(t.pos.add(lift), Vec3.up, wf.lose, .{ .color = m.Color.hex("ff5a4d") });
@@ -90,13 +90,13 @@ fn bindControls() void {
     map.bind(.debug, &.{.{ .key = .G }});
     map.bind(.mouse, &.{.{ .key = .TAB }});
     map.bind(.quit, &.{.{ .key = .ESCAPE }});
-    if (start_fp) sim.setFirstPerson(true);
-    if (!gfx.headless and ap == null and !in_editor) setMouse(true);
+    if (start_fp) sim.setFirstPerson(.{ .on = true });
+    if (!gfx.headless and ap == null and !in_editor) setMouse(.{ .on = true });
 }
 
-fn setMouse(on: bool) void {
-    mouse_captured = on;
-    e.input.lockMouse(on);
+fn setMouse(o: struct { on: bool }) void {
+    mouse_captured = o.on;
+    e.input.lockMouse(o.on);
 }
 
 fn shutdownGame() void {
@@ -129,8 +129,8 @@ fn tickGame(dt: f32) void {
     if (in_editor and !sim.playable()) return;
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
-    if (map.justPressed(.cam)) sim.setFirstPerson(!sim.firstPerson());
-    if (map.justPressed(.mouse) and !gfx.headless) setMouse(!mouse_captured);
+    if (map.justPressed(.cam)) sim.setFirstPerson(.{ .on = !sim.firstPerson() });
+    if (map.justPressed(.mouse) and !gfx.headless) setMouse(.{ .on = !mouse_captured });
     if (map.justPressed(.debug)) {
         const n = @typeInfo(render3d.render.Debug).@"enum".field_names.len;
         render3d.settings.debug = @fromBackingInt(@intCast((@backingInt(render3d.settings.debug) + 1) % n));

@@ -182,20 +182,20 @@ pub const Check = struct {
             .empty => {
                 if (self.pk == 3) gfx.requestScreenshot(empty_png);
                 if (self.pk == 8) {
-                    enable(world, "probe", true);
-                    setStage(false);
+                    enable(.{ .world = world, .name = "probe", .on = true });
+                    setStage(.{ .on = false });
                 }
                 if (self.pk == 40) gfx.requestScreenshot(stage_off_png);
                 if (self.pk == 44) {
-                    enable(world, "probe", false);
-                    hide(world, "probe", true);
-                    setStage(true);
+                    enable(.{ .world = world, .name = "probe" });
+                    hide(.{ .world = world, .name = "probe", .on = true });
+                    setStage(.{ .on = true });
                     self.go(.stage_off);
                 }
             },
             .stage_off => {
                 if (self.pk == 20) {
-                    hide(world, "probe", false);
+                    hide(.{ .world = world, .name = "probe", .on = false });
                     startEmitter(world, "probe");
                     self.go(.probe);
                 }
@@ -209,8 +209,8 @@ pub const Check = struct {
                     gfx.requestScreenshot(probe_png);
                 }
                 if (self.probe_n != 0 and self.pk > 8 + probe_steps) {
-                    enable(world, "probe", false);
-                    hide(world, "probe", true);
+                    enable(.{ .world = world, .name = "probe" });
+                    hide(.{ .world = world, .name = "probe", .on = true });
                     startEmitter(world, "cloud");
                     self.go(.cloud_gpu);
                 }
@@ -234,7 +234,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(floor_off_png);
                 }
                 if (self.floor_n != 0 and self.pk > 10 + floor_steps) {
-                    setCollider(world, true);
+                    setCollider(.{ .world = world, .on = true });
                     startEmitter(world, "dropper");
                     startEmitter(world, "hider");
                     self.floor_n = 0;
@@ -250,10 +250,10 @@ pub const Check = struct {
                 }
                 if (self.floor_n != 0 and self.pk > 10 + floor_steps) {
                     for ([_][]const u8{ "dropper", "hider" }) |n| {
-                        enable(world, n, false);
-                        hide(world, n, true);
+                        enable(.{ .world = world, .name = n });
+                        hide(.{ .world = world, .name = n, .on = true });
                     }
-                    setCollider(world, false);
+                    setCollider(.{ .world = world, .on = false });
                     startEmitter(world, "world dot");
                     startEmitter(world, "local dot");
                     self.go(.local_a);
@@ -272,8 +272,8 @@ pub const Check = struct {
                 if (self.pk == 16) gfx.requestScreenshot(local_b_png);
                 if (self.pk == 22) {
                     for ([_][]const u8{ "world dot", "local dot" }) |n| {
-                        enable(world, n, false);
-                        hide(world, n, true);
+                        enable(.{ .world = world, .name = n });
+                        hide(.{ .world = world, .name = n, .on = true });
                     }
                     startEmitter(world, "soft");
                     self.go(.soft_on);
@@ -301,15 +301,15 @@ pub const Check = struct {
                     gfx.requestScreenshot(soft_off_png);
                 }
                 if (self.soft_n != 0 and self.pk > 20) {
-                    enable(world, "soft", false);
-                    hide(world, "soft", true);
+                    enable(.{ .world = world, .name = "soft" });
+                    hide(.{ .world = world, .name = "soft", .on = true });
                     self.go(.series_start);
                 }
             },
             .series_start => {
                 const s = self.sr(0);
                 if (self.pk == 1) {
-                    hide(world, "fountain", false);
+                    hide(.{ .world = world, .name = "fountain", .on = false });
                     startEmitter(world, "fountain");
                 }
                 self.sample(s);
@@ -329,7 +329,7 @@ pub const Check = struct {
             .series_move => {
                 const s = self.sr(2);
                 place(world, "fountain", Vec3.v(move_per_frame * @as(f32, @floatFromInt(self.pk)), 0, 0));
-                if (self.pop) hide(world, "fountain", self.pk == 20);
+                if (self.pop) hide(.{ .world = world, .name = "fountain", .on = self.pk == 20 });
                 self.sample(s);
                 if (done(s)) {
                     self.moved = self.pk;
@@ -349,8 +349,8 @@ pub const Check = struct {
             },
             .series_stop => {
                 const s = self.sr(3);
-                if (self.pk == 1) enable(world, "fountain", false);
-                if (self.pop) hide(world, "fountain", self.pk == 20);
+                if (self.pk == 1) enable(.{ .world = world, .name = "fountain" });
+                if (self.pop) hide(.{ .world = world, .name = "fountain", .on = self.pk == 20 });
                 self.sample(s);
                 if (done(s)) {
                     self.go(.drain);
@@ -394,7 +394,7 @@ pub const Check = struct {
                 if (self.pk > 100) self.vel_draws[self.aa] = @max(self.vel_draws[self.aa], particles.velocity_draws);
                 if (self.pk < 100) return null;
                 if (self.pk == 100) {
-                    hide(world, "mover", false);
+                    hide(.{ .world = world, .name = "mover", .on = false });
                     startEmitter(world, "mover");
                     return null;
                 }
@@ -412,8 +412,8 @@ pub const Check = struct {
                     gfx.requestScreenshot(ghost_pngs[self.aa][1]);
                 }
                 if (self.ghost_n == 2 and info.steps > ghost_b_steps + 6) {
-                    enable(world, "mover", false);
-                    hide(world, "mover", true);
+                    enable(.{ .world = world, .name = "mover" });
+                    hide(.{ .world = world, .name = "mover", .on = true });
                     self.ghost_n = 3;
                     self.ghost_pk = self.pk;
                 }
@@ -429,8 +429,8 @@ pub const Check = struct {
                     gfx.requestScreenshot(ghost_pngs[self.aa][3]);
                 }
                 if (self.ghost_n == 5 and self.pk == self.ghost_c_pk + 8) {
-                    enable(world, "noise", false);
-                    hide(world, "noise", true);
+                    enable(.{ .world = world, .name = "noise" });
+                    hide(.{ .world = world, .name = "noise", .on = true });
                     if (self.aa == 2) {
                         self.go(.evaluate);
                     } else {
@@ -445,8 +445,8 @@ pub const Check = struct {
     }
 
     fn afterCloud(self: *Check, world: *ecs.World) void {
-        hide(world, "cloud", true);
-        enable(world, "cloud", false);
+        hide(.{ .world = world, .name = "cloud", .on = true });
+        enable(.{ .world = world, .name = "cloud" });
         startEmitter(world, "dropper");
         startEmitter(world, "hider");
         self.go(.floor_off);
@@ -830,15 +830,15 @@ fn entity(world: *ecs.World, name: []const u8) ?e.ecs.Entity {
     return common.byName(world, name);
 }
 
-fn enable(world: *ecs.World, name: []const u8, on: bool) void {
-    const ent = entity(world, name) orelse return;
-    if (world.get(render3d.GpuParticles3D, ent)) |p| p.emitting = on;
-    if (world.get(render3d.ParticleCollider, ent)) |c| c.enabled = on;
+fn enable(o: struct { world: *ecs.World, name: []const u8, on: bool = false }) void {
+    const ent = entity(o.world, o.name) orelse return;
+    if (o.world.get(render3d.GpuParticles3D, ent)) |p| p.emitting = o.on;
+    if (o.world.get(render3d.ParticleCollider, ent)) |c| c.enabled = o.on;
 }
 
-fn hide(world: *ecs.World, name: []const u8, on: bool) void {
-    const ent = entity(world, name) orelse return;
-    if (world.get(render3d.GpuParticles3D, ent)) |p| p.visible = !on;
+fn hide(o: struct { world: *ecs.World, name: []const u8, on: bool }) void {
+    const ent = entity(o.world, o.name) orelse return;
+    if (o.world.get(render3d.GpuParticles3D, ent)) |p| p.visible = !o.on;
 }
 
 /// Starts the emitter from nothing, visible.
@@ -851,12 +851,12 @@ fn startEmitter(world: *ecs.World, name: []const u8) void {
     }
 }
 
-fn setCollider(world: *ecs.World, on: bool) void {
-    enable(world, "floor", on);
+fn setCollider(o: struct { world: *ecs.World, on: bool }) void {
+    enable(.{ .world = o.world, .name = "floor", .on = o.on });
 }
 
-fn setStage(on: bool) void {
-    _ = gfx.setStage(.particles, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setStage(o: struct { on: bool }) void {
+    _ = gfx.setStage(.{ .s = .particles, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

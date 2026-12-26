@@ -472,8 +472,8 @@ test "rendergraph: a pass draws with a material, its parameters change live and 
     try std.testing.expectEqual(@as(f32, 0.25), h.findMaterial("m.material").?.get("grain").?[0]);
 
     // Pass switches and constants go into the graph text, and the text reads back to itself.
-    try std.testing.expect(h.setEnabled(1, false));
-    try std.testing.expect(!h.setEnabled(h.parsed.graph.passes.len - 1, false));
+    try std.testing.expect(h.setEnabled(.{ .pass = 1, .on = false }));
+    try std.testing.expect(!h.setEnabled(.{ .pass = h.parsed.graph.passes.len - 1, .on = false }));
     try std.testing.expect(h.setConstant(6, "bright_pass", &.{0}));
     const t1 = try h.graphText(gpa);
     defer gpa.free(t1);
@@ -674,7 +674,7 @@ fn build3d(source: [:0]const u8, diag: *schema.Diag) !Built {
 }
 
 fn build3dWith(source: [:0]const u8, diag: *schema.Diag, opt: plan_mod.Options) !Built {
-    var parsed = try schema.parseFor(gpa, "scene.zon", source, true, diag);
+    var parsed = try schema.parseFor(.{ .gpa = gpa, .file = "scene.zon", .source = source, .with3d = true, .diag = diag });
     errdefer parsed.deinit();
     var reg = fx.Registry.withBuiltins();
     try reg.add(.{ .name = "mesh", .kind = .mesh_static, .blocks = &.{} });
@@ -1030,9 +1030,9 @@ test "rendergraph: the panel changes samples and bypasses FXAA, and a bad count 
 
     // FXAA is a present pass that can be switched off; a pass whose effect cannot be bypassed cannot.
     try std.testing.expect(h.canBypass(h.parsed.graph.passes[1]));
-    try std.testing.expect(h.setEnabled(1, false));
+    try std.testing.expect(h.setEnabled(.{ .pass = 1, .on = false }));
     try std.testing.expect(!h.isEnabled(1));
-    try std.testing.expect(h.setEnabled(1, true));
+    try std.testing.expect(h.setEnabled(.{ .pass = 1, .on = true }));
     try std.testing.expect(!h.canBypass(.{ .name = "x", .kind = .{ .present = .{ .effect = "post" } } }));
 }
 

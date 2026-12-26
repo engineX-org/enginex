@@ -122,12 +122,12 @@ fn spawnHero(sim: *world_mod.Sim) ecs.Entity {
     });
 }
 
-fn start(gpa: std.mem.Allocator, workers: ?u32, text: ?[:0]const u8, use_upper: bool) !*Run {
-    const sim = try world_mod.Sim.create(gpa, .{ .workers = workers, .scene_text = text });
-    errdefer sim.destroy(gpa);
+fn start(o: struct { gpa: std.mem.Allocator, workers: ?u32, text: ?[:0]const u8, use_upper: bool = true }) !*Run {
+    const sim = try world_mod.Sim.create(o.gpa, .{ .workers = o.workers, .scene_text = o.text });
+    errdefer sim.destroy(o.gpa);
     render3d.anim_lod.of(sim.world).* = render3d.anim_lod.off;
-    const r = try gpa.create(Run);
-    r.* = .{ .sim = sim, .ent = if (text == null) spawnHero(sim) else common.byName(sim.world, entity_name) orelse return error.NoHero, .h = undefined, .use_upper = use_upper };
+    const r = try o.gpa.create(Run);
+    r.* = .{ .sim = sim, .ent = if (o.text == null) spawnHero(sim) else common.byName(sim.world, entity_name) orelse return error.NoHero, .h = undefined, .use_upper = o.use_upper };
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);
     r.h = .{ .speed = c.param("speed").?, .jump = c.param("jump").?, .upper = c.param("upper").? };
     return r;
@@ -163,7 +163,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     var f: Failure = .{};
     const script: Script = .{};
 
-    var a = try start(gpa, 0, null, true);
+    var a = try start(.{ .gpa = gpa, .workers = 0, .text = null });
     defer finish(gpa, a);
     const c = a.compiled();
     const idle = 1;
@@ -252,7 +252,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     }
     f.check(a.swing_n == 2 and a.swings[0] == want_swings[0] and a.swings[1] == want_swings[1], "the swing event came {d} times, on ticks {d} and {d}; wanted two, on {d} and {d}", .{ a.swing_n, a.swings[0], a.swings[1], want_swings[0], want_swings[1] });
 
-    var b = try start(gpa, 0, null, false);
+    var b = try start(.{ .gpa = gpa, .workers = 0, .text = null, .use_upper = false });
     defer finish(gpa, b);
     for (0..280) |_| b.step(script);
     b.capture();
@@ -273,7 +273,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
         f.check(upper_differs >= 2, "only {d} of three upper-body joints moved under the layer", .{upper_differs});
     }
 
-    var other = try start(gpa, null, null, true);
+    var other = try start(.{ .gpa = gpa, .workers = null, .text = null });
     defer finish(gpa, other);
     for (0..total_ticks) |_| other.step(script);
     f.check(std.mem.eql(u64, &a.hashes, &other.hashes), "the graph state hashes of 0 workers and all workers differ", .{});
@@ -283,7 +283,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     other.capture();
     f.check(std.mem.eql(u8, std.mem.sliceAsBytes(a.palette[0..a.palette_n]), std.mem.sliceAsBytes(other.palette[0..other.palette_n])), "the palettes of 0 workers and all workers differ", .{});
 
-    var first = try start(gpa, 0, null, true);
+    var first = try start(.{ .gpa = gpa, .workers = 0, .text = null });
     defer finish(gpa, first);
     for (0..225) |_| first.step(script);
     var out: std.Io.Writer.Allocating = .init(gpa);
@@ -292,7 +292,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     try scene.save(first.sim.world, first.sim.prefabs, &out.writer, .{ .diag = &diag });
     const saved = try scene.dupeZ(gpa, out.written());
     defer gpa.free(saved);
-    var resumed = try start(gpa, 0, saved, true);
+    var resumed = try start(.{ .gpa = gpa, .workers = 0, .text = saved });
     defer finish(gpa, resumed);
     resumed.tick = 225;
     for (225..total_ticks) |_| resumed.step(script);

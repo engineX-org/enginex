@@ -1221,19 +1221,24 @@ pub fn tan32(x: f32) f32 {
             }
             return x;
         }
+        // zlinter-disable-next-line no_literal_args - the kernel keeps the musl and FreeBSD signature so it can be compared with them
         return kTandf(x, false);
     }
     if (ix <= 0x407b53d1) { // |x| ~<= 5*pi/4
         if (ix <= 0x4016cbe3) { // |x| ~<= 3pi/4
+            // zlinter-disable-next-line no_literal_args - the kernel keeps the musl and FreeBSD signature so it can be compared with them
             return kTandf((if (sign) x + t1pio2 else x - t1pio2), true);
         } else {
+            // zlinter-disable-next-line no_literal_args - the kernel keeps the musl and FreeBSD signature so it can be compared with them
             return kTandf((if (sign) x + t2pio2 else x - t2pio2), false);
         }
     }
     if (ix <= 0x40e231d5) { // |x| ~<= 9*pi/4
         if (ix <= 0x40afeddf) { // |x| ~<= 7*pi/4
+            // zlinter-disable-next-line no_literal_args - the kernel keeps the musl and FreeBSD signature so it can be compared with them
             return kTandf((if (sign) x + t3pio2 else x - t3pio2), true);
         } else {
+            // zlinter-disable-next-line no_literal_args - the kernel keeps the musl and FreeBSD signature so it can be compared with them
             return kTandf((if (sign) x + t4pio2 else x - t4pio2), false);
         }
     }
@@ -1265,6 +1270,7 @@ pub fn tan64(x: f64) f64 {
             }
             return x;
         }
+        // zlinter-disable-next-line no_literal_args - the kernel keeps the musl and FreeBSD signature so it can be compared with them
         return kTan(x, 0.0, false);
     }
 

@@ -363,30 +363,30 @@ pub const Edit = struct {
         try tx.commit("Remove mask");
     }
 
-    pub fn setMaskJoint(e: Edit, index: usize, joint: []const u8, on: bool) Error!void {
+    pub fn setMaskJoint(e: Edit, o: struct { index: usize, joint: []const u8, on: bool }) Error!void {
         var tx = try e.begin();
         errdefer tx.abort();
-        if (index >= tx.g.masks.len) return error.NoSuchItem;
+        if (o.index >= tx.g.masks.len) return error.NoSuchItem;
         const ms = try copied(tx.a, graph.Mask, tx.g.masks);
         var at: ?usize = null;
-        for (ms[index].joints, 0..) |j, i| if (std.mem.eql(u8, j, joint)) {
+        for (ms[o.index].joints, 0..) |j, i| if (std.mem.eql(u8, j, o.joint)) {
             at = i;
         };
-        if (on and at == null) {
-            ms[index].joints = try appended(tx.a, []const u8, ms[index].joints, try dupeStr(tx.a, joint));
-        } else if (!on and at != null) {
-            ms[index].joints = try without(tx.a, []const u8, ms[index].joints, at.?);
+        if (o.on and at == null) {
+            ms[o.index].joints = try appended(tx.a, []const u8, ms[o.index].joints, try dupeStr(tx.a, o.joint));
+        } else if (!o.on and at != null) {
+            ms[o.index].joints = try without(tx.a, []const u8, ms[o.index].joints, at.?);
         }
         tx.g.masks = ms;
         try tx.commit("Edit mask");
     }
 
-    pub fn setMaskChildren(e: Edit, index: usize, with_children: bool) Error!void {
+    pub fn setMaskChildren(e: Edit, o: struct { index: usize, with_children: bool }) Error!void {
         var tx = try e.begin();
         errdefer tx.abort();
-        if (index >= tx.g.masks.len) return error.NoSuchItem;
+        if (o.index >= tx.g.masks.len) return error.NoSuchItem;
         const ms = try copied(tx.a, graph.Mask, tx.g.masks);
-        ms[index].children = with_children;
+        ms[o.index].children = o.with_children;
         tx.g.masks = ms;
         try tx.commit("Edit mask");
     }
@@ -747,14 +747,14 @@ pub const Edit = struct {
     }
 
     /// Moves a layer one place towards the base (`up`) or away from it.
-    pub fn moveLayer(e: Edit, id: u32, up: bool) Error!void {
+    pub fn moveLayer(e: Edit, o: struct { id: u32, up: bool }) Error!void {
         var tx = try e.begin();
         errdefer tx.abort();
         const on = try tx.node(tx.g.output);
         if (on.kind != .output) return error.NoSuchNode;
         const ls = try copied(tx.a, u32, on.kind.output.layers);
-        const at = std.mem.findScalar(u32, ls, id) orelse return error.NoSuchNode;
-        const other = if (up) (if (at == 0) return error.NotAllowed else at - 1) else (if (at + 1 >= ls.len) return error.NotAllowed else at + 1);
+        const at = std.mem.findScalar(u32, ls, o.id) orelse return error.NoSuchNode;
+        const other = if (o.up) (if (at == 0) return error.NotAllowed else at - 1) else (if (at + 1 >= ls.len) return error.NotAllowed else at + 1);
         std.mem.swap(u32, &ls[at], &ls[other]);
         on.kind.output.layers = ls;
         try tx.commit("Move layer");

@@ -395,21 +395,21 @@ const Harness = struct {
         h.frame();
     }
 
-    fn button(h: *Harness, b: c_int, down: bool) void {
-        c.ImGuiIO_AddMouseButtonEvent(ig.io(), b, down);
+    fn button(h: *Harness, o: struct { b: c_int, down: bool }) void {
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), o.b, o.down);
         h.frame();
         h.frame();
     }
 
-    fn key(h: *Harness, k: c.ImGuiKey, down: bool) void {
-        c.ImGuiIO_AddKeyEvent(ig.io(), k, down);
+    fn key(h: *Harness, o: struct { k: c.ImGuiKey, down: bool }) void {
+        c.ImGuiIO_AddKeyEvent(ig.io(), o.k, o.down);
         h.frame();
     }
 
     fn click(h: *Harness, p: ImVec2) void {
         h.mouseTo(p);
-        h.button(0, true);
-        h.button(0, false);
+        h.button(.{ .b = 0, .down = true });
+        h.button(.{ .b = 0, .down = false });
     }
 
     /// Moves the pointer along a straight line, a frame per step.
@@ -569,10 +569,10 @@ fn dragAxis(h: *Harness, sid: u32, axis: Vec3, px: f32) !void {
     const o = h.screen(origin_w);
     const dir = norm2(o, h.screen(origin_w.add(axis)));
     const grab = h.handleAt(o, dir) orelse return error.NoGizmoHandle;
-    h.button(0, true);
+    h.button(.{ .b = 0, .down = true });
     try std.testing.expect(gizmo.isUsing());
     h.dragTo(grab, .{ .x = grab.x + dir.x * px, .y = grab.y + dir.y * px }, 8);
-    h.button(0, false);
+    h.button(.{ .b = 0, .down = false });
     try std.testing.expect(!gizmo.isUsing());
 }
 
@@ -658,8 +658,8 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
         }
     }
     const g = grab orelse return error.NoGizmoHandle;
-    h.key(c.ImGuiMod_Super, true);
-    h.button(0, true);
+    h.key(.{ .k = c.ImGuiMod_Super, .down = true });
+    h.button(.{ .b = 0, .down = true });
     // A quarter turn of the pointer around the origin.
     const rad = @sqrt((g.x - o.x) * (g.x - o.x) + (g.y - o.y) * (g.y - o.y));
     const a0 = std.math.atan2(g.y - o.y, g.x - o.x);
@@ -670,8 +670,8 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
         h.frame();
         h.frame();
     }
-    h.button(0, false);
-    h.key(c.ImGuiMod_Super, false);
+    h.button(.{ .b = 0, .down = false });
+    h.key(.{ .k = c.ImGuiMod_Super, .down = false });
     const rot = h.local(a).rot;
     // The angle of the turn: 2 acos(w), in degrees, a multiple of the snap step.
     const deg = std.math.radiansToDegrees(2 * std.math.acos(std.math.clamp(@abs(rot.w), 0, 1)));
@@ -704,9 +704,9 @@ test "editor: a gizmo drag is refused while the game runs or the document is rea
     var off: f32 = 20;
     while (off < 70) : (off += 5) {
         h.mouseTo(.{ .x = o.x + dir.x * off, .y = o.y + dir.y * off });
-        h.button(0, true);
+        h.button(.{ .b = 0, .down = true });
         h.dragTo(.{ .x = o.x + dir.x * off, .y = o.y + dir.y * off }, .{ .x = o.x + dir.x * (off + 40), .y = o.y + dir.y * (off + 40) }, 4);
-        h.button(0, false);
+        h.button(.{ .b = 0, .down = false });
     }
     try expectVec(before.pos, h.local(a).pos, 0);
     try std.testing.expectEqual(steps, h.ed.doc.undo_stack.items.len);
@@ -762,10 +762,10 @@ test "editor: right mouse flies the camera, Alt and left orbits, the wheel dolli
     const eye0 = h.ed.cam3.eye;
     const fwd0 = h.ed.cam3.forward();
     const yaw0 = h.ed.cam3.yaw;
-    h.button(1, true);
-    h.key(c.ImGuiKey_W, true);
+    h.button(.{ .b = 1, .down = true });
+    h.key(.{ .k = c.ImGuiKey_W, .down = true });
     for (0..30) |_| h.frame();
-    h.key(c.ImGuiKey_W, false);
+    h.key(.{ .k = c.ImGuiKey_W, .down = false });
     try std.testing.expect(h.ed.flying);
     const moved = h.ed.cam3.eye.sub(eye0);
     try std.testing.expect(moved.dot(fwd0) > 1.0);
@@ -779,17 +779,17 @@ test "editor: right mouse flies the camera, Alt and left orbits, the wheel dolli
     h.frame();
     h.frame();
     try std.testing.expect(h.ed.cam3.speed > speed0);
-    h.button(1, false);
+    h.button(.{ .b = 1, .down = false });
     try std.testing.expect(!h.ed.flying);
 
     // Alt and left drag orbit: the pivot stays.
     const pivot0 = h.ed.cam3.pivot();
     h.mouseTo(empty);
-    h.key(c.ImGuiMod_Alt, true);
-    h.button(0, true);
+    h.key(.{ .k = c.ImGuiMod_Alt, .down = true });
+    h.button(.{ .b = 0, .down = true });
     h.dragTo(empty, .{ .x = empty.x + 80, .y = empty.y + 20 }, 6);
-    h.button(0, false);
-    h.key(c.ImGuiMod_Alt, false);
+    h.button(.{ .b = 0, .down = false });
+    h.key(.{ .k = c.ImGuiMod_Alt, .down = false });
     try expectVec(pivot0, h.ed.cam3.pivot(), 1e-3);
     try std.testing.expect(h.ed.cam3.eye.sub(eye0).length() > 0.5);
     // Nothing was selected or moved by the camera drags.
@@ -805,9 +805,9 @@ test "editor: right mouse flies the camera, Alt and left orbits, the wheel dolli
     // A middle drag pans: the view direction stays and the eye slides.
     const f1 = h.ed.cam3.forward();
     const e1 = h.ed.cam3.eye;
-    h.button(2, true);
+    h.button(.{ .b = 2, .down = true });
     h.dragTo(empty, .{ .x = empty.x + 60, .y = empty.y }, 5);
-    h.button(2, false);
+    h.button(.{ .b = 2, .down = false });
     try expectVec(f1, h.ed.cam3.forward(), 1e-5);
     try std.testing.expect(h.ed.cam3.eye.sub(e1).length() > 0.05);
     try std.testing.expect(!h.ed.doc.dirty);
@@ -883,31 +883,31 @@ test "editor: the Scene view draws a module's debug shapes for the edited world,
     debug.frameDone();
     h.frame();
     var f = debug.collect();
-    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, false).len);
-    try std.testing.expectEqual(@as(usize, 0), f.of(.d2, false).len);
-    try std.testing.expectEqual(@as(usize, 12), f.of(.d3, true).len);
-    try std.testing.expectEqual(@as(usize, 1), f.of(.d2, true).len);
-    try std.testing.expectEqual([3]f32{ -1, -1, -1 }, f.of(.d3, true)[0].a);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = false }).len);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = false }).len);
+    try std.testing.expectEqual(@as(usize, 12), f.of(.{ .dim = .d3, .scene_view = true }).len);
+    try std.testing.expectEqual(@as(usize, 1), f.of(.{ .dim = .d2, .scene_view = true }).len);
+    try std.testing.expectEqual([3]f32{ -1, -1, -1 }, f.of(.{ .dim = .d3, .scene_view = true })[0].a);
     debug.frameDone();
 
     var t = h.local(h.sid("box a"));
     t.pos = Vec3.v(4, 0, 0);
-    try h.ed.doc.setTransform3D(h.sid("box a"), t, false, "move");
+    try h.ed.doc.setTransform3D(.{ .sid = h.sid("box a"), .t = t, .label = "move" });
     h.frame();
     h.frame();
     debug.frameDone();
     h.frame();
     f = debug.collect();
-    try std.testing.expectEqual(@as(usize, 12), f.of(.d3, true).len);
-    try std.testing.expectEqual([3]f32{ 3, -1, -1 }, f.of(.d3, true)[0].a);
+    try std.testing.expectEqual(@as(usize, 12), f.of(.{ .dim = .d3, .scene_view = true }).len);
+    try std.testing.expectEqual([3]f32{ 3, -1, -1 }, f.of(.{ .dim = .d3, .scene_view = true })[0].a);
     debug.frameDone();
 
     debug.enabled = false;
     defer debug.enabled = true;
     h.frame();
     f = debug.collect();
-    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, true).len);
-    try std.testing.expectEqual(@as(usize, 0), f.of(.d2, true).len);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = true }).len);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = true }).len);
 }
 
 test "editor: a 2D scene keeps the 2D Scene view" {
@@ -988,8 +988,8 @@ test "editor: Open scene in a row menu opens the tab after the tree is drawn, wi
     const mp = ig.io().*.MousePos;
     h.mouseTo(ig.v2(mp.x + 30, mp.y + 16));
     h.dragTo(ig.v2(mp.x + 30, mp.y + 16), ig.v2(mp.x + 330, mp.y + 16), 20);
-    h.button(0, true);
-    h.button(0, false);
+    h.button(.{ .b = 0, .down = true });
+    h.button(.{ .b = 0, .down = false });
     h.settle();
 
     try std.testing.expectEqualStrings("prefabs/lamp.scene", h.ed.doc.activePath());
@@ -1052,7 +1052,7 @@ test "editor: a 3D file instanced by a scene shows that scene dimmed around it, 
     try std.testing.expect(on.scene_camera > 0);
 
     // The Game view's frame is the same with the switch on and off.
-    h.ed.doc.setContextOn(false);
+    h.ed.doc.setContextOn(.{ .on = false });
     h.settle();
     try std.testing.expect(h.ed.doc.context == null);
     const off = buildViews(h);
@@ -1060,7 +1060,7 @@ test "editor: a 3D file instanced by a scene shows that scene dimmed around it, 
     try std.testing.expectEqual(on.game_camera, off.game_camera);
     try std.testing.expectEqual(on.scene_camera, off.scene_camera);
     try std.testing.expectEqual(@as(usize, 0), off.game_context);
-    h.ed.doc.setContextOn(true);
+    h.ed.doc.setContextOn(.{ .on = true });
     h.settle();
     try std.testing.expect(buildViews(h).scene_context > 0);
 
@@ -1286,21 +1286,21 @@ fn registryIndex(h: *Harness, name: []const u8) !usize {
 
 /// Drags the row of `from` onto the row of `to` in the Hierarchy, as the pointer would.
 fn dragRow(h: *Harness, from: u32, to: u32) !void {
-    return dragRowWith(h, from, to, false);
+    return dragRowWith(.{ .h = h, .from = from, .to = to, .alt = false });
 }
 
 /// `alt` is held when the pointer is let go over the target, which keeps the local transform.
-fn dragRowWith(h: *Harness, from: u32, to: u32, alt: bool) !void {
-    h.settle();
-    const a = panels.ui.rowOf(from) orelse return error.NoRow;
-    const b = panels.ui.rowOf(to) orelse return error.NoRow;
-    h.mouseTo(a);
-    h.button(0, true);
-    h.dragTo(a, b, 8);
-    if (alt) h.key(c.ImGuiMod_Alt, true);
-    h.button(0, false);
-    if (alt) h.key(c.ImGuiMod_Alt, false);
-    h.settle();
+fn dragRowWith(o: struct { h: *Harness, from: u32, to: u32, alt: bool }) !void {
+    o.h.settle();
+    const a = panels.ui.rowOf(o.from) orelse return error.NoRow;
+    const b = panels.ui.rowOf(o.to) orelse return error.NoRow;
+    o.h.mouseTo(a);
+    o.h.button(.{ .b = 0, .down = true });
+    o.h.dragTo(a, b, 8);
+    if (o.alt) o.h.key(.{ .k = c.ImGuiMod_Alt, .down = true });
+    o.h.button(.{ .b = 0, .down = false });
+    if (o.alt) o.h.key(.{ .k = c.ImGuiMod_Alt, .down = false });
+    o.h.settle();
 }
 
 const shrine_scene =
@@ -1367,7 +1367,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     h.click(inspector.ui.add_option[point_light]);
     try std.testing.expect(h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(light).?));
     try h.ed.doc.rename(light, "ankara light");
-    try h.ed.doc.setTransform3D(light, .{ .pos = Vec3.v(0, 2, 0) }, false, "Move");
+    try h.ed.doc.setTransform3D(.{ .sid = light, .t = .{ .pos = Vec3.v(0, 2, 0) }, .label = "Move" });
     try std.testing.expect(h.ed.doc.dirty);
 
     try h.ed.doc.save();
@@ -1596,7 +1596,7 @@ test "editor: dragging a 3D entity onto another reparents it keeping its world p
     try std.testing.expectEqualStrings(before, undone);
 
     // Keep local (Alt): the numbers stay, the cube moves with its new parent.
-    try dragRowWith(h, h.sid("box a"), h.sid("pivot"), true);
+    try dragRowWith(.{ .h = h, .from = h.sid("box a"), .to = h.sid("pivot"), .alt = true });
     const a2 = h.sid("box a");
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(a2).?).?.eql(h.ed.doc.entity(h.sid("pivot")).?));
     try expectVec(Vec3.v(0, 0, 0), h.local(a2).pos, 1e-6);
@@ -1892,7 +1892,7 @@ fn navFrame(h: *Harness) [2]usize {
     debug.frameDone();
     h.frame();
     const f = debug.collect();
-    return .{ f.of(.d3, true).len, f.of(.d3, false).len };
+    return .{ f.of(.{ .dim = .d3, .scene_view = true }).len, f.of(.{ .dim = .d3, .scene_view = false }).len };
 }
 
 test "editor: Bake navigation writes the mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall marks it stale" {
@@ -1969,7 +1969,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expectEqual([2]usize{ path.len - 1 + 3 + 32, 0 }, navFrame(h));
     debug.frameDone();
     h.frame();
-    const first = debug.collect().of(.d3, true)[0];
+    const first = debug.collect().of(.{ .dim = .d3, .scene_view = true })[0];
     try expectVec(Vec3.v(-6, nav3d.draw.lift * 2, 0), Vec3.v(first.a[0], first.a[1], first.a[2]), 1e-5);
     try std.testing.expectEqual(@as(u8, 1), first.scene_only);
     doc.select(5);
@@ -1981,12 +1981,12 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
 
     var t = h.local(5);
     t.pos = Vec3.v(3, 3, 3);
-    try doc.setTransform3D(5, t, false, "move");
+    try doc.setTransform3D(.{ .sid = 5, .t = t, .label = "move" });
     try doc.rename(2, "north wall");
     try expectHas(navNotes(h, &nb, &bad), "up to date");
     t = h.local(2);
     t.pos = Vec3.v(0, 1, 1.5);
-    try doc.setTransform3D(2, t, false, "move");
+    try doc.setTransform3D(.{ .sid = 2, .t = t, .label = "move" });
     try doc.closeEdit();
     try expectHas(navNotes(h, &nb, &bad), "stale");
     try std.testing.expectEqual(@as(usize, 1), bad);
@@ -2081,7 +2081,7 @@ test "editor: the stale note hashes the level once per change of the scene, not 
 
     var t = h.local(2);
     t.pos = Vec3.v(0, 1, 1.5);
-    try doc.setTransform3D(2, t, false, "move");
+    try doc.setTransform3D(.{ .sid = 2, .t = t, .label = "move" });
     for (0..30) |_| h.frame();
     try std.testing.expectEqual(runs + 1, nav3d.sourceHashRuns(doc.world()));
     try expectHas(navNotes(h, &nb, &bad), "stale");
@@ -2116,7 +2116,7 @@ fn sceneLines(h: *Harness) []const debug.Line {
     debug.frameDone();
     h.frame();
     const f = debug.collect();
-    return f.of(.d3, true)[f.of(.d3, false).len..];
+    return f.of(.{ .dim = .d3, .scene_view = true })[f.of(.{ .dim = .d3, .scene_view = false }).len..];
 }
 
 const Listed = struct {
@@ -2216,15 +2216,15 @@ test "editor: the selected entity's steering agent shows its radius, range and b
     debug.frameDone();
     h.frame();
     var f = debug.collect();
-    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, false).len);
-    const others = f.of(.d3, true).len;
+    try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = false }).len);
+    const others = f.of(.{ .dim = .d3, .scene_view = true }).len;
 
     h.ed.doc.select(h.sid("box a"));
     debug.frameDone();
     h.frame();
     f = debug.collect();
-    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, false).len);
-    const shown = f.of(.d3, true);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = false }).len);
+    const shown = f.of(.{ .dim = .d3, .scene_view = true });
     try std.testing.expectEqual(others + 2 * circle + 2 * arrow, shown.len);
     var colors: [8][4]u8 = undefined;
     var distinct: usize = 0;
@@ -2242,7 +2242,7 @@ test "editor: the selected entity's steering agent shows its radius, range and b
     h.ed.doc.select(h.sid("lamp"));
     debug.frameDone();
     h.frame();
-    try std.testing.expectEqual(others, debug.collect().of(.d3, true).len);
+    try std.testing.expectEqual(others, debug.collect().of(.{ .dim = .d3, .scene_view = true }).len);
 }
 
 const library_scene =
@@ -2559,7 +2559,7 @@ test "editor: a rotation typed in the Inspector keeps its numbers, also at pitch
 
     var t = h.local(a);
     t.rot = m3.Quat.fromEuler(rad(@as(f32, 90)), rad(@as(f32, 30)), 0);
-    try h.ed.doc.setTransform3D(a, t, false, "Rotate");
+    try h.ed.doc.setTransform3D(.{ .sid = a, .t = t, .label = "Rotate" });
     const shown = try h.ed.doc.getField(Vec3, a, "Transform3D", "rot_deg");
     try expectVec(Vec3.v(90, 0, -30), shown, 0.01);
     try std.testing.expect(m3.Quat.fromEuler(rad(shown.x), rad(shown.y), rad(shown.z)).approx(t.rot, 1e-4) or

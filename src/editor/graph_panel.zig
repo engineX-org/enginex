@@ -83,12 +83,12 @@ pub var ui: Ui = .{};
 /// A scripted session has ended the floating panel (`Session.hideGraphPanel`).
 pub var script_hidden = false;
 
-fn setToast(ok: bool, text: []const u8) void {
-    const n = @min(text.len, ui.toast.len - 1);
-    @memcpy(ui.toast[0..n], text[0..n]);
+fn setToast(o: struct { ok: bool = false, text: []const u8 }) void {
+    const n = @min(o.text.len, ui.toast.len - 1);
+    @memcpy(ui.toast[0..n], o.text[0..n]);
     ui.toast[n] = 0;
-    ui.toast_ok = ok;
-    ui.toast_until = c.igGetTime() + (if (ok) @as(f64, 2.5) else 8.0);
+    ui.toast_ok = o.ok;
+    ui.toast_until = c.igGetTime() + (if (o.ok) @as(f64, 2.5) else 8.0);
 }
 
 fn setStatus(comptime fmt: []const u8, args: anytype) void {
@@ -101,12 +101,12 @@ fn drainReload() void {
     while (gfx.reload_events.nextEvent(&ev)) {
         if (ev.ok) {
             console.info("shaders: {s}", .{ev.slice()});
-            setToast(true, ev.slice());
+            setToast(.{ .ok = true, .text = ev.slice() });
         } else {
             console.lines(.err, ev.slice());
             // First line of the message: it starts with file:line.
             const first = std.mem.sliceTo(ev.slice(), '\n');
-            setToast(false, first);
+            setToast(.{ .text = first });
         }
     }
 }
@@ -178,12 +178,13 @@ fn toolbar(h: *rg.host.Host) void {
             console.info("render graph: saved {s}", .{h.source.path.?});
         } else |err| {
             console.err("render graph: cannot save: {s}", .{@errorName(err)});
-            setToast(false, "cannot save the render graph (no file in this build?)");
+            setToast(.{ .text = "cannot save the render graph (no file in this build?)" });
         }
     }
     c.igSameLine();
     const pass = h.parsed.graph.passes[ui.selected];
     const mat_name = materialOf(pass);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (mat_name.len == 0) c.igBeginDisabled(true);
     if (c.igButton("Save material")) {
         if (h.saveMaterial(mat_name)) {
@@ -191,7 +192,7 @@ fn toolbar(h: *rg.host.Host) void {
             console.info("render graph: saved material {s}", .{mat_name});
         } else |err| {
             console.err("render graph: cannot save {s}: {s}", .{ mat_name, @errorName(err) });
-            setToast(false, "cannot save the material");
+            setToast(.{ .text = "cannot save the material" });
         }
     }
     if (mat_name.len == 0) c.igEndDisabled();
@@ -271,6 +272,7 @@ const Row = struct { clicked: bool = false, add: bool = false };
 fn optionRow(o: struct { list: usize, i: usize, label: [:0]const u8, selected: bool, reason: ?[]const u8, addable: bool }) Row {
     var r = Row{};
     const off = o.reason != null;
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (off) c.igBeginDisabled(true);
     const clicked = c.igSelectableEx(o.label.ptr, o.selected, c.ImGuiSelectableFlags_AllowOverlap, ig.v2(0, 0));
     if (o.i < max_options) {
@@ -297,7 +299,7 @@ fn addToGraph(h: *rg.host.Host, f: quality_api.Feature) void {
     quality_api.addToGraph(h, f) catch |err| {
         const msg = if (err == error.Refused) h.diag.message() else "out of memory";
         console.lines(.err, msg);
-        setToast(false, std.mem.sliceTo(msg, '\n'));
+        setToast(.{ .text = std.mem.sliceTo(msg, '\n') });
         return;
     };
     setStatus("added {s} to the graph", .{@tagName(f)});
@@ -306,7 +308,7 @@ fn addToGraph(h: *rg.host.Host, f: quality_api.Feature) void {
 fn qualityError(h: *rg.host.Host) void {
     const msg = h.diag.message();
     console.lines(.err, msg);
-    setToast(false, std.mem.sliceTo(msg, '\n'));
+    setToast(.{ .text = std.mem.sliceTo(msg, '\n') });
 }
 
 fn aaLabel(mode: quality_api.Antialiasing, buf: []u8) [:0]const u8 {
@@ -442,6 +444,7 @@ pub fn quality(h: *rg.host.Host) void {
 fn volumetricFogRow(h: *rg.host.Host) void {
     const reason = quality_api.stageAvailability(h, .volumetric_fog);
     var on = quality_api.stageEnabled(h, .volumetric_fog);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Volumetric fog", &on);
     ui.q_volfog = rectOf();
@@ -456,7 +459,7 @@ fn volumetricFogRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph")) addToGraph(h, .volumetric_fog);
             ui.q_volfog_add = rectOf();
         }
-    } else if (clicked) quality_api.setStage(h, .volumetric_fog, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .{ .s = .volumetric_fog, .on = on }) catch qualityError(h);
 }
 
 /// The Screen-space reflections checkbox, like the volumetric fog one: the graph's stage, greyed with the reason as
@@ -464,6 +467,7 @@ fn volumetricFogRow(h: *rg.host.Host) void {
 fn ssrRow(h: *rg.host.Host) void {
     const reason = quality_api.stageAvailability(h, .ssr);
     var on = quality_api.stageEnabled(h, .ssr);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Screen-space reflections", &on);
     ui.q_ssr = rectOf();
@@ -478,13 +482,14 @@ fn ssrRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##ssr")) addToGraph(h, .ssr);
             ui.q_ssr_add = rectOf();
         }
-    } else if (clicked) quality_api.setStage(h, .ssr, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .{ .s = .ssr, .on = on }) catch qualityError(h);
 }
 
 /// The Screen-space indirect lighting checkbox, like the reflections one.
 fn ssilRow(h: *rg.host.Host) void {
     const reason = quality_api.stageAvailability(h, .ssil);
     var on = quality_api.stageEnabled(h, .ssil);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Screen-space indirect lighting", &on);
     ui.q_ssil = rectOf();
@@ -499,13 +504,14 @@ fn ssilRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##ssil")) addToGraph(h, .ssil);
             ui.q_ssil_add = rectOf();
         }
-    } else if (clicked) quality_api.setStage(h, .ssil, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .{ .s = .ssil, .on = on }) catch qualityError(h);
 }
 
 /// The Auto exposure checkbox, like the reflections one.
 fn exposureRow(h: *rg.host.Host) void {
     const reason = quality_api.stageAvailability(h, .exposure);
     var on = quality_api.stageEnabled(h, .exposure);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Auto exposure", &on);
     ui.q_exposure = rectOf();
@@ -520,13 +526,14 @@ fn exposureRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##exposure")) addToGraph(h, .exposure);
             ui.q_exposure_add = rectOf();
         }
-    } else if (clicked) quality_api.setStage(h, .exposure, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .{ .s = .exposure, .on = on }) catch qualityError(h);
 }
 
 /// The Depth of field checkbox, like the reflections one. The blur itself is set on the camera (`Camera3D.dof`).
 fn dofRow(h: *rg.host.Host) void {
     const reason = quality_api.stageAvailability(h, .dof);
     var on = quality_api.stageEnabled(h, .dof);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Depth of field", &on);
     ui.q_dof = rectOf();
@@ -541,13 +548,14 @@ fn dofRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##dof")) addToGraph(h, .dof);
             ui.q_dof_add = rectOf();
         }
-    } else if (clicked) quality_api.setStage(h, .dof, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .{ .s = .dof, .on = on }) catch qualityError(h);
 }
 
 /// The Glow checkbox, like the reflections one.
 fn glowRow(h: *rg.host.Host) void {
     const reason = quality_api.stageAvailability(h, .glow);
     var on = quality_api.stageEnabled(h, .glow);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Glow", &on);
     ui.q_glow = rectOf();
@@ -562,13 +570,14 @@ fn glowRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##glow")) addToGraph(h, .glow);
             ui.q_glow_add = rectOf();
         }
-    } else if (clicked) quality_api.setStage(h, .glow, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .{ .s = .glow, .on = on }) catch qualityError(h);
 }
 
 /// The SDFGI checkbox, like the reflections one.
 fn sdfgiRow(h: *rg.host.Host) void {
     const reason = quality_api.stageAvailability(h, .sdfgi);
     var on = quality_api.stageEnabled(h, .sdfgi);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("SDFGI", &on);
     ui.q_sdfgi = rectOf();
@@ -583,13 +592,14 @@ fn sdfgiRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##sdfgi")) addToGraph(h, .sdfgi);
             ui.q_sdfgi_add = rectOf();
         }
-    } else if (clicked) quality_api.setStage(h, .sdfgi, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .{ .s = .sdfgi, .on = on }) catch qualityError(h);
 }
 
 /// The GPU particles checkbox, like the reflections one.
 fn particlesRow(h: *rg.host.Host) void {
     const reason = quality_api.stageAvailability(h, .particles);
     var on = quality_api.stageEnabled(h, .particles);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("GPU particles", &on);
     ui.q_particles = rectOf();
@@ -604,7 +614,7 @@ fn particlesRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##particles")) addToGraph(h, .particles);
             ui.q_particles_add = rectOf();
         }
-    } else if (clicked) quality_api.setStage(h, .particles, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .{ .s = .particles, .on = on }) catch qualityError(h);
 }
 
 const plan_min_scale = rg.plan.min_render_scale;
@@ -654,8 +664,9 @@ pub fn passList(h: *rg.host.Host) void {
         _ = c.igTableSetColumnIndex(0);
         var on = h.isEnabled(i);
         const locked = p.kind == .present and !h.canBypass(p);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (locked) c.igBeginDisabled(true);
-        if (c.igCheckbox("##on", &on)) _ = setPassEnabled(h, i, on);
+        if (c.igCheckbox("##on", &on)) _ = setPassEnabled(.{ .h = h, .pass = i, .on = on });
         if (i < max_pass_rows) ui.pass_box[i] = rectOf();
         if (locked) c.igEndDisabled();
         _ = c.igTableSetColumnIndex(1);
@@ -872,6 +883,7 @@ fn viewer(h: *rg.host.Host) void {
     ui.channel = @fromBackingInt(@intCast(@as(u8, @intCast(ch_i))));
 
     const float = isFloatFormat(t.format);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!float) c.igBeginDisabled(true);
     c.igSetNextItemWidth(220);
     _ = c.igSliderFloatEx("exposure (EV)", &ui.ev, -6, 6, "%+.1f", 0);
@@ -937,8 +949,8 @@ pub fn usedBy(h: *const rg.host.Host, pass: usize, store: ?*[note_len]u8) []cons
 }
 
 /// What the pass checkbox does. A pass with multisampled targets in the graph replans the frame.
-pub fn setPassEnabled(h: *rg.host.Host, pass: usize, on: bool) bool {
-    return h.setEnabled(pass, on);
+pub fn setPassEnabled(o: struct { h: *rg.host.Host, pass: usize, on: bool }) bool {
+    return o.h.setEnabled(.{ .pass = o.pass, .on = o.on });
 }
 
 /// What the render scale slider does.
@@ -955,7 +967,7 @@ pub fn setTargetSamples(h: *rg.host.Host, index: usize, samples: u8) bool {
     if (h.setSamples(index, samples)) return true;
     const msg = h.diag.message();
     console.lines(.err, msg);
-    setToast(false, std.mem.sliceTo(msg, '\n'));
+    setToast(.{ .text = std.mem.sliceTo(msg, '\n') });
     return false;
 }
 

@@ -220,7 +220,7 @@ pub fn loadMany(pool: ?*jobs.Pool, paths: []const []const u8) void {
 }
 
 fn parse(path: []const u8, diag: *ModelDiag) LoadError!*Asset {
-    const a = try parseCpu(path, true, diag);
+    const a = try parseCpu(.{ .path = path, .timed = true, .diag = diag });
     errdefer freeAsset(a);
     const m_up = startup.begin("mesh upload");
     if (a.has_gpu) try uploadModel(a);
@@ -229,15 +229,15 @@ fn parse(path: []const u8, diag: *ModelDiag) LoadError!*Asset {
 }
 
 /// Reads and parses a model, without touching the GPU. With `timed` false it is safe on a worker thread.
-fn parseCpu(path: []const u8, timed: bool, diag: *ModelDiag) LoadError!*Asset {
-    const m_parse = if (timed) startup.begin("glb read+parse") else undefined;
-    var md = try Model.load(alloc, path, .{ .diag = diag });
-    if (timed) m_parse.end();
+fn parseCpu(o: struct { path: []const u8, timed: bool, diag: *ModelDiag }) LoadError!*Asset {
+    const m_parse = if (o.timed) startup.begin("glb read+parse") else undefined;
+    var md = try Model.load(alloc, o.path, .{ .diag = o.diag });
+    if (o.timed) m_parse.end();
     errdefer md.deinit();
     const a = try alloc.create(Asset);
     errdefer alloc.destroy(a);
     a.* = .{
-        .path = try alloc.dupe(u8, path),
+        .path = try alloc.dupe(u8, o.path),
         .model = md,
         .meshes = try alloc.alloc(MeshGpu, md.meshes.len),
         .tex_srgb = try alloc.alloc(Tex, md.images.len),
@@ -414,16 +414,16 @@ fn buildPrims(a: *Asset) LoadError!void {
                 .double_sided = mt.double_sided,
                 .blend = mt.alpha_mode == .blend,
                 .views = if (a.has_gpu) .{
-                    imageView(a, mt.base_color_image, true, 0),
-                    imageView(a, mt.normal_image, false, 1),
-                    imageView(a, mt.orm_image, false, 2),
-                    imageView(a, mt.emissive_image, true, if (mt.bare != null) 0 else 3),
+                    imageView(.{ .a = a, .image = mt.base_color_image, .srgb = true, .slot = 0 }),
+                    imageView(.{ .a = a, .image = mt.normal_image, .srgb = false, .slot = 1 }),
+                    imageView(.{ .a = a, .image = mt.orm_image, .srgb = false, .slot = 2 }),
+                    imageView(.{ .a = a, .image = mt.emissive_image, .srgb = true, .slot = if (mt.bare != null) 0 else 3 }),
                 } else @splat(.{}),
                 .bare = .{
                     .base_color = bare.base_color,
                     .metallic = bare.metallic,
                     .roughness = bare.roughness,
-                    .emissive_view = if (a.has_gpu) imageView(a, mt.emissive_image, true, 3) else .{},
+                    .emissive_view = if (a.has_gpu) imageView(.{ .a = a, .image = mt.emissive_image, .srgb = true, .slot = 3 }) else .{},
                 },
                 .lods = p.lods,
                 .base_average = imageAverage(a, mt.base_color_image) orelse .{ 1, 1, 1 },
@@ -444,17 +444,17 @@ fn imageAverage(a: *const Asset, image: u32) ?[3]f32 {
     return out;
 }
 
-fn imageView(a: *Asset, image: u32, srgb: bool, slot: usize) sg.View {
-    if (image == model_mod.none) return defaultView(slot);
-    const list = if (srgb) a.tex_srgb else a.tex_linear;
-    if (list[image].img.id == 0) {
-        const im = a.model.images[image];
-        const have_pre = image < a.pre.len and a.pre[image] != null;
-        list[image] = if (have_pre) uploadMips(a.pre[image].?, srgb) else makeTexture(a, im, srgb);
-        a.bytes += list[image].bytes;
+fn imageView(o: struct { a: *Asset, image: u32, srgb: bool, slot: usize }) sg.View {
+    if (o.image == model_mod.none) return defaultView(o.slot);
+    const list = if (o.srgb) o.a.tex_srgb else o.a.tex_linear;
+    if (list[o.image].img.id == 0) {
+        const im = o.a.model.images[o.image];
+        const have_pre = o.image < o.a.pre.len and o.a.pre[o.image] != null;
+        list[o.image] = if (have_pre) uploadMips(o.a.pre[o.image].?, o.srgb) else makeTexture(o.a, im, o.srgb);
+        o.a.bytes += list[o.image].bytes;
     }
-    const t = list[image];
-    return if (t.img.id != 0) t.view else defaultView(slot);
+    const t = list[o.image];
+    return if (t.img.id != 0) t.view else defaultView(o.slot);
 }
 
 const FileTex = struct { path: []u8, srgb: bool, tex: Tex };
@@ -644,7 +644,7 @@ fn predecode(pool: ?*jobs.Pool, list: []const *Asset) void {
 /// the GPU or the asset list: safe on a worker thread. `finish` makes it usable. Null when the file is
 /// missing or broken.
 pub fn stage(path: []const u8, cap: u32, diag: *ModelDiag) ?*Asset {
-    const a = parseCpu(path, false, diag) catch return null;
+    const a = parseCpu(.{ .path = path, .timed = false, .diag = diag }) catch return null;
     a.streamed = true;
     a.tex_cap = cap;
     a.pre = alloc.alloc(?Mipped, a.model.images.len) catch {

@@ -35,7 +35,7 @@ pub const Game = struct {
             gfx.headless = true;
             gfx.setHeadlessSize(1280, 720);
             if (!gfx.initHeadless(c.render_graph)) return 1;
-            audio.init(false);
+            audio.init(.{ .on = false });
             game.init(game.ctx);
             while (!app.quit_requested) {
                 prof.frameBegin();
@@ -59,7 +59,7 @@ pub const Game = struct {
                 prof.frameEnd();
                 if (benchFrameDone()) break;
             }
-            finishBench(true);
+            finishBench(.{ .truncated = true });
             game.shutdown(game.ctx);
             return app.exit_code;
         }
@@ -126,7 +126,7 @@ fn sampleMem() void {
     mem_prev = m;
 }
 
-fn finishBench(truncated: bool) void {
+fn finishBench(o: struct { truncated: bool }) void {
     const b = cfg.bench orelse return;
     if (bench_written) return;
     bench_written = true;
@@ -139,7 +139,7 @@ fn finishBench(truncated: bool) void {
         .ReleaseSafe => "ReleaseSafe",
         .ReleaseFast => "ReleaseFast",
         .ReleaseSmall => "ReleaseSmall",
-    }, .backend = gfx.backendName(), .resolution = fb, .truncated = truncated }) catch {
+    }, .backend = gfx.backendName(), .resolution = fb, .truncated = o.truncated }) catch {
         log.err("bench: report does not fit the buffer\n", .{});
         return;
     };
@@ -147,7 +147,7 @@ fn finishBench(truncated: bool) void {
     const path = std.mem.printSentinel(&path_buf, "{s}", .{b.out_path}, 0) catch return;
     fileio.makeParentDirs(path);
     if (fileio.writeFile(path, w.buffered())) {
-        log.info("bench: wrote {s} ({d} frames{s})\n", .{ b.out_path, prof.measuredFrames(), if (truncated) ", truncated" else "" });
+        log.info("bench: wrote {s} ({d} frames{s})\n", .{ b.out_path, prof.measuredFrames(), if (o.truncated) ", truncated" else "" });
     } else log.err("bench: cannot write {s}\n", .{b.out_path});
 }
 
@@ -156,7 +156,7 @@ fn benchFrameDone() bool {
     bench_n += 1;
     if (bench_n == b.warmup) prof.resetStats();
     if (bench_n < b.warmup + b.frames) return false;
-    finishBench(false);
+    finishBench(.{ .truncated = false });
     return true;
 }
 extern "c" fn XResizeWindow(display: ?*const anyopaque, window: c_ulong, w: c_uint, h: c_uint) c_int;
@@ -197,8 +197,8 @@ fn initCb() callconv(.c) void {
     gfx.init(cfg.render_graph);
     if (cfg.shot_size) |sz| gfx.setFixedSize(sz[0], sz[1]);
     m_gfx.end();
-    audio.init(cfg.audio and !cfg.offscreen);
-    input.gamepad.init(!cfg.offscreen);
+    audio.init(.{ .on = cfg.audio and !cfg.offscreen });
+    input.gamepad.init(.{ .on = !cfg.offscreen });
     const m_game = startup.begin("game.init");
     game.init(game.ctx);
     m_game.end();
@@ -294,7 +294,7 @@ fn eventCb(ev: [*c]const sapp.Event) callconv(.c) void {
 }
 
 fn cleanupCb() callconv(.c) void {
-    finishBench(true);
+    finishBench(.{ .truncated = true });
     game.shutdown(game.ctx);
     if (editor_hooks) |h| h.shutdown(h.ctx);
     audio.shutdown();
@@ -307,22 +307,22 @@ fn cleanupCb() callconv(.c) void {
 extern fn objc_autoreleasePoolPush() ?*anyopaque;
 extern fn objc_autoreleasePoolPop(pool: ?*anyopaque) void;
 
-pub fn offscreenBlocker(backend_can: bool, editor_without_script: bool) ?[]const u8 {
-    if (!backend_can) return "this build's graphics backend needs a window (offscreen runs support Metal and Vulkan)";
-    if (editor_without_script) return "no script drives this editor session, so nothing would end it";
+pub fn offscreenBlocker(o: struct { backend_can: bool, editor_without_script: bool }) ?[]const u8 {
+    if (!o.backend_can) return "this build's graphics backend needs a window (offscreen runs support Metal and Vulkan)";
+    if (o.editor_without_script) return "no script drives this editor session, so nothing would end it";
     return null;
 }
 
 test "an editor session runs offscreen only when a script drives it" {
-    try std.testing.expect(offscreenBlocker(true, false) == null);
-    try std.testing.expect(offscreenBlocker(true, true) != null);
-    try std.testing.expect(offscreenBlocker(false, false) != null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = true, .editor_without_script = false }) == null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = true, .editor_without_script = true }) != null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = false, .editor_without_script = false }) != null);
 }
 
 fn offscreenWanted(c: app.Config) bool {
     if (!c.offscreen or c.headless) return false;
     const editor_without_script = if (editor_hooks) |h| !h.scripted else false;
-    if (offscreenBlocker(gfx.offscreenSupported(), editor_without_script)) |w| {
+    if (offscreenBlocker(.{ .backend_can = gfx.offscreenSupported(), .editor_without_script = editor_without_script })) |w| {
         log.warn("app: not rendering offscreen, {s}; opening a window\n", .{w});
         return false;
     }

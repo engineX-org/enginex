@@ -1958,7 +1958,7 @@ test "scene: a data file is read through the source, saved canonically and reloa
     const ds = store.dataSet("look", ".style");
     try std.testing.expect(ds.owns("styles/a.style"));
     v.gain = 2;
-    ds.setDirty("styles/a.style", true);
+    ds.setDirty(.{ .path = "styles/a.style", .dirty = true });
     try std.testing.expect(ds.isDirty("styles/a.style"));
     try ds.reload("styles/a.style", &diag);
     try std.testing.expect(!ds.isDirty("styles/a.style"));

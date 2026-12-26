@@ -209,7 +209,7 @@ pub const Check = struct {
                     for (windows, 0..) |wd, wi| {
                         const first = windowStart(wd.station, wd.ahead);
                         const j: i32 = i - first;
-                        if (j >= 0 and j < shots_per_window) gfx.requestScreenshot(Check.shotPath(self.ref, wi * shots_per_window + @as(usize, @intCast(j))));
+                        if (j >= 0 and j < shots_per_window) gfx.requestScreenshot(Check.shotPath(.{ .ref = self.ref, .idx = wi * shots_per_window + @as(usize, @intCast(j)) }));
                     }
                     self.pos += 1;
                 }
@@ -380,8 +380,8 @@ pub const Check = struct {
             }
             for (0..shots_per_window) |j| {
                 const idx = wi * shots_per_window + j;
-                const s = gfx.readImageFile(Check.shotPath(false, idx)) orelse return self.unreadable();
-                const r = gfx.readImageFile(Check.shotPath(true, idx)) orelse {
+                const s = gfx.readImageFile(Check.shotPath(.{ .ref = false, .idx = idx })) orelse return self.unreadable();
+                const r = gfx.readImageFile(Check.shotPath(.{ .ref = true, .idx = idx })) orelse {
                     s.deinit();
                     return self.unreadable();
                 };
@@ -417,9 +417,9 @@ pub const Check = struct {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build)", .{});
     }
 
-    fn shotPath(ref: bool, idx: usize) [:0]const u8 {
+    fn shotPath(o: struct { ref: bool, idx: usize }) [:0]const u8 {
         const names = comptime common.shotGrid(n_shots, dir ++ "streaming_{s}_{d}.png", .{ .{"on"}, .{"ref"} });
-        return names[@intFromBool(ref)][idx];
+        return names[@intFromBool(o.ref)][o.idx];
     }
 };
 

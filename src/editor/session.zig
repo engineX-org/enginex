@@ -67,7 +67,7 @@ pub const Session = struct {
     /// Centres the Scene view on `sid` at once, with `zoom` when given.
     pub fn centerOn(s: Session, sid: u32, zoom: ?f32) void {
         if (zoom) |z| s.ed.cam.zoom = z;
-        viewport.focusEntity(s.ed, sid, false);
+        viewport.focusEntity(.{ .ed = s.ed, .sid = sid, .fit = false });
         focus.finish(&s.ed.cam, &s.ed.cam_move);
     }
 
@@ -87,8 +87,8 @@ pub const Session = struct {
         tabs.switchTo(s.ed, index);
     }
 
-    pub fn setContext(s: Session, on: bool) void {
-        s.ed.doc.setContextOn(on);
+    pub fn setContext(s: Session, o: struct { on: bool }) void {
+        s.ed.doc.setContextOn(.{ .on = o.on });
     }
 
     /// Gives an ImGui window (by title, such as "Game" or "Scene") the focus.
@@ -97,9 +97,9 @@ pub const Session = struct {
     }
 
     /// Opens the right-click menu of the Hierarchy row of `sid`, with its Open scene submenu open or not.
-    pub fn openRowMenu(s: Session, sid: u32, submenu: bool) void {
-        s.ed.script_menu = sid;
-        s.ed.script_submenu = submenu;
+    pub fn openRowMenu(s: Session, o: struct { sid: u32, submenu: bool }) void {
+        s.ed.script_menu = o.sid;
+        s.ed.script_submenu = o.submenu;
     }
 
     pub fn closeRowMenu(s: Session) void {
@@ -113,10 +113,10 @@ pub const Session = struct {
     }
 
     /// Switches a pass of the render graph on or off, as its checkbox in the panel does.
-    pub fn setGraphPassEnabled(_: Session, name: []const u8, on: bool) void {
+    pub fn setGraphPassEnabled(_: Session, o: struct { name: []const u8, on: bool }) void {
         const h = gfx.graphHost() orelse return;
-        for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) {
-            _ = graph_panel.setPassEnabled(h, i, on);
+        for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, o.name)) {
+            _ = graph_panel.setPassEnabled(.{ .h = h, .pass = i, .on = o.on });
         };
     }
 
@@ -151,13 +151,13 @@ pub const Session = struct {
         navigation.bakeAndReport(s.ed, .{ .out_dir = out_dir });
     }
 
-    pub fn showNavigation(s: Session, on: bool) void {
-        s.ed.show_nav = on;
+    pub fn showNavigation(s: Session, o: struct { on: bool }) void {
+        s.ed.show_nav = o.on;
     }
 
-    pub fn showSceneOverlays(s: Session, on: bool) void {
-        s.ed.show_grid = on;
-        s.ed.show_outlines = on;
+    pub fn showSceneOverlays(s: Session, o: struct { on: bool }) void {
+        s.ed.show_grid = o.on;
+        s.ed.show_outlines = o.on;
     }
 
     /// The Scene and Game views stop asking for a picture, as if they were tabs behind another panel.
@@ -167,14 +167,14 @@ pub const Session = struct {
 
     /// One view stops asking for a picture while its panel stays where it is: the other view is then
     /// the only one the frame draws.
-    pub fn hideView(_: Session, view: View, hidden: bool) void {
-        gfx.view_hidden[@backingInt(view)] = hidden;
+    pub fn hideView(_: Session, o: struct { view: View, hidden: bool }) void {
+        gfx.view_hidden[@backingInt(o.view)] = o.hidden;
     }
 
     /// Stops the clock of what moves while the scene is edited (particles, sprite animators), so two
     /// frames show the same picture.
-    pub fn freezePreview(s: Session, frozen: bool) void {
-        s.ed.freeze_preview = frozen;
+    pub fn freezePreview(s: Session, o: struct { frozen: bool }) void {
+        s.ed.freeze_preview = o.frozen;
     }
 
     /// Lays the panels out as on a first run, with the Game view beside the Scene view instead of in a

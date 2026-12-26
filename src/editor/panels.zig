@@ -62,6 +62,7 @@ pub fn hierarchy(ed: *Editor) void {
     const editable = doc.editable();
     const reloads = doc.reloads;
 
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
     const add_pressed = c.igButton("+ Entity");
     ui.add_entity = centreOf();
@@ -75,6 +76,7 @@ pub fn hierarchy(ed: *Editor) void {
     }
     c.igSameLine();
     const has_sel = doc.selected != null;
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!has_sel) c.igBeginDisabled(true);
     const dup_pressed = c.igButton("Duplicate");
     ui.duplicate = centreOf();
@@ -191,7 +193,7 @@ fn drawTree(ed: *Editor) void {
             var lb: [128]u8 = undefined;
             const text = doc.labelOf(&lb, it.e);
             if (ig.indexOfIgnoreCase(text, filter) == null) continue;
-            _ = row(ed, k, true, false);
+            _ = row(.{ .ed = ed, .k = k, .leaf = true, .tree = false });
             if (doc.reloads != reloads) return;
         }
         return;
@@ -217,7 +219,7 @@ fn drawNode(o: struct { ed: *Editor, k: usize, first: []const usize, next: []con
     o.guard.* += 1;
     if (o.guard.* > 100_000) return;
     const has_kids = o.first[o.k] != none;
-    const open = row(o.ed, o.k, !has_kids, true);
+    const open = row(.{ .ed = o.ed, .k = o.k, .leaf = !has_kids, .tree = true });
     if (open and has_kids and o.ed.doc.reloads == o.reloads) {
         var ch = o.first[o.k];
         while (ch != none and o.ed.doc.reloads == o.reloads) : (ch = o.next[ch]) drawNode(.{ .ed = o.ed, .k = ch, .first = o.first, .next = o.next, .guard = o.guard, .reloads = o.reloads });
@@ -227,26 +229,26 @@ fn drawNode(o: struct { ed: *Editor, k: usize, first: []const usize, next: []con
 
 /// One row. Returns whether a tree node is open (and needs `igTreePop` after its children, which the
 /// caller does for nodes with children).
-fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
-    const doc = &ed.doc;
-    const it = ed.items.items[k];
+fn row(o: struct { ed: *Editor, k: usize, leaf: bool, tree: bool }) bool {
+    const doc = &o.ed.doc;
+    const it = o.ed.items.items[o.k];
     const w = doc.world();
     var lb: [160]u8 = undefined;
     const text = doc.labelOf(&lb, it.e);
     var flags: c.ImGuiTreeNodeFlags = c.ImGuiTreeNodeFlags_OpenOnArrow | c.ImGuiTreeNodeFlags_SpanFullWidth | c.ImGuiTreeNodeFlags_DefaultOpen;
-    if (leaf) flags |= c.ImGuiTreeNodeFlags_Leaf | c.ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (o.leaf) flags |= c.ImGuiTreeNodeFlags_Leaf | c.ImGuiTreeNodeFlags_NoTreePushOnOpen;
     const selected = doc.selected == it.sid;
     if (selected) flags |= c.ImGuiTreeNodeFlags_Selected;
     c.igPushIDInt(@intCast(it.sid));
     defer c.igPopID();
 
-    if (ed.renaming == it.sid) {
+    if (o.ed.renaming == it.sid) {
         c.igSetNextItemWidth(-std.math.floatMin(f32));
         if (c.igIsWindowAppearing() or true) c.igSetKeyboardFocusHere();
-        const done = c.igInputText("##rename", &ed.rename_buf, ed.rename_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue | c.ImGuiInputTextFlags_AutoSelectAll);
+        const done = c.igInputText("##rename", &o.ed.rename_buf, o.ed.rename_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue | c.ImGuiInputTextFlags_AutoSelectAll);
         if (done or c.igIsItemDeactivated()) {
-            if (done) ed.report("rename", doc.rename(it.sid, std.mem.sliceTo(&ed.rename_buf, 0)));
-            ed.renaming = null;
+            if (done) o.ed.report("rename", doc.rename(it.sid, std.mem.sliceTo(&o.ed.rename_buf, 0)));
+            o.ed.renaming = null;
         }
         return false;
     }
@@ -255,9 +257,9 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     const is_node = w.has(scene.PrefabChild, it.e);
     var shown: [192]u8 = undefined;
     const label = ig.labelf(&shown, "{s}", .{text});
-    if (ed.scroll_hierarchy_to == it.sid) {
+    if (o.ed.scroll_hierarchy_to == it.sid) {
         c.igSetScrollHereY(0.5);
-        ed.scroll_hierarchy_to = null;
+        o.ed.scroll_hierarchy_to = null;
     }
     if (is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, prefab_col);
     const open = c.igTreeNodeEx(label.ptr, flags);
@@ -270,7 +272,7 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     }
     // The row is the tree node plus its tag; a right click on either opens the row menu.
     var menu_clicked = c.igIsItemClickedEx(c.ImGuiMouseButton_Right);
-    _ = tree;
+    _ = o.tree;
     // Drag an entity onto another to make it a child of it (it keeps its place in the world); hold
     // Alt (Option) to keep its local transform instead, so it moves with the new parent.
     if (doc.editable() and c.igBeginDragDropSource(0)) {
@@ -282,7 +284,7 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     if (c.igBeginDragDropTarget()) {
         if (c.igAcceptDragDropPayload("ENTITY", 0)) |pl| {
             const keep: transform.Keep = if (ig.io().*.KeyAlt) .local else .world;
-            if (doc.editable()) ed.report("reparent", doc.reparent(payloadSid(pl), it.sid, keep));
+            if (doc.editable()) o.ed.report("reparent", doc.reparent(payloadSid(pl), it.sid, keep));
         }
         c.igEndDragDropTarget();
     }
@@ -290,28 +292,28 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     // also zooms to fit it. Rename is F2 or the context menu.
     if (c.igIsItemClicked() and !c.igIsItemToggledOpen()) {
         doc.select(it.sid);
-        viewport.focusEntity(ed, it.sid, c.igIsMouseDoubleClicked(0));
+        viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = c.igIsMouseDoubleClicked(0) });
     }
     if (doc.rowTag(it.e)) |tag| {
         c.igSameLine();
         ig.textColoredf(dim, "{s}", .{tag});
         if (c.igIsItemClicked()) {
             doc.select(it.sid);
-            viewport.focusEntity(ed, it.sid, c.igIsMouseDoubleClicked(0));
+            viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = c.igIsMouseDoubleClicked(0) });
         }
         if (c.igIsItemClickedEx(c.ImGuiMouseButton_Right)) menu_clicked = true;
     }
     if (menu_clicked) _ = c.igOpenPopup("row_menu", 0);
-    if (ed.script_menu == it.sid) {
+    if (o.ed.script_menu == it.sid) {
         // The scripted session opens the menu next to the row, as a right click there would.
-        ed.script_menu = null;
+        o.ed.script_menu = null;
         const r = c.igGetItemRectMin();
         ig.io().*.MousePos = ig.v2(r.x + 70, r.y + 6);
         _ = c.igOpenPopup("row_menu", 0);
     }
     if (c.igBeginPopup("row_menu", 0)) {
-        if (ed.script_close_menu) {
-            ed.script_close_menu = false;
+        if (o.ed.script_close_menu) {
+            o.ed.script_close_menu = false;
             c.igCloseCurrentPopup();
         }
         doc.select(it.sid);
@@ -321,17 +323,24 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
         const in_tab = doc.isPrefabTab();
         const tab_root = in_tab and it.sid == doc_mod.prefab_root_id;
         const node_ok = (!is_node or in_tab) and !tab_root;
-        openSceneMenu(ed, it.sid);
+        openSceneMenu(o.ed, it.sid);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (!can) c.igBeginDisabled(true);
-        if (c.igMenuItemEx("Rename", "F2", false, true)) beginRename(ed, it.e, it.sid);
-        if (c.igMenuItemEx("Frame", "F", false, true)) viewport.focusEntity(ed, it.sid, true);
-        if (c.igMenuItemEx("Save selection as scene...", null, false, !is_node and !tab_root)) ed.askPath(.save_selection, it.sid);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Rename", "F2", false, true)) beginRename(o.ed, it.e, it.sid);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Frame", "F", false, true)) viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = true });
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Save selection as scene...", null, false, !is_node and !tab_root)) o.ed.askPath(.save_selection, it.sid);
         const unparent_label: [:0]const u8 = if (in_tab) "Move to the root" else "Move to the top level";
-        if (c.igMenuItemEx(unparent_label.ptr, null, false, !tab_root and doc.parentOf(it.e) != null and !(in_tab and doc.parentOf(it.e).?.eql(doc.entity(doc_mod.prefab_root_id).?)))) ed.report("unparent", doc.reparent(it.sid, null, .world));
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx(unparent_label.ptr, null, false, !tab_root and doc.parentOf(it.e) != null and !(in_tab and doc.parentOf(it.e).?.eql(doc.entity(doc_mod.prefab_root_id).?)))) o.ed.report("unparent", doc.reparent(it.sid, null, .world));
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, node_ok)) {
-            if (doc.duplicateEntity(it.sid)) |nn| ed.scroll_hierarchy_to = nn else |err| ed.report("duplicate", err);
+            if (doc.duplicateEntity(it.sid)) |nn| o.ed.scroll_hierarchy_to = nn else |err| o.ed.report("duplicate", err);
         }
-        if (c.igMenuItemEx("Delete", "Del", false, node_ok)) ed.report("delete", doc.deleteEntity(it.sid));
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Delete", "Del", false, node_ok)) o.ed.report("delete", doc.deleteEntity(it.sid));
         if (!can) c.igEndDisabled();
         c.igEndPopup();
     }
@@ -357,6 +366,7 @@ fn openSceneMenu(ed: *Editor, sid: u32) void {
         var lb: [200]u8 = undefined;
         const here = std.mem.eql(u8, path, doc.activePath());
         const label = ig.labelf(&lb, "{s}{s}###file{d}", .{ path, if (here) "  (this tab)" else "", i });
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx(label.ptr, null, false, doc.editable())) picked = i;
     }
     if (picked) |i| tabs.request(ed, files.slice()[i]);
@@ -430,10 +440,12 @@ pub fn assets(ed: *Editor) void {
     const sel = ed.selected_asset;
     const sel_path: ?[]const u8 = if (sel) |i| (if (i < ed.assets.items.len) ed.assets.items[i] else null) else null;
     const can_add = sel_path != null and !std.mem.eql(u8, sel_path.?, ed.doc.activePath()) and ed.doc.editable();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!can_add) c.igBeginDisabled(true);
     if (c.igButton("Add to scene")) addPrefab(ed, sel_path.?, null);
     if (!can_add) c.igEndDisabled();
     c.igSameLine();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (sel_path == null or !ed.doc.editable()) c.igBeginDisabled(true);
     if (c.igButton("Open")) tabs.request(ed, sel_path.?);
     if (sel_path == null or !ed.doc.editable()) c.igEndDisabled();
@@ -521,6 +533,7 @@ pub fn stylePanel(ed: *Editor) void {
         return;
     };
     ig.textColoredf(prefab_col, "{s}{s}", .{ path, if (doc.isDataDirty(path)) "  (unsaved)" else "" });
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!doc.editable()) c.igBeginDisabled(true);
     if (c.igButton("Save")) ed.report("save style", doc.saveData(path));
     c.igSameLine();

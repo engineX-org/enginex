@@ -75,6 +75,7 @@ pub const Pool = struct {
     bg_slots: [bg_cap]BgSlot align(64) = @splat(.{}),
     bg_waiting: Atomic(u32) align(64) = .init(0),
     bg_running: Atomic(u32) = .init(0),
+    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     stop: Atomic(bool) = .init(false),
     mutex: sync.Mutex = .{},
     cond: sync.Condition = .{},
@@ -104,6 +105,7 @@ pub const Pool = struct {
     }
 
     fn shutdown(p: *Pool, n: u32) void {
+        // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
         p.stop.store(true, .seq_cst);
         p.wake();
         for (p.threads[0..n]) |t| t.join();

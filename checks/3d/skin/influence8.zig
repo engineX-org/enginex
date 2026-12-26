@@ -61,13 +61,13 @@ pub const Check = struct {
         if (k == 0) {
             if (!self.setup(mr0)) return 1;
             if (self.mutation == .four) render3d.render.skin_influence_cap = 4;
-            common.setPass("taa", false);
-            common.setPass("velocity_view", false);
-            showRibbons(world, false);
+            common.setPass(.{ .name = "taa", .on = false });
+            common.setPass(.{ .name = "velocity_view", .on = false });
+            showRibbons(.{ .world = world, .on = false });
         }
         switch (k) {
             4 => gfx.requestScreenshot(png.bg),
-            8 => showRibbons(world, true),
+            8 => showRibbons(.{ .world = world, .on = true }),
             12 => {
                 self.vp = render3d.render.frame.vp;
                 gfx.requestScreenshot(png.rest);
@@ -95,12 +95,12 @@ pub const Check = struct {
                 self.palettes(world, &self.pal, null);
                 gfx.requestScreenshot(png.spread);
             },
-            12 => setShadows(world, true),
+            12 => setShadows(.{ .world = world, .on = true }),
             20 => gfx.requestScreenshot(png.shadow),
             22 => {
-                setShadows(world, false);
-                common.setPass("taa", true);
-                common.setPass("velocity_view", true);
+                setShadows(.{ .world = world, .on = false });
+                common.setPass(.{ .name = "taa", .on = true });
+                common.setPass(.{ .name = "velocity_view", .on = true });
             },
             38 => gfx.requestScreenshot(png.vel_still),
             40 => {
@@ -117,8 +117,8 @@ pub const Check = struct {
             gfx.requestScreenshot(png.vel_move);
         }
         if (d == 50) {
-            common.setPass("taa", false);
-            common.setPass("velocity_view", false);
+            common.setPass(.{ .name = "taa", .on = false });
+            common.setPass(.{ .name = "velocity_view", .on = false });
         }
         if (d == 62) return self.evaluate(world);
         return null;
@@ -354,12 +354,12 @@ fn animOf(world: *ecs.World, name: []const u8) *render3d.Animator3D {
     return world.get(render3d.Animator3D, common.byName(world, name).?).?;
 }
 
-fn showRibbons(world: *ecs.World, on: bool) void {
-    for (names) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.visible = on;
+fn showRibbons(o: struct { world: *ecs.World, on: bool }) void {
+    for (names) |n| o.world.get(render3d.Mesh3D, common.byName(o.world, n).?).?.visible = o.on;
 }
 
-fn setShadows(world: *ecs.World, on: bool) void {
-    for (names) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.cast_shadows = on;
+fn setShadows(o: struct { world: *ecs.World, on: bool }) void {
+    for (names) |n| o.world.get(render3d.Mesh3D, common.byName(o.world, n).?).?.cast_shadows = o.on;
 }
 
 fn placeCamera(world: *ecs.World) void {

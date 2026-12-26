@@ -148,7 +148,7 @@ pub const Check = struct {
     }
 
     fn configure(self: *Check, world: *ecs.World, run: Run) void {
-        common.setPass("taa", run.taa);
+        common.setPass(.{ .name = "taa", .on = run.taa });
         const mr = prop(world) orelse return;
         lod.settings = self.base;
         lod.settings.enabled = run.kind == .on or run.kind == .wobble or run.kind == .hook;

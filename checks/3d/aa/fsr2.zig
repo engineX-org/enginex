@@ -44,7 +44,7 @@ pub const Check = struct {
 
     pub fn start(_: *Check, _: []const u8, _: ?[]const u8) void {
         setScale(0.5);
-        common.setPass("fsr2", true);
+        common.setPass(.{ .name = "fsr2", .on = true });
     }
 
     /// Call once per rendered frame. Returns the exit code when done.
@@ -66,21 +66,21 @@ pub const Check = struct {
         const h = g + 4 + gone;
         switch (k) {
             0 => {
-                common.setPass("fsr2", true);
+                common.setPass(.{ .name = "fsr2", .on = true });
                 taa.place(world, rest);
             },
-            a + 1 => common.setPass("fsr2", false),
+            a + 1 => common.setPass(.{ .name = "fsr2", .on = false }),
             a + 5 => gfx.requestScreenshot(bilinear_png),
             b => {
                 setScale(1);
-                common.setPass("fsr2", true);
+                common.setPass(.{ .name = "fsr2", .on = true });
             },
             c => gfx.requestScreenshot(native_png),
-            c + 2 => common.setPass("fsr2", false),
+            c + 2 => common.setPass(.{ .name = "fsr2", .on = false }),
             c + 6 => gfx.requestScreenshot(still_png),
             d => {
                 setScale(0.5);
-                common.setPass("fsr2", true);
+                common.setPass(.{ .name = "fsr2", .on = true });
             },
             f => gfx.requestScreenshot(ref_png),
             f + 4 => taa.place(world, away),
@@ -88,7 +88,7 @@ pub const Check = struct {
             g => taa.place(world, rest),
             g + gone => gfx.requestScreenshot(back_png),
             h => gfx.requestScreenshot(old_png),
-            h + 4 => common.setFirstPerson(world, true),
+            h + 4 => common.setFirstPerson(.{ .world = world, .on = true }),
             h + 4 + 1 => gfx.requestScreenshot(cut_png),
             h + 4 + 1 + settle => gfx.requestScreenshot(late_png),
             h + 4 + 1 + settle + 6 => return self.evaluate(),

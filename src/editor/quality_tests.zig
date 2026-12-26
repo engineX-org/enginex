@@ -85,8 +85,10 @@ const Rig = struct {
         const p = ig.v2(rect[0] + rect[2] * fx, rect[1] + rect[3] * 0.5);
         c.ImGuiIO_AddMousePosEvent(ig.io(), p.x, p.y);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
         r.settle();
     }
@@ -419,13 +421,13 @@ test "editor: the pass list's checkbox cannot stop the depth prepass while a pas
     try std.testing.expectEqualStrings("", noteOf(prepass));
 
     try q.addToGraph(h, .dof);
-    try q.setStage(h, .dof, true);
+    try q.setStage(h, .{ .s = .dof, .on = true });
     r.showPass("ssao_depth");
     try std.testing.expect(h.isEnabled(prepass));
     try std.testing.expectEqualStrings("used by: dof", noteOf(prepass));
     r.click(ui.pass_box[prepass]);
     try std.testing.expect(h.isEnabled(prepass));
-    try q.setStage(h, .dof, false);
+    try q.setStage(h, .{ .s = .dof, .on = false });
     r.showPass("ssao_depth");
     try std.testing.expect(!h.isEnabled(prepass));
 }
@@ -499,7 +501,7 @@ test "editor: Save graph writes the sample count and the switches changed at run
     try std.testing.expectEqual(@as(u8, 4), h.parsed.graph.targets[hdr].samples);
     try std.testing.expect(graph_panel.setTargetSamples(h, hdr, 2));
     for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) try std.testing.expect(graph_panel.setPassEnabled(h, i, false));
+        if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) try std.testing.expect(graph_panel.setPassEnabled(.{ .h = h, .pass = i, .on = false }));
     }
     try h.save();
 

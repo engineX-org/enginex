@@ -295,11 +295,11 @@ fn lightsFor(v: View, seed: u32) void {
         const b = wall_c.sub(along_v.scale(70));
         const th_v = out.scale(10);
         const poly = [_]Vec2{ a, b, b.add(th_v), a.add(th_v) };
-        l2d.addOccluder(&poly, true, 1);
+        l2d.addOccluder(.{ .points = &poly, .shadow_layers = 1 });
     }
     const c = v.center;
     const poly = [_]Vec2{ c.add(v2(-60, -20)), c.add(v2(80, -20)), c.add(v2(80, -10)), c.add(v2(-60, -10)) };
-    l2d.addOccluder(&poly, true, 1);
+    l2d.addOccluder(.{ .points = &poly, .shadow_layers = 1 });
 }
 
 fn background(sc: *const Scenes, bg: *gfx.Canvas, v: View) void {

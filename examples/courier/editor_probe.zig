@@ -15,16 +15,18 @@ const types = @import("scene_types.zig");
 
 var failures: u32 = 0;
 
+fn fail(comptime what: []const u8) void {
+    failures += 1;
+    log.err("editor probe: FAILED {s}\n", .{what});
+}
+
 fn check(ok: bool, comptime what: []const u8) void {
-    if (!ok) {
-        failures += 1;
-        log.err("editor probe: FAILED {s}\n", .{what});
-    }
+    if (!ok) fail(what);
 }
 
 fn same(d: *editor.Doc, want: []const u8, comptime what: []const u8) void {
     const got = d.sceneBytes() catch {
-        check(false, what ++ " (cannot save)");
+        fail(what ++ " (cannot save)");
         return;
     };
     defer e.fileio.alloc.free(got);
@@ -59,17 +61,17 @@ fn checkProjectFiles() void {
     const graph_file = e.fileio.projectPath(&buf, "render.zon").?;
     if (e.fileio.readFile(graph_file)) |raw| {
         defer alloc.free(raw);
-        const text = alloc.dupeSentinel(u8, raw, 0) catch return check(false, "out of memory");
+        const text = alloc.dupeSentinel(u8, raw, 0) catch return fail("out of memory");
         defer alloc.free(text);
         var diag: e.rendergraph.schema.Diag = .{};
         if (e.rendergraph.schema.parse(alloc, graph_file, text, &diag)) |parsed| {
             var p = parsed;
             p.deinit();
-        } else |_| check(false, "the render graph of the project parses");
-    } else check(false, "the render graph is read from the project folder");
+        } else |_| fail("the render graph of the project parses");
+    } else fail("the render graph is read from the project folder");
     if (e.fileio.readAsset("art/rock_outpost.png")) |bytes| {
         alloc.free(bytes);
-    } else check(false, "an asset is read from the asset folder");
+    } else fail("an asset is read from the asset folder");
 }
 
 /// Returns the exit code: 0 when every check passed.
@@ -98,26 +100,26 @@ pub fn run(g: *Game) u8 {
 
     // A field of a prefab instance: edit, undo, redo.
     d.select(rebel);
-    d.setField(rebel, "Enemy", "patrol_range", @as(f32, 200)) catch check(false, "set patrol_range");
+    d.setField(rebel, "Enemy", "patrol_range", @as(f32, 200)) catch fail("set patrol_range");
     check((d.getField(f32, rebel, "Enemy", "patrol_range") catch 0) == 200, "patrol_range reads back");
     check(d.canUndo(), "an edit can be undone");
-    d.undo() catch check(false, "undo");
+    d.undo() catch fail("undo");
     same(&d, file, "undo restores the file");
-    d.redo() catch check(false, "redo");
+    d.redo() catch fail("redo");
     check((d.getField(f32, rebel, "Enemy", "patrol_range") catch 0) == 200, "redo applies the edit");
     d.undo() catch |err| @panic(@errorName(err));
 
     // A move, as a drag of several steps.
     const before = d.getField(m.Vec2, rebel, "Transform2D", "pos") catch m.Vec2{};
-    for (1..5) |i| d.setPos(rebel, .{ .x = before.x + @as(f32, @floatFromInt(i)) * 10, .y = before.y }, true) catch check(false, "move");
+    for (1..5) |i| d.setPos(.{ .sid = rebel, .pos = .{ .x = before.x + @as(f32, @floatFromInt(i)) * 10, .y = before.y }, .merge = true }) catch fail("move");
     d.closeEdit() catch |err| @panic(@errorName(err));
     d.undo() catch |err| @panic(@errorName(err));
     same(&d, file, "a drag is one undo step");
 
     // A solid gets its position from its tiles: its transform refuses to move.
-    check(if (d.setPos(yard, .{}, false)) |_| false else |err| err == error.IsDerived, "a derived transform refuses a move");
+    check(if (d.setPos(.{ .sid = yard, .pos = .{} })) |_| false else |err| err == error.IsDerived, "a derived transform refuses a move");
     // Editing the tiles of a solid rebuilds the scene and the derived rectangle follows.
-    d.setField(yard, "Solid", "tiles", m.Rect.r(-14, 10, 44, 17)) catch check(false, "set tiles");
+    d.setField(yard, "Solid", "tiles", m.Rect.r(-14, 10, 44, 17)) catch fail("set tiles");
     const solid = g.world.get(comps.Solid, d.entity(yard).?).?;
     check(solid.rect.size.y == 17 * 48, "the derived rectangle follows the tiles");
     d.undo() catch |err| @panic(@errorName(err));
@@ -128,19 +130,19 @@ pub fn run(g: *Game) u8 {
     const made = d.instantiatePrefab("prefabs/rebel.scene", .{ .x = 100, .y = 100 }) catch 0;
     check(made != 0 and g.world.has(Enemy, d.entity(made).?), "a prefab instance appears");
     const dup = d.duplicateEntity(made) catch blk: {
-        check(false, "duplicate");
+        fail("duplicate");
         break :blk 0;
     };
     check(dup > made and d.entity(dup) != null, "a duplicate has a fresh id");
-    d.deleteEntity(made) catch check(false, "delete");
+    d.deleteEntity(made) catch fail("delete");
     check(d.entity(made) == null, "delete removes the entity");
     check(if (d.deleteEntity(yard)) |_| false else |_| true, "a node of an instanced scene cannot be deleted alone");
     d.undo() catch |err| @panic(@errorName(err));
     d.undo() catch |err| @panic(@errorName(err));
     d.undo() catch |err| @panic(@errorName(err));
     same(&d, file, "undo of delete, duplicate and instance restores the file");
-    d.addComponent(idOf(g, "hero"), "PointLight2D") catch check(false, "add component");
-    d.removeComponent(idOf(g, "hero"), "PointLight2D") catch check(false, "remove component");
+    d.addComponent(idOf(g, "hero"), "PointLight2D") catch fail("add component");
+    d.removeComponent(idOf(g, "hero"), "PointLight2D") catch fail("remove component");
     d.undo() catch |err| @panic(@errorName(err));
     d.undo() catch |err| @panic(@errorName(err));
     same(&d, file, "undo of component changes restores the file");
@@ -149,7 +151,7 @@ pub fn run(g: *Game) u8 {
     d.setField(rebel, "Enemy", "patrol_range", @as(f32, 120)) catch |err| @panic(@errorName(err));
     const edited = d.sceneBytes() catch return 1;
     defer alloc.free(edited);
-    d.play() catch check(false, "play");
+    d.play() catch fail("play");
     for (0..120) |_| g.physicsTick(1.0 / 60.0);
     check(g.state == .play, "Play starts the game");
     check(if (d.setField(rebel, "Enemy", "patrol_range", @as(f32, 1))) |_| false else |err| err == error.NotInEditMode, "no edits while playing");
@@ -159,30 +161,30 @@ pub fn run(g: *Game) u8 {
     same(&d, file, "the edit made before Play still undoes");
 
     // Save writes the canonical file.
-    d.save() catch check(false, "save");
+    d.save() catch fail("save");
     if (readSaved(&d, types.scene_path)) |saved| {
         defer alloc.free(saved);
         check(std.mem.eql(u8, saved, file), "the saved file has the same bytes as the original");
-    } else check(false, "the saved file exists");
+    } else fail("the saved file exists");
 
     // A terrain style: edit, undo, save (canonical text, in the probe's folder).
     const st = "styles/rock_outpost.style";
-    d.setDataField(st, "roughness", @as(f32, 9)) catch check(false, "edit a style");
+    d.setDataField(st, "roughness", @as(f32, 9)) catch fail("edit a style");
     check((d.getDataField(f32, st, "roughness") catch 0) == 9, "a style edit reads back");
-    d.undo() catch check(false, "undo a style edit");
+    d.undo() catch fail("undo a style edit");
     check((d.getDataField(f32, st, "roughness") catch 0) == 5, "a style edit undoes");
     d.setDataField(st, "roughness", @as(f32, 9)) catch |err| @panic(@errorName(err));
-    d.saveData(st) catch check(false, "save a style");
+    d.saveData(st) catch fail("save a style");
     if (readSaved(&d, st)) |saved| {
         defer alloc.free(saved);
         check(std.mem.find(u8, saved, ".roughness = 9,") != null and !d.isDataDirty(st), "the saved style has the edit");
-    } else check(false, "the saved style exists");
+    } else fail("the saved style exists");
     d.undo() catch |err| @panic(@errorName(err));
 
     // A prefab in its own tab and back: the scene comes back as it was.
-    _ = d.openTab("prefabs/lantern.scene") catch check(false, "open a prefab tab");
+    _ = d.openTab("prefabs/lantern.scene") catch fail("open a prefab tab");
     check(d.isPrefabTab() and d.entity(editor.doc.prefab_root_id) != null, "a prefab tab holds one instance");
-    d.switchTab(0) catch check(false, "switch back to the scene");
+    d.switchTab(0) catch fail("switch back to the scene");
     same(&d, file, "the scene is unchanged after a visit to a prefab tab");
 
     checkRows(&d);
@@ -195,7 +197,7 @@ pub fn run(g: *Game) u8 {
 
 fn expectFiles(d: *editor.Doc, sid: u32, want: []const []const u8, comptime what: []const u8) void {
     const files = d.sceneFilesOf(sid) catch {
-        check(false, what ++ " (no files)");
+        fail(what ++ " (no files)");
         return;
     };
     var ok = files.len == want.len;
@@ -207,7 +209,7 @@ fn expectFiles(d: *editor.Doc, sid: u32, want: []const []const u8, comptime what
 }
 
 fn tagIs(d: *editor.Doc, sid: u32, want: ?[]const u8, comptime what: []const u8) void {
-    const ent = d.entity(sid) orelse return check(false, what ++ " (no entity)");
+    const ent = d.entity(sid) orelse return fail(what ++ " (no entity)");
     const got = d.rowTag(ent);
     check((got == null and want == null) or (got != null and want != null and std.mem.eql(u8, got.?, want.?)), what);
     if (got) |t| if (want == null or !std.mem.eql(u8, t, want.?)) log.err("  got {s}\n", .{t});
@@ -229,7 +231,7 @@ fn checkRows(d: *editor.Doc) void {
 fn checkSubScenes(g: *Game, d: *editor.Doc, chapter: []const u8) void {
     for ([_][]const u8{ "scenes/mine.scene", "scenes/outpost.scene", "scenes/backdrop.scene" }) |path| {
         _ = d.openTab(path) catch {
-            check(false, "open a sub-scene in a tab");
+            fail("open a sub-scene in a tab");
             continue;
         };
         var buf: [1024]u8 = undefined;
@@ -237,19 +239,19 @@ fn checkSubScenes(g: *Game, d: *editor.Doc, chapter: []const u8) void {
         if (on_disk) |bytes| {
             defer e.fileio.alloc.free(bytes);
             same(d, bytes, "a sub-scene's tab is exactly its file");
-        } else check(false, "read the sub-scene file");
+        } else fail("read the sub-scene file");
         // Everything in the world but the game's own effects belongs to the file: no hero, no camera rig.
         check(!g.hasHero(), "a sub-scene has no hero of its own");
         check(g.world.query(.{comps.Player}).count() == 0, "no hero entity is added to a sub-scene");
         check(g.world.query(.{e.camera2d.Camera2D}).count() == 0, "no camera entity is added to a sub-scene");
-        d.play() catch check(false, "play a sub-scene");
+        d.play() catch fail("play a sub-scene");
         for (0..120) |_| g.physicsTick(1.0 / 60.0);
         for (0..3) |_| {
             e.gfx.beginFrame();
             g.render(0.5);
         }
         d.stop();
-        d.switchTab(0) catch check(false, "back to the chapter");
+        d.switchTab(0) catch fail("back to the chapter");
         same(d, chapter, "the chapter is unchanged after a visit to a sub-scene");
     }
 }
@@ -280,8 +282,8 @@ fn digest(cv: *e.gfx.Canvas) struct { cmds: usize, hash: u64, context: usize } {
 /// Game view draws is the same with the context on and off.
 fn checkContext(g: *Game, d: *editor.Doc) void {
     const render = @import("render.zig");
-    _ = d.openTab("scenes/mine.scene") catch return check(false, "open mine.scene");
-    const cx = d.context orelse return check(false, "a sub-scene tab has a context");
+    _ = d.openTab("scenes/mine.scene") catch return fail("open mine.scene");
+    const cx = d.context orelse return fail("a sub-scene tab has a context");
     const host = editor.Host.from(Game, g);
     const cv = e.gfx.layer("world");
 
@@ -309,5 +311,5 @@ fn checkContext(g: *Game, d: *editor.Doc) void {
     var context_segments: usize = 0;
     for (e.gfx.occluder_segments.items) |s| context_segments += @intFromBool(s.context);
     check(context_segments > 0, "the context has shadow casters");
-    d.switchTab(0) catch check(false, "back to the chapter");
+    d.switchTab(0) catch fail("back to the chapter");
 }

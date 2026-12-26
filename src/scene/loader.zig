@@ -320,7 +320,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     while (i < items.len) : (i += 1) {
         const node = items.at(i);
         const ent = try Pairs.of(&ctx, node, "an entity");
-        const blk = try prefab.readBlock(&ctx, ent, node, .{ .id = true, .prefab = true, .children = true, .removed_children = true, .expected = ".id, .name, .prefab, .components, .remove, .children, .removed_children" }, false);
+        const blk = try prefab.readBlock(.{ .ctx = &ctx, .pairs = ent, .node = node, .allowed = .{ .id = true, .prefab = true, .children = true, .removed_children = true, .expected = ".id, .name, .prefab, .components, .remove, .children, .removed_children" } });
         const eid = blk.id orelse return ctx.fail(ctx.doc.loc(node), "entity without an .id", .{});
         const slot = try result.by_id.getOrPut(gpa, eid);
         if (slot.found_existing) return ctx.fail(ctx.doc.loc(node), "duplicate entity id {d}", .{eid});
@@ -343,6 +343,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
         }
         if (blk.removed_children) |rn| {
             const t = tmpl orelse return ctx.fail(ctx.doc.loc(rn), ".removed_children deletes nodes of a prefab, and this entity has none", .{});
+            // zlinter-disable-next-line no_literal_args - std.ArrayList.appendNTimes takes the value positionally
             try wk.skip.appendNTimes(gpa, false, n_nodes);
             const changed = try arena.alloc(bool, n_nodes);
             for (wk.ov.items, changed) |o, *c| c.* = o.comps != null or o.remove != null or o.name != null or o.id != null;
@@ -478,7 +479,7 @@ fn readChildren(o: struct { ctx: *reflect.ReadCtx, gpa: Allocator, t: *const Tem
     for (0..items.len) |k| {
         const node = items.at(@intCast(k));
         const pairs = try Pairs.of(o.ctx, node, "a child");
-        const cb = try prefab.readBlock(o.ctx, pairs, node, .{ .id = true, .local = true, .expected = ".local, .id, .name, .components, .remove" }, false);
+        const cb = try prefab.readBlock(.{ .ctx = o.ctx, .pairs = pairs, .node = node, .allowed = .{ .id = true, .local = true, .expected = ".local, .id, .name, .components, .remove" } });
         const ln = cb.local orelse return o.ctx.fail(o.ctx.doc.loc(node), "child without a .local id", .{});
         const key = try prefab.readKey(o.ctx, ln, o.arena);
         var kb: [64]u8 = undefined;
@@ -528,7 +529,7 @@ fn fillOwn(args: struct { world: *ecs.World, reg: *const Registry, ctx: ?*reflec
             entry.initDefault(bytes);
             entry.noteSpawned(args.world, args.e);
         }
-        try entry.read(args.ctx.?, o.node, bytes, !in_prefab);
+        try entry.read(args.ctx.?, o.node, bytes, if (in_prefab) .existing else .fresh);
     }
 }
 

@@ -99,11 +99,11 @@ test "a game cannot start the frame loop itself" {
 
 test "the mode is the one the run has: --offscreen on a backend that needs a window is play" {
     const on: StdFlags = .{ .offscreen = true, .lockstep = true };
-    try @import("std").testing.expectEqual(Mode.offscreen, on.mode(true));
-    try @import("std").testing.expectEqual(Mode.play, on.mode(false));
-    try @import("std").testing.expectEqual(Mode.play, (StdFlags{}).mode(true));
-    try @import("std").testing.expectEqual(Mode.headless, (StdFlags{ .offscreen = true, .headless = true }).mode(true));
-    try @import("std").testing.expectEqual(Mode.editor, (StdFlags{ .offscreen = true, .editor = true }).mode(true));
+    try @import("std").testing.expectEqual(Mode.offscreen, on.mode(.{ .backend_can_offscreen = true }));
+    try @import("std").testing.expectEqual(Mode.play, on.mode(.{ .backend_can_offscreen = false }));
+    try @import("std").testing.expectEqual(Mode.play, (StdFlags{}).mode(.{ .backend_can_offscreen = true }));
+    try @import("std").testing.expectEqual(Mode.headless, (StdFlags{ .offscreen = true, .headless = true }).mode(.{ .backend_can_offscreen = true }));
+    try @import("std").testing.expectEqual(Mode.editor, (StdFlags{ .offscreen = true, .editor = true }).mode(.{ .backend_can_offscreen = true }));
 }
 
 test "a game whose flag picks the scene loads the one it asks for" {

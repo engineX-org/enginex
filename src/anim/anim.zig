@@ -124,21 +124,21 @@ pub const Tween = struct {
     pub fn sceneNotes(t: *const Tween, w: *ecs.World, e: Entity, out: *scene.Notes) void {
         _ = e;
         const an = w.resource(Anim) orelse {
-            out.add(false, "anim.install was not called: tweens do not run", .{});
+            out.problem("anim.install was not called: tweens do not run", .{});
             return;
         };
         if (t.path.len == 0) {
-            out.add(false, "no path: pick the field to animate", .{});
+            out.problem("no path: pick the field to animate", .{});
             return;
         }
         var diag: scene.Diag = .{};
         const slot = value.resolve(an.reg, t.path, &diag) catch {
-            out.add(false, "{s}", .{diag.message()});
+            out.problem("{s}", .{diag.message()});
             return;
         };
-        out.add(true, "{s} is a {s} field", .{ t.path, @tagName(slot.kind) });
-        _ = fit(slot, t.path, t.to, &diag) catch out.add(false, "{s}", .{diag.message()});
-        if (t.target.isNull() or !w.isAlive(t.target)) out.add(false, "no target: the tween is cancelled when it starts", .{});
+        out.info("{s} is a {s} field", .{ t.path, @tagName(slot.kind) });
+        _ = fit(slot, t.path, t.to, &diag) catch out.problem("{s}", .{diag.message()});
+        if (t.target.isNull() or !w.isAlive(t.target)) out.problem("no target: the tween is cancelled when it starts", .{});
     }
 
     pub const State = enum { waiting, running };
@@ -269,7 +269,7 @@ pub const TimelinePlayer = struct {
         const an = w.resource(Anim) orelse return;
         if (p.asset.len == 0) return;
         const c = an.load(p.asset) catch {
-            out.add(false, "{s}", .{an.message()});
+            out.problem("{s}", .{an.message()});
             return;
         };
         const root = if (p.target.isNull()) e else p.target;
@@ -277,10 +277,10 @@ pub const TimelinePlayer = struct {
             const r = walk(w, e, root, track.path);
             var buf: [400]u8 = undefined;
             switch (r) {
-                .found => |f| out.add(true, "track {d} {s}: {s}", .{ i, track.label, nameOf(w, f) }),
-                .no_child => |m| out.add(false, "track {d} {s}: not found: {s}", .{ i, track.label, m.name }),
-                .no_entity => |m| out.add(false, "track {d} {s}: not found: #{s}", .{ i, track.label, m.name }),
-                .ambiguous => out.add(false, "track {d} {s}: {s}", .{ i, track.label, describe(w, r, &buf) }),
+                .found => |f| out.info("track {d} {s}: {s}", .{ i, track.label, nameOf(w, f) }),
+                .no_child => |m| out.problem("track {d} {s}: not found: {s}", .{ i, track.label, m.name }),
+                .no_entity => |m| out.problem("track {d} {s}: not found: #{s}", .{ i, track.label, m.name }),
+                .ambiguous => out.problem("track {d} {s}: {s}", .{ i, track.label, describe(w, r, &buf) }),
             }
         }
     }

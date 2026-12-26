@@ -513,13 +513,13 @@ const gray: f32 = 153.0 / 255.0;
 const ambient: f32 = 51.0 / 255.0;
 const dome_radius: f32 = 128;
 
-fn domeWant(off: f32, normal_mapped: bool) f32 {
-    const to = [2]f32{ lamp[0] - off, lamp[1] };
+fn domeWant(o: struct { off: f32, normal_mapped: bool }) f32 {
+    const to = [2]f32{ lamp[0] - o.off, lamp[1] };
     const d = @sqrt(to[0] * to[0] + to[1] * to[1]);
     const atten = @max(1 - d / lamp_range, 0);
     var facing: f32 = 1;
-    if (normal_mapped) {
-        const dx = off / dome_radius;
+    if (o.normal_mapped) {
+        const dx = o.off / dome_radius;
         const n = [3]f32{ dx, 0, @sqrt(1 - dx * dx) };
         const ll = @sqrt(to[0] * to[0] + to[1] * to[1] + lamp_height * lamp_height);
         facing = @max((n[0] * to[0] + n[1] * to[1] + n[2] * lamp_height) / ll, 0);
@@ -542,13 +542,13 @@ fn checkDome(r: *Report) void {
     const far = -80;
     const flat_near = flat.at(near, 0)[0];
     const flat_far = flat.at(far, 0)[0];
-    r.near("lit_flat: sprite near the light", flat_near, domeWant(near, false), 0.03);
-    r.near("lit_flat: sprite far from the light", flat_far, domeWant(far, false), 0.03);
+    r.near("lit_flat: sprite near the light", flat_near, domeWant(.{ .off = near, .normal_mapped = false }), 0.03);
+    r.near("lit_flat: sprite far from the light", flat_far, domeWant(.{ .off = far, .normal_mapped = false }), 0.03);
     r.range("lit_flat: near minus far", flat_near - flat_far, 0.08, 1);
     const lit_near = lit.at(near, 0)[0];
     const lit_far = lit.at(far, 0)[0];
-    r.near("lit: normal mapped, the side facing the light", lit_near, domeWant(near, true), 0.04);
-    r.near("lit: normal mapped, the side facing away", lit_far, domeWant(far, true), 0.04);
+    r.near("lit: normal mapped, the side facing the light", lit_near, domeWant(.{ .off = near, .normal_mapped = true }), 0.04);
+    r.near("lit: normal mapped, the side facing away", lit_far, domeWant(.{ .off = far, .normal_mapped = true }), 0.04);
     r.range("lit: normal map changes the side facing away, flat minus mapped", flat_far - lit_far, 0.15, 1);
     r.range("lit: facing side minus away side", lit_near - lit_far, 0.25, 1);
     r.near("lit: a pixel of the sprite's transparent corner is not drawn", lit.at(-125, -125)[0], 0, 0.01);

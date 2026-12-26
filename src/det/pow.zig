@@ -194,6 +194,7 @@ pub fn pow64(x: f64, y: f64) f64 {
                 // |y| < 2^-65, x^y ~= 1 + y*log(x).
                 return if (ix > one_bits) 1.0 + y else 1.0 - y;
             }
+            // zlinter-disable-next-line no_literal_args - oflow and uflow keep the musl signature so the code can be compared with it
             return if ((ix > one_bits) == (topy < 0x800)) oflow(false) else uflow(false);
         }
         if (topx == 0) {

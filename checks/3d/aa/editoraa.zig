@@ -82,14 +82,14 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         20 => s.focusWindow(self.focus),
         120 => {
             s.selectGraphTarget(e.gfx.output_target);
-            s.setGraphPassEnabled("fxaa", false);
+            s.setGraphPassEnabled(.{ .name = "fxaa", .on = false });
         },
         150 => s.hideViews(self.hide),
         170 => {
             self.rect = s.graphPreviewRect();
             s.screenshot(before_png);
         },
-        175 => s.setGraphPassEnabled("fxaa", true),
+        175 => s.setGraphPassEnabled(.{ .name = "fxaa", .on = true }),
         205 => s.screenshot(after_png),
         207 => if (self.shot_dir != null) {
             // The picture of the Quality section shows FSR2.

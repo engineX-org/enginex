@@ -58,10 +58,10 @@ const scene3d_graph =
 
 test "profile: a 2D project refuses a scene3d pass and names the pass and the file" {
     var refused = schema.Diag{};
-    try std.testing.expectError(error.InvalidGraph, schema.parseFor(gpa, "render.zon", scene3d_graph, false, &refused));
+    try std.testing.expectError(error.InvalidGraph, schema.parseFor(.{ .gpa = gpa, .file = "render.zon", .source = scene3d_graph, .with3d = false, .diag = &refused }));
     try std.testing.expect(std.mem.find(u8, refused.message(), "render.zon: pass 'sun' is a scene3d pass") != null);
     var accepted = schema.Diag{};
-    var parsed = try schema.parseFor(gpa, "render.zon", scene3d_graph, true, &accepted);
+    var parsed = try schema.parseFor(.{ .gpa = gpa, .file = "render.zon", .source = scene3d_graph, .with3d = true, .diag = &accepted });
     parsed.deinit();
 }
 

@@ -299,19 +299,19 @@ pub fn Impl(comptime on: bool, Clock: type) type {
             }
         };
 
-        fn register(comptime kind_zone: bool, name: []const u8, sum_kind: bool) u16 {
-            const names = if (kind_zone) &zone_names else &counter_names;
-            const count: *u16 = if (kind_zone) &zone_count else &counter_count;
-            const cap: u16 = if (kind_zone) max_zones - 1 else max_counters;
+        fn register(comptime kind: enum { zone, counter }, o: struct { name: []const u8, sum_kind: bool = false }) u16 {
+            const names = if (kind == .zone) &zone_names else &counter_names;
+            const count: *u16 = if (kind == .zone) &zone_count else &counter_count;
+            const cap: u16 = if (kind == .zone) max_zones - 1 else max_counters;
             var i: u16 = 0;
             while (i < count.*) : (i += 1) {
-                if (std.mem.eql(u8, names[i], name)) {
-                    if (!kind_zone and sum_kind) counter_sum_kind[i] = true;
+                if (std.mem.eql(u8, names[i], o.name)) {
+                    if (kind == .counter and o.sum_kind) counter_sum_kind[i] = true;
                     return i;
                 }
             }
             if (count.* >= cap) {
-                if (kind_zone) {
+                if (kind == .zone) {
                     if (zone_count == overflow_id) return overflow_id;
                     zone_names[overflow_id] = "(zone table full)";
                     zone_count = overflow_id + 1;
@@ -319,8 +319,8 @@ pub fn Impl(comptime on: bool, Clock: type) type {
                 }
                 return unregistered;
             }
-            names[count.*] = name;
-            if (!kind_zone) counter_sum_kind[count.*] = sum_kind;
+            names[count.*] = o.name;
+            if (kind == .counter) counter_sum_kind[count.*] = o.sum_kind;
             count.* += 1;
             return count.* - 1;
         }
@@ -331,7 +331,7 @@ pub fn Impl(comptime on: bool, Clock: type) type {
                 const key = name; // captures the name so every name gets its own static
                 var id: u16 = unregistered;
             };
-            if (S.id == unregistered) S.id = register(true, name, false);
+            if (S.id == unregistered) S.id = register(.zone, .{ .name = name });
             const d = depth;
             depth = d + 1;
             if (d < max_depth) child_ns[d] = 0;
@@ -345,9 +345,9 @@ pub fn Impl(comptime on: bool, Clock: type) type {
             while (i < zone_count) : (i += 1) {
                 if (std.mem.eql(u8, zone_names[i], name)) return i;
             }
-            if (zone_count >= overflow_id) return register(true, name, false);
+            if (zone_count >= overflow_id) return register(.zone, .{ .name = name });
             const copy = fileio.uncounted.dupe(u8, name) catch return overflow_id;
-            return register(true, copy, false);
+            return register(.zone, .{ .name = copy });
         }
 
         pub inline fn zoneNamed(id: u16) Self.Zone {
@@ -377,7 +377,7 @@ pub fn Impl(comptime on: bool, Clock: type) type {
                 const key = name; // captures the name so every name gets its own static
                 var id: u16 = unregistered;
             };
-            if (S.id == unregistered) S.id = register(false, name, false);
+            if (S.id == unregistered) S.id = register(.counter, .{ .name = name });
             if (S.id != unregistered) c_val[S.id] = toF64(value);
         }
 
@@ -387,7 +387,7 @@ pub fn Impl(comptime on: bool, Clock: type) type {
                 const key = name; // captures the name so every name gets its own static
                 var id: u16 = unregistered;
             };
-            if (S.id == unregistered) S.id = register(false, name, true);
+            if (S.id == unregistered) S.id = register(.counter, .{ .name = name, .sum_kind = true });
             if (S.id != unregistered) c_val[S.id] += toF64(value);
         }
 
@@ -457,7 +457,7 @@ pub fn Impl(comptime on: bool, Clock: type) type {
                 const key = name; // captures the name so every name gets its own static
                 var id: u16 = unregistered;
             };
-            if (S.id == unregistered) S.id = register(true, name, false);
+            if (S.id == unregistered) S.id = register(.zone, .{ .name = name });
             return S.id;
         }
 
@@ -513,7 +513,7 @@ pub fn Impl(comptime on: bool, Clock: type) type {
                 const key = name; // captures the name so every name gets its own static
                 var id: u16 = unregistered;
             };
-            if (S.id == unregistered) S.id = register(false, name, false);
+            if (S.id == unregistered) S.id = register(.counter, .{ .name = name });
             return if (S.id == unregistered) 0 else c_last[S.id];
         }
 

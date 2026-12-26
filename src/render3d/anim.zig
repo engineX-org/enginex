@@ -318,24 +318,24 @@ pub const Animator3D = struct {
     /// Crossfades to `name` over `fade` seconds. Loops when the name ends in "loop".
     pub fn play(a: *Animator3D, name: []const u8, fade: f32) void {
         const lower_loop = name.len >= 4 and std.ascii.eqlIgnoreCase(name[name.len - 4 ..], "loop");
-        a.requestPlay(name, fade, lower_loop);
+        a.requestPlay(.{ .name = name, .fade = fade, .loop = lower_loop });
     }
 
     pub fn playLoop(a: *Animator3D, name: []const u8, fade: f32) void {
-        a.requestPlay(name, fade, true);
+        a.requestPlay(.{ .name = name, .fade = fade, .loop = true });
     }
 
     /// Plays `name` once and holds its last pose.
     pub fn playOnce(a: *Animator3D, name: []const u8, fade: f32) void {
-        a.requestPlay(name, fade, false);
+        a.requestPlay(.{ .name = name, .fade = fade, .loop = false });
     }
 
-    fn requestPlay(a: *Animator3D, name: []const u8, fade: f32, loop: bool) void {
-        const n = @min(name.len, a.request.len);
-        @memcpy(a.request[0..n], name[0..n]);
+    fn requestPlay(a: *Animator3D, o: struct { name: []const u8, fade: f32, loop: bool }) void {
+        const n = @min(o.name.len, a.request.len);
+        @memcpy(a.request[0..n], o.name[0..n]);
         a.request_len = @intCast(n);
-        a.request_fade = fade;
-        a.request_loop = loop;
+        a.request_fade = o.fade;
+        a.request_loop = o.loop;
     }
 
     /// True when the current clip is a one-shot that reached its end.
@@ -357,17 +357,17 @@ pub const Animator3D = struct {
         const md = &assets.get(mr.rt.asset).model;
         if (md.skeleton == null) return;
         const set = clip_library.resolve(md, a.libraries) orelse {
-            out.add(false, "no library fits {s}: {s}", .{ mr.mesh, clip_library.Library.lastMessage(a.libraries) });
+            out.problem("no library fits {s}: {s}", .{ mr.mesh, clip_library.Library.lastMessage(a.libraries) });
             return;
         };
         var infos: [8]*const clip_library.Retargeted = undefined;
         for (infos[0..set.retargeted(&infos)]) |info| {
-            out.add(true, "{s}: retargeted from {s} to {s} names, {d} roles shared, hips scale {d:.2}", .{ info.library, @tagName(info.src_scheme), @tagName(info.tgt_scheme), info.shared, info.ratio });
+            out.info("{s}: retargeted from {s} to {s} names, {d} roles shared, hips scale {d:.2}", .{ info.library, @tagName(info.src_scheme), @tagName(info.tgt_scheme), info.shared, info.ratio });
             var buf: [150]u8 = undefined;
-            if (info.missing_source.len > 0) out.add(true, "{s}: no joint for {s}: the joints of {s} keep their rest pose", .{ info.library, clip_library.roleNames(&buf, info.missing_source), mr.mesh });
-            if (info.missing_target.len > 0) out.add(true, "{s}: {s} has no joint for {s}: ignored", .{ info.library, mr.mesh, clip_library.roleNames(&buf, info.missing_target) });
+            if (info.missing_source.len > 0) out.info("{s}: no joint for {s}: the joints of {s} keep their rest pose", .{ info.library, clip_library.roleNames(&buf, info.missing_source), mr.mesh });
+            if (info.missing_target.len > 0) out.info("{s}: {s} has no joint for {s}: ignored", .{ info.library, mr.mesh, clip_library.roleNames(&buf, info.missing_target) });
             for ([_][]const @import("../anim/humanoid.zig").Issue{ info.src_issues, info.tgt_issues }, 0..) |list, k| for (list) |is| {
-                out.add(false, "{s}.bonemap: {s} '{s}' for {s}", .{ if (k == 0) info.library else mr.mesh, @tagName(is.kind), is.joint(), is.role.name() });
+                out.problem("{s}.bonemap: {s} '{s}' for {s}", .{ if (k == 0) info.library else mr.mesh, @tagName(is.kind), is.joint(), is.role.name() });
             };
         }
     }

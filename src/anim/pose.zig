@@ -213,19 +213,19 @@ pub const Skeleton = struct {
 
     /// The bone palette: world matrix times inverse bind, one row set per joint, `out.len == joints`.
     pub fn palette(sk: *const Skeleton, pose: Pose, out: []Rows) void {
-        sk.paletteImpl(true, pose, out);
+        sk.paletteImpl(.simd, pose, out);
     }
 
     /// The same as `palette` one joint at a time; the two agree within rounding error.
     pub fn paletteScalar(sk: *const Skeleton, pose: Pose, out: []Rows) void {
-        sk.paletteImpl(false, pose, out);
+        sk.paletteImpl(.scalar, pose, out);
     }
 
-    fn paletteImpl(sk: *const Skeleton, comptime simd: bool, pose: Pose, out: []Rows) void {
+    fn paletteImpl(sk: *const Skeleton, comptime how: enum { simd, scalar }, pose: Pose, out: []Rows) void {
         var sc: Scratch = undefined;
         const ng = pose.groups.len;
         for (pose.groups, 0..) |*g, gi| {
-            if (simd) {
+            if (how == .simd) {
                 const rows = composeRows(Vec4, g.r, g.t, g.s);
                 inline for (0..12) |k| sc.local[k][gi * lanes ..][0..lanes].* = rows[k];
             } else {
@@ -248,7 +248,7 @@ pub const Skeleton = struct {
             inline for (0..12) |k| sc.world[k][j] = w[k];
         }
         for (0..ng) |gi| {
-            if (simd) {
+            if (how == .simd) {
                 var w: [12]Vec4 = undefined;
                 inline for (0..12) |k| w[k] = sc.world[k][gi * lanes ..][0..lanes].*;
                 const res = mulRows(Vec4, w, sk.inverse_bind_groups[gi]);

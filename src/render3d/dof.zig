@@ -153,8 +153,8 @@ pub const Run = struct {
 
         var cp = std.mem.zeroes(shd.DofCocParams);
         cp.cam = .{ r.p.near, r.p.far, if (r.p.ortho) 1 else 0, 0 };
-        cp.far_ = sideUniform(d.far, true);
-        cp.near_ = sideUniform(d.near, false);
+        cp.far_ = sideUniform(.{ .s = d.far, .far = true });
+        cp.near_ = sideUniform(.{ .s = d.near, .far = false });
         cp.misc = .{ @floatFromInt(r.depth_w), @floatFromInt(r.depth_h), 0, 0 };
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_co_scene] = r.scene;
@@ -223,11 +223,11 @@ fn halfOf(n: i32) i32 {
     return @max((n + 1) >> 1, 1);
 }
 
-fn sideUniform(s: cam3d.DofSide, far: bool) [4]f32 {
-    if (!s.on or s.size <= 0.001) return .{ 0, 0, 0, 0 };
-    const physical: f32 = if (s.transition < 0) 1 else 0;
-    if (far) return .{ s.distance, s.distance + @max(s.transition, 1e-3), s.size, physical };
-    return .{ s.distance, s.distance - @max(s.transition, 1e-3), s.size, physical };
+fn sideUniform(o: struct { s: cam3d.DofSide, far: bool }) [4]f32 {
+    if (!o.s.on or o.s.size <= 0.001) return .{ 0, 0, 0, 0 };
+    const physical: f32 = if (o.s.transition < 0) 1 else 0;
+    if (o.far) return .{ o.s.distance, o.s.distance + @max(o.s.transition, 1e-3), o.s.size, physical };
+    return .{ o.s.distance, o.s.distance - @max(o.s.transition, 1e-3), o.s.size, physical };
 }
 
 /// The blur of the sides that are on, for the reach of the passes: the physical blur of every side that is on

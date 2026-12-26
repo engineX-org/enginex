@@ -93,7 +93,7 @@ pub fn sceneView(ed: *Editor) void {
         if (c.igAcceptDragDropPayload("PREFAB", 0)) |pl| {
             if (ed.doc.editable()) {
                 const mp = c.igGetMousePos();
-                panels.addPrefab(ed, panels.payloadPath(pl), snapped(ed, ed.scene.toWorld(ed.cam, mp.x, mp.y), false));
+                panels.addPrefab(ed, panels.payloadPath(pl), snapped(.{ .ed = ed, .p = ed.scene.toWorld(ed.cam, mp.x, mp.y) }));
             }
         }
         c.igEndDragDropTarget();
@@ -129,7 +129,7 @@ pub fn sceneView(ed: *Editor) void {
     skel2d_editor.hover(if (hovered) world_mouse else null);
     if (skel2d_editor.busy()) {
         if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) skel2d_editor.mouseDrag(&ed.doc, world_mouse, ed.cam.zoom) else skel2d_editor.mouseUp(&ed.doc);
-    } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and skel2d_editor.mouseDown(&ed.doc, world_mouse, ed.cam.zoom, io.*.KeyShift)) {
+    } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and skel2d_editor.mouseDown(.{ .doc = &ed.doc, .world = world_mouse, .zoom = ed.cam.zoom, .more = io.*.KeyShift })) {
         ed.last_click = mp;
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space) {
         const close = @abs(mp.x - ed.last_click.x) < 4 and @abs(mp.y - ed.last_click.y) < 4;
@@ -152,6 +152,7 @@ pub fn sceneView(ed: *Editor) void {
     updateDrag(ed, world_mouse, mp);
 
     // ---- overlays
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     c.ImDrawList_PushClipRect(dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
     defer c.ImDrawList_PopClipRect(dl);
     if (ed.show_grid) drawGrid(ed, dl);
@@ -233,16 +234,16 @@ fn placeCamera(ed: *Editor) void {
 /// Moves the camera to the selected entity and zooms to fit it (F, double click in the Hierarchy).
 pub fn frameSelected(ed: *Editor) void {
     const sid = ed.doc.selected orelse return;
-    focusEntity(ed, sid, true);
+    focusEntity(.{ .ed = ed, .sid = sid, .fit = true });
 }
 
 /// Pans the camera to entity `sid`. With `fit` it also zooms to fit the entity's bounds; without it
 /// the zoom stays. An entity with no bounds is centred on its transform either way.
-pub fn focusEntity(ed: *Editor, sid: u32, fit: bool) void {
-    if (profile.has3d and ed.is3d) return view3d.focus(ed, sid, fit);
-    const f = ed.doc.focusOf(sid) orelse return;
-    const view = Vec2{ .x = ed.scene.size.x, .y = ed.scene.size.y };
-    if (fit and f.bounds != null) focus.fit(ed.cam, &ed.cam_move, f.bounds.?, view) else focus.centerOn(ed.cam, &ed.cam_move, f.center);
+pub fn focusEntity(o: struct { ed: *Editor, sid: u32, fit: bool }) void {
+    if (profile.has3d and o.ed.is3d) return view3d.focus(o.ed, o.sid, o.fit);
+    const f = o.ed.doc.focusOf(o.sid) orelse return;
+    const view = Vec2{ .x = o.ed.scene.size.x, .y = o.ed.scene.size.y };
+    if (o.fit and f.bounds != null) focus.fit(o.ed.cam, &o.ed.cam_move, f.bounds.?, view) else focus.centerOn(o.ed.cam, &o.ed.cam_move, f.center);
 }
 
 /// The tabs over the Scene view: one per open file. Clicking one switches to it (next frame), the
@@ -324,10 +325,10 @@ fn beginDrag(ed: *Editor, sid: u32, world_mouse: Vec2, mp: ig.ImVec2) void {
     ed.drag = .{ .sid = sid, .grab = p.sub(world_mouse), .start_mouse = mp };
 }
 
-fn snapped(ed: *Editor, p: Vec2, force: bool) Vec2 {
-    const on = force or ed.snap_always or ig.io().*.KeyCtrl or ig.io().*.KeySuper;
-    if (!on or ed.grid <= 0) return p;
-    return .{ .x = @round(p.x / ed.grid) * ed.grid, .y = @round(p.y / ed.grid) * ed.grid };
+fn snapped(o: struct { ed: *Editor, p: Vec2, force: bool = false }) Vec2 {
+    const on = o.force or o.ed.snap_always or ig.io().*.KeyCtrl or ig.io().*.KeySuper;
+    if (!on or o.ed.grid <= 0) return o.p;
+    return .{ .x = @round(o.p.x / o.ed.grid) * o.ed.grid, .y = @round(o.p.y / o.ed.grid) * o.ed.grid };
 }
 
 fn updateDrag(ed: *Editor, world_mouse: Vec2, mp: ig.ImVec2) void {
@@ -341,8 +342,8 @@ fn updateDrag(ed: *Editor, world_mouse: Vec2, mp: ig.ImVec2) void {
         if (@abs(mp.x - d.start_mouse.x) < 3 and @abs(mp.y - d.start_mouse.y) < 3) return;
         d.started = true;
     }
-    const target = snapped(ed, world_mouse.add(d.grab), false);
-    ed.doc.setPos(d.sid, target, true) catch |err| {
+    const target = snapped(.{ .ed = ed, .p = world_mouse.add(d.grab) });
+    ed.doc.setPos(.{ .sid = d.sid, .pos = target, .merge = true }) catch |err| {
         console.err("move: {s}", .{@errorName(err)});
         ed.drag = null;
     };

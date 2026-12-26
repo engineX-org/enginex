@@ -63,6 +63,10 @@ why the rule does not fit this code, not what the code does.
   cannot join `o`; the function then carries a `zlinter-disable` with that
   reason.
   into an options struct passed as `.{ .name = value }`.
+- `no_literal_args`: no `true` or `false` as an argument, because it says nothing
+  at the call site. Put the flag in the options struct (`.{ .flag = true }`), use
+  an enum with named tags, or split the function in two. A call into `std`, C or
+  an `anytype` parameter takes a `zlinter-disable` with the reason.
 - `no_redundant_comptime`: no `comptime` on a parameter of type `type`, which is
   always comptime.
 - `no_deprecated`: no use of a declaration that `std` marks deprecated. Use its
@@ -195,9 +199,6 @@ types. Prefer encapsulation.
 
 ## Not enforced yet
 
-- `no_literal_args`: a `true` or `false` as an argument says nothing at the call
-  site. It is switched on in a later
-  pull request, with the calls fixed.
 - `no_global_vars`: module-level `var` is global state. It is switched on in a
   later pull request, with the state moved into worlds.
 - `require_fmt`: `zig fmt` already checks layout.

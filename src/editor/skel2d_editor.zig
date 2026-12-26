@@ -413,6 +413,7 @@ fn fileBar(doc: *Doc) void {
     c.igSameLine();
     if (button("save", .{}, "Save")) ui.save_asked = true;
     c.igSameLine();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!dirty) c.igBeginDisabled(true);
     if (button("revert", .{}, "Revert")) ui.revert_asked = true;
     if (!dirty) c.igEndDisabled();
@@ -547,7 +548,7 @@ fn bones(e: Edit, rig: *const Rig) void {
         pose.tip.y = v;
         changed = true;
     }
-    if (changed) act(e.setBone(b, pose, false));
+    if (changed) act(e.setBone(.{ .bone = b, .pose = pose, .merge = false }));
 }
 
 fn intField(label: [:0]const u8, comptime key: []const u8, v: *i32) void {
@@ -600,6 +601,7 @@ fn mesh(doc: *Doc, e: Edit, rig: *const Rig) void {
             return;
         }
         c.igSeparatorText("Binding");
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (ui.bone == null) c.igBeginDisabled(true);
         if (button("bind_part", .{}, "Bind part to bone")) act(e.bind(p, null, ui.bone.?));
         if (ui.bone == null) c.igEndDisabled();
@@ -613,6 +615,7 @@ fn mesh(doc: *Doc, e: Edit, rig: *const Rig) void {
             list[n] = v.vertex;
             n += 1;
         };
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (ui.bone == null) c.igBeginDisabled(true);
         if (button("bind_picked", .{}, "Bind picked vertices to bone")) act(e.bind(part, list[0..n], ui.bone.?));
         if (ui.bone == null) c.igEndDisabled();
@@ -934,9 +937,9 @@ fn reach(doc: *Doc, world: Vec2, zoom: f32) ?Reach {
 
 /// A press of the left button in the Scene view at `world`, at `zoom` points a world unit. `more`
 /// (Shift) adds to the picked vertices. True when a tool took the press.
-pub fn mouseDown(doc: *Doc, world: Vec2, zoom: f32, more: bool) bool {
-    if (!wantsMouse(doc)) return false;
-    const r = reach(doc, world, zoom) orelse return false;
+pub fn mouseDown(o: struct { doc: *Doc, world: Vec2, zoom: f32, more: bool }) bool {
+    if (!wantsMouse(o.doc)) return false;
+    const r = reach(o.doc, o.world, o.zoom) orelse return false;
     var buf: [skel2d.max_bones]Affine = undefined;
     const worlds = skel2d_edit.restWorlds(r.rig, &buf);
     switch (ui.tool) {
@@ -988,9 +991,9 @@ pub fn mouseDown(doc: *Doc, world: Vec2, zoom: f32, more: bool) bool {
                     hit = .{ .part = @intCast(pi), .vertex = @intCast(vi) };
                 }
             };
-            if (!more) ui.picked_n = 0;
+            if (!o.more) ui.picked_n = 0;
             const ref = hit orelse return true;
-            for (pickedVertices(), 0..) |o, k| if (o.part == ref.part and o.vertex == ref.vertex) {
+            for (pickedVertices(), 0..) |pv, k| if (pv.part == ref.part and pv.vertex == ref.vertex) {
                 ui.picked[k] = ui.picked[ui.picked_n - 1];
                 ui.picked_n -= 1;
                 return true;
@@ -1023,7 +1026,7 @@ pub fn mouseDrag(doc: *Doc, world: Vec2, zoom: f32) void {
     const r = reach(doc, world, zoom) orelse return mouseUp(doc);
     if (ui.drag) |d| {
         if (d.bone >= r.rig.bones.len) return mouseUp(doc);
-        act(if (d.tip) r.e.aimBone(d.bone, r.local, true) else r.e.moveBone(d.bone, r.local.add(d.grab), true));
+        act(if (d.tip) r.e.aimBone(.{ .bone = d.bone, .to = r.local, .merge = true }) else r.e.moveBone(.{ .bone = d.bone, .to = r.local.add(d.grab), .merge = true }));
     } else if (ui.stroke) |last| {
         const b = ui.bone orelse return mouseUp(doc);
         if (last.dist(r.local) < ui.brush.radius * 0.25) return;

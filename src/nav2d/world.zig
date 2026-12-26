@@ -46,15 +46,15 @@ pub const NavMesh2D = struct {
     pub fn sceneNotes(n: *const NavMesh2D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
         _ = e;
         const state = w.resource(Nav) orelse return;
-        if (firstNavMesh(w) != @constCast(n)) return out.add(true, "not used: a scene has one navigation mesh, the first NavMesh2D", .{});
+        if (firstNavMesh(w) != @constCast(n)) return out.info("not used: a scene has one navigation mesh, the first NavMesh2D", .{});
         resolve(w);
         const triangles = if (state.mesh) |*loaded| loaded.tris.len else 0;
         if (n.asset.len == 0) {
-            if (state.mesh == null) return out.add(true, "no mesh: name a file in asset and bake, or call nav2d.bakeFrom", .{});
-            return out.add(true, "{d} triangles, baked from the colliders at run time", .{triangles});
+            if (state.mesh == null) return out.info("no mesh: name a file in asset and bake, or call nav2d.bakeFrom", .{});
+            return out.info("{d} triangles, baked from the colliders at run time", .{triangles});
         }
-        if (!state.from_file) return out.add(false, "{s} is missing or does not load: bake it", .{n.asset});
-        out.add(true, "{d} triangles", .{triangles});
+        if (!state.from_file) return out.problem("{s} is missing or does not load: bake it", .{n.asset});
+        out.info("{d} triangles", .{triangles});
         navfile.staleNote(out, "nav2d", n.asset, levelHash(w), state.stamp);
     }
 
@@ -233,25 +233,25 @@ pub fn sourceHashRuns(w: *ecs.World) u32 {
     return navOf(w).hash_runs;
 }
 
-fn bakeFromSource(w: *ecs.World, force: bool) Error!void {
-    const n = navOf(w);
+fn bakeFromSource(o: struct { w: *ecs.World, force: bool }) Error!void {
+    const n = navOf(o.w);
     const src = n.source orelse return error.NoBakeSource;
     var obstacles: std.ArrayList(geometry.Obstacle) = .empty;
     defer obstacles.deinit(gpa);
-    src.collect(w, gpa, &obstacles) catch return error.OutOfMemory;
-    const s = levelSettings(w);
+    src.collect(o.w, gpa, &obstacles) catch return error.OutOfMemory;
+    const s = levelSettings(o.w);
     const h = geometry.sourceHash(obstacles.items, s.agent_radius, s.arc_error);
-    if (!force and n.baked_hash != null and n.baked_hash.? == h) return;
+    if (!o.force and n.baked_hash != null and n.baked_hash.? == h) return;
     n.baked_hash = h;
     const baked = try mesh.bake(gpa, obstacles.items, null, s, null);
-    try n.adopt(w, baked);
+    try n.adopt(o.w, baked);
     n.rebakes += 1;
 }
 
 /// Bakes the level again now (after `bakeFrom`), even when no collider changed. A world that used a
 /// baked file follows the colliders from then on.
 pub fn rebake(w: *ecs.World) Error!void {
-    return bakeFromSource(w, true);
+    return bakeFromSource(.{ .w = w, .force = true });
 }
 
 pub fn rebakeCount(w: *ecs.World) u32 {
@@ -271,7 +271,7 @@ pub fn resolve(w: *ecs.World) void {
     }
     if (n.from_file or n.source == null) return;
     if (n.mesh != null and !comp.rebake) return;
-    bakeFromSource(w, false) catch |err| {
+    bakeFromSource(.{ .w = w, .force = false }) catch |err| {
         if (err != error.OutOfMemory) return;
         @panic("nav2d: out of memory");
     };

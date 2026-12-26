@@ -94,6 +94,7 @@ fn lintStep(b: *std.Build, mirror: ?std.Build.LazyPath) *std.Build.Step {
     builder.addRule(.{ .builtin = .no_literal_only_bool_expression }, .{ .severity = .@"error" });
     builder.addRule(.{ .builtin = .switch_case_ordering }, .{ .else_is_last = .@"error" });
     builder.addRule(.{ .builtin = .no_comment_out_code }, .{ .severity = .@"error" });
+    builder.addRule(.{ .builtin = .no_literal_args }, .{ .detect_bool_literal = .@"error" });
     builder.addRule(.{ .builtin = .file_naming }, .{});
 
     builder.addRule(.{ .builtin = .no_swallow_error }, .{ .detect_catch_unreachable = .@"error", .detect_empty_catch = .@"error", .detect_empty_else = .@"error", .detect_else_unreachable = .@"error" });

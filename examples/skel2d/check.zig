@@ -65,6 +65,11 @@ const Report = struct {
         log.result(ok, "skel2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
         if (!ok) r.failed = true;
     }
+
+    fn fail(r: *Report, what: []const u8, comptime fmt: []const u8, args: anytype) void {
+        log.err("skel2d: FAIL {s}: " ++ fmt ++ "\n", .{what} ++ args);
+        r.failed = true;
+    }
 };
 
 const Shot = struct {
@@ -144,11 +149,11 @@ fn isBackground(c: [3]f32) bool {
 }
 
 fn golden(r: *Report) void {
-    const a = Shot.load(dir ++ "skel2d_hero_walk.png") orelse return r.is("hero_walk", false, "no shot", .{});
+    const a = Shot.load(dir ++ "skel2d_hero_walk.png") orelse return r.fail("hero_walk", "no shot", .{});
     defer a.deinit();
-    const b = Shot.load(golden_path) orelse return r.is("hero_walk", false, "no golden", .{});
+    const b = Shot.load(golden_path) orelse return r.fail("hero_walk", "no golden", .{});
     defer b.deinit();
-    if (a.img.w != b.img.w or a.img.h != b.img.h) return r.is("hero_walk", false, "the sizes differ", .{});
+    if (a.img.w != b.img.w or a.img.h != b.img.h) return r.fail("hero_walk", "the sizes differ", .{});
     var off: u64 = 0;
     var ink: u64 = 0;
     var worst: u8 = 0;
@@ -170,7 +175,7 @@ fn golden(r: *Report) void {
 fn plates(r: *Report) void {
     var got: [4]f32 = undefined;
     for (plate_order, 0..) |s, i| {
-        const sh = Shot.load(platePath(s)) orelse return r.is(@tagName(s), false, "no shot", .{});
+        const sh = Shot.load(platePath(s)) orelse return r.fail(@tagName(s), "no shot", .{});
         defer sh.deinit();
         got[i] = sh.at(v2(0, 0))[0];
     }
@@ -188,7 +193,7 @@ fn still(r: *Report) void {
     var worst: f32 = 0;
     for (0..still_n) |i| {
         var b: [96]u8 = undefined;
-        const sh = Shot.load(pathOf(&b, "still", i)) orelse return r.is("still", false, "no shot", .{});
+        const sh = Shot.load(pathOf(&b, "still", i)) orelse return r.fail("still", "no shot", .{});
         if (prev) |p| {
             worst = @max(worst, blockStep(p, sh));
             p.deinit();
@@ -205,7 +210,7 @@ fn seams(r: *Report) void {
     var moved: f32 = 0;
     for (0..seam_n) |k| {
         var b: [96]u8 = undefined;
-        const sh = Shot.load(pathOf(&b, "seam", k)) orelse return r.is("seam", false, "no shot", .{});
+        const sh = Shot.load(pathOf(&b, "seam", k)) orelse return r.fail("seam", "no shot", .{});
         defer sh.deinit();
         for (0..4) |i| {
             const pts = r.snaps[k][i];
@@ -239,7 +244,7 @@ fn series(r: *Report) void {
     var prev: ?Shot = null;
     for (0..series_n) |i| {
         var b: [96]u8 = undefined;
-        const sh = Shot.load(pathOf(&b, "series", i)) orelse return r.is("series", false, "no shot", .{});
+        const sh = Shot.load(pathOf(&b, "series", i)) orelse return r.fail("series", "no shot", .{});
         if (prev) |p| {
             const st = blockStep(p, sh);
             for (phases, 0..) |ph, k| {
@@ -256,7 +261,7 @@ fn series(r: *Report) void {
 }
 
 fn mixed(r: *Report) void {
-    const sh = Shot.load(dir ++ "skel2d_mixed.png") orelse return r.is("mixed", false, "no shot", .{});
+    const sh = Shot.load(dir ++ "skel2d_mixed.png") orelse return r.fail("mixed", "no shot", .{});
     defer sh.deinit();
     const crate = sh.at(v2(-450, 250));
     r.is("mixed: the sprite is orange from its modulate", crate[0] > crate[1] * 1.5 and crate[1] > crate[2] * 1.3, "({d:.2}, {d:.2}, {d:.2})", .{ crate[0], crate[1], crate[2] });

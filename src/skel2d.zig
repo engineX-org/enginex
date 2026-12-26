@@ -803,21 +803,21 @@ pub const Skeleton2D = struct {
     pub fn sceneNotes(s: *const Skeleton2D, w: *ecs.World, e: Entity, out: *scene.Notes) void {
         _ = e;
         const as = w.resource(Assets) orelse {
-            out.add(false, "skel2d.install was not called", .{});
+            out.problem("skel2d.install was not called", .{});
             return;
         };
         if (s.rig.len == 0) return;
         const l = as.load(s.rig, s.clips) catch {
-            out.add(false, "{s}", .{as.message()});
+            out.problem("{s}", .{as.message()});
             return;
         };
-        out.add(true, "{d} bones, {d} parts, {d} vertices", .{ l.rig.names.len, l.rig.parts.len, l.rig.vertices.len });
+        out.info("{d} bones, {d} parts, {d} vertices", .{ l.rig.names.len, l.rig.parts.len, l.rig.vertices.len });
         const set = l.clips orelse return;
         for (set.clips) |*cl| {
             const mark: []const u8 = if (std.mem.eql(u8, cl.name, s.clip)) "> " else "  ";
-            out.add(true, "{s}{s}: {d:.2} s", .{ mark, cl.name, cl.duration });
+            out.info("{s}{s}: {d:.2} s", .{ mark, cl.name, cl.duration });
         }
-        if (s.clip.len > 0 and set.find(s.clip) == null) out.add(false, "no clip '{s}' in these clips", .{s.clip});
+        if (s.clip.len > 0 and set.find(s.clip) == null) out.problem("no clip '{s}' in these clips", .{s.clip});
     }
 
     rig: []const u8 = "",

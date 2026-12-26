@@ -271,7 +271,7 @@ fn moveOne(o: struct { w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D,
         .walkStairsCosAngleForwardContact = cosDeg(75),
         .walkStairsStepDownExtra = v3(.zero),
     };
-    const layer = world_mod.ObjLayer.make(rt.layer, false, true);
+    const layer = world_mod.ObjLayer.make(.{ .layer = rt.layer, .trigger = false, .moving = true });
     jc.JPH_CharacterVirtual_ExtendedUpdate(ch, o.dt, &ext, layer, o.p.system, null, null, o.p.thread_alloc[0]);
 
     var pos: jc.JPH_Vec3 = undefined;

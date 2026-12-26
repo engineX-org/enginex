@@ -305,7 +305,7 @@ const Tx = struct {
     }
 
     fn commitWith(tx: *Tx, label: []const u8, change: joint_refs.Change) Error!void {
-        var batch = joint_refs.Batch.init(tx.doc, false);
+        var batch = joint_refs.Batch.init(.{ .doc = tx.doc, .dry = false });
         defer batch.deinit();
         try batch.add(.{ .set = tx.set, .path = tx.path, .before = tx.before });
         try users(&batch, tx.path, &tx.saved, change);
@@ -534,12 +534,12 @@ pub const Edit = struct {
         try e.doc.closeEdit();
     }
 
-    fn begin(e: Edit, merge: bool) Error!Tx {
+    fn begin(e: Edit, o: struct { merge: bool }) Error!Tx {
         if (e.doc.mode != .edit) return error.NotInEditMode;
-        if (!merge) try e.doc.closeEdit();
+        if (!o.merge) try e.doc.closeEdit();
         const s = try e.set();
         const rig = try e.value();
-        return .{ .doc = e.doc, .path = e.path, .set = s, .rig = rig, .a = e.doc.pool.allocator(), .before = try e.doc.takeDataBefore(s, e.path), .saved = rig.*, .merge = merge };
+        return .{ .doc = e.doc, .path = e.path, .set = s, .rig = rig, .a = e.doc.pool.allocator(), .before = try e.doc.takeDataBefore(s, e.path), .saved = rig.*, .merge = o.merge };
     }
 
     /// Adds a bone whose joint is at `at`, as a child of `parent` or as a root, and returns its index.
@@ -556,7 +556,7 @@ pub const Edit = struct {
     }
 
     fn addBoneAs(e: Edit, o: struct { name: []const u8, parent: ?usize, at: Vec2, tip: Vec2, merge: bool }) Error!usize {
-        var tx = try e.begin(o.merge);
+        var tx = try e.begin(.{ .merge = o.merge });
         errdefer tx.abort();
         const n = tx.rig.bones.len;
         if (n >= skel2d.max_bones or !std.math.isFinite(o.at.x) or !std.math.isFinite(o.at.y) or !std.math.isFinite(o.tip.x) or !std.math.isFinite(o.tip.y)) return error.NotAllowed;
@@ -580,7 +580,7 @@ pub const Edit = struct {
     /// Renames a bone, in the bones below it and in the clip tracks and graph masks of the rig's
     /// files too. When a clip or graph file changes, it and the rig are written now.
     pub fn renameBone(e: Edit, bone: usize, name: []const u8) Error!void {
-        var tx = try e.begin(false);
+        var tx = try e.begin(.{ .merge = false });
         errdefer tx.abort();
         if (bone >= tx.rig.bones.len) return error.NoSuchBone;
         if (name.len == 0) return error.NotAllowed;
@@ -605,7 +605,7 @@ pub const Edit = struct {
     pub fn boneUsers(e: Edit, bone: usize, children: Children, buf: []u8, skipped: *[]u8) Error![]const u8 {
         const rig = try e.value();
         if (bone >= rig.bones.len) return error.NoSuchBone;
-        var batch = joint_refs.Batch.init(e.doc, true);
+        var batch = joint_refs.Batch.init(.{ .doc = e.doc, .dry = true });
         defer batch.deinit();
         var gone: std.ArrayList([]const u8) = .empty;
         for (rig.bones, 0..) |b, i| {
@@ -620,7 +620,7 @@ pub const Edit = struct {
     /// comes before its children in the file, so the bone and the bones below it may move in the list:
     /// the result is the bone's new index.
     pub fn setParent(e: Edit, bone: usize, parent: ?usize) Error!usize {
-        var tx = try e.begin(false);
+        var tx = try e.begin(.{ .merge = false });
         errdefer tx.abort();
         const n = tx.rig.bones.len;
         if (bone >= n) return error.NoSuchBone;
@@ -671,7 +671,7 @@ pub const Edit = struct {
     /// clip tracks and mask entries that name a deleted bone go too, and the rig and those files are
     /// written now. A clip that took its length from a dropped track keeps that length.
     pub fn deleteBone(e: Edit, bone: usize, children: Children, named: Users) Error!void {
-        var tx = try e.begin(false);
+        var tx = try e.begin(.{ .merge = false });
         errdefer tx.abort();
         const n = tx.rig.bones.len;
         if (bone >= n) return error.NoSuchBone;
@@ -719,46 +719,46 @@ pub const Edit = struct {
 
     /// Sets a bone's rest pose and tip. `merge` joins the edits of one drag into one undo step
     /// (`endStroke` ends it).
-    pub fn setBone(e: Edit, bone: usize, pose: Pose, merge: bool) Error!void {
-        var tx = try e.begin(merge);
+    pub fn setBone(e: Edit, o: struct { bone: usize, pose: Pose, merge: bool }) Error!void {
+        var tx = try e.begin(.{ .merge = o.merge });
         errdefer tx.abort();
-        if (bone >= tx.rig.bones.len) return error.NoSuchBone;
-        if (!finite(pose)) return error.NotAllowed;
-        const b = &(try tx.bones())[bone];
-        b.pos = pose.pos;
-        b.rot = pose.rot;
-        b.scale = pose.scale;
-        b.tip = pose.tip;
+        if (o.bone >= tx.rig.bones.len) return error.NoSuchBone;
+        if (!finite(o.pose)) return error.NotAllowed;
+        const b = &(try tx.bones())[o.bone];
+        b.pos = o.pose.pos;
+        b.rot = o.pose.rot;
+        b.scale = o.pose.scale;
+        b.tip = o.pose.tip;
         try tx.commit("Edit bone");
     }
 
     /// Moves a bone's joint to `to`. The bones below it move with it.
-    pub fn moveBone(e: Edit, bone: usize, to: Vec2, merge: bool) Error!void {
+    pub fn moveBone(e: Edit, o: struct { bone: usize, to: Vec2, merge: bool }) Error!void {
         const rig = try e.value();
-        if (bone >= rig.bones.len) return error.NoSuchBone;
-        var pose = Pose.of(rig.bones[bone]);
-        pose.pos = to;
-        if (parentOf(rig, bone)) |p| {
+        if (o.bone >= rig.bones.len) return error.NoSuchBone;
+        var pose = Pose.of(rig.bones[o.bone]);
+        pose.pos = o.to;
+        if (parentOf(rig, o.bone)) |p| {
             var buf: [skel2d.max_bones]Affine = undefined;
-            pose.pos = (restWorlds(rig, &buf)[p].inverse() orelse return error.NotAllowed).apply(to);
+            pose.pos = (restWorlds(rig, &buf)[p].inverse() orelse return error.NotAllowed).apply(o.to);
         }
-        return e.setBone(bone, pose, merge);
+        return e.setBone(.{ .bone = o.bone, .pose = pose, .merge = o.merge });
     }
 
     /// Moves a bone's tip to `to`. Its rest pose stays, so the clips play as before.
-    pub fn aimBone(e: Edit, bone: usize, to: Vec2, merge: bool) Error!void {
+    pub fn aimBone(e: Edit, o: struct { bone: usize, to: Vec2, merge: bool }) Error!void {
         const rig = try e.value();
-        if (bone >= rig.bones.len) return error.NoSuchBone;
-        var pose = Pose.of(rig.bones[bone]);
+        if (o.bone >= rig.bones.len) return error.NoSuchBone;
+        var pose = Pose.of(rig.bones[o.bone]);
         var buf: [skel2d.max_bones]Affine = undefined;
-        pose.tip = (restWorlds(rig, &buf)[bone].inverse() orelse return error.NotAllowed).apply(to);
-        return e.setBone(bone, pose, merge);
+        pose.tip = (restWorlds(rig, &buf)[o.bone].inverse() orelse return error.NotAllowed).apply(o.to);
+        return e.setBone(.{ .bone = o.bone, .pose = pose, .merge = o.merge });
     }
 
     /// Adds a part: a grid of `cols` by `rows` cells over `rect`, two triangles a cell, with the
     /// texture stretched over it once. Every vertex follows the first bone. Returns the part's index.
     pub fn addPart(e: Edit, name: []const u8, rect: m.Rect, cols: u32, rows: u32) Error!usize {
-        var tx = try e.begin(false);
+        var tx = try e.begin(.{ .merge = false });
         errdefer tx.abort();
         if (cols == 0 or rows == 0 or cols > 64 or rows > 64 or tx.rig.bones.len == 0) return error.NotAllowed;
         for ([_]f32{ rect.pos.x, rect.pos.y, rect.size.x, rect.size.y }) |x| if (!std.math.isFinite(x)) return error.NotAllowed;
@@ -790,7 +790,7 @@ pub const Edit = struct {
     }
 
     pub fn deletePart(e: Edit, part: usize) Error!void {
-        var tx = try e.begin(false);
+        var tx = try e.begin(.{ .merge = false });
         errdefer tx.abort();
         const n = tx.rig.parts.len;
         if (part >= n) return error.NoSuchPart;
@@ -803,7 +803,7 @@ pub const Edit = struct {
     }
 
     pub fn bind(e: Edit, part: usize, verts: ?[]const u32, bone: usize) Error!void {
-        var tx = try e.begin(false);
+        var tx = try e.begin(.{ .merge = false });
         errdefer tx.abort();
         if (bone >= tx.rig.bones.len) return error.NoSuchBone;
         const vs = try tx.vertices(part);
@@ -823,7 +823,7 @@ pub const Edit = struct {
     /// each vertex follows the two bones whose segments (joint to tip, at rest) are nearest, each by
     /// the inverse of its squared distance. A vertex on a bone follows that bone alone.
     pub fn autoWeight(e: Edit, part: usize, verts: ?[]const u32) Error!void {
-        var tx = try e.begin(false);
+        var tx = try e.begin(.{ .merge = false });
         errdefer tx.abort();
         if (tx.rig.bones.len == 0 or tx.rig.bones.len > skel2d.max_bones) return error.NotAllowed;
         var buf: [skel2d.max_bones]Affine = undefined;
@@ -841,7 +841,7 @@ pub const Edit = struct {
     /// Gives `bone` the weight `weight` (0 to 1) on one vertex. The vertex's other bones share the
     /// rest in the proportion they had; a weight of 0 takes the bone off the vertex.
     pub fn setWeight(e: Edit, part: usize, vertex: usize, bone: usize, weight: f32) Error!void {
-        var tx = try e.begin(false);
+        var tx = try e.begin(.{ .merge = false });
         errdefer tx.abort();
         if (bone >= tx.rig.bones.len) return error.NoSuchBone;
         if (!std.math.isFinite(weight)) return error.NotAllowed;
@@ -859,7 +859,7 @@ pub const Edit = struct {
     /// vertices it shares a triangle with. The dabs of a stroke are one undo step (`endStroke`).
     /// Returns how many vertices changed.
     pub fn paint(e: Edit, part: ?usize, bone: usize, at: Vec2, brush: Brush) Error!usize {
-        var tx = try e.begin(true);
+        var tx = try e.begin(.{ .merge = true });
         errdefer tx.abort();
         if (bone >= tx.rig.bones.len) return error.NoSuchBone;
         if (part) |p| if (p >= tx.rig.parts.len) return error.NoSuchPart;

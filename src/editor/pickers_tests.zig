@@ -195,8 +195,10 @@ const Rig = struct {
     fn clickAt(r: *Rig, x: f32, y: f32) void {
         c.ImGuiIO_AddMousePosEvent(ig.io(), x, y);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
         r.settle();
     }
@@ -216,8 +218,10 @@ const Rig = struct {
     }
 
     fn press(r: *Rig, key: c.ImGuiKey) void {
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, false);
         r.settle();
     }

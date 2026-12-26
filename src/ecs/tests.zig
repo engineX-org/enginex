@@ -359,6 +359,7 @@ test "ecs: command buffers give the same world for 0, 1 and many workers" {
 const Probe = struct {
     running: std.atomic.Value(u32) = .init(0),
     max_running: std.atomic.Value(u32) = .init(0),
+    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     overlapped: std.atomic.Value(bool) = .init(false),
 
     fn enter(p: *const Probe) u32 {
@@ -379,6 +380,7 @@ const Probe = struct {
         _ = p.enter();
         const overlapped = @constCast(&p.overlapped);
         while (!overlapped.load(.seq_cst)) {
+            // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
             if (p.running.load(.seq_cst) >= 2) overlapped.store(true, .seq_cst);
             std.Thread.yield() catch |err| @panic(@errorName(err));
         }

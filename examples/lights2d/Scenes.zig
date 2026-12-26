@@ -217,7 +217,7 @@ fn recordBench(sc: *const Scenes, frame: u32) void {
         const x = rng(&st) * 1200 - 600;
         const y = rng(&st) * 660 - 330;
         const pts = [_]Vec2{ v2(x, y), v2(x + 28, y), v2(x + 28, y + 28), v2(x, y + 28) };
-        l2d.addOccluder(&pts, true, 1);
+        l2d.addOccluder(.{ .points = &pts, .shadow_layers = 1 });
     }
     st = 777;
     i = 0;

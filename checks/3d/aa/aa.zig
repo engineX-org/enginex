@@ -24,11 +24,11 @@ pub const Check = struct {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => common.setAntialiasing(1, false),
+            0 => common.setAntialiasing(.{ .samples = 1, .fxaa = false }),
             4 => gfx.requestScreenshot(off_png),
-            10 => common.setAntialiasing(4, false),
+            10 => common.setAntialiasing(.{ .samples = 4, .fxaa = false }),
             14 => gfx.requestScreenshot(msaa_png),
-            20 => common.setAntialiasing(1, true),
+            20 => common.setAntialiasing(.{ .samples = 1, .fxaa = true }),
             24 => gfx.requestScreenshot(fxaa_png),
             30 => return self.evaluate(),
             else => {},

@@ -227,13 +227,13 @@ fn spawnComp(sc: *Scenes, img: *const Img, pos: Vec2, scale: f32) void {
 
 pub const Cell = struct { img: *const Img, pos: Vec2, scale: f32 };
 
-pub fn testCells(sc: *const Scenes, out: *[12]Cell, odd: bool) []const Cell {
+pub fn testCells(sc: *const Scenes, o: struct { out: *[12]Cell, odd: bool }) []const Cell {
     for (0..3) |r| for (0..4) |c| {
-        const s = if (odd) odd_scales[r] else scales[r];
+        const s = if (o.odd) odd_scales[r] else scales[r];
         const center = v2(-600 + 400 * @as(f32, @floatFromInt(c)), -300 + 300 * @as(f32, @floatFromInt(r)));
-        out[r * 4 + c] = .{ .img = &sc.tests[c], .pos = center.sub(v2(test_w * s / 2, test_h * s / 2)), .scale = s };
+        o.out[r * 4 + c] = .{ .img = &sc.tests[c], .pos = center.sub(v2(test_w * s / 2, test_h * s / 2)), .scale = s };
     };
-    return out[0..12];
+    return o.out[0..12];
 }
 
 pub fn realCells(sc: *const Scenes, out: *[8]Cell) []const Cell {
@@ -253,26 +253,26 @@ pub fn realCells(sc: *const Scenes, out: *[8]Cell) []const Cell {
     return out[0..n];
 }
 
-fn drawCell(w: *gfx.Canvas, n: ?*gfx.Canvas, c: Cell, mode: Mode, lit: bool) void {
-    const img = c.img;
-    w.xf = gfx.Xform.make(c.pos, 0, v2(c.scale, c.scale));
+fn drawCell(o: struct { w: *gfx.Canvas, n: ?*gfx.Canvas, c: Cell, mode: Mode, lit: bool }) void {
+    const img = o.c.img;
+    o.w.xf = gfx.Xform.make(o.c.pos, 0, v2(o.c.scale, o.c.scale));
     const r = Rect.r(0, 0, @floatFromInt(img.w), @floatFromInt(img.h));
-    if (lit) {
+    if (o.lit) {
         const cd: l2d.CanvasTexture = .{ .diffuse = &img.tex, .normal = &img.normal };
-        switch (mode) {
-            .quad => l2d.drawSprite(.{ .world = w, .normals = n.?, .speculars = null, .tex = cd, .r = r, .tint = .white, .light_layers = 0 }),
-            .rect => l2d.drawMesh(.{ .world = w, .normals = n.?, .speculars = null, .tex = cd, .wrap = .clamp, .verts = img.rect.vertices, .indices = img.rect.indices, .light_layers = 0 }),
-            .trim => l2d.drawMesh(.{ .world = w, .normals = n.?, .speculars = null, .tex = cd, .wrap = .clamp, .verts = img.trimmed.vertices, .indices = img.trimmed.indices, .light_layers = 0 }),
+        switch (o.mode) {
+            .quad => l2d.drawSprite(.{ .world = o.w, .normals = o.n.?, .speculars = null, .tex = cd, .r = r, .tint = .white, .light_layers = 0 }),
+            .rect => l2d.drawMesh(.{ .world = o.w, .normals = o.n.?, .speculars = null, .tex = cd, .wrap = .clamp, .verts = img.rect.vertices, .indices = img.rect.indices, .light_layers = 0 }),
+            .trim => l2d.drawMesh(.{ .world = o.w, .normals = o.n.?, .speculars = null, .tex = cd, .wrap = .clamp, .verts = img.trimmed.vertices, .indices = img.trimmed.indices, .light_layers = 0 }),
             .comp, .grid => {},
         }
-    } else switch (mode) {
-        .quad => w.texRect(.{ .tex = &img.tex, .r = r, .tile = false, .col = .white, .flip_h = false }),
-        .rect => w.mesh(&img.tex, .clamp, img.rect.vertices, img.rect.indices),
-        .trim => w.mesh(&img.tex, .clamp, img.trimmed.vertices, img.trimmed.indices),
-        .grid => w.mesh(&img.tex, .clamp, img.grid.vertices, img.grid.indices),
+    } else switch (o.mode) {
+        .quad => o.w.texRect(.{ .tex = &img.tex, .r = r, .tile = false, .col = .white, .flip_h = false }),
+        .rect => o.w.mesh(&img.tex, .clamp, img.rect.vertices, img.rect.indices),
+        .trim => o.w.mesh(&img.tex, .clamp, img.trimmed.vertices, img.trimmed.indices),
+        .grid => o.w.mesh(&img.tex, .clamp, img.grid.vertices, img.grid.indices),
         .comp => {},
     }
-    w.xf = .{};
+    o.w.xf = .{};
 }
 
 /// Empties the world and builds `s`. Call it between frames.
@@ -287,7 +287,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
     setAmbient(if (lit) ambient else 1);
     if (s == .comp or s == .lit_comp) {
         var cells: [12]Cell = undefined;
-        for (sc.testCells(&cells, false)) |c| sc.spawnComp(c.img, c.pos, c.scale);
+        for (sc.testCells(.{ .out = &cells, .odd = false })) |c| sc.spawnComp(c.img, c.pos, c.scale);
     }
 }
 
@@ -318,13 +318,13 @@ pub fn record(sc: *Scenes, alpha: f32) void {
     w.rect(Rect.r(-820, -470, 1640, 940), Color.rgb(0.42, 0.45, 0.5));
     if (sc.current == .real_quad or sc.current == .real_trim) {
         var cells: [8]Cell = undefined;
-        for (sc.realCells(&cells)) |c| drawCell(w, n, c, mode, false);
+        for (sc.realCells(&cells)) |c| drawCell(.{ .w = w, .n = n, .c = c, .mode = mode, .lit = false });
     } else if (mode == .comp) {
         mesh2d.draw(&sc.world, w, if (lit) n else null, null, alpha);
     } else {
         var cells: [12]Cell = undefined;
         const odd = sc.current == .odd_quad or sc.current == .odd_trim or sc.current == .odd_grid;
-        for (sc.testCells(&cells, odd)) |c| drawCell(w, n, c, mode, lit);
+        for (sc.testCells(.{ .out = &cells, .odd = odd })) |c| drawCell(.{ .w = w, .n = n, .c = c, .mode = mode, .lit = lit });
     }
     w.lit = false;
     if (lit) {
