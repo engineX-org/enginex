@@ -107,7 +107,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         260 => s.screenshot(away_png),
         262 => move(s, -away_by),
         310 => s.screenshot(back_png),
-        315 => e.app.requestQuit((self).evaluate()),
+        315 => s.quit((self).evaluate()),
         else => {},
     }
 }

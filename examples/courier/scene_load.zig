@@ -308,7 +308,7 @@ pub fn format(path: []const u8, check: bool) !void {
     const bytes0 = try scene.dupeZ(alloc, text0);
     defer alloc.free(bytes0);
     if (scene.fileKind(alloc, bytes0) == .prefab) return formatPrefab(path, rel, check);
-    var world = try ecs.World.init(alloc, .{ .threads = 0 });
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer world.deinit();
     var scenes = types.Scenes.init();
     var prefabs = scene.Prefabs.init(alloc, &scenes.registry, scenes.disk.source());

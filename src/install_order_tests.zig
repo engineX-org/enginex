@@ -86,7 +86,7 @@ fn run(o: struct { order: [4]Module, game_first: bool }) !u64 {
 }
 
 fn runInstalled(order: [4]Module, game_first: bool, times: usize) !u64 {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     w.insertResource(ViewLog{});
     if (game_first) installGame(&w);
@@ -144,7 +144,7 @@ test "ecs: installing every module a second time changes nothing" {
 
 test "ecs: installDefaults in a 2D build gives a world that propagates transforms and follows a camera target" {
     if (@import("profile.zig").has3d) return error.SkipZigTest;
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     @import("enginex.zig").installDefaults(&w);
     const parent = w.spawn(.{Transform2D{ .pos = .{ .x = 100, .y = 0 } }});
@@ -162,7 +162,7 @@ fn recordSeenCollisions(w: *ecs.World) void {
 }
 
 fn reactionsMatch(react_set: bool) !bool {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     w.insertResource(SeenCollisions{});
     if (react_set) {

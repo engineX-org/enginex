@@ -7,14 +7,13 @@
 //!         switch (frame) {
 //!             40 => s.screenshot("shots/default.png"),
 //!             60 => s.selectAndFrame(3),
-//!             100 => s.quit(),
+//!             100 => s.quit(0),
 //!             else => {},
 //!         }
 //!     }
 //!
 //! `frame` counts editor frames from 0. The Render Graph panel starts floating, and stays so until
 //! the script calls `hideGraphPanel`; a script that photographs other panels hides it first.
-const app = @import("../app.zig");
 const cam3 = @import("cam3.zig");
 const doc_mod = @import("doc.zig");
 const Editor = @import("Editor.zig");
@@ -218,8 +217,7 @@ pub const Session = struct {
         _ = rg.host.setMaterialParam(h, material, param, value);
     }
 
-    /// Ends the run with exit code 0.
-    pub fn quit(_: Session) void {
-        app.requestQuit(0);
+    pub fn quit(s: Session, code: u8) void {
+        if (s.ed.app_run) |r| r.requestQuit(code);
     }
 };

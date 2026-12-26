@@ -95,7 +95,7 @@ pub const Autopilot = struct {
         }
         var sb: [64]u8 = undefined;
         if (ap.ticks % 600 == 0) {
-            log.debug("game_t={d:.1} step={d} {s} x={d:.1} y={d:.1} state={s} timescale={d:.2} hp={d}\n", .{ ap.total, ap.i, ap.stepName(&sb), hr.pos().x / tile, hr.pos().y / tile, @tagName(g.state), e.app.time_scale, p.hp });
+            log.debug("game_t={d:.1} step={d} {s} x={d:.1} y={d:.1} state={s} timescale={d:.2} hp={d}\n", .{ ap.total, ap.i, ap.stepName(&sb), hr.pos().x / tile, hr.pos().y / tile, @tagName(g.state), g.session.ctx.run.time_scale, p.hp });
         }
         if (@as(i64, @intFromFloat(ap.total * 2)) != @as(i64, @intFromFloat((ap.total - delta) * 2))) {
             ap.logLine("t={d:.1} step={s} x={d:.1} y={d:.1} hp={d} state={s} floor={}", .{ ap.total, ap.stepName(&sb), hr.pos().x / tile, hr.pos().y / tile, p.hp, @tagName(g.state), hr.onFloor() });
@@ -423,7 +423,7 @@ pub const Autopilot = struct {
         }
         log.result(code == 0, "{s}", .{ap.log.items[k..]});
         ap.done = true;
-        e.app.requestQuit(code);
+        g.session.ctx.run.requestQuit(code);
     }
 };
 
@@ -521,7 +521,7 @@ pub const MechProbe = struct {
             },
             else => {
                 log.result(pr.fails == 0, "RESULT {s}\n", .{if (pr.fails == 0) "ok" else "FAILED"});
-                e.app.requestQuit(if (pr.fails == 0) 0 else 1);
+                g.session.ctx.run.requestQuit(if (pr.fails == 0) 0 else 1);
                 pr.step = 99;
             },
         }
@@ -584,7 +584,7 @@ pub const JumpProbe = struct {
                 var ok = true;
                 for (want, pr.heights) |w, h| ok = ok and @abs(w - h) < 0.05;
                 log.result(ok, "RESULT {s}\n", .{if (ok) "ok" else "FAILED"});
-                e.app.requestQuit(if (ok) 0 else 1);
+                g.session.ctx.run.requestQuit(if (ok) 0 else 1);
                 pr.state = .settle;
                 pr.trial = 99;
             },

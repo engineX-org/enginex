@@ -5,7 +5,6 @@ const clock = @import("../clock.zig");
 const cmds = @import("commands.zig");
 const cpu = @import("../platform/cpu.zig");
 const jobs = @import("jobs.zig");
-const log = @import("../log.zig");
 const prof = @import("prof.zig");
 const query_mod = @import("query.zig");
 const reg = @import("registry.zig");
@@ -19,16 +18,8 @@ const Archetype = arch_mod.Archetype;
 const none_arch = arch_mod.none_arch;
 const none_col = arch_mod.none_col;
 
-pub const Config = struct {
-    /// Worker threads. `null` = `defaultWorkers()`. 0 runs everything on the calling thread.
-    threads: ?u32 = null,
-};
-
 pub const Phase = system.Phase;
 pub const Set = system.Set;
-
-// zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
-var default_logged: std.atomic.Value(bool) = .init(false);
 
 /// A function the engine runs on a world once per rendered frame, after the frame's tick work and before the
 /// game's own `render`. It records what the world shows; it must not change anything a tick reads.
@@ -40,27 +31,29 @@ pub const RenderHook = *const fn (w: *World, alpha: f32) void;
 pub const RenderStage = enum { views, gather, draw };
 const StagedHook = struct { stage: RenderStage, f: RenderHook };
 
-var render_worlds: std.ArrayList(*World) = .empty;
+/// The worlds a run draws. The app loop runs the render hooks of each once per frame, in the order the worlds
+/// got their first hook. A world names its list in `World.init` and leaves it in `World.deinit`;
+/// `RenderList.deinit` detaches any worlds still in it.
+pub const RenderList = struct {
+    gpa: std.mem.Allocator,
+    worlds: std.ArrayList(*World) = .empty,
 
-/// Runs the render hooks of every world that has any: worlds in the order of their first hook, each
-/// world's hooks in registration order. `alpha` in [0,1] is how far the frame is between the last two ticks.
-/// The app loop calls this once per frame.
-pub fn runRenderHooks(alpha: f32) void {
-    for (render_worlds.items) |w| {
-        if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
-        for (w.render_hooks.items) |h| h.f(w, alpha);
+    pub fn deinit(l: *RenderList) void {
+        for (l.worlds.items) |w| w.draw = null;
+        l.worlds.deinit(l.gpa);
     }
-}
+
+    /// `alpha` in [0,1] is how far the frame is between the last two ticks.
+    pub fn run(l: *const RenderList, alpha: f32) void {
+        for (l.worlds.items) |w| w.runRenderHooks(alpha);
+    }
+};
 
 /// The worker count of a world with `Config.threads == null`: the performance cores - 1 on a CPU
 /// with performance and efficiency cores (the calling thread works too), else the logical cpus - 1.
-/// The first call prints the count and the reason.
 pub fn defaultWorkers() u32 {
     var reason: [64]u8 = undefined;
-    const d = cpu.defaultWorkers(&reason);
-    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
-    if (!default_logged.swap(true, .monotonic)) log.info("ecs: {d} worker threads ({s})\n", .{ d.workers, d.reason });
-    return d.workers;
+    return cpu.defaultWorkers(&reason).workers;
 }
 
 const QueryCache = struct { ptr: *anyopaque, free: *const fn (*anyopaque, std.mem.Allocator) void };
@@ -114,6 +107,7 @@ pub const World = struct {
 
     render_hooks: std.ArrayList(StagedHook) = .empty,
     render_reg: ?*World = null,
+    draw: ?*RenderList = null,
 
     scripts: std.ArrayList(*script.Entry) = .empty,
     script_of: [cfg.max_components]u16 = @splat(none_col),
@@ -127,9 +121,13 @@ pub const World = struct {
     sys_running: bool = false,
     iter_locks: std.atomic.Value(u32) = .init(0),
 
-    pub fn init(alloc: std.mem.Allocator, config: Config) !World {
+    /// `threads` is the number of worker threads: null is `defaultWorkers()`, 0 runs everything on the calling
+    /// thread. `draw` is the list of the run that draws this world (`&ctx.run.draw`), or null for a world nothing
+    /// draws: a test, a headless tool, a scratch world. The world joins the list at its first render hook.
+    pub fn init(o: struct { gpa: std.mem.Allocator, threads: ?u32 = null, draw: ?*RenderList }) !World {
+        const alloc = o.gpa;
         clock.ensure();
-        const n_workers: u32 = config.threads orelse defaultWorkers();
+        const n_workers: u32 = o.threads orelse defaultWorkers();
         const pool = try jobs.Pool.create(alloc, n_workers);
         errdefer pool.destroy();
         const bufs = try alloc.alloc(cmds.CmdBuf, n_workers + 1);
@@ -140,14 +138,17 @@ pub const World = struct {
             .chunk_pool = .{ .alloc = alloc },
             .pool = pool,
             .cmd_bufs = bufs,
+            .draw = o.draw,
         };
         _ = w.findOrCreateArchetype(.{});
         return w;
     }
 
     pub fn deinit(w: *World) void {
-        if (w.render_reg) |at| {
-            if (std.mem.findScalar(*World, render_worlds.items, at)) |i| _ = render_worlds.orderedRemove(i);
+        if (w.draw) |l| {
+            if (w.render_reg) |at| {
+                if (std.mem.findScalar(*World, l.worlds.items, at)) |i| _ = l.worlds.orderedRemove(i);
+            }
         }
         w.render_hooks.deinit(w.alloc);
         w.pool.destroy();
@@ -695,8 +696,14 @@ pub const World = struct {
         while (at > 0 and @backingInt(w.render_hooks.items[at - 1].stage) > @backingInt(stage)) at -= 1;
         w.render_hooks.insert(w.alloc, at, .{ .stage = stage, .f = f }) catch @panic("ecs: out of memory (render hooks)");
         if (w.render_reg != null) return;
-        render_worlds.append(std.heap.page_allocator, w) catch @panic("ecs: out of memory (render hooks)");
         w.render_reg = w;
+        if (w.draw) |l| l.worlds.append(l.gpa, w) catch @panic("ecs: out of memory (render list)");
+    }
+
+    /// Runs this world's render hooks in stage order; `alpha` is as in `RenderList.run`.
+    pub fn runRenderHooks(w: *World, alpha: f32) void {
+        if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
+        for (w.render_hooks.items) |h| h.f(w, alpha);
     }
 
     /// Explicit script registration. Optional: a script type is also registered the first time an

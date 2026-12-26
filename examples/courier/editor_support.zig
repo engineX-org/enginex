@@ -28,7 +28,7 @@ pub fn sceneRefs(g: *Game) editor.SceneRefs {
 pub fn reload(g: *Game, bytes: []const u8) void {
     g.session.setOverride(bytes);
     g.destroy();
-    e.app.time_scale = 1.0;
+    g.session.ctx.run.time_scale = 1.0;
     g.load();
 }
 

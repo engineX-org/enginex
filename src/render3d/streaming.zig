@@ -713,7 +713,7 @@ test "streaming: models load in the background, unload behind the camera and sta
     fileio.asset_io = .{ .read = FakeIo.read, .size = FakeIo.size };
     defer fileio.asset_io = fileio.fs_io;
 
-    var w = try ecs.World.init(testing.allocator, .{ .threads = 3 });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .draw = null });
     defer w.deinit();
     tr.install3D(&w);
     cam3d.install(&w);
@@ -769,7 +769,7 @@ test "streaming: a mesh that distance culling keeps out of the picture is not lo
     fileio.asset_io = .{ .read = FakeIo.read, .size = FakeIo.size };
     defer fileio.asset_io = fileio.fs_io;
 
-    var w = try ecs.World.init(testing.allocator, .{ .threads = 3 });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .draw = null });
     defer w.deinit();
     tr.install3D(&w);
     cam3d.install(&w);

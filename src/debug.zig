@@ -438,7 +438,7 @@ fn testSystem(q: ecs.Query(.{TestPos}), list: ecs.Res(List)) void {
 }
 
 fn testFill(alloc: std.mem.Allocator, threads: u32, out: *[2]std.ArrayList(Line)) !void {
-    var w = try ecs.World.init(alloc, .{ .threads = threads });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
     defer w.deinit();
     install(&w);
     for (0..6000) |i| {
@@ -470,7 +470,7 @@ test "debug: shapes appended from 0 and from 4 workers give the same list" {
 
 test "debug: a shape lives for a frame or for its ticks, and the Scene view's shapes stay out of the game's" {
     if (!compiled) return error.SkipZigTest;
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
     defer w.deinit();
     const d = of(&w);
     d.line(Vec3.v(0, 0, 0), Vec3.v(1, 0, 0), .{});

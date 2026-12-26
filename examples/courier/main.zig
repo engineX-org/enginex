@@ -52,7 +52,7 @@ pub const App = struct {
         const a = try o.gpa.create(App);
         errdefer o.gpa.destroy(a);
         a.* = .{ .game = undefined, .gpa = o.gpa };
-        a.game.session = try Session.create(.{ .gpa = o.gpa, .seed = o.seed, .input = o.ctx.input, .audio = o.ctx.audio });
+        a.game.session = try Session.create(.{ .gpa = o.gpa, .seed = o.seed, .ctx = o.ctx });
         a.game.load();
         return a;
     }
@@ -62,15 +62,15 @@ pub const App = struct {
         a.gpa.destroy(a);
     }
 
-    pub fn tick(a: *App, _: *e.app.Ctx, dt: f32) void {
+    pub fn tick(a: *App, ctx: *e.app.Ctx, dt: f32) void {
         const g = &a.game;
         if (g.quit_requested) {
-            e.app.requestQuit(0);
+            ctx.quit(0);
             return;
         }
         if (g.reload_requested) {
             g.destroy();
-            e.app.time_scale = 1.0;
+            ctx.run.time_scale = 1.0;
             g.load();
             return;
         }

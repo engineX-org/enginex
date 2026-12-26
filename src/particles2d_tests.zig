@@ -15,7 +15,7 @@ test "particles2d: a one-shot burst that despawns is removed when its last parti
     const was = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was;
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     particles2d.install(&w);
     const spread = spawn(&w, .{ .one_shot = true, .despawn_when_done = true, .lifetime = 0.5, .explosiveness = 0 });

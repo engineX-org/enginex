@@ -55,7 +55,7 @@ const Game = struct {
         g.frames = 0;
         g.shot_path = o.flags.shot;
         g.shot_frame = o.flags.shot_frame;
-        g.world = try ecs.World.init(o.gpa, .{ .threads = o.ctx.flags.workers });
+        g.world = try ecs.World.init(.{ .gpa = o.gpa, .threads = o.ctx.flags.workers, .draw = &o.ctx.run.draw });
         sim_mod.install(&g.world, .{
             .alloc = o.gpa,
             .target = std.math.clamp(o.flags.count, sim_mod.min_boids, sim_mod.max_boids),

@@ -69,12 +69,12 @@ pub const Check = struct {
         if (arrived != want) log.err("steering2d: FAIL {d} of {d} agents arrived\n", .{ arrived, want });
         if (c.min_gap < -1.5) log.err("steering2d: FAIL the smallest gap between agents is {d:.3} (limit -1.5)\n", .{c.min_gap});
         log.result(ok, "steering2d: ticks={d} agents_arrived={d}/{d} min_gap={d:.3} state=0x{x:0>16} {s}\n", .{ g.ticks, arrived, want, c.min_gap, state, if (ok) "ok" else "FAILED" });
-        e.app.requestQuit(if (ok) 0 else 1);
+        g.run.requestQuit(if (ok) 0 else 1);
     }
 };
 
 pub fn bench(count: u32, threads: ?u32, range: f32) !void {
-    var w = try ecs.World.init(e.fileio.alloc, .{ .threads = threads });
+    var w = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = threads, .draw = null });
     defer w.deinit();
     steering.install(&w, .{ .seed = 1 });
     const side: u32 = @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(count)))));

@@ -77,7 +77,7 @@ pub const Check = struct {
             150 => self.unshadowed = take(s, unshadowed_png),
             155 => self.shadowsOn(s),
             160 => self.savesNoDerivedState(s),
-            170 => e.app.requestQuit(self.evaluate()),
+            170 => s.quit(self.evaluate()),
             else => {},
         }
     }

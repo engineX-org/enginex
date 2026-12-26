@@ -77,7 +77,7 @@ fn registry() scene.Registry {
 }
 
 fn newWorld() !ecs.World {
-    return ecs.World.init(alloc, .{ .threads = 0 });
+    return ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
 }
 
 fn embedded(comptime files: []const scene.EmbeddedFile) *const scene.EmbeddedSource {

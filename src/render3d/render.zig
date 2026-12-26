@@ -3300,7 +3300,7 @@ test "render3d: sort keys group by material, skinning, asset, mesh and primitive
 }
 
 fn testWorld(w: *ecs.World) !void {
-    w.* = try ecs.World.init(std.testing.allocator, .{ .threads = 2 });
+    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 2, .draw = null });
     tr.install3D(w);
     cam3d.install(w);
     install(w);

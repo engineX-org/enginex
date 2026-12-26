@@ -16,7 +16,7 @@ fn smallRegistry() scene.Registry {
 }
 
 fn loadMessage(reg: scene.Registry, comptime component: []const u8) ![]const u8 {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
@@ -42,7 +42,7 @@ test "scene: a scene with one of every built-in component loads with only the bu
     const z = try scene.dupeZ(alloc, text.written());
     defer alloc.free(z);
 
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();

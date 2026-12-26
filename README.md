@@ -1603,16 +1603,16 @@ Bench:
 `enginex.ecs`.
 
 ```zig
-var world = try ecs.World.init(alloc, .{ .threads = null }); // null = ecs.defaultWorkers()
+var world = try ecs.World.init(.{ .gpa = alloc, .threads = null, .draw = null }); // null = ecs.defaultWorkers()
 defer world.deinit();
 const e = world.spawn(.{ Position{ ... }, Velocity{ ... } });
 world.addSystem(.update, move); // fn move(q: ecs.Query(.{ *Position, Velocity }), time: ecs.Res(Time)) void
 world.update(dt);
 ```
 
-- With `.threads = null` the world uses `ecs.defaultWorkers()` and prints `ecs:
-  N worker threads (reason)`
-  once. On a CPU with performance and efficiency cores that is the performance
+- With `.threads = null` the world uses `ecs.defaultWorkers()`. The game runner
+  prints `ecs: N worker threads (reason)` once per run for the world it makes.
+  On a CPU with performance and efficiency cores that is the performance
   cores minus one
   (macOS `hw.perflevel0`, Linux `cpu_capacity`, Windows `EfficiencyClass`),
   because a parallel job
@@ -1663,9 +1663,16 @@ world.update(dt);
   the `.update` systems.
 - Render hooks draw a world. `world.addRenderHook(stage, f)` adds `fn (w:
   *World, alpha: f32) void`, and the app loop
-  runs the hooks of every world once per rendered frame, after the ticks and the
-  editor's frame and before
-  the game's `render`, with the interpolation alpha. A hook has a stage:
+  runs the hooks of every world the run draws once per rendered frame, after the
+  ticks and the editor's frame and before
+  the game's `render`, with the interpolation alpha. The run draws the worlds in
+  its `ecs.RenderList`, `ctx.run.draw`, in the order they got their first hook.
+  `World.init` takes the list as `draw`, with no default: a game that makes its
+  own world passes `&ctx.run.draw`, and a test, a headless tool or a scratch
+  world passes `null` and is not drawn. The runner passes it for the world of a
+  tier 1 game. The world leaves the list in `deinit`. A test draws a world
+  with `world.runRenderHooks(alpha)`. A hook has a
+  stage:
   `.views` (the cameras give `gfx` their
   views), then `.gather` (2D lights), then `.draw`; hooks of one stage run in
   registration order. A module registers its hook in its
@@ -2128,7 +2135,7 @@ an.cancelCall(id);
 
 A game that slows or stops time (a hit-stop, a pause) calls
 `world.updateScaled(scaled_dt, real_dt)`. The
-runner does this with `app.tick_seconds * app.time_scale` and
+runner does this with `app.tick_seconds * ctx.run.time_scale` and
 `app.tick_seconds`; `world.update(dt)` passes `dt` twice. Systems
 read the second as `World.real_dt`. A tween or a delayed call made with
 `.unscaled = true` (`Opts.unscaled`,
@@ -2482,7 +2489,9 @@ editor reload
 tick, the same way, to restart a level. `ctx.mode` is `.play`, `.headless`,
 `.offscreen` or `.editor` (`--offscreen` on a backend that needs a window is
 `.play`); a game never sets `gfx.headless`. `ctx.world` keeps its address across
-reloads.
+reloads. `ctx.run` is the `app.Run` of this run: `ctx.quit(code)` ends it with
+an exit code, and `ctx.run.time_scale` scales the tick delta. An editor script
+ends its session with `s.quit(code)`.
 A scene that does not load prints `file:line:column: error: ...` and exits 1; in
 the editor it goes to the
 console and the scene that was open comes back.
@@ -3562,7 +3571,8 @@ A game starts or stops a source with its `playing` field, which is not saved:
 code, from a tween and from the editor alike, and the voice handle stays inside
 the component. Destroying the entity or removing the component stops the voice.
 The game runner installs the system; a game that makes its own world calls
-`ctx.audio.install(&world)`. Courier's ambient loops are `AudioSource` components
+`ctx.audio.install(&world)`. Courier's ambient loops are `AudioSource`
+components
 on the `outpost` and `mine` prefabs; its music crossfades in code, with handles.
 
 ## Input and gamepads
