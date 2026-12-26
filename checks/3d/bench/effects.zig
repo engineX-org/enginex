@@ -40,7 +40,7 @@ pub const fsr2 = struct {
         pub fn start(_: *Check, _: []const u8, _: ?[]const u8) void {
             const h = e.gfx.graphHost() orelse return;
             _ = h.setRenderScale(0.5);
-            common.setPass("fsr2", true);
+            common.setPass(.{ .name = "fsr2", .on = true });
         }
     };
 };
