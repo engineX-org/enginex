@@ -26,6 +26,7 @@ const build_options = @import("build_options");
 const builtin = @import("builtin");
 const clock = @import("clock.zig");
 const fileio = @import("fileio.zig");
+const math = @import("math.zig");
 const sdtx = @import("sokol").debugtext;
 const std = @import("std");
 const stm = @import("sokol").time;
@@ -42,7 +43,7 @@ pub const ZoneFrame = struct { ns: u64 = 0, self_ns: u64 = 0, calls: u32 = 0 };
 pub const ReportInfo = struct {
     build: []const u8,
     backend: []const u8,
-    resolution: [2]i32,
+    resolution: math.Size,
     truncated: bool,
 };
 
@@ -582,7 +583,7 @@ pub fn Impl(comptime on: bool, Clock: type) type {
 
         pub fn writeReport(w: *std.Io.Writer, info: ReportInfo) std.Io.Writer.Error!void {
             const nf: f64 = @floatFromInt(@max(s_frames, 1));
-            try w.print("{{\n  \"version\": 1,\n  \"build\": \"{s}\",\n  \"backend\": \"{s}\",\n  \"resolution\": [{d}, {d}],\n", .{ info.build, info.backend, info.resolution[0], info.resolution[1] });
+            try w.print("{{\n  \"version\": 1,\n  \"build\": \"{s}\",\n  \"backend\": \"{s}\",\n  \"resolution\": [{d}, {d}],\n", .{ info.build, info.backend, info.resolution.w, info.resolution.h });
             try w.print("  \"frames\": {d},\n  \"truncated\": {s},\n  \"frame_ms\": ", .{ s_frames, if (info.truncated) "true" else "false" });
             try writeStats(w, s_frame.statsMs());
             try w.writeAll(",\n  \"gpu_ms\": ");
@@ -698,7 +699,7 @@ test "frame and zone percentiles" {
     // Whole-run histogram: within one bucket (1/16) of the exact values, max exact.
     var buf: [8192]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
-    try P.writeReport(&w, .{ .build = "Debug", .backend = "headless", .resolution = .{ 1, 1 }, .truncated = false });
+    try P.writeReport(&w, .{ .build = "Debug", .backend = "headless", .resolution = .{ .w = 1, .h = 1 }, .truncated = false });
     var parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, w.buffered(), .{});
     defer parsed.deinit();
     const root = parsed.value.object;
@@ -743,7 +744,7 @@ test "counter keeps its last value and add sums per frame" {
 
     var buf: [8192]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
-    try P.writeReport(&w, .{ .build = "Debug", .backend = "headless", .resolution = .{ 1, 1 }, .truncated = true });
+    try P.writeReport(&w, .{ .build = "Debug", .backend = "headless", .resolution = .{ .w = 1, .h = 1 }, .truncated = true });
     var parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, w.buffered(), .{});
     defer parsed.deinit();
     const cs = parsed.value.object.get("counters").?.object;
@@ -761,7 +762,7 @@ test "gpu samples fill gpu_ms" {
     try std.testing.expectEqual(@as(f64, 2.0), P.counterLast("gpu.ms"));
     var buf: [4096]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
-    try P.writeReport(&w, .{ .build = "Debug", .backend = "METAL_MACOS", .resolution = .{ 1, 1 }, .truncated = false });
+    try P.writeReport(&w, .{ .build = "Debug", .backend = "METAL_MACOS", .resolution = .{ .w = 1, .h = 1 }, .truncated = false });
     var parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, w.buffered(), .{});
     defer parsed.deinit();
     try std.testing.expect(parsed.value.object.get("gpu_ms").? == .object);

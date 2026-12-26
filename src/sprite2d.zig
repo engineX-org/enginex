@@ -275,17 +275,17 @@ fn drawParallax(item: Item, px: Parallax2D) void {
         const lo = quad.pos.mul(item.t.scale);
         base.x = covered(.{ .base = base.x, .low_offset = lo.x, .extent = size.x, .view_lo = view.center.x - half.x, .view_hi = view.center.x + half.x, .mode = px.cover_x });
         base.y = covered(.{ .base = base.y, .low_offset = lo.y, .extent = size.y, .view_lo = view.center.y - half.y, .view_hi = view.center.y + half.y, .mode = px.cover_y });
-        const first_x, const count_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
-        const first_y, const count_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
+        const tiles_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
+        const tiles_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
         const cv = gfx.layerFor(sp.layer, out);
         const normals: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.normal_layer, out) else null;
         const speculars: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.specular_layer, out) else null;
         var ix: u32 = 0;
-        while (ix < count_x) : (ix += 1) {
+        while (ix < tiles_x.count) : (ix += 1) {
             var iy: u32 = 0;
-            while (iy < count_y) : (iy += 1) {
+            while (iy < tiles_y.count) : (iy += 1) {
                 var t = item.t;
-                t.pos = m.v2(base.x + (first_x + @as(f32, @floatFromInt(ix))) * px.repeat.x, base.y + (first_y + @as(f32, @floatFromInt(iy))) * px.repeat.y);
+                t.pos = m.v2(base.x + (tiles_x.first + @as(f32, @floatFromInt(ix))) * px.repeat.x, base.y + (tiles_y.first + @as(f32, @floatFromInt(iy))) * px.repeat.y);
                 drawIn(cv, normals, speculars, t, sp);
             }
         }
@@ -308,9 +308,9 @@ fn covered(o: struct { base: f32, low_offset: f32, extent: f32, view_lo: f32, vi
 
 const max_tiles: f32 = 64;
 
-fn tiles(base: f32, centre: f32, period: f32, reach: f32) struct { f32, u32 } {
-    if (period <= 0) return .{ 0, 1 };
+fn tiles(base: f32, centre: f32, period: f32, reach: f32) struct { first: f32, count: u32 } {
+    if (period <= 0) return .{ .first = 0, .count = 1 };
     const nearest = -@round((base - centre) / period);
     const n = @min(@ceil(reach / period), max_tiles);
-    return .{ nearest - n, @intFromFloat(2 * n + 1) };
+    return .{ .first = nearest - n, .count = @intFromFloat(2 * n + 1) };
 }

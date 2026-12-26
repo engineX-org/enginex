@@ -200,7 +200,7 @@ test "rendergraph: two outputs run every pass twice, with their own views and vi
     try std.testing.expectEqual(one.plan.slots.len, b.plan.slots.len);
     // The slots are half the window wide.
     const px = b.plan.slots[0].size.pixels(1600, 900);
-    try std.testing.expectEqual([2]i32{ 800, 900 }, px);
+    try std.testing.expectEqual(m.Size{ .w = 800, .h = 900 }, px);
     // A layer without per_output is one canvas for both outputs.
     try std.testing.expectEqual(b.plan.steps[1].data.canvas.canvas, b.plan.steps[11].data.canvas.canvas);
 }
@@ -218,19 +218,19 @@ test "rendergraph: per_output layers get a canvas for each output" {
 
 test "rendergraph: target sizes follow scale, viewport and fixed size" {
     const full = plan_mod.SizeKey{};
-    try std.testing.expectEqual([2]i32{ 1600, 900 }, full.pixels(1600, 900));
+    try std.testing.expectEqual(m.Size{ .w = 1600, .h = 900 }, full.pixels(1600, 900));
     const quarter = plan_mod.SizeKey{ .scale = 0.25 };
-    try std.testing.expectEqual([2]i32{ 400, 225 }, quarter.pixels(1600, 900));
-    const fixed = plan_mod.SizeKey{ .fixed = .{ 512, 256 } };
-    try std.testing.expectEqual([2]i32{ 512, 256 }, fixed.pixels(1600, 900));
+    try std.testing.expectEqual(m.Size{ .w = 400, .h = 225 }, quarter.pixels(1600, 900));
+    const fixed = plan_mod.SizeKey{ .fixed = .{ .w = 512, .h = 256 } };
+    try std.testing.expectEqual(m.Size{ .w = 512, .h = 256 }, fixed.pixels(1600, 900));
     const tiny = plan_mod.SizeKey{ .scale = 0.0625 };
-    try std.testing.expectEqual([2]i32{ 1, 1 }, tiny.pixels(10, 10));
+    try std.testing.expectEqual(m.Size{ .w = 1, .h = 1 }, tiny.pixels(10, 10));
     // Halving four times gives the same size as scales of 0.5, 0.25, 0.125 and 0.0625.
     var w: i32 = 1599;
     for ([_]f32{ 0.5, 0.25, 0.125, 0.0625 }) |s| {
         w = @max(1, @divTrunc(w, 2));
         const k = plan_mod.SizeKey{ .scale = s };
-        try std.testing.expectEqual(w, k.pixels(1599, 900)[0]);
+        try std.testing.expectEqual(w, k.pixels(1599, 900).w);
     }
 }
 
@@ -285,6 +285,13 @@ test "rendergraph: parse errors name the file, line and field" {
     try std.testing.expect(std.mem.find(u8, d.message(), "passes") != null);
     d.reset();
     try std.testing.expectError(error.InvalidGraph, schema.parse(gpa, "render.zon", ".{ .passes = .{} ", &d));
+    d.reset();
+    try std.testing.expectError(error.InvalidGraph, schema.parse(gpa, "render.zon", ".{ .targets = .{ .{ .name = \"t\", .size = .{ 64, 64 } } }, .passes = .{} }", &d));
+    try std.testing.expect(std.mem.find(u8, d.message(), "render.zon:1:") != null);
+    d.reset();
+    var sized = try schema.parse(gpa, "render.zon", ".{ .targets = .{ .{ .name = \"t\", .size = .{ .w = 64, .h = 32 } } }, .passes = .{} }", &d);
+    defer sized.deinit();
+    try std.testing.expectEqual(m.Size{ .w = 64, .h = 32 }, sized.graph.targets[0].size.?);
 }
 
 test "rendergraph: validation reports the pass, the field and what is known" {
@@ -654,7 +661,7 @@ const graph_3d =
     \\.{
     \\    .layers = .{.{ .name = "hud" }},
     \\    .targets = .{
-    \\        .{ .name = "shadow", .format = .depth, .size = .{ 1024, 1024 }, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "shadow", .format = .depth, .size = .{ .w = 1024, .h = 1024 }, .clear = .{ 1, 0, 0, 0 } },
     \\        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 } },
     \\        .{ .name = "depth1", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
     \\        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },
@@ -1207,20 +1214,20 @@ test "rendergraph: scaled targets follow the render scale and the others keep th
     var b = try build3d(text, &d);
     defer b.deinit();
     const hdr = b.plan.steps[0].data.scene3d.color.?.slot;
-    try std.testing.expectEqual([2]i32{ 1500, 900 }, b.plan.slots[hdr].size.pixels(1000, 600));
+    try std.testing.expectEqual(m.Size{ .w = 1500, .h = 900 }, b.plan.slots[hdr].size.pixels(1000, 600));
     try std.testing.expectEqual(@as(f32, 1.5), b.plan.render_scale);
     // The same graph at 0.5.
     const half = try withTaa(".render_scale = 1.5,", ".render_scale = 0.5,");
     defer gpa.free(half);
     var b2 = try build3d(half, &d);
     defer b2.deinit();
-    try std.testing.expectEqual([2]i32{ 500, 300 }, b2.plan.slots[b2.plan.steps[0].data.scene3d.color.?.slot].size.pixels(1000, 600));
+    try std.testing.expectEqual(m.Size{ .w = 500, .h = 300 }, b2.plan.slots[b2.plan.steps[0].data.scene3d.color.?.slot].size.pixels(1000, 600));
 }
 
 test "rendergraph: the render scale has a range, and a fixed size does not follow it" {
     try expectRejectedTaa(".render_scale = 1.5,", ".render_scale = 0,", "render_scale must be between 0.25 and 4, got 0");
     try expectRejectedTaa(".render_scale = 1.5,", ".render_scale = 9,", "render_scale must be between");
-    try expectRejectedTaa(".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },", ".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true, .size = .{ 64, 64 } },", "targets[4] 'hdr_taa': 'scaled' follows the output's size, not a fixed 'size'");
+    try expectRejectedTaa(".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },", ".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true, .size = .{ .w = 64, .h = 64 } },", "targets[4] 'hdr_taa': 'scaled' follows the output's size, not a fixed 'size'");
 }
 
 test "rendergraph: the velocity stage needs a single-sample rg16f target, its own depth, and no reads" {
@@ -1288,11 +1295,11 @@ test "rendergraph: the panel changes the render scale, and a bad value changes n
     var d: schema.Diag = .{};
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
     defer h.deinit();
-    try std.testing.expectEqual([2]i32{ 1500, 900 }, h.plan.slots[0].size.pixels(1000, 600));
+    try std.testing.expectEqual(m.Size{ .w = 1500, .h = 900 }, h.plan.slots[0].size.pixels(1000, 600));
     const gen = h.generation;
     try std.testing.expect(h.setRenderScale(0.75));
     try std.testing.expect(h.generation > gen);
-    try std.testing.expectEqual([2]i32{ 750, 450 }, h.plan.slots[0].size.pixels(1000, 600));
+    try std.testing.expectEqual(m.Size{ .w = 750, .h = 450 }, h.plan.slots[0].size.pixels(1000, 600));
     try std.testing.expect(h.dirty);
     try std.testing.expect(!h.setRenderScale(0.1));
     try std.testing.expect(!h.setRenderScale(std.math.nan(f32)));
@@ -1361,8 +1368,8 @@ test "rendergraph: an FSR2 pass upscales the scene into a storage image and asks
     try std.testing.expectEqual(@as(?u32, 2), b.plan.history_step);
     const hdr = b.plan.steps[0].data.scene3d.color.?.slot;
     const up = st.data.fullscreen.target.slot;
-    try std.testing.expectEqual([2]i32{ 500, 300 }, b.plan.slots[hdr].size.pixels(1000, 600));
-    try std.testing.expectEqual([2]i32{ 1000, 600 }, b.plan.slots[up].size.pixels(1000, 600));
+    try std.testing.expectEqual(m.Size{ .w = 500, .h = 300 }, b.plan.slots[hdr].size.pixels(1000, 600));
+    try std.testing.expectEqual(m.Size{ .w = 1000, .h = 600 }, b.plan.slots[up].size.pixels(1000, 600));
     try std.testing.expect(b.plan.slots[up].storage);
     try std.testing.expect(!b.plan.slots[hdr].storage);
     try std.testing.expectEqual(@as(usize, 0), b.plan.warnings.len);
@@ -1387,7 +1394,7 @@ test "rendergraph: the quality of an FSR2 pass sets the render scale, and 0 leav
         try std.testing.expectApproxEqAbs(cs.scale, b.plan.render_scale, 1e-6);
         const hdr = b.plan.steps[0].data.scene3d.color.?.slot;
         const want: i32 = @intFromFloat(@floor(1000 * cs.scale));
-        try std.testing.expectEqual(want, b.plan.slots[hdr].size.pixels(1000, 600)[0]);
+        try std.testing.expectEqual(want, b.plan.slots[hdr].size.pixels(1000, 600).w);
     }
     // A pass that is switched off does not decide.
     const off = try withFsr2(".{ .name = \"fsr2\", .kind = .{ .fullscreen = .{ .effect = \"fsr2\", .target = \"hdr_up\", .inputs", ".{ .name = \"fsr2\", .enabled = false, .kind = .{ .fullscreen = .{ .effect = \"fsr2\", .target = \"hdr_up\", .set = .{.{ .name = \"quality\", .value = .{3} }}, .inputs");
@@ -1505,7 +1512,7 @@ test "rendergraph: an SMAA pass needs a single-sample rgba8 image of the output'
     try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .format = .rgba16f }", "input 'src' (target 'ldr') is .rgba16f: SMAA works on the tonemapped image, an .rgba8 target");
     try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .samples = 4 }", "input 'src' (target 'ldr') is multisampled (4 samples): SMAA needs a single-sample image");
     try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .scale = 0.5 }", "input 'src' (target 'ldr') is not the size of the output");
-    try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .size = .{ 640, 360 } }", "input 'src' (target 'ldr') is not the size of the output");
+    try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .size = .{ .w = 640, .h = 360 } }", "input 'src' (target 'ldr') is not the size of the output");
     try expectRejectedSmaa(".inputs = .{.{ .slot = \"src\", .target = \"ldr\" }}", ".inputs = .{ .{ .slot = \"src\", .target = \"ldr\" }, .{ .slot = \"weights\", .target = \"ldr\" } }", "texture slot 'weights' of 'smaa' is an image the engine makes, not an input");
     try expectRejectedSmaa(".effect = \"post\"", ".effect = \"smaa\"", "effect 'smaa' only runs as the 'present' pass");
     // A scaled target at a render scale other than 1 is another size.

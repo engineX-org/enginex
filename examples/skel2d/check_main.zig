@@ -18,7 +18,7 @@ const Game = struct {
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "skel2d";
         cfg.lockstep = true;
-        cfg.shot_size = .{ 1600, 900 };
+        cfg.shot_size = .{ .w = 1600, .h = 900 };
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {

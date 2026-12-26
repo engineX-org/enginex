@@ -179,8 +179,8 @@ fn drawMarker() void {
 }
 
 fn wholeWindow(img: gfx.Rgba) ?void {
-    const ww: u32 = @intCast(gfx.windowSize()[0]);
-    const wh: u32 = @intCast(gfx.windowSize()[1]);
+    const ww: u32 = @intCast(gfx.windowSize().w);
+    const wh: u32 = @intCast(gfx.windowSize().h);
     if (img.w != ww or img.h != wh) {
         fail("the picture is {d} x {d}, the window is {d} x {d}", .{ img.w, img.h, ww, wh });
         return null;

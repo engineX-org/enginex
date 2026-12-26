@@ -294,9 +294,15 @@ pub const Library = struct {
         b.clips = done.clips;
         b.failed = false;
         log.info("clip library: {s} retargeted for {s}: {d} bone roles shared ({s} to {s}), hips scale {d:.3}\n", .{ l.path, md.path, info.shared, @tagName(info.src_scheme), @tagName(info.tgt_scheme), info.ratio });
-        for ([_]struct { []const hum.Issue, []const u8 }{ .{ info.src_issues, l.path }, .{ info.tgt_issues, md.path } }) |set| for (set[0]) |is| {
-            l.warning("{s}: bone map: {s} '{s}' for {s}\n", .{ set[1], @tagName(is.kind), is.joint(), is.role.name() });
+        const issues = .{
+            .{ info.src_issues, l.path },
+            .{ info.tgt_issues, md.path },
         };
+        inline for (issues) |set| {
+            for (set[0]) |is| {
+                l.warning("{s}: bone map: {s} '{s}' for {s}\n", .{ set[1], @tagName(is.kind), is.joint(), is.role.name() });
+            }
+        }
         return null;
     }
 

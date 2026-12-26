@@ -662,12 +662,12 @@ test "anim: a bad path and a kind mismatch are errors with a clear message when 
     try std.testing.expectEqual(@as(usize, 1), tweenCount(f));
 }
 
-fn expectEvents(f: *Fx, want: []const struct { u32, []const u8 }, ticks: u32) !void {
+fn expectEvents(f: *Fx, want: []const struct { tick: u32, name: []const u8 }, ticks: u32) !void {
     var got: std.ArrayList(u8) = .empty;
     defer got.deinit(alloc);
     var exp: std.ArrayList(u8) = .empty;
     defer exp.deinit(alloc);
-    for (want) |w| try exp.print(alloc, "{d}:{s} ", .{ w[0], w[1] });
+    for (want) |w| try exp.print(alloc, "{d}:{s} ", .{ w.tick, w.name });
     while (f.tick < ticks) {
         f.step();
         for (f.events()) |ev| switch (ev.kind) {
@@ -683,7 +683,14 @@ test "anim: a timeline that plays once fires its event keys on the right ticks a
     var f = try Fx.create(.{ .gpa = alloc, .text = rig_once });
     defer f.destroy();
     const e = f.entity(1);
-    try expectEvents(f, &.{ .{ 1, "start" }, .{ 15, "quarter" }, .{ 30, "half" }, .{ 30, "half2" }, .{ 60, "end" }, .{ 60, "<done>" } }, 80);
+    try expectEvents(f, &.{
+        .{ .tick = 1, .name = "start" },
+        .{ .tick = 15, .name = "quarter" },
+        .{ .tick = 30, .name = "half" },
+        .{ .tick = 30, .name = "half2" },
+        .{ .tick = 60, .name = "end" },
+        .{ .tick = 60, .name = "<done>" },
+    }, 80);
     const r = f.rig(e).*;
     try std.testing.expectEqual(@as(u32, 0x41200000), bits(r.f));
     try std.testing.expectEqual(@as(i32, 100), r.n);
@@ -724,15 +731,33 @@ test "anim: a looping timeline fires its keys again each loop, and a faster play
     var f = try Fx.create(.{ .gpa = alloc, .text = rig_looping });
     defer f.destroy();
     try expectEvents(f, &.{
-        .{ 1, "start" },   .{ 15, "quarter" },  .{ 30, "half" },  .{ 30, "half2" },  .{ 60, "end" },
-        .{ 60, "start" },  .{ 75, "quarter" },  .{ 90, "half" },  .{ 90, "half2" },  .{ 120, "end" },
-        .{ 120, "start" }, .{ 135, "quarter" }, .{ 150, "half" }, .{ 150, "half2" },
+        .{ .tick = 1, .name = "start" },
+        .{ .tick = 15, .name = "quarter" },
+        .{ .tick = 30, .name = "half" },
+        .{ .tick = 30, .name = "half2" },
+        .{ .tick = 60, .name = "end" },
+        .{ .tick = 60, .name = "start" },
+        .{ .tick = 75, .name = "quarter" },
+        .{ .tick = 90, .name = "half" },
+        .{ .tick = 90, .name = "half2" },
+        .{ .tick = 120, .name = "end" },
+        .{ .tick = 120, .name = "start" },
+        .{ .tick = 135, .name = "quarter" },
+        .{ .tick = 150, .name = "half" },
+        .{ .tick = 150, .name = "half2" },
     }, 150);
 
     var g = try Fx.create(.{ .gpa = alloc, .text = rig_once });
     defer g.destroy();
     g.world.get(anim.TimelinePlayer, g.entity(1)).?.speed = 2;
-    try expectEvents(g, &.{ .{ 1, "start" }, .{ 8, "quarter" }, .{ 15, "half" }, .{ 15, "half2" }, .{ 30, "end" }, .{ 30, "<done>" } }, 40);
+    try expectEvents(g, &.{
+        .{ .tick = 1, .name = "start" },
+        .{ .tick = 8, .name = "quarter" },
+        .{ .tick = 15, .name = "half" },
+        .{ .tick = 15, .name = "half2" },
+        .{ .tick = 30, .name = "end" },
+        .{ .tick = 30, .name = "<done>" },
+    }, 40);
 
     var h = try Fx.create(.{ .gpa = alloc, .text = rig_once });
     defer h.destroy();

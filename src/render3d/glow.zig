@@ -21,6 +21,7 @@ const std = @import("std");
 const sg = sokol.gfx;
 const envm = @import("environment.zig");
 const gfx = @import("../gfx.zig");
+const m = @import("../math.zig");
 
 const shd = @import("shd_glow");
 
@@ -86,9 +87,9 @@ fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pi
     return sg.makePipeline(d);
 }
 
-fn levelSize(w: i32, h: i32, i: usize) [2]i32 {
+fn levelSize(w: i32, h: i32, i: usize) m.Size {
     const sh: u5 = @intCast(i + 1);
-    return .{ @max(w >> sh, 1), @max(h >> sh, 1) };
+    return .{ .w = @max(w >> sh, 1), .h = @max(h >> sh, 1) };
 }
 
 fn ensure(set: usize, w: i32, h: i32) *Set {
@@ -99,8 +100,8 @@ fn ensure(set: usize, w: i32, h: i32) *Set {
         s.h = h;
         for (0..levels) |i| {
             const sz = levelSize(w, h, i);
-            s.level[i] = Img.make(sz[0], sz[1]);
-            s.tmp[i] = Img.make(sz[0], sz[1]);
+            s.level[i] = Img.make(sz.w, sz.h);
+            s.tmp[i] = Img.make(sz.w, sz.h);
         }
     }
     return s;
@@ -192,7 +193,7 @@ pub const Run = struct {
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_dn_src] = src;
             bind.samplers[shd.SMP_dn_smp] = smp_linear;
-            drawPass(s.level[i].att, pipe_down, bind, sz[0], sz[1]);
+            drawPass(s.level[i].att, pipe_down, bind, sz.w, sz.h);
             const dp = shd.GlowDownParams{ .texel = .{ 1.0 / src_w, 1.0 / src_h, if (i == 0) 1 else 0, r.p.cap }, .knee = .{ r.p.threshold, @max(r.p.scale, 1e-4), r.p.bloom, 0 } };
             sg.applyUniforms(shd.UB_glow_down_params, sg.asRange(&dp));
             sg.draw(0, 3, 1);
@@ -200,21 +201,21 @@ pub const Run = struct {
             blur(.{ .from = s.level[i].tex, .to = s.tmp[i], .sz = sz, .axis = .{ 1, 0 }, .first_v = false, .p = r.p });
             blur(.{ .from = s.tmp[i].tex, .to = s.level[i], .sz = sz, .axis = .{ 0, 1 }, .first_v = i == 0, .p = r.p });
             src = s.level[i].tex;
-            src_w = @floatFromInt(sz[0]);
-            src_h = @floatFromInt(sz[1]);
+            src_w = @floatFromInt(sz.w);
+            src_h = @floatFromInt(sz.h);
         }
         apply(r, s, @floatFromInt(@backingInt(r.p.blend)));
     }
 };
 
 /// Blurs `from` along `axis` into `to`, which is `sz` big.
-fn blur(o: struct { from: sg.View, to: Img, sz: [2]i32, axis: [2]f32, first_v: bool, p: Params }) void {
+fn blur(o: struct { from: sg.View, to: Img, sz: m.Size, axis: [2]f32, first_v: bool, p: Params }) void {
     var bind = sg.Bindings{};
     bind.views[shd.VIEW_bl_src] = o.from;
     bind.samplers[shd.SMP_bl_smp] = smp_linear;
-    drawPass(o.to.att, pipe_blur, bind, o.sz[0], o.sz[1]);
+    drawPass(o.to.att, pipe_blur, bind, o.sz.w, o.sz.h);
     const bp = shd.GlowBlurParams{
-        .dir = .{ o.axis[0] / @as(f32, @floatFromInt(o.sz[0])), o.axis[1] / @as(f32, @floatFromInt(o.sz[1])), if (o.first_v) 1 else 0, o.p.strength },
+        .dir = .{ o.axis[0] / @as(f32, @floatFromInt(o.sz.w)), o.axis[1] / @as(f32, @floatFromInt(o.sz.h)), if (o.first_v) 1 else 0, o.p.strength },
         .first = .{ 0, 0, 0, o.p.cap },
     };
     sg.applyUniforms(shd.UB_glow_blur_params, sg.asRange(&bp));

@@ -109,7 +109,7 @@ pub fn run(g: loop.Game, config: app.Config, opts: Options) u8 {
     cfg.headless = false;
     cfg.lockstep = false;
     const k: i32 = if (cfg.high_dpi) offscreen_pixels_per_point else 1;
-    cfg.shot_size = if (cfg.offscreen) .{ cfg.width * k, cfg.height * k } else null;
+    cfg.shot_size = if (cfg.offscreen) .{ .w = cfg.width * k, .h = cfg.height * k } else null;
     cfg.loading_frame = false;
     return (g).run(cfg);
 }
@@ -224,8 +224,8 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     const e = self(ctx);
     const window = gfx.windowSize();
     sokol.imgui.newFrame(.{
-        .width = window[0],
-        .height = window[1],
+        .width = window.w,
+        .height = window.h,
         .delta_time = dt,
         .dpi_scale = gfx.windowScale(),
     });

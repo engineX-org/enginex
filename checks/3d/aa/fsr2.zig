@@ -129,8 +129,8 @@ pub const Check = struct {
                 return 1;
             }
         }
-        if (@as(i32, @intCast(ref.w)) != win[0] or @as(i32, @intCast(ref.h)) != win[1]) {
-            self.fail("the output is {d} x {d}, the window {d} x {d}", .{ ref.w, ref.h, win[0], win[1] });
+        if (@as(i32, @intCast(ref.w)) != win.w or @as(i32, @intCast(ref.h)) != win.h) {
+            self.fail("the output is {d} x {d}, the window {d} x {d}", .{ ref.w, ref.h, win.w, win.h });
             return 1;
         }
 

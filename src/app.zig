@@ -5,6 +5,7 @@
 const sokol = @import("sokol");
 const sapp = sokol.app;
 const gfx = @import("gfx.zig");
+const m = @import("math.zig");
 const runner = @import("runner.zig");
 
 pub const runGame = runner.runGame;
@@ -50,7 +51,7 @@ pub const Config = struct {
     lockstep: bool = false,
     /// Draw every frame offscreen at this many pixels instead of into the window (`gfx.setFixedSize`),
     /// so screenshots do not depend on the display. For screenshot runs; the window shows that image scaled to fit.
-    shot_size: ?[2]i32 = null,
+    shot_size: ?m.Size = null,
     /// false asks the platform not to wait for vblank. Only honoured on Metal (displaySyncEnabled);
     /// sokol_app cannot pass swap interval 0 to GL, use vblank_mode=0 there.
     vsync: bool = true,

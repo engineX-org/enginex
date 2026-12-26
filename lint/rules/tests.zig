@@ -4,6 +4,7 @@ test {
     _ = @import("create_returns_pointer.zig");
     _ = @import("no_if_in_if_condition.zig");
     _ = @import("options_as_one_struct.zig");
+    _ = @import("no_tuple_types.zig");
     _ = @import("example_app_run.zig");
     _ = @import("example_flag_parser.zig");
     _ = @import("example_embed_file.zig");

@@ -390,7 +390,7 @@ pub fn main(init: std.process.Init) !void {
     try prof.writeReport(&wr, .{
         .build = build_name,
         .backend = "ecs",
-        .resolution = .{ 0, 0 },
+        .resolution = .{ .w = 0, .h = 0 },
         .truncated = false,
     });
     var path_buf: [1024]u8 = undefined;

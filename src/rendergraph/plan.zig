@@ -27,7 +27,7 @@ pub const Format = schema.Format;
 
 /// Size of an image: relative to the pixel size of an output viewport, or fixed.
 pub const SizeKey = struct {
-    fixed: ?[2]u32 = null,
+    fixed: ?m.Size = null,
     scale: f32 = 1,
     /// Viewport size as a fraction of the window (0 when `fixed`).
     vp_w: f32 = 1,
@@ -37,17 +37,17 @@ pub const SizeKey = struct {
         if (a.fixed != null or b.fixed != null) {
             const fa = a.fixed orelse return false;
             const fb = b.fixed orelse return false;
-            return fa[0] == fb[0] and fa[1] == fb[1];
+            return fa.w == fb.w and fa.h == fb.h;
         }
         return a.scale == b.scale and a.vp_w == b.vp_w and a.vp_h == b.vp_h;
     }
 
     /// Pixel size for a window of `fb_w` x `fb_h`.
-    pub fn pixels(k: SizeKey, fb_w: i32, fb_h: i32) [2]i32 {
-        if (k.fixed) |f| return .{ @intCast(f[0]), @intCast(f[1]) };
+    pub fn pixels(k: SizeKey, fb_w: i32, fb_h: i32) m.Size {
+        if (k.fixed) |f| return f;
         const w = viewportPx(k.vp_w, fb_w);
         const h = viewportPx(k.vp_h, fb_h);
-        return .{ scaled(w, k.scale), scaled(h, k.scale) };
+        return .{ .w = scaled(w, k.scale), .h = scaled(h, k.scale) };
     }
 
     fn scaled(px: i32, s: f32) i32 {
@@ -388,8 +388,8 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             args.diag.print("{s}: targets[{d}] '{s}': scale must be above 0\n", .{ args.file, i, t.name });
             ok = false;
         }
-        if (t.size) |s| if (s[0] == 0 or s[1] == 0) {
-            args.diag.print("{s}: targets[{d}] '{s}': size must not be 0\n", .{ args.file, i, t.name });
+        if (t.size) |s| if (s.w <= 0 or s.h <= 0) {
+            args.diag.print("{s}: targets[{d}] '{s}': size must be above 0\n", .{ args.file, i, t.name });
             ok = false;
         };
         if (!validSamples(t.samples)) {

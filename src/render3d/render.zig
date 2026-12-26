@@ -1046,7 +1046,7 @@ fn placeAttachments(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     tr.ensureGlobals3D(w);
     resolveSystem(w);
     const fb = gfx.fbSize();
-    const aspect = @as(f32, @floatFromInt(@max(fb[0], 1))) / @as(f32, @floatFromInt(@max(fb[1], 1)));
+    const aspect = @as(f32, @floatFromInt(@max(fb.w, 1))) / @as(f32, @floatFromInt(@max(fb.h, 1)));
     const fr = Frustum.fromViewProj(view.projection(aspect).mul(view.viewMatrix()));
     attach.apply(w, alpha, &fr);
 }
@@ -1098,7 +1098,7 @@ fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) st
     ent_count.store(0, .monotonic);
     range_culled_count.store(0, .monotonic);
     shadow_culled_count.store(0, .monotonic);
-    const fb_h: f32 = @floatFromInt(@max(gfx.fbSize()[1], 1));
+    const fb_h: f32 = @floatFromInt(@max(gfx.fbSize().h, 1));
     const lod_ortho = view.ortho;
     const lod_px = if (lod_ortho) fb_h / (2 * view.ortho_half_h) else fb_h / (2 * @tan(view.fov * 0.5));
     q.parEachCtx(CullCtx{ .tight_bounds = anim_lod.of(w).skip_hidden, .lod_px = lod_px, .lod_ortho = lod_ortho, .out = buf.ptr, .cap = @intCast(buf.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha, .world = w, .range_culled = &range_culled_count, .shadow_culled = &shadow_culled_count }, cullOne);
@@ -1143,7 +1143,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     tr.ensureGlobals3D(w);
     resolveSystem(w);
     const fb = gfx.fbSize();
-    frame.aspect = @as(f32, @floatFromInt(@max(fb[0], 1))) / @as(f32, @floatFromInt(@max(fb[1], 1)));
+    frame.aspect = @as(f32, @floatFromInt(@max(fb.w, 1))) / @as(f32, @floatFromInt(@max(fb.h, 1)));
     frame.view = view;
     frame.view_m = view.viewMatrix();
     frame.proj = view.projection(frame.aspect);
@@ -1468,7 +1468,7 @@ fn tanOf(v: cam3d.View3D) [2]f32 {
 fn beginTaa(w: *ecs.World, view: cam3d.View3D, cfg: gfx.TaaConfig) void {
     frame.taa_on = true;
     const px = jitterPixels(taa.frame_no, cfg.phases);
-    frame.jitter = .{ 2 * px[0] / @as(f32, @floatFromInt(@max(cfg.size[0], 1))), 2 * px[1] / @as(f32, @floatFromInt(@max(cfg.size[1], 1))) };
+    frame.jitter = .{ 2 * px[0] / @as(f32, @floatFromInt(@max(cfg.size.w, 1))), 2 * px[1] / @as(f32, @floatFromInt(@max(cfg.size.h, 1))) };
     frame.proj = jitterProjection(frame.proj, frame.jitter);
     frame.vp = frame.proj.mul(frame.view_m);
     if (taa.stamp != taa.frame_no or !taa.was_on) {
@@ -2112,8 +2112,8 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
         .sun_shadow => {
             sun_slot = ss.depth.?.slot;
             const fb = gfx.fbSize();
-            const size = plan.slots[sun_slot.?].size.pixels(fb[0], fb[1]);
-            sun_tile = @max(1, @as(u32, @intCast(size[0])) / 2);
+            const size = plan.slots[sun_slot.?].size.pixels(fb.w, fb.h);
+            sun_tile = @max(1, @as(u32, @intCast(size.w)) / 2);
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true, .fade = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });
@@ -2129,8 +2129,8 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
         .point_shadows => {
             point_slot = ss.depth.?.slot;
             const fb = gfx.fbSize();
-            const size = plan.slots[point_slot.?].size.pixels(fb[0], fb[1]);
-            point_tile = shadow.pointTile(@intCast(size[0]), @intCast(size[1]));
+            const size = plan.slots[point_slot.?].size.pixels(fb.w, fb.h);
+            point_tile = shadow.pointTile(@intCast(size.w), @intCast(size.h));
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true, .fade = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });
@@ -2396,11 +2396,11 @@ fn ssilSlotOf(plan: *const pl.Plan, ss: pl.Scene3DStep) ?u16 {
     return null;
 }
 
-fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_pbr.SysFsFrame {
+fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: m.Size) shd_pbr.SysFsFrame {
     var f = std.mem.zeroes(shd_pbr.SysFsFrame);
     const v = frame.view;
     f.cam_pos = .{ v.pos.x, v.pos.y, v.pos.z, if (gfx.originTopLeft()) 1 else 0 };
-    f.viewport = .{ @floatFromInt(color_size[0]), @floatFromInt(color_size[1]), 1.0 / @as(f32, @floatFromInt(color_size[0])), 1.0 / @as(f32, @floatFromInt(color_size[1])) };
+    f.viewport = .{ @floatFromInt(color_size.w), @floatFromInt(color_size.h), 1.0 / @as(f32, @floatFromInt(color_size.w)), 1.0 / @as(f32, @floatFromInt(color_size.h)) };
     const vm = frame.view_m.m;
     f.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
     f.cluster = .{ v.near, v.far, @log(v.far / v.near), @floatFromInt(frame.n_lights) };
@@ -2467,20 +2467,20 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
         f.sun_params[1] = s.normal_bias;
         if (sun_slot) |sl| {
             const sz = gfx.slotSize(sl);
-            f.sun_params[2] = @floatFromInt(sz[0]);
+            f.sun_params[2] = @floatFromInt(sz.w);
         }
     }
     for (0..lights_mod.max_spot_shadows) |i| f.spot_vp[i] = frame.spot_vp[i].m;
     f.spot_bias = frame.spot_bias;
     for (0..lights_mod.max_spot_shadows) |i| f.spot_nf[i] = frame.spot_nf[i];
     f.spot_params = .{ 2048, 0, 0, 0 };
-    if (spot_slot) |sl| f.spot_params[0] = @floatFromInt(gfx.slotSize(sl)[0]);
+    if (spot_slot) |sl| f.spot_params[0] = @floatFromInt(gfx.slotSize(sl).w);
     if (point_slot) |sl| {
         const have_map = for (ss.reads[0..ss.n_reads]) |r| {
             if (r == sl) break true;
         } else false;
         const sz = gfx.slotSize(sl);
-        if (have_map) f.point_params = .{ @floatFromInt(point_tile), @floatFromInt(sz[0]), @floatFromInt(sz[1]), shadow.pointTanHalf(point_tile) };
+        if (have_map) f.point_params = .{ @floatFromInt(point_tile), @floatFromInt(sz.w), @floatFromInt(sz.h), shadow.pointTanHalf(point_tile) };
     }
     return f;
 }
@@ -2494,7 +2494,7 @@ fn runDepthPass(plan: *const pl.Plan, ss: pl.Scene3DStep, stage: @TypeOf(ss.stag
     sg.beginPass(.{ .action = depthAction(du), .attachments = at });
     switch (stage) {
         .depth_prepass => {
-            sg.applyViewport(0, 0, size[0], size[1], gfx.originTopLeft());
+            sg.applyViewport(0, 0, size.w, size.h, gfx.originTopLeft());
             const start = stats.draws;
             // Masked and blended primitives are left out: they need the pixel shader.
             drawOpaqueDepth(&camera_opaque, frame.vp);
@@ -2503,7 +2503,7 @@ fn runDepthPass(plan: *const pl.Plan, ss: pl.Scene3DStep, stage: @TypeOf(ss.stag
         },
         .sun_shadow => {
             if (frame.sun) |s| for (0..s.cascades) |i| {
-                const r = shadow.atlasRect(@intCast(i), @intCast(size[0]));
+                const r = shadow.atlasRect(@intCast(i), @intCast(size.w));
                 applyViewportTile(@intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
                 const before = stats.draws;
                 drawDepthList(.{ .list = &sun_lists[i], .vp = s.vp[i], .cull = .none });
@@ -2512,7 +2512,7 @@ fn runDepthPass(plan: *const pl.Plan, ss: pl.Scene3DStep, stage: @TypeOf(ss.stag
         },
         .spot_shadows => {
             for (0..frame.n_spot_shadows) |i| {
-                const r = shadow.atlasRect(@intCast(i), @intCast(size[0]));
+                const r = shadow.atlasRect(@intCast(i), @intCast(size.w));
                 applyViewportTile(@intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
                 const before = stats.draws;
                 drawDepthList(.{ .list = &spot_lists[i], .vp = frame.spot_vp[i], .cull = .none });
@@ -2644,7 +2644,7 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         if (point_slot != null and r == point_slot.?) {
             point_view = gfx.slotTexture(r);
             const sz = gfx.slotSize(r);
-            p.point_params = .{ @floatFromInt(point_tile), @floatFromInt(sz[0]), @floatFromInt(sz[1]), shadow.pointTanHalf(point_tile) };
+            p.point_params = .{ @floatFromInt(point_tile), @floatFromInt(sz.w), @floatFromInt(sz.h), shadow.pointTanHalf(point_tile) };
         }
     }
     p.sun_dir = .{ 0, 1, 0, 0 };
@@ -2655,12 +2655,12 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         for (0..max_cascades) |i| p.cascade_vp[i] = s.vp[i].m;
         p.cascade_far = s.far;
         p.cascade_texel = s.texel;
-        p.sun_params = .{ s.depth_bias, s.size, if (sun_slot) |sl| @floatFromInt(gfx.slotSize(sl)[0]) else 4096, 0 };
+        p.sun_params = .{ s.depth_bias, s.size, if (sun_slot) |sl| @floatFromInt(gfx.slotSize(sl).w) else 4096, 0 };
     }
     for (0..lights_mod.max_spot_shadows) |i| p.spot_vp[i] = frame.spot_vp[i].m;
     p.spot_bias = frame.spot_bias;
     for (0..lights_mod.max_spot_shadows) |i| p.spot_nf[i] = frame.spot_nf[i];
-    p.spot_params = .{ if (spot_slot) |sl| @floatFromInt(gfx.slotSize(sl)[0]) else 2048, 0, 0, 0 };
+    p.spot_params = .{ if (spot_slot) |sl| @floatFromInt(gfx.slotSize(sl).w) else 2048, 0, 0, 0 };
     if (e.volumetric_fog_ambient_inject > 0) {
         const k = e.volumetric_fog_ambient_inject;
         var amb = [3]f32{ 0, 0, 0 };
@@ -2705,7 +2705,7 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     }).run();
 }
 
-fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32) void {
+fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: m.Size) void {
     const cu = ss.color.?;
     const du = ss.depth.?;
     const samples = gfx.slotSamples(plan, cu.slot);
@@ -2723,7 +2723,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
     }
     at.depth_stencil = gfx.slotAttachment(du.slot);
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, color_size[0], color_size[1], gfx.originTopLeft());
+    sg.applyViewport(0, 0, color_size.w, color_size.h, gfx.originTopLeft());
     const blend = ss.stage == .transparent_pass;
 
     const fsf = frameBlock(plan, ss, color_size);
@@ -2878,7 +2878,7 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     at.colors[0] = gfx.slotAttachment(cu.slot);
     at.depth_stencil = gfx.slotAttachment(du.slot);
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, size[0], size[1], gfx.originTopLeft());
+    sg.applyViewport(0, 0, size.w, size.h, gfx.originTopLeft());
 
     var vsf: shd_velocity.SysVsFrame = undefined;
     vsf.view_proj = frame.vp.m;
@@ -2928,12 +2928,12 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         return;
     }
     const size = gfx.slotSize(cu.slot);
-    ssr.beginGbuffer(view_set, size[0], size[1], e.ssr_half_resolution);
+    ssr.beginGbuffer(view_set, size.w, size.h, e.ssr_half_resolution);
 
     var fsf = std.mem.zeroes(shd_ssr.SsrGFrame);
     const v = frame.view;
     fsf.cam_pos = .{ v.pos.x, v.pos.y, v.pos.z, if (gfx.originTopLeft()) 1 else 0 };
-    fsf.viewport = .{ @floatFromInt(size[0]), @floatFromInt(size[1]), 1.0 / @as(f32, @floatFromInt(size[0])), 1.0 / @as(f32, @floatFromInt(size[1])) };
+    fsf.viewport = .{ @floatFromInt(size.w), @floatFromInt(size.h), 1.0 / @as(f32, @floatFromInt(size.w)), 1.0 / @as(f32, @floatFromInt(size.h)) };
     const vm = frame.view_m.m;
     fsf.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
     if (fogOf()) |fg| fsf.fog_a = fg.a;
@@ -3036,8 +3036,8 @@ fn runSsilPass(ss: pl.Scene3DStep) void {
         .proj = .{ pm[0], pm[5], pm[8], pm[9] },
         .view_m = frame.view_m,
         .view = frame.view,
-        .w = size[0],
-        .h = size[1],
+        .w = size.w,
+        .h = size.h,
         .near = frame.view.near,
         .far = frame.view.far,
         .radius = e.ssil_radius,
@@ -3056,14 +3056,14 @@ fn runGlowPass(ss: pl.Scene3DStep, enabled: bool) void {
     const out = gfx.slotAttachment(cu.slot);
     const size = gfx.slotSize(cu.slot);
     const e = frame.env orelse {
-        glow.copy(scene, out, size[0], size[1]);
+        glow.copy(scene, out, size.w, size.h);
         return;
     };
     if (!enabled or !e.enabled) {
-        glow.copy(scene, out, size[0], size[1]);
+        glow.copy(scene, out, size.w, size.h);
         return;
     }
-    (glow.Run{ .set = view_set, .scene = scene, .out = out, .w = size[0], .h = size[1], .p = glow.Params.of(&e) }).run();
+    (glow.Run{ .set = view_set, .scene = scene, .out = out, .w = size.w, .h = size.h, .p = glow.Params.of(&e) }).run();
 }
 
 /// The `exposure` stage (see `exposure.zig`): the HDR scene times the exposure of the camera, into the stage's colour
@@ -3075,7 +3075,7 @@ fn runExposurePass(ss: pl.Scene3DStep, enabled: bool) void {
     const size = gfx.slotSize(cu.slot);
     const p = exposure.Params.of(frame.view.exposure);
     if (!enabled or !p.active()) {
-        exposure.copy(view_set, scene, out, size[0], size[1]);
+        exposure.copy(view_set, scene, out, size.w, size.h);
         return;
     }
     const q = frame.view.rot;
@@ -3083,8 +3083,8 @@ fn runExposurePass(ss: pl.Scene3DStep, enabled: bool) void {
         .set = view_set,
         .scene = scene,
         .out = out,
-        .w = size[0],
-        .h = size[1],
+        .w = size.w,
+        .h = size.h,
         .p = p,
         .dt = gfx.frame_dt,
         .cuts = if (game_world) |gw| cam3d.brain(gw).cuts else 0,
@@ -3103,7 +3103,7 @@ fn runDofPass(ss: pl.Scene3DStep, enabled: bool) void {
     const size = gfx.slotSize(cu.slot);
     const v = frame.view;
     if (!enabled or !v.dof.active()) {
-        dof.copy(scene, out, size[0], size[1]);
+        dof.copy(scene, out, size.w, size.h);
         return;
     }
     const dsize = gfx.slotSize(ss.reads[1]);
@@ -3112,10 +3112,10 @@ fn runDofPass(ss: pl.Scene3DStep, enabled: bool) void {
         .scene = scene,
         .depth = gfx.slotTexture(ss.reads[1]),
         .out = out,
-        .w = size[0],
-        .h = size[1],
-        .depth_w = dsize[0],
-        .depth_h = dsize[1],
+        .w = size.w,
+        .h = size.h,
+        .depth_w = dsize.w,
+        .depth_h = dsize.h,
         .p = .{ .dof = v.dof, .near = v.near, .far = v.far, .ortho = v.ortho },
     }).run();
 }
@@ -3143,7 +3143,7 @@ fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     }
     at.depth_stencil = gfx.slotAttachment(du.slot);
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, size[0], size[1], gfx.originTopLeft());
+    sg.applyViewport(0, 0, size.w, size.h, gfx.originTopLeft());
     if (env_ptr) |e| {
         sg.applyPipeline(ibl.skyPipeline(gfx.slotFormat(plan, cu.slot), samples));
         const vm = frame.view_m.m;
@@ -3153,8 +3153,8 @@ fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
             .forward = Vec3.v(-vm[2], -vm[6], -vm[10]),
             .tan_x = 1.0 / frame.proj.m[0],
             .tan_y = 1.0 / frame.proj.m[5],
-            .width = @floatFromInt(size[0]),
-            .height = @floatFromInt(size[1]),
+            .width = @floatFromInt(size.w),
+            .height = @floatFromInt(size.h),
             .jitter = frame.jitter,
         }, if (frame.sun) |s| .{ .to_sun = s.to_sun, .color = s.color } else null, if (fogOf()) |fg| .{
             .fog = fg,

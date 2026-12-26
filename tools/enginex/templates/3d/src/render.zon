@@ -8,9 +8,9 @@
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{
-        .{ .name = "sun_shadow", .format = .depth, .size = .{ 4096, 4096 }, .clear = .{ 1, 0, 0, 0 }, .note = "Four cascades of the sun, a 2 x 2 atlas." },
-        .{ .name = "spot_shadow", .format = .depth, .size = .{ 2048, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas." },
-        .{ .name = "point_shadow", .format = .depth, .size = .{ 3072, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Six faces of up to four point lights, a 6 x 4 grid of 512 texel tiles." },
+        .{ .name = "sun_shadow", .format = .depth, .size = .{ .w = 4096, .h = 4096 }, .clear = .{ 1, 0, 0, 0 }, .note = "Four cascades of the sun, a 2 x 2 atlas." },
+        .{ .name = "spot_shadow", .format = .depth, .size = .{ .w = 2048, .h = 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas." },
+        .{ .name = "point_shadow", .format = .depth, .size = .{ .w = 3072, .h = 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Six faces of up to four point lights, a 6 x 4 grid of 512 texel tiles." },
         .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 }, .note = "Multisampled like hdr. A depth buffer is not resolved: nothing reads it." },
         .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .note = "A single-sample copy of the scene depth for ambient occlusion: the multisampled one cannot be read." },
         .{ .name = "ao_raw", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 }, .note = "Occlusion before the blur, at half size." },

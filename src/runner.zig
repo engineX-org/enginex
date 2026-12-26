@@ -41,6 +41,7 @@ const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
 const log = @import("log.zig");
 const loop = @import("loop.zig");
+const m = @import("math.zig");
 const profiler = @import("profiler.zig");
 const report_mod = @import("report.zig");
 const scene = @import("scene/scene.zig");
@@ -276,7 +277,7 @@ fn parseArgs(G: type, who: []const u8, args: []const [:0]const u8, std_flags: *S
     }
 }
 
-fn splitRes(who: []const u8, r: []const u8) [2]i32 {
+fn splitRes(who: []const u8, r: []const u8) m.Size {
     var it = std.mem.splitScalar(u8, r, 'x');
     const w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
     const h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
@@ -284,7 +285,7 @@ fn splitRes(who: []const u8, r: []const u8) [2]i32 {
         log.err("{s}: --res needs WxH, such as --res=1600x900\n", .{who});
         std.process.exit(2);
     }
-    return .{ w, h };
+    return .{ .w = w, .h = h };
 }
 
 fn embeddedFile(files: []const scene.EmbeddedFile, name: []const u8) ?[:0]const u8 {
@@ -441,7 +442,7 @@ fn Runner(G: type) type {
             r.built = true;
         }
 
-        fn buildBare(r: *R, file: ?struct { []const u8, [:0]const u8 }) !void {
+        fn buildBare(r: *R, file: ?struct { path: []const u8, bytes: [:0]const u8 }) !void {
             r.teardownScene();
             r.world = try ecs.World.init(r.gpa, .{ .threads = 0 });
             errdefer r.world.deinit();
@@ -449,7 +450,7 @@ fn Runner(G: type) type {
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
             errdefer r.prefabs.deinit();
             r.diag.reset();
-            r.loaded = if (file) |f| try scene.loadBytes(&r.world, &r.prefabs, f[0], f[1], .{ .diag = &r.diag }) else .{ .arena = .init(r.gpa), .entities = &.{}, .ids = &.{}, .by_id = .empty, .next_id = 1 };
+            r.loaded = if (file) |f| try scene.loadBytes(&r.world, &r.prefabs, f.path, f.bytes, .{ .diag = &r.diag }) else .{ .arena = .init(r.gpa), .entities = &.{}, .ids = &.{}, .by_id = .empty, .next_id = 1 };
             r.built = true;
         }
 
@@ -534,7 +535,7 @@ fn Runner(G: type) type {
                     return 1;
                 };
             } else {
-                r.buildBare(if (prefab) null else .{ path, bytes }) catch |err| {
+                r.buildBare(if (prefab) null else .{ .path = path, .bytes = bytes }) catch |err| {
                     log.err("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
                     return 1;
                 };
@@ -642,8 +643,8 @@ fn Runner(G: type) type {
             var height = o.height;
             if (flags.res) |res| {
                 const wh = splitRes(name, res);
-                width = wh[0];
-                height = wh[1];
+                width = wh.w;
+                height = wh.h;
             }
             const shot_scale: i32 = if (flags.lowdpi) 1 else if (flags.scale) |s| @intCast(s) else o.shot_scale;
             var bench: ?app.Bench = null;
@@ -674,7 +675,7 @@ fn Runner(G: type) type {
                 .audio = o.audio and !headless,
                 .bench = bench,
                 .lockstep = flags.lockstep,
-                .shot_size = if (flags.lockstep and !headless and (flags.shots != null or r.wantsShots())) .{ width * shot_scale, height * shot_scale } else null,
+                .shot_size = if (flags.lockstep and !headless and (flags.shots != null or r.wantsShots())) .{ .w = width * shot_scale, .h = height * shot_scale } else null,
                 .vsync = !flags.no_vsync,
                 .unthrottled = flags.unthrottled,
                 .report_startup = flags.report_startup,

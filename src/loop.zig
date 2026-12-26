@@ -12,6 +12,7 @@ const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
 const input = @import("input.zig");
+const math = @import("math.zig");
 const prof = @import("profiler.zig");
 const startup = @import("startup.zig");
 
@@ -195,7 +196,7 @@ fn initCb() callconv(.c) void {
     startup.begin("window to init_cb").endAt(run_start);
     const m_gfx = startup.begin("gfx.init");
     gfx.init(cfg.render_graph);
-    if (cfg.shot_size) |sz| gfx.setFixedSize(sz[0], sz[1]);
+    if (cfg.shot_size) |sz| gfx.setFixedSize(sz);
     m_gfx.end();
     audio.init(.{ .on = cfg.audio and !cfg.offscreen });
     input.gamepad.init(.{ .on = !cfg.offscreen });
@@ -333,12 +334,12 @@ fn offscreenWanted(c: app.Config) bool {
 fn runOffscreen() u8 {
     cfg.offscreen = true;
     cfg.lockstep = true;
-    const size = cfg.shot_size orelse .{ cfg.width, cfg.height };
+    const size = cfg.shot_size orelse math.Size{ .w = cfg.width, .h = cfg.height };
     cfg.shot_size = size;
     gfx.offscreen = true;
-    gfx.offscreen_scale = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(cfg.width));
+    gfx.offscreen_scale = @as(f32, @floatFromInt(size.w)) / @as(f32, @floatFromInt(cfg.width));
     const pool = if (builtin.os.tag == .macos) objc_autoreleasePoolPush() else null;
-    if (!gfx.createOffscreenDevice(size[0], size[1])) return 1;
+    if (!gfx.createOffscreenDevice(size.w, size.h)) return 1;
     initCb();
     if (builtin.os.tag == .macos) objc_autoreleasePoolPop(pool);
     while (!app.quit_requested) {

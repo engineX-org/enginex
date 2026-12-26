@@ -156,7 +156,7 @@ test "rendergraph: quality: every upscaler can be set, off is the native resolut
         try q.setUpscaler(h, .{ .fsr2 = .balanced });
         try std.testing.expectApproxEqAbs(1.0 / 1.7, h.plan.render_scale, 1e-6);
         const px = h.plan.slots[sceneSlot(h)].size.pixels(1000, 600);
-        try std.testing.expect(px[0] < 1000 and px[0] > 500);
+        try std.testing.expect(px.w < 1000 and px.w > 500);
         try std.testing.expect(passOn(h, "fsr2") and passOn(h, "velocity"));
         // Off: render scale 1, the FSR2 pass off, the scene as large as before anything was set.
         try q.setUpscaler(h, .off);

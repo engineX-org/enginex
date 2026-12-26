@@ -10,6 +10,7 @@
 //!             .{ .name = "present", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
 //!         },
 //!     }
+const math = @import("../math.zig");
 const profile = @import("../profile.zig");
 const std = @import("std");
 
@@ -40,7 +41,7 @@ pub const Target = struct {
     /// Size relative to the pixel size of the output. Ignored when `size` is set.
     scale: f32 = 1.0,
     /// Fixed size in pixels.
-    size: ?[2]u32 = null,
+    size: ?math.Size = null,
     /// Colour the target is cleared to when the first pass of a frame writes it. Without it the
     /// first pass loads the old contents, so only a pass that covers every pixel may write first.
     clear: ?[4]f32 = null,
