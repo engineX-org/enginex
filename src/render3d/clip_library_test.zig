@@ -1,16 +1,16 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const tr = @import("../transform.zig");
-const gfx = @import("../gfx.zig");
-const fileio = @import("../fileio.zig");
-const comps = @import("components.zig");
-const camera3d = @import("../camera3d.zig");
-const render = @import("render.zig");
-const assets = @import("assets.zig");
 const anim = @import("anim.zig");
-const morph = @import("morph.zig");
+const assets = @import("assets.zig");
+const camera3d = @import("../camera3d.zig");
 const clip_library = @import("clip_library.zig");
+const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const log = @import("../log.zig");
+const morph = @import("morph.zig");
+const render = @import("render.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const dt: f32 = 1.0 / 60.0;
 const Rows = anim.Rows;
@@ -71,7 +71,7 @@ fn palette(w: *ecs.World, e: ecs.Entity) []const Rows {
 }
 
 fn contains(hay: []const u8, needle: []const u8) bool {
-    return std.mem.indexOf(u8, hay, needle) != null;
+    return std.mem.find(u8, hay, needle) != null;
 }
 
 fn same(a: []const Rows, b: []const Rows) bool {
@@ -267,7 +267,7 @@ const Files = struct {
 
 fn fixture(name: []const u8) ![]u8 {
     var buf: [128]u8 = undefined;
-    const p = try std.fmt.bufPrintSentinel(&buf, "src/testdata/models/{s}", .{name}, 0);
+    const p = try std.mem.printSentinel(&buf, "src/testdata/models/{s}", .{name}, 0);
     return fileio.readFile(p) orelse error.SkipZigTest;
 }
 

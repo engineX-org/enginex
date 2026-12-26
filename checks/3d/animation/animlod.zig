@@ -1,8 +1,8 @@
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const world_mod = @import("world.zig");
 const common = @import("../common.zig");
+const world_mod = @import("world.zig");
 
 const ecs = e.ecs;
 const anim = e.anim;
@@ -750,7 +750,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
 
 fn workerLabel(workers: ?u32, buf: []u8) []const u8 {
     const w = workers orelse return "all";
-    return std.fmt.bufPrint(buf, "{d}", .{w}) catch "?";
+    return std.mem.print(buf, "{d}", .{w}) catch "?";
 }
 
 const Config = struct { name: []const u8, st: lodm.Settings };

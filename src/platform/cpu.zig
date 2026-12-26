@@ -1,5 +1,5 @@
-const std = @import("std");
 const builtin = @import("builtin");
+const std = @import("std");
 
 pub const Default = struct {
     /// Worker threads next to the calling thread.
@@ -12,7 +12,7 @@ pub fn defaultWorkers(buf: []u8) Default {
     const logical: u32 = @intCast(@max(1, std.Thread.getCpuCount() catch 1));
     if (performanceCores()) |p| {
         if (p >= 1 and p < logical) {
-            const text = std.fmt.bufPrint(buf, "{d} performance cores, {d} logical cpus", .{ p, logical }) catch "performance cores";
+            const text = std.mem.print(buf, "{d} performance cores, {d} logical cpus", .{ p, logical }) catch "performance cores";
             return .{ .workers = p - 1, .reason = text };
         }
     }
@@ -54,7 +54,7 @@ const perf_capacity_percent = 70;
 
 fn readSysfs(buf: []u8, comptime fmt: []const u8, args: anytype) ?[]const u8 {
     var path_buf: [96]u8 = undefined;
-    const path = std.fmt.bufPrint(&path_buf, "/sys/devices/system/cpu/cpu{d}/" ++ fmt ++ "\x00", args) catch return null;
+    const path = std.mem.print(&path_buf, "/sys/devices/system/cpu/cpu{d}/" ++ fmt ++ "\x00", args) catch return null;
     const f = fopen(@ptrCast(path.ptr), "r") orelse return null;
     defer _ = fclose(f);
     const n = fread(buf.ptr, 1, buf.len, f);
@@ -90,7 +90,7 @@ fn linuxCores() ?u32 {
         capacity[i] = std.fmt.parseInt(u32, cap_text, 10) catch continue;
         found = true;
         if (readSysfs(&buf, "topology/thread_siblings_list", .{i})) |sib| {
-            const end = std.mem.indexOfAny(u8, sib, ",-") orelse sib.len;
+            const end = std.mem.findAny(u8, sib, ",-") orelse sib.len;
             const first = std.fmt.parseInt(usize, sib[0..end], 10) catch i;
             leader[i] = first == i;
         }

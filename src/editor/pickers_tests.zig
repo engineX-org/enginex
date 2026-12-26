@@ -1,24 +1,24 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const m = @import("../math.zig");
-const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
-const sprite_anim = @import("../anim/sprite_anim.zig");
-const value = @import("../anim/value.zig");
-const transform = @import("../transform.zig");
-const sprite2d = @import("../sprite2d.zig");
-const lights2d = @import("../lights2d.zig");
 const camera2d = @import("../camera2d/camera2d.zig");
+const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
-const profile = @import("../profile.zig");
 const ig = @import("ig.zig");
+const lights2d = @import("../lights2d.zig");
+const log = @import("../log.zig");
+const m = @import("../math.zig");
+const profile = @import("../profile.zig");
+const scene = @import("../scene/scene.zig");
+const sprite2d = @import("../sprite2d.zig");
+const sprite_anim = @import("../anim/sprite_anim.zig");
+const std = @import("std");
+const transform = @import("../transform.zig");
+const value = @import("../anim/value.zig");
 const c = ig.c;
-const host_mod = @import("host.zig");
 const doc_mod = @import("doc.zig");
-const state = @import("state.zig");
 const fields = @import("fields.zig");
+const host_mod = @import("host.zig");
 const inspector = @import("inspector.zig");
+const state = @import("state.zig");
 
 const alloc = std.testing.allocator;
 const expect = std.testing.expect;
@@ -160,7 +160,7 @@ const Rig = struct {
         const ed = r.ed;
         c.igNewFrame();
         if (!c.igIsAnyItemActive()) ed.report("edit", ed.doc.closeEdit());
-        ed.doc.list(&ed.items) catch {};
+        ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(700, 1600), 0);
         inspector.draw(ed);
@@ -224,7 +224,7 @@ const Rig = struct {
         const e = r.entity(sid);
         var out: scene.Notes = .{};
         fields.notesOf(&reg.entries[i], r.world(), e, &out);
-        fields.pickNotes(reg, r.world(), e, &reg.entries[i], r.world().componentBytes(e, reg.ids[i]).?, &out);
+        fields.pickNotes(.{ .reg = reg, .w = r.world(), .e = e, .en = &reg.entries[i], .bytes = r.world().componentBytes(e, reg.ids[i]).?, .out = &out });
         return out;
     }
 
@@ -234,7 +234,7 @@ const Rig = struct {
 };
 
 fn problem(n: *const scene.Notes, needle: []const u8) bool {
-    for (n.all()) |*row| if (!row.ok and std.mem.indexOf(u8, row.message(), needle) != null) return true;
+    for (n.all()) |*row| if (!row.ok and std.mem.find(u8, row.message(), needle) != null) return true;
     return false;
 }
 
@@ -460,7 +460,7 @@ test "editor: the path list of a Tween is what its target can run: every listed 
         const slot = try value.resolve(reg, path, &diag);
         try expect(r.world().componentBytes(r.entity(2), slot.comp) != null);
         var cmd = r.world().commands();
-        try an.tween(&cmd, r.entity(2), path, slot.read(r.world().componentBytes(r.entity(2), slot.comp).?), 0.1, .{});
+        try an.tween(.{ .cmd = &cmd, .target = r.entity(2), .path = path, .to = .of(slot.read(r.world().componentBytes(r.entity(2), slot.comp).?)), .seconds = 0.1 });
     }
     try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "Sprite2D.z"));
     try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "Lamp.nope"));
@@ -602,7 +602,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
     try expectEqual(@as(usize, 1), passes.list.items.len);
     for (plan.passes) |p| {
         var nb: [96]u8 = undefined;
-        const takes = if (gfx.setUniform(try std.fmt.bufPrint(&nb, "{s}.modulate", .{p.name}), m.Color.white)) |_| true else |_| false;
+        const takes = if (gfx.setUniform(try std.mem.print(&nb, "{s}.modulate", .{p.name}), m.Color.white)) |_| true else |_| false;
         try expectEqual(takes, passes.has(p.name));
     }
     try doc.setField(7, "CanvasModulate", "pass", "look");
@@ -643,7 +643,7 @@ test "editor: a camera's output is one of the brain's, and its CameraFollow2D ta
     try expectEqual(@as(usize, brain.output_count), outputs.list.items.len);
     for (0..4) |i| {
         var nb: [8]u8 = undefined;
-        try expectEqual(@as(?bool, i < brain.output_count), scene.pick.accepts(&req, try std.fmt.bufPrint(&nb, "{d}", .{i})));
+        try expectEqual(@as(?bool, i < brain.output_count), scene.pick.accepts(&req, try std.mem.print(&nb, "{d}", .{i})));
     }
     r.select(6);
     try r.click("pick:Camera2D.output");
@@ -684,7 +684,7 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     try r.click("bits:Sprite2D.light_layers");
     for (0..8) |bit| {
         var kb: [16]u8 = undefined;
-        try expect(Rig.has(try std.fmt.bufPrint(&kb, "bit:{d}", .{bit})));
+        try expect(Rig.has(try std.mem.print(&kb, "bit:{d}", .{bit})));
     }
     try expect(!Rig.has("bit:8"));
     try r.click("bit:1");
@@ -732,14 +732,14 @@ test "editor: an angle typed into the Inspector is saved in degrees as typed, an
     {
         const text = try doc.sceneBytes();
         defer alloc.free(text);
-        try expect(std.mem.indexOf(u8, text, ".Transform2D = .{ .rot_deg = 450 }") != null);
-        try expect(std.mem.indexOf(u8, text, ".rot = ") == null);
+        try expect(std.mem.find(u8, text, ".Transform2D = .{ .rot_deg = 450 }") != null);
+        try expect(std.mem.find(u8, text, ".rot = ") == null);
     }
     try doc.undo();
     {
         const text = try doc.sceneBytes();
         defer alloc.free(text);
-        try expect(std.mem.indexOf(u8, text, "rot_deg") == null);
+        try expect(std.mem.find(u8, text, "rot_deg") == null);
     }
     try std.testing.expectApproxEqAbs(@as(f32, 0), r.world().get(Transform2D, r.entity(1)).?.rot, 1e-6);
 }
@@ -755,5 +755,5 @@ test "editor: code that turned an entity shows its angle in the Inspector and sa
     try doc.setField(2, "Lamp", "energy", @as(f32, 3));
     const text = try doc.sceneBytes();
     defer alloc.free(text);
-    try expect(std.mem.indexOf(u8, text, ".pos = .{ 30, 10 }, .rot_deg = 30") != null);
+    try expect(std.mem.find(u8, text, ".pos = .{ 30, 10 }, .rot_deg = 30") != null);
 }

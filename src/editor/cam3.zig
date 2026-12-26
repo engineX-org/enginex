@@ -1,9 +1,9 @@
 //! The editor camera of the 3D Scene view: a free camera that flies, looks, orbits a pivot, pans and
 //! dollies, and moves to a box with a short eased move. It is editor state only, never saved into a
 //! scene. Nothing here knows ImGui, so the editor tests drive it.
-const std = @import("std");
-const m3 = @import("../math3d.zig");
 const cam3d = @import("../camera3d.zig");
+const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -102,9 +102,9 @@ pub const Cam = struct {
     }
 
     /// Right mouse held: WASD along the view, E up and Q down in the world, `fast` for Shift.
-    pub fn fly(c: *Cam, forward_axis: f32, right_axis: f32, up_axis: f32, fast: bool, dt: f32) void {
-        const k = c.speed * (if (fast) fast_factor else 1) * dt;
-        const mv = c.forward().scale(forward_axis).add(c.right().scale(right_axis)).add(Vec3.up.scale(up_axis));
+    pub fn fly(c: *Cam, o: struct { forward_axis: f32, right_axis: f32, up_axis: f32, fast: bool, dt: f32 }) void {
+        const k = c.speed * (if (o.fast) fast_factor else 1) * o.dt;
+        const mv = c.forward().scale(o.forward_axis).add(c.right().scale(o.right_axis)).add(Vec3.up.scale(o.up_axis));
         c.eye = c.eye.add(mv.scale(k));
     }
 

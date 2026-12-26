@@ -9,9 +9,10 @@
 //! The helpers are tasks of the ECS `jobs.Pool` (the same one Box2D and the systems use), so Jolt and
 //! the ECS share one set of threads instead of Jolt starting its own. With no helpers every job runs
 //! on the calling thread, inside `queueJob`.
-const std = @import("std");
+const fileio = @import("../fileio.zig");
 const jc = @import("joltc");
 const jobs = @import("../ecs/jobs.zig");
+const std = @import("std");
 
 const Atomic = std.atomic.Value;
 
@@ -103,7 +104,7 @@ pub const Jobs = struct {
     started: u32 = 0,
 
     pub fn create(pool: *jobs.Pool, helpers: u32) *Jobs {
-        const gpa = std.heap.c_allocator;
+        const gpa = fileio.uncounted;
         const self = gpa.create(Jobs) catch @panic("physics3d: out of memory");
         self.* = .{ .pool = pool, .jolt = undefined, .queue = Queue.create(.{ .gpa = gpa }) catch @panic("physics3d: out of memory"), .helpers = @min(helpers, max_workers) };
         const config: jc.JPH_JobSystemConfig = .{
@@ -120,7 +121,7 @@ pub const Jobs = struct {
     pub fn destroy(self: *Jobs) void {
         jc.JPH_JobSystem_Destroy(self.jolt);
         self.queue.destroy();
-        std.heap.c_allocator.destroy(self);
+        fileio.uncounted.destroy(self);
     }
 
     /// Starts the helper threads. Call before `JPH_PhysicsSystem_Update`.

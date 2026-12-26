@@ -1,12 +1,12 @@
 //! Editor tests of the Quality section of the Render Graph panel. The real section is drawn in a headless
 //! Dear ImGui context that is fed mouse events frame by frame: the tests open the lists, click options and
 //! "Add to graph", and check the graph afterwards. Names start with "editor:".
-const std = @import("std");
+const ig = @import("ig.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
 const profile = @import("../profile.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
-const ig = @import("ig.zig");
+const std = @import("std");
 const c = ig.c;
 const graph_panel = @import("graph_panel.zig");
 
@@ -475,7 +475,7 @@ fn expectOnlyLinesOf(before: []const u8, after: []const u8, names: []const []con
         changed += 1;
         var named = false;
         for (names) |n| {
-            if (std.mem.indexOf(u8, x.?, n) != null) named = true;
+            if (std.mem.find(u8, x.?, n) != null) named = true;
         }
         if (!named) log.err("changed line: {s}\n", .{x.?});
         try std.testing.expect(named);

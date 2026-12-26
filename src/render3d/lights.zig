@@ -4,9 +4,9 @@
 //! the light, and `intensity` multiplies the linear colour. Radiance of a point or spot light at
 //! distance `d` is `colour * intensity / d^2`, windowed to zero at `range`; the sun's is
 //! `colour * intensity` everywhere.
-const std = @import("std");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 pub const Color = m.Color;
 pub const Vec3 = m3.Vec3;

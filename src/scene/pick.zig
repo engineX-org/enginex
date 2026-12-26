@@ -19,10 +19,10 @@
 //! A game names the bits of a mask, for the checkboxes of the fields that carry the group:
 //!
 //!     scene.pick.nameBits("light2d", &.{ "world", "player", "ui" });
-const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const reflect = @import("reflect.zig");
 const Registry = @import("registry.zig").Registry;
+const std = @import("std");
 
 const Field = reflect.Field;
 const Entity = ecs.Entity;
@@ -92,7 +92,7 @@ pub const Request = struct {
         return std.mem.bytesToValue(Entity, s.bytes[0..@sizeOf(Entity)]);
     }
 
-    pub fn parentAs(req: *const Request, comptime T: type) ?*const T {
+    pub fn parentAs(req: *const Request, T: type) ?*const T {
         if (req.parent.size != @sizeOf(T) or !std.mem.eql(u8, req.parent.type_name, comptime reflect.shortTypeName(T))) return null;
         return @ptrCast(@alignCast(req.bytes.ptr));
     }
@@ -105,7 +105,7 @@ pub fn requestFor(reg: *const Registry, world: *ecs.World, e: Entity, comp: []co
     const i = reg.find(comp) orelse return null;
     const bytes = world.componentBytes(e, reg.ids[i]) orelse return null;
     const root = &reg.entries[i].fields;
-    const cut = std.mem.lastIndexOfScalar(u8, path, '.');
+    const cut = std.mem.findScalarLast(u8, path, '.');
     const parent = reflect.locate(root, if (cut) |d| path[0..d] else "") orelse return null;
     const own = reflect.locate(parent.field, if (cut) |d| path[d + 1 ..] else path) orelse return null;
     const p = own.field.hint.pick orelse return null;
@@ -185,7 +185,7 @@ pub fn entityComponent(req: *const Request) ?usize {
     if (a.component.len > 0) return req.reg.find(a.component);
     if (a.named_by.len == 0) return null;
     const t = req.text(a.named_by);
-    const dot = std.mem.indexOfScalar(u8, t, '.') orelse t.len;
+    const dot = std.mem.findScalar(u8, t, '.') orelse t.len;
     return req.reg.find(t[0..dot]);
 }
 

@@ -12,8 +12,8 @@
 //! - Switched off: with the passes off the lit picture of an open floor is the same.
 //! - Moving: the camera turns slowly; the largest change of the mean of a 16 x 16 block from one frame to the next,
 //!   with the occlusion on and off, and what the occlusion adds to it.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -327,7 +327,7 @@ const Blocks = struct {
     fn of(img: gfx.Rgba) ?Blocks {
         const nx = img.w / bs;
         const ny = img.h / bs;
-        const v = std.heap.page_allocator.alloc(f32, nx * ny) catch return null;
+        const v = e.fileio.uncounted.alloc(f32, nx * ny) catch return null;
         for (0..ny) |by| {
             for (0..nx) |bx| {
                 var s: f32 = 0;
@@ -346,7 +346,7 @@ const Blocks = struct {
     }
 
     fn deinit(self: Blocks) void {
-        std.heap.page_allocator.free(self.v);
+        e.fileio.uncounted.free(self.v);
     }
 };
 

@@ -8,18 +8,19 @@
 //!     // a prop: Transform3D, Mesh3D{ .mesh = "props/boulder.glb" }, MC{ .mode = .hull, .layer = .world }
 //!
 //! `shapeFor` is the same thing as a function, for code that spawns bodies itself.
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const p3 = @import("../physics3d/physics3d.zig");
 const assets = @import("assets.zig");
 const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const log = @import("../log.zig");
+const m3 = @import("../math3d.zig");
 const model_mod = @import("model.zig");
+const p3 = @import("../physics3d/physics3d.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
-const alloc = std.heap.c_allocator;
+const alloc = fileio.uncounted;
 
 pub const Mode = enum {
     /// The convex hull of all vertices: cheap, fills hollows. Boulders, pillars, crates.
@@ -32,7 +33,7 @@ pub const Mode = enum {
 
 /// Asks for a collider made from a model. The entity needs `Transform3D`; the model is `source`, or the
 /// entity's `Mesh3D` when `source` is empty. The entity's scale is baked in.
-pub fn ModelCollider(comptime Layer: type) type {
+pub fn ModelCollider(Layer: type) type {
     return struct {
         pub const scene_name = "ModelCollider";
         pub const scene_hints = .{ .source = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } } };
@@ -79,8 +80,9 @@ pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?str
     const cache = w.resource(Cache).?;
     const key: Key = .{ .source = source, .mode = mode, .sx = q(scale.x), .sy = q(scale.y), .sz = q(scale.z) };
     for (cache.keys.items, cache.ids.items) |k, id| {
-        if (k.mode == key.mode and k.sx == key.sx and k.sy == key.sy and k.sz == key.sz and std.mem.eql(u8, k.source, source))
+        if (k.mode == key.mode and k.sx == key.sx and k.sy == key.sy and k.sz == key.sz and std.mem.eql(u8, k.source, source)) {
             return .{ .shape = if (mode == .hull) .{ .convex_hull = id } else .{ .mesh = id }, .offset = .{} };
+        }
     }
     var verts: std.ArrayList(Vec3) = .empty;
     defer verts.deinit(alloc);
@@ -113,7 +115,7 @@ pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?str
 /// Registers the system that turns `ModelCollider(Layer)` into a static body and collider, in
 /// `.pre_update` (the physics step in `.post_update` then sees them). The system runs in the set `.physics`, after
 /// `.assets` (what loads the models), whatever order the modules are installed in. Calling it again does nothing.
-pub fn install(w: *ecs.World, comptime Layer: type) void {
+pub fn install(w: *ecs.World, Layer: type) void {
     const MC = ModelCollider(Layer);
     if (!w.firstInstall(MC)) return;
     const Collider = p3.Layers(Layer).Collider3D;

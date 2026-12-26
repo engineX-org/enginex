@@ -16,11 +16,11 @@
 //!
 //! Everything runs in fragment shaders. Memory is 2 * 8 bytes per pixel at the
 //! first level and a third of that for the rest, about 21 bytes per pixel of the image in total.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const gfx = @import("../gfx.zig");
 const envm = @import("environment.zig");
+const gfx = @import("../gfx.zig");
 
 const shd = @import("shd_glow");
 
@@ -177,17 +177,45 @@ pub const Run = struct {
     w: i32,
     h: i32,
     p: Params,
+
+    pub fn run(r: Run) void {
+        const last = r.p.lastLevel() orelse {
+            copy(r.scene, r.out, r.w, r.h);
+            return;
+        };
+        const s = ensure(r.set, r.w, r.h);
+        var src = r.scene;
+        var src_w: f32 = @floatFromInt(r.w);
+        var src_h: f32 = @floatFromInt(r.h);
+        for (0..last + 1) |i| {
+            const sz = levelSize(r.w, r.h, i);
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_dn_src] = src;
+            bind.samplers[shd.SMP_dn_smp] = smp_linear;
+            drawPass(s.level[i].att, pipe_down, bind, sz[0], sz[1]);
+            const dp = shd.GlowDownParams{ .texel = .{ 1.0 / src_w, 1.0 / src_h, if (i == 0) 1 else 0, r.p.cap }, .knee = .{ r.p.threshold, @max(r.p.scale, 1e-4), r.p.bloom, 0 } };
+            sg.applyUniforms(shd.UB_glow_down_params, sg.asRange(&dp));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+            blur(.{ .from = s.level[i].tex, .to = s.tmp[i], .sz = sz, .axis = .{ 1, 0 }, .first_v = false, .p = r.p });
+            blur(.{ .from = s.tmp[i].tex, .to = s.level[i], .sz = sz, .axis = .{ 0, 1 }, .first_v = i == 0, .p = r.p });
+            src = s.level[i].tex;
+            src_w = @floatFromInt(sz[0]);
+            src_h = @floatFromInt(sz[1]);
+        }
+        apply(r, s, @floatFromInt(@backingInt(r.p.blend)));
+    }
 };
 
 /// Blurs `from` along `axis` into `to`, which is `sz` big.
-fn blur(from: sg.View, to: Img, sz: [2]i32, axis: [2]f32, first_v: bool, p: Params) void {
+fn blur(o: struct { from: sg.View, to: Img, sz: [2]i32, axis: [2]f32, first_v: bool, p: Params }) void {
     var bind = sg.Bindings{};
-    bind.views[shd.VIEW_bl_src] = from;
+    bind.views[shd.VIEW_bl_src] = o.from;
     bind.samplers[shd.SMP_bl_smp] = smp_linear;
-    drawPass(to.att, pipe_blur, bind, sz[0], sz[1]);
+    drawPass(o.to.att, pipe_blur, bind, o.sz[0], o.sz[1]);
     const bp = shd.GlowBlurParams{
-        .dir = .{ axis[0] / @as(f32, @floatFromInt(sz[0])), axis[1] / @as(f32, @floatFromInt(sz[1])), if (first_v) 1 else 0, p.strength },
-        .first = .{ 0, 0, 0, p.cap },
+        .dir = .{ o.axis[0] / @as(f32, @floatFromInt(o.sz[0])), o.axis[1] / @as(f32, @floatFromInt(o.sz[1])), if (o.first_v) 1 else 0, o.p.strength },
+        .first = .{ 0, 0, 0, o.p.cap },
     };
     sg.applyUniforms(shd.UB_glow_blur_params, sg.asRange(&bp));
     sg.draw(0, 3, 1);
@@ -214,35 +242,6 @@ fn apply(r: Run, s: ?*const Set, mode: f32) void {
     sg.applyUniforms(shd.UB_glow_apply_params, sg.asRange(&ap));
     sg.draw(0, 3, 1);
     sg.endPass();
-}
-
-/// The levels and the blend into `r.out`.
-pub fn run(r: Run) void {
-    const last = r.p.lastLevel() orelse {
-        copy(r.scene, r.out, r.w, r.h);
-        return;
-    };
-    const s = ensure(r.set, r.w, r.h);
-    var src = r.scene;
-    var src_w: f32 = @floatFromInt(r.w);
-    var src_h: f32 = @floatFromInt(r.h);
-    for (0..last + 1) |i| {
-        const sz = levelSize(r.w, r.h, i);
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_dn_src] = src;
-        bind.samplers[shd.SMP_dn_smp] = smp_linear;
-        drawPass(s.level[i].att, pipe_down, bind, sz[0], sz[1]);
-        const dp = shd.GlowDownParams{ .texel = .{ 1.0 / src_w, 1.0 / src_h, if (i == 0) 1 else 0, r.p.cap }, .knee = .{ r.p.threshold, @max(r.p.scale, 1e-4), r.p.bloom, 0 } };
-        sg.applyUniforms(shd.UB_glow_down_params, sg.asRange(&dp));
-        sg.draw(0, 3, 1);
-        sg.endPass();
-        blur(s.level[i].tex, s.tmp[i], sz, .{ 1, 0 }, false, r.p);
-        blur(s.tmp[i].tex, s.level[i], sz, .{ 0, 1 }, i == 0, r.p);
-        src = s.level[i].tex;
-        src_w = @floatFromInt(sz[0]);
-        src_h = @floatFromInt(sz[1]);
-    }
-    apply(r, s, @floatFromInt(@backingInt(r.p.blend)));
 }
 
 /// The scene as it is: what the stage writes while it is off.

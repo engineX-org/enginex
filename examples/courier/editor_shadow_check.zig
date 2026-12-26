@@ -6,8 +6,8 @@
 //! transform has its world transform, and the scene the editor would save holds none of that: after a
 //! move it names no derived transform, and after Undo it is the scene file again. It writes its pictures
 //! to `zig-out/courier_editor`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 
 const PointLight2D = e.lights2d.PointLight2D;
@@ -117,7 +117,7 @@ pub const Check = struct {
         defer e.fileio.alloc.free(edited);
         if (std.mem.eql(u8, edited, file)) self.fail("the move did not change the scene text", .{});
         for ([_][]const u8{ "GlobalTransform2D", "PrevTransform2D" }) |name| {
-            if (std.mem.indexOf(u8, edited, name) != null) self.fail("the scene text after a move holds {s}", .{name});
+            if (std.mem.find(u8, edited, name) != null) self.fail("the scene text after a move holds {s}", .{name});
         }
         d.undo() catch return self.fail("cannot undo the move", .{});
         const back = d.sceneBytes() catch return self.fail("no scene text after Undo", .{});

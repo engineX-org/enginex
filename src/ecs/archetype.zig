@@ -1,9 +1,9 @@
 //! Archetype storage. An archetype owns every entity that has exactly one set of components.
 //! Rows live in fixed-size chunks. Inside a chunk the entity ids come first, then one contiguous
 //! column per data component (SoA), each column start aligned to max(alignof, 64).
-const std = @import("std");
 const cfg = @import("config.zig");
 const reg = @import("registry.zig");
+const std = @import("std");
 
 const Entity = cfg.Entity;
 const Mask = cfg.Mask;

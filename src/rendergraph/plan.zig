@@ -5,11 +5,12 @@
 //! output 0 come first. A target is one image per output, but images of equal size and format are
 //! shared by targets whose lifetimes do not overlap. Consecutive steps that draw into the same
 //! attachments without clearing share one GPU pass.
-const std = @import("std");
+const fx = @import("effects.zig");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const prof = @import("../profiler.zig");
 const schema = @import("schema.zig");
-const fx = @import("effects.zig");
+const std = @import("std");
 
 pub const max_outputs = 4;
 pub const max_layers = 32;
@@ -285,9 +286,9 @@ pub const Plan = struct {
     pub fn inheritUniformsExcept(p: *Plan, reg: []const fx.EffectDesc, old: *const Plan, fresh: []const u16) void {
         var tmp: [4]f32 = undefined;
         for (p.uniforms) |u| {
-            if (std.mem.indexOfScalar(u16, fresh, p.passes[u.pass].effect.?) != null) continue;
+            if (std.mem.findScalar(u16, fresh, p.passes[u.pass].effect.?) != null) continue;
             const n = old.getUniform(reg, u.name, &tmp) orelse continue;
-            p.setUniform(reg, u.name, tmp[0..n]) catch {};
+            p.setUniform(reg, u.name, tmp[0..n]) catch |err| log.warn("rendergraph: cannot keep uniform {s}: {s}", .{ u.name, @errorName(err) });
         }
     }
 };
@@ -323,12 +324,12 @@ pub fn fsr2Scale(graph: *const schema.Graph, reg: []const fx.EffectDesc) ?f32 {
 
 const Err = error{ InvalidGraph, OutOfMemory };
 
-fn find(comptime T: type, items: []const T, name: []const u8) ?usize {
+fn find(T: type, items: []const T, name: []const u8) ?usize {
     for (items, 0..) |it, i| if (std.mem.eql(u8, it.name, name)) return i;
     return null;
 }
 
-fn names(comptime T: type, items: []const T, d: *Diag) void {
+fn names(T: type, items: []const T, d: *Diag) void {
     d.print(" (known:", .{});
     for (items) |it| d.print(" {s}", .{it.name});
     d.print(")", .{});
@@ -347,93 +348,85 @@ pub fn validSamples(n: u8) bool {
 }
 
 /// Validates `graph` against `reg` and builds the plan for the given output viewports.
-pub fn compile(
-    gpa: std.mem.Allocator,
-    file: []const u8,
-    graph: *const schema.Graph,
-    reg: []const fx.EffectDesc,
-    viewports: []const m.Rect,
-    diag: *Diag,
-    opt: Options,
-) Err!Plan {
-    const n_out: usize = viewports.len;
+pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *const schema.Graph, reg: []const fx.EffectDesc, viewports: []const m.Rect, diag: *Diag, alias: bool = true, merge: bool = true }) Err!Plan {
+    const n_out: usize = args.viewports.len;
     if (n_out == 0 or n_out > max_outputs) {
-        diag.print("{s}: {d} outputs, the engine runs 1 to {d}\n", .{ file, n_out, max_outputs });
+        args.diag.print("{s}: {d} outputs, the engine runs 1 to {d}\n", .{ args.file, n_out, max_outputs });
         return error.InvalidGraph;
     }
-    var arena = std.heap.ArenaAllocator.init(gpa);
+    var arena = std.heap.ArenaAllocator.init(args.gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
     var ok = true;
 
     // Layers, targets, pass names.
-    if (graph.layers.len > max_layers) {
-        diag.print("{s}: layers: {d} layers, at most {d} (one bit each in View.mask)\n", .{ file, graph.layers.len, max_layers });
+    if (args.graph.layers.len > max_layers) {
+        args.diag.print("{s}: layers: {d} layers, at most {d} (one bit each in View.mask)\n", .{ args.file, args.graph.layers.len, max_layers });
         ok = false;
     }
-    for (graph.layers, 0..) |l, i| {
-        if (find(schema.Layer, graph.layers[0..i], l.name) != null) {
-            diag.print("{s}: layers[{d}]: duplicate layer '{s}'\n", .{ file, i, l.name });
+    for (args.graph.layers, 0..) |l, i| {
+        if (find(schema.Layer, args.graph.layers[0..i], l.name) != null) {
+            args.diag.print("{s}: layers[{d}]: duplicate layer '{s}'\n", .{ args.file, i, l.name });
             ok = false;
         }
     }
-    if (!(graph.render_scale >= min_render_scale and graph.render_scale <= max_render_scale)) {
-        diag.print("{s}: render_scale must be between {d} and {d}, got {d}\n", .{ file, min_render_scale, max_render_scale, graph.render_scale });
+    if (!(args.graph.render_scale >= min_render_scale and args.graph.render_scale <= max_render_scale)) {
+        args.diag.print("{s}: render_scale must be between {d} and {d}, got {d}\n", .{ args.file, min_render_scale, max_render_scale, args.graph.render_scale });
         ok = false;
     }
-    const rscale = fsr2Scale(graph, reg) orelse graph.render_scale;
-    for (graph.targets, 0..) |t, i| {
+    const rscale = fsr2Scale(args.graph, args.reg) orelse args.graph.render_scale;
+    for (args.graph.targets, 0..) |t, i| {
         if (t.scaled and t.size != null) {
-            diag.print("{s}: targets[{d}] '{s}': 'scaled' follows the output's size, not a fixed 'size'\n", .{ file, i, t.name });
+            args.diag.print("{s}: targets[{d}] '{s}': 'scaled' follows the output's size, not a fixed 'size'\n", .{ args.file, i, t.name });
             ok = false;
         }
-        if (find(schema.Target, graph.targets[0..i], t.name) != null) {
-            diag.print("{s}: targets[{d}]: duplicate target '{s}'\n", .{ file, i, t.name });
+        if (find(schema.Target, args.graph.targets[0..i], t.name) != null) {
+            args.diag.print("{s}: targets[{d}]: duplicate target '{s}'\n", .{ args.file, i, t.name });
             ok = false;
         }
         if (t.size == null and !(t.scale > 0)) {
-            diag.print("{s}: targets[{d}] '{s}': scale must be above 0\n", .{ file, i, t.name });
+            args.diag.print("{s}: targets[{d}] '{s}': scale must be above 0\n", .{ args.file, i, t.name });
             ok = false;
         }
         if (t.size) |s| if (s[0] == 0 or s[1] == 0) {
-            diag.print("{s}: targets[{d}] '{s}': size must not be 0\n", .{ file, i, t.name });
+            args.diag.print("{s}: targets[{d}] '{s}': size must not be 0\n", .{ args.file, i, t.name });
             ok = false;
         };
         if (!validSamples(t.samples)) {
-            diag.print("{s}: targets[{d}] '{s}': samples must be 1, 2, 4 or 8, got {d}\n", .{ file, i, t.name, t.samples });
+            args.diag.print("{s}: targets[{d}] '{s}': samples must be 1, 2, 4 or 8, got {d}\n", .{ args.file, i, t.name, t.samples });
             ok = false;
         }
     }
-    for (graph.passes, 0..) |p, i| {
-        if (find(schema.Pass, graph.passes[0..i], p.name) != null) {
-            diag.print("{s}: passes[{d}]: duplicate pass name '{s}'\n", .{ file, i, p.name });
+    for (args.graph.passes, 0..) |p, i| {
+        if (find(schema.Pass, args.graph.passes[0..i], p.name) != null) {
+            args.diag.print("{s}: passes[{d}]: duplicate pass name '{s}'\n", .{ args.file, i, p.name });
             ok = false;
         }
     }
-    if (graph.passes.len == 0 or graph.passes[graph.passes.len - 1].kind != .present) {
-        diag.print("{s}: passes: the last pass must be a 'present' pass\n", .{file});
+    if (args.graph.passes.len == 0 or args.graph.passes[args.graph.passes.len - 1].kind != .present) {
+        args.diag.print("{s}: passes: the last pass must be a 'present' pass\n", .{args.file});
         ok = false;
     }
-    for (graph.passes, 0..) |p, i| {
-        if (p.kind == .present and i + 1 != graph.passes.len) {
-            diag.print("{s}: passes[{d}] '{s}': only the last pass can be 'present'\n", .{ file, i, p.name });
+    for (args.graph.passes, 0..) |p, i| {
+        if (p.kind == .present and i + 1 != args.graph.passes.len) {
+            args.diag.print("{s}: passes[{d}] '{s}': only the last pass can be 'present'\n", .{ args.file, i, p.name });
             ok = false;
         }
     }
 
     // Per-pass checks and the per-target access order (one output; every output runs the same).
-    const nt = graph.targets.len;
-    const tgt_written = try gpa.alloc(bool, nt);
-    defer gpa.free(tgt_written);
+    const nt = args.graph.targets.len;
+    const tgt_written = try args.gpa.alloc(bool, nt);
+    defer args.gpa.free(tgt_written);
     @memset(tgt_written, false);
-    const tgt_read = try gpa.alloc(bool, nt);
-    defer gpa.free(tgt_read);
+    const tgt_read = try args.gpa.alloc(bool, nt);
+    defer args.gpa.free(tgt_read);
     @memset(tgt_read, false);
-    const tgt_velocity = try gpa.alloc(bool, nt);
-    defer gpa.free(tgt_velocity);
+    const tgt_velocity = try args.gpa.alloc(bool, nt);
+    defer args.gpa.free(tgt_velocity);
     @memset(tgt_velocity, false);
-    const tgt_storage = try gpa.alloc(bool, nt);
-    defer gpa.free(tgt_storage);
+    const tgt_storage = try args.gpa.alloc(bool, nt);
+    defer args.gpa.free(tgt_storage);
     @memset(tgt_storage, false);
 
     const P = struct {
@@ -452,8 +445,8 @@ pub fn compile(
         i: usize,
         name: []const u8,
 
-        fn bad(c: @This(), comptime fmt: []const u8, args: anytype) void {
-            c.diag.print("{s}: passes[{d}] '{s}': " ++ fmt ++ "\n", .{ c.file, c.i, c.name } ++ args);
+        fn bad(c: @This(), comptime fmt: []const u8, fmt_args: anytype) void {
+            c.diag.print("{s}: passes[{d}] '{s}': " ++ fmt ++ "\n", .{ c.file, c.i, c.name } ++ fmt_args);
             c.ok.* = false;
         }
 
@@ -767,8 +760,8 @@ pub fn compile(
         }
     };
 
-    for (graph.passes, 0..) |p, i| {
-        const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .rscale = rscale, .i = i, .name = p.name };
+    for (args.graph.passes, 0..) |p, i| {
+        const c = P{ .file = args.file, .graph = args.graph, .diag = args.diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .rscale = rscale, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
                 const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .particles or sp.stage == .velocity or sp.stage == .ssr or sp.stage == .ssil or sp.stage == .glow or sp.stage == .dof or sp.stage == .exposure;
@@ -786,12 +779,12 @@ pub fn compile(
                     if (!tgt_written[t]) c.bad("reads target '{s}' before any pass writes it", .{rn});
                     c.readable(t, "read");
                     tgt_read[t] = true;
-                    if (sp.stage == .particles and (graph.targets[t].format != .depth or graph.targets[t].samples > 1)) c.bad("stage particles reads a single-sample depth target for its soft edges: read '{s}' is not one", .{rn});
-                    if (sp.stage == .volumetric_fog and graph.targets[t].format != .depth) c.bad("stage volumetric_fog reads shadow maps: read '{s}' must be a depth target", .{rn});
-                    if (needs_material and graph.targets[t].format != .depth) {
-                        if (graph.targets[t].format != .r8 and graph.targets[t].format != .rgba16f) c.bad("read '{s}' is a colour target with format {s}: a mesh pass takes an r8 target as its ambient occlusion map and an rgba16f target as the indirect light of an ssil stage", .{ rn, @tagName(graph.targets[t].format) });
-                        if (graph.targets[t].samples > 1) c.bad("read '{s}' is the ambient occlusion map or the indirect light and cannot be multisampled", .{rn});
-                        if (graph.targets[t].format == .rgba16f) ssil_reads += 1 else colour_reads += 1;
+                    if (sp.stage == .particles and (args.graph.targets[t].format != .depth or args.graph.targets[t].samples > 1)) c.bad("stage particles reads a single-sample depth target for its soft edges: read '{s}' is not one", .{rn});
+                    if (sp.stage == .volumetric_fog and args.graph.targets[t].format != .depth) c.bad("stage volumetric_fog reads shadow maps: read '{s}' must be a depth target", .{rn});
+                    if (needs_material and args.graph.targets[t].format != .depth) {
+                        if (args.graph.targets[t].format != .r8 and args.graph.targets[t].format != .rgba16f) c.bad("read '{s}' is a colour target with format {s}: a mesh pass takes an r8 target as its ambient occlusion map and an rgba16f target as the indirect light of an ssil stage", .{ rn, @tagName(args.graph.targets[t].format) });
+                        if (args.graph.targets[t].samples > 1) c.bad("read '{s}' is the ambient occlusion map or the indirect light and cannot be multisampled", .{rn});
+                        if (args.graph.targets[t].format == .rgba16f) ssil_reads += 1 else colour_reads += 1;
                     }
                 }
                 if (colour_reads > 1) c.bad("at most one ambient occlusion map (an r8 target) in 'reads'", .{});
@@ -809,12 +802,12 @@ pub fn compile(
                 if (sp.stage == .particles and sp.reads.len > 1) c.bad("stage particles reads at most one target: a single-sample depth for the soft edges", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
-                    _ = c.meshMaterial(reg, "material", sp.material);
+                    _ = c.meshMaterial(args.reg, "material", sp.material);
                 }
                 const color_t: ?usize = if (needs_color) c.colorTarget(sp.color) else null;
                 const depth_t: ?usize = if (needs_depth) c.depthTarget("depth", sp.depth) else null;
                 for (sp.reads) |rn| {
-                    const t = find(schema.Target, graph.targets, rn) orelse continue;
+                    const t = find(schema.Target, args.graph.targets, rn) orelse continue;
                     if (color_t != null and color_t.? == t) c.bad("reads target '{s}', which the pass also draws into", .{rn});
                     if (depth_t != null and depth_t.? == t) c.bad("reads target '{s}', which the pass also draws into", .{rn});
                 }
@@ -823,13 +816,13 @@ pub fn compile(
                 if (color_t != null and depth_t != null and needs_color and c.samples(color_t.?) != c.samples(depth_t.?)) {
                     c.bad("color '{s}' has {d} samples but depth '{s}' has {d}: both must match", .{ sp.color, c.samples(color_t.?), sp.depth, c.samples(depth_t.?) });
                 }
-                if (sp.stage == .ssr) c.ssrStage(sp, color_t, viewports[0]);
-                if (sp.stage == .glow or sp.stage == .exposure) c.glowStage(sp, color_t, viewports[0]);
-                if (sp.stage == .dof) c.dofStage(sp, color_t, viewports[0]);
-                if (sp.stage == .ssil) c.ssilStage(sp, color_t, viewports[0]);
+                if (sp.stage == .ssr) c.ssrStage(sp, color_t, args.viewports[0]);
+                if (sp.stage == .glow or sp.stage == .exposure) c.glowStage(sp, color_t, args.viewports[0]);
+                if (sp.stage == .dof) c.dofStage(sp, color_t, args.viewports[0]);
+                if (sp.stage == .ssil) c.ssilStage(sp, color_t, args.viewports[0]);
                 if (sp.stage == .velocity) {
                     if (color_t) |t| {
-                        if (graph.targets[t].format != .rg16f) c.bad("stage velocity: color '{s}' must have format .rg16f, got .{s}", .{ sp.color, @tagName(graph.targets[t].format) });
+                        if (args.graph.targets[t].format != .rg16f) c.bad("stage velocity: color '{s}' must have format .rg16f, got .{s}", .{ sp.color, @tagName(args.graph.targets[t].format) });
                         if (c.samples(t) > 1) c.bad("stage velocity: color '{s}' has {d} samples, the velocity target is single-sample", .{ sp.color, c.samples(t) });
                         tgt_velocity[t] = true;
                     }
@@ -839,22 +832,22 @@ pub fn compile(
                 if (depth_t) |t| c.write(t, true);
             },
             .canvas => |cp| {
-                if (find(schema.Layer, graph.layers, cp.layer) == null) {
-                    diag.print("{s}: passes[{d}] '{s}': unknown layer '{s}'", .{ file, i, p.name, cp.layer });
-                    names(schema.Layer, graph.layers, diag);
-                    diag.print("\n", .{});
+                if (find(schema.Layer, args.graph.layers, cp.layer) == null) {
+                    args.diag.print("{s}: passes[{d}] '{s}': unknown layer '{s}'", .{ args.file, i, p.name, cp.layer });
+                    names(schema.Layer, args.graph.layers, args.diag);
+                    args.diag.print("\n", .{});
                     ok = false;
                 }
                 if (cp.targets.len == 0 or cp.targets.len > max_mrt) c.bad("'targets' needs 1 or {d} names, got {d}", .{ max_mrt, cp.targets.len });
                 var first_key: ?SizeKey = null;
                 for (cp.targets, 0..) |tn, k| {
                     const t = c.target("target", tn) orelse continue;
-                    const key = targetKey(graph.targets[t], viewports[0], rscale);
+                    const key = targetKey(args.graph.targets[t], args.viewports[0], rscale);
                     if (first_key) |fk| {
                         if (!fk.eql(key)) c.bad("targets '{s}' and '{s}' differ in size", .{ cp.targets[0], tn });
                     } else first_key = key;
                     if (k > 0 and std.mem.eql(u8, cp.targets[0], tn)) c.bad("target '{s}' listed twice", .{tn});
-                    if (k > 0) if (find(schema.Target, graph.targets, cp.targets[0])) |t0| if (c.samples(t0) != c.samples(t)) c.bad("targets '{s}' and '{s}' differ in samples", .{ cp.targets[0], tn });
+                    if (k > 0) if (find(schema.Target, args.graph.targets, cp.targets[0])) |t0| if (c.samples(t0) != c.samples(t)) c.bad("targets '{s}' and '{s}' differ in samples", .{ cp.targets[0], tn });
                     c.write(t, true);
                 }
             },
@@ -878,55 +871,55 @@ pub fn compile(
             .fullscreen => |fp| {
                 const out_t = c.target("target", fp.target);
                 if (out_t) |t| c.noMsaaWrite(t, "target");
-                if (c.effectOf(reg, fp.effect, fp.material)) |e| {
-                    if (reg[e].smaa) c.bad("effect '{s}' only runs as the 'present' pass: it draws the antialiased image with the layers on top", .{reg[e].name});
-                    c.inputs(reg, e, fp.inputs, out_t);
-                    c.constants(reg, e, fp.set);
-                    if (reg[e].usesHistory()) c.historyPass(fp.inputs, out_t, viewports[0]);
-                    if (reg[e].fsr2) c.fsr2Pass(fp.inputs, out_t, viewports[0], p.enabled);
+                if (c.effectOf(args.reg, fp.effect, fp.material)) |e| {
+                    if (args.reg[e].smaa) c.bad("effect '{s}' only runs as the 'present' pass: it draws the antialiased image with the layers on top", .{args.reg[e].name});
+                    c.inputs(args.reg, e, fp.inputs, out_t);
+                    c.constants(args.reg, e, fp.set);
+                    if (args.reg[e].usesHistory()) c.historyPass(fp.inputs, out_t, args.viewports[0]);
+                    if (args.reg[e].fsr2) c.fsr2Pass(fp.inputs, out_t, args.viewports[0], p.enabled);
                     if (out_t) |t| {
-                        const blend = fp.blend orelse reg[e].blend;
+                        const blend = fp.blend orelse args.reg[e].blend;
                         c.write(t, blend != .none);
                     }
                 }
             },
             .present => |pp| {
-                if (c.effectOf(reg, pp.effect, pp.material)) |e| {
-                    c.inputs(reg, e, pp.inputs, null);
-                    c.constants(reg, e, pp.set);
-                    if (reg[e].smaa) c.smaaPass(pp.inputs, viewports[0]);
+                if (c.effectOf(args.reg, pp.effect, pp.material)) |e| {
+                    c.inputs(args.reg, e, pp.inputs, null);
+                    c.constants(args.reg, e, pp.set);
+                    if (args.reg[e].smaa) c.smaaPass(pp.inputs, args.viewports[0]);
                 }
                 if (pp.layers.len > 4) c.bad("at most 4 overlay layers", .{});
-                for (pp.layers) |ln| if (find(schema.Layer, graph.layers, ln) == null) {
-                    diag.print("{s}: passes[{d}] '{s}': unknown layer '{s}'", .{ file, i, p.name, ln });
-                    names(schema.Layer, graph.layers, diag);
-                    diag.print("\n", .{});
+                for (pp.layers) |ln| if (find(schema.Layer, args.graph.layers, ln) == null) {
+                    args.diag.print("{s}: passes[{d}] '{s}': unknown layer '{s}'", .{ args.file, i, p.name, ln });
+                    names(schema.Layer, args.graph.layers, args.diag);
+                    args.diag.print("\n", .{});
                     ok = false;
                 };
             },
         }
     }
     // The lit scene an ssil stage reads is drawn later in the frame.
-    for (graph.passes, 0..) |p, i| {
+    for (args.graph.passes, 0..) |p, i| {
         if (p.kind != .scene3d or p.kind.scene3d.stage != .ssil or p.kind.scene3d.reads.len < 2) continue;
-        const t = find(schema.Target, graph.targets, p.kind.scene3d.reads[1]) orelse continue;
+        const t = find(schema.Target, args.graph.targets, p.kind.scene3d.reads[1]) orelse continue;
         if (!tgt_written[t]) {
-            diag.print("{s}: passes[{d}] '{s}': stage ssil: reads[1] '{s}' is the lit scene, which no pass draws into\n", .{ file, i, p.name, p.kind.scene3d.reads[1] });
+            args.diag.print("{s}: passes[{d}] '{s}': stage ssil: reads[1] '{s}' is the lit scene, which no pass draws into\n", .{ args.file, i, p.name, p.kind.scene3d.reads[1] });
             ok = false;
         }
     }
     if (!ok) return error.InvalidGraph;
 
     // ---- steps, one run of passes per output.
-    const np = graph.passes.len;
+    const np = args.graph.passes.len;
     var steps = try a.alloc(Step, np * n_out);
-    const use = try gpa.alloc(Use, nt * n_out);
-    defer gpa.free(use);
+    const use = try args.gpa.alloc(Use, nt * n_out);
+    defer args.gpa.free(use);
     @memset(use, .{});
     // The step after which a multisampled target is complete, i.e. its last drawing step. A
     // disabled scene3d pass draws nothing, so it does not count; a canvas pass always runs.
-    const res_step = try gpa.alloc(u32, nt * n_out);
-    defer gpa.free(res_step);
+    const res_step = try args.gpa.alloc(u32, nt * n_out);
+    defer args.gpa.free(res_step);
     @memset(res_step, std.math.maxInt(u32));
 
     // Target instance = output * nt + target. Slot assignment comes after the lifetimes are known.
@@ -934,7 +927,7 @@ pub fn compile(
     var canvas_used: [max_layers * max_outputs]bool = @splat(false);
     var si: usize = 0;
     for (0..n_out) |o| {
-        for (graph.passes, 0..) |p, pi| {
+        for (args.graph.passes, 0..) |p, pi| {
             const idx: u32 = @intCast(si);
             const zone = zoneFor(p.name);
             var st = Step{ .output = @intCast(o), .pass = @intCast(pi), .zone = zone, .data = undefined };
@@ -942,32 +935,32 @@ pub fn compile(
                 .scene3d => |sp| {
                     var ss = Scene3DStep{ .stage = sp.stage };
                     if (sp.color.len > 0) {
-                        const t = find(schema.Target, graph.targets, sp.color).?;
+                        const t = find(schema.Target, args.graph.targets, sp.color).?;
                         ss.color = .{ .slot = @intCast(o * nt + t) };
                         touch(use, o * nt + t, idx, true);
-                        if (schema.running(graph, pi)) res_step[o * nt + t] = idx;
+                        if (schema.running(args.graph, pi)) res_step[o * nt + t] = idx;
                     }
                     if (sp.depth.len > 0) {
-                        const t = find(schema.Target, graph.targets, sp.depth).?;
+                        const t = find(schema.Target, args.graph.targets, sp.depth).?;
                         ss.depth = .{ .slot = @intCast(o * nt + t) };
                         touch(use, o * nt + t, idx, true);
                     }
                     for (sp.reads, 0..) |rn, k| {
-                        const t = find(schema.Target, graph.targets, rn).?;
+                        const t = find(schema.Target, args.graph.targets, rn).?;
                         ss.reads[k] = @intCast(o * nt + t);
                         touch(use, o * nt + t, idx, false);
                     }
                     ss.n_reads = @intCast(sp.reads.len);
-                    if (sp.material.len > 0) ss.material = @intCast(find(fx.EffectDesc, reg, sp.material).?);
+                    if (sp.material.len > 0) ss.material = @intCast(find(fx.EffectDesc, args.reg, sp.material).?);
                     st.data = .{ .scene3d = ss };
                 },
                 .canvas => |cp| {
-                    const li = find(schema.Layer, graph.layers, cp.layer).?;
-                    const cid: u16 = @intCast(li * max_outputs + if (graph.layers[li].per_output) o else 0);
+                    const li = find(schema.Layer, args.graph.layers, cp.layer).?;
+                    const cid: u16 = @intCast(li * max_outputs + if (args.graph.layers[li].per_output) o else 0);
                     canvas_used[cid] = true;
                     var cs = CanvasStep{ .canvas = cid, .layer_bit = @as(u32, 1) << @intCast(li), .space = cp.space, .n_targets = @intCast(cp.targets.len), .targets = undefined };
                     for (cp.targets, 0..) |tn, k| {
-                        const t = find(schema.Target, graph.targets, tn).?;
+                        const t = find(schema.Target, args.graph.targets, tn).?;
                         cs.targets[k] = .{ .slot = @intCast(o * nt + t) };
                         touch(use, o * nt + t, idx, true);
                         res_step[o * nt + t] = idx;
@@ -975,20 +968,20 @@ pub fn compile(
                     st.data = .{ .canvas = cs };
                 },
                 .lights => |lp| {
-                    const t = find(schema.Target, graph.targets, lp.target).?;
+                    const t = find(schema.Target, args.graph.targets, lp.target).?;
                     var ls = LightsStep{ .target = .{ .slot = @intCast(o * nt + t) }, .soft = lp.soft };
                     if (lp.lit.len > 0) {
-                        const lt = find(schema.Target, graph.targets, lp.lit).?;
+                        const lt = find(schema.Target, args.graph.targets, lp.lit).?;
                         ls.lit = @intCast(o * nt + lt);
                         touch(use, o * nt + lt, idx, false);
                     }
                     if (lp.normal.len > 0) {
-                        const nt_ = find(schema.Target, graph.targets, lp.normal).?;
+                        const nt_ = find(schema.Target, args.graph.targets, lp.normal).?;
                         ls.normal = @intCast(o * nt + nt_);
                         touch(use, o * nt + nt_, idx, false);
                     }
                     if (lp.specular.len > 0) {
-                        const st_ = find(schema.Target, graph.targets, lp.specular).?;
+                        const st_ = find(schema.Target, args.graph.targets, lp.specular).?;
                         ls.specular = @intCast(o * nt + st_);
                         touch(use, o * nt + st_, idx, false);
                     }
@@ -996,28 +989,28 @@ pub fn compile(
                     st.data = .{ .lights = ls };
                 },
                 .fullscreen => |fp| {
-                    const e: u16 = @intCast(find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)).?);
-                    const t = find(schema.Target, graph.targets, fp.target).?;
-                    var fs = FullscreenStep{ .effect = e, .history = reg[e].usesHistory(), .fsr2 = reg[e].fsr2, .blend = fp.blend orelse reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
+                    const e: u16 = @intCast(find(fx.EffectDesc, args.reg, schema.effectRef(fp.effect, fp.material)).?);
+                    const t = find(schema.Target, args.graph.targets, fp.target).?;
+                    var fs = FullscreenStep{ .effect = e, .history = args.reg[e].usesHistory(), .fsr2 = args.reg[e].fsr2, .blend = fp.blend orelse args.reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
                     for (fp.inputs, 0..) |inp, k| {
-                        const tt = find(schema.Target, graph.targets, inp.target).?;
-                        fs.inputs[k] = .{ .view = viewOf(reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
+                        const tt = find(schema.Target, args.graph.targets, inp.target).?;
+                        fs.inputs[k] = .{ .view = viewOf(args.reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
                         touch(use, o * nt + tt, idx, false);
                     }
                     touch(use, o * nt + t, idx, true);
                     st.data = .{ .fullscreen = fs };
                 },
                 .present => |pp| {
-                    const e: u16 = @intCast(find(fx.EffectDesc, reg, schema.effectRef(pp.effect, pp.material)).?);
-                    var ps = PresentStep{ .effect = e, .blend = pp.blend orelse reg[e].blend, .n_inputs = @intCast(pp.inputs.len), .inputs = undefined, .n_overlay = @intCast(pp.layers.len), .overlay = undefined, .first = o == 0, .last = o + 1 == n_out, .smaa = reg[e].smaa };
+                    const e: u16 = @intCast(find(fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?);
+                    var ps = PresentStep{ .effect = e, .blend = pp.blend orelse args.reg[e].blend, .n_inputs = @intCast(pp.inputs.len), .inputs = undefined, .n_overlay = @intCast(pp.layers.len), .overlay = undefined, .first = o == 0, .last = o + 1 == n_out, .smaa = args.reg[e].smaa };
                     for (pp.inputs, 0..) |inp, k| {
-                        const tt = find(schema.Target, graph.targets, inp.target).?;
-                        ps.inputs[k] = .{ .view = viewOf(reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
+                        const tt = find(schema.Target, args.graph.targets, inp.target).?;
+                        ps.inputs[k] = .{ .view = viewOf(args.reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
                         touch(use, o * nt + tt, idx, false);
                     }
                     for (pp.layers, 0..) |ln, k| {
-                        const li = find(schema.Layer, graph.layers, ln).?;
-                        const cid: u16 = @intCast(li * max_outputs + if (graph.layers[li].per_output) o else 0);
+                        const li = find(schema.Layer, args.graph.layers, ln).?;
+                        const cid: u16 = @intCast(li * max_outputs + if (args.graph.layers[li].per_output) o else 0);
                         canvas_used[cid] = true;
                         ps.overlay[k] = cid;
                     }
@@ -1031,19 +1024,19 @@ pub fn compile(
 
     // ---- slots: greedy by first use.
     var slots: std.ArrayList(Slot) = .empty;
-    defer slots.deinit(gpa);
+    defer slots.deinit(args.gpa);
     var slot_busy: std.ArrayList(u32) = .empty; // last step that uses the slot, +1
-    defer slot_busy.deinit(gpa);
-    const inst_slot = try gpa.alloc(u16, nt * n_out);
-    defer gpa.free(inst_slot);
+    defer slot_busy.deinit(args.gpa);
+    const inst_slot = try args.gpa.alloc(u16, nt * n_out);
+    defer args.gpa.free(inst_slot);
     // Instances ordered by first use are already in step order, so scan steps.
-    const done = try gpa.alloc(bool, nt * n_out);
-    defer gpa.free(done);
+    const done = try args.gpa.alloc(bool, nt * n_out);
+    defer args.gpa.free(done);
     @memset(done, false);
     // The lit scene of an ssil stage keeps last frame's picture until the stage reads it: no other target
     // shares its image, whatever the lifetimes say.
-    const keep = try gpa.alloc(bool, nt * n_out);
-    defer gpa.free(keep);
+    const keep = try args.gpa.alloc(bool, nt * n_out);
+    defer args.gpa.free(keep);
     @memset(keep, false);
     for (steps) |st| if (st.data == .scene3d and st.data.scene3d.stage == .ssil) {
         keep[st.data.scene3d.reads[1]] = true;
@@ -1057,9 +1050,9 @@ pub fn compile(
             done[inst] = true;
             const o = inst / nt;
             const t = inst % nt;
-            const want = Slot{ .size = targetKey(graph.targets[t], viewports[o], rscale), .format = graph.targets[t].format, .samples = graph.targets[t].samples, .storage = tgt_storage[t] };
+            const want = Slot{ .size = targetKey(args.graph.targets[t], args.viewports[o], rscale), .format = args.graph.targets[t].format, .samples = args.graph.targets[t].samples, .storage = tgt_storage[t] };
             var pick: ?usize = null;
-            if (opt.alias and !keep[inst]) {
+            if (args.alias and !keep[inst]) {
                 for (slots.items, 0..) |sl, k| {
                     if (slot_busy.items[k] <= s and sl.format == want.format and sl.samples == want.samples and sl.storage == want.storage and sl.size.eql(want.size)) {
                         pick = k;
@@ -1068,8 +1061,8 @@ pub fn compile(
                 }
             }
             if (pick == null) {
-                try slots.append(gpa, want);
-                try slot_busy.append(gpa, 0);
+                try slots.append(args.gpa, want);
+                try slot_busy.append(args.gpa, 0);
                 pick = slots.items.len - 1;
             }
             inst_slot[inst] = @intCast(pick.?);
@@ -1079,7 +1072,7 @@ pub fn compile(
 
     // ---- resolve slot ids and clears.
     @memset(done, false);
-    const rs = Resolver{ .inst_slot = inst_slot, .done = done, .graph = graph, .nt = nt, .use = use, .res_step = res_step };
+    const rs = Resolver{ .inst_slot = inst_slot, .done = done, .graph = args.graph, .nt = nt, .use = use, .res_step = res_step };
     for (steps, 0..) |*st, step_i| {
         switch (st.data) {
             .scene3d => |*ss| {
@@ -1106,7 +1099,7 @@ pub fn compile(
     // Fix: inputs of canvas/lights are none; a present step reads only.
 
     // ---- merge consecutive offscreen steps with the same attachments.
-    if (opt.merge) {
+    if (args.merge) {
         var i: usize = 1;
         while (i < steps.len) : (i += 1) {
             if (canMerge(&steps[i - 1], &steps[i])) {
@@ -1129,24 +1122,24 @@ pub fn compile(
     // ---- pass info and uniforms.
     const passes = try a.alloc(PassInfo, np);
     var decls: std.ArrayList(UniformDecl) = .empty;
-    defer decls.deinit(gpa);
-    for (graph.passes, 0..) |p, pi| {
+    defer decls.deinit(args.gpa);
+    for (args.graph.passes, 0..) |p, pi| {
         var eff: ?u16 = null;
         var sets: []const schema.Constant = &.{};
         switch (p.kind) {
             .fullscreen => |fp| {
-                eff = @intCast(find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)).?);
+                eff = @intCast(find(fx.EffectDesc, args.reg, schema.effectRef(fp.effect, fp.material)).?);
                 sets = fp.set;
             },
             .present => |pp| {
-                eff = @intCast(find(fx.EffectDesc, reg, schema.effectRef(pp.effect, pp.material)).?);
+                eff = @intCast(find(fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?);
                 sets = pp.set;
             },
             else => {},
         }
-        passes[pi] = .{ .name = try a.dupe(u8, p.name), .on = schema.running(graph, pi), .effect = eff, .blocks = &.{} };
+        passes[pi] = .{ .name = try a.dupe(u8, p.name), .on = schema.running(args.graph, pi), .effect = eff, .blocks = &.{} };
         const e = eff orelse continue;
-        const ed = reg[e];
+        const ed = args.reg[e];
         const blocks = try a.alloc(BlockValues, ed.blocks.len);
         for (ed.blocks, 0..) |b, bi| {
             const data = try a.alignedAlloc(u8, .@"16", b.size);
@@ -1160,16 +1153,16 @@ pub fn compile(
                 }
                 var nm: std.ArrayList(u8) = .empty;
                 try nm.print(a, "{s}.{s}", .{ p.name, f.name });
-                try decls.append(gpa, .{ .name = nm.items, .pass = @intCast(pi), .block = @intCast(bi), .field = @intCast(fi) });
+                try decls.append(args.gpa, .{ .name = nm.items, .pass = @intCast(pi), .block = @intCast(bi), .field = @intCast(fi) });
             }
         }
         passes[pi].blocks = blocks;
     }
     const slots_out = try a.dupe(Slot, slots.items);
     const uniforms_out = try a.dupe(UniformDecl, decls.items);
-    const layers_out = try dupeLayers(a, graph.layers);
+    const layers_out = try dupeLayers(a, args.graph.layers);
     const targets_out = try a.alloc(TargetInfo, nt);
-    for (graph.targets, 0..) |t, ti| {
+    for (args.graph.targets, 0..) |t, ti| {
         const used = use[ti].first != std.math.maxInt(u32);
         targets_out[ti] = .{ .name = try a.dupe(u8, t.name), .format = t.format, .samples = t.samples, .slot = if (used) inst_slot[ti] else null, .last_write = use[ti].last_write };
     }
@@ -1182,15 +1175,15 @@ pub fn compile(
     };
     for (steps) |st| {
         if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .ssr or has_sky) continue;
-        const sp = graph.passes[st.pass];
-        if (sp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': screen space reflections replace the environment's specular light, and the graph has no sky stage, so no environment lights the meshes: the pass copies the scene", .{sp.name}));
+        const sp = args.graph.passes[st.pass];
+        if (sp.enabled) try warns.append(a, try a.print("pass '{s}': screen space reflections replace the environment's specular light, and the graph has no sky stage, so no environment lights the meshes: the pass copies the scene", .{sp.name}));
     }
     for (steps, 0..) |st, k| {
         if (st.output != 0 or st.data != .fullscreen) continue;
         const fs = st.data.fullscreen;
         if (fs.history or fs.fsr2) {
             if (first_history == null) first_history = @intCast(k);
-            if (graph.passes[st.pass].enabled) {
+            if (args.graph.passes[st.pass].enabled) {
                 history_step = @intCast(k);
                 break;
             }
@@ -1198,46 +1191,46 @@ pub fn compile(
     }
     if (history_step == null) history_step = first_history;
     if (history_step) |hs| {
-        const hp = graph.passes[steps[hs].pass];
+        const hp = args.graph.passes[steps[hs].pass];
         const what: []const u8 = if (steps[hs].data.fullscreen.fsr2) "FSR2" else "temporal antialiasing";
         if (hp.enabled) {
             for (hp.kind.fullscreen.inputs) |inp| {
                 if (!std.mem.eql(u8, inp.slot, "color")) continue;
-                const ti = find(schema.Target, graph.targets, inp.target).?;
-                if (graph.targets[ti].samples > 1) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': {s} on a {d}x multisampled colour target: allowed, but both cost; {s} alone is the usual choice", .{ hp.name, what, graph.targets[ti].samples, what }));
+                const ti = find(schema.Target, args.graph.targets, inp.target).?;
+                if (args.graph.targets[ti].samples > 1) try warns.append(a, try a.print("pass '{s}': {s} on a {d}x multisampled colour target: allowed, but both cost; {s} alone is the usual choice", .{ hp.name, what, args.graph.targets[ti].samples, what }));
             }
-            for (graph.passes) |p| {
+            for (args.graph.passes) |p| {
                 if (p.kind != .present or !p.enabled) continue;
                 const ref = schema.effectRef(p.kind.present.effect, p.kind.present.material);
-                if (std.mem.eql(u8, ref, "fxaa")) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': FXAA after {s} softens what the pass resolved; use one of them", .{ p.name, what }));
+                if (std.mem.eql(u8, ref, "fxaa")) try warns.append(a, try a.print("pass '{s}': FXAA after {s} softens what the pass resolved; use one of them", .{ p.name, what }));
             }
         }
     }
-    for (graph.passes) |p| {
+    for (args.graph.passes) |p| {
         if (!p.enabled) continue;
         const ref = switch (p.kind) {
             .fullscreen => |fp| schema.effectRef(fp.effect, fp.material),
             .present => |pp| schema.effectRef(pp.effect, pp.material),
             else => continue,
         };
-        const e = find(fx.EffectDesc, reg, ref) orelse continue;
-        if (reg[e].stand_in.len > 0) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': {s}", .{ p.name, reg[e].stand_in }));
+        const e = find(fx.EffectDesc, args.reg, ref) orelse continue;
+        if (args.reg[e].stand_in.len > 0) try warns.append(a, try a.print("pass '{s}': {s}", .{ p.name, args.reg[e].stand_in }));
     }
-    for (graph.passes) |p| {
+    for (args.graph.passes) |p| {
         if (p.kind != .present or !p.enabled) continue;
         const pp = p.kind.present;
-        const e = find(fx.EffectDesc, reg, schema.effectRef(pp.effect, pp.material)).?;
-        if (!reg[e].smaa) continue;
+        const e = find(fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?;
+        if (!args.reg[e].smaa) continue;
         for (steps) |st| {
             if (st.output != 0 or st.data != .fullscreen) continue;
             const fs = st.data.fullscreen;
-            const other = graph.passes[st.pass];
+            const other = args.graph.passes[st.pass];
             if (!other.enabled) continue;
             if (fs.fsr2 or fs.history) {
                 const what: []const u8 = if (fs.fsr2) "FSR2" else "temporal antialiasing";
-                try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': SMAA after {s} (pass '{s}') softens what the pass resolved; use one of them", .{ p.name, what, other.name }));
+                try warns.append(a, try a.print("pass '{s}': SMAA after {s} (pass '{s}') softens what the pass resolved; use one of them", .{ p.name, what, other.name }));
             } else if (std.mem.eql(u8, schema.effectRef(other.kind.fullscreen.effect, other.kind.fullscreen.material), "fxaa")) {
-                try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': SMAA and FXAA (pass '{s}') both blur edges; use one of them", .{ p.name, other.name }));
+                try warns.append(a, try a.print("pass '{s}': SMAA and FXAA (pass '{s}') both blur edges; use one of them", .{ p.name, other.name }));
             }
         }
     }
@@ -1257,9 +1250,9 @@ pub fn compile(
         .warnings = warns.items,
         .render_scale = rscale,
     };
-    for (viewports, 0..) |v, i| plan.viewports[i] = v;
+    for (args.viewports, 0..) |v, i| plan.viewports[i] = v;
     // Graph constants.
-    for (graph.passes) |p| {
+    for (args.graph.passes) |p| {
         const sets: []const schema.Constant = switch (p.kind) {
             .fullscreen => |fp| fp.set,
             .present => |pp| pp.set,
@@ -1267,8 +1260,8 @@ pub fn compile(
         };
         var nm: [128]u8 = undefined;
         for (sets) |k| {
-            const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ p.name, k.name }) catch continue;
-            plan.setUniform(reg, full, k.value) catch unreachable;
+            const full = std.mem.print(&nm, "{s}.{s}", .{ p.name, k.name }) catch continue;
+            plan.setUniform(args.reg, full, k.value) catch |err| @panic(@errorName(err));
         }
     }
     return plan;
@@ -1282,7 +1275,7 @@ fn dupeLayers(a: std.mem.Allocator, layers: []const schema.Layer) ![]const schem
 
 fn zoneFor(name: []const u8) u16 {
     var buf: [96]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, "gfx.{s}", .{name}) catch return prof.zoneIdFor("gfx.pass");
+    const s = std.mem.print(&buf, "gfx.{s}", .{name}) catch return prof.zoneIdFor("gfx.pass");
     return prof.zoneIdFor(s);
 }
 

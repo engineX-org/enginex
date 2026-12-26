@@ -1,14 +1,14 @@
 //! An emitter's random stream comes from its `seed` and the id it has in its scene file, not from the other
 //! entities of the world.
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const tr = @import("../transform.zig");
 const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const log = @import("../log.zig");
+const m3 = @import("../math3d.zig");
 const particles = @import("particles.zig");
 const process = @import("../particles/process.zig");
-const m3 = @import("../math3d.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const alloc = std.testing.allocator;
 
@@ -76,7 +76,7 @@ fn load(made: *Made, entities: []const u8) !void {
     const reg = registry();
     made.w = try ecs.World.init(alloc, .{ .threads = 0 });
     made.prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
-    const text = try std.fmt.allocPrintSentinel(alloc, ".{{\n    .version = 1,\n    .entities = .{{\n{s}    }},\n}}\n", .{entities}, 0);
+    const text = try alloc.printSentinel(".{{\n    .version = 1,\n    .entities = .{{\n{s}    }},\n}}\n", .{entities}, 0);
     defer alloc.free(text);
     var diag: scene.Diag = .{};
     made.loaded = scene.loadBytes(&made.w, &made.prefabs, "t.scene", text, .{ .diag = &diag }) catch |err| {
@@ -91,7 +91,7 @@ fn bytesOf(w: *ecs.World, name: []const u8) ![]u8 {
     p.emitting = true;
     const g = w.get(tr.Transform3D, ent).?;
     const xf = process.xfOf(m3.Mat4.compose(g.pos, g.rot, g.scale));
-    var st = try particles.replay(alloc, p, particles.saltOf(w, ent), xf, 20, 1.0 / 60.0, &.{});
+    var st = try particles.replay(.{ .a = alloc, .p = p, .salt = particles.saltOf(w, ent), .xf = xf, .steps = 20, .dt = 1.0 / 60.0, .colliders_in = &.{} });
     defer st.deinit(alloc);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(alloc);

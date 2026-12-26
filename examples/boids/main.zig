@@ -6,10 +6,10 @@
 //!
 //! Keys: Up / + doubles the count, Down / - halves it (gamepad: d-pad up and down), Space pauses,
 //! R resets, F3 shows the profiler, Esc quits.
-const std = @import("std");
 const e = @import("enginex");
-const sim_mod = @import("sim.zig");
 const Fill = @import("render.zig").Fill;
+const sim_mod = @import("sim.zig");
+const std = @import("std");
 
 const ecs = e.ecs;
 const gfx = e.gfx;
@@ -101,7 +101,7 @@ const Game = struct {
 
     fn fmtCount(buf: []u8, n: u32) []const u8 {
         var tmp: [16]u8 = undefined;
-        const digits = std.fmt.bufPrint(&tmp, "{d}", .{n}) catch return "?";
+        const digits = std.mem.print(&tmp, "{d}", .{n}) catch return "?";
         var out: usize = 0;
         for (digits, 0..) |ch, i| {
             if (i > 0 and (digits.len - i) % 3 == 0) {
@@ -126,11 +126,11 @@ const Game = struct {
         const rec_s = prof.recentZone("render.record");
         const frame_s = prof.recentFrame();
         const fps: f64 = if (frame_s.avg > 0) 1000.0 / frame_s.avg else 0;
-        const l1 = std.fmt.bufPrint(&line1, "{s} boids{s}", .{ Game.fmtCount(&nb, s.alive), if (s.paused) "   (paused)" else "" }) catch "";
-        const l2 = std.fmt.bufPrint(&line2, "tick {d:.2} ms   grid {d:.2}   steer {d:.2}   integrate {d:.2}   render {d:.2} ms   {d:.0} fps   {d} threads", .{
+        const l1 = std.mem.print(&line1, "{s} boids{s}", .{ Game.fmtCount(&nb, s.alive), if (s.paused) "   (paused)" else "" }) catch "";
+        const l2 = std.mem.print(&line2, "tick {d:.2} ms   grid {d:.2}   steer {d:.2}   integrate {d:.2}   render {d:.2} ms   {d:.0} fps   {d} threads", .{
             tick_s.avg, grid_s.avg, steer_s.avg, int_s.avg, rec_s.avg, fps, g.world.workerCount() + 1,
         }) catch "";
-        const l3 = std.fmt.bufPrint(&line3, "Up/Down count   Space pause   R reset   F3 profiler", .{}) catch "";
+        const l3 = std.mem.print(&line3, "Up/Down count   Space pause   R reset   F3 profiler", .{}) catch "";
         const big: text.Style = .{ .font = &g.font, .size = 30, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
         const small: text.Style = .{ .font = &g.font, .size = 20, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
         cv.rect(m.Rect.r(0, 0, gfx.view_w, 92), m.Color.rgba(0, 0, 0, 0.35));
@@ -156,7 +156,7 @@ const Game = struct {
         const cv = gfx.layer("world");
         cv.rect(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("0b0f1a"));
         cv.rectOutline(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("2a3552"), 2.0 / zoom);
-        g.fill.draw(&g.world, cv, alpha, s.dt, 1.0 / zoom);
+        g.fill.draw(.{ .world = &g.world, .cv = cv, .alpha = alpha, .dt = s.dt, .px = 1.0 / zoom });
         g.drawHud(gfx.layer("hud"), s);
 
         if (g.shot_path) |p| {

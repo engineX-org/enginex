@@ -24,9 +24,9 @@
 //! Joints are indices of the skeleton. A chain lists a joint, then a child of it, and so on. Targets and poles are points of
 //! the skeleton's model space. Limits are angles in radians from the rotation the animation gave the joint. The arithmetic
 //! is deterministic on one machine and binary like the rest of the pose code; the same plan and pose make the same pose.
-const std = @import("std");
 const m3 = @import("../math3d.zig");
 const pose_mod = @import("pose.zig");
+const std = @import("std");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;

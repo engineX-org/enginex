@@ -1,7 +1,7 @@
 //! Where launch time goes. `begin`/`end` bracket a phase; `report` prints the totals (app.Config.report_startup).
 //! Phases may repeat (one per model or image); their times add up. Main thread only.
-const std = @import("std");
 const log = @import("log.zig");
+const std = @import("std");
 const stm = @import("sokol").time;
 
 const max = 24;

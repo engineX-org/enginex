@@ -102,10 +102,8 @@ pub const Role = enum(u8) {
     }
 
     pub fn required(r: Role) bool {
-        return switch (r) {
-            .hips, .spine, .upper_arm_l, .upper_arm_r, .lower_arm_l, .lower_arm_r, .upper_leg_l, .upper_leg_r, .lower_leg_l, .lower_leg_r => true,
-            else => false,
-        };
+        const needed = [_]Role{ .hips, .spine, .upper_arm_l, .upper_arm_r, .lower_arm_l, .lower_arm_r, .upper_leg_l, .upper_leg_r, .lower_leg_l, .lower_leg_r };
+        return std.mem.findScalar(Role, &needed, r) != null;
     }
 
     /// The parts whose joints this role's bone points at, nearest first. Retargeting lines the bone up with
@@ -135,19 +133,22 @@ pub const Role = enum(u8) {
     }
 
     pub fn chainParent(r: Role) ?Role {
-        return switch (r) {
-            .lower_arm_l => .upper_arm_l,
-            .lower_arm_r => .upper_arm_r,
-            .hand_l => .lower_arm_l,
-            .hand_r => .lower_arm_r,
-            .lower_leg_l => .upper_leg_l,
-            .lower_leg_r => .upper_leg_r,
-            .foot_l => .lower_leg_l,
-            .foot_r => .lower_leg_r,
-            .toes_l => .foot_l,
-            .toes_r => .foot_r,
-            else => null,
+        const links = [_][2]Role{
+            .{ .lower_arm_l, .upper_arm_l },
+            .{ .lower_arm_r, .upper_arm_r },
+            .{ .hand_l, .lower_arm_l },
+            .{ .hand_r, .lower_arm_r },
+            .{ .lower_leg_l, .upper_leg_l },
+            .{ .lower_leg_r, .upper_leg_r },
+            .{ .foot_l, .lower_leg_l },
+            .{ .foot_r, .lower_leg_r },
+            .{ .toes_l, .foot_l },
+            .{ .toes_r, .foot_r },
         };
+        for (links) |link| {
+            if (link[0] == r) return link[1];
+        }
+        return null;
     }
 };
 
@@ -265,8 +266,8 @@ fn isSep(c: u8) bool {
 
 fn stripPrefix(name: []const u8) []const u8 {
     var s = name;
-    if (std.mem.lastIndexOfScalar(u8, s, ':')) |i| s = s[i + 1 ..];
-    if (std.mem.lastIndexOfScalar(u8, s, '|')) |i| s = s[i + 1 ..];
+    if (std.mem.findScalarLast(u8, s, ':')) |i| s = s[i + 1 ..];
+    if (std.mem.findScalarLast(u8, s, '|')) |i| s = s[i + 1 ..];
     const prefixes = [_][]const u8{ "mixamorig", "def", "bip001", "bip01", "bip" };
     for (prefixes) |p| {
         if (s.len > p.len and std.ascii.eqlIgnoreCase(s[0..p.len], p)) {
@@ -320,7 +321,7 @@ const rigify_fingers = [_][]const u8{ "thumb", "findex", "fmiddle", "fring", "fp
 
 fn fingerPart(buf: []u8, f: usize, seg: usize) []const u8 {
     const names = if (f == 0) [_][]const u8{ "metacarpal", "proximal", "distal" } else [_][]const u8{ "proximal", "intermediate", "distal" };
-    return std.fmt.bufPrint(buf, "{s}_{s}", .{ fingers[f], names[seg] }) catch "";
+    return std.mem.print(buf, "{s}_{s}", .{ fingers[f], names[seg] }) catch "";
 }
 
 const Table = struct {
@@ -336,7 +337,7 @@ const Table = struct {
     }
 
     fn addFmt(t: *Table, part_name: []const u8, comptime fmt: []const u8, args: anytype) void {
-        const s = std.fmt.bufPrint(t.store[t.used..], fmt, args) catch return;
+        const s = std.mem.print(t.store[t.used..], fmt, args) catch return;
         t.used += s.len;
         t.add(part_name, s);
     }
@@ -361,69 +362,69 @@ const Table = struct {
             }
         };
     }
-};
 
-fn build(t: *Table, scheme: Scheme) void {
-    t.* = .{};
-    switch (scheme) {
-        .ue => {
-            for ([_]Rule{
-                .{ .part = "root", .base = "root" },         .{ .part = "hips", .base = "pelvis" },         .{ .part = "spine", .base = "spine01" },
-                .{ .part = "chest", .base = "spine02" },     .{ .part = "upper_chest", .base = "spine03" }, .{ .part = "neck", .base = "neck01" },
-                .{ .part = "head", .base = "head" },         .{ .part = "jaw", .base = "jaw" },             .{ .part = "eye", .base = "eye" },
-                .{ .part = "shoulder", .base = "clavicle" }, .{ .part = "upper_arm", .base = "upperarm" },  .{ .part = "lower_arm", .base = "lowerarm" },
-                .{ .part = "hand", .base = "hand" },         .{ .part = "upper_leg", .base = "thigh" },     .{ .part = "lower_leg", .base = "calf" },
-                .{ .part = "foot", .base = "foot" },         .{ .part = "toes", .base = "ball" },
-            }) |r| t.add(r.part, r.base);
-        },
-        .mixamo => {
-            for ([_]Rule{
-                .{ .part = "hips", .base = "hips" },          .{ .part = "spine", .base = "spine" },       .{ .part = "chest", .base = "spine1" },
-                .{ .part = "upper_chest", .base = "spine2" }, .{ .part = "neck", .base = "neck" },         .{ .part = "head", .base = "head" },
-                .{ .part = "jaw", .base = "jaw" },            .{ .part = "eye", .base = "eye" },           .{ .part = "shoulder", .base = "shoulder" },
-                .{ .part = "upper_arm", .base = "arm" },      .{ .part = "lower_arm", .base = "forearm" }, .{ .part = "hand", .base = "hand" },
-                .{ .part = "upper_leg", .base = "upleg" },    .{ .part = "lower_leg", .base = "leg" },     .{ .part = "foot", .base = "foot" },
-                .{ .part = "toes", .base = "toebase" },
-            }) |r| t.add(r.part, r.base);
-        },
-        .rigify => {
-            for ([_]Rule{
-                .{ .part = "hips", .base = "spine" },           .{ .part = "spine", .base = "spine001" },    .{ .part = "chest", .base = "spine002" },
-                .{ .part = "upper_chest", .base = "spine003" }, .{ .part = "neck", .base = "spine004" },     .{ .part = "head", .base = "spine006" },
-                .{ .part = "jaw", .base = "jaw" },              .{ .part = "eye", .base = "eye" },           .{ .part = "shoulder", .base = "shoulder" },
-                .{ .part = "upper_arm", .base = "upperarm" },   .{ .part = "lower_arm", .base = "forearm" }, .{ .part = "hand", .base = "hand" },
-                .{ .part = "upper_leg", .base = "thigh" },      .{ .part = "lower_leg", .base = "shin" },    .{ .part = "foot", .base = "foot" },
-                .{ .part = "toes", .base = "toe" },
-            }) |r| t.add(r.part, r.base);
-        },
-        .makehuman => {
-            for ([_]Rule{
-                .{ .part = "hips", .base = "root" },            .{ .part = "spine", .base = "spine03" },        .{ .part = "chest", .base = "spine02" },
-                .{ .part = "upper_chest", .base = "spine01" },  .{ .part = "neck", .base = "neck01" },          .{ .part = "head", .base = "head" },
-                .{ .part = "jaw", .base = "jaw" },              .{ .part = "eye", .base = "eye" },              .{ .part = "shoulder", .base = "clavicle" },
-                .{ .part = "upper_arm", .base = "upperarm01" }, .{ .part = "lower_arm", .base = "lowerarm01" }, .{ .part = "hand", .base = "wrist" },
-                .{ .part = "upper_leg", .base = "upperleg01" }, .{ .part = "lower_leg", .base = "lowerleg01" }, .{ .part = "foot", .base = "foot" },
-                .{ .part = "toes", .base = "toe31" },
-            }) |r| t.add(r.part, r.base);
-        },
-        .generic => {
-            for ([_]Rule{
-                .{ .part = "root", .base = "root" },          .{ .part = "hips", .base = "hips" },          .{ .part = "hips", .base = "pelvis" },
-                .{ .part = "hips", .base = "hip" },           .{ .part = "spine", .base = "spine" },        .{ .part = "spine", .base = "spine1" },
-                .{ .part = "chest", .base = "chest" },        .{ .part = "chest", .base = "spine2" },       .{ .part = "upper_chest", .base = "upperchest" },
-                .{ .part = "neck", .base = "neck" },          .{ .part = "head", .base = "head" },          .{ .part = "jaw", .base = "jaw" },
-                .{ .part = "eye", .base = "eye" },            .{ .part = "shoulder", .base = "shoulder" },  .{ .part = "shoulder", .base = "clavicle" },
-                .{ .part = "shoulder", .base = "collar" },    .{ .part = "upper_arm", .base = "upperarm" }, .{ .part = "upper_arm", .base = "arm" },
-                .{ .part = "lower_arm", .base = "lowerarm" }, .{ .part = "lower_arm", .base = "forearm" },  .{ .part = "hand", .base = "hand" },
-                .{ .part = "upper_leg", .base = "thigh" },    .{ .part = "upper_leg", .base = "upperleg" }, .{ .part = "upper_leg", .base = "upleg" },
-                .{ .part = "lower_leg", .base = "calf" },     .{ .part = "lower_leg", .base = "shin" },     .{ .part = "lower_leg", .base = "lowerleg" },
-                .{ .part = "lower_leg", .base = "leg" },      .{ .part = "foot", .base = "foot" },          .{ .part = "toes", .base = "toes" },
-                .{ .part = "toes", .base = "toe" },           .{ .part = "toes", .base = "toebase" },       .{ .part = "toes", .base = "ball" },
-            }) |r| t.add(r.part, r.base);
-        },
+    fn build(t: *Table, scheme: Scheme) void {
+        t.* = .{};
+        switch (scheme) {
+            .ue => {
+                for ([_]Rule{
+                    .{ .part = "root", .base = "root" },         .{ .part = "hips", .base = "pelvis" },         .{ .part = "spine", .base = "spine01" },
+                    .{ .part = "chest", .base = "spine02" },     .{ .part = "upper_chest", .base = "spine03" }, .{ .part = "neck", .base = "neck01" },
+                    .{ .part = "head", .base = "head" },         .{ .part = "jaw", .base = "jaw" },             .{ .part = "eye", .base = "eye" },
+                    .{ .part = "shoulder", .base = "clavicle" }, .{ .part = "upper_arm", .base = "upperarm" },  .{ .part = "lower_arm", .base = "lowerarm" },
+                    .{ .part = "hand", .base = "hand" },         .{ .part = "upper_leg", .base = "thigh" },     .{ .part = "lower_leg", .base = "calf" },
+                    .{ .part = "foot", .base = "foot" },         .{ .part = "toes", .base = "ball" },
+                }) |r| t.add(r.part, r.base);
+            },
+            .mixamo => {
+                for ([_]Rule{
+                    .{ .part = "hips", .base = "hips" },          .{ .part = "spine", .base = "spine" },       .{ .part = "chest", .base = "spine1" },
+                    .{ .part = "upper_chest", .base = "spine2" }, .{ .part = "neck", .base = "neck" },         .{ .part = "head", .base = "head" },
+                    .{ .part = "jaw", .base = "jaw" },            .{ .part = "eye", .base = "eye" },           .{ .part = "shoulder", .base = "shoulder" },
+                    .{ .part = "upper_arm", .base = "arm" },      .{ .part = "lower_arm", .base = "forearm" }, .{ .part = "hand", .base = "hand" },
+                    .{ .part = "upper_leg", .base = "upleg" },    .{ .part = "lower_leg", .base = "leg" },     .{ .part = "foot", .base = "foot" },
+                    .{ .part = "toes", .base = "toebase" },
+                }) |r| t.add(r.part, r.base);
+            },
+            .rigify => {
+                for ([_]Rule{
+                    .{ .part = "hips", .base = "spine" },           .{ .part = "spine", .base = "spine001" },    .{ .part = "chest", .base = "spine002" },
+                    .{ .part = "upper_chest", .base = "spine003" }, .{ .part = "neck", .base = "spine004" },     .{ .part = "head", .base = "spine006" },
+                    .{ .part = "jaw", .base = "jaw" },              .{ .part = "eye", .base = "eye" },           .{ .part = "shoulder", .base = "shoulder" },
+                    .{ .part = "upper_arm", .base = "upperarm" },   .{ .part = "lower_arm", .base = "forearm" }, .{ .part = "hand", .base = "hand" },
+                    .{ .part = "upper_leg", .base = "thigh" },      .{ .part = "lower_leg", .base = "shin" },    .{ .part = "foot", .base = "foot" },
+                    .{ .part = "toes", .base = "toe" },
+                }) |r| t.add(r.part, r.base);
+            },
+            .makehuman => {
+                for ([_]Rule{
+                    .{ .part = "hips", .base = "root" },            .{ .part = "spine", .base = "spine03" },        .{ .part = "chest", .base = "spine02" },
+                    .{ .part = "upper_chest", .base = "spine01" },  .{ .part = "neck", .base = "neck01" },          .{ .part = "head", .base = "head" },
+                    .{ .part = "jaw", .base = "jaw" },              .{ .part = "eye", .base = "eye" },              .{ .part = "shoulder", .base = "clavicle" },
+                    .{ .part = "upper_arm", .base = "upperarm01" }, .{ .part = "lower_arm", .base = "lowerarm01" }, .{ .part = "hand", .base = "wrist" },
+                    .{ .part = "upper_leg", .base = "upperleg01" }, .{ .part = "lower_leg", .base = "lowerleg01" }, .{ .part = "foot", .base = "foot" },
+                    .{ .part = "toes", .base = "toe31" },
+                }) |r| t.add(r.part, r.base);
+            },
+            .generic => {
+                for ([_]Rule{
+                    .{ .part = "root", .base = "root" },          .{ .part = "hips", .base = "hips" },          .{ .part = "hips", .base = "pelvis" },
+                    .{ .part = "hips", .base = "hip" },           .{ .part = "spine", .base = "spine" },        .{ .part = "spine", .base = "spine1" },
+                    .{ .part = "chest", .base = "chest" },        .{ .part = "chest", .base = "spine2" },       .{ .part = "upper_chest", .base = "upperchest" },
+                    .{ .part = "neck", .base = "neck" },          .{ .part = "head", .base = "head" },          .{ .part = "jaw", .base = "jaw" },
+                    .{ .part = "eye", .base = "eye" },            .{ .part = "shoulder", .base = "shoulder" },  .{ .part = "shoulder", .base = "clavicle" },
+                    .{ .part = "shoulder", .base = "collar" },    .{ .part = "upper_arm", .base = "upperarm" }, .{ .part = "upper_arm", .base = "arm" },
+                    .{ .part = "lower_arm", .base = "lowerarm" }, .{ .part = "lower_arm", .base = "forearm" },  .{ .part = "hand", .base = "hand" },
+                    .{ .part = "upper_leg", .base = "thigh" },    .{ .part = "upper_leg", .base = "upperleg" }, .{ .part = "upper_leg", .base = "upleg" },
+                    .{ .part = "lower_leg", .base = "calf" },     .{ .part = "lower_leg", .base = "shin" },     .{ .part = "lower_leg", .base = "lowerleg" },
+                    .{ .part = "lower_leg", .base = "leg" },      .{ .part = "foot", .base = "foot" },          .{ .part = "toes", .base = "toes" },
+                    .{ .part = "toes", .base = "toe" },           .{ .part = "toes", .base = "toebase" },       .{ .part = "toes", .base = "ball" },
+                }) |r| t.add(r.part, r.base);
+            },
+        }
+        t.addFingers(scheme);
     }
-    t.addFingers(scheme);
-}
+};
 
 fn sided(part_name: []const u8) bool {
     return !(std.mem.eql(u8, part_name, "root") or std.mem.eql(u8, part_name, "hips") or std.mem.eql(u8, part_name, "spine") or
@@ -446,7 +447,7 @@ fn lookup(t: *const Table, p: Parsed) ?Role {
 
 fn guessWith(names: []const []const u8, scheme: Scheme, out: *BoneMap) u32 {
     var t: Table = undefined;
-    build(&t, scheme);
+    t.build(scheme);
     var n: u32 = 0;
     out.* = .{};
     for (names, 0..) |nm, j| {
@@ -561,9 +562,7 @@ pub fn parse(arena: std.mem.Allocator, file_name: []const u8, source: [:0]const 
     }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseZon => {
-            var w = std.Io.Writer.fixed(diag);
-            w.print("{f}", .{zd.fmt(file_name)}) catch {};
-            len.* = w.end;
+            len.* = (std.mem.print(diag, "{f}", .{zd.fmt(file_name)}) catch diag).len;
             return error.InvalidBoneMap;
         },
     };

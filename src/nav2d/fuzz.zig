@@ -4,13 +4,13 @@
 //! that is clearly free is covered and every point inside a grown shape is not, the neighbour links
 //! agree, the blob round-trips, and paths between free points stay clear of the shapes and have the length of
 //! the shortest path of the reference.
-const std = @import("std");
+const cdt = @import("cdt.zig");
+const geometry = @import("geometry.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
-const geometry = @import("geometry.zig");
 const mesh = @import("mesh.zig");
 const reference = @import("reference.zig");
-const cdt = @import("cdt.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 const Obstacle = geometry.Obstacle;
@@ -39,7 +39,7 @@ pub const Rng = struct {
         return r.next() % n;
     }
 
-    pub fn pick(r: *Rng, comptime T: type, list: []const T) T {
+    pub fn pick(r: *Rng, T: type, list: []const T) T {
         return list[r.below(list.len)];
     }
 };

@@ -27,8 +27,8 @@
 //!   where it is filtered well and which shimmers where it is not. In the blocks of 16 x 16 and of 4 x 4 pixels inside the
 //!   decals, the mean of a block may not change its step from one frame to the next (a second difference) by more than a
 //!   small bound, with the decals on or off.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -373,7 +373,7 @@ pub const Check = struct {
         if (d_back != 0) self.fail("the decal that a shared layer brings back is not the decal alone ({d} bytes)", .{d_back});
 
         // Footprint.
-        const floor_quad = self.quad(w, h, Vec3.v(-1.5, 0, -1.5), Vec3.v(3, 0, 0), Vec3.v(0, 0, 3));
+        const floor_quad = self.quad(.{ .w = w, .h = h, .origin = Vec3.v(-1.5, 0, -1.5), .du = Vec3.v(3, 0, 0), .dv = Vec3.v(0, 0, 3) });
         const fp = footprint(ref, imgs[i_floor], floor_quad, 3);
         log.debug("checks3d: decal check: footprint: {d} pixels changed inside the floor decal's box, {d} outside it (3 px margin), mean change {d:.2} levels over the box\n", .{ fp.inside, fp.outside, fp.mean });
         if (fp.outside != 0) self.fail("the decal changed {d} pixels outside its box", .{fp.outside});
@@ -398,17 +398,17 @@ pub const Check = struct {
         if (f_out.inside + f_out.outside != 0) self.fail("a floor outside the decal's box changed in {d} pixels", .{f_out.inside + f_out.outside});
 
         // Normal fade, on the face of the short wall that looks at the decal's box and away from its up axis.
-        const wall = self.quad(w, h, Vec3.v(6.5, 0.05, -1.4), Vec3.v(0, 1.4, 0), Vec3.v(0, 0, 2.8));
+        const wall = self.quad(.{ .w = w, .h = h, .origin = Vec3.v(6.5, 0.05, -1.4), .du = Vec3.v(0, 1.4, 0), .dv = Vec3.v(0, 0, 2.8) });
         const wall_on = inside(ref, imgs[i_all], wall, -3);
         const wall_off = inside(ref, imgs[i_nfade], wall, -3);
         log.debug("checks3d: decal check: normal fade: {d} pixels of the short wall's face changed without a normal fade, {d} with 0.5\n", .{ wall_on, wall_off });
         if (wall_on < 400) self.fail("the decal without a normal fade changed only {d} pixels of the wall at a right angle to it, wanted at least 400", .{wall_on});
         if (wall_off != 0) self.fail("a normal fade of 0.5 still paints the wall at a right angle to the decal ({d} pixels)", .{wall_off});
-        const floor_nf = footprint(imgs[i_ref], imgs[i_nfade], self.quad(w, h, Vec3.v(3.2, 0, -2), Vec3.v(3.2, 0, 0), Vec3.v(0, 0, 4)), 3);
+        const floor_nf = footprint(imgs[i_ref], imgs[i_nfade], self.quad(.{ .w = w, .h = h, .origin = Vec3.v(3.2, 0, -2), .du = Vec3.v(3.2, 0, 0), .dv = Vec3.v(0, 0, 4) }), 3);
         log.debug("checks3d: decal check: normal fade 0.5 keeps the paint on the floor of the same decal: {d} pixels\n", .{floor_nf.inside});
         if (floor_nf.inside < 3000) self.fail("a normal fade of 0.5 took the paint off the floor too ({d} pixels left)", .{floor_nf.inside});
         // The wall decal paints the back wall.
-        const back = self.quad(w, h, Vec3.v(-1.5, 0.05, -3.9), Vec3.v(3, 0, 0), Vec3.v(0, 2.9, 0));
+        const back = self.quad(.{ .w = w, .h = h, .origin = Vec3.v(-1.5, 0.05, -3.9), .du = Vec3.v(3, 0, 0), .dv = Vec3.v(0, 2.9, 0) });
         const back_n = inside(ref, imgs[i_all], back, -3);
         log.debug("checks3d: decal check: the wall decal changed {d} pixels of the back wall\n", .{back_n});
         if (back_n < 3000) self.fail("the decal on the wall changed only {d} pixels of it, wanted at least 3000", .{back_n});
@@ -428,7 +428,7 @@ pub const Check = struct {
         if (em.other != 0) self.fail("the emission texture changed {d} pixels outside the decal's box", .{em.other});
 
         // A fading floor under a decal: the decal fades with it.
-        const fd = fadeHoles(imgs[i_ref], imgs[i_floor], imgs[i_fade_ref], imgs[i_fade_decal], imgs[i_hidden], floor_quad);
+        const fd = fadeHoles(.{ .ref = imgs[i_ref], .floor = imgs[i_floor], .fade_ref = imgs[i_fade_ref], .fade_decal = imgs[i_fade_decal], .hidden = imgs[i_hidden], .q = floor_quad });
         log.debug("checks3d: decal check: a floor fading out over a decal: {d} pixels of its box are drawn and {d} dithered away, the decal paints {d} of the drawn; {d} drawn pixels that the decal should paint are left bare, {d} dithered away ones got paint\n", .{ fd.kept, fd.dropped, fd.painted, fd.holes, fd.leaks });
         if (fd.kept < 3000 or fd.dropped < 2000) self.fail("the fading floor has {d} pixels drawn and {d} dropped in the decal's box, wanted a partial fade (at least 3000 and 2000)", .{ fd.kept, fd.dropped });
         if (fd.painted < 2000) self.fail("the decal paints only {d} pixels of the fading floor", .{fd.painted});
@@ -461,33 +461,33 @@ pub const Check = struct {
     }
 
     fn allocator(_: *Check) std.mem.Allocator {
-        return std.heap.page_allocator;
+        return e.fileio.uncounted;
     }
 
     /// The screen quad of the world rectangle `origin + s * du + t * dv`, s and t in 0..1, in pixels of a shot `w` x `h`.
-    fn quad(self: *Check, w: u32, h: u32, origin: Vec3, du: Vec3, dv: Vec3) Quad {
+    fn quad(self: *Check, o: struct { w: u32, h: u32, origin: Vec3, du: Vec3, dv: Vec3 }) Quad {
         return .{ .p = .{
-            self.px(w, h, origin),
-            self.px(w, h, origin.add(du)),
-            self.px(w, h, origin.add(du).add(dv)),
-            self.px(w, h, origin.add(dv)),
+            self.px(o.w, o.h, o.origin),
+            self.px(o.w, o.h, o.origin.add(o.du)),
+            self.px(o.w, o.h, o.origin.add(o.du).add(o.dv)),
+            self.px(o.w, o.h, o.origin.add(o.dv)),
         } };
     }
 
     /// The two decals' boxes on screen (1600 x 900), for the blocks of the series.
     fn regions(self: *Check) [2]Quad {
         return .{
-            self.quad(1600, 900, Vec3.v(-1.1, 0, -1.1), Vec3.v(2.2, 0, 0), Vec3.v(0, 0, 2.2)),
-            self.quad(1600, 900, Vec3.v(-1.1, 0.4, -3.9), Vec3.v(2.2, 0, 0), Vec3.v(0, 2.2, 0)),
+            self.quad(.{ .w = 1600, .h = 900, .origin = Vec3.v(-1.1, 0, -1.1), .du = Vec3.v(2.2, 0, 0), .dv = Vec3.v(0, 0, 2.2) }),
+            self.quad(.{ .w = 1600, .h = 900, .origin = Vec3.v(-1.1, 0.4, -3.9), .du = Vec3.v(2.2, 0, 0), .dv = Vec3.v(0, 2.2, 0) }),
         };
     }
 
     /// The target on the floor (index 0) or the wall (1) at rest, where its red is looked for.
     fn regionsSwim(self: *Check, which: usize) Quad {
         return if (which == 0)
-            self.quad(1600, 900, Vec3.v(-1.5, 0, -1.5), Vec3.v(3, 0, 0), Vec3.v(0, 0, 3))
+            self.quad(.{ .w = 1600, .h = 900, .origin = Vec3.v(-1.5, 0, -1.5), .du = Vec3.v(3, 0, 0), .dv = Vec3.v(0, 0, 3) })
         else
-            self.quad(1600, 900, Vec3.v(-1.5, 0.05, -3.9), Vec3.v(3, 0, 0), Vec3.v(0, 2.9, 0));
+            self.quad(.{ .w = 1600, .h = 900, .origin = Vec3.v(-1.5, 0.05, -3.9), .du = Vec3.v(3, 0, 0), .dv = Vec3.v(0, 2.9, 0) });
     }
 
     fn px(self: *Check, w: u32, h: u32, p: Vec3) [2]f32 {
@@ -605,7 +605,7 @@ pub const Check = struct {
     fn seriesStats(self: *const Check, s: usize) ?SeriesStats {
         var r = SeriesStats{ .n16 = 0, .n4 = 0, .step16 = 0, .second16 = 0, .step4 = 0, .second4 = 0 };
         inline for (.{ 16, 4 }) |size| {
-            const b = self.seriesBlocks(s, size, std.heap.page_allocator) orelse return null;
+            const b = self.seriesBlocks(s, size, e.fileio.uncounted) orelse return null;
             defer freeBlocks(b);
             var worst_step: f32 = 0;
             var second: f32 = 0;
@@ -679,21 +679,21 @@ const Holes = struct { kept: usize, dropped: usize, painted: usize, holes: usize
 /// floor and decal when it does not fade (`ref`, `floor`): in the box, the pixels the fade draws, how many of them the decal
 /// paints, those the decal paints on the solid floor but not on the fading one (holes), and the pixels the fade drops that
 /// the decal changed all the same (leaks).
-fn fadeHoles(ref: gfx.Rgba, floor: gfx.Rgba, fade_ref: gfx.Rgba, fade_decal: gfx.Rgba, hidden: gfx.Rgba, q: Quad) Holes {
+fn fadeHoles(o: struct { ref: gfx.Rgba, floor: gfx.Rgba, fade_ref: gfx.Rgba, fade_decal: gfx.Rgba, hidden: gfx.Rgba, q: Quad }) Holes {
     var r = Holes{ .kept = 0, .dropped = 0, .painted = 0, .holes = 0, .leaks = 0 };
-    for (0..ref.h) |y| for (0..ref.w) |x| {
-        if (!q.has(@floatFromInt(x), @floatFromInt(y), -3)) continue;
-        const i = (y * ref.w + x) * 4;
-        const kept = diffAt(fade_ref, hidden, i) != 0;
-        const solid_paint = diffAt(ref, floor, i) > 6;
-        const fade_paint = diffAt(fade_ref, fade_decal, i) != 0;
+    for (0..o.ref.h) |y| for (0..o.ref.w) |x| {
+        if (!o.q.has(@floatFromInt(x), @floatFromInt(y), -3)) continue;
+        const i = (y * o.ref.w + x) * 4;
+        const kept = diffAt(o.fade_ref, o.hidden, i) != 0;
+        const solid_paint = diffAt(o.ref, o.floor, i) > 6;
+        const fade_paint = diffAt(o.fade_ref, o.fade_decal, i) != 0;
         if (kept) {
             r.kept += 1;
             if (fade_paint) r.painted += 1;
             if (solid_paint and !fade_paint) r.holes += 1;
         } else {
             r.dropped += 1;
-            if (diffAt(hidden, fade_decal, i) != 0) r.leaks += 1;
+            if (diffAt(o.hidden, o.fade_decal, i) != 0) r.leaks += 1;
         }
     };
     return r;
@@ -801,7 +801,7 @@ fn blockMean(img: gfx.Rgba, bx: usize, by: usize, size: usize) f32 {
 }
 
 fn freeBlocks(b: [][]f32) void {
-    const a = std.heap.page_allocator;
+    const a = e.fileio.uncounted;
     for (b) |x| a.free(x);
     a.free(b);
 }

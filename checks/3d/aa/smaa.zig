@@ -7,11 +7,11 @@
 //! some pixels along it take in-between values, and a higher edge threshold finds fewer edges.
 //! Detail: the grille and the flagstones are texture and thin geometry that FXAA softens; SMAA keeps
 //! more of their contrast. Off: the pass copies its input, so the shot equals the one without any pass.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const common = @import("../common.zig");
 const aa = @import("aa.zig");
+const common = @import("../common.zig");
 
 const ecs = e.ecs;
 const gfx = e.gfx;

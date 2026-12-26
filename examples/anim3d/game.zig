@@ -3,8 +3,8 @@
 //! The world is the scene `scenes/main.scene`. Everything a game author does with a graph is here: load the
 //! graph, resolve the parameter names to handles once, set them every tick from the character's motion,
 //! read the weights and events back.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const ecs = e.ecs;
 const m = e.math;
@@ -273,7 +273,7 @@ pub const Game = struct {
     }
 
     pub fn compiled(g: *Game) *const graph.Compiled {
-        return g.world.resource(anim.Anim).?.loadGraph(graph_path) catch unreachable;
+        return g.world.resource(anim.Anim).?.loadGraph(graph_path) catch |err| @panic(@errorName(err));
     }
 
     fn readControls(g: *Game, dt: f32) void {
@@ -329,7 +329,7 @@ pub const Game = struct {
 
     pub fn statePath(g: *Game, buf: []u8) []const u8 {
         var w: std.Io.Writer = .fixed(buf);
-        g.animGraph().statePath(g.compiled(), &w) catch {};
+        g.animGraph().statePath(g.compiled(), &w) catch |err| @panic(@errorName(err));
         return w.buffered();
     }
 

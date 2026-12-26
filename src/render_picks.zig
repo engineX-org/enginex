@@ -2,10 +2,10 @@
 //! (`.pick = .layer`), the passes that run an effect (`.pick = .{ .render_pass = .{ .effect = "composite" } }`)
 //! and the layers as the bits of a camera's mask (`.bits = render_picks.layer_bits`). The 2D modules
 //! call `register` in their `install`.
-const std = @import("std");
 const ecs = @import("ecs/ecs.zig");
-const scene = @import("scene/scene.zig");
 const gfx = @import("gfx.zig");
+const scene = @import("scene/scene.zig");
+const std = @import("std");
 
 const Answer = scene.pick.Answer;
 

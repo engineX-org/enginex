@@ -10,9 +10,9 @@
 //! shared with the systems through the `GameRef` resource rather than copied
 //into the world,
 //! because the story, the HUD and the autopilot read and write it from plain
+const e = @import("enginex");
 //code between ticks.
 const std = @import("std");
-const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const audio = e.audio;
@@ -27,22 +27,22 @@ const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const Color = m.Color;
 const v2 = m.v2;
-const level = @import("level.zig");
 const comps = @import("components.zig");
-const systems = @import("systems.zig");
+const level = @import("level.zig");
 const player_mod = @import("player.zig");
+const systems = @import("systems.zig");
 const Hero = player_mod.Hero;
 const HeroRef = player_mod.HeroRef;
 const enemy_mod = @import("enemy.zig");
 const Enemy = enemy_mod.Enemy;
-const scene_load = @import("scene_load.zig");
-const editor_support = @import("editor_support.zig");
 const editor_context = @import("editor_context.zig");
-const Scarf = @import("scarf.zig").Scarf;
+const editor_support = @import("editor_support.zig");
 const Foreground = @import("foreground.zig").Foreground;
+const Scarf = @import("scarf.zig").Scarf;
+const scene_load = @import("scene_load.zig");
 const scene = e.scene;
-const ui = @import("ui.zig");
 const render_mod = @import("render.zig");
+const ui = @import("ui.zig");
 const alloc = e.fileio.alloc;
 const prof = e.profiler;
 const Transform2D = comps.Transform2D;
@@ -294,7 +294,7 @@ pub const Game = struct {
 
     fn tween(g: *Game, path: []const u8, to: f32, seconds: f32, delay: f32) void {
         var cmd = g.world.commands();
-        g.an().tween(&cmd, g.fx_e, path, to, seconds, .{ .delay = delay }) catch |err| std.debug.panic("courier: tween {s}: {s}", .{ path, @errorName(err) });
+        g.an().tween(.{ .cmd = &cmd, .target = g.fx_e, .path = path, .to = .of(to), .seconds = seconds, .delay = delay }) catch |err| std.debug.panic("courier: tween {s}: {s}", .{ path, @errorName(err) });
     }
 
     fn later(g: *Game, seconds: f32, a: Action, unscaled: bool) void {
@@ -332,13 +332,13 @@ pub const Game = struct {
     /// An entity that shows a character: a `Sprite2D` and a `SpriteAnimator2D` on `sheet`, a child of `parent`, with the
     /// sprite's pivot from the sheet. `speed` 1 lets the animator play the clip; 0 leaves the time to the game, which
     /// sets it every tick.
-    pub fn spawnVisual(g: *Game, parent: ecs.Entity, sheet: []const u8, clip: []const u8, offset: Vec2, lit: bool, speed: f32) ecs.Entity {
+    pub fn spawnVisual(g: *Game, o: struct { parent: ecs.Entity, sheet: []const u8, clip: []const u8, offset: Vec2, lit: bool, speed: f32 }) ecs.Entity {
         return g.spawn(.{
-            Transform2D{ .pos = offset, .scale = v2(0.8, 0.8) },
-            comps.ChildOf{ .parent = parent },
+            Transform2D{ .pos = o.offset, .scale = v2(0.8, 0.8) },
+            comps.ChildOf{ .parent = o.parent },
             comps.PrevTransform2D{},
-            e.sprite2d.Sprite2D{ .filter = .linear, .lit = lit },
-            e.anim.SpriteAnimator2D{ .sheet = sheet, .clip = clip, .speed = speed },
+            e.sprite2d.Sprite2D{ .filter = .linear, .lit = o.lit },
+            e.anim.SpriteAnimator2D{ .sheet = o.sheet, .clip = o.clip, .speed = o.speed },
         });
     }
 
@@ -696,7 +696,7 @@ pub const Game = struct {
         g.tween("ScreenFx.fade_a", 0.85, 1.5, 0);
         g.end_visible = true;
         const secs: i32 = @intFromFloat(g.play_time);
-        const s = std.fmt.bufPrint(&g.end_small, "Courier Seven returns to the Empire ... as a rebel.\n\nTime  {d}:{d:0>2}     Falls  {d}", .{ @as(u32, @intCast(@divTrunc(secs, 60))), @as(u32, @intCast(@mod(secs, 60))), @as(u32, @intCast(g.deaths)) }) catch "";
+        const s = std.mem.print(&g.end_small, "Courier Seven returns to the Empire ... as a rebel.\n\nTime  {d}:{d:0>2}     Falls  {d}", .{ @as(u32, @intCast(@divTrunc(secs, 60))), @as(u32, @intCast(@mod(secs, 60))), @as(u32, @intCast(g.deaths)) }) catch "";
         g.end_small_len = s.len;
         g.screen().end_a = 0;
         g.tween("ScreenFx.end_a", 1.0, 2.0, 0);
@@ -1092,10 +1092,10 @@ pub const Game = struct {
             var i: usize = 0;
             while (i < 16) : (i += 1) {
                 var buf: [96]u8 = undefined;
-                const rel = std.fmt.bufPrint(&buf, "audio/sfx/{s}_{d}.wav", .{ n, i }) catch unreachable;
-                if (e.audio.loadWav(rel)) |s| list.append(alloc, s) catch {} else if (i > 0) break;
+                const rel = std.mem.print(&buf, "audio/sfx/{s}_{d}.wav", .{ n, i }) catch @panic("print buffer too small");
+                if (e.audio.loadWav(rel)) |s| list.append(alloc, s) catch @panic("oom") else if (i > 0) break;
             }
-            if (list.items.len > 0) g.sounds.put(alloc, n, list) catch {};
+            if (list.items.len > 0) g.sounds.put(alloc, n, list) catch @panic("oom");
         }
         g.ui.menu.applySettings(g);
     }
@@ -1105,7 +1105,7 @@ pub const Game = struct {
         // The same sound twice within 40 ms reads as one louder sound, not two.
         const now: f64 = g.real_t;
         if (g.sfx_cooldown.get(n)) |t| if (now - t < 0.040) return;
-        g.sfx_cooldown.put(alloc, n, now) catch {};
+        g.sfx_cooldown.put(alloc, n, now) catch @panic("oom");
         const s = list.items[g.rng.below(list.items.len)];
         _ = audio.play(s, .{ .volume_db = vol_db, .pitch = g.rng.range(0.95, 1.05) });
     }
@@ -1116,9 +1116,9 @@ pub const Game = struct {
         };
         if (S.cache.get(which)) |s| return s;
         var buf: [96]u8 = undefined;
-        const rel = std.fmt.bufPrint(&buf, "audio/music/{s}.mp3", .{which}) catch return null;
+        const rel = std.mem.print(&buf, "audio/music/{s}.mp3", .{which}) catch return null;
         const s = audio.loadStream(rel) orelse return null;
-        S.cache.put(alloc, alloc.dupe(u8, which) catch return null, s) catch {};
+        S.cache.put(alloc, alloc.dupe(u8, which) catch return null, s) catch @panic("oom");
         return s;
     }
 

@@ -21,11 +21,11 @@
 //!
 //! After a prefab file changed, entities made from it keep their old values until the scene is
 //! reloaded: see `loader.reload`.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const reflect = @import("reflect.zig");
 const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
 const prefab = @import("prefab.zig");
+const reflect = @import("reflect.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
@@ -59,7 +59,7 @@ pub fn savePrefab(prefabs: *Prefabs, path: []const u8, w: *Writer, opts: Options
 /// The canonical text of a prefab that was read before (`Prefabs.get`).
 pub fn saveTemplate(prefabs: *Prefabs, t: *const Template, w: *Writer, opts: Options) SaveError!void {
     var scratch: Diag = .{};
-    return write(prefabs, t, null, false, w, opts.diag orelse &scratch);
+    return write(.{ .prefabs = prefabs, .t = t, .inst = null, .tab = false, .w = w, .diag = opts.diag orelse &scratch });
 }
 
 /// The text of the prefab file `root` was made from, with the current values of the instance in it:
@@ -99,7 +99,7 @@ pub fn applyToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *Wri
             if (pc.root.eql(root) and pc.node < ents.len) ents[pc.node] = ce;
         }
     }
-    return write(prefabs, t, .{ .world = world, .ents = ents }, false, w, diag);
+    return write(.{ .prefabs = prefabs, .t = t, .inst = .{ .world = world, .ents = ents }, .tab = false, .w = w, .diag = diag });
 }
 
 /// The text of the prefab file that a prefab tab edits (`root` is its one instance). Like
@@ -273,7 +273,7 @@ pub fn applyTabToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *
 
     const tx = try a.create(Template);
     tx.* = .{ .path = t.path, .nodes = nodes.items, .tree = tree, .hash = t.hash, .removed = removed.items, .next_local = next_local };
-    return write(prefabs, tx, .{ .world = world, .ents = ents.items }, true, w, diag);
+    return write(.{ .prefabs = prefabs, .t = tx, .inst = .{ .world = world, .ents = ents.items }, .tab = true, .w = w, .diag = diag });
 }
 
 const Instance = struct { world: *ecs.World, ents: []const Entity };
@@ -422,45 +422,45 @@ const State = struct {
 
     /// The body of node `j` (name, prefab, `.remove`, `.components`, whichever apply) at `indent`.
     /// Returns false when there is nothing to write.
-    fn writeBody(s: *State, out: *Writer, j: usize, base: ?BaseRef, indent: []const u8, with_prefab: bool, comps_inline: ?*std.ArrayList(u8)) SaveError!bool {
-        s.node = @intCast(j);
+    fn writeBody(s: *State, o: struct { out: *Writer, j: usize, base: ?BaseRef, indent: []const u8, with_prefab: bool, comps_inline: ?*std.ArrayList(u8) }) SaveError!bool {
+        s.node = @intCast(o.j);
         const reg = s.prefabs.reg;
-        const n = &s.t.nodes[j];
+        const n = &s.t.nodes[o.j];
         var any = false;
-        if (s.inst != null and s.inst.?.ents[j].isNull()) {
-            s.diag.print("error: node {d} of the prefab has no entity in the instance", .{j});
+        if (s.inst != null and s.inst.?.ents[o.j].isNull()) {
+            s.diag.print("error: node {d} of the prefab has no entity in the instance", .{o.j});
             return error.MissingNode;
         }
-        if (s.curName(j)) |nm| {
-            const same = if (base) |b| (if (b.t.nodes[b.idx].name) |bn| std.mem.eql(u8, bn, nm) else false) else false;
+        if (s.curName(o.j)) |nm| {
+            const same = if (o.base) |b| (if (b.t.nodes[b.idx].name) |bn| std.mem.eql(u8, bn, nm) else false) else false;
             if (!same) {
-                try out.print("{s}.name = \"{f}\",\n", .{ indent, std.zig.fmtString(nm) });
+                try o.out.print("{s}.name = \"{f}\",\n", .{ o.indent, std.zig.fmtString(nm) });
                 any = true;
             }
         }
-        if (with_prefab and n.sources.len >= 2) {
-            try out.print("{s}.prefab = \"{f}\",\n", .{ indent, std.zig.fmtString(n.sources[n.sources.len - 2]) });
+        if (o.with_prefab and n.sources.len >= 2) {
+            try o.out.print("{s}.prefab = \"{f}\",\n", .{ o.indent, std.zig.fmtString(n.sources[n.sources.len - 2]) });
             any = true;
         }
         var derived: Mask = .{};
         if (s.inst) |in| {
             for (reg.entries, 0..) |_, i| {
-                if (in.world.hasId(in.ents[j], reg.ids[i])) derived.unite(reg.derived_masks[i]);
+                if (in.world.hasId(in.ents[o.j], reg.ids[i])) derived.unite(reg.derived_masks[i]);
             }
         }
         // `.remove`: the base has it, this node does not.
         var first = true;
         for (reg.entries, 0..) |*entry, i| {
-            const in_base = if (base) |b| b.t.nodes[b.idx].hasEntry(i) else false;
+            const in_base = if (o.base) |b| b.t.nodes[b.idx].hasEntry(i) else false;
             if (!in_base) continue;
-            const here = if (s.inst) |in| in.world.hasId(in.ents[j], reg.ids[i]) else n.hasEntry(i);
+            const here = if (s.inst) |in| in.world.hasId(in.ents[o.j], reg.ids[i]) else n.hasEntry(i);
             if (here) continue;
-            if (first) try out.print("{s}.remove = .{{ ", .{indent}) else try out.writeAll(", ");
+            if (first) try o.out.print("{s}.remove = .{{ ", .{o.indent}) else try o.out.writeAll(", ");
             first = false;
-            try out.print(".{f}", .{std.zig.fmtId(entry.name)});
+            try o.out.print(".{f}", .{std.zig.fmtId(entry.name)});
         }
         if (!first) {
-            try out.writeAll(" },\n");
+            try o.out.writeAll(" },\n");
             any = true;
         }
         // Components, each on one line.
@@ -468,25 +468,25 @@ const State = struct {
         defer lines.deinit();
         var ind2: std.ArrayList(u8) = .empty;
         defer ind2.deinit(s.gpa);
-        try ind2.appendSlice(s.gpa, indent);
+        try ind2.appendSlice(s.gpa, o.indent);
         try ind2.appendSlice(s.gpa, "    ");
         var wrote = false;
         for (reg.entries, 0..) |*entry, i| {
-            const cur = s.curBytes(j, i, &derived) orelse continue;
+            const cur = s.curBytes(o.j, i, &derived) orelse continue;
             var from_prefab = false;
             var bytes: []const u8 = s.def_buf[0..entry.size];
-            if (s.baseBytes(j, base, i)) |b| {
+            if (s.baseBytes(o.j, o.base, i)) |b| {
                 bytes = b;
                 from_prefab = true;
             } else entry.initDefault(s.def_buf[0..entry.size]);
             if (try entry.write(&lines.writer, s.names(), cur, bytes, from_prefab, ind2.items)) wrote = true;
         }
-        if (comps_inline) |ci| {
+        if (o.comps_inline) |ci| {
             try ci.appendSlice(s.gpa, lines.written());
             return any;
         }
         if (wrote) {
-            try out.print("{s}.components = .{{\n{s}{s}}},\n", .{ indent, lines.written(), indent });
+            try o.out.print("{s}.components = .{{\n{s}{s}}},\n", .{ o.indent, lines.written(), o.indent });
             any = true;
         }
         return any;
@@ -528,7 +528,7 @@ const State = struct {
             if (s.gone(j)) continue;
             const base = try s.baseOf(j);
             entry.clearRetainingCapacity();
-            if (!try s.writeBody(&entry.writer, j, base, inner.items, false, null)) continue;
+            if (!try s.writeBody(.{ .out = &entry.writer, .j = j, .base = base, .indent = inner.items, .with_prefab = false, .comps_inline = null })) continue;
             if (!wrote_any) try w.print("{s}.children = .{{\n", .{indent});
             wrote_any = true;
             const rk = s.relKey(j);
@@ -546,16 +546,16 @@ const State = struct {
     }
 };
 
-fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab: bool, w: *Writer, diag: *Diag) SaveError!void {
-    const gpa = prefabs.gpa;
-    const size = @max(prefabs.reg.max_size, 1);
+fn write(o: struct { prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab: bool, w: *Writer, diag: *Diag }) SaveError!void {
+    const gpa = o.prefabs.gpa;
+    const size = @max(o.prefabs.reg.max_size, 1);
     var st: State = .{
-        .prefabs = prefabs,
+        .prefabs = o.prefabs,
         .gpa = gpa,
-        .t = t,
-        .inst = inst,
-        .tab = tab,
-        .diag = diag,
+        .t = o.t,
+        .inst = o.inst,
+        .tab = o.tab,
+        .diag = o.diag,
         .cur_buf = try gpa.alignedAlloc(u8, .@"64", size),
         .base_buf = try gpa.alignedAlloc(u8, .@"64", size),
         .def_buf = try gpa.alignedAlloc(u8, .@"64", size),
@@ -564,7 +564,7 @@ fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab: bool, w: *
     defer gpa.free(st.base_buf);
     defer gpa.free(st.def_buf);
 
-    if (!t.tree) {
+    if (!o.t.tree) {
         const base = try st.baseOf(0);
         var body: std.Io.Writer.Allocating = .init(gpa);
         defer body.deinit();
@@ -573,52 +573,52 @@ fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab: bool, w: *
         defer lines.deinit(gpa);
         var head: std.Io.Writer.Allocating = .init(gpa);
         defer head.deinit();
-        const other = try st.writeBody(&head.writer, 0, base, "    ", true, &lines);
+        const other = try st.writeBody(.{ .out = &head.writer, .j = 0, .base = base, .indent = "    ", .with_prefab = true, .comps_inline = &lines });
         var has_children = false;
-        for (t.nodes, 0..) |_, j| {
+        for (o.t.nodes, 0..) |_, j| {
             if (j > 0 and (try st.baseOf(j)) != null) has_children = true;
         }
         var kids: std.Io.Writer.Allocating = .init(gpa);
         defer kids.deinit();
         if (has_children) try st.writeChildren(&kids.writer, 0, "    ");
         if (!other and kids.written().len == 0 and !st.hasRemoved()) {
-            if (lines.items.len == 0) return w.writeAll(".{ .version = 1, .components = .{} }\n") catch error.WriteFailed;
+            if (lines.items.len == 0) return o.w.writeAll(".{ .version = 1, .components = .{} }\n") catch error.WriteFailed;
             // The lines are indented for the long form; the compact form has them one level in.
-            try w.writeAll(".{ .version = 1, .components = .{\n");
+            try o.w.writeAll(".{ .version = 1, .components = .{\n");
             var rows = std.mem.splitScalar(u8, lines.items, '\n');
             while (rows.next()) |row| {
                 if (row.len == 0) continue;
-                try w.print("{s}\n", .{row[4..]});
+                try o.w.print("{s}\n", .{row[4..]});
             }
-            try w.writeAll("} }\n");
+            try o.w.writeAll("} }\n");
             return;
         }
-        try w.writeAll(".{\n    .version = 1,\n");
-        try w.writeAll(head.written());
-        if (lines.items.len > 0) try w.print("    .components = .{{\n{s}    }},\n", .{lines.items});
-        try st.writeRemoved(w, t.nodes[0].key[0], "    ");
-        try w.writeAll(kids.written());
-        try w.writeAll("}\n");
+        try o.w.writeAll(".{\n    .version = 1,\n");
+        try o.w.writeAll(head.written());
+        if (lines.items.len > 0) try o.w.print("    .components = .{{\n{s}    }},\n", .{lines.items});
+        try st.writeRemoved(o.w, o.t.nodes[0].key[0], "    ");
+        try o.w.writeAll(kids.written());
+        try o.w.writeAll("}\n");
         return;
     }
 
-    try w.writeAll(".{\n    .version = 1,\n");
+    try o.w.writeAll(".{\n    .version = 1,\n");
     // The next free id, when it is not simply above the highest id written.
     var highest: u32 = 0;
-    for (t.nodes, 0..) |n, j| {
+    for (o.t.nodes, 0..) |n, j| {
         if (st.isBlock(j) and !st.gone(j)) highest = @max(highest, n.key[0]);
     }
-    if (t.next_local > highest + 1) try w.print("    .next_local = {d},\n", .{t.next_local});
-    try w.writeAll("    .entities = .{\n");
-    for (t.nodes, 0..) |n, j| {
+    if (o.t.next_local > highest + 1) try o.w.print("    .next_local = {d},\n", .{o.t.next_local});
+    try o.w.writeAll("    .entities = .{\n");
+    for (o.t.nodes, 0..) |n, j| {
         if (!st.isBlock(j)) continue;
         if (st.gone(j)) continue;
         const base = try st.baseOf(j);
-        try w.print("        .{{\n            .local = {d},\n", .{n.key[0]});
-        _ = try st.writeBody(w, j, base, "            ", true, null);
-        try st.writeRemoved(w, n.key[0], "            ");
-        try st.writeChildren(w, j, "            ");
-        try w.writeAll("        },\n");
+        try o.w.print("        .{{\n            .local = {d},\n", .{n.key[0]});
+        _ = try st.writeBody(.{ .out = o.w, .j = j, .base = base, .indent = "            ", .with_prefab = true, .comps_inline = null });
+        try st.writeRemoved(o.w, n.key[0], "            ");
+        try st.writeChildren(o.w, j, "            ");
+        try o.w.writeAll("        },\n");
     }
-    try w.writeAll("    },\n}\n");
+    try o.w.writeAll("    },\n}\n");
 }

@@ -2,8 +2,8 @@
 //! Rendered check of shadow bias in metres (`--shadow-bias-check`, offscreen by default, window and GPU otherwise).
 //! `checks/shadow_bias.scene` has a 0.3 m cube 10 m below a spot light, a 0.5 m cube under the sun at 45 degrees
 //! and a double-sided quad. Each case is shot with the light's shadows on and off from above the cube's shadow.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const game = @import("game.zig");
 
@@ -123,9 +123,9 @@ pub const Check = struct {
             };
             have += 1;
         }
-        self.contact(imgs, 0, Vec3.v(60, 0, -6.15), 0.19, spot_gap_limit, "spot");
-        self.contact(imgs, 2, Vec3.v(0, 0, -0.25), 0.5, sun_gap_limit, "sun cube");
-        self.contact(imgs, 4, Vec3.v(3, 0, -0.25), 0.1, sun_gap_limit, "sun slab");
+        self.contact(.{ .imgs = imgs, .first = 0, .origin = Vec3.v(60, 0, -6.15), .strip = 0.19, .limit = spot_gap_limit, .what = "spot" });
+        self.contact(.{ .imgs = imgs, .first = 2, .origin = Vec3.v(0, 0, -0.25), .strip = 0.5, .limit = sun_gap_limit, .what = "sun cube" });
+        self.contact(.{ .imgs = imgs, .first = 4, .origin = Vec3.v(3, 0, -0.25), .strip = 0.1, .limit = sun_gap_limit, .what = "sun slab" });
         var acne: [6]u32 = undefined;
         for (&acne, 0..) |*a, k| {
             const first = 6 + 2 * k;
@@ -150,22 +150,22 @@ pub const Check = struct {
         }
     }
 
-    fn contact(self: *Check, imgs: [phases.len]gfx.Rgba, first: usize, origin: Vec3, strip: f32, limit: f32, what: []const u8) void {
-        const on = imgs[first];
-        const off = imgs[first + 1];
-        const vp = self.vps[first];
+    fn contact(self: *Check, o: struct { imgs: [phases.len]gfx.Rgba, first: usize, origin: Vec3, strip: f32, limit: f32, what: []const u8 }) void {
+        const on = o.imgs[o.first];
+        const off = o.imgs[o.first + 1];
+        const vp = self.vps[o.first];
         var s: f32 = 0;
         var gap: f32 = std.math.inf(f32);
-        while (s < strip + 0.1) : (s += 0.0025) {
-            if (ratio(on, off, vp, origin.add(Vec3.v(0, 0, -s))) < 0.6) {
+        while (s < o.strip + 0.1) : (s += 0.0025) {
+            if (ratio(on, off, vp, o.origin.add(Vec3.v(0, 0, -s))) < 0.6) {
                 gap = s;
                 break;
             }
         }
-        const beyond = ratio(on, off, vp, origin.add(Vec3.v(0, 0, -(strip + 0.08))));
-        log.debug("hero3d: shadow bias: {s} contact: the lit gap at the foot of the cube is {d:.1} cm (limit {d:.1}), lit {d:.2} of its unshadowed level 8 cm past the shadow\n", .{ what, gap * 100, limit * 100, beyond });
-        if (!(gap < limit)) self.fail("{s} contact gap {d:.1} cm, limit {d:.1} cm", .{ what, gap * 100, limit * 100 });
-        if (beyond < 0.9) self.fail("{s}: the floor past the shadow is not lit (ratio {d:.2})", .{ what, beyond });
+        const beyond = ratio(on, off, vp, o.origin.add(Vec3.v(0, 0, -(o.strip + 0.08))));
+        log.debug("hero3d: shadow bias: {s} contact: the lit gap at the foot of the cube is {d:.1} cm (limit {d:.1}), lit {d:.2} of its unshadowed level 8 cm past the shadow\n", .{ o.what, gap * 100, o.limit * 100, beyond });
+        if (!(gap < o.limit)) self.fail("{s} contact gap {d:.1} cm, limit {d:.1} cm", .{ o.what, gap * 100, o.limit * 100 });
+        if (beyond < 0.9) self.fail("{s}: the floor past the shadow is not lit (ratio {d:.2})", .{ o.what, beyond });
     }
 };
 

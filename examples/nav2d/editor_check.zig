@@ -1,7 +1,7 @@
 //! Editor check of 2D navigation (`--editor --editor-nav-check`, needs a window and a GPU). It writes to
 //! `zig-out/nav2d_editor`, or to the folder `--editor-nav-shots=<dir>` names, and writes no file git tracks.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const level = @import("level.zig");
 
@@ -44,7 +44,7 @@ pub const Check = struct {
     }
 
     fn file(self: *Check, buf: []u8, comptime name: []const u8) [:0]const u8 {
-        return std.fmt.bufPrintSentinel(buf, "{s}/" ++ name, .{self.dir}, 0) catch unreachable;
+        return std.mem.printSentinel(buf, "{s}/" ++ name, .{self.dir}, 0) catch @panic("print buffer too small");
     }
 
     fn shot(self: *Check, s: *e.editor.Session, comptime name: []const u8) void {
@@ -189,7 +189,7 @@ pub const Check = struct {
         var notes: scene.Notes = .{};
         comp.sceneNotes(w, ent, &notes);
         for (notes.all()) |*row| {
-            if (std.mem.indexOf(u8, row.message(), want) != null) return;
+            if (std.mem.find(u8, row.message(), want) != null) return;
         }
         self.fail("the Inspector does not say \"{s}\" under NavMesh2D; it says:", .{want});
         for (notes.all()) |*row| log.debug("    {s}\n", .{row.message()});
@@ -236,8 +236,8 @@ pub const Check = struct {
         const out_file = self.file(&pb, "nav_bake/" ++ asset);
         const out_stamp = self.file(&sb, "nav_bake/" ++ asset ++ nav2d.stamp_ext);
         const io = std.Io.Threaded.global_single_threaded.io();
-        std.Io.Dir.cwd().deleteFile(io, out_file) catch {};
-        std.Io.Dir.cwd().deleteFile(io, out_stamp) catch {};
+        std.Io.Dir.cwd().deleteFile(io, out_file) catch |err| if (err != error.FileNotFound) @panic(@errorName(err));
+        std.Io.Dir.cwd().deleteFile(io, out_stamp) catch |err| if (err != error.FileNotFound) @panic(@errorName(err));
         s.bakeNavigation(self.file(&db, "nav_bake"));
 
         const written = e.fileio.readFile(out_file) orelse {
@@ -248,7 +248,7 @@ pub const Check = struct {
         const now = s.doc().world();
         const level_hash = nav2d.sourceHash(now) orelse 0;
         var lb: [64]u8 = undefined;
-        const want_stamp = std.fmt.bufPrint(&lb, "navmesh source {x:0>16}\n", .{level_hash}) catch unreachable;
+        const want_stamp = std.mem.print(&lb, "navmesh source {x:0>16}\n", .{level_hash}) catch @panic("print buffer too small");
         if (e.fileio.readFile(out_stamp)) |stamp_text| {
             defer alloc.free(stamp_text);
             if (!std.mem.eql(u8, want_stamp, stamp_text)) self.fail("the stamp file holds \"{s}\", the level hashes to {x}", .{ stamp_text, level_hash });

@@ -1,15 +1,13 @@
 //! Per-user data directory and directory creation, one backend per OS family. Nothing outside
 //! this file knows where an OS keeps user data. A new OS or console adds a branch here.
-const std = @import("std");
 const builtin = @import("builtin");
+const std = @import("std");
 
 const Os = std.Target.Os.Tag;
 
 fn isBsdLike(os: Os) bool {
-    return switch (os) {
-        .linux, .freebsd, .netbsd, .openbsd, .dragonfly => true,
-        else => false,
-    };
+    const bsd_like = [_]Os{ .linux, .freebsd, .netbsd, .openbsd, .dragonfly };
+    return std.mem.findScalar(Os, &bsd_like, os) != null;
 }
 
 /// Builds the per-user directory for `app_name` on `os`. `env` has a method
@@ -18,16 +16,16 @@ fn isBsdLike(os: Os) bool {
 pub fn userDirFor(comptime os: Os, buf: []u8, app_name: []const u8, env: anytype) ?[:0]const u8 {
     if (os == .macos) {
         const home = env.get("HOME") orelse ".";
-        return std.fmt.bufPrintSentinel(buf, "{s}/Library/Application Support/{s}", .{ home, app_name }, 0) catch null;
+        return std.mem.printSentinel(buf, "{s}/Library/Application Support/{s}", .{ home, app_name }, 0) catch null;
     } else if (os == .windows) {
         const appdata = env.get("APPDATA") orelse ".";
-        return std.fmt.bufPrintSentinel(buf, "{s}\\{s}", .{ appdata, app_name }, 0) catch null;
+        return std.mem.printSentinel(buf, "{s}\\{s}", .{ appdata, app_name }, 0) catch null;
     } else if (comptime isBsdLike(os)) {
         if (env.get("XDG_CONFIG_HOME")) |x| {
-            if (x.len > 0 and x[0] == '/') return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app_name }, 0) catch null;
+            if (x.len > 0 and x[0] == '/') return std.mem.printSentinel(buf, "{s}/{s}", .{ x, app_name }, 0) catch null;
         }
         const home = env.get("HOME") orelse ".";
-        return std.fmt.bufPrintSentinel(buf, "{s}/.config/{s}", .{ home, app_name }, 0) catch null;
+        return std.mem.printSentinel(buf, "{s}/.config/{s}", .{ home, app_name }, 0) catch null;
     } else {
         @compileError("platform/paths.zig has no user data directory for " ++ @tagName(os) ++ ": add a branch in userDirFor in platform/paths.zig");
     }
@@ -59,8 +57,9 @@ pub fn makeDir(path: [:0]const u8) void {
     switch (builtin.os.tag) {
         .windows => _ = _mkdir(path.ptr),
         else => {
-            if (comptime !isBsdLike(builtin.os.tag) and builtin.os.tag != .macos)
+            if (comptime !isBsdLike(builtin.os.tag) and builtin.os.tag != .macos) {
                 @compileError("platform/paths.zig has no makeDir for " ++ @tagName(builtin.os.tag) ++ ": add a branch in makeDir in platform/paths.zig");
+            }
             _ = mkdir(path.ptr, 0o755);
         },
     }

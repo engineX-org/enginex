@@ -1,7 +1,7 @@
 //! The table of the boids bench: `zig build boids-bench` runs the game with `--bench` and then this program
 //! with `--table <report.json> ...`. The game is `main.zig`.
-const std = @import("std");
 const log = @import("enginex").log;
+const std = @import("std");
 const table = @import("table.zig");
 
 pub fn main(init: std.process.Init) !void {

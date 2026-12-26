@@ -1,7 +1,7 @@
-const std = @import("std");
-const e = @import("enginex");
 const bench = @import("bench.zig");
 const common = @import("../common.zig");
+const e = @import("enginex");
+const std = @import("std");
 
 const ecs = e.ecs;
 const render3d = e.render3d;

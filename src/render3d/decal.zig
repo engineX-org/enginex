@@ -21,15 +21,15 @@
 //! to it. Albedo and emission are sRGB, decoded in the shader; normals and the ORM texture are linear.
 //!
 //! Colours (`modulate`) are sRGB as written, like everywhere else.
-const std = @import("std");
 const log = @import("../log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 const c = @import("cdeps");
-const m = @import("../math.zig");
-const m3 = @import("../math3d.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 
 const Vec3 = m3.Vec3;
 const Mat4 = m3.Mat4;
@@ -327,7 +327,7 @@ pub fn buildLayer(rgba: []const u8, w: usize, h: usize, s: usize) ?[]u8 {
             gpa.free(cur);
             return null;
         };
-        halve(cur, cw, ch, next, nw, nh);
+        halve(.{ .src = cur, .sw = cw, .sh = ch, .dst = next, .dw = nw, .dh = nh });
         gpa.free(cur);
         cur = next;
         cw = nw;
@@ -344,7 +344,7 @@ pub fn buildLayer(rgba: []const u8, w: usize, h: usize, s: usize) ?[]u8 {
     var size = s;
     for (1..mipCount(s)) |_| {
         const next = @max(1, size / 2);
-        halve(out[off..][0 .. size * size * 4], size, size, out[off + size * size * 4 ..][0 .. next * next * 4], next, next);
+        halve(.{ .src = out[off..][0 .. size * size * 4], .sw = size, .sh = size, .dst = out[off + size * size * 4 ..][0 .. next * next * 4], .dw = next, .dh = next });
         off += size * size * 4;
         size = next;
     }
@@ -353,17 +353,17 @@ pub fn buildLayer(rgba: []const u8, w: usize, h: usize, s: usize) ?[]u8 {
 
 /// Averages `sw` x `sh` pixels into `dw` x `dh` where each destination pixel covers a whole number of source pixels along
 /// each axis (1 or 2).
-fn halve(src: []const u8, sw: usize, sh: usize, dst: []u8, dw: usize, dh: usize) void {
-    const kx: usize = if (sw >= 2 * dw) 2 else 1;
-    const ky: usize = if (sh >= 2 * dh) 2 else 1;
-    for (0..dh) |y| for (0..dw) |x| {
+fn halve(o: struct { src: []const u8, sw: usize, sh: usize, dst: []u8, dw: usize, dh: usize }) void {
+    const kx: usize = if (o.sw >= 2 * o.dw) 2 else 1;
+    const ky: usize = if (o.sh >= 2 * o.dh) 2 else 1;
+    for (0..o.dh) |y| for (0..o.dw) |x| {
         var acc = [4]u32{ 0, 0, 0, 0 };
         for (0..ky) |j| for (0..kx) |i| {
-            const p = ((y * ky + j) * sw + x * kx + i) * 4;
-            for (0..4) |ch| acc[ch] += src[p + ch];
+            const p = ((y * ky + j) * o.sw + x * kx + i) * 4;
+            for (0..4) |ch| acc[ch] += o.src[p + ch];
         };
         const n: u32 = @intCast(kx * ky);
-        for (0..4) |ch| dst[(y * dw + x) * 4 + ch] = @intCast((acc[ch] + n / 2) / n);
+        for (0..4) |ch| o.dst[(y * o.dw + x) * 4 + ch] = @intCast((acc[ch] + n / 2) / n);
     };
 }
 

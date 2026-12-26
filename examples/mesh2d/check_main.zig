@@ -2,13 +2,13 @@
 //! The rendered checks, the fill bench and the trim report of mesh2d. `zig build test-mesh2d`, `test-mesh2d-smaa`
 //! and `test-mesh2d-aa-add` run the checks; `zig build mesh2d-check` runs the bench and the trim report. The game
 //! is `main.zig`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
-const check = @import("check.zig");
-const smaa_check = @import("smaa_check.zig");
 const aa_add_check = @import("aa_add_check.zig");
+const check = @import("check.zig");
+const Scenes = @import("Scenes.zig");
+const smaa_check = @import("smaa_check.zig");
 
 const gfx = e.gfx;
 
@@ -133,7 +133,7 @@ fn reportOne(gpa: std.mem.Allocator, path: [:0]const u8) void {
     defer mesh.deinit(gpa);
     var quad = e.mesh2d.rectMesh(gpa, @intCast(img.w), @intCast(img.h)) catch return;
     defer quad.deinit(gpa);
-    const cov = e.mesh2d.coverageGaps(gpa, mesh, img.px, @intCast(img.w), @intCast(img.h), 0) catch return;
+    const cov = e.mesh2d.coverageGaps(.{ .a = gpa, .mesh = mesh, .rgba = img.px, .w = @intCast(img.w), .h = @intCast(img.h), .alpha_threshold = 0 }) catch return;
     log.debug("{s}: {d} x {d}, {d} vertices, {d} triangles, {d:.1} % of the rectangle, missed {d}, doubled {d}\n", .{ path, img.w, img.h, mesh.vertices.len, mesh.triangleCount(), mesh.area() / quad.area() * 100, cov.missed, cov.doubled });
 }
 

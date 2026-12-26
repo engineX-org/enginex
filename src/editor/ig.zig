@@ -1,8 +1,8 @@
 //! Dear ImGui (docking branch) through the C bindings of floooh/dcimgui, plus the few pieces the
 //! translated header lacks: the DockBuilder functions live in `cimgui_internal.h`, which Zig's
 //! translate-c cannot read, so they are declared here.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 
 pub const c = @import("cimgui");
 pub const simgui = sokol.imgui;
@@ -49,7 +49,7 @@ pub fn textColoredf(col: ImVec4, comptime fmt: []const u8, args: anytype) void {
 /// A label for a widget, formatted into `buf`.
 pub fn labelf(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
     const room = buf[0 .. buf.len - 1];
-    const s = std.fmt.bufPrint(room, fmt, args) catch room;
+    const s = std.mem.print(room, fmt, args) catch room;
     buf[s.len] = 0;
     return buf[0..s.len :0];
 }

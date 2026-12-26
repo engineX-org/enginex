@@ -13,9 +13,9 @@
 //!
 //! The result does not depend on the number of workers: an agent reads the snapshot and writes only
 //! its own row, neighbours come in the order of a serially built grid, and trig is `math.det`.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
 const debug = @import("../debug.zig");
+const ecs = @import("../ecs/ecs.zig");
+const std = @import("std");
 
 pub const grid = @import("grid.zig");
 pub const orca = @import("orca.zig");

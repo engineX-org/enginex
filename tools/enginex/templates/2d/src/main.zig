@@ -4,8 +4,8 @@
 //!   zig build run                          play
 //!   zig build run -- --editor              open the scene editor (Debug builds)
 //!   zig build run -- --headless --frames=60   run 60 ticks without a window
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const m = e.math;
 const text = e.text;
@@ -101,6 +101,6 @@ test "a scene that does not load is reported and the open scene stays" {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();
     h.reload("not a scene");
-    try std.testing.expect(std.mem.indexOf(u8, h.ctx.lastReport().?, "scenes/main.scene") != null);
+    try std.testing.expect(std.mem.find(u8, h.ctx.lastReport().?, "scenes/main.scene") != null);
     try std.testing.expectEqual(@as(usize, 1), h.ctx.world.query(.{e.sprite2d.Sprite2D}).count());
 }

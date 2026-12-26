@@ -25,8 +25,8 @@
 //!   of the same motion without it.
 //! - Firefly: a 3 pixel wide point of 20 at 20 m that moves 0.37 pixels a frame keeps its blurred peak and energy within a
 //!   bound of each other.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -141,7 +141,7 @@ fn seriesBlocks(s: usize, a: std.mem.Allocator) ?[][]f32 {
 
 /// The largest `|d(t+1) - 2 d(t) + d(t-1)|` of the difference `d` of the mean of a block of series `on` and series `off`.
 fn diffSecond(on: usize, off: usize) ?f32 {
-    const a = std.heap.page_allocator;
+    const a = e.fileio.uncounted;
     const bon = seriesBlocks(on, a) orelse return null;
     defer {
         for (bon) |b| a.free(b);

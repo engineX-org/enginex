@@ -2,24 +2,24 @@
 //! (`cam3.zig`), shown in the panel, with a ground grid, light, camera and collider overlays, picking
 //! by a ray under the cursor, and the transform gizmo and view cube of ImGuizmo (`gizmo.zig`). The
 //! overlays are ImGui draw-list lines projected from 3D; the Game view never sees them.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const gfx = @import("../gfx.zig");
-const lights = @import("../render3d/lights.zig");
 const camera3d = @import("../camera3d.zig");
-const volfog = @import("../render3d/volfog.zig");
 const decal = @import("../render3d/decal.zig");
+const ecs = @import("../ecs/ecs.zig");
+const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
+const lights = @import("../render3d/lights.zig");
+const m3 = @import("../math3d.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
+const volfog = @import("../render3d/volfog.zig");
 const c = ig.c;
-const state = @import("state.zig");
-const scene3 = @import("scene3.zig");
-const pick3 = @import("pick3.zig");
 const cam3 = @import("cam3.zig");
+const console = @import("console.zig");
 const gizmo = @import("gizmo.zig");
 const panels = @import("panels.zig");
-const console = @import("console.zig");
+const pick3 = @import("pick3.zig");
+const scene3 = @import("scene3.zig");
+const state = @import("state.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -143,20 +143,20 @@ const Painter = struct {
     }
 
     /// A circle of radius `r` around `center` in the plane of `u` and `v`.
-    fn circle(pt: Painter, center: Vec3, u: Vec3, v: Vec3, r: f32, col: u32, th: f32) void {
-        var prev = center.add(u.scale(r));
+    fn circle(pt: Painter, o: struct { center: Vec3, u: Vec3, v: Vec3, r: f32, col: u32, th: f32 }) void {
+        var prev = o.center.add(o.u.scale(o.r));
         for (1..circle_segments + 1) |i| {
             const a = std.math.tau * @as(f32, @floatFromInt(i)) / circle_segments;
-            const q = center.add(u.scale(@cos(a) * r)).add(v.scale(@sin(a) * r));
-            pt.line(prev, q, col, th);
+            const q = o.center.add(o.u.scale(@cos(a) * o.r)).add(o.v.scale(@sin(a) * o.r));
+            pt.line(prev, q, o.col, o.th);
             prev = q;
         }
     }
 
     fn sphere(pt: Painter, center: Vec3, r: f32, col: u32, th: f32) void {
-        pt.circle(center, Vec3.right, Vec3.up, r, col, th);
-        pt.circle(center, Vec3.up, .{ .z = 1 }, r, col, th);
-        pt.circle(center, Vec3.right, .{ .z = 1 }, r, col, th);
+        pt.circle(.{ .center = center, .u = Vec3.right, .v = Vec3.up, .r = r, .col = col, .th = th });
+        pt.circle(.{ .center = center, .u = Vec3.up, .v = .{ .z = 1 }, .r = r, .col = col, .th = th });
+        pt.circle(.{ .center = center, .u = Vec3.right, .v = .{ .z = 1 }, .r = r, .col = col, .th = th });
     }
 
     /// The edges of the box `b` placed by `world`.
@@ -168,6 +168,67 @@ const Painter = struct {
         }
         const edges = [12][2]u3{ .{ 0, 1 }, .{ 2, 3 }, .{ 4, 5 }, .{ 6, 7 }, .{ 0, 2 }, .{ 1, 3 }, .{ 4, 6 }, .{ 5, 7 }, .{ 0, 4 }, .{ 1, 5 }, .{ 2, 6 }, .{ 3, 7 } };
         for (edges) |e| pt.line(cs[e[0]], cs[e[1]], col, th);
+    }
+
+    fn drawLight(pt: Painter, o: struct { ed: *Editor, e: ecs.Entity, kind: scene3.Kind, g: tr.GlobalTransform3D, sel: bool, hov: bool }) void {
+        const w = o.ed.doc.world();
+        const strong = o.sel or o.hov;
+        const wire_a: u8 = if (strong) 230 else 60;
+        var col = ig.col32(255, 240, 180, 255);
+        const fwd = o.g.rot.rotate(Vec3.forward);
+        switch (o.kind) {
+            .directional => {
+                if (w.get(lights.DirectionalLight3D, o.e)) |l| col = lightColor(l.color);
+                const tip = o.g.pos.add(fwd.scale(3));
+                pt.line(o.g.pos, tip, alpha(col, wire_a), 1.5);
+                const side = o.g.rot.rotate(Vec3.right).scale(0.25);
+                const back = fwd.scale(-0.45);
+                pt.line(tip, tip.add(back).add(side), alpha(col, wire_a), 1.5);
+                pt.line(tip, tip.add(back).sub(side), alpha(col, wire_a), 1.5);
+            },
+            .point => {
+                if (w.get(lights.PointLight3D, o.e)) |l| {
+                    col = lightColor(l.color);
+                    pt.sphere(o.g.pos, l.range, alpha(col, wire_a), 1);
+                }
+            },
+            .spot => {
+                if (w.get(lights.SpotLight3D, o.e)) |l| {
+                    col = lightColor(l.color);
+                    const up = o.g.rot.rotate(Vec3.up);
+                    const right = o.g.rot.rotate(Vec3.right);
+                    for ([2]f32{ l.outer_deg, l.inner_deg }) |deg| {
+                        const r = l.range * @tan(std.math.degreesToRadians(deg));
+                        pt.circle(.{ .center = o.g.pos.add(fwd.scale(l.range)), .u = right, .v = up, .r = r, .col = alpha(col, if (deg == l.outer_deg) wire_a else wire_a / 2), .th = 1 });
+                    }
+                    const r = l.range * @tan(std.math.degreesToRadians(l.outer_deg));
+                    for ([4]Vec3{ right, right.neg(), up, up.neg() }) |d| pt.line(o.g.pos, o.g.pos.add(fwd.scale(l.range)).add(d.scale(r)), alpha(col, wire_a), 1);
+                }
+            },
+            .mesh, .camera, .collider, .trigger, .empty => {},
+        }
+        if (pt.p.project(o.g.pos)) |sp| icon(pt, sp, o.kind, col, strong);
+    }
+
+    fn capsule(pt: Painter, o: struct { at: Vec3, x: Vec3, y: Vec3, z: Vec3, half: f32, r: f32, round: bool, col: u32 }) void {
+        const top = o.at.add(o.y.scale(o.half));
+        const bottom = o.at.sub(o.y.scale(o.half));
+        pt.circle(.{ .center = top, .u = o.x, .v = o.z, .r = o.r, .col = o.col, .th = 1 });
+        pt.circle(.{ .center = bottom, .u = o.x, .v = o.z, .r = o.r, .col = o.col, .th = 1 });
+        for ([4]Vec3{ o.x, o.x.neg(), o.z, o.z.neg() }) |d| pt.line(top.add(d.scale(o.r)), bottom.add(d.scale(o.r)), o.col, 1);
+        if (!o.round) return;
+        for ([2]Vec3{ o.x, o.z }) |side| {
+            for ([2]f32{ 1, -1 }) |sgn| {
+                const cap = if (sgn > 0) top else bottom;
+                var prev = cap.add(side.scale(o.r));
+                for (1..circle_segments / 2 + 1) |i| {
+                    const a = std.math.pi * @as(f32, @floatFromInt(i)) / (circle_segments / 2);
+                    const q = cap.add(side.scale(@cos(a) * o.r)).add(o.y.scale(sgn * @sin(a) * o.r));
+                    pt.line(prev, q, o.col, 1);
+                    prev = q;
+                }
+            }
+        }
     }
 };
 
@@ -236,48 +297,8 @@ fn icon(pt: Painter, at: ImVec2, kind: scene3.Kind, col: u32, big: bool) void {
             c.ImDrawList_AddLineEx(pt.dl, .{ .x = at.x - 4, .y = at.y }, .{ .x = at.x + 4, .y = at.y }, dark, 1.5);
             c.ImDrawList_AddLineEx(pt.dl, .{ .x = at.x, .y = at.y - 4 }, .{ .x = at.x, .y = at.y + 4 }, dark, 1.5);
         },
-        else => {},
+        .mesh, .point, .collider, .trigger => {},
     }
-}
-
-fn drawLight(pt: Painter, ed: *Editor, e: ecs.Entity, kind: scene3.Kind, g: tr.GlobalTransform3D, sel: bool, hov: bool) void {
-    const w = ed.doc.world();
-    const strong = sel or hov;
-    const wire_a: u8 = if (strong) 230 else 60;
-    var col = ig.col32(255, 240, 180, 255);
-    const fwd = g.rot.rotate(Vec3.forward);
-    switch (kind) {
-        .directional => {
-            if (w.get(lights.DirectionalLight3D, e)) |l| col = lightColor(l.color);
-            const tip = g.pos.add(fwd.scale(3));
-            pt.line(g.pos, tip, alpha(col, wire_a), 1.5);
-            const side = g.rot.rotate(Vec3.right).scale(0.25);
-            const back = fwd.scale(-0.45);
-            pt.line(tip, tip.add(back).add(side), alpha(col, wire_a), 1.5);
-            pt.line(tip, tip.add(back).sub(side), alpha(col, wire_a), 1.5);
-        },
-        .point => {
-            if (w.get(lights.PointLight3D, e)) |l| {
-                col = lightColor(l.color);
-                pt.sphere(g.pos, l.range, alpha(col, wire_a), 1);
-            }
-        },
-        .spot => {
-            if (w.get(lights.SpotLight3D, e)) |l| {
-                col = lightColor(l.color);
-                const up = g.rot.rotate(Vec3.up);
-                const right = g.rot.rotate(Vec3.right);
-                for ([2]f32{ l.outer_deg, l.inner_deg }) |deg| {
-                    const r = l.range * @tan(std.math.degreesToRadians(deg));
-                    pt.circle(g.pos.add(fwd.scale(l.range)), right, up, r, alpha(col, if (deg == l.outer_deg) wire_a else wire_a / 2), 1);
-                }
-                const r = l.range * @tan(std.math.degreesToRadians(l.outer_deg));
-                for ([4]Vec3{ right, right.neg(), up, up.neg() }) |d| pt.line(g.pos, g.pos.add(fwd.scale(l.range)).add(d.scale(r)), alpha(col, wire_a), 1);
-            }
-        },
-        else => {},
-    }
-    if (pt.p.project(g.pos)) |sp| icon(pt, sp, kind, col, strong);
 }
 
 fn drawCameraGlyph(pt: Painter, cam: camera3d.Camera3D, g: tr.GlobalTransform3D, sel: bool, hov: bool) void {
@@ -311,9 +332,9 @@ fn drawFogVolume(pt: Painter, v: volfog.FogVolume, g: tr.GlobalTransform3D, stro
             const x = g.rot.rotate(Vec3.right).scale(half.x);
             const y = g.rot.rotate(Vec3.up).scale(half.y);
             const z = g.rot.rotate(.{ .z = 1 }).scale(half.z);
-            pt.circle(g.pos, x, y, 1, col, 1);
-            pt.circle(g.pos, y, z, 1, col, 1);
-            pt.circle(g.pos, x, z, 1, col, 1);
+            pt.circle(.{ .center = g.pos, .u = x, .v = y, .r = 1, .col = col, .th = 1 });
+            pt.circle(.{ .center = g.pos, .u = y, .v = z, .r = 1, .col = col, .th = 1 });
+            pt.circle(.{ .center = g.pos, .u = x, .v = z, .r = 1, .col = col, .th = 1 });
         },
     }
 }
@@ -340,35 +361,13 @@ fn drawCollider(pt: Painter, co: scene3.Collider, strong: bool) void {
     switch (co.shape) {
         .box => |h| pt.box(world, .{ .min = h.neg(), .max = h }, col, 1),
         .sphere => |r| {
-            pt.circle(co.pos, x, y, r, col, 1);
-            pt.circle(co.pos, y, z, r, col, 1);
-            pt.circle(co.pos, x, z, r, col, 1);
+            pt.circle(.{ .center = co.pos, .u = x, .v = y, .r = r, .col = col, .th = 1 });
+            pt.circle(.{ .center = co.pos, .u = y, .v = z, .r = r, .col = col, .th = 1 });
+            pt.circle(.{ .center = co.pos, .u = x, .v = z, .r = r, .col = col, .th = 1 });
         },
-        .capsule => |cp| capsule(pt, co.pos, x, y, z, cp.half_height, cp.radius, true, col),
-        .cylinder => |cy| capsule(pt, co.pos, x, y, z, cy.half_height, cy.radius, false, col),
+        .capsule => |cp| (pt).capsule(.{ .at = co.pos, .x = x, .y = y, .z = z, .half = cp.half_height, .r = cp.radius, .round = true, .col = col }),
+        .cylinder => |cy| (pt).capsule(.{ .at = co.pos, .x = x, .y = y, .z = z, .half = cy.half_height, .r = cy.radius, .round = false, .col = col }),
         .model => {},
-    }
-}
-
-fn capsule(pt: Painter, at: Vec3, x: Vec3, y: Vec3, z: Vec3, half: f32, r: f32, round: bool, col: u32) void {
-    // A capsule's half height is the straight part's; a cylinder's is its whole half height.
-    const top = at.add(y.scale(half));
-    const bottom = at.sub(y.scale(half));
-    pt.circle(top, x, z, r, col, 1);
-    pt.circle(bottom, x, z, r, col, 1);
-    for ([4]Vec3{ x, x.neg(), z, z.neg() }) |d| pt.line(top.add(d.scale(r)), bottom.add(d.scale(r)), col, 1);
-    if (!round) return;
-    for ([2]Vec3{ x, z }) |side| {
-        for ([2]f32{ 1, -1 }) |sgn| {
-            const cap = if (sgn > 0) top else bottom;
-            var prev = cap.add(side.scale(r));
-            for (1..circle_segments / 2 + 1) |i| {
-                const a = std.math.pi * @as(f32, @floatFromInt(i)) / (circle_segments / 2);
-                const q = cap.add(side.scale(@cos(a) * r)).add(y.scale(sgn * @sin(a) * r));
-                pt.line(prev, q, col, 1);
-                prev = q;
-            }
-        }
     }
 }
 
@@ -390,7 +389,7 @@ fn drawEntities(pt: Painter, ed: *Editor) void {
         const g = scene3.worldOf(w, it.e) orelse continue;
         const sel = ed.doc.selected != null and ed.doc.selected.? == it.sid;
         const hov = ed.hovered_sid != null and ed.hovered_sid.? == it.sid;
-        if (scene3.lightKind(w, it.e)) |k| drawLight(pt, ed, it.e, k, g, sel, hov);
+        if (scene3.lightKind(w, it.e)) |k| (pt).drawLight(.{ .ed = ed, .e = it.e, .kind = k, .g = g, .sel = sel, .hov = hov });
         if (w.get(camera3d.Camera3D, it.e)) |cam| drawCameraGlyph(pt, cam.*, g, sel, hov);
         if (w.get(volfog.FogVolume, it.e)) |fv| drawFogVolume(pt, fv.*, g, sel or hov);
         if (w.get(decal.Decal, it.e)) |dc| drawDecal(pt, dc.*, g, sel or hov);
@@ -551,7 +550,7 @@ fn runGizmo(ed: *Editor, pt: Painter) bool {
     }
     var mat: Mat4 = if (ed.gz.active) ed.gz.mat else (scene3.worldMatrix(w, e) orelse return false);
     const was = ed.gz.active;
-    const changed = gizmo.manipulate(pt.p.view, pt.p.proj, ed.gizmo_op, if (ed.gizmo_world) .world else .local, &mat, if (snapping(ed)) snapStep(ed.gizmo_op) else null);
+    const changed = gizmo.manipulate(.{ .view = pt.p.view, .proj = pt.p.proj, .op = ed.gizmo_op, .space = if (ed.gizmo_world) .world else .local, .matrix = &mat, .snap = if (snapping(ed)) snapStep(ed.gizmo_op) else null });
     const using = gizmo.isUsing();
     if (using and !was) {
         ed.gz = .{
@@ -643,7 +642,7 @@ pub fn draw(ed: *Editor, pos: ImVec2, avail: ImVec2) void {
                 return if (c.igIsKeyDown(kk)) 1 else 0;
             }
         }.down;
-        ed.cam3.fly(key(c.ImGuiKey_W) - key(c.ImGuiKey_S), key(c.ImGuiKey_D) - key(c.ImGuiKey_A), key(c.ImGuiKey_E) - key(c.ImGuiKey_Q), io.*.KeyShift, dt);
+        ed.cam3.fly(.{ .forward_axis = key(c.ImGuiKey_W) - key(c.ImGuiKey_S), .right_axis = key(c.ImGuiKey_D) - key(c.ImGuiKey_A), .up_axis = key(c.ImGuiKey_E) - key(c.ImGuiKey_Q), .fast = io.*.KeyShift, .dt = dt });
         if (io.*.MouseWheel != 0) ed.cam3.scaleSpeed(io.*.MouseWheel);
     } else if (ed.cam_drag == .orbit) {
         ed.cam3_move.cancel();
@@ -679,10 +678,10 @@ pub fn draw(ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     drawEntities(pt, ed);
 
     // ---- gizmo and view cube
-    gizmo.setViewport(pt.dl, pos.x, pos.y, avail.x, avail.y, false);
+    gizmo.setViewport(.{ .drawlist = pt.dl, .x = pos.x, .y = pos.y, .w = avail.x, .h = avail.y, .orthographic = false });
     const over_gizmo = runGizmo(ed, pt);
     var view = pt.p.view;
-    gizmo.viewCube(&view, ed.cam3.dist, pos.x + avail.x - view_cube_px - 8, pos.y + 8, view_cube_px, view_cube_px, ig.col32(20, 20, 24, 70));
+    gizmo.viewCube(.{ .view = &view, .length = ed.cam3.dist, .x = pos.x + avail.x - view_cube_px - 8, .y = pos.y + 8, .w = view_cube_px, .h = view_cube_px, .background = ig.col32(20, 20, 24, 70) });
     const over_cube = gizmo.viewCubeHovered() or gizmo.viewCubeUsing();
     if (gizmo.viewCubeUsing() and !std.mem.eql(f32, &view.m, &pt.p.view.m)) {
         ed.cam3_move.cancel();

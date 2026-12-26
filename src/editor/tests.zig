@@ -1,28 +1,28 @@
 //! Editor tests without a window or ImGui: they drive the document's command API the way the panels
 //! do and assert on the saved scene text and the world. Names start with "editor:".
-const std = @import("std");
-const log = @import("../log.zig");
-const console = @import("console.zig");
-const stm = @import("sokol").time;
-const m = @import("../math.zig");
-const m3 = @import("../math3d.zig");
-const ecs = @import("../ecs/ecs.zig");
-const physics2d = @import("../physics2d/physics2d.zig");
-const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
 const audio = @import("../audio.zig");
+const console = @import("console.zig");
+const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
+const log = @import("../log.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const profile = @import("../profile.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const stm = @import("sokol").time;
 
 /// The test binaries of the 3D and the 2D profile run side by side, so each writes to its own folder.
 const test_dir = if (@import("../profile.zig").has3d) ".zig-cache/editor_test" else ".zig-cache/editor_test_2d";
-const host_mod = @import("host.zig");
+const context_mod = @import("context.zig");
 const doc_mod = @import("doc.zig");
+const editor_ids = @import("id_check.zig");
 const fields = @import("fields.zig");
 const focus = @import("focus.zig");
-const editor_ids = @import("id_check.zig");
-const context_mod = @import("context.zig");
 const gfx = @import("../gfx.zig");
+const host_mod = @import("host.zig");
 const sprite2d = @import("../sprite2d.zig");
 
 const alloc = std.testing.allocator;
@@ -398,7 +398,7 @@ const Fixture = struct {
         const dir = test_dir;
         for (prefab_files) |pf| {
             var pb: [256]u8 = undefined;
-            const full = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ dir, pf.path }, 0);
+            const full = try std.mem.printSentinel(&pb, "{s}/{s}", .{ dir, pf.path }, 0);
             fileio.makeParentDirs(full);
             if (!fileio.writeFile(full, pf.bytes)) return error.TestUnexpectedResult;
         }
@@ -453,7 +453,7 @@ test "editor: set a field, undo and redo give back the scene text" {
     try std.testing.expect(f.doc.dirty);
     const edited = try f.text();
     defer alloc.free(edited);
-    try std.testing.expect(std.mem.indexOf(u8, edited, ".energy = 4,") != null);
+    try std.testing.expect(std.mem.find(u8, edited, ".energy = 4,") != null);
     try std.testing.expect(f.game.finalized > 0);
 
     try f.doc.undo();
@@ -487,9 +487,9 @@ test "editor: every field kind can be set and read back" {
     try std.testing.expectEqual(@as(?f32, 2.5), try f.doc.getField(?f32, 2, "Lamp", "boost"));
     const t = try f.text();
     defer alloc.free(t);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".label = \"a new label\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".boost = 2.5") != null);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".mode = .flicker") != null);
+    try std.testing.expect(std.mem.find(u8, t, ".label = \"a new label\"") != null);
+    try std.testing.expect(std.mem.find(u8, t, ".boost = 2.5") != null);
+    try std.testing.expect(std.mem.find(u8, t, ".mode = .flicker") != null);
     // The optional field is addressed the way the inspector does it.
     const entry = f.doc.entryIndex("Lamp").?;
     const loc = fields.locate(&f.doc.reg.entries[entry].fields, "boost").?;
@@ -515,7 +515,7 @@ test "editor: a drag is one undo step" {
     const live = f.doc.world().componentBytes(e, f.doc.reg.ids[entry]).?;
     for ([_]f32{ 1.6, 1.7, 1.9, 2.4 }) |v| {
         @memcpy(live[loc.offset..][0..4], std.mem.asBytes(&v));
-        try f.doc.commit(2, entry, before, true, "Edit");
+        try f.doc.commit(.{ .sid = 2, .entry = entry, .before = before, .merge = true, .label = "Edit" });
     }
     try f.doc.closeEdit();
     try std.testing.expectEqual(@as(usize, 1), f.doc.undo_stack.items.len);
@@ -557,7 +557,7 @@ test "editor: a field of a prefab instance shows as an override and reverts" {
     // The scene file shows no override of the lamp any more.
     const t = try f.text();
     defer alloc.free(t);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".Lamp = .{ .energy") == null);
+    try std.testing.expect(std.mem.find(u8, t, ".Lamp = .{ .energy") == null);
     try std.testing.expectError(error.NothingToRevert, f.doc.revert(2, "Lamp", "energy"));
 }
 
@@ -590,14 +590,14 @@ test "editor: removing a prefab component is saved as .remove and restores" {
     try f.doc.removeComponent(3, "Lamp");
     const t = try f.text();
     defer alloc.free(t);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".remove = .{ .Lamp }") != null);
+    try std.testing.expect(std.mem.find(u8, t, ".remove = .{ .Lamp }") != null);
     // Restoring brings back the prefab's values, so the entity's override (energy 3) is gone.
     try f.doc.restoreComponent(3, "Lamp");
     try std.testing.expectEqual(@as(f32, 2), try f.doc.getField(f32, 3, "Lamp", "energy"));
     const t2 = try f.text();
     defer alloc.free(t2);
-    try std.testing.expect(std.mem.indexOf(u8, t2, ".remove") == null);
-    try std.testing.expect(std.mem.indexOf(u8, t2, ".energy = 3") == null);
+    try std.testing.expect(std.mem.find(u8, t2, ".remove") == null);
+    try std.testing.expect(std.mem.find(u8, t2, ".energy = 3") == null);
     try f.doc.undo();
     try f.doc.undo();
     try f.expectText(scene_text);
@@ -666,7 +666,7 @@ test "editor: a prefab instance is made with a fresh id at a position" {
     try std.testing.expectEqual(@as(f32, 2), try f.doc.getField(f32, 6, "Lamp", "energy"));
     const t = try f.text();
     defer alloc.free(t);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".prefab = \"prefabs/torch.scene\"") != null);
+    try std.testing.expect(std.mem.find(u8, t, ".prefab = \"prefabs/torch.scene\"") != null);
     try f.doc.undo();
     try f.expectText(scene_text);
 }
@@ -743,7 +743,7 @@ test "editor: sparse enums, optional bools and enums, and unions go through the 
     try f.doc.setField(4, "Gizmo", "level", Sparse.high);
     const t = try f.text();
     defer alloc.free(t);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".level = .high") != null);
+    try std.testing.expect(std.mem.find(u8, t, ".level = .high") != null);
 
     // Optionals of a bool and an enum: set, change, clear, with the editor's own calls.
     const e = f.doc.entity(4).?;
@@ -756,15 +756,15 @@ test "editor: sparse enums, optional bools and enums, and unions go through the 
     fields.optionalPayload(flag.field, live[flag.offset..][0..flag.field.size])[0] = 1;
     const kp = fields.optionalPayload(kind.field, live[kind.offset..][0..kind.field.size]);
     fields.writeInt(kind.field.elem.?, kp, 3);
-    try f.doc.commit(4, entry, before, false, "Edit Gizmo");
+    try f.doc.commit(.{ .sid = 4, .entry = entry, .before = before, .merge = false, .label = "Edit Gizmo" });
     f.doc.freeBytes(before);
     try f.doc.closeEdit();
     try std.testing.expectEqual(@as(?bool, true), try f.doc.getField(?bool, 4, "Gizmo", "flag"));
     try std.testing.expectEqual(@as(?Sparse, .low), try f.doc.getField(?Sparse, 4, "Gizmo", "kind"));
     const t2 = try f.text();
     defer alloc.free(t2);
-    try std.testing.expect(std.mem.indexOf(u8, t2, ".flag = true") != null);
-    try std.testing.expect(std.mem.indexOf(u8, t2, ".kind = .low") != null);
+    try std.testing.expect(std.mem.find(u8, t2, ".flag = true") != null);
+    try std.testing.expect(std.mem.find(u8, t2, ".kind = .low") != null);
     try f.doc.setField(4, "Gizmo", "flag", @as(?bool, null));
     try std.testing.expectEqual(@as(?bool, null), try f.doc.getField(?bool, 4, "Gizmo", "flag"));
 
@@ -777,13 +777,13 @@ test "editor: sparse enums, optional bools and enums, and unions go through the 
     const circle = fields.unionPayload(shape.field, sb);
     const r: f32 = 2.5;
     @memcpy(circle[0..4], std.mem.asBytes(&r));
-    try f.doc.commit(4, entry, before, false, "Edit Gizmo");
+    try f.doc.commit(.{ .sid = 4, .entry = entry, .before = before, .merge = false, .label = "Edit Gizmo" });
     f.doc.freeBytes(before);
     try f.doc.closeEdit();
     try std.testing.expectEqual(Shape{ .circle = 2.5 }, try f.doc.getField(Shape, 4, "Gizmo", "shape"));
     const t3 = try f.text();
     defer alloc.free(t3);
-    try std.testing.expect(std.mem.indexOf(u8, t3, ".shape = .{ .circle = 2.5 }") != null);
+    try std.testing.expect(std.mem.find(u8, t3, ".shape = .{ .circle = 2.5 }") != null);
     try f.doc.setField(4, "Gizmo", "shape", Shape{ .box = .{ .x = 3, .y = 4 } });
     try std.testing.expectEqual(@as(usize, 2), fields.unionIndex(shape.field, live[shape.offset..][0..shape.field.size]));
 
@@ -796,13 +796,13 @@ test "editor: sparse enums, optional bools and enums, and unions go through the 
 
 fn readDisk(path: []const u8) ![]u8 {
     var pb: [256]u8 = undefined;
-    const full = try std.fmt.bufPrintSentinel(&pb, test_dir ++ "/{s}", .{path}, 0);
+    const full = try std.mem.printSentinel(&pb, test_dir ++ "/{s}", .{path}, 0);
     return fileio.readFile(full) orelse error.TestUnexpectedResult;
 }
 
 fn writeDisk(path: []const u8, bytes: []const u8) !void {
     var pb: [256]u8 = undefined;
-    const full = try std.fmt.bufPrintSentinel(&pb, test_dir ++ "/{s}", .{path}, 0);
+    const full = try std.mem.printSentinel(&pb, test_dir ++ "/{s}", .{path}, 0);
     if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
 }
 
@@ -816,9 +816,9 @@ test "editor: focus pans keeping the zoom, and a fit zooms to the bounds within 
     var cam: focus.Camera = .{ .center = .{ .x = 0, .y = 0 }, .zoom = 0.8 };
     var mv: focus.Move = .{};
     focus.centerOn(cam, &mv, lamp.center);
-    focus.step(&cam, &mv, 0.05);
+    cam.step(&mv, 0.05);
     try std.testing.expect(mv.active() and cam.center.x > 0 and cam.center.x < 100);
-    focus.step(&cam, &mv, 1);
+    cam.step(&mv, 1);
     try std.testing.expect(!mv.active());
     try std.testing.expectEqual(@as(f32, 100), cam.center.x);
     try std.testing.expectEqual(@as(f32, 50), cam.center.y);
@@ -903,7 +903,7 @@ test "editor: a prefab opens in its own tab with its own history; saving writes 
     try std.testing.expect(!f.doc.dirty);
     const file = try readDisk("prefabs/torch.scene");
     defer fileio.alloc.free(file);
-    try std.testing.expect(std.mem.indexOf(u8, file, ".label = \"lit\"") != null);
+    try std.testing.expect(std.mem.find(u8, file, ".label = \"lit\"") != null);
 
     // Back in the scene: the instance there has the new label, keeps its own energy override and its edit history.
     try f.doc.switchTab(0);
@@ -925,8 +925,8 @@ test "editor: a prefab opens in its own tab with its own history; saving writes 
     try f.doc.save();
     const cl = try readDisk("scenes/cluster.scene");
     defer fileio.alloc.free(cl);
-    try std.testing.expect(std.mem.indexOf(u8, cl, ".energy = 9") != null);
-    try std.testing.expect(std.mem.indexOf(u8, cl, ".id = 2,") != null);
+    try std.testing.expect(std.mem.find(u8, cl, ".energy = 9") != null);
+    try std.testing.expect(std.mem.find(u8, cl, ".id = 2,") != null);
 }
 
 test "editor: dropping a scene file instances all of its entities at the drop position" {
@@ -940,7 +940,7 @@ test "editor: dropping a scene file instances all of its entities at the drop po
     try std.testing.expectEqual(@as(f32, 7), try f.doc.getField(f32, sid + 1, "Lamp", "energy"));
     const t = try f.text();
     defer alloc.free(t);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".prefab = \"scenes/cluster.scene\"") != null);
+    try std.testing.expect(std.mem.find(u8, t, ".prefab = \"scenes/cluster.scene\"") != null);
     try f.doc.undo();
     try std.testing.expectEqual(before, f.game.loaded.entities.len);
 }
@@ -953,13 +953,13 @@ test "editor: apply to prefab writes the file, revert all drops the overrides" {
     try f.doc.applyInstance(3);
     const file = try readDisk("prefabs/torch.scene");
     defer fileio.alloc.free(file);
-    try std.testing.expect(std.mem.indexOf(u8, file, ".label = \"porch\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, file, ".energy = 6") != null);
+    try std.testing.expect(std.mem.find(u8, file, ".label = \"porch\"") != null);
+    try std.testing.expect(std.mem.find(u8, file, ".energy = 6") != null);
     // The instance equals its prefab now: the scene text no longer lists those overrides.
     const t = try f.text();
     defer alloc.free(t);
-    try std.testing.expect(std.mem.indexOf(u8, t, "porch") == null);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".energy = 6") == null);
+    try std.testing.expect(std.mem.find(u8, t, "porch") == null);
+    try std.testing.expect(std.mem.find(u8, t, ".energy = 6") == null);
 
     // Revert all: the position stays, every other override goes, and it is one undo step.
     try f.doc.setField(3, "Lamp", "energy", @as(f32, 1));
@@ -983,7 +983,7 @@ test "editor: apply and revert refuse a prefab file that changed on disk, until 
     try std.testing.expectError(error.StalePrefab, f.doc.revertInstance(3));
     const file = try readDisk("prefabs/torch.scene");
     defer fileio.alloc.free(file);
-    try std.testing.expect(std.mem.indexOf(u8, file, "theirs") != null); // nothing was written over it
+    try std.testing.expect(std.mem.find(u8, file, "theirs") != null); // nothing was written over it
     try std.testing.expectEqualStrings("mine", try f.doc.getString(3, "Lamp", "label"));
     // Reading the files again brings the new prefab in; the scene's own override stays.
     try f.doc.reloadFiles();
@@ -1162,7 +1162,7 @@ test "editor: a new scene opens in its own tab and Save as writes it under a nam
     try std.testing.expect(!f.doc.dirty);
     const on_disk = fileio.readFile(test_dir ++ "/scenes/hall.scene") orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(on_disk);
-    try std.testing.expect(std.mem.indexOf(u8, on_disk, ".name = \"hall\"") != null);
+    try std.testing.expect(std.mem.find(u8, on_disk, ".name = \"hall\"") != null);
     // A second new scene does not reuse a name that is open.
     const second = try f.doc.newScene();
     try std.testing.expectEqual(@as(usize, 2), second);
@@ -1175,17 +1175,17 @@ test "editor: a new scene opens in its own tab and Save as writes it under a nam
 test "editor: Save as takes an absolute path below the source folder as its name there, and refuses one outside" {
     var f = try Fixture.init();
     defer f.deinit();
-    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var abs_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const abs_dir = fileio.absolute(&abs_buf, test_dir) orelse return error.TestUnexpectedResult;
     f.doc.opts.source_dir = abs_dir;
     _ = try f.doc.newScene();
-    var pb: [std.fs.max_path_bytes]u8 = undefined;
-    const typed = try std.fmt.bufPrint(&pb, "{s}/scenes/typed.scene", .{abs_dir});
+    var pb: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const typed = try std.mem.print(&pb, "{s}/scenes/typed.scene", .{abs_dir});
     try f.doc.saveAs(typed);
     try std.testing.expectEqualStrings("scenes/typed.scene", f.doc.activePath());
     const on_disk = fileio.readFile(test_dir ++ "/scenes/typed.scene") orelse return error.TestUnexpectedResult;
     fileio.alloc.free(on_disk);
-    const outside = try std.fmt.bufPrint(&pb, "{s}_elsewhere/scenes/typed.scene", .{abs_dir});
+    const outside = try std.mem.print(&pb, "{s}_elsewhere/scenes/typed.scene", .{abs_dir});
     try std.testing.expectError(error.BadPath, f.doc.saveAs(outside));
 }
 
@@ -1198,7 +1198,7 @@ test "editor: saving a selection as a scene replaces it with an instance, and un
     try std.testing.expectEqual(@as(u32, 2), sid);
     const text = try f.text();
     defer alloc.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".prefab = \"prefabs/lamp_set.scene\"") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".prefab = \"prefabs/lamp_set.scene\"") != null);
     // The instance has the lamp's id, name, place and values, and its child is a node of the instance.
     const lamp = f.doc.entity(2).?;
     try std.testing.expect(f.game.world.has(scene.PrefabLink, lamp));
@@ -1216,8 +1216,8 @@ test "editor: saving a selection as a scene replaces it with an instance, and un
     // The file: the lamp first, at the origin, and its child.
     const file = fileio.readFile(test_dir ++ "/prefabs/lamp_set.scene") orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(file);
-    try std.testing.expect(std.mem.indexOf(u8, file, ".id = 1,") != null and std.mem.indexOf(u8, file, ".id = 2,") != null);
-    try std.testing.expect(std.mem.indexOf(u8, file, "100, 50") == null);
+    try std.testing.expect(std.mem.find(u8, file, ".id = 1,") != null and std.mem.find(u8, file, ".id = 2,") != null);
+    try std.testing.expect(std.mem.find(u8, file, "100, 50") == null);
     try std.testing.expect(f.doc.dirty);
 
     try f.doc.undo();
@@ -1329,7 +1329,7 @@ test "editor: saving a scene opened from the Hierarchy updates its instances exc
     try f.doc.save();
     const file = try readDisk("prefabs/desk.scene");
     defer fileio.alloc.free(file);
-    try std.testing.expect(std.mem.indexOf(u8, file, ".energy = 5") != null);
+    try std.testing.expect(std.mem.find(u8, file, ".energy = 5") != null);
 
     // Back in the scene the instance follows the file, except the field it overrides.
     try f.doc.switchTab(0);
@@ -1425,7 +1425,7 @@ test "editor: a Sprite2D has its fields in the inspector and the context preview
     try f.doc.setField(4, "Sprite2D", "flip_x", true);
     const text = try f.text();
     defer alloc.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".Sprite2D = .{ .texture = \"test/sheet.png\", .region = .{ 16, 0, 16, 16 }, .flip_x = true }") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".Sprite2D = .{ .texture = \"test/sheet.png\", .region = .{ 16, 0, 16, 16 }, .flip_x = true }") != null);
 
     gfx.registerTexture("test/sheet.png", .{ .w = 64, .h = 32 });
     const cx = try context_mod.Context.create(alloc, host_mod.Host.from(Game, f.game), .{ .bytes = text, .hide = "scenes/none.scene", .path = "scenes/t.scene" });
@@ -1639,7 +1639,7 @@ test "editor: finding a file's scenes ends when scenes name each other" {
     try std.testing.expectEqualStrings("scenes/nest_cyc_a.scene", f.doc.contextCandidates(f.doc.active_tab)[0]);
     try std.testing.expectEqualStrings("scenes/nest_cyc_b.scene (via scenes/nest_cyc_a.scene)", f.doc.contextLabel(f.doc.active_tab, 1, &lb));
     var said = false;
-    for (0..console.len()) |i| said = said or std.mem.indexOf(u8, console.at(i).slice(), "prefab cycle") != null;
+    for (0..console.len()) |i| said = said or std.mem.find(u8, console.at(i).slice(), "prefab cycle") != null;
     try std.testing.expect(said);
 }
 
@@ -1674,13 +1674,13 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
 
     const file = try readDisk("prefabs/desk.scene");
     defer fileio.alloc.free(file);
-    try std.testing.expect(std.mem.indexOf(u8, file, "torch.scene") == null);
-    try std.testing.expect(std.mem.indexOf(u8, file, ".local = 3") != null);
-    try std.testing.expect(std.mem.indexOf(u8, file, ".name = \"shade\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, file, ".name = \"shelf copy\"") != null);
+    try std.testing.expect(std.mem.find(u8, file, "torch.scene") == null);
+    try std.testing.expect(std.mem.find(u8, file, ".local = 3") != null);
+    try std.testing.expect(std.mem.find(u8, file, ".name = \"shade\"") != null);
+    try std.testing.expect(std.mem.find(u8, file, ".name = \"shelf copy\"") != null);
     // The shade hangs from the shelf (3), the copy from the root (1).
-    const shade_at = std.mem.indexOf(u8, file, ".name = \"shade\"").?;
-    try std.testing.expect(std.mem.indexOf(u8, file[shade_at..], ".ChildOf = .{ .parent = 3 }") != null);
+    const shade_at = std.mem.find(u8, file, ".name = \"shade\"").?;
+    try std.testing.expect(std.mem.find(u8, file[shade_at..], ".ChildOf = .{ .parent = 3 }") != null);
 
     // The scene: the shelf keeps its override, the shade is under it, the torch is gone.
     try f.doc.switchTab(0);

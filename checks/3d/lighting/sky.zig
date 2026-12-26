@@ -20,8 +20,8 @@
 //!
 //! All within 5 %. Bytes hold 1/255 steps, so the colours are bright enough for that step to be
 //! about 1 %.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -134,30 +134,30 @@ pub const Check = struct {
         };
         for (lights) |l| self.compare(l.name, l.shot, .{ lin_l.r * l.k, lin_l.g * l.k, lin_l.b * l.k });
         self.compare("gradient floor", .grad_floor, gradientIrradiance(.{ 0, 1, 0 }));
-        self.compareAt("gradient wall", .grad_wall, self.vp_wall, Vec3.v(0, 2, -19.9), gradientIrradiance(.{ 0, 0, 1 }));
+        self.compareAt(.{ .what = "gradient wall", .shot = .grad_wall, .vp = self.vp_wall, .point = Vec3.v(0, 2, -19.9), .want = gradientIrradiance(.{ 0, 0, 1 }) });
         if (!self.failed) log.debug("checks3d: sky check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
     fn compare(self: *Check, what: []const u8, shot: Shot, want: [3]f32) void {
-        self.compareAt(what, shot, self.vp_floor, Vec3.zero, want);
+        self.compareAt(.{ .what = what, .shot = shot, .vp = self.vp_floor, .point = Vec3.zero, .want = want });
     }
 
-    fn compareAt(self: *Check, what: []const u8, shot: Shot, vp: m3.Mat4, point: Vec3, want: [3]f32) void {
-        const img = gfx.readImageFile(path(shot)) orelse {
-            self.fail("cannot read {s} (a screenshot needs Metal, or a GL build)", .{path(shot)});
+    fn compareAt(self: *Check, o: struct { what: []const u8, shot: Shot, vp: m3.Mat4, point: Vec3, want: [3]f32 }) void {
+        const img = gfx.readImageFile(path(o.shot)) orelse {
+            self.fail("cannot read {s} (a screenshot needs Metal, or a GL build)", .{path(o.shot)});
             return;
         };
         defer img.deinit();
-        const at = pixelOf(vp, point, img);
+        const at = pixelOf(o.vp, o.point, img);
         const got = radiance(img, at);
         log.debug("checks3d: sky check: {s}: floor radiance {d:.3} {d:.3} {d:.3}, wanted {d:.3} {d:.3} {d:.3} (ratio {d:.3} {d:.3} {d:.3})\n", .{
-            what,             got[0],           got[1],  got[2],
-            want[0],          want[1],          want[2], got[0] / want[0],
-            got[1] / want[1], got[2] / want[2],
+            o.what,             got[0],             got[1],    got[2],
+            o.want[0],          o.want[1],          o.want[2], got[0] / o.want[0],
+            got[1] / o.want[1], got[2] / o.want[2],
         });
         for (0..3) |c| {
-            if (@abs(got[c] / want[c] - 1) > tolerance) self.fail("{s}: channel {d} is {d:.3}, wanted {d:.3} within {d:.0} %", .{ what, c, got[c], want[c], tolerance * 100 });
+            if (@abs(got[c] / o.want[c] - 1) > tolerance) self.fail("{s}: channel {d} is {d:.3}, wanted {d:.3} within {d:.0} %", .{ o.what, c, got[c], o.want[c], tolerance * 100 });
         }
     }
 };

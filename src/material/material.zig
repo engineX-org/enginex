@@ -35,13 +35,13 @@
 //!
 //! Errors carry `file:line:col`: syntax errors from the ZON parser, checks of names and sizes at
 //! the place of the offending name.
-const std = @import("std");
-const log = @import("../log.zig");
-const schema = @import("../rendergraph/schema.zig");
 const fx = @import("../rendergraph/effects.zig");
-const writer = @import("../rendergraph/writer.zig");
-const reflect = @import("reflect.zig");
+const log = @import("../log.zig");
 const profile = @import("../profile.zig");
+const reflect = @import("reflect.zig");
+const schema = @import("../rendergraph/schema.zig");
+const std = @import("std");
+const writer = @import("../rendergraph/writer.zig");
 
 pub const Diag = schema.Diag;
 
@@ -159,7 +159,7 @@ const Loc = struct { line: usize, col: usize };
 
 /// Line and column (1-based) of the first place `needle` is in `source`, or the start of the file.
 fn locate(source: []const u8, needle: []const u8) Loc {
-    const at = std.mem.indexOf(u8, source, needle) orelse return .{ .line = 1, .col = 1 };
+    const at = std.mem.find(u8, source, needle) orelse return .{ .line = 1, .col = 1 };
     var line: usize = 1;
     var col: usize = 1;
     for (source[0..at]) |ch| {
@@ -180,7 +180,7 @@ const Ctx = struct {
     /// An error at the first occurrence of the quoted `word`.
     fn at(c: *Ctx, word: []const u8, comptime fmt: []const u8, args: anytype) void {
         var buf: [128]u8 = undefined;
-        const q = std.fmt.bufPrint(&buf, "\"{s}\"", .{word}) catch word;
+        const q = std.mem.print(&buf, "\"{s}\"", .{word}) catch word;
         const l = locate(c.source, q);
         c.diag.print("{s}:{d}:{d}: error: " ++ fmt ++ "\n", .{ c.name, l.line, l.col } ++ args);
         c.ok = false;
@@ -221,9 +221,8 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
     const parsed = std.zon.parse.fromSlice(File, .{ .gpa = gpa, .arena = a, .source = source, .diagnostics = &zd }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseZon => {
-            var w = std.Io.Writer.fixed(diag.buf[diag.len..]);
-            w.print("{f}\n", .{zd.fmt(name)}) catch {};
-            diag.len += w.end;
+            const room = diag.buf[diag.len..];
+            diag.len += (std.mem.print(room, "{f}\n", .{zd.fmt(name)}) catch room).len;
             return error.InvalidMaterial;
         },
     };
@@ -394,8 +393,8 @@ fn expectError(src: [:0]const u8, needle: []const u8) !void {
         var mm = m.*;
         mm.deinit();
         return error.TestExpectedError;
-    } else |_| {}
-    testing.expect(std.mem.indexOf(u8, d.message(), needle) != null) catch |e| {
+    } else |err| log.debug("expected error: {s}", .{@errorName(err)});
+    testing.expect(std.mem.find(u8, d.message(), needle) != null) catch |e| {
         log.err("message was:\n{s}", .{d.message()});
         return e;
     };
@@ -447,7 +446,7 @@ test "material: set changes the value and the effect default" {
     try testing.expectEqual(@as(f32, 0.25), m.get("grain").?[0]);
     const out = try m.text(tgpa);
     defer tgpa.free(out);
-    try testing.expect(std.mem.indexOf(u8, out, ".{ .name = \"grain\", .value = .{0.25} }") != null);
+    try testing.expect(std.mem.find(u8, out, ".{ .name = \"grain\", .value = .{0.25} }") != null);
 }
 
 test "material: errors say file, line and column" {

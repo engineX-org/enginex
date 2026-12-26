@@ -6,8 +6,8 @@
 //!     w.begin();                                          // once per frame, before the first widget
 //!     if (w.floatField("speed", .{}, "speed", clip.speed, 80, "%.3f")) |v| try edit.setSpeed(v);
 //!     const at = w.rect("speed");                         // x, y, w, h in ImGui points, or null
-const std = @import("std");
 const ig = @import("ig.zig");
+const std = @import("std");
 const c = ig.c;
 
 const Mark = struct { key: [40]u8 = undefined, len: u8 = 0, rect: [4]f32 = @splat(0) };
@@ -36,7 +36,7 @@ pub const State = struct {
     pub fn markRect(s: *State, r: [4]f32, comptime fmt: []const u8, args: anytype) void {
         if (s.mark_n == s.marks.len) return;
         const mk = &s.marks[s.mark_n];
-        const key = std.fmt.bufPrint(&mk.key, fmt, args) catch return;
+        const key = std.mem.print(&mk.key, fmt, args) catch return;
         mk.len = @intCast(key.len);
         mk.rect = r;
         s.mark_n += 1;
@@ -61,6 +61,7 @@ pub const State = struct {
     }
 
     /// A number field. The new value comes back once, when the edit ends and the value changed.
+    // zlinter-disable-next-line max_positional_args - the comptime key and the anytype args cannot move into an options struct
     pub fn floatField(s: *State, comptime key: []const u8, args: anytype, label: [:0]const u8, current: f32, width: f32, format: [:0]const u8) ?f32 {
         const id = c.igGetID(label.ptr);
         var v = if (s.pend.id == id) s.pend.f else current;
@@ -108,6 +109,7 @@ pub const State = struct {
 
     /// A list to pick from. Each option is named `opt:<option>` while the list is open. Returns the
     /// index of the option picked in this frame.
+    // zlinter-disable-next-line max_positional_args - the comptime key and the anytype args cannot move into an options struct
     pub fn combo(s: *State, comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, options: []const []const u8, width: f32) ?usize {
         var pb: [96]u8 = undefined;
         var picked: ?usize = null;
@@ -118,7 +120,8 @@ pub const State = struct {
             for (options, 0..) |o, i| {
                 var ob: [96]u8 = undefined;
                 c.igPushIDInt(@intCast(i));
-                if (c.igSelectableEx(ig.labelf(&ob, "{s}", .{if (o.len == 0) "(none)" else o}).ptr, std.mem.eql(u8, o, current), 0, ig.v2(0, 0))) picked = i;
+                const shown = if (o.len == 0) "(none)" else o;
+                if (c.igSelectableEx(ig.labelf(&ob, "{s}", .{shown}).ptr, std.mem.eql(u8, o, current), 0, ig.v2(0, 0))) picked = i;
                 s.mark("opt:{s}", .{o});
                 c.igPopID();
             }
@@ -127,7 +130,8 @@ pub const State = struct {
         return picked;
     }
 
-    pub fn enumCombo(s: *State, comptime key: []const u8, args: anytype, label: [:0]const u8, comptime E: type, current: E, width: f32) ?E {
+    // zlinter-disable-next-line max_positional_args - the comptime key, the anytype args and the type parameter cannot move into an options struct
+    pub fn enumCombo(s: *State, comptime key: []const u8, args: anytype, label: [:0]const u8, E: type, current: E, width: f32) ?E {
         const vals = comptime std.enums.values(E);
         var names: [vals.len][]const u8 = undefined;
         inline for (vals, 0..) |v, i| names[i] = @tagName(v);

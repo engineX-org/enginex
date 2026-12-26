@@ -19,11 +19,11 @@
 //!   --pass-off=a,b      switch render graph passes off, for timing ablations
 //!   --no-cull           draw every quad and mesh, whether it is in view or not (A/B for culling)
 //!   --tick-hash=<file>  one line of subsystem hashes per tick, to compare two machines
-const std = @import("std");
 const e = @import("enginex");
 const Game = @import("game.zig").Game;
-const scene_load = @import("scene_load.zig");
 const level = @import("level.zig");
+const scene_load = @import("scene_load.zig");
+const std = @import("std");
 
 pub const App = struct {
     game: Game,
@@ -32,10 +32,11 @@ pub const App = struct {
         const check = ctx.flags.scene_check != null;
         const path = ctx.flags.scene_fmt orelse ctx.flags.scene_check orelse return null;
         scene_load.format(path, check) catch |err| {
-            if (err == error.NotCanonical)
-                e.log.err("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path })
-            else
+            if (err == error.NotCanonical) {
+                e.log.err("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path });
+            } else {
                 e.log.err("courier: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+            }
             return 1;
         };
         return 0;

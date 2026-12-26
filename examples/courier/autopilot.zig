@@ -1,17 +1,17 @@
 //! Test drivers that play the game through the player's input fields:
 //! the Chapter I autopilot and the mechanics and jump probes.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const m = e.math;
 const Vec2 = m.Vec2;
 const v2 = m.v2;
 const game_mod = @import("game.zig");
 const Game = game_mod.Game;
+const comps = @import("components.zig");
+const Enemy = @import("enemy.zig").Enemy;
 const level = @import("level.zig");
 const player_mod = @import("player.zig");
-const Enemy = @import("enemy.zig").Enemy;
-const comps = @import("components.zig");
 const alloc = e.fileio.alloc;
 const T = level.T;
 
@@ -65,18 +65,18 @@ pub const Autopilot = struct {
 
     fn logLine(ap: *Autopilot, comptime f: []const u8, args: anytype) void {
         var buf: [512]u8 = undefined;
-        const s = std.fmt.bufPrint(&buf, f, args) catch return;
-        ap.log.appendSlice(alloc, s) catch {};
-        ap.log.append(alloc, '\n') catch {};
+        const s = std.mem.print(&buf, f, args) catch return;
+        ap.log.appendSlice(alloc, s) catch @panic("oom");
+        ap.log.append(alloc, '\n') catch @panic("oom");
     }
 
     fn stepName(ap: *const Autopilot, buf: []u8) []const u8 {
         const s = STEPS[@min(ap.i, STEPS.len - 1)];
         return switch (s) {
-            .wait => |w| std.fmt.bufPrint(buf, "[wait, {d}]", .{w}) catch "?",
-            .shot => |n| std.fmt.bufPrint(buf, "[shot, {s}]", .{n}) catch "?",
-            .go => |x| std.fmt.bufPrint(buf, "[go, {d}]", .{x}) catch "?",
-            else => std.fmt.bufPrint(buf, "[{s}]", .{@tagName(s)}) catch "?",
+            .wait => |w| std.mem.print(buf, "[wait, {d}]", .{w}) catch "?",
+            .shot => |n| std.mem.print(buf, "[shot, {s}]", .{n}) catch "?",
+            .go => |x| std.mem.print(buf, "[go, {d}]", .{x}) catch "?",
+            else => std.mem.print(buf, "[{s}]", .{@tagName(s)}) catch "?",
         };
     }
 
@@ -91,7 +91,7 @@ pub const Autopilot = struct {
         if (ap.opts.shots_dir != null and ap.shot_t >= 3.0) {
             ap.shot_t = 0;
             var nb: [32]u8 = undefined;
-            requestShot(std.fmt.bufPrint(&nb, "auto_{d:0>4}", .{@as(u32, @intFromFloat(ap.total * 10))}) catch "auto");
+            requestShot(std.mem.print(&nb, "auto_{d:0>4}", .{@as(u32, @intFromFloat(ap.total * 10))}) catch "auto");
         }
         var sb: [64]u8 = undefined;
         if (ap.ticks % 600 == 0) {
@@ -103,7 +103,7 @@ pub const Autopilot = struct {
         if (ap.total > 600.0) return ap.fail(g, "timeout");
         if (ap.step_t > 90.0) {
             var fb: [96]u8 = undefined;
-            return ap.fail(g, std.fmt.bufPrint(&fb, "stuck on step {s}", .{ap.stepName(&sb)}) catch "stuck");
+            return ap.fail(g, std.mem.print(&fb, "stuck on step {s}", .{ap.stepName(&sb)}) catch "stuck");
         }
         clear(p);
         if (g.deaths != ap.seen_deaths and !p.dead and g.screen().fade_a < 0.05) {
@@ -127,7 +127,8 @@ pub const Autopilot = struct {
             },
             .talk => {
                 if (g.state == .dialog) {
-                    if (@mod(@as(i64, @intFromFloat(ap.step_t * 60)), @as(i64, if (!ap.opts.sloppy) 40 else 70)) == 0) g.dialogAdvance();
+                    const period: i64 = if (!ap.opts.sloppy) 40 else 70;
+                    if (@mod(@as(i64, @intFromFloat(ap.step_t * 60)), @as(i64, period)) == 0) g.dialogAdvance();
                 } else if (ap.step_t > 0.5) ap.next(p);
             },
             .mark => ap.next(p),
@@ -188,7 +189,8 @@ pub const Autopilot = struct {
             // Face the enemy and strike; a sloppy player strikes late.
             p.in_axis = if (@abs(edx) > 70.0) m.sign(edx) else 0;
             p.facing = if (edx > 0) 1 else -1;
-            if (@mod(@as(i64, @intFromFloat(ap.step_t * 60)), @as(i64, if (!ap.opts.sloppy) 12 else 22)) == 0) p.in_attack = true;
+            const period: i64 = if (!ap.opts.sloppy) 12 else 22;
+            if (@mod(@as(i64, @intFromFloat(ap.step_t * 60)), @as(i64, period)) == 0) p.in_attack = true;
             if (hr.k.cs.on_wall and hr.onFloor()) {
                 p.in_jump_pressed = true;
                 p.in_jump_held = true;
@@ -403,7 +405,7 @@ pub const Autopilot = struct {
         ap.logLine("done code={d} time={d:.1} deaths={d} hp={d}", .{ code, ap.total, g.deaths, g.hero().h.hp });
         if (ap.opts.log_path) |lp| {
             var pb: [512]u8 = undefined;
-            const path = std.fmt.bufPrintSentinel(&pb, "{s}", .{lp}, 0) catch "";
+            const path = std.mem.printSentinel(&pb, "{s}", .{lp}, 0) catch "";
             _ = e.fileio.writeFile(path, ap.log.items);
         }
         // Print the tail of the log.
@@ -425,7 +427,7 @@ pub var shots_dir: ?[]const u8 = null;
 fn requestShot(name: []const u8) void {
     const dir = shots_dir orelse return;
     var buf: [600]u8 = undefined;
-    const path = std.fmt.bufPrint(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
+    const path = std.mem.print(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
     e.gfx.requestScreenshot(path);
 }
 
@@ -469,7 +471,7 @@ pub const MechProbe = struct {
                 p.in_axis = -1;
                 if (@mod(t, 24) == 0) p.in_attack = true;
                 if (g.breakablesLeft() == 0) {
-                    pr.check(t > 80, std.fmt.bufPrint(&mb, "cracked wall needs several strikes (broke at tick {d})", .{t}) catch "");
+                    pr.check(t > 80, std.mem.print(&mb, "cracked wall needs several strikes (broke at tick {d})", .{t}) catch "");
                     pr.step = 1;
                 } else if (t > 400) {
                     pr.check(false, "cracked wall breaks under strikes");
@@ -502,7 +504,7 @@ pub const MechProbe = struct {
             3 => {
                 p.in_heal = true;
                 if (p.hp == 4) {
-                    pr.check(t - pr.mark >= 45 and t - pr.mark <= 60, std.fmt.bufPrint(&mb, "holding heal restores one mask in ~0.85 s ({d} ticks)", .{t - pr.mark}) catch "");
+                    pr.check(t - pr.mark >= 45 and t - pr.mark <= 60, std.mem.print(&mb, "holding heal restores one mask in ~0.85 s ({d} ticks)", .{t - pr.mark}) catch "");
                     pr.check(@abs(p.ember - (1.0 - player_mod.HEAL_COST)) < 0.01, "heal spends one third of the ember");
                     pr.step = 4;
                     pr.mark = t;

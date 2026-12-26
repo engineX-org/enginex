@@ -10,8 +10,8 @@
 //!
 //! Keys: D toggles the debug drawing (radius, neighbour range, preferred and safe velocity), R
 //! restarts, Esc quits.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const ecs = e.ecs;
 const gfx = e.gfx;

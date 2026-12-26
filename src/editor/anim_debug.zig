@@ -9,12 +9,13 @@
 //! Scene view: a 3D scene shows no animation in edit mode.
 //!
 //! This is a debugger, not a graph editor: it does not change the graph asset.
-const std = @import("std");
 const app = @import("../app.zig");
 const ecs = @import("../ecs/ecs.zig");
-const profile = @import("../profile.zig");
 const graph = @import("../anim/graph.zig");
 const ig = @import("ig.zig");
+const log = @import("../log.zig");
+const profile = @import("../profile.zig");
+const std = @import("std");
 const c = ig.c;
 const state = @import("state.zig");
 
@@ -79,7 +80,7 @@ fn machineName(cg: *const Compiled, mi: usize) []const u8 {
 pub fn read(g: *const AnimGraph, cg: *const Compiled) Snapshot {
     var s: Snapshot = .{};
     var w: std.Io.Writer = .fixed(&s.path);
-    g.statePath(cg, &w) catch {};
+    g.statePath(cg, &w) catch |err| log.debug("anim debug: state path cut: {s}", .{@errorName(err)});
     s.path_len = w.buffered().len;
     s.ticks = g.logic.ticks;
     for (0..cg.machines.len) |mi| {
@@ -195,8 +196,8 @@ pub const Preview = struct {
         p.seeks += 1;
         for (p.set[0..cg.params.len], 0..) |v, i| if (v) |x| setParam(&p.sim, cg, i, x);
         const ticks = ticksFor(seconds);
-        if (ticks == 0) graph.step(&p.sim, cg, binding, 0);
-        for (0..ticks) |_| graph.step(&p.sim, cg, binding, tick_seconds);
+        if (ticks == 0) p.sim.step(cg, binding, 0);
+        for (0..ticks) |_| p.sim.step(cg, binding, tick_seconds);
     }
 };
 
@@ -310,18 +311,19 @@ pub fn draw(ed: *Editor) void {
     const live = doc.mode != .edit;
 
     var shown_g: *const AnimGraph = g;
-    var cg: *const Compiled = undefined;
-    if (live) {
+    const cg: *const Compiled = if (live) running: {
         if (preview.key != null) preview = .{};
         if (missingPart(w, ent)) |msg| return ig.textColoredf(dim, "{s}", .{msg});
-        cg = g.rt.compiled orelse return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
-        if (!std.mem.eql(u8, cg.path, g.asset)) return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
-    } else {
+        const compiled = g.rt.compiled orelse return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
+        if (!std.mem.eql(u8, compiled.path, g.asset)) return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
+        break :running compiled;
+    } else stopped: {
         switch (lookupOf(ed, ent)) {
             .binding => |b| {
-                cg = g.rt.compiled.?;
-                const key: Key = .{ .sid = sid, .entity = ent.toBits(), .reloads = doc.reloads, .tab = doc.active_tab, .compiled = cg };
+                const compiled = g.rt.compiled.?;
+                const key: Key = .{ .sid = sid, .entity = ent.toBits(), .reloads = doc.reloads, .tab = doc.active_tab, .compiled = compiled };
                 shown_g = preview.show(key, g, b);
+                break :stopped compiled;
             },
             else => |l| {
                 preview = .{};
@@ -334,7 +336,7 @@ pub fn draw(ed: *Editor) void {
                 return;
             },
         }
-    }
+    };
     problem_len = 0;
     const snap = read(shown_g, cg);
     draw_no +%= 1;

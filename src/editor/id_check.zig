@@ -8,16 +8,16 @@
 //!
 //! Each component is drawn from its default value, again for every variant of every union and with
 //! every optional both set and null, so the payload widgets of a union are drawn too.
-const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
 const ig = @import("ig.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 const c = ig.c;
+const doc_mod = @import("doc.zig");
 const fields = @import("fields.zig");
 const host_mod = @import("host.zig");
-const doc_mod = @import("doc.zig");
-const state = @import("state.zig");
 const inspector = @import("inspector.zig");
+const state = @import("state.zig");
 
 const Allocator = std.mem.Allocator;
 const Field = scene.Field;
@@ -136,7 +136,7 @@ fn maxVariants(f: *const Field) usize {
             n = f.names.len;
             for (f.fields) |*pf| n = @max(n, maxVariants(pf));
         },
-        else => {},
+        .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .void => {},
     }
     return n;
 }
@@ -160,6 +160,6 @@ fn vary(f: *const Field, bytes: []u8, round: usize) void {
             fields.setUnionIndex(f, bytes, i);
             vary(&f.fields[i], fields.unionPayload(f, bytes), round);
         },
-        else => {},
+        .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .slice, .void => {},
     }
 }

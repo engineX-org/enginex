@@ -1,5 +1,5 @@
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const game = @import("game.zig");
 
@@ -41,7 +41,7 @@ pub fn bake(gpa: std.mem.Allocator, file: ?[]const u8) u8 {
     };
     defer gpa.free(baked.blob);
     var buf: [512]u8 = undefined;
-    const path = if (file) |f| std.fmt.bufPrintSentinel(&buf, "{s}", .{f}, 0) catch return 1 else e.fileio.assetPath(&buf, asset);
+    const path = if (file) |f| std.mem.printSentinel(&buf, "{s}", .{f}, 0) catch return 1 else e.fileio.assetPath(&buf, asset);
     nav3d.save(path, baked.blob) catch |err| {
         log.err("hero3d: cannot write {s}: {s}\n", .{ path, @errorName(err) });
         return 1;

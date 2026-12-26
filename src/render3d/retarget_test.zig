@@ -1,27 +1,27 @@
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const tr = @import("../transform.zig");
-const gfx = @import("../gfx.zig");
-const fileio = @import("../fileio.zig");
-const m3 = @import("../math3d.zig");
-const p3 = @import("../physics3d/physics3d.zig");
-const comps = @import("components.zig");
-const camera3d = @import("../camera3d.zig");
-const render = @import("render.zig");
-const assets = @import("assets.zig");
 const anim = @import("anim.zig");
 const anim_lod = @import("anim_lod.zig");
+const assets = @import("assets.zig");
 const attach = @import("attach.zig");
-const ik = @import("ik.zig");
+const camera3d = @import("../camera3d.zig");
 const clip_library = @import("clip_library.zig");
-const glue = @import("retarget.zig");
-const model_mod = @import("model.zig");
-const pose_mod = @import("../anim/pose.zig");
 const clip_mod = @import("../anim/clip.zig");
+const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const glue = @import("retarget.zig");
 const hum = @import("../anim/humanoid.zig");
+const ik = @import("ik.zig");
+const log = @import("../log.zig");
+const m3 = @import("../math3d.zig");
+const model_mod = @import("model.zig");
+const p3 = @import("../physics3d/physics3d.zig");
+const pose_mod = @import("../anim/pose.zig");
+const render = @import("render.zig");
 const rt = @import("../anim/retarget.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const Model = model_mod.Model;
@@ -160,7 +160,7 @@ test "retarget: the name guess maps every humanoid role each rig has, with the l
     try std.testing.expectEqual(hum.Scheme.makehuman, b.view.guessed.scheme);
     const face = [_]Role{ .jaw, .eye_l, .eye_r };
     for (Role.all) |r| {
-        const is_face = std.mem.indexOfScalar(Role, &face, r) != null;
+        const is_face = std.mem.findScalar(Role, &face, r) != null;
         try std.testing.expectEqual(!is_face, a.map().joint(r) != null);
         try std.testing.expectEqual(r != .root, b.map().joint(r) != null);
     }
@@ -279,7 +279,7 @@ test "retarget: a bone map file round trips, an explicit entry wins over the gue
     try std.testing.expectEqualSlices(Role, file.keep_translation, again.keep_translation);
 
     try std.testing.expectError(error.InvalidBoneMap, hum.parse(arena.allocator(), "bad.bonemap", ".{ .map = .{ .{ .role = .not_a_role, .joint = \"x\" } } }", &diag, &n));
-    try std.testing.expect(std.mem.indexOf(u8, diag[0..n], "bad.bonemap") != null);
+    try std.testing.expect(std.mem.find(u8, diag[0..n], "bad.bonemap") != null);
 
     const off: hum.File = .{ .guess = false, .map = &.{.{ .role = .hips, .joint = "pelvis" }} };
     const only = hum.resolve(names, parents, off);
@@ -297,24 +297,24 @@ const Errors = struct {
     elbow_gap: f32 = 9,
 };
 
-fn measure(w: *ecs.World, ea: Entity, a: *const Rigged, eb: Entity, b: *const Rigged, err: *Errors) void {
+fn measure(o: struct { w: *ecs.World, ea: Entity, a: *const Rigged, eb: Entity, b: *const Rigged, err: *Errors }) void {
     const eff = [_]Role{ .hand_l, .hand_r, .foot_l, .foot_r, .head };
     const tops = [_]Role{ .upper_arm_l, .upper_arm_r, .upper_leg_l, .upper_leg_r };
-    const ha = a.height();
-    const hb = b.height();
+    const ha = o.a.height();
+    const hb = o.b.height();
     for (eff, 0..) |r, k| {
-        const qa = jointPos(w, ea, a.joint(r)).sub(a.pos(.hips)).scale(1 / ha);
-        const qb = jointPos(w, eb, b.joint(r)).sub(b.pos(.hips)).scale(1 / hb);
-        err.body[k] = @max(err.body[k], qa.sub(qb).length());
+        const qa = jointPos(o.w, o.ea, o.a.joint(r)).sub(o.a.pos(.hips)).scale(1 / ha);
+        const qb = jointPos(o.w, o.eb, o.b.joint(r)).sub(o.b.pos(.hips)).scale(1 / hb);
+        o.err.body[k] = @max(o.err.body[k], qa.sub(qb).length());
         if (k < 4) {
-            const ra = jointPos(w, ea, a.joint(r)).sub(jointPos(w, ea, a.joint(tops[k]))).scale(1 / a.limb(tops[k], r));
-            const rb = jointPos(w, eb, b.joint(r)).sub(jointPos(w, eb, b.joint(tops[k]))).scale(1 / b.limb(tops[k], r));
-            err.limb[k] = @max(err.limb[k], ra.sub(rb).length());
+            const ra = jointPos(o.w, o.ea, o.a.joint(r)).sub(jointPos(o.w, o.ea, o.a.joint(tops[k]))).scale(1 / o.a.limb(tops[k], r));
+            const rb = jointPos(o.w, o.eb, o.b.joint(r)).sub(jointPos(o.w, o.eb, o.b.joint(tops[k]))).scale(1 / o.b.limb(tops[k], r));
+            o.err.limb[k] = @max(o.err.limb[k], ra.sub(rb).length());
         }
     }
-    const hips = jointPos(w, eb, b.joint(.hips));
-    err.arm_gap = @min(err.arm_gap, @abs(jointPos(w, eb, b.joint(.hand_l)).x - hips.x) / hb);
-    err.elbow_gap = @min(err.elbow_gap, @abs(jointPos(w, eb, b.joint(.lower_arm_l)).x - hips.x) / hb);
+    const hips = jointPos(o.w, o.eb, o.b.joint(.hips));
+    o.err.arm_gap = @min(o.err.arm_gap, @abs(jointPos(o.w, o.eb, o.b.joint(.hand_l)).x - hips.x) / hb);
+    o.err.elbow_gap = @min(o.err.elbow_gap, @abs(jointPos(o.w, o.eb, o.b.joint(.lower_arm_l)).x - hips.x) / hb);
 }
 
 test "retarget: a walk and clips with large arm motion play on the MakeHuman rig with the limbs where the UE rig puts them" {
@@ -335,7 +335,7 @@ test "retarget: a walk and clips with large arm motion play on the MakeHuman rig
         for (0..120) |_| {
             w.update(dt);
             try std.testing.expectEqualStrings(clip, w.get(anim.Animator3D, eb).?.currentName(modelOf(&w, eb)));
-            measure(&w, ea, a, eb, b, &err);
+            measure(.{ .w = &w, .ea = ea, .a = a, .eb = eb, .b = b, .err = &err });
         }
         for (err.limb) |e| try std.testing.expect(e <= limb_bound);
         for (err.body[0..2]) |e| try std.testing.expect(e <= hand_bound);
@@ -364,7 +364,7 @@ test "retarget: the arms of the A-pose rig stay out of the body when the clip co
     var source_gap: f32 = 9;
     for (0..120) |_| {
         w.update(dt);
-        measure(&w, ea, a, eb, b, &err);
+        measure(.{ .w = &w, .ea = ea, .a = a, .eb = eb, .b = b, .err = &err });
         source_gap = @min(source_gap, @abs(jointPos(&w, ea, a.joint(.hand_l)).x - jointPos(&w, ea, a.joint(.hips)).x) / a.height());
     }
     try std.testing.expect(err.arm_gap > 0.16);
@@ -427,8 +427,8 @@ test "retarget: a clip retargeted from the UE rig to the MakeHuman rig and back 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const there = try rt.plan(a, &src.rig, src.map, &b.rig, b.map(), .{});
-    const back = try rt.plan(a, &b.rig, b.map(), &src.rig, src.map, .{});
+    const there = try rt.plan(.{ .a = a, .src = &src.rig, .src_map = src.map, .tgt = &b.rig, .tgt_map = b.map() });
+    const back = try rt.plan(.{ .a = a, .src = &b.rig, .src_map = b.map(), .tgt = &src.rig, .tgt_map = src.map });
     try std.testing.expect(@abs(there.ratio * back.ratio - 1) < 1e-9);
     var w1: [pose_mod.max_joints]Rows = undefined;
     var w2: [pose_mod.max_joints]Rows = undefined;
@@ -497,18 +497,18 @@ test "retarget: the hips travel in proportion to the leg length of the target" {
     try std.testing.expect(own > 0.2);
     for ([_]f32{ 0.5, 1.5, 2.0 }) |k| {
         const big = try scaledRig(a, &src.rig, k);
-        const p = try rt.plan(a, &src.rig, src.map, &big, src.map, .{});
+        const p = try rt.plan(.{ .a = a, .src = &src.rig, .src_map = src.map, .tgt = &big, .tgt_map = src.map });
         try std.testing.expectApproxEqAbs(k, @as(f32, @floatCast(p.ratio)), 1e-4);
         const baked = try p.bake(a, &cl.baked, cl.duration);
         const moved = hipsPath(&big, src.map, &baked, cl.duration);
         try std.testing.expectApproxEqRel(own * k, moved, 0.02);
     }
-    const p = try rt.plan(a, &src.rig, src.map, &b.rig, b.map(), .{});
+    const p = try rt.plan(.{ .a = a, .src = &src.rig, .src_map = src.map, .tgt = &b.rig, .tgt_map = b.map() });
     const baked = try p.bake(a, &cl.baked, cl.duration);
     const moved = hipsPath(&b.rig, b.map(), &baked, cl.duration);
     try std.testing.expect(p.ratio < 1 and p.ratio > 0.9);
     try std.testing.expectApproxEqRel(own * @as(f32, @floatCast(p.ratio)), moved, 0.05);
-    const forced = try rt.plan(a, &src.rig, src.map, &b.rig, b.map(), .{ .ratio = 2 });
+    const forced = try rt.plan(.{ .a = a, .src = &src.rig, .src_map = src.map, .tgt = &b.rig, .tgt_map = b.map(), .ratio = 2 });
     const doubled = try forced.bake(a, &cl.baked, cl.duration);
     try std.testing.expectApproxEqRel(own * 2, hipsPath(&b.rig, b.map(), &doubled, cl.duration), 0.05);
 }
@@ -526,8 +526,8 @@ test "retarget: a map that swaps left and right puts the hands on the other side
     const cl = clipNamed(&src.md, "Punch_Jab");
     var wa: [pose_mod.max_joints]Rows = undefined;
     var wb: [pose_mod.max_joints]Rows = undefined;
-    const good = try rt.plan(a, &src.rig, src.map, &b.rig, b.map(), .{});
-    const swapped = try rt.plan(a, &src.rig, src.map, &b.rig, b.map().mirrored(), .{});
+    const good = try rt.plan(.{ .a = a, .src = &src.rig, .src_map = src.map, .tgt = &b.rig, .tgt_map = b.map() });
+    const swapped = try rt.plan(.{ .a = a, .src = &src.rig, .src_map = src.map, .tgt = &b.rig, .tgt_map = b.map().mirrored() });
     const clips = [_]clip_mod.Clip{ try good.bake(a, &cl.baked, cl.duration), try swapped.bake(a, &cl.baked, cl.duration) };
     var err: [2]f32 = .{ 0, 0 };
     const sh = src.map.joint(.hand_l).?;
@@ -612,8 +612,8 @@ const Temp = struct {
     fn copy(name: []const u8) !void {
         var src_buf: [512]u8 = undefined;
         var dst_buf: [512]u8 = undefined;
-        const from = try std.fmt.bufPrintSentinel(&src_buf, "examples/anim3d/assets/{s}", .{name}, 0);
-        const to = try std.fmt.bufPrintSentinel(&dst_buf, dir ++ "/{s}", .{name}, 0);
+        const from = try std.mem.printSentinel(&src_buf, "examples/anim3d/assets/{s}", .{name}, 0);
+        const to = try std.mem.printSentinel(&dst_buf, dir ++ "/{s}", .{name}, 0);
         const data = fileio.readFile(from) orelse return error.SkipZigTest;
         defer fileio.alloc.free(data);
         fileio.makeParentDirs(to);
@@ -622,7 +622,7 @@ const Temp = struct {
 
     fn put(name: []const u8, text: []const u8) !void {
         var buf: [512]u8 = undefined;
-        const to = try std.fmt.bufPrintSentinel(&buf, dir ++ "/{s}", .{name}, 0);
+        const to = try std.mem.printSentinel(&buf, dir ++ "/{s}", .{name}, 0);
         try std.testing.expect(fileio.writeFile(to, text));
     }
 };
@@ -645,8 +645,8 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
     anim.Animator3D.sceneNotes(w.get(anim.Animator3D, e).?, &w, e, &notes);
     try std.testing.expect(notes.len >= 2);
     try std.testing.expect(notes.all()[0].ok);
-    try std.testing.expect(std.mem.indexOf(u8, notes.all()[0].message(), "retargeted from ue to makehuman") != null);
-    try std.testing.expect(std.mem.indexOf(u8, notes.all()[1].message(), "jaw") != null);
+    try std.testing.expect(std.mem.find(u8, notes.all()[0].message(), "retargeted from ue to makehuman") != null);
+    try std.testing.expect(std.mem.find(u8, notes.all()[1].message(), "jaw") != null);
     for (notes.all()) |n| try std.testing.expect(n.ok);
     const before = clip_library.stats.retargets;
     const walk_before = try std.testing.allocator.dupe(u8, paletteBytes(&w, e));
@@ -672,8 +672,8 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
     var saw_side = false;
     for (notes.all()) |n| {
         if (n.ok) continue;
-        if (std.mem.indexOf(u8, n.message(), "unknown_joint 'wrist.Q' for hand_l") != null) saw_unknown = true;
-        if (std.mem.indexOf(u8, n.message(), "wrong_side 'upperarm01.L' for upper_arm_r") != null) saw_side = true;
+        if (std.mem.find(u8, n.message(), "unknown_joint 'wrist.Q' for hand_l") != null) saw_unknown = true;
+        if (std.mem.find(u8, n.message(), "wrong_side 'upperarm01.L' for upper_arm_r") != null) saw_side = true;
     }
     try std.testing.expect(saw_unknown and saw_side);
     try std.testing.expect(!std.mem.eql(u8, walk_before, paletteBytes(&w, e)));

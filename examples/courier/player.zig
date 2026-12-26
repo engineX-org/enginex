@@ -1,8 +1,8 @@
 //! Courier Seven. Snappy hold-to-rise jump; instant run and turn; directional strikes with a
 //! down-strike pogo; scarf hook swing. Inputs come through in_* fields so
 //! the autopilot drives the same code a player does.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
 const controls = @import("controls.zig");
@@ -13,8 +13,8 @@ const v2 = m.v2;
 const ecs = e.ecs;
 const game_mod = @import("game.zig");
 const Game = game_mod.Game;
-const Scarf = @import("scarf.zig").Scarf;
 const comps = @import("components.zig");
+const Scarf = @import("scarf.zig").Scarf;
 const Kin = comps.Kin;
 const Transform2D = comps.Transform2D;
 const Body2D = comps.Body2D;
@@ -585,7 +585,7 @@ fn drawSlash(p: *const Hero, cv: *gfx.Canvas, at: Vec2) void {
     if (@abs(a1 - a0) < 0.01) return;
     const fill = Color.rgba(1.0, 0.97, 0.92, 0.7 * fade);
     for (0..n) |i| {
-        cv.quad(null, false, .{ outer[i], outer[i + 1], inner[i + 1], inner[i] }, .{ .{}, .{}, .{}, .{} }, .{ fill, fill, fill, fill });
+        cv.quad(.{ .tex = null, .repeat = false, .p = .{ outer[i], outer[i + 1], inner[i + 1], inner[i] }, .uv = .{ .{}, .{}, .{}, .{} }, .col = .{ fill, fill, fill, fill } });
     }
     cv.polyline(&outer, Color.rgba(1.6, 1.5, 1.35, 0.95 * fade), 3.0);
 }
@@ -662,7 +662,7 @@ pub fn scarfStep(q: ecs.Query(.{ *Scarf, Hero, comps.GlobalTransform2D, Body2D }
     while (it.next()) |ch| {
         for (ch.slice(Scarf), ch.slice(Hero), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D)) |*sc, h, t, b| {
             if (h.dead) continue;
-            sc.step(dt, t.pos.add(v2(-h.facing * 7, -47)), b.velocity, h.facing, t.pos);
+            sc.step(.{ .delta = dt, .at = t.pos.add(v2(-h.facing * 7, -47)), .vel = b.velocity, .face = h.facing, .body = t.pos });
         }
     }
 }

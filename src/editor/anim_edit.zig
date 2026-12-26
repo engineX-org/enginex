@@ -7,11 +7,11 @@
 //!     try e.setEntry(root_machine, idle);
 //!
 //! Nodes are named by their id in the file, transitions by their machine's id and their index in it.
-const std = @import("std");
-const graph_text = @import("../anim/graph_text.zig");
-const graph = @import("../anim/graph.zig");
-const fileio = @import("../fileio.zig");
 const doc_mod = @import("doc.zig");
+const fileio = @import("../fileio.zig");
+const graph = @import("../anim/graph.zig");
+const graph_text = @import("../anim/graph_text.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Doc = doc_mod.Doc;
@@ -35,21 +35,21 @@ fn dupeStr(a: Allocator, s: []const u8) Error![]const u8 {
     return a.dupe(u8, s) catch error.OutOfMemory;
 }
 
-fn appended(a: Allocator, comptime T: type, s: []const T, v: T) Error![]T {
+fn appended(a: Allocator, T: type, s: []const T, v: T) Error![]T {
     const out = a.alloc(T, s.len + 1) catch return error.OutOfMemory;
     @memcpy(out[0..s.len], s);
     out[s.len] = v;
     return out;
 }
 
-fn without(a: Allocator, comptime T: type, s: []const T, index: usize) Error![]T {
+fn without(a: Allocator, T: type, s: []const T, index: usize) Error![]T {
     const out = a.alloc(T, s.len - 1) catch return error.OutOfMemory;
     @memcpy(out[0..index], s[0..index]);
     @memcpy(out[index..], s[index + 1 ..]);
     return out;
 }
 
-fn copied(a: Allocator, comptime T: type, s: []const T) Error![]T {
+fn copied(a: Allocator, T: type, s: []const T) Error![]T {
     return a.dupe(T, s) catch error.OutOfMemory;
 }
 
@@ -108,7 +108,7 @@ pub fn markSubtree(g: *const Graph, id: u32, in: []bool) void {
 
 /// A new, empty graph file in the folder of the game's graphs (`Doc.dataRoot`). `error.NotAllowed` when it exists.
 pub fn create(doc: *Doc, path: []const u8) Error!void {
-    if (!std.mem.endsWith(u8, path, ".animgraph") or std.mem.indexOf(u8, path, "..") != null or path.len < 11) return error.BadPath;
+    if (!std.mem.endsWith(u8, path, ".animgraph") or std.mem.find(u8, path, "..") != null or path.len < 11) return error.BadPath;
     var buf: [1024]u8 = undefined;
     const full = doc.dataPath(&buf, doc.graph_set, path) catch return error.BadPath;
     if (fileio.readFile(full)) |old| {
@@ -143,7 +143,7 @@ const Tx = struct {
     }
 
     fn commit(tx: *Tx, label: []const u8) Error!void {
-        try tx.doc.commitData(tx.doc.graph_set, tx.path, tx.before, false, label);
+        try tx.doc.commitData(.{ .set = tx.doc.graph_set, .path = tx.path, .before = tx.before, .merge = false, .label = label });
         try tx.doc.closeEdit();
         tx.doc.freeBytes(tx.before);
     }
@@ -469,7 +469,7 @@ pub const Edit = struct {
         errdefer tx.abort();
         const n = try tx.node(machine);
         if (n.kind != .machine) return error.NoSuchNode;
-        if (std.mem.indexOfScalar(u32, n.kind.machine.states, state) == null) return error.NoSuchNode;
+        if (std.mem.findScalar(u32, n.kind.machine.states, state) == null) return error.NoSuchNode;
         n.kind.machine.entry = state;
         try tx.commit("Set entry state");
     }
@@ -670,8 +670,8 @@ pub const Edit = struct {
         if (n.kind != .machine) return error.NoSuchNode;
         const mc = &n.kind.machine;
         if (from != null and from.? == to) return error.NotAllowed;
-        if (std.mem.indexOfScalar(u32, mc.states, to) == null) return error.NoSuchNode;
-        if (from != null and std.mem.indexOfScalar(u32, mc.states, from.?) == null) return error.NoSuchNode;
+        if (std.mem.findScalar(u32, mc.states, to) == null) return error.NoSuchNode;
+        if (from != null and std.mem.findScalar(u32, mc.states, from.?) == null) return error.NoSuchNode;
         mc.transitions = try appended(tx.a, graph.Transition, mc.transitions, .{ .from = from orelse 0, .any = from == null, .to = to });
         try tx.commit("Add transition");
         return mc.transitions.len - 1;
@@ -729,7 +729,7 @@ pub const Edit = struct {
         const on = try tx.node(tx.g.output);
         if (on.kind != .output) return error.NoSuchNode;
         const out = &on.kind.output;
-        const at = std.mem.indexOfScalar(u32, out.layers, id) orelse return error.NoSuchNode;
+        const at = std.mem.findScalar(u32, out.layers, id) orelse return error.NoSuchNode;
         if (out.layers.len < 2) return error.NotAllowed;
         out.layers = try without(tx.a, u32, out.layers, at);
         try tx.removeSubtree(id, null);
@@ -753,7 +753,7 @@ pub const Edit = struct {
         const on = try tx.node(tx.g.output);
         if (on.kind != .output) return error.NoSuchNode;
         const ls = try copied(tx.a, u32, on.kind.output.layers);
-        const at = std.mem.indexOfScalar(u32, ls, id) orelse return error.NoSuchNode;
+        const at = std.mem.findScalar(u32, ls, id) orelse return error.NoSuchNode;
         const other = if (up) (if (at == 0) return error.NotAllowed else at - 1) else (if (at + 1 >= ls.len) return error.NotAllowed else at + 1);
         std.mem.swap(u32, &ls[at], &ls[other]);
         on.kind.output.layers = ls;

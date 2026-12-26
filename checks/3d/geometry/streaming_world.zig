@@ -1,5 +1,5 @@
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const render3d = e.render3d;
 const tr = e.transform;
@@ -50,7 +50,7 @@ pub fn populate(world: *e.ecs.World, props: *Props) void {
             var m = md;
             radius[i] = m.bounds.extents().length();
             m.deinit();
-        } else |_| {}
+        } else |err| @panic(@errorName(err));
     }
     const length = spacing * @as(f32, @floatFromInt(stations)) + 160;
     var gz: f32 = 40;

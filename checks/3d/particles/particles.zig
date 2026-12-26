@@ -18,8 +18,8 @@
 //!   moving particle leaves behind it ten frames later (a ghost) is a small share of its own, under TAA and under FSR2, as
 //!   without them. The particles write their own motion into the velocity target for this.
 //! - Repeatable: `--run=repeat` takes the burst again in a second process and it is the same file, byte for byte.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -405,7 +405,8 @@ pub const Check = struct {
                     self.ghost_ja = render3d.render.jitterNdc();
                     gfx.requestScreenshot(ghost_pngs[self.aa][0]);
                 }
-                if (info.steps == @as(u32, if (self.stay) ghost_a_steps + 1 else ghost_b_steps) and self.ghost_n == 1) {
+                const ghost_steps: u32 = if (self.stay) ghost_a_steps + 1 else ghost_b_steps;
+                if (info.steps == @as(u32, ghost_steps) and self.ghost_n == 1) {
                     self.ghost_n = 2;
                     self.ghost_jb = render3d.render.jitterNdc();
                     gfx.requestScreenshot(ghost_pngs[self.aa][1]);
@@ -594,14 +595,14 @@ pub const Check = struct {
             const g = world.get(tr.Transform3D, ent).?;
             const xf = particles.xfOf(m3.Mat4.compose(g.pos, g.rot, g.scale));
             const dt: f32 = self.probe_dt;
-            var st = particles.replay(std.heap.page_allocator, p, particles.saltOf(world, ent), xf, self.cloud_n, dt, &.{}) catch {
+            var st = particles.replay(.{ .a = e.fileio.alloc, .p = p, .salt = particles.saltOf(world, ent), .xf = xf, .steps = self.cloud_n, .dt = dt, .colliders_in = &.{} }) catch {
                 self.fail("cannot run the CPU reference", .{});
                 return 1;
             };
-            defer st.deinit(std.heap.page_allocator);
+            defer st.deinit(e.fileio.uncounted);
             const roi_h = cloud_gpu.h - 40;
-            const mask = std.heap.page_allocator.alloc(bool, cloud_gpu.w * roi_h) catch return 1;
-            defer std.heap.page_allocator.free(mask);
+            const mask = e.fileio.uncounted.alloc(bool, cloud_gpu.w * roi_h) catch return 1;
+            defer e.fileio.uncounted.free(mask);
             @memset(mask, false);
             var n: f64 = 0;
             var x0: f32 = 1e9;
@@ -855,7 +856,7 @@ fn setCollider(world: *ecs.World, on: bool) void {
 }
 
 fn setStage(on: bool) void {
-    _ = gfx.setStage(.particles, on) catch {};
+    _ = gfx.setStage(.particles, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

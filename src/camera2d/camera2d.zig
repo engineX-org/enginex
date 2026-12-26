@@ -45,15 +45,17 @@
 //! 3D later: `Camera3D` would be another component with its own behaviours next to `Camera2D`; the
 //! brain's `View2D` would gain an orientation and field of view, and `Blend`, priority and the tie-break
 //! carry over unchanged.
-const std = @import("std");
-const scene = @import("../scene/scene.zig");
-const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
+const m = @import("../math.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+
+pub const ease = @import("ease.zig");
+
+pub const brain = @import("brain.zig");
 
 const comps = @import("components.zig");
-pub const ease = @import("ease.zig");
-pub const brain = @import("brain.zig");
 const systems = @import("systems.zig");
 
 pub const Ease = ease.Ease;
@@ -87,7 +89,7 @@ fn listOutputs(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick
     const b = req.world.resource(CameraBrain2D) orelse return .unknown;
     for (0..b.output_count) |i| {
         var buf: [8]u8 = undefined;
-        out.put(.{ .name = std.fmt.bufPrint(&buf, "{d}", .{i}) catch continue, .detail = if (i == 0) "main view" else "" });
+        out.put(.{ .name = std.mem.print(&buf, "{d}", .{i}) catch continue, .detail = if (i == 0) "main view" else "" });
     }
     return .listed;
 }

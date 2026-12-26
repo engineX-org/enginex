@@ -1,8 +1,8 @@
-const std = @import("std");
 const app = @import("app.zig");
 const ecs = @import("ecs/ecs.zig");
-const transform = @import("transform.zig");
 const scene = @import("scene/scene.zig");
+const std = @import("std");
+const transform = @import("transform.zig");
 
 const scene_text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 10, 20 } } } } } }";
 

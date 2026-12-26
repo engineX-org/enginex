@@ -12,11 +12,11 @@
 //! captures the mouse to turn it, Esc quits. Gamepad: left stick moves (a half tilt walks, a full one
 //! runs), A jumps, X or Y makes the gesture, right stick turns the camera, RT or B runs.
 //! `--demo` plays a scripted walk, run, jump and gesture instead of reading the controls.
-const std = @import("std");
 const e = @import("enginex");
-const game_mod = @import("game.zig");
 const face_check = @import("face_check.zig");
+const game_mod = @import("game.zig");
 const retarget_check = @import("retarget_check.zig");
+const std = @import("std");
 
 const gfx = e.gfx;
 const text = e.text;
@@ -135,20 +135,20 @@ const App = struct {
 
         cv.rect(m.Rect.r(0, 0, 520, 96 + 26 * @as(f32, @floatFromInt(c.clips.len))), m.Color.rgba(0, 0, 0, 0.4));
         var y: f32 = 8;
-        _ = text.drawLine(cv, big, m.v2(18, y), std.fmt.bufPrint(&buf, "state  {s}", .{game.statePath(&path_buf)}) catch "", null);
+        _ = text.drawLine(cv, big, m.v2(18, y), std.mem.print(&buf, "state  {s}", .{game.statePath(&path_buf)}) catch "", null);
         y += 40;
-        _ = text.drawLine(cv, small, m.v2(18, y), std.fmt.bufPrint(&buf, "speed {d:.2}  target {d:.2}   input {s}  stick ({d:.2}, {d:.2})", .{ wk.speed, wk.target, @tagName(game.device), game.stick.x, game.stick.y }) catch "", null);
+        _ = text.drawLine(cv, small, m.v2(18, y), std.mem.print(&buf, "speed {d:.2}  target {d:.2}   input {s}  stick ({d:.2}, {d:.2})", .{ wk.speed, wk.target, @tagName(game.device), game.stick.x, game.stick.y }) catch "", null);
         y += 30;
         for (c.clips, 0..) |cl, i| {
             const w = g.view.leaf[i];
-            const label = if (cl.speed != 1) std.fmt.bufPrint(&buf, "{s} x{d:.1}", .{ cl.name, cl.speed }) catch cl.name else cl.name;
+            const label = if (cl.speed != 1) std.mem.print(&buf, "{s} x{d:.1}", .{ cl.name, cl.speed }) catch cl.name else cl.name;
             _ = text.drawLine(cv, small, m.v2(18, y), label, null);
             cv.rect(m.Rect.r(190, y + 6, 200, 14), m.Color.rgba(1, 1, 1, 0.12));
             cv.rect(m.Rect.r(190, y + 6, 200 * w, 14), bar_color);
-            _ = text.drawLine(cv, small, m.v2(400, y), std.fmt.bufPrint(&buf, "{d:.2}", .{w}) catch "", null);
+            _ = text.drawLine(cv, small, m.v2(400, y), std.mem.print(&buf, "{d:.2}", .{w}) catch "", null);
             y += 26;
         }
-        _ = text.drawLine(cv, small, m.v2(18, y + 6), std.fmt.bufPrint(&buf, "gestures {d}", .{game.gestures}) catch "", null);
+        _ = text.drawLine(cv, small, m.v2(18, y + 6), std.mem.print(&buf, "gestures {d}", .{game.gestures}) catch "", null);
         _ = text.drawLine(cv, small, m.v2(18, gfx.view_h - 58), "WASD move  Shift run  Space jump  F gesture  Q/E camera  Tab mouse", null);
         _ = text.drawLine(cv, small, m.v2(18, gfx.view_h - 32), "Gamepad: left stick move (half walks, full runs)  RT/B run  A jump  X/Y gesture  right stick camera", null);
     }

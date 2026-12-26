@@ -70,7 +70,7 @@ pub const DiskSource = struct {
         if (s.root.len == 0) return null;
         const fileio = @import("../fileio.zig");
         var buf: [1024]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ s.root, path }, 0) catch return null;
+        const full = std.mem.printSentinel(&buf, "{s}/{s}", .{ s.root, path }, 0) catch return null;
         const data = fileio.readFile(full) orelse return null;
         defer fileio.alloc.free(data);
         return dupeZ(gpa, data) catch null;

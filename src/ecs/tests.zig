@@ -1,8 +1,8 @@
 //! ECS tests, all through the public API. Names start with "ecs:" so `zig build test-ecs` runs just these.
-const std = @import("std");
-const stm = @import("sokol").time;
 const ecs = @import("ecs.zig");
 const ecs_script = @import("script.zig");
+const std = @import("std");
+const stm = @import("sokol").time;
 
 const World = ecs.World;
 const Entity = ecs.Entity;
@@ -380,7 +380,7 @@ const Probe = struct {
         const overlapped = @constCast(&p.overlapped);
         while (!overlapped.load(.seq_cst)) {
             if (p.running.load(.seq_cst) >= 2) overlapped.store(true, .seq_cst);
-            std.Thread.yield() catch {};
+            std.Thread.yield() catch |err| @panic(@errorName(err));
         }
         p.leave();
     }
@@ -797,9 +797,9 @@ test "ecs: system sets run in the declared order whatever order the systems were
         };
         w.runPhase(.update, 0.01);
         const text = w.resource(RunLog).?.text();
-        try std.testing.expect(std.mem.indexOfScalar(u8, text, 'c').? > std.mem.indexOfScalar(u8, text, 'p').?);
-        try std.testing.expect(std.mem.indexOfScalar(u8, text, 'c').? > std.mem.indexOfScalar(u8, text, 'g').?);
-        try std.testing.expect(std.mem.indexOfScalar(u8, text, 'v').? > std.mem.indexOfScalar(u8, text, 'c').?);
+        try std.testing.expect(std.mem.findScalar(u8, text, 'c').? > std.mem.findScalar(u8, text, 'p').?);
+        try std.testing.expect(std.mem.findScalar(u8, text, 'c').? > std.mem.findScalar(u8, text, 'g').?);
+        try std.testing.expect(std.mem.findScalar(u8, text, 'v').? > std.mem.findScalar(u8, text, 'c').?);
     }
 }
 

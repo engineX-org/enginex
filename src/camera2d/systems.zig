@@ -16,12 +16,12 @@
 //!   9. `CameraConfiner2D.limits`: clamp the position into the world limits.
 //!
 //! Then the brain picks the live camera of each output, blends, and stores prev and cur views.
-const std = @import("std");
-const m = @import("../math.zig");
-const ecs = @import("../ecs/ecs.zig");
-const phys = @import("../physics2d/components.zig");
-const comps = @import("components.zig");
 const brain_mod = @import("brain.zig");
+const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const m = @import("../math.zig");
+const phys = @import("../physics2d/components.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 const Entity = ecs.Entity;
@@ -97,14 +97,14 @@ fn run(w: *ecs.World, brain: *CameraBrain2D, dt: f32, snapping: bool, only: ?Ent
             const follow: ?*CameraFollow2D = if (fs.len > 0) &fs[i] else null;
             const shake: ?*CameraShake2D = if (ss.len > 0) &ss[i] else null;
             if (only == null or ents[i].eql(only.?)) {
-                stepCamera(w, out.view_size, cam, &wt, .{
+                stepCamera(.{ .w = w, .view_size = out.view_size, .cam = cam, .tr = &wt, .p = .{
                     .follow = follow,
                     .look = if (ls.len > 0) &ls[i] else null,
                     .dead = if (ds.len > 0) &ds[i] else null,
                     .conf = if (cs.len > 0) &cs[i] else null,
                     .shake = shake,
                     .path = if (ps.len > 0) &ps[i] else null,
-                }, dt, snapping);
+                }, .dt = dt, .snapping = snapping });
             }
             if (pg) |g| tr.* = tf.GlobalTransform2D.of(wt).relativeTo(g) else tr.* = wt;
             const cand: Cand = .{
@@ -129,33 +129,33 @@ const Parts = struct {
     path: ?*CameraPath2D,
 };
 
-fn stepCamera(w: *ecs.World, view_size: Vec2, cam: *const Camera2D, tr: *Transform2D, p: Parts, dt: f32, snapping: bool) void {
-    if (p.shake) |s| {
-        if (!snapping) {
-            s.trauma = @max(s.trauma - dt * s.decay, 0);
-            s.phase.x = m.det.mod(s.phase.x + s.frequency.x * dt, m.TAU);
-            s.phase.y = m.det.mod(s.phase.y + s.frequency.y * dt, m.TAU);
+fn stepCamera(o: struct { w: *ecs.World, view_size: Vec2, cam: *const Camera2D, tr: *Transform2D, p: Parts, dt: f32, snapping: bool }) void {
+    if (o.p.shake) |s| {
+        if (!o.snapping) {
+            s.trauma = @max(s.trauma - o.dt * s.decay, 0);
+            s.phase.x = m.det.mod(s.phase.x + s.frequency.x * o.dt, m.TAU);
+            s.phase.y = m.det.mod(s.phase.y + s.frequency.y * o.dt, m.TAU);
             const sq = s.trauma * s.trauma;
             s.offset = .{ .x = m.det.sin(s.phase.x) * s.amplitude.x * sq, .y = m.det.cos(s.phase.y) * s.amplitude.y * sq };
         }
     }
-    if (p.path) |pa| {
+    if (o.p.path) |pa| {
         if (pa.playing and pa.points.len > 0) {
-            if (!snapping) advancePath(pa, dt);
-            tr.pos = CameraPath2D.pointAt(pa.points, pathProgress(pa));
+            if (!o.snapping) advancePath(pa, o.dt);
+            o.tr.pos = CameraPath2D.pointAt(pa.points, pathProgress(pa));
             return;
         }
     }
 
-    const half = view_size.scale(0.5 / cam.zoom);
-    const target: Entity = if (p.follow) |f| f.target else Entity.null_entity;
+    const half = o.view_size.scale(0.5 / o.cam.zoom);
+    const target: Entity = if (o.p.follow) |f| f.target else Entity.null_entity;
 
     // 3. The region the probe is in.
     var region: ?*const comps.Region = null;
-    if (p.conf) |c| {
+    if (o.p.conf) |c| {
         if (c.regions.len > 0) {
             const probe_e = if (!c.probe.isNull()) c.probe else target;
-            if (targetPos(w, probe_e)) |pp| {
+            if (targetPos(o.w, probe_e)) |pp| {
                 const probe = pp.add(c.probe_offset);
                 for (c.regions) |*r| {
                     if (r.rect.hasPoint(probe)) {
@@ -168,41 +168,41 @@ fn stepCamera(w: *ecs.World, view_size: Vec2, cam: *const Camera2D, tr: *Transfo
     }
 
     // 4 and 5. CameraFollow2D and look-ahead.
-    var want = tr.pos;
-    if (p.follow) |f| {
-        if (targetPos(w, f.target)) |tp| {
+    var want = o.tr.pos;
+    if (o.p.follow) |f| {
+        if (targetPos(o.w, f.target)) |tp| {
             const scale: Vec2 = if (region) |r| r.offset_scale else .one;
             want = tp.add(f.offset.mul(scale));
-            if (p.look) |l| {
-                stepLookAhead(w, l, f.target, tp, if (snapping) 0 else dt, snapping);
+            if (o.p.look) |l| {
+                stepLookAhead(.{ .w = o.w, .l = l, .target = f.target, .tp = tp, .dt = if (o.snapping) 0 else o.dt, .snapping = o.snapping });
                 want.x += l.value;
             }
         }
         // 6. Dead zone.
-        if (p.dead) |d| {
-            if (!snapping) {
-                const delta = want.sub(tr.pos);
-                want = tr.pos.add(.{ .x = outside(delta.x, d.half_size.x), .y = outside(delta.y, d.half_size.y) });
+        if (o.p.dead) |d| {
+            if (!o.snapping) {
+                const delta = want.sub(o.tr.pos);
+                want = o.tr.pos.add(.{ .x = outside(delta.x, d.half_size.x), .y = outside(delta.y, d.half_size.y) });
             }
         }
     }
 
     // 7. Region, on the target (`clamp = .target`) before damping, or on the view after it.
-    const clamp_view = if (p.conf) |c| c.clamp == .view else false;
+    const clamp_view = if (o.p.conf) |c| c.clamp == .view else false;
     if (region) |r| {
         if (!clamp_view) want = clampRegion(r, want, half);
     }
 
     // 8. Damping.
-    const k: f32 = if (snapping) 1.0 else if (p.follow) |f| f.damping.factor(dt) else 1.0;
-    tr.pos = if (k >= 1.0) want else tr.pos.add(want.sub(tr.pos).scale(k));
+    const k: f32 = if (o.snapping) 1.0 else if (o.p.follow) |f| f.damping.factor(o.dt) else 1.0;
+    o.tr.pos = if (k >= 1.0) want else o.tr.pos.add(want.sub(o.tr.pos).scale(k));
     if (region) |r| {
-        if (clamp_view) tr.pos = clampRegion(r, tr.pos, half);
+        if (clamp_view) o.tr.pos = clampRegion(r, o.tr.pos, half);
     }
 
     // 9. World limits.
-    if (p.conf) |c| {
-        if (c.limits) |lim| tr.pos = CameraConfiner2D.clampInto(lim, tr.pos, half);
+    if (o.p.conf) |c| {
+        if (c.limits) |lim| o.tr.pos = CameraConfiner2D.clampInto(lim, o.tr.pos, half);
     }
 }
 
@@ -220,21 +220,21 @@ fn outside(delta: f32, half: f32) f32 {
     return delta - m.sign(delta) * half;
 }
 
-fn stepLookAhead(w: *ecs.World, l: *CameraLookAhead2D, target: Entity, tp: Vec2, dt: f32, snapping: bool) void {
+fn stepLookAhead(o: struct { w: *ecs.World, l: *CameraLookAhead2D, target: Entity, tp: Vec2, dt: f32, snapping: bool }) void {
     var vel: Vec2 = .{};
-    if (w.get(phys.Body2D, target)) |b| {
+    if (o.w.get(phys.Body2D, o.target)) |b| {
         vel = b.velocity;
-    } else if (l.rt.have_last and dt > 0) {
-        vel = tp.sub(l.rt.last_pos).scale(1.0 / dt);
+    } else if (o.l.rt.have_last and o.dt > 0) {
+        vel = o.tp.sub(o.l.rt.last_pos).scale(1.0 / o.dt);
     }
-    if (!snapping) {
-        l.rt.last_pos = tp;
-        l.rt.have_last = true;
+    if (!o.snapping) {
+        o.l.rt.last_pos = o.tp;
+        o.l.rt.have_last = true;
     }
-    if (dt <= 0) return;
-    const dir: f32 = if (w.get(Facing, target)) |f| f.dir else m.sign(vel.x);
-    const goal = if (@abs(vel.x) > l.min_speed) dir * l.distance else l.value;
-    l.value = m.lerp(l.value, goal, 1.0 - m.det.exp(-l.rate * dt));
+    if (o.dt <= 0) return;
+    const dir: f32 = if (o.w.get(Facing, o.target)) |f| f.dir else m.sign(vel.x);
+    const goal = if (@abs(vel.x) > o.l.min_speed) dir * o.l.distance else o.l.value;
+    o.l.value = m.lerp(o.l.value, goal, 1.0 - m.det.exp(-o.l.rate * o.dt));
 }
 
 fn advancePath(pa: *CameraPath2D, dt: f32) void {

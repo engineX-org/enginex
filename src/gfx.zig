@@ -10,32 +10,32 @@
 //!     const world = gfx.layer("world");          // a Canvas, from the graph's layer list
 //!     world.rect(.{ ... }, Color.white);
 //!     try gfx.setUniform("post.vignette", 0.5);  // "<pass name>.<field>"
-const std = @import("std");
 const log = @import("log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 const sapp = sokol.app;
 const sglue = sokol.glue;
-const m = @import("math.zig");
-const fileio = @import("fileio.zig");
-const prof = @import("profiler.zig");
 const build_options = @import("build_options");
 const c = @import("cdeps");
+const fileio = @import("fileio.zig");
+const m = @import("math.zig");
+const prof = @import("profiler.zig");
 const Vec2 = m.Vec2;
 const Color = m.Color;
 const Rect = m.Rect;
 const v2 = m.v2;
 
-const shd_sprite = @import("shd_sprite");
-const shd_light = @import("shd_light");
-const shd_light2d = @import("shd_light2d");
-const lights2d = @import("lights2d.zig");
-const particles2d = @import("particles2d.zig");
 const debug = @import("debug.zig");
 const debug_pass = @import("debug_pass.zig");
-const shd_debugview = @import("shd_debugview");
-const rg = @import("rendergraph/rendergraph.zig");
+const lights2d = @import("lights2d.zig");
+const particles2d = @import("particles2d.zig");
 const profile = @import("profile.zig");
+const rg = @import("rendergraph/rendergraph.zig");
+const shd_debugview = @import("shd_debugview");
+const shd_light = @import("shd_light");
+const shd_light2d = @import("shd_light2d");
+const shd_sprite = @import("shd_sprite");
 const render3d_render = if (profile.has3d) @import("render3d/render.zig") else @import("no3d.zig");
 const fsr2 = if (profile.has3d) @import("render3d/fsr2.zig") else @import("no3d.zig").fsr2;
 const shd_resample = if (profile.has3d) @import("shd_resample") else struct {};
@@ -50,7 +50,9 @@ const shdc = if (editor_build) @import("material/shdc.zig") else struct {
     pub const Dyn = struct { name: []const u8 = "", shader: sg.Shader = .{} };
 };
 const hot = if (editor_build) @import("material/hot.zig") else struct {
+    // zlinter-disable-next-line no_empty_block - without the editor build nothing is watched for hot reload
     pub fn addDir(_: []const u8) void {}
+    // zlinter-disable-next-line no_empty_block - without the editor build nothing is watched for hot reload
     pub fn poll(_: u64) void {}
     pub fn reloadEngineFile(_: []const u8) bool {
         return false;
@@ -387,7 +389,7 @@ pub const Canvas = struct {
         cv.beginMesh(tex, wrap);
         const base: u32 = @intCast(cv.verts.items.len);
         const ix0 = cv.indices.items.len;
-        for (verts) |v| cv.emit(v.pos, v.uv, v.color, 0, 0, 0);
+        for (verts) |v| cv.emit(.{ .p = v.pos, .uv = v.uv, .col = v.color, .mode = 0, .edge = 0, .soft = 0 });
         cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
         for (indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
         const cmd = &cv.cmds.items[cv.cmds.items.len - 1];
@@ -417,7 +419,7 @@ pub const Canvas = struct {
         for (verts) |v| {
             const t = v.turn;
             const mt = Color{ .r = k[0] * t[0] + k[1] * t[2], .g = k[0] * t[1] + k[1] * t[3], .b = k[2] * t[0] + k[3] * t[2], .a = k[2] * t[1] + k[3] * t[3] };
-            cv.emit(v.pos, v.uv, mt, 2, 0, 0);
+            cv.emit(.{ .p = v.pos, .uv = v.uv, .col = mt, .mode = 2, .edge = 0, .soft = 0 });
         }
         cv.modulate = was;
         cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
@@ -428,34 +430,34 @@ pub const Canvas = struct {
         cv.endItem(base, ix0);
     }
 
-    fn push(cv: *Canvas, p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32) void {
-        cv.emit(p, uv, col, mode, edge, soft);
+    fn push(cv: *Canvas, o: struct { p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32 }) void {
+        cv.emit(.{ .p = o.p, .uv = o.uv, .col = o.col, .mode = o.mode, .edge = o.edge, .soft = o.soft });
         cv.cmds.items[cv.cmds.items.len - 1].count += 1;
     }
 
-    fn emit(cv: *Canvas, p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32) void {
-        const w = cv.xf.apply(p);
-        const cc = col.mul(cv.modulate);
+    fn emit(cv: *Canvas, o: struct { p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32 }) void {
+        const w = cv.xf.apply(o.p);
+        const cc = o.col.mul(cv.modulate);
         cv.verts.append(alloc, .{
             .x = w.x,
             .y = w.y,
-            .u = uv.x,
-            .v = uv.y,
+            .u = o.uv.x,
+            .v = o.uv.y,
             .r = cc.r,
             .g = cc.g,
             .b = cc.b,
             .a = cc.a,
-            .mode = mode,
-            .edge = edge,
-            .soft = soft,
+            .mode = o.mode,
+            .edge = o.edge,
+            .soft = o.soft,
             .lit = if (cv.lit and cv.blend == .alpha) (if (cv.light_layers == 0) 1 else 1 + @as(f32, @floatFromInt(cv.light_layers))) else 0,
         }) catch @panic("oom");
     }
 
-    pub fn tri(cv: *Canvas, tex: ?*const Texture, repeat: bool, p: [3]Vec2, uv: [3]Vec2, col: [3]Color) void {
-        cv.begin(tex, if (repeat) .repeat_xy else .clamp);
+    pub fn tri(cv: *Canvas, o: struct { tex: ?*const Texture, repeat: bool, p: [3]Vec2, uv: [3]Vec2, col: [3]Color }) void {
+        cv.begin(o.tex, if (o.repeat) .repeat_xy else .clamp);
         const v0 = cv.verts.items.len;
-        for (0..3) |i| cv.push(p[i], uv[i], col[i], 0, 0, 0);
+        for (0..3) |i| cv.push(.{ .p = o.p[i], .uv = o.uv[i], .col = o.col[i], .mode = 0, .edge = 0, .soft = 0 });
         cv.endItem(v0, 0);
     }
 
@@ -487,15 +489,15 @@ pub const Canvas = struct {
         return out;
     }
 
-    pub fn quad(cv: *Canvas, tex: ?*const Texture, repeat: bool, p: [4]Vec2, uv: [4]Vec2, col: [4]Color) void {
-        cv.quadWrap(tex, if (repeat) .repeat_xy else .clamp, p, uv, col);
+    pub fn quad(cv: *Canvas, o: struct { tex: ?*const Texture, repeat: bool, p: [4]Vec2, uv: [4]Vec2, col: [4]Color }) void {
+        cv.quadWrap(.{ .tex = o.tex, .repeat = if (o.repeat) .repeat_xy else .clamp, .p = o.p, .uv = o.uv, .col = o.col });
     }
 
-    pub fn quadWrap(cv: *Canvas, tex: ?*const Texture, repeat: Wrap, p: [4]Vec2, uv: [4]Vec2, col: [4]Color) void {
-        cv.begin(tex, repeat);
+    pub fn quadWrap(cv: *Canvas, o: struct { tex: ?*const Texture, repeat: Wrap, p: [4]Vec2, uv: [4]Vec2, col: [4]Color }) void {
+        cv.begin(o.tex, o.repeat);
         const v0 = cv.verts.items.len;
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
-        for (idx) |i| cv.push(p[i], uv[i], col[i], 0, 0, 0);
+        for (idx) |i| cv.push(.{ .p = o.p[i], .uv = o.uv[i], .col = o.col[i], .mode = 0, .edge = 0, .soft = 0 });
         cv.endItem(v0, 0);
     }
 
@@ -504,87 +506,87 @@ pub const Canvas = struct {
     /// sprite is drawn mirrored), and the canvas transform turns the normals as it turns the sprite: the
     /// normal goes through the inverse transpose of the transform, so a turned or mirrored sprite is
     /// lit from the right side. The map's x is +x and its y is up the screen.
-    pub fn normalQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, flip_x: bool, flip_y: bool) void {
+    pub fn normalQuad(cv: *Canvas, o: struct { tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, flip_x: bool, flip_y: bool }) void {
         const k = normalTurn(cv.xf);
-        const fx: f32 = if (flip_x) -1 else 1;
-        const fy: f32 = if (flip_y) -1 else 1;
+        const fx: f32 = if (o.flip_x) -1 else 1;
+        const fy: f32 = if (o.flip_y) -1 else 1;
         const turn = Color{ .r = k[0] * fx, .g = k[1] * fy, .b = k[2] * fx, .a = k[3] * fy };
-        cv.begin(tex, wrap);
+        cv.begin(o.tex, o.wrap);
         const v0 = cv.verts.items.len;
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
-        for (idx) |i| cv.push(p[i], uv[i], turn, 2, 0, 0);
+        for (idx) |i| cv.push(.{ .p = o.p[i], .uv = o.uv[i], .col = turn, .mode = 2, .edge = 0, .soft = 0 });
         cv.endItem(v0, 0);
     }
 
     /// A quad of a specular map for the specular pass of the soft lights: the texel's rgb times `colour`
     /// is the highlight colour, `shininess` (1 to 255) the exponent, kept in the alpha of the target.
     /// A texel with alpha below one half is left out. It overwrites what the target holds.
-    pub fn specularQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, shininess: f32) void {
-        const tint = Color{ .r = colour.r, .g = colour.g, .b = colour.b, .a = std.math.clamp(shininess, 1, 255) / 255 };
-        cv.dataQuad(tex, wrap, p, uv, tint, 3, 0);
+    pub fn specularQuad(cv: *Canvas, o: struct { tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, shininess: f32 }) void {
+        const tint = Color{ .r = o.colour.r, .g = o.colour.g, .b = o.colour.b, .a = std.math.clamp(o.shininess, 1, 255) / 255 };
+        cv.dataQuad(.{ .tex = o.tex, .wrap = o.wrap, .p = o.p, .uv = o.uv, .colour = tint, .mode = 3, .coverage = 0 });
     }
 
     /// A quad that overwrites the target with the constant `colour` where the texture's alpha times `coverage`
     /// is at least one half: a sprite without a normal or specular map clears what the sprites below it left.
-    pub fn fillQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, coverage: f32) void {
-        cv.dataQuad(tex, wrap, p, uv, colour, 4, coverage);
+    pub fn fillQuad(cv: *Canvas, o: struct { tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, coverage: f32 }) void {
+        cv.dataQuad(.{ .tex = o.tex, .wrap = o.wrap, .p = o.p, .uv = o.uv, .colour = o.colour, .mode = 4, .coverage = o.coverage });
     }
 
-    fn dataQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, mode: f32, coverage: f32) void {
+    fn dataQuad(cv: *Canvas, o: struct { tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, colour: Color, mode: f32, coverage: f32 }) void {
         const was = cv.blend;
         cv.blend = .replace;
-        cv.begin(tex, wrap);
+        cv.begin(o.tex, o.wrap);
         const v0 = cv.verts.items.len;
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
-        for (idx) |i| cv.push(p[i], uv[i], colour, mode, coverage, 0);
+        for (idx) |i| cv.push(.{ .p = o.p[i], .uv = o.uv[i], .col = o.colour, .mode = o.mode, .edge = o.coverage, .soft = 0 });
         cv.endItem(v0, 0);
         cv.blend = was;
     }
 
     /// `specularQuad` for a triangle mesh: the UVs of `verts` address the specular map; vertex colours are ignored.
-    pub fn specularMesh(cv: *Canvas, tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, shininess: f32) void {
-        const tint = Color{ .r = colour.r, .g = colour.g, .b = colour.b, .a = std.math.clamp(shininess, 1, 255) / 255 };
-        cv.dataMesh(tex, wrap, verts, indices, tint, 3, 0);
+    pub fn specularMesh(cv: *Canvas, o: struct { tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, shininess: f32 }) void {
+        const tint = Color{ .r = o.colour.r, .g = o.colour.g, .b = o.colour.b, .a = std.math.clamp(o.shininess, 1, 255) / 255 };
+        cv.dataMesh(.{ .tex = o.tex, .wrap = o.wrap, .verts = o.verts, .indices = o.indices, .colour = tint, .mode = 3, .coverage = 0 });
     }
 
     /// `fillQuad` for a triangle mesh.
-    pub fn fillMesh(cv: *Canvas, tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, coverage: f32) void {
-        cv.dataMesh(tex, wrap, verts, indices, colour, 4, coverage);
+    pub fn fillMesh(cv: *Canvas, o: struct { tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, coverage: f32 }) void {
+        cv.dataMesh(.{ .tex = o.tex, .wrap = o.wrap, .verts = o.verts, .indices = o.indices, .colour = o.colour, .mode = 4, .coverage = o.coverage });
     }
 
-    fn dataMesh(cv: *Canvas, tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, mode: f32, coverage: f32) void {
-        const n = indices.len / 3 * 3;
-        if (n == 0 or verts.len == 0) return;
-        for (indices[0..n]) |i| if (i >= verts.len) return;
+    fn dataMesh(cv: *Canvas, o: struct { tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32, colour: Color, mode: f32, coverage: f32 }) void {
+        const n = o.indices.len / 3 * 3;
+        if (n == 0 or o.verts.len == 0) return;
+        for (o.indices[0..n]) |i| if (i >= o.verts.len) return;
         const was = cv.blend;
         cv.blend = .replace;
-        cv.beginMesh(tex, wrap);
+        cv.beginMesh(o.tex, o.wrap);
         const base: u32 = @intCast(cv.verts.items.len);
         const ix0 = cv.indices.items.len;
-        for (verts) |v| cv.emit(v.pos, v.uv, colour, mode, coverage, 0);
+        for (o.verts) |v| cv.emit(.{ .p = v.pos, .uv = v.uv, .col = o.colour, .mode = o.mode, .edge = o.coverage, .soft = 0 });
         cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
-        for (indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
+        for (o.indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
         const cmd = &cv.cmds.items[cv.cmds.items.len - 1];
-        cmd.vcount += @intCast(verts.len);
+        cmd.vcount += @intCast(o.verts.len);
         cmd.count += @intCast(n);
         cv.endItem(base, ix0);
         cv.blend = was;
     }
 
     /// SDF glyph quad; the text module computes edge/softness per pass.
-    pub fn glyph(cv: *Canvas, tex: *const Texture, p0: Vec2, p1: Vec2, uv0: Vec2, uv1: Vec2, col: Color, edge: f32, soft: f32) void {
-        cv.begin(tex, .clamp);
+    pub fn glyph(cv: *Canvas, o: struct { tex: *const Texture, p0: Vec2, p1: Vec2, uv0: Vec2, uv1: Vec2, col: Color, edge: f32, soft: f32 }) void {
+        cv.begin(o.tex, .clamp);
         const v0 = cv.verts.items.len;
-        const p = [4]Vec2{ p0, v2(p1.x, p0.y), p1, v2(p0.x, p1.y) };
-        const uv = [4]Vec2{ uv0, v2(uv1.x, uv0.y), uv1, v2(uv0.x, uv1.y) };
+        const p = [4]Vec2{ o.p0, v2(o.p1.x, o.p0.y), o.p1, v2(o.p0.x, o.p1.y) };
+        const uv = [4]Vec2{ o.uv0, v2(o.uv1.x, o.uv0.y), o.uv1, v2(o.uv0.x, o.uv1.y) };
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
-        for (idx) |i| cv.push(p[i], uv[i], col, 1, edge, soft);
+        for (idx) |i| cv.push(.{ .p = p[i], .uv = uv[i], .col = o.col, .mode = 1, .edge = o.edge, .soft = o.soft });
         cv.endItem(v0, 0);
     }
 
     pub fn rect(cv: *Canvas, r: Rect, col: Color) void {
         const e = r.end();
-        cv.quad(null, false, .{ r.pos, v2(e.x, r.pos.y), e, v2(r.pos.x, e.y) }, .{ .{}, .{}, .{}, .{} }, .{ col, col, col, col });
+        cv.quad(.{ .tex = null, .repeat = false, .p = .{ r.pos, v2(e.x, r.pos.y), e, v2(r.pos.x, e.y) }, .uv = .{ .{}, .{}, .{}, .{} }, .col = .{ col, col, col, col } });
     }
 
     pub fn rectOutline(cv: *Canvas, r: Rect, col: Color, width: f32) void {
@@ -596,28 +598,28 @@ pub const Canvas = struct {
     /// Vertical gradient rect (top colour, bottom colour).
     pub fn gradientRect(cv: *Canvas, r: Rect, top: Color, bottom: Color) void {
         const e = r.end();
-        cv.quad(null, false, .{ r.pos, v2(e.x, r.pos.y), e, v2(r.pos.x, e.y) }, .{ .{}, .{}, .{}, .{} }, .{ top, top, bottom, bottom });
+        cv.quad(.{ .tex = null, .repeat = false, .p = .{ r.pos, v2(e.x, r.pos.y), e, v2(r.pos.x, e.y) }, .uv = .{ .{}, .{}, .{}, .{} }, .col = .{ top, top, bottom, bottom } });
     }
 
     /// Draws a texture in `r`: tile repeats the texture at its native size.
-    pub fn texRect(cv: *Canvas, tex: *const Texture, r: Rect, tile: bool, col: Color, flip_h: bool) void {
-        const e = r.end();
+    pub fn texRect(cv: *Canvas, o: struct { tex: *const Texture, r: Rect, tile: bool, col: Color, flip_h: bool }) void {
+        const e = o.r.end();
         var ua: f32 = 0;
-        var ub: f32 = if (tile) r.size.x / tex.w else 1;
-        const v1: f32 = if (tile) r.size.y / tex.h else 1;
-        if (flip_h) std.mem.swap(f32, &ua, &ub);
+        var ub: f32 = if (o.tile) o.r.size.x / o.tex.w else 1;
+        const v1: f32 = if (o.tile) o.r.size.y / o.tex.h else 1;
+        if (o.flip_h) std.mem.swap(f32, &ua, &ub);
         // Repeat only along an axis whose UV range exceeds 1; clamp the other so edge texels do not wrap.
-        const rx = tile and r.size.x > tex.w;
-        const ry = tile and r.size.y > tex.h;
+        const rx = o.tile and o.r.size.x > o.tex.w;
+        const ry = o.tile and o.r.size.y > o.tex.h;
         const wrap: Wrap = if (rx and ry) .repeat_xy else if (rx) .repeat_x else if (ry) .repeat_y else .clamp;
-        cv.quadWrap(tex, wrap, .{ r.pos, v2(e.x, r.pos.y), e, v2(r.pos.x, e.y) }, .{ v2(ua, 0), v2(ub, 0), v2(ub, v1), v2(ua, v1) }, .{ col, col, col, col });
+        cv.quadWrap(.{ .tex = o.tex, .repeat = wrap, .p = .{ o.r.pos, v2(e.x, o.r.pos.y), e, v2(o.r.pos.x, e.y) }, .uv = .{ v2(ua, 0), v2(ub, 0), v2(ub, v1), v2(ua, v1) }, .col = .{ o.col, o.col, o.col, o.col } });
     }
 
     pub fn texRegion(cv: *Canvas, tex: *const Texture, dst: Rect, src: Rect, col: Color) void {
         const e = dst.end();
         const a = v2(src.pos.x / tex.w, src.pos.y / tex.h);
         const b = v2((src.pos.x + src.size.x) / tex.w, (src.pos.y + src.size.y) / tex.h);
-        cv.quad(tex, false, .{ dst.pos, v2(e.x, dst.pos.y), e, v2(dst.pos.x, e.y) }, .{ a, v2(b.x, a.y), b, v2(a.x, b.y) }, .{ col, col, col, col });
+        cv.quad(.{ .tex = tex, .repeat = false, .p = .{ dst.pos, v2(e.x, dst.pos.y), e, v2(dst.pos.x, e.y) }, .uv = .{ a, v2(b.x, a.y), b, v2(a.x, b.y) }, .col = .{ col, col, col, col } });
     }
 
     /// Filled polygon as a fan around its centroid; fine for the convex or star-shaped polygons used here.
@@ -632,16 +634,16 @@ pub const Canvas = struct {
         for (0..pts.len) |i| {
             const a = pts[i];
             const b = pts[(i + 1) % pts.len];
-            cv.push(cen, cen.scale(uv_scale), col, 0, 0, 0);
-            cv.push(a, a.scale(uv_scale), col, 0, 0, 0);
-            cv.push(b, b.scale(uv_scale), col, 0, 0, 0);
+            cv.push(.{ .p = cen, .uv = cen.scale(uv_scale), .col = col, .mode = 0, .edge = 0, .soft = 0 });
+            cv.push(.{ .p = a, .uv = a.scale(uv_scale), .col = col, .mode = 0, .edge = 0, .soft = 0 });
+            cv.push(.{ .p = b, .uv = b.scale(uv_scale), .col = col, .mode = 0, .edge = 0, .soft = 0 });
         }
         cv.endItem(v0, 0);
     }
 
     pub fn line(cv: *Canvas, a: Vec2, b: Vec2, col: Color, width: f32) void {
         const d = b.sub(a).normalized().orthogonal().scale(width * 0.5);
-        cv.quad(null, false, .{ a.add(d), b.add(d), b.sub(d), a.sub(d) }, .{ .{}, .{}, .{}, .{} }, .{ col, col, col, col });
+        cv.quad(.{ .tex = null, .repeat = false, .p = .{ a.add(d), b.add(d), b.sub(d), a.sub(d) }, .uv = .{ .{}, .{}, .{}, .{} }, .col = .{ col, col, col, col } });
     }
 
     /// Thick polyline with mitred joins.
@@ -671,7 +673,7 @@ pub const Canvas = struct {
             const miter = (width * 0.5) / @max(k, 0.35);
             const l = p.add(nrm.scale(miter));
             const r = p.sub(nrm.scale(miter));
-            if (i > 0) cv.quad(null, false, .{ prev_l, l, r, prev_r }, .{ .{}, .{}, .{}, .{} }, .{ col, col, col, col });
+            if (i > 0) cv.quad(.{ .tex = null, .repeat = false, .p = .{ prev_l, l, r, prev_r }, .uv = .{ .{}, .{}, .{}, .{} }, .col = .{ col, col, col, col } });
             prev_l = l;
             prev_r = r;
         }
@@ -685,22 +687,22 @@ pub const Canvas = struct {
         for (0..segs) |i| {
             const a0 = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(segs)) * m.TAU;
             const a1 = @as(f32, @floatFromInt(i + 1)) / @as(f32, @floatFromInt(segs)) * m.TAU;
-            cv.push(center, .{}, col, 0, 0, 0);
-            cv.push(center.add(Vec2.fromAngle(a0).scale(radius)), .{}, col, 0, 0, 0);
-            cv.push(center.add(Vec2.fromAngle(a1).scale(radius)), .{}, col, 0, 0, 0);
+            cv.push(.{ .p = center, .uv = .{}, .col = col, .mode = 0, .edge = 0, .soft = 0 });
+            cv.push(.{ .p = center.add(Vec2.fromAngle(a0).scale(radius)), .uv = .{}, .col = col, .mode = 0, .edge = 0, .soft = 0 });
+            cv.push(.{ .p = center.add(Vec2.fromAngle(a1).scale(radius)), .uv = .{}, .col = col, .mode = 0, .edge = 0, .soft = 0 });
         }
     }
 
     /// A filled box with rounded corners and a soft shadow.
-    pub fn styleBox(cv: *Canvas, r: Rect, fill: Color, radius: f32, shadow: Color, shadow_size: f32) void {
-        if (shadow.a > 0 and shadow_size > 0) {
+    pub fn styleBox(cv: *Canvas, o: struct { r: Rect, fill: Color, radius: f32, shadow: Color, shadow_size: f32 }) void {
+        if (o.shadow.a > 0 and o.shadow_size > 0) {
             const steps: f32 = 6;
             for (0..6) |i| {
                 const k = @as(f32, @floatFromInt(i + 1)) / steps;
-                cv.roundRect(r.grow(shadow_size * k), shadow.fade(1.0 / steps * 0.9), radius + shadow_size * k);
+                cv.roundRect(o.r.grow(o.shadow_size * k), o.shadow.fade(1.0 / steps * 0.9), o.radius + o.shadow_size * k);
             }
         }
-        cv.roundRect(r, fill, radius);
+        cv.roundRect(o.r, o.fill, o.radius);
     }
 
     pub fn roundRect(cv: *Canvas, r: Rect, col: Color, radius: f32) void {
@@ -725,6 +727,60 @@ pub const Canvas = struct {
     fn lessThan(_: void, a: Cmd, b: Cmd) bool {
         if (a.z != b.z) return a.z < b.z;
         return a.seq < b.seq;
+    }
+
+    /// The batches of `cv` for one view: `out` without the context preview's commands, `all` with them
+    /// (only when the canvas has some). A draw that `view` does not see is left out; null `view` keeps
+    /// every draw `pack` put in the streams.
+    fn build(cv: *Canvas, view: ?ViewRect, slot: usize, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
+        out.clearRetainingCapacity();
+        all.clearRetainingCapacity();
+        for (cv.cmds.items) |cmd| {
+            if (cmd.custom) {
+                const cu = cv.customs.items[cmd.first];
+                const box = Item{ .x0 = cu.bounds.pos.x, .y0 = cu.bounds.pos.y, .x1 = cu.bounds.pos.x + cu.bounds.size.x, .y1 = cu.bounds.pos.y + cu.bounds.size.y, .vfirst = 0, .vcount = 0 };
+                if (view) |v| {
+                    if (!cmd.context) cull_stats.items += 1;
+                    if (!v.sees(box)) {
+                        if (!cmd.context) {
+                            cull_stats.culled += 1;
+                            if (slot < pl.max_outputs) cull_stats.culled_by_output[slot] += 1;
+                        }
+                        continue;
+                    }
+                }
+                const b: Batch = .{ .custom = cmd.first + 1 };
+                if (!cmd.context) out.append(alloc, b) catch @panic("oom");
+                if (cv.has_ctx) all.append(alloc, b) catch @panic("oom");
+                continue;
+            }
+            if (cmd.effect != 0) {
+                const b: Batch = .{ .fx = cmd.effect, .fx_params = cmd.first };
+                if (!cmd.context) out.append(alloc, b) catch @panic("oom");
+                if (cv.has_ctx) all.append(alloc, b) catch @panic("oom");
+                continue;
+            }
+            if (cmd.count == 0) continue;
+            const bidx = @backingInt(cmd.blend);
+            for (cv.items.items[cmd.item_first..][0..cmd.item_count]) |it| {
+                if (view) |v| {
+                    if (!cmd.context) cull_stats.items += 1;
+                    if (!v.sees(it)) {
+                        if (!cmd.context) {
+                            cull_stats.culled += 1;
+                            cull_stats.culled_vertices += it.vcount;
+                            if (slot < pl.max_outputs) cull_stats.culled_by_output[slot] += 1;
+                        }
+                        continue;
+                    }
+                }
+                if (it.fv == unpacked) continue;
+                const first = if (cmd.indexed) it.fi else it.fv;
+                const count = if (cmd.indexed) it.icount else it.vcount;
+                if (!cmd.context) addBatch(out, bidx, cmd, first, count);
+                if (cv.has_ctx) addBatch(all, bidx, cmd, first, count);
+            }
+        }
     }
 };
 
@@ -1143,7 +1199,7 @@ var sh_light: sg.Shader = .{};
 var sh_light2d: sg.Shader = .{};
 
 /// Programs the editor recompiled; they replace the precompiled shaders of the same name.
-var dyns: if (editor_build) std.ArrayList(*shdc.Dyn) else void = if (editor_build) .empty else {};
+var dyns: if (editor_build) std.ArrayList(*shdc.Dyn) else void = if (editor_build) .empty else no_value;
 
 fn dynFor(name: []const u8) ?*shdc.Dyn {
     if (comptime !editor_build) return null;
@@ -1296,9 +1352,9 @@ pub fn replacePrograms(new: []const *shdc.Dyn, diag: *rg.schema.Diag) bool {
         // The registry's entries point into the program that was just moved.
         if (registry.findProgram(own.name) != null) {
             const old = registry.findProgram(own.name).?;
-            registry.addProgram(.{ .name = own.name, .info = &own.info, .shader = old.shader, .file = own.file }) catch {};
+            registry.addProgram(.{ .name = own.name, .info = &own.info, .shader = old.shader, .file = own.file }) catch |err| log.err("shader reload: cannot register {s}: {s}", .{ own.name, @errorName(err) });
         }
-        h.reg.addProgram(.{ .name = own.name, .info = &own.info, .shader = if (h.reg.findProgram(own.name)) |o| o.shader else null, .file = own.file }) catch {};
+        h.reg.addProgram(.{ .name = own.name, .info = &own.info, .shader = if (h.reg.findProgram(own.name)) |o| o.shader else null, .file = own.file }) catch |err| log.err("shader reload: cannot register {s}: {s}", .{ own.name, @errorName(err) });
     }
     return true;
 }
@@ -2329,7 +2385,7 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
     var i: usize = 3;
     while (i < px.len) : (i += 4) px[i] = 255;
     var pb: [600]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&pb, "{s}", .{path}, 0) catch return;
+    const z = std.mem.printSentinel(&pb, "{s}", .{path}, 0) catch return;
     fileio.makeParentDirs(path);
     c.stbi_flip_vertically_on_write(@intFromBool(flip));
     if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) log.err("gfx: cannot write {s}\n", .{path});
@@ -2338,6 +2394,8 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
 // OpenGL exists on Linux only (-Dbackend=gl); glReadPixels is only linked in those builds. A Vulkan
 // build links no GL.
 const gl_capture = @import("builtin").os.tag == .linux and !build_options.vulkan;
+
+const no_value: void = {};
 
 extern "c" fn glGetString(name: c_uint) ?[*:0]const u8;
 extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
@@ -2560,64 +2618,10 @@ fn pack(cv: *Canvas, views: ?[]const ViewRect) void {
     }
 }
 
-/// The batches of `cv` for one view: `out` without the context preview's commands, `all` with them
-/// (only when the canvas has some). A draw that `view` does not see is left out; null `view` keeps
-/// every draw `pack` put in the streams.
-fn build(cv: *Canvas, view: ?ViewRect, slot: usize, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
-    out.clearRetainingCapacity();
-    all.clearRetainingCapacity();
-    for (cv.cmds.items) |cmd| {
-        if (cmd.custom) {
-            const cu = cv.customs.items[cmd.first];
-            const box = Item{ .x0 = cu.bounds.pos.x, .y0 = cu.bounds.pos.y, .x1 = cu.bounds.pos.x + cu.bounds.size.x, .y1 = cu.bounds.pos.y + cu.bounds.size.y, .vfirst = 0, .vcount = 0 };
-            if (view) |v| {
-                if (!cmd.context) cull_stats.items += 1;
-                if (!v.sees(box)) {
-                    if (!cmd.context) {
-                        cull_stats.culled += 1;
-                        if (slot < pl.max_outputs) cull_stats.culled_by_output[slot] += 1;
-                    }
-                    continue;
-                }
-            }
-            const b: Batch = .{ .custom = cmd.first + 1 };
-            if (!cmd.context) out.append(alloc, b) catch @panic("oom");
-            if (cv.has_ctx) all.append(alloc, b) catch @panic("oom");
-            continue;
-        }
-        if (cmd.effect != 0) {
-            const b: Batch = .{ .fx = cmd.effect, .fx_params = cmd.first };
-            if (!cmd.context) out.append(alloc, b) catch @panic("oom");
-            if (cv.has_ctx) all.append(alloc, b) catch @panic("oom");
-            continue;
-        }
-        if (cmd.count == 0) continue;
-        const bidx = @backingInt(cmd.blend);
-        for (cv.items.items[cmd.item_first..][0..cmd.item_count]) |it| {
-            if (view) |v| {
-                if (!cmd.context) cull_stats.items += 1;
-                if (!v.sees(it)) {
-                    if (!cmd.context) {
-                        cull_stats.culled += 1;
-                        cull_stats.culled_vertices += it.vcount;
-                        if (slot < pl.max_outputs) cull_stats.culled_by_output[slot] += 1;
-                    }
-                    continue;
-                }
-            }
-            if (it.fv == unpacked) continue;
-            const first = if (cmd.indexed) it.fi else it.fv;
-            const count = if (cmd.indexed) it.icount else it.vcount;
-            if (!cmd.context) addBatch(out, bidx, cmd, first, count);
-            if (cv.has_ctx) addBatch(all, bidx, cmd, first, count);
-        }
-    }
-}
-
 /// Packs and builds `cv` for no view in particular: every draw is kept.
 fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
     pack(cv, null);
-    build(cv, null, 0, out, all);
+    (cv).build(null, 0, out, all);
 }
 
 fn addBatch(out: *std.ArrayList(Batch), bidx: u2, cmd: Cmd, first: u32, count: u32) void {
@@ -2650,6 +2654,10 @@ const OutGeo = struct {
     /// `run * max_outputs + output`: the index of this view in `batches`.
     slot: u8 = 0,
     shadow_view: u8 = 0,
+
+    fn setViewport(g: *const OutGeo) void {
+        if (!g.full) sg.applyViewport(g.px[0], g.px[1], g.px[2], g.px[3], true);
+    }
 };
 var geos: [max_views][pl.max_outputs]OutGeo = undefined;
 
@@ -2758,7 +2766,7 @@ fn packCanvases(plan: *const pl.Plan, runs: []const Run) void {
             n += 1;
         };
         pack(cv, rects[0..n]);
-        for (canvas_views[i], 0..) |v, slot| if (v) |r| build(cv, r, slot, &batches[i][slot], &batches_all[i][slot]);
+        for (canvas_views[i], 0..) |v, slot| if (v) |r| (cv).build(r, slot, &batches[i][slot], &batches_all[i][slot]);
     }
 }
 
@@ -2851,40 +2859,40 @@ fn applyBlocks(ed: *const EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
     }
 }
 
-fn drawBatches(list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool) void {
+fn drawBatches(o: struct { list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool }) void {
     var cur: i32 = -1;
-    for (list) |b| {
+    for (o.list) |b| {
         if (b.custom != 0) {
             cur = -1;
-            const cu = &canvas.customs.items[b.custom - 1];
-            const d = pipes_for.dest;
+            const cu = &o.canvas.customs.items[b.custom - 1];
+            const d = o.pipes_for.dest;
             const env = CustomEnv{
                 .target = .{ .n = d.n, .fmt = d.fmt, .swapchain = d.swapchain, .samples = d.samples },
-                .xform = xf,
+                .xform = o.xf,
             };
             cu.draw(cu.data, &env);
             continue;
         }
         if (b.fx != 0) {
             cur = -1;
-            const r = rt orelse continue;
+            const r = o.rt orelse continue;
             const eid: u16 = b.fx - 1;
             for (r.fx_id[0..r.n_fx], r.fx_pipe[0..r.n_fx]) |id, pipe| {
                 if (id != eid) continue;
                 const ed = &registry.items[eid];
                 sg.applyPipeline(pipe);
-                applyBlocks(ed, null, .{ .eye = g.eye, .xform = xf, .draw = &canvas.fx_params.items[b.fx_params] });
+                applyBlocks(ed, null, .{ .eye = o.g.eye, .xform = o.xf, .draw = &o.canvas.fx_params.items[b.fx_params] });
                 var bind = sg.Bindings{};
                 bind.vertex_buffers[0] = vbuf;
                 sg.applyBindings(bind);
-                sg.draw(if (world) g.quad_world else g.quad_screen, 6, 1);
+                sg.draw(if (o.world) o.g.quad_world else o.g.quad_screen, 6, 1);
             }
             continue;
         }
         const want: i32 = @as(i32, b.pipe_idx) * 2 + @intFromBool(b.indexed);
         if (cur != want) {
-            sg.applyPipeline(pipes_for.get(b.pipe_idx, b.indexed));
-            sg.applyUniforms(shd_sprite.UB_vs_params, sg.asRange(&shd_sprite.VsParams{ .xform = xf }));
+            sg.applyPipeline(o.pipes_for.get(b.pipe_idx, b.indexed));
+            sg.applyUniforms(shd_sprite.UB_vs_params, sg.asRange(&shd_sprite.VsParams{ .xform = o.xf }));
             cur = want;
         }
         var bind = sg.Bindings{};
@@ -2922,16 +2930,12 @@ fn beginOffscreen(att: []const pl.AttachUse) void {
     sg.beginPass(.{ .action = pa, .attachments = at });
 }
 
-fn setViewport(g: *const OutGeo) void {
-    if (!g.full) sg.applyViewport(g.px[0], g.px[1], g.px[2], g.px[3], true);
-}
-
-fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool) void {
-    const ed = &registry.items[effect];
-    sg.applyPipeline(pipe);
-    applyBlocks(ed, pass, .{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs, .enabled = enabled });
+fn drawEffectFullscreen(o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool }) void {
+    const ed = &registry.items[o.effect];
+    sg.applyPipeline(o.pipe);
+    applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled });
     var bind = sg.Bindings{};
-    for (inputs) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
+    for (o.inputs) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
     for (ed.textures) |ts| if (ts.fixed.len > 0) {
         bind.views[ts.view] = texture(ts.fixed).view;
     } else if (ts.owned) {
@@ -2998,18 +3002,18 @@ fn runSmaaPasses(ps: pl.PresentStep, set: *SmaaSet, pass: *const pl.PassInfo, g:
 /// is switched off still draws (its shader copies the input), so the history follows the picture and
 /// switching it on starts from the current frame. The history is lost when its images are made again
 /// (the graph or the size changed) and when `reset` says the camera cut.
-fn runHistory(plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, on: bool, reset: bool) void {
-    const ed = &registry.items[fs.effect];
-    const tgt = &slot_imgs[fs.target.slot];
-    const fmt = sgFormat(plan.slots[fs.target.slot].format);
-    for (&hs.img) |*img| {
+fn runHistory(o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
+    const ed = &registry.items[o.fs.effect];
+    const tgt = &slot_imgs[o.fs.target.slot];
+    const fmt = sgFormat(o.plan.slots[o.fs.target.slot].format);
+    for (&o.hs.img) |*img| {
         const before = img.img.id;
         img.make(tgt.w, tgt.h, fmt);
-        if (img.img.id != before) hs.valid = false;
+        if (img.img.id != before) o.hs.valid = false;
     }
-    if (reset) hs.valid = false;
-    const read = &hs.img[hs.cur];
-    const write = &hs.img[~hs.cur];
+    if (o.reset) o.hs.valid = false;
+    const read = &o.hs.img[o.hs.cur];
+    const write = &o.hs.img[~o.hs.cur];
     var pa = sg.PassAction{};
     pa.colors[0] = .{ .load_action = .DONTCARE };
     pa.colors[1] = .{ .load_action = .DONTCARE };
@@ -3017,10 +3021,10 @@ fn runHistory(plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *co
     at.colors[0] = tgt.att;
     at.colors[1] = write.att;
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyPipeline(rt.pipe);
-    applyBlocks(ed, pass, .{ .eye = g.eye, .xform = g.xf_screen, .inputs = fs.inputs[0..fs.n_inputs], .enabled = on, .history_valid = hs.valid });
+    sg.applyPipeline(o.rt.pipe);
+    applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.fs.inputs[0..o.fs.n_inputs], .enabled = o.on, .history_valid = o.hs.valid });
     var bind = sg.Bindings{};
-    for (fs.inputs[0..fs.n_inputs]) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
+    for (o.fs.inputs[0..o.fs.n_inputs]) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
     for (ed.textures) |ts| if (ts.history) {
         bind.views[ts.view] = read.tex;
     };
@@ -3031,8 +3035,8 @@ fn runHistory(plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *co
     sg.applyBindings(bind);
     sg.draw(0, 3, 1);
     sg.endPass();
-    hs.cur = ~hs.cur;
-    hs.valid = true;
+    o.hs.cur = ~o.hs.cur;
+    o.hs.valid = true;
 }
 
 /// The plain resample an FSR2 pass draws when it is off or cannot run: the pipeline of the `resample`
@@ -3075,15 +3079,15 @@ fn runFsr2Resample(fs: pl.FullscreenStep, pipe: sg.Pipeline) void {
 
 /// The FSR2 step: the upscaler over the three inputs into the target, or the plain resample when the
 /// pass is off, the context cannot run it or the camera is not a perspective one.
-fn runFsr2(plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass: *const pl.PassInfo, on: bool, reset: bool) void {
+fn runFsr2(o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
     if (comptime !profile.has3d) return;
     const cam = render3d_render.cameraParams();
-    const tgt = &slot_imgs[fs.target.slot];
+    const tgt = &slot_imgs[o.fs.target.slot];
     var view_color: sg.View = .{};
     var view_vel: sg.View = .{};
     var view_depth: sg.View = .{};
     var render: [2]i32 = .{ 0, 0 };
-    for (fs.inputs[0..fs.n_inputs]) |inp| {
+    for (o.fs.inputs[0..o.fs.n_inputs]) |inp| {
         const img = &slot_imgs[inp.slot];
         switch (inp.view) {
             0 => {
@@ -3096,19 +3100,19 @@ fn runFsr2(plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass
     }
     const display: [2]i32 = .{ tgt.w, tgt.h };
     const camera_ok = cam[1] > 0 and cam[2] > 0 and cam[3] > cam[2];
-    const can = on and camera_ok and render[0] > 0 and render[0] <= display[0] and render[1] <= display[1];
+    const can = o.on and camera_ok and render[0] > 0 and render[0] <= display[0] and render[1] <= display[1];
     if (!can) {
-        runFsr2Resample(fs, fsr2_resample_pipe);
+        runFsr2Resample(o.fs, fsr2_resample_pipe);
         return;
     }
-    const fresh = ctx.ensure(render, display);
+    const fresh = o.ctx.ensure(render, display);
     var sharp: [4]f32 = .{ 0, 0, 0, 0 };
     var nm: [128]u8 = undefined;
-    const name = std.fmt.bufPrint(&nm, "{s}.sharpness", .{pass.name}) catch "";
-    _ = plan.getUniform(registry.slice(), name, &sharp);
+    const name = std.mem.print(&nm, "{s}.sharpness", .{o.pass.name}) catch "";
+    _ = o.plan.getUniform(registry.slice(), name, &sharp);
     const jit = render3d_render.jitterNdc();
     const ys: f32 = if (origin_top_left) -1 else 1;
-    ctx.dispatch(.{
+    o.ctx.dispatch(.{
         .color = view_color,
         .velocity = view_vel,
         .depth = view_depth,
@@ -3122,7 +3126,7 @@ fn runFsr2(plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass
         .tan_half_y = cam[1],
         .dt = frame_dt,
         .sharpness = sharp[0],
-        .reset = reset or fresh,
+        .reset = o.reset or fresh,
     });
 }
 
@@ -3152,7 +3156,7 @@ pub fn taaConfig() ?TaaConfig {
     }
     var v: [4]f32 = undefined;
     var nm: [128]u8 = undefined;
-    const name = std.fmt.bufPrint(&nm, "{s}.phases", .{plan.passes[st.pass].name}) catch return null;
+    const name = std.mem.print(&nm, "{s}.phases", .{plan.passes[st.pass].name}) catch return null;
     const phases: u32 = if (plan.getUniform(registry.slice(), name, &v) != null) @intFromFloat(@round(std.math.clamp(v[0], 1, 16))) else 8;
     const px = plan.slots[st.data.fullscreen.target.slot].size.pixels(fb_w, fb_h);
     return .{ .phases = phases, .size = px };
@@ -3192,7 +3196,7 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
 }
 
 fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
-    lights2d.run(.{
+    (lights2d.Run{
         .pipe = rt.pipe,
         .vbuf = vbuf,
         .xf = g.xf_world,
@@ -3208,62 +3212,62 @@ fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_f
         .flipped = !origin_top_left,
         .ctx = cur_ctx,
         .view = g.shadow_view,
-    });
+    }).run();
 }
 
-fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet) void {
-    const inputs = ps.inputs[0..ps.n_inputs];
+fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet }) void {
+    const inputs = o.ps.inputs[0..o.ps.n_inputs];
     owned_view = white_tex.view;
-    if (ps.smaa and enabled) owned_view = runSmaaPasses(ps, smaa_set, pass, g);
-    if (r.target) |t| {
+    if (o.ps.smaa and o.enabled) owned_view = runSmaaPasses(o.ps, o.smaa_set, o.pass, o.g);
+    if (o.r.target) |t| {
         // An editor view: the final image goes into the view's own RGBA8 target.
         var pa = sg.PassAction{};
-        pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+        pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
         var att = sg.Attachments{};
         att.colors[0] = t.att;
         sg.beginPass(.{ .action = pa, .attachments = att });
-        setViewport(g);
-        drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
-        drawDebug(g, false, g.px[2], g.px[3]);
-        if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
+        (o.g).setViewport();
+        drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
+        drawDebug(o.g, false, o.g.px[2], o.g.px[3]);
+        if (o.r.overlays) for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
         sg.endPass();
-        if (fixed_size != null and ps.last and !offscreen) {
+        if (fixed_size != null and o.ps.last and !offscreen) {
             // The window shows the fixed size image, scaled to fit.
             var wa = sg.PassAction{};
             wa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
             sg.beginPass(.{ .action = wa, .swapchain = frameSwapchain() });
             sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
-            drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g, enabled);
-            drawDebug(g, true, sapp.width(), sapp.height());
-            for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
+            drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
+            drawDebug(o.g, true, sapp.width(), sapp.height());
+            for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
             sg.endPass();
         }
         return;
     }
-    if (metal_shot) {
+    if (o.metal_shot) {
         var pa = sg.PassAction{};
-        pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+        pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
         var att = sg.Attachments{};
         att.colors[0] = rt_shot.att;
         sg.beginPass(.{ .action = pa, .attachments = att });
-        setViewport(g);
-        drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
-        drawDebug(g, false, g.px[2], g.px[3]);
-        for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
+        (o.g).setViewport();
+        drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
+        drawDebug(o.g, false, o.g.px[2], o.g.px[3]);
+        for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
         sg.endPass();
     }
     var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+    pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
     sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
-    setViewport(g);
-    drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g, enabled);
-    drawDebug(g, true, g.px[2], g.px[3]);
-    for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
-    _ = plan;
-    if (ps.last) {
-        if (!g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
-        if (shot != null and !is_metal and !is_vk) {
-            if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(shot.?) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+    (o.g).setViewport();
+    drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
+    drawDebug(o.g, true, o.g.px[2], o.g.px[3]);
+    for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
+    _ = o.plan;
+    if (o.ps.last) {
+        if (!o.g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
+        if (o.shot != null and !is_metal and !is_vk) {
+            if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(o.shot.?) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
         }
         prof.drawOverlay(fb_w, fb_h);
     }
@@ -3563,7 +3567,7 @@ pub fn endFrame() void {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
                     if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) {
                         const world = cs.space == .world;
-                        drawBatches(batches_cur[cs.canvas][g.slot].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
+                        drawBatches(.{ .list = batches_cur[cs.canvas][g.slot].items, .pipes_for = rt.sprite, .xf = if (world) g.xf_world else g.xf_screen, .rt = rt, .g = g, .canvas = &canvases[cs.canvas], .world = world });
                     }
                     if (st.end) sg.endPass();
                 },
@@ -3579,12 +3583,12 @@ pub fn endFrame() void {
                     if (fs.fsr2) {
                         // The editor's scene view has no temporal state: it shows the input.
                         const live = on and !(editor_mode and r.set != 0);
-                        runFsr2(plan, fs, &fsr2_sets[r.set][step_i], &plan.passes[st.pass], live, history_reset);
+                        runFsr2(.{ .plan = plan, .fs = fs, .ctx = &fsr2_sets[r.set][step_i], .pass = &plan.passes[st.pass], .on = live, .reset = history_reset });
                     } else if (fs.history) {
-                        runHistory(plan, fs, &hist_sets[r.set][step_i], rt, g, &plan.passes[st.pass], on, history_reset);
+                        runHistory(.{ .plan = plan, .fs = fs, .hs = &hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset });
                     } else {
                         if (st.begin) beginOffscreen(&.{fs.target});
-                        if (on or registry.items[fs.effect].bypass) drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g, on);
+                        if (on or registry.items[fs.effect].bypass) drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on });
                         if (st.end) sg.endPass();
                     }
                 },
@@ -3593,7 +3597,7 @@ pub fn endFrame() void {
                     // a screenshot reads back from the bound framebuffer on OpenGL.
                     render3d_render.endView();
                     if (comptime debug.compiled) if (debug_frame.lines.len > 0) prepareDebug(r, g, st.output);
-                    runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, plan.passes[st.pass].on, &smaa_sets[r.set][step_i]);
+                    runPresent(.{ .plan = plan, .ps = ps, .rt = rt, .g = g, .pass = &plan.passes[st.pass], .shot = shot, .metal_shot = metal_shot, .r = r, .enabled = plan.passes[st.pass].on, .smaa_set = &smaa_sets[r.set][step_i] });
                 },
             }
             if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {
@@ -3833,8 +3837,8 @@ test "culling: each view of a canvas keeps the draws it sees and the stream hold
     var all: std.ArrayList(Batch) = .empty;
     defer for ([_]*std.ArrayList(Batch){ &out_l, &out_r, &all }) |l| l.deinit(alloc);
     cull_stats = .{};
-    build(&cv, left, 0, &out_l, &all);
-    build(&cv, right, 1, &out_r, &all);
+    cv.build(left, 0, &out_l, &all);
+    cv.build(right, 1, &out_r, &all);
     var n_l: u32 = 0;
     var n_r: u32 = 0;
     for (out_l.items) |b| n_l += if (b.indexed) 0 else b.count;

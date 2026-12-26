@@ -39,7 +39,7 @@ pub fn add(level: Level, text: []const u8) void {
 
 pub fn log(level: Level, comptime fmt: []const u8, args: anytype) void {
     var buf: [239]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, fmt, args) catch buf[0..];
+    const s = std.mem.print(&buf, fmt, args) catch buf[0..];
     add(level, s);
 }
 
@@ -78,6 +78,7 @@ pub fn clear() void {
 }
 
 /// A sokol log callback: records the message and forwards to the default logger.
+// zlinter-disable-next-line max_positional_args - a C callback has the parameters of its C signature
 pub fn sokolLog(tag: [*c]const u8, level: u32, item: u32, message: [*c]const u8, line_nr: u32, filename: [*c]const u8, user: ?*anyopaque) callconv(.c) void {
     const sokol = @import("sokol");
     sokol.log.func(tag, level, item, message, line_nr, filename, user);
@@ -89,7 +90,7 @@ pub fn sokolLog(tag: [*c]const u8, level: u32, item: u32, message: [*c]const u8,
     var buf: [239]u8 = undefined;
     const msg: []const u8 = if (message != null) std.mem.span(message) else "(no message)";
     const t: []const u8 = if (tag != null) std.mem.span(tag) else "sokol";
-    const s = std.fmt.bufPrint(&buf, "[{s}] {s}", .{ t, msg }) catch buf[0..];
+    const s = std.mem.print(&buf, "[{s}] {s}", .{ t, msg }) catch buf[0..];
     var line: Line = .{ .level = lv, .len = @intCast(s.len), .text = undefined };
     @memcpy(line.text[0..s.len], s);
     const slot = (head + count) % capacity;

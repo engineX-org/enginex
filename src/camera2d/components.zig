@@ -1,10 +1,10 @@
 //! Components of the camera system. A virtual camera is an entity with `Camera2D` and `Transform2D`
 //! (its centre, in pixels, y down) plus any of the behaviours below. See `camera2d.zig` for the order
 //! the behaviours run in.
-const std = @import("std");
-const m = @import("../math.zig");
 const cfg = @import("../ecs/config.zig");
 const Ease = @import("ease.zig").Ease;
+const m = @import("../math.zig");
+const std = @import("std");
 
 pub const Vec2 = m.Vec2;
 pub const Rect = m.Rect;

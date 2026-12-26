@@ -11,8 +11,8 @@
 //! - Bare: a cube without a material looks as a builtin cube always did (reference pixels), and as a
 //!   material with the old factors does.
 //! The thresholds are about colour shares and ratios, so they hold across the tonemap and the backends.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

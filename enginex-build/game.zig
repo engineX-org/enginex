@@ -2,13 +2,13 @@
 //! graphics backend, the editor, the profiler, the ECS widths, the shader compiler and the folders
 //! of the game. The engine's shaders are compiled with sokol-shdc into the build cache and reach
 //! the engine as modules; nothing is written into a source folder.
-const std = @import("std");
-const sokol = @import("sokol");
 const build_jolt = @import("jolt.zig");
 const build_meshopt = @import("meshopt.zig");
 const build_recast = @import("recast.zig");
-const smaa_scan = @import("smaa_scan.zig");
 const game_files = @import("files.zig");
+const smaa_scan = @import("smaa_scan.zig");
+const sokol = @import("sokol");
+const std = @import("std");
 
 const Build = std.Build;
 
@@ -37,12 +37,10 @@ pub const Backend = enum {
 
     /// What a build without `-Dbackend` uses: Metal on macOS, Direct3D 11 on Windows, Vulkan on Linux.
     pub fn platformDefault(os: std.Target.Os.Tag) Backend {
-        return switch (os) {
-            .macos => .metal,
-            .windows => .d3d11,
-            .linux => .vulkan,
-            else => std.process.fatal("no graphics backend for {s}", .{@tagName(os)}),
-        };
+        if (os == .macos) return .metal;
+        if (os == .windows) return .d3d11;
+        if (os == .linux) return .vulkan;
+        std.process.fatal("no graphics backend for {s}", .{@tagName(os)});
     }
 
     /// The backends a target can build: Linux has Vulkan and OpenGL 4.3, Windows has Direct3D 11 and
@@ -60,7 +58,7 @@ pub const Backend = enum {
 /// What the engine module is built with.
 pub const EngineOptions = struct {
     target: Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     profile: Profile,
     /// The folder with the game's runtime assets. The engine finds it from the executable
     /// (`fileio.useDefaultAssetRoot`).
@@ -100,7 +98,7 @@ pub const GameOptions = struct {
     name: []const u8,
     root_source_file: Build.LazyPath,
     target: Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     /// Required: the build stops with a message that names the choices when it is null. `.@"2d"`
     /// leaves out Jolt, Recast, meshoptimizer, cgltf and FSR2, which make a first build slow.
     profile: ?Profile = null,
@@ -316,11 +314,11 @@ pub const Enginex = struct {
             const run = b.addRunArtifact(tool);
             const out = run.addOutputDirectoryArg(sh.name);
             run.addArg(sh.name);
-            run.addDirectoryArg(.{ .cwd_relative = std.fs.path.join(b.allocator, &.{ project, sh.frames }) catch @panic("oom") });
-            if (sh.anchors) |a| run.addFileArg(.{ .cwd_relative = std.fs.path.join(b.allocator, &.{ project, a }) catch @panic("oom") });
+            run.addDirectoryArg(.{ .cwd_relative = std.Io.Dir.path.join(b.allocator, &.{ project, sh.frames }) catch @panic("oom") });
+            if (sh.anchors) |a| run.addFileArg(.{ .cwd_relative = std.Io.Dir.path.join(b.allocator, &.{ project, a }) catch @panic("oom") });
             for ([_][]const u8{ "png", "atlas" }) |ext| {
                 const file = b.fmt("{s}.{s}", .{ sh.name, ext });
-                update.addCopyFileToSource(out.path(b, file), std.fs.path.join(b.allocator, &.{ rel, ".enginex", file }) catch @panic("oom"));
+                update.addCopyFileToSource(out.path(b, file), std.Io.Dir.path.join(b.allocator, &.{ rel, ".enginex", file }) catch @panic("oom"));
             }
             install.dependOn(&b.addInstallDirectory(.{ .source_dir = out, .install_dir = .bin, .install_subdir = "assets/.enginex" }).step);
             run_steps.append(b.allocator, &run.step) catch @panic("oom");
@@ -392,7 +390,7 @@ pub const Enginex = struct {
 /// The resolved flags of one game.
 const Config = struct {
     target: Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     profile: Profile,
     backend: Backend,
     link: bool,
@@ -410,7 +408,7 @@ const Config = struct {
 /// information is stripped (it names the object files in the build cache), and the game finds its
 /// assets next to the executable. Debug builds and builds with the editor keep the paths, which hot
 /// reload and the editor need.
-fn isShipping(optimize: std.builtin.OptimizeMode, editor: bool, over: ?bool) bool {
+fn isShipping(optimize: std.lang.Optimize, editor: bool, over: ?bool) bool {
     return over orelse (optimize != .debug and !editor);
 }
 
@@ -424,7 +422,7 @@ const shipping_glibc: std.SemanticVersion = .{ .major = 2, .minor = 31, .patch =
 /// no RUNPATH; the X11, GL, Vulkan and PulseAudio libraries come from the sysroot, with a pkg-config limited
 /// to it (`nix run .#check-linux` does both). Without a sysroot the build stays native, so that a
 /// plain release build in a Nix shell links as before.
-fn shippingTarget(eng: *Enginex, t: Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, editor: bool, over: ?bool) Build.ResolvedTarget {
+fn shippingTarget(eng: *Enginex, t: Build.ResolvedTarget, optimize: std.lang.Optimize, editor: bool, over: ?bool) Build.ResolvedTarget {
     if (!eng.sysroot or !isShipping(optimize, editor, over) or !t.query.isNative() or t.result.os.tag != .linux or !t.result.abi.isGnu()) return t;
     return eng.b.resolveTargetQuery(.{
         .cpu_arch = t.result.cpu.arch,
@@ -437,8 +435,9 @@ fn shippingTarget(eng: *Enginex, t: Build.ResolvedTarget, optimize: std.builtin.
 fn configure(b: *Build, sh: *Enginex, o: EngineOptions) Config {
     const os = o.target.result.os.tag;
     const backend = o.backend orelse sh.backend orelse Backend.platformDefault(os);
-    if (!backend.supported(os))
+    if (!backend.supported(os)) {
         std.process.fatal("the {s} backend is not available on {s} (its backend is {s})", .{ @tagName(backend), @tagName(os), @tagName(Backend.platformDefault(os)) });
+    }
     const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
     return .{
         .target = shippingTarget(sh, o.target, o.optimize, editor, o.shipping),
@@ -461,7 +460,7 @@ fn scanForSmaa(b: *Build, sh: *Enginex, project_dir: Build.LazyPath, assets: ?Bu
     var found = scanFolder(b, sh, project);
     if (assets) |a| {
         const dir = absolute(b, a);
-        const inside = std.mem.startsWith(u8, dir, project) and dir.len > project.len and dir[project.len] == std.fs.path.sep;
+        const inside = std.mem.startsWith(u8, dir, project) and dir.len > project.len and dir[project.len] == std.Io.Dir.path.sep;
         if (!inside) found = scanFolder(b, sh, dir) or found;
     }
     return found;
@@ -484,18 +483,19 @@ fn absolute(b: *Build, p: Build.LazyPath) []const u8 {
         else => std.debug.panic("enginex: expected a path in the source tree or in a package", .{}),
     };
     const cwd = std.process.currentPathAlloc(b.graph.io, arena) catch @panic("cannot read the working directory");
-    return std.fs.path.resolve(arena, &.{ cwd, owner.root.root_dir.path orelse ".", owner.root.sub_path, sub }) catch @panic("oom");
+    return std.Io.Dir.path.resolveAlloc(arena, &.{ cwd, owner.root.root_dir.path orelse ".", owner.root.sub_path, sub }) catch @panic("oom");
 }
 
 /// The folder of the sokol-shdc package that holds the host build of the tool, and its file name.
 fn shdcSubPath(b: *Build) []const u8 {
     const h = b.graph.host.result;
-    const dir: []const u8 = switch (h.os.tag) {
-        .macos => if (h.cpu.arch == .aarch64) "osx_arm64" else "osx",
-        .linux => if (h.cpu.arch == .aarch64) "linux_arm64" else "linux",
-        .windows => "win32",
-        else => "linux",
-    };
+    const arm = h.cpu.arch == .aarch64;
+    const dir: []const u8 = if (h.os.tag == .macos)
+        (if (arm) "osx_arm64" else "osx")
+    else if (h.os.tag == .windows)
+        "win32"
+    else
+        (if (arm) "linux_arm64" else "linux");
     return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
 }
 
@@ -583,8 +583,8 @@ fn shaderOutput(eb: *Build, sh: *Enginex, sokol_dep: *Build.Dependency, sh_def: 
 fn compileShader(eb: *Build, shdc_dep: *Build.Dependency, o: sokol.shdc.Options, includes: []const []const u8) !Build.LazyPath {
     const run = eb.addRunFile(shdc_dep.path(try sokol.shdc.getShdcSubPath()));
     var names: std.ArrayList([]const u8) = .empty;
-    inline for (comptime std.meta.fieldNames(sokol.shdc.Slang)) |n| {
-        if (@field(o.slang, n)) try names.append(eb.allocator, n);
+    inline for (@typeInfo(sokol.shdc.Slang).@"struct".field_names) |name| {
+        if (@field(o.slang, name)) try names.append(eb.allocator, name);
     }
     run.addArgs(&.{ "-l", try std.mem.join(eb.allocator, ":", names.items), "-f", "sokol_zig" });
     if (o.defines) |d| run.addArgs(&.{ "--defines", try std.mem.join(eb.allocator, ":", d) });
@@ -776,7 +776,7 @@ fn addFsr2(b: *Build, eb: *Build, sh: *Enginex, mod: *Build.Module) void {
 /// package as `shd_smaa`, and the area and search textures as C arrays (`smaa_area`,
 /// `smaa_search`).
 fn addSmaa(b: *Build, eb: *Build, sh: *Enginex, mod: *Build.Module, c: Config) void {
-    const dep = eb.lazyDependency("smaa", .{}) orelse return;
+    const dep = eb.dependencyLazy("smaa", .{}) catch return;
     const sokol_mod = mod.import_table.get("sokol").?;
     const run = eb.addRunFile(sh.shdc.?.path(shdcSubPath(eb)));
     run.addArgs(&.{ "-l", "glsl410:metal_macos:hlsl5:spirv_vk", "-f", "sokol_zig", "--reflection", "--no-log-cmdline", "--input" });

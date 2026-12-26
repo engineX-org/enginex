@@ -1,9 +1,9 @@
-const std = @import("std");
 const app = @import("app.zig");
 const audio = @import("audio.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const scene = @import("scene/scene.zig");
+const std = @import("std");
 
 const alloc = std.testing.allocator;
 
@@ -183,7 +183,7 @@ test "audio: AudioSource is saved with the scene and the voice state is not" {
     h.tick(1);
     const text = try h.saveScene(alloc);
     defer alloc.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".AudioSource = .{ .asset = \"sfx/a.wav\", .loop = true }") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "playing") == null);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".play_on_start = false") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".AudioSource = .{ .asset = \"sfx/a.wav\", .loop = true }") != null);
+    try std.testing.expect(std.mem.find(u8, text, "playing") == null);
+    try std.testing.expect(std.mem.find(u8, text, ".play_on_start = false") != null);
 }

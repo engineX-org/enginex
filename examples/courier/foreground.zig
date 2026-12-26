@@ -1,8 +1,8 @@
 //! Out-of-focus silhouettes between the camera and the play plane.
 //! Each piece has a world anchor and is drawn at (anchor - camera) * DEPTH + screen centre,
 //! so it slides faster than the world on both axes, like something near the lens.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
 const Vec2 = m.Vec2;
@@ -26,12 +26,12 @@ pub const Foreground = struct {
 
     fn tex(name: []const u8) *gfx.Texture {
         var buf: [64]u8 = undefined;
-        return gfx.texture(std.fmt.bufPrint(&buf, "art/fg/{s}.png", .{name}) catch unreachable);
+        return gfx.texture(std.mem.print(&buf, "art/fg/{s}.png", .{name}) catch @panic("print buffer too small"));
     }
 
-    fn add(f: *Foreground, name: []const u8, anchor: Vec2, hang: bool, k0: f32, flip: bool) void {
-        const k = if (std.mem.eql(u8, name, "post")) k0 * 0.62 else k0;
-        f.pieces.append(alloc, .{ .tex = tex(name), .anchor = anchor, .k = k, .flip = flip, .hang = hang, .alpha = if (hang) 0.82 else 0.92 }) catch @panic("oom");
+    fn add(f: *Foreground, o: struct { name: []const u8, anchor: Vec2, hang: bool, k0: f32, flip: bool }) void {
+        const k = if (std.mem.eql(u8, o.name, "post")) o.k0 * 0.62 else o.k0;
+        f.pieces.append(alloc, .{ .tex = tex(o.name), .anchor = o.anchor, .k = k, .flip = o.flip, .hang = o.hang, .alpha = if (o.hang) 0.82 else 0.92 }) catch @panic("oom");
     }
 
     pub fn setup(specs: []const terrain.Spec) Foreground {
@@ -49,7 +49,7 @@ pub const Foreground = struct {
                     const name = if (mine) MINE_BOTTOM[rng.below(MINE_BOTTOM.len)] else BOTTOM[rng.below(BOTTOM.len)];
                     const k = rng.range(0.8, 1.1);
                     const flip = rng.randf() < 0.5;
-                    f.add(name, v2(x * T, (r.pos.y + 2.3) * T), false, k, flip);
+                    f.add(.{ .name = name, .anchor = v2(x * T, (r.pos.y + 2.3) * T), .hang = false, .k0 = k, .flip = flip });
                     x += rng.range(9, 17);
                 }
             }
@@ -60,7 +60,7 @@ pub const Foreground = struct {
                     const name2 = TOP[rng.below(TOP.len)];
                     const k = rng.range(0.55, 0.75);
                     const flip = rng.randf() < 0.5;
-                    f.add(name2, v2(x2 * T, 25.6 * T), true, k, flip);
+                    f.add(.{ .name = name2, .anchor = v2(x2 * T, 25.6 * T), .hang = true, .k0 = k, .flip = flip });
                     x2 += rng.range(8, 15);
                 }
             }
@@ -68,7 +68,7 @@ pub const Foreground = struct {
         // The bluff above the mine reads as a ceiling from inside the cave.
         for ([2]f32{ 88.0, 104.0 }) |x3| {
             const i: usize = @intFromFloat(x3);
-            f.add(TOP[i % 3], v2(x3 * T, 25.6 * T), true, 0.6, i % 2 == 0);
+            f.add(.{ .name = TOP[i % 3], .anchor = v2(x3 * T, 25.6 * T), .hang = true, .k0 = 0.6, .flip = i % 2 == 0 });
         }
         return f;
     }
@@ -81,7 +81,7 @@ pub const Foreground = struct {
             if (!(pos.x > -sz.x and pos.x < view.x + sz.x and pos.y > -sz.y - 40 and pos.y < view.y + sz.y + 40)) continue;
             // Sprite offset (-w/2, 0 or -h) in texture pixels, scaled with the sprite.
             const off = v2(-p.tex.w * 0.5, if (p.hang) 0 else -p.tex.h).scale(p.k);
-            cv.texRect(p.tex, .{ .pos = pos.add(off), .size = sz }, false, tint.withAlpha(p.alpha), p.flip);
+            cv.texRect(.{ .tex = p.tex, .r = .{ .pos = pos.add(off), .size = sz }, .tile = false, .col = tint.withAlpha(p.alpha), .flip_h = p.flip });
         }
     }
 };

@@ -1,5 +1,5 @@
-const std = @import("std");
 const kit = @import("rule_kit.zig");
+const std = @import("std");
 const Ast = std.zig.Ast;
 
 const R = kit.Rule(.{

@@ -1,18 +1,19 @@
 //! The editor's state: the document, the scene view's camera and the small bits of UI state the
 //! panels share. One instance lives for the run (`editor.run`).
-const std = @import("std");
-const m = @import("../math.zig");
-const fileio = @import("../fileio.zig");
-const ecs = @import("../ecs/ecs.zig");
-const doc_mod = @import("doc.zig");
-const host_mod = @import("host.zig");
-const console = @import("console.zig");
-const session_mod = @import("session.zig");
-const ig = @import("ig.zig");
-const focus = @import("focus.zig");
 const cam3 = @import("cam3.zig");
+const console = @import("console.zig");
+const doc_mod = @import("doc.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const fixed_text = @import("../fixed_text.zig");
+const focus = @import("focus.zig");
 const gizmo = @import("gizmo.zig");
+const host_mod = @import("host.zig");
+const ig = @import("ig.zig");
+const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const session_mod = @import("session.zig");
+const std = @import("std");
 const transform = @import("../transform.zig");
 
 const Allocator = std.mem.Allocator;
@@ -236,7 +237,7 @@ pub const Editor = struct {
                     nb[n] = if (std.ascii.isAlphanumeric(ch)) std.ascii.toLower(ch) else '_';
                     n += 1;
                 }
-                break :blk std.fmt.bufPrint(&tmp, "prefabs/{s}.scene", .{nb[0..n]}) catch "prefabs/selection.scene";
+                break :blk std.mem.print(&tmp, "prefabs/{s}.scene", .{nb[0..n]}) catch "prefabs/selection.scene";
             },
             .none => "",
         };
@@ -246,7 +247,7 @@ pub const Editor = struct {
     }
 
     pub fn setStatus(ed: *Editor, comptime fmt: []const u8, args: anytype) void {
-        _ = std.fmt.bufPrintSentinel(&ed.status, fmt, args, 0) catch {};
+        fixed_text.printZ(&ed.status, fmt, args);
     }
 
     /// Runs a command of the document and reports its failure in the console.

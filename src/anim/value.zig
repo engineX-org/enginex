@@ -1,8 +1,8 @@
-const std = @import("std");
+const curve = @import("curve.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const scene = @import("../scene/scene.zig");
-const curve = @import("curve.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 const Vec3 = m3.Vec3;
@@ -156,7 +156,7 @@ fn channels(kind: scene.Kind) []const u8 {
         .vec3 => "xyz",
         .quat => "xyzw",
         .color => "rgba",
-        else => "",
+        .bool, .int, .float, .@"enum", .rect, .entity, .string, .array, .slice, .optional, .@"struct", .@"union", .void => "",
     };
 }
 
@@ -173,7 +173,7 @@ fn slotOf(f: *const scene.Field, comp: u16, offset: usize) ?Slot {
         .vec3 => .vec3,
         .quat => .quat,
         .color => .color,
-        else => return null,
+        .@"enum", .rect, .entity, .string, .array, .slice, .optional, .@"struct", .@"union", .void => return null,
     };
     if (k == .float and f.size != 4 and f.size != 8) return null;
     if (k == .int and (f.bits == 0 or f.bits > 64 or f.size > 8)) return null;
@@ -185,7 +185,7 @@ fn slotOf(f: *const scene.Field, comp: u16, offset: usize) ?Slot {
 /// `MorphWeights.weights.3`. Failures put a message that
 /// names the path and what exists in `diag`.
 pub fn resolve(reg: *const scene.Registry, path: []const u8, diag: *scene.Diag) ResolveError!Slot {
-    const dot = std.mem.indexOfScalar(u8, path, '.') orelse {
+    const dot = std.mem.findScalar(u8, path, '.') orelse {
         diag.print("anim: '{s}' needs a component and a field, like Transform2D.pos", .{path});
         return error.UnknownField;
     };
@@ -203,10 +203,10 @@ pub fn resolve(reg: *const scene.Registry, path: []const u8, diag: *scene.Diag) 
             return error.NotAnimatable;
         };
     }
-    if (std.mem.lastIndexOfScalar(u8, fpath, '.')) |d| {
+    if (std.mem.findScalarLast(u8, fpath, '.')) |d| {
         if (scene.locate(&entry.fields, fpath[0..d])) |loc| {
             const last = fpath[d + 1 ..];
-            if (last.len == 1) if (std.mem.indexOfScalar(u8, channels(loc.field.kind), last[0])) |at| return channelSlot(comp, loc.offset, at);
+            if (last.len == 1) if (std.mem.findScalar(u8, channels(loc.field.kind), last[0])) |at| return channelSlot(comp, loc.offset, at);
             if (loc.field.kind == .array) if (loc.field.elem) |el| {
                 if (elementIndex(last)) |i| if (i < loc.field.len) if (slotOf(el, comp, loc.offset + @as(usize, i) * el.size)) |sl| return sl;
             };
@@ -249,26 +249,26 @@ pub fn animatableFields(reg: *const scene.Registry, entry: usize, out: FieldSink
     var buf: [256]u8 = undefined;
     if (en.name.len + 1 > buf.len) return;
     @memcpy(buf[0..en.name.len], en.name);
-    listFields(&en.fields, en.componentId(), 0, &buf, en.name.len, out);
+    listFields(.{ .parent = &en.fields, .comp = en.componentId(), .base = 0, .buf = &buf, .len = en.name.len, .out = out });
 }
 
-fn listFields(parent: *const scene.Field, comp: u16, base: usize, buf: *[256]u8, len: usize, out: FieldSink) void {
-    for (parent.fields) |*f| {
-        const path = std.fmt.bufPrint(buf[len..], ".{s}", .{f.name}) catch continue;
-        const n = len + path.len;
-        const offset = base + f.offset;
-        if (slotOf(f, comp, offset)) |sl| out.add(out.ctx, buf[0..n], sl);
+fn listFields(o: struct { parent: *const scene.Field, comp: u16, base: usize, buf: *[256]u8, len: usize, out: FieldSink }) void {
+    for (o.parent.fields) |*f| {
+        const path = std.mem.print(o.buf[o.len..], ".{s}", .{f.name}) catch continue;
+        const n = o.len + path.len;
+        const offset = o.base + f.offset;
+        if (slotOf(f, o.comp, offset)) |sl| o.out.add(o.out.ctx, o.buf[0..n], sl);
         for (channels(f.kind), 0..) |letter, i| {
-            const tail = std.fmt.bufPrint(buf[n..], ".{c}", .{letter}) catch continue;
-            out.add(out.ctx, buf[0 .. n + tail.len], channelSlot(comp, offset, i));
+            const tail = std.mem.print(o.buf[n..], ".{c}", .{letter}) catch continue;
+            o.out.add(o.out.ctx, o.buf[0 .. n + tail.len], channelSlot(o.comp, offset, i));
         }
         if (f.kind == .array) if (f.elem) |el| {
             for (0..f.len) |i| {
-                const sl = slotOf(el, comp, offset + i * el.size) orelse break;
-                const tail = std.fmt.bufPrint(buf[n..], ".{d}", .{i}) catch continue;
-                out.add(out.ctx, buf[0 .. n + tail.len], sl);
+                const sl = slotOf(el, o.comp, offset + i * el.size) orelse break;
+                const tail = std.mem.print(o.buf[n..], ".{d}", .{i}) catch continue;
+                o.out.add(o.out.ctx, o.buf[0 .. n + tail.len], sl);
             }
         };
-        if (f.kind == .@"struct") listFields(f, comp, offset, buf, n, out);
+        if (f.kind == .@"struct") listFields(.{ .parent = f, .comp = o.comp, .base = offset, .buf = o.buf, .len = n, .out = o.out });
     }
 }

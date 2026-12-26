@@ -1,6 +1,6 @@
 //! HUD, dialogue panel, title/pause/options menus and the end card. Containers are laid out by hand.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
 const text = e.text;
@@ -11,8 +11,8 @@ const Color = m.Color;
 const v2 = m.v2;
 const game_mod = @import("game.zig");
 const Game = game_mod.Game;
-const player_mod = @import("player.zig");
 const comps = @import("components.zig");
+const player_mod = @import("player.zig");
 const Transform2D = comps.Transform2D;
 const GpuParticles2D = e.particles2d.GpuParticles2D;
 const alloc = e.fileio.alloc;
@@ -62,12 +62,12 @@ fn fadeStyle(st: text.Style, a: f32) text.Style {
 fn divider(cv: *gfx.Canvas, center_x: f32, y: f32, width: f32, a: f32) f32 {
     const tex = gfx.texture("art/ui/divider.png");
     const h = width * 40.0 / 348.0;
-    cv.texRect(tex, .{ .pos = v2(center_x - width * 0.5, y), .size = v2(width, h) }, false, Color.white.withAlpha(a), false);
+    cv.texRect(.{ .tex = tex, .r = .{ .pos = v2(center_x - width * 0.5, y), .size = v2(width, h) }, .tile = false, .col = Color.white.withAlpha(a), .flip_h = false });
     return h;
 }
 
 fn plate(cv: *gfx.Canvas, r: Rect, a: f32) void {
-    cv.styleBox(r, Color.rgba(0.03, 0.035, 0.05, 0.55 * a), 6, Color.rgba(0.03, 0.035, 0.05, 0.35 * a), 10);
+    cv.styleBox(.{ .r = r, .fill = Color.rgba(0.03, 0.035, 0.05, 0.55 * a), .radius = 6, .shadow = Color.rgba(0.03, 0.035, 0.05, 0.35 * a), .shadow_size = 10 });
 }
 
 pub fn draw(g: *Game) void {
@@ -83,7 +83,7 @@ pub fn draw(g: *Game) void {
         const o = v2(26, 18);
         const vsz = v2(78, 79);
         const vp = o.add(v2(0, 2));
-        cv.texRect(gfx.texture("art/ui/vessel_empty.png"), .{ .pos = vp, .size = vsz }, false, Color.white.withAlpha(a), false);
+        cv.texRect(.{ .tex = gfx.texture("art/ui/vessel_empty.png"), .r = .{ .pos = vp, .size = vsz }, .tile = false, .col = Color.white.withAlpha(a), .flip_h = false });
         const k = m.clamp01(p.ember);
         if (k > 0) {
             const full = gfx.texture("art/ui/vessel_full.png");
@@ -94,11 +94,11 @@ pub fn draw(g: *Game) void {
         var i: i32 = 0;
         while (i < p.max_hp) : (i += 1) {
             const tex = gfx.texture(if (i < p.hp) "art/ui/hp_full.png" else "art/ui/hp_empty.png");
-            cv.texRect(tex, .{ .pos = o.add(v2(90 + @as(f32, @floatFromInt(i)) * 46, 12)), .size = v2(44, 40) }, false, Color.white.withAlpha(a), false);
+            cv.texRect(.{ .tex = tex, .r = .{ .pos = o.add(v2(90 + @as(f32, @floatFromInt(i)) * 46, 12)), .size = v2(44, 40) }, .tile = false, .col = Color.white.withAlpha(a), .flip_h = false });
         }
         if (g.objective.len > 0) {
             const st = fadeStyle(u.style(22, Color.hex("d6cfbe"), &u.font_italic), a);
-            const w = text.measure(st.font, st.size, g.objective);
+            const w = (st.font).measure(st.size, g.objective);
             const h = text.lineHeight(st.font, st.size);
             plate(cv, .{ .pos = v2(104, 66), .size = v2(w + 28, h + 6) }, a);
             _ = text.drawLine(cv, st, v2(104 + 14, 66 + 2), g.objective, null);
@@ -107,13 +107,13 @@ pub fn draw(g: *Game) void {
 
     if (g.prompt.len > 0) {
         const st = u.style(24, Color.hex("efe6d2"), &u.font_text);
-        _ = text.label(cv, st, v2(W * 0.5 - 400, H - 110), 800, .center, g.prompt);
+        _ = text.label(.{ .cv = cv, .st = st, .pos = v2(W * 0.5 - 400, H - 110), .width = 800, .al = .center, .s = g.prompt });
     }
 
     if (g.toast_t > 0 and g.toast_text.len > 0) {
         const a = m.clamp01(@min(g.toast_t, 3.0) * 2.0);
         const st = fadeStyle(u.style(25, Color.hex("f0c08c"), &u.font_italic), a);
-        const w = text.measure(st.font, st.size, g.toast_text) + 28;
+        const w = (st.font).measure(st.size, g.toast_text) + 28;
         const h = text.lineHeight(st.font, st.size) + 6;
         const r = Rect{ .pos = v2((W - w) * 0.5, 372 + (50 - h) * 0.5), .size = v2(w, h) };
         plate(cv, r, a);
@@ -129,8 +129,8 @@ pub fn draw(g: *Game) void {
         const x0 = W * 0.5 - 320;
         var y = 150 + @max(0, (160 - total) * 0.5);
         y += divider(cv, W * 0.5, y, 420, a) + 4;
-        y += text.label(cv, st_t, v2(x0, y), 640, .center, g.area_title) + 4;
-        y += text.label(cv, st_s, v2(x0, y), 640, .center, g.area_sub) + 4;
+        y += text.label(.{ .cv = cv, .st = st_t, .pos = v2(x0, y), .width = 640, .al = .center, .s = g.area_title }) + 4;
+        y += text.label(.{ .cv = cv, .st = st_s, .pos = v2(x0, y), .width = 640, .al = .center, .s = g.area_sub }) + 4;
         _ = divider(cv, W * 0.5, y, 420, a);
     }
 
@@ -148,11 +148,11 @@ pub fn draw(g: *Game) void {
         const hint_s = "Chapter II  ·  The Emperor's House  —  coming soon\n\nPress Enter to play again";
         const total = text.labelHeight(big, "x") + 520.0 * 40.0 / 348.0 + text.labelHeight(small, small_s) + 70 + text.labelHeight(hint, hint_s) + 6 * 4;
         var y = (H - total) * 0.5;
-        y += text.label(cv, big, v2(0, y), W, .center, "Chapter I") + 6;
+        y += text.label(.{ .cv = cv, .st = big, .pos = v2(0, y), .width = W, .al = .center, .s = "Chapter I" }) + 6;
         y += divider(cv, W * 0.5, y, 520, a) + 6;
-        y += text.label(cv, small, v2(0, y), W, .center, small_s) + 6;
+        y += text.label(.{ .cv = cv, .st = small, .pos = v2(0, y), .width = W, .al = .center, .s = small_s }) + 6;
         y += 70 + 6;
-        _ = text.label(cv, hint, v2(0, y), W, .center, hint_s);
+        _ = text.label(.{ .cv = cv, .st = hint, .pos = v2(0, y), .width = W, .al = .center, .s = hint_s });
     }
 
     u.menu.draw(g, cv);
@@ -175,23 +175,23 @@ fn drawDialog(g: *Game, cv: *gfx.Canvas, line: game_mod.Line) void {
         .line_separation = 2,
     };
     const inner_w: f32 = 920;
-    const text_h = @max(70, text.rich(null, &rs, .{}, inner_w, line.text, null));
+    const text_h = @max(70, text.rich(.{ .cv = null, .rs = &rs, .pos = .{}, .width = inner_w, .s = line.text, .visible = null }));
     const div_h = 300.0 * 40.0 / 348.0;
     var content = div_h + 4 + text_h + 4 + text.lineHeight(hint_st.font, 16);
     if (line.name.len > 0) content += text.lineHeight(name_st.font, 26) + 4;
     const panel = Rect{ .pos = v2(W * 0.5 - 500, H - 218), .size = v2(1000, @max(178, content + 26)) };
-    cv.styleBox(panel, Color.rgba(0.03, 0.035, 0.05, 0.86), 0, Color.rgba(0, 0, 0, 0.5), 18);
+    cv.styleBox(.{ .r = panel, .fill = Color.rgba(0.03, 0.035, 0.05, 0.86), .radius = 0, .shadow = Color.rgba(0, 0, 0, 0.5), .shadow_size = 18 });
     const border = Color.rgba(0.42, 0.44, 0.5, 0.55);
     cv.rect(.{ .pos = panel.pos, .size = v2(panel.size.x, 1) }, border);
     cv.rect(.{ .pos = v2(panel.pos.x, panel.end().y - 1), .size = v2(panel.size.x, 1) }, border);
     const x0 = panel.pos.x + 40;
     var y = panel.pos.y + 10;
     y += divider(cv, panel.center().x, y, 300, 1) + 4;
-    if (line.name.len > 0) y += text.label(cv, name_st, v2(x0, y), inner_w, .center, line.name) + 4;
+    if (line.name.len > 0) y += text.label(.{ .cv = cv, .st = name_st, .pos = v2(x0, y), .width = inner_w, .al = .center, .s = line.name }) + 4;
     const vis: ?usize = if (g.dlg_visible < 0) null else @intCast(g.dlg_visible);
-    _ = text.rich(cv, &rs, v2(x0, y), inner_w, line.text, vis);
+    _ = text.rich(.{ .cv = cv, .rs = &rs, .pos = v2(x0, y), .width = inner_w, .s = line.text, .visible = vis });
     y += text_h + 4;
-    _ = text.label(cv, hint_st, v2(x0, y), inner_w, .right, "E · Enter · A");
+    _ = text.label(.{ .cv = cv, .st = hint_st, .pos = v2(x0, y), .width = inner_w, .al = .right, .s = "E · Enter · A" });
 }
 
 // ----------------------------------------------------------------------------- menu
@@ -378,7 +378,7 @@ pub const Menu = struct {
         defer alloc.free(data);
         var lines = std.mem.splitScalar(u8, data, '\n');
         while (lines.next()) |ln| {
-            const eq = std.mem.indexOfScalar(u8, ln, '=') orelse continue;
+            const eq = std.mem.findScalar(u8, ln, '=') orelse continue;
             const k = ln[0..eq];
             const val = std.fmt.parseInt(i32, std.mem.trim(u8, ln[eq + 1 ..], " \r"), 10) catch continue;
             if (std.mem.eql(u8, k, "music")) mn.settings.music = val;
@@ -393,18 +393,18 @@ pub const Menu = struct {
         var buf: [600]u8 = undefined;
         var out: [200]u8 = undefined;
         const s = mn.settings;
-        const txt = std.fmt.bufPrint(&out, "music={d}\nsfx={d}\nfullscreen={d}\nshake={d}\n", .{ s.music, s.sfx, @intFromBool(s.fullscreen), @intFromBool(s.shake) }) catch return;
+        const txt = std.mem.print(&out, "music={d}\nsfx={d}\nfullscreen={d}\nshake={d}\n", .{ s.music, s.sfx, @intFromBool(s.fullscreen), @intFromBool(s.shake) }) catch return;
         _ = e.fileio.writeFile(e.fileio.userPath(&buf, "settings.cfg"), txt);
     }
 
     fn valueText(mn: *const Menu, id: ItemId, buf: []u8) []const u8 {
         const s = mn.settings;
         return switch (id) {
-            .music => std.fmt.bufPrint(buf, "     ‹  {d}  ›", .{s.music}) catch "",
-            .sfx => std.fmt.bufPrint(buf, "     ‹  {d}  ›", .{s.sfx}) catch "",
+            .music => std.mem.print(buf, "     ‹  {d}  ›", .{s.music}) catch "",
+            .sfx => std.mem.print(buf, "     ‹  {d}  ›", .{s.sfx}) catch "",
             .fullscreen => if (s.fullscreen) "  On" else "  Off",
             .shake => if (s.shake) "  On" else "  Off",
-            else => "",
+            .start, .options, .quit, .resume_, .to_title, .back => "",
         };
     }
 
@@ -427,9 +427,9 @@ pub const Menu = struct {
             const total = text.lineHeight(big.font, 132) + 560.0 * 40.0 / 348.0 + text.lineHeight(sub.font, 30) + 8;
             var y = 90 + @max(0, (280 - total) * 0.5);
             const x0 = W * 0.5 - 450;
-            y += text.label(cv, big, v2(x0, y), 900, .center, "COURIER") + 4;
+            y += text.label(.{ .cv = cv, .st = big, .pos = v2(x0, y), .width = 900, .al = .center, .s = "COURIER" }) + 4;
             y += divider(cv, W * 0.5, y, 560, 1) + 4;
-            _ = text.label(cv, sub, v2(x0, y), 900, .center, "Chapter I  —  The Seal of Veyra");
+            _ = text.label(.{ .cv = cv, .st = sub, .pos = v2(x0, y), .width = 900, .al = .center, .s = "Chapter I  —  The Seal of Veyra" });
         }
         // Radial shade behind the items.
         {
@@ -444,8 +444,8 @@ pub const Menu = struct {
                 const a1 = @as(f32, @floatFromInt(i + 1)) / segs * m.TAU;
                 const d0 = Vec2.fromAngle(a0).mul(rad);
                 const d1 = Vec2.fromAngle(a1).mul(rad);
-                cv.tri(null, false, .{ c, c.add(d0.scale(0.55)), c.add(d1.scale(0.55)) }, .{ .{}, .{}, .{} }, .{ c0, c1, c1 });
-                cv.quad(null, false, .{ c.add(d0.scale(0.55)), c.add(d0), c.add(d1), c.add(d1.scale(0.55)) }, .{ .{}, .{}, .{}, .{} }, .{ c1, c2, c2, c1 });
+                cv.tri(.{ .tex = null, .repeat = false, .p = .{ c, c.add(d0.scale(0.55)), c.add(d1.scale(0.55)) }, .uv = .{ .{}, .{}, .{} }, .col = .{ c0, c1, c1 } });
+                cv.quad(.{ .tex = null, .repeat = false, .p = .{ c.add(d0.scale(0.55)), c.add(d0), c.add(d1), c.add(d1.scale(0.55)) }, .uv = .{ .{}, .{}, .{}, .{} }, .col = .{ c1, c2, c2, c1 } });
             }
         }
         // Items.
@@ -453,7 +453,7 @@ pub const Menu = struct {
         var y = box.pos.y;
         if (mn.heading.len > 0) {
             const h = u.style(44, Color.hex("efe3cb"), &u.font_title);
-            y += text.label(cv, h, v2(box.pos.x, y), box.size.x, .center, mn.heading) + 10;
+            y += text.label(.{ .cv = cv, .st = h, .pos = v2(box.pos.x, y), .width = box.size.x, .al = .center, .s = mn.heading }) + 10;
             y += divider(cv, box.center().x, y, 320, 1) + 10;
         }
         for (mn.items[0..mn.n], 0..) |it, i| {
@@ -463,16 +463,16 @@ pub const Menu = struct {
             st.outline_color = Color.rgba(0.02, 0.02, 0.03, 0.95);
             var vb: [48]u8 = undefined;
             var lb: [96]u8 = undefined;
-            const label = std.fmt.bufPrint(&lb, "{s}{s}", .{ it.name, mn.valueText(it.id, &vb) }) catch it.name;
+            const label = std.mem.print(&lb, "{s}{s}", .{ it.name, mn.valueText(it.id, &vb) }) catch it.name;
             const lh = text.lineHeight(st.font, 38);
             const sc: f32 = if (on) 1.06 else 1.0;
             const pivot = v2(box.pos.x + 260, y + 22);
             const saved = cv.xf;
             cv.xf = saved.mul(gfx.Xform.make(pivot, 0, v2(sc, sc))).mul(gfx.Xform.make(pivot.neg(), 0, Vec2.one));
-            _ = text.label(cv, st, v2(box.pos.x, y), box.size.x, .center, label);
+            _ = text.label(.{ .cv = cv, .st = st, .pos = v2(box.pos.x, y), .width = box.size.x, .al = .center, .s = label });
             cv.xf = saved;
             if (on) {
-                const w = text.measure(st.font, 38, label) * sc;
+                const w = (st.font).measure(38, label) * sc;
                 const c = v2(box.center().x, y + lh * 0.5);
                 const pulse = 0.5 + 0.5 * @sin(g.real_t * 1000.0 / 220.0);
                 for ([2]f32{ -1, 1 }) |side| {

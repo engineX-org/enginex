@@ -6,8 +6,8 @@
 //!     const e = world.spawn(.{ Position{ ... }, Velocity{ ... } });
 //!     world.addSystem(.update, move);
 //!     world.update(dt);
-const std = @import("std");
 const cfg = @import("config.zig");
+const std = @import("std");
 
 pub const Entity = cfg.Entity;
 pub const config = cfg;

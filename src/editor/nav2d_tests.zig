@@ -1,23 +1,23 @@
-const std = @import("std");
+const debug = @import("../debug.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
+const ig = @import("ig.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
-const ecs = @import("../ecs/ecs.zig");
-const phys = @import("../physics2d/components.zig");
-const scene = @import("../scene/scene.zig");
-const fileio = @import("../fileio.zig");
-const debug = @import("../debug.zig");
-const gfx = @import("../gfx.zig");
 const nav2d = @import("../nav2d/nav2d.zig");
+const phys = @import("../physics2d/components.zig");
 const profile = @import("../profile.zig");
-const ig = @import("ig.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 const c = ig.c;
-const state = @import("state.zig");
-const host_mod = @import("host.zig");
+const console_mod = @import("console.zig");
 const doc_mod = @import("doc.zig");
 const fields_mod = @import("fields.zig");
-const viewport = @import("viewport.zig");
+const host_mod = @import("host.zig");
 const navigation = @import("navigation.zig");
-const console_mod = @import("console.zig");
+const state = @import("state.zig");
+const viewport = @import("viewport.zig");
 
 const alloc = std.testing.allocator;
 const Vec2 = m.Vec2;
@@ -170,7 +170,7 @@ const Harness = struct {
         debug.frameDone();
         c.igNewFrame();
         ed.report("edit", ed.doc.closeEdit());
-        ed.doc.list(&ed.items) catch {};
+        ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = false;
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(1000, 700), 0);
@@ -180,7 +180,7 @@ const Harness = struct {
         return .{ f.of(.d2, true).len, f.of(.d2, false).len };
     }
 
-    fn notes(h: *Harness, comptime T: type, sid: u32, buf: []u8, bad: *usize) []const u8 {
+    fn notes(h: *Harness, T: type, sid: u32, buf: []u8, bad: *usize) []const u8 {
         const w = h.ed.doc.world();
         const entry = h.ed.doc.reg.indexOf(T).?;
         var list: scene.Notes = .{};
@@ -189,7 +189,7 @@ const Harness = struct {
         var n: usize = 0;
         bad.* = 0;
         for (list.all()) |*row| {
-            const line = std.fmt.bufPrint(buf[n..], "{s}\n", .{row.message()}) catch break;
+            const line = std.mem.print(buf[n..], "{s}\n", .{row.message()}) catch break;
             n += line.len;
             if (!row.ok) bad.* += 1;
         }
@@ -202,7 +202,7 @@ const Harness = struct {
 };
 
 fn expectHas(hay: []const u8, needle: []const u8) !void {
-    if (std.mem.indexOf(u8, hay, needle) == null) {
+    if (std.mem.find(u8, hay, needle) == null) {
         log.err("missing {s} in:\n{s}\n", .{ needle, hay });
         return error.TestExpectedContains;
     }
@@ -214,7 +214,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     const reg = registry();
     if (!debug.compiled) return error.SkipZigTest;
     var pb: [256]u8 = undefined;
-    const file = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ nav_assets, asset }, 0);
+    const file = try std.mem.printSentinel(&pb, "{s}/{s}", .{ nav_assets, asset }, 0);
     fileio.makeParentDirs(file);
     try std.testing.expect(fileio.writeFile(file, "not a mesh"));
     try std.testing.expect(fileio.writeFile(nav_assets ++ "/" ++ asset ++ ".stamp", "old"));
@@ -260,7 +260,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expectEqual(triangles, nav2d.loadedMesh(doc.world()).?.tris.len);
     var lb: [64]u8 = undefined;
     var notes = h.meshNotes(&nb, &bad);
-    try expectHas(notes, try std.fmt.bufPrint(&lb, "{d} triangles", .{triangles}));
+    try expectHas(notes, try std.mem.print(&lb, "{d} triangles", .{triangles}));
     try expectHas(notes, "up to date");
     try std.testing.expectEqual(@as(usize, 0), bad);
     const runs = nav2d.sourceHashRuns(doc.world());

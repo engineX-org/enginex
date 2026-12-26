@@ -1,8 +1,8 @@
 //! Process-wide type registries. A type gets its id at first use through a per-type static (the
 //! same trick as the profiler zone ids). Registration takes a lock; every later lookup is one
 //! atomic load.
-const std = @import("std");
 const cfg = @import("config.zig");
+const std = @import("std");
 const sync = @import("../platform/sync.zig");
 
 pub const invalid: u16 = std.math.maxInt(u16);
@@ -15,14 +15,14 @@ pub const Info = struct {
     deinit: ?*const fn (*anyopaque) void,
 };
 
-fn isContainer(comptime T: type) bool {
+fn isContainer(T: type) bool {
     return switch (@typeInfo(T)) {
         .@"struct", .@"union", .@"enum", .@"opaque" => true,
         else => false,
     };
 }
 
-fn makeInfo(comptime T: type) Info {
+fn makeInfo(T: type) Info {
     const thunk = struct {
         fn call(p: *anyopaque) void {
             const self: *T = @ptrCast(@alignCast(p));
@@ -38,7 +38,7 @@ fn makeInfo(comptime T: type) Info {
 }
 
 /// `Kind` only separates the statics of different registries.
-pub fn Registry(comptime Kind: type, comptime cap: usize) type {
+pub fn Registry(Kind: type, comptime cap: usize) type {
     return struct {
         const Atom = std.atomic.Value(u16);
         const unused = Kind;
@@ -47,14 +47,14 @@ pub fn Registry(comptime Kind: type, comptime cap: usize) type {
         var count: u32 = 0;
         var lock: sync.Mutex = .{};
 
-        pub fn of(comptime T: type) u16 {
+        pub fn of(T: type) u16 {
             const id = tryOf(T);
             if (id == invalid) @panic("ecs: too many " ++ @typeName(Kind) ++ " types (max " ++ std.fmt.comptimePrint("{d}", .{cap}) ++ ")");
             return id;
         }
 
         /// Like `of`, but returns `invalid` instead of panicking when the table is full.
-        pub fn tryOf(comptime T: type) u16 {
+        pub fn tryOf(T: type) u16 {
             const S = struct {
                 const key = T; // captures the type so every type gets its own static
                 var id: Atom = .init(invalid);

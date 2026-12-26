@@ -1,8 +1,8 @@
 //! The kinematic character mover of the 2D physics: a capsule moved through Box2D's character-mover
 //! API (b2World_CollideMover, b2SolvePlanes, b2World_CastMover).
-const std = @import("std");
 const b2 = @import("box2d");
 const m = @import("../math.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 const v2 = m.v2;
@@ -42,10 +42,10 @@ pub const Mover = struct {
         return true;
     }
 
-    fn collide(mv: *const Mover, wid: b2.b2WorldId, at: Vec2, grow: f32, filter: b2.b2QueryFilter, set: *PlaneSet) void {
-        set.n = 0;
-        const cap = b2.b2Capsule{ .center1 = .{ .x = mv.c1.x, .y = mv.c1.y }, .center2 = .{ .x = mv.c2.x, .y = mv.c2.y }, .radius = mv.radius + grow };
-        b2.b2World_CollideMover(wid, .{ .x = at.x, .y = at.y }, &cap, filter, planeCb, set);
+    fn collide(mv: *const Mover, o: struct { wid: b2.b2WorldId, at: Vec2, grow: f32, filter: b2.b2QueryFilter, set: *PlaneSet }) void {
+        o.set.n = 0;
+        const cap = b2.b2Capsule{ .center1 = .{ .x = mv.c1.x, .y = mv.c1.y }, .center2 = .{ .x = mv.c2.x, .y = mv.c2.y }, .radius = mv.radius + o.grow };
+        b2.b2World_CollideMover(o.wid, .{ .x = o.at.x, .y = o.at.y }, &cap, o.filter, planeCb, o.set);
     }
 
     fn cast(mv: *const Mover, wid: b2.b2WorldId, from: Vec2, delta: Vec2, filter: b2.b2QueryFilter) f32 {
@@ -79,7 +79,7 @@ pub const Mover = struct {
         const target = mv.pos.add(mv.velocity.scale(dt));
         var it: usize = 0;
         while (it < 5) : (it += 1) {
-            mv.collide(wid, mv.pos, 0, filter, &set);
+            mv.collide(.{ .wid = wid, .at = mv.pos, .grow = 0, .filter = filter, .set = &set });
             for (set.planes[0..set.n]) |p| {
                 if (all.n < all.planes.len) {
                     all.planes[all.n] = p;
@@ -95,7 +95,7 @@ pub const Mover = struct {
             if (step.lengthSq() < 0.01 * 0.01) break;
         }
 
-        mv.collide(wid, mv.pos, 1.5, filter, &set);
+        mv.collide(.{ .wid = wid, .at = mv.pos, .grow = 1.5, .filter = filter, .set = &set });
         if (opt.touched) |t| {
             t.n = set.n;
             @memcpy(t.shapes[0..set.n], set.shapes[0..set.n]);

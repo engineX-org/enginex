@@ -1,14 +1,14 @@
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 pub const Body = extern struct { px: f32, py: f32, vx: f32, vy: f32 };
 
 pub const Grid = e.steering.Grid(2, Body);
 
-pub fn configure(g: *Grid, alloc: std.mem.Allocator, w: f32, h: f32, cell: f32, max_bodies: usize) !void {
-    const cells: usize = @as(usize, @intFromFloat(@ceil(w / cell))) * @as(usize, @intFromFloat(@ceil(h / cell)));
-    try g.configure(alloc, cells, max_bodies);
-    g.fit(.{ 0, 0 }, .{ w, h }, cell);
+pub fn configure(o: struct { g: *Grid, alloc: std.mem.Allocator, w: f32, h: f32, cell: f32, max_bodies: usize }) !void {
+    const cells: usize = @as(usize, @intFromFloat(@ceil(o.w / o.cell))) * @as(usize, @intFromFloat(@ceil(o.h / o.cell)));
+    try o.g.configure(o.alloc, cells, o.max_bodies);
+    o.g.fit(.{ 0, 0 }, .{ o.w, o.h }, o.cell);
 }
 
 test "grid: the 3x3 block finds every body within the cell size and none outside the block" {
@@ -27,7 +27,7 @@ test "grid: the 3x3 block finds every body within the cell size and none outside
     }
     var g: Grid = .{};
     defer g.deinit(alloc);
-    try configure(&g, alloc, w, h, cell, n);
+    try configure(.{ .g = &g, .alloc = alloc, .w = w, .h = h, .cell = cell, .max_bodies = n });
     try std.testing.expectEqual(cell, g.cell);
     g.build(&pos, &bodies);
     try std.testing.expectEqual(@as(u32, n), g.n);
@@ -75,8 +75,8 @@ test "grid: atomic build holds the same bodies as the serial one" {
     var b: Grid = .{};
     defer a.deinit(alloc);
     defer b.deinit(alloc);
-    try configure(&a, alloc, 200, 200, 20, n);
-    try configure(&b, alloc, 200, 200, 20, n);
+    try configure(.{ .g = &a, .alloc = alloc, .w = 200, .h = 200, .cell = 20, .max_bodies = n });
+    try configure(.{ .g = &b, .alloc = alloc, .w = 200, .h = 200, .cell = 20, .max_bodies = n });
     a.build(&pos, &bodies);
     b.begin();
     for (pos) |p| b.countAtomic(p);

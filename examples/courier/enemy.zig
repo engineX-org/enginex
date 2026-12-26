@@ -1,6 +1,6 @@
 //! Rebel fighter, imperial trooper or cave mite. One state machine, data per kind.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
 const Vec2 = m.Vec2;
@@ -11,8 +11,8 @@ const level = @import("level.zig");
 const ecs = e.ecs;
 const game_mod = @import("game.zig");
 const Game = game_mod.Game;
-const player_mod = @import("player.zig");
 const comps = @import("components.zig");
+const player_mod = @import("player.zig");
 const Kin = comps.Kin;
 const Transform2D = comps.Transform2D;
 const Body2D = comps.Body2D;
@@ -322,7 +322,7 @@ pub const Enemy = struct {
         if (en.bark_t > 0) {
             const d = data(en.kind);
             const st = e.text.Style{ .font = &g.ui.font_text, .size = 15, .color = Color.hex("e8e3d6"), .outline_size = 6, .outline_color = Color.hex("101218") };
-            _ = e.text.label(cv, st, at.add(v2(-160, -d.size.y - 40)), 320, .center, en.bark_text);
+            _ = e.text.label(.{ .cv = cv, .st = st, .pos = at.add(v2(-160, -d.size.y - 40)), .width = 320, .al = .center, .s = en.bark_text });
         }
     }
 };

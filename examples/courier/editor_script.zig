@@ -1,8 +1,8 @@
 //! Courier's scripted editor session (`zig build courier-check -- --editor --editor-shots=<dir>`): the pictures
 //! the README shows. The editor calls `step` once per frame; this file knows Courier's scene (which
 //! entity is the floor, where the hero's capsule is) and the engine only offers the `Session`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 
 pub const Script = struct {
@@ -43,7 +43,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             if (s.doc().getField(m.Vec2, id, "Transform2D", "pos")) |p| {
                 s.report("move", s.doc().setPos(id, .{ .x = p.x + 96, .y = p.y - 48 }, false));
                 s.report("move", s.doc().closeEdit());
-            } else |_| {}
+            } else |err| @panic(@errorName(err));
         },
         150 => shot(s, &pb, sc, "editor_moved"),
         // Rebuild timings (they are logged: "scene rebuilt in N ms").
@@ -53,7 +53,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             var r2 = r;
             r2.size.y += 1;
             s.report("tiles", s.doc().setField(1, "Solid", "tiles", r2));
-        } else |_| {},
+        } else |err| @panic(@errorName(err)),
         // A floor with its style: the Inspector shows the style's textures and colours.
         170 => s.selectAndFrame(sc.floor),
         175 => s.scrollInspectorTo("Terrain"),
@@ -115,5 +115,5 @@ fn graphStep(s: *e.editor.Session, frame: u32, sc: *Script) void {
 }
 
 fn shot(s: *e.editor.Session, buf: []u8, sc: *const Script, name: []const u8) void {
-    s.screenshot(std.fmt.bufPrint(buf, "{s}/{s}.png", .{ sc.dir, name }) catch return);
+    s.screenshot(std.mem.print(buf, "{s}/{s}.png", .{ sc.dir, name }) catch return);
 }

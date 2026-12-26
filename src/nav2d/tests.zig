@@ -1,10 +1,10 @@
-const std = @import("std");
-const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
-const phys = @import("../physics2d/components.zig");
-const steering = @import("../steering/steering.zig");
 const nav2d = @import("nav2d.zig");
+const phys = @import("../physics2d/components.zig");
+const std = @import("std");
+const steering = @import("../steering/steering.zig");
 
 const Vec2 = m.Vec2;
 const Transform2D = phys.Transform2D;

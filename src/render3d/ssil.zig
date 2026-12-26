@@ -28,12 +28,12 @@
 //! pixel of the scene at full size (six `rgba16f` images of its size; the trace and blend images are a
 //! quarter of that at half size).
 //!
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const m3 = @import("../math3d.zig");
-const gfx = @import("../gfx.zig");
 const cam3d = @import("../camera3d.zig");
+const gfx = @import("../gfx.zig");
+const m3 = @import("../math3d.zig");
 
 const shd = @import("shd_ssil");
 
@@ -196,6 +196,176 @@ pub const Run = struct {
     /// The camera cuts counter, and the renderer's request counter for dropping all history.
     cuts: u32,
     epoch: u32,
+
+    /// Computes the light of view `r.set` for this frame into `r.out` (`rgb` light, `a` openness), and keeps
+    /// the history for the next.
+    pub fn run(r: Run) void {
+        const s = &sets[r.set];
+        const w = r.w;
+        const h = r.h;
+        const ww: i32 = if (r.half) (w + 1) >> 1 else w;
+        const wh: i32 = if (r.half) (h + 1) >> 1 else h;
+        if (s.w != w or s.h != h or s.half != r.half or s.raw.img.id == 0) {
+            const absent = s.absent;
+            const fade_age = s.fade_age;
+            s.destroy();
+            s.absent = absent;
+            s.fade_age = fade_age;
+            s.w = w;
+            s.h = h;
+            s.half = r.half;
+            for (&s.geo) |*g| g.* = Img.make(w, h);
+            s.scene = Img.make(w, h);
+            s.raw = Img.make(ww, wh);
+            if (r.half) s.tmp = Img.make(ww, wh);
+            for (&s.accum) |*a| a.* = Img.make(ww, wh);
+        }
+
+        const appeared = s.absent;
+        var reset = !s.have_history or !s.scene_valid or s.prev_scene != r.scene.id or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts;
+        if (!reset) {
+            const angle = 2 * std.math.acos(std.math.clamp(@abs(s.prev_rot.dot(r.view.rot)), 0, 1));
+            if (s.prev_pos.sub(r.view.pos).length() > cut_distance or angle > cut_angle) reset = true;
+        }
+        s.prev_epoch = r.epoch;
+        s.prev_cuts = r.cuts;
+        s.prev_scene = r.scene.id;
+        if (reset) s.age = 0;
+        if (appeared) s.fade_age = 0;
+        s.frame_no +%= 1;
+
+        const fw: f32 = @floatFromInt(w);
+        const fh: f32 = @floatFromInt(h);
+        const fww: f32 = @floatFromInt(ww);
+        const fwh: f32 = @floatFromInt(wh);
+        const ratio: f32 = if (r.half) 2 else 1;
+        const bottom_left: f32 = if (gfx.originTopLeft()) 0 else 1;
+        const proj: [4]f32 = r.proj;
+        const cam: [4]f32 = .{ r.near, r.far, bottom_left, @floatFromInt(s.frame_no % 4096) };
+        const size: [4]f32 = .{ fw, fh, 1.0 / fw, 1.0 / fh };
+        const work: [4]f32 = .{ fww, fwh, ratio, samples };
+        const cur_to_prev = rows(s.prev_view_m.mul(r.view_m.inverseAffine()));
+        const valid: f32 = if (reset) 0 else 1;
+        const age: f32 = @floatFromInt(s.age);
+        const share: f32 = if (reset) 0 else @min(history_share, age / (age + 1));
+
+        const geo = &s.geo[s.cur];
+        const pgeo = &s.geo[s.cur ^ 1];
+        const accum = &s.accum[s.cur];
+        const paccum = &s.accum[s.cur ^ 1];
+
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_geo_depth] = r.depth;
+            bind.samplers[shd.SMP_geo_smp] = smp_fetch;
+            drawPass(geo.att, pipe_geo, bind);
+            var p = std.mem.zeroes(shd.SsilGeoParams);
+            p.proj = proj;
+            p.cam = cam;
+            p.size = size;
+            sg.applyUniforms(shd.UB_ssil_geo_params, sg.asRange(&p));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+        }
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_tr_depth] = r.depth;
+            bind.views[shd.VIEW_tr_geo] = geo.tex;
+            bind.views[shd.VIEW_tr_pgeo] = pgeo.tex;
+            bind.views[shd.VIEW_tr_scene] = s.scene.tex;
+            bind.samplers[shd.SMP_tr_fetch] = smp_fetch;
+            bind.samplers[shd.SMP_tr_lin] = smp_linear;
+            drawPass(s.raw.att, pipe_trace, bind);
+            var p = std.mem.zeroes(shd.SsilTraceParams);
+            p.proj = proj;
+            p.cam = cam;
+            p.size = size;
+            p.work = work;
+            p.prm = .{ @max(r.radius, 0.01), max_source, valid, 0 };
+            p.prev_proj = s.prev_proj;
+            p.m0 = cur_to_prev[0];
+            p.m1 = cur_to_prev[1];
+            p.m2 = cur_to_prev[2];
+            sg.applyUniforms(shd.UB_ssil_trace_params, sg.asRange(&p));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+        }
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_tp_raw] = s.raw.tex;
+            bind.views[shd.VIEW_tp_geo] = geo.tex;
+            bind.views[shd.VIEW_tp_pgeo] = pgeo.tex;
+            bind.views[shd.VIEW_tp_hist] = paccum.tex;
+            bind.samplers[shd.SMP_tp_fetch] = smp_fetch;
+            bind.samplers[shd.SMP_tp_lin] = smp_linear;
+            drawPass(accum.att, pipe_temporal, bind);
+            var p = std.mem.zeroes(shd.SsilTemporalParams);
+            p.proj = proj;
+            p.cam = cam;
+            p.size = size;
+            p.work = work;
+            p.prm = .{ share, valid, 0, 0 };
+            p.prev_proj = s.prev_proj;
+            p.m0 = cur_to_prev[0];
+            p.m1 = cur_to_prev[1];
+            p.m2 = cur_to_prev[2];
+            sg.applyUniforms(shd.UB_ssil_temporal_params, sg.asRange(&p));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+        }
+        const shown = fadeIn(s.fade_age);
+        const flt: [4]f32 = .{ tolerance(r.sharpness), std.math.clamp(r.normal_rejection, 0, 8) * 8, 1, 0 };
+        var flt_out = flt;
+        flt_out[2] = shown;
+        const blurs = [2]struct { src: *Img, dst: sg.View, dir: [4]f32, flt: [4]f32 }{
+            .{ .src = accum, .dst = s.raw.att, .dir = .{ 1, 0, 0, 0 }, .flt = flt },
+            .{ .src = &s.raw, .dst = if (r.half) s.tmp.att else r.out, .dir = .{ 0, 1, 0, 0 }, .flt = if (r.half) flt else flt_out },
+        };
+        for (blurs) |b| {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_bl_src] = b.src.tex;
+            bind.views[shd.VIEW_bl_geo] = geo.tex;
+            bind.samplers[shd.SMP_bl_fetch] = smp_fetch;
+            drawPass(b.dst, pipe_blur, bind);
+            var p = std.mem.zeroes(shd.SsilBlurParams);
+            p.proj = proj;
+            p.cam = cam;
+            p.size = size;
+            p.work = work;
+            p.dir = b.dir;
+            p.flt = b.flt;
+            sg.applyUniforms(shd.UB_ssil_blur_params, sg.asRange(&p));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+        }
+        if (r.half) {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_up_src] = s.tmp.tex;
+            bind.views[shd.VIEW_up_geo] = geo.tex;
+            bind.samplers[shd.SMP_up_fetch] = smp_fetch;
+            drawPass(r.out, pipe_up, bind);
+            var p = std.mem.zeroes(shd.SsilUpParams);
+            p.proj = proj;
+            p.cam = cam;
+            p.size = size;
+            p.work = work;
+            p.flt = flt_out;
+            sg.applyUniforms(shd.UB_ssil_up_params, sg.asRange(&p));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+        }
+
+        s.cur ^= 1;
+        s.have_history = true;
+        s.age += 1;
+        s.fade_age +|= 1;
+        s.prev_view_m = r.view_m;
+        s.prev_proj = proj;
+        s.prev_pos = r.view.pos;
+        s.prev_rot = r.view.rot;
+        s.intensity = @max(r.intensity, 0);
+        s.ready = true;
+    }
 };
 
 fn flip() shd.VsParams {
@@ -230,180 +400,6 @@ fn tolerance(sharpness: f32) f32 {
 fn fadeIn(age: u32) f32 {
     if (age >= fade_frames) return 1;
     return @as(f32, @floatFromInt(age)) / @as(f32, @floatFromInt(fade_frames));
-}
-
-/// Computes the light of view `r.set` for this frame into `r.out` (`rgb` light, `a` openness), and keeps
-/// the history for the next.
-pub fn run(r: Run) void {
-    const s = &sets[r.set];
-    const w = r.w;
-    const h = r.h;
-    const ww: i32 = if (r.half) (w + 1) >> 1 else w;
-    const wh: i32 = if (r.half) (h + 1) >> 1 else h;
-    if (s.w != w or s.h != h or s.half != r.half or s.raw.img.id == 0) {
-        const absent = s.absent;
-        const fade_age = s.fade_age;
-        s.destroy();
-        s.absent = absent;
-        s.fade_age = fade_age;
-        s.w = w;
-        s.h = h;
-        s.half = r.half;
-        for (&s.geo) |*g| g.* = Img.make(w, h);
-        s.scene = Img.make(w, h);
-        s.raw = Img.make(ww, wh);
-        if (r.half) s.tmp = Img.make(ww, wh);
-        for (&s.accum) |*a| a.* = Img.make(ww, wh);
-    }
-
-    // The stage appears when it did not run in the last frame (it was switched on, or added to the graph): its first
-    // result is the occlusion alone, so it fades in (`fade_frames`) instead of popping in. A camera cut, `resetHistory`,
-    // a resize and a change of the picture the stage reads drop the history as well, but the stage was showing before:
-    // they start from the occlusion alone and do not fade.
-    const appeared = s.absent;
-    var reset = !s.have_history or !s.scene_valid or s.prev_scene != r.scene.id or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts;
-    if (!reset) {
-        const angle = 2 * std.math.acos(std.math.clamp(@abs(s.prev_rot.dot(r.view.rot)), 0, 1));
-        if (s.prev_pos.sub(r.view.pos).length() > cut_distance or angle > cut_angle) reset = true;
-    }
-    s.prev_epoch = r.epoch;
-    s.prev_cuts = r.cuts;
-    s.prev_scene = r.scene.id;
-    if (reset) s.age = 0;
-    if (appeared) s.fade_age = 0;
-    s.frame_no +%= 1;
-
-    const fw: f32 = @floatFromInt(w);
-    const fh: f32 = @floatFromInt(h);
-    const fww: f32 = @floatFromInt(ww);
-    const fwh: f32 = @floatFromInt(wh);
-    const ratio: f32 = if (r.half) 2 else 1;
-    const bottom_left: f32 = if (gfx.originTopLeft()) 0 else 1;
-    const proj: [4]f32 = r.proj;
-    const cam: [4]f32 = .{ r.near, r.far, bottom_left, @floatFromInt(s.frame_no % 4096) };
-    const size: [4]f32 = .{ fw, fh, 1.0 / fw, 1.0 / fh };
-    const work: [4]f32 = .{ fww, fwh, ratio, samples };
-    const cur_to_prev = rows(s.prev_view_m.mul(r.view_m.inverseAffine()));
-    const valid: f32 = if (reset) 0 else 1;
-    const age: f32 = @floatFromInt(s.age);
-    const share: f32 = if (reset) 0 else @min(history_share, age / (age + 1));
-
-    const geo = &s.geo[s.cur];
-    const pgeo = &s.geo[s.cur ^ 1];
-    const accum = &s.accum[s.cur];
-    const paccum = &s.accum[s.cur ^ 1];
-
-    {
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_geo_depth] = r.depth;
-        bind.samplers[shd.SMP_geo_smp] = smp_fetch;
-        drawPass(geo.att, pipe_geo, bind);
-        var p = std.mem.zeroes(shd.SsilGeoParams);
-        p.proj = proj;
-        p.cam = cam;
-        p.size = size;
-        sg.applyUniforms(shd.UB_ssil_geo_params, sg.asRange(&p));
-        sg.draw(0, 3, 1);
-        sg.endPass();
-    }
-    {
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_tr_depth] = r.depth;
-        bind.views[shd.VIEW_tr_geo] = geo.tex;
-        bind.views[shd.VIEW_tr_pgeo] = pgeo.tex;
-        bind.views[shd.VIEW_tr_scene] = s.scene.tex;
-        bind.samplers[shd.SMP_tr_fetch] = smp_fetch;
-        bind.samplers[shd.SMP_tr_lin] = smp_linear;
-        drawPass(s.raw.att, pipe_trace, bind);
-        var p = std.mem.zeroes(shd.SsilTraceParams);
-        p.proj = proj;
-        p.cam = cam;
-        p.size = size;
-        p.work = work;
-        p.prm = .{ @max(r.radius, 0.01), max_source, valid, 0 };
-        p.prev_proj = s.prev_proj;
-        p.m0 = cur_to_prev[0];
-        p.m1 = cur_to_prev[1];
-        p.m2 = cur_to_prev[2];
-        sg.applyUniforms(shd.UB_ssil_trace_params, sg.asRange(&p));
-        sg.draw(0, 3, 1);
-        sg.endPass();
-    }
-    {
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_tp_raw] = s.raw.tex;
-        bind.views[shd.VIEW_tp_geo] = geo.tex;
-        bind.views[shd.VIEW_tp_pgeo] = pgeo.tex;
-        bind.views[shd.VIEW_tp_hist] = paccum.tex;
-        bind.samplers[shd.SMP_tp_fetch] = smp_fetch;
-        bind.samplers[shd.SMP_tp_lin] = smp_linear;
-        drawPass(accum.att, pipe_temporal, bind);
-        var p = std.mem.zeroes(shd.SsilTemporalParams);
-        p.proj = proj;
-        p.cam = cam;
-        p.size = size;
-        p.work = work;
-        p.prm = .{ share, valid, 0, 0 };
-        p.prev_proj = s.prev_proj;
-        p.m0 = cur_to_prev[0];
-        p.m1 = cur_to_prev[1];
-        p.m2 = cur_to_prev[2];
-        sg.applyUniforms(shd.UB_ssil_temporal_params, sg.asRange(&p));
-        sg.draw(0, 3, 1);
-        sg.endPass();
-    }
-    const shown = fadeIn(s.fade_age);
-    const flt: [4]f32 = .{ tolerance(r.sharpness), std.math.clamp(r.normal_rejection, 0, 8) * 8, 1, 0 };
-    var flt_out = flt;
-    flt_out[2] = shown;
-    const blurs = [2]struct { src: *Img, dst: sg.View, dir: [4]f32, flt: [4]f32 }{
-        .{ .src = accum, .dst = s.raw.att, .dir = .{ 1, 0, 0, 0 }, .flt = flt },
-        .{ .src = &s.raw, .dst = if (r.half) s.tmp.att else r.out, .dir = .{ 0, 1, 0, 0 }, .flt = if (r.half) flt else flt_out },
-    };
-    for (blurs) |b| {
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_bl_src] = b.src.tex;
-        bind.views[shd.VIEW_bl_geo] = geo.tex;
-        bind.samplers[shd.SMP_bl_fetch] = smp_fetch;
-        drawPass(b.dst, pipe_blur, bind);
-        var p = std.mem.zeroes(shd.SsilBlurParams);
-        p.proj = proj;
-        p.cam = cam;
-        p.size = size;
-        p.work = work;
-        p.dir = b.dir;
-        p.flt = b.flt;
-        sg.applyUniforms(shd.UB_ssil_blur_params, sg.asRange(&p));
-        sg.draw(0, 3, 1);
-        sg.endPass();
-    }
-    if (r.half) {
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_up_src] = s.tmp.tex;
-        bind.views[shd.VIEW_up_geo] = geo.tex;
-        bind.samplers[shd.SMP_up_fetch] = smp_fetch;
-        drawPass(r.out, pipe_up, bind);
-        var p = std.mem.zeroes(shd.SsilUpParams);
-        p.proj = proj;
-        p.cam = cam;
-        p.size = size;
-        p.work = work;
-        p.flt = flt_out;
-        sg.applyUniforms(shd.UB_ssil_up_params, sg.asRange(&p));
-        sg.draw(0, 3, 1);
-        sg.endPass();
-    }
-
-    s.cur ^= 1;
-    s.have_history = true;
-    s.age += 1;
-    s.fade_age +|= 1;
-    s.prev_view_m = r.view_m;
-    s.prev_proj = proj;
-    s.prev_pos = r.view.pos;
-    s.prev_rot = r.view.rot;
-    s.intensity = @max(r.intensity, 0);
-    s.ready = true;
 }
 
 /// Keeps the lit scene (the stage's `reads[1]`) at the end of the frame, for the next frame's trace. Call after the

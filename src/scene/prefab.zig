@@ -39,13 +39,14 @@
 //!
 //! Local ids: a node of this file has the key `{local}`. A node that comes from a nested prefab at
 //! local id L has the key `{L} ++ key-in-that-prefab`. Scenes and variants address nodes by these keys.
-const std = @import("std");
+const builtin = @import("builtin.zig");
 const ecs = @import("../ecs/ecs.zig");
+const fixed_text = @import("../fixed_text.zig");
+const parse = @import("parse.zig");
 const reflect = @import("reflect.zig");
 const reg_mod = @import("registry.zig");
-const builtin = @import("builtin.zig");
-const parse = @import("parse.zig");
 const Source = @import("source.zig").Source;
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Zoir = std.zig.Zoir;
@@ -267,8 +268,9 @@ pub const Prefabs = struct {
                 const key = root.name(&ctx, i);
                 if (std.mem.eql(u8, key, "next_local")) {
                     b.next_local = try parse.readNumber(&ctx, root.val(i));
-                } else if (!std.mem.eql(u8, key, "version") and !std.mem.eql(u8, key, "entities"))
+                } else if (!std.mem.eql(u8, key, "version") and !std.mem.eql(u8, key, "entities")) {
                     return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} in a prefab with .entities (expected .version, .entities and .next_local)", .{key});
+                }
             }
             const items: Zoir.Node.Index.Range = switch (ln.get(ctx.doc.zoir)) {
                 .array_literal => |r| r,
@@ -414,47 +416,47 @@ pub fn keyIsPrefix(prefix: []const u32, key: []const u32) bool {
 
 /// Marks in `skip` (indexed by node) the nodes the `.removed_children` list `rn` deletes, with their
 /// descendants. A node that `.children` also gives changes is an error.
-pub fn readRemovedChildren(ctx: *reflect.ReadCtx, reg: *const Registry, t: *const Template, rn: Zoir.Node.Index, skip: []bool, changed: []const bool, arena: Allocator, prefab_path: []const u8) LoadError!void {
-    const items: Zoir.Node.Index.Range = switch (rn.get(ctx.doc.zoir)) {
+pub fn readRemovedChildren(o: struct { ctx: *reflect.ReadCtx, reg: *const Registry, t: *const Template, rn: Zoir.Node.Index, skip: []bool, changed: []const bool, arena: Allocator, prefab_path: []const u8 }) LoadError!void {
+    const items: Zoir.Node.Index.Range = switch (o.rn.get(o.ctx.doc.zoir)) {
         .array_literal => |r| r,
         .empty_literal => return,
-        else => return ctx.fail(ctx.doc.loc(rn), "expected a list of children for .removed_children", .{}),
+        else => return o.ctx.fail(o.ctx.doc.loc(o.rn), "expected a list of children for .removed_children", .{}),
     };
     for (0..items.len) |k| {
         const node = items.at(@intCast(k));
-        const key = try readKey(ctx, node, arena);
+        const key = try readKey(o.ctx, node, o.arena);
         var kb: [64]u8 = undefined;
-        const ti = t.findNode(key) orelse {
-            if (ctx.stale_ok) continue;
-            return ctx.fail(ctx.doc.loc(node), "prefab \"{s}\" has no child {s}", .{ prefab_path, keyText(key, &kb) });
+        const ti = o.t.findNode(key) orelse {
+            if (o.ctx.stale_ok) continue;
+            return o.ctx.fail(o.ctx.doc.loc(node), "prefab \"{s}\" has no child {s}", .{ o.prefab_path, keyText(key, &kb) });
         };
-        if (skip[ti]) return ctx.fail(ctx.doc.loc(node), "child {s} is removed twice", .{keyText(key, &kb)});
-        skip[ti] = true;
+        if (o.skip[ti]) return o.ctx.fail(o.ctx.doc.loc(node), "child {s} is removed twice", .{keyText(key, &kb)});
+        o.skip[ti] = true;
     }
     // Descendants, until nothing new is added.
     var grew = true;
     while (grew) {
         grew = false;
-        for (t.nodes[1..], 1..) |n, j| {
-            if (skip[j]) continue;
+        for (o.t.nodes[1..], 1..) |n, j| {
+            if (o.skip[j]) continue;
             var gone = false;
-            for (t.nodes[1..], 1..) |m, i| {
-                if (skip[i] and keyIsPrefix(m.key, n.key)) gone = true;
+            for (o.t.nodes[1..], 1..) |m, i| {
+                if (o.skip[i] and keyIsPrefix(m.key, n.key)) gone = true;
             }
             for (n.fixups) |f| {
-                if ((f.target < skip.len and skip[f.target]) and isParentRef(reg, f)) gone = true;
+                if ((f.target < o.skip.len and o.skip[f.target]) and isParentRef(o.reg, f)) gone = true;
             }
             if (gone) {
-                skip[j] = true;
+                o.skip[j] = true;
                 grew = true;
             }
         }
     }
-    for (changed, 0..) |was_changed, j| {
-        if (j == 0 or !skip[j]) continue;
+    for (o.changed, 0..) |was_changed, j| {
+        if (j == 0 or !o.skip[j]) continue;
         if (was_changed) {
             var kb: [64]u8 = undefined;
-            return ctx.fail(ctx.doc.loc(rn), "child {s} is both removed and changed by .children", .{keyText(t.nodes[j].key, &kb)});
+            return o.ctx.fail(o.ctx.doc.loc(o.rn), "child {s} is both removed and changed by .children", .{keyText(o.t.nodes[j].key, &kb)});
         }
     }
 }
@@ -578,7 +580,7 @@ const Builder = struct {
             const skip = try b.gpa.alloc(bool, t.nodes.len);
             defer b.gpa.free(skip);
             @memset(skip, false);
-            try readRemovedChildren(ctx, b.p.reg, t, rn, skip, touched.items, b.a, t.path);
+            try readRemovedChildren(.{ .ctx = ctx, .reg = b.p.reg, .t = t, .rn = rn, .skip = skip, .changed = touched.items, .arena = b.a, .prefab_path = t.path });
             try b.removeNodes(first, skip, rn, local);
         }
     }
@@ -632,7 +634,7 @@ const Builder = struct {
         var buf: [1500]u8 = undefined;
         var w = std.Io.Writer.fixed(&buf);
         for (b.p.stack.items[from..]) |s| w.print("{s} -> ", .{s}) catch break;
-        w.print("{s}", .{again}) catch {};
+        fixed_text.print(&w, "{s}", .{again});
         return b.ctx.fail(b.ctx.doc.loc(at), "prefab cycle: {s}", .{w.buffered()});
     }
 
@@ -721,8 +723,9 @@ const Builder = struct {
             }
             const off: u32 = @intCast(at - base);
             b.dropFix(ni, entry, off);
-            if (fx.id != reflect.Fixup.null_id)
+            if (fx.id != reflect.Fixup.null_id) {
                 try b.fix.append(b.gpa, .{ .node = ni, .entry = entry, .off = off, .target = fx.id, .unresolved = true, .ref = fx.node });
+            }
         }
     }
 

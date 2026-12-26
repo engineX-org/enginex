@@ -1,3 +1,4 @@
+// zlinter-disable no_empty_block - with the profiler compiled out every probe is a function that does nothing
 //! Built-in profiler: named CPU zones, per-frame counters, GPU time, an F3 overlay and a JSON
 //! bench report.
 //!
@@ -21,12 +22,13 @@
 //!
 //! Per-zone numbers are per frame in which the zone ran at least once. `calls_per_frame` is
 //! total calls divided by all measured frames.
-const std = @import("std");
-const builtin = @import("builtin");
 const build_options = @import("build_options");
-const stm = @import("sokol").time;
+const builtin = @import("builtin");
 const clock = @import("clock.zig");
+const fileio = @import("fileio.zig");
 const sdtx = @import("sokol").debugtext;
+const std = @import("std");
+const stm = @import("sokol").time;
 
 pub const enabled = build_options.profiler;
 
@@ -174,7 +176,7 @@ fn toF64(v: anytype) f64 {
 /// One line of the profiler's table: a zone and its time per frame in ms.
 pub const ZoneRow = struct { name: []const u8, avg: f64, p95: f64, max: f64 };
 
-pub fn Impl(comptime on: bool, comptime Clock: type) type {
+pub fn Impl(comptime on: bool, Clock: type) type {
     if (!on) return struct {
         const Self = @This();
         pub const Zone = struct {
@@ -344,7 +346,7 @@ pub fn Impl(comptime on: bool, comptime Clock: type) type {
                 if (std.mem.eql(u8, zone_names[i], name)) return i;
             }
             if (zone_count >= overflow_id) return register(true, name, false);
-            const copy = std.heap.page_allocator.dupe(u8, name) catch return overflow_id;
+            const copy = fileio.uncounted.dupe(u8, name) catch return overflow_id;
             return register(true, copy, false);
         }
 

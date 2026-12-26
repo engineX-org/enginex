@@ -1,9 +1,9 @@
 //! The rendered check of skel2d: `zig build test-skel2d-render` runs `--check`. The game is `main.zig`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
+const Scenes = @import("Scenes.zig");
 
 const Game = struct {
     frame: u32,

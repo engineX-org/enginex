@@ -13,13 +13,13 @@
 //! Directions: world space, +Y up, -Z forward. The image maps `u` to the longitude of the direction,
 //! `atan2(x, -z)`, so the middle column looks along -Z, and `v` to the angle from +Y (row 0 is the
 //! zenith). `rotation_deg` turns the sky about +Y.
-const std = @import("std");
-const log = @import("../log.zig");
 const c = @import("cdeps");
-const m = @import("../math.zig");
-const m3 = @import("../math3d.zig");
 const fileio = @import("../fileio.zig");
 const hdr = @import("hdr.zig");
+const log = @import("../log.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 const Vec3 = m3.Vec3;
 pub const Color = m.Color;

@@ -1,16 +1,16 @@
-const std = @import("std");
-const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
-const prof = @import("../ecs/prof.zig");
 const fileio = @import("../fileio.zig");
-const m3 = @import("../math3d.zig");
-const scene = @import("../scene/scene.zig");
-const navfile = @import("../navfile.zig");
 const geometry = @import("geometry.zig");
+const log = @import("../log.zig");
+const m3 = @import("../math3d.zig");
 const mesh = @import("mesh.zig");
+const navfile = @import("../navfile.zig");
+const prof = @import("../ecs/prof.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 
 const Vec3 = m3.Vec3;
-const gpa = std.heap.c_allocator;
+const gpa = fileio.uncounted;
 
 pub const Error = mesh.Error || error{
     FileNotFound,
@@ -141,7 +141,7 @@ pub const BakeSource = struct {
 };
 
 /// Call it after `install`.
-pub fn bakeFrom(w: *ecs.World, comptime Layer: type) void {
+pub fn bakeFrom(w: *ecs.World, Layer: type) void {
     const T = struct {
         fn collect(world: *ecs.World, g: *geometry.Geometry) geometry.Geometry.Error!void {
             return geometry.collectStatic(world, Layer, g);
@@ -214,7 +214,7 @@ pub const save = navfile.save;
 /// Bakes the static colliders of the world (see `geometry.collectStatic`; run one `update` first).
 /// With `settings` null, the first `NavMesh3D` component gives them, else the defaults. The caller
 /// frees `blob`; `setBlob` and `save` take it.
-pub fn bakeWorld(w: *ecs.World, comptime Layer: type, alloc: std.mem.Allocator, settings: ?mesh.BakeSettings) mesh.Error!mesh.BakeResult {
+pub fn bakeWorld(w: *ecs.World, Layer: type, alloc: std.mem.Allocator, settings: ?mesh.BakeSettings) mesh.Error!mesh.BakeResult {
     var geo = geometry.Geometry.init(alloc);
     defer geo.deinit();
     try geometry.collectStatic(w, Layer, &geo);

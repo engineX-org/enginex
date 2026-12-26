@@ -27,18 +27,18 @@
 //! widens away from it, and a larger light gives a wider penumbra. If the levels show the penumbra's
 //! own window is all lit or all blocked that is the answer; else the lit columns of the window are
 //! counted by following the levels down to the edge, a dozen fetches however wide the penumbra is.
-const std = @import("std");
 const log = @import("log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const m = @import("math.zig");
+const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
+const m = @import("math.zig");
 const profile = @import("profile.zig");
-const ecs = @import("ecs/ecs.zig");
-const transform = @import("transform.zig");
 const reflect = @import("scene/reflect.zig");
 const shd = @import("shd_light2d");
+const transform = @import("transform.zig");
 
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -204,8 +204,8 @@ fn gather(w: *ecs.World, alpha: f32) void {
     while (it.next()) |ch| {
         for (ch.slice(CanvasModulate)) |c| {
             var nm: [96]u8 = undefined;
-            const name = std.fmt.bufPrint(&nm, "{s}.modulate", .{c.pass}) catch continue;
-            gfx.setUniform(name, c.color) catch {};
+            const name = std.mem.print(&nm, "{s}.modulate", .{c.pass}) catch continue;
+            gfx.setUniform(name, c.color) catch |err| log.warn("lights2d: cannot set {s}: {s}", .{ name, @errorName(err) });
         }
     }
 }
@@ -247,7 +247,7 @@ pub fn gatherWorld(w: *ecs.World, alpha: f32, opts: GatherOptions) void {
                     .shadow_color = l.shadow_color,
                     .light_mask = l.light_mask,
                     .shadow_mask = l.shadow_mask,
-                }) catch {};
+                }) catch @panic("oom");
             }
         }
     }
@@ -272,7 +272,7 @@ pub fn gatherWorld(w: *ecs.World, alpha: f32, opts: GatherOptions) void {
                     .shadow_color = l.shadow_color,
                     .light_mask = l.light_mask,
                     .shadow_mask = l.shadow_mask,
-                }) catch {};
+                }) catch @panic("oom");
             }
         }
     }
@@ -320,8 +320,8 @@ pub const CanvasTexture = struct {
 /// transform and z. The sprite is lit by the lights whose `light_mask` shares a bit with `light_layers`
 /// (0 is every light). Where the sprite is opaque and has no normal or specular map it overwrites the
 /// normal with a flat one and the specular with none, so each pixel is lit by the topmost sprite.
-pub fn drawSprite(world: *gfx.Canvas, normals: *gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, r: Rect, tint: Color, light_layers: u8) void {
-    drawQuad(world, normals, speculars, tex, .{ .rect = r, .tint = tint, .light_layers = light_layers });
+pub fn drawSprite(o: struct { world: *gfx.Canvas, normals: *gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, r: Rect, tint: Color, light_layers: u8 }) void {
+    drawQuad(o.world, o.normals, o.speculars, o.tex, .{ .rect = o.r, .tint = o.tint, .light_layers = o.light_layers });
 }
 
 /// A textured rectangle for `drawQuad`. The UVs run over the corners: `uv0` is the top left of `rect`
@@ -388,9 +388,9 @@ pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canv
     if (normals) |nc| {
         const was = Borrowed.begin(nc, world);
         if (tex.normal) |n| {
-            nc.normalQuad(n, q.wrap, pts, uvs, q.uv1.x < q.uv0.x, q.uv1.y < q.uv0.y);
+            nc.normalQuad(.{ .tex = n, .wrap = q.wrap, .p = pts, .uv = uvs, .flip_x = q.uv1.x < q.uv0.x, .flip_y = q.uv1.y < q.uv0.y });
         } else {
-            nc.fillQuad(tex.diffuse, q.wrap, pts, uvs, flat_normal, cover);
+            nc.fillQuad(.{ .tex = tex.diffuse, .wrap = q.wrap, .p = pts, .uv = uvs, .colour = flat_normal, .coverage = cover });
         }
         was.end(nc);
     }
@@ -401,9 +401,9 @@ pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canv
     if (speculars) |sc| {
         const was = Borrowed.begin(sc, world);
         if (tex.specular) |sp| {
-            sc.specularQuad(sp, q.wrap, pts, uvs, tex.specular_color, tex.specular_shininess);
+            sc.specularQuad(.{ .tex = sp, .wrap = q.wrap, .p = pts, .uv = uvs, .colour = tex.specular_color, .shininess = tex.specular_shininess });
         } else {
-            sc.fillQuad(tex.diffuse, q.wrap, pts, uvs, no_specular, cover);
+            sc.fillQuad(.{ .tex = tex.diffuse, .wrap = q.wrap, .p = pts, .uv = uvs, .colour = no_specular, .coverage = cover });
         }
         was.end(sc);
     }
@@ -411,7 +411,7 @@ pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canv
 
 fn quadOn(cv: *gfx.Canvas, tex: *const gfx.Texture, q: Quad, col: Color) void {
     const e = q.rect.end();
-    cv.quadWrap(tex, q.wrap, .{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) }, .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, .{ col, col, col, col });
+    cv.quadWrap(.{ .tex = tex, .repeat = q.wrap, .p = .{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) }, .uv = .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, .col = .{ col, col, col, col } });
 }
 
 var normal_scratch: std.ArrayList(gfx.NormalVertex) = .empty;
@@ -420,44 +420,44 @@ var normal_scratch: std.ArrayList(gfx.NormalVertex) = .empty;
 /// triangles with `tex.normal` (vertex colours do not tint normals) and `speculars` with `tex.specular`, all
 /// with the transform and z of `world`; the transform turns the normals with the mesh. The UVs address
 /// every texture.
-pub fn drawMesh(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, indices: []const u32, light_layers: u8) void {
-    const was_lit = world.lit;
-    const was_mask = world.light_layers;
-    world.lit = true;
-    world.light_layers = light_layers;
-    world.mesh(tex.diffuse, wrap, verts, indices);
-    world.lit = was_lit;
-    world.light_layers = was_mask;
-    drawMaps(world, normals, speculars, tex, wrap, verts, null, indices);
+pub fn drawMesh(o: struct { world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, indices: []const u32, light_layers: u8 }) void {
+    const was_lit = o.world.lit;
+    const was_mask = o.world.light_layers;
+    o.world.lit = true;
+    o.world.light_layers = o.light_layers;
+    o.world.mesh(o.tex.diffuse, o.wrap, o.verts, o.indices);
+    o.world.lit = was_lit;
+    o.world.light_layers = was_mask;
+    drawMaps(.{ .world = o.world, .normals = o.normals, .speculars = o.speculars, .tex = o.tex, .wrap = o.wrap, .verts = o.verts, .turns = null, .indices = o.indices });
 }
 
 /// The maps of `drawMesh` without the diffuse mesh, for a game that draws the diffuse mesh itself. `turns`
 /// is one 2 x 2 matrix per vertex, row by row, that turns the normal of the map before the transform of
 /// `world` does (a skinned mesh turns each normal with its bones); null leaves the normals as the map has them.
-pub fn drawMaps(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, turns: ?[]const [4]f32, indices: []const u32) void {
-    const cover = world.modulate.a;
-    if (normals) |nc| {
-        const was = Borrowed.begin(nc, world);
-        if (tex.normal) |n| {
+pub fn drawMaps(o: struct { world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, turns: ?[]const [4]f32, indices: []const u32 }) void {
+    const cover = o.world.modulate.a;
+    if (o.normals) |nc| {
+        const was = Borrowed.begin(nc, o.world);
+        if (o.tex.normal) |n| {
             normal_scratch.clearRetainingCapacity();
-            normal_scratch.ensureTotalCapacity(alloc, verts.len) catch return;
-            for (verts, 0..) |v, k| normal_scratch.appendAssumeCapacity(.{ .pos = v.pos, .uv = v.uv, .turn = if (turns) |t| t[k] else .{ 1, 0, 0, 1 } });
-            nc.normalMesh(n, wrap, normal_scratch.items, indices);
+            normal_scratch.ensureTotalCapacity(alloc, o.verts.len) catch return;
+            for (o.verts, 0..) |v, k| normal_scratch.appendAssumeCapacity(.{ .pos = v.pos, .uv = v.uv, .turn = if (o.turns) |t| t[k] else .{ 1, 0, 0, 1 } });
+            nc.normalMesh(n, o.wrap, normal_scratch.items, o.indices);
         } else {
-            nc.fillMesh(tex.diffuse, wrap, verts, indices, flat_normal, cover);
+            nc.fillMesh(.{ .tex = o.tex.diffuse, .wrap = o.wrap, .verts = o.verts, .indices = o.indices, .colour = flat_normal, .coverage = cover });
         }
         was.end(nc);
     }
-    if (tex.specular != null) {
+    if (o.tex.specular != null) {
         specular_wanted = true;
-        if (speculars == null and normals != null) warnNoSpecularTarget();
+        if (o.speculars == null and o.normals != null) warnNoSpecularTarget();
     }
-    if (speculars) |sc| {
-        const was = Borrowed.begin(sc, world);
-        if (tex.specular) |sp| {
-            sc.specularMesh(sp, wrap, verts, indices, tex.specular_color, tex.specular_shininess);
+    if (o.speculars) |sc| {
+        const was = Borrowed.begin(sc, o.world);
+        if (o.tex.specular) |sp| {
+            sc.specularMesh(.{ .tex = sp, .wrap = o.wrap, .verts = o.verts, .indices = o.indices, .colour = o.tex.specular_color, .shininess = o.tex.specular_shininess });
         } else {
-            sc.fillMesh(tex.diffuse, wrap, verts, indices, no_specular, cover);
+            sc.fillMesh(.{ .tex = o.tex.diffuse, .wrap = o.wrap, .verts = o.verts, .indices = o.indices, .colour = no_specular, .coverage = cover });
         }
         was.end(sc);
     }
@@ -761,54 +761,54 @@ pub const Run = struct {
     ctx: bool,
     /// The index of this view in the `views` of the frame's `buildShadows`.
     view: u8 = 0,
-};
 
-/// Draws the lights of the frame additively into the pass that is open.
-pub fn run(a: Run) void {
-    if (specular_wanted and a.specular == null) warnNoSpecularTarget();
-    if (gfx.lights.items.len == 0) return;
-    sg.applyPipeline(a.pipe);
-    sg.applyUniforms(shd.UB_vs_params, sg.asRange(&shd.VsParams{ .xform = a.xf }));
-    var rep_n: u32 = 0;
-    while (rep_n < bench_repeat) : (rep_n += 1) {
-        for (gfx.lights.items, 0..) |l, i| {
-            if (l.context and !a.ctx) continue;
-            if (l.kind == .point) {
-                const sx = l.pos.x - a.eye.x;
-                const sy = l.pos.y - a.eye.y;
-                if (@abs(sx) - l.radius > a.w * 0.5 / a.zoom or @abs(sy) - l.radius > a.h * 0.5 / a.zoom) continue;
+    /// Draws the lights of the frame additively into the pass that is open.
+    pub fn run(a: Run) void {
+        if (specular_wanted and a.specular == null) warnNoSpecularTarget();
+        if (gfx.lights.items.len == 0) return;
+        sg.applyPipeline(a.pipe);
+        sg.applyUniforms(shd.UB_vs_params, sg.asRange(&shd.VsParams{ .xform = a.xf }));
+        var rep_n: u32 = 0;
+        while (rep_n < bench_repeat) : (rep_n += 1) {
+            for (gfx.lights.items, 0..) |l, i| {
+                if (l.context and !a.ctx) continue;
+                if (l.kind == .point) {
+                    const sx = l.pos.x - a.eye.x;
+                    const sy = l.pos.y - a.eye.y;
+                    if (@abs(sx) - l.radius > a.w * 0.5 / a.zoom or @abs(sy) - l.radius > a.h * 0.5 / a.zoom) continue;
+                }
+                const row: i32 = if (i < row_of[a.view].items.len) row_of[a.view].items[i] else -1;
+                var f = std.mem.zeroes(shd.FsParams);
+                const e = l.intensity;
+                f.light = .{ l.pos.x, l.pos.y, l.radius, if (l.kind == .point) 0 else 1 };
+                f.color = .{ l.color.r * e, l.color.g * e, l.color.b * e, l.height };
+                f.shape = .{ l.falloff, l.size, l.smooth, switch (l.filter) {
+                    .none => 0,
+                    .pcf5 => 5,
+                    .pcf13 => 13,
+                } };
+                f.shadow = .{ l.shadow_color.r, l.shadow_color.g, l.shadow_color.b, l.shadow };
+                const dir_to = if (l.kind == .directional) l.direction.scale(-1).normalized() else Vec2{};
+                if (l.kind == .directional) f.light = .{ a.eye.x, a.eye.y, l.radius, 1 };
+                f.dirx = .{ dir_to.x, dir_to.y, if (row >= 0 and l.kind == .directional) row_uniform[@as(usize, @intCast(row)) * 3 + 1][3] else 0, @floatFromInt(row) };
+                const cols: f32 = if (row >= 0) row_uniform[@as(usize, @intCast(row)) * 3 + 2][0] else map_columns;
+                f.misc = .{ @floatFromInt(l.light_mask), if (a.flipped) 1 else 0, cols, shadow_bias };
+                sg.applyUniforms(shd.UB_fs_params, sg.asRange(&f));
+                var bind = sg.Bindings{};
+                bind.vertex_buffers[0] = a.vbuf;
+                bind.views[shd.VIEW_shadow_tex] = if (gpu.supported) gpu.map_tex else gpu.flat_lit;
+                bind.views[shd.VIEW_lit_tex] = a.lit orelse gpu.flat_lit;
+                bind.views[shd.VIEW_normal_tex] = a.normal orelse gpu.flat_normal;
+                bind.views[shd.VIEW_specular_tex] = a.specular orelse gpu.flat_specular;
+                bind.views[shd.VIEW_levels_tex] = if (gpu.supported) gpu.lev_tex else gpu.flat_lit;
+                bind.samplers[shd.SMP_fetch_smp] = gpu.smp_fetch;
+                bind.samplers[shd.SMP_smp] = gpu.smp_lin;
+                sg.applyBindings(bind);
+                sg.draw(if (l.kind == .point) a.light_first + @as(u32, @intCast(i)) * 6 else a.view_quad, 6, 1);
             }
-            const row: i32 = if (i < row_of[a.view].items.len) row_of[a.view].items[i] else -1;
-            var f = std.mem.zeroes(shd.FsParams);
-            const e = l.intensity;
-            f.light = .{ l.pos.x, l.pos.y, l.radius, if (l.kind == .point) 0 else 1 };
-            f.color = .{ l.color.r * e, l.color.g * e, l.color.b * e, l.height };
-            f.shape = .{ l.falloff, l.size, l.smooth, switch (l.filter) {
-                .none => 0,
-                .pcf5 => 5,
-                .pcf13 => 13,
-            } };
-            f.shadow = .{ l.shadow_color.r, l.shadow_color.g, l.shadow_color.b, l.shadow };
-            const dir_to = if (l.kind == .directional) l.direction.scale(-1).normalized() else Vec2{};
-            if (l.kind == .directional) f.light = .{ a.eye.x, a.eye.y, l.radius, 1 };
-            f.dirx = .{ dir_to.x, dir_to.y, if (row >= 0 and l.kind == .directional) row_uniform[@as(usize, @intCast(row)) * 3 + 1][3] else 0, @floatFromInt(row) };
-            const cols: f32 = if (row >= 0) row_uniform[@as(usize, @intCast(row)) * 3 + 2][0] else map_columns;
-            f.misc = .{ @floatFromInt(l.light_mask), if (a.flipped) 1 else 0, cols, shadow_bias };
-            sg.applyUniforms(shd.UB_fs_params, sg.asRange(&f));
-            var bind = sg.Bindings{};
-            bind.vertex_buffers[0] = a.vbuf;
-            bind.views[shd.VIEW_shadow_tex] = if (gpu.supported) gpu.map_tex else gpu.flat_lit;
-            bind.views[shd.VIEW_lit_tex] = a.lit orelse gpu.flat_lit;
-            bind.views[shd.VIEW_normal_tex] = a.normal orelse gpu.flat_normal;
-            bind.views[shd.VIEW_specular_tex] = a.specular orelse gpu.flat_specular;
-            bind.views[shd.VIEW_levels_tex] = if (gpu.supported) gpu.lev_tex else gpu.flat_lit;
-            bind.samplers[shd.SMP_fetch_smp] = gpu.smp_fetch;
-            bind.samplers[shd.SMP_smp] = gpu.smp_lin;
-            sg.applyBindings(bind);
-            sg.draw(if (l.kind == .point) a.light_first + @as(u32, @intCast(i)) * 6 else a.view_quad, 6, 1);
         }
     }
-}
+};
 
 test "lights2d: gather turns components into lights, occluder edges and a canvas tint" {
     var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });

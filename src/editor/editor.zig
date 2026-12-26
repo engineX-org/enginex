@@ -11,43 +11,49 @@
 //! Assets, Console, Profiler) in a docking layout, the game's frame is drawn through its render graph
 //! into the Scene and Game views, and the game ticks only while Play is on. The document
 //! (`doc.zig`) holds every edit, and `host.zig` is what the game provides.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 const sapp = sokol.app;
 const app = @import("../app.zig");
-const loop = @import("../loop.zig");
-const gfx = @import("../gfx.zig");
-const profile = @import("../profile.zig");
 const fileio = @import("../fileio.zig");
-const scene = @import("../scene/scene.zig");
-const m = @import("../math.zig");
+const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
+const loop = @import("../loop.zig");
+const m = @import("../math.zig");
+const profile = @import("../profile.zig");
+const scene = @import("../scene/scene.zig");
 const c = ig.c;
-const transform = @import("../transform.zig");
 const debug = @import("../debug.zig");
+const transform = @import("../transform.zig");
 
-pub const host = @import("host.zig");
+pub const console = @import("console.zig");
+pub const context = @import("context.zig");
 pub const doc = @import("doc.zig");
 pub const fields = @import("fields.zig");
-pub const console = @import("console.zig");
-pub const id_check = @import("id_check.zig");
-pub const context = @import("context.zig");
-const state = @import("state.zig");
-const inspector = @import("inspector.zig");
-const panels = @import("panels.zig");
-const viewport = @import("viewport.zig");
-const focus = @import("focus.zig");
 pub const gizmo = @import("gizmo.zig");
+pub const host = @import("host.zig");
+pub const id_check = @import("id_check.zig");
+
+const focus = @import("focus.zig");
+
+const inspector = @import("inspector.zig");
+
+const panels = @import("panels.zig");
+
+const state = @import("state.zig");
+
 pub const cam3 = @import("cam3.zig");
-const scene3 = @import("scene3.zig");
-const view3d = @import("view3d.zig");
-const tabs = @import("tabs.zig");
-const check = @import("check.zig");
-const graph_panel = @import("graph_panel.zig");
+
 const anim_debug = @import("anim_debug.zig");
 const anim_editor = @import("anim_editor.zig");
+const check = @import("check.zig");
+const graph_panel = @import("graph_panel.zig");
+const scene3 = @import("scene3.zig");
 const skel2d_editor = @import("skel2d_editor.zig");
+const tabs = @import("tabs.zig");
+const view3d = @import("view3d.zig");
+const viewport = @import("viewport.zig");
 const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
 const navigation = @import("navigation.zig");
 
@@ -60,8 +66,8 @@ pub const Shape = host.Shape;
 pub const ShapeKind = host.ShapeKind;
 pub const ShapeList = host.ShapeList;
 pub const Doc = doc.Doc;
-pub const Session = @import("session.zig").Session;
 pub const ScriptHook = @import("session.zig").Hook;
+pub const Session = @import("session.zig").Session;
 pub const Options = state.Options;
 
 const Editor = state.Editor;
@@ -96,7 +102,7 @@ pub fn run(g: loop.Game, config: app.Config, opts: Options) u8 {
     const k: i32 = if (cfg.high_dpi) offscreen_pixels_per_point else 1;
     cfg.shot_size = if (cfg.offscreen) .{ cfg.width * k, cfg.height * k } else null;
     cfg.loading_frame = false;
-    return loop.run(g, cfg);
+    return (g).run(cfg);
 }
 
 const offscreen_pixels_per_point = 2;
@@ -216,7 +222,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     });
     if (comptime profile.has3d) view3d.beginFrame();
     e.frame_no += 1;
-    focus.step(&e.cam, &e.cam_move, @floatCast(dt));
+    e.cam.step(&e.cam_move, @floatCast(dt));
     e.cam3_move.step(&e.cam3, @floatCast(dt));
     // World transforms follow the edits (a parent was moved, a drag), so the views draw them right.
     if (e.doc.mode == .edit) {
@@ -236,7 +242,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     if (e.freeze_preview) gfx.frame_dt = 0;
     // An edit ends when no widget holds it any more.
     if (!c.igIsAnyItemActive() and e.drag == null and !e.gz.active) e.report("edit", e.doc.closeEdit());
-    e.doc.list(&e.items) catch {};
+    e.report("list", e.doc.list(&e.items));
     e.is3d = profile.has3d and scene3.is3d(e);
     reportLoad(e);
     shortcuts(e);
@@ -282,7 +288,7 @@ fn runScript3(e: *Editor) void {
             e.show_outlines = false;
             e.doc.select(null);
         },
-        60 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_normal.png", .{sc.dir}) catch return),
+        60 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_normal.png", .{sc.dir}) catch return),
         65 => {
             e.doc.select(sc.select);
             e.scroll_hierarchy_to = sc.select;
@@ -290,11 +296,11 @@ fn runScript3(e: *Editor) void {
             viewport.frameSelected(e);
             e.cam3_move.finish(&e.cam3);
         },
-        100 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_translate.png", .{sc.dir}) catch return),
+        100 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_translate.png", .{sc.dir}) catch return),
         105 => e.gizmo_op = .rotate,
-        140 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_rotate.png", .{sc.dir}) catch return),
+        140 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_rotate.png", .{sc.dir}) catch return),
         145 => e.gizmo_op = .scale,
-        180 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_scale.png", .{sc.dir}) catch return),
+        180 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_scale.png", .{sc.dir}) catch return),
         185 => {
             e.gizmo_op = .translate;
             e.show_grid = true;
@@ -304,14 +310,14 @@ fn runScript3(e: *Editor) void {
             e.cam3.dist = 14;
             e.cam3.eye = pv.sub(e.cam3.forward().scale(e.cam3.dist));
         },
-        225 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_overlays.png", .{sc.dir}) catch return),
+        225 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_overlays.png", .{sc.dir}) catch return),
         230 => c.igSetWindowFocusStr("Game"),
-        260 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_overlays_on.png", .{sc.dir}) catch return),
+        260 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_overlays_on.png", .{sc.dir}) catch return),
         265 => {
             e.show_grid = false;
             e.show_outlines = false;
         },
-        295 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_overlays_off.png", .{sc.dir}) catch return),
+        295 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_overlays_off.png", .{sc.dir}) catch return),
         320 => app.requestQuit(0),
         else => {},
     }
@@ -333,13 +339,13 @@ fn runContextScript3(e: *Editor, dir: []const u8, file: []const u8) void {
             e.cam3.dist = 16;
             e.cam3.eye = e.cam3.pivot().sub(e.cam3.forward().scale(e.cam3.dist));
         },
-        70 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_context_off.png", .{dir}) catch return),
+        70 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_context_off.png", .{dir}) catch return),
         75 => e.doc.setContextOn(true),
-        125 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_context_on.png", .{dir}) catch return),
+        125 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_context_on.png", .{dir}) catch return),
         130 => c.igSetWindowFocusStr("Game"),
-        165 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_context_on.png", .{dir}) catch return),
+        165 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_on.png", .{dir}) catch return),
         170 => e.doc.setContextOn(false),
-        205 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_context_off.png", .{dir}) catch return),
+        205 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_off.png", .{dir}) catch return),
         230 => app.requestQuit(0),
         else => {},
     }
@@ -485,7 +491,8 @@ fn toolbar(e: *Editor) void {
         .playing, .paused => {
             if (c.igButton("  Stop  ")) d.stop();
             c.igSameLine();
-            if (c.igButton(if (d.mode == .paused) " Resume " else " Pause ")) d.setPaused(d.mode == .playing);
+            const toggle_label = if (d.mode == .paused) " Resume " else " Pause ";
+            if (c.igButton(toggle_label)) d.setPaused(d.mode == .playing);
         },
     }
     c.igSameLine();
@@ -546,7 +553,8 @@ fn gizmoControls(e: *Editor) void {
         if (c.igIsItemHovered(0)) c.igSetTooltip(t.tip.ptr);
         c.igSameLine();
     }
-    if (c.igButton(if (e.gizmo_world) "Global##gizmo_space" else "Local##gizmo_space")) e.gizmo_world = !e.gizmo_world;
+    const space_label = if (e.gizmo_world) "Global##gizmo_space" else "Local##gizmo_space";
+    if (c.igButton(space_label)) e.gizmo_world = !e.gizmo_world;
     if (c.igIsItemHovered(0)) c.igSetTooltip("Gizmo axes follow the world or the entity (X). Hold Ctrl (Cmd) to snap.");
     c.igSameLine();
     _ = c.igCheckbox("Grid##grid3", &e.show_grid);
@@ -574,7 +582,7 @@ fn contextControls(e: *Editor) void {
         c.igSetNextItemWidth(150);
         var pb: [96]u8 = undefined;
         const cur = d.tabContext() orelse "(none)";
-        if (c.igBeginCombo("##context_scene", ig.labelf(&pb, "{s}", .{std.fs.path.basename(cur)}).ptr, 0)) {
+        if (c.igBeginCombo("##context_scene", ig.labelf(&pb, "{s}", .{std.Io.Dir.path.basename(cur)}).ptr, 0)) {
             for (cands, 0..) |p, k| {
                 var tb2: [320]u8 = undefined;
                 var lb: [320]u8 = undefined;

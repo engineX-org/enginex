@@ -13,19 +13,19 @@
 //!
 //! plus `transform.savePrev2D` in `.pre_update`. Everything runs on the thread that owns the ECS world except
 //! the character moves, which only read the Box2D world.
-const std = @import("std");
-const log = @import("../log.zig");
 const b2 = @import("box2d");
-const m = @import("../math.zig");
+const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
+const events = @import("events.zig");
+const layers = @import("layers.zig");
+const log = @import("../log.zig");
+const m = @import("../math.zig");
+const Mover = @import("mover.zig").Mover;
 const prof = @import("../ecs/prof.zig");
 const script = @import("../ecs/script.zig");
-const Mover = @import("mover.zig").Mover;
-const comps = @import("components.zig");
+const std = @import("std");
 const tr = @import("../transform.zig");
-const layers = @import("layers.zig");
 const world_mod = @import("world.zig");
-const events = @import("events.zig");
 
 const Vec2 = m.Vec2;
 const Entity = ecs.Entity;
@@ -209,7 +209,7 @@ fn createBody(p: *Physics2D, e: Entity, t: Transform2D, b: *Body2D, c: anytype) 
 }
 
 /// Systems that need the game's `Collider2D` type, so they are made per layer enum.
-pub fn Pipeline(comptime Layer: type) type {
+pub fn Pipeline(Layer: type) type {
     const Collider = comps.Collider2D(Layer);
     return struct {
         /// Body lifetime and the game-to-Box2D direction of the sync.

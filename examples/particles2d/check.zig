@@ -14,10 +14,10 @@
 //! - Smoothness: a fountain that starts, moves and stops never changes a 16 x 16 block of the picture by more than what its
 //!   steady motion does from one frame to the next, and no lit pixel is outside the emitter's bounds.
 //! - Repeatable: `--repeat` takes the burst again in a second process and it is the same file, byte for byte.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
 
 const gfx = e.gfx;
 const p2d = e.particles2d;
@@ -107,18 +107,18 @@ pub const Check = struct {
     }
 
     /// Asks for a shot of this frame when the first emitter has taken `steps` steps, and keeps what the picture must show.
-    fn takeShot(self: *Check, s: *Shot, ent: e.ecs.Entity, steps: u32, path: []const u8, pos: Vec2) void {
-        const info = p2d.info(ent) orelse return;
-        if (info.steps != steps or s.taken) return;
-        gfx.requestScreenshot(path);
-        s.taken = true;
-        s.eye = self.eye;
-        s.steps = steps;
-        s.comp = self.scenes.comp(ent).*;
-        s.index = ent.index;
-        s.pos = pos;
-        s.bounds = info.bounds;
-        s.state = p2d.replay(alloc, s.comp, p2d.saltOf(&self.scenes.world, ent), p2d.xfOf(.{ .pos = pos }), steps, self.scenes.tick_dt) catch null;
+    fn takeShot(self: *Check, o: struct { s: *Shot, ent: e.ecs.Entity, steps: u32, path: []const u8, pos: Vec2 }) void {
+        const info = p2d.info(o.ent) orelse return;
+        if (info.steps != o.steps or o.s.taken) return;
+        gfx.requestScreenshot(o.path);
+        o.s.taken = true;
+        o.s.eye = self.eye;
+        o.s.steps = o.steps;
+        o.s.comp = self.scenes.comp(o.ent).*;
+        o.s.index = o.ent.index;
+        o.s.pos = o.pos;
+        o.s.bounds = info.bounds;
+        o.s.state = p2d.replay(.{ .a = alloc, .p = o.s.comp, .salt = p2d.saltOf(&self.scenes.world, o.ent), .xf = p2d.xfOf(.{ .pos = o.pos }), .steps = o.steps, .dt = self.scenes.tick_dt }) catch null;
     }
 
     /// Call once per rendered frame before it is recorded. Returns the exit code when the check is over.
@@ -139,7 +139,7 @@ pub const Check = struct {
         switch (self.phase) {
             .burst => {
                 const ent = self.scenes.emitters()[0];
-                self.takeShot(&self.burst, ent, Scenes.burst_steps, if (self.repeat) burst_repeat_png else burst_png, Scenes.burst_pos);
+                self.takeShot(.{ .s = &self.burst, .ent = ent, .steps = Scenes.burst_steps, .path = if (self.repeat) burst_repeat_png else burst_png, .pos = Scenes.burst_pos });
                 if (self.burst.taken and self.pk > Scenes.burst_steps + 4) {
                     if (self.repeat) return self.evaluateRepeat();
                     self.scenes.setup(.burst);
@@ -148,7 +148,7 @@ pub const Check = struct {
             },
             .burst_gone => {
                 const ent = self.scenes.emitters()[0];
-                self.takeShot(&self.gone, ent, Scenes.burst_gone_steps, burst_gone_png, Scenes.burst_pos);
+                self.takeShot(.{ .s = &self.gone, .ent = ent, .steps = Scenes.burst_gone_steps, .path = burst_gone_png, .pos = Scenes.burst_pos });
                 if (self.gone.taken and self.pk > Scenes.burst_gone_steps + 4) {
                     self.scenes.setup(.sheet);
                     self.go(.sheet);
@@ -156,7 +156,7 @@ pub const Check = struct {
             },
             .sheet => {
                 const ent = self.scenes.emitters()[0];
-                for (&self.sheet, Scenes.sheet_steps, sheet_pngs) |*s, steps, path| self.takeShot(s, ent, steps, path, v2(0, 0));
+                for (&self.sheet, Scenes.sheet_steps, sheet_pngs) |*s, steps, path| self.takeShot(.{ .s = s, .ent = ent, .steps = steps, .path = path, .pos = v2(0, 0) });
                 if (self.sheet[3].taken and self.pk > Scenes.sheet_steps[3] + 4) {
                     self.scenes.setup(.blend);
                     self.go(.blend);
@@ -171,7 +171,7 @@ pub const Check = struct {
             },
             .cull_near => {
                 const ent = self.scenes.emitters()[0];
-                self.takeShot(&self.cull_near, ent, Scenes.burst_steps, cull_near_png, Scenes.burst_pos);
+                self.takeShot(.{ .s = &self.cull_near, .ent = ent, .steps = Scenes.burst_steps, .path = cull_near_png, .pos = Scenes.burst_pos });
                 if (self.cull_near.taken and self.cull_near.drawn == 0) {
                     self.cull_near.drawn = self.last_drawn;
                     self.cull_near.culled = self.last_culled;
@@ -183,7 +183,7 @@ pub const Check = struct {
             },
             .cull_far => {
                 const ent = self.scenes.emitters()[1];
-                self.takeShot(&self.cull_far, ent, cull_far_steps, cull_far_png, Scenes.cull_far);
+                self.takeShot(.{ .s = &self.cull_far, .ent = ent, .steps = cull_far_steps, .path = cull_far_png, .pos = Scenes.cull_far });
                 if (self.cull_far.taken and self.cull_far.drawn == 0) {
                     self.cull_far.drawn = self.last_drawn;
                     self.cull_far.culled = self.last_culled;
@@ -343,7 +343,7 @@ pub const Check = struct {
         for (0..s.comp.amount) |i| {
             if (st.a[i][3] < 0) continue;
             const c = toPixel(img, s.eye, st.a[i][0], st.a[i][1]);
-            fillSquare(exp, w, h, c[0], c[1], half);
+            fillSquare(.{ .mask = exp, .w = w, .h = h, .cx = c[0], .cy = c[1], .half = half });
         }
         for (0..w * h) |i| act[i] = img.px[i * 4] > 127 or img.px[i * 4 + 1] > 127 or img.px[i * 4 + 2] > 127;
         var diff: u64 = 0;
@@ -517,15 +517,15 @@ fn toPixel(img: gfx.Rgba, eye: Vec2, x: f32, y: f32) [2]f32 {
 }
 
 /// Marks the pixels whose centre lies in the square of half size `half` around (`cx`, `cy`).
-fn fillSquare(mask: []bool, w: usize, h: usize, cx: f32, cy: f32, half: f32) void {
-    const x0 = @max(@as(i64, @intFromFloat(@ceil(cx - half - 0.5))), 0);
-    const x1 = @min(@as(i64, @intFromFloat(@ceil(cx + half - 0.5))) - 1, @as(i64, @intCast(w)) - 1);
-    const y0 = @max(@as(i64, @intFromFloat(@ceil(cy - half - 0.5))), 0);
-    const y1 = @min(@as(i64, @intFromFloat(@ceil(cy + half - 0.5))) - 1, @as(i64, @intCast(h)) - 1);
+fn fillSquare(o: struct { mask: []bool, w: usize, h: usize, cx: f32, cy: f32, half: f32 }) void {
+    const x0 = @max(@as(i64, @intFromFloat(@ceil(o.cx - o.half - 0.5))), 0);
+    const x1 = @min(@as(i64, @intFromFloat(@ceil(o.cx + o.half - 0.5))) - 1, @as(i64, @intCast(o.w)) - 1);
+    const y0 = @max(@as(i64, @intFromFloat(@ceil(o.cy - o.half - 0.5))), 0);
+    const y1 = @min(@as(i64, @intFromFloat(@ceil(o.cy + o.half - 0.5))) - 1, @as(i64, @intCast(o.h)) - 1);
     var y = y0;
     while (y <= y1) : (y += 1) {
         var x = x0;
-        while (x <= x1) : (x += 1) mask[@as(usize, @intCast(y)) * w + @as(usize, @intCast(x))] = true;
+        while (x <= x1) : (x += 1) o.mask[@as(usize, @intCast(y)) * o.w + @as(usize, @intCast(x))] = true;
     }
 }
 

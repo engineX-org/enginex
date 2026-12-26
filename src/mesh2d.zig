@@ -28,14 +28,14 @@
 //! so a `margin` above `epsilon + 0.5` keeps every texel a quad would draw. Pieces never overlap
 //! where the texture is not empty, so a translucent texel is blended once. `coverageGaps` measures
 //! the result.
-const std = @import("std");
-const m = @import("math.zig");
+const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
-const ecs = @import("ecs/ecs.zig");
-const transform = @import("transform.zig");
 const lights2d = @import("lights2d.zig");
+const m = @import("math.zig");
 const reflect = @import("scene/reflect.zig");
+const std = @import("std");
+const transform = @import("transform.zig");
 
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -127,7 +127,7 @@ pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*
                     .specular_color = mesh.specular_color,
                     .specular_shininess = mesh.specular_shininess,
                 };
-                lights2d.drawMesh(cv, normals, speculars, tx, mesh.wrap, mesh.vertices, mesh.indices, mesh.light_layers);
+                lights2d.drawMesh(.{ .world = cv, .normals = normals, .speculars = speculars, .tex = tx, .wrap = mesh.wrap, .verts = mesh.vertices, .indices = mesh.indices, .light_layers = mesh.light_layers });
             } else {
                 cv.lit = was_lit and mesh.lit;
                 cv.light_layers = mesh.light_layers;
@@ -369,48 +369,48 @@ fn planeDist(p: Pt, side: usize, w: f64, h: f64) f64 {
 }
 
 /// Grows the set bits of `mask` by `g` texels in every direction (a square window).
-fn grow(a: Allocator, mask: []u8, W: usize, H: usize, g: u32) Allocator.Error!void {
+fn grow(a: Allocator, mask: []u8, grid_w: usize, grid_h: usize, g: u32) Allocator.Error!void {
     if (g == 0) return;
-    const tmp = try a.alloc(u8, W * H);
+    const tmp = try a.alloc(u8, grid_w * grid_h);
     defer a.free(tmp);
-    const pre = try a.alloc(u32, @max(W, H) + 1);
+    const pre = try a.alloc(u32, @max(grid_w, grid_h) + 1);
     defer a.free(pre);
     const gi: i64 = g;
     // Along x.
-    for (0..H) |y| {
+    for (0..grid_h) |y| {
         pre[0] = 0;
-        for (0..W) |x| pre[x + 1] = pre[x] + mask[y * W + x];
-        for (0..W) |x| {
+        for (0..grid_w) |x| pre[x + 1] = pre[x] + mask[y * grid_w + x];
+        for (0..grid_w) |x| {
             const lo: usize = @intCast(@max(@as(i64, @intCast(x)) - gi, 0));
-            const hi: usize = @intCast(@min(@as(i64, @intCast(x)) + gi + 1, @as(i64, @intCast(W))));
-            tmp[y * W + x] = @intFromBool(pre[hi] != pre[lo]);
+            const hi: usize = @intCast(@min(@as(i64, @intCast(x)) + gi + 1, @as(i64, @intCast(grid_w))));
+            tmp[y * grid_w + x] = @intFromBool(pre[hi] != pre[lo]);
         }
     }
     // Along y.
-    for (0..W) |x| {
+    for (0..grid_w) |x| {
         pre[0] = 0;
-        for (0..H) |y| pre[y + 1] = pre[y] + tmp[y * W + x];
-        for (0..H) |y| {
+        for (0..grid_h) |y| pre[y + 1] = pre[y] + tmp[y * grid_w + x];
+        for (0..grid_h) |y| {
             const lo: usize = @intCast(@max(@as(i64, @intCast(y)) - gi, 0));
-            const hi: usize = @intCast(@min(@as(i64, @intCast(y)) + gi + 1, @as(i64, @intCast(H))));
-            mask[y * W + x] = @intFromBool(pre[hi] != pre[lo]);
+            const hi: usize = @intCast(@min(@as(i64, @intCast(y)) + gi + 1, @as(i64, @intCast(grid_h))));
+            mask[y * grid_w + x] = @intFromBool(pre[hi] != pre[lo]);
         }
     }
 }
 
 /// Sets both empty cells of every 2 x 2 block with set cells on one diagonal only, until none is left.
 /// The outlines then never touch themselves at a corner.
-fn closePinches(mask: []u8, W: usize, H: usize) void {
-    if (W < 2 or H < 2) return;
+fn closePinches(mask: []u8, grid_w: usize, grid_h: usize) void {
+    if (grid_w < 2 or grid_h < 2) return;
     var changed = true;
     while (changed) {
         changed = false;
-        for (0..H - 1) |y| {
-            for (0..W - 1) |x| {
-                const p = &mask[y * W + x];
-                const q = &mask[y * W + x + 1];
-                const r = &mask[(y + 1) * W + x];
-                const s = &mask[(y + 1) * W + x + 1];
+        for (0..grid_h - 1) |y| {
+            for (0..grid_w - 1) |x| {
+                const p = &mask[y * grid_w + x];
+                const q = &mask[y * grid_w + x + 1];
+                const r = &mask[(y + 1) * grid_w + x];
+                const s = &mask[(y + 1) * grid_w + x + 1];
                 if ((p.* != 0 and s.* != 0 and q.* == 0 and r.* == 0) or (q.* != 0 and r.* != 0 and p.* == 0 and s.* == 0)) {
                     p.* = 1;
                     q.* = 1;
@@ -424,8 +424,8 @@ fn closePinches(mask: []u8, W: usize, H: usize) void {
 }
 
 /// Sets every empty cell that the outside cannot reach through empty cells.
-fn fillHoles(a: Allocator, mask: []u8, W: usize, H: usize) Allocator.Error!void {
-    const seen = try a.alloc(u8, W * H);
+fn fillHoles(a: Allocator, mask: []u8, grid_w: usize, grid_h: usize) Allocator.Error!void {
+    const seen = try a.alloc(u8, grid_w * grid_h);
     defer a.free(seen);
     @memset(seen, 0);
     var stack: std.ArrayList(u32) = .empty;
@@ -437,36 +437,36 @@ fn fillHoles(a: Allocator, mask: []u8, W: usize, H: usize) Allocator.Error!void 
             try s.append(al, @intCast(i));
         }
     }.f;
-    for (0..W) |x| {
+    for (0..grid_w) |x| {
         try push(&stack, a, seen, mask, x);
-        try push(&stack, a, seen, mask, (H - 1) * W + x);
+        try push(&stack, a, seen, mask, (grid_h - 1) * grid_w + x);
     }
-    for (0..H) |y| {
-        try push(&stack, a, seen, mask, y * W);
-        try push(&stack, a, seen, mask, y * W + W - 1);
+    for (0..grid_h) |y| {
+        try push(&stack, a, seen, mask, y * grid_w);
+        try push(&stack, a, seen, mask, y * grid_w + grid_w - 1);
     }
     while (stack.pop()) |i| {
-        const x = i % W;
-        const y = i / W;
+        const x = i % grid_w;
+        const y = i / grid_w;
         if (x > 0) try push(&stack, a, seen, mask, i - 1);
-        if (x + 1 < W) try push(&stack, a, seen, mask, i + 1);
-        if (y > 0) try push(&stack, a, seen, mask, i - W);
-        if (y + 1 < H) try push(&stack, a, seen, mask, i + W);
+        if (x + 1 < grid_w) try push(&stack, a, seen, mask, i + 1);
+        if (y > 0) try push(&stack, a, seen, mask, i - grid_w);
+        if (y + 1 < grid_h) try push(&stack, a, seen, mask, i + grid_w);
     }
-    for (0..W * H) |i| if (mask[i] == 0 and seen[i] == 0) {
+    for (0..grid_w * grid_h) |i| if (mask[i] == 0 and seen[i] == 0) {
         mask[i] = 1;
     };
 }
 
 /// The outlines of the set cells as lists of corner points, one list per piece.
-fn traceRings(a: Allocator, mask: []const u8, W: usize, H: usize) Allocator.Error!std.ArrayList([]Pt) {
+fn traceRings(a: Allocator, mask: []const u8, grid_w: usize, grid_h: usize) Allocator.Error!std.ArrayList([]Pt) {
     var rings: std.ArrayList([]Pt) = .empty;
     errdefer {
         for (rings.items) |r| a.free(r);
         rings.deinit(a);
     }
-    const VW = W + 1;
-    const nxt = try a.alloc(i32, VW * (H + 1));
+    const VW = grid_w + 1;
+    const nxt = try a.alloc(i32, VW * (grid_h + 1));
     defer a.free(nxt);
     @memset(nxt, -1);
     const at = struct {
@@ -476,19 +476,19 @@ fn traceRings(a: Allocator, mask: []const u8, W: usize, H: usize) Allocator.Erro
         }
     }.f;
     // Each set cell's edges next to an empty cell, clockwise on the screen.
-    for (0..H) |y| {
-        for (0..W) |x| {
-            if (mask[y * W + x] == 0) continue;
+    for (0..grid_h) |y| {
+        for (0..grid_w) |x| {
+            if (mask[y * grid_w + x] == 0) continue;
             const xi: i64 = @intCast(x);
             const yi: i64 = @intCast(y);
             const v00: i32 = @intCast(y * VW + x);
             const v10 = v00 + 1;
             const v01: i32 = @intCast((y + 1) * VW + x);
             const v11 = v01 + 1;
-            if (!at(mask, W, H, xi, yi - 1)) nxt[@intCast(v00)] = v10;
-            if (!at(mask, W, H, xi + 1, yi)) nxt[@intCast(v10)] = v11;
-            if (!at(mask, W, H, xi, yi + 1)) nxt[@intCast(v11)] = v01;
-            if (!at(mask, W, H, xi - 1, yi)) nxt[@intCast(v01)] = v00;
+            if (!at(mask, grid_w, grid_h, xi, yi - 1)) nxt[@intCast(v00)] = v10;
+            if (!at(mask, grid_w, grid_h, xi + 1, yi)) nxt[@intCast(v10)] = v11;
+            if (!at(mask, grid_w, grid_h, xi, yi + 1)) nxt[@intCast(v11)] = v01;
+            if (!at(mask, grid_w, grid_h, xi - 1, yi)) nxt[@intCast(v01)] = v00;
         }
     }
     var all: std.ArrayList(u32) = .empty;
@@ -752,15 +752,15 @@ pub const Coverage = struct {
 /// Checks `mesh` (positions in texels) against an RGBA8 image on a grid of half-texel steps: counts
 /// the points a linear sampler would read an opaque texel at that the mesh does not cover, and the
 /// points more than one triangle covers.
-pub fn coverageGaps(a: Allocator, mesh: Mesh, rgba: []const u8, w: u32, h: u32, alpha_threshold: u8) Allocator.Error!Coverage {
-    const gw: usize = 2 * @as(usize, w) + 1;
-    const gh: usize = 2 * @as(usize, h) + 1;
-    const need = try a.alloc(u8, gw * gh);
-    defer a.free(need);
+pub fn coverageGaps(o: struct { a: Allocator, mesh: Mesh, rgba: []const u8, w: u32, h: u32, alpha_threshold: u8 }) Allocator.Error!Coverage {
+    const gw: usize = 2 * @as(usize, o.w) + 1;
+    const gh: usize = 2 * @as(usize, o.h) + 1;
+    const need = try o.a.alloc(u8, gw * gh);
+    defer o.a.free(need);
     @memset(need, 0);
-    for (0..h) |y| {
-        for (0..w) |x| {
-            if (rgba[(y * w + x) * 4 + 3] <= alpha_threshold) continue;
+    for (0..o.h) |y| {
+        for (0..o.w) |x| {
+            if (o.rgba[(y * o.w + x) * 4 + 3] <= o.alpha_threshold) continue;
             // The points x - 0.5 to x + 1.5 in half steps: grid columns 2x - 1 to 2x + 3.
             const gx0: usize = if (x == 0) 0 else 2 * x - 1;
             const gx1: usize = @min(2 * x + 3, gw - 1);
@@ -769,14 +769,14 @@ pub fn coverageGaps(a: Allocator, mesh: Mesh, rgba: []const u8, w: u32, h: u32, 
             for (gy0..gy1 + 1) |gy| @memset(need[gy * gw + gx0 .. gy * gw + gx1 + 1], 1);
         }
     }
-    const hit = try a.alloc(u8, gw * gh);
-    defer a.free(hit);
+    const hit = try o.a.alloc(u8, gw * gh);
+    defer o.a.free(hit);
     @memset(hit, 0);
     const tol: f64 = 1e-3;
     var out: Coverage = .{};
     var t: usize = 0;
-    while (t + 2 < mesh.indices.len) : (t += 3) {
-        const p = [3]Pt{ ptOf(mesh.vertices[mesh.indices[t]].pos), ptOf(mesh.vertices[mesh.indices[t + 1]].pos), ptOf(mesh.vertices[mesh.indices[t + 2]].pos) };
+    while (t + 2 < o.mesh.indices.len) : (t += 3) {
+        const p = [3]Pt{ ptOf(o.mesh.vertices[o.mesh.indices[t]].pos), ptOf(o.mesh.vertices[o.mesh.indices[t + 1]].pos), ptOf(o.mesh.vertices[o.mesh.indices[t + 2]].pos) };
         const ymin = @min(p[0].y, @min(p[1].y, p[2].y));
         const ymax = @max(p[0].y, @max(p[1].y, p[2].y));
         const j0: usize = @intFromFloat(@max(@ceil((ymin - tol) * 2), 0));
@@ -868,7 +868,7 @@ test "mesh2d: a trim covers every texel a linear sampler reads and no triangles 
         defer a.free(img);
         var mesh = try trim(a, img, 48, 36, .{});
         defer mesh.deinit(a);
-        const cov = try coverageGaps(a, mesh, img, 48, 36, 0);
+        const cov = try coverageGaps(.{ .a = a, .mesh = mesh, .rgba = img, .w = 48, .h = 36, .alpha_threshold = 0 });
         try testing.expectEqual(@as(u64, 0), cov.missed);
         try testing.expectEqual(@as(u64, 0), cov.doubled);
         var quad = try rectMesh(a, 48, 36);
@@ -883,7 +883,7 @@ test "mesh2d: a smaller margin than the bilinear reach loses texels and the meas
     defer a.free(img);
     var mesh = try trim(a, img, 48, 36, .{ .margin = 0, .epsilon = 0 });
     defer mesh.deinit(a);
-    const cov = try coverageGaps(a, mesh, img, 48, 36, 0);
+    const cov = try coverageGaps(.{ .a = a, .mesh = mesh, .rgba = img, .w = 48, .h = 36, .alpha_threshold = 0 });
     try testing.expect(cov.missed > 0);
 }
 

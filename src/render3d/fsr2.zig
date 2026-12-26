@@ -5,16 +5,17 @@
 //!
 //! The images FSR2 keeps are formats sokol can bind as storage images: `r32f` where the package
 //! uses `r16f`, `r8` or `rg8`, and `rgba16f` where it uses `rg16f`, `rgba8` or `rgba16`.
-const std = @import("std");
+const fileio = @import("../fileio.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 
-const shd_luminance = @import("shd_fsr2_compute_luminance_pyramid");
-const shd_reconstruct = @import("shd_fsr2_reconstruct_previous_depth");
+const shd_accumulate = @import("shd_fsr2_accumulate");
 const shd_depth_clip = @import("shd_fsr2_depth_clip");
 const shd_lock = @import("shd_fsr2_lock");
-const shd_accumulate = @import("shd_fsr2_accumulate");
+const shd_luminance = @import("shd_fsr2_compute_luminance_pyramid");
 const shd_rcas = @import("shd_fsr2_rcas");
+const shd_reconstruct = @import("shd_fsr2_reconstruct_previous_depth");
 
 /// The constant buffer of the passes (`cbFSR2_t`), the same in each of the shaders.
 const Constants = shd_accumulate.Cbfsr2T;
@@ -113,8 +114,8 @@ const Buf = struct {
 
     fn make(words: usize, init: u32) Buf {
         const n = @max(words, 1);
-        const data = std.heap.page_allocator.alloc(u32, n) catch @panic("oom");
-        defer std.heap.page_allocator.free(data);
+        const data = fileio.uncounted.alloc(u32, n) catch @panic("oom");
+        defer fileio.uncounted.free(data);
         @memset(data, init);
         const b = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true }, .data = sg.asRange(data) });
         return .{ .buf = b, .view = sg.makeView(.{ .storage_buffer = .{ .buffer = b } }) };

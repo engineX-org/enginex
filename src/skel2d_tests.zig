@@ -1,10 +1,10 @@
-const std = @import("std");
-const log = @import("log.zig");
-const ecs = @import("ecs/ecs.zig");
-const scene = @import("scene/scene.zig");
-const tr = @import("transform.zig");
 const anim = @import("anim/anim.zig");
+const ecs = @import("ecs/ecs.zig");
+const log = @import("log.zig");
+const scene = @import("scene/scene.zig");
 const skel2d = @import("skel2d.zig");
+const std = @import("std");
+const tr = @import("transform.zig");
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
@@ -309,7 +309,7 @@ test "skel2d: a saved scene resumes the animation bit for bit" {
     try scene.save(&f.world, &f.prefabs, &out.writer, .{});
     const text = try scene.dupeZ(alloc, out.written());
     defer alloc.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".Skeleton2D") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".Skeleton2D") != null);
 
     var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w2.deinit();
@@ -333,10 +333,10 @@ test "skel2d: files that do not hold together are refused with a message" {
     const as = w.resource(skel2d.Assets).?;
     for (bad_rigs) |b| {
         try std.testing.expectError(error.InvalidRig, as.load(b.path, ""));
-        try std.testing.expect(std.mem.indexOf(u8, as.message(), b.message) != null);
+        try std.testing.expect(std.mem.find(u8, as.message(), b.message) != null);
     }
     try std.testing.expectError(error.InvalidClips, as.load("r/arm.skel2d", "r/bad.clips2d"));
-    try std.testing.expect(std.mem.indexOf(u8, as.message(), "'nope'") != null);
+    try std.testing.expect(std.mem.find(u8, as.message(), "'nope'") != null);
     try std.testing.expectError(error.InvalidClips, as.load("r/arm.skel2d", "r/late.clips2d"));
     try std.testing.expectError(error.FileNotFound, as.load("r/none.skel2d", ""));
     const ok = try as.load("r/arm.skel2d", "r/arm.clips2d");
@@ -371,7 +371,7 @@ test "skel2d: a clip event of a 2D graph is in AnimEvents on the tick its key is
     var want: u32 = 0;
     var t: u32 = 1;
     while (t < 120 and want == 0) : (t += 1) {
-        anim.graph.step(&alone, c, b, dt);
+        alone.step(c, b, dt);
         if (alone.rt.fired_n > 0) want = t;
     }
     try std.testing.expect(want > 0);

@@ -8,14 +8,14 @@
 //!     audio.fadeOut(h, 2.0);
 //!
 //! A scene starts a sound from an `AudioSource` component; `install` adds its system to a world.
-const std = @import("std");
 const log = @import("log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const saudio = sokol.audio;
 const c = @import("cdeps");
-const m = @import("math.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
+const m = @import("math.zig");
 const alloc = fileio.alloc;
 
 pub const RATE = 44100;
@@ -427,8 +427,8 @@ fn streamCb(buffer: [*c]f32, num_frames: i32, num_channels: i32) callconv(.c) vo
             }
             const ip: usize = @intFromFloat(vc.pos);
             const t: f32 = @floatCast(vc.pos - @as(f64, @floatFromInt(ip)));
-            var sl: f32 = undefined;
-            var sr: f32 = undefined;
+            var sl: f32 = 0;
+            var sr: f32 = 0;
             if (s.channels == 1) {
                 const a = @as(f32, @floatFromInt(s.pcm[ip])) / 32768.0;
                 const b = @as(f32, @floatFromInt(s.pcm[ip + 1])) / 32768.0;
@@ -493,7 +493,7 @@ fn cachedSound(path: []const u8) ?*Sound {
     if (source_cache.sounds.get(path)) |hit| return hit;
     const found = loadWav(path);
     if (found == null) log.err("audio: cannot load the sound {s}\n", .{path});
-    source_cache.sounds.put(alloc, alloc.dupe(u8, path) catch return found, found) catch {};
+    source_cache.sounds.put(alloc, alloc.dupe(u8, path) catch return found, found) catch @panic("oom");
     return found;
 }
 
@@ -501,7 +501,7 @@ fn cachedStream(path: []const u8) ?*StreamData {
     if (source_cache.streams.get(path)) |hit| return hit;
     const found = loadStream(path);
     if (found == null) log.err("audio: cannot load the stream {s}\n", .{path});
-    source_cache.streams.put(alloc, alloc.dupe(u8, path) catch return found, found) catch {};
+    source_cache.streams.put(alloc, alloc.dupe(u8, path) catch return found, found) catch @panic("oom");
     return found;
 }
 

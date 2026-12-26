@@ -17,32 +17,32 @@
 //!
 //! A scripted session or a test finds every widget by name: `rect("save")` is where it was drawn in
 //! the last frame.
-const std = @import("std");
+const clip_library = @import("../render3d/clip_library.zig");
+const debug = @import("../debug.zig");
 const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
+const glue = @import("../render3d/retarget.zig");
+const graph = @import("../anim/graph.zig");
+const hum = @import("../anim/humanoid.zig");
+const ig = @import("ig.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
-const debug = @import("../debug.zig");
-const fileio = @import("../fileio.zig");
-const scene = @import("../scene/scene.zig");
-const transform = @import("../transform.zig");
-const hum = @import("../anim/humanoid.zig");
-const graph = @import("../anim/graph.zig");
-const rt = @import("../anim/retarget.zig");
+const model_mod = @import("../render3d/model.zig");
 const pose_mod = @import("../anim/pose.zig");
-const glue = @import("../render3d/retarget.zig");
-const clip_library = @import("../render3d/clip_library.zig");
 const render3d_anim = @import("../render3d/anim.zig");
-const render3d_comps = @import("../render3d/components.zig");
 const render3d_assets = @import("../render3d/assets.zig");
 const render3d_attach = @import("../render3d/attach.zig");
-const model_mod = @import("../render3d/model.zig");
-const ig = @import("ig.zig");
+const render3d_comps = @import("../render3d/components.zig");
+const rt = @import("../anim/retarget.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const transform = @import("../transform.zig");
 const c = ig.c;
-const state = @import("state.zig");
-const doc_mod = @import("doc.zig");
-const console = @import("console.zig");
-const widgets = @import("widgets.zig");
 const bonemap_edit = @import("bonemap_edit.zig");
+const console = @import("console.zig");
+const doc_mod = @import("doc.zig");
+const state = @import("state.zig");
+const widgets = @import("widgets.zig");
 
 const Doc = doc_mod.Doc;
 const Vec3 = m3.Vec3;
@@ -236,7 +236,7 @@ pub fn jointOf(role: Role) ?[]const u8 {
 }
 
 fn setStatus(comptime fmt: []const u8, args: anytype) void {
-    ui.status_len = if (std.fmt.bufPrint(&ui.status, fmt, args)) |s| s.len else |_| 0;
+    ui.status_len = if (std.mem.print(&ui.status, fmt, args)) |s| s.len else |_| 0;
 }
 
 fn act(r: anytype) void {
@@ -324,7 +324,7 @@ fn mapText(doc: *Doc, path: []const u8, h: *std.hash.Wyhash) ?*hum.File {
     const file = doc.bonemaps.get(path, &diag) catch return null;
     var buf: [16 * 1024]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
-    hum.write(&w, file.*) catch {};
+    hum.write(&w, file.*) catch |err| console.err("bone map too long to watch for changes: {s}", .{@errorName(err)});
     h.update(w.buffered());
     return file;
 }
@@ -333,7 +333,7 @@ fn refresh(doc: *Doc, sub: *const Subject, file: *const hum.File) void {
     var h = std.hash.Wyhash.init(doc.reloads);
     var buf: [16 * 1024]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
-    hum.write(&w, file.*) catch {};
+    hum.write(&w, file.*) catch |err| console.err("bone map too long to watch for changes: {s}", .{@errorName(err)});
     h.update(w.buffered());
     h.update(openAsset());
     h.update(std.mem.asBytes(&sub.md));
@@ -524,7 +524,8 @@ fn roles(v: *const View) void {
             var lb: [96]u8 = undefined;
             const bad = hasProblem(r);
             if (bad) c.igPushStyleColor(c.ImGuiCol_Text, c.igColorConvertFloat4ToU32(red));
-            if (c.igSelectableEx(ig.labelf(&lb, "{s}{s}##role", .{ r.name(), if (r.required()) " *" else "" }).ptr, ui.role == r, 0, ig.v2(0, 0))) {
+            const required_mark = if (r.required()) " *" else "";
+            if (c.igSelectableEx(ig.labelf(&lb, "{s}{s}##role", .{ r.name(), required_mark }).ptr, ui.role == r, 0, ig.v2(0, 0))) {
                 ui.role = r;
                 ui.scroll_joint = true;
             }
@@ -554,7 +555,7 @@ fn joints(e: Edit, file: *const hum.File, v: *const View) void {
     if (ui.w.button("use", .{}, "Use guess")) act(e.useGuess(r, v.names));
     c.igSameLine();
     if (ui.w.button("clear", .{}, "Clear")) act(e.clear(r, v.names));
-    var keep = std.mem.indexOfScalar(Role, file.keep_translation, r) != null;
+    var keep = std.mem.findScalar(Role, file.keep_translation, r) != null;
     if (c.igCheckbox("keep translation", &keep)) act(e.setKeepTranslation(r, keep));
     ui.w.mark("keep", .{});
     c.igSetNextItemWidth(150);
@@ -647,7 +648,7 @@ fn fixGone(doc: *Doc, e: Edit, v: *const View, sub: *const Subject) void {
         var asked: DropAsked = .{ .joint_len = old.len };
         @memcpy(asked.joint[0..old.len], old);
         var skipped: []u8 = &asked.skipped;
-        asked.files_len = if (e.jointUsers(old, v.names, graphs, &asked.files, &skipped)) |files| files.len else |_| 0;
+        asked.files_len = if (e.jointUsers(.{ .old = old, .names = v.names, .users = graphs, .buf = &asked.files, .skipped = &skipped })) |files| files.len else |_| 0;
         asked.skipped_len = skipped.len;
         if (asked.files_len > 0 or asked.skipped_len > 0) {
             ui.drop_asked = asked;
@@ -665,7 +666,7 @@ fn libraryFiles(sub: *const Subject, out: *[max_libraries][]const u8) usize {
         cache.files_key = key;
         for (cache.files.items) |f| fileio.alloc.free(f);
         cache.files.clearRetainingCapacity();
-        fileio.listFiles(fileio.alloc, fileio.assetRoot(), ".glb", &cache.files) catch {};
+        fileio.listFiles(fileio.alloc, fileio.assetRoot(), ".glb", &cache.files) catch |err| console.err("cannot list the models: {s}", .{@errorName(err)});
         std.mem.sort([]u8, cache.files.items, {}, struct {
             fn less(_: void, a: []u8, b: []u8) bool {
                 return std.mem.lessThan(u8, a, b);
@@ -718,7 +719,7 @@ fn previewBar(doc: *Doc, sub: *const Subject) void {
     }
     if (ui.w.combo("clip", .{}, "clip", previewClip(), names[0..n], 180)) |picked| {
         var lb: [160]u8 = undefined;
-        const lib = std.fmt.bufPrint(&lb, "{s}", .{previewLibrary()}) catch "";
+        const lib = std.mem.print(&lb, "{s}", .{previewLibrary()}) catch "";
         setPreview(lib, names[picked], 0);
     }
     const p = preview(doc, sub) orelse return;
@@ -732,7 +733,8 @@ fn previewBar(doc: *Doc, sub: *const Subject) void {
         _ = c.igSliderFloatEx("time (s)", &ui.time, 0, cl.duration, "%.2f", c.ImGuiSliderFlags_AlwaysClamp);
         ui.w.mark("time", .{});
         c.igSameLine();
-        if (ui.w.button("play", .{}, if (ui.playing) "Pause" else "Play")) ui.playing = !ui.playing;
+        const play_label = if (ui.playing) "Pause" else "Play";
+        if (ui.w.button("play", .{}, play_label)) ui.playing = !ui.playing;
         if (p.info) |info| {
             c.igSameLine();
             ig.textColoredf(dim, "{d} roles shared, hips scale {d:.3}", .{ info.shared, info.ratio });

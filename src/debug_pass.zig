@@ -2,11 +2,11 @@
 //! present pass, after the graph's last effect: 3D segments with the view's projection, 2D ones with
 //! the output's world transform. A depth tested segment is compared in the pixel shader with a
 //! depth image of its own, which the 3D renderer fills for the views that need it.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const gfx = @import("gfx.zig");
 const debug = @import("debug.zig");
+const gfx = @import("gfx.zig");
 const shd = @import("shd_debugline");
 
 const Line = debug.Line;

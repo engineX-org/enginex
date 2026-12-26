@@ -12,10 +12,10 @@
 //! It also measures every trimmed mesh against its image: the texels a bilinear sampler reads that
 //! the mesh does not cover (must be 0), the points two triangles cover (must be 0), and how much of
 //! the rectangle the mesh keeps.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
 
 const gfx = e.gfx;
 const mesh2d = e.mesh2d;
@@ -39,6 +39,13 @@ const Report = struct {
     fn is(r: *Report, what: []const u8, ok: bool, comptime fmt: []const u8, args: anytype) void {
         log.result(ok, "mesh2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
         if (!ok) r.failed = true;
+    }
+
+    fn measure(r: *Report, img: *const Scenes.Img, max_fraction: f64) void {
+        const gpa = e.fileio.alloc;
+        const cov = mesh2d.coverageGaps(.{ .a = gpa, .mesh = img.trimmed, .rgba = img.rgba, .w = img.w, .h = img.h, .alpha_threshold = 0 }) catch return;
+        const frac = img.trimmed.area() / img.rect.area();
+        r.is(img.name, cov.missed == 0 and cov.doubled == 0 and frac <= max_fraction, "{d} vertices, {d} triangles, {d:.1} % of the rectangle kept, {d} sample points missed, {d} doubled", .{ img.trimmed.vertices.len, img.trimmed.triangleCount(), frac * 100, cov.missed, cov.doubled });
     }
 };
 
@@ -79,7 +86,7 @@ fn pairNear(r: *Report, first: Scene, second: Scene, share: f64) void {
     const b = gfx.readImageFile(scenePath(second)) orelse return r.is(@tagName(second), false, "cannot read {s}", .{scenePath(second)});
     defer b.deinit();
     var name_buf: [64]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "{s} ~ {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
+    const name = std.mem.print(&name_buf, "{s} ~ {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
     const d = compare(a, b) orelse return r.is(name, false, "the pictures differ in size", .{});
     const frac = @as(f64, @floatFromInt(d.px)) / @as(f64, @floatFromInt(@as(u64, a.w) * a.h));
     r.is(name, d.max <= (if (wholeScale(a)) @as(u8, 1) else 16) and frac <= share, "{d} pixels differ ({d:.3} % of the picture), largest step {d}", .{ d.px, frac * 100, d.max });
@@ -107,7 +114,7 @@ fn pair(r: *Report, first: Scene, second: Scene, bands: bool, same_triangles: bo
     };
     defer b.deinit();
     var name_buf: [64]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "{s} == {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
+    const name = std.mem.print(&name_buf, "{s} == {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
     const d = compare(a, b) orelse {
         r.is(name, false, "the pictures differ in size", .{});
         return;
@@ -117,13 +124,6 @@ fn pair(r: *Report, first: Scene, second: Scene, bands: bool, same_triangles: bo
     const equal = if (same_triangles) d.px == 0 else if (strict) d.max <= 1 and d.px * 100_000 <= pixels else d.max <= 16 and d.px * 500 <= pixels;
     r.is(name, equal and d.ink * 20 > pixels, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ d.px, pixels, d.max, @as(f64, @floatFromInt(d.ink)) * 100.0 / @as(f64, @floatFromInt(pixels)) });
     if (bands and d.px != 0) log.debug("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
-}
-
-fn measure(r: *Report, img: *const Scenes.Img, max_fraction: f64) void {
-    const gpa = e.fileio.alloc;
-    const cov = mesh2d.coverageGaps(gpa, img.trimmed, img.rgba, img.w, img.h, 0) catch return;
-    const frac = img.trimmed.area() / img.rect.area();
-    r.is(img.name, cov.missed == 0 and cov.doubled == 0 and frac <= max_fraction, "{d} vertices, {d} triangles, {d:.1} % of the rectangle kept, {d} sample points missed, {d} doubled", .{ img.trimmed.vertices.len, img.trimmed.triangleCount(), frac * 100, cov.missed, cov.doubled });
 }
 
 pub const Check = struct {
@@ -145,8 +145,8 @@ pub const Check = struct {
     fn evaluate(c: *Check) u8 {
         var r = Report{};
         const fractions = [4]f64{ 0.85, 0.9, 0.6, 0.35 };
-        for (&c.scenes.tests, fractions) |*img, f| measure(&r, img, f);
-        for (c.scenes.real.items) |*img| measure(&r, img, 1.0);
+        for (&c.scenes.tests, fractions) |*img, f| r.measure(img, f);
+        for (c.scenes.real.items) |*img| r.measure(img, 1.0);
         pair(&r, .quad, .rect, true, true);
         pair(&r, .quad, .trim, true, false);
         pair(&r, .trim, .comp, true, true);

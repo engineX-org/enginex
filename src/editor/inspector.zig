@@ -1,23 +1,24 @@
 //! The Inspector panel: every registered component of the selected entity, drawn from the registry's
 //! `Field` tree. A widget edits the component's bytes in place; the panel then hands the change to
 //! the document (`Doc.commit`), which records it for undo and calls the game's `finalize`.
-const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
+const fileio = @import("../fileio.zig");
+const fixed_text = @import("../fixed_text.zig");
+const ig = @import("ig.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
-const fileio = @import("../fileio.zig");
-const ig = @import("ig.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 const c = ig.c;
-const fields = @import("fields.zig");
-const state = @import("state.zig");
 const console = @import("console.zig");
-const gfx = @import("../gfx.zig");
-const tabs = @import("tabs.zig");
-const panels = @import("panels.zig");
-const widgets = @import("widgets.zig");
-const navigation = @import("navigation.zig");
 const Doc = @import("doc.zig").Doc;
+const fields = @import("fields.zig");
+const gfx = @import("../gfx.zig");
+const navigation = @import("navigation.zig");
+const panels = @import("panels.zig");
+const state = @import("state.zig");
+const tabs = @import("tabs.zig");
+const widgets = @import("widgets.zig");
 
 const Entity = ecs.Entity;
 const Field = scene.Field;
@@ -75,7 +76,7 @@ pub const IdProbe = struct {
 
     fn note(p: *IdProbe, label: []const u8, id: c.ImGuiID) void {
         var w: Where = .{};
-        const t = std.fmt.bufPrint(&w.text, "{s}.{s} {s}", .{ p.comp, p.path, label }) catch &w.text;
+        const t = std.mem.print(&w.text, "{s}.{s} {s}", .{ p.comp, p.path, label }) catch &w.text;
         w.len = t.len;
         const got = p.seen.getOrPut(p.gpa, id) catch return;
         if (!got.found_existing) {
@@ -84,7 +85,7 @@ pub const IdProbe = struct {
         }
         p.duplicates += 1;
         if (p.first_len == 0) {
-            const msg = std.fmt.bufPrint(&p.first, "[{s}] and [{s}] share ID {x}", .{ got.value_ptr.text[0..got.value_ptr.len], w.text[0..w.len], id }) catch &p.first;
+            const msg = std.mem.print(&p.first, "[{s}] and [{s}] share ID {x}", .{ got.value_ptr.text[0..got.value_ptr.len], w.text[0..w.len], id }) catch &p.first;
             p.first_len = msg.len;
         }
     }
@@ -118,7 +119,7 @@ const Ctx = struct {
 
     fn pushWhere(ctx: *Ctx, comptime fmt: []const u8, args: anytype) usize {
         const old = ctx.where_len;
-        const t = std.fmt.bufPrint(ctx.where[ctx.where_len..], fmt, args) catch return old;
+        const t = std.mem.print(ctx.where[ctx.where_len..], fmt, args) catch return old;
         ctx.where_len += t.len;
         return old;
     }
@@ -128,7 +129,7 @@ const Ctx = struct {
     }
 
     fn request(ctx: *const Ctx, f: *const Field, p: scene.Pick) scene.pick.Request {
-        return fields.pickRequest(ctx.ed.doc.reg, ctx.ed.doc.world(), ctx.e, p, f, ctx.parent, ctx.parent_bytes);
+        return fields.pickRequest(.{ .reg = ctx.ed.doc.reg, .w = ctx.ed.doc.world(), .e = ctx.e, .p = p, .f = f, .parent = ctx.parent, .parent_bytes = ctx.parent_bytes });
     }
 };
 
@@ -183,7 +184,7 @@ pub fn draw(ed: *Editor) void {
                     }
                 }
             }
-        } else |_| {}
+        } else |err| ig.textColoredf(dim, "(prefab chain: {s})", .{@errorName(err)});
         removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
         instanceButtons(ed, sid, link.path, editable);
     } else if (w.get(scene.PrefabChild, e)) |pc| {
@@ -228,7 +229,7 @@ pub fn draw(ed: *Editor) void {
     const prefab_node = w.has(scene.PrefabLink, e) or w.has(scene.PrefabChild, e);
     for (doc.reg.entries, 0..) |*en, i| {
         if (!w.hasId(e, doc.reg.ids[i])) continue;
-        drawComponent(ed, sid, e, i, en, prefab_node, editable);
+        drawComponent(.{ .ed = ed, .sid = sid, .e = e, .entry = i, .en = en, .prefab_node = prefab_node, .editable = editable });
         if (doc.reloads != reloads) return;
     }
     // Components the prefab has and this entity removed.
@@ -272,68 +273,70 @@ fn doDuplicate(ed: *Editor, sid: u32) @import("doc.zig").Error!void {
     ed.scroll_hierarchy_to = n;
 }
 
-fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scene.Entry, prefab_node: bool, editable: bool) void {
-    const doc = &ed.doc;
+fn drawComponent(args: struct { ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scene.Entry, prefab_node: bool, editable: bool }) void {
+    const doc = &args.ed.doc;
     const w = doc.world();
     const reloads = doc.reloads;
-    const derived = doc.isDerived(e, entry);
+    const derived = doc.isDerived(args.e, args.entry);
     var origin_kind: ?scene.OriginKind = null;
-    if (prefab_node) {
-        if (scene.originOf(w, doc.refs().prefabs, e, entry, "")) |o| origin_kind = o.kind else |_| {}
+    if (args.prefab_node) {
+        if (scene.originOf(w, doc.refs().prefabs, args.e, args.entry, "")) |o| origin_kind = o.kind else |_| {
+            origin_kind = null;
+        }
     }
     const added = origin_kind != null and origin_kind.? == .added;
     const overridden = origin_kind != null and (origin_kind.? == .overridden or added);
 
-    c.igPushIDInt(@intCast(entry));
+    c.igPushIDInt(@intCast(args.entry));
     defer c.igPopID();
     var hb: [128]u8 = undefined;
     const suffix: []const u8 = if (derived) "  (derived)" else if (added) "  (added)" else if (overridden) "  (overridden)" else "";
     if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
-    const open = c.igCollapsingHeader(ig.labelf(&hb, "{s}{s}###hdr", .{ en.name, suffix }).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
+    const open = c.igCollapsingHeader(ig.labelf(&hb, "{s}{s}###hdr", .{ args.en.name, suffix }).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
     if (overridden) c.igPopStyleColor();
-    if (ed.inspector_scroll_to[0] != 0 and std.mem.eql(u8, std.mem.sliceTo(&ed.inspector_scroll_to, 0), en.name)) {
+    if (args.ed.inspector_scroll_to[0] != 0 and std.mem.eql(u8, std.mem.sliceTo(&args.ed.inspector_scroll_to, 0), args.en.name)) {
         c.igSetScrollHereY(0.0);
-        ed.inspector_scroll_to[0] = 0;
+        args.ed.inspector_scroll_to[0] = 0;
     }
 
     if (c.igBeginPopupContextItemEx("comp_menu", c.ImGuiPopupFlags_MouseButtonRight)) {
-        const can_edit = editable and !derived;
+        const can_edit = args.editable and !derived;
         if (!can_edit) c.igBeginDisabled(true);
-        if (c.igMenuItemEx("Remove component", null, false, true)) ed.report("remove component", doc.removeComponent(sid, en.name));
-        if (c.igMenuItemEx("Revert to scene file", null, false, overridden and !added)) ed.report("revert", doc.revert(sid, en.name, ""));
+        if (c.igMenuItemEx("Remove component", null, false, true)) args.ed.report("remove component", doc.removeComponent(args.sid, args.en.name));
+        if (c.igMenuItemEx("Revert to scene file", null, false, overridden and !added)) args.ed.report("revert", doc.revert(args.sid, args.en.name, ""));
         if (!can_edit) c.igEndDisabled();
         c.igEndPopup();
     }
     if (!open or doc.reloads != reloads) return;
-    const live = w.componentBytes(e, doc.reg.ids[entry]) orelse return;
-    if (en.fields.fields.len == 0) {
+    const live = w.componentBytes(args.e, doc.reg.ids[args.entry]) orelse return;
+    if (args.en.fields.fields.len == 0) {
         ig.textColoredf(dim, "(no fields)", .{});
         return;
     }
-    var ctx: Ctx = .{ .ed = ed, .sid = sid, .e = e, .entry = entry, .prefab = prefab_node and !added, .readonly = derived or !editable, .parent = &en.fields, .parent_bytes = live };
+    var ctx: Ctx = .{ .ed = args.ed, .sid = args.sid, .e = args.e, .entry = args.entry, .prefab = args.prefab_node and !added, .readonly = derived or !args.editable, .parent = &args.en.fields, .parent_bytes = live };
     if (!ctx.readonly) {
-        if (en.toFile) |f| f(live);
+        if (args.en.toFile) |f| f(live);
     }
-    const before = doc.takeBefore(e, entry) catch return;
+    const before = doc.takeBefore(args.e, args.entry) catch return;
     defer doc.freeBytes(before);
 
     if (ctx.readonly) c.igBeginDisabled(true);
-    drawFieldTable(&ctx, en, live);
+    drawFieldTable(&ctx, args.en, live);
     if (ctx.readonly) c.igEndDisabled();
     var notes: scene.Notes = .{};
-    navigation.sync(ed);
-    fields.notesOf(en, w, e, &notes);
-    fields.pickNotes(doc.reg, w, e, en, live, &notes);
+    navigation.sync(args.ed);
+    fields.notesOf(args.en, w, args.e, &notes);
+    fields.pickNotes(.{ .reg = doc.reg, .w = w, .e = args.e, .en = args.en, .bytes = live, .out = &notes });
     for (notes.all()) |*row| {
         ig.textColoredf(if (row.ok) dim else ig.v4(1, 0.3, 0.3, 1), "{s}", .{row.message()});
     }
-    navigation.inspectorControls(ed, entry);
+    navigation.inspectorControls(args.ed, args.entry);
 
     if (ctx.changed and doc.reloads == reloads) {
-        if (en.fromFile) |f| f(live);
+        if (args.en.fromFile) |f| f(live);
         const active = c.igIsAnyItemActive();
         var lb: [64]u8 = undefined;
-        doc.commit(sid, entry, before, active, ig.labelf(&lb, "Edit {s}", .{en.name})) catch |err| console.err("edit: {s}", .{@errorName(err)});
+        doc.commit(.{ .sid = args.sid, .entry = args.entry, .before = before, .merge = active, .label = ig.labelf(&lb, "Edit {s}", .{args.en.name}) }) catch |err| console.err("edit: {s}", .{@errorName(err)});
     }
 }
 
@@ -478,7 +481,7 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
             }
             return;
         },
-        else => {},
+        .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .optional, .@"union", .void => {},
     }
     drawLeafRow(ctx, f, bytes, label, origin);
 }
@@ -573,7 +576,7 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
             .missing => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{}),
             .unowned => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{}),
         },
-        else => {
+        .sound, .font, .other, .panorama => {
             if (!f.hint.extFits(current)) {
                 wrongExt(&f.hint);
             } else if (check(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
@@ -584,12 +587,12 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
 
 pub fn extNote(hint: *const scene.Hint, buf: []u8) []const u8 {
     var w: std.Io.Writer = .fixed(buf);
-    w.writeAll("not a ") catch {};
+    fixed_text.writeAll(&w, "not a ");
     for (hint.exts, 0..) |x, i| {
-        if (i > 0) w.writeAll(if (i + 1 == hint.exts.len) " or " else ", ") catch {};
-        w.writeAll(x) catch {};
+        if (i > 0) fixed_text.writeAll(&w, if (i + 1 == hint.exts.len) " or " else ", ");
+        fixed_text.writeAll(&w, x);
     }
-    w.writeAll(" file") catch {};
+    fixed_text.writeAll(&w, " file");
     return w.buffered();
 }
 
@@ -636,17 +639,18 @@ fn pickAsset(ed: *Editor, kind: scene.AssetKind, hint: *const scene.Hint, curren
             panels.scanSounds(ed);
             break :blk ed.sounds.items;
         },
-        else => &.{},
+        .font, .other => &.{},
     };
     // Folder filter: the folders that hold files, as a combo.
     c.igSetNextItemWidth(160);
     const folder = std.mem.sliceTo(&ed.texture_folder, 0);
     var fb: [96]u8 = undefined;
-    if (c.igBeginCombo("##folder", ig.labelf(&fb, "{s}", .{if (folder.len == 0) "all folders" else folder}).ptr, 0)) {
+    const folder_label = if (folder.len == 0) "all folders" else folder;
+    if (c.igBeginCombo("##folder", ig.labelf(&fb, "{s}", .{folder_label}).ptr, 0)) {
         if (c.igSelectableEx("all folders", folder.len == 0, 0, ig.v2(0, 0))) ed.texture_folder[0] = 0;
         var last: []const u8 = "";
         for (list) |p| {
-            const dir = if (std.mem.lastIndexOfScalar(u8, p, '/')) |i| p[0..i] else "";
+            const dir = if (std.mem.findScalarLast(u8, p, '/')) |i| p[0..i] else "";
             if (std.mem.eql(u8, dir, last)) continue;
             last = dir;
             if (dir.len == 0 or dir.len >= ed.texture_folder.len) continue;
@@ -727,7 +731,7 @@ pub fn drawStyleRows(ed: *Editor, set: usize, path: []const u8, readonly: bool) 
         drawField(&sctx, f, live[f.offset..][0..f.size], true);
     }
     if (sctx.changed) {
-        doc.commitData(set, path, before, c.igIsAnyItemActive(), "Edit style") catch |err| console.err("edit style: {s}", .{@errorName(err)});
+        doc.commitData(.{ .set = set, .path = path, .before = before, .merge = c.igIsAnyItemActive(), .label = "Edit style" }) catch |err| console.err("edit style: {s}", .{@errorName(err)});
     }
 }
 
@@ -970,7 +974,7 @@ fn filterBox(ed: *Editor) void {
 fn pickWidget(ctx: *Ctx, f: *const Field, bytes: []u8, pick: scene.Pick) bool {
     const ed = ctx.ed;
     var nb: [24]u8 = undefined;
-    const current: []const u8 = if (f.kind == .int) std.fmt.bufPrint(&nb, "{d}", .{fields.readInt(f, bytes)}) catch "" else blk: {
+    const current: []const u8 = if (f.kind == .int) std.mem.print(&nb, "{d}", .{fields.readInt(f, bytes)}) catch "" else blk: {
         const sl = fields.sliceOf(bytes);
         break :blk sl.ptr[0..sl.len];
     };
@@ -1054,7 +1058,7 @@ const BitNames = struct {
 
     fn label(s: *const BitNames, bit: usize, buf: []u8) []const u8 {
         if (bit < s.n and s.lens[bit] > 0) return s.names[bit][0..s.lens[bit]];
-        return std.fmt.bufPrint(buf, "bit {d}", .{bit}) catch "";
+        return std.mem.print(buf, "bit {d}", .{bit}) catch "";
     }
 };
 

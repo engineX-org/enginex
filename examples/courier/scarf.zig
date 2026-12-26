@@ -50,19 +50,19 @@ pub const Scarf = struct {
         }
     }
 
-    pub fn step(s: *Scarf, delta: f32, at: Vec2, vel: Vec2, face: f32, body: Vec2) void {
-        s.t += delta;
-        s.origin = body;
-        s.facing = face;
-        const raw_acc = vel.sub(s.prev_vel).scale(1.0 / @max(delta, 0.0001));
-        s.prev_vel = vel;
-        s.accel = s.accel.lerp(raw_acc.limitLength(6000.0), 1.0 - m.det.exp(-12.0 * delta));
-        const speed = vel.length();
+    pub fn step(s: *Scarf, o: struct { delta: f32, at: Vec2, vel: Vec2, face: f32, body: Vec2 }) void {
+        s.t += o.delta;
+        s.origin = o.body;
+        s.facing = o.face;
+        const raw_acc = o.vel.sub(s.prev_vel).scale(1.0 / @max(o.delta, 0.0001));
+        s.prev_vel = o.vel;
+        s.accel = s.accel.lerp(raw_acc.limitLength(6000.0), 1.0 - m.det.exp(-12.0 * o.delta));
+        const speed = o.vel.length();
         const speed_k = m.clamp(speed / 360.0, 0.0, 1.2);
-        s.wave_amp = m.lerp(s.wave_amp, 0.32 * m.clamp01(speed_k), 1.0 - m.det.exp(-4.0 * delta));
-        s.wave_phase += delta * (5.0 + 6.0 * speed_k);
+        s.wave_amp = m.lerp(s.wave_amp, 0.32 * m.clamp01(speed_k), 1.0 - m.det.exp(-4.0 * o.delta));
+        s.wave_phase += o.delta * (5.0 + 6.0 * speed_k);
 
-        const air = vel.scale(-1.0 / 260.0).sub(s.accel.scale(1.0 / 5200.0));
+        const air = o.vel.scale(-1.0 / 260.0).sub(s.accel.scale(1.0 / 5200.0));
         const gravity = v2(0, 1);
         const drape = v2(-s.facing * 0.22, 0);
         const idle_sway = m.valueNoise1(s.t * 0.6 * 0.35 * 2.0, 11) * 0.16;
@@ -79,10 +79,10 @@ pub const Scarf = struct {
                 target += m.det.sin(s.wave_phase + tail.phase - @as(f32, @floatFromInt(si)) * 0.7) * s.wave_amp * (0.25 + k);
                 target += idle_sway * (0.3 + k) * (1.0 - m.clamp01(speed_k));
                 const err = m.angleDifference(tail.angles[si], target);
-                tail.spins[si] += (err * stiff - tail.spins[si] * damp) * delta;
-                tail.angles[si] += tail.spins[si] * delta;
+                tail.spins[si] += (err * stiff - tail.spins[si] * damp) * o.delta;
+                tail.angles[si] += tail.spins[si] * o.delta;
             }
-            tail.root = at.add(tail.offset);
+            tail.root = o.at.add(tail.offset);
         }
     }
 
@@ -145,7 +145,7 @@ pub const Scarf = struct {
                 const r = c[k].sub(nrm.scale(half));
                 if (k > 0) {
                     const uo = @as(f32, @floatFromInt(k - 1)) / @as(f32, @floatFromInt(n - 1));
-                    cv.quad(tex, false, .{ prev_l, l, r, prev_r }, .{ v2(uo, 0), v2(u, 0), v2(u, 1), v2(uo, 1) }, .{ tint, tint, tint, tint });
+                    cv.quad(.{ .tex = tex, .repeat = false, .p = .{ prev_l, l, r, prev_r }, .uv = .{ v2(uo, 0), v2(u, 0), v2(u, 1), v2(uo, 1) }, .col = .{ tint, tint, tint, tint } });
                 }
                 prev_l = l;
                 prev_r = r;

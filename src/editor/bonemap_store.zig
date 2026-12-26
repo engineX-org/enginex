@@ -1,10 +1,10 @@
 //! Bone map paths are relative to the asset folder, where the game reads them. A model without a file
 //! has an empty map that is all guess; saving makes the file.
-const std = @import("std");
-const scene = @import("../scene/scene.zig");
-const reflect = @import("../scene/reflect.zig");
 const fileio = @import("../fileio.zig");
 const hum = @import("../anim/humanoid.zig");
+const reflect = @import("../scene/reflect.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Diag = scene.Diag;

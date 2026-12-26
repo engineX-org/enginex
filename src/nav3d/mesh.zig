@@ -1,8 +1,8 @@
-const std = @import("std");
 const c = @import("nav_shim");
-const m3 = @import("../math3d.zig");
 const det = @import("../math.zig").det;
 const Geometry = @import("geometry.zig").Geometry;
+const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 const Vec3 = m3.Vec3;
 

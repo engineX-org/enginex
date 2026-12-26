@@ -4,11 +4,11 @@
 //!
 //! The order is the order components are written in. A component type must be a struct whose fields
 //! `reflect.zig` can handle; a field of another type must be named in the struct's `scene_skip`.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const reflect = @import("reflect.zig");
 const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
 const profile = @import("../profile.zig");
+const reflect = @import("reflect.zig");
+const std = @import("std");
 
 pub const Field = reflect.Field;
 pub const max_types = 128;
@@ -43,7 +43,7 @@ pub const Notes = struct {
     pub fn add(n: *Notes, ok: bool, comptime fmt: []const u8, args: anytype) void {
         if (n.len == n.rows.len) return;
         const row = &n.rows[n.len];
-        const s = std.fmt.bufPrint(&row.text, fmt, args) catch row.text[0..row.text.len];
+        const s = std.mem.print(&row.text, fmt, args) catch row.text[0..row.text.len];
         row.ok = ok;
         row.len = @intCast(s.len);
         n.len += 1;
@@ -69,6 +69,7 @@ pub const Entry = struct {
     initDefault: *const fn ([]u8) void,
     read: *const fn (ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8, fresh: bool) reflect.ReadError!void,
     /// Writes `.Name = .{ ... },` when the value differs from `base`; returns whether it wrote.
+    // zlinter-disable-next-line max_positional_args - the entry table holds this function by pointer, so both signatures stay the same
     write: *const fn (w: *std.Io.Writer, names: reflect.EntityNames, cur: []const u8, base: []const u8, base_is_prefab: bool, indent: []const u8) reflect.WriteError!bool,
     eql: *const fn (a: []const u8, b: []const u8) bool,
     /// Compares one field (see `reflect.eqlPath`); null when `path` names no field.
@@ -86,11 +87,11 @@ pub const Entry = struct {
     remove: *const fn (world: *ecs.World, e: ecs.Entity) void,
 };
 
-pub fn nameOf(comptime T: type) []const u8 {
+pub fn nameOf(T: type) []const u8 {
     return if (@hasDecl(T, "scene_name")) T.scene_name else reflect.shortTypeName(T);
 }
 
-fn thunks(comptime T: type) type {
+fn Thunks(T: type) type {
     return struct {
         fn id() u16 {
             return ecs.componentId(T);
@@ -112,6 +113,7 @@ fn thunks(comptime T: type) type {
             const p: *T = @ptrCast(@alignCast(bytes.ptr));
             try reflect.readValue(T, ctx, node, p, fresh);
         }
+        // zlinter-disable-next-line max_positional_args - the entry table holds this function by pointer, so its signature stays the one of the table
         fn write(w: *std.Io.Writer, names: reflect.EntityNames, cur: []const u8, base: []const u8, base_is_prefab: bool, indent: []const u8) reflect.WriteError!bool {
             if (@sizeOf(T) == 0) {
                 if (base_is_prefab) return false;
@@ -159,24 +161,24 @@ fn thunks(comptime T: type) type {
     };
 }
 
-fn deriveList(comptime T: type) []const DeriveInfo {
+fn deriveList(T: type) []const DeriveInfo {
     comptime {
         if (!@hasDecl(T, "scene_derives")) return &.{};
         const n = T.scene_derives.len;
         if (n > max_derives) @compileError("scene: " ++ @typeName(T) ++ ".scene_derives lists more than " ++ std.fmt.comptimePrint("{d}", .{max_derives}) ++ " types");
         var out: [n]DeriveInfo = undefined;
-        for (T.scene_derives, 0..) |D, i| out[i] = .{ .componentId = thunks(D).id, .initDefault = thunks(D).initDefault };
+        for (T.scene_derives, 0..) |D, i| out[i] = .{ .componentId = Thunks(D).id, .initDefault = Thunks(D).initDefault };
         const fin = out;
         return &fin;
     }
 }
 
-fn makeEntry(comptime T: type) Entry {
+fn makeEntry(T: type) Entry {
     comptime {
         @setEvalBranchQuota(100_000);
         if (@typeInfo(T) != .@"struct") @compileError("scene: component " ++ @typeName(T) ++ " must be a struct");
         reflect.validate(T, reflect.shortTypeName(T));
-        const th = thunks(T);
+        const th = Thunks(T);
         var fields = reflect.describe(T, nameOf(T), .{});
         fields.name = nameOf(T);
         return .{
@@ -232,8 +234,9 @@ pub const Registry = struct {
             for (types, 0..) |T, i| {
                 es[i] = makeEntry(T);
                 for (es[0..i]) |prev| {
-                    if (std.mem.eql(u8, prev.name, es[i].name))
+                    if (std.mem.eql(u8, prev.name, es[i].name)) {
                         @compileError("scene: two component types are called " ++ prev.name ++ "; give one a `scene_name`");
+                    }
                 }
             }
             const fin = es;
@@ -292,7 +295,7 @@ pub const Registry = struct {
     }
 
     /// Index of component type `T` in the registry, or null.
-    pub fn indexOf(r: *const Registry, comptime T: type) ?usize {
+    pub fn indexOf(r: *const Registry, T: type) ?usize {
         const id = ecs.componentId(T);
         for (r.ids[0..r.entries.len], 0..) |x, i| if (x == id) return i;
         return null;

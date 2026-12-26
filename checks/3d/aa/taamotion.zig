@@ -19,8 +19,8 @@
 //!   renderer that keys the last frame's pose by index takes the old model's pose for the new one. In that
 //!   first frame the velocity view must show the new model still (the largest motion of its pixels stays
 //!   within `still_bound_screen_widths`, in fractions of the screen).
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 const taa = @import("taa.zig");
@@ -221,7 +221,7 @@ pub const Check = struct {
         }
 
         var prev_blocks: ?[]f32 = null;
-        defer if (prev_blocks) |p| std.heap.page_allocator.free(p);
+        defer if (prev_blocks) |p| e.fileio.uncounted.free(p);
         var walk_step: f32 = 0;
         var rest_step: f32 = 0;
         var smear: usize = 0;
@@ -235,13 +235,13 @@ pub const Check = struct {
                 self.fail("the shots differ in size", .{});
                 return 1;
             }
-            const blocks = std.heap.page_allocator.alloc(f32, bw * bh) catch @panic("oom");
-            blockLuma(img, x0, y0, bw, bh, blocks);
+            const blocks = e.fileio.uncounted.alloc(f32, bw * bh) catch @panic("oom");
+            blockLuma(.{ .img = img, .x0 = x0, .y0 = y0, .bw = bw, .bh = bh, .out = blocks });
             if (prev_blocks) |p| {
                 var s: f32 = 0;
                 for (blocks, p) |cur, last| s = @max(s, @abs(cur - last));
                 if (j <= walk) walk_step = @max(walk_step, s) else if (j > walk + 8) rest_step = @max(rest_step, s);
-                std.heap.page_allocator.free(p);
+                e.fileio.uncounted.free(p);
             }
             prev_blocks = blocks;
             if (j == walk) {
@@ -264,9 +264,9 @@ pub const Check = struct {
         self.swaying(ref, vp);
         self.ticksBetweenFrames(ref, vp);
         self.rising(ref, vp);
-        self.pose(ref, vp, vel_sk_png, col_sk_png, spot_b.add(Vec3.v(0, 0.9, 0)), "skinned model");
-        self.pose(ref, vp, vel_st_png, col_st_png, cube_b, "cube");
-        self.pose(ref, vp, vel_lf_png, col_lf_png, leaf_spot, "masked skinned leaf");
+        self.pose(.{ .ref = ref, .vp = vp, .vel_path = vel_sk_png, .col_path = col_sk_png, .center = spot_b.add(Vec3.v(0, 0.9, 0)), .what = "skinned model" });
+        self.pose(.{ .ref = ref, .vp = vp, .vel_path = vel_st_png, .col_path = col_st_png, .center = cube_b, .what = "cube" });
+        self.pose(.{ .ref = ref, .vp = vp, .vel_path = vel_lf_png, .col_path = col_lf_png, .center = leaf_spot, .what = "masked skinned leaf" });
         if (!self.index_ok) self.fail("the world did not give the new model the index of the one it destroyed: the check proves nothing", .{});
         if (!self.failed) log.debug("checks3d: taa motion check ok\n", .{});
         return if (self.failed) 1 else 0;
@@ -346,12 +346,12 @@ pub const Check = struct {
         if (up < rise_pixels) self.fail("only {d} pixels of the rising blended leaf show motion in the velocity view, wanted at least {d}", .{ up, rise_pixels });
     }
 
-    fn pose(self: *Check, ref: gfx.Rgba, vp: m3.Mat4, vel_path: [:0]const u8, col_path: [:0]const u8, center: Vec3, what: []const u8) void {
-        const vel = gfx.readImageFile(vel_path) orelse return self.fail("cannot read {s}", .{vel_path});
+    fn pose(self: *Check, args: struct { ref: gfx.Rgba, vp: m3.Mat4, vel_path: [:0]const u8, col_path: [:0]const u8, center: Vec3, what: []const u8 }) void {
+        const vel = gfx.readImageFile(args.vel_path) orelse return self.fail("cannot read {s}", .{args.vel_path});
         defer vel.deinit();
-        const col = gfx.readImageFile(col_path) orelse return self.fail("cannot read {s}", .{col_path});
+        const col = gfx.readImageFile(args.col_path) orelse return self.fail("cannot read {s}", .{args.col_path});
         defer col.deinit();
-        const c = taa.pixelOf(vp, center, ref);
+        const c = taa.pixelOf(args.vp, args.center, args.ref);
         var worst: f32 = 0;
         var seen: usize = 0;
         var y: i32 = c[1] - 90;
@@ -364,12 +364,12 @@ pub const Check = struct {
                 const dr: f32 = @abs(@as(f32, @floatFromInt(vel.px[o])) - 127.5);
                 const dg: f32 = @abs(@as(f32, @floatFromInt(vel.px[o + 1])) - 127.5);
                 worst = @max(worst, @max(dr, dg) / 255.0 / velocity_scale);
-                if (differs(col, ref, ux, uy, 40)) seen += 1;
+                if (differs(col, args.ref, ux, uy, 40)) seen += 1;
             }
         }
-        log.debug("checks3d: taa motion check: the {s} that took the index of a destroyed one: largest motion of its pixels in its first frame {d:.4} of the screen (bound {d:.4}); {d} pixels of it in the picture\n", .{ what, worst, still_bound_screen_widths, seen });
-        if (seen < 1500) self.fail("the {s} shows on only {d} pixels, is it in view?", .{ what, seen });
-        if (worst > still_bound_screen_widths) self.fail("the {s} moves by {d:.4} of the screen in its first frame, wanted at most {d:.4}: it took the pose of the one that had its index", .{ what, worst, still_bound_screen_widths });
+        log.debug("checks3d: taa motion check: the {s} that took the index of a destroyed one: largest motion of its pixels in its first frame {d:.4} of the screen (bound {d:.4}); {d} pixels of it in the picture\n", .{ args.what, worst, still_bound_screen_widths, seen });
+        if (seen < 1500) self.fail("the {s} shows on only {d} pixels, is it in view?", .{ args.what, seen });
+        if (worst > still_bound_screen_widths) self.fail("the {s} moves by {d:.4} of the screen in its first frame, wanted at most {d:.4}: it took the pose of the one that had its index", .{ args.what, worst, still_bound_screen_widths });
     }
 
     fn unreadable(self: *Check) u8 {
@@ -397,7 +397,7 @@ fn place(world: *ecs.World, at: Vec3) void {
 }
 
 fn framePath(buf: []u8, j: u32) []const u8 {
-    return std.fmt.bufPrint(buf, "zig-out/taa_motion_{d:0>2}.png", .{j}) catch unreachable;
+    return std.mem.print(buf, "zig-out/taa_motion_{d:0>2}.png", .{j}) catch @panic("print buffer too small");
 }
 
 fn framePathZ(buf: []u8, j: u32) [:0]const u8 {
@@ -411,13 +411,13 @@ fn lumaAt(img: gfx.Rgba, x: usize, y: usize) f32 {
     return 0.2126 * @as(f32, @floatFromInt(img.px[o])) + 0.7152 * @as(f32, @floatFromInt(img.px[o + 1])) + 0.0722 * @as(f32, @floatFromInt(img.px[o + 2]));
 }
 
-fn blockLuma(img: gfx.Rgba, x0: usize, y0: usize, bw: usize, bh: usize, out: []f32) void {
-    for (0..bh) |by| for (0..bw) |bx| {
+fn blockLuma(o: struct { img: gfx.Rgba, x0: usize, y0: usize, bw: usize, bh: usize, out: []f32 }) void {
+    for (0..o.bh) |by| for (0..o.bw) |bx| {
         var sum: f32 = 0;
         for (0..16) |dy| for (0..16) |dx| {
-            sum += lumaAt(img, x0 + bx * 16 + dx, y0 + by * 16 + dy);
+            sum += lumaAt(o.img, o.x0 + bx * 16 + dx, o.y0 + by * 16 + dy);
         };
-        out[by * bw + bx] = sum / 256.0;
+        o.out[by * o.bw + bx] = sum / 256.0;
     };
 }
 

@@ -20,16 +20,16 @@
 //! A 3D context (its entities carry `Transform3D`) needs no hooks: the world is placed so the edited
 //! file sits where the instance did (`Placement`), and `attach3D` hands it to the 3D renderer
 //! (`render3d.render.setContext`), which draws its models dimmed and lets its lights light the view.
-const std = @import("std");
 const console = @import("console.zig");
 const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const transform = @import("../transform.zig");
 const gfx = @import("../gfx.zig");
-const sprite2d = @import("../sprite2d.zig");
+const host_mod = @import("host.zig");
 const m = @import("../math.zig");
 const render3d_render = @import("../render3d/render.zig");
-const host_mod = @import("host.zig");
+const scene = @import("../scene/scene.zig");
+const sprite2d = @import("../sprite2d.zig");
+const std = @import("std");
+const transform = @import("../transform.zig");
 
 /// What `Doc` builds a context from. `bytes` is only valid during the call.
 pub const Request = struct {
@@ -227,18 +227,18 @@ fn keyStarts(prefix: []const u32, key: []const u32) bool {
 /// The instances of `hide` that the instance `holder` of its file `t` contains: runs of nodes that
 /// `hide` shaped. A run starts at the node that is the file's root and goes on while the nodes sit
 /// under its key (the keys of an embedded file's nodes start with the key of its root).
-fn findIn(prefabs: *scene.Prefabs, t: *const scene.Template, holder: ecs.Entity, sid: u32, hide: []const u8, out: *std.ArrayList(Hit)) bool {
+fn findIn(o: struct { prefabs: *scene.Prefabs, t: *const scene.Template, holder: ecs.Entity, sid: u32, hide: []const u8, out: *std.ArrayList(Hit) }) bool {
     var root_key: ?[]const u32 = null;
-    for (t.nodes, 0..) |*n, j| {
-        if (!hasSource(n, hide)) {
+    for (o.t.nodes, 0..) |*n, j| {
+        if (!hasSource(n, o.hide)) {
             root_key = null;
             continue;
         }
-        if (root_key == null or (t.tree and !keyStarts(root_key.?, n.key))) {
+        if (root_key == null or (o.t.tree and !keyStarts(root_key.?, n.key))) {
             root_key = n.key;
-            out.append(prefabs.gpa, .{ .holder = holder, .node = @intCast(j), .first = @intCast(j), .last = @intCast(j + 1), .sid = sid }) catch return false;
+            o.out.append(o.prefabs.gpa, .{ .holder = o.holder, .node = @intCast(j), .first = @intCast(j), .last = @intCast(j + 1), .sid = o.sid }) catch return false;
         } else {
-            out.items[out.items.len - 1].last = @intCast(j + 1);
+            o.out.items[o.out.items.len - 1].last = @intCast(j + 1);
         }
     }
     return true;
@@ -258,7 +258,7 @@ pub fn leaveOutPlace(world: *ecs.World, prefabs: *scene.Prefabs, hide: []const u
             }
             var diag: scene.Diag = .{};
             const t = prefabs.get(l.path, &diag) catch continue;
-            if (!findIn(prefabs, t, e, sid, hide, &hits)) return .{};
+            if (!findIn(.{ .prefabs = prefabs, .t = t, .holder = e, .sid = sid, .hide = hide, .out = &hits })) return .{};
         }
     }
     if (hits.items.len == 0) return .{};

@@ -16,15 +16,15 @@
 //! F3 profiler, Esc quit.
 //! The effect and scale benchmarks are in `checks/3d` (`zig build bench-checks3d -Dcheck=<name>`).
 //! The assets are in `assets/` next to this file. `--assets=<folder>` points at another folder.
-const std = @import("std");
+const autopilot = @import("autopilot.zig");
 const e = @import("enginex");
 const game = @import("game.zig");
-const autopilot = @import("autopilot.zig");
+const std = @import("std");
 
 const ecs = e.ecs;
 const gfx = e.gfx;
-const shadow_bias_check = @import("shadow_bias_check.zig");
 const editor_nav_check = @import("editor_nav_check.zig");
+const shadow_bias_check = @import("shadow_bias_check.zig");
 var editor_nav: editor_nav_check.Check = .{};
 const prof = e.profiler;
 const m = e.math;
@@ -59,6 +59,7 @@ fn debugShapes(world: *ecs.World) void {
 const Act = enum { fwd, back, left, right, jump, dash, attack, cam, debug, mouse, quit };
 
 var map: e.input.ActionMap(Act) = .{};
+// zlinter-disable-next-line no_unsafe_undefined - set in init, before the first frame
 var sim: *game.Sim = undefined;
 var in_editor = false;
 var sim_workers: ?u32 = null;
@@ -154,7 +155,7 @@ fn drawHud(cv: *gfx.Canvas) void {
     var buf: [96]u8 = undefined;
     const big: text.Style = .{ .font = &font, .size = 34, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
     const small: text.Style = .{ .font = &font, .size = 22, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-    const l1 = std.fmt.bufPrint(&buf, "Crystals {d} / {d}", .{ h.crystals, st.crystals_total }) catch "";
+    const l1 = std.mem.print(&buf, "Crystals {d} / {d}", .{ h.crystals, st.crystals_total }) catch "";
     _ = text.drawLine(cv, big, m.v2(24, 16), l1, null);
     // Health as pips.
     var i: u8 = 0;
@@ -239,10 +240,11 @@ const Game = struct {
     pub fn tool(ctx: *e.app.Ctx, f: Flags) ?u8 {
         if (ctx.flags.scene_fmt orelse ctx.flags.scene_check) |path| {
             game.format(e.fileio.alloc, path, ctx.flags.scene_check != null) catch |err| {
-                if (err == error.NotCanonical)
-                    e.log.err("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path })
-                else
+                if (err == error.NotCanonical) {
+                    e.log.err("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path });
+                } else {
                     e.log.err("hero3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+                }
                 return 1;
             };
             return 0;

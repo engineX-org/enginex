@@ -14,8 +14,8 @@
 //! - Stable: a still camera gives the same picture every frame without TAA, and nearly so with it. The stage
 //!   keeps no history of its own: TAA's is the one that resets on a cut.
 //! - Cuts: with TAA the reflection is there too, and the first frame after a camera cut equals the settled one.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -377,7 +377,7 @@ fn setHalf(world: *ecs.World, on: bool) void {
 
 fn setSsr(world: *ecs.World, on: bool) void {
     _ = world;
-    if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch {};
+    if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.

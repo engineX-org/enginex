@@ -1,5 +1,5 @@
-const std = @import("std");
 const build_options = @import("build_options");
+const std = @import("std");
 
 pub const Entity = @import("entity.zig").Entity;
 

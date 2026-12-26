@@ -29,20 +29,20 @@
 //! the same skeleton (`clip_library.zig`): `.libraries = &.{"anim/ual.glb"}` and `play("Walk_Loop", 0.2)`. The
 //! model's own clips come first, then the libraries in list order. The names an entity can play show in the
 //! Inspector's list for `clip`.
-const std = @import("std");
-const log = @import("../log.zig");
-const report = @import("../report.zig");
-const ecs = @import("../ecs/ecs.zig");
-const m3 = @import("../math3d.zig");
-const det = @import("../det.zig");
-const model_mod = @import("model.zig");
-const tr = @import("../transform.zig");
-const fileio = @import("../fileio.zig");
-const pose_mod = @import("../anim/pose.zig");
-const morph = @import("morph.zig");
 const clip_library = @import("clip_library.zig");
+const det = @import("../det.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
 const ikm = @import("../anim/ik.zig");
+const log = @import("../log.zig");
+const m3 = @import("../math3d.zig");
+const model_mod = @import("model.zig");
+const morph = @import("morph.zig");
+const pose_mod = @import("../anim/pose.zig");
+const report = @import("../report.zig");
 const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
 const Model = model_mod.Model;
@@ -318,19 +318,19 @@ pub const Animator3D = struct {
     /// Crossfades to `name` over `fade` seconds. Loops when the name ends in "loop".
     pub fn play(a: *Animator3D, name: []const u8, fade: f32) void {
         const lower_loop = name.len >= 4 and std.ascii.eqlIgnoreCase(name[name.len - 4 ..], "loop");
-        a.request_play(name, fade, lower_loop);
+        a.requestPlay(name, fade, lower_loop);
     }
 
     pub fn playLoop(a: *Animator3D, name: []const u8, fade: f32) void {
-        a.request_play(name, fade, true);
+        a.requestPlay(name, fade, true);
     }
 
     /// Plays `name` once and holds its last pose.
     pub fn playOnce(a: *Animator3D, name: []const u8, fade: f32) void {
-        a.request_play(name, fade, false);
+        a.requestPlay(name, fade, false);
     }
 
-    fn request_play(a: *Animator3D, name: []const u8, fade: f32, loop: bool) void {
+    fn requestPlay(a: *Animator3D, name: []const u8, fade: f32, loop: bool) void {
         const n = @min(name.len, a.request.len);
         @memcpy(a.request[0..n], name[0..n]);
         a.request_len = @intCast(n);
@@ -371,6 +371,79 @@ pub const Animator3D = struct {
             };
         }
     }
+
+    pub fn updateIk(a: *Animator3D, o: struct { md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows, plan: ?*const ikm.Plan }) void {
+        step(a, o.md, o.dt, o.xf);
+        evaluateIk(a, o.md, o.out, o.plan);
+    }
+
+    /// Steps one animator by `dt` seconds: the request, the clips' times, the crossfade and the root motion.
+    /// Cheap, and the part of an update that gameplay can see; `evaluate` makes the pose of the state it leaves.
+    /// Pure with respect to everything but `a` and `xf` (for `.apply`), so it runs in parallel over entities.
+    pub fn step(a: *Animator3D, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void {
+        if (!a.started) {
+            a.started = true;
+            if (a.clip.len > 0 and a.request_len == 0) a.play(a.clip, 0);
+        }
+        if (a.request_len > 0) {
+            const name = a.request[0..a.request_len];
+            a.request_len = 0;
+            if (clipIndexOf(a, md, name)) |ci| {
+                const ci_i: i32 = @intCast(ci);
+                if (a.cur.clip != ci_i or (a.cur.finished and !a.request_loop)) {
+                    a.prev = a.cur;
+                    a.cur = .{ .clip = ci_i, .time = 0, .loop = a.request_loop };
+                    a.fade_t = 0;
+                    a.fade_dur = if (a.prev.clip >= 0) @max(a.request_fade, 0) else 0;
+                    a.morph_snap = true;
+                }
+            }
+        }
+        const step_dt = if (a.paused) 0 else dt * a.speed;
+        const before = a.cur.time;
+        const clips = clipsOf(a, md);
+        advance(&a.cur, clips, step_dt);
+        if (a.fade_dur > 0) {
+            advance(&a.prev, clips, step_dt);
+            a.fade_t += dt;
+            if (a.fade_t >= a.fade_dur) {
+                a.fade_dur = 0;
+                a.prev = .{};
+            }
+        }
+
+        a.root_delta = .{};
+        if (a.root_motion != .off and a.cur.clip >= 0 and step_dt > 0) {
+            const clip = &clips[@intCast(a.cur.clip)];
+            const now = rootTranslation(md, clip, a.cur.time);
+            var d = now.sub(rootTranslation(md, clip, before));
+            if (a.cur.loop and a.cur.time < before) {
+                d = rootTranslation(md, clip, clip.duration).sub(rootTranslation(md, clip, before)).add(now.sub(rootTranslation(md, clip, 0)));
+            }
+            d.y = 0;
+            a.root_delta = d;
+            if (a.root_motion == .apply) if (xf) |t| {
+                t.pos = t.pos.add(t.rot.rotate(d.mul(t.scale)));
+            };
+        }
+    }
+
+    /// Writes the palette (`md.skin.?.joints.len` rows) of the state `step` left in `a`. Reads nothing but `a`
+    /// and `md`, so two animators in the same state and model make the same palette.
+    pub fn evaluate(a: *const Animator3D, md: *const Model, out: []Rows) void {
+        evaluateIk(a, md, out, null);
+    }
+
+    /// `evaluate` with the steps of `plan` (IK, `ik.zig`) applied to the pose before the palette is built. Reads `a`, `md` and
+    /// `plan` only.
+    pub fn evaluateIk(a: *const Animator3D, md: *const Model, out: []Rows, plan: ?*const ikm.Plan) void {
+        const sk = if (md.skeleton) |*s| s else return;
+        var arena: pose_mod.PoseArena = undefined;
+        arena.reset();
+        const pose = posedBy(a, md, &arena) orelse return;
+        if (plan) |p| ikm.apply(sk, pose, p);
+        sk.palette(pose, out[0..sk.joints]);
+    }
 };
 
 fn listModelClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
@@ -409,57 +482,6 @@ fn advance(t: *Track, clips: []const Clip, dt: f32) void {
     }
 }
 
-/// Steps one animator by `dt` seconds: the request, the clips' times, the crossfade and the root motion.
-/// Cheap, and the part of an update that gameplay can see; `evaluate` makes the pose of the state it leaves.
-/// Pure with respect to everything but `a` and `xf` (for `.apply`), so it runs in parallel over entities.
-pub fn step(a: *Animator3D, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void {
-    if (!a.started) {
-        a.started = true;
-        if (a.clip.len > 0 and a.request_len == 0) a.play(a.clip, 0);
-    }
-    if (a.request_len > 0) {
-        const name = a.request[0..a.request_len];
-        a.request_len = 0;
-        if (clipIndexOf(a, md, name)) |ci| {
-            const ci_i: i32 = @intCast(ci);
-            if (a.cur.clip != ci_i or (a.cur.finished and !a.request_loop)) {
-                a.prev = a.cur;
-                a.cur = .{ .clip = ci_i, .time = 0, .loop = a.request_loop };
-                a.fade_t = 0;
-                a.fade_dur = if (a.prev.clip >= 0) @max(a.request_fade, 0) else 0;
-                a.morph_snap = true;
-            }
-        }
-    }
-    const step_dt = if (a.paused) 0 else dt * a.speed;
-    const before = a.cur.time;
-    const clips = clipsOf(a, md);
-    advance(&a.cur, clips, step_dt);
-    if (a.fade_dur > 0) {
-        advance(&a.prev, clips, step_dt);
-        a.fade_t += dt;
-        if (a.fade_t >= a.fade_dur) {
-            a.fade_dur = 0;
-            a.prev = .{};
-        }
-    }
-
-    a.root_delta = .{};
-    if (a.root_motion != .off and a.cur.clip >= 0 and step_dt > 0) {
-        const clip = &clips[@intCast(a.cur.clip)];
-        const now = rootTranslation(md, clip, a.cur.time);
-        var d = now.sub(rootTranslation(md, clip, before));
-        if (a.cur.loop and a.cur.time < before) {
-            d = rootTranslation(md, clip, clip.duration).sub(rootTranslation(md, clip, before)).add(now.sub(rootTranslation(md, clip, 0)));
-        }
-        d.y = 0;
-        a.root_delta = d;
-        if (a.root_motion == .apply) if (xf) |t| {
-            t.pos = t.pos.add(t.rot.rotate(d.mul(t.scale)));
-        };
-    }
-}
-
 fn posedBy(a: *const Animator3D, md: *const Model, arena: *pose_mod.PoseArena) ?pose_mod.Pose {
     const sk = if (md.skeleton) |*s| s else return null;
     var pose = arena.pose(sk);
@@ -475,23 +497,6 @@ fn posedBy(a: *const Animator3D, md: *const Model, arena: *pose_mod.PoseArena) ?
         pose = old;
     }
     return pose;
-}
-
-/// Writes the palette (`md.skin.?.joints.len` rows) of the state `step` left in `a`. Reads nothing but `a`
-/// and `md`, so two animators in the same state and model make the same palette.
-pub fn evaluate(a: *const Animator3D, md: *const Model, out: []Rows) void {
-    evaluateIk(a, md, out, null);
-}
-
-/// `evaluate` with the steps of `plan` (IK, `ik.zig`) applied to the pose before the palette is built. Reads `a`, `md` and
-/// `plan` only.
-pub fn evaluateIk(a: *const Animator3D, md: *const Model, out: []Rows, plan: ?*const ikm.Plan) void {
-    const sk = if (md.skeleton) |*s| s else return;
-    var arena: pose_mod.PoseArena = undefined;
-    arena.reset();
-    const pose = posedBy(a, md, &arena) orelse return;
-    if (plan) |p| ikm.apply(sk, pose, p);
-    sk.palette(pose, out[0..sk.joints]);
 }
 
 /// The pose the clips and the crossfade of `a` make, in `arena`, without IK. Null without a skeleton.
@@ -516,12 +521,7 @@ pub fn jointWorldLogic(a: *const Animator3D, md: *const Model, joint: usize) ?Ro
 }
 
 pub fn update(a: *Animator3D, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows) void {
-    updateIk(a, md, dt, xf, out, null);
-}
-
-pub fn updateIk(a: *Animator3D, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows, plan: ?*const ikm.Plan) void {
-    step(a, md, dt, xf);
-    evaluateIk(a, md, out, plan);
+    (a).updateIk(.{ .md = md, .dt = dt, .xf = xf, .out = out, .plan = null });
 }
 
 /// Writes the weights of the clip being played into `mw`, for the targets its `weights` channel animates and no others: the
@@ -559,7 +559,7 @@ const testing = std.testing;
 
 fn loadAsset(name: []const u8, keep_raw: bool) ?Model {
     var buf: [256]u8 = undefined;
-    const p = std.fmt.bufPrintSentinel(&buf, "assets/3d/{s}", .{name}, 0) catch return null;
+    const p = std.mem.printSentinel(&buf, "assets/3d/{s}", .{name}, 0) catch return null;
     const data = fileio.readFile(p) orelse return null;
     return Model.loadBytesOpts(testing.allocator, name, data, .{ .keep_raw = keep_raw }) catch null;
 }

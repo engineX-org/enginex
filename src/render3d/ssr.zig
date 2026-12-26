@@ -18,8 +18,8 @@
 //! filtered along x and then y over the surface the pixel is on (weighted by the distance from its tangent
 //! plane and the angle between normals) before the composite.
 //!
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 const gfx = @import("../gfx.zig");
 

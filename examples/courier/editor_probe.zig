@@ -3,14 +3,14 @@
 //! world: saving without edits reproduces the file, edits and structural changes undo, Play runs
 //! the game and Stop brings the scene back. It runs from any working directory and writes only to
 //! `.enginex/editor-probe/` in the project folder.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const editor = e.editor;
 const m = e.math;
-const Game = @import("game.zig").Game;
 const comps = @import("components.zig");
 const Enemy = @import("enemy.zig").Enemy;
+const Game = @import("game.zig").Game;
 const types = @import("scene_types.zig");
 
 var failures: u32 = 0;
@@ -105,13 +105,13 @@ pub fn run(g: *Game) u8 {
     same(&d, file, "undo restores the file");
     d.redo() catch check(false, "redo");
     check((d.getField(f32, rebel, "Enemy", "patrol_range") catch 0) == 200, "redo applies the edit");
-    d.undo() catch {};
+    d.undo() catch |err| @panic(@errorName(err));
 
     // A move, as a drag of several steps.
     const before = d.getField(m.Vec2, rebel, "Transform2D", "pos") catch m.Vec2{};
     for (1..5) |i| d.setPos(rebel, .{ .x = before.x + @as(f32, @floatFromInt(i)) * 10, .y = before.y }, true) catch check(false, "move");
-    d.closeEdit() catch {};
-    d.undo() catch {};
+    d.closeEdit() catch |err| @panic(@errorName(err));
+    d.undo() catch |err| @panic(@errorName(err));
     same(&d, file, "a drag is one undo step");
 
     // A solid gets its position from its tiles: its transform refuses to move.
@@ -120,7 +120,7 @@ pub fn run(g: *Game) u8 {
     d.setField(yard, "Solid", "tiles", m.Rect.r(-14, 10, 44, 17)) catch check(false, "set tiles");
     const solid = g.world.get(comps.Solid, d.entity(yard).?).?;
     check(solid.rect.size.y == 17 * 48, "the derived rectangle follows the tiles");
-    d.undo() catch {};
+    d.undo() catch |err| @panic(@errorName(err));
     same(&d, file, "undo of the tiles restores the file");
 
     // Structural changes: an instance made in the scene can be duplicated and deleted; a node that
@@ -135,18 +135,18 @@ pub fn run(g: *Game) u8 {
     d.deleteEntity(made) catch check(false, "delete");
     check(d.entity(made) == null, "delete removes the entity");
     check(if (d.deleteEntity(yard)) |_| false else |_| true, "a node of an instanced scene cannot be deleted alone");
-    d.undo() catch {};
-    d.undo() catch {};
-    d.undo() catch {};
+    d.undo() catch |err| @panic(@errorName(err));
+    d.undo() catch |err| @panic(@errorName(err));
+    d.undo() catch |err| @panic(@errorName(err));
     same(&d, file, "undo of delete, duplicate and instance restores the file");
     d.addComponent(idOf(g, "hero"), "PointLight2D") catch check(false, "add component");
     d.removeComponent(idOf(g, "hero"), "PointLight2D") catch check(false, "remove component");
-    d.undo() catch {};
-    d.undo() catch {};
+    d.undo() catch |err| @panic(@errorName(err));
+    d.undo() catch |err| @panic(@errorName(err));
     same(&d, file, "undo of component changes restores the file");
 
     // Play and Stop.
-    d.setField(rebel, "Enemy", "patrol_range", @as(f32, 120)) catch {};
+    d.setField(rebel, "Enemy", "patrol_range", @as(f32, 120)) catch |err| @panic(@errorName(err));
     const edited = d.sceneBytes() catch return 1;
     defer alloc.free(edited);
     d.play() catch check(false, "play");
@@ -155,7 +155,7 @@ pub fn run(g: *Game) u8 {
     check(if (d.setField(rebel, "Enemy", "patrol_range", @as(f32, 1))) |_| false else |err| err == error.NotInEditMode, "no edits while playing");
     d.stop();
     same(&d, edited, "Stop brings back the edited scene");
-    d.undo() catch {};
+    d.undo() catch |err| @panic(@errorName(err));
     same(&d, file, "the edit made before Play still undoes");
 
     // Save writes the canonical file.
@@ -171,13 +171,13 @@ pub fn run(g: *Game) u8 {
     check((d.getDataField(f32, st, "roughness") catch 0) == 9, "a style edit reads back");
     d.undo() catch check(false, "undo a style edit");
     check((d.getDataField(f32, st, "roughness") catch 0) == 5, "a style edit undoes");
-    d.setDataField(st, "roughness", @as(f32, 9)) catch {};
+    d.setDataField(st, "roughness", @as(f32, 9)) catch |err| @panic(@errorName(err));
     d.saveData(st) catch check(false, "save a style");
     if (readSaved(&d, st)) |saved| {
         defer alloc.free(saved);
-        check(std.mem.indexOf(u8, saved, ".roughness = 9,") != null and !d.isDataDirty(st), "the saved style has the edit");
+        check(std.mem.find(u8, saved, ".roughness = 9,") != null and !d.isDataDirty(st), "the saved style has the edit");
     } else check(false, "the saved style exists");
-    d.undo() catch {};
+    d.undo() catch |err| @panic(@errorName(err));
 
     // A prefab in its own tab and back: the scene comes back as it was.
     _ = d.openTab("prefabs/lantern.scene") catch check(false, "open a prefab tab");

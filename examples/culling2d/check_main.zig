@@ -1,10 +1,10 @@
 //! The rendered check and the stress bench of culling2d. `zig build test-culling2d` runs `--check`; `zig build
 //! culling2d-check -- --bench=out.json --sprites=20000` runs the bench. The game is `main.zig`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
 const check = @import("check.zig");
+const Scenes = @import("Scenes.zig");
 
 const gfx = e.gfx;
 

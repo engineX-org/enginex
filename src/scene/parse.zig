@@ -1,7 +1,7 @@
 //! Reading `.zon` text for the scene loader: parsing, struct literals as key/value pairs, numbers
 //! and strings.
-const std = @import("std");
 const reflect = @import("reflect.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Ast = std.zig.Ast;

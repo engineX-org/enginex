@@ -1,11 +1,11 @@
 //! The check, the bench and the editor shots of steering2d. `zig build test-steering2d` runs `--check`;
 //! `zig build steering-bench` runs `--bench-agents`; `zig build steering2d-check -- <flags>` runs one. The game is
 //! `main.zig`.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const game = @import("main.zig");
 const check = @import("check.zig");
+const game = @import("main.zig");
 
 const EditorScript = struct {
     dir: []const u8 = "",
@@ -24,8 +24,8 @@ const EditorScript = struct {
                 s.select(5);
             },
             40 => s.report("play", s.doc().play()),
-            80 => s.screenshot(std.fmt.bufPrint(&buf, "{s}/editor_steering_selected_start.png", .{self.dir}) catch return),
-            385 => s.screenshot(std.fmt.bufPrint(&buf, "{s}/editor_steering_selected_crossing.png", .{self.dir}) catch return),
+            80 => s.screenshot(std.mem.print(&buf, "{s}/editor_steering_selected_start.png", .{self.dir}) catch return),
+            385 => s.screenshot(std.mem.print(&buf, "{s}/editor_steering_selected_crossing.png", .{self.dir}) catch return),
             395 => e.app.requestQuit(0),
             else => {},
         }

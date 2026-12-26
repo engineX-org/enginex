@@ -1,8 +1,8 @@
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const world_mod = @import("world.zig");
 const common = @import("../common.zig");
+const world_mod = @import("world.zig");
 
 const ecs = e.ecs;
 const tr = e.transform;
@@ -109,21 +109,21 @@ fn walkSystem(w: *ecs.World) void {
     w.query(.{ *tr.Transform3D, *Walker }).each(walkFn);
 }
 
-fn runScenario(gpa: std.mem.Allocator, workers: ?u32, settings: lodm.Settings, dist: f32, pin: bool, f: *Failure, label: []const u8) !Run {
-    lodm.defaults = settings;
+fn runScenario(o: struct { gpa: std.mem.Allocator, workers: ?u32, lod: lodm.Settings, dist: f32, pin: bool, f: *Failure, label: []const u8 }) !Run {
+    lodm.defaults = o.lod;
     defer lodm.defaults = lodm.off;
     lodm.deinit();
-    const sim = try Sim.create(gpa, .{ .workers = workers });
-    defer sim.destroy(gpa);
+    const sim = try Sim.create(o.gpa, .{ .workers = o.workers });
+    defer sim.destroy(o.gpa);
     defer lodm.deinit();
     sim.world.addSystem(.update, walkSystem);
     sim.tick(dt);
     sim.tick(dt);
     const view = e.camera3d.current(sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
-    var pos = view.pos.add(fwd.scale(dist));
+    var pos = view.pos.add(fwd.scale(o.dist));
     pos.y = 0;
-    const a = spawnActor(sim, pos, pin);
+    const a = spawnActor(sim, pos, o.pin);
     var res: Run = .{};
     var h = std.hash.Wyhash.init(0);
     const n: usize = 300;
@@ -138,7 +138,7 @@ fn runScenario(gpa: std.mem.Allocator, workers: ?u32, settings: lodm.Settings, d
             continue;
         }
         const err = propPos(sim, a).sub(skinPoint(sim, a, alpha)).length();
-        if (settings.rate_lod or settings.budget > 0 or settings.share_poses or settings.skip_hidden) {
+        if (o.lod.rate_lod or o.lod.budget > 0 or o.lod.share_poses or o.lod.skip_hidden) {
             res.worst_lod = @max(res.worst_lod, err);
         } else res.worst_full = @max(res.worst_full, err);
         res.rates[rateIndex(an.lod.rate)] += 1;
@@ -147,14 +147,14 @@ fn runScenario(gpa: std.mem.Allocator, workers: ?u32, settings: lodm.Settings, d
         const want = (tr.Transform3D{ .pos = Vec3.v(0, 0.4, 0) }).under(pg);
         res.worst_child = @max(res.worst_child, want.pos.sub(cg.pos).length());
         h.update(std.mem.asBytes(&pg));
-        if (alpha == 1.0 and !settings.rate_lod and !settings.share_poses and !settings.skip_hidden) {
+        if (alpha == 1.0 and !o.lod.rate_lod and !o.lod.share_poses and !o.lod.skip_hidden) {
             const logic = attach.jointWorldLogic(sim.world, a.body, joint_name).?;
             res.worst_full = @max(res.worst_full, logic.pos.sub(pg.pos).length());
         }
     }
     res.hash = h.final();
-    f.expect(res.stale_frames < 10, "{s}: the actor was skipped as hidden in {d} frames", .{ label, res.stale_frames });
-    f.expect(res.worst_child < 1e-4, "{s}: a child of the attached entity is {d:.6} m off its place in the hierarchy", .{ label, res.worst_child });
+    o.f.expect(res.stale_frames < 10, "{s}: the actor was skipped as hidden in {d} frames", .{ o.label, res.stale_frames });
+    o.f.expect(res.worst_child < 1e-4, "{s}: a child of the attached entity is {d:.6} m off its place in the hierarchy", .{ o.label, res.worst_child });
     return res;
 }
 
@@ -231,7 +231,7 @@ fn unknownJoint(gpa: std.mem.Allocator, f: *Failure) !void {
     const att = sim.world.get(render3d.JointAttachment, a.prop).?;
     f.expect(att.rt.state == .unknown_joint, "an unknown joint gave state {s}", .{@tagName(att.rt.state)});
     const said = e.report.last(sim.world) orelse "";
-    f.expect(std.mem.indexOf(u8, said, "'Elbow'") != null, "an unknown joint was not reported: {s}", .{said});
+    f.expect(std.mem.find(u8, said, "'Elbow'") != null, "an unknown joint was not reported: {s}", .{said});
     f.expect(propPos(sim, a).sub(sim.world.get(tr.GlobalTransform3D, a.body).?.pos).length() < 1e-5, "an unknown joint left the entity away from the target's origin", .{});
 }
 
@@ -251,22 +251,22 @@ fn runAll(gpa: std.mem.Allocator, f: *Failure) !void {
     var hashes: [3]u64 = undefined;
     const workers = [3]?u32{ 0, 2, null };
     for (workers, 0..) |wk, k| {
-        const full = try runScenario(gpa, wk, lodm.off, 4, false, f, "lod off");
+        const full = try runScenario(.{ .gpa = gpa, .workers = wk, .lod = lodm.off, .dist = 4, .pin = false, .f = f, .label = "lod off" });
         f.expect(full.worst_full < tol_full, "lod off: the attachment is {d:.6} m from the CPU joint", .{full.worst_full});
-        const near = try runScenario(gpa, wk, .{}, 4, false, f, "lod defaults near");
+        const near = try runScenario(.{ .gpa = gpa, .workers = wk, .lod = .{}, .dist = 4, .pin = false, .f = f, .label = "lod defaults near" });
         f.expect(near.worst_lod < tol_lod, "lod defaults, near: {d:.6} m from the skin", .{near.worst_lod});
         var far: Run = undefined;
         var rate_sum: [4]u32 = @splat(0);
         for ([_]f32{ 7, 9, 12, 16, 34 }) |d| {
-            far = try runScenario(gpa, wk, .{}, d, false, f, "lod defaults far");
+            far = try runScenario(.{ .gpa = gpa, .workers = wk, .lod = .{}, .dist = d, .pin = false, .f = f, .label = "lod defaults far" });
             f.expect(far.worst_lod < tol_lod, "lod defaults at {d} m: {d:.6} m from the skin", .{ d, far.worst_lod });
             for (&rate_sum, far.rates) |*x, r| x.* += r;
             if (k == 0) log.debug("checks3d: attach: at {d} m rates 1/2/4/8: {d}/{d}/{d}/{d}, {e:.2} m from the skin\n", .{ d, far.rates[0], far.rates[1], far.rates[2], far.rates[3], far.worst_lod });
         }
         f.expect(rate_sum[1] > 20 and rate_sum[2] > 20 and rate_sum[3] > 20, "the actor was not evaluated at rates 2, 4 and 8 (frames at each: {any})", .{rate_sum});
-        const budget = try runScenario(gpa, wk, .{ .budget = 1 }, 70, false, f, "budget");
+        const budget = try runScenario(.{ .gpa = gpa, .workers = wk, .lod = .{ .budget = 1 }, .dist = 70, .pin = false, .f = f, .label = "budget" });
         f.expect(budget.worst_lod < tol_lod, "budget: {d:.6} m from the skin", .{budget.worst_lod});
-        const pinned = try runScenario(gpa, wk, .{}, 70, true, f, "pinned");
+        const pinned = try runScenario(.{ .gpa = gpa, .workers = wk, .lod = .{}, .dist = 70, .pin = true, .f = f, .label = "pinned" });
         f.expect(pinned.worst_lod < tol_full and pinned.rates[0] > 250, "pinned far actor: {d:.6} m from the skin, rates {any}", .{ pinned.worst_lod, pinned.rates });
         hashes[k] = far.hash ^ near.hash ^ full.hash;
         if (k == 0) {

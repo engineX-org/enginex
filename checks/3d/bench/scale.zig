@@ -1,10 +1,10 @@
-const std = @import("std");
-const e = @import("enginex");
 const bench = @import("bench.zig");
-const field = @import("field.zig");
-const crowd = @import("crowd.zig");
-const sw = @import("../geometry/streaming_world.zig");
 const common = @import("../common.zig");
+const crowd = @import("crowd.zig");
+const e = @import("enginex");
+const field = @import("field.zig");
+const std = @import("std");
+const sw = @import("../geometry/streaming_world.zig");
 
 const ecs = e.ecs;
 const render3d = e.render3d;

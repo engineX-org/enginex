@@ -23,8 +23,8 @@
 //!   small share of its own, under TAA, as without it, and the ribbons are drawn into the velocity target.
 //! - Repeatable: `--run=repeat` takes the circle and the burst again in a second process and they are the same files,
 //!   byte for byte.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -786,7 +786,7 @@ pub const Check = struct {
             const life_steps: u32 = @intFromFloat(0.4 / dt);
             var k: u32 = 1;
             while (k <= n) : (k += 1) {
-                var st = particles.replay(std.heap.page_allocator, p, particles.saltOf(world, ent), xf, k, dt, &.{}) catch {
+                var st = particles.replay(.{ .a = std.heap.page_allocator, .p = p, .salt = particles.saltOf(world, ent), .xf = xf, .steps = k, .dt = dt, .colliders_in = &.{} }) catch {
                     self.fail("cannot run the CPU reference", .{});
                     return 1;
                 };
@@ -972,7 +972,7 @@ fn startEmitter(world: *ecs.World, name: []const u8) void {
 }
 
 fn setStage(on: bool) void {
-    _ = gfx.setStage(.particles, on) catch {};
+    _ = gfx.setStage(.particles, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

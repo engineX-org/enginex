@@ -1,6 +1,6 @@
-const std = @import("std");
 const e = @import("enginex");
 const level = @import("level.zig");
+const std = @import("std");
 
 const ecs = e.ecs;
 const nav2d = e.nav2d;

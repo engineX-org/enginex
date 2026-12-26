@@ -1,12 +1,12 @@
 //! TTF text through one shared signed-distance-field atlas (stb_truetype).
 //! SDF glyphs scale to any size and give outlines, shadows and synthetic weight (stb_truetype
 //! cannot select variable-font weights).
-const std = @import("std");
-const log = @import("log.zig");
 const c = @import("cdeps");
-const gfx = @import("gfx.zig");
-const m = @import("math.zig");
 const fileio = @import("fileio.zig");
+const gfx = @import("gfx.zig");
+const log = @import("log.zig");
+const m = @import("math.zig");
+const std = @import("std");
 const Vec2 = m.Vec2;
 const Color = m.Color;
 const v2 = m.v2;
@@ -35,6 +35,42 @@ pub const Font = struct {
     ascent: f32 = 0, // BASE pixels
     descent: f32 = 0,
     glyphs: std.AutoHashMapUnmanaged(u21, Glyph) = .empty,
+
+    fn bake(f: *Font, cp: u21) void {
+        var w: c_int = 0;
+        var h: c_int = 0;
+        var xo: c_int = 0;
+        var yo: c_int = 0;
+        var adv: c_int = 0;
+        var lsb: c_int = 0;
+        c.stbtt_GetCodepointHMetrics(&f.info, cp, &adv, &lsb);
+        const sdf = c.stbtt_GetCodepointSDF(&f.info, f.scale, cp, PAD, ONEDGE, DIST_SCALE, &w, &h, &xo, &yo);
+        var g = Glyph{ .uv0 = .{}, .uv1 = .{}, .off = .{}, .size = .{}, .advance = @as(f32, @floatFromInt(adv)) * f.scale };
+        if (sdf != null) {
+            defer c.stbtt_FreeSDF(sdf, null);
+            if (pen_x + w + 1 >= ATLAS) {
+                pen_x = 1;
+                pen_y += row_h + 1;
+                row_h = 0;
+            }
+            if (pen_y + h + 1 >= ATLAS) {
+                log.err("text: atlas full\n", .{});
+                return;
+            }
+            for (0..@intCast(h)) |row| {
+                const dst = @as(usize, @intCast(pen_y)) * @as(usize, @intCast(ATLAS)) + row * @as(usize, @intCast(ATLAS)) + @as(usize, @intCast(pen_x));
+                @memcpy(atlas_px[dst .. dst + @as(usize, @intCast(w))], sdf[row * @as(usize, @intCast(w)) ..][0..@intCast(w)]);
+            }
+            const af: f32 = @floatFromInt(ATLAS);
+            g.uv0 = v2(@as(f32, @floatFromInt(pen_x)) / af, @as(f32, @floatFromInt(pen_y)) / af);
+            g.uv1 = v2(@as(f32, @floatFromInt(pen_x + w)) / af, @as(f32, @floatFromInt(pen_y + h)) / af);
+            g.off = v2(@floatFromInt(xo), @floatFromInt(yo));
+            g.size = v2(@floatFromInt(w), @floatFromInt(h));
+            pen_x += w + 1;
+            row_h = @max(row_h, h);
+        }
+        f.glyphs.put(alloc, cp, g) catch @panic("oom");
+    }
 };
 
 /// A base font with weight (as SDF embolden) and extra glyph spacing.
@@ -42,6 +78,20 @@ pub const FontVar = struct {
     font: *Font,
     embolden: f32 = 0,
     spacing: f32 = 0,
+
+    pub fn measure(fv: *const FontVar, size: f32, s: []const u8) f32 {
+        if (gfx.headless) return @as(f32, @floatFromInt(s.len)) * size * 0.5;
+        var w: f32 = 0;
+        const k = size / BASE;
+        var it = (std.unicode.Utf8View.init(s) catch return 0).iterator();
+        var prev: u21 = 0;
+        while (it.nextCodepoint()) |cp| {
+            if (glyphOf(fv.font, cp)) |g| w += g.advance * k + fv.spacing;
+            if (prev != 0) w += @as(f32, @floatFromInt(c.stbtt_GetCodepointKernAdvance(&fv.font.info, prev, cp))) * fv.font.scale * k;
+            prev = cp;
+        }
+        return w;
+    }
 };
 
 pub const Style = struct {
@@ -100,47 +150,11 @@ pub fn loadFontUpTo(rel: []const u8, last: u21) *Font {
     var cp: u21 = 32;
     while (cp <= last) : (cp += 1) {
         if (cp >= 127 and cp < 160) continue;
-        bake(f, cp);
+        (f).bake(cp);
     }
-    if (last >= 255) for (extra_cps) |e| bake(f, e);
+    if (last >= 255) for (extra_cps) |e| (f).bake(e);
     dirty = true;
     return f;
-}
-
-fn bake(f: *Font, cp: u21) void {
-    var w: c_int = 0;
-    var h: c_int = 0;
-    var xo: c_int = 0;
-    var yo: c_int = 0;
-    var adv: c_int = 0;
-    var lsb: c_int = 0;
-    c.stbtt_GetCodepointHMetrics(&f.info, cp, &adv, &lsb);
-    const sdf = c.stbtt_GetCodepointSDF(&f.info, f.scale, cp, PAD, ONEDGE, DIST_SCALE, &w, &h, &xo, &yo);
-    var g = Glyph{ .uv0 = .{}, .uv1 = .{}, .off = .{}, .size = .{}, .advance = @as(f32, @floatFromInt(adv)) * f.scale };
-    if (sdf != null) {
-        defer c.stbtt_FreeSDF(sdf, null);
-        if (pen_x + w + 1 >= ATLAS) {
-            pen_x = 1;
-            pen_y += row_h + 1;
-            row_h = 0;
-        }
-        if (pen_y + h + 1 >= ATLAS) {
-            log.err("text: atlas full\n", .{});
-            return;
-        }
-        for (0..@intCast(h)) |row| {
-            const dst = @as(usize, @intCast(pen_y)) * @as(usize, @intCast(ATLAS)) + row * @as(usize, @intCast(ATLAS)) + @as(usize, @intCast(pen_x));
-            @memcpy(atlas_px[dst .. dst + @as(usize, @intCast(w))], sdf[row * @as(usize, @intCast(w)) ..][0..@intCast(w)]);
-        }
-        const af: f32 = @floatFromInt(ATLAS);
-        g.uv0 = v2(@as(f32, @floatFromInt(pen_x)) / af, @as(f32, @floatFromInt(pen_y)) / af);
-        g.uv1 = v2(@as(f32, @floatFromInt(pen_x + w)) / af, @as(f32, @floatFromInt(pen_y + h)) / af);
-        g.off = v2(@floatFromInt(xo), @floatFromInt(yo));
-        g.size = v2(@floatFromInt(w), @floatFromInt(h));
-        pen_x += w + 1;
-        row_h = @max(row_h, h);
-    }
-    f.glyphs.put(alloc, cp, g) catch @panic("oom");
 }
 
 fn upload() void {
@@ -159,20 +173,6 @@ pub fn lineHeight(fv: *const FontVar, size: f32) f32 {
 
 pub fn ascent(fv: *const FontVar, size: f32) f32 {
     return fv.font.ascent * size / BASE;
-}
-
-pub fn measure(fv: *const FontVar, size: f32, s: []const u8) f32 {
-    if (gfx.headless) return @as(f32, @floatFromInt(s.len)) * size * 0.5;
-    var w: f32 = 0;
-    const k = size / BASE;
-    var it = (std.unicode.Utf8View.init(s) catch return 0).iterator();
-    var prev: u21 = 0;
-    while (it.nextCodepoint()) |cp| {
-        if (glyphOf(fv.font, cp)) |g| w += g.advance * k + fv.spacing;
-        if (prev != 0) w += @as(f32, @floatFromInt(c.stbtt_GetCodepointKernAdvance(&fv.font.info, prev, cp))) * fv.font.scale * k;
-        prev = cp;
-    }
-    return w;
 }
 
 /// Draws one line with its box top-left at `pos` (line box: ascent + descent).
@@ -201,55 +201,55 @@ pub fn drawLine(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars:
             else => col = st.color,
         }
         if (col.a <= 0) continue;
-        w = drawPass(cv, st, pos.add(off), s, max_chars, col, grow);
+        w = drawPass(.{ .cv = cv, .st = st, .pos = pos.add(off), .s = s, .max_chars = max_chars, .col = col, .grow = grow });
     }
     return w;
 }
 
-fn drawPass(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize, col: Color, grow: f32) f32 {
-    const fv = st.font;
-    const k = st.size / BASE;
-    const unit = UNIT / st.size;
-    const edge = @max(0.502 - fv.embolden - grow * unit, 0.03);
+fn drawPass(o: struct { cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize, col: Color, grow: f32 }) f32 {
+    const fv = o.st.font;
+    const k = o.st.size / BASE;
+    const unit = UNIT / o.st.size;
+    const edge = @max(0.502 - fv.embolden - o.grow * unit, 0.03);
     const soft = @max(unit * 0.55 / @max(gfx.pixelScale(), 1.0), 0.004);
-    var x = pos.x;
-    const base_y = pos.y + fv.font.ascent * k;
-    var it = (std.unicode.Utf8View.init(s) catch return 0).iterator();
+    var x = o.pos.x;
+    const base_y = o.pos.y + fv.font.ascent * k;
+    var it = (std.unicode.Utf8View.init(o.s) catch return 0).iterator();
     var prev: u21 = 0;
     var n: usize = 0;
     while (it.nextCodepoint()) |cp| {
-        if (max_chars) |mc| if (n >= mc) break;
+        if (o.max_chars) |mc| if (n >= mc) break;
         n += 1;
         if (prev != 0) x += @as(f32, @floatFromInt(c.stbtt_GetCodepointKernAdvance(&fv.font.info, prev, cp))) * fv.font.scale * k;
         prev = cp;
         const g = glyphOf(fv.font, cp) orelse continue;
         if (g.size.x > 0) {
             const p0 = v2(x + g.off.x * k, base_y + g.off.y * k);
-            cv.glyph(&atlas, p0, p0.add(g.size.scale(k)), g.uv0, g.uv1, col, edge, soft);
+            o.cv.glyph(.{ .tex = &atlas, .p0 = p0, .p1 = p0.add(g.size.scale(k)), .uv0 = g.uv0, .uv1 = g.uv1, .col = o.col, .edge = edge, .soft = soft });
         }
         x += g.advance * k + fv.spacing;
     }
-    return x - pos.x;
+    return x - o.pos.x;
 }
 
 pub const Align = enum { left, center, right };
 
 /// Single- or multi-line label ("\n" separated), aligned inside `width`. Returns the total height.
-pub fn label(cv: *gfx.Canvas, st: Style, pos: Vec2, width: f32, al: Align, s: []const u8) f32 {
-    const lh = lineHeight(st.font, st.size);
-    var y = pos.y;
-    var lines = std.mem.splitScalar(u8, s, '\n');
+pub fn label(o: struct { cv: *gfx.Canvas, st: Style, pos: Vec2, width: f32, al: Align, s: []const u8 }) f32 {
+    const lh = lineHeight(o.st.font, o.st.size);
+    var y = o.pos.y;
+    var lines = std.mem.splitScalar(u8, o.s, '\n');
     while (lines.next()) |ln| {
-        const w = measure(st.font, st.size, ln);
-        const x = switch (al) {
-            .left => pos.x,
-            .center => pos.x + (width - w) * 0.5,
-            .right => pos.x + width - w,
+        const w = (o.st.font).measure(o.st.size, ln);
+        const x = switch (o.al) {
+            .left => o.pos.x,
+            .center => o.pos.x + (o.width - w) * 0.5,
+            .right => o.pos.x + o.width - w,
         };
-        _ = drawLine(cv, st, v2(x, y), ln, null);
+        _ = drawLine(o.cv, o.st, v2(x, y), ln, null);
         y += lh;
     }
-    return y - pos.y;
+    return y - o.pos.y;
 }
 
 pub fn labelHeight(st: Style, s: []const u8) f32 {
@@ -277,7 +277,7 @@ pub fn richCharCount(s: []const u8) usize {
     var i: usize = 0;
     while (i < s.len) {
         if (s[i] == '[') {
-            if (std.mem.indexOfScalarPos(u8, s, i, ']')) |e| {
+            if (std.mem.findScalarPos(u8, s, i, ']')) |e| {
                 i = e + 1;
                 continue;
             }
@@ -295,9 +295,9 @@ fn parseRuns(s: []const u8, out: *std.ArrayList(Run)) void {
     var start: usize = 0;
     while (i < s.len) {
         if (s[i] == '[') {
-            if (std.mem.indexOfScalarPos(u8, s, i, ']')) |e| {
+            if (std.mem.findScalarPos(u8, s, i, ']')) |e| {
                 const tag = s[i + 1 .. e];
-                if (i > start) out.append(alloc, .{ .text = s[start..i], .kind = kind }) catch {};
+                if (i > start) out.append(alloc, .{ .text = s[start..i], .kind = kind }) catch @panic("oom");
                 if (std.mem.eql(u8, tag, "i")) kind = 1 else if (std.mem.eql(u8, tag, "b")) kind = 2 else kind = 0;
                 i = e + 1;
                 start = i;
@@ -306,7 +306,7 @@ fn parseRuns(s: []const u8, out: *std.ArrayList(Run)) void {
         }
         i += 1;
     }
-    if (start < s.len) out.append(alloc, .{ .text = s[start..], .kind = kind }) catch {};
+    if (start < s.len) out.append(alloc, .{ .text = s[start..], .kind = kind }) catch @panic("oom");
 }
 
 const Word = struct { text: []const u8, kind: u2, w: f32, space_before: bool };
@@ -321,10 +321,10 @@ fn styleFor(rs: *const RichStyles, kind: u2) Style {
 
 /// Centred, word-wrapped rich text (fit to its content). Draws when `cv`
 /// is set; returns the content height either way.
-pub fn rich(cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, width: f32, s: []const u8, visible: ?usize) f32 {
+pub fn rich(o: struct { cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, width: f32, s: []const u8, visible: ?usize }) f32 {
     var runs: std.ArrayList(Run) = .empty;
     defer runs.deinit(alloc);
-    parseRuns(s, &runs);
+    parseRuns(o.s, &runs);
     var words: std.ArrayList(Word) = .empty;
     defer words.deinit(alloc);
     for (runs.items) |r| {
@@ -335,13 +335,13 @@ pub fn rich(cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, width: f32, s: [
             if (i >= r.text.len) break;
             const st = i;
             while (i < r.text.len and r.text[i] != ' ') : (i += 1) {}
-            const st2 = styleFor(rs, r.kind);
-            words.append(alloc, .{ .text = r.text[st..i], .kind = r.kind, .w = measure(st2.font, st2.size, r.text[st..i]), .space_before = space and words.items.len > 0 }) catch {};
+            const st2 = styleFor(o.rs, r.kind);
+            words.append(alloc, .{ .text = r.text[st..i], .kind = r.kind, .w = (st2.font).measure(st2.size, r.text[st..i]), .space_before = space and words.items.len > 0 }) catch @panic("oom");
             space = false;
         }
     }
-    const lh = lineHeight(rs.normal.font, rs.normal.size) + rs.line_separation;
-    var y = pos.y;
+    const lh = lineHeight(o.rs.normal.font, o.rs.normal.size) + o.rs.line_separation;
+    var y = o.pos.y;
     var i: usize = 0;
     var shown: usize = 0;
     while (i < words.items.len) {
@@ -349,27 +349,27 @@ pub fn rich(cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, width: f32, s: [
         var j = i;
         var w: f32 = 0;
         while (j < words.items.len) : (j += 1) {
-            const st = styleFor(rs, words.items[j].kind);
-            const sp: f32 = if (words.items[j].space_before and j > i) measure(st.font, st.size, " ") else 0;
-            if (j > i and w + sp + words.items[j].w > width) break;
+            const st = styleFor(o.rs, words.items[j].kind);
+            const sp: f32 = if (words.items[j].space_before and j > i) (st.font).measure(st.size, " ") else 0;
+            if (j > i and w + sp + words.items[j].w > o.width) break;
             w += sp + words.items[j].w;
         }
-        if (cv) |canvas| {
-            var x = pos.x + (width - w) * 0.5;
+        if (o.cv) |canvas| {
+            var x = o.pos.x + (o.width - w) * 0.5;
             for (words.items[i..j], i..) |wd, wi| {
-                const st = styleFor(rs, wd.kind);
+                const st = styleFor(o.rs, wd.kind);
                 if (wd.space_before and wi > i) {
-                    x += measure(st.font, st.size, " ");
+                    x += (st.font).measure(st.size, " ");
                     shown += 1;
                 }
                 const n = std.unicode.utf8CountCodepoints(wd.text) catch wd.text.len;
                 var lim: ?usize = null;
-                if (visible) |vis| {
-                    if (shown >= vis) return y + lh - pos.y;
+                if (o.visible) |vis| {
+                    if (shown >= vis) return y + lh - o.pos.y;
                     if (shown + n > vis) lim = vis - shown;
                 }
                 // Align smaller (bold) runs to the shared baseline.
-                const dy = ascent(rs.normal.font, rs.normal.size) - ascent(st.font, st.size);
+                const dy = ascent(o.rs.normal.font, o.rs.normal.size) - ascent(st.font, st.size);
                 _ = drawLine(canvas, st, v2(x, y + dy), wd.text, lim);
                 x += wd.w;
                 shown += n;
@@ -378,7 +378,7 @@ pub fn rich(cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, width: f32, s: [
         y += lh;
         i = j;
     }
-    return y - pos.y;
+    return y - o.pos.y;
 }
 
 test "loading a font twice reuses its glyphs instead of baking new ones" {

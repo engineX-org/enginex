@@ -8,8 +8,8 @@
 //! Spawn order is the order of the file, which is the order the old `level.zig` tables were walked in,
 //! so enemy ids and the sequence of random numbers are unchanged. Draw order at equal z follows the
 //! scene ids, which ascend in file order (`sprite2d.orderKey`).
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
 const ecs = e.ecs;
@@ -18,14 +18,14 @@ const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const Color = m.Color;
 const v2 = m.v2;
-const level = @import("level.zig");
 const comps = @import("components.zig");
-const types = @import("scene_types.zig");
+const level = @import("level.zig");
 const terrain_mod = @import("terrain.zig");
+const types = @import("scene_types.zig");
 const Terrain = terrain_mod.Terrain;
+const enemy_mod = @import("enemy.zig");
 const Foreground = @import("foreground.zig").Foreground;
 const Game = @import("game.zig").Game;
-const enemy_mod = @import("enemy.zig");
 const Enemy = enemy_mod.Enemy;
 const Hero = @import("player.zig").Hero;
 const Scarf = @import("scarf.zig").Scarf;
@@ -230,7 +230,7 @@ fn finalizePlayer(g: *Game, ent: ecs.Entity) void {
     g.hero_e = ent;
     g.facts.start = at;
     w.get(Hero, ent).?.* = Hero.create(at);
-    w.get(Hero, ent).?.sprite_e = g.spawnVisual(ent, "anim/hero.anim2d", "idle", v2(0, 3), false, 1);
+    w.get(Hero, ent).?.sprite_e = g.spawnVisual(.{ .parent = ent, .sheet = "anim/hero.anim2d", .clip = "idle", .offset = v2(0, 3), .lit = false, .speed = 1 });
     w.get(CharacterState2D, ent).?.* = Hero.state;
     w.get(Scarf, ent).?.reset(at.add(v2(-6, -50)));
 }
@@ -262,7 +262,7 @@ fn makeEnemy(g: *Game, w: *ecs.World, ent: ecs.Entity, en: *Enemy, id: u32) void
     c.layer = .enemy;
     const first = enemy_mod.data(authored.kind).frames[0];
     if (w == &g.world) {
-        en.visual = g.spawnVisual(ent, enemy_mod.sheetOf(authored.kind), "idle", v2(0, 4), true, 0);
+        en.visual = g.spawnVisual(.{ .parent = ent, .sheet = enemy_mod.sheetOf(authored.kind), .clip = "idle", .offset = v2(0, 4), .lit = true, .speed = 0 });
         en.frame(g, first);
     } else {
         var sp = e.sprite2d.Sprite2D{ .filter = .linear };
@@ -311,9 +311,9 @@ pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
 /// otherwise (a scene is loaded into a throwaway world and saved again, a prefab is read and written
 /// as a prefab). Files are read from `examples/courier/`.
 pub fn format(path: []const u8, check: bool) !void {
-    const rel = if (std.mem.indexOf(u8, path, "examples/courier/")) |at| path[at + "examples/courier/".len ..] else if (std.mem.lastIndexOf(u8, path, "prefabs/")) |at| path[at..] else path;
+    const rel = if (std.mem.find(u8, path, "examples/courier/")) |at| path[at + "examples/courier/".len ..] else if (std.mem.findLast(u8, path, "prefabs/")) |at| path[at..] else path;
     if (std.mem.endsWith(u8, path, ".style")) return formatStyle(path, rel, check);
-    const text0 = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
+    const text0 = e.fileio.readFile(try alloc.printSentinel("{s}", .{path}, 0)) orelse return error.FileNotFound;
     defer alloc.free(text0);
     const bytes0 = try scene.dupeZ(alloc, text0);
     defer alloc.free(bytes0);
@@ -323,7 +323,7 @@ pub fn format(path: []const u8, check: bool) !void {
     var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
     var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
     defer prefabs.deinit();
-    const text = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
+    const text = e.fileio.readFile(try alloc.printSentinel("{s}", .{path}, 0)) orelse return error.FileNotFound;
     const bytes = try scene.dupeZ(alloc, text);
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&world, &prefabs, path, bytes, .{ .diag = &diag }) catch |err| {
@@ -338,7 +338,7 @@ pub fn format(path: []const u8, check: bool) !void {
 }
 
 fn emit(path: []const u8, text: []const u8, check: bool) !void {
-    const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
+    const z = try alloc.printSentinel("{s}", .{path}, 0);
     defer alloc.free(z);
     if (check) {
         const was = e.fileio.readFile(z) orelse return error.FileNotFound;

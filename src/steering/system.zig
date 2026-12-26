@@ -1,15 +1,15 @@
-const std = @import("std");
+const comps = @import("components.zig");
+const debug = @import("../debug.zig");
 const ecs = @import("../ecs/ecs.zig");
+const grid_mod = @import("grid.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
-const profile = @import("../profile.zig");
-const tr = @import("../transform.zig");
-const debug = @import("../debug.zig");
-const phys2 = @import("../physics2d/components.zig");
-const grid_mod = @import("grid.zig");
-const orca = @import("orca.zig");
-const comps = @import("components.zig");
 const NavAgent2D = @import("../nav2d/agent.zig").NavAgent2D;
+const orca = @import("orca.zig");
+const phys2 = @import("../physics2d/components.zig");
+const profile = @import("../profile.zig");
+const std = @import("std");
+const tr = @import("../transform.zig");
 
 const Vec2 = m.Vec2;
 const Vec3 = m3.Vec3;
@@ -131,22 +131,12 @@ fn goalVelocity(c: *const Prepare, e: ecs.Entity, a: *const SteerAgent, g: *Stee
             const f = std.math.clamp((d - aim) / (slow - aim), 0, 1);
             return to.scale(a.max_speed * f / d);
         },
-        else => unreachable,
+        .idle, .wander => unreachable,
     }
 }
 
-fn prepareOne(
-    c: *const Prepare,
-    e: ecs.Entity,
-    a: *SteerAgent,
-    goal: ?*SteerGoal,
-    t2: ?*const Transform2D,
-    t3: ?*const Transform3D,
-    b2: ?*const Body2D,
-    b3: ?*const Body3D,
-    nav: ?*NavAgent3D,
-    nav2: ?*NavAgent2D,
-) void {
+// zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
+fn prepareOne(c: *const Prepare, e: ecs.Entity, a: *SteerAgent, goal: ?*SteerGoal, t2: ?*const Transform2D, t3: ?*const Transform3D, b2: ?*const Body2D, b3: ?*const Body3D, nav: ?*NavAgent3D, nav2: ?*NavAgent2D) void {
     const r = &a.rt;
     r.active = false;
     if (t2) |t| {
@@ -281,7 +271,7 @@ fn solveOne(c: *const Solve, a: *SteerAgent) void {
     }
     r.neighbors = @intCast(n);
     const pref = breakSymmetry(r.preferred, r.vel, nbs[0..n], a.radius);
-    r.safe = orca.solve(r.vel, a.radius, pref, a.max_speed, nbs[0..n], a.time_horizon, c.dt);
+    r.safe = orca.solve(.{ .vel = r.vel, .radius = a.radius, .preferred = pref, .max_speed = a.max_speed, .neighbors = nbs[0..n], .time_horizon = a.time_horizon, .dt = c.dt });
     updateQueue(a, g, best[0..n], c.dt);
 }
 
@@ -318,14 +308,8 @@ fn updateQueue(a: *SteerAgent, g: *const AgentGrid, near: []const Cand, dt: f32)
 
 const Apply = struct { dt: f32 };
 
-fn applyOne(
-    c: *const Apply,
-    a: *SteerAgent,
-    t2: ?*Transform2D,
-    t3: ?*Transform3D,
-    b2: ?*Body2D,
-    b3: ?*Body3D,
-) void {
+// zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
+fn applyOne(c: *const Apply, a: *SteerAgent, t2: ?*Transform2D, t3: ?*Transform3D, b2: ?*Body2D, b3: ?*Body3D) void {
     const r = &a.rt;
     if (!r.active) return;
     var out = r.safe;
@@ -409,25 +393,25 @@ const lift: f32 = 0.05;
 
 /// Draws the radius, the neighbour range and the preferred and safe velocities of one agent. The
 /// arrows are the velocities in units per second, drawn as one second of travel.
-pub fn drawOne(d: debug.Draw, a: *const SteerAgent, pos: Vec2, y: f32, is3d: bool, with_velocities: bool) void {
+pub fn drawOne(o: struct { d: debug.Draw, a: *const SteerAgent, pos: Vec2, y: f32, is3d: bool, with_velocities: bool }) void {
     const rs: debug.Style = .{ .color = radius_color, .depth_test = false };
     const gs: debug.Style = .{ .color = range_color, .depth_test = false };
     const ps: debug.Style = .{ .color = preferred_color, .depth_test = false };
     const ss: debug.Style = .{ .color = safe_color, .depth_test = false };
-    if (is3d) {
-        const c = Vec3.v(pos.x, y + lift, pos.y);
-        d.circle(c, Vec3.up, a.radius, rs);
-        d.circle(c, Vec3.up, a.range(), gs);
-        if (with_velocities) {
-            d.arrow(c, c.add(Vec3.v(a.rt.preferred.x, 0, a.rt.preferred.y)), ps);
-            d.arrow(c, c.add(Vec3.v(a.rt.out.x, 0, a.rt.out.y)), ss);
+    if (o.is3d) {
+        const c = Vec3.v(o.pos.x, o.y + lift, o.pos.y);
+        o.d.circle(c, Vec3.up, o.a.radius, rs);
+        o.d.circle(c, Vec3.up, o.a.range(), gs);
+        if (o.with_velocities) {
+            o.d.arrow(c, c.add(Vec3.v(o.a.rt.preferred.x, 0, o.a.rt.preferred.y)), ps);
+            o.d.arrow(c, c.add(Vec3.v(o.a.rt.out.x, 0, o.a.rt.out.y)), ss);
         }
     } else {
-        d.circle2d(pos, a.radius, rs);
-        d.circle2d(pos, a.range(), gs);
-        if (with_velocities) {
-            d.arrow2d(pos, pos.add(a.rt.preferred), ps);
-            d.arrow2d(pos, pos.add(a.rt.out), ss);
+        o.d.circle2d(o.pos, o.a.radius, rs);
+        o.d.circle2d(o.pos, o.a.range(), gs);
+        if (o.with_velocities) {
+            o.d.arrow2d(o.pos, o.pos.add(o.a.rt.preferred), ps);
+            o.d.arrow2d(o.pos, o.pos.add(o.a.rt.out), ss);
         }
     }
 }
@@ -437,8 +421,8 @@ pub fn drawOne(d: debug.Draw, a: *const SteerAgent, pos: Vec2, y: f32, is3d: boo
 /// velocity arrows show once the system has run for the entity.
 pub fn drawAgent(w: *ecs.World, d: debug.Draw, e: ecs.Entity) void {
     const a = w.get(SteerAgent, e) orelse return;
-    if (w.get(Transform2D, e)) |t| return drawOne(d, a, t.pos, 0, false, a.rt.active);
-    if (w.get(Transform3D, e)) |t| drawOne(d, a, .{ .x = t.pos.x, .y = t.pos.z }, t.pos.y, true, a.rt.active);
+    if (w.get(Transform2D, e)) |t| return drawOne(.{ .d = d, .a = a, .pos = t.pos, .y = 0, .is3d = false, .with_velocities = a.rt.active });
+    if (w.get(Transform3D, e)) |t| drawOne(.{ .d = d, .a = a, .pos = .{ .x = t.pos.x, .y = t.pos.z }, .y = t.pos.y, .is3d = true, .with_velocities = a.rt.active });
 }
 
 fn drawAll(w: *ecs.World) void {
@@ -446,7 +430,7 @@ fn drawAll(w: *ecs.World) void {
     var it = w.query(.{*const SteerAgent}).chunks();
     while (it.next()) |ch| {
         for (ch.slice(SteerAgent)) |*a| {
-            if (a.rt.active) drawOne(d, a, a.rt.pos, a.rt.y, a.rt.is3d, true);
+            if (a.rt.active) drawOne(.{ .d = d, .a = a, .pos = a.rt.pos, .y = a.rt.y, .is3d = a.rt.is3d, .with_velocities = true });
         }
     }
 }

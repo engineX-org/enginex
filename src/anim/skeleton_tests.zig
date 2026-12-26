@@ -1,7 +1,7 @@
-const std = @import("std");
 const clip_mod = @import("clip.zig");
-const pose_mod = @import("pose.zig");
 const kernel = @import("kernel.zig");
+const pose_mod = @import("pose.zig");
+const std = @import("std");
 
 const testing = std.testing;
 const Group = kernel.Group;
@@ -42,7 +42,7 @@ test "anim: bake and sample linear, step and cubic channels like the source keys
         rawCh(1, .translation, .step, &lin_t, &step_v),
         rawCh(2, .translation, .cubic, &cub_t, &cub_v),
     };
-    const clip = try clip_mod.bake(a, &rest, 4, 3, &chans, .{});
+    const clip = try clip_mod.bake(.{ .alloc = a, .rest = &rest, .joints = 4, .duration = 3, .raw = &chans, .tol = .{} });
     try testing.expect(clip.report.within_tolerance);
     try testing.expectEqual(@as(usize, 1), clip.meta.len);
     for ([_]f32{ 0, 0.25, 0.5, 1, 1.5, 2, 2.9, 3, 4 }) |t| {
@@ -71,7 +71,7 @@ test "anim: rotation pairs far apart are marked for slerp and stay within the to
     const times = [_]f32{ 0, 1, 2 };
     const vals = [_]f32{ 0, 0, 0, 1, 0, @sin(half), 0, @cos(half), 0, 0, 0, -1 };
     const chans = [_]clip_mod.RawChannel{rawCh(0, .rotation, .linear, &times, &vals)};
-    const clip = try clip_mod.bake(a, &rest, 1, 2, &chans, .{});
+    const clip = try clip_mod.bake(.{ .alloc = a, .rest = &rest, .joints = 1, .duration = 2, .raw = &chans, .tol = .{} });
     try testing.expect(clip.report.slerp_pairs > 0);
     try testing.expect(clip.report.within_tolerance);
     var worst: f64 = 0;
@@ -98,14 +98,14 @@ test "anim: keys off the sample grid raise the rate, and a duration off the grid
     const times = [_]f32{ 0, 0.1, 0.25, 0.375 };
     const vals = [_]f32{ 0, 0, 0, 1, 0, 0, 3, 0, 0, 1, 0, 0 };
     const chans = [_]clip_mod.RawChannel{rawCh(0, .translation, .linear, &times, &vals)};
-    const clip = try clip_mod.bake(a, &rest, 1, 0.375, &chans, .{});
+    const clip = try clip_mod.bake(.{ .alloc = a, .rest = &rest, .joints = 1, .duration = 0.375, .raw = &chans, .tol = .{} });
     try testing.expectEqual(@as(f32, 120), clip.report.rate);
     try testing.expect(clip.report.within_tolerance);
     try testing.expect(clip.report.max_vec <= 1e-4);
     const odd_t = [_]f32{ 0, 0.37 };
     const odd_v = [_]f32{ 0, 0, 0, 5, 0, 0 };
     const odd = [_]clip_mod.RawChannel{rawCh(0, .translation, .linear, &odd_t, &odd_v)};
-    const bad = try clip_mod.bake(a, &rest, 1, 0.37, &odd, .{});
+    const bad = try clip_mod.bake(.{ .alloc = a, .rest = &rest, .joints = 1, .duration = 0.37, .raw = &odd, .tol = .{} });
     try testing.expect(!bad.report.within_tolerance);
     try testing.expect(bad.report.max_vec > 1e-4);
 }
@@ -133,7 +133,7 @@ test "anim: scalar and SIMD sampling and palettes agree within 1e-5 (poses) and 
         chans[j * 2] = rawCh(@intCast(j), .rotation, if (j % 3 == 0) .step else .linear, &times, &vals[j]);
         chans[j * 2 + 1] = rawCh(@intCast(j), .translation, .linear, &times, &vt[j]);
     }
-    const clip = try clip_mod.bake(a, &rest, nj, 1.0, &chans, .{});
+    const clip = try clip_mod.bake(.{ .alloc = a, .rest = &rest, .joints = nj, .duration = 1.0, .raw = &chans, .tol = .{} });
     const parent = [_]i16{ -1, 0, 1, 1, 3, -1, 5, 6, 6, 8 };
     var order: [nj]u16 = undefined;
     for (&order, 0..) |*o, i| o.* = @intCast(i);

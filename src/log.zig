@@ -56,8 +56,8 @@ pub fn err(comptime fmt: []const u8, args: anytype) void {
     if (!expect_fail) return std.debug.print(fmt, args);
     if (!enabled(.debug)) return;
     var buf: [4096]u8 = undefined;
-    const msg = std.fmt.bufPrint(&buf, fmt, args) catch buf[0..];
-    if (std.mem.indexOf(u8, msg, "FAIL")) |i| {
+    const msg = std.mem.print(&buf, fmt, args) catch buf[0..];
+    if (std.mem.find(u8, msg, "FAIL")) |i| {
         std.debug.print("{s}X{s}", .{ msg[0..i], msg[i..] });
     } else {
         std.debug.print("XFAIL {s}", .{msg});
@@ -82,7 +82,7 @@ pub fn out(comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
     var w = std.Io.File.stdout().writer(threaded.io(), &buf);
     w.interface.print(fmt, args) catch return;
-    w.interface.flush() catch {};
+    w.interface.flush() catch return;
 }
 
 /// A line that reports a result: `debug` when `ok`, else `err`.

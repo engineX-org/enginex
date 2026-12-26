@@ -9,15 +9,16 @@
 //! their overrides resolved. Only the name changes in the text; the rest of the file keeps its bytes.
 //! A drop leaves a single name empty and takes the name out of a list. A file that does not load is
 //! left as it is and noted in the batch (`Batch.skip`), so the step names it with its error.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
-const fileio = @import("../fileio.zig");
-const fields = @import("fields.zig");
+const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
+const ecs = @import("../ecs/ecs.zig");
+const fields = @import("fields.zig");
+const fileio = @import("../fileio.zig");
 const joint_refs = @import("joint_refs.zig");
-const parse = @import("../scene/parse.zig");
 const Mesh3D = @import("../render3d/components.zig").Mesh3D;
+const parse = @import("../scene/parse.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Ast = std.zig.Ast;
@@ -141,22 +142,22 @@ const Walk = struct {
         try w.replace(node, out.written());
     }
 
-    fn structure(w: *Walk, who: Who, entry: usize, desc: *const Field, node: Node, top: bool) Error!void {
-        const lit = switch (node.get(w.zoir)) {
+    fn structure(w: *Walk, o: struct { who: Who, entry: usize, desc: *const Field, node: Node, top: bool }) Error!void {
+        const lit = switch (o.node.get(w.zoir)) {
             .struct_literal => |s| s,
             else => return,
         };
         for (lit.names, 0..) |nm, i| {
             const value = lit.vals.at(@intCast(i));
-            const f = for (desc.fields) |*x| {
+            const f = for (o.desc.fields) |*x| {
                 if (std.mem.eql(u8, x.name, nm.get(w.zoir))) break x;
             } else continue;
             if (f.hint.pick) |pick| if (pick == .joint) {
                 const of = pick.joint.model_of;
                 const mesh = if (of.len == 0)
-                    w.meshOf(who)
-                else if (top)
-                    w.targetMesh(who, entry, (fields.locate(desc, of) orelse continue).offset)
+                    w.meshOf(o.who)
+                else if (o.top)
+                    w.targetMesh(o.who, o.entry, (fields.locate(o.desc, of) orelse continue).offset)
                 else
                     null;
                 if (!std.mem.eql(u8, mesh orelse continue, w.model)) continue;
@@ -164,7 +165,7 @@ const Walk = struct {
                 continue;
             };
             switch (f.kind) {
-                .@"struct" => try w.structure(who, entry, f, value, false),
+                .@"struct" => try w.structure(.{ .who = o.who, .entry = o.entry, .desc = f, .node = value, .top = false }),
                 .slice, .array => {
                     const elem = f.elem orelse continue;
                     if (elem.kind != .@"struct") continue;
@@ -172,7 +173,7 @@ const Walk = struct {
                         .array_literal => |r| r,
                         else => continue,
                     };
-                    for (0..items.len) |k| try w.structure(who, entry, elem, items.at(@intCast(k)), false);
+                    for (0..items.len) |k| try w.structure(.{ .who = o.who, .entry = o.entry, .desc = elem, .node = items.at(@intCast(k)), .top = false });
                 },
                 else => {},
             }
@@ -186,7 +187,7 @@ const Walk = struct {
         };
         for (lit.names, 0..) |nm, i| {
             for (w.reg.entries, 0..) |*en, entry| {
-                if (std.mem.eql(u8, en.name, nm.get(w.zoir))) try w.structure(who, entry, &en.fields, lit.vals.at(@intCast(i)), true);
+                if (std.mem.eql(u8, en.name, nm.get(w.zoir))) try w.structure(.{ .who = who, .entry = entry, .desc = &en.fields, .node = lit.vals.at(@intCast(i)), .top = true });
             }
         }
     }
@@ -354,7 +355,7 @@ pub fn scenes(b: *joint_refs.Batch, model: []const u8, change: joint_refs.Change
     const setup: Setup = .{ .batch = b, .doc = doc, .a = a, .mesh_entry = doc.reg.indexOf(Mesh3D) orelse return, .model = model, .change = change };
 
     var files: std.ArrayList([]u8) = .empty;
-    fileio.listFiles(a, doc.opts.source_dir, ".scene", &files) catch {};
+    fileio.listFiles(a, doc.opts.source_dir, ".scene", &files) catch |err| console.err("cannot list the scenes: {s}", .{@errorName(err)});
     for (files.items) |path| {
         var buf: [1024]u8 = undefined;
         const on_disk = fileio.readFile(try doc.sourcePath(&buf, path)) orelse continue;

@@ -403,7 +403,7 @@ pub fn acos64(x: f64) f64 {
     return 2.0 * (df + w);
 }
 
-pub fn atan2_32(y: f32, x: f32) f32 {
+pub fn atan2F32(y: f32, x: f32) f32 {
     const pi: f32 = 3.1415927410e+00;
     const pi_lo: f32 = -8.7422776573e-08;
 
@@ -488,7 +488,7 @@ pub fn atan2_32(y: f32, x: f32) f32 {
     }
 }
 
-pub fn atan2_64(y: f64, x: f64) f64 {
+pub fn atan2F64(y: f64, x: f64) f64 {
     const pi: f64 = 3.1415926535897931160E+00;
     const pi_lo: f64 = 1.2246467991473531772E-16;
 

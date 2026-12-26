@@ -12,23 +12,23 @@
 //!   .post_update   physics (sync, move characters, step, write back, events, hierarchy)
 //!                  heroPost, scarfStep, enemyPost   what the hero and enemies do with the move
 //!                  planks, bob, camera (engine), followCamera; the engine runs particles and tweens
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 const ecs = e.ecs;
 const physics2d = e.physics2d;
 const camera2d = e.camera2d;
 const Vec2 = m.Vec2;
 const v2 = m.v2;
-const level = @import("level.zig");
 const comps = @import("components.zig");
-const scene_types = @import("scene_types.zig");
+const level = @import("level.zig");
 const render = @import("render.zig");
+const scene_types = @import("scene_types.zig");
 const Game = game_mod.Game;
 const game_mod = @import("game.zig");
 const GameRef = game_mod.GameRef;
-const player_mod = @import("player.zig");
 const enemy_mod = @import("enemy.zig");
+const player_mod = @import("player.zig");
 const T = level.T;
 const Transform2D = comps.Transform2D;
 
@@ -87,7 +87,7 @@ fn hazards(gr: GameRes) void {
     const hr = g.heroOpt() orelse return;
     const box = hr.hurtRect();
     var hits: [1]ecs.Entity = undefined;
-    if (physics2d.overlap(&g.world, .{ .box = box.size.scale(0.5) }, box.center(), 0, comps.hazard_mask, .{}, &hits) > 0) {
+    if (physics2d.overlap(.{ .w = &g.world, .shape = .{ .box = box.size.scale(0.5) }, .pos = box.center(), .rot = 0, .mask = comps.hazard_mask, .out = &hits }) > 0) {
         hr.hurt(g, 1, hr.pos().x);
         if (!hr.h.dead) g.teleportHero(hr.h.last_safe.add(v2(0, -4)));
         return;

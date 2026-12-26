@@ -15,11 +15,11 @@
 //! calling thread after the `.update` systems, one loop per script type over the archetypes that
 //! have it, with static dispatch. Structural changes made through the `GameObject` are deferred
 //! to the sync at the end of the phase.
-const std = @import("std");
-const cfg = @import("config.zig");
-const reg = @import("registry.zig");
-const prof = @import("prof.zig");
 const arch_mod = @import("archetype.zig");
+const cfg = @import("config.zig");
+const prof = @import("prof.zig");
+const reg = @import("registry.zig");
+const std = @import("std");
 const World = @import("world.zig").World;
 
 const Entity = cfg.Entity;
@@ -34,7 +34,7 @@ pub const EventKind = enum(u8) { collision_enter, collision_exit, trigger_enter,
 /// parameters only, between `min_go` and `max_go` of them. A method with the same name but other
 /// parameters (an emitter's `update(self, dt: f32)`) is not a hook, so plain components can have
 /// such methods. A function that starts like a hook but has the wrong count is a compile error.
-pub fn isHook(comptime T: type, comptime name: []const u8, comptime min_go: usize, comptime max_go: usize) bool {
+pub fn isHook(T: type, comptime name: []const u8, comptime min_go: usize, comptime max_go: usize) bool {
     switch (@typeInfo(T)) {
         .@"struct", .@"union" => {},
         else => return false,
@@ -55,26 +55,26 @@ pub fn isHook(comptime T: type, comptime name: []const u8, comptime min_go: usiz
     return true;
 }
 
-pub fn hasStart(comptime T: type) bool {
+pub fn hasStart(T: type) bool {
     return isHook(T, "start", 0, 1);
 }
-pub fn hasUpdate(comptime T: type) bool {
+pub fn hasUpdate(T: type) bool {
     return isHook(T, "update", 0, 1);
 }
-pub fn hasOnDestroy(comptime T: type) bool {
+pub fn hasOnDestroy(T: type) bool {
     return isHook(T, "onDestroy", 0, 1);
 }
 /// Event hooks take the other entity, and optionally their own entity first.
-pub fn hasEventHookNamed(comptime T: type, comptime name: []const u8) bool {
+pub fn hasEventHookNamed(T: type, comptime name: []const u8) bool {
     return isHook(T, name, 1, 2);
 }
 
-fn hasEventHook(comptime T: type) bool {
+fn hasEventHook(T: type) bool {
     inline for (event_hook_names) |n| if (hasEventHookNamed(T, n)) return true;
     return false;
 }
 
-pub fn hasHooks(comptime T: type) bool {
+pub fn hasHooks(T: type) bool {
     return hasStart(T) or hasUpdate(T) or hasOnDestroy(T) or hasEventHook(T);
 }
 
@@ -92,10 +92,10 @@ pub const GameObject = struct {
     pub fn world(go: GameObject) *World {
         return go.w;
     }
-    pub fn get(go: GameObject, comptime T: type) ?*T {
+    pub fn get(go: GameObject, T: type) ?*T {
         return go.w.get(T, go.e);
     }
-    pub fn has(go: GameObject, comptime T: type) bool {
+    pub fn has(go: GameObject, T: type) bool {
         return go.w.has(T, go.e);
     }
     /// Deferred to the next sync.
@@ -104,7 +104,7 @@ pub const GameObject = struct {
         c.add(go.e, comp);
     }
     /// Deferred to the next sync.
-    pub fn remove(go: GameObject, comptime T: type) void {
+    pub fn remove(go: GameObject, T: type) void {
         var c = go.w.commands();
         c.remove(go.e, T);
     }
@@ -133,7 +133,7 @@ pub const Entry = struct {
     /// Physics hooks, indexed by `EventKind`: (world, this entity, the other entity).
     event_fns: [event_hook_count]?*const fn (*World, Entity, Entity) void,
 
-    pub fn create(alloc: std.mem.Allocator, comptime T: type, comp: u16) *Entry {
+    pub fn create(alloc: std.mem.Allocator, T: type, comp: u16) *Entry {
         const e = alloc.create(Entry) catch @panic("ecs: out of memory (script)");
         e.* = .{
             .comp = comp,
@@ -157,7 +157,7 @@ inline fn callHook(comptime f: anytype, self: anytype, go: GameObject) void {
     if (n == 1) f(self) else f(self, go);
 }
 
-fn startAll(comptime T: type) *const fn (*World, *Entry) void {
+fn startAll(T: type) *const fn (*World, *Entry) void {
     return struct {
         fn run(w: *World, entry: *Entry) void {
             if (comptime !hasStart(T)) return;
@@ -172,7 +172,7 @@ fn startAll(comptime T: type) *const fn (*World, *Entry) void {
     }.run;
 }
 
-fn updateAll(comptime T: type) *const fn (*World, *Entry) void {
+fn updateAll(T: type) *const fn (*World, *Entry) void {
     return struct {
         fn run(w: *World, entry: *Entry) void {
             if (comptime !hasUpdate(T)) return;
@@ -197,7 +197,7 @@ fn updateAll(comptime T: type) *const fn (*World, *Entry) void {
     }.run;
 }
 
-fn destroyOne(comptime T: type) *const fn (*World, Entity, *anyopaque) void {
+fn destroyOne(T: type) *const fn (*World, Entity, *anyopaque) void {
     return struct {
         fn run(w: *World, e: Entity, p: *anyopaque) void {
             callHook(T.onDestroy, @as(*T, @ptrCast(@alignCast(p))), .{ .w = w, .e = e });
@@ -205,7 +205,7 @@ fn destroyOne(comptime T: type) *const fn (*World, Entity, *anyopaque) void {
     }.run;
 }
 
-fn eventFns(comptime T: type) [event_hook_count]?*const fn (*World, Entity, Entity) void {
+fn eventFns(T: type) [event_hook_count]?*const fn (*World, Entity, Entity) void {
     var out: [event_hook_count]?*const fn (*World, Entity, Entity) void = @splat(null);
     inline for (event_hook_names, 0..) |name, i| {
         if (comptime hasEventHookNamed(T, name)) {

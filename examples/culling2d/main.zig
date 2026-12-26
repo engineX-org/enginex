@@ -11,9 +11,9 @@
 //!                          --frames=600 --warmup=120 --no-vsync --unthrottled --res=1600x900
 //!
 //! Keys: Esc quits.
-const std = @import("std");
 const e = @import("enginex");
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
+const std = @import("std");
 
 const gfx = e.gfx;
 const Scene = Scenes.Scene;

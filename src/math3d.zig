@@ -2,8 +2,8 @@
 //! planes, boxes and the view frustum. Right-handed, y up, -z forward, like glTF. Matrices are
 //! column-major (`m[col * 4 + row]`), so they upload to a GLSL `mat4` as they are. Projections map
 //! depth to 0..1 (Metal and D3D11 clip space); the shader compiler remaps it for OpenGL.
-const std = @import("std");
 const dmath = @import("det.zig");
+const std = @import("std");
 
 pub const Vec3 = extern struct {
     x: f32 = 0,
@@ -407,14 +407,14 @@ pub const Mat4 = extern struct {
     }
 
     /// Right-handed orthographic box, depth 0 (near) to 1 (far).
-    pub fn orthographic(l: f32, r_: f32, b: f32, t: f32, near: f32, far: f32) Mat4 {
+    pub fn orthographic(o: struct { l: f32, r_: f32, b: f32, t: f32, near: f32, far: f32 }) Mat4 {
         var r = identity;
-        r.m[0] = 2.0 / (r_ - l);
-        r.m[5] = 2.0 / (t - b);
-        r.m[10] = 1.0 / (near - far);
-        r.m[12] = -(r_ + l) / (r_ - l);
-        r.m[13] = -(t + b) / (t - b);
-        r.m[14] = near / (near - far);
+        r.m[0] = 2.0 / (o.r_ - o.l);
+        r.m[5] = 2.0 / (o.t - o.b);
+        r.m[10] = 1.0 / (o.near - o.far);
+        r.m[12] = -(o.r_ + o.l) / (o.r_ - o.l);
+        r.m[13] = -(o.t + o.b) / (o.t - o.b);
+        r.m[14] = o.near / (o.near - o.far);
         return r;
     }
 

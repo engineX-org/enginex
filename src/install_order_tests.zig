@@ -1,11 +1,11 @@
-const std = @import("std");
-const log = @import("log.zig");
-const ecs = @import("ecs/ecs.zig");
-const m = @import("math.zig");
-const det = @import("det.zig");
-const physics2d = @import("physics2d/physics2d.zig");
 const camera2d = @import("camera2d/camera2d.zig");
+const det = @import("det.zig");
+const ecs = @import("ecs/ecs.zig");
+const log = @import("log.zig");
+const m = @import("math.zig");
 const nav2d = @import("nav2d/nav2d.zig");
+const physics2d = @import("physics2d/physics2d.zig");
+const std = @import("std");
 const steering = @import("steering/steering.zig");
 const tr = @import("transform.zig");
 

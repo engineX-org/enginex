@@ -1,7 +1,7 @@
-const std = @import("std");
+const ik = @import("ik.zig");
 const m3 = @import("../math3d.zig");
 const pose_mod = @import("pose.zig");
-const ik = @import("ik.zig");
+const std = @import("std");
 
 const testing = std.testing;
 const Vec3 = m3.Vec3;
@@ -298,7 +298,7 @@ test "ik: the chain solver holds every joint limit over random targets and reach
             plan.add(ik.Step.chain(&joints, target, limit, 24, 1));
             ik.apply(sk, q, &plan);
             for (joints[0..3]) |j| {
-                const a = ik.angleOf(p_conj(p.joint(j).r, q.joint(j).r));
+                const a = ik.angleOf(pConj(p.joint(j).r, q.joint(j).r));
                 try testing.expect(a <= limit + 2e-3);
             }
             const e = at(sk, q, J.tail4);
@@ -314,7 +314,7 @@ test "ik: the chain solver holds every joint limit over random targets and reach
     try testing.expect(reached > 100);
 }
 
-fn p_conj(a: [4]f32, b: [4]f32) Quat {
+fn pConj(a: [4]f32, b: [4]f32) Quat {
     const qa = Quat{ .x = a[0], .y = a[1], .z = a[2], .w = a[3] };
     const qb = Quat{ .x = b[0], .y = b[1], .z = b[2], .w = b[3] };
     const d = qa.conjugate().mul(qb);
@@ -344,7 +344,7 @@ test "ik: look-at turns the aim to the target inside its limits and never past t
         const aim = rotAt(sk, q, J.head).rotate(Vec3.v(0, 0, 1));
         const turned = std.math.acos(std.math.clamp(aim.dot(aim0), -1, 1));
         try testing.expect(turned <= max_angle + 3e-3);
-        for (chain) |j| try testing.expect(ik.angleOf(p_conj(p.joint(j).r, q.joint(j).r)) <= 0.5 + 2e-3);
+        for (chain) |j| try testing.expect(ik.angleOf(pConj(p.joint(j).r, q.joint(j).r)) <= 0.5 + 2e-3);
         const want = at(sk, q, J.head).sub(eye).length();
         _ = want;
         const to_target = target.sub(at(sk, q, J.head)).normalized();
@@ -375,8 +375,8 @@ test "ik: twist hands the twist of a joint to the twist joints in shares, and we
     var plan: ik.Plan = .{};
     plan.add(ik.Step.twist(J.hand_l, &.{ J.upper_l, J.lower_l }, .{ .x = 1 }, 1));
     ik.apply(sk, out, &plan);
-    const a = ik.angleOf(p_conj(p.joint(J.upper_l).r, out.joint(J.upper_l).r));
-    const b = ik.angleOf(p_conj(p.joint(J.lower_l).r, out.joint(J.lower_l).r));
+    const a = ik.angleOf(pConj(p.joint(J.upper_l).r, out.joint(J.upper_l).r));
+    const b = ik.angleOf(pConj(p.joint(J.lower_l).r, out.joint(J.lower_l).r));
     try testing.expectApproxEqAbs(@as(f32, 0.6), a, 1e-3);
     try testing.expectApproxEqAbs(@as(f32, 1.2), b, 1e-3);
     const zero = fx.pose(&arena);

@@ -12,59 +12,59 @@
 //!
 //! On the GPU (`runStep`, from `gfx.endFrame`): depth prepass, shadow atlases, light binning, opaque
 //! and transparent passes, in the order the graph says.
-const std = @import("std");
 const log = @import("../log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const ecs = @import("../ecs/ecs.zig");
-const jobs = @import("../ecs/jobs.zig");
-const m = @import("../math.zig");
-const m3 = @import("../math3d.zig");
-const tr = @import("../transform.zig");
-const fileio = @import("../fileio.zig");
-const gfx = @import("../gfx.zig");
-const prof = @import("../profiler.zig");
-const pl = @import("../rendergraph/plan.zig");
-const fxm = @import("../rendergraph/effects.zig");
-const assets = @import("assets.zig");
-const streaming = @import("streaming.zig");
 const anim = @import("anim.zig");
-const clip_library = @import("clip_library.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
-const ik = @import("ik.zig");
+const assets = @import("assets.zig");
 const attach = @import("attach.zig");
 const cam3d = @import("../camera3d.zig");
-const lights_mod = @import("lights.zig");
+const clip_library = @import("clip_library.zig");
 const cluster = @import("cluster.zig");
-const shadow = @import("shadow.zig");
 const comps = @import("components.zig");
-const distance = @import("distance.zig");
-const lod = @import("lod.zig");
-const occlusion = @import("occlusion.zig");
-const model_mod = @import("model.zig");
-const envm = @import("environment.zig");
-const ibl = @import("ibl.zig");
-const volfog = @import("volfog.zig");
 const decal = @import("decal.zig");
-const ssr = @import("ssr.zig");
-const glow = @import("glow.zig");
+const distance = @import("distance.zig");
 const dof = @import("dof.zig");
+const ecs = @import("../ecs/ecs.zig");
+const envm = @import("environment.zig");
 const exposure = @import("exposure.zig");
-const ssil = @import("ssil.zig");
-const sdfgi = @import("sdfgi.zig");
-const particles = @import("particles.zig");
-const trail = @import("trail.zig");
+const fileio = @import("../fileio.zig");
+const fxm = @import("../rendergraph/effects.zig");
+const gfx = @import("../gfx.zig");
+const glow = @import("glow.zig");
+const ibl = @import("ibl.zig");
+const ik = @import("ik.zig");
+const jobs = @import("../ecs/jobs.zig");
+const lights_mod = @import("lights.zig");
+const lod = @import("lod.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
+const model_mod = @import("model.zig");
 const morph = @import("morph.zig");
+const occlusion = @import("occlusion.zig");
+const particles = @import("particles.zig");
+const pl = @import("../rendergraph/plan.zig");
+const prof = @import("../profiler.zig");
+const sdfgi = @import("sdfgi.zig");
+const shadow = @import("shadow.zig");
+const ssil = @import("ssil.zig");
+const ssr = @import("ssr.zig");
+const streaming = @import("streaming.zig");
+const tr = @import("../transform.zig");
+const trail = @import("trail.zig");
+const volfog = @import("volfog.zig");
 
 const build_options = @import("build_options");
-const shd_pbr = @import("shd_pbr");
-const shd_depth = @import("shd_depth");
 const shd_cluster = @import("shd_cluster");
-const shd_velocity = @import("shd_velocity");
-const shd_ssr = @import("shd_ssr");
+const shd_depth = @import("shd_depth");
 const shd_morph = @import("shd_morph");
+const shd_pbr = @import("shd_pbr");
 const shd_skin = @import("shd_skin");
+const shd_ssr = @import("shd_ssr");
+const shd_velocity = @import("shd_velocity");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -397,13 +397,14 @@ pub fn resolveOne(pool: ?*jobs.Pool, mr: *Mesh3D) void {
 /// Seconds of the tick being animated; set by the exclusive system before the workers read it.
 var anim_dt: f32 = 1.0 / 60.0;
 
+// zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn animateFn(a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig) void {
     if (mr.rt.asset == assets.invalid) return;
     if (a.pal_tick != anim.palettes.epoch) return;
     const md = &assets.get(mr.rt.asset).model;
     const plan = if (rig) |r| ik.planOf(r) else null;
     if (g) |gr| if (anim_graph.update(gr, md, anim_dt, anim.palettes.writable(a), plan)) return;
-    anim.updateIk(a, md, anim_dt, xf, anim.palettes.writable(a), plan);
+    (a).updateIk(.{ .md = md, .dt = anim_dt, .xf = xf, .out = anim.palettes.writable(a), .plan = plan });
     if (mw) |wts| anim.updateMorph(a, md, wts);
 }
 
@@ -459,6 +460,22 @@ const CullCtx = struct {
     lod_px: f32,
     lod_ortho: bool,
     tight_bounds: bool,
+
+    /// The levels of detail a mesh draws at for the camera and for the shadow maps: the coarsest whose error,
+    /// projected on the screen, stays within the threshold (`lod.zig`).
+    fn pickLods(ctx: CullCtx, o: struct { mr: *Mesh3D, asset: *const assets.Asset, b: Aabb, dist2: f32, scale: Vec3 }) [2]u8 {
+        const md = &o.asset.model;
+        const errors = md.lod_error[0..md.lod_levels];
+        const size = @max(@abs(o.scale.x), @max(@abs(o.scale.y), @abs(o.scale.z)));
+        const px = if (ctx.lod_ortho) ctx.lod_px * size else ctx.lod_px * size / @max(@sqrt(o.dist2) - o.b.extents().length(), 0.1);
+        const limit = lod.settings.threshold_px / @max(lod.settings.bias * o.mr.lod_bias, 0.001);
+        const top: u8 = md.lod_levels - 1;
+        const cam = @min(@max(lod.choose(errors, px, limit, o.mr.rt.lod), o.asset.finest_lod), top);
+        const sh = @max(lod.choose(errors, px, limit * lod.settings.shadow_scale, o.mr.rt.shadow_lod), cam);
+        o.mr.rt.lod = cam;
+        o.mr.rt.shadow_lod = sh;
+        return .{ cam, sh };
+    }
 };
 
 fn rangeOf(mr: *const Mesh3D) distance.Range {
@@ -481,22 +498,7 @@ fn parentWeight(ctx: CullCtx, parent: ecs.Entity) f32 {
     return distance.dependentWeight(rangeOf(pm), b.center().sub(ctx.eye).length());
 }
 
-/// The levels of detail a mesh draws at for the camera and for the shadow maps: the coarsest whose error,
-/// projected on the screen, stays within the threshold (`lod.zig`).
-fn pickLods(ctx: CullCtx, mr: *Mesh3D, asset: *const assets.Asset, b: Aabb, dist2: f32, scale: Vec3) [2]u8 {
-    const md = &asset.model;
-    const errors = md.lod_error[0..md.lod_levels];
-    const size = @max(@abs(scale.x), @max(@abs(scale.y), @abs(scale.z)));
-    const px = if (ctx.lod_ortho) ctx.lod_px * size else ctx.lod_px * size / @max(@sqrt(dist2) - b.extents().length(), 0.1);
-    const limit = lod.settings.threshold_px / @max(lod.settings.bias * mr.lod_bias, 0.001);
-    const top: u8 = md.lod_levels - 1;
-    const cam = @min(@max(lod.choose(errors, px, limit, mr.rt.lod), asset.finest_lod), top);
-    const sh = @max(lod.choose(errors, px, limit * lod.settings.shadow_scale, mr.rt.shadow_lod), cam);
-    mr.rt.lod = cam;
-    mr.rt.shadow_lod = sh;
-    return .{ cam, sh };
-}
-
+// zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*Animator3D, mw: ?*const morph.MorphWeights) void {
     if (mr.rt.asset == assets.invalid or (!mr.visible and !mr.cast_shadows)) return;
     const asset = assets.get(mr.rt.asset);
@@ -545,7 +547,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, pr
     const vis = mr.visible and fade > 0 and ctx.fr.intersectsAabb(b);
     const cast = mr.cast_shadows and shadow_fade > 0;
     if (!vis and !cast) return;
-    const levels: [2]u8 = if (lod.settings.enabled and asset.model.lod_levels > 1) pickLods(ctx, mr, asset, b, dist2, t.scale) else .{ 0, 0 };
+    const levels: [2]u8 = if (lod.settings.enabled and asset.model.lod_levels > 1) (ctx).pickLods(.{ .mr = mr, .asset = asset, .b = b, .dist2 = dist2, .scale = t.scale }) else .{ 0, 0 };
     const i = ctx.n.fetchAdd(1, .monotonic);
     if (i >= ctx.cap) return;
     ctx.out[i] = .{
@@ -776,7 +778,7 @@ fn gatherLights(worlds: []const *ecs.World, view: cam3d.View3D) void {
     var point_pick = shadow.PointPicker{};
 
     for (worlds) |w| {
-        gatherFrom(w, view, &n, &spot_ent, &n_spot, &point_pick);
+        gatherFrom(.{ .w = w, .view = view, .count = &n, .spot_ent = &spot_ent, .n_spot_p = &n_spot, .point_pick = &point_pick });
     }
     finishLights(&spot_ent, n_spot, &point_pick, n);
 }
@@ -898,14 +900,14 @@ fn pointShadowsWanted() bool {
 
 const SpotPick = struct { idx: u32, d2: f32, bias: f32, outer: f32, range: f32, radius: f32 };
 
-fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights_mod.max_spot_shadows]SpotPick, n_spot_p: *usize, point_pick: *shadow.PointPicker) void {
-    var n = count.*;
-    var n_spot = n_spot_p.*;
+fn gatherFrom(o: struct { w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights_mod.max_spot_shadows]SpotPick, n_spot_p: *usize, point_pick: *shadow.PointPicker }) void {
+    var n = o.count.*;
+    var n_spot = o.n_spot_p.*;
     defer {
-        count.* = n;
-        n_spot_p.* = n_spot;
+        o.count.* = n;
+        o.n_spot_p.* = n_spot;
     }
-    var sit = w.query(.{ comps.DirectionalLight3D, tr.GlobalTransform3D }).chunks();
+    var sit = o.w.query(.{ comps.DirectionalLight3D, tr.GlobalTransform3D }).chunks();
     while (sit.next()) |ch| {
         for (ch.slice(comps.DirectionalLight3D), ch.slice(tr.GlobalTransform3D)) |l, g| {
             if (!l.enabled or frame.sun != null) continue;
@@ -923,25 +925,25 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
                 .far = @splat(0),
                 .texel = @splat(0),
             };
-            if (frame.sun.?.cascades > 0) fitCascades(&frame.sun.?, l, view);
+            if (frame.sun.?.cascades > 0) fitCascades(&frame.sun.?, l, o.view);
         }
     }
 
     const want_point = pointShadowsWanted();
-    var pit = w.query(.{ comps.PointLight3D, tr.GlobalTransform3D }).chunks();
+    var pit = o.w.query(.{ comps.PointLight3D, tr.GlobalTransform3D }).chunks();
     while (pit.next()) |ch| {
         for (ch.slice(comps.PointLight3D), ch.slice(tr.GlobalTransform3D), ch.entities()) |l, g, ent| {
             if (!l.enabled or n >= lights_mod.max_lights) continue;
             if (!frame.frustum.intersectsSphere(g.pos, l.range)) continue;
             frame.light_data[n] = lights_mod.packPoint(g.pos, l, -1);
             if (l.cast_shadows and want_point and l.range > 0) {
-                const dist = g.pos.sub(view.pos).length();
-                point_pick.offer(.{ .score = dist / l.range, .id = ent.index, .order = n, .light = n });
+                const dist = g.pos.sub(o.view.pos).length();
+                o.point_pick.offer(.{ .score = dist / l.range, .id = ent.index, .order = n, .light = n });
             }
             n += 1;
         }
     }
-    var spit = w.query(.{ comps.SpotLight3D, tr.GlobalTransform3D }).chunks();
+    var spit = o.w.query(.{ comps.SpotLight3D, tr.GlobalTransform3D }).chunks();
     while (spit.next()) |ch| {
         for (ch.slice(comps.SpotLight3D), ch.slice(tr.GlobalTransform3D)) |l, g| {
             if (!l.enabled or n >= lights_mod.max_lights) continue;
@@ -951,17 +953,17 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
             if (!frame.frustum.intersectsSphere(bs.center, bs.radius)) continue;
             frame.light_data[n] = packed_l;
             if (l.cast_shadows and settings.shadows) {
-                const d2 = g.pos.sub(view.pos).lengthSq();
+                const d2 = g.pos.sub(o.view.pos).lengthSq();
                 // The nearest shadowing spots get the maps.
                 if (n_spot < lights_mod.max_spot_shadows) {
-                    spot_ent[n_spot] = .{ .idx = n, .d2 = d2, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range, .radius = l.radius };
+                    o.spot_ent[n_spot] = .{ .idx = n, .d2 = d2, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range, .radius = l.radius };
                     n_spot += 1;
                 } else {
                     var worst: usize = 0;
-                    for (spot_ent[0..n_spot], 0..) |s, k| if (s.d2 > spot_ent[worst].d2) {
+                    for (o.spot_ent[0..n_spot], 0..) |s, k| if (s.d2 > o.spot_ent[worst].d2) {
                         worst = k;
                     };
-                    if (d2 < spot_ent[worst].d2) spot_ent[worst] = .{ .idx = n, .d2 = d2, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range, .radius = l.radius };
+                    if (d2 < o.spot_ent[worst].d2) o.spot_ent[worst] = .{ .idx = n, .d2 = d2, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range, .radius = l.radius };
                 }
             }
             n += 1;
@@ -1006,7 +1008,7 @@ fn fitCascades(sun: *Sun, l: comps.DirectionalLight3D, view: cam3d.View3D) void 
     const cam = shadow.CameraFrustum{ .world = view.worldMatrix(), .half_x = half_y * frame.aspect, .half_y = half_y, .ortho = view.ortho };
     const travel = sun.to_sun.neg();
     for (0..sun.cascades) |i| {
-        const c = shadow.fitCascade(cam, splits[i], splits[i + 1], travel, @floatFromInt(sun_tile), 80);
+        const c = (cam).fitCascade(.{ .z_near = splits[i], .z_far = splits[i + 1], .dir = travel, .resolution = @floatFromInt(sun_tile), .caster_extension = 80 });
         sun.vp[i] = c.view_proj;
         sun.far[i] = splits[i + 1];
         sun.texel[i] = c.texel;
@@ -1323,7 +1325,7 @@ fn cullOccluded(list: []EntityDraw) void {
     for (list, 0..) |*e, i| {
         const tris = occluderTriangles(e);
         if (tris == 0) continue;
-        const share = occlusion.screenShare(occlusion.project_box(vp, e.bounds));
+        const share = occlusion.screenShare(occlusion.projectBox(vp, e.bounds));
         if (share < settings.occlusion_min_screen_share) continue;
         occ_list.append(alloc, .{ .share = share, .idx = @intCast(i), .tris = tris }) catch @panic("oom");
     }
@@ -1730,11 +1732,11 @@ fn runSkin() void {
         while (at + n < skin_order.items.len and n < skin_pose_chunk) {
             const job = &skin_jobs.items[skin_order.items[at + n]];
             if (job.asset != head.asset or job.mesh != head.mesh or job.wide != head.wide) break;
-            skinPose(&p, n, job, sk.vb_view, sk.vb_view, 0, 0);
+            skinPose(.{ .p = &p, .k = n, .job = job, .src_cur = sk.vb_view, .src_prev = sk.vb_view, .first_cur = 0, .first_prev = 0 });
             n += 1;
         }
         at += n;
-        dispatchSkin(&p, ss, sk, head, n, sk.vb_view, sk.vb_view);
+        dispatchSkin(.{ .p = &p, .ss = ss, .sk = sk, .job = head, .n = n, .src_cur = sk.vb_view, .src_prev = sk.vb_view });
     }
     for (skin_jobs.items) |*job| {
         if (job.morph == no_morph) continue;
@@ -1746,8 +1748,8 @@ fn runSkin() void {
             src_prev = ms.view[ms.cur ^ 1];
             first_prev = mj.prev_first;
         }
-        skinPose(&p, 0, job, ms.view[ms.cur], src_prev, mj.first, first_prev);
-        dispatchSkin(&p, ss, sk, job.*, 1, ms.view[ms.cur], src_prev);
+        skinPose(.{ .p = &p, .k = 0, .job = job, .src_cur = ms.view[ms.cur], .src_prev = src_prev, .first_cur = mj.first, .first_prev = first_prev });
+        dispatchSkin(.{ .p = &p, .ss = ss, .sk = sk, .job = job.*, .n = 1, .src_cur = ms.view[ms.cur], .src_prev = src_prev });
     }
     sg.endPass();
 }
@@ -1764,28 +1766,28 @@ fn skinJobLess(_: void, a: u32, b: u32) bool {
     return x.first < y.first;
 }
 
-fn skinPose(p: *shd_skin.SkParams, k: usize, job: *const SkinJob, src_cur: sg.View, src_prev: sg.View, first_cur: u32, first_prev: u32) void {
-    const base_cur: i32 = if (job.cur_off == no_palette) 0 else pal_base_cur + @as(i32, @intCast(job.cur_off));
-    const base_prev: i32 = if (job.moved) pal_base_prev + @as(i32, @intCast(job.prev_off)) else base_cur;
-    const same = base_prev == base_cur and src_prev.id == src_cur.id and first_prev == first_cur;
-    const prev_mode: i32 = if (!velocity_stage) 0 else if (job.want_prev and frame.taa_on and !same) 1 else 2;
-    p.pose[2 * k] = .{ @intCast(job.first), @intCast(first_cur), @intCast(first_prev), prev_mode };
-    p.pose[2 * k + 1] = .{ base_cur, base_prev, 0, 0 };
+fn skinPose(o: struct { p: *shd_skin.SkParams, k: usize, job: *const SkinJob, src_cur: sg.View, src_prev: sg.View, first_cur: u32, first_prev: u32 }) void {
+    const base_cur: i32 = if (o.job.cur_off == no_palette) 0 else pal_base_cur + @as(i32, @intCast(o.job.cur_off));
+    const base_prev: i32 = if (o.job.moved) pal_base_prev + @as(i32, @intCast(o.job.prev_off)) else base_cur;
+    const same = base_prev == base_cur and o.src_prev.id == o.src_cur.id and o.first_prev == o.first_cur;
+    const prev_mode: i32 = if (!velocity_stage) 0 else if (o.job.want_prev and frame.taa_on and !same) 1 else 2;
+    o.p.pose[2 * o.k] = .{ @intCast(o.job.first), @intCast(o.first_cur), @intCast(o.first_prev), prev_mode };
+    o.p.pose[2 * o.k + 1] = .{ base_cur, base_prev, 0, 0 };
 }
 
-fn dispatchSkin(p: *shd_skin.SkParams, ss: *const SkinSet, sk: assets.SkinGpu, job: SkinJob, n: usize, src_cur: sg.View, src_prev: sg.View) void {
+fn dispatchSkin(o: struct { p: *shd_skin.SkParams, ss: *const SkinSet, sk: assets.SkinGpu, job: SkinJob, n: usize, src_cur: sg.View, src_prev: sg.View }) void {
     var bind = sg.Bindings{};
-    bind.views[shd_skin.VIEW_sk_src_t] = src_cur;
-    bind.views[shd_skin.VIEW_sk_src_prev_t] = src_prev;
+    bind.views[shd_skin.VIEW_sk_src_t] = o.src_cur;
+    bind.views[shd_skin.VIEW_sk_src_prev_t] = o.src_prev;
     bind.views[shd_skin.VIEW_sk_pal_t] = pal_view[view_set];
-    bind.views[shd_skin.VIEW_sk_inf0_t] = sk.inf_view;
-    bind.views[shd_skin.VIEW_sk_inf1_t] = sk.inf1_view;
-    bind.views[shd_skin.VIEW_sk_out_t] = ss.view;
-    bind.views[shd_skin.VIEW_sk_out_prev_t] = if (velocity_stage) ss.prev_view else skin_prev_none_view;
+    bind.views[shd_skin.VIEW_sk_inf0_t] = o.sk.inf_view;
+    bind.views[shd_skin.VIEW_sk_inf1_t] = o.sk.inf1_view;
+    bind.views[shd_skin.VIEW_sk_out_t] = o.ss.view;
+    bind.views[shd_skin.VIEW_sk_out_prev_t] = if (velocity_stage) o.ss.prev_view else skin_prev_none_view;
     sg.applyBindings(bind);
-    p.info = .{ @intCast(job.count), if (job.wide) 8 else 4, @intCast(n), 0 };
-    sg.applyUniforms(shd_skin.UB_sk_params, sg.asRange(p));
-    sg.dispatch(@intCast((job.count + 63) / 64), @intCast(n), 1);
+    o.p.info = .{ @intCast(o.job.count), if (o.job.wide) 8 else 4, @intCast(o.n), 0 };
+    sg.applyUniforms(shd_skin.UB_sk_params, sg.asRange(o.p));
+    sg.dispatch(@intCast((o.job.count + 63) / 64), @intCast(o.n), 1);
 }
 
 fn runMorph() void {
@@ -2610,7 +2612,7 @@ fn runSdfgi() void {
         .color => 2,
         .off => 3,
     };
-    _ = sdfgi.run(.{
+    _ = (sdfgi.Run{
         .set = view_set,
         .env = &e,
         .cam_pos = frame.view.pos,
@@ -2622,7 +2624,7 @@ fn runSdfgi() void {
         .look = giLook,
         .cuts = if (game_world) |gw| cam3d.brain(gw).cuts else 0,
         .epoch = reset_epoch,
-    });
+    }).run();
 }
 
 fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
@@ -2680,7 +2682,7 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         p.ambient = .{ amb[0] * k, amb[1] * k, amb[2] * k, 0 };
     }
     const cuts: u32 = if (game_world) |gw| cam3d.brain(gw).cuts else 0;
-    _ = volfog.run(.{
+    _ = (volfog.Run{
         .set = view_set,
         .env = &e,
         .view = frame.view,
@@ -2700,7 +2702,7 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
             .shadow = gpu.smp_shadow,
         },
         .volumes = frame.fog_volumes[0..frame.n_fog_volumes],
-    });
+    }).run();
 }
 
 fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32) void {
@@ -3026,7 +3028,7 @@ fn runSsilPass(ss: pl.Scene3DStep) void {
     const size = gfx.slotSize(cu.slot);
     const pm = frame.proj.m;
     ssil_scene_slot = ss.reads[1];
-    ssil.run(.{
+    (ssil.Run{
         .set = view_set,
         .depth = gfx.slotTexture(ss.reads[0]),
         .scene = gfx.slotTexture(ss.reads[1]),
@@ -3045,7 +3047,7 @@ fn runSsilPass(ss: pl.Scene3DStep) void {
         .half = e.ssil_half_resolution,
         .cuts = if (game_world) |gw| cam3d.brain(gw).cuts else 0,
         .epoch = reset_epoch,
-    });
+    }).run();
 }
 
 fn runGlowPass(ss: pl.Scene3DStep, enabled: bool) void {
@@ -3061,7 +3063,7 @@ fn runGlowPass(ss: pl.Scene3DStep, enabled: bool) void {
         glow.copy(scene, out, size[0], size[1]);
         return;
     }
-    glow.run(.{ .set = view_set, .scene = scene, .out = out, .w = size[0], .h = size[1], .p = glow.Params.of(&e) });
+    (glow.Run{ .set = view_set, .scene = scene, .out = out, .w = size[0], .h = size[1], .p = glow.Params.of(&e) }).run();
 }
 
 /// The `exposure` stage (see `exposure.zig`): the HDR scene times the exposure of the camera, into the stage's colour
@@ -3077,7 +3079,7 @@ fn runExposurePass(ss: pl.Scene3DStep, enabled: bool) void {
         return;
     }
     const q = frame.view.rot;
-    exposure.run(.{
+    (exposure.Run{
         .set = view_set,
         .scene = scene,
         .out = out,
@@ -3089,7 +3091,7 @@ fn runExposurePass(ss: pl.Scene3DStep, enabled: bool) void {
         .epoch = reset_epoch,
         .pos = .{ frame.view.pos.x, frame.view.pos.y, frame.view.pos.z },
         .rot = .{ q.x, q.y, q.z, q.w },
-    });
+    }).run();
 }
 
 /// The `dof` stage (see `dof.zig`): the HDR scene blurred by the distance of its pixels, as the live camera's `Camera3D.dof`
@@ -3105,7 +3107,7 @@ fn runDofPass(ss: pl.Scene3DStep, enabled: bool) void {
         return;
     }
     const dsize = gfx.slotSize(ss.reads[1]);
-    dof.run(.{
+    (dof.Run{
         .set = view_set,
         .scene = scene,
         .depth = gfx.slotTexture(ss.reads[1]),
@@ -3115,7 +3117,7 @@ fn runDofPass(ss: pl.Scene3DStep, enabled: bool) void {
         .depth_w = dsize[0],
         .depth_h = dsize[1],
         .p = .{ .dof = v.dof, .near = v.near, .far = v.far, .ortho = v.ortho },
-    });
+    }).run();
 }
 
 /// Draws the sky behind what the mesh passes drew. Without an active environment the pass runs only
@@ -3744,7 +3746,7 @@ test "render3d: a jittered projection moves the picture by the offset in clip sp
     const off = [2]f32{ 0.01, -0.02 };
     const p = Vec3.v(0.7, -0.3, -5);
     const persp = Mat4.perspective(1.0, 1.6, 0.1, 100);
-    const ortho = Mat4.orthographic(-8, 8, -5, 5, 0.1, 100);
+    const ortho = Mat4.orthographic(.{ .l = -8, .r_ = 8, .b = -5, .t = 5, .near = 0.1, .far = 100 });
     for ([_]Mat4{ persp, ortho }) |proj| {
         const a = proj.transform4(p);
         const b = jitterProjection(proj, off).transform4(p);

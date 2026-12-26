@@ -1,10 +1,10 @@
 //! Components of the 2D physics layer. Units are pixels, y grows down, angles are radians.
-const std = @import("std");
 const b2 = @import("box2d");
-const m = @import("../math.zig");
 const cfg = @import("../ecs/config.zig");
-const world = @import("world.zig");
+const m = @import("../math.zig");
+const std = @import("std");
 const tr = @import("../transform.zig");
+const world = @import("world.zig");
 
 pub const Vec2 = m.Vec2;
 pub const Entity = cfg.Entity;
@@ -134,7 +134,7 @@ pub const Shape = union(enum) {
 /// and kinematic movers only while they are above it and moving down; dynamic bodies treat it as an
 /// ordinary solid. Characters move as capsules: a box collider becomes the capsule inscribed in
 /// it, a circle becomes a capsule of zero length.
-pub fn Collider2D(comptime Layer: type) type {
+pub fn Collider2D(Layer: type) type {
     return struct {
         pub const LayerType = Layer;
         pub const scene_name = "Collider2D";

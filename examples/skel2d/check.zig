@@ -13,10 +13,10 @@
 //!   changes by more than the phase's limit from one frame to the next.
 //! - mixed: a scene file with a sprite, a particle emitter and the character, and no drawing code in this game:
 //!   all three are in the picture.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
 
 const gfx = e.gfx;
 const Scene = Scenes.Scene;
@@ -48,7 +48,7 @@ const mixed_shot = 8;
 const end_at = mixed_at + mixed_shot + 4;
 
 fn pathOf(buf: []u8, comptime name: []const u8, i: usize) [:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, dir ++ "skel2d_" ++ name ++ "_{d:0>2}.png", .{i}, 0) catch unreachable;
+    return std.mem.printSentinel(buf, dir ++ "skel2d_" ++ name ++ "_{d:0>2}.png", .{i}, 0) catch @panic("print buffer too small");
 }
 
 fn platePath(s: Scene) [:0]const u8 {

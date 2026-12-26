@@ -5,8 +5,8 @@
 //!
 //! Jobs may be submitted from inside a job (a system calling `parEach`): the submitter always
 //! works on its own job and helps with other open jobs while it waits, so nesting cannot deadlock.
-const std = @import("std");
 const prof = @import("prof.zig");
+const std = @import("std");
 
 const sync = @import("../platform/sync.zig");
 

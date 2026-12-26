@@ -1,13 +1,13 @@
 // zlinter-disable example_embed_file - the test loads the chapter from the binary, with no asset root
 //! Courier's scene file through the public scene API: it loads, every prefab it uses loads, and
 //! load then save gives the same bytes. Names start with "scene:" like the engine's scene tests.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const scene = e.scene;
 const ecs = e.ecs;
-const types = @import("scene_types.zig");
 const comps = @import("components.zig");
 const Enemy = @import("enemy.zig").Enemy;
+const types = @import("scene_types.zig");
 
 const alloc = std.testing.allocator;
 const text = @embedFile("scenes/chapter1.scene");
@@ -27,7 +27,7 @@ fn newWorld() !ecs.World {
     return ecs.World.init(alloc, .{ .threads = 0 });
 }
 
-fn count(w: *ecs.World, comptime T: type) usize {
+fn count(w: *ecs.World, T: type) usize {
     return w.query(.{T}).count();
 }
 

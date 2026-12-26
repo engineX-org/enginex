@@ -18,8 +18,8 @@
 //! - Sliding: the dot and the slab slide 1.5 pixels a frame, without and with TAA; no 16 x 16 block of the glow
 //!   steps by more than a bound, nor changes its step by more than a bound (a flicker, where a smooth motion has
 //!   a steady step).
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -412,7 +412,7 @@ fn orderProblem() ?[]const u8 {
 fn setGlow(world: *ecs.World, on: bool, mode: render3d.environment.GlowBlend) void {
     const ent = common.byName(world, "environment") orelse return;
     if (world.get(render3d.Environment, ent)) |env| env.glow_blend_mode = mode;
-    if (gfx.stageEnabled(.glow) != on) gfx.setStage(.glow, on) catch {};
+    if (gfx.stageEnabled(.glow) != on) gfx.setStage(.glow, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn setSsao(on: bool) void {

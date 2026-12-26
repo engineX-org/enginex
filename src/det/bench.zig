@@ -1,12 +1,12 @@
 //! `zig build -Doptimize=ReleaseFast det-bench`: ns per call of the portable math and the builtins (libm or
 //! compiler-rt, whatever the target links) on 4096 inputs. Throughput of independent calls, best of 5 runs.
-const std = @import("std");
-const log = @import("log");
-const trig = @import("trig.zig");
 const explog = @import("explog.zig");
-const invtrig = @import("invtrig.zig");
-const pow = @import("pow.zig");
 const fm = @import("fmod.zig");
+const invtrig = @import("invtrig.zig");
+const log = @import("log");
+const pow = @import("pow.zig");
+const std = @import("std");
+const trig = @import("trig.zig");
 const c = std.c;
 
 fn now() f64 {
@@ -21,7 +21,7 @@ fn libpow32(x: f32, y: f32) f32 {
     return std.math.pow(f32, x, y);
 }
 
-fn bench(comptime name: []const u8, comptime f: anytype, comptime T: type, a: []const T, b: []const T, reps: usize) void {
+fn bench(comptime name: []const u8, comptime f: anytype, T: type, a: []const T, b: []const T, reps: usize) void {
     var best: f64 = 1e18;
     var sink: T = 0;
     for (0..5) |_| {
@@ -36,7 +36,7 @@ fn bench(comptime name: []const u8, comptime f: anytype, comptime T: type, a: []
     log.out("{s:<24} {d:>7.2} ns/op\n", .{ name, best });
 }
 
-fn w1(comptime f: anytype, comptime T: type) fn (T, T) T {
+fn w1(comptime f: anytype, T: type) fn (T, T) T {
     return struct {
         fn g(x: T, _: T) T {
             return f(x);
@@ -71,7 +71,7 @@ pub fn main() void {
     bench("cos builtin", w1(cosB, f32), f32, &xs, &xs, reps);
     bench("tan det", w1(trig.tan32, f32), f32, &xs, &xs, reps);
     bench("tan builtin", w1(tanB, f32), f32, &xs, &xs, reps);
-    bench("atan2 det", invtrig.atan2_32, f32, &xs, &ys, reps);
+    bench("atan2 det", invtrig.atan2F32, f32, &xs, &ys, reps);
     bench("atan2 std.math", std.math.atan2, f32, &xs, &ys, reps);
     bench("asin det", w1(invtrig.asin32, f32), f32, &unit, &unit, reps);
     bench("asin std.math", w1(asinS, f32), f32, &unit, &unit, reps);

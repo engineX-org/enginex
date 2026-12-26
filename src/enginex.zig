@@ -6,44 +6,44 @@
 //! build leaves out `render3d`, `physics3d`, `nav3d` and `camera3d`; a `3d` build has everything.
 const std = @import("std");
 
-pub const sokol = @import("sokol");
 pub const b2 = @import("box2d");
-pub const c = @import("cdeps");
 pub const build_options = @import("build_options");
+pub const c = @import("cdeps");
 pub const profile = @import("profile.zig");
+pub const sokol = @import("sokol");
 
+pub const audio = @import("audio.zig");
 pub const clock = @import("clock.zig");
+pub const debug = @import("debug.zig");
+pub const fileio = @import("fileio.zig");
+pub const gamepad = @import("gamepad.zig");
+pub const gfx = @import("gfx.zig");
+pub const input = @import("input.zig");
+pub const lights2d = @import("lights2d.zig");
+pub const log = @import("log.zig");
 pub const math = @import("math.zig");
 pub const math3d = @import("math3d.zig");
-pub const fileio = @import("fileio.zig");
-pub const rendergraph = @import("rendergraph/rendergraph.zig");
-pub const gfx = @import("gfx.zig");
-pub const debug = @import("debug.zig");
-pub const log = @import("log.zig");
-pub const report = @import("report.zig");
-pub const lights2d = @import("lights2d.zig");
 pub const mesh2d = @import("mesh2d.zig");
+pub const particles2d = @import("particles2d.zig");
+pub const rendergraph = @import("rendergraph/rendergraph.zig");
+pub const report = @import("report.zig");
 pub const skel2d = @import("skel2d.zig");
 pub const sprite2d = @import("sprite2d.zig");
-pub const particles2d = @import("particles2d.zig");
 pub const text = @import("text.zig");
-pub const audio = @import("audio.zig");
-pub const input = @import("input.zig");
-pub const gamepad = @import("gamepad.zig");
 pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` in build.zig");
 pub const nav3d = if (profile.has3d) @import("nav3d/nav3d.zig") else @compileError("enginex.nav3d needs `.profile = .@\"3d\"` in build.zig");
+pub const anim = @import("anim/anim.zig");
+pub const ecs = @import("ecs/ecs.zig");
 pub const nav2d = @import("nav2d/nav2d.zig");
 pub const physics2d = @import("physics2d/physics2d.zig");
-pub const steering = @import("steering/steering.zig");
 pub const profiler = @import("profiler.zig");
-pub const ecs = @import("ecs/ecs.zig");
-pub const anim = @import("anim/anim.zig");
+pub const steering = @import("steering/steering.zig");
 pub const transform = @import("transform.zig");
 pub const render3d = if (profile.has3d) @import("render3d/render3d.zig") else @compileError("enginex.render3d needs `.profile = .@\"3d\"` in build.zig");
 pub const camera2d = @import("camera2d/camera2d.zig");
 pub const camera3d = if (profile.has3d) @import("camera3d.zig") else @compileError("enginex.camera3d needs `.profile = .@\"3d\"` in build.zig");
-pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
+pub const scene = @import("scene/scene.zig");
 
 /// Installs the modules every game of the build's profile has and that need no settings. A `2d` build gets
 /// `transform.install2D`, `camera2d.install` and `sprite2d.install`; a `3d` build gets `transform.install3D`,

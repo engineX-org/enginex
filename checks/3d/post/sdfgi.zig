@@ -23,8 +23,8 @@
 //!   lamp lights the wall in a smooth pool (no rectangle of probes) and a corner stays dark but not black.
 //! - Resets: `resetHistory` and a camera cut drop what the probes know, and it comes back.
 //! - Screen space: the indirect light of the `ssil` stage on top does not darken or break the picture.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -1105,8 +1105,8 @@ pub const Check = struct {
         var axis: f32 = 0;
         var diag: f32 = 0;
         for (cross_heights) |y| {
-            axis += wallLight(one, none, vp, .{ 0, y }, w, h);
-            for ([_]f32{ -0.5, 0.5 }) |x| diag += 0.5 * wallLight(one, none, vp, .{ x, y }, w, h);
+            axis += wallLight(.{ .with = one, .without = none, .vp = vp, .o = .{ 0, y }, .w = w, .h = h });
+            for ([_]f32{ -0.5, 0.5 }) |x| diag += 0.5 * wallLight(.{ .with = one, .without = none, .vp = vp, .o = .{ x, y }, .w = w, .h = h });
         }
         log.debug("checks3d: sdfgi check: cross: the back wall above the 1 m cube gets {d:.4} above its middle and {d:.4} above its edges, off the axis through it ({d:.2})\n", .{ axis, diag, axis / diag });
         if (axis < min_cross * diag) self.fail("the back wall around the lamp is {d:.2} as bright along the axes through it as along the diagonals, wanted at least {d:.2}: a dark cross", .{ axis / diag, min_cross });
@@ -1378,9 +1378,9 @@ fn pointsColor(img: gfx.Rgba, vp: m3.Mat4, pts: []const Vec3, w: usize, h: usize
     return .{ sum[0] / @max(n, 1), sum[1] / @max(n, 1), sum[2] / @max(n, 1) };
 }
 
-fn wallLight(with: gfx.Rgba, without: gfx.Rgba, vp: m3.Mat4, o: [2]f32, w: usize, h: usize) f32 {
-    const p = pixelOf(vp, Vec3.v(lamp_at.x + o[0], 0.5 + o[1], -6.0), w, h);
-    return linearIn(with, .{ p[0] - 6, p[1] - 6 }, .{ p[0] + 6, p[1] + 6 }) - linearIn(without, .{ p[0] - 6, p[1] - 6 }, .{ p[0] + 6, p[1] + 6 });
+fn wallLight(args: struct { with: gfx.Rgba, without: gfx.Rgba, vp: m3.Mat4, o: [2]f32, w: usize, h: usize }) f32 {
+    const p = pixelOf(args.vp, Vec3.v(lamp_at.x + args.o[0], 0.5 + args.o[1], -6.0), args.w, args.h);
+    return linearIn(args.with, .{ p[0] - 6, p[1] - 6 }, .{ p[0] + 6, p[1] + 6 }) - linearIn(args.without, .{ p[0] - 6, p[1] - 6 }, .{ p[0] + 6, p[1] + 6 });
 }
 
 fn moverAt(k: u32) Vec3 {
@@ -1407,7 +1407,7 @@ fn setEnergy(world: *ecs.World, k: f32) void {
 
 fn setSdfgi(world: *ecs.World, on: bool) void {
     _ = world;
-    if (gfx.stageEnabled(.sdfgi) != on) gfx.setStage(.sdfgi, on) catch {};
+    if (gfx.stageEnabled(.sdfgi) != on) gfx.setStage(.sdfgi, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn setFeedback(world: *ecs.World, k: f32) void {
@@ -1420,7 +1420,7 @@ fn setOcclusion(world: *ecs.World, on: bool) void {
 
 fn setSsil(world: *ecs.World, on: bool) void {
     _ = world;
-    if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch {};
+    if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn setGi(world: *ecs.World, name: []const u8, mode: render3d.Mesh3D.GiMode) void {

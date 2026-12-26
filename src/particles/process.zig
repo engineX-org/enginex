@@ -5,9 +5,9 @@
 //!
 //! A 2D emitter uses the same parameters with a flat shape (a box with no depth, a ring) and gravity
 //! and directions in the plane; nothing here depends on the 3D renderer.
-const std = @import("std");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 const Vec3 = m3.Vec3;
 

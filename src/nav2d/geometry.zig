@@ -1,8 +1,8 @@
 //! The static shapes a 2D bake reads: box, circle and capsule in world space (pixels, y down).
-const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const phys = @import("../physics2d/components.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 pub const Shape = phys.Shape;
@@ -129,7 +129,7 @@ pub fn boundsOf(obstacles: []const Obstacle) ?Rect {
 /// The static, non trigger colliders of the world as obstacles, in query order. A collider
 /// of a body that is not static is not part of the level. Run one `update` first when the colliders
 /// come from a scene that has not run yet; the components alone are read, not the physics bodies.
-pub fn collectStatic(w: *ecs.World, comptime Layer: type, gpa: std.mem.Allocator, out: *std.ArrayList(Obstacle)) !void {
+pub fn collectStatic(w: *ecs.World, Layer: type, gpa: std.mem.Allocator, out: *std.ArrayList(Obstacle)) !void {
     const Collider = phys.Collider2D(Layer);
     var it = w.query(.{ Transform2D, Body2D, Collider }).chunks();
     while (it.next()) |ch| {

@@ -1,11 +1,11 @@
 //! Courier's checks: the autopilot, the probes, the editor probe and shots, the benches and the tick hash.
 //! `zig build test` and the `test-courier-*` steps run them; `zig build courier-check -- <flags>` runs one. The game
 //! is `main.zig`: this program runs it and drives it.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const game_main = @import("main.zig");
 const ap_mod = @import("autopilot.zig");
+const game_main = @import("main.zig");
 const gfx = e.gfx;
 
 const Game = @import("game.zig").Game;
@@ -72,7 +72,7 @@ fn logTickHash(g: *Game) void {
     rng.update(g.rng.prng);
     const parts = [_]u64{ hero.final(), world.final(), bodies.final(), cam.final(), rng.final() };
     tick_hash_n += 1;
-    tick_hash_out.writer.print("{d} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16}\n", .{ tick_hash_n, parts[0], parts[1], parts[2], parts[3], parts[4] }) catch {};
+    tick_hash_out.writer.print("{d} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16}\n", .{ tick_hash_n, parts[0], parts[1], parts[2], parts[3], parts[4] }) catch |err| @panic(@errorName(err));
 }
 
 fn startDriver(c: *Ctx) void {

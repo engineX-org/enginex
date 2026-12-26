@@ -1,13 +1,13 @@
-const std = @import("std");
+const anim = @import("anim.zig");
+const curve = @import("curve.zig");
+const ecs = @import("../ecs/ecs.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
-const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const StateHash = @import("../det/statehash.zig").StateHash;
-const anim = @import("anim.zig");
+const std = @import("std");
 const tr = @import("../transform.zig");
-const curve = @import("curve.zig");
 const value = @import("value.zig");
 
 const alloc = std.testing.allocator;
@@ -319,6 +319,18 @@ const Fx = struct {
         try scene.save(&f.world, &f.prefabs, &out.writer, .{});
         return out.toOwnedSlice();
     }
+
+    fn run(f: *Fx, n: u32, eh: *StateHash) void {
+        for (0..n) |_| {
+            f.step();
+            for (f.events()) |ev| {
+                eh.update(f.tick);
+                eh.update(ev.kind);
+                eh.update(ev.tag);
+                for (ev.name) |c| eh.update(c);
+            }
+        }
+    }
 };
 
 fn bits(x: f32) u32 {
@@ -434,7 +446,7 @@ test "anim: a 0.5 s tween at 60 Hz ends on tick 30, with the value exactly `to`,
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
-    try f.an().tween(&cmd, e, "Rig.f", 10.0, 0.5, .{ .tag = 42 });
+    try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.f", .to = .of(10.0), .seconds = 0.5, .tag = 42 });
 
     var done_tick: u32 = 0;
     while (f.tick < 40) {
@@ -462,16 +474,16 @@ test "anim: every field kind reaches its target exactly on the tick it ends" {
     var cmd = f.world.commands();
     const an = f.an();
     const q = Quat.axisAngle(Vec3.v(0, 1, 0), 1.0);
-    try an.tween(&cmd, e, "Rig.f", 2.5, 0.25, .{ .ease = .out_back });
-    try an.tween(&cmd, e, "Rig.n", -40, 0.25, .{});
-    try an.tween(&cmd, e, "Rig.small", 300, 0.25, .{});
-    try an.tween(&cmd, e, "Rig.flag", true, 0.25, .{});
-    try an.tween(&cmd, e, "Rig.p2", Vec2.v(3, 4), 0.25, .{ .ease = .in_out_cubic });
-    try an.tween(&cmd, e, "Rig.p3", Vec3.v(1, 2, 3), 0.25, .{});
-    try an.tween(&cmd, e, "Rig.rot", q, 0.25, .{ .ease = .smooth });
-    try an.tween(&cmd, e, "Rig.tint", Color.rgba(0, 1, 0, 0.5), 0.25, .{});
-    try an.tween(&cmd, e, "Rig.nest.a", 3, 0.25, .{});
-    try an.tween(&cmd, e, "Rig.weights.2", 0.75, 0.25, .{});
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.f", .to = .of(2.5), .seconds = 0.25, .ease = .out_back });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.n", .to = .of(-40), .seconds = 0.25 });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.small", .to = .of(300), .seconds = 0.25 });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.flag", .to = .of(true), .seconds = 0.25 });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.p2", .to = .of(Vec2.v(3, 4)), .seconds = 0.25, .ease = .in_out_cubic });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.p3", .to = .of(Vec3.v(1, 2, 3)), .seconds = 0.25 });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.rot", .to = .of(q), .seconds = 0.25, .ease = .smooth });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.tint", .to = .of(Color.rgba(0, 1, 0, 0.5)), .seconds = 0.25 });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.nest.a", .to = .of(3), .seconds = 0.25 });
+    try an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.weights.2", .to = .of(0.75), .seconds = 0.25 });
 
     for (0..14) |_| f.step();
     try std.testing.expectEqual(@as(usize, 0), f.events().len);
@@ -507,13 +519,13 @@ test "anim: a sequence of three tweens ends on the sum of their durations and a 
     const e = f.entity(1);
     var cmd = f.world.commands();
     var seq = f.an().sequence(&cmd);
-    try seq.tween(e, "Rig.f", 10.0, 0.5, .{});
-    try seq.tween(e, "Rig.f", 20.0, 0.25, .{});
-    try seq.tween(e, "Rig.f", 5.0, 0.25, .{ .ease = .in_quad });
+    try seq.tween(.{ .target = e, .path = "Rig.f", .to = .of(10.0), .seconds = 0.5 });
+    try seq.tween(.{ .target = e, .path = "Rig.f", .to = .of(20.0), .seconds = 0.25 });
+    try seq.tween(.{ .target = e, .path = "Rig.f", .to = .of(5.0), .seconds = 0.25, .ease = .in_quad });
     var par = f.an().parallel(&cmd);
-    try par.tween(e, "Rig.n", 7, 0.2, .{});
-    try par.tween(e, "Rig.small", 9, 0.5, .{});
-    try par.tween(e, "Rig.p2", Vec2.v(1, 1), 0.35, .{});
+    try par.tween(.{ .target = e, .path = "Rig.n", .to = .of(7), .seconds = 0.2 });
+    try par.tween(.{ .target = e, .path = "Rig.small", .to = .of(9), .seconds = 0.5 });
+    try par.tween(.{ .target = e, .path = "Rig.p2", .to = .of(Vec2.v(1, 1)), .seconds = 0.35 });
 
     var seq_done: [3]u32 = undefined;
     var seq_n: usize = 0;
@@ -559,14 +571,14 @@ fn series(ticks: usize, interrupt: bool, at: usize, out: []f32) !void {
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
-    try f.an().tween(&cmd, e, "Rig.f", 100.0, 1.0, .{});
+    try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.f", .to = .of(100.0), .seconds = 1.0 });
     out[0] = 0;
     for (1..ticks + 1) |i| {
         f.step();
         out[i] = f.rig(e).f;
         if (interrupt and i == at) {
             var c2 = f.world.commands();
-            try f.an().tween(&c2, e, "Rig.f", 0.0, 1.0, .{});
+            try f.an().tween(.{ .cmd = &c2, .target = e, .path = "Rig.f", .to = .of(0.0), .seconds = 1.0 });
         }
         if (interrupt and i == at + 1) {
             try std.testing.expectEqual(@as(usize, 1), countOf(f.events(), .tween_cancelled));
@@ -601,8 +613,8 @@ test "anim: a cancelled tween and one whose target is gone end with an event and
     defer f.destroy();
     const e = f.entity(1);
     var cmd = f.world.commands();
-    try f.an().tween(&cmd, e, "Rig.f", 10.0, 1.0, .{});
-    try f.an().tween(&cmd, e, "Rig.n", 10, 1.0, .{});
+    try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.f", .to = .of(10.0), .seconds = 1.0 });
+    try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.n", .to = .of(10), .seconds = 1.0 });
     for (0..10) |_| f.step();
     const held = f.rig(e).f;
     try f.an().cancel(e, "Rig.f");
@@ -626,27 +638,27 @@ test "anim: a bad path and a kind mismatch are errors with a clear message when 
     const an = f.an();
     var cmd = f.world.commands();
 
-    try std.testing.expectError(error.UnknownComponent, an.tween(&cmd, e, "Nope.f", 1.0, 1, .{}));
-    try std.testing.expect(std.mem.indexOf(u8, an.message(), "no component is registered as 'Nope'") != null);
+    try std.testing.expectError(error.UnknownComponent, an.tween(.{ .cmd = &cmd, .target = e, .path = "Nope.f", .to = .of(1.0), .seconds = 1 }));
+    try std.testing.expect(std.mem.find(u8, an.message(), "no component is registered as 'Nope'") != null);
 
-    try std.testing.expectError(error.UnknownField, an.tween(&cmd, e, "Rig.zzz", 1.0, 1, .{}));
-    try std.testing.expect(std.mem.indexOf(u8, an.message(), "Rig has no field 'zzz' (fields: f, n, small") != null);
+    try std.testing.expectError(error.UnknownField, an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.zzz", .to = .of(1.0), .seconds = 1 }));
+    try std.testing.expect(std.mem.find(u8, an.message(), "Rig has no field 'zzz' (fields: f, n, small") != null);
 
-    try std.testing.expectError(error.UnknownField, an.tween(&cmd, e, "Rig", 1.0, 1, .{}));
-    try std.testing.expect(std.mem.indexOf(u8, an.message(), "needs a component and a field") != null);
+    try std.testing.expectError(error.UnknownField, an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig", .to = .of(1.0), .seconds = 1 }));
+    try std.testing.expect(std.mem.find(u8, an.message(), "needs a component and a field") != null);
 
-    try std.testing.expectError(error.KindMismatch, an.tween(&cmd, e, "Rig.f", Vec2.v(1, 2), 1, .{}));
-    try std.testing.expect(std.mem.indexOf(u8, an.message(), "'Rig.f' is a float field, but the value is a vec2") != null);
+    try std.testing.expectError(error.KindMismatch, an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.f", .to = .of(Vec2.v(1, 2)), .seconds = 1 }));
+    try std.testing.expect(std.mem.find(u8, an.message(), "'Rig.f' is a float field, but the value is a vec2") != null);
 
-    try std.testing.expectError(error.KindMismatch, an.tween(&cmd, e, "Rig.n", 1.5, 1, .{}));
-    try std.testing.expectError(error.KindMismatch, an.tween(&cmd, e, "Rig.p3.y", true, 1, .{}));
+    try std.testing.expectError(error.KindMismatch, an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.n", .to = .of(1.5), .seconds = 1 }));
+    try std.testing.expectError(error.KindMismatch, an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.p3.y", .to = .of(true), .seconds = 1 }));
 
-    try std.testing.expectError(error.NotAnimatable, an.tween(&cmd, e, "Rig.label", 1.0, 1, .{}));
-    try std.testing.expect(std.mem.indexOf(u8, an.message(), "cannot be animated") != null);
+    try std.testing.expectError(error.NotAnimatable, an.tween(.{ .cmd = &cmd, .target = e, .path = "Rig.label", .to = .of(1.0), .seconds = 1 }));
+    try std.testing.expect(std.mem.find(u8, an.message(), "cannot be animated") != null);
 
     var seq = an.sequence(&cmd);
-    try seq.tween(e, "Rig.f", 1.0, 0.1, .{});
-    try std.testing.expectError(error.UnknownField, seq.tween(e, "Rig.zzz", 1.0, 0.1, .{}));
+    try seq.tween(.{ .target = e, .path = "Rig.f", .to = .of(1.0), .seconds = 0.1 });
+    try std.testing.expectError(error.UnknownField, seq.tween(.{ .target = e, .path = "Rig.zzz", .to = .of(1.0), .seconds = 0.1 }));
 
     f.step();
     try std.testing.expectEqual(@as(usize, 0), f.events().len);
@@ -752,30 +764,18 @@ fn worldHash(f: *Fx) u64 {
     return h.final();
 }
 
-fn run(f: *Fx, n: u32, eh: *StateHash) void {
-    for (0..n) |_| {
-        f.step();
-        for (f.events()) |ev| {
-            eh.update(f.tick);
-            eh.update(ev.kind);
-            eh.update(ev.tag);
-            for (ev.name) |c| eh.update(c);
-        }
-    }
-}
-
 test "anim: a timeline with every track kind replays byte for byte, also from a saved and reloaded scene" {
     var eh_a: StateHash = .{};
     var a = try Fx.create(rig_looping);
     defer a.destroy();
     const start_text = try a.saved();
     defer alloc.free(start_text);
-    run(a, 150, &eh_a);
+    (a).run(150, &eh_a);
 
     var eh_a2: StateHash = .{};
     var a2 = try Fx.create(rig_looping);
     defer a2.destroy();
-    run(a2, 150, &eh_a2);
+    (a2).run(150, &eh_a2);
     try std.testing.expectEqual(worldHash(a), worldHash(a2));
     try std.testing.expectEqual(eh_a.final(), eh_a2.final());
 
@@ -784,7 +784,7 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
     var eh_b: StateHash = .{};
     var b = try Fx.create(start_z);
     defer b.destroy();
-    run(b, 150, &eh_b);
+    (b).run(150, &eh_b);
     try std.testing.expectEqual(worldHash(a), worldHash(b));
     try std.testing.expectEqual(eh_a.final(), eh_b.final());
 
@@ -792,10 +792,10 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
     var eh_tail_a: StateHash = .{};
     var c1 = try Fx.create(rig_looping);
     defer c1.destroy();
-    run(c1, 70, &scratch);
+    (c1).run(70, &scratch);
     const mid_text = try c1.saved();
     defer alloc.free(mid_text);
-    run(c1, 80, &eh_tail_a);
+    (c1).run(80, &eh_tail_a);
 
     const mid_z = try scene.dupeZ(alloc, mid_text);
     defer alloc.free(mid_z);
@@ -803,7 +803,7 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
     defer c2.destroy();
     c2.tick = 70;
     var eh_tail_c: StateHash = .{};
-    run(c2, 80, &eh_tail_c);
+    (c2).run(80, &eh_tail_c);
     try std.testing.expectEqual(worldHash(c1), worldHash(c2));
     try std.testing.expectEqual(worldHash(a), worldHash(c2));
     try std.testing.expectEqual(eh_tail_a.final(), eh_tail_c.final());
@@ -816,11 +816,11 @@ test "anim: a timeline file that does not fit the registry says which track and 
     try std.testing.expectError(error.InvalidTimeline, an.load("anim/bad_kind.timeline"));
     try std.testing.expectEqualStrings("anim/bad_kind.timeline: error: track 0 (Rig.f): key 1 is a vec2, but the field is a float", an.message());
     try std.testing.expectError(error.InvalidTimeline, an.load("anim/bad_field.timeline"));
-    try std.testing.expect(std.mem.indexOf(u8, an.message(), "anim/bad_field.timeline: error: track 0 (Rig.speed): anim: 'Rig.speed': Rig has no field 'speed'") != null);
+    try std.testing.expect(std.mem.find(u8, an.message(), "anim/bad_field.timeline: error: track 0 (Rig.speed): anim: 'Rig.speed': Rig has no field 'speed'") != null);
     try std.testing.expectError(error.InvalidTimeline, an.load("anim/bad_order.timeline"));
-    try std.testing.expect(std.mem.indexOf(u8, an.message(), "key 1 is at 0.5, before the key ahead of it") != null);
+    try std.testing.expect(std.mem.find(u8, an.message(), "key 1 is at 0.5, before the key ahead of it") != null);
     try std.testing.expectError(error.FileNotFound, an.load("anim/missing.timeline"));
-    try std.testing.expect(std.mem.indexOf(u8, an.message(), "file not found") != null);
+    try std.testing.expect(std.mem.find(u8, an.message(), "file not found") != null);
 }
 
 test "anim: a player whose timeline cannot be loaded stops and raises timeline_failed" {
@@ -863,13 +863,13 @@ test "anim: tweens and players in a scene round trip, with their state, and keep
     var whole = try Fx.create(tween_scene);
     defer whole.destroy();
     var scratch: StateHash = .{};
-    run(whole, 10, &scratch);
+    (whole).run(10, &scratch);
     const mid = try whole.saved();
     defer alloc.free(mid);
     const mid_z = try scene.dupeZ(alloc, mid);
     defer alloc.free(mid_z);
-    try std.testing.expect(std.mem.indexOf(u8, mid, ".state = .running") != null);
-    try std.testing.expect(std.mem.indexOf(u8, mid, ".elapsed") != null);
+    try std.testing.expect(std.mem.find(u8, mid, ".state = .running") != null);
+    try std.testing.expect(std.mem.find(u8, mid, ".elapsed") != null);
     try expectRoundTripText(mid_z);
 
     var reloaded = try Fx.create(mid_z);
@@ -898,7 +898,7 @@ fn expectRoundTripText(text: [:0]const u8) !void {
     try std.testing.expectEqualStrings(text, again);
 }
 
-fn tree_scene(comptime player: []const u8, comptime ids: [5]u32) [:0]const u8 {
+fn treeScene(comptime player: []const u8, comptime ids: [5]u32) [:0]const u8 {
     return std.fmt.comptimePrint(
         \\.{{
         \\    .version = 1,
@@ -914,8 +914,8 @@ fn tree_scene(comptime player: []const u8, comptime ids: [5]u32) [:0]const u8 {
     , .{ .a = ids[0], .b = ids[1], .c = ids[2], .d = ids[3], .e = ids[4], .player = player });
 }
 
-const tree_a = tree_scene("anim/tree.timeline", .{ 1, 2, 3, 4, 5 });
-const tree_b = tree_scene("anim/tree.timeline", .{ 40, 10, 20, 30, 50 });
+const tree_a = treeScene("anim/tree.timeline", .{ 1, 2, 3, 4, 5 });
+const tree_b = treeScene("anim/tree.timeline", .{ 40, 10, 20, 30, 50 });
 
 fn expectTreeValues(f: *Fx, ids: [5]u32) !void {
     const root = f.rig(f.entity(ids[0]));
@@ -945,7 +945,7 @@ test "anim: a timeline drives the target, a child and a grandchild, and lands ev
 }
 
 test "anim: a track whose path names no child fails the player with the track and the missing name" {
-    var f = try Fx.create(tree_scene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
+    var f = try Fx.create(treeScene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
     defer f.destroy();
     f.step();
     try std.testing.expectEqual(@as(usize, 1), f.events().len);
@@ -964,17 +964,17 @@ test "anim: paths are names, so a scene with other ids and a saved and reloaded 
     var b = try Fx.createPadded(tree_b, 9);
     defer b.destroy();
     var eh: StateHash = .{};
-    run(a, 25, &eh);
-    run(b, 25, &eh);
+    (a).run(25, &eh);
+    (b).run(25, &eh);
     const mid = try a.saved();
     defer alloc.free(mid);
     const mid_z = try scene.dupeZ(alloc, mid);
     defer alloc.free(mid_z);
     var c = try Fx.createPadded(mid_z, 3);
     defer c.destroy();
-    run(a, 45, &eh);
-    run(b, 45, &eh);
-    run(c, 45, &eh);
+    (a).run(45, &eh);
+    (b).run(45, &eh);
+    (c).run(45, &eh);
     try expectTreeValues(a, .{ 1, 2, 3, 4, 5 });
     try expectTreeValues(b, .{ 40, 10, 20, 30, 50 });
     try expectTreeValues(c, .{ 1, 2, 3, 4, 5 });
@@ -987,7 +987,7 @@ test "anim: a timeline over several entities replays byte for byte" {
         var eh: StateHash = .{};
         const f = try Fx.create(tree_a);
         defer f.destroy();
-        run(f, 80, &eh);
+        (f).run(80, &eh);
         hh.* = worldHash(f);
         ee.* = eh.final();
     }
@@ -1019,7 +1019,7 @@ test "anim: the inspector notes of a player name the entity of each track or wha
     try std.testing.expectEqualStrings("track 3 Rig.n: Hinge", notes.all()[3].message());
     for (notes.all()) |n| try std.testing.expect(n.ok);
 
-    var bad = try Fx.create(tree_scene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
+    var bad = try Fx.create(treeScene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
     defer bad.destroy();
     var bn: scene.Notes = .{};
     en.notes.?(&bad.world, bad.entity(1), &bn);
@@ -1090,7 +1090,7 @@ test "anim: a scene with prefab instances saved and reloaded binds the same, and
         var f = try Fx.create(hall_scene);
         defer f.destroy();
         var eh: StateHash = .{};
-        run(f, 100, &eh);
+        (f).run(100, &eh);
         h[k] = worldHash(f);
     }
     try std.testing.expectEqual(h[0], h[1]);
@@ -1098,15 +1098,15 @@ test "anim: a scene with prefab instances saved and reloaded binds the same, and
     var a = try Fx.create(hall_scene);
     defer a.destroy();
     var eh: StateHash = .{};
-    run(a, 30, &eh);
+    (a).run(30, &eh);
     const mid = try a.saved();
     defer alloc.free(mid);
     const mid_z = try scene.dupeZ(alloc, mid);
     defer alloc.free(mid_z);
     var b = try Fx.createPadded(mid_z, 5);
     defer b.destroy();
-    run(a, 70, &eh);
-    run(b, 70, &eh);
+    (a).run(70, &eh);
+    (b).run(70, &eh);
     try std.testing.expectEqual(@as(u32, 0x40400000), bits(b.rig(b.entity(1)).f));
     try std.testing.expectEqual(@as(u32, 0x40a00000), bits(b.rig(kid(b, b.entity(4), "Lamp")).f));
     try std.testing.expectEqual(@as(f32, 0), b.rig(kid(b, b.entity(8), "Lamp")).f);
@@ -1167,11 +1167,11 @@ test "anim: Anim.find and tween paths with #Name take the scope from the entity 
     try std.testing.expectEqualStrings("anim: '#Lamp/Wick': no child 'Wick' under 'Lamp'", an.message());
 
     var cmd = f.world.commands();
-    try an.tween(&cmd, director, "#Lamp.Rig.small", 7, 0.5, .{});
-    try an.tween(&cmd, kid(f, lamp_b, "Bulb"), "#Lamp/Bulb.Rig.n", 4, 0.5, .{});
-    try std.testing.expectError(error.NotFound, an.tween(&cmd, director, "#Nope.Rig.f", 7.0, 0.5, .{}));
-    try std.testing.expectError(error.UnknownField, an.tween(&cmd, director, "#Lamp", 7.0, 0.5, .{}));
-    try std.testing.expectError(error.UnknownField, an.tween(&cmd, director, "#Lamp.Rig.zzz", 7.0, 0.5, .{}));
+    try an.tween(.{ .cmd = &cmd, .target = director, .path = "#Lamp.Rig.small", .to = .of(7), .seconds = 0.5 });
+    try an.tween(.{ .cmd = &cmd, .target = kid(f, lamp_b, "Bulb"), .path = "#Lamp/Bulb.Rig.n", .to = .of(4), .seconds = 0.5 });
+    try std.testing.expectError(error.NotFound, an.tween(.{ .cmd = &cmd, .target = director, .path = "#Nope.Rig.f", .to = .of(7.0), .seconds = 0.5 }));
+    try std.testing.expectError(error.UnknownField, an.tween(.{ .cmd = &cmd, .target = director, .path = "#Lamp", .to = .of(7.0), .seconds = 0.5 }));
+    try std.testing.expectError(error.UnknownField, an.tween(.{ .cmd = &cmd, .target = director, .path = "#Lamp.Rig.zzz", .to = .of(7.0), .seconds = 0.5 }));
     for (0..30) |_| f.step();
     try std.testing.expectEqual(@as(u8, 7), f.rig(f.entity(1)).small);
     try std.testing.expectEqual(@as(i32, 4), f.rig(kid(f, lamp_b, "Bulb")).n);
@@ -1243,14 +1243,14 @@ fn expectSameAnswer(reg: *const scene.Registry, listed: *const Listed, path: []c
 fn tryPaths(reg: *const scene.Registry, listed: *const Listed, f: *const scene.Field, prefix: []const u8, seen: *Listed) !void {
     for (f.fields) |*sf| {
         var buf: [300]u8 = undefined;
-        const base = try std.fmt.bufPrint(&buf, "{s}.{s}", .{ prefix, sf.name });
+        const base = try std.mem.print(&buf, "{s}.{s}", .{ prefix, sf.name });
         for (path_tails) |tail| {
             var pb: [320]u8 = undefined;
-            try expectSameAnswer(reg, listed, try std.fmt.bufPrint(&pb, "{s}{s}", .{ base, tail }), seen);
+            try expectSameAnswer(reg, listed, try std.mem.print(&pb, "{s}{s}", .{ base, tail }), seen);
         }
         for (0..sf.len + 2) |i| {
             var pb: [320]u8 = undefined;
-            try expectSameAnswer(reg, listed, try std.fmt.bufPrint(&pb, "{s}.{d}", .{ base, i }), seen);
+            try expectSameAnswer(reg, listed, try std.mem.print(&pb, "{s}.{d}", .{ base, i }), seen);
         }
         try tryPaths(reg, listed, sf, base, seen);
         if (sf.elem) |el| try tryPaths(reg, listed, el, base, seen);
@@ -1373,8 +1373,8 @@ test "anim: unscaled tweens and calls keep running under a time scale of 0, scal
     var scaled_count: Counter = .{};
     var real_count: Counter = .{};
     var cmd = f.world.commands();
-    try f.an().tween(&cmd, e, "Rig.f", 10.0, 0.5, .{});
-    try f.an().tween(&cmd, e, "Rig.n", 100, 0.5, .{ .unscaled = true });
+    try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.f", .to = .of(10.0), .seconds = 0.5 });
+    try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.n", .to = .of(100), .seconds = 0.5, .unscaled = true });
     _ = f.an().after(&cmd, 0.25, .{ .callback = scaled_count.callback() });
     _ = f.an().after(&cmd, 0.25, .{ .unscaled = true, .callback = real_count.callback() });
 
@@ -1397,7 +1397,7 @@ test "anim: a value that is not a component field is tweened as a field of a com
     defer f.destroy();
     const other = f.entity(2);
     var cmd = f.world.commands();
-    try f.an().tween(&cmd, other, "#Screen.Rig.f", 1.0, 0.5, .{});
+    try f.an().tween(.{ .cmd = &cmd, .target = other, .path = "#Screen.Rig.f", .to = .of(1.0), .seconds = 0.5 });
     for (0..30) |_| f.step();
     try std.testing.expectEqual(@as(f32, 1), f.rig(f.entity(1)).f);
     try std.testing.expectEqual(@as(f32, 0), f.rig(other).f);
@@ -1503,7 +1503,7 @@ const Maker = struct {
         if (maker.ran) return;
         maker.ran = true;
         var cmd = w.commands();
-        w.resource(anim.Anim).?.tween(&cmd, maker.target, "Rig.f", 10.0, 0.5, .{}) catch unreachable;
+        w.resource(anim.Anim).?.tween(.{ .cmd = &cmd, .target = maker.target, .path = "Rig.f", .to = .of(10.0), .seconds = 0.5 }) catch |err| @panic(@errorName(err));
     }
 };
 
@@ -1598,8 +1598,8 @@ test "anim: two scenes loaded into one world each reach their own #Gate, through
     const dir_a = a.find(2).?;
     const dir_b = b.find(2).?;
     var cmd = f.world.commands();
-    try an.tween(&cmd, dir_a, "#Gate.Rig.n", 7, 0.25, .{});
-    try an.tween(&cmd, dir_b, "#Gate.Rig.n", 9, 0.25, .{});
+    try an.tween(.{ .cmd = &cmd, .target = dir_a, .path = "#Gate.Rig.n", .to = .of(7), .seconds = 0.25 });
+    try an.tween(.{ .cmd = &cmd, .target = dir_b, .path = "#Gate.Rig.n", .to = .of(9), .seconds = 0.25 });
 
     var notes: scene.Notes = .{};
     anim.TimelinePlayer.sceneNotes(f.world.get(anim.TimelinePlayer, dir_a).?, &f.world, dir_a, &notes);

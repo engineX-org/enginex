@@ -53,12 +53,12 @@
 //!
 //! Scenes save the animator (sheet, clip, variant, `time`, `playing`), not the frames or the sprite's
 //! region, and a loaded scene continues bit for bit.
-const std = @import("std");
-const m = @import("../math.zig");
+const anim = @import("anim.zig");
 const ecs = @import("../ecs/ecs.zig");
+const m = @import("../math.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
-const anim = @import("anim.zig");
+const std = @import("std");
 
 const gpa = std.heap.c_allocator;
 const Allocator = std.mem.Allocator;
@@ -147,7 +147,7 @@ pub const CompileError = error{ InvalidSheet, OutOfMemory };
 
 fn fail(diag: *scene.Diag, path: []const u8, comptime fmt: []const u8, args: anytype) error{InvalidSheet} {
     var buf: [600]u8 = undefined;
-    const msg = std.fmt.bufPrint(&buf, fmt, args) catch "";
+    const msg = std.mem.print(&buf, fmt, args) catch "";
     diag.reset();
     diag.print("{s}: error: {s}", .{ path, msg });
     return error.InvalidSheet;
@@ -319,9 +319,8 @@ pub fn resolve(c: *const Compiled, clip: []const u8, variant: []const u8) ?*cons
     if (clip.len == 0) return &c.clips[0];
     if (variant.len > 0) {
         var buf: [160]u8 = undefined;
-        if (std.fmt.bufPrint(&buf, "{s}_{s}", .{ clip, variant })) |name| {
-            if (c.find(name)) |cl| return cl;
-        } else |_| {}
+        const name = std.mem.print(&buf, "{s}_{s}", .{ clip, variant }) catch return c.find(clip);
+        if (c.find(name)) |cl| return cl;
     }
     return c.find(clip);
 }
@@ -345,7 +344,9 @@ fn positionOf(cl: *const CompiledClip, step: u64) u32 {
 }
 
 const Silent = struct {
+    // zlinter-disable-next-line no_empty_block - the listener that ignores every animation event
     fn frameEvent(_: Silent, _: []const u8, _: u32) void {}
+    // zlinter-disable-next-line no_empty_block - the listener that ignores every animation event
     fn done(_: Silent) void {}
 };
 
@@ -355,11 +356,11 @@ const Raise = struct {
     clip: []const u8,
 
     fn frameEvent(r: Raise, name: []const u8, pos: u32) void {
-        anim.push(r.events, .{ .kind = .sprite_frame_event, .entity = r.e, .target = r.e, .name = name, .tag = pos });
+        (r.events).push(.{ .kind = .sprite_frame_event, .entity = r.e, .target = r.e, .name = name, .tag = pos });
     }
 
     fn done(r: Raise) void {
-        anim.push(r.events, .{ .kind = .sprite_clip_done, .entity = r.e, .target = r.e, .name = r.clip });
+        (r.events).push(.{ .kind = .sprite_clip_done, .entity = r.e, .target = r.e, .name = r.clip });
     }
 };
 
@@ -426,7 +427,7 @@ fn bind(an: *anim.Anim, events: ?*anim.AnimEvents, e: Entity, a: *SpriteAnimator
     const c = an.loadSheet(a.sheet) catch {
         if (a.playing) {
             a.playing = false;
-            if (events) |ev| anim.push(ev, .{ .kind = .sprite_failed, .entity = e, .target = e, .name = an.intern(an.diag.message()) });
+            if (events) |ev| (ev).push(.{ .kind = .sprite_failed, .entity = e, .target = e, .name = an.intern(an.diag.message()) });
         }
         a.bound = 0;
         return null;
@@ -507,17 +508,13 @@ pub fn previewBegin(w: *ecs.World, seconds: f64) void {
     while (q.next()) |ch| {
         for (ch.entities(), ch.slice(SpriteAnimator2D), ch.slice(Sprite2D)) |e, *a, *sp| {
             const c = bind(an, null, e, a) orelse continue;
-            var sim: *Preview.Sim = undefined;
-            var found = false;
-            for (p.sims.items) |*s| if (s.e.toBits() == e.toBits()) {
-                sim = s;
-                found = true;
-                break;
-            };
-            if (!found) {
+            const known: ?*Preview.Sim = for (p.sims.items) |*s| {
+                if (s.e.toBits() == e.toBits()) break s;
+            } else null;
+            const sim: *Preview.Sim = known orelse added: {
                 p.sims.append(gpa, .{ .e = e, .src = a.*, .state = a.* }) catch @panic("oom");
-                sim = &p.sims.items[p.sims.items.len - 1];
-            }
+                break :added &p.sims.items[p.sims.items.len - 1];
+            };
             if (!sameAnimator(&sim.src, a)) {
                 sim.src = a.*;
                 sim.state = a.*;

@@ -14,21 +14,21 @@
 //!
 //! Bytes in commands own their strings (`detach`) and name entities by scene id, so a command
 //! stays valid after the world was rebuilt: undo works across Play and Stop.
-const std = @import("std");
+const anim = @import("../anim/anim.zig");
+const console = @import("console.zig");
+const context_mod = @import("context.zig");
 const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
+const fields = @import("fields.zig");
+const fileio = @import("../fileio.zig");
+const host_mod = @import("host.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
-const fileio = @import("../fileio.zig");
-const fields = @import("fields.zig");
-const console = @import("console.zig");
-const host_mod = @import("host.zig");
-const context_mod = @import("context.zig");
-const sokol_time = @import("sokol").time;
-const transform = @import("../transform.zig");
-const sprite_anim = @import("../anim/sprite_anim.zig");
-const anim = @import("../anim/anim.zig");
 const profile = @import("../profile.zig");
+const scene = @import("../scene/scene.zig");
+const sokol_time = @import("sokol").time;
+const sprite_anim = @import("../anim/sprite_anim.zig");
+const std = @import("std");
+const transform = @import("../transform.zig");
 const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
 const skel2d = @import("../skel2d.zig");
@@ -37,6 +37,7 @@ const bonemap_store = if (profile.has3d) @import("bonemap_store.zig") else struc
         pub fn init(_: Allocator) Store {
             return .{};
         }
+        // zlinter-disable-next-line no_empty_block - the stub Store owns nothing
         pub fn deinit(_: *Store) void {}
     };
 };
@@ -214,7 +215,7 @@ pub const max_context_depth: u32 = 8;
 
 /// The scene a prefab tab starts from: one instance of the file, with the id `prefab_root_id`.
 fn prefabTabText(gpa: Allocator, path: []const u8) Allocator.Error![]u8 {
-    return std.fmt.allocPrint(gpa, ".{{\n    .version = 1,\n    .entities = .{{\n        .{{\n            .id = {d},\n            .prefab = \"{f}\",\n        }},\n    }},\n}}\n", .{ prefab_root_id, std.zig.fmtString(path) });
+    return gpa.print(".{{\n    .version = 1,\n    .entities = .{{\n        .{{\n            .id = {d},\n            .prefab = \"{f}\",\n        }},\n    }},\n}}\n", .{ prefab_root_id, std.zig.fmtString(path) });
 }
 
 fn keyIsPrefix(prefix: []const u32, key: []const u32) bool {
@@ -421,23 +422,23 @@ pub const Doc = struct {
     /// Records that the live bytes of component `entry` of entity `sid` changed from `before`. With
     /// `merge` the change joins the edit in progress when it is the same component; otherwise it
     /// starts a new one. Calls the game's `finalize`. The caller keeps `before`.
-    pub fn commit(d: *Doc, sid: u32, entry: usize, before: []const u8, merge: bool, label: []const u8) Error!void {
+    pub fn commit(d: *Doc, o: struct { sid: u32, entry: usize, before: []const u8, merge: bool, label: []const u8 }) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
-        const e = d.entity(sid) orelse return error.NoSuchEntity;
-        const now = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
-        const en = &d.reg.entries[entry];
+        const e = d.entity(o.sid) orelse return error.NoSuchEntity;
+        const now = d.world().componentBytes(e, d.reg.ids[o.entry]) orelse return error.LacksComponent;
+        const en = &d.reg.entries[o.entry];
         if (en.toFile) |f| f(now);
-        if (en.size > 0 and en.eql(before, now)) return;
-        const joins = merge and if (d.open) |c| c.data == .field and c.data.field.sid == sid and c.data.field.entry == entry else false;
+        if (en.size > 0 and en.eql(o.before, now)) return;
+        const joins = o.merge and if (d.open) |c| c.data == .field and c.data.field.sid == o.sid and c.data.field.entry == o.entry else false;
         if (!joins) try d.closeEdit();
-        const new = try d.snapshotBytes(entry, now);
+        const new = try d.snapshotBytes(o.entry, now);
         if (joins) {
             d.gpa.free(d.open.?.data.field.new);
             d.open.?.data.field.new = new;
         } else {
             errdefer d.gpa.free(new);
-            const old = try d.dupeBytes(entry, before);
-            d.open = .{ .label = try d.pool.allocator().dupe(u8, label), .data = .{ .field = .{ .sid = sid, .entry = @intCast(entry), .old = old, .new = new } } };
+            const old = try d.dupeBytes(o.entry, o.before);
+            d.open = .{ .label = try d.pool.allocator().dupe(u8, o.label), .data = .{ .field = .{ .sid = o.sid, .entry = @intCast(o.entry), .old = old, .new = new } } };
         }
         d.dirty = true;
         d.revision +%= 1;
@@ -510,12 +511,12 @@ pub const Doc = struct {
         if (!loc.field.hint.runtime) {
             if (en.fromFile) |f| f(live);
         }
-        try d.commit(sid, entry, before, false, "Edit");
+        try d.commit(.{ .sid = sid, .entry = entry, .before = before, .merge = false, .label = "Edit" });
         try d.closeEdit();
     }
 
     /// Reads `path` of component `comp` of entity `sid` as `T`.
-    pub fn getField(d: *Doc, comptime T: type, sid: u32, comp: []const u8, path: []const u8) Error!T {
+    pub fn getField(d: *Doc, T: type, sid: u32, comp: []const u8, path: []const u8) Error!T {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         const entry = d.entryIndex(comp) orelse return error.NoSuchComponent;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
@@ -559,7 +560,7 @@ pub const Doc = struct {
             const v = kv[1];
             @memcpy(live[loc.offset..][0..@sizeOf(@TypeOf(v))], std.mem.asBytes(&v));
         }
-        try d.commit(sid, entry, before, merge, label);
+        try d.commit(.{ .sid = sid, .entry = entry, .before = before, .merge = merge, .label = label });
     }
 
     /// Moves the entity's `Transform2D.pos` (a drag; `merge` joins the edit in progress).
@@ -572,14 +573,14 @@ pub const Doc = struct {
         const before = try d.takeBefore(e, entry);
         defer d.freeBytes(before);
         @memcpy(live[loc.offset..][0..8], std.mem.asBytes(&pos));
-        try d.commit(sid, entry, before, merge, "Move");
+        try d.commit(.{ .sid = sid, .entry = entry, .before = before, .merge = merge, .label = "Move" });
     }
 
     pub fn reloadTimed(d: *Doc, bytes: []const u8) void {
         const t0 = sokol_time.now();
         const refresh = d.files_changed;
         const prefabs = d.refs().prefabs;
-        if (refresh) prefabs.refresh() catch {};
+        if (refresh) prefabs.refresh() catch |err| console.err("cannot refresh the prefabs: {s}", .{@errorName(err)});
         d.host.reload(d.host.ctx, bytes);
         d.reloads +%= 1;
         d.revision +%= 1;
@@ -815,7 +816,7 @@ pub const Doc = struct {
             for (t.nodes) |n| {
                 for (n.sources) |sp| bad = bad or std.mem.eql(u8, sp, me);
             }
-        } else |_| {}
+        } else |err| console.err("{s}: cannot check it for a cycle: {s}", .{ path, @errorName(err) });
         if (bad) {
             console.err("{s} contains {s}, so {s} cannot hold an instance of it", .{ path, me, me });
             return error.NotSavable;
@@ -1008,7 +1009,7 @@ pub const Doc = struct {
         }
         for (pairs.items) |p| try d.copyComponents(p.old, p.new, pairs.items);
         if (w.get(scene.Name, old)) |nm| {
-            const text = try std.fmt.allocPrint(d.pool.allocator(), "{s} copy", .{nm.str});
+            const text = try d.pool.allocator().print("{s} copy", .{nm.str});
             if (w.get(scene.Name, new_root)) |nn| nn.str = text else w.add(new_root, scene.Name{ .str = text });
         }
         return new_sid;
@@ -1103,7 +1104,7 @@ pub const Doc = struct {
         const before = try d.takeBefore(e, i);
         defer d.freeBytes(before);
         @memcpy(live[loc.offset..][0..loc.field.size], pb[loc.offset..][0..loc.field.size]);
-        try d.commit(sid, i, before, false, "Revert to prefab");
+        try d.commit(.{ .sid = sid, .entry = i, .before = before, .merge = false, .label = "Revert to prefab" });
         try d.closeEdit();
     }
 
@@ -1251,7 +1252,7 @@ pub const Doc = struct {
                     @memcpy(try d.dataBytes(f.set.?, f.path), value);
                 }
                 try d.writeFiles(x.files, backwards);
-                d.reportFiles(if (backwards) "Undo " else "Redo ", c.label, if (backwards) "restored" else "wrote", x.files, &.{});
+                d.reportFiles(.{ .prefix = if (backwards) "Undo " else "Redo ", .label = c.label, .verb = if (backwards) "restored" else "wrote", .files = x.files, .skipped = &.{} });
                 try d.filesWritten(x, backwards);
             },
         }
@@ -1265,7 +1266,8 @@ pub const Doc = struct {
         for (files) |f| {
             var buf: [1024]u8 = undefined;
             const full = try d.filePath(&buf, f.set, f.path);
-            if (if (backwards) f.old_text else f.new_text) |text| {
+            const text_to_write = if (backwards) f.old_text else f.new_text;
+            if (text_to_write) |text| {
                 fileio.makeParentDirs(full);
                 if (!fileio.writeFile(full, text)) {
                     console.err("cannot write {s}", .{full});
@@ -1275,21 +1277,23 @@ pub const Doc = struct {
         }
     }
 
-    fn reportFiles(d: *Doc, prefix: []const u8, label: []const u8, verb: []const u8, files: []const FileChange, skipped: []const Skipped) void {
+    fn reportFiles(d: *Doc, o: struct { prefix: []const u8, label: []const u8, verb: []const u8, files: []const FileChange, skipped: []const Skipped }) void {
         var w = std.Io.Writer.fixed(&d.file_report);
-        w.print("{s}{s}:", .{ prefix, label }) catch {};
-        if (files.len > 0) w.print(" {s}", .{verb}) catch {};
-        for (files, 0..) |f, i| w.print("{s} {s}", .{ if (i == 0) "" else ",", f.path }) catch break;
-        for (skipped, 0..) |s, i| w.print("{s} skipped {s} ({s})", .{ if (i == 0 and files.len == 0) "" else ",", s.path, s.why }) catch break;
+        fill: {
+            w.print("{s}{s}:", .{ o.prefix, o.label }) catch break :fill;
+            if (o.files.len > 0) w.print(" {s}", .{o.verb}) catch break :fill;
+            for (o.files, 0..) |f, i| w.print("{s} {s}", .{ if (i == 0) "" else ",", f.path }) catch break :fill;
+            for (o.skipped, 0..) |s, i| w.print("{s} skipped {s} ({s})", .{ if (i == 0 and o.files.len == 0) "" else ",", s.path, s.why }) catch break :fill;
+        }
         d.file_report_len = w.buffered().len;
         console.info("{s}", .{d.fileReport()});
-        for (skipped) |s| console.warn("{s}: left {s} as it is: {s}", .{ label, s.path, s.why });
+        for (o.skipped) |s| console.warn("{s}: left {s} as it is: {s}", .{ o.label, s.path, s.why });
     }
 
     /// Puts files a step could not read into `fileReport` and the Console, for a step that wrote no
     /// file: "Rename joint: skipped scenes/a.scene (3:5: error: ...)". Call it after the step.
     pub fn reportSkipped(d: *Doc, label: []const u8, skipped: []const Skipped) void {
-        if (skipped.len > 0) d.reportFiles("", label, "", &.{}, skipped);
+        if (skipped.len > 0) d.reportFiles(.{ .prefix = "", .label = label, .verb = "", .files = &.{}, .skipped = skipped });
     }
 
     fn filesWritten(d: *Doc, x: FilesCmd, backwards: bool) Error!void {
@@ -1390,13 +1394,13 @@ pub const Doc = struct {
             } else f.new_text = try d.gpa.dupe(u8, e.text orelse return error.NoSuchData);
         }
         d.writeFiles(cmd.files, false) catch |err| {
-            d.writeFiles(cmd.files, true) catch {};
+            d.writeFiles(cmd.files, true) catch |undo_err| console.err("cannot restore the files: {s}", .{@errorName(undo_err)});
             return err;
         };
         try d.pushUndo(.{ .label = try pool.dupe(u8, label), .data = .{ .files = cmd } });
         pushed = true;
         d.revision +%= 1;
-        d.reportFiles("", label, "wrote", cmd.files, skipped);
+        d.reportFiles(.{ .prefix = "", .label = label, .verb = "wrote", .files = cmd.files, .skipped = skipped });
         try d.filesWritten(cmd, false);
     }
 
@@ -1526,7 +1530,7 @@ pub const Doc = struct {
     /// asset folder): what the asset picker lists.
     pub fn listDataFiles(d: *Doc, out: *std.ArrayList([]u8)) void {
         for (d.dataSets()) |ds| {
-            fileio.listFiles(d.gpa, d.dataRoot(ds), ds.ext, out) catch {};
+            fileio.listFiles(d.gpa, d.dataRoot(ds), ds.ext, out) catch |err| console.err("cannot list the {s} files: {s}", .{ ds.ext, @errorName(err) });
         }
     }
 
@@ -1565,25 +1569,25 @@ pub const Doc = struct {
 
     /// Records that the live value of data file `path` changed from `before` (the data twin of
     /// `commit`): undo, the dirty mark and the game's `data_changed`.
-    pub fn commitData(d: *Doc, set: usize, path: []const u8, before: []const u8, merge: bool, label: []const u8) Error!void {
+    pub fn commitData(d: *Doc, o: struct { set: usize, path: []const u8, before: []const u8, merge: bool, label: []const u8 }) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
-        const live = try d.dataBytes(set, path);
-        const ds = d.dataSets()[set];
-        if (ds.eqlFn(before, live)) return;
-        const joins = merge and if (d.open) |c| c.data == .data and c.data.data.set == set and std.mem.eql(u8, c.data.data.path, path) else false;
+        const live = try d.dataBytes(o.set, o.path);
+        const ds = d.dataSets()[o.set];
+        if (ds.eqlFn(o.before, live)) return;
+        const joins = o.merge and if (d.open) |c| c.data == .data and c.data.data.set == o.set and std.mem.eql(u8, c.data.data.path, o.path) else false;
         if (!joins) try d.closeEdit();
-        const new = try d.dupeData(set, live);
+        const new = try d.dupeData(o.set, live);
         if (joins) {
             d.gpa.free(d.open.?.data.data.new);
             d.open.?.data.data.new = new;
         } else {
             errdefer d.gpa.free(new);
-            const old = try d.dupeData(set, before);
+            const old = try d.dupeData(o.set, o.before);
             errdefer d.gpa.free(old);
             const pool = d.pool.allocator();
-            d.open = .{ .label = try pool.dupe(u8, label), .data = .{ .data = .{ .set = @intCast(set), .path = try pool.dupe(u8, path), .old = old, .new = new } } };
+            d.open = .{ .label = try pool.dupe(u8, o.label), .data = .{ .data = .{ .set = @intCast(o.set), .path = try pool.dupe(u8, o.path), .old = old, .new = new } } };
         }
-        d.touchData(set, path);
+        d.touchData(o.set, o.path);
     }
 
     /// A data file changed: mark it unsaved and ask the game whether the scene has to be rebuilt
@@ -1613,12 +1617,12 @@ pub const Doc = struct {
             if (@sizeOf(T) != loc.field.size) return error.WrongValueSize;
             @memcpy(live[loc.offset..][0..loc.field.size], std.mem.asBytes(&value));
         }
-        try d.commitData(set, path, before, false, "Edit style");
+        try d.commitData(.{ .set = set, .path = path, .before = before, .merge = false, .label = "Edit style" });
         try d.closeEdit();
     }
 
     /// Reads a field of a data file as `T`.
-    pub fn getDataField(d: *Doc, comptime T: type, path: []const u8, field: []const u8) Error!T {
+    pub fn getDataField(d: *Doc, T: type, path: []const u8, field: []const u8) Error!T {
         const set = d.dataSetFor(path) orelse return error.NoSuchData;
         const live = try d.dataBytes(set, path);
         const loc = fields.locate(&d.dataSets()[set].fields, field) orelse return error.NoSuchField;
@@ -1664,7 +1668,7 @@ pub const Doc = struct {
     /// source folder loses the folder, a relative path is that name already. `error.BadPath` for an
     /// absolute path outside the source folder.
     pub fn sourceName(d: *const Doc, path: []const u8) Error![]const u8 {
-        if (!std.fs.path.isAbsolute(path)) return path;
+        if (!std.Io.Dir.path.isAbsolute(path)) return path;
         return fileio.below(d.opts.source_dir, path) orelse error.BadPath;
     }
 
@@ -1759,7 +1763,7 @@ pub const Doc = struct {
         while (common < mine.len and common < root.len and std.mem.eql(u8, mine[mine.len - 1 - common], root[root.len - 1 - common])) common += 1;
         const own = mine[0 .. mine.len - common];
         if (own.len == 0 or nr.node.key.len != 1) return "node";
-        return std.fs.path.basename(own[own.len - 1]);
+        return std.Io.Dir.path.basename(own[own.len - 1]);
     }
 
     // ------------------------------------------------------------------ tabs
@@ -1877,7 +1881,7 @@ pub const Doc = struct {
             d.mem_file = false;
         }
         if (next.mem_file) |mb| {
-            d.overlay(next.path, mb) catch {};
+            d.overlay(next.path, mb) catch |err| console.err("cannot keep the unsaved text of {s}: {s}", .{ next.path, @errorName(err) });
             d.gpa.free(mb);
             next.mem_file = null;
             d.mem_file = true;
@@ -1909,7 +1913,7 @@ pub const Doc = struct {
             for (files.items) |f| d.gpa.free(f);
             files.deinit(d.gpa);
         }
-        fileio.listFiles(d.gpa, d.opts.source_dir, ".scene", &files) catch {};
+        fileio.listFiles(d.gpa, d.opts.source_dir, ".scene", &files) catch |err| console.err("cannot list the scenes: {s}", .{@errorName(err)});
         const main = d.tabPath(0);
         var order: std.ArrayList([]const u8) = .empty;
         order.append(a, main) catch return out;
@@ -1926,9 +1930,9 @@ pub const Doc = struct {
             var names: std.ArrayList([]const u8) = .empty;
             var rest: []const u8 = bytes;
             const key = ".prefab = \"";
-            while (std.mem.indexOf(u8, rest, key)) |at| {
+            while (std.mem.find(u8, rest, key)) |at| {
                 rest = rest[at + key.len ..];
-                const end = std.mem.indexOfScalar(u8, rest, '"') orelse break;
+                const end = std.mem.findScalar(u8, rest, '"') orelse break;
                 names.append(a, a.dupe(u8, rest[0..end]) catch return out) catch return out;
                 rest = rest[end..];
             }
@@ -1994,8 +1998,8 @@ pub const Doc = struct {
         const cands = d.contextCandidates(i);
         if (k >= cands.len) return "";
         const via = d.contextVia(i, k);
-        if (via.len == 0) return std.fmt.bufPrint(buf, "{s}", .{cands[k]}) catch cands[k];
-        return std.fmt.bufPrint(buf, "{s} (via {s})", .{ cands[k], via }) catch cands[k];
+        if (via.len == 0) return std.mem.print(buf, "{s}", .{cands[k]}) catch cands[k];
+        return std.mem.print(buf, "{s} (via {s})", .{ cands[k], via }) catch cands[k];
     }
 
     /// How many instances of the edited file the shown context holds (it draws the file at the first
@@ -2009,7 +2013,7 @@ pub const Doc = struct {
     pub fn contextNote(d: *const Doc, buf: []u8) []const u8 {
         const n = d.contextInstances();
         if (n < 2) return "";
-        return std.fmt.bufPrint(buf, "{d} instances, the first is shown", .{n}) catch "";
+        return std.mem.print(buf, "{d} instances, the first is shown", .{n}) catch "";
     }
 
     /// The scenes tab `i` can show as its context.
@@ -2382,7 +2386,7 @@ pub const Doc = struct {
         var n: u32 = 1;
         var buf: [96]u8 = undefined;
         const path = while (true) : (n += 1) {
-            const cand = if (n == 1) std.fmt.bufPrint(&buf, "scenes/new_scene.scene", .{}) catch unreachable else std.fmt.bufPrint(&buf, "scenes/new_scene_{d}.scene", .{n}) catch unreachable;
+            const cand = if (n == 1) std.mem.print(&buf, "scenes/new_scene.scene", .{}) catch @panic("print buffer too small") else std.mem.print(&buf, "scenes/new_scene_{d}.scene", .{n}) catch @panic("print buffer too small");
             var taken = false;
             for (d.tabs.items) |t| taken = taken or std.mem.eql(u8, t.path, cand);
             if (!taken and !d.fileExists(cand)) break cand;
@@ -2406,7 +2410,7 @@ pub const Doc = struct {
 
     fn checkScenePath(path: []const u8) Error!void {
         if (!std.mem.endsWith(u8, path, ".scene") or path.len <= ".scene".len) return error.BadPath;
-        if (path[0] == '/' or std.mem.indexOf(u8, path, "..") != null or std.mem.indexOfScalar(u8, path, '\\') != null) return error.BadPath;
+        if (path[0] == '/' or std.mem.find(u8, path, "..") != null or std.mem.findScalar(u8, path, '\\') != null) return error.BadPath;
     }
 
     fn writeSceneFile(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
@@ -2665,13 +2669,13 @@ pub const Doc = struct {
     pub fn labelOf(d: *Doc, buf: []u8, e: Entity) []const u8 {
         const w = d.world();
         const sid = d.sidOf(e) orelse 0;
-        if (w.get(scene.Name, e)) |n| return std.fmt.bufPrint(buf, "{s}  #{d}", .{ n.str, sid }) catch n.str;
+        if (w.get(scene.Name, e)) |n| return std.mem.print(buf, "{s}  #{d}", .{ n.str, sid }) catch n.str;
         if (w.get(scene.PrefabLink, e)) |l| {
-            const base = std.fs.path.basename(l.path);
-            const stem = if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| base[0..dot] else base;
-            return std.fmt.bufPrint(buf, "{s}  #{d}", .{ stem, sid }) catch stem;
+            const base = std.Io.Dir.path.basename(l.path);
+            const stem = if (std.mem.findScalarLast(u8, base, '.')) |dot| base[0..dot] else base;
+            return std.mem.print(buf, "{s}  #{d}", .{ stem, sid }) catch stem;
         }
-        return std.fmt.bufPrint(buf, "Entity  #{d}", .{sid}) catch "Entity";
+        return std.mem.print(buf, "Entity  #{d}", .{sid}) catch "Entity";
     }
 
     /// The `ChildOf.parent` of `e`, when the game registered `ChildOf` and `e` has it.

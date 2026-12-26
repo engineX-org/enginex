@@ -6,10 +6,10 @@
 //! The outlines are made wider by the margin of the bake (`mesh.sliver`), the width below which the mesh
 //! counts a passage as closed. Without it the yardstick would walk through a gap between two outlines
 //! that touch, which the mesh does not.
-const std = @import("std");
+const cdt = @import("cdt.zig");
 const geometry = @import("geometry.zig");
 const mesh_nav = @import("mesh.zig");
-const cdt = @import("cdt.zig");
+const std = @import("std");
 
 const P = cdt.P;
 const Obstacle = geometry.Obstacle;

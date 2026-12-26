@@ -23,3 +23,23 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           BASE_REF: ${{ github.base_ref }}
         run: lint/scripts/check-pr-message.sh "origin/$BASE_REF"
+  disables:
+    name: Lint disables
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: List the lint disables this pull request adds
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          table=$(lint/scripts/lint-disables-table.sh "origin/$BASE_REF" "$REPO" "$HEAD_SHA")
+          if [ -z "$table" ]; then
+            echo "This pull request adds no lint disables." >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' "### Lint disables this pull request adds" "" "$table" >> "$GITHUB_STEP_SUMMARY"
+          fi

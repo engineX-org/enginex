@@ -2,8 +2,8 @@
 //! not reload, a joint name a model lacks, a model that does not load. `report.add` records the line in the
 //! world's `Reports`. In a game the runner also prints it to stderr, or shows it in the editor console;
 //! a test world only records, and a test reads it with `report.last` or `report.at`.
-const std = @import("std");
 const ecs = @import("ecs/ecs.zig");
+const std = @import("std");
 
 pub const Reports = struct {
     pub const capacity = 32;
@@ -17,7 +17,7 @@ pub const Reports = struct {
 
     pub fn add(r: *Reports, comptime fmt: []const u8, args: anytype) void {
         const slot = r.total % capacity;
-        const text = std.fmt.bufPrint(&r.lines[slot], fmt, args) catch r.lines[slot][0..];
+        const text = std.mem.print(&r.lines[slot], fmt, args) catch r.lines[slot][0..];
         r.lens[slot] = @intCast(text.len);
         r.total += 1;
         if (r.echo) |f| f(text);

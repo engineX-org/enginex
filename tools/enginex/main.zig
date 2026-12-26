@@ -1,6 +1,6 @@
+const cli_options = @import("cli_options");
 // zlinter-disable no_debug_print - the init tool does not link the engine, so it has no log module
 const std = @import("std");
-const cli_options = @import("cli_options");
 
 const Dim = enum { @"2d", @"3d" };
 
@@ -112,32 +112,32 @@ pub fn main(init: std.process.Init) !void {
             if (try it.next(io)) |entry| {
                 return fail("{s} is not empty (it has {s}); pass --force to write into it anyway\n", .{ dir_arg, entry.name });
             }
-        } else |_| {}
+        } else |err| if (err != error.FileNotFound) return fail("cannot read {s}: {s}\n", .{ dir_arg, @errorName(err) });
     }
     try cwd.createDirPath(io, dir_arg);
 
     const abs_dir = try cwd.realPathFileAlloc(io, dir_arg, arena);
-    const base = std.fs.path.basename(abs_dir);
+    const base = std.Io.Dir.path.basename(abs_dir);
     const ident = try identOf(arena, base);
 
     const archive = try archiveOf(arena, io, release_base orelse default_release_base);
     var engine_dep: []const u8 = "        // `enginex init` adds engineX here with `zig fetch --save=enginex`.";
-    var engine_note: []const u8 = try std.fmt.allocPrint(arena, "`build.zig.zon` pins engineX {s}: its release archive and the hash of that archive.\nTo upgrade, read `CHANGELOG.md` of engineX for the versions in between, then run this in the folder of the game:\n\n```sh\nzig fetch --save=enginex <archive of the new version>\n```\n\nTo work on a local copy of engineX instead, generate the game with\n`enginex init --engine-path <dir>`, which writes a path dependency on it.", .{version});
+    var engine_note: []const u8 = try arena.print("`build.zig.zon` pins engineX {s}: its release archive and the hash of that archive.\nTo upgrade, read `CHANGELOG.md` of engineX for the versions in between, then run this in the folder of the game:\n\n```sh\nzig fetch --save=enginex <archive of the new version>\n```\n\nTo work on a local copy of engineX instead, generate the game with\n`enginex init --engine-path <dir>`, which writes a path dependency on it.", .{version});
     if (engine_path) |p| {
         const abs_engine = cwd.realPathFileAlloc(io, p, arena) catch return fail("cannot find the engineX folder {s}\n", .{p});
         // A path dependency is relative to the folder of the game.
-        const rel_engine = try std.fs.path.relativeAlloc(arena, "/", null, abs_dir, abs_engine);
-        engine_dep = try std.fmt.allocPrint(arena, "        .enginex = .{{ .path = \"{s}\" }},", .{rel_engine});
-        engine_note = try std.fmt.allocPrint(arena, "`build.zig.zon` depends on the local copy of engineX at `{s}`.\nTo use the published package instead, replace that entry by running\nthe release archive: `zig fetch --save=enginex <archive>`.", .{rel_engine});
+        const rel_engine = try std.Io.Dir.path.relativeAlloc(arena, "/", null, abs_dir, abs_engine);
+        engine_dep = try arena.print("        .enginex = .{{ .path = \"{s}\" }},", .{rel_engine});
+        engine_note = try arena.print("`build.zig.zon` depends on the local copy of engineX at `{s}`.\nTo use the published package instead, replace that entry by running\nthe release archive: `zig fetch --save=enginex <archive>`.", .{rel_engine});
     }
 
     var id_bytes: [4]u8 = undefined;
     std.Io.random(io, &id_bytes);
     var id = std.mem.readInt(u32, &id_bytes, .little);
     if (id == 0 or id == 0xffff_ffff) id = 0x1234_5678;
-    const fingerprint = try std.fmt.allocPrint(arena, "0x{x}", .{(@as(u64, std.hash.Crc32.hash(ident)) << 32) | id});
+    const fingerprint = try arena.print("0x{x}", .{(@as(u64, std.hash.Crc32.hash(ident)) << 32) | id});
 
-    const graph = try std.fmt.allocPrint(arena, "{s}.zon", .{ident});
+    const graph = try arena.print("{s}.zon", .{ident});
 
     const Fill = struct { key: []const u8, value: []const u8 };
     const fills = [_]Fill{
@@ -161,8 +161,8 @@ pub fn main(init: std.process.Init) !void {
             }
             var rel: []const u8 = f.path;
             for (fills) |fill| rel = try std.mem.replaceOwned(u8, arena, rel, fill.key, fill.value);
-            const path = try std.fs.path.join(arena, &.{ dir_arg, rel });
-            if (std.fs.path.dirname(path)) |parent| try cwd.createDirPath(io, parent);
+            const path = try std.Io.Dir.path.join(arena, &.{ dir_arg, rel });
+            if (std.Io.Dir.path.dirname(path)) |parent| try cwd.createDirPath(io, parent);
             try cwd.writeFile(io, .{ .sub_path = path, .data = text });
         }
     }
@@ -176,7 +176,7 @@ pub fn main(init: std.process.Init) !void {
         if (!(fetched.term == .exited and fetched.term.exited == 0)) return fetchFailed(dir_arg, archive, std.mem.trim(u8, fetched.stderr, " \n"));
     }
 
-    const out = try std.fmt.allocPrint(arena,
+    const out = try arena.print(
         \\Wrote a {s} game to {s}.
         \\{s}
         \\Next:
@@ -207,12 +207,12 @@ fn fetchFailed(dir: []const u8, archive: []const u8, why: []const u8) error{Usag
 }
 
 fn archiveOf(arena: std.mem.Allocator, io: std.Io, base: []const u8) ![]const u8 {
-    const file = try std.fmt.allocPrint(arena, "v{s}.tar.gz", .{version});
+    const file = try arena.print("v{s}.tar.gz", .{version});
     if (std.mem.startsWith(u8, base, "http://") or std.mem.startsWith(u8, base, "https://")) {
-        return std.fmt.allocPrint(arena, "{s}/{s}", .{ std.mem.trimEnd(u8, base, "/"), file });
+        return arena.print("{s}/{s}", .{ std.mem.trimEnd(u8, base, "/"), file });
     }
     const abs = std.Io.Dir.cwd().realPathFileAlloc(io, base, arena) catch return fail("cannot find the release folder {s}\n", .{base});
-    return std.fs.path.join(arena, &.{ abs, file });
+    return std.Io.Dir.path.join(arena, &.{ abs, file });
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) error{Usage} {

@@ -1,7 +1,7 @@
 //! `hero3d --editor-ids`: draws the Inspector of every component this example registers, headless, and
 //! fails when two widgets share a Dear ImGui ID (see `enginex.editor.id_check`). Passes without the editor.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const game = @import("game.zig");
 

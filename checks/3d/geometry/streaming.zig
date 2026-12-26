@@ -18,8 +18,8 @@
 //!   in at the far plane and where the textures of the near ones grow, are compared with the shots of the
 //!   reference run, in blocks of 16 x 16 pixels: no block differs from the reference by more than a bound, and no
 //!   block steps from one frame to the next by more than the reference steps plus a bound.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -302,7 +302,7 @@ pub const Check = struct {
             if (render3d.assets.find(path)) |h| total += render3d.assets.get(h).bytes;
         }
         var buf: [256]u8 = undefined;
-        const txt = std.fmt.bufPrintSentinel(&buf, "world_bytes={d}\nframe_max={d:.3}\nframe_p99={d:.3}\n", .{ total, self.frame_max, self.p99() }, 0) catch return;
+        const txt = std.mem.printSentinel(&buf, "world_bytes={d}\nframe_max={d:.3}\nframe_p99={d:.3}\n", .{ total, self.frame_max, self.p99() }, 0) catch return;
         e.fileio.makeParentDirs(ref_txt);
         _ = e.fileio.writeFile(ref_txt, txt);
         log.debug("checks3d: streaming ref: the world holds {d:.1} MB, frames of the walk: mean {d:.2} ms, longest {d:.2} ms ({d} frames)\n", .{ @as(f64, @floatFromInt(total)) / 1048576.0, self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1))), self.frame_max, self.frame_n });

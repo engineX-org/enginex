@@ -19,15 +19,15 @@ pub fn beginFrame() void {
 }
 
 /// The panel the gizmo draws into, with the draw list of the current window.
-pub fn setViewport(drawlist: ?*anyopaque, x: f32, y: f32, w: f32, h: f32, orthographic: bool) void {
-    gz_set_viewport(drawlist, x, y, w, h, @intFromBool(orthographic));
+pub fn setViewport(o: struct { drawlist: ?*anyopaque, x: f32, y: f32, w: f32, h: f32, orthographic: bool }) void {
+    gz_set_viewport(o.drawlist, o.x, o.y, o.w, o.h, @intFromBool(o.orthographic));
 }
 
 /// Draws the handles of `op` on `matrix` and lets the pointer drag them. Returns true when
 /// `matrix` changed this frame. `snap` is the step (units, degrees or scale factor) or null.
-pub fn manipulate(view: m3.Mat4, proj: m3.Mat4, op: Op, space: Space, matrix: *m3.Mat4, snap: ?f32) bool {
-    const s = [3]f32{ snap orelse 0, snap orelse 0, snap orelse 0 };
-    return gz_manipulate(&view.m, &proj.m, @backingInt(op), @backingInt(space), &matrix.m, if (snap != null) &s else null) != 0;
+pub fn manipulate(o: struct { view: m3.Mat4, proj: m3.Mat4, op: Op, space: Space, matrix: *m3.Mat4, snap: ?f32 }) bool {
+    const s = [3]f32{ o.snap orelse 0, o.snap orelse 0, o.snap orelse 0 };
+    return gz_manipulate(&o.view.m, &o.proj.m, @backingInt(o.op), @backingInt(o.space), &o.matrix.m, if (o.snap != null) &s else null) != 0;
 }
 
 pub fn isOver() bool {
@@ -40,8 +40,8 @@ pub fn isUsing() bool {
 }
 
 /// The view cube. Changes `view` when the user clicks or drags it.
-pub fn viewCube(view: *m3.Mat4, length: f32, x: f32, y: f32, w: f32, h: f32, background: u32) void {
-    gz_view_cube(&view.m, length, x, y, w, h, background);
+pub fn viewCube(o: struct { view: *m3.Mat4, length: f32, x: f32, y: f32, w: f32, h: f32, background: u32 }) void {
+    gz_view_cube(&o.view.m, o.length, o.x, o.y, o.w, o.h, o.background);
 }
 
 pub fn viewCubeHovered() bool {

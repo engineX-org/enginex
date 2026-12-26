@@ -1,8 +1,8 @@
 //! Components of the 3D physics layer. Units are meters, kilograms and seconds, y is up, angles are
 //! radians. They mirror the 2D ones (`physics2d/components.zig`).
-const std = @import("std");
 const cfg = @import("../ecs/config.zig");
 const pose = @import("pose.zig");
+const std = @import("std");
 const world = @import("world.zig");
 
 pub const Vec3 = pose.Vec3;
@@ -169,7 +169,7 @@ pub const Shape = union(enum) {
 /// A trigger (`is_trigger`) detects overlaps and never blocks; it is a kinematic sensor in Jolt, so
 /// it also sees bodies that sleep. A character is built from its shape as one capsule, sphere,
 /// cylinder or box (convex hulls and meshes are not allowed).
-pub fn Collider3D(comptime Layer: type) type {
+pub fn Collider3D(Layer: type) type {
     return struct {
         pub const LayerType = Layer;
         pub const scene_name = "Collider3D";

@@ -1,12 +1,12 @@
 //! Open files of the editor: the tab bar over the Scene view asks for changes, these functions make
 //! them. Each tab keeps its camera; a file opened for the first time is framed.
-const std = @import("std");
-const state = @import("state.zig");
-const viewport = @import("viewport.zig");
-const focus = @import("focus.zig");
 const doc_mod = @import("doc.zig");
-const scene3 = @import("scene3.zig");
+const focus = @import("focus.zig");
 const profile = @import("../profile.zig");
+const scene3 = @import("scene3.zig");
+const state = @import("state.zig");
+const std = @import("std");
+const viewport = @import("viewport.zig");
 
 const Editor = state.Editor;
 
@@ -23,7 +23,7 @@ fn afterChange(ed: *Editor, from: usize) void {
     rememberCamera(ed, from);
     const to = ed.doc.active_tab;
     // The new tab's entities are not listed yet: ask the document what kind of view it needs.
-    ed.doc.list(&ed.items) catch {};
+    ed.report("list", ed.doc.list(&ed.items));
     ed.is3d = profile.has3d and scene3.is3d(ed);
     ed.cam3_move.cancel();
     ed.cam3_placed = false;

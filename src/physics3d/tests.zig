@@ -1,12 +1,12 @@
 //! Tests of the 3D physics layer, through the public API only: components in, `world.update`,
 //! components, events and queries out. Names start with "physics3d:" so `zig build test-physics3d`
 //! can run just these.
-const std = @import("std");
-const log = @import("../log.zig");
-const stm = @import("sokol").time;
 const ecs = @import("../ecs/ecs.zig");
-const scene = @import("../scene/scene.zig");
+const log = @import("../log.zig");
 const p3 = @import("physics3d.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const stm = @import("sokol").time;
 
 const World = ecs.World;
 const Entity = ecs.Entity;
@@ -28,7 +28,7 @@ const dt: f32 = 1.0 / 60.0;
 const gravity: f32 = 9.81;
 
 /// `std.testing.expect` that says which line failed.
-fn ex(src: std.builtin.SourceLocation, ok: bool) !void {
+fn ex(src: std.lang.SourceLocation, ok: bool) !void {
     if (!ok) {
         log.err("expectation failed at line {d}\n", .{src.line});
         return error.TestUnexpectedResult;
@@ -64,26 +64,26 @@ fn phys(w: *World) *p3.Physics3D {
     return w.resource(p3.Physics3D).?;
 }
 
-fn spawnStatic(w: *World, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, layer: Layer) Entity {
-    return w.spawn(.{
-        Transform3D{ .pos = .{ .x = x, .y = y, .z = z } },
+fn spawnStatic(o: struct { w: *World, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, layer: Layer }) Entity {
+    return o.w.spawn(.{
+        Transform3D{ .pos = .{ .x = o.x, .y = o.y, .z = o.z } },
         Body3D{ .kind = .static },
-        Collider{ .shape = .{ .box = .{ .x = hx, .y = hy, .z = hz } }, .layer = layer },
+        Collider{ .shape = .{ .box = .{ .x = o.hx, .y = o.hy, .z = o.hz } }, .layer = o.layer },
     });
 }
 
-fn spawnBox(w: *World, x: f32, y: f32, z: f32, half: f32, layer: Layer) Entity {
-    return w.spawn(.{
-        Transform3D{ .pos = .{ .x = x, .y = y, .z = z } },
+fn spawnBox(o: struct { w: *World, x: f32, y: f32, z: f32, half: f32, layer: Layer }) Entity {
+    return o.w.spawn(.{
+        Transform3D{ .pos = .{ .x = o.x, .y = o.y, .z = o.z } },
         PrevTransform3D{},
         Body3D{},
-        Collider{ .shape = .{ .box = .{ .x = half, .y = half, .z = half } }, .layer = layer },
+        Collider{ .shape = .{ .box = .{ .x = o.half, .y = o.half, .z = o.half } }, .layer = o.layer },
     });
 }
 
 /// A flat floor with its top at y = 0.
 fn spawnFloor(w: *World) Entity {
-    return spawnStatic(w, 0, -0.5, 0, 60, 0.5, 60, .world);
+    return spawnStatic(.{ .w = w, .x = 0, .y = -0.5, .z = 0, .hx = 60, .hy = 0.5, .hz = 60, .layer = .world });
 }
 
 /// A slab whose top surface rises from (x0, 0) at `deg` degrees towards +x, `len` long.
@@ -135,7 +135,7 @@ test "physics3d: a dynamic box falls onto a static floor and rests on it" {
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    const box = spawnBox(&w, 0, 3, 0, 0.5, .crate);
+    const box = spawnBox(.{ .w = &w, .x = 0, .y = 3, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 240);
     const p = pos(&w, box);
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), p.y, 0.05);
@@ -151,7 +151,7 @@ test "physics3d: a stack of boxes stays standing" {
     defer w.deinit();
     _ = spawnFloor(&w);
     var tops: [5]Entity = undefined;
-    for (&tops, 0..) |*t, i| t.* = spawnBox(&w, 0, 0.5 + @as(f32, @floatFromInt(i)) * 1.02, 0, 0.5, .crate);
+    for (&tops, 0..) |*t, i| t.* = spawnBox(.{ .w = &w, .x = 0, .y = 0.5 + @as(f32, @floatFromInt(i)) * 1.02, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 300);
     for (tops, 0..) |t, i| {
         const p = pos(&w, t);
@@ -165,8 +165,8 @@ test "physics3d: layers decide which bodies touch" {
     defer w.deinit();
     _ = spawnFloor(&w);
     // `ghost` collides with nothing: it falls through the floor. `crate` stops on it.
-    const ghost = spawnBox(&w, -3, 3, 0, 0.5, .ghost);
-    const crate = spawnBox(&w, 3, 3, 0, 0.5, .crate);
+    const ghost = spawnBox(.{ .w = &w, .x = -3, .y = 3, .z = 0, .half = 0.5, .layer = .ghost });
+    const crate = spawnBox(.{ .w = &w, .x = 3, .y = 3, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 240);
     try ex(@src(), pos(&w, ghost).y < -5);
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), pos(&w, crate).y, 0.05);
@@ -181,7 +181,7 @@ test "physics3d: a kinematic body carries a crate and pushes it" {
         Body3D{ .kind = .kinematic, .velocity = .{ .x = 2 } },
         Collider{ .shape = .{ .box = .{ .x = 2, .y = 0.25, .z = 2 } }, .layer = .world },
     });
-    const crate = spawnBox(&w, 0, 1.0, 0, 0.5, .crate);
+    const crate = spawnBox(.{ .w = &w, .x = 0, .y = 1.0, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 120);
     try std.testing.expectApproxEqAbs(@as(f32, 4), pos(&w, plat).x, 0.01);
     // Friction drags the crate along with the platform.
@@ -192,7 +192,7 @@ test "physics3d: a kinematic body carries a crate and pushes it" {
 test "physics3d: setting Body3D.velocity on a dynamic body launches it" {
     var w = try newWorld(0);
     defer w.deinit();
-    const box = spawnBox(&w, 0, 10, 0, 0.5, .crate);
+    const box = spawnBox(.{ .w = &w, .x = 0, .y = 10, .z = 0, .half = 0.5, .layer = .crate });
     w.get(Body3D, box).?.velocity = .{ .x = 6 };
     tick(&w, 60);
     try std.testing.expectApproxEqAbs(@as(f32, 6), pos(&w, box).x, 0.2);
@@ -236,8 +236,8 @@ test "physics3d: removing the body component or the entity removes the Jolt body
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    const a = spawnBox(&w, 0, 1, 0, 0.5, .crate);
-    const b = spawnBox(&w, 3, 1, 0, 0.5, .crate);
+    const a = spawnBox(.{ .w = &w, .x = 0, .y = 1, .z = 0, .half = 0.5, .layer = .crate });
+    const b = spawnBox(.{ .w = &w, .x = 3, .y = 1, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 2);
     try std.testing.expectEqual(@as(usize, 3), phys(&w).bodyCount());
     w.destroy(a);
@@ -251,7 +251,7 @@ test "physics3d: teleport moves a body without sweeping and without interpolatin
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    const box = spawnBox(&w, 0, 0.5, 0, 0.5, .crate);
+    const box = spawnBox(.{ .w = &w, .x = 0, .y = 0.5, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 5);
     p3.teleport(&w, box, .{ .x = 20, .y = 4, .z = -7 }, null);
     try ex(@src(), w.get(PrevTransform3D, box).?.pos.x == 20);
@@ -273,7 +273,7 @@ test "physics3d: teleport moves a body without sweeping and without interpolatin
 test "physics3d: interpolation poses lie between the last two ticks" {
     var w = try newWorld(0);
     defer w.deinit();
-    const box = spawnBox(&w, 0, 20, 0, 0.5, .crate);
+    const box = spawnBox(.{ .w = &w, .x = 0, .y = 20, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 30);
     const prev = w.get(PrevTransform3D, box).?.*;
     const cur = w.get(Transform3D, box).?.*;
@@ -383,7 +383,7 @@ test "physics3d: a character walks into a wall and slides along it" {
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    _ = spawnStatic(&w, 5, 1.5, 0, 0.5, 1.5, 10, .world); // wall, face at x = 4.5
+    _ = spawnStatic(.{ .w = &w, .x = 5, .y = 1.5, .z = 0, .hx = 0.5, .hy = 1.5, .hz = 10, .layer = .world }); // wall, face at x = 4.5
     const hero = spawnHero(&w, 0, 0, 0);
     walk(&w, hero, 3, 1, 150);
     const s = state(&w, hero);
@@ -422,9 +422,9 @@ test "physics3d: a character steps up stairs" {
     for (0..6) |i| {
         const f: f32 = @floatFromInt(i);
         const h = (f + 1) * 0.2;
-        _ = spawnStatic(&w, 3.25 + f * 0.5, h / 2, 0, 0.25, h / 2, 3, .world);
+        _ = spawnStatic(.{ .w = &w, .x = 3.25 + f * 0.5, .y = h / 2, .z = 0, .hx = 0.25, .hy = h / 2, .hz = 3, .layer = .world });
     }
-    _ = spawnStatic(&w, 8, 0.6, 0, 2, 0.6, 3, .world); // the landing at the top, x 6 to 10
+    _ = spawnStatic(.{ .w = &w, .x = 8, .y = 0.6, .z = 0, .hx = 2, .hy = 0.6, .hz = 3, .layer = .world }); // the landing at the top, x 6 to 10
     const hero = spawnHero(&w, 0, 0, 0);
     walk(&w, hero, 2.5, 0, 180);
     try std.testing.expectApproxEqAbs(@as(f32, 1.2), pos(&w, hero).y, 0.05);
@@ -438,7 +438,7 @@ test "physics3d: a step that is too high blocks the character" {
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    _ = spawnStatic(&w, 5, 0.6, 0, 0.5, 0.6, 5, .world); // a 1.2 m wall of a step
+    _ = spawnStatic(.{ .w = &w, .x = 5, .y = 0.6, .z = 0, .hx = 0.5, .hy = 0.6, .hz = 5, .layer = .world }); // a 1.2 m wall of a step
     const hero = spawnHero(&w, 0, 0, 0);
     walk(&w, hero, 3, 0, 150);
     try ex(@src(), pos(&w, hero).x < 4.3);
@@ -450,7 +450,7 @@ test "physics3d: a character bumps a ceiling" {
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    _ = spawnStatic(&w, 0, 2.5, 0, 5, 0.5, 5, .world); // underside at y = 2
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 2.5, .z = 0, .hx = 5, .hy = 0.5, .hz = 5, .layer = .world }); // underside at y = 2
     const hero = spawnHero(&w, 0, 0, 0);
     walk(&w, hero, 0, 0, 10);
     w.get(Body3D, hero).?.velocity.y = 8;
@@ -537,7 +537,7 @@ test "physics3d: a falling crate enters and leaves a trigger zone" {
     defer w.deinit();
     _ = spawnFloor(&w);
     const zone = spawnZone(&w, 0, 2, 2, 0.5); // y from 1.5 to 2.5
-    const crate = spawnBox(&w, 0, 5, 0, 0.25, .crate);
+    const crate = spawnBox(.{ .w = &w, .x = 0, .y = 5, .z = 0, .half = 0.25, .layer = .crate });
     tick(&w, 240);
     const r = w.get(Rec, zone).?;
     try std.testing.expectEqual(@as(u32, 1), r.trigger_enter);
@@ -573,7 +573,7 @@ test "physics3d: a sleeping crate inside a trigger stays inside" {
     defer w.deinit();
     _ = spawnFloor(&w);
     const zone = spawnZone(&w, 0, 1, 3, 1);
-    _ = spawnBox(&w, 0, 0.3, 0, 0.25, .crate);
+    _ = spawnBox(.{ .w = &w, .x = 0, .y = 0.3, .z = 0, .half = 0.25, .layer = .crate });
     tick(&w, 400);
     try std.testing.expectEqual(@as(usize, 0), phys(&w).awakeBodyCount() -| 1);
     try std.testing.expectEqual(@as(u32, 1), w.get(Rec, zone).?.trigger_enter);
@@ -589,7 +589,7 @@ test "physics3d: collision enter and exit come once per pair" {
         Collider{ .shape = .{ .box = .{ .x = 30, .y = 0.5, .z = 30 } }, .layer = .world },
         Rec{},
     });
-    const crate = spawnBox(&w, 0, 2, 0, 0.5, .crate);
+    const crate = spawnBox(.{ .w = &w, .x = 0, .y = 2, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 120);
     try std.testing.expectEqual(@as(u32, 1), w.get(Rec, floor).?.collision_enter);
     try ex(@src(), w.get(Rec, floor).?.last_other.eql(crate));
@@ -619,7 +619,7 @@ test "physics3d: raycast hits the closest collider among the layers asked for" {
     var w = try newWorld(0);
     defer w.deinit();
     const floor = spawnFloor(&w);
-    const crate = spawnBox(&w, 0, 0.5, 0, 0.5, .crate);
+    const crate = spawnBox(.{ .w = &w, .x = 0, .y = 0.5, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 2);
     const all = L.mask(&.{ .world, .crate });
     const hit = p3.raycast(&w, .{ .y = 5 }, .{ .y = -5 }, all, .{}).?;
@@ -657,28 +657,28 @@ test "physics3d: shapeCast sweeps a shape and reports the first hit" {
     defer w.deinit();
     const floor = spawnFloor(&w);
     tick(&w, 1);
-    const hit = p3.shapeCast(&w, .{ .sphere = 0.5 }, .{ .y = 5 }, .identity, .{ .y = -10 }, L.mask(&.{.world}), .{}).?;
+    const hit = p3.shapeCast(.{ .w = &w, .shape = .{ .sphere = 0.5 }, .pos = .{ .y = 5 }, .rot = .identity, .motion = .{ .y = -10 }, .mask = L.mask(&.{.world}) }).?;
     try ex(@src(), hit.entity.eql(floor));
     try std.testing.expectApproxEqAbs(@as(f32, 0.45), hit.fraction, 0.005);
     try std.testing.expectApproxEqAbs(@as(f32, 1), hit.normal.y, 0.01);
     // A box that is too wide for the gap misses nothing: sweeping sideways finds the wall.
-    _ = spawnStatic(&w, 6, 2, 0, 0.5, 2, 5, .world);
+    _ = spawnStatic(.{ .w = &w, .x = 6, .y = 2, .z = 0, .hx = 0.5, .hy = 2, .hz = 5, .layer = .world });
     tick(&w, 1);
-    const side = p3.shapeCast(&w, .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .{ .x = 0, .y = 1 }, .identity, .{ .x = 10 }, L.mask(&.{.world}), .{}).?;
+    const side = p3.shapeCast(.{ .w = &w, .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .pos = .{ .x = 0, .y = 1 }, .rot = .identity, .motion = .{ .x = 10 }, .mask = L.mask(&.{.world}) }).?;
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), side.fraction, 0.01);
-    try ex(@src(), p3.shapeCast(&w, .{ .sphere = 0.2 }, .{ .y = 5, .x = 20 }, .identity, .{ .y = -2 }, L.mask(&.{.world}), .{}) == null);
+    try ex(@src(), p3.shapeCast(.{ .w = &w, .shape = .{ .sphere = 0.2 }, .pos = .{ .y = 5, .x = 20 }, .rot = .identity, .motion = .{ .y = -2 }, .mask = L.mask(&.{.world}) }) == null);
 }
 
 test "physics3d: overlap lists the entities inside a shape in a fixed order" {
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    const a = spawnBox(&w, 0, 0.5, 0, 0.5, .crate);
-    const b = spawnBox(&w, 1.5, 0.5, 0, 0.5, .crate);
-    _ = spawnBox(&w, 9, 0.5, 0, 0.5, .crate);
+    const a = spawnBox(.{ .w = &w, .x = 0, .y = 0.5, .z = 0, .half = 0.5, .layer = .crate });
+    const b = spawnBox(.{ .w = &w, .x = 1.5, .y = 0.5, .z = 0, .half = 0.5, .layer = .crate });
+    _ = spawnBox(.{ .w = &w, .x = 9, .y = 0.5, .z = 0, .half = 0.5, .layer = .crate });
     tick(&w, 2);
     var out: [8]Entity = undefined;
-    const n = p3.overlap(&w, .{ .sphere = 2 }, .{ .x = 0.5, .y = 0.5 }, .identity, L.mask(&.{.crate}), .{}, &out);
+    const n = p3.overlap(.{ .w = &w, .shape = .{ .sphere = 2 }, .pos = .{ .x = 0.5, .y = 0.5 }, .rot = .identity, .mask = L.mask(&.{.crate}), .out = &out });
     try std.testing.expectEqual(@as(usize, 2), n);
     try ex(@src(), out[0].eql(a) and out[1].eql(b));
 }
@@ -686,7 +686,7 @@ test "physics3d: overlap lists the entities inside a shape in a fixed order" {
 test "physics3d: cameraProbe stops a camera in front of a wall" {
     var w = try newWorld(0);
     defer w.deinit();
-    _ = spawnStatic(&w, 0, 2, -3, 5, 2, 0.5, .world); // wall, face at z = -2.5
+    _ = spawnStatic(.{ .w = &w, .x = 0, .y = 2, .z = -3, .hx = 5, .hy = 2, .hz = 0.5, .layer = .world }); // wall, face at z = -2.5
     tick(&w, 1);
     // From the pivot at the origin, backwards (+z is behind the wall's far side; -z is the wall).
     const d = p3.cameraProbe(&w, .{ .y = 2 }, .{ .y = 2, .z = -6 }, 0.25);
@@ -698,8 +698,8 @@ test "physics3d: cameraProbe stops a camera in front of a wall" {
 
 // ---------------------------------------------------------------------------------- hierarchy
 
-const tr = @import("../transform.zig");
 const camera3d = @import("../camera3d.zig");
+const tr = @import("../transform.zig");
 
 fn global(w: *World, e: Entity) tr.GlobalTransform3D {
     return w.get(tr.GlobalTransform3D, e).?.*;
@@ -723,9 +723,9 @@ test "physics3d: a static body under a moving kinematic parent moves with it" {
     // The kinematic parent moved 2 m; so did the child's world place, and Jolt's body with it.
     try std.testing.expectApproxEqAbs(@as(f32, 2), global(&w, wall).pos.x, 0.05);
     var out: [4]Entity = undefined;
-    const at_new = p3.overlap(&w, .{ .sphere = 0.1 }, global(&w, wall).pos, .identity, L.mask(&.{.world}), .{}, &out);
+    const at_new = p3.overlap(.{ .w = &w, .shape = .{ .sphere = 0.1 }, .pos = global(&w, wall).pos, .rot = .identity, .mask = L.mask(&.{.world}), .out = &out });
     try ex(@src(), at_new == 1 and out[0].eql(wall));
-    const at_old = p3.overlap(&w, .{ .sphere = 0.1 }, .{ .x = 0, .y = 6, .z = 0 }, .identity, L.mask(&.{.world}), .{}, &out);
+    const at_old = p3.overlap(.{ .w = &w, .shape = .{ .sphere = 0.1 }, .pos = .{ .x = 0, .y = 6, .z = 0 }, .rot = .identity, .mask = L.mask(&.{.world}), .out = &out });
     try std.testing.expectEqual(@as(usize, 0), at_old);
     // The local transform is the game's: it never changed.
     try std.testing.expectApproxEqAbs(@as(f32, 0), pos(&w, wall).x, 1e-6);
@@ -773,7 +773,7 @@ test "physics3d: a simulated body under another simulated body becomes a root" {
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    const parent = spawnBox(&w, 0, 0.5, 0, 0.5, .crate);
+    const parent = spawnBox(.{ .w = &w, .x = 0, .y = 0.5, .z = 0, .half = 0.5, .layer = .crate });
     const kid = w.spawn(.{
         Transform3D{ .pos = .{ .x = 3, .y = 0, .z = 0 } },
         tr.ChildOf{ .parent = parent },
@@ -800,7 +800,7 @@ test "physics3d: an orbit camera pulls in behind a wall and eases back out when 
         camera3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = .{ .y = 1.5 }, .damping = .none, .recover_speed = 6 },
     });
     // The camera sits behind the hero (+z for yaw 0). A wall 3 m behind it.
-    const wall = spawnStatic(&w, 0, 2, 3.5, 5, 2, 0.5, .world);
+    const wall = spawnStatic(.{ .w = &w, .x = 0, .y = 2, .z = 3.5, .hx = 5, .hy = 2, .hz = 0.5, .layer = .world });
     w.update(dt);
     camera3d.snap(&w);
     const open = camera3d.current(&w).pos.sub(.{ .y = 1.5 }).length();
@@ -831,7 +831,7 @@ fn trace(threads: u32) !u64 {
     var boxes: [60]Entity = undefined;
     for (&boxes, 0..) |*b, i| {
         const f: f32 = @floatFromInt(i);
-        b.* = spawnBox(&w, @mod(f, 5) * 1.1 - 2, 0.5 + @floor(f / 5) * 1.05, @mod(f * 7, 3) * 0.2 + r.float(f32) * 0.05, 0.5, .crate);
+        b.* = spawnBox(.{ .w = &w, .x = @mod(f, 5) * 1.1 - 2, .y = 0.5 + @floor(f / 5) * 1.05, .z = @mod(f * 7, 3) * 0.2 + r.float(f32) * 0.05, .half = 0.5, .layer = .crate });
     }
     const hero = spawnHero(&w, -6, 2, 0);
     var h = std.hash.Wyhash.init(0);
@@ -905,9 +905,9 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     defer out.deinit();
     try scene.save(&w, &prefabs, &out.writer, .{});
     const saved = out.written();
-    try ex(@src(), std.mem.indexOf(u8, saved, "max_slope_deg = 40") != null);
-    try ex(@src(), std.mem.indexOf(u8, saved, "on_floor") == null);
-    try ex(@src(), std.mem.indexOf(u8, saved, "rebuild") == null);
+    try ex(@src(), std.mem.find(u8, saved, "max_slope_deg = 40") != null);
+    try ex(@src(), std.mem.find(u8, saved, "on_floor") == null);
+    try ex(@src(), std.mem.find(u8, saved, "rebuild") == null);
     // Loading the saved text and saving again gives the same bytes.
     var w2 = try newWorld(0);
     defer w2.deinit();

@@ -51,16 +51,16 @@
 //! saved has no entry and takes a fresh id (above every id of the file, in prefab order) on load;
 //! the next `save` writes it. An entry for a node the prefab no longer has is dropped on load with a
 //! warning in `LoadResult.warnings`, and its id is free again.
-const std = @import("std");
-const log = @import("../log.zig");
-const ecs = @import("../ecs/ecs.zig");
-const reflect = @import("reflect.zig");
-const comps = @import("components.zig");
-const reg_mod = @import("registry.zig");
 const builtin = @import("builtin.zig");
+const comps = @import("components.zig");
+const ecs = @import("../ecs/ecs.zig");
+const log = @import("../log.zig");
 const parse = @import("parse.zig");
 const prefab = @import("prefab.zig");
+const reflect = @import("reflect.zig");
+const reg_mod = @import("registry.zig");
 const src = @import("source.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Zoir = std.zig.Zoir;
@@ -215,34 +215,34 @@ const Work = struct {
 };
 
 /// Parses the `.remove` and `.components` of one node and gives the component set the entity needs.
-fn prepareNode(gpa: Allocator, reg: *const Registry, ctx: *reflect.ReadCtx, tn: ?*const TemplateNode, comps_node: ?Zoir.Node.Index, remove_node: ?Zoir.Node.Index, wk: *Work) LoadError!Mask {
+fn prepareNode(o: struct { gpa: Allocator, reg: *const Registry, ctx: *reflect.ReadCtx, tn: ?*const TemplateNode, comps_node: ?Zoir.Node.Index, remove_node: ?Zoir.Node.Index, wk: *Work }) LoadError!Mask {
     var removed: EntrySet = .{};
-    if (remove_node) |rn| {
-        const t = tn orelse return ctx.fail(ctx.doc.loc(rn), ".remove takes components from a prefab, and this entity has none", .{});
-        try prefab.readRemove(ctx, reg, rn, t, &removed, "the prefab chain of this entity");
+    if (o.remove_node) |rn| {
+        const t = o.tn orelse return o.ctx.fail(o.ctx.doc.loc(rn), ".remove takes components from a prefab, and this entity has none", .{});
+        try prefab.readRemove(o.ctx, o.reg, rn, t, &removed, "the prefab chain of this entity");
     }
     var mask: Mask = .{};
-    if (tn) |t| {
+    if (o.tn) |t| {
         if (removed.any()) {
             for (t.comps) |c| {
-                if (!removed.has(c.entry)) mask.unite(reg.masks[c.entry]);
+                if (!removed.has(c.entry)) mask.unite(o.reg.masks[c.entry]);
             }
         } else mask = t.mask;
     }
-    const start: u32 = @intCast(wk.own.items.len);
-    if (comps_node) |cn| {
-        const cs = try Pairs.of(ctx, cn, "the components");
+    const start: u32 = @intCast(o.wk.own.items.len);
+    if (o.comps_node) |cn| {
+        const cs = try Pairs.of(o.ctx, cn, "the components");
         for (cs.names, 0..) |_, k| {
-            const cname = cs.name(ctx, k);
-            const idx = reg.find(cname) orelse
-                return builtin.unknown(ctx, ctx.doc.nameLoc(cs.val(k)), reg, cname);
-            if (removed.has(idx)) return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "component {s} is both removed and given", .{cname});
-            mask.unite(reg.masks[idx]);
-            try wk.own.append(gpa, .{ .entry = idx, .node = cs.val(k) });
+            const cname = cs.name(o.ctx, k);
+            const idx = o.reg.find(cname) orelse
+                return builtin.unknown(o.ctx, o.ctx.doc.nameLoc(cs.val(k)), o.reg, cname);
+            if (removed.has(idx)) return o.ctx.fail(o.ctx.doc.nameLoc(cs.val(k)), "component {s} is both removed and given", .{cname});
+            mask.unite(o.reg.masks[idx]);
+            try o.wk.own.append(o.gpa, .{ .entry = idx, .node = cs.val(k) });
         }
     }
-    try wk.ranges.append(gpa, .{ start, @intCast(wk.own.items.len) });
-    try wk.removed.append(gpa, removed);
+    try o.wk.ranges.append(o.gpa, .{ start, @intCast(o.wk.own.items.len) });
+    try o.wk.removed.append(o.gpa, removed);
     return mask;
 }
 
@@ -282,8 +282,9 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     for (root.names, 0..) |_, i| {
         const key = root.name(&ctx, i);
         if (std.mem.eql(u8, key, "version")) continue;
-        if (!std.mem.eql(u8, key, "entities"))
+        if (!std.mem.eql(u8, key, "entities")) {
             return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} (expected .version and .entities)", .{key});
+        }
         list_node = root.val(i);
     }
     const items: Zoir.Node.Index.Range = if (list_node) |n| switch (n.get(ctx.doc.zoir)) {
@@ -335,10 +336,10 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
         try wk.ov.append(gpa, .{ .id = eid, .name = blk.name, .comps = blk.comps, .remove = blk.remove });
         if (n_nodes > 1) {
             try wk.ov.appendNTimes(gpa, .{}, n_nodes - 1);
-            if (blk.children) |cn| try readChildren(&ctx, gpa, tmpl.?, cn, wk.ov.items, &warnings, &dropped, eid, arena, blk.prefab.?);
+            if (blk.children) |cn| try readChildren(.{ .ctx = &ctx, .gpa = gpa, .t = tmpl.?, .cn = cn, .ov = wk.ov.items, .warnings = &warnings, .dropped = &dropped, .root_id = eid, .arena = arena, .prefab_path = blk.prefab.? });
         } else if (blk.children) |cn| {
             // A prefab that has no children: every entry is stale.
-            try readChildren(&ctx, gpa, tmpl.?, cn, wk.ov.items, &warnings, &dropped, eid, arena, blk.prefab.?);
+            try readChildren(.{ .ctx = &ctx, .gpa = gpa, .t = tmpl.?, .cn = cn, .ov = wk.ov.items, .warnings = &warnings, .dropped = &dropped, .root_id = eid, .arena = arena, .prefab_path = blk.prefab.? });
         }
         if (blk.removed_children) |rn| {
             const t = tmpl orelse return ctx.fail(ctx.doc.loc(rn), ".removed_children deletes nodes of a prefab, and this entity has none", .{});
@@ -346,7 +347,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
             const changed = try arena.alloc(bool, n_nodes);
             for (wk.ov.items, changed) |o, *c| c.* = o.comps != null or o.remove != null or o.name != null or o.id != null;
             changed[0] = false;
-            try prefab.readRemovedChildren(&ctx, reg, t, rn, wk.skip.items, changed, arena, blk.prefab.?);
+            try prefab.readRemovedChildren(.{ .ctx = &ctx, .reg = reg, .t = t, .rn = rn, .skip = wk.skip.items, .changed = changed, .arena = arena, .prefab_path = blk.prefab.? });
         }
 
         // Spawn the root, then the other nodes.
@@ -359,7 +360,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
             }
             const tn: ?*const TemplateNode = if (tmpl) |t| &t.nodes[j] else null;
             const ov = wk.ov.items[j];
-            var mask = try prepareNode(gpa, reg, &ctx, tn, ov.comps, ov.remove, &wk);
+            var mask = try prepareNode(.{ .gpa = gpa, .reg = reg, .ctx = &ctx, .tn = tn, .comps_node = ov.comps, .remove_node = ov.remove, .wk = &wk });
             mask.set(reg.id_scene_id);
             if (ov.name != null or (tn != null and tn.?.name != null)) mask.set(reg.id_name);
             if (tmpl != null) mask.set(if (j == 0) reg.id_link else reg.idChild());
@@ -390,7 +391,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
             if (wk.skipped(j)) continue;
             const tn: ?*const TemplateNode = if (tmpl) |t| &t.nodes[j] else null;
             const r = wk.ranges.items[j];
-            fillTemplate(world, reg, wk.ents.items[j], tn, &wk.removed.items[j], wk.own.items[r[0]..r[1]]);
+            fillTemplate(.{ .world = world, .reg = reg, .e = wk.ents.items[j], .tn = tn, .removed = &wk.removed.items[j], .own = wk.own.items[r[0]..r[1]] });
         }
         if (n_nodes > 1) patchFixups(world, reg, tmpl.?, wk.ents.items, wk.removed.items);
         for (0..n_nodes) |j| {
@@ -398,10 +399,11 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
             const tn: ?*const TemplateNode = if (tmpl) |t| &t.nodes[j] else null;
             const r = wk.ranges.items[j];
             const e = wk.ents.items[j];
-            try fillOwn(world, reg, &ctx, e, tn, wk.own.items[r[0]..r[1]]);
+            try fillOwn(.{ .world = world, .reg = reg, .ctx = &ctx, .e = e, .tn = tn, .own = wk.own.items[r[0]..r[1]] });
             const ov = wk.ov.items[j];
             if (j == 0) world.get(SceneId, e).?.* = .{ .id = eid, .scope = opts.scope } else if (ov.id) |cid| world.get(SceneId, e).?.* = .{ .id = cid, .scope = opts.scope };
-            if (ov.name orelse (if (tn) |t| t.name else null)) |s| world.get(Name, e).?.* = .{ .str = s };
+            const chosen_name = if (tn) |t| t.name else null;
+            if (ov.name orelse chosen_name) |s| world.get(Name, e).?.* = .{ .str = s };
             if (j == 0) {
                 if (tmpl) |t| world.get(PrefabLink, e).?.* = .{ .path = try arena.dupe(u8, t.path) };
             } else {
@@ -433,7 +435,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
             const inst_root = result.by_id.get(dr.root) orelse continue;
             const holder = holderOf(world, reg, entities.items, ids.items, fx.dest) orelse continue;
             const loc = ctx.doc.loc(fx.node);
-            try warnings.append(gpa, try std.fmt.allocPrint(arena, "{s}:{d}:{d}: warning: entity {d} was a child of node {d}, which prefab \"{s}\" no longer has; it goes under the instance root {d}", .{ ctx.doc.name, loc.line + 1, loc.column + 1, holder, fx.id, dr.path, dr.root }));
+            try warnings.append(gpa, try arena.print("{s}:{d}:{d}: warning: entity {d} was a child of node {d}, which prefab \"{s}\" no longer has; it goes under the instance root {d}", .{ ctx.doc.name, loc.line + 1, loc.column + 1, holder, fx.id, dr.path, dr.root }));
             fx.dest.* = inst_root;
             break;
         } else return ctx.fail(ctx.doc.loc(fx.node), "entity reference {d} does not name any entity of this scene", .{fx.id});
@@ -466,67 +468,67 @@ fn holderOf(world: *ecs.World, reg: *const Registry, ents: []const Entity, ids: 
 
 /// Reads the `.children` entries of an instance into `ov` (indexed by node). Entries for nodes the
 /// prefab does not have become warnings.
-fn readChildren(ctx: *reflect.ReadCtx, gpa: Allocator, t: *const Template, cn: Zoir.Node.Index, ov: []NodeOv, warnings: *std.ArrayList([]const u8), dropped: *std.ArrayList(Dropped), root_id: u32, arena: Allocator, prefab_path: []const u8) LoadError!void {
-    const items: Zoir.Node.Index.Range = switch (cn.get(ctx.doc.zoir)) {
+fn readChildren(o: struct { ctx: *reflect.ReadCtx, gpa: Allocator, t: *const Template, cn: Zoir.Node.Index, ov: []NodeOv, warnings: *std.ArrayList([]const u8), dropped: *std.ArrayList(Dropped), root_id: u32, arena: Allocator, prefab_path: []const u8 }) LoadError!void {
+    const items: Zoir.Node.Index.Range = switch (o.cn.get(o.ctx.doc.zoir)) {
         .array_literal => |r| r,
         .empty_literal => return,
-        else => return ctx.fail(ctx.doc.loc(cn), "expected a list of children", .{}),
+        else => return o.ctx.fail(o.ctx.doc.loc(o.cn), "expected a list of children", .{}),
     };
     var seen: EntrySet = .{};
     for (0..items.len) |k| {
         const node = items.at(@intCast(k));
-        const pairs = try Pairs.of(ctx, node, "a child");
-        const cb = try prefab.readBlock(ctx, pairs, node, .{ .id = true, .local = true, .expected = ".local, .id, .name, .components, .remove" }, false);
-        const ln = cb.local orelse return ctx.fail(ctx.doc.loc(node), "child without a .local id", .{});
-        const key = try prefab.readKey(ctx, ln, arena);
+        const pairs = try Pairs.of(o.ctx, node, "a child");
+        const cb = try prefab.readBlock(o.ctx, pairs, node, .{ .id = true, .local = true, .expected = ".local, .id, .name, .components, .remove" }, false);
+        const ln = cb.local orelse return o.ctx.fail(o.ctx.doc.loc(node), "child without a .local id", .{});
+        const key = try prefab.readKey(o.ctx, ln, o.arena);
         var kb: [64]u8 = undefined;
-        const ti = t.findNode(key) orelse {
-            const loc = ctx.doc.loc(ln);
-            try warnings.append(gpa, try std.fmt.allocPrint(arena, "{s}:{d}:{d}: warning: prefab \"{s}\" has no child {s} any more; its entry is dropped", .{ ctx.doc.name, loc.line + 1, loc.column + 1, prefab_path, prefab.keyText(key, &kb) }));
-            if (cb.id) |cid| try dropped.append(gpa, .{ .id = cid, .root = root_id, .path = prefab_path });
+        const ti = o.t.findNode(key) orelse {
+            const loc = o.ctx.doc.loc(ln);
+            try o.warnings.append(o.gpa, try o.arena.print("{s}:{d}:{d}: warning: prefab \"{s}\" has no child {s} any more; its entry is dropped", .{ o.ctx.doc.name, loc.line + 1, loc.column + 1, o.prefab_path, prefab.keyText(key, &kb) }));
+            if (cb.id) |cid| try o.dropped.append(o.gpa, .{ .id = cid, .root = o.root_id, .path = o.prefab_path });
             continue;
         };
-        if (seen.has(ti)) return ctx.fail(ctx.doc.loc(ln), "child {s} is listed twice", .{prefab.keyText(key, &kb)});
+        if (seen.has(ti)) return o.ctx.fail(o.ctx.doc.loc(ln), "child {s} is listed twice", .{prefab.keyText(key, &kb)});
         seen.set(ti);
-        ov[ti] = .{ .id = cb.id, .name = cb.name, .comps = cb.comps, .remove = cb.remove };
+        o.ov[ti] = .{ .id = cb.id, .name = cb.name, .comps = cb.comps, .remove = cb.remove };
     }
 }
 
 /// Derived components get their defaults, then the prefab's values go in.
-fn fillTemplate(world: *ecs.World, reg: *const Registry, e: Entity, tn: ?*const TemplateNode, removed: *const EntrySet, own: []const OwnComp) void {
-    const any_removed = removed.any();
-    if (tn) |t| {
+fn fillTemplate(args: struct { world: *ecs.World, reg: *const Registry, e: Entity, tn: ?*const TemplateNode, removed: *const EntrySet, own: []const OwnComp }) void {
+    const any_removed = args.removed.any();
+    if (args.tn) |t| {
         for (t.comps) |c| {
-            if (any_removed and removed.has(c.entry)) continue;
-            const entry = &reg.entries[c.entry];
-            for (entry.derives, 0..) |d, j| d.initDefault(world.componentBytes(e, reg.derive_ids[c.entry][j]).?);
+            if (any_removed and args.removed.has(c.entry)) continue;
+            const entry = &args.reg.entries[c.entry];
+            for (entry.derives, 0..) |d, j| d.initDefault(args.world.componentBytes(args.e, args.reg.derive_ids[c.entry][j]).?);
         }
     }
-    for (own) |o| {
-        const entry = &reg.entries[o.entry];
-        for (entry.derives, 0..) |d, j| d.initDefault(world.componentBytes(e, reg.derive_ids[o.entry][j]).?);
+    for (args.own) |o| {
+        const entry = &args.reg.entries[o.entry];
+        for (entry.derives, 0..) |d, j| d.initDefault(args.world.componentBytes(args.e, args.reg.derive_ids[o.entry][j]).?);
     }
-    if (tn) |t| {
+    if (args.tn) |t| {
         for (t.comps) |c| {
-            if (any_removed and removed.has(c.entry)) continue;
-            const bytes = world.componentBytes(e, reg.ids[c.entry]).?;
+            if (any_removed and args.removed.has(c.entry)) continue;
+            const bytes = args.world.componentBytes(args.e, args.reg.ids[c.entry]).?;
             @memcpy(bytes, c.data);
-            reg.entries[c.entry].noteSpawned(world, e);
+            args.reg.entries[c.entry].noteSpawned(args.world, args.e);
         }
     }
 }
 
 /// Reads the components the file gives the entity itself over the prefab's values.
-fn fillOwn(world: *ecs.World, reg: *const Registry, ctx: ?*reflect.ReadCtx, e: Entity, tn: ?*const TemplateNode, own: []const OwnComp) LoadError!void {
-    for (own) |o| {
-        const entry = &reg.entries[o.entry];
-        const bytes = world.componentBytes(e, reg.ids[o.entry]).?;
-        const in_prefab = if (tn) |t| t.hasEntry(o.entry) else false;
+fn fillOwn(args: struct { world: *ecs.World, reg: *const Registry, ctx: ?*reflect.ReadCtx, e: Entity, tn: ?*const TemplateNode, own: []const OwnComp }) LoadError!void {
+    for (args.own) |o| {
+        const entry = &args.reg.entries[o.entry];
+        const bytes = args.world.componentBytes(args.e, args.reg.ids[o.entry]).?;
+        const in_prefab = if (args.tn) |t| t.hasEntry(o.entry) else false;
         if (!in_prefab) {
             entry.initDefault(bytes);
-            entry.noteSpawned(world, e);
+            entry.noteSpawned(args.world, args.e);
         }
-        try entry.read(ctx.?, o.node, bytes, !in_prefab);
+        try entry.read(args.ctx.?, o.node, bytes, !in_prefab);
     }
 }
 
@@ -586,7 +588,7 @@ pub fn instantiate(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts:
         }
         if (named) mask.set(reg.id_name);
         ents[j] = world.spawnIn(world.archetypeOf(mask));
-        fillTemplate(world, reg, ents[j], n, &none, &.{});
+        fillTemplate(.{ .world = world, .reg = reg, .e = ents[j], .tn = n, .removed = &none, .own = &.{} });
     }
     if (t.nodes.len > 1) patchFixups(world, reg, t, ents, null);
     for (t.nodes, 0..) |*n, j| {
@@ -646,19 +648,19 @@ const SaveState = struct {
 
     /// Writes `.Name = ...` lines of the components of `e` that differ from the prefab node `tn` (or
     /// from the defaults). `ents` are the entities of the instance, to patch the node's entity fields.
-    fn writeComps(s: *SaveState, w: *Writer, e: Entity, tn: ?*const TemplateNode, ents: []const Entity, indent: []const u8) SaveError!bool {
+    fn writeComps(s: *SaveState, o: struct { w: *Writer, e: Entity, tn: ?*const TemplateNode, ents: []const Entity, indent: []const u8 }) SaveError!bool {
         const reg = s.prefabs.reg;
         var derived: Mask = .{};
         for (reg.entries, 0..) |_, i| {
-            if (s.world.hasId(e, reg.ids[i])) derived.unite(reg.derived_masks[i]);
+            if (s.world.hasId(o.e, reg.ids[i])) derived.unite(reg.derived_masks[i]);
         }
         var wrote_any = false;
         for (reg.entries, 0..) |*entry, i| {
-            const bytes = s.world.componentBytes(e, reg.ids[i]) orelse continue;
+            const bytes = s.world.componentBytes(o.e, reg.ids[i]) orelse continue;
             if (derived.has(reg.ids[i])) continue;
             var base: []const u8 = s.def_buf[0..entry.size];
             var from_prefab = false;
-            if (tn) |t| {
+            if (o.tn) |t| {
                 if (t.find(i)) |tb| {
                     base = tb;
                     from_prefab = true;
@@ -667,7 +669,7 @@ const SaveState = struct {
                         @memcpy(b, tb);
                         for (t.fixups) |f| {
                             if (f.entry != i) continue;
-                            const target: Entity = if (f.target < ents.len) ents[f.target] else Entity.null_entity;
+                            const target: Entity = if (f.target < o.ents.len) o.ents[f.target] else Entity.null_entity;
                             @memcpy(b[f.offset..][0..@sizeOf(Entity)], std.mem.asBytes(&target));
                         }
                         base = b;
@@ -678,10 +680,10 @@ const SaveState = struct {
             // The line is built in a small buffer so an omitted component leaves no blank line.
             var line: std.Io.Writer.Allocating = .init(s.gpa);
             defer line.deinit();
-            if (try entry.write(&line.writer, s.names, bytes, base, from_prefab, indent)) {
-                if (!wrote_any) try w.writeAll("\n");
+            if (try entry.write(&line.writer, s.names, bytes, base, from_prefab, o.indent)) {
+                if (!wrote_any) try o.w.writeAll("\n");
                 wrote_any = true;
-                try w.writeAll(line.written());
+                try o.w.writeAll(line.written());
             }
         }
         return wrote_any;
@@ -837,7 +839,7 @@ pub fn save(world: *ecs.World, prefabs: *Prefabs, w: *Writer, opts: SaveOptions)
 
         try st.writeRemove(w, s.e, rn, "            ");
         try w.writeAll("            .components = .{");
-        const wrote_any = try st.writeComps(w, s.e, rn, ents.items, "                ");
+        const wrote_any = try st.writeComps(.{ .w = w, .e = s.e, .tn = rn, .ents = ents.items, .indent = "                " });
         try w.writeAll(if (wrote_any) "            },\n" else "},\n");
 
         if (tmpl) |t| {
@@ -867,7 +869,7 @@ pub fn save(world: *ecs.World, prefabs: *Prefabs, w: *Writer, opts: SaveOptions)
                     try st.writeRemove(&body.writer, ce, tn, "                    ");
                     var comps_text: std.Io.Writer.Allocating = .init(gpa);
                     defer comps_text.deinit();
-                    const any = try st.writeComps(&comps_text.writer, ce, tn, ents.items, "                        ");
+                    const any = try st.writeComps(.{ .w = &comps_text.writer, .e = ce, .tn = tn, .ents = ents.items, .indent = "                        " });
                     if (any) {
                         try body.writer.writeAll("                    .components = .{");
                         try body.writer.writeAll(comps_text.written());

@@ -13,9 +13,9 @@
 //! Steering reads neighbours from the grid copy, never from the entity columns, so no worker
 //! reads what another writes. Each system is timed by the scheduler (zones `sys.resize`,
 //! `sys.grid`, `sys.steer`, `sys.integrate`).
-const std = @import("std");
 const e = @import("enginex");
 const grid_mod = @import("grid.zig");
+const std = @import("std");
 
 const ecs = e.ecs;
 const m = e.math;
@@ -114,7 +114,7 @@ pub fn resize(q: ecs.Query(.{*Position}), sim: ecs.ResMut(Sim), cmd: *ecs.Comman
     s.alive = s.target;
     s.reset = false;
     s.world_changed = true;
-    grid_mod.configure(&s.grid, s.alloc, size.x, size.y, s.params.radius, max_boids) catch @panic("boids: out of memory (grid)");
+    grid_mod.configure(.{ .g = &s.grid, .alloc = s.alloc, .w = size.x, .h = size.y, .cell = s.params.radius, .max_bodies = max_boids }) catch @panic("boids: out of memory (grid)");
 }
 
 // ------------------------------------------------------------------------------ grid

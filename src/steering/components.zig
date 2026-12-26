@@ -1,6 +1,6 @@
-const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 

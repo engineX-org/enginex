@@ -5,7 +5,7 @@ const std = @import("std");
 
 pub const Options = struct {
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
 };
 
 /// `b` owns the steps, `eb` is the builder of the engine package that holds the dependency.

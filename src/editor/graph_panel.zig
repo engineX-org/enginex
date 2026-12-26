@@ -15,14 +15,15 @@
 //!
 //! Also here: the messages of shader hot reload. They go to the Console, and an error to a toast in
 //! the corner of the window, so a shader that does not compile is not missed.
-const std = @import("std");
+const fixed_text = @import("../fixed_text.zig");
 const gfx = @import("../gfx.zig");
-const rg = @import("../rendergraph/rendergraph.zig");
-const profile = @import("../profile.zig");
 const ig = @import("ig.zig");
+const profile = @import("../profile.zig");
+const rg = @import("../rendergraph/rendergraph.zig");
+const std = @import("std");
 const c = ig.c;
-const state = @import("state.zig");
 const console = @import("console.zig");
+const state = @import("state.zig");
 
 const Editor = state.Editor;
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
@@ -91,7 +92,7 @@ fn setToast(ok: bool, text: []const u8) void {
 }
 
 fn setStatus(comptime fmt: []const u8, args: anytype) void {
-    _ = std.fmt.bufPrintSentinel(&ui.status, fmt, args, 0) catch {};
+    fixed_text.printZ(&ui.status, fmt, args);
 }
 
 /// Moves the messages of shader reload to the Console and the toast.
@@ -267,26 +268,26 @@ const Row = struct { clicked: bool = false, add: bool = false };
 
 /// One entry of a Quality list. A mode that cannot be set is greyed with its reason as the tooltip, and
 /// when adding passes to the graph would make it selectable it has an "Add to graph" button.
-fn optionRow(list: usize, i: usize, label: [:0]const u8, selected: bool, reason: ?[]const u8, addable: bool) Row {
+fn optionRow(o: struct { list: usize, i: usize, label: [:0]const u8, selected: bool, reason: ?[]const u8, addable: bool }) Row {
     var r = Row{};
-    const off = reason != null;
+    const off = o.reason != null;
     if (off) c.igBeginDisabled(true);
-    const clicked = c.igSelectableEx(label.ptr, selected, c.ImGuiSelectableFlags_AllowOverlap, ig.v2(0, 0));
-    if (i < max_options) {
-        ui.q_option[list][i] = rectOf();
-        ui.q_option_on[list][i] = !off;
+    const clicked = c.igSelectableEx(o.label.ptr, o.selected, c.ImGuiSelectableFlags_AllowOverlap, ig.v2(0, 0));
+    if (o.i < max_options) {
+        ui.q_option[o.list][o.i] = rectOf();
+        ui.q_option_on[o.list][o.i] = !off;
     }
     if (off) c.igEndDisabled();
     if (off and c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
         var tb: [320]u8 = undefined;
-        c.igSetTooltip(ig.labelf(&tb, "{s}", .{reason.?}).ptr);
+        c.igSetTooltip(ig.labelf(&tb, "{s}", .{o.reason.?}).ptr);
     }
     if (!off) r.clicked = clicked;
-    if (off and addable) {
+    if (off and o.addable) {
         c.igSameLine();
-        c.igPushIDInt(@intCast(i));
+        c.igPushIDInt(@intCast(o.i));
         if (c.igSmallButton("Add to graph")) r.add = true;
-        if (i < max_options) ui.q_add[list][i] = rectOf();
+        if (o.i < max_options) ui.q_add[o.list][o.i] = rectOf();
         c.igPopID();
     }
     return r;
@@ -374,7 +375,7 @@ pub fn quality(h: *rg.host.Host) void {
             const reason = quality_api.antialiasingAvailability(h, o.mode);
             const need = quality_api.antialiasingNeeds(h, o.mode);
             const addable = need != null and quality_api.canAdd(h, need.?) == null;
-            const row = optionRow(0, i, o.label, std.meta.eql(o.mode, cur_aa), reason, addable);
+            const row = optionRow(.{ .list = 0, .i = i, .label = o.label, .selected = std.meta.eql(o.mode, cur_aa), .reason = reason, .addable = addable });
             if (row.add) addToGraph(h, need.?);
             if (row.clicked) quality_api.setAntialiasing(h, o.mode) catch qualityError(h);
         }
@@ -395,7 +396,7 @@ pub fn quality(h: *rg.host.Host) void {
                 const addable = need != null and quality_api.canAdd(h, need.?) == null;
                 const same = std.meta.activeTag(mode) == std.meta.activeTag(cur_up) and
                     (mode != .fsr2 or mode.fsr2 == cur_up.fsr2);
-                const row = optionRow(1, i, o.label, same, reason, addable);
+                const row = optionRow(.{ .list = 1, .i = i, .label = o.label, .selected = same, .reason = reason, .addable = addable });
                 if (row.add) addToGraph(h, need.?);
                 if (row.clicked) quality_api.setUpscaler(h, mode) catch qualityError(h);
             }
@@ -705,7 +706,7 @@ fn settings(h: *rg.host.Host) void {
     for (ed.blocks) |b| for (b.fields) |f| {
         if (f.kind != .user) continue;
         shown += 1;
-        const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ p.name, f.name }) catch continue;
+        const full = std.mem.print(&nm, "{s}.{s}", .{ p.name, f.name }) catch continue;
         var v = [4]f32{ 0, 0, 0, 0 };
         const n = h.plan.getUniform(h.reg.slice(), full, &v) orelse continue;
         var hint = rg.material.Hint{};
@@ -813,7 +814,7 @@ const channel_names = [_][:0]const u8{ "RGB", "R", "G", "B", "A" };
 fn isFloatFormat(f: rg.schema.Format) bool {
     return switch (f) {
         .rgba16f, .rgba32f, .r16f, .rg16f => true,
-        else => false,
+        .rgba8, .r8, .rg8, .depth => false,
     };
 }
 
@@ -842,7 +843,8 @@ fn viewer(h: *rg.host.Host) void {
     const is_output = idx == targets.len;
     var cb: [96]u8 = undefined;
     c.igSetNextItemWidth(170);
-    if (c.igBeginCombo("target", ig.labelf(&cb, "{s}", .{if (is_output) output_entry else targets[idx].name}).ptr, 0)) {
+    const target_label = if (is_output) output_entry else targets[idx].name;
+    if (c.igBeginCombo("target", ig.labelf(&cb, "{s}", .{target_label}).ptr, 0)) {
         for (targets, 0..) |t, i| {
             if (t.slot == null) continue;
             var lb: [96]u8 = undefined;
@@ -926,10 +928,10 @@ pub fn usedBy(h: *const rg.host.Host, pass: usize, store: ?*[note_len]u8) []cons
     const n = h.readers(pass, &names);
     if (n == 0) return "";
     var w = std.Io.Writer.fixed(buf[0 .. note_len - 1]);
-    w.writeAll("used by: ") catch {};
+    fixed_text.writeAll(&w, "used by: ");
     for (names[0..@min(n, names.len)], 0..) |nm, k| {
-        if (k > 0) w.writeAll(", ") catch {};
-        w.writeAll(nm) catch {};
+        if (k > 0) fixed_text.writeAll(&w, ", ");
+        fixed_text.writeAll(&w, nm);
     }
     return buf[0..w.end];
 }

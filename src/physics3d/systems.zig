@@ -13,17 +13,17 @@
 //! Characters are moved one after the other in ECS order: CharacterVirtual moves its inner body and
 //! pushes bodies through the shared world, so a parallel move would make the result depend on thread
 //! timing (see "Characters" in physics3d.zig).
-const std = @import("std");
-const log = @import("../log.zig");
+const comps = @import("components.zig");
 const det = @import("../det.zig");
-const jc = @import("joltc");
 const ecs = @import("../ecs/ecs.zig");
+const events = @import("events.zig");
+const jc = @import("joltc");
+const log = @import("../log.zig");
+const pose = @import("pose.zig");
 const prof = @import("../ecs/prof.zig");
 const script = @import("../ecs/script.zig");
-const comps = @import("components.zig");
-const pose = @import("pose.zig");
+const std = @import("std");
 const world_mod = @import("world.zig");
-const events = @import("events.zig");
 
 const Vec3 = pose.Vec3;
 const Quat = pose.Quat;
@@ -69,7 +69,7 @@ fn destroyBody(p: *Physics3D, b: *Body3D) void {
 }
 
 /// Systems that need the game's `Collider3D` type, so they are made per layer enum.
-pub fn Pipeline(comptime Layer: type) type {
+pub fn Pipeline(Layer: type) type {
     const Collider = comps.Collider3D(Layer);
     return struct {
         fn describe(t: Transform3D, b: *const Body3D, c: Collider) Physics3D.BodyDesc {
@@ -129,7 +129,7 @@ pub fn Pipeline(comptime Layer: type) type {
                     if (b.kind == .dynamic or b.kind == .character) {
                         if (pose.hasSimulatedAncestor(w, Body3D, e)) detach.append(gpa, e) catch @panic("physics3d: out of memory");
                     }
-                    createOne(w, p, e, at, b, c);
+                    createOne(.{ .w = w, .p = p, .e = e, .t = at, .b = b, .c = c });
                 }
             }
             for (detach.items) |e| {
@@ -149,24 +149,24 @@ pub fn Pipeline(comptime Layer: type) type {
             }
         }
 
-        fn createOne(w: *ecs.World, p: *Physics3D, e: Entity, t: Transform3D, b: *Body3D, c: Collider) void {
-            const d = describe(t, b, c);
-            if (b.kind == .character) {
-                const state: CharacterState3D = if (w.get(CharacterState3D, e)) |s| s.* else .{};
-                const made = p.createCharacter(e, d, state) orelse {
-                    log.warn("physics3d: entity {d} has a character shape Jolt cannot build\n", .{e.index});
-                    b.rt.failed = true;
+        fn createOne(o: struct { w: *ecs.World, p: *Physics3D, e: Entity, t: Transform3D, b: *Body3D, c: Collider }) void {
+            const d = describe(o.t, o.b, o.c);
+            if (o.b.kind == .character) {
+                const state: CharacterState3D = if (o.w.get(CharacterState3D, o.e)) |s| s.* else .{};
+                const made = o.p.createCharacter(o.e, d, state) orelse {
+                    log.warn("physics3d: entity {d} has a character shape Jolt cannot build\n", .{o.e.index});
+                    o.b.rt.failed = true;
                     return;
                 };
-                b.rt = .{ .alive = true, .phys = p, .layer = d.layer, .body = made.inner, .character = made.character, .last_pos = t.pos, .last_rot = t.rot, .last_vel = b.velocity, .last_av = b.angular_velocity };
+                o.b.rt = .{ .alive = true, .phys = o.p, .layer = d.layer, .body = made.inner, .character = made.character, .last_pos = o.t.pos, .last_rot = o.t.rot, .last_vel = o.b.velocity, .last_av = o.b.angular_velocity };
                 return;
             }
-            const id = p.createBody(e, d) orelse {
-                log.warn("physics3d: entity {d} has a shape Jolt cannot build (a hull needs 4 points that are not coplanar, a mesh needs triangles)\n", .{e.index});
-                b.rt.failed = true;
+            const id = o.p.createBody(o.e, d) orelse {
+                log.warn("physics3d: entity {d} has a shape Jolt cannot build (a hull needs 4 points that are not coplanar, a mesh needs triangles)\n", .{o.e.index});
+                o.b.rt.failed = true;
                 return;
             };
-            b.rt = .{ .alive = true, .phys = p, .layer = d.layer, .body = id, .last_pos = t.pos, .last_rot = t.rot, .last_vel = b.velocity, .last_av = b.angular_velocity };
+            o.b.rt = .{ .alive = true, .phys = o.p, .layer = d.layer, .body = id, .last_pos = o.t.pos, .last_rot = o.t.rot, .last_vel = o.b.velocity, .last_av = o.b.angular_velocity };
         }
     };
 }
@@ -228,14 +228,14 @@ fn cosDeg(deg: f32) f32 {
     return det.cos(std.math.degreesToRadians(deg));
 }
 
-fn moveOne(w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D, cs: *CharacterState3D, dt: f32) void {
-    if (b.kind != .character or !b.rt.alive) return;
-    const rt = &b.rt;
+fn moveOne(o: struct { w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D, cs: *CharacterState3D, dt: f32 }) void {
+    if (o.b.kind != .character or !o.b.rt.alive) return;
+    const rt = &o.b.rt;
     const ch: *jc.JPH_CharacterVirtual = @ptrCast(@alignCast(rt.character.?));
     // The character lives in world space: its place comes from the global transform.
-    const wt: Transform3D = if (w.get(Global, e)) |g| g.local() else t.*;
+    const wt: Transform3D = if (o.w.get(Global, o.e)) |g| g.local() else o.t.*;
 
-    const parented = w.has(tr.ChildOf, e);
+    const parented = o.w.has(tr.ChildOf, o.e);
     const pos_moved = if (parented) @abs(wt.pos.x - rt.last_pos.x) > 1e-5 or @abs(wt.pos.y - rt.last_pos.y) > 1e-5 or @abs(wt.pos.z - rt.last_pos.z) > 1e-5 else !sameV(wt.pos, rt.last_pos);
     if (rt.teleport or pos_moved) {
         const pos = v3(wt.pos);
@@ -243,7 +243,7 @@ fn moveOne(w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D,
         if (rt.teleport) {
             const zero = v3(.zero);
             jc.JPH_CharacterVirtual_SetLinearVelocity(ch, &zero);
-            cs.air_time = 0;
+            o.cs.air_time = 0;
         }
         rt.teleport = false;
     }
@@ -253,65 +253,65 @@ fn moveOne(w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D,
     }
     const settings_changed = false;
     _ = settings_changed;
-    jc.JPH_CharacterBase_SetMaxSlopeAngle(@ptrCast(ch), std.math.degreesToRadians(cs.max_slope_deg));
-    jc.JPH_CharacterVirtual_SetMass(ch, cs.mass);
-    jc.JPH_CharacterVirtual_SetMaxStrength(ch, cs.push_strength);
+    jc.JPH_CharacterBase_SetMaxSlopeAngle(@ptrCast(ch), std.math.degreesToRadians(o.cs.max_slope_deg));
+    jc.JPH_CharacterVirtual_SetMass(ch, o.cs.mass);
+    jc.JPH_CharacterVirtual_SetMaxStrength(ch, o.cs.push_strength);
 
     // The character rides what it stands on: the ground's velocity is added to the move
     // and left out of the velocity written back.
-    const vel_in = b.velocity;
-    const vin = v3(if (cs.on_floor) vel_in.add(cs.floor_velocity) else vel_in);
+    const vel_in = o.b.velocity;
+    const vin = v3(if (o.cs.on_floor) vel_in.add(o.cs.floor_velocity) else vel_in);
     jc.JPH_CharacterVirtual_SetLinearVelocity(ch, &vin);
 
     const ext: jc.JPH_ExtendedUpdateSettings = .{
-        .stickToFloorStepDown = v3(.{ .y = -cs.floor_snap }),
-        .walkStairsStepUp = v3(.{ .y = cs.step_height }),
+        .stickToFloorStepDown = v3(.{ .y = -o.cs.floor_snap }),
+        .walkStairsStepUp = v3(.{ .y = o.cs.step_height }),
         .walkStairsMinStepForward = 0.02,
         .walkStairsStepForwardTest = 0.15,
         .walkStairsCosAngleForwardContact = cosDeg(75),
         .walkStairsStepDownExtra = v3(.zero),
     };
     const layer = world_mod.ObjLayer.make(rt.layer, false, true);
-    jc.JPH_CharacterVirtual_ExtendedUpdate(ch, dt, &ext, layer, p.system, null, null, p.thread_alloc[0]);
+    jc.JPH_CharacterVirtual_ExtendedUpdate(ch, o.dt, &ext, layer, o.p.system, null, null, o.p.thread_alloc[0]);
 
     var pos: jc.JPH_Vec3 = undefined;
     jc.JPH_CharacterVirtual_GetPosition(ch, &pos);
     const new_pos = fromJ(pos);
-    pose.writePos(w, e, new_pos);
+    pose.writePos(o.w, o.e, new_pos);
     rt.last_pos = new_pos;
     rt.last_rot = wt.rot;
 
     // Ground.
     const gs = jc.JPH_CharacterBase_GetGroundState(@ptrCast(ch));
-    cs.ground = switch (gs) {
+    o.cs.ground = switch (gs) {
         jc.JPH_GroundState_OnGround => .on_ground,
         jc.JPH_GroundState_OnSteepGround => .on_steep_ground,
         jc.JPH_GroundState_NotSupported => .not_supported,
         else => .in_air,
     };
-    cs.on_floor = cs.ground == .on_ground;
-    if (cs.ground == .on_ground or cs.ground == .on_steep_ground) {
+    o.cs.on_floor = o.cs.ground == .on_ground;
+    if (o.cs.ground == .on_ground or o.cs.ground == .on_steep_ground) {
         var n: jc.JPH_Vec3 = undefined;
         jc.JPH_CharacterBase_GetGroundNormal(@ptrCast(ch), &n);
-        cs.floor_normal = fromJ(n);
+        o.cs.floor_normal = fromJ(n);
         var gv: jc.JPH_Vec3 = undefined;
         jc.JPH_CharacterBase_GetGroundVelocity(@ptrCast(ch), &gv);
-        cs.floor_velocity = fromJ(gv);
+        o.cs.floor_velocity = fromJ(gv);
         const gid = jc.JPH_CharacterBase_GetGroundBodyId(@ptrCast(ch));
-        cs.floor_entity = p.entityOf(gid) orelse Entity.null_entity;
+        o.cs.floor_entity = o.p.entityOf(gid) orelse Entity.null_entity;
     } else {
-        cs.floor_velocity = .zero;
-        cs.floor_entity = Entity.null_entity;
+        o.cs.floor_velocity = .zero;
+        o.cs.floor_entity = Entity.null_entity;
     }
-    cs.air_time = if (cs.on_floor) 0 else cs.air_time + dt;
+    o.cs.air_time = if (o.cs.on_floor) 0 else o.cs.air_time + o.dt;
 
     // Walls, ceilings and the velocity left after sliding. Walls and slopes that are too steep take
     // the horizontal part of the velocity that points into them; the vertical part is only cleared by
     // ground (falling) and ceilings (rising), so sliding never turns into an upward speed.
-    const cos_slope = cosDeg(cs.max_slope_deg);
+    const cos_slope = cosDeg(o.cs.max_slope_deg);
     var v = vel_in;
-    cs.on_wall = false;
-    cs.on_ceiling = false;
+    o.cs.on_wall = false;
+    o.cs.on_ceiling = false;
     const n_contacts = jc.JPH_CharacterVirtual_GetNumActiveContacts(ch);
     var i: u32 = 0;
     while (i < n_contacts) : (i += 1) {
@@ -320,11 +320,11 @@ fn moveOne(w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D,
         if (!c.hadCollision or c.wasDiscarded or c.isSensorB) continue;
         const n = fromJ(c.surfaceNormal);
         if (n.y < -0.7) {
-            cs.on_ceiling = true;
+            o.cs.on_ceiling = true;
             if (v.y > 0) v.y = 0;
         } else if (n.y < cos_slope) {
-            cs.on_wall = true;
-            cs.wall_normal = n;
+            o.cs.on_wall = true;
+            o.cs.wall_normal = n;
             const nh = (Vec3{ .x = n.x, .z = n.z }).normalized();
             const into = v.x * nh.x + v.z * nh.z;
             if (into < 0) {
@@ -333,8 +333,8 @@ fn moveOne(w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D,
             }
         }
     }
-    if (cs.on_floor and v.y < 0) v.y = 0;
-    b.velocity = v;
+    if (o.cs.on_floor and v.y < 0) v.y = 0;
+    o.b.velocity = v;
     rt.last_vel = v;
 }
 
@@ -347,7 +347,7 @@ pub fn moveCharacters(w: *ecs.World) void {
         const q = w.query(.{ *Transform3D, *Body3D, *CharacterState3D });
         var it = q.chunks();
         while (it.next()) |ch| {
-            for (ch.entities(), ch.slice(Transform3D), ch.slice(Body3D), ch.slice(CharacterState3D)) |e, *t, *b, *cs| moveOne(w, p, e, t, b, cs, dt);
+            for (ch.entities(), ch.slice(Transform3D), ch.slice(Body3D), ch.slice(CharacterState3D)) |e, *t, *b, *cs| moveOne(.{ .w = w, .p = p, .e = e, .t = t, .b = b, .cs = cs, .dt = dt });
         }
     }
 

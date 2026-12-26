@@ -1,12 +1,12 @@
-const std = @import("std");
-const log = @import("log.zig");
-const ecs = @import("ecs/ecs.zig");
-const scene = @import("scene/scene.zig");
-const tr = @import("transform.zig");
 const camera2d = @import("camera2d/camera2d.zig");
+const ecs = @import("ecs/ecs.zig");
 const gfx = @import("gfx.zig");
+const log = @import("log.zig");
 const m = @import("math.zig");
+const scene = @import("scene/scene.zig");
 const sprite2d = @import("sprite2d.zig");
+const std = @import("std");
+const tr = @import("transform.zig");
 
 const alloc = std.testing.allocator;
 const Vec2 = m.Vec2;

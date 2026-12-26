@@ -2,8 +2,8 @@
 //!
 //! What a rock, plank, beam or timber looks like is data: a `Terrain` component names a style file
 //! (`styles/rock_outpost.style`), and the palette, the textures and the shape parameters come from it.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
 const Vec2 = m.Vec2;
@@ -223,38 +223,38 @@ pub const Terrain = struct {
         switch (st.kind) {
             .plank => {
                 const w = gfx.texture(st.walkway);
-                cv.texRect(w, Rect.r(r.pos.x - 4, r.pos.y - 6, r.size.x + 8, w.h), true, wood, false);
+                cv.texRect(.{ .tex = w, .r = Rect.r(r.pos.x - 4, r.pos.y - 6, r.size.x + 8, w.h), .tile = true, .col = wood, .flip_h = false });
                 // Rope hangers up into the dark.
                 const rope = gfx.texture(st.rope);
                 for ([2]f32{ r.pos.x + 12, r.end().x - 12 }) |x| {
                     const saved = cv.xf;
                     cv.xf = saved.mul(gfx.Xform.make(v2(x, r.pos.y), -m.PI * 0.5, Vec2.one));
-                    cv.texRect(rope, Rect.r(0, -rope.h * 0.5, 320, rope.h), true, wood, false);
+                    cv.texRect(.{ .tex = rope, .r = Rect.r(0, -rope.h * 0.5, 320, rope.h), .tile = true, .col = wood, .flip_h = false });
                     cv.xf = saved;
                 }
             },
             .beam => {
                 const g = gfx.texture(st.girder);
-                cv.texRect(g, Rect.r(r.pos.x, r.pos.y - 6, r.size.x, g.h), true, wood, false);
+                cv.texRect(.{ .tex = g, .r = Rect.r(r.pos.x, r.pos.y - 6, r.size.x, g.h), .tile = true, .col = wood, .flip_h = false });
             },
             .timber => {
                 if (r.size.x <= 3.2 * T and r.size.y <= 2.0 * T and r.pos.y < 20.0 * T) {
                     const cr = gfx.texture(st.crates);
-                    cv.texRect(cr, Rect.r(r.pos.x - 4, r.pos.y - 8, r.size.x + 8, r.size.y + 12), false, Color.white, false);
+                    cv.texRect(.{ .tex = cr, .r = Rect.r(r.pos.x - 4, r.pos.y - 8, r.size.x + 8, r.size.y + 12), .tile = false, .col = Color.white, .flip_h = false });
                     return;
                 }
                 const post = gfx.texture(st.post);
                 if (r.size.y > r.size.x * 1.5) {
-                    cv.texRect(post, Rect.r(r.center().x - post.w * 0.5, r.pos.y, post.w, r.size.y), true, wood, false);
+                    cv.texRect(.{ .tex = post, .r = Rect.r(r.center().x - post.w * 0.5, r.pos.y, post.w, r.size.y), .tile = true, .col = wood, .flip_h = false });
                     return;
                 }
                 var x = r.pos.x + 8;
                 while (x < r.end().x) {
-                    cv.texRect(post, Rect.r(x - post.w * 0.5, r.pos.y + 20, post.w, r.size.y - 20), true, wood, false);
+                    cv.texRect(.{ .tex = post, .r = Rect.r(x - post.w * 0.5, r.pos.y + 20, post.w, r.size.y - 20), .tile = true, .col = wood, .flip_h = false });
                     x += @max(60.0, (r.size.x - 16.0) / @max(1.0, @floor(r.size.x / 80.0)));
                 }
                 const w2 = gfx.texture(st.walkway);
-                cv.texRect(w2, Rect.r(r.pos.x - 4, r.pos.y - 6, r.size.x + 8, w2.h), true, wood, false);
+                cv.texRect(.{ .tex = w2, .r = Rect.r(r.pos.x - 4, r.pos.y - 6, r.size.x + 8, w2.h), .tile = true, .col = wood, .flip_h = false });
             },
             .rock => {},
         }
@@ -300,24 +300,24 @@ pub const Terrain = struct {
             }
             var closed: std.ArrayList(Vec2) = .empty;
             defer closed.deinit(alloc);
-            closed.appendSlice(alloc, s.poly) catch {};
-            closed.append(alloc, s.poly[0]) catch {};
+            closed.appendSlice(alloc, s.poly) catch @panic("oom");
+            closed.append(alloc, s.poly[0]) catch @panic("oom");
             cv.polyline(closed.items, st.ink, 3.5);
             if (r.size.x >= 90.0) {
                 // Decorated lip: worn stone rim with tufts poking above the walk line.
                 const et = gfx.texture(st.lip);
-                cv.texRect(et, Rect.r(r.pos.x - 4, r.pos.y - 12, r.size.x + 8, et.h), true, st.lip_tint, false);
+                cv.texRect(.{ .tex = et, .r = Rect.r(r.pos.x - 4, r.pos.y - 12, r.size.x + 8, et.h), .tile = true, .col = st.lip_tint, .flip_h = false });
                 if (st.edge.len > 0 and r.end().y <= 28.0 and r.pos.y < 30.0) {
                     // This compares pixel coordinates with tile numbers, so it never holds.
                     const eb = gfx.texture(st.edge);
-                    cv.texRect(eb, Rect.r(r.pos.x - 6, r.end().y - 22, r.size.x + 12, eb.h), true, st.lip_tint, false);
+                    cv.texRect(.{ .tex = eb, .r = Rect.r(r.pos.x - 6, r.end().y - 22, r.size.x + 12, eb.h), .tile = true, .col = st.lip_tint, .flip_h = false });
                 }
             } else {
                 cv.line(r.pos.add(v2(2, 3)), v2(r.end().x - 2, r.pos.y + 3), st.rim, 3);
             }
             for (s.drips) |d| {
                 const tri = [3]Vec2{ d.base.add(v2(-d.w * 0.5, -2)), d.base.add(v2(d.w * 0.5, -2)), d.base.add(v2(0, d.length)) };
-                cv.tri(null, false, tri, .{ .{}, .{}, .{} }, .{ st.fill, st.fill, st.fill });
+                cv.tri(.{ .tex = null, .repeat = false, .p = tri, .uv = .{ .{}, .{}, .{} }, .col = .{ st.fill, st.fill, st.fill } });
                 cv.polyline(&.{ tri[0], tri[2], tri[1] }, st.ink, 2.5);
             }
         }
@@ -330,7 +330,7 @@ pub const Terrain = struct {
                 const tip = v2(x + 8, hr.pos.y - 10);
                 const tri = [3]Vec2{ v2(x, hr.end().y), tip, v2(x + 18, hr.end().y) };
                 const col = Color.hex("6fd8ee");
-                cv.tri(null, false, tri, .{ .{}, .{}, .{} }, .{ col, col, col });
+                cv.tri(.{ .tex = null, .repeat = false, .p = tri, .uv = .{ .{}, .{}, .{} }, .col = .{ col, col, col } });
                 cv.polyline(&tri, Color.hex("121118"), 2);
             }
         }

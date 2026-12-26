@@ -15,9 +15,9 @@
 //!   zig build mesh2d-check -- --trim-report [file.png ...]  (vertices and area of art files, no window)
 //!
 //! Keys: Esc quits.
-const std = @import("std");
 const e = @import("enginex");
-const Scenes = @import("scenes.zig");
+const Scenes = @import("Scenes.zig");
+const std = @import("std");
 
 const gfx = e.gfx;
 const Scene = Scenes.Scene;

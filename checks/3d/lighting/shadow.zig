@@ -3,8 +3,8 @@
 //! under a spot light. The check takes a shot with the shadows on and one with them off for each
 //! light, with the other light disabled, and compares the brightness of a patch of ground in the
 //! shadow of a plank and of a lit patch beside it.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 

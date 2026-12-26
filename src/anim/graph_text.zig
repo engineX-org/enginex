@@ -6,8 +6,8 @@
 //!     try graph_text.write(&out.writer, &g);
 //!
 //! A node's `pos`, a transition's `duration` and a machine's `transitions` are always written.
-const std = @import("std");
 const graph = @import("graph.zig");
+const std = @import("std");
 
 const Writer = std.Io.Writer;
 const Error = Writer.Error;

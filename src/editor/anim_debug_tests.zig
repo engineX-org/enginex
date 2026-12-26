@@ -1,7 +1,7 @@
-const std = @import("std");
-const scene = @import("../scene/scene.zig");
-const graph = @import("../anim/graph.zig");
 const debug = @import("anim_debug.zig");
+const graph = @import("../anim/graph.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
 
 const testing = std.testing;
 const AnimGraph = graph.AnimGraph;
@@ -87,6 +87,10 @@ const Fixture = struct {
         f.store.deinit();
         f.arena.deinit();
     }
+
+    fn key(f: *const Fixture, reloads: u32) debug.Key {
+        return .{ .sid = 4, .entity = 1, .reloads = reloads, .tab = 0, .compiled = f.compiled };
+    }
 };
 
 fn param(f: *const Fixture, g: *AnimGraph, name: []const u8, v: f32) void {
@@ -98,17 +102,13 @@ fn row(s: *const debug.Snapshot, name: []const u8) debug.ClipRow {
     unreachable;
 }
 
-fn key(f: *const Fixture, reloads: u32) debug.Key {
-    return .{ .sid = 4, .entity = 1, .reloads = reloads, .tab = 0, .compiled = f.compiled };
-}
-
 test "editor: the animation graph panel shows the state path, weights, parameters and transition history of a graph" {
     var f: Fixture = undefined;
     try f.setup(text, "dbg.animgraph");
     defer f.deinit();
     var g: AnimGraph = .{ .asset = "dbg.animgraph" };
     param(&f, &g, "speed", 2);
-    for (0..10) |_| graph.step(&g, f.compiled, f.binding, dt);
+    for (0..10) |_| g.step(f.compiled, f.binding, dt);
 
     var s = debug.read(&g, f.compiled);
     try testing.expectEqualStrings("ground", s.statePath());
@@ -125,7 +125,7 @@ test "editor: the animation graph panel shows the state path, weights, parameter
     try testing.expectEqual(@as(usize, 0), s.history_n);
 
     param(&f, &g, "jump", 1);
-    for (0..8) |_| graph.step(&g, f.compiled, f.binding, dt);
+    for (0..8) |_| g.step(f.compiled, f.binding, dt);
     s = debug.read(&g, f.compiled);
     const p: f32 = 8 * dt / 0.25;
     try testing.expectEqualStrings("air", s.statePath());
@@ -144,7 +144,7 @@ test "editor: the animation graph panel shows the state path, weights, parameter
     debug.setParam(&g, f.compiled, 0, 4);
     s = debug.read(&g, f.compiled);
     try testing.expectEqual(@as(f32, 4), s.params[0].value);
-    graph.step(&g, f.compiled, f.binding, dt);
+    g.step(f.compiled, f.binding, dt);
     s = debug.read(&g, f.compiled);
     const p2: f32 = 9 * dt / 0.25;
     try testing.expectApproxEqAbs((1 - p2) * 1.0, row(&s, "Run").weight, 1e-5);
@@ -157,7 +157,7 @@ test "editor: a machine on a second layer is named by its layer and its history 
     try f.setup(layered, "layered.animgraph");
     defer f.deinit();
     var g: AnimGraph = .{ .asset = "layered.animgraph" };
-    for (0..3) |_| graph.step(&g, f.compiled, f.binding, dt);
+    for (0..3) |_| g.step(f.compiled, f.binding, dt);
     var s = debug.read(&g, f.compiled);
     try testing.expectEqual(@as(usize, 2), s.machine_n);
     try testing.expectEqualStrings("root", s.machines[0].name);
@@ -166,7 +166,7 @@ test "editor: a machine on a second layer is named by its layer and its history 
     try testing.expectEqualStrings("rest", s.machines[1].state);
 
     param(&f, &g, "wave", 1);
-    for (0..3) |_| graph.step(&g, f.compiled, f.binding, dt);
+    for (0..3) |_| g.step(f.compiled, f.binding, dt);
     s = debug.read(&g, f.compiled);
     try testing.expectEqual(@as(usize, 1), s.history_n);
     try testing.expectEqualStrings("layer 1", s.history[0].machine);
@@ -180,7 +180,7 @@ test "editor: scrubbing the preview replays the saved state and never changes th
     defer f.deinit();
     var saved: AnimGraph = .{ .asset = "dbg.animgraph" };
     param(&f, &saved, "speed", 4);
-    for (0..5) |_| graph.step(&saved, f.compiled, f.binding, dt);
+    for (0..5) |_| saved.step(f.compiled, f.binding, dt);
     const before = saved;
 
     var p: debug.Preview = .{};
@@ -223,7 +223,7 @@ test "editor: a preview of a scene saved with another version of the graph start
     const before = saved;
 
     var p: debug.Preview = .{};
-    const shown = p.show(key(&f, 0), &saved, f.binding);
+    const shown = p.show(f.key(0), &saved, f.binding);
     const s = debug.read(shown, f.compiled);
     try testing.expectEqual(@as(f32, 0), s.params[0].value);
     try testing.expect(s.ticks < 2);
@@ -243,15 +243,15 @@ test "editor: the preview starts again when the compiled graph, the world or the
     var saved: AnimGraph = .{ .asset = "dbg.animgraph" };
 
     var p: debug.Preview = .{};
-    _ = p.show(key(&a, 0), &saved, a.binding);
+    _ = p.show(a.key(0), &saved, a.binding);
     p.set[1] = 1;
     p.set[graph.max_params - 1] = 1;
     p.time = 0.5;
-    _ = p.show(key(&a, 0), &saved, a.binding);
+    _ = p.show(a.key(0), &saved, a.binding);
     try testing.expectEqual(@as(usize, 2), p.overridden());
 
     var other: AnimGraph = .{ .asset = "layered.animgraph" };
-    const shown = p.show(key(&b, 0), &other, b.binding);
+    const shown = p.show(b.key(0), &other, b.binding);
     try testing.expectEqual(@as(usize, 0), p.overridden());
     try testing.expectEqual(@as(f32, 0), p.time);
     const s = debug.read(shown, b.compiled);
@@ -259,11 +259,11 @@ test "editor: the preview starts again when the compiled graph, the world or the
     try testing.expectEqual(@as(f32, 0), s.params[1].value);
 
     p.set[0] = 5;
-    _ = p.show(key(&b, 1), &other, b.binding);
+    _ = p.show(b.key(1), &other, b.binding);
     try testing.expectEqual(@as(usize, 0), p.overridden());
 
     p.set[0] = 5;
-    var k = key(&b, 1);
+    var k = b.key(1);
     k.entity = 2;
     _ = p.show(k, &other, b.binding);
     try testing.expectEqual(@as(usize, 0), p.overridden());
@@ -280,20 +280,20 @@ test "editor: the preview replays only when its time, parameters, saved state or
     defer f.deinit();
     var saved: AnimGraph = .{ .asset = "dbg.animgraph" };
     var p: debug.Preview = .{};
-    for (0..5) |_| _ = p.show(key(&f, 0), &saved, f.binding);
+    for (0..5) |_| _ = p.show(f.key(0), &saved, f.binding);
     try testing.expectEqual(@as(u32, 1), p.seeks);
     p.time = 0.5;
-    for (0..3) |_| _ = p.show(key(&f, 0), &saved, f.binding);
+    for (0..3) |_| _ = p.show(f.key(0), &saved, f.binding);
     try testing.expectEqual(@as(u32, 2), p.seeks);
     p.set[0] = 2;
-    _ = p.show(key(&f, 0), &saved, f.binding);
-    _ = p.show(key(&f, 0), &saved, f.binding);
+    _ = p.show(f.key(0), &saved, f.binding);
+    _ = p.show(f.key(0), &saved, f.binding);
     try testing.expectEqual(@as(u32, 3), p.seeks);
     saved.logic.ticks += 1;
-    _ = p.show(key(&f, 0), &saved, f.binding);
+    _ = p.show(f.key(0), &saved, f.binding);
     try testing.expectEqual(@as(u32, 4), p.seeks);
     p.clearParams();
-    _ = p.show(key(&f, 0), &saved, f.binding);
+    _ = p.show(f.key(0), &saved, f.binding);
     try testing.expectEqual(@as(u32, 5), p.seeks);
 }
 
@@ -306,12 +306,12 @@ test "editor: a time or parameter typed out of range cannot crash the preview" {
     const times = [_]f32{ 1e8, std.math.inf(f32), -std.math.inf(f32), std.math.nan(f32), -5, 3.4e38 };
     for (times) |t| {
         p.time = t;
-        const shown = p.show(key(&f, 0), &saved, f.binding);
+        const shown = p.show(f.key(0), &saved, f.binding);
         try testing.expect(p.time >= 0 and p.time <= debug.max_preview_seconds);
         try testing.expect(shown.logic.ticks <= 1201);
     }
     p.time = 1e8;
-    const shown = p.show(key(&f, 0), &saved, f.binding);
+    const shown = p.show(f.key(0), &saved, f.binding);
     try testing.expect(shown.logic.ticks >= 1199);
 
     const values = [_]f32{ 2147483648.0, 2147483520.0, -3e9, 3e38, -3e38, std.math.nan(f32), std.math.inf(f32), 7 };

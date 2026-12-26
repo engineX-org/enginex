@@ -32,11 +32,11 @@
 //! transform. Dynamic and character bodies are simulated in world space, so they must be roots: the
 //! physics layer detaches one that has a parent when its body is created, keeping its world
 //! transform, and logs it.
-const std = @import("std");
-const m = @import("math.zig");
 const ecs = @import("ecs/ecs.zig");
-const prof = @import("ecs/prof.zig");
+const m = @import("math.zig");
 const m3 = @import("math3d.zig");
+const prof = @import("ecs/prof.zig");
+const std = @import("std");
 
 pub const Vec2 = m.Vec2;
 pub const Entity = ecs.Entity;
@@ -230,6 +230,7 @@ fn resolveDepth(p: *Pass, e: Entity, c: *ChildOf, cmd: *ecs.Commands) void {
     _ = p.max.fetchMax(d, .monotonic);
 }
 
+// zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn resolveLevel(level: u32, e: Entity, c: ChildOf, t: Transform2D, g: *GlobalTransform2D, cmd: *ecs.Commands) void {
     if (c.rt.depth != level) return;
     const w = cmd.world;
@@ -452,6 +453,7 @@ fn copyLocal3(g: *GlobalTransform3D, t: Transform3D) void {
     g.* = GlobalTransform3D.of(t);
 }
 
+// zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn resolveLevel3(level: u32, e: Entity, c: ChildOf, t: Transform3D, g: *GlobalTransform3D, cmd: *ecs.Commands) void {
     if (c.rt.depth != level) return;
     const w = cmd.world;

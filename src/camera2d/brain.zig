@@ -1,10 +1,10 @@
 //! The camera brain: chooses the live camera of each output, blends between cameras, and keeps the
 //! previous and current view for render interpolation.
-const std = @import("std");
-const m = @import("../math.zig");
-const ecs = @import("../ecs/ecs.zig");
 const comps = @import("components.zig");
 const Ease = @import("ease.zig").Ease;
+const ecs = @import("../ecs/ecs.zig");
+const m = @import("../math.zig");
+const std = @import("std");
 
 const Vec2 = m.Vec2;
 const Rect = m.Rect;

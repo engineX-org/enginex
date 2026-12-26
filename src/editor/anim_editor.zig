@@ -13,22 +13,22 @@
 //!
 //! A scripted session or a test finds every widget by name: `rect("add_state")` is where it was drawn in
 //! the last frame.
-const std = @import("std");
-const ecs = @import("../ecs/ecs.zig");
-const profile = @import("../profile.zig");
 const anim = @import("../anim/anim.zig");
+const ecs = @import("../ecs/ecs.zig");
 const graph = @import("../anim/graph.zig");
 const graph_text = @import("../anim/graph_text.zig");
-const skel2d = @import("../skel2d.zig");
 const ig = @import("ig.zig");
+const profile = @import("../profile.zig");
+const skel2d = @import("../skel2d.zig");
+const std = @import("std");
 const c = ig.c;
-const state = @import("state.zig");
-const doc_mod = @import("doc.zig");
-const console = @import("console.zig");
-const widgets = @import("widgets.zig");
+const anim_debug = @import("anim_debug.zig");
 const anim_edit = @import("anim_edit.zig");
 const anim_validate = @import("anim_validate.zig");
-const anim_debug = @import("anim_debug.zig");
+const console = @import("console.zig");
+const doc_mod = @import("doc.zig");
+const state = @import("state.zig");
+const widgets = @import("widgets.zig");
 
 const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
 const render3d_anim = if (profile.has3d) @import("../render3d/anim.zig") else struct {};
@@ -189,7 +189,7 @@ fn overrideOf(name: []const u8) ?f32 {
 }
 
 fn setStatus(comptime fmt: []const u8, args: anytype) void {
-    ui.status_len = if (std.fmt.bufPrint(&ui.status, fmt, args)) |s| s.len else |_| 0;
+    ui.status_len = if (std.mem.print(&ui.status, fmt, args)) |s| s.len else |_| 0;
 }
 
 fn act(r: anytype) void {
@@ -236,7 +236,7 @@ fn combo(comptime key: []const u8, args: anytype, label: [:0]const u8, current: 
     return ui.w.combo(key, args, label, current, options, width);
 }
 
-fn enumCombo(comptime key: []const u8, args: anytype, label: [:0]const u8, comptime E: type, current: E, width: f32) ?E {
+fn enumCombo(comptime key: []const u8, args: anytype, label: [:0]const u8, E: type, current: E, width: f32) ?E {
     return ui.w.enumCombo(key, args, label, E, current, width);
 }
 
@@ -422,7 +422,8 @@ pub fn draw(ed: *state.Editor) void {
     } else if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
     const float_flags = c.ImGuiWindowFlags_NoDocking | c.ImGuiWindowFlags_NoSavedSettings;
     const flags: c.ImGuiWindowFlags = if (ui.float) float_flags else c.ImGuiWindowFlags_NoFocusOnAppearing;
-    if (!c.igBegin(if (ui.float) "Animation Graph Editor##float" else "Animation Graph Editor", null, flags)) {
+    const title = if (ui.float) "Animation Graph Editor##float" else "Animation Graph Editor";
+    if (!c.igBegin(title, null, flags)) {
         c.igEnd();
         return;
     }
@@ -497,7 +498,7 @@ pub fn body(doc: *Doc) void {
     }
     c.igEndChild();
     c.igSameLine();
-    if (c.igBeginChild("##right", ig.v2(0, 0), c.ImGuiChildFlags_Borders, 0)) settings(doc, e, g, run, rig, ent);
+    if (c.igBeginChild("##right", ig.v2(0, 0), c.ImGuiChildFlags_Borders, 0)) settings(.{ .doc = doc, .e = e, .g = g, .run = run, .rig = rig, .ent = ent });
     c.igEndChild();
 }
 
@@ -642,7 +643,7 @@ fn params(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, ent: ?ecs.Entity) void
         var k: usize = g.params.len + 1;
         var name: []const u8 = "";
         while (true) : (k += 1) {
-            name = std.fmt.bufPrint(&nb, "param{d}", .{k}) catch "param";
+            name = std.mem.print(&nb, "param{d}", .{k}) catch "param";
             var taken = false;
             for (g.params) |p| taken = taken or std.mem.eql(u8, p.name, name);
             if (!taken) break;
@@ -664,11 +665,11 @@ fn layerLabel(g: *const Graph, id: u32, buf: []u8) []const u8 {
 
 fn motionLabel(n: Node, buf: []u8) []const u8 {
     return switch (n.kind) {
-        .clip => |cl| std.fmt.bufPrint(buf, "clip {s}", .{if (cl.clip.len == 0) "(none)" else cl.clip}) catch "clip",
-        .blend1d => |b| std.fmt.bufPrint(buf, "blend 1D on {s}", .{b.param}) catch "blend 1D",
-        .blend2d => |b| std.fmt.bufPrint(buf, "blend 2D on {s}, {s}", .{ b.x, b.y }) catch "blend 2D",
-        .machine => |mc| std.fmt.bufPrint(buf, "machine, {d} states", .{mc.states.len}) catch "machine",
-        .pose_source => |s| std.fmt.bufPrint(buf, "pose from code: {s}", .{s.source}) catch "pose from code",
+        .clip => |cl| std.mem.print(buf, "clip {s}", .{if (cl.clip.len == 0) "(none)" else cl.clip}) catch "clip",
+        .blend1d => |b| std.mem.print(buf, "blend 1D on {s}", .{b.param}) catch "blend 1D",
+        .blend2d => |b| std.mem.print(buf, "blend 2D on {s}, {s}", .{ b.x, b.y }) catch "blend 2D",
+        .machine => |mc| std.mem.print(buf, "machine, {d} states", .{mc.states.len}) catch "machine",
+        .pose_source => |s| std.mem.print(buf, "pose from code: {s}", .{s.source}) catch "pose from code",
         else => @tagName(n.kind),
     };
 }
@@ -685,10 +686,10 @@ fn layers(e: Edit, g: *const Graph, run: ?Run) void {
         var mb: [96]u8 = undefined;
         const weight: ?f32 = if (run) |r| (if (i < r.cg.layers.len) r.g.view.layer[i] else null) else null;
         const selected = ui.sel == .layer and ui.sel.layer == id;
-        var label: [:0]const u8 = undefined;
-        if (weight) |wv| {
-            label = ig.labelf(&lb, "{d} {s}: {s}  {d:.2}##{d}", .{ i, if (i == 0) "base" else "layer", layerLabel(g, id, &mb), wv, id });
-        } else label = ig.labelf(&lb, "{d} {s}: {s}##{d}", .{ i, if (i == 0) "base" else "layer", layerLabel(g, id, &mb), id });
+        const label: [:0]const u8 = if (weight) |wv|
+            ig.labelf(&lb, "{d} {s}: {s}  {d:.2}##{d}", .{ i, if (i == 0) "base" else "layer", layerLabel(g, id, &mb), wv, id })
+        else
+            ig.labelf(&lb, "{d} {s}: {s}##{d}", .{ i, if (i == 0) "base" else "layer", layerLabel(g, id, &mb), id });
         if (c.igSelectableEx(label.ptr, selected, 0, ig.v2(0, 0))) {
             ui.sel = .{ .layer = id };
             const rm = rootMachine(g, i);
@@ -733,7 +734,7 @@ fn masks(e: Edit, g: *const Graph) void {
         var k: usize = g.masks.len + 1;
         var name: []const u8 = "";
         while (true) : (k += 1) {
-            name = std.fmt.bufPrint(&nb, "mask{d}", .{k}) catch "mask";
+            name = std.mem.print(&nb, "mask{d}", .{k}) catch "mask";
             var taken = false;
             for (g.masks) |mk| taken = taken or std.mem.eql(u8, mk.name, name);
             if (!taken) break;
@@ -796,12 +797,12 @@ fn canvasBar(e: Edit, g: *const Graph) void {
             y = if (i == 0) g.nodes[si].pos[1] + 80 else @max(y, g.nodes[si].pos[1] + 80);
         };
         var nb: [32]u8 = undefined;
-        const name = std.fmt.bufPrint(&nb, "state{d}", .{mc.states.len + 1}) catch "state";
+        const name = std.mem.print(&nb, "state{d}", .{mc.states.len + 1}) catch "state";
         if (e.addState(ui.machine, name, .{ x, y })) |id| {
             ui.sel = .{ .node = id };
         } else |err| act(@as(anim_edit.Error!void, err));
     }
-    const state_sel: ?u32 = if (ui.sel == .node and std.mem.indexOfScalar(u32, mc.states, ui.sel.node) != null) ui.sel.node else null;
+    const state_sel: ?u32 = if (ui.sel == .node and std.mem.findScalar(u32, mc.states, ui.sel.node) != null) ui.sel.node else null;
     c.igSameLine();
     if (state_sel == null) c.igBeginDisabled(true);
     if (button("add_transition", "Add transition")) ui.link = .{ .machine = ui.machine, .from = state_sel };
@@ -881,12 +882,12 @@ fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
     }
 
     for (mc.transitions, 0..) |t, ti| {
-        const to = std.mem.indexOfScalar(u32, mc.states, t.to) orelse continue;
+        const to = std.mem.findScalar(u32, mc.states, t.to) orelse continue;
         if (to >= count) continue;
         var from_c: [2]f32 = .{ any_lo.x + any_w * 0.5, any_lo.y + any_h * 0.5 };
         var from_half: [2]f32 = .{ any_w * 0.5, any_h * 0.5 };
         if (!t.any) {
-            const from = std.mem.indexOfScalar(u32, mc.states, t.from) orelse continue;
+            const from = std.mem.findScalar(u32, mc.states, t.from) orelse continue;
             if (from >= count) continue;
             from_c = centres[from];
             from_half = .{ box_w * 0.5, box_h * 0.5 };
@@ -1042,34 +1043,34 @@ fn problems(g: *const Graph) void {
     }
 }
 
-fn settings(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity) void {
+fn settings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity }) void {
     switch (ui.sel) {
         .none => ig.textColoredf(dim, "Select a state, a transition, a layer or a mask.", .{}),
-        .node => |id| stateSettings(doc, e, g, run, rig, ent, id),
-        .transition => |t| transitionSettings(e, g, t.machine, t.index),
-        .layer => |id| layerSettings(doc, e, g, run, rig, ent, id),
-        .mask => |i| maskSettings(e, g, rig, i),
+        .node => |id| stateSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = id }),
+        .transition => |t| transitionSettings(o.e, o.g, t.machine, t.index),
+        .layer => |id| layerSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = id }),
+        .mask => |i| maskSettings(o.e, o.g, o.rig, i),
     }
 }
 
-fn stateSettings(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32) void {
-    const ni = anim_edit.find(g, id) orelse return;
-    const n = g.nodes[ni];
+fn stateSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32 }) void {
+    const ni = anim_edit.find(o.g, o.id) orelse return;
+    const n = o.g.nodes[ni];
     if (n.kind != .state) return;
-    c.igPushIDInt(@intCast(id));
+    c.igPushIDInt(@intCast(o.id));
     defer c.igPopID();
     c.igSeparatorText("State");
-    if (textField("state_name", .{}, "Name", n.kind.state.name, 180)) |name| act(e.renameState(id, name));
-    if (textField("state_comment", .{}, "Comment", n.comment, 180)) |text| act(e.setComment(id, text));
-    if (textField("state_group", .{}, "Group", n.group, 180)) |text| act(e.setGroup(id, text));
-    ig.textColoredf(dim, "node {d}, at {d:.0}, {d:.0}", .{ id, n.pos[0], n.pos[1] });
-    motionSettings(doc, e, g, run, rig, ent, id, n.kind.state.motion);
+    if (textField("state_name", .{}, "Name", n.kind.state.name, 180)) |name| act(o.e.renameState(o.id, name));
+    if (textField("state_comment", .{}, "Comment", n.comment, 180)) |text| act(o.e.setComment(o.id, text));
+    if (textField("state_group", .{}, "Group", n.group, 180)) |text| act(o.e.setGroup(o.id, text));
+    ig.textColoredf(dim, "node {d}, at {d:.0}, {d:.0}", .{ o.id, n.pos[0], n.pos[1] });
+    motionSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .parent = o.id, .motion = n.kind.state.motion });
 }
 
-fn motionSettings(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, parent: u32, motion: u32) void {
+fn motionSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, parent: u32, motion: u32 }) void {
     c.igSeparatorText("Plays");
-    const mi = anim_edit.find(g, motion) orelse return ig.textColoredf(red, "node {d}, which does not exist", .{motion});
-    const mn = g.nodes[mi];
+    const mi = anim_edit.find(o.g, o.motion) orelse return ig.textColoredf(red, "node {d}, which does not exist", .{o.motion});
+    const mn = o.g.nodes[mi];
     const kind: ?anim_edit.MotionKind = switch (mn.kind) {
         .clip => .clip,
         .blend1d => .blend1d,
@@ -1078,16 +1079,16 @@ fn motionSettings(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent:
         else => null,
     };
     if (kind) |k| {
-        if (enumCombo("motion", .{}, "Kind", anim_edit.MotionKind, k, 140)) |nk| act(e.setMotionKind(parent, nk));
+        if (enumCombo("motion", .{}, "Kind", anim_edit.MotionKind, k, 140)) |nk| act(o.e.setMotionKind(o.parent, nk));
     } else ig.textColoredf(dim, "{s}", .{@tagName(mn.kind)});
     switch (mn.kind) {
-        .clip => |cl| clipSettings(e, rig, motion, cl, "clip"),
-        .blend1d => |b| blend1d(doc, e, g, run, rig, ent, motion, b),
-        .blend2d => |b| blend2d(doc, e, g, run, rig, ent, motion, b),
+        .clip => |cl| clipSettings(o.e, o.rig, o.motion, cl, "clip"),
+        .blend1d => |b| blend1d(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = o.motion, .b = b }),
+        .blend2d => |b| blend2d(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .id = o.motion, .b = b }),
         .machine => |mc| {
             ig.textf("A machine with {d} states and {d} transitions.", .{ mc.states.len, mc.transitions.len });
             if (button("open_machine", "Open")) {
-                ui.machine = motion;
+                ui.machine = o.motion;
                 ui.sel = .none;
                 ui.fit = true;
             }
@@ -1176,7 +1177,7 @@ fn clipSettings(e: Edit, rig: Rig, id: u32, cl: graph.ClipNode, comptime key: []
 fn numberParams(g: *const Graph, a: Allocator) []const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     for (g.params) |p| {
-        if (p.kind == .float or p.kind == .int) out.append(a, p.name) catch {};
+        if (p.kind == .float or p.kind == .int) out.append(a, p.name) catch @panic("oom");
     }
     return out.items;
 }
@@ -1195,41 +1196,41 @@ fn valueOf(g: *const Graph, run: ?Run, name: []const u8) f32 {
     return 0;
 }
 
-fn blend1d(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32, b: graph.Blend1D) void {
-    c.igPushIDInt(@intCast(id));
+fn blend1d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32, b: graph.Blend1D }) void {
+    c.igPushIDInt(@intCast(o.id));
     defer c.igPopID();
     const a = ui.scratch.?.allocator();
-    const names = numberParams(g, a);
-    if (combo("blend_param", .{}, "Parameter", b.param, names, 140)) |i| act(e.setBlendParams(id, names[i], ""));
-    const value = valueOf(g, run, b.param);
+    const names = numberParams(o.g, a);
+    if (combo("blend_param", .{}, "Parameter", o.b.param, names, 140)) |i| act(o.e.setBlendParams(o.id, names[i], ""));
+    const value = valueOf(o.g, o.run, o.b.param);
 
     var lo: f32 = std.math.inf(f32);
     var hi: f32 = -std.math.inf(f32);
-    for (b.entries) |en| {
+    for (o.b.entries) |en| {
         lo = @min(lo, en.at);
         hi = @max(hi, en.at);
     }
-    if (b.entries.len == 0) {
+    if (o.b.entries.len == 0) {
         lo = 0;
         hi = 1;
     }
     if (hi - lo < 1e-6) hi = lo + 1;
     var weights: [64]f32 = @splat(0);
-    const count = @min(b.entries.len, 64);
+    const count = @min(o.b.entries.len, 64);
     if (count > 0) {
         var below: ?usize = null;
         var above: ?usize = null;
-        for (b.entries[0..count], 0..) |en, i| {
-            if (en.at <= value and (below == null or en.at > b.entries[below.?].at)) below = i;
-            if (en.at >= value and (above == null or en.at < b.entries[above.?].at)) above = i;
+        for (o.b.entries[0..count], 0..) |en, i| {
+            if (en.at <= value and (below == null or en.at > o.b.entries[below.?].at)) below = i;
+            if (en.at >= value and (above == null or en.at < o.b.entries[above.?].at)) above = i;
         }
         if (below == null) {
             weights[above.?] = 1;
         } else if (above == null or above.? == below.?) {
             weights[below.?] = 1;
         } else {
-            const span = b.entries[above.?].at - b.entries[below.?].at;
-            const u: f32 = if (span > 0) (value - b.entries[below.?].at) / span else 0;
+            const span = o.b.entries[above.?].at - o.b.entries[below.?].at;
+            const u: f32 = if (span > 0) (value - o.b.entries[below.?].at) / span else 0;
             weights[below.?] = 1 - u;
             weights[above.?] = u;
         }
@@ -1243,41 +1244,41 @@ fn blend1d(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.E
     _ = c.igInvisibleButton("strip", ig.v2(w, 34), 0);
     mark("blend_strip", .{});
     const range = hi - lo;
-    if (c.igIsItemActive()) drive(doc, run, ent, b.param, lo + range * std.math.clamp((c.igGetMousePos().x - p.x - 8) / (w - 16), 0, 1));
+    if (c.igIsItemActive()) drive(o.doc, o.run, o.ent, o.b.param, lo + range * std.math.clamp((c.igGetMousePos().x - p.x - 8) / (w - 16), 0, 1));
     c.ImDrawList_AddRectFilledEx(dl, p, ig.v2(p.x + w, p.y + 34), ig.col32(30, 32, 40, 255), 3, 0);
     c.ImDrawList_AddLine(dl, ig.v2(p.x + 8, p.y + 22), ig.v2(p.x + w - 8, p.y + 22), ig.col32(120, 120, 130, 255));
-    for (b.entries[0..count], 0..) |en, i| {
+    for (o.b.entries[0..count], 0..) |en, i| {
         const x = p.x + 8 + (w - 16) * (en.at - lo) / range;
         c.ImDrawList_AddCircleFilled(dl, ig.v2(x, p.y + 22), 4 + 4 * weights[i], mixColor(.{ 0.6, 0.6, 0.65 }, .{ 1, 0.82, 0.35 }, weights[i]), 0);
     }
     const vx = p.x + 8 + (w - 16) * std.math.clamp((value - lo) / range, 0, 1);
     c.ImDrawList_AddLineEx(dl, ig.v2(vx, p.y + 3), ig.v2(vx, p.y + 31), c.igColorConvertFloat4ToU32(accent), 2);
-    ig.textColoredf(dim, "{s} = {d:.3}. Drag in the strip to preview a value.", .{ b.param, value });
+    ig.textColoredf(dim, "{s} = {d:.3}. Drag in the strip to preview a value.", .{ o.b.param, value });
 
-    for (b.entries[0..count], 0..) |en, i| {
+    for (o.b.entries[0..count], 0..) |en, i| {
         c.igPushIDInt(@intCast(i));
         defer c.igPopID();
-        if (sampleClip(g, en.node)) |cl| {
+        if (sampleClip(o.g, en.node)) |cl| {
             if (textField("sample_clip:{d}", .{i}, "##clip", cl.clip, 120)) |name| {
                 var next = cl;
                 next.clip = name;
-                act(e.setClip(en.node, next));
+                act(o.e.setClip(en.node, next));
             }
         } else {
             var mb: [96]u8 = undefined;
-            ig.textf("{s}", .{if (anim_edit.find(g, en.node)) |ni| motionLabel(g.nodes[ni], &mb) else "missing"});
+            ig.textf("{s}", .{if (anim_edit.find(o.g, en.node)) |ni| motionLabel(o.g.nodes[ni], &mb) else "missing"});
         }
         c.igSameLineEx(0, 4);
-        if (floatField("sample_at:{d}", .{i}, "##at", en.at, 64)) |v| act(e.moveSample(id, i, v, 0));
+        if (floatField("sample_at:{d}", .{i}, "##at", en.at, 64)) |v| act(o.e.moveSample(o.id, i, v, 0));
         c.igSameLineEx(0, 4);
         ig.textColoredf(if (weights[i] > 0) accent else dim, "{d:.2}", .{weights[i]});
         c.igSameLineEx(0, 6);
-        if (smallButton("sample_del:{d}", .{i}, "x")) act(e.removeSample(id, i));
+        if (smallButton("sample_del:{d}", .{i}, "x")) act(o.e.removeSample(o.id, i));
     }
     if (button("add_sample", "Add sample")) {
-        if (e.addSample(id, "", if (b.entries.len == 0) 0 else hi + 1, 0)) |_| {} else |err| act(@as(anim_edit.Error!void, err));
+        act(o.e.addSample(o.id, "", if (o.b.entries.len == 0) 0 else hi + 1, 0));
     }
-    if (rig.clips.len > 0) clipPicker(e, g, rig, b.entries.len, id);
+    if (o.rig.clips.len > 0) clipPicker(o.e, o.g, o.rig, o.b.entries.len, o.id);
 }
 
 fn clipPicker(e: Edit, g: *const Graph, rig: Rig, count: usize, id: u32) void {
@@ -1285,23 +1286,23 @@ fn clipPicker(e: Edit, g: *const Graph, rig: Rig, count: usize, id: u32) void {
     c.igSameLine();
     const names = clipNames(rig, ui.scratch.?.allocator());
     if (combo("add_sample_clip", .{}, "##addclip", "add a clip of the model", names, 170)) |i| {
-        if (e.addSample(id, names[i], @floatFromInt(count), 0)) |_| {} else |err| act(@as(anim_edit.Error!void, err));
+        act(e.addSample(id, names[i], @floatFromInt(count), 0));
     }
 }
 
-fn blend2d(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32, b: graph.Blend2D) void {
-    c.igPushIDInt(@intCast(id));
+fn blend2d(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32, b: graph.Blend2D }) void {
+    c.igPushIDInt(@intCast(o.id));
     defer c.igPopID();
     const a = ui.scratch.?.allocator();
-    const names = numberParams(g, a);
-    if (combo("blend_x", .{}, "X", b.x, names, 140)) |i| act(e.setBlendParams(id, names[i], b.y));
-    if (combo("blend_y", .{}, "Y", b.y, names, 140)) |i| act(e.setBlendParams(id, b.x, names[i]));
-    const count = @min(b.entries.len, 64);
+    const names = numberParams(o.g, a);
+    if (combo("blend_x", .{}, "X", o.b.x, names, 140)) |i| act(o.e.setBlendParams(o.id, names[i], o.b.y));
+    if (combo("blend_y", .{}, "Y", o.b.y, names, 140)) |i| act(o.e.setBlendParams(o.id, o.b.x, names[i]));
+    const count = @min(o.b.entries.len, 64);
     var pts: [64]graph.Point = undefined;
     var raw: [64][2]f32 = undefined;
     var lo: [2]f32 = .{ std.math.inf(f32), std.math.inf(f32) };
     var hi: [2]f32 = .{ -std.math.inf(f32), -std.math.inf(f32) };
-    for (b.entries[0..count], 0..) |en, i| {
+    for (o.b.entries[0..count], 0..) |en, i| {
         var x = en.x;
         var y = en.y;
         if (ui.sample_drag) |d| if (d.index == i) {
@@ -1323,8 +1324,8 @@ fn blend2d(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.E
         hi[k] += span * 0.15 + 0.05;
     }
     var tris: std.ArrayList([3]u8) = .empty;
-    graph.triangulate(a, raw[0..count], &tris) catch {};
-    const value: [2]f32 = .{ valueOf(g, run, b.x), valueOf(g, run, b.y) };
+    graph.triangulate(a, raw[0..count], &tris) catch |err| console.err("cannot triangulate the blend points: {s}", .{@errorName(err)});
+    const value: [2]f32 = .{ valueOf(o.g, o.run, o.b.x), valueOf(o.g, o.run, o.b.y) };
     var weights: [64]f32 = @splat(0);
     graph.blend2dWeights(pts[0..count], tris.items, value, weights[0..count]);
     ui.shown.weight_n = count;
@@ -1352,8 +1353,8 @@ fn blend2d(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.E
     const map: Map = .{ .p = p, .side = side, .lo = lo, .hi = hi };
     if (c.igIsItemActive()) {
         const v = map.toValue(c.igGetMousePos());
-        drive(doc, run, ent, b.x, v[0]);
-        drive(doc, run, ent, b.y, v[1]);
+        drive(o.doc, o.run, o.ent, o.b.x, v[0]);
+        drive(o.doc, o.run, o.ent, o.b.y, v[1]);
     }
     c.ImDrawList_AddRectFilledEx(dl, p, ig.v2(p.x + side, p.y + side), ig.col32(30, 32, 40, 255), 3, 0);
     for (tris.items) |t| c.ImDrawList_AddTriangle(dl, map.screen(pts[t[0]].x, pts[t[0]].y), map.screen(pts[t[1]].x, pts[t[1]].y), map.screen(pts[t[2]].x, pts[t[2]].y), ig.col32(110, 120, 150, 255));
@@ -1369,11 +1370,11 @@ fn blend2d(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.E
         } else if (ui.sample_drag != null and ui.sample_drag.?.index == i) {
             const at = ui.sample_drag.?.at;
             ui.sample_drag = null;
-            act(e.moveSample(id, i, at[0], at[1]));
+            act(o.e.moveSample(o.id, i, at[0], at[1]));
         }
         if (c.igIsItemHovered(0)) {
             var tb: [160]u8 = undefined;
-            const cl = sampleClip(g, b.entries[i].node);
+            const cl = sampleClip(o.g, o.b.entries[i].node);
             c.igSetTooltip(ig.labelf(&tb, "{s} at {d:.2}, {d:.2}: weight {d:.2}", .{ if (cl) |x| x.clip else "node", pts[i].x, pts[i].y, weights[i] }).ptr);
         }
         c.igPopID();
@@ -1384,34 +1385,34 @@ fn blend2d(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.E
     c.ImDrawList_AddLineEx(dl, ig.v2(vs.x - 7, vs.y), ig.v2(vs.x + 7, vs.y), hot, 2);
     c.ImDrawList_AddLineEx(dl, ig.v2(vs.x, vs.y - 7), ig.v2(vs.x, vs.y + 7), hot, 2);
     c.igSetCursorScreenPos(end);
-    ig.textColoredf(dim, "{s} = {d:.2}, {s} = {d:.2}. {d} triangles. Drag a sample to move it, drag elsewhere to preview a point.", .{ b.x, value[0], b.y, value[1], tris.items.len });
+    ig.textColoredf(dim, "{s} = {d:.2}, {s} = {d:.2}. {d} triangles. Drag a sample to move it, drag elsewhere to preview a point.", .{ o.b.x, value[0], o.b.y, value[1], tris.items.len });
 
-    for (b.entries[0..count], 0..) |en, i| {
+    for (o.b.entries[0..count], 0..) |en, i| {
         c.igPushIDInt(@intCast(100 + i));
         defer c.igPopID();
-        if (sampleClip(g, en.node)) |cl| {
+        if (sampleClip(o.g, en.node)) |cl| {
             if (textField("sample_clip:{d}", .{i}, "##clip", cl.clip, 100)) |name| {
                 var next = cl;
                 next.clip = name;
-                act(e.setClip(en.node, next));
+                act(o.e.setClip(en.node, next));
             }
         } else {
             var mb: [96]u8 = undefined;
-            ig.textf("{s}", .{if (anim_edit.find(g, en.node)) |ni| motionLabel(g.nodes[ni], &mb) else "missing"});
+            ig.textf("{s}", .{if (anim_edit.find(o.g, en.node)) |ni| motionLabel(o.g.nodes[ni], &mb) else "missing"});
         }
         c.igSameLineEx(0, 4);
-        if (floatField("sample_x:{d}", .{i}, "##x", en.x, 56)) |v| act(e.moveSample(id, i, v, en.y));
+        if (floatField("sample_x:{d}", .{i}, "##x", en.x, 56)) |v| act(o.e.moveSample(o.id, i, v, en.y));
         c.igSameLineEx(0, 4);
-        if (floatField("sample_y:{d}", .{i}, "##y", en.y, 56)) |v| act(e.moveSample(id, i, en.x, v));
+        if (floatField("sample_y:{d}", .{i}, "##y", en.y, 56)) |v| act(o.e.moveSample(o.id, i, en.x, v));
         c.igSameLineEx(0, 4);
         ig.textColoredf(if (weights[i] > 0) accent else dim, "{d:.2}", .{weights[i]});
         c.igSameLineEx(0, 6);
-        if (smallButton("sample_del:{d}", .{i}, "x")) act(e.removeSample(id, i));
+        if (smallButton("sample_del:{d}", .{i}, "x")) act(o.e.removeSample(o.id, i));
     }
     if (button("add_sample", "Add sample")) {
-        if (e.addSample(id, "", 0, 0)) |_| {} else |err| act(@as(anim_edit.Error!void, err));
+        act(o.e.addSample(o.id, "", 0, 0));
     }
-    if (rig.clips.len > 0) clipPicker(e, g, rig, 0, id);
+    if (o.rig.clips.len > 0) clipPicker(o.e, o.g, o.rig, 0, o.id);
 }
 
 fn stateLabel(g: *const Graph, id: u32) []const u8 {
@@ -1514,14 +1515,14 @@ fn paramKind(g: *const Graph, name: []const u8) ?graph.ParamKind {
     return null;
 }
 
-fn layerSettings(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32) void {
-    const li = anim_edit.find(g, id) orelse return;
-    if (g.nodes[li].kind != .layer) return;
-    const l = g.nodes[li].kind.layer;
-    c.igPushIDInt(@intCast(id));
+fn layerSettings(o: struct { doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: ?ecs.Entity, id: u32 }) void {
+    const li = anim_edit.find(o.g, o.id) orelse return;
+    if (o.g.nodes[li].kind != .layer) return;
+    const l = o.g.nodes[li].kind.layer;
+    c.igPushIDInt(@intCast(o.id));
     defer c.igPopID();
     c.igSeparatorText("Layer");
-    const base = if (anim_edit.find(g, g.output)) |oi| g.nodes[oi].kind == .output and g.nodes[oi].kind.output.layers.len > 0 and g.nodes[oi].kind.output.layers[0] == id else false;
+    const base = if (anim_edit.find(o.g, o.g.output)) |oi| o.g.nodes[oi].kind == .output and o.g.nodes[oi].kind.output.layers.len > 0 and o.g.nodes[oi].kind.output.layers[0] == o.id else false;
     if (base) ig.textColoredf(dim, "The base layer: its weight and mask are not used.", .{});
     var next = l;
     var changed = false;
@@ -1531,15 +1532,15 @@ fn layerSettings(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: 
     }
     const a = ui.scratch.?.allocator();
     var pnames: std.ArrayList([]const u8) = .empty;
-    pnames.append(a, "") catch {};
-    for (numberParams(g, a)) |nm| pnames.append(a, nm) catch {};
+    pnames.append(a, "") catch @panic("oom");
+    for (numberParams(o.g, a)) |nm| pnames.append(a, nm) catch @panic("oom");
     if (combo("layer_param", .{}, "Weight parameter", l.weight_param, pnames.items, 140)) |i| {
         next.weight_param = pnames.items[i];
         changed = true;
     }
     var mnames: std.ArrayList([]const u8) = .empty;
-    mnames.append(a, "") catch {};
-    for (g.masks) |mk| mnames.append(a, mk.name) catch {};
+    mnames.append(a, "") catch @panic("oom");
+    for (o.g.masks) |mk| mnames.append(a, mk.name) catch @panic("oom");
     if (combo("layer_mask", .{}, "Bone mask", l.mask, mnames.items, 140)) |i| {
         next.mask = mnames.items[i];
         changed = true;
@@ -1550,8 +1551,8 @@ fn layerSettings(doc: *Doc, e: Edit, g: *const Graph, run: ?Run, rig: Rig, ent: 
         changed = true;
     }
     mark("layer_additive", .{});
-    if (changed) act(e.setLayer(id, next));
-    motionSettings(doc, e, g, run, rig, ent, id, l.input);
+    if (changed) act(o.e.setLayer(o.id, next));
+    motionSettings(.{ .doc = o.doc, .e = o.e, .g = o.g, .run = o.run, .rig = o.rig, .ent = o.ent, .parent = o.id, .motion = l.input });
 }
 
 fn maskSettings(e: Edit, g: *const Graph, rig: Rig, index: usize) void {

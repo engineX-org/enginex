@@ -8,11 +8,11 @@
 //! shows, not a trail. Render scale: the shots at 1.5 and at 0.75 have the window's size, and at 1.5
 //! the edges are softer than at 1. Velocity: while the mover goes right, the velocity view shows it
 //! red-shifted against the grey of the still background.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
-const common = @import("../common.zig");
 const aa = @import("aa.zig");
+const common = @import("../common.zig");
 
 const ecs = e.ecs;
 const gfx = e.gfx;

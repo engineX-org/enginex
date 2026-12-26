@@ -1,9 +1,11 @@
-const std = @import("std");
-const e = @import("enginex");
 const common = @import("../common.zig");
+const e = @import("enginex");
+const std = @import("std");
 
 const ecs = e.ecs;
 const render3d = e.render3d;
+
+const no_value: void = {};
 
 pub fn is(run: []const u8, name: []const u8) bool {
     return std.mem.eql(u8, run, name);
@@ -14,10 +16,10 @@ pub fn environment(world: *ecs.World) ?*render3d.Environment {
     return world.get(render3d.Environment, ent);
 }
 
-pub fn Staged(comptime stage: e.gfx.Stage, comptime H: type) type {
+pub fn Staged(comptime stage: e.gfx.Stage, H: type) type {
     return struct {
         run: []const u8 = "",
-        state: if (@hasDecl(H, "State")) H.State else void = if (@hasDecl(H, "State")) .{} else {},
+        state: if (@hasDecl(H, "State")) H.State else void = if (@hasDecl(H, "State")) .{} else no_value,
 
         pub fn start(self: *@This(), run: []const u8, _: ?[]const u8) void {
             self.run = run;

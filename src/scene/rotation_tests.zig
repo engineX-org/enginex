@@ -1,13 +1,13 @@
 //! Rotations in files, all through the public API (`load`, `save`) and the file text. Names start
 //! with "scene:" so `zig build test-scene` runs them.
-const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
 const log = @import("../log.zig");
 const m3 = @import("../math3d.zig");
-const ecs = @import("../ecs/ecs.zig");
 const profile = @import("../profile.zig");
-const transform = @import("../transform.zig");
-const steering = @import("../steering/steering.zig");
 const scene = @import("scene.zig");
+const std = @import("std");
+const steering = @import("../steering/steering.zig");
+const transform = @import("../transform.zig");
 
 const alloc = std.testing.allocator;
 const Quat = m3.Quat;
@@ -73,7 +73,7 @@ fn expectLoadError(text: [:0]const u8, wanted: []const u8) !void {
         r.deinit();
         return error.TestExpectedError;
     } else |err| try std.testing.expectEqual(error.InvalidScene, err);
-    if (std.mem.indexOf(u8, diag.message(), wanted) == null) {
+    if (std.mem.find(u8, diag.message(), wanted) == null) {
         log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), wanted });
         return error.TestUnexpectedMessage;
     }
@@ -214,11 +214,11 @@ test "scene: code that turned an entity makes the save write the new angles, the
 
     const text = try l.saved();
     defer alloc.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, block(1, ".Transform3D = .{ .rot_deg = .{ 10, 20, 30 } }")) != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, block(8, ".Transform2D = .{ .rot_deg = 15 }")) != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = .{ 0, 270, 0 }") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = 450") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = .{ 90, 30, 40 }") != null);
+    try std.testing.expect(std.mem.find(u8, text, block(1, ".Transform3D = .{ .rot_deg = .{ 10, 20, 30 } }")) != null);
+    try std.testing.expect(std.mem.find(u8, text, block(8, ".Transform2D = .{ .rot_deg = 15 }")) != null);
+    try std.testing.expect(std.mem.find(u8, text, ".rot_deg = .{ 0, 270, 0 }") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".rot_deg = 450") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".rot_deg = .{ 90, 30, 40 }") != null);
 }
 
 test "scene: a rotation with no angle at all is not written" {
@@ -230,7 +230,7 @@ test "scene: a rotation with no angle at all is not written" {
     defer l.close();
     const text = try l.saved();
     defer alloc.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, "rot") == null);
+    try std.testing.expect(std.mem.find(u8, text, "rot") == null);
 }
 
 test "scene: an old rotation form is an error that names the field and the one to write" {
@@ -283,7 +283,7 @@ test "scene: a prefab and its instances keep the angles they were written with" 
     defer out.deinit();
     try scene.save(&w, &prefabs, &out.writer, .{});
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "rot_deg"));
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".rot_deg = .{ 0, -270, 0 }") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), ".rot_deg = .{ 0, -270, 0 }") != null);
     try quatNear(Quat.axisAngle(.{ .y = 1 }, rad(@as(f32, 90))), w.get(Transform3D, loaded.find(1).?).?.rot);
     try quatNear(Quat.axisAngle(.{ .y = 1 }, rad(@as(f32, 90))), w.get(Transform3D, loaded.find(2).?).?.rot);
 }

@@ -8,8 +8,8 @@
 //! point.
 //!
 //! Nothing here knows about 3D: a 2D emitter can keep a history the same way.
-const std = @import("std");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
 const gfx = @import("../gfx.zig");
 const proc = @import("process.zig");

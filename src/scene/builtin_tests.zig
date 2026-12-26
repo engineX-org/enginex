@@ -1,9 +1,9 @@
-const std = @import("std");
-const log = @import("../log.zig");
 const ecs = @import("../ecs/ecs.zig");
+const log = @import("../log.zig");
 const profile = @import("../profile.zig");
-const transform = @import("../transform.zig");
 const scene = @import("scene.zig");
+const std = @import("std");
+const transform = @import("../transform.zig");
 
 const alloc = std.testing.allocator;
 
@@ -70,23 +70,23 @@ test "scene: a 3D component in a 2D build says which profile the game builds" {
     if (profile.has3d) return error.SkipZigTest;
     const msg = try loadMessage(builtinRegistry(), "Mesh3D");
     defer alloc.free(msg);
-    try std.testing.expect(std.mem.indexOf(u8, msg, ".Mesh3D is a 3D component (enginex.render3d.components); this game builds the 2D profile") != null);
+    try std.testing.expect(std.mem.find(u8, msg, ".Mesh3D is a 3D component (enginex.render3d.components); this game builds the 2D profile") != null);
 }
 
 test "scene: a built-in the registry does not list names its module" {
     const msg = try loadMessage(smallRegistry(), "AnimGraph");
     defer alloc.free(msg);
-    try std.testing.expect(std.mem.indexOf(u8, msg, ".AnimGraph is a built-in component (enginex.anim.components)") != null);
+    try std.testing.expect(std.mem.find(u8, msg, ".AnimGraph is a built-in component (enginex.anim.components)") != null);
 }
 
 test "scene: a misspelled component lists the close names" {
     const msg = try loadMessage(builtinRegistry(), "Sprit2D");
     defer alloc.free(msg);
-    try std.testing.expect(std.mem.indexOf(u8, msg, "unknown component .Sprit2D; did you mean .Sprite2D") != null);
+    try std.testing.expect(std.mem.find(u8, msg, "unknown component .Sprit2D; did you mean .Sprite2D") != null);
     const none = try loadMessage(builtinRegistry(), "Nothing");
     defer alloc.free(none);
-    try std.testing.expect(std.mem.indexOf(u8, none, "unknown component .Nothing") != null);
-    try std.testing.expect(std.mem.indexOf(u8, none, "did you mean") == null);
+    try std.testing.expect(std.mem.find(u8, none, "unknown component .Nothing") != null);
+    try std.testing.expect(std.mem.find(u8, none, "did you mean") == null);
 }
 
 const app = @import("../app.zig");

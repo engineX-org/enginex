@@ -1,7 +1,8 @@
 //! Small file helpers on top of libc, so the engine does not depend on the churn in std.Io.
-const std = @import("std");
 const build_options = @import("build_options");
+const log = @import("log.zig");
 const paths = @import("platform/paths.zig");
+const std = @import("std");
 
 const FILE = opaque {};
 extern "c" fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*FILE;
@@ -14,6 +15,9 @@ extern "c" fn ftell(f: *FILE) c_long;
 /// Global allocator. With `-Dprofile=true` it wraps the C allocator and counts calls and bytes
 /// (atomic counters, read per frame by the profiler); otherwise it is the C allocator.
 pub const alloc: std.mem.Allocator = if (build_options.profiler) .{ .ptr = undefined, .vtable = &counting_vtable } else std.heap.c_allocator;
+
+/// The allocator of engine internals that the profiler's memory counters leave out: `alloc` counts what it hands out, this one does not.
+pub const uncounted: std.mem.Allocator = .{ .ptr = undefined, .vtable = std.heap.c_allocator.vtable };
 
 pub const MemStats = struct { allocs: u64 = 0, frees: u64 = 0, bytes: u64 = 0, live: u64 = 0 };
 
@@ -125,7 +129,7 @@ pub const project_dir: []const u8 = blk: {
 /// of the project and of the asset folder gets its path here, from a root that does not depend on the working
 /// directory: `project_dir`, `assetRoot()` or the folder an editor document was opened on.
 pub fn pathIn(buf: []u8, root: []const u8, rel: []const u8) ?[:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ root, rel }, 0) catch null;
+    return std.mem.printSentinel(buf, "{s}/{s}", .{ root, rel }, 0) catch null;
 }
 
 /// The path of the file `rel` in the project folder (`"scenes/main.scene"`, `"render.zon"`), or null in a
@@ -139,7 +143,7 @@ pub fn projectPath(buf: []u8, rel: []const u8) ?[:0]const u8 {
 /// how a path the user gives turns into the name the project knows the file by.
 pub fn below(root: []const u8, path: []const u8) ?[]const u8 {
     if (root.len == 0 or path.len <= root.len + 1 or !std.mem.startsWith(u8, path, root)) return null;
-    if (std.mem.indexOfScalar(u8, paths.separators, path[root.len]) == null) return null;
+    if (std.mem.findScalar(u8, paths.separators, path[root.len]) == null) return null;
     return path[root.len + 1 ..];
 }
 
@@ -147,10 +151,10 @@ pub fn below(root: []const u8, path: []const u8) ?[]const u8 {
 /// reads an argument. Only a path from the command line goes through here. Null when it does not fit.
 pub fn absolute(buf: []u8, path: []const u8) ?[]const u8 {
     const io = std.Io.Threaded.global_single_threaded.io();
-    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var cwd_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const n = std.process.currentPath(io, &cwd_buf) catch return null;
     var fba: std.heap.FixedBufferAllocator = .init(buf);
-    return std.fs.path.resolve(fba.allocator(), &.{ cwd_buf[0..n], path }) catch null;
+    return std.Io.Dir.path.resolveAlloc(fba.allocator(), &.{ cwd_buf[0..n], path }) catch null;
 }
 
 fn dirExists(path: []const u8) bool {
@@ -171,15 +175,15 @@ pub fn useDefaultAssetRoot() bool {
         return true;
     }
     const io = std.Io.Threaded.global_single_threaded.io();
-    var exe_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var exe_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     if (std.process.executableDirPath(io, &exe_buf)) |n| {
         var buf: [1024]u8 = undefined;
-        const next_to_exe = std.fmt.bufPrint(&buf, "{s}/assets", .{exe_buf[0..n]}) catch "";
+        const next_to_exe = std.mem.print(&buf, "{s}/assets", .{exe_buf[0..n]}) catch "";
         if (next_to_exe.len > 0 and dirExists(next_to_exe)) {
             setAssetRoot(next_to_exe);
             return true;
         }
-    } else |_| {}
+    } else |err| log.debug("assets: cannot find the executable folder: {s}", .{@errorName(err)});
     if (project_dir.len == 0 and dirExists("assets")) {
         setAssetRoot("assets");
         return true;
@@ -324,7 +328,7 @@ pub fn makeParentDirs(path: []const u8) void {
     var buf: [1024]u8 = undefined;
     var i: usize = 1;
     while (i < path.len and i < buf.len - 1) : (i += 1) {
-        if (std.mem.indexOfScalar(u8, paths.separators, path[i]) == null) continue;
+        if (std.mem.findScalar(u8, paths.separators, path[i]) == null) continue;
         @memcpy(buf[0..i], path[0..i]);
         buf[i] = 0;
         paths.makeDir(buf[0..i :0]);
@@ -358,7 +362,7 @@ pub fn userPath(buf: []u8, name: []const u8) [:0]const u8 {
     var dir_buf: [512]u8 = undefined;
     const dir = paths.userDir(&dir_buf, appName());
     const sep = paths.separators[paths.separators.len - 1];
-    const full = std.fmt.bufPrintSentinel(buf, "{s}{c}{s}", .{ dir, sep, name }, 0) catch unreachable;
+    const full = std.mem.printSentinel(buf, "{s}{c}{s}", .{ dir, sep, name }, 0) catch @panic("print buffer too small");
     makeParentDirs(full);
     return full;
 }

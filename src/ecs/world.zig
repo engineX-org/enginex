@@ -1,17 +1,17 @@
 //! The world: entities, archetypes, resources, systems and the worker pool.
-const std = @import("std");
+const arch_mod = @import("archetype.zig");
 const cfg = @import("config.zig");
 const clock = @import("../clock.zig");
-const log = @import("../log.zig");
-const reg = @import("registry.zig");
-const prof = @import("prof.zig");
-const arch_mod = @import("archetype.zig");
-const jobs = @import("jobs.zig");
 const cmds = @import("commands.zig");
-const system = @import("system.zig");
-const script = @import("script.zig");
-const query_mod = @import("query.zig");
 const cpu = @import("../platform/cpu.zig");
+const jobs = @import("jobs.zig");
+const log = @import("../log.zig");
+const prof = @import("prof.zig");
+const query_mod = @import("query.zig");
+const reg = @import("registry.zig");
+const script = @import("script.zig");
+const std = @import("std");
+const system = @import("system.zig");
 
 pub const Entity = cfg.Entity;
 const Mask = cfg.Mask;
@@ -46,7 +46,7 @@ var render_worlds: std.ArrayList(*World) = .empty;
 /// The app loop calls this once per frame.
 pub fn runRenderHooks(alpha: f32) void {
     for (render_worlds.items) |w| {
-        if (std.debug.runtime_safety) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
+        if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
         for (w.render_hooks.items) |h| h.f(w, alpha);
     }
 }
@@ -76,7 +76,7 @@ const no_slot: u32 = std.math.maxInt(u32);
 
 /// The tuple type with the same field types as `B` but without comptime fields, so equal bundles
 /// share one type no matter which literal built them.
-pub fn Bundle(comptime B: type) type {
+pub fn Bundle(B: type) type {
     const info = @typeInfo(B);
     if (info != .@"struct" or !info.@"struct".is_tuple) @compileError("expected a tuple of components, e.g. .{ Position{...}, Velocity{...} }");
     return @Tuple(info.@"struct".field_types);
@@ -145,7 +145,7 @@ pub const World = struct {
 
     pub fn deinit(w: *World) void {
         if (w.render_reg) |at| {
-            if (std.mem.indexOfScalar(*World, render_worlds.items, at)) |i| _ = render_worlds.orderedRemove(i);
+            if (std.mem.findScalar(*World, render_worlds.items, at)) |i| _ = render_worlds.orderedRemove(i);
         }
         w.render_hooks.deinit(w.alloc);
         w.pool.destroy();
@@ -192,8 +192,9 @@ pub const World = struct {
     }
 
     fn assertStructural(w: *const World) void {
-        if (std.debug.runtime_safety and !w.structuralChangeAllowed())
+        if (@import("builtin").mode.runtimeSafety() and !w.structuralChangeAllowed()) {
             @panic("ecs: direct spawn/destroy/add/remove while systems or an iteration are running; record it through ecs.Commands instead");
+        }
     }
 
     pub fn lockIteration(w: *World) void {
@@ -219,7 +220,7 @@ pub const World = struct {
         return id;
     }
 
-    fn bundleArchetype(w: *World, comptime B: type) *Archetype {
+    fn bundleArchetype(w: *World, B: type) *Archetype {
         const bid = reg.bundles.tryOf(B);
         if (bid != reg.invalid and bid < w.bundle_arch.items.len) {
             const id = w.bundle_arch.items[bid];
@@ -379,7 +380,7 @@ pub const World = struct {
     }
 
     /// Registers the script hooks of `T` for a new entity, as `spawn` does for a bundle.
-    pub fn noteSpawned(w: *World, comptime T: type, e: Entity) void {
+    pub fn noteSpawned(w: *World, T: type, e: Entity) void {
         if (comptime script.hasHooks(T)) w.noteScript(T, e);
     }
 
@@ -446,12 +447,12 @@ pub const World = struct {
         return true;
     }
 
-    pub fn remove(w: *World, e: Entity, comptime T: type) void {
+    pub fn remove(w: *World, e: Entity, T: type) void {
         w.assertStructural();
         w.removeUnchecked(e, T);
     }
 
-    pub fn removeUnchecked(w: *World, e: Entity, comptime T: type) void {
+    pub fn removeUnchecked(w: *World, e: Entity, T: type) void {
         const id = reg.components.of(T);
         const s = w.slotOf(e) orelse return;
         const a = w.archetypes.items[s.arch];
@@ -489,7 +490,7 @@ pub const World = struct {
         s.row = loc.row;
     }
 
-    pub fn get(w: *World, comptime T: type, e: Entity) ?*T {
+    pub fn get(w: *World, T: type, e: Entity) ?*T {
         const s = w.slotOf(e) orelse return null;
         const a = w.archetypes.items[s.arch];
         const id = reg.components.of(T);
@@ -498,7 +499,7 @@ pub const World = struct {
         return @ptrCast(@alignCast(a.cellPtr(s.chunk, s.row, a.col_slot[id])));
     }
 
-    pub fn has(w: *World, comptime T: type, e: Entity) bool {
+    pub fn has(w: *World, T: type, e: Entity) bool {
         const s = w.slotOf(e) orelse return false;
         return w.archetypes.items[s.arch].mask.has(reg.components.of(T));
     }
@@ -567,7 +568,7 @@ pub const World = struct {
     /// never copied or moved, so it may hand its own address out. `T` declares `CreateArgs` and
     /// `create(o: struct { slot: *T, args: CreateArgs }) void`, which fills `slot`. A resource that is
     /// already there is dropped first.
-    pub fn insertCreate(w: *World, comptime T: type, args: T.CreateArgs) void {
+    pub fn insertCreate(w: *World, T: type, args: T.CreateArgs) void {
         const id = reg.resources.of(T);
         const info = reg.resources.info(id);
         const p: [*]u8 = if (w.resource_ptrs[id]) |old| blk: {
@@ -581,7 +582,7 @@ pub const World = struct {
         T.create(.{ .slot = @ptrCast(@alignCast(p)), .args = args });
     }
 
-    pub fn resource(w: *World, comptime T: type) ?*T {
+    pub fn resource(w: *World, T: type) ?*T {
         const p = w.resource_ptrs[reg.resources.of(T)] orelse return null;
         return @ptrCast(@alignCast(p));
     }
@@ -659,16 +660,16 @@ pub const World = struct {
         });
     }
 
-    fn InstallMark(comptime key: type) type {
+    fn InstallMark(Marked: type) type {
         return struct {
-            const Key = key;
+            const Key = Marked;
         };
     }
 
     /// True the first time it is called on this world with `key`, false after. An `install` that must do its work once
     /// per world starts with `if (!w.firstInstall(@This())) return;`.
-    pub fn firstInstall(w: *World, comptime key: type) bool {
-        const M = InstallMark(key);
+    pub fn firstInstall(w: *World, Key: type) bool {
+        const M = InstallMark(Key);
         if (w.resource(M) != null) return false;
         w.insertResource(M{});
         return true;
@@ -697,7 +698,7 @@ pub const World = struct {
 
     /// Explicit script registration. Optional: a script type is also registered the first time an
     /// entity gets it. Registering in a fixed order fixes the order scripts run in.
-    pub fn registerScript(w: *World, comptime T: type) void {
+    pub fn registerScript(w: *World, T: type) void {
         comptime if (!script.hasHooks(T)) @compileError(@typeName(T) ++ " has none of the script hooks start, update, onDestroy, onCollision*, onTrigger*");
         const id = reg.components.of(T);
         if (w.script_of[id] != none_col) return;
@@ -707,7 +708,7 @@ pub const World = struct {
         if (entry.destroy_fn != null) w.destroy_mask.set(id);
     }
 
-    fn noteScript(w: *World, comptime T: type, e: Entity) void {
+    fn noteScript(w: *World, T: type, e: Entity) void {
         w.registerScript(T);
         if (comptime script.hasStart(T)) {
             const entry = w.scripts.items[w.script_of[reg.components.of(T)]];
@@ -752,7 +753,7 @@ pub const World = struct {
     /// Like `update` for a game that scales its time: `dt` is the scaled delta that moves the game, `real_dt` the
     /// delta before the scale (`app.TICK` in the engine's loop), which is `World.real_dt` for the systems that read it.
     pub fn updateScaled(w: *World, dt: f32, real_dt: f32) void {
-        if (std.debug.runtime_safety) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
+        if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
         w.real_dt = real_dt;
         inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), dt);
     }

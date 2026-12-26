@@ -13,10 +13,10 @@
 //! keys and every step key is on a sample, and reports what it kept in `Clip.report`. The clip holds one
 //! sample more than its times need, a copy of the last, so that the end of the clip starts an interval
 //! and a step channel shows its last key at `duration`.
-const std = @import("std");
 const det = @import("../det.zig");
 const kernel = @import("kernel.zig");
 const pose_mod = @import("pose.zig");
+const std = @import("std");
 
 pub const Group = kernel.Group;
 pub const Vec4 = kernel.Vec4;
@@ -44,6 +44,12 @@ pub const RawChannel = struct {
     interp: Interp,
     times: []const f32,
     values: []const f32,
+
+    fn key(ch: RawChannel, i: usize, k: usize, off: usize) f64 {
+        const comps: usize = if (ch.path == .rotation) 4 else 3;
+        const stride: usize = if (ch.interp == .cubic) comps * 3 else comps;
+        return ch.values[i * stride + off + k];
+    }
 };
 
 pub const Tolerance = struct {
@@ -106,7 +112,7 @@ pub const Clip = struct {
         const loc = c.locate(t);
         for (c.meta, 0..) |*m, k| {
             const p = c.pair(loc, k);
-            K.sampleGroup(m, p.a, p.b, p.ta, p.tb, p.mask, loc.u, &pose.groups[m.pose_group], 0);
+            K.sampleGroup(.{ .meta = m, .a = p.a, .b = p.b, .ta = p.ta, .tb = p.tb, .slerp_mask = p.mask, .u = loc.u, .out = &pose.groups[m.pose_group], .lane = 0 });
         }
     }
 
@@ -115,7 +121,7 @@ pub const Clip = struct {
         const loc = c.locate(t);
         for (c.meta, 0..) |*m, k| {
             const p = c.pair(loc, k);
-            for (0..lanes) |l| groupLane(m, p.a, p.b, p.ta, p.tb, p.mask, loc.u, &pose.groups[m.pose_group], l);
+            for (0..lanes) |l| groupLane(.{ .m = m, .a = p.a, .b = p.b, .ta = p.ta, .tb = p.tb, .mask = p.mask, .u = loc.u, .out = &pose.groups[m.pose_group], .lane = l });
         }
     }
 
@@ -128,7 +134,7 @@ pub const Clip = struct {
         const p = c.pair(loc, k);
         var out: Group = undefined;
         const l = joint % lanes;
-        groupLane(&c.meta[k], p.a, p.b, p.ta, p.tb, p.mask, loc.u, &out, l);
+        groupLane(.{ .m = &c.meta[k], .a = p.a, .b = p.b, .ta = p.ta, .tb = p.tb, .mask = p.mask, .u = loc.u, .out = &out, .lane = l });
         const pose: Pose = .{ .groups = @as(*[1]Group, &out) };
         return pose.joint(joint % lanes);
     }
@@ -143,8 +149,8 @@ pub const empty: Clip = .{
     .lookup = @splat(255),
 };
 
-noinline fn groupLane(m: *const GroupMeta, a: *const Group, b: *const Group, ta: ?*const Group, tb: ?*const Group, mask: u8, u: f32, out: *Group, lane: usize) void {
-    kernel.Kern(f32).sampleGroup(m, a, b, ta, tb, mask, u, out, lane);
+noinline fn groupLane(o: struct { m: *const GroupMeta, a: *const Group, b: *const Group, ta: ?*const Group, tb: ?*const Group, mask: u8, u: f32, out: *Group, lane: usize }) void {
+    kernel.Kern(f32).sampleGroup(.{ .meta = o.m, .a = o.a, .b = o.b, .ta = o.ta, .tb = o.tb, .slerp_mask = o.mask, .u = o.u, .out = o.out, .lane = o.lane });
 }
 
 fn rawDefault(path: Path) [4]f64 {
@@ -196,12 +202,6 @@ fn segment(times: []const f32, t: f64) Seg {
     return .{ .i = lo, .dt = dt, .u = u };
 }
 
-fn key(ch: RawChannel, i: usize, k: usize, off: usize) f64 {
-    const comps: usize = if (ch.path == .rotation) 4 else 3;
-    const stride: usize = if (ch.interp == .cubic) comps * 3 else comps;
-    return ch.values[i * stride + off + k];
-}
-
 /// The channel at `t` in double precision, with glTF's rules: the first key before the first time, the
 /// last key after the last, spherical interpolation of linear rotations, Hermite for cubic ones.
 pub fn evalRaw(ch: RawChannel, t: f64) [4]f64 {
@@ -212,27 +212,27 @@ pub fn evalRaw(ch: RawChannel, t: f64) [4]f64 {
     const voff: usize = if (ch.interp == .cubic) comps else 0;
     if (n == 1 or t <= ch.times[0] or t >= ch.times[n - 1]) {
         const i: usize = if (n == 1 or t <= ch.times[0]) 0 else n - 1;
-        for (0..comps) |k| out[k] = key(ch, i, k, voff);
+        for (0..comps) |k| out[k] = (ch).key(i, k, voff);
         return out;
     }
     const sp = segment(ch.times, t);
     switch (ch.interp) {
         .step => for (0..comps) |k| {
-            out[k] = key(ch, sp.i, k, voff);
+            out[k] = (ch).key(sp.i, k, voff);
         },
         .linear => {
             if (ch.path == .rotation) {
                 var a: [4]f64 = undefined;
                 var b: [4]f64 = undefined;
                 for (0..4) |k| {
-                    a[k] = key(ch, sp.i, k, 0);
-                    b[k] = key(ch, sp.i + 1, k, 0);
+                    a[k] = (ch).key(sp.i, k, 0);
+                    b[k] = (ch).key(sp.i + 1, k, 0);
                 }
                 return slerp64(a, b, sp.u);
             }
             for (0..comps) |k| {
-                const a = key(ch, sp.i, k, 0);
-                out[k] = a + (key(ch, sp.i + 1, k, 0) - a) * sp.u;
+                const a = (ch).key(sp.i, k, 0);
+                out[k] = a + ((ch).key(sp.i + 1, k, 0) - a) * sp.u;
             }
         },
         .cubic => {
@@ -240,10 +240,10 @@ pub fn evalRaw(ch: RawChannel, t: f64) [4]f64 {
             const uu = u * u;
             const uuu = uu * u;
             for (0..comps) |k| {
-                const p0 = key(ch, sp.i, k, comps);
-                const m0 = key(ch, sp.i, k, comps * 2);
-                const p1 = key(ch, sp.i + 1, k, comps);
-                const m1 = key(ch, sp.i + 1, k, 0);
+                const p0 = (ch).key(sp.i, k, comps);
+                const m0 = (ch).key(sp.i, k, comps * 2);
+                const p1 = (ch).key(sp.i + 1, k, comps);
+                const m1 = (ch).key(sp.i + 1, k, 0);
                 out[k] = (2 * uuu - 3 * uu + 1) * p0 + (uuu - 2 * uu + u) * sp.dt * m0 + (-2 * uuu + 3 * uu) * p1 + (uuu - uu) * sp.dt * m1;
             }
             if (ch.path == .rotation) return normalize64(out);
@@ -262,10 +262,10 @@ fn derivRaw(ch: RawChannel, t: f64) [4]f64 {
     const uu = u * u;
     var v: [4]f64 = .{ 0, 0, 0, 0 };
     for (0..comps) |k| {
-        const p0 = key(ch, sp.i, k, comps);
-        const m0 = key(ch, sp.i, k, comps * 2);
-        const p1 = key(ch, sp.i + 1, k, comps);
-        const m1 = key(ch, sp.i + 1, k, 0);
+        const p0 = (ch).key(sp.i, k, comps);
+        const m0 = (ch).key(sp.i, k, comps * 2);
+        const p1 = (ch).key(sp.i + 1, k, comps);
+        const m1 = (ch).key(sp.i + 1, k, 0);
         v[k] = (2 * uu * u - 3 * uu + 1) * p0 + (uu * u - 2 * uu + u) * sp.dt * m0 + (-2 * uu * u + 3 * uu) * p1 + (uu * u - uu) * sp.dt * m1;
         d[k] = ((6 * uu - 6 * u) * p0 + (-6 * uu + 6 * u) * p1) / sp.dt + (3 * uu - 4 * u + 1) * m0 + (3 * uu - 2 * u) * m1;
     }
@@ -325,6 +325,40 @@ const Source = struct {
     fn value(s: *const Source, joint: usize, attr: usize, t: f64) [4]f64 {
         if (s.info[joint].ch[attr]) |ci| return evalRaw(s.raw[ci], t);
         return restValue(s.rest, joint, attr);
+    }
+
+    fn measure(src: *const Source, clip: *const Clip) Report {
+        var rep = clip.report;
+        const rate: f64 = clip.header.rate;
+        const ns: usize = clip.header.samples;
+        const dur: f64 = src.duration;
+        for (src.raw) |ch| {
+            if (ch.interp == .step or src.info[ch.joint].ch[attrOf(ch.path)] == null) continue;
+            const joint: usize = ch.joint;
+            const attr = attrOf(ch.path);
+            const check = struct {
+                fn at(o: struct { s: *const Source, c: *const Clip, chan: RawChannel, j: usize, a: usize, t: f64, r: *Report }) void {
+                    const want = evalRaw(o.chan, o.t);
+                    const jt = o.c.sampleJoint(o.j, @floatCast(o.t)) orelse return;
+                    if (o.a == 0) {
+                        const got: [4]f64 = .{ jt.r[0], jt.r[1], jt.r[2], jt.r[3] };
+                        o.r.max_rot = @max(o.r.max_rot, @as(f32, @floatCast(chordError(want, got))));
+                    } else {
+                        const v = if (o.a == 1) jt.t else jt.s;
+                        var e: f64 = 0;
+                        for (0..3) |k| e = @max(e, @abs(want[k] - v[k]));
+                        o.r.max_vec = @max(o.r.max_vec, @as(f32, @floatCast(e)));
+                    }
+                    _ = o.s;
+                }
+            };
+            for (0..ns - 1) |i| {
+                const t = @min((@as(f64, @floatFromInt(i)) + 0.5) / rate, dur);
+                check.at(.{ .s = src, .c = clip, .chan = ch, .j = joint, .a = attr, .t = t, .r = &rep });
+            }
+            for (ch.times) |tk| check.at(.{ .s = src, .c = clip, .chan = ch, .j = joint, .a = attr, .t = @min(@as(f64, tk), dur), .r = &rep });
+        }
+        return rep;
     }
 };
 
@@ -444,40 +478,6 @@ fn chordError(a: [4]f64, b: [4]f64) f64 {
     return @sqrt(e);
 }
 
-fn measure(src: *const Source, clip: *const Clip) Report {
-    var rep = clip.report;
-    const rate: f64 = clip.header.rate;
-    const ns: usize = clip.header.samples;
-    const dur: f64 = src.duration;
-    for (src.raw) |ch| {
-        if (ch.interp == .step or src.info[ch.joint].ch[attrOf(ch.path)] == null) continue;
-        const joint: usize = ch.joint;
-        const attr = attrOf(ch.path);
-        const check = struct {
-            fn at(s: *const Source, c: *const Clip, chan: RawChannel, j: usize, a: usize, t: f64, r: *Report) void {
-                const want = evalRaw(chan, t);
-                const jt = c.sampleJoint(j, @floatCast(t)) orelse return;
-                if (a == 0) {
-                    const got: [4]f64 = .{ jt.r[0], jt.r[1], jt.r[2], jt.r[3] };
-                    r.max_rot = @max(r.max_rot, @as(f32, @floatCast(chordError(want, got))));
-                } else {
-                    const v = if (a == 1) jt.t else jt.s;
-                    var e: f64 = 0;
-                    for (0..3) |k| e = @max(e, @abs(want[k] - v[k]));
-                    r.max_vec = @max(r.max_vec, @as(f32, @floatCast(e)));
-                }
-                _ = s;
-            }
-        };
-        for (0..ns - 1) |i| {
-            const t = @min((@as(f64, @floatFromInt(i)) + 0.5) / rate, dur);
-            check.at(src, clip, ch, joint, attr, t, &rep);
-        }
-        for (ch.times) |tk| check.at(src, clip, ch, joint, attr, @min(@as(f64, tk), dur), &rep);
-    }
-    return rep;
-}
-
 fn stepsAligned(src: *const Source, rate: f32) bool {
     for (src.raw) |ch| {
         if (ch.interp != .step) continue;
@@ -492,14 +492,14 @@ fn stepsAligned(src: *const Source, rate: f32) bool {
 /// Bakes the source channels of a clip of `joints` joints, whose rest pose is `rest`, into a sampled
 /// clip. Channels of the same joint and path: the last one wins. All memory comes from `alloc`, which
 /// should be an arena that lives as long as the clip.
-pub fn bake(alloc: std.mem.Allocator, rest: []const Group, joints: usize, duration: f32, raw: []const RawChannel, tol: Tolerance) std.mem.Allocator.Error!Clip {
+pub fn bake(o: struct { alloc: std.mem.Allocator, rest: []const Group, joints: usize, duration: f32, raw: []const RawChannel, tol: Tolerance }) std.mem.Allocator.Error!Clip {
     var scratch_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch_state.deinit();
     const scratch = scratch_state.allocator();
-    const info = try scratch.alloc(LaneInfo, joints);
+    const info = try scratch.alloc(LaneInfo, o.joints);
     @memset(info, .{});
-    for (raw, 0..) |ch, ci| {
-        if (ch.joint >= joints or ch.times.len == 0) continue;
+    for (o.raw, 0..) |ch, ci| {
+        if (ch.joint >= o.joints or ch.times.len == 0) continue;
         const a = attrOf(ch.path);
         info[ch.joint].ch[a] = @intCast(ci);
         info[ch.joint].kind[a] = if (ch.times.len < 2) .constant else switch (ch.interp) {
@@ -514,13 +514,13 @@ pub fn bake(alloc: std.mem.Allocator, rest: []const Group, joints: usize, durati
     }
     var groups: std.ArrayList(u16) = .empty;
     for (group_used, 0..) |u, g| if (u) try groups.append(scratch, @intCast(g));
-    const src: Source = .{ .joints = joints, .rest = rest, .duration = duration, .raw = raw, .info = info };
+    const src: Source = .{ .joints = o.joints, .rest = o.rest, .duration = o.duration, .raw = o.raw, .info = info };
 
     var best: ?Clip = null;
     for (bake_rates) |rate| {
         var c = try bakeAt(scratch, &src, rate, groups.items);
-        c.report = measure(&src, &c);
-        const ok = c.report.max_vec <= tol.vec and c.report.max_rot <= tol.rot and stepsAligned(&src, rate);
+        c.report = src.measure(&c);
+        const ok = c.report.max_vec <= o.tol.vec and c.report.max_rot <= o.tol.rot and stepsAligned(&src, rate);
         c.report.within_tolerance = ok;
         if (ok) {
             best = c;
@@ -528,7 +528,7 @@ pub fn bake(alloc: std.mem.Allocator, rest: []const Group, joints: usize, durati
         }
         if (best == null or c.report.max_rot + c.report.max_vec < best.?.report.max_rot + best.?.report.max_vec) best = c;
     }
-    return clone(alloc, best.?);
+    return clone(o.alloc, best.?);
 }
 
 fn clone(alloc: std.mem.Allocator, c: Clip) std.mem.Allocator.Error!Clip {

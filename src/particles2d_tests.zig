@@ -1,8 +1,8 @@
-const std = @import("std");
 const ecs = @import("ecs/ecs.zig");
-const tr = @import("transform.zig");
 const gfx = @import("gfx.zig");
 const particles2d = @import("particles2d.zig");
+const std = @import("std");
+const tr = @import("transform.zig");
 
 const alloc = std.testing.allocator;
 const dt: f32 = 1.0 / 60.0;

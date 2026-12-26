@@ -1,7 +1,7 @@
 // zlinter-disable example_embed_file - backlog 135: the scene browser and its check load rigs and scenes from the binary
 // zlinter-disable example_scene_source - backlog 135: the scene browser owns its worlds and builds their sources
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 
 const gfx = e.gfx;
 const ecs = e.ecs;
@@ -125,8 +125,8 @@ fn findSeams(sc: *Scenes, l: *const skel2d.Loaded) void {
         var lo: ?skel2d.PartRange = null;
         for (l.rig.parts) |p| {
             var buf: [32]u8 = undefined;
-            if (std.mem.eql(u8, p.name, std.fmt.bufPrint(&buf, "{s}_up", .{n}) catch "")) up = p;
-            if (std.mem.eql(u8, p.name, std.fmt.bufPrint(&buf, "{s}_lo", .{n}) catch "")) lo = p;
+            if (std.mem.eql(u8, p.name, std.mem.print(&buf, "{s}_up", .{n}) catch "")) up = p;
+            if (std.mem.eql(u8, p.name, std.mem.print(&buf, "{s}_lo", .{n}) catch "")) lo = p;
         }
         for (0..3) |c| {
             sc.seam_up[i][c] = up.?.vertex_first + up.?.vertex_count - 3 + @as(u32, @intCast(c));
@@ -174,7 +174,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
                 l.world.get(e.lights2d.CanvasModulate, l.result.find(1).?).?.color = .white;
             }
         },
-        else => sc.plateScene(s),
+        .plate_rest, .plate_turned, .plate_ref, .plate_mirror => sc.plateScene(s),
     }
     const w = sc.worldPtr();
     tr.settle2D(w);
@@ -218,7 +218,7 @@ pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
                 sc.findSeams(loaded);
                 sc.seams_found = true;
             }
-        } else |_| {}
+        } else |err| e.log.err("skel2d: cannot load {s}: {s}\n", .{ sk.rig, @errorName(err) });
     }
 }
 
@@ -279,7 +279,7 @@ pub fn record(sc: *Scenes, alpha: f32) void {
     switch (sc.which) {
         .hero, .still => w.rect(Rect.r(-800, -450, 1600, 900), Color.rgb(0.5, 0.5, 0.5)),
         .seam => w.rect(Rect.r(-800, -450, 1600, 900), background),
-        else => {},
+        .mixed, .plate_rest, .plate_turned, .plate_ref, .plate_mirror => {},
     }
     w.z = 0;
     sc.recordSeams(alpha);

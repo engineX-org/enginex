@@ -16,12 +16,12 @@
 //! first one, a camera cut, `resetHistory`, a resize, the stage coming back after it was off) takes the target at once.
 //!
 //! Memory is 16 bytes per texel of a chain that is a sixteenth of the image and a bit more, and two texels of state.
-const std = @import("std");
 const log = @import("../log.zig");
 const sokol = @import("sokol");
+const std = @import("std");
 const sg = sokol.gfx;
-const gfx = @import("../gfx.zig");
 const cam3d = @import("../camera3d.zig");
+const gfx = @import("../gfx.zig");
 
 const shd = @import("shd_exposure");
 
@@ -194,6 +194,58 @@ pub const Run = struct {
     epoch: u32,
     pos: [3]f32,
     rot: [4]f32,
+
+    pub fn run(r: Run) void {
+        if (r.p.auto and !measure_ok and !warned) {
+            warned = true;
+            log.warn("gfx: warning: auto exposure needs rgba32f render targets, which this device does not have: only the camera's exposure multiplier applies\n", .{});
+        }
+        if (!r.p.auto or !measure_ok) {
+            idle(r.set);
+            apply(r, r.scene, r.p.multiplier, 0);
+            return;
+        }
+        const s = ensure(r.set, r.w, r.h);
+
+        var reset = !s.have or s.cuts != r.cuts or s.epoch != r.epoch;
+        if (!reset) {
+            const dx = r.pos[0] - s.pos[0];
+            const dy = r.pos[1] - s.pos[1];
+            const dz = r.pos[2] - s.pos[2];
+            const dot = r.rot[0] * s.rot[0] + r.rot[1] * s.rot[1] + r.rot[2] * s.rot[2] + r.rot[3] * s.rot[3];
+            const angle = 2 * std.math.acos(std.math.clamp(@abs(dot), 0, 1));
+            if (@sqrt(dx * dx + dy * dy + dz * dz) > cut_distance or angle > cut_angle) reset = true;
+        }
+        s.cuts = r.cuts;
+        s.epoch = r.epoch;
+        s.pos = r.pos;
+        s.rot = r.rot;
+
+        var src = r.scene;
+        var src_size = [2]i32{ r.w, r.h };
+        for (0..s.n_levels) |i| {
+            const sz = levelSize(src_size);
+            reduce(src, s.level[i], sz, src_size, i == 0);
+            src = s.level[i].tex;
+            src_size = sz;
+        }
+
+        const next = 1 - s.cur;
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_ad_target] = src;
+        bind.views[shd.VIEW_ad_prev] = s.state[s.cur].tex;
+        bind.samplers[shd.SMP_ad_fetch] = smp_fetch;
+        drawPass(s.state[next].att, pipe_adapt, bind, 1, 1);
+        const share = 1 - @exp(-r.p.speed * std.math.clamp(r.dt, 0, 1));
+        const ap = shd.ExpAdaptParams{ .limits = .{ r.p.min_luminance, r.p.max_luminance, share, if (reset) 1 else 0 } };
+        sg.applyUniforms(shd.UB_exp_adapt_params, sg.asRange(&ap));
+        sg.draw(0, 3, 1);
+        sg.endPass();
+        s.cur = next;
+        s.have = true;
+
+        apply(r, s.state[s.cur].tex, r.p.multiplier, r.p.scale);
+    }
 };
 
 fn reduce(from: sg.View, to: Img, size: [2]i32, src_size: [2]i32, scene: bool) void {
@@ -217,59 +269,6 @@ fn apply(r: Run, state: sg.View, mult: f32, scale: f32) void {
     sg.applyUniforms(shd.UB_exp_apply_params, sg.asRange(&ap));
     sg.draw(0, 3, 1);
     sg.endPass();
-}
-
-/// Measures the image, moves the state and writes the exposed scene to `r.out`.
-pub fn run(r: Run) void {
-    if (r.p.auto and !measure_ok and !warned) {
-        warned = true;
-        log.warn("gfx: warning: auto exposure needs rgba32f render targets, which this device does not have: only the camera's exposure multiplier applies\n", .{});
-    }
-    if (!r.p.auto or !measure_ok) {
-        idle(r.set);
-        apply(r, r.scene, r.p.multiplier, 0);
-        return;
-    }
-    const s = ensure(r.set, r.w, r.h);
-
-    var reset = !s.have or s.cuts != r.cuts or s.epoch != r.epoch;
-    if (!reset) {
-        const dx = r.pos[0] - s.pos[0];
-        const dy = r.pos[1] - s.pos[1];
-        const dz = r.pos[2] - s.pos[2];
-        const dot = r.rot[0] * s.rot[0] + r.rot[1] * s.rot[1] + r.rot[2] * s.rot[2] + r.rot[3] * s.rot[3];
-        const angle = 2 * std.math.acos(std.math.clamp(@abs(dot), 0, 1));
-        if (@sqrt(dx * dx + dy * dy + dz * dz) > cut_distance or angle > cut_angle) reset = true;
-    }
-    s.cuts = r.cuts;
-    s.epoch = r.epoch;
-    s.pos = r.pos;
-    s.rot = r.rot;
-
-    var src = r.scene;
-    var src_size = [2]i32{ r.w, r.h };
-    for (0..s.n_levels) |i| {
-        const sz = levelSize(src_size);
-        reduce(src, s.level[i], sz, src_size, i == 0);
-        src = s.level[i].tex;
-        src_size = sz;
-    }
-
-    const next = 1 - s.cur;
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_ad_target] = src;
-    bind.views[shd.VIEW_ad_prev] = s.state[s.cur].tex;
-    bind.samplers[shd.SMP_ad_fetch] = smp_fetch;
-    drawPass(s.state[next].att, pipe_adapt, bind, 1, 1);
-    const share = 1 - @exp(-r.p.speed * std.math.clamp(r.dt, 0, 1));
-    const ap = shd.ExpAdaptParams{ .limits = .{ r.p.min_luminance, r.p.max_luminance, share, if (reset) 1 else 0 } };
-    sg.applyUniforms(shd.UB_exp_adapt_params, sg.asRange(&ap));
-    sg.draw(0, 3, 1);
-    sg.endPass();
-    s.cur = next;
-    s.have = true;
-
-    apply(r, s.state[s.cur].tex, r.p.multiplier, r.p.scale);
 }
 
 /// The stage is not measuring: the next measure starts from the target again.

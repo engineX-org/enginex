@@ -8,8 +8,8 @@
 //! - The scene is three turned rectangles with hard edges, drawn into the world layer so the
 //!   composite carries them to the antialiasing pass. With FXAA on and with SMAA on, at least 0.5 of
 //!   the pixels of those edges change, and turning them off brings back the first bytes.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 
 const gfx = e.gfx;

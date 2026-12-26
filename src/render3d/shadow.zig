@@ -12,9 +12,9 @@
 //! `max_point_shadows` grid of one 2D depth target: column = face, row = the light's shadow slot.
 //! The shader rebuilds each face's projection from the light's position and range, so the face
 //! basis (`point_faces`), the near plane and the guard band here and in `pbr.glsl` must agree.
-const std = @import("std");
-const m3 = @import("../math3d.zig");
 const lights = @import("lights.zig");
+const m3 = @import("../math3d.zig");
+const std = @import("std");
 
 const Vec3 = m3.Vec3;
 const Mat4 = m3.Mat4;
@@ -54,52 +54,50 @@ pub const CameraFrustum = struct {
     half_x: f32,
     half_y: f32,
     ortho: bool = false,
-};
 
-/// Fits an orthographic shadow box around the slice of the camera frustum between depths
-/// `z_near` and `z_far`, for light direction `dir` (the way light travels), a shadow map of
-/// `resolution` texels, and `caster_extension` metres of room behind the slice for casters that
-/// are not in view.
-pub fn fitCascade(cam: CameraFrustum, z_near: f32, z_far: f32, dir: Vec3, resolution: f32, caster_extension: f32) Cascade {
-    var sum = Vec3{};
-    var corners: [8]Vec3 = undefined;
-    var k: usize = 0;
-    for ([_]f32{ z_near, z_far }) |d| {
-        for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ -1, 1 }) |sy| {
-            const local = if (cam.ortho) Vec3.v(sx * cam.half_x, sy * cam.half_y, -d) else Vec3.v(sx * cam.half_x * d, sy * cam.half_y * d, -d);
-            corners[k] = cam.world.transformPoint(local);
-            sum = sum.add(corners[k]);
-            k += 1;
-        };
+    /// Fits an orthographic shadow box around the slice of the camera frustum between depths
+    /// `z_near` and `z_far`, for light direction `dir` (the way light travels), a shadow map of
+    /// `resolution` texels, and `caster_extension` metres of room behind the slice for casters that
+    /// are not in view.
+    pub fn fitCascade(cam: CameraFrustum, o: struct { z_near: f32, z_far: f32, dir: Vec3, resolution: f32, caster_extension: f32 }) Cascade {
+        var sum = Vec3{};
+        var corners: [8]Vec3 = undefined;
+        var k: usize = 0;
+        for ([_]f32{ o.z_near, o.z_far }) |d| {
+            for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ -1, 1 }) |sy| {
+                const local = if (cam.ortho) Vec3.v(sx * cam.half_x, sy * cam.half_y, -d) else Vec3.v(sx * cam.half_x * d, sy * cam.half_y * d, -d);
+                corners[k] = cam.world.transformPoint(local);
+                sum = sum.add(corners[k]);
+                k += 1;
+            };
+        }
+        const center = sum.scale(1.0 / 8.0);
+        var radius: f32 = 0;
+        for (corners) |p| radius = @max(radius, p.sub(center).length());
+        radius = @ceil(radius * 16) / 16;
+        const texel = 2 * radius / o.resolution;
+
+        const f = o.dir.normalized();
+        const up_hint = if (@abs(f.y) > 0.99) Vec3.right else Vec3.up;
+        const right = f.cross(up_hint).normalized();
+        const up = right.cross(f);
+        var cx = center.dot(right);
+        var cy = center.dot(up);
+        const cz = center.dot(f);
+        cx = @floor(cx / texel + 0.5) * texel;
+        cy = @floor(cy / texel + 0.5) * texel;
+        const back = radius + o.caster_extension;
+        const eye = right.scale(cx).add(up.scale(cy)).add(f.scale(cz - back));
+        const view: Mat4 = .{ .m = .{
+            right.x,         up.x,         -f.x,       0,
+            right.y,         up.y,         -f.y,       0,
+            right.z,         up.z,         -f.z,       0,
+            -right.dot(eye), -up.dot(eye), f.dot(eye), 1,
+        } };
+        const proj = Mat4.orthographic(.{ .l = -radius, .r_ = radius, .b = -radius, .t = radius, .near = 0, .far = back + radius });
+        return .{ .view_proj = proj.mul(view), .texel = texel, .radius = radius, .far_depth = o.z_far };
     }
-    const center = sum.scale(1.0 / 8.0);
-    var radius: f32 = 0;
-    for (corners) |p| radius = @max(radius, p.sub(center).length());
-    // Round up so small changes of the field of view do not resize the box every frame.
-    radius = @ceil(radius * 16) / 16;
-    const texel = 2 * radius / resolution;
-
-    const f = dir.normalized();
-    const up_hint = if (@abs(f.y) > 0.99) Vec3.right else Vec3.up;
-    const right = f.cross(up_hint).normalized();
-    const up = right.cross(f);
-    // Snap the centre to the texel grid in light space.
-    var cx = center.dot(right);
-    var cy = center.dot(up);
-    const cz = center.dot(f);
-    cx = @floor(cx / texel + 0.5) * texel;
-    cy = @floor(cy / texel + 0.5) * texel;
-    const back = radius + caster_extension;
-    const eye = right.scale(cx).add(up.scale(cy)).add(f.scale(cz - back));
-    const view: Mat4 = .{ .m = .{
-        right.x,         up.x,         -f.x,       0,
-        right.y,         up.y,         -f.y,       0,
-        right.z,         up.z,         -f.z,       0,
-        -right.dot(eye), -up.dot(eye), f.dot(eye), 1,
-    } };
-    const proj = Mat4.orthographic(-radius, radius, -radius, radius, 0, back + radius);
-    return .{ .view_proj = proj.mul(view), .texel = texel, .radius = radius, .far_depth = z_far };
-}
+};
 
 /// View-projection of a spot light's shadow map.
 pub fn spotMatrix(pos: Vec3, dir: Vec3, outer_deg: f32, range: f32) Mat4 {
@@ -153,15 +151,15 @@ fn texelPhase(c: Cascade, p: Vec3) [2]f32 {
 test "shadow: cascade box size does not depend on where the camera looks, and texels stay put" {
     const dir = Vec3.v(0.3, -1, 0.2);
     const p = Vec3.v(3.7, 0.4, -11.2);
-    const base = fitCascade(camAt(Vec3.v(0, 2, 0), 0), 0.1, 20, dir, 2048, 50);
-    const turned = fitCascade(camAt(Vec3.v(0, 2, 0), 1.3), 0.1, 20, dir, 2048, 50);
+    const base = (camAt(Vec3.v(0, 2, 0), 0)).fitCascade(.{ .z_near = 0.1, .z_far = 20, .dir = dir, .resolution = 2048, .caster_extension = 50 });
+    const turned = (camAt(Vec3.v(0, 2, 0), 1.3)).fitCascade(.{ .z_near = 0.1, .z_far = 20, .dir = dir, .resolution = 2048, .caster_extension = 50 });
     try testing.expectEqual(base.radius, turned.radius);
     const phase0 = texelPhase(base, p);
     var rng = std.Random.DefaultPrng.init(7);
     for (0..50) |_| {
         const r = rng.random();
         const pos = Vec3.v((r.float(f32) - 0.5) * 40, r.float(f32) * 5, (r.float(f32) - 0.5) * 40);
-        const c = fitCascade(camAt(pos, (r.float(f32) - 0.5) * 6), 0.1, 20, dir, 2048, 50);
+        const c = (camAt(pos, (r.float(f32) - 0.5) * 6)).fitCascade(.{ .z_near = 0.1, .z_far = 20, .dir = dir, .resolution = 2048, .caster_extension = 50 });
         try testing.expectEqual(base.radius, c.radius);
         const ph = texelPhase(c, p);
         // Same position inside the texel (phase wraps at 0/1).
@@ -175,7 +173,7 @@ test "shadow: cascade box size does not depend on where the camera looks, and te
 
 test "shadow: every point of the cascade's frustum slice lands inside its clip box" {
     const cam = camAt(Vec3.v(1, 3, 2), 0.4);
-    const c = fitCascade(cam, 5, 25, Vec3.v(-0.5, -1, 0.3), 2048, 30);
+    const c = (cam).fitCascade(.{ .z_near = 5, .z_far = 25, .dir = Vec3.v(-0.5, -1, 0.3), .resolution = 2048, .caster_extension = 30 });
     for ([_]f32{ 5, 25 }) |d| for ([_]f32{ -1, 1 }) |sx| for ([_]f32{ -1, 1 }) |sy| {
         const w = cam.world.transformPoint(Vec3.v(sx * cam.half_x * d, sy * cam.half_y * d, -d));
         const clip = c.view_proj.transform4(w);

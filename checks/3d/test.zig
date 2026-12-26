@@ -1,7 +1,7 @@
-const std = @import("std");
 const e = @import("enginex");
 const main = @import("main.zig");
 const manifest = @import("manifest.zig");
+const std = @import("std");
 
 test "scene: every checks3d scene loads and saving it gives the same bytes" {
     var was: [1024]u8 = undefined;

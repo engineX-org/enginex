@@ -2,9 +2,9 @@
 //! when it comes close, and prints a trace. With a seed it is fully deterministic (the seed picks which of
 //! the nearest crystals comes next and when the spare jumps happen), so two runs, and runs with any
 //! number of workers, must print the same trace. It drives the same `Controls` the keyboard does.
-const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
+const std = @import("std");
 
 const ecs = e.ecs;
 const m = e.math;
@@ -148,7 +148,7 @@ pub const Autopilot = struct {
             if (ap.ticks % 60 == 0) {
                 w.print("t={d:0>5} pos=({d:.2}, {d:.2}, {d:.2}) hero={s} hp={d} crystals={d}/{d} wolf={s}@{d:.1}\n", .{
                     ap.ticks, p.x, p.y, p.z, @tagName(h.state), h.hp, h.crystals, sim.stats().crystals_total, wolf_state, wolf_dist,
-                }) catch {};
+                }) catch |err| @panic(@errorName(err));
             }
         }
     }
@@ -188,7 +188,7 @@ pub const Autopilot = struct {
         }
         const parts = [_]u64{ hc.final(), hh.final(), hw.final(), hcam.final(), ha.final(), hcr.final() };
         ap.state_hash.update(parts);
-        if (w_opt) |w| w.print("{d} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16}\n", .{ ap.ticks, parts[0], parts[1], parts[2], parts[3], parts[4], parts[5] }) catch {};
+        if (w_opt) |w| w.print("{d} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16}\n", .{ ap.ticks, parts[0], parts[1], parts[2], parts[3], parts[4], parts[5] }) catch |err| @panic(@errorName(err));
     }
 
     fn hashAnimator(h: *StateHash, an: e.render3d.Animator3D) void {
@@ -221,18 +221,18 @@ pub const Result = struct {
 };
 
 /// Runs `ticks` ticks of the autopilot in a fresh headless world and returns the trace and its hash.
-pub fn run(gpa: std.mem.Allocator, seed: u64, ticks: u32, workers: ?u32, scene_text: ?[:0]const u8, tick_log: ?*std.Io.Writer) !Result {
-    const sim = try game.Sim.create(gpa, .{ .workers = workers, .scene_text = scene_text });
-    defer sim.destroy(gpa);
-    var out: std.Io.Writer.Allocating = .init(gpa);
+pub fn run(o: struct { gpa: std.mem.Allocator, seed: u64, ticks: u32, workers: ?u32, scene_text: ?[:0]const u8, tick_log: ?*std.Io.Writer }) !Result {
+    const sim = try game.Sim.create(o.gpa, .{ .workers = o.workers, .scene_text = o.scene_text });
+    defer sim.destroy(o.gpa);
+    var out: std.Io.Writer.Allocating = .init(o.gpa);
     errdefer out.deinit();
-    var ap = Autopilot.init(seed);
+    var ap = Autopilot.init(o.seed);
     ap.trace = &out.writer;
-    ap.tick_log = tick_log;
+    ap.tick_log = o.tick_log;
     ap.full_state = true;
     sim.world.update(0);
     e.camera3d.snap(&sim.world);
-    for (0..ticks) |_| {
+    for (0..o.ticks) |_| {
         ap.step(sim);
         sim.tick(1.0 / 60.0);
         ap.after(sim);

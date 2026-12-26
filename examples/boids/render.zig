@@ -3,9 +3,9 @@
 //! `Canvas.tri` pushes one vertex at a time. For 10^5 triangles the example reserves the vertex
 //! range once with `Canvas.reserveTris` and fills it from the worker pool, one slice of a chunk
 //! per job.
-const std = @import("std");
 const e = @import("enginex");
 const sim = @import("sim.zig");
+const std = @import("std");
 
 const ecs = e.ecs;
 const gfx = e.gfx;
@@ -33,8 +33,8 @@ pub const Fill = struct {
 
     /// Appends one arrowhead per boid to `cv`. `alpha` is the share of the tick shown so far, `dt` the
     /// tick length, `px` the size of a screen pixel in world units.
-    pub fn draw(fill: *Fill, world: *ecs.World, cv: *gfx.Canvas, alpha: f32, dt: f32, px: f32) void {
-        const q = world.query(.{ Position, Velocity });
+    pub fn draw(fill: *Fill, o: struct { world: *ecs.World, cv: *gfx.Canvas, alpha: f32, dt: f32, px: f32 }) void {
+        const q = o.world.query(.{ Position, Velocity });
         var nchunks: u32 = 0;
         var njobs: u32 = 0;
         var total: u32 = 0;
@@ -54,12 +54,12 @@ pub const Fill = struct {
         }
         if (total == 0) return;
 
-        fill.len = @max(min_len, len_px * px);
+        fill.len = @max(min_len, len_px * o.px);
         fill.half_width = fill.len * 0.36;
-        fill.back = dt * (1.0 - alpha);
+        fill.back = o.dt * (1.0 - o.alpha);
 
-        fill.verts = cv.reserveTris(null, .clamp, total);
-        world.pool.run(njobs, fill, fillJob);
+        fill.verts = o.cv.reserveTris(null, .clamp, total);
+        o.world.pool.run(njobs, fill, fillJob);
     }
 
     fn fillJob(ctx: *anyopaque, idx: u32, _: u32) void {

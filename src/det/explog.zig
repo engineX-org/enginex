@@ -93,9 +93,9 @@ pub fn exp32(x_: f32) f32 {
         }
     }
 
-    var k: i32 = undefined;
-    var hi: f32 = undefined;
-    var lo: f32 = undefined;
+    var k: i32 = 0;
+    var hi: f32 = 0;
+    var lo: f32 = 0;
 
     // |x| > 0.5 * ln2
     if (hx > 0x3EB17218) {
@@ -173,9 +173,9 @@ pub fn exp64(x_: f64) f64 {
     }
 
     // argument reduction
-    var k: i32 = undefined;
-    var hi: f64 = undefined;
-    var lo: f64 = undefined;
+    var k: i32 = 0;
+    var hi: f64 = 0;
+    var lo: f64 = 0;
 
     // |x| > 0.5 * ln2
     if (hx > 0x3FD62E42) {
@@ -581,14 +581,17 @@ pub fn log64(x: f64) f64 {
     if (top < 0x0010 or 0x7ff0 <= top) {
         @branchHint(.unlikely);
 
-        if (ix << 1 == 0)
+        if (ix << 1 == 0) {
             return if (want_float_exceptions) -1 / (x * x) else -std.math.inf(f64);
+        }
 
-        if (ix == @as(i64, @bitCast(std.math.inf(f64))))
+        if (ix == @as(i64, @bitCast(std.math.inf(f64)))) {
             return x;
+        }
 
-        if (top & 0x8000 != 0 or top & 0x7ff0 == 0x7ff0)
+        if (top & 0x8000 != 0 or top & 0x7ff0 == 0x7ff0) {
             return if (want_float_exceptions) (x - x) / 0.0 else math.nan(f64);
+        }
 
         ix = @as(i64, @bitCast(x * 0x1p52)) - (52 << 52);
     }

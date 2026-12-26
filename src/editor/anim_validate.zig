@@ -4,11 +4,11 @@
 //!     var report = anim_validate.check(gpa, "anim/hero.animgraph", &g);
 //!     defer report.deinit();
 //!     for (report.items.items) |p| log.err("{s}\n", .{p.text});
-const std = @import("std");
+const anim_edit = @import("anim_edit.zig");
+const graph = @import("../anim/graph.zig");
 const log = @import("../log.zig");
 const scene = @import("../scene/scene.zig");
-const graph = @import("../anim/graph.zig");
-const anim_edit = @import("anim_edit.zig");
+const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 const Graph = graph.Graph;
@@ -73,10 +73,11 @@ pub const Report = struct {
         return n;
     }
 
+    // zlinter-disable-next-line max_positional_args - a printf-style call: the comptime format and its anytype args stay positional
     fn add(r: *Report, kind: Kind, severity: Severity, node: u32, transition: ?usize, comptime fmt: []const u8, args: anytype) void {
         const a = r.arena.allocator();
-        const text = std.fmt.allocPrint(a, fmt, args) catch return;
-        r.items.append(a, .{ .kind = kind, .severity = severity, .node = node, .transition = transition, .text = text }) catch {};
+        const text = a.print(fmt, args) catch return;
+        r.items.append(a, .{ .kind = kind, .severity = severity, .node = node, .transition = transition, .text = text }) catch @panic("oom");
     }
 };
 
@@ -126,8 +127,8 @@ fn checkMachine(r: *Report, g: *const Graph, id: u32, mc: graph.MachineNode) voi
     };
     if (entry) |ei| reached[ei] = true;
     for (mc.transitions, 0..) |t, ti| {
-        const to = std.mem.indexOfScalar(u32, mc.states, t.to);
-        const from = if (t.any) null else std.mem.indexOfScalar(u32, mc.states, t.from);
+        const to = std.mem.findScalar(u32, mc.states, t.to);
+        const from = if (t.any) null else std.mem.findScalar(u32, mc.states, t.from);
         if (to == null) r.add(.missing_state, .err, id, ti, "machine {d}, transition {d}: it goes to node {d}, which {s}", .{ id, ti, t.to, if (anim_edit.find(g, t.to) == null) "does not exist" else "is not a state of the machine" });
         if (!t.any and from == null) r.add(.missing_state, .err, id, ti, "machine {d}, transition {d}: it leaves node {d}, which {s}", .{ id, ti, t.from, if (anim_edit.find(g, t.from) == null) "does not exist" else "is not a state of the machine" });
         if (from) |fi| {
@@ -139,10 +140,10 @@ fn checkMachine(r: *Report, g: *const Graph, id: u32, mc: graph.MachineNode) voi
     while (grew) {
         grew = false;
         for (mc.transitions) |t| {
-            const to = std.mem.indexOfScalar(u32, mc.states, t.to) orelse continue;
+            const to = std.mem.findScalar(u32, mc.states, t.to) orelse continue;
             if (to >= cap or reached[to]) continue;
             if (!t.any) {
-                const from = std.mem.indexOfScalar(u32, mc.states, t.from) orelse continue;
+                const from = std.mem.findScalar(u32, mc.states, t.from) orelse continue;
                 if (from >= cap or !reached[from]) continue;
             }
             reached[to] = true;
@@ -157,8 +158,8 @@ fn checkMachine(r: *Report, g: *const Graph, id: u32, mc: graph.MachineNode) voi
 
 fn describe(n: graph.Node, buf: []u8) []const u8 {
     return switch (n.kind) {
-        .clip => |c| std.fmt.bufPrint(buf, "clip '{s}'", .{c.clip}) catch "clip",
-        .state => |s| std.fmt.bufPrint(buf, "state '{s}'", .{s.name}) catch "state",
+        .clip => |c| std.mem.print(buf, "clip '{s}'", .{c.clip}) catch "clip",
+        .state => |s| std.mem.print(buf, "state '{s}'", .{s.name}) catch "state",
         else => @tagName(n.kind),
     };
 }

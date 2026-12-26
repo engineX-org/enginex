@@ -7,8 +7,8 @@
 //! A check module has a `Check` struct. Optional on it: `start(self, run, shots)` after it is zeroed,
 //! `ready(self, world)` once the scene is loaded, a module-level `prepare(run)` before it loads, `tick(self, world, frames, dt)` before the world updates, `step(self, world, frames, ticks) ?u8` after each
 //! rendered frame (an exit code ends the run), and `hook(self)` for the editor script of an editor entry.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const manifest = @import("manifest.zig");
 const modules = @import("modules.zig");

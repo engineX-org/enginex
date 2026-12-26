@@ -14,8 +14,8 @@
 //! hidden at the weight the fade has at that distance (the check works the weight out from the camera, not from the
 //! engine), and from one frame to the next a block must not change by more than the weight's own step. The cut run
 //! shows the pop a fade is there to avoid.
-const std = @import("std");
 const e = @import("enginex");
+const std = @import("std");
 const log = e.log;
 const common = @import("../common.zig");
 
@@ -214,7 +214,8 @@ pub const Check = struct {
             for (1..shots) |s| for (0..nb) |b| {
                 const c = @max(contrast[s * nb + b], contrast[(s - 1) * nb + b]);
                 const left = b % grid[0] < grid[0] / 2;
-                if (c < (if (left) @as(f32, 24) else 10)) continue;
+                const near_limit = if (left) @as(f32, 24) else 10;
+                if (c < near_limit) continue;
                 counted[@intFromBool(left)] += 1;
                 const w1 = if (left) wd[s] else ws[s];
                 const w0 = if (left) wd[s - 1] else ws[s - 1];
@@ -245,7 +246,7 @@ pub const Check = struct {
 };
 
 fn shotName(buf: *[64]u8, run: usize, shot: usize) [:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "zig-out/distance_{d}_{d:0>2}.png", .{ run, shot }, 0) catch unreachable;
+    return std.mem.printSentinel(buf, "zig-out/distance_{d}_{d:0>2}.png", .{ run, shot }, 0) catch @panic("print buffer too small");
 }
 
 fn blockLuma(alloc: std.mem.Allocator, img: gfx.Rgba, grid: [2]usize) []f32 {
