@@ -13,7 +13,7 @@ zon=build.zig.zon
 grep -q '^        \.enginex = \.{$' "$zon" || { echo "pin: $zon has no enginex dependency" >&2; exit 1; }
 grep -q "\.url = \".*v$version\.tar\.gz\"," "$zon" || { echo "pin: the enginex url does not name v$version.tar.gz" >&2; cat "$zon" >&2; exit 1; }
 grep -q '\.hash = "[A-Za-z0-9._-]\{20,\}",' "$zon" || { echo "pin: the enginex dependency has no hash" >&2; exit 1; }
-if grep -q 'git+\|\.path = \|main' "$zon"; then
+if grep -q 'git+\|\.path = \|refs/heads/\|#main\|/main\.tar\.gz' "$zon"; then
     echo "pin: $zon follows a branch or a path" >&2
     exit 1
 fi
