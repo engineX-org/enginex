@@ -138,7 +138,7 @@ pub const Game = struct {
     storage: [storage_size]u8 align(storage_align),
 
     pub fn install(ctx: *e.app.Ctx, f: Flags) !void {
-        log.expect_fail = expectsFail(f);
+        if (expectsFail(f)) log.expectErr(.{});
         if (f.check) |name| prepare(name, runOf(f));
         const w = ctx.world;
         e.transform.install3D(w);
