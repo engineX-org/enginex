@@ -12,13 +12,13 @@ const no_rot: m3.Quat = .{};
 
 const settings: nav3d.BakeSettings = .{ .cell_size = 0.1, .cell_height = 0.1, .agent_radius = 0.4, .agent_height = 1.8, .max_climb = 0.3 };
 
-fn room(g: *nav3d.Geometry, pillar: bool) !void {
-    try g.addBox(Vec3.v(0, -0.5, 0), no_rot, Vec3.v(10, 0.5, 10));
-    try g.addBox(Vec3.v(0, 2, -10.5), no_rot, Vec3.v(11, 2, 0.5));
-    try g.addBox(Vec3.v(0, 2, 10.5), no_rot, Vec3.v(11, 2, 0.5));
-    try g.addBox(Vec3.v(-10.5, 2, 0), no_rot, Vec3.v(0.5, 2, 11));
-    try g.addBox(Vec3.v(10.5, 2, 0), no_rot, Vec3.v(0.5, 2, 11));
-    if (pillar) try g.addBox(Vec3.v(0, 1, 0), no_rot, Vec3.v(1, 1, 1));
+fn room(o: struct { g: *nav3d.Geometry, pillar: bool }) !void {
+    try o.g.addBox(Vec3.v(0, -0.5, 0), no_rot, Vec3.v(10, 0.5, 10));
+    try o.g.addBox(Vec3.v(0, 2, -10.5), no_rot, Vec3.v(11, 2, 0.5));
+    try o.g.addBox(Vec3.v(0, 2, 10.5), no_rot, Vec3.v(11, 2, 0.5));
+    try o.g.addBox(Vec3.v(-10.5, 2, 0), no_rot, Vec3.v(0.5, 2, 11));
+    try o.g.addBox(Vec3.v(10.5, 2, 0), no_rot, Vec3.v(0.5, 2, 11));
+    if (o.pillar) try o.g.addBox(Vec3.v(0, 1, 0), no_rot, Vec3.v(1, 1, 1));
 }
 
 fn pen(g: *nav3d.Geometry) !void {
@@ -31,7 +31,7 @@ fn pen(g: *nav3d.Geometry) !void {
 fn bakeRoom(pillar: bool, with_pen: bool) !nav3d.BakeResult {
     var g = nav3d.Geometry.init(alloc);
     defer g.deinit();
-    try room(&g, pillar);
+    try room(.{ .g = &g, .pillar = pillar });
     if (with_pen) try pen(&g);
     return nav3d.bake(alloc, &g, settings);
 }
@@ -362,8 +362,8 @@ test "nav: the mesh and an agent's path are drawn as debug shapes, the next corn
     try std.testing.expectEqual(nav3d.PathStatus.found, preview.status);
     try std.testing.expect(preview.len >= 3);
     try std.testing.expect(!w.get(nav3d.NavAgent3D, walker).?.active);
-    try std.testing.expect(nav3d.drawAgentPath(&w, d, walker, false) == null);
-    const marked = nav3d.drawAgentPath(&w, d, walker, true).?;
+    try std.testing.expect(nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = walker, .preview = false }) == null);
+    const marked = nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = walker, .preview = true }).?;
     try std.testing.expectEqual(preview.corners[1], marked);
     try std.testing.expect(@abs(marked.z) > 4);
     try std.testing.expectEqual(@as(usize, preview.len - 1 + 3 + 32), debug.lines(&w, .d3).len);
@@ -372,18 +372,18 @@ test "nav: the mesh and an agent's path are drawn as debug shapes, the next corn
     w.get(nav3d.NavAgent3D, walker).?.setTarget(Vec3.v(6, 0, 0));
     w.update(1.0 / 60.0);
     const live = w.get(nav3d.NavAgent3D, walker).?;
-    try std.testing.expectEqual(live.next_corner, nav3d.drawAgentPath(&w, d, walker, false).?);
+    try std.testing.expectEqual(live.next_corner, nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = walker, .preview = false }).?);
     debug.clear(&w);
-    try std.testing.expect(nav3d.drawAgentPath(&w, d, w.spawn(.{tr.Transform3D{}}), true) == null);
+    try std.testing.expect(nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = w.spawn(.{tr.Transform3D{}}), .preview = true }) == null);
 
     const idler = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-6, 0, 2) }, nav3d.NavAgent3D{} });
     try std.testing.expect(!nav3d.hasAuthoredTarget(&w, w.get(nav3d.NavAgent3D, idler).?));
     try std.testing.expect(!nav3d.previewPath(&w, idler, &preview));
-    try std.testing.expect(nav3d.drawAgentPath(&w, d, idler, true) == null);
+    try std.testing.expect(nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = idler, .preview = true }) == null);
     try std.testing.expectEqual(@as(usize, 0), debug.lines(&w, .d3).len);
     w.get(nav3d.NavAgent3D, idler).?.target_entity = walker;
     try std.testing.expect(nav3d.previewPath(&w, idler, &preview));
-    try std.testing.expect(nav3d.drawAgentPath(&w, d, idler, true) != null);
+    try std.testing.expect(nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = idler, .preview = true }) != null);
 }
 
 const Sample = struct { pos: Vec3, vel: Vec3, corner: Vec3, state: nav3d.AgentState };
@@ -391,7 +391,7 @@ const Sample = struct { pos: Vec3, vel: Vec3, corner: Vec3, state: nav3d.AgentSt
 fn runAgents(threads: u32, ticks: u32, out: []Sample) !void {
     var g = nav3d.Geometry.init(alloc);
     defer g.deinit();
-    try room(&g, true);
+    try room(.{ .g = &g, .pillar = true });
     try pen(&g);
     const baked = try nav3d.bake(alloc, &g, settings);
     defer alloc.free(baked.blob);
@@ -438,7 +438,7 @@ test "nav: agents walk to their targets around the room, the same with 0 and 4 w
 test "nav: an agent follows a target entity that moves, and stops when asked" {
     var g = nav3d.Geometry.init(alloc);
     defer g.deinit();
-    try room(&g, true);
+    try room(.{ .g = &g, .pillar = true });
     const baked = try nav3d.bake(alloc, &g, settings);
     defer alloc.free(baked.blob);
     var w = try ecs.World.init(alloc, .{ .threads = 0 });

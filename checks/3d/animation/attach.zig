@@ -32,20 +32,20 @@ const Actor = struct {
     child: ecs.Entity,
 };
 
-fn spawnActor(sim: *Sim, pos: Vec3, pin: bool) Actor {
-    const body = sim.world.spawn(.{
-        tr.Transform3D{ .pos = pos },
+fn spawnActor(o: struct { sim: *Sim, pos: Vec3, pin: bool }) Actor {
+    const body = o.sim.world.spawn(.{
+        tr.Transform3D{ .pos = o.pos },
         tr.PrevTransform3D{},
         render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false },
-        render3d.Animator3D{ .clip = "Run-loop", .lod_pin = pin },
+        render3d.Animator3D{ .clip = "Run-loop", .lod_pin = o.pin },
         Walker{},
     });
-    const prop = sim.world.spawn(.{
+    const prop = o.sim.world.spawn(.{
         tr.Transform3D{},
         tr.PrevTransform3D{},
         render3d.JointAttachment{ .target = body, .joint = joint_name },
     });
-    const child = sim.world.spawn(.{
+    const child = o.sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(0, 0.4, 0) },
         tr.ChildOf{ .parent = prop },
         tr.PrevTransform3D{},
@@ -123,7 +123,7 @@ fn runScenario(o: struct { gpa: std.mem.Allocator, workers: ?u32, lod: lodm.Sett
     const fwd = view.rot.rotate(Vec3.forward);
     var pos = view.pos.add(fwd.scale(o.dist));
     pos.y = 0;
-    const a = spawnActor(sim, pos, o.pin);
+    const a = spawnActor(.{ .sim = sim, .pos = pos, .pin = o.pin });
     var res: Run = .{};
     var h = std.hash.Wyhash.init(0);
     const n: usize = 300;
@@ -173,7 +173,7 @@ fn hiddenScenario(gpa: std.mem.Allocator, f: *Failure) !Run {
     front.y = 0;
     var behind = view.pos.sub(fwd.scale(8));
     behind.y = 0;
-    const a = spawnActor(sim, front, false);
+    const a = spawnActor(.{ .sim = sim, .pos = front, .pin = false });
     var res: Run = .{};
     for (0..40) |_| {
         sim.tick(dt);
@@ -222,7 +222,7 @@ fn unknownJoint(gpa: std.mem.Allocator, f: *Failure) !void {
     defer sim.destroy(gpa);
     sim.tick(dt);
     const pos = Vec3.v(3, 0, 3);
-    const a = spawnActor(sim, pos, false);
+    const a = spawnActor(.{ .sim = sim, .pos = pos, .pin = false });
     sim.world.get(render3d.JointAttachment, a.prop).?.joint = "Elbow";
     for (0..5) |_| {
         sim.tick(dt);

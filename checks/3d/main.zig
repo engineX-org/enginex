@@ -89,7 +89,7 @@ fn addFeatures(f: Game.Flags) !void {
             log.err("checks3d: addToGraph({s}): {s}\n", .{ name, @errorName(err) });
             return err;
         };
-        if (std.meta.stringToEnum(e.gfx.Stage, name)) |stage| e.gfx.setStage(stage, true) catch |err| {
+        if (std.meta.stringToEnum(e.gfx.Stage, name)) |stage| e.gfx.setStage(.{ .s = stage, .on = true }) catch |err| {
             log.err("checks3d: setStage({s}): {s}\n", .{ name, @errorName(err) });
             return err;
         };

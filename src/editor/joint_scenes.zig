@@ -239,12 +239,12 @@ const Walk = struct {
         return p;
     }
 
-    fn block(w: *Walk, node: Node, single_entity: bool) Error!void {
-        const p = w.parts(node) orelse return;
+    fn block(w: *Walk, o: struct { node: Node, single_entity: bool }) Error!void {
+        const p = w.parts(o.node) orelse return;
         var base: std.ArrayList(u32) = .empty;
         const who: ?Who = switch (w.res) {
             .loaded => |x| if (p.id) |id| if (x.result.find(w.number(id) orelse return)) |e| Who{ .entity = .{ .world = x.world, .e = e } } else null else null,
-            .template => |t| if (single_entity) Who{ .node = .{ .t = t, .n = t.root() } } else blk: {
+            .template => |t| if (o.single_entity) Who{ .node = .{ .t = t, .n = t.root() } } else blk: {
                 if (!try w.keyOf(p.local orelse p.id orelse return, &base)) return;
                 break :blk nodeAt(t, base.items);
             },
@@ -283,10 +283,10 @@ const Walk = struct {
                 .array_literal => |r| r,
                 else => return,
             };
-            for (0..items.len) |k| try w.block(items.at(@intCast(k)), false);
+            for (0..items.len) |k| try w.block(.{ .node = items.at(@intCast(k)), .single_entity = false });
             return;
         }
-        try w.block(.root, true);
+        try w.block(.{ .node = .root, .single_entity = true });
     }
 };
 

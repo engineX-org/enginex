@@ -33,9 +33,9 @@ pub const Reference = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => common.setAntialiasing(1, false),
+            0 => common.setAntialiasing(.{ .samples = 1, .fxaa = false }),
             4 => gfx.requestScreenshot(none_png),
-            10 => common.setAntialiasing(1, true),
+            10 => common.setAntialiasing(.{ .samples = 1, .fxaa = true }),
             14 => gfx.requestScreenshot(fxaa_png),
             20 => return 0,
             else => {},
@@ -52,15 +52,15 @@ pub const Measure = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => common.setSmaa(false, 2, 0),
+            0 => common.setSmaa(.{ .on = false, .preset = 2, .threshold = 0 }),
             4 => gfx.requestScreenshot(off_png),
-            10 => common.setSmaa(true, 0, 0),
+            10 => common.setSmaa(.{ .on = true, .preset = 0, .threshold = 0 }),
             14 => gfx.requestScreenshot(low_png),
-            20 => common.setSmaa(true, 2, 0),
+            20 => common.setSmaa(.{ .on = true, .preset = 2, .threshold = 0 }),
             24 => gfx.requestScreenshot(high_png),
-            30 => common.setSmaa(true, 3, 0),
+            30 => common.setSmaa(.{ .on = true, .preset = 3, .threshold = 0 }),
             34 => gfx.requestScreenshot(ultra_png),
-            40 => common.setSmaa(true, 2, 0.5),
+            40 => common.setSmaa(.{ .on = true, .preset = 2, .threshold = 0.5 }),
             44 => gfx.requestScreenshot(thr_png),
             50 => return self.evaluate(),
             else => {},

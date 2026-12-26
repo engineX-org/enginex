@@ -348,7 +348,7 @@ pub const Check = struct {
             switch (k) {
                 0 => {
                     setView(world, view_f);
-                    setSdfgi(world, false);
+                    setSdfgi(.{ .world = world, .on = false });
                     setEnergy(world, check_energy);
                     setNoSsao();
                     hideLamps(world);
@@ -364,7 +364,7 @@ pub const Check = struct {
         switch (k) {
             0 => {
                 setView(world, view_f);
-                setSdfgi(world, false);
+                setSdfgi(.{ .world = world, .on = false });
                 setEnergy(world, check_energy);
                 setNoSsao();
                 hideLamps(world);
@@ -372,12 +372,12 @@ pub const Check = struct {
             },
             T.a_off => self.shot(.a_off),
             T.stage_off_set => {
-                setSdfgi(world, true);
-                setPass("sdfgi", false);
+                setSdfgi(.{ .world = world, .on = true });
+                setPass(.{ .name = "sdfgi", .on = false });
             },
             T.stage_off => self.shot(.stage_off),
             T.on_set => {
-                setPass("sdfgi", true);
+                setPass(.{ .name = "sdfgi", .on = true });
                 setFeedback(world, 0.5);
             },
             T.a_on => self.shot(.a_on),
@@ -387,7 +387,7 @@ pub const Check = struct {
             T.a_fb2 => self.shot(.a_fb2),
             // A lamp on the floor with only the sky for company.
             T.e_set => {
-                setSun(world, false);
+                setSun(.{ .world = world, .on = false });
                 setFeedback(world, 0.5);
                 setView(world, view_e);
                 place(world, "lamp", lamp_at);
@@ -398,12 +398,12 @@ pub const Check = struct {
             T.e_nolamp => self.shot(.e_nolamp),
             T.e_off_set => {
                 place(world, "lamp", lamp_at);
-                setSdfgi(world, false);
+                setSdfgi(.{ .world = world, .on = false });
             },
             T.e_lamp_off => self.shot(.e_lamp_off),
             // A lamp shut in a corner by the partition, whose outer face must stay dark.
             T.b_set => {
-                setSdfgi(world, true);
+                setSdfgi(.{ .world = world, .on = true });
                 if (envOf(world)) |env| env.sdfgi_normal_bias = 0.5;
                 place(world, "lamp", Vec3.v(lamp_at.x, hidden_y, lamp_at.z));
                 place(world, "vault lamp", vault_near);
@@ -414,27 +414,27 @@ pub const Check = struct {
             T.b_novault => self.shot(.b_novault),
             T.b_noocc_set => {
                 place(world, "vault lamp", vault_near);
-                setOcclusion(world, false);
+                setOcclusion(.{ .world = world, .on = false });
             },
             T.b_vault_noocc => self.shot(.b_vault_noocc),
             T.b_noocc_novault_set => place(world, "vault lamp", Vec3.v(vault_near.x, hidden_y, vault_near.z)),
             T.b_novault_noocc => self.shot(.b_novault_noocc),
             // A cyan lamp above the picture, and a floor that reflects roughly.
             T.d_set => {
-                setSun(world, true);
+                setSun(.{ .world = world });
                 if (envOf(world)) |env| env.sdfgi_normal_bias = (render3d.Environment{}).sdfgi_normal_bias;
-                setOcclusion(world, true);
+                setOcclusion(.{ .world = world, .on = true });
                 setView(world, view_c);
             },
             T.d_none => self.shot(.d_none),
             T.d_beacon_set => place(world, "beacon", beacon_at),
             T.d_beacon => self.shot(.d_beacon),
-            T.d_off_set => setSdfgi(world, false),
+            T.d_off_set => setSdfgi(.{ .world = world, .on = false }),
             T.d_beacon_off => self.shot(.d_beacon_off),
             T.d_off_none_set => place(world, "beacon", Vec3.v(0.4, hidden_y, -5.5)),
             T.d_off_none => self.shot(.d_off_none),
             T.scroll_set => {
-                setSdfgi(world, true);
+                setSdfgi(.{ .world = world, .on = true });
                 place(world, "beacon", Vec3.v(0.4, hidden_y, -5.5));
                 // The probes keep what they know, so that only what the cascades do while they scroll shows.
                 setView(world, .{ .focus = Vec3.v(scroll_x0, 1.6, -5.4), .fov = 50 });
@@ -447,7 +447,7 @@ pub const Check = struct {
             },
             // A crate as a dynamic mesh, as a static one, and moved.
             T.f_set => {
-                setSun(world, true);
+                setSun(.{ .world = world });
                 setView(world, view_g);
                 place(world, "crate", Vec3.v(crate_at.x, hidden_y, crate_at.z));
             },
@@ -464,10 +464,10 @@ pub const Check = struct {
             T.i_off_set => {
                 place(world, "crate", crate_at);
                 setGi(world, "crate", .disabled);
-                setSdfgi(world, false);
+                setSdfgi(.{ .world = world, .on = false });
             },
             T.i_off => self.shot(.i_off),
-            T.i_dis_set => setSdfgi(world, true),
+            T.i_dis_set => setSdfgi(.{ .world = world, .on = true }),
             T.i_dis => self.shot(.i_dis),
             T.g_set => {
                 // Without the warm-up, which would settle the light again in the frame of the reset.
@@ -484,21 +484,21 @@ pub const Check = struct {
             },
             T.g_next => self.shot(.g_next),
             T.g_recovered => self.shot(.g_recovered),
-            T.cut_set => common.setFirstPerson(world, true),
+            T.cut_set => common.setFirstPerson(.{ .world = world, .on = true }),
             T.cut_reset => self.shot(.cut_reset),
             T.cut_settled => self.shot(.cut_settled),
             T.still_set => {
                 if (envOf(world)) |env| env.sdfgi_warmup_sweeps = (render3d.Environment{}).sdfgi_warmup_sweeps;
-                common.setFirstPerson(world, false);
+                common.setFirstPerson(.{ .world = world, .on = false });
                 setFeedback(world, 0.5);
                 setView(world, view_f);
             },
             T.still_first...T.still_last => gfx.requestScreenshot(Check.stillPng(k - T.still_first)),
             // The far wall and its joint with the floor, lit by the probes alone.
             T.w_set => {
-                common.setFirstPerson(world, false);
+                common.setFirstPerson(.{ .world = world, .on = false });
                 setView(world, view_room);
-                setSun(world, true);
+                setSun(.{ .world = world });
                 setSunIntensity(world, room_sun);
                 setEnergy(world, room_energy);
                 place(world, "lamp", lamp_at);
@@ -514,9 +514,9 @@ pub const Check = struct {
             // A closed box, white inside, with one lamp in it and no sky or sun.
             T.box_set => {
                 place(world, "lamp", Vec3.v(lamp_at.x, hidden_y, lamp_at.z));
-                common.setFirstPerson(world, false);
+                common.setFirstPerson(.{ .world = world, .on = false });
                 setEnergy(world, check_energy);
-                setSun(world, false);
+                setSun(.{ .world = world, .on = false });
                 setFeedback(world, 0);
                 setView(world, view_box);
                 if (envOf(world)) |env| env.sdfgi_read_sky_light = false;
@@ -527,7 +527,7 @@ pub const Check = struct {
             // The same box without its lamp, under a bright sky and sun.
             T.dark_set => {
                 setView(world, view_dark);
-                setSun(world, true);
+                setSun(.{ .world = world });
                 setEnergy(world, 1);
                 place(world, "box lamp", Vec3.v(box_c.x, hidden_y, box_c.z));
                 if (envOf(world)) |env| env.sdfgi_read_sky_light = true;
@@ -536,7 +536,7 @@ pub const Check = struct {
             // The lamp of the room is the only light: put it out, and the light that bounced from it goes out with it.
             T.lamp_set => {
                 setView(world, view_room);
-                setSun(world, false);
+                setSun(.{ .world = world, .on = false });
                 setEnergy(world, check_energy);
                 setFeedback(world, feedback_full);
                 place(world, "lamp", lamp_at);
@@ -560,8 +560,8 @@ pub const Check = struct {
             },
             // A static mesh that moves every frame far from the camera keeps the light of the room still.
             T.far_set => {
-                setSsil(world, false);
-                setSun(world, true);
+                setSsil(.{ .world = world, .on = false });
+                setSun(.{ .world = world });
                 setFeedback(world, 0.5);
                 setView(world, view_f);
                 setGi(world, "crate", .static);
@@ -577,16 +577,16 @@ pub const Check = struct {
                 // No damping, so that the camera does not move while the light settles.
                 world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.damping = .{ .exp_per_second = 1.0e6 };
                 setView(world, view_room);
-                setSun(world, true);
+                setSun(.{ .world = world });
                 setSunIntensity(world, room_sun);
                 setEnergy(world, room_energy);
                 setFeedback(world, feedback_full);
                 place(world, "lamp", lamp_at);
-                setSdfgi(world, false);
+                setSdfgi(.{ .world = world, .on = false });
             },
             T.warm_first...T.warm_last => {
                 const i = k - T.warm_first;
-                if (i == 0) setSdfgi(world, true);
+                if (i == 0) setSdfgi(.{ .world = world, .on = true });
                 self.warm_vps[i] = render3d.render.frame.vp_still;
                 gfx.requestScreenshot(Check.warmPng("warm", i));
             },
@@ -606,7 +606,7 @@ pub const Check = struct {
             // The lamp of the room switched on and off, and a camera that walks.
             T.lon_set, T.walk_set => {
                 setView(world, view_room);
-                setSun(world, true);
+                setSun(.{ .world = world });
                 setSunIntensity(world, room_sun);
                 setEnergy(world, room_energy);
                 setFeedback(world, feedback_full);
@@ -632,7 +632,7 @@ pub const Check = struct {
             // A point light that moves in every frame, in the room: the only light that changes.
             T.mov_set => {
                 setView(world, view_room);
-                setSun(world, true);
+                setSun(.{ .world = world });
                 setSunIntensity(world, room_sun);
                 setEnergy(world, room_energy);
                 setFeedback(world, feedback_full);
@@ -649,12 +649,12 @@ pub const Check = struct {
                 if (k >= T.mov_first) gfx.requestScreenshot(Check.warmPng("mov", k - T.mov_first));
             },
             T.j_set => {
-                setSun(world, true);
+                setSun(.{ .world = world });
                 setEnergy(world, check_energy);
                 place(world, "box lamp", Vec3.v(box_c.x, box_c.y - 1.5, box_c.z - 0.3));
                 if (envOf(world)) |env| env.sdfgi_read_sky_light = true;
                 setView(world, view_f);
-                common.setFirstPerson(world, false);
+                common.setFirstPerson(.{ .world = world, .on = false });
                 setFeedback(world, 0.5);
                 gfx.addToGraph(.ssil) catch |err| {
                     self.can_ssil = false;
@@ -663,11 +663,11 @@ pub const Check = struct {
             },
             T.j_off => self.shot(.j_off),
             T.j_on_set => {
-                gfx.setStage(.ssil, true) catch |err| {
+                gfx.setStage(.{ .s = .ssil, .on = true }) catch |err| {
                     self.can_ssil = false;
                     self.fail("setScreenSpaceIndirectLighting: {s}", .{@errorName(err)});
                 };
-                setSsil(world, true);
+                setSsil(.{ .world = world, .on = true });
             },
             T.j_on => self.shot(.j_on),
             T.end => return self.evaluate(),
@@ -1405,22 +1405,22 @@ fn setEnergy(world: *ecs.World, k: f32) void {
     if (envOf(world)) |env| env.energy = k;
 }
 
-fn setSdfgi(world: *ecs.World, on: bool) void {
-    _ = world;
-    if (gfx.stageEnabled(.sdfgi) != on) gfx.setStage(.sdfgi, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setSdfgi(o: struct { world: *ecs.World, on: bool }) void {
+    _ = o.world;
+    if (gfx.stageEnabled(.sdfgi) != o.on) gfx.setStage(.{ .s = .sdfgi, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn setFeedback(world: *ecs.World, k: f32) void {
     if (envOf(world)) |env| env.sdfgi_bounce_feedback = k;
 }
 
-fn setOcclusion(world: *ecs.World, on: bool) void {
-    if (envOf(world)) |env| env.sdfgi_use_occlusion = on;
+fn setOcclusion(o: struct { world: *ecs.World, on: bool }) void {
+    if (envOf(o.world)) |env| env.sdfgi_use_occlusion = o.on;
 }
 
-fn setSsil(world: *ecs.World, on: bool) void {
-    _ = world;
-    if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setSsil(o: struct { world: *ecs.World, on: bool }) void {
+    _ = o.world;
+    if (gfx.stageEnabled(.ssil) != o.on) gfx.setStage(.{ .s = .ssil, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn setGi(world: *ecs.World, name: []const u8, mode: render3d.Mesh3D.GiMode) void {
@@ -1430,7 +1430,7 @@ fn setGi(world: *ecs.World, name: []const u8, mode: render3d.Mesh3D.GiMode) void
 
 /// Ambient occlusion of the screen darkens a pixel next to a dynamic mesh; the check looks at the light of SDFGI alone.
 fn setNoSsao() void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |n| _ = gfx.setPassEnabled(n, false);
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |n| _ = gfx.setPassEnabled(.{ .name = n, .on = false });
 }
 
 fn hideLamps(world: *ecs.World) void {
@@ -1443,13 +1443,13 @@ fn setSunIntensity(world: *ecs.World, k: f32) void {
     world.get(render3d.DirectionalLight3D, ent).?.intensity = k;
 }
 
-fn setSun(world: *ecs.World, on: bool) void {
-    const ent = common.byName(world, "sun") orelse return;
-    world.get(render3d.DirectionalLight3D, ent).?.enabled = on;
+fn setSun(o: struct { world: *ecs.World, on: bool = true }) void {
+    const ent = common.byName(o.world, "sun") orelse return;
+    o.world.get(render3d.DirectionalLight3D, ent).?.enabled = o.on;
 }
 
-fn setPass(name: []const u8, on: bool) void {
-    _ = gfx.setPassEnabled(name, on);
+fn setPass(o: struct { name: []const u8, on: bool }) void {
+    _ = gfx.setPassEnabled(.{ .name = o.name, .on = o.on });
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

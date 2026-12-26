@@ -51,7 +51,7 @@ pub const NavAgent2D = struct {
     pub fn sceneNotes(a: *const NavAgent2D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
         _ = e;
         if (a.active or draw.hasAuthoredTarget(w, a)) return;
-        out.add(true, "no target set, so no path preview", .{});
+        out.info("no target set, so no path preview", .{});
     }
 
     pub const Runtime = struct {

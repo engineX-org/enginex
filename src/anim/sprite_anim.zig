@@ -240,18 +240,18 @@ pub const SpriteAnimator2D = struct {
     };
 
     pub fn sceneNotes(a: *const SpriteAnimator2D, w: *ecs.World, e: Entity, out: *scene.Notes) void {
-        if (!w.has(Sprite2D, e)) out.add(false, "needs a Sprite2D on the same entity", .{});
+        if (!w.has(Sprite2D, e)) out.problem("needs a Sprite2D on the same entity", .{});
         const an = w.resource(anim.Anim) orelse return;
         if (a.sheet.len == 0) return;
         const c = an.loadSheet(a.sheet) catch {
-            out.add(false, "{s}", .{an.message()});
+            out.problem("{s}", .{an.message()});
             return;
         };
         const playing = resolve(c, a.clip, a.variant);
-        if (playing == null) out.add(false, "no clip '{s}' in this sheet", .{a.clip});
+        if (playing == null) out.problem("no clip '{s}' in this sheet", .{a.clip});
         for (c.clips) |*cl| {
             const mark: []const u8 = if (playing == cl) "> " else "  ";
-            out.add(true, "{s}{s}: {d} frames, {d} fps, {s}{s}", .{ mark, cl.name, cl.regions.len, cl.fps, @tagName(cl.mode), if (cl.flip_x or cl.flip_y) ", flipped" else "" });
+            out.info("{s}{s}: {d} frames, {d} fps, {s}{s}", .{ mark, cl.name, cl.regions.len, cl.fps, @tagName(cl.mode), if (cl.flip_x or cl.flip_y) ", flipped" else "" });
         }
     }
 

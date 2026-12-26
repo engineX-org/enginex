@@ -566,6 +566,7 @@ fn fileBar(doc: *Doc) void {
     c.igSameLine();
     if (button("save", "Save")) ui.save_asked = true;
     c.igSameLine();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!dirty) c.igBeginDisabled(true);
     if (button("revert", "Revert")) ui.revert_asked = true;
     if (!dirty) c.igEndDisabled();
@@ -708,9 +709,9 @@ fn layers(e: Edit, g: *const Graph, run: ?Run) void {
     if (ui.sel == .layer) {
         const id = ui.sel.layer;
         c.igSameLine();
-        if (button("layer_up", "Up")) act(e.moveLayer(id, true));
+        if (button("layer_up", "Up")) act(e.moveLayer(.{ .id = id, .up = true }));
         c.igSameLine();
-        if (button("layer_down", "Down")) act(e.moveLayer(id, false));
+        if (button("layer_down", "Down")) act(e.moveLayer(.{ .id = id, .up = false }));
         c.igSameLine();
         if (button("layer_del", "Remove")) {
             act(e.removeLayer(id));
@@ -804,6 +805,7 @@ fn canvasBar(e: Edit, g: *const Graph) void {
     }
     const state_sel: ?u32 = if (ui.sel == .node and std.mem.findScalar(u32, mc.states, ui.sel.node) != null) ui.sel.node else null;
     c.igSameLine();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (state_sel == null) c.igBeginDisabled(true);
     if (button("add_transition", "Add transition")) ui.link = .{ .machine = ui.machine, .from = state_sel };
     c.igSameLine();
@@ -813,6 +815,7 @@ fn canvasBar(e: Edit, g: *const Graph) void {
     if (button("add_any", "Add from any")) ui.link = .{ .machine = ui.machine, .from = null };
     c.igSameLine();
     const can_delete = state_sel != null or ui.sel == .transition;
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!can_delete) c.igBeginDisabled(true);
     if (button("delete", "Delete")) {
         switch (ui.sel) {
@@ -973,6 +976,7 @@ fn canvas(e: Edit, g: *const Graph, run: ?Run, size: ig.ImVec2) void {
         var sb: [128]u8 = undefined;
         const what = if (motion_i) |mi| motionLabel(g.nodes[mi], &mb) else "nothing";
         const sub = if (ui.shown.running) ig.labelf(&sb, "{s}  {d:.2}", .{ what, weight }) else ig.labelf(&sb, "{s}", .{what});
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImDrawList_PushClipRect(dl, p0, p1, true);
         c.ImDrawList_AddText(dl, ig.v2(p0.x + 8, p0.y + 25), grey, sub.ptr);
         c.ImDrawList_PopClipRect(dl);
@@ -1024,6 +1028,7 @@ fn problems(g: *const Graph) void {
     for (report.items.items, 0..) |p, i| {
         var lb: [700]u8 = undefined;
         c.igPushStyleColor(c.ImGuiCol_Text, c.igColorConvertFloat4ToU32(if (p.severity == .err) red else accent));
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         const hit = c.igSelectableEx(ig.labelf(&lb, "{s}: {s}##{d}", .{ if (p.severity == .err) "error" else "warning", p.text, i }).ptr, false, 0, ig.v2(0, 0));
         c.igPopStyleColor();
         mark("problem:{d}", .{i});
@@ -1563,7 +1568,7 @@ fn maskSettings(e: Edit, g: *const Graph, rig: Rig, index: usize) void {
     c.igSeparatorText("Bone mask");
     if (textField("mask_name", .{}, "Name", mk.name, 160)) |name| act(e.renameMask(index, name));
     var with_children = mk.children;
-    if (c.igCheckbox("With the joints below them", &with_children)) act(e.setMaskChildren(index, with_children));
+    if (c.igCheckbox("With the joints below them", &with_children)) act(e.setMaskChildren(.{ .index = index, .with_children = with_children }));
     mark("mask_children", .{});
     for (mk.joints, 0..) |j, i| {
         var known = rig.joints.len == 0;
@@ -1573,12 +1578,12 @@ fn maskSettings(e: Edit, g: *const Graph, rig: Rig, index: usize) void {
         defer c.igPopID();
         if (rig.joints.len > 0) ig.textColoredf(red, "{s}: not a joint of the model", .{j}) else ig.textf("{s}", .{j});
         c.igSameLineEx(0, 6);
-        if (smallButton("mask_joint_del:{d}", .{i}, "x")) act(e.setMaskJoint(index, j, false));
+        if (smallButton("mask_joint_del:{d}", .{i}, "x")) act(e.setMaskJoint(.{ .index = index, .joint = j, .on = false }));
     }
     if (rig.joints.len == 0) {
         ig.textColoredf(dim, "No model to list joints of: type a joint name.", .{});
         if (textField("mask_joint_new", .{}, "Add joint", "", 160)) |name| {
-            if (name.len > 0) act(e.setMaskJoint(index, name, true));
+            if (name.len > 0) act(e.setMaskJoint(.{ .index = index, .joint = name, .on = true }));
         }
         return;
     }
@@ -1587,7 +1592,7 @@ fn maskSettings(e: Edit, g: *const Graph, rig: Rig, index: usize) void {
         var on = false;
         for (mk.joints) |x| on = on or std.mem.eql(u8, x, j);
         var lb: [128]u8 = undefined;
-        if (c.igCheckbox(ig.labelf(&lb, "{s}##j{d}", .{ j, i }).ptr, &on)) act(e.setMaskJoint(index, j, on));
+        if (c.igCheckbox(ig.labelf(&lb, "{s}##j{d}", .{ j, i }).ptr, &on)) act(e.setMaskJoint(.{ .index = index, .joint = j, .on = on }));
         mark("mask_joint:{s}", .{j});
     }
 }

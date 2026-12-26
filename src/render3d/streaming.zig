@@ -324,12 +324,12 @@ fn unloadEntry(e: *Entry) void {
     stats.unloads += 1;
 }
 
-fn farthestVictim(min_dist: f32, skip_marked: bool) ?*Entry {
+fn farthestVictim(o: struct { min_dist: f32, skip_marked: bool }) ?*Entry {
     var best: ?*Entry = null;
     for (entries.items) |e| {
         if (e.phase != .ready or e.pinned or e.job != null or !assets.alive(e.handle)) continue;
-        if (skip_marked and e.evict) continue;
-        if (e.users > 0 and e.dist <= min_dist) continue;
+        if (o.skip_marked and e.evict) continue;
+        if (e.users > 0 and e.dist <= o.min_dist) continue;
         if (best == null or e.dist > best.?.dist) best = e;
     }
     return best;
@@ -435,7 +435,7 @@ fn finishLoad(j: *Job, spent: *usize) bool {
     };
     const budget = budgetBytes();
     while (committed() > budget) {
-        const v = farthestVictim(settings.load_radius, false) orelse break;
+        const v = farthestVictim(.{ .min_dist = settings.load_radius, .skip_marked = false }) orelse break;
         unloadEntry(v);
     }
     if (committed() > budget) {
@@ -472,7 +472,7 @@ fn finishUpgrade(j: *Job, spent: *usize, limit: usize) bool {
     if (j.next_image == 0) {
         const budget = budgetBytes();
         while (committed() > budget) {
-            const v = farthestVictim(settings.load_radius, false) orelse break;
+            const v = farthestVictim(.{ .min_dist = settings.load_radius, .skip_marked = false }) orelse break;
             unloadEntry(v);
         }
         if (committed() > budget) {
@@ -571,7 +571,7 @@ fn startJobs(w: *ecs.World) void {
         const used = resident() + sr.staged + sr.reserved;
         var free_after = used -| pendingFree();
         while (free_after + need > budget) {
-            const v = farthestVictim(settings.load_radius, true) orelse break;
+            const v = farthestVictim(.{ .min_dist = settings.load_radius, .skip_marked = true }) orelse break;
             v.evict = true;
             free_after -|= assets.get(v.handle).bytes;
         }

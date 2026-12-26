@@ -119,7 +119,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         20 => {
             s.hideGraphPanel();
             s.focusWindow("Scene");
-            s.showSceneOverlays(false);
+            s.showSceneOverlays(.{ .on = false });
         },
         60 => (self).bake(s),
         70 => {
@@ -128,7 +128,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             s.setCamera3(.{ .eye = e.math3d.Vec3.v(0, 30, 26), .yaw = 0, .pitch = -0.86, .dist = 38 });
         },
         100 => self.shot(s, "editor_nav_mesh_off.png"),
-        105 => s.showNavigation(true),
+        105 => s.showNavigation(.{ .on = true }),
         135 => {
             self.rect = s.sceneViewRect();
             self.shot(s, "editor_nav_mesh.png");
@@ -148,11 +148,11 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         200 => self.shot(s, "editor_nav_path_edit.png"),
         205 => s.focusWindow("Game"),
         235 => self.shot(s, "editor_nav_game.png"),
-        237 => s.showNavigation(false),
+        237 => s.showNavigation(.{ .on = false }),
         267 => self.shot(s, "editor_nav_game_off.png"),
         270 => {
             s.focusWindow("Scene");
-            s.showNavigation(true);
+            s.showNavigation(.{ .on = true });
             s.report("play", s.doc().play());
             self.play_frame = frame;
         },

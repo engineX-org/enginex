@@ -76,7 +76,7 @@ pub const Check = struct {
         if (self.ref) {
             switch (k) {
                 0 => {
-                    setSsao(false);
+                    setSsao(.{ .on = false });
                     setParam("materials/tonemap.material", "exposure", exposure);
                     setParam("materials/tonemap.material", "saturation", 1);
                     setParam("materials/tonemap.material", "vignette", 0);
@@ -89,22 +89,22 @@ pub const Check = struct {
         }
         switch (k) {
             0 => {
-                setSsao(false);
+                setSsao(.{ .on = false });
                 self.vp = render3d.render.frame.vp_still;
                 setParam("materials/tonemap.material", "exposure", exposure);
                 setParam("materials/tonemap.material", "saturation", 1);
                 setParam("materials/tonemap.material", "vignette", 0);
-                setGlow(world, false, .screen);
+                setGlow(.{ .world = world, .on = false, .mode = .screen });
             },
             t_off => gfx.requestScreenshot(env_off_png),
             t_off + 1 => {
-                setGlow(world, true, .screen);
-                _ = gfx.setPassEnabled("glow", false);
+                setGlow(.{ .world = world, .on = true, .mode = .screen });
+                _ = gfx.setPassEnabled(.{ .name = "glow", .on = false });
             },
             t_off + 9 => gfx.requestScreenshot(stage_off_png),
-            t_off + 10 => _ = gfx.setPassEnabled("glow", true),
+            t_off + 10 => _ = gfx.setPassEnabled(.{ .name = "glow", .on = true }),
             t_off + 18 => gfx.requestScreenshot(on_png),
-            t_off + 19 => setGlow(world, true, .replace),
+            t_off + 19 => setGlow(.{ .world = world, .on = true, .mode = .replace }),
             t_off + 27 => gfx.requestScreenshot(rep_png),
             t_taa + 2 => if (orderProblem()) |why| self.fail("{s}", .{why}) else log.debug("checks3d: glow check: order: after addToGraph(.taa) the temporal pass comes before the glow stage, which reads what it wrote\n", .{}),
             t_taa => {
@@ -409,14 +409,14 @@ fn orderProblem() ?[]const u8 {
     return null;
 }
 
-fn setGlow(world: *ecs.World, on: bool, mode: render3d.environment.GlowBlend) void {
-    const ent = common.byName(world, "environment") orelse return;
-    if (world.get(render3d.Environment, ent)) |env| env.glow_blend_mode = mode;
-    if (gfx.stageEnabled(.glow) != on) gfx.setStage(.glow, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setGlow(o: struct { world: *ecs.World, on: bool, mode: render3d.environment.GlowBlend }) void {
+    const ent = common.byName(o.world, "environment") orelse return;
+    if (o.world.get(render3d.Environment, ent)) |env| env.glow_blend_mode = o.mode;
+    if (gfx.stageEnabled(.glow) != o.on) gfx.setStage(.{ .s = .glow, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
-fn setSsao(on: bool) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gfx.setPassEnabled(name, on);
+fn setSsao(o: struct { on: bool }) void {
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gfx.setPassEnabled(.{ .name = name, .on = o.on });
 }
 
 fn setParam(material: []const u8, field: []const u8, v: f32) void {

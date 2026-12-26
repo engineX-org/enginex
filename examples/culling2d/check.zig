@@ -20,9 +20,9 @@ const shot_at = 8;
 
 const order = [_]Scene{ .single, .zoom, .split, .left, .right };
 
-fn variantPath(s: Scene, cull: bool) [:0]const u8 {
-    return switch (s) {
-        inline else => |t| if (cull) dir ++ "culling2d_" ++ @tagName(t) ++ "_on.png" else dir ++ "culling2d_" ++ @tagName(t) ++ "_off.png",
+fn variantPath(o: struct { s: Scene, cull: bool }) [:0]const u8 {
+    return switch (o.s) {
+        inline else => |t| if (o.cull) dir ++ "culling2d_" ++ @tagName(t) ++ "_on.png" else dir ++ "culling2d_" ++ @tagName(t) ++ "_off.png",
     };
 }
 
@@ -33,16 +33,21 @@ const Report = struct {
         log.result(ok, "culling2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
         if (!ok) r.failed = true;
     }
+
+    fn fail(r: *Report, what: []const u8, comptime fmt: []const u8, args: anytype) void {
+        log.err("culling2d: FAIL {s}: " ++ fmt ++ "\n", .{what} ++ args);
+        r.failed = true;
+    }
 };
 
 fn comparePair(r: *Report, s: Scene) void {
     var name_buf: [64]u8 = undefined;
     const name = std.mem.print(&name_buf, "{s}: culled == unculled", .{@tagName(s)}) catch "pair";
-    const a = gfx.readImageFile(variantPath(s, false)) orelse return r.is(name, false, "cannot read {s} (a screenshot needs Metal, or a GL build)", .{variantPath(s, false)});
+    const a = gfx.readImageFile(variantPath(.{ .s = s, .cull = false })) orelse return r.fail(name, "cannot read {s} (a screenshot needs Metal, or a GL build)", .{variantPath(.{ .s = s, .cull = false })});
     defer a.deinit();
-    const b = gfx.readImageFile(variantPath(s, true)) orelse return r.is(name, false, "cannot read {s}", .{variantPath(s, true)});
+    const b = gfx.readImageFile(variantPath(.{ .s = s, .cull = true })) orelse return r.fail(name, "cannot read {s}", .{variantPath(.{ .s = s, .cull = true })});
     defer b.deinit();
-    if (a.w != b.w or a.h != b.h) return r.is(name, false, "the pictures differ in size", .{});
+    if (a.w != b.w or a.h != b.h) return r.fail(name, "the pictures differ in size", .{});
     var differ: u64 = 0;
     var ink: u64 = 0;
     var max: u8 = 0;
@@ -66,11 +71,11 @@ fn comparePair(r: *Report, s: Scene) void {
 fn compareHalf(r: *Report, half: Scene) void {
     var name_buf: [64]u8 = undefined;
     const name = std.mem.print(&name_buf, "split output {d} == {s} alone", .{ @intFromBool(half == .right), @tagName(half) }) catch "half";
-    const a = gfx.readImageFile(variantPath(.split, true)) orelse return r.is(name, false, "cannot read {s}", .{variantPath(.split, true)});
+    const a = gfx.readImageFile(variantPath(.{ .s = .split, .cull = true })) orelse return r.fail(name, "cannot read {s}", .{variantPath(.{ .s = .split, .cull = true })});
     defer a.deinit();
-    const b = gfx.readImageFile(variantPath(half, true)) orelse return r.is(name, false, "cannot read {s}", .{variantPath(half, true)});
+    const b = gfx.readImageFile(variantPath(.{ .s = half, .cull = true })) orelse return r.fail(name, "cannot read {s}", .{variantPath(.{ .s = half, .cull = true })});
     defer b.deinit();
-    if (a.w != b.w or a.h != b.h) return r.is(name, false, "the pictures differ in size", .{});
+    if (a.w != b.w or a.h != b.h) return r.fail(name, "the pictures differ in size", .{});
     const x0 = if (half == .right) a.w / 2 else 0;
     const x1 = if (half == .right) a.w else a.w / 2;
     var differ: u64 = 0;
@@ -114,7 +119,7 @@ pub const Check = struct {
             scenes.setup(s);
             gfx.culling = cull;
         }
-        if (f == shot_at) gfx.requestScreenshot(variantPath(s, cull));
+        if (f == shot_at) gfx.requestScreenshot(variantPath(.{ .s = s, .cull = cull }));
         if (f == shot_at + 1) (if (cull) &c.stats_on[k / 2] else &c.stats_off[k / 2]).* = gfx.cull_stats;
         return .{ .frame = f };
     }

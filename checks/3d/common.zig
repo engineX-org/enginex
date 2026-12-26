@@ -42,33 +42,33 @@ pub fn byName(world: *ecs.World, name: []const u8) ?ecs.Entity {
     return null;
 }
 
-pub fn setPass(name: []const u8, on: bool) void {
+pub fn setPass(o: struct { name: []const u8, on: bool }) void {
     const h = gfx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, name)) _ = h.setEnabled(i, on);
+        if (std.mem.eql(u8, p.name, o.name)) _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }
 }
 
-pub fn setAntialiasing(samples: ?u8, fxaa: ?bool) void {
+pub fn setAntialiasing(o: struct { samples: ?u8, fxaa: ?bool }) void {
     const h = gfx.graphHost() orelse return;
-    if (samples) |n| for (h.parsed.graph.targets, 0..) |t, i| {
+    if (o.samples) |n| for (h.parsed.graph.targets, 0..) |t, i| {
         if (std.mem.eql(u8, t.name, "hdr") or std.mem.eql(u8, t.name, "depth")) {
             if (!h.setSamples(i, n)) log.err("checks3d: {d} samples: {s}", .{ n, h.diag.message() });
         }
     };
-    if (fxaa) |on| setPass("fxaa", on);
+    if (o.fxaa) |on| setPass(.{ .name = "fxaa", .on = on });
 }
 
-pub fn setSmaa(on: bool, preset: f32, threshold: f32) void {
+pub fn setSmaa(o: struct { on: bool, preset: f32, threshold: f32 }) void {
     const h = gfx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
         if (!std.mem.eql(u8, p.name, "smaa")) continue;
-        _ = h.setConstant(i, "preset", &.{preset});
-        _ = h.setConstant(i, "edge_threshold", &.{threshold});
-        _ = h.setEnabled(i, on);
+        _ = h.setConstant(i, "preset", &.{o.preset});
+        _ = h.setConstant(i, "edge_threshold", &.{o.threshold});
+        _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }
 }
 
-pub fn setFirstPerson(world: *ecs.World, on: bool) void {
-    if (byName(world, "first person camera")) |ent| world.get(e.camera3d.Camera3D, ent).?.enabled = on;
+pub fn setFirstPerson(o: struct { world: *ecs.World, on: bool }) void {
+    if (byName(o.world, "first person camera")) |ent| o.world.get(e.camera3d.Camera3D, ent).?.enabled = o.on;
 }

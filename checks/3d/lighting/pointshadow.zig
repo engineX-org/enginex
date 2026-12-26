@@ -34,12 +34,12 @@ pub const Check = struct {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => setShadows(world, true),
+            0 => setShadows(.{ .world = world, .on = true }),
             3 => {
                 self.on_lights = render3d.render.stats.point_lights;
                 gfx.requestScreenshot(on_png);
             },
-            12 => setShadows(world, false),
+            12 => setShadows(.{ .world = world, .on = false }),
             15 => {
                 self.off_lights = render3d.render.stats.point_lights;
                 gfx.requestScreenshot(off_png);
@@ -86,10 +86,10 @@ pub const Check = struct {
     }
 };
 
-fn setShadows(world: *ecs.World, on: bool) void {
+fn setShadows(o: struct { world: *ecs.World, on: bool }) void {
     for ([_][]const u8{ "light above", "light beside" }) |name| {
-        const ent = common.byName(world, name) orelse continue;
-        world.get(render3d.PointLight3D, ent).?.cast_shadows = on;
+        const ent = common.byName(o.world, name) orelse continue;
+        o.world.get(render3d.PointLight3D, ent).?.cast_shadows = o.on;
     }
 }
 

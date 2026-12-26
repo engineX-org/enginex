@@ -135,24 +135,24 @@ pub const Check = struct {
             T.a_ao => self.shot(.a_ao),
             T.a_on_set => render3d.settings.debug = .none,
             T.a_on => self.shot(.a_on),
-            T.a_off_set => setPasses(false),
+            T.a_off_set => setPasses(.{ .on = false }),
             T.a_off => self.shot(.a_off),
             T.b_set => {
-                setPasses(true);
+                setPasses(.{ .on = true });
                 setPitch(world, pitches[1]);
                 render3d.settings.debug = .ao;
             },
             T.b_ao => self.shot(.b_ao),
             T.b_on_set => render3d.settings.debug = .none,
             T.b_on => self.shot(.b_on),
-            T.b_off_set => setPasses(false),
+            T.b_off_set => setPasses(.{ .on = false }),
             T.b_off => self.shot(.b_off),
             T.m_set => {
-                setPasses(true);
+                setPasses(.{ .on = true });
                 setPitch(world, pitches[0]);
             },
             T.m_off_set => {
-                setPasses(false);
+                setPasses(.{ .on = false });
                 setPitch(world, pitches[0]);
             },
             T.end => return self.evaluate(),
@@ -161,13 +161,13 @@ pub const Check = struct {
         // The moving camera: one picture per frame, the camera turned a little more each time.
         if (k >= T.m_on and k < T.m_on + series_n) {
             const i = k - T.m_on;
-            gfx.requestScreenshot(Check.seriesPng(true, i));
+            gfx.requestScreenshot(Check.seriesPng(.{ .on = true, .i = i }));
             setYaw(world, dyaw * @as(f32, @floatFromInt(i + 1)));
         }
         if (k >= T.m_off_set and k < T.m_off) setYaw(world, 0);
         if (k >= T.m_off and k < T.m_off + series_n) {
             const i = k - T.m_off;
-            gfx.requestScreenshot(Check.seriesPng(false, i));
+            gfx.requestScreenshot(Check.seriesPng(.{ .on = false, .i = i }));
             setYaw(world, dyaw * @as(f32, @floatFromInt(i + 1)));
         }
         return null;
@@ -239,8 +239,8 @@ pub const Check = struct {
         if (dark_a > dark_off - 3) self.fail("the occlusion does not darken the floor at the foot of the box: {d:.1} on, {d:.1} off", .{ dark_a, dark_off });
 
         // Moving: the largest change of a block between two frames.
-        const steps = blockSteps(true) orelse return self.unreadable();
-        const steps_off = blockSteps(false) orelse return self.unreadable();
+        const steps = blockSteps(.{ .on = true }) orelse return self.unreadable();
+        const steps_off = blockSteps(.{ .on = false }) orelse return self.unreadable();
         const diff = blockStepsDiff() orelse return self.unreadable();
         log.debug("checks3d: ssao check: moving camera ({d:.3} rad a frame): the largest change of a 16 x 16 block between two frames is {d:.2} levels with the occlusion on, {d:.2} off, and {d:.2} for what it adds\n", .{ dyaw, steps, steps_off, diff });
         if (diff > max_block_step) self.fail("the occlusion adds a change of {d:.2} levels to a 16 x 16 block between two frames of a slow camera move, wanted at most {d:.2}", .{ diff, max_block_step });
@@ -254,9 +254,9 @@ pub const Check = struct {
         return 1;
     }
 
-    fn seriesPng(on: bool, i: usize) [:0]const u8 {
+    fn seriesPng(o: struct { on: bool, i: usize }) [:0]const u8 {
         const names = comptime common.shotGrid(series_n, dir ++ "ssao_move_{s}_{d}.png", .{ .{"off"}, .{"on"} });
-        return names[@intFromBool(on)][i];
+        return names[@intFromBool(o.on)][o.i];
     }
 };
 
@@ -276,8 +276,8 @@ fn setYaw(world: *ecs.World, yaw: f32) void {
     world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.yaw = yaw;
 }
 
-fn setPasses(on: bool) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |n| _ = gfx.setPassEnabled(n, on);
+fn setPasses(o: struct { on: bool }) void {
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |n| _ = gfx.setPassEnabled(.{ .name = n, .on = o.on });
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, w: usize, h: usize) ?[2]usize {
@@ -291,17 +291,17 @@ fn pixelOf(vp: m3.Mat4, at: Vec3, w: usize, h: usize) ?[2]usize {
 
 /// The mean of the red channel (0 to 1) over the grid points of the patches that are in the picture.
 fn regionMean(img: gfx.Rgba, vp: m3.Mat4, patches: []const Patch) f32 {
-    return channelMean(img, vp, patches, false) / 255;
+    return channelMean(.{ .img = img, .vp = vp, .patches = patches, .luma = false }) / 255;
 }
 
 fn lumaMean(img: gfx.Rgba, vp: m3.Mat4, patches: []const Patch) f32 {
-    return channelMean(img, vp, patches, true);
+    return channelMean(.{ .img = img, .vp = vp, .patches = patches, .luma = true });
 }
 
-fn channelMean(img: gfx.Rgba, vp: m3.Mat4, patches: []const Patch, luma: bool) f32 {
+fn channelMean(o: struct { img: gfx.Rgba, vp: m3.Mat4, patches: []const Patch, luma: bool }) f32 {
     var sum: f64 = 0;
     var n: f64 = 0;
-    for (patches) |p| {
+    for (o.patches) |p| {
         var i: u8 = 0;
         while (i < p.nx) : (i += 1) {
             var j: u8 = 0;
@@ -309,9 +309,9 @@ fn channelMean(img: gfx.Rgba, vp: m3.Mat4, patches: []const Patch, luma: bool) f
                 var l: u8 = 0;
                 while (l < p.nz) : (l += 1) {
                     const at = Vec3.v(Patch.at(p.x[0], p.x[1], p.nx, i), Patch.at(p.y[0], p.y[1], p.ny, j), Patch.at(p.z[0], p.z[1], p.nz, l));
-                    const px = pixelOf(vp, at, img.w, img.h) orelse continue;
-                    const o = (px[1] * img.w + px[0]) * 4;
-                    sum += if (luma) 0.2126 * @as(f64, @floatFromInt(img.px[o])) + 0.7152 * @as(f64, @floatFromInt(img.px[o + 1])) + 0.0722 * @as(f64, @floatFromInt(img.px[o + 2])) else @floatFromInt(img.px[o]);
+                    const px = pixelOf(o.vp, at, o.img.w, o.img.h) orelse continue;
+                    const base = (px[1] * o.img.w + px[0]) * 4;
+                    sum += if (o.luma) 0.2126 * @as(f64, @floatFromInt(o.img.px[base])) + 0.7152 * @as(f64, @floatFromInt(o.img.px[base + 1])) + 0.0722 * @as(f64, @floatFromInt(o.img.px[base + 2])) else @floatFromInt(o.img.px[base]);
                     n += 1;
                 }
             }
@@ -350,18 +350,18 @@ const Blocks = struct {
     }
 };
 
-fn blocksAt(on: bool, i: usize) ?Blocks {
-    const img = gfx.readImageFile(Check.seriesPng(on, i)) orelse return null;
+fn blocksAt(o: struct { on: bool, i: usize }) ?Blocks {
+    const img = gfx.readImageFile(Check.seriesPng(.{ .on = o.on, .i = o.i })) orelse return null;
     defer img.deinit();
     return Blocks.of(img);
 }
 
 /// The largest change of a block between two frames of the series.
-fn blockSteps(on: bool) ?f32 {
+fn blockSteps(o: struct { on: bool }) ?f32 {
     var worst: f32 = 0;
-    var prev = blocksAt(on, 0) orelse return null;
+    var prev = blocksAt(.{ .on = o.on, .i = 0 }) orelse return null;
     for (1..series_n) |i| {
-        const cur = blocksAt(on, i) orelse {
+        const cur = blocksAt(.{ .on = o.on, .i = i }) orelse {
             prev.deinit();
             return null;
         };
@@ -376,11 +376,11 @@ fn blockSteps(on: bool) ?f32 {
 /// The same for what the occlusion adds: the block of the picture with it minus the block without it.
 fn blockStepsDiff() ?f32 {
     var worst: f32 = 0;
-    var po = blocksAt(true, 0) orelse return null;
-    var pf = blocksAt(false, 0) orelse return null;
+    var po = blocksAt(.{ .on = true, .i = 0 }) orelse return null;
+    var pf = blocksAt(.{ .on = false, .i = 0 }) orelse return null;
     for (1..series_n) |i| {
-        const co = blocksAt(true, i) orelse return null;
-        const cf = blocksAt(false, i) orelse return null;
+        const co = blocksAt(.{ .on = true, .i = i }) orelse return null;
+        const cf = blocksAt(.{ .on = false, .i = i }) orelse return null;
         for (co.v, cf.v, po.v, pf.v) |a, b, c, d| worst = @max(worst, @abs((a - b) - (c - d)));
         po.deinit();
         pf.deinit();

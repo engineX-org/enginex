@@ -89,11 +89,11 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             s.focusWindow("Scene");
         },
         30 => {
-            s.showSceneOverlays(false);
+            s.showSceneOverlays(.{ .on = false });
             s.selectAndFrame(block_sid);
         },
         120 => s.doc().select(null),
-        125 => s.setGraphPassEnabled("taa", false),
+        125 => s.setGraphPassEnabled(.{ .name = "taa", .on = false }),
         140 => {
             self.rect = s.sceneViewRect();
             s.screenshot(off_png);
@@ -101,7 +101,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         142 => move(s, away_by),
         150 => s.screenshot(off_away_png),
         152 => move(s, -away_by),
-        155 => s.setGraphPassEnabled("taa", true),
+        155 => s.setGraphPassEnabled(.{ .name = "taa", .on = true }),
         215 => s.screenshot(on_png),
         217 => move(s, away_by),
         260 => s.screenshot(away_png),

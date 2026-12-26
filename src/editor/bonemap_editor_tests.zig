@@ -210,23 +210,29 @@ const Fx = struct {
         const q = try rectOf(key);
         c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
         r.settle();
     }
 
     fn press(r: *Fx, key: c.ImGuiKey) void {
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, false);
         r.settle();
     }
 
     fn typeIn(r: *Fx, key: []const u8, chars: [:0]const u8) !void {
         try r.click(key);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);
         r.press(c.ImGuiKey_A);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, false);
         r.settle();
         c.ImGuiIO_AddInputCharactersUTF8(ig.io(), chars.ptr);
@@ -294,7 +300,7 @@ const Fx = struct {
         debug.frameDone();
         bonemap_editor.overlayFor(&r.doc);
         const f = debug.collect();
-        return f.of(.d3, true)[f.of(.d3, false).len..];
+        return f.of(.{ .dim = .d3, .scene_view = true })[f.of(.{ .dim = .d3, .scene_view = false }).len..];
     }
 };
 

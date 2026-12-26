@@ -35,9 +35,9 @@ pub fn readStamp(asset: []const u8) ?u64 {
 /// Adds the Inspector note of a mesh loaded from `asset`. `level` is the hash of the level now, null
 /// when the game did not call `bakeFrom` of `module`. `baked` is the stamp of the loaded file.
 pub fn staleNote(out: *scene.Notes, comptime module: []const u8, asset: []const u8, level: ?u64, baked: ?u64) void {
-    const now = level orelse return out.add(true, module ++ ".bakeFrom was not called: cannot tell whether the mesh is stale", .{});
-    const then = baked orelse return out.add(true, "no {s}{s}: cannot tell whether the mesh is stale", .{ asset, stamp_ext });
-    if (now == then) out.add(true, "up to date with the level", .{}) else out.add(false, "stale: the static colliders or these settings changed since the bake", .{});
+    const now = level orelse return out.info(module ++ ".bakeFrom was not called: cannot tell whether the mesh is stale", .{});
+    const then = baked orelse return out.info("no {s}{s}: cannot tell whether the mesh is stale", .{ asset, stamp_ext });
+    if (now == then) out.info("up to date with the level", .{}) else out.problem("stale: the static colliders or these settings changed since the bake", .{});
 }
 
 pub fn dataSet(comptime name: []const u8, comptime ext: []const u8) scene.DataSet {

@@ -18,8 +18,8 @@ fn setup() !void {
     if (!e.fileio.useDefaultAssetRoot()) return error.SkipZigTest;
 }
 
-fn key(k: sapp.Keycode, down: bool) void {
-    var ev = sapp.Event{ .type = if (down) .KEY_DOWN else .KEY_UP, .key_code = k };
+fn key(o: struct { k: sapp.Keycode, down: bool }) void {
+    var ev = sapp.Event{ .type = if (o.down) .KEY_DOWN else .KEY_UP, .key_code = o.k };
     input.onEvent(&ev);
 }
 
@@ -55,7 +55,7 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     try near(1, g.clipWeight(game_mod.clip_idle));
     try testing.expectEqualStrings("ground", path(g, &buf));
 
-    key(.W, true);
+    key(.{ .k = .W, .down = true });
     run(g, 60);
     try testing.expectEqual(game_mod.Device.keyboard, g.device);
     try near(game_mod.walk_speed, g.walker().speed);
@@ -63,23 +63,23 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     try near(0, g.clipWeight(game_mod.clip_idle));
     try near(0, g.clipWeight(game_mod.clip_run));
 
-    key(.LEFT_SHIFT, true);
+    key(.{ .k = .LEFT_SHIFT, .down = true });
     run(g, 60);
     try near(game_mod.run_speed, g.walker().speed);
     try near(1, g.clipWeight(game_mod.clip_run));
     try near(0, g.clipWeight(game_mod.clip_walk));
 
-    key(.W, false);
-    key(.LEFT_SHIFT, false);
+    key(.{ .k = .W, .down = false });
+    key(.{ .k = .LEFT_SHIFT, .down = false });
     run(g, 60);
     try near(0, g.walker().speed);
     try near(1, g.clipWeight(game_mod.clip_idle));
     try hashes.append(testing.allocator, hashOf(g));
 
-    key(.SPACE, true);
+    key(.{ .k = .SPACE, .down = true });
     g.step(dt, null);
     input.endTick();
-    key(.SPACE, false);
+    key(.{ .k = .SPACE, .down = false });
     try near(1.0 / 60.0 / 0.08, g.clipWeight(game_mod.clip_jump_start));
     try testing.expect(!g.animGraph().isSet(g.compiled().param("jump").?));
     run(g, 10);
@@ -100,9 +100,9 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     try near(1, g.clipWeight(game_mod.clip_idle));
 
     const gestures = g.gestures;
-    key(.F, true);
+    key(.{ .k = .F, .down = true });
     run(g, 1);
-    key(.F, false);
+    key(.{ .k = .F, .down = false });
     run(g, 15);
     try near(1, g.clipWeight(game_mod.clip_gesture));
     run(g, 120);
@@ -158,9 +158,9 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     run(g, 60);
 
     const yaw = g.orbit().yaw;
-    key(.E, true);
+    key(.{ .k = .E, .down = true });
     run(g, 30);
-    key(.E, false);
+    key(.{ .k = .E, .down = false });
     try testing.expect(g.orbit().yaw < yaw);
     try hashes.append(testing.allocator, hashOf(g));
 }
@@ -302,9 +302,9 @@ test "anim3d: the human character has 163 joints, 8 influences and 52 face targe
     var moved = false;
     for (g.world.get(e.render3d.MorphWeights, g.human).?.weights[0..targets]) |w| moved = moved or w > 0.05;
     try testing.expect(moved);
-    key(.T, true);
+    key(.{ .k = .T, .down = true });
     run(g, 1);
-    key(.T, false);
+    key(.{ .k = .T, .down = false });
     run(g, 30);
     try testing.expectEqualStrings(game_mod.human_idle_clip, g.world.get(e.render3d.Animator3D, g.human).?.currentName(md));
 }

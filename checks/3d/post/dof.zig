@@ -200,31 +200,31 @@ pub const Check = struct {
             const ph = (k - t_shots) % gap;
             if (ph == 0) {
                 setDof(world, shots[i].dof);
-                _ = gfx.setPassEnabled("dof", shots[i].stage);
+                _ = gfx.setPassEnabled(.{ .name = "dof", .on = shots[i].stage });
             }
             if (ph == 6) gfx.requestScreenshot(Check.shotPng(i));
         }
         if (k == t_prepass) {
-            for (occlusion) |n| common.setPass(n, false);
+            for (occlusion) |n| common.setPass(.{ .name = n, .on = false });
             setDof(world, defaults);
             place(world, "focus", Vec3.v(prepass_dx, 0.8, 0));
         }
         if (k == t_prepass + 4) {
-            _ = gfx.setPassEnabled("ssao_depth", false);
+            _ = gfx.setPassEnabled(.{ .name = "ssao_depth", .on = false });
             place(world, "focus", Vec3.v(0, 0.8, 0));
             if (gfx.passEnabled("ssao_depth") != true) self.fail("the depth prepass stopped while the dof stage reads it", .{});
         }
         if (k == t_prepass + 4 + 6) gfx.requestScreenshot(Check.shotPng(n_shots + 2));
-        if (k == t_prepass + 4 + gap) _ = gfx.setPassEnabled("ssao_depth", true);
+        if (k == t_prepass + 4 + gap) _ = gfx.setPassEnabled(.{ .name = "ssao_depth", .on = true });
         if (k == t_prepass + 4 + gap + 6) gfx.requestScreenshot(Check.shotPng(n_shots + 3));
-        if (k == t_prepass + 4 + gap + 8) for (occlusion) |n| common.setPass(n, true);
+        if (k == t_prepass + 4 + gap + 8) for (occlusion) |n| common.setPass(.{ .name = n, .on = true });
         // The series.
         inline for (0..n_series) |s| {
             if (k >= t_ser[s] and k < t_ser[s] + series_len) self.seriesFrame(world, s, k - t_ser[s]);
         }
         if (k == t_ser[0] - 2) {
             setDof(world, defaults);
-            _ = gfx.setPassEnabled("dof", true);
+            _ = gfx.setPassEnabled(.{ .name = "dof", .on = true });
         }
         if (k == t_ser[1] - 2) setDof(world, null);
         if (k == t_ser[2] - 2) setDof(world, defaults);
@@ -583,11 +583,11 @@ const Measure = struct {
 
 /// Where a nominal point of the 1600 x 900 picture is in a shot of another size: the scene is laid out from the height of
 /// the picture, so a point keeps its place relative to the middle, scaled by the height.
-fn scaled(img: gfx.Rgba, nominal: i32, vertical: bool) i32 {
-    const s: f32 = @as(f32, @floatFromInt(img.h)) / 900.0;
-    const mid: f32 = if (vertical) 450 else 800;
-    const centre: f32 = if (vertical) @as(f32, @floatFromInt(img.h)) / 2 else @as(f32, @floatFromInt(img.w)) / 2;
-    return @intFromFloat(@round(centre + (@as(f32, @floatFromInt(nominal)) - mid) * s));
+fn scaled(o: struct { img: gfx.Rgba, nominal: i32, vertical: bool }) i32 {
+    const s: f32 = @as(f32, @floatFromInt(o.img.h)) / 900.0;
+    const mid: f32 = if (o.vertical) 450 else 800;
+    const centre: f32 = if (o.vertical) @as(f32, @floatFromInt(o.img.h)) / 2 else @as(f32, @floatFromInt(o.img.w)) / 2;
+    return @intFromFloat(@round(centre + (@as(f32, @floatFromInt(o.nominal)) - mid) * s));
 }
 
 /// The place near `ex` where row `y` crosses half way between its levels `60 px` either side, which an edge keeps however
@@ -608,8 +608,8 @@ fn locate(img: gfx.Rgba, ex: i32, y: i32) i32 {
 }
 
 fn edgeAt(img: gfx.Rgba, ex: i32, ey: i32) struct { x: i32, y: i32 } {
-    const x = scaled(img, ex, false);
-    const y = scaled(img, ey, true);
+    const x = scaled(.{ .img = img, .nominal = ex, .vertical = false });
+    const y = scaled(.{ .img = img, .nominal = ey, .vertical = true });
     return .{ .x = locate(img, x, y), .y = y };
 }
 
@@ -634,8 +634,8 @@ fn measure(img: gfx.Rgba) Measure {
 fn fireStats(img: gfx.Rgba) struct { peak: f32, energy: f32 } {
     var peak: f32 = 0;
     var energy: f32 = 0;
-    const cy = scaled(img, 450, true);
-    const cx = scaled(img, 1500, false);
+    const cy = scaled(.{ .img = img, .nominal = 450, .vertical = true });
+    const cx = scaled(.{ .img = img, .nominal = 1500, .vertical = false });
     var y: i32 = cy - 60;
     while (y <= cy + 60) : (y += 1) {
         var x: i32 = cx + 7 - 60;

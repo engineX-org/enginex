@@ -70,12 +70,12 @@ pub const Check = struct {
         const rig: Rig = @fromBackingInt(@intCast(rig_i));
         switch (j) {
             0 => {
-                common.setPass("taa", false);
+                common.setPass(.{ .name = "taa", .on = false });
                 setRig(world, rig);
             },
             6 => shot(rig, "off_a"),
             8 => shot(rig, "off_b"),
-            9 => common.setPass("taa", true),
+            9 => common.setPass(.{ .name = "taa", .on = true }),
             9 + settle => {
                 const fr = render3d.render.frame;
                 self.cams[rig_i] = .{ .view = fr.view_m, .vp = fr.vp_still };

@@ -57,8 +57,8 @@ pub const Check = struct {
         if (k >= walk_at + 8 and k <= walk_at + 8 + walk) place(world, rest.lerp(away, @as(f32, @floatFromInt(k - walk_at - 8)) / walk));
         switch (k) {
             0 => {
-                setPass("taa", true);
-                setScale(1, false);
+                setPass(.{ .name = "taa", .on = true });
+                setScale(.{ .scale = 1, .resample = false });
                 place(world, rest);
             },
             40 => gfx.requestScreenshot(ref_png),
@@ -66,16 +66,16 @@ pub const Check = struct {
             84 => gfx.requestScreenshot(away_png),
             88 => place(world, rest),
             88 + settle => gfx.requestScreenshot(back_png),
-            88 + settle + 6 => setPass("taa", false),
+            88 + settle + 6 => setPass(.{ .name = "taa", .on = false }),
             88 + settle + 12 => gfx.requestScreenshot(off_png),
-            88 + settle + 14 => setScale(1.5, true),
+            88 + settle + 14 => setScale(.{ .scale = 1.5, .resample = true }),
             88 + settle + 22 => gfx.requestScreenshot(ss_png),
-            88 + settle + 24 => setScale(0.75, true),
+            88 + settle + 24 => setScale(.{ .scale = 0.75, .resample = true }),
             88 + settle + 32 => gfx.requestScreenshot(up_png),
             88 + settle + 40 => {
-                setScale(1, false);
-                setPass("taa", true);
-                setPass("velocity_view", true);
+                setScale(.{ .scale = 1, .resample = false });
+                setPass(.{ .name = "taa", .on = true });
+                setPass(.{ .name = "velocity_view", .on = true });
             },
             walk_at + 8 + walk / 2 => gfx.requestScreenshot(vel_png),
             walk_at + 8 + walk + 6 => return self.evaluate(),
@@ -174,18 +174,18 @@ pub const Check = struct {
     }
 };
 
-pub fn setPass(name: []const u8, on: bool) void {
+pub fn setPass(o: struct { name: []const u8, on: bool }) void {
     const h = gfx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, name)) _ = h.setEnabled(i, on);
+        if (std.mem.eql(u8, p.name, o.name)) _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }
 }
 
 /// The same calls the panel makes: the graph's render scale and the resample pass.
-fn setScale(scale: f32, resample: bool) void {
+fn setScale(o: struct { scale: f32, resample: bool }) void {
     const h = gfx.graphHost() orelse return;
-    _ = h.setRenderScale(scale);
-    setPass("resample", resample);
+    _ = h.setRenderScale(o.scale);
+    setPass(.{ .name = "resample", .on = o.resample });
 }
 
 pub fn place(world: *ecs.World, at: Vec3) void {

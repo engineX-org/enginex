@@ -84,13 +84,13 @@ pub const JointAttachment = struct {
         _ = e;
         const mesh: []const u8 = if (w.get(Mesh3D, a.target)) |mr| mr.mesh else "";
         switch (a.rt.state) {
-            .unresolved => out.add(true, "not resolved yet", .{}),
-            .ok => out.add(true, "follows joint {d} of {s}", .{ a.rt.joint, mesh }),
-            .no_target => out.add(false, "no target: the entity stays where its own transform puts it", .{}),
-            .no_mesh => out.add(false, "the target has no Mesh3D", .{}),
-            .pending => out.add(true, "waiting for the model of the target to load", .{}),
-            .not_skinned => out.add(false, "{s} has no joints", .{mesh}),
-            .unknown_joint => out.add(false, "{s} has no joint '{s}': the entity stays at the origin of the target", .{ mesh, a.joint }),
+            .unresolved => out.info("not resolved yet", .{}),
+            .ok => out.info("follows joint {d} of {s}", .{ a.rt.joint, mesh }),
+            .no_target => out.problem("no target: the entity stays where its own transform puts it", .{}),
+            .no_mesh => out.problem("the target has no Mesh3D", .{}),
+            .pending => out.info("waiting for the model of the target to load", .{}),
+            .not_skinned => out.problem("{s} has no joints", .{mesh}),
+            .unknown_joint => out.problem("{s} has no joint '{s}': the entity stays at the origin of the target", .{ mesh, a.joint }),
         }
     }
 };

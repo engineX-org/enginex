@@ -40,7 +40,7 @@ pub const Check = struct {
         const k = frames - self.t0;
         switch (k) {
             0 => {
-                setPass("taa", true);
+                setPass(.{ .name = "taa", .on = true });
                 setParam("materials/tonemap.material", "exposure", exposure);
                 setParam("materials/tonemap.material", "saturation", 1);
                 setParam("materials/tonemap.material", "vignette", 0);
@@ -145,10 +145,10 @@ fn hdrOf(level: u8) f32 {
     return x / exposure;
 }
 
-fn setPass(name: []const u8, on: bool) void {
+fn setPass(o: struct { name: []const u8, on: bool }) void {
     const h = gfx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, name)) _ = h.setEnabled(i, on);
+        if (std.mem.eql(u8, p.name, o.name)) _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }
 }
 

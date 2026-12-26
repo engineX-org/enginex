@@ -83,7 +83,7 @@ pub const Check = struct {
         if (self.ref) {
             switch (k) {
                 0 => {
-                    setSsao(false);
+                    setSsao(.{ .on = false });
                     setTonemap(1, 1, 0);
                     face(world, 0);
                 },
@@ -95,7 +95,7 @@ pub const Check = struct {
         }
         switch (k) {
             0 => {
-                setSsao(false);
+                setSsao(.{ .on = false });
                 setTonemap(1, 1, 0);
                 setCurve(world, .aces_fit, 0);
                 face(world, 0);
@@ -104,11 +104,11 @@ pub const Check = struct {
             t_off => gfx.requestScreenshot(env_off_png),
             t_off + 1 => {
                 setCamera(world, .{ .auto = true });
-                _ = gfx.setPassEnabled("exposure", false);
+                _ = gfx.setPassEnabled(.{ .name = "exposure", .on = false });
             },
             t_off + 9 => gfx.requestScreenshot(stage_off_png),
             t_off + 10 => {
-                _ = gfx.setPassEnabled("exposure", true);
+                _ = gfx.setPassEnabled(.{ .name = "exposure", .on = true });
                 setCamera(world, .{ .multiplier = 2 });
             },
             t_off + 18 => gfx.requestScreenshot(m2_png),
@@ -241,18 +241,18 @@ pub const Check = struct {
         log.debug("checks3d: exposure check: still camera with TAA: a 16 x 16 block changes by at most {d:.3} levels\n", .{taa_change});
         if (taa_change > 0.5) self.fail("with TAA and a still camera auto exposure changes the picture by {d:.3} levels", .{taa_change});
 
-        self.series("to the bright wall", &up, true, want);
-        self.series("back to the dark wall", &down, false, want);
+        self.series(.{ .name = "to the bright wall", .f = &up, .falling = true, .want = want });
+        self.series(.{ .name = "back to the dark wall", .f = &down, .falling = false, .want = want });
 
         if (!self.failed) log.debug("checks3d: exposure check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
     /// The numbers of one turn: where it starts, how it settles, how smooth it is.
-    fn series(self: *Check, name: []const u8, f: *const [series_n]Frame, falling: bool, want: f32) void {
+    fn series(self: *Check, o: struct { name: []const u8, f: *const [series_n]Frame, falling: bool, want: f32 }) void {
         const a = turn_n + 2;
-        const final = linOf(mean(f[series_n - 10 ..]));
-        var peak = linOf(f[a].mean);
+        const final = linOf(mean(o.f[series_n - 10 ..]));
+        var peak = linOf(o.f[a].mean);
         var t_half: usize = 0;
         var t90: usize = 0;
         var mstep: f32 = 0;
@@ -260,34 +260,34 @@ pub const Check = struct {
         var block: f32 = 0;
         var reversal: f32 = 0;
         for (a..series_n) |i| {
-            const v = linOf(f[i].mean);
-            if (falling) peak = @max(peak, v) else peak = @min(peak, v);
+            const v = linOf(o.f[i].mean);
+            if (o.falling) peak = @max(peak, v) else peak = @min(peak, v);
             const half = (peak + final) / 2;
-            const reached = if (falling) v <= half else v >= half;
+            const reached = if (o.falling) v <= half else v >= half;
             if (t_half == 0 and reached) t_half = i - turn_n;
             if (@abs(v - final) > 0.1 * final) t90 = i - turn_n + 1;
             if (i + 1 < series_n) {
-                const d = f[i + 1].mean - f[i].mean;
+                const d = o.f[i + 1].mean - o.f[i].mean;
                 mstep = @max(mstep, @abs(d));
-                reversal = @max(reversal, if (falling) d else -d);
-                block = @max(block, f[i + 1].block_prev);
+                reversal = @max(reversal, if (o.falling) d else -d);
+                block = @max(block, o.f[i + 1].block_prev);
             }
-            if (i >= a + 1 and i + 1 < series_n) second = @max(second, @abs(f[i + 1].mean - 2 * f[i].mean + f[i - 1].mean));
+            if (i >= a + 1 and i + 1 < series_n) second = @max(second, @abs(o.f[i + 1].mean - 2 * o.f[i].mean + o.f[i - 1].mean));
         }
         var lo: f32 = 255;
         var hi: f32 = 0;
-        for (f[series_n - 30 ..]) |fr| {
+        for (o.f[series_n - 30 ..]) |fr| {
             lo = @min(lo, fr.mean);
             hi = @max(hi, fr.mean);
         }
-        log.debug("checks3d: exposure check: {s}: the turn ends reading {d:.4}, falls (or rises) halfway in {d} frames and within 10 % of {d:.4} in {d} frames; mean step at most {d:.2} levels, second difference {d:.2}, 16 x 16 block step {d:.2}, largest reversal {d:.2}, last 30 frames within {d:.2} levels\n", .{ name, linOf(f[a].mean), t_half, final, t90, mstep, second, block, reversal, hi - lo });
-        if (@abs(final - want) > 0.06 * want) self.fail("{s}: settles at {d:.4}, wanted {d:.4}", .{ name, final, want });
-        if (falling and linOf(f[a].mean) < 1.5 * want) self.fail("{s}: the frame after the turn reads {d:.4}, wanted at least {d:.4} (the exposure adapts, it does not jump)", .{ name, linOf(f[a].mean), 1.5 * want });
-        if (t90 < 25 or t90 > 140) self.fail("{s}: settles within 10 % in {d} frames, wanted 25 to 140", .{ name, t90 });
-        if (reversal > 1.0) self.fail("{s}: the mean level moves the wrong way by {d:.2} levels in a frame (hunting)", .{ name, reversal });
-        if (hi - lo > 1.5) self.fail("{s}: the last 30 frames vary by {d:.2} levels", .{ name, hi - lo });
-        if (mstep > 14 or block > 14) self.fail("{s}: a frame steps by {d:.2} levels (mean) and {d:.2} (a 16 x 16 block), wanted at most 14", .{ name, mstep, block });
-        if (second > 6) self.fail("{s}: the step changes by {d:.2} levels from one frame to the next (wanted at most 6)", .{ name, second });
+        log.debug("checks3d: exposure check: {s}: the turn ends reading {d:.4}, falls (or rises) halfway in {d} frames and within 10 % of {d:.4} in {d} frames; mean step at most {d:.2} levels, second difference {d:.2}, 16 x 16 block step {d:.2}, largest reversal {d:.2}, last 30 frames within {d:.2} levels\n", .{ o.name, linOf(o.f[a].mean), t_half, final, t90, mstep, second, block, reversal, hi - lo });
+        if (@abs(final - o.want) > 0.06 * o.want) self.fail("{s}: settles at {d:.4}, wanted {d:.4}", .{ o.name, final, o.want });
+        if (o.falling and linOf(o.f[a].mean) < 1.5 * o.want) self.fail("{s}: the frame after the turn reads {d:.4}, wanted at least {d:.4} (the exposure adapts, it does not jump)", .{ o.name, linOf(o.f[a].mean), 1.5 * o.want });
+        if (t90 < 25 or t90 > 140) self.fail("{s}: settles within 10 % in {d} frames, wanted 25 to 140", .{ o.name, t90 });
+        if (reversal > 1.0) self.fail("{s}: the mean level moves the wrong way by {d:.2} levels in a frame (hunting)", .{ o.name, reversal });
+        if (hi - lo > 1.5) self.fail("{s}: the last 30 frames vary by {d:.2} levels", .{ o.name, hi - lo });
+        if (mstep > 14 or block > 14) self.fail("{s}: a frame steps by {d:.2} levels (mean) and {d:.2} (a 16 x 16 block), wanted at most 14", .{ o.name, mstep, block });
+        if (second > 6) self.fail("{s}: the step changes by {d:.2} levels from one frame to the next (wanted at most 6)", .{ o.name, second });
     }
 
     fn writeCsv(self: *Check, still: []const Frame, up: []const Frame, down: []const Frame) void {
@@ -519,8 +519,8 @@ fn face(world: *ecs.World, deg: f32) void {
     if (world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = std.math.degreesToRadians(deg);
 }
 
-fn setSsao(on: bool) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gfx.setPassEnabled(name, on);
+fn setSsao(o: struct { on: bool }) void {
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gfx.setPassEnabled(.{ .name = name, .on = o.on });
 }
 
 fn setParam(field: []const u8, v: f32) void {

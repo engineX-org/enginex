@@ -444,9 +444,9 @@ test "rendergraph: quality: volumetric fog is added before the opaque pass, off,
         const h = r.h();
         try std.testing.expect(!q.has(h, .volumetric_fog));
         try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .volumetric_fog).?, "no volumetric_fog stage") != null);
-        try std.testing.expectError(error.Unavailable, q.setStage(h, .volumetric_fog, true));
+        try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .volumetric_fog, .on = true }));
         try std.testing.expect(!q.stageEnabled(h, .volumetric_fog));
-        try q.setStage(h, .volumetric_fog, false);
+        try q.setStage(h, .{ .s = .volumetric_fog, .on = false });
 
         try q.addToGraph(h, .volumetric_fog);
         try std.testing.expect(q.has(h, .volumetric_fog));
@@ -466,10 +466,10 @@ test "rendergraph: quality: volumetric fog is added before the opaque pass, off,
         try expectNoWarnings(h);
 
         try std.testing.expectEqual(@as(?[]const u8, null), q.stageAvailability(h, .volumetric_fog));
-        try q.setStage(h, .volumetric_fog, true);
+        try q.setStage(h, .{ .s = .volumetric_fog, .on = true });
         try std.testing.expect(q.stageEnabled(h, .volumetric_fog));
         try expectNoWarnings(h);
-        try q.setStage(h, .volumetric_fog, false);
+        try q.setStage(h, .{ .s = .volumetric_fog, .on = false });
         try std.testing.expect(!q.stageEnabled(h, .volumetric_fog));
     }
 }
@@ -488,9 +488,9 @@ test "rendergraph: quality: SDFGI is added before the opaque pass, off, and swit
         const h = r.h();
         try std.testing.expect(!q.has(h, .sdfgi));
         try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .sdfgi).?, "no sdfgi stage") != null);
-        try std.testing.expectError(error.Unavailable, q.setStage(h, .sdfgi, true));
+        try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .sdfgi, .on = true }));
         try std.testing.expect(!q.stageEnabled(h, .sdfgi));
-        try q.setStage(h, .sdfgi, false);
+        try q.setStage(h, .{ .s = .sdfgi, .on = false });
 
         try q.addToGraph(h, .sdfgi);
         try std.testing.expect(q.has(h, .sdfgi));
@@ -508,10 +508,10 @@ test "rendergraph: quality: SDFGI is added before the opaque pass, off, and swit
         try expectNoWarnings(h);
 
         try std.testing.expectEqual(@as(?[]const u8, null), q.stageAvailability(h, .sdfgi));
-        try q.setStage(h, .sdfgi, true);
+        try q.setStage(h, .{ .s = .sdfgi, .on = true });
         try std.testing.expect(q.stageEnabled(h, .sdfgi));
         try expectNoWarnings(h);
-        try q.setStage(h, .sdfgi, false);
+        try q.setStage(h, .{ .s = .sdfgi, .on = false });
         try std.testing.expect(!q.stageEnabled(h, .sdfgi));
     }
 }
@@ -524,8 +524,8 @@ test "rendergraph: quality: particles are added after the transparent pass, off,
         const h = r.h();
         try std.testing.expect(!q.has(h, .particles));
         try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .particles).?, "no particles stage") != null);
-        try std.testing.expectError(error.Unavailable, q.setStage(h, .particles, true));
-        try q.setStage(h, .particles, false);
+        try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .particles, .on = true }));
+        try q.setStage(h, .{ .s = .particles, .on = false });
 
         try q.addToGraph(h, .particles);
         try std.testing.expect(q.has(h, .particles));
@@ -540,9 +540,9 @@ test "rendergraph: quality: particles are added after the transparent pass, off,
         try expectNoWarnings(h);
 
         try std.testing.expectEqual(@as(?[]const u8, null), q.stageAvailability(h, .particles));
-        try q.setStage(h, .particles, true);
+        try q.setStage(h, .{ .s = .particles, .on = true });
         try std.testing.expect(q.stageEnabled(h, .particles));
-        try q.setStage(h, .particles, false);
+        try q.setStage(h, .{ .s = .particles, .on = false });
         try std.testing.expect(!q.stageEnabled(h, .particles));
     }
 }
@@ -576,9 +576,9 @@ test "rendergraph: quality: screen space reflections are added after the meshes,
         const h = r.h();
         try std.testing.expect(!q.has(h, .ssr));
         try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .ssr).?, "no ssr stage") != null);
-        try std.testing.expectError(error.Unavailable, q.setStage(h, .ssr, true));
+        try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .ssr, .on = true }));
         try std.testing.expect(!q.stageEnabled(h, .ssr));
-        try q.setStage(h, .ssr, false);
+        try q.setStage(h, .{ .s = .ssr, .on = false });
 
         try q.addToGraph(h, .ssr);
         try std.testing.expect(q.has(h, .ssr));
@@ -601,9 +601,9 @@ test "rendergraph: quality: screen space reflections are added after the meshes,
         try expectNoWarnings(h);
 
         try std.testing.expectEqual(@as(?[]const u8, null), q.stageAvailability(h, .ssr));
-        try q.setStage(h, .ssr, true);
+        try q.setStage(h, .{ .s = .ssr, .on = true });
         try std.testing.expect(q.stageEnabled(h, .ssr));
-        try q.setStage(h, .ssr, false);
+        try q.setStage(h, .{ .s = .ssr, .on = false });
         try std.testing.expect(!q.stageEnabled(h, .ssr));
     }
 }
@@ -624,7 +624,7 @@ test "rendergraph: quality: screen space reflections go in front of the temporal
         // Both are still found as the scene's stages.
         try std.testing.expect(q.has(h, .ssr));
         try std.testing.expect(q.has(h, if (std.mem.eql(u8, temporal, "taa")) .taa else .fsr2));
-        try q.setStage(h, .ssr, true);
+        try q.setStage(h, .{ .s = .ssr, .on = true });
         try q.setAntialiasing(h, if (std.mem.eql(u8, temporal, "taa")) .taa else .none);
         try expectNoWarnings(h);
     }
@@ -650,9 +650,9 @@ test "rendergraph: quality: glow is added before the tonemap, off, and switches 
         const h = r.h();
         try std.testing.expect(!q.has(h, .glow));
         try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .glow).?, "no glow stage") != null);
-        try std.testing.expectError(error.Unavailable, q.setStage(h, .glow, true));
+        try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .glow, .on = true }));
         try std.testing.expect(!q.stageEnabled(h, .glow));
-        try q.setStage(h, .glow, false);
+        try q.setStage(h, .{ .s = .glow, .on = false });
 
         try q.addToGraph(h, .glow);
         try std.testing.expect(q.has(h, .glow));
@@ -672,9 +672,9 @@ test "rendergraph: quality: glow is added before the tonemap, off, and switches 
         try expectNoWarnings(h);
 
         try std.testing.expectEqual(@as(?[]const u8, null), q.stageAvailability(h, .glow));
-        try q.setStage(h, .glow, true);
+        try q.setStage(h, .{ .s = .glow, .on = true });
         try std.testing.expect(q.stageEnabled(h, .glow));
-        try q.setStage(h, .glow, false);
+        try q.setStage(h, .{ .s = .glow, .on = false });
         try std.testing.expect(!q.stageEnabled(h, .glow));
     }
 }
@@ -702,7 +702,7 @@ test "rendergraph: quality: glow goes after the temporal pass and the reflection
         try std.testing.expectEqualStrings(tp.target, sp.reads[0]);
         try std.testing.expectEqualStrings(sp.color, inputOf(h, "tonemap", "hdr"));
         try std.testing.expect(q.has(h, .glow));
-        try q.setStage(h, .glow, true);
+        try q.setStage(h, .{ .s = .glow, .on = true });
         if (std.mem.eql(u8, temporal, "taa")) try q.setAntialiasing(h, .taa);
         try expectNoWarnings(h);
     }
@@ -758,9 +758,9 @@ test "rendergraph: quality: exposure is added before the tonemap, off, and switc
         const h = r.h();
         try std.testing.expect(!q.has(h, .exposure));
         try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .exposure).?, "no exposure stage") != null);
-        try std.testing.expectError(error.Unavailable, q.setStage(h, .exposure, true));
+        try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .exposure, .on = true }));
         try std.testing.expect(!q.stageEnabled(h, .exposure));
-        try q.setStage(h, .exposure, false);
+        try q.setStage(h, .{ .s = .exposure, .on = false });
 
         try q.addToGraph(h, .exposure);
         try std.testing.expect(q.has(h, .exposure));
@@ -779,9 +779,9 @@ test "rendergraph: quality: exposure is added before the tonemap, off, and switc
         try expectNoWarnings(h);
 
         try std.testing.expectEqual(@as(?[]const u8, null), q.stageAvailability(h, .exposure));
-        try q.setStage(h, .exposure, true);
+        try q.setStage(h, .{ .s = .exposure, .on = true });
         try std.testing.expect(q.stageEnabled(h, .exposure));
-        try q.setStage(h, .exposure, false);
+        try q.setStage(h, .{ .s = .exposure, .on = false });
         try std.testing.expect(!q.stageEnabled(h, .exposure));
     }
 }
@@ -815,8 +815,8 @@ test "rendergraph: quality: exposure goes after the temporal pass and the reflec
         try std.testing.expectEqualStrings(tp.target, ex.reads[0]);
         try std.testing.expectEqualStrings(ex.color, gl.reads[0]);
         try std.testing.expectEqualStrings(gl.color, inputOf(h, "tonemap", "hdr"));
-        try q.setStage(h, .exposure, true);
-        try q.setStage(h, .glow, true);
+        try q.setStage(h, .{ .s = .exposure, .on = true });
+        try q.setStage(h, .{ .s = .glow, .on = true });
         if (std.mem.eql(u8, temporal, "taa")) try q.setAntialiasing(h, .taa);
         try expectNoWarnings(h);
     }
@@ -854,9 +854,9 @@ test "rendergraph: quality: screen space indirect lighting goes in before the op
         const h = r.h();
         try std.testing.expect(!q.has(h, .ssil));
         try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .ssil).?, "no ssil stage") != null);
-        try std.testing.expectError(error.Unavailable, q.setStage(h, .ssil, true));
+        try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .ssil, .on = true }));
         try std.testing.expect(!q.stageEnabled(h, .ssil));
-        try q.setStage(h, .ssil, false);
+        try q.setStage(h, .{ .s = .ssil, .on = false });
 
         try q.addToGraph(h, .ssil);
         try std.testing.expect(q.has(h, .ssil));
@@ -885,9 +885,9 @@ test "rendergraph: quality: screen space indirect lighting goes in before the op
         try expectNoWarnings(h);
 
         try std.testing.expectEqual(@as(?[]const u8, null), q.stageAvailability(h, .ssil));
-        try q.setStage(h, .ssil, true);
+        try q.setStage(h, .{ .s = .ssil, .on = true });
         try std.testing.expect(q.stageEnabled(h, .ssil));
-        try q.setStage(h, .ssil, false);
+        try q.setStage(h, .{ .s = .ssil, .on = false });
         try std.testing.expect(!q.stageEnabled(h, .ssil));
     }
 }
@@ -918,11 +918,11 @@ test "rendergraph: quality: the depth prepass added for the indirect light runs 
         const sp = h.parsed.graph.passes[passIndex(h, "ssil")].kind.scene3d;
         try std.testing.expectEqualStrings("depth_ssil", sp.reads[0]);
         try std.testing.expect(!passOn(h, "ssil_depth"));
-        try q.setStage(h, .ssil, true);
+        try q.setStage(h, .{ .s = .ssil, .on = true });
         try std.testing.expect(passOn(h, "ssil_depth") and passOn(h, "ssil"));
         try q.setAntialiasing(h, .{ .msaa = 4 });
         try expectNoWarnings(h);
-        try q.setStage(h, .ssil, false);
+        try q.setStage(h, .{ .s = .ssil, .on = false });
         try std.testing.expect(!passOn(h, "ssil_depth") and !passOn(h, "ssil"));
     }
 }
@@ -937,7 +937,7 @@ test "rendergraph: quality: screen space indirect lighting survives every antial
     try q.addToGraph(h, .taa);
     try q.addToGraph(h, .fsr2);
     try q.addToGraph(h, .render_scale);
-    try q.setStage(h, .ssil, true);
+    try q.setStage(h, .{ .s = .ssil, .on = true });
     try expectRoundTrip(h);
     for ([_]q.Antialiasing{ .taa, .fxaa, .{ .msaa = 4 }, .none }) |mode| {
         try q.setAntialiasing(h, mode);
@@ -972,13 +972,13 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
     defer h.deinit();
     try std.testing.expect(std.mem.find(u8, q.canAdd(&h, .volumetric_fog).?, "no 3D scene") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .volumetric_fog));
-    try std.testing.expectError(error.Unavailable, q.setStage(&h, .volumetric_fog, true));
+    try std.testing.expectError(error.Unavailable, q.setStage(&h, .{ .s = .volumetric_fog, .on = true }));
     try std.testing.expect(std.mem.find(u8, q.canAdd(&h, .sdfgi).?, "no 3D scene") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .sdfgi));
-    try std.testing.expectError(error.Unavailable, q.setStage(&h, .sdfgi, true));
+    try std.testing.expectError(error.Unavailable, q.setStage(&h, .{ .s = .sdfgi, .on = true }));
     try std.testing.expect(std.mem.find(u8, q.canAdd(&h, .ssr).?, "opaque_pass") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .ssr));
-    try std.testing.expectError(error.Unavailable, q.setStage(&h, .ssr, true));
+    try std.testing.expectError(error.Unavailable, q.setStage(&h, .{ .s = .ssr, .on = true }));
 }
 
 test "rendergraph: quality: a graph that has every feature takes them again unchanged and every mode" {
@@ -1017,9 +1017,9 @@ test "rendergraph: quality: depth of field is added before the tonemap, off, and
         const h = r.h();
         try std.testing.expect(!q.has(h, .dof));
         try std.testing.expect(std.mem.find(u8, q.stageAvailability(h, .dof).?, "no dof stage") != null);
-        try std.testing.expectError(error.Unavailable, q.setStage(h, .dof, true));
+        try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .dof, .on = true }));
         try std.testing.expect(!q.stageEnabled(h, .dof));
-        try q.setStage(h, .dof, false);
+        try q.setStage(h, .{ .s = .dof, .on = false });
 
         try q.addToGraph(h, .dof);
         try std.testing.expect(q.has(h, .dof));
@@ -1044,12 +1044,12 @@ test "rendergraph: quality: depth of field is added before the tonemap, off, and
         try expectNoWarnings(h);
 
         try std.testing.expectEqual(@as(?[]const u8, null), q.stageAvailability(h, .dof));
-        try q.setStage(h, .dof, true);
+        try q.setStage(h, .{ .s = .dof, .on = true });
         try std.testing.expect(q.stageEnabled(h, .dof));
         // The pass that draws the depth runs with the stage.
         for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .depth_prepass and std.mem.eql(u8, p.kind.scene3d.depth, sp.reads[1])) try std.testing.expect(h.isEnabled(i));
         try expectNoWarnings(h);
-        try q.setStage(h, .dof, false);
+        try q.setStage(h, .{ .s = .dof, .on = false });
         try std.testing.expect(!q.stageEnabled(h, .dof));
     }
 }
@@ -1080,8 +1080,8 @@ test "rendergraph: quality: depth of field goes after the temporal pass and befo
         try std.testing.expectEqualStrings(tp.target, dp.reads[0]);
         try std.testing.expectEqualStrings(dp.color, gp.reads[0]);
         try std.testing.expectEqualStrings(gp.color, inputOf(h, "tonemap", "hdr"));
-        try q.setStage(h, .dof, true);
-        try q.setStage(h, .glow, true);
+        try q.setStage(h, .{ .s = .dof, .on = true });
+        try q.setStage(h, .{ .s = .glow, .on = true });
         if (std.mem.eql(u8, temporal, "taa")) try q.setAntialiasing(h, .taa);
         try expectNoWarnings(h);
     }
@@ -1131,9 +1131,9 @@ test "rendergraph: quality: depth of field, exposure and glow come in that order
             try std.testing.expectEqualStrings(dp.color, xp.reads[0]);
             try std.testing.expectEqualStrings(xp.color, gp.reads[0]);
             try std.testing.expectEqualStrings(gp.color, inputOf(h, "tonemap", "hdr"));
-            try q.setStage(h, .dof, true);
-            try q.setStage(h, .exposure, true);
-            try q.setStage(h, .glow, true);
+            try q.setStage(h, .{ .s = .dof, .on = true });
+            try q.setStage(h, .{ .s = .exposure, .on = true });
+            try q.setStage(h, .{ .s = .glow, .on = true });
             try expectNoWarnings(h);
         };
     }
@@ -1148,7 +1148,7 @@ test "rendergraph: quality: depth of field follows the render scale and an FSR2 
         try q.addToGraph(h, .dof);
         try q.addToGraph(h, .render_scale);
         try q.setUpscaler(h, .{ .render_scale = 0.5 });
-        try q.setStage(h, .dof, true);
+        try q.setStage(h, .{ .s = .dof, .on = true });
         try expectNoWarnings(h);
         for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_dof")) try std.testing.expect(t.scaled);
     }
@@ -1160,7 +1160,7 @@ test "rendergraph: quality: depth of field follows the render scale and an FSR2 
         try q.addToGraph(h, .glow);
         try q.addToGraph(h, .fsr2);
         try q.setUpscaler(h, .{ .fsr2 = .balanced });
-        try q.setStage(h, .dof, true);
+        try q.setStage(h, .{ .s = .dof, .on = true });
         try expectNoWarnings(h);
         // The picture is the window's size, the depth the render's.
         for (h.parsed.graph.targets) |t| {
@@ -1281,7 +1281,7 @@ fn running(h: *host_mod.Host, name: []const u8) bool {
 }
 
 fn setSwitch(h: *host_mod.Host, name: []const u8, on: bool) !void {
-    try std.testing.expect(h.setEnabled(passIndex(h, name), on));
+    try std.testing.expect(h.setEnabled(.{ .pass = passIndex(h, name), .on = on }));
 }
 
 fn switchedOn(h: *host_mod.Host, name: []const u8) bool {
@@ -1320,17 +1320,17 @@ test "rendergraph: a depth prepass that an enabled pass reads keeps running when
         try std.testing.expect(!running(h, "ssao_depth"));
         const dof_on = !std.mem.eql(u8, which, "ssil");
         const ssil_on = !std.mem.eql(u8, which, "dof");
-        if (dof_on) try q.setStage(h, .dof, true);
-        if (ssil_on) try q.setStage(h, .ssil, true);
+        if (dof_on) try q.setStage(h, .{ .s = .dof, .on = true });
+        if (ssil_on) try q.setStage(h, .{ .s = .ssil, .on = true });
         try std.testing.expect(running(h, "ssao_depth"));
         try std.testing.expectEqual(@as(usize, @intFromBool(dof_on)) + @intFromBool(ssil_on), readerCount(h, "ssao_depth"));
         try setSwitch(h, "ssao_depth", false);
         try std.testing.expect(running(h, "ssao_depth"));
         if (dof_on) {
-            try q.setStage(h, .dof, false);
+            try q.setStage(h, .{ .s = .dof, .on = false });
             try std.testing.expectEqual(ssil_on, running(h, "ssao_depth"));
         }
-        if (ssil_on) try q.setStage(h, .ssil, false);
+        if (ssil_on) try q.setStage(h, .{ .s = .ssil, .on = false });
         try std.testing.expect(!running(h, "ssao_depth"));
     }
 }
@@ -1729,6 +1729,6 @@ test "rendergraph: quality: a backend without SDFGI refuses the stage with its r
     try std.testing.expectError(error.Refused, q.addToGraph(h, .sdfgi));
     try std.testing.expect(!q.has(h, .sdfgi));
     try std.testing.expectEqualStrings("SDFGI needs Metal or Vulkan", q.stageAvailability(h, .sdfgi).?);
-    try std.testing.expectError(error.Unavailable, q.setStage(h, .sdfgi, true));
-    try q.setStage(h, .sdfgi, false);
+    try std.testing.expectError(error.Unavailable, q.setStage(h, .{ .s = .sdfgi, .on = true }));
+    try q.setStage(h, .{ .s = .sdfgi, .on = false });
 }

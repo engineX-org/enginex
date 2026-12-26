@@ -42,12 +42,12 @@ const Silent = struct {
     fn begin() Silent {
         const saved = fileio.asset_io;
         fileio.asset_io = .{ .read = readFake, .size = sizeFake };
-        audio.init(false);
+        audio.init(.{ .on = false });
         return .{ .saved = saved };
     }
 
     fn end(s: Silent) void {
-        audio.init(false);
+        audio.init(.{ .on = false });
         fileio.asset_io = s.saved;
     }
 };

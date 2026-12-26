@@ -96,20 +96,23 @@ var voices: [max_voices]Voice = @splat(.{});
 pub const max_streams = 8;
 var streams: [max_streams]StreamVoice = @splat(.{});
 var bus_db: [3]f32 = .{ 0, 0, 0 };
+// zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
 var lock = std.atomic.Value(bool).init(false);
 var enabled = false;
 var effects_ready = false;
 
 fn acquire() void {
+    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     while (lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
 }
 fn release() void {
+    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     lock.store(false, .release);
 }
 
 /// Starts the mixer. `on` false keeps it silent: voices still start, end and report, with no audio device.
 /// Every voice ends and every handle goes stale.
-pub fn init(on: bool) void {
+pub fn init(o: struct { on: bool }) void {
     acquire();
     for (&streams) |*sv| {
         if (enabled and sv.data != null) c.drmp3_uninit(&sv.dec);
@@ -122,12 +125,12 @@ pub fn init(on: bool) void {
         vc.generation +%= 1;
     }
     release();
-    enabled = on;
+    enabled = o.on;
     if (!effects_ready) {
         effects_ready = true;
         reverb.setup();
     }
-    if (!on) return;
+    if (!o.on) return;
     saudio.setup(.{ .stream_cb = streamCb, .num_channels = 2, .sample_rate = rate, .buffer_frames = 1024, .logger = .{ .func = sokol.log.func } });
 }
 
@@ -263,19 +266,19 @@ pub fn setVolumeDb(h: Handle, db: f32) void {
 
 /// Moves the voice's volume to `db` over `seconds` of `advance`.
 pub fn fadeTo(h: Handle, db: f32, seconds: f32) void {
-    startFade(h, db, seconds, false);
+    startFade(.{ .h = h, .db = db, .seconds = seconds, .stop_when_done = false });
 }
 
 /// Fades the voice to silence over `seconds`, then ends it.
 pub fn fadeOut(h: Handle, seconds: f32) void {
-    startFade(h, -80, seconds, true);
+    startFade(.{ .h = h, .db = -80, .seconds = seconds, .stop_when_done = true });
 }
 
-fn startFade(h: Handle, db: f32, seconds: f32, stop_when_done: bool) void {
+fn startFade(o: struct { h: Handle, db: f32, seconds: f32, stop_when_done: bool }) void {
     acquire();
     defer release();
-    if (voiceAt(h)) |vc| vc.fade = .{ .from = vc.volume_db, .to = db, .dur = @max(seconds, 0.0001), .stop = stop_when_done };
-    if (streamAt(h)) |sv| sv.fade = .{ .from = sv.volume_db, .to = db, .dur = @max(seconds, 0.0001), .stop = stop_when_done };
+    if (voiceAt(o.h)) |vc| vc.fade = .{ .from = vc.volume_db, .to = o.db, .dur = @max(o.seconds, 0.0001), .stop = o.stop_when_done };
+    if (streamAt(o.h)) |sv| sv.fade = .{ .from = sv.volume_db, .to = o.db, .dur = @max(o.seconds, 0.0001), .stop = o.stop_when_done };
 }
 
 /// How many sounds and streams are running.

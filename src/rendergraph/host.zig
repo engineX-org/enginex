@@ -373,12 +373,12 @@ pub const Host = struct {
     /// while it is switched off (`isEnabled` says whether it runs, `readers` by whom). Returns false when
     /// refused. A graph with multisampled targets is planned again, because the pass that resolves a target
     /// is the last one that still draws.
-    pub fn setEnabled(h: *Host, pass: usize, on: bool) bool {
-        if (pass >= h.parsed.graph.passes.len) return false;
-        const p = h.passMut(pass);
+    pub fn setEnabled(h: *Host, o: struct { pass: usize, on: bool }) bool {
+        if (o.pass >= h.parsed.graph.passes.len) return false;
+        const p = h.passMut(o.pass);
         if (p.kind == .present and !h.canBypass(p.*)) return false;
-        if (p.enabled == on) return true;
-        p.enabled = on;
+        if (p.enabled == o.on) return true;
+        p.enabled = o.on;
         h.dirty = true;
         if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*) or h.hasSmaa() or isVolfog(p.*) or isSdfgi(p.*) or isParticles(p.*) or isSsr(p.*)) {
             _ = h.recompile(&.{});

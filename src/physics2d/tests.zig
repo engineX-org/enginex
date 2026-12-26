@@ -63,14 +63,14 @@ const Rec = struct {
     }
 };
 
-fn matrix(player_enemy: bool) L.Matrix {
+fn matrix(o: struct { player_enemy: bool }) L.Matrix {
     var mx = L.Matrix.none();
     mx.collide(.player, .world);
     mx.collide(.enemy, .world);
     mx.collide(.player, .hazard);
     mx.collide(.player, .trigger);
     mx.collide(.enemy, .trigger);
-    if (player_enemy) mx.collide(.player, .enemy);
+    if (o.player_enemy) mx.collide(.player, .enemy);
     return mx;
 }
 
@@ -136,7 +136,7 @@ fn state(w: *World, e: Entity) CharacterState2D {
 // ---------------------------------------------------------------------------------- bodies
 
 test "ecs: physics a dynamic box falls onto a static floor and rests on it" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world }); // top edge at y = 90
     const box = spawnBox(&w, 0, 0, 10, .player);
@@ -148,7 +148,7 @@ test "ecs: physics a dynamic box falls onto a static floor and rests on it" {
 }
 
 test "ecs: physics a dynamic body keeps the rotation it is given and angles stay continuous" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     phys(&w).setGravity(.{});
     const e = w.spawn(.{
@@ -170,7 +170,7 @@ test "ecs: physics a dynamic body keeps the rotation it is given and angles stay
 // ---------------------------------------------------------------------------------- characters
 
 test "ecs: physics a character lands, walks into a wall and bumps a ceiling" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world }); // floor, top at y = 90
     _ = spawnStatic(.{ .w = &w, .x = 200, .y = 40, .hx = 10, .hy = 100, .layer = .world }); // wall, left face at x = 190
@@ -219,7 +219,7 @@ test "ecs: physics a character lands, walks into a wall and bumps a ceiling" {
 }
 
 test "ecs: physics a one-way platform lets a character up and holds it from above" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world }); // floor, top at y = 90
     const plat = w.spawn(.{
@@ -254,7 +254,7 @@ test "ecs: physics a one-way platform lets a character up and holds it from abov
 }
 
 test "ecs: physics characters of a character body with a box collider move as a capsule" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const hero = w.spawn(.{
@@ -272,7 +272,7 @@ test "ecs: physics characters of a character body with a box collider move as a 
 }
 
 test "ecs: physics a character spawned without CharacterState2D gets one" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const hero = w.spawn(.{
@@ -292,7 +292,7 @@ test "ecs: physics a character spawned without CharacterState2D gets one" {
 // ---------------------------------------------------------------------------------- layers
 
 fn stackedBoxes(player_enemy: bool) !f32 {
-    var w = try newWorld(0, matrix(player_enemy));
+    var w = try newWorld(0, matrix(.{ .player_enemy = player_enemy }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     _ = spawnBox(&w, 0, 80, 10, .enemy);
@@ -309,7 +309,7 @@ test "ecs: physics layers decide whether dynamic bodies meet" {
 }
 
 fn walkIntoEnemy(player_enemy: bool) !f32 {
-    var w = try newWorld(0, matrix(player_enemy));
+    var w = try newWorld(0, matrix(.{ .player_enemy = player_enemy }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     _ = spawnStatic(.{ .w = &w, .x = 100, .y = 60, .hx = 10, .hy = 30, .layer = .enemy }); // spans x 90..110, y 30..90
@@ -327,7 +327,7 @@ test "ecs: physics layers decide whether a character is blocked" {
 }
 
 test "ecs: physics raycasts and overlaps respect the layer mask" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     const floor = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const enemy = spawnStatic(.{ .w = &w, .x = 0, .y = 80, .hx = 10, .hy = 10, .layer = .enemy });
@@ -371,7 +371,7 @@ fn contains(found: []const Entity, e: Entity) bool {
 }
 
 test "ecs: physics overlap takes a rotated box, a capsule, a mask and an ignore" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     const diag = spawnStatic(.{ .w = &w, .x = 30, .y = 30, .hx = 3, .hy = 3, .layer = .world });
     const east = spawnStatic(.{ .w = &w, .x = 35, .y = 0, .hx = 3, .hy = 3, .layer = .enemy });
@@ -408,7 +408,7 @@ test "ecs: physics overlap takes a rotated box, a capsule, a mask and an ignore"
 }
 
 test "ecs: physics raycast takes options that skip an entity" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     const near = spawnStatic(.{ .w = &w, .x = 50, .y = 0, .hx = 5, .hy = 5, .layer = .enemy });
     const behind = spawnStatic(.{ .w = &w, .x = 100, .y = 0, .hx = 5, .hy = 5, .layer = .world });
@@ -428,7 +428,7 @@ test "ecs: physics raycast takes options that skip an entity" {
 // ---------------------------------------------------------------------------------- events
 
 test "ecs: physics a character walking through a trigger raises one enter and one exit" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const zone = w.spawn(.{
@@ -471,7 +471,7 @@ test "ecs: physics a character walking through a trigger raises one enter and on
 }
 
 test "ecs: physics collision enter and exit between two dynamic bodies" {
-    var w = try newWorld(0, matrix(true));
+    var w = try newWorld(0, matrix(.{ .player_enemy = true }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const below = spawnBox(&w, 0, 80, 10, .enemy);
@@ -499,7 +499,7 @@ test "ecs: physics collision enter and exit between two dynamic bodies" {
 }
 
 test "ecs: physics a character raises collision enter and exit when it rests against solids" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     const floor = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 400, .hy = 10, .layer = .world });
     const wall = spawnStatic(.{ .w = &w, .x = 100, .y = 40, .hx = 10, .hy = 100, .layer = .world }); // left face at x = 90
@@ -527,7 +527,7 @@ test "ecs: physics a character raises collision enter and exit when it rests aga
 // ---------------------------------------------------------------------------------- hierarchy
 
 test "ecs: physics children follow the position and rotation of their parent through chains" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     // The grandchild is created first, so memory order is the reverse of the chain.
     const grand = w.spawn(.{ Transform2D{ .pos = .{ .x = 4, .y = 0 } }, ChildOf{} });
@@ -557,7 +557,7 @@ test "ecs: physics children follow the position and rotation of their parent thr
 }
 
 test "ecs: physics destroying a parent destroys its children at the end of the next tick" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     const parent = w.spawn(.{Transform2D{}});
     const child = w.spawn(.{ Transform2D{}, ChildOf{ .parent = parent } });
@@ -575,7 +575,7 @@ test "ecs: physics destroying a parent destroys its children at the end of the n
 }
 
 test "ecs: physics a static body under a parent follows its world transform" {
-    var w = try newWorld(0, matrix(true));
+    var w = try newWorld(0, matrix(.{ .player_enemy = true }));
     defer w.deinit();
     const platform = w.spawn(.{Transform2D{ .pos = .{ .x = 0, .y = 0 } }});
     const floor = w.spawn(.{
@@ -596,7 +596,7 @@ test "ecs: physics a static body under a parent follows its world transform" {
 }
 
 test "ecs: physics a dynamic body under a parent is simulated in world space" {
-    var w = try newWorld(0, matrix(true));
+    var w = try newWorld(0, matrix(.{ .player_enemy = true }));
     defer w.deinit();
     const parent = w.spawn(.{Transform2D{ .pos = .{ .x = 300, .y = 40 } }});
     const ball = w.spawn(.{
@@ -616,7 +616,7 @@ test "ecs: physics a dynamic body under a parent is simulated in world space" {
 }
 
 test "ecs: physics a simulated body under another simulated body becomes a root where it stands" {
-    var w = try newWorld(0, matrix(true));
+    var w = try newWorld(0, matrix(.{ .player_enemy = true }));
     defer w.deinit();
     const parent = w.spawn(.{
         Transform2D{ .pos = .{ .x = 300, .y = 40 } },
@@ -635,7 +635,7 @@ test "ecs: physics a simulated body under another simulated body becomes a root 
 }
 
 test "ecs: physics a kinematic body under a parent moves in the parent's space" {
-    var w = try newWorld(0, matrix(true));
+    var w = try newWorld(0, matrix(.{ .player_enemy = true }));
     defer w.deinit();
     const parent = w.spawn(.{Transform2D{ .pos = .{ .x = 500, .y = 0 } }});
     const lift = w.spawn(.{
@@ -652,7 +652,7 @@ test "ecs: physics a kinematic body under a parent moves in the parent's space" 
 }
 
 test "ecs: physics PrevTransform2D holds the last tick for interpolation" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     const e = w.spawn(.{
         Transform2D{ .pos = .{ .x = 10, .y = 0 } },
@@ -680,7 +680,7 @@ test "ecs: physics PrevTransform2D holds the last tick for interpolation" {
 // ---------------------------------------------------------------------------------- lifetime
 
 test "ecs: physics destroying entities, or removing a component, destroys their Box2D bodies" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     var es: [40]Entity = undefined;
     for (&es, 0..) |*e, i| {
@@ -711,7 +711,7 @@ test "ecs: physics destroying entities, or removing a component, destroys their 
 }
 
 test "ecs: physics writing Transform2D teleports static bodies and Body2D.rebuild applies collider edits" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     const wall = spawnStatic(.{ .w = &w, .x = 0, .y = 0, .hx = 10, .hy = 50, .layer = .world });
     tick(&w, 1);
@@ -732,7 +732,7 @@ test "ecs: physics writing Transform2D teleports static bodies and Body2D.rebuil
 }
 
 test "ecs: physics a kinematic platform moves by its velocity and carries nothing it is not told to" {
-    var w = try newWorld(0, matrix(false));
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     const plat = w.spawn(.{
         Transform2D{ .pos = .{ .x = 0, .y = 100 } },
@@ -752,7 +752,7 @@ test "ecs: physics a kinematic platform moves by its velocity and carries nothin
 // ---------------------------------------------------------------------------------- determinism
 
 fn pileHash(threads: u32) !u64 {
-    var w = try newWorld(threads, matrix(true));
+    var w = try newWorld(threads, matrix(.{ .player_enemy = true }));
     defer w.deinit();
     // Box2D really uses the workers the ECS has.
     try std.testing.expectEqual(if (threads == 0) 1 else threads + 1, phys(&w).box2d_workers);
@@ -799,7 +799,7 @@ test "ecs: physics the same scene gives bit-identical bodies with 0 and many wor
 }
 
 fn crowdHash(threads: u32) !u64 {
-    var w = try newWorld(threads, matrix(false));
+    var w = try newWorld(threads, matrix(.{ .player_enemy = false }));
     defer w.deinit();
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 100, .hx = 600, .hy = 10, .layer = .world });
     _ = spawnStatic(.{ .w = &w, .x = -300, .y = 40, .hx = 10, .hy = 100, .layer = .world });

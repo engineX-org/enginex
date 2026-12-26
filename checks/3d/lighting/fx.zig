@@ -29,15 +29,15 @@ pub const Check = struct {
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
             0 => {
-                setAo(false);
-                setFog(world, false);
+                setAo(.{ .on = false });
+                setFog(.{ .world = world, .on = false });
             },
             8 => gfx.requestScreenshot(base_png),
-            12 => setAo(true),
+            12 => setAo(.{ .on = true }),
             20 => gfx.requestScreenshot(ao_png),
             24 => {
-                setAo(false);
-                setFog(world, true);
+                setAo(.{ .on = false });
+                setFog(.{ .world = world, .on = true });
             },
             32 => gfx.requestScreenshot(fog_png),
             40 => return self.evaluate(),
@@ -95,16 +95,16 @@ pub const Check = struct {
 };
 
 /// The same switches the Render Graph panel has: the occlusion passes on or off.
-fn setAo(on: bool) void {
+fn setAo(o: struct { on: bool }) void {
     const h = gfx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) _ = h.setEnabled(i, on);
+        if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }
 }
 
-fn setFog(world: *ecs.World, on: bool) void {
-    const ent = common.byName(world, "environment") orelse return;
-    world.get(render3d.Environment, ent).?.fog = on;
+fn setFog(o: struct { world: *ecs.World, on: bool }) void {
+    const ent = common.byName(o.world, "environment") orelse return;
+    o.world.get(render3d.Environment, ent).?.fog = o.on;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {

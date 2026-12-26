@@ -526,7 +526,7 @@ fn applyGizmo(ed: *Editor, mat: Mat4) void {
         .rotate => t.rot = rel.rot,
         .scale => t.scale = rel.scale,
     }
-    ed.doc.setTransform3D(g.sid, t, true, label) catch |err| {
+    ed.doc.setTransform3D(.{ .sid = g.sid, .t = t, .merge = true, .label = label }) catch |err| {
         console.err("{s}: {s}", .{ label, @errorName(err) });
         endGizmo(ed);
     };
@@ -672,6 +672,7 @@ pub fn draw(ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         }
     }
 
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     c.ImDrawList_PushClipRect(pt.dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
     defer c.ImDrawList_PopClipRect(pt.dl);
     if (ed.show_grid) drawGrid(pt, ed.cam3);

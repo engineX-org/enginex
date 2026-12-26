@@ -347,28 +347,28 @@ pub const ParseError = error{ InvalidGraph, OutOfMemory };
 /// Parses `source`. `file` names the file in messages. On `InvalidGraph` the reason is in `diag`. A project
 /// built without the 3D half refuses `scene3d` passes.
 pub fn parse(gpa: std.mem.Allocator, file: []const u8, source: [:0]const u8, diag: *Diag) ParseError!Parsed {
-    return parseFor(gpa, file, source, profile.has3d, diag);
+    return parseFor(.{ .gpa = gpa, .file = file, .source = source, .with3d = profile.has3d, .diag = diag });
 }
 
 /// `parse` for a project that has the 3D half or not.
-pub fn parseFor(gpa: std.mem.Allocator, file: []const u8, source: [:0]const u8, with3d: bool, diag: *Diag) ParseError!Parsed {
-    var arena = std.heap.ArenaAllocator.init(gpa);
+pub fn parseFor(o: struct { gpa: std.mem.Allocator, file: []const u8, source: [:0]const u8, with3d: bool, diag: *Diag }) ParseError!Parsed {
+    var arena = std.heap.ArenaAllocator.init(o.gpa);
     errdefer arena.deinit();
     var zd: std.zon.parse.Diagnostics = undefined;
     const graph = std.zon.parse.fromSlice(Graph, .{
-        .gpa = gpa,
+        .gpa = o.gpa,
         .arena = arena.allocator(),
-        .source = source,
+        .source = o.source,
         .diagnostics = &zd,
     }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseZon => {
-            const room = diag.buf[diag.len..];
-            diag.len += (std.mem.print(room, "{f}", .{zd.fmt(file)}) catch room).len;
+            const room = o.diag.buf[o.diag.len..];
+            o.diag.len += (std.mem.print(room, "{f}", .{zd.fmt(o.file)}) catch room).len;
             return error.InvalidGraph;
         },
     };
-    try checkProfile(graph, file, with3d, diag);
+    try checkProfile(graph, o.file, o.with3d, o.diag);
     return .{ .arena = arena, .graph = graph };
 }
 

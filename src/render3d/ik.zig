@@ -160,35 +160,35 @@ pub const IkRig = struct {
 
     pub fn sceneNotes(r: *const IkRig, w: *ecs.World, e: Entity, out: *scene.Notes) void {
         const mr = w.get(Mesh3D, e) orelse {
-            out.add(false, "needs a Mesh3D with a skinned model", .{});
+            out.problem("needs a Mesh3D with a skinned model", .{});
             return;
         };
-        if (w.get(Animator3D, e) == null) out.add(false, "needs an Animator3D: IK works on the pose it makes", .{});
+        if (w.get(Animator3D, e) == null) out.problem("needs an Animator3D: IK works on the pose it makes", .{});
         if (mr.rt.asset == assets.invalid) {
-            out.add(true, "waiting for the model to load", .{});
+            out.info("waiting for the model to load", .{});
             return;
         }
         const md = &assets.get(mr.rt.asset).model;
         if (md.skeleton == null) {
-            out.add(false, "{s} has no joints", .{mr.mesh});
+            out.problem("{s} has no joints", .{mr.mesh});
             return;
         }
-        if (r.constraints.len > max_constraints) out.add(false, "only the first {d} constraints run", .{max_constraints});
+        if (r.constraints.len > max_constraints) out.problem("only the first {d} constraints run", .{max_constraints});
         var needs_hips = false;
         for (r.constraints[0..@min(r.constraints.len, max_constraints)], 0..) |c, i| {
             needs_hips = needs_hips or c.kind == .foot;
             if (r.rt.state == .ok and r.rt.slots[i].ok) {
-                out.add(true, "{d}: {s} ok", .{ i, @tagName(c.kind) });
+                out.info("{d}: {s} ok", .{ i, @tagName(c.kind) });
             } else switch (missingJoint(md, c)) {
-                .name => |n| out.add(false, "{d}: {s} has no joint '{s}'", .{ i, mr.mesh, n }),
-                .not_chain => out.add(false, "{d}: the joints are not parent and child in order", .{i}),
-                .none => out.add(true, "{d}: not resolved yet", .{i}),
+                .name => |n| out.problem("{d}: {s} has no joint '{s}'", .{ i, mr.mesh, n }),
+                .not_chain => out.problem("{d}: the joints are not parent and child in order", .{i}),
+                .none => out.info("{d}: not resolved yet", .{i}),
             }
         }
-        if (needs_hips and r.hips.len > 0 and jointIndex(md, r.hips) == null) out.add(false, "{s} has no joint '{s}' for the hips", .{ mr.mesh, r.hips });
-        if (needs_hips and r.hips.len == 0) out.add(true, "no hips joint: feet reach without the body dropping", .{});
+        if (needs_hips and r.hips.len > 0 and jointIndex(md, r.hips) == null) out.problem("{s} has no joint '{s}' for the hips", .{ mr.mesh, r.hips });
+        if (needs_hips and r.hips.len == 0) out.info("no hips joint: feet reach without the body dropping", .{});
         if (needs_hips) {
-            if (w.resource(p3.Physics3D) == null) out.add(false, "foot placement needs physics3d.install: without it no ray hits", .{});
+            if (w.resource(p3.Physics3D) == null) out.problem("foot placement needs physics3d.install: without it no ray hits", .{});
         }
     }
 

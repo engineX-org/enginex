@@ -160,6 +160,7 @@ pub fn draw(ed: *Editor) void {
         const l = @min(n.str.len, name_buf.len - 1);
         @memcpy(name_buf[0..l], n.str[0..l]);
     }
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
     c.igSetNextItemWidth(-60);
     if (c.igInputTextWithHint(lbl("##name"), "name", &name_buf, name_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -193,6 +194,7 @@ pub fn draw(ed: *Editor) void {
     }
     if (doc.reloads != reloads) return;
 
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
     if (c.igButton("Duplicate")) ed.report("duplicate", doDuplicate(ed, sid));
     c.igSameLine();
@@ -200,6 +202,7 @@ pub fn draw(ed: *Editor) void {
     if (!editable) c.igEndDisabled();
     if (doc.reloads != reloads) return;
     c.igSameLine();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
     if (c.igButton("Add component...")) _ = c.igOpenPopup("add_component", 0);
     ui.add_button = centreOf();
@@ -243,6 +246,7 @@ pub fn draw(ed: *Editor) void {
         var lb: [96]u8 = undefined;
         ig.textColoredf(dim, "{s}", .{en.name});
         c.igSameLine();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (!editable) c.igBeginDisabled(true);
         if (c.igSmallButton(ig.labelf(&lb, "Restore##{s}", .{en.name}).ptr)) ed.report("restore", doc.restoreComponent(sid, en.name));
         if (!editable) c.igEndDisabled();
@@ -253,6 +257,7 @@ pub fn draw(ed: *Editor) void {
 /// Apply and revert for the root of an instance: fold its values into the prefab file, or put them back.
 fn instanceButtons(ed: *Editor, sid: u32, path: []const u8, editable: bool) void {
     const doc = &ed.doc;
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
     const apply_pressed = c.igSmallButton("Apply to scene file");
     ui.apply_button = centreOf();
@@ -301,8 +306,11 @@ fn drawComponent(args: struct { ed: *Editor, sid: u32, e: Entity, entry: usize, 
 
     if (c.igBeginPopupContextItemEx("comp_menu", c.ImGuiPopupFlags_MouseButtonRight)) {
         const can_edit = args.editable and !derived;
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (!can_edit) c.igBeginDisabled(true);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Remove component", null, false, true)) args.ed.report("remove component", doc.removeComponent(args.sid, args.en.name));
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Revert to scene file", null, false, overridden and !added)) args.ed.report("revert", doc.revert(args.sid, args.en.name, ""));
         if (!can_edit) c.igEndDisabled();
         c.igEndPopup();
@@ -320,6 +328,7 @@ fn drawComponent(args: struct { ed: *Editor, sid: u32, e: Entity, entry: usize, 
     const before = doc.takeBefore(args.e, args.entry) catch return;
     defer doc.freeBytes(before);
 
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (ctx.readonly) c.igBeginDisabled(true);
     drawFieldTable(&ctx, args.en, live);
     if (ctx.readonly) c.igEndDisabled();
@@ -353,7 +362,7 @@ fn drawFieldTable(ctx: *Ctx, en: *const scene.Entry, live: []u8) void {
         ctx.path_len = 0;
         ctx.where_len = 0;
         _ = ctx.pushWhere("{s}", .{en.name});
-        drawField(ctx, f, live[f.offset..][0..f.size], true);
+        drawField(.{ .ctx = ctx, .f = f, .bytes = live[f.offset..][0..f.size] });
         // `live` is in the world a revert just freed.
         if (ctx.ed.doc.reloads != reloads) break;
     }
@@ -407,60 +416,59 @@ fn boldLabel(label: [:0]const u8, bold: bool) void {
     c.igDummy(ig.v2(sz.x + 1, sz.y));
 }
 
-fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
-    _ = top;
-    const old_len = pushPath(ctx, f.name);
-    defer ctx.path_len = old_len;
-    const old_where = ctx.pushWhere(".{s}", .{f.name});
-    defer ctx.where_len = old_where;
-    if (id_probe) |p| p.path = ctx.path[0..ctx.path_len];
-    c.igPushIDInt(@intCast(f.offset));
-    c.igPushID(f.name.ptr);
+fn drawField(o: struct { ctx: *Ctx, f: *const Field, bytes: []u8 }) void {
+    const old_len = pushPath(o.ctx, o.f.name);
+    defer o.ctx.path_len = old_len;
+    const old_where = o.ctx.pushWhere(".{s}", .{o.f.name});
+    defer o.ctx.where_len = old_where;
+    if (id_probe) |p| p.path = o.ctx.path[0..o.ctx.path_len];
+    c.igPushIDInt(@intCast(o.f.offset));
+    c.igPushID(o.f.name.ptr);
     defer {
         c.igPopID();
         c.igPopID();
     }
     var lbuf: [96]u8 = undefined;
-    const label = ig.labelf(&lbuf, "{s}", .{f.name});
+    const label = ig.labelf(&lbuf, "{s}", .{o.f.name});
 
-    const origin = originOf(ctx);
+    const origin = originOf(o.ctx);
     const overridden = origin != null and (origin.?.kind == .overridden);
 
     c.igTableNextRow();
     _ = c.igTableSetColumnIndex(0);
 
-    switch (f.kind) {
+    switch (o.f.kind) {
         .@"struct" => {
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
             const open = c.igTreeNodeEx(lbl(label), c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
             if (overridden) c.igPopStyleColor();
             if (open) {
-                const outer = .{ ctx.parent, ctx.parent_bytes };
-                ctx.parent = f;
-                ctx.parent_bytes = bytes;
-                for (f.fields) |*sf| {
-                    if (fields.shown(f, bytes, sf)) drawField(ctx, sf, bytes[sf.offset..][0..sf.size], false);
+                const outer = .{ o.ctx.parent, o.ctx.parent_bytes };
+                o.ctx.parent = o.f;
+                o.ctx.parent_bytes = o.bytes;
+                for (o.f.fields) |*sf| {
+                    if (fields.shown(o.f, o.bytes, sf)) drawField(.{ .ctx = o.ctx, .f = sf, .bytes = o.bytes[sf.offset..][0..sf.size] });
                 }
-                ctx.parent, ctx.parent_bytes = outer;
+                o.ctx.parent, o.ctx.parent_bytes = outer;
                 c.igTreePop();
             }
             return;
         },
         .array, .slice => {
-            const n: usize = if (f.kind == .array) f.len else fields.sliceOf(bytes).len;
+            const n: usize = if (o.f.kind == .array) o.f.len else fields.sliceOf(o.bytes).len;
             var hb: [128]u8 = undefined;
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
-            const open = c.igTreeNodeEx(ig.labelf(&hb, "{s}  [{d}]###arr", .{ f.name, n }).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
-            marks.mark("list:{s}", .{ctx.at()});
+            const open = c.igTreeNodeEx(ig.labelf(&hb, "{s}  [{d}]###arr", .{ o.f.name, n }).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
+            marks.mark("list:{s}", .{o.ctx.at()});
             if (overridden) c.igPopStyleColor();
             if (open) {
-                const e = f.elem.?;
-                var work: SliceEdit = .begin(ctx, f, bytes);
-                const outer_changed = ctx.changed;
-                ctx.changed = false;
+                const e = o.f.elem.?;
+                var work: SliceEdit = .begin(o.ctx, o.f, o.bytes);
+                const outer_changed = o.ctx.changed;
+                o.ctx.changed = false;
                 defer {
-                    work.end(ctx, bytes, ctx.changed);
-                    ctx.changed = ctx.changed or outer_changed;
+                    work.end(o.ctx, o.bytes, o.ctx.changed);
+                    o.ctx.changed = o.ctx.changed or outer_changed;
                 }
                 const base = work.base;
                 const shown = @min(n, 64);
@@ -469,12 +477,12 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
                     var el = e.*;
                     el.name = ig.labelf(&eb, "[{d}]", .{i});
                     el.offset = 0;
-                    el.hint = f.hint;
-                    const el_where = ctx.pushWhere("[{d}]", .{i});
+                    el.hint = o.f.hint;
+                    const el_where = o.ctx.pushWhere("[{d}]", .{i});
                     c.igPushIDInt(@intCast(i));
-                    drawElem(ctx, &el, base[i * e.size ..][0..e.size], overridden);
+                    drawElem(o.ctx, &el, base[i * e.size ..][0..e.size], overridden);
                     c.igPopID();
-                    ctx.where_len = el_where;
+                    o.ctx.where_len = el_where;
                 }
                 if (n > shown) ig.textColoredf(dim, "... {d} more", .{n - shown});
                 c.igTreePop();
@@ -483,7 +491,7 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
         },
         .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .optional, .@"union", .void => {},
     }
-    drawLeafRow(ctx, f, bytes, label, origin);
+    drawLeafRow(o.ctx, o.f, o.bytes, label, origin);
 }
 
 /// An element of an array or slice: a row without its own path or revert button.
@@ -728,7 +736,7 @@ pub fn drawStyleRows(ed: *Editor, set: usize, path: []const u8, readonly: bool) 
         sctx.path_len = 0;
         sctx.where_len = 0;
         _ = sctx.pushWhere("{s}", .{path});
-        drawField(&sctx, f, live[f.offset..][0..f.size], true);
+        drawField(.{ .ctx = &sctx, .f = f, .bytes = live[f.offset..][0..f.size] });
     }
     if (sctx.changed) {
         doc.commitData(.{ .set = set, .path = path, .before = before, .merge = c.igIsAnyItemActive(), .label = "Edit style" }) catch |err| console.err("edit style: {s}", .{@errorName(err)});
@@ -993,6 +1001,7 @@ fn pickWidget(ctx: *Ctx, f: *const Field, bytes: []u8, pick: scene.Pick) bool {
     const typed_fits = f.kind != .int or if (std.fmt.parseInt(i64, p.filter, 10)) |_| true else |_| false;
     if (p.filter.len > 0 and !p.exact and typed_fits) {
         var ub: [160]u8 = undefined;
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igSelectableEx(ig.labelf(&ub, "Use '{s}'", .{p.filter}).ptr, false, 0, ig.v2(0, 0))) {
             const k = @min(p.filter.len, p.chosen.len);
             @memcpy(p.chosen[0..k], p.filter[0..k]);

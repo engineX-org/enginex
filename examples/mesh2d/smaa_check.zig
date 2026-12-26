@@ -61,6 +61,11 @@ const Report = struct {
         log.result(ok, "mesh2d: smaa {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
         if (!ok) r.failed = true;
     }
+
+    fn fail(r: *Report, what: []const u8, comptime fmt: []const u8, args: anytype) void {
+        log.err("mesh2d: smaa FAIL {s}: " ++ fmt ++ "\n", .{what} ++ args);
+        r.failed = true;
+    }
 };
 
 fn luma(img: gfx.Rgba, x: usize, y: usize) f32 {
@@ -149,11 +154,11 @@ fn evaluate() u8 {
     const thr = gfx.readImageFile(thr_png) orelse return unreadable(thr_png);
     defer thr.deinit();
     for ([_]gfx.Rgba{ low, high, ultra, thr }) |s| if (s.w != off.w or s.h != off.h) {
-        r.is("size", false, "the shots differ in size", .{});
+        r.fail("size", "the shots differ in size", .{});
         return 1;
     };
     if (off.w * 9 != off.h * 16) {
-        r.is("size", false, "the picture is {d} x {d}, the scene needs 16:9", .{ off.w, off.h });
+        r.fail("size", "the picture is {d} x {d}, the scene needs 16:9", .{ off.w, off.h });
         return 1;
     }
 

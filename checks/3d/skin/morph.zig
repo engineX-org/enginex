@@ -448,7 +448,7 @@ pub const Check = struct {
                     moveEntity(world, "grid2", Vec3.v(0, 0, 0));
                     self.setWeights(world, .grid, x.w);
                     self.setWeights(world, .grid2, .{ 0, 0, 0 });
-                    setShadows(world, x.kind == .shadow and x.shadows);
+                    setShadows(.{ .world = world, .on = x.kind == .shadow and x.shadows });
                 }
                 if (s == extra_len - 2) {
                     self.recordInto(.{ .world = world, .s = &self.shots[base], .model = .grid, .w_in = x.w, .curled = false, .off = Vec3.v(0, 0, 0) });
@@ -458,9 +458,9 @@ pub const Check = struct {
             .vel_still, .vel_move => {
                 if (s == 0) {
                     showOnly(world, .cube);
-                    setShadows(world, false);
-                    common.setPass("taa", true);
-                    common.setPass("velocity_view", true);
+                    setShadows(.{ .world = world, .on = false });
+                    common.setPass(.{ .name = "taa", .on = true });
+                    common.setPass(.{ .name = "velocity_view", .on = true });
                     self.setWeights(world, .cube, if (x.kind == .vel_still) .{ 0.6, 0, 0 } else .{ 0, 0, 0 });
                 }
                 if (x.kind == .vel_move and s >= 1 and s < 24) self.setWeights(world, .cube, .{ 0.03 * @as(f32, @floatFromInt(s)), 0, 0 });
@@ -479,9 +479,9 @@ pub const Check = struct {
             self.extra_step = 0;
             self.extra += 1;
             if (self.extra == extras.len) {
-                common.setPass("taa", false);
-                common.setPass("velocity_view", false);
-                setShadows(world, false);
+                common.setPass(.{ .name = "taa", .on = false });
+                common.setPass(.{ .name = "velocity_view", .on = false });
+                setShadows(.{ .world = world, .on = false });
                 moveEntity(world, "grid", Vec3.v(0, 0, 0));
                 moveEntity(world, "grid2", Vec3.v(0, 0, 0));
                 self.phase = .lod;
@@ -829,9 +829,9 @@ fn moveEntity(world: *ecs.World, name: []const u8, pos: Vec3) void {
     (world.get(e.transform.Transform3D, ent) orelse return).pos = pos;
 }
 
-fn setShadows(world: *ecs.World, on: bool) void {
-    const ent = common.byName(world, "sun") orelse return;
-    (world.get(render3d.DirectionalLight3D, ent) orelse return).cast_shadows = on;
+fn setShadows(o: struct { world: *ecs.World, on: bool }) void {
+    const ent = common.byName(o.world, "sun") orelse return;
+    (o.world.get(render3d.DirectionalLight3D, ent) orelse return).cast_shadows = o.on;
 }
 
 fn inside(img: gfx.Rgba, p: [2]i32, margin: i32) bool {

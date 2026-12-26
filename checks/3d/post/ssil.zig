@@ -177,7 +177,7 @@ pub const Check = struct {
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
-                0 => setSsil(world, false),
+                0 => setSsil(.{ .world = world, .on = false }),
                 8 => self.shot(.ref),
                 16 => return 0,
                 else => {},
@@ -185,51 +185,51 @@ pub const Check = struct {
             return null;
         }
         switch (k) {
-            0 => setSsil(world, false),
+            0 => setSsil(.{ .world = world, .on = false }),
             T.a_off => self.shot(.a_off),
-            T.on => setSsil(world, true),
+            T.on => setSsil(.{ .world = world, .on = true }),
             T.d10 => self.shot(.a_d10),
             T.d60 => self.shot(.a_d60),
             T.d120 => self.shot(.a_d120),
-            T.still_on...T.still_on + frames_n - 1 => gfx.requestScreenshot(Check.stillPng(true, k - T.still_on)),
-            T.off2 => setSsil(world, false),
-            T.still_off...T.still_off + frames_n - 1 => gfx.requestScreenshot(Check.stillPng(false, k - T.still_off)),
-            T.fade_env => setSsil(world, true),
-            T.fade_stage_off => setPass("ssil", false),
-            T.fade_stage => setPass("ssil", true),
+            T.still_on...T.still_on + frames_n - 1 => gfx.requestScreenshot(Check.stillPng(.{ .on = true, .i = k - T.still_on })),
+            T.off2 => setSsil(.{ .world = world, .on = false }),
+            T.still_off...T.still_off + frames_n - 1 => gfx.requestScreenshot(Check.stillPng(.{ .on = false, .i = k - T.still_off })),
+            T.fade_env => setSsil(.{ .world = world, .on = true }),
+            T.fade_stage_off => setPass(.{ .name = "ssil", .on = false }),
+            T.fade_stage => setPass(.{ .name = "ssil", .on = true }),
             T.fade_reset => render3d.render.resetHistory(),
             T.fade_ref => self.shot(.fade_ref),
-            T.fade_half => setHalf(world, true),
-            T.fade_half_end => setHalf(world, false),
+            T.fade_half => setHalf(.{ .world = world, .on = true }),
+            T.fade_half_end => setHalf(.{ .world = world, .on = false }),
             T.stage_off => {
-                setSsil(world, true);
-                setPass("ssil", false);
+                setSsil(.{ .world = world, .on = true });
+                setPass(.{ .name = "ssil", .on = false });
             },
             T.stage_off_shot => self.shot(.stage_off),
             // Nothing but the floor, under the sky.
             T.e_set => {
-                setPass("ssil", true);
+                setPass(.{ .name = "ssil", .on = true });
                 setSky(world, .{ 0.3, 2.5, 2.5 });
                 place(world, "wall red", Vec3.v(0, hidden_y, -4.2));
                 place(world, "metal", Vec3.v(2.5, hidden_y, -3.2));
             },
             T.e_on => self.shot(.e_on),
-            T.e_off_set => setSsil(world, false),
+            T.e_off_set => setSsil(.{ .world = world, .on = false }),
             T.e_off => self.shot(.e_off),
             // Two white walls, one in the sun and one in the shade.
             T.c_set => {
                 setSky(world, null);
-                setSsil(world, true);
+                setSsil(.{ .world = world, .on = true });
                 setRadius(world, 6);
                 place(world, "wall lit", Vec3.v(2.6, 0, -1));
                 place(world, "wall dark", Vec3.v(-2.6, 0, -1));
             },
             T.c_on => self.shot(.c_on),
-            T.c_off_set => setSsil(world, false),
+            T.c_off_set => setSsil(.{ .world = world, .on = false }),
             T.c_off => self.shot(.c_off),
             // A narrow red pillar, and a camera that starts to the left of it.
             T.j_set => {
-                setSsil(world, true);
+                setSsil(.{ .world = world, .on = true });
                 setRadius(world, 2.5);
                 place(world, "wall lit", Vec3.v(2.6, hidden_y, -1));
                 place(world, "wall dark", Vec3.v(-2.6, hidden_y, -1));
@@ -242,11 +242,11 @@ pub const Check = struct {
                 self.shot(.j_move);
             },
             T.j_static => self.shot(.j_static),
-            T.j_off_set => setSsil(world, false),
+            T.j_off_set => setSsil(.{ .world = world, .on = false }),
             T.j_off => self.shot(.j_off),
             // The red wall again, with the camera where it was: a reset of the history, then a camera cut.
             T.h_set => {
-                setSsil(world, true);
+                setSsil(.{ .world = world, .on = true });
                 place(world, "pillar red", Vec3.v(0, hidden_y, -2.5));
                 place(world, "wall red", Vec3.v(0, 0, -4.2));
                 place(world, "metal", Vec3.v(2.5, 0.02, -3.2));
@@ -259,12 +259,12 @@ pub const Check = struct {
             },
             T.h_next + 1 => self.shot(.h_next),
             T.h_recovered => self.shot(.h_recovered),
-            T.cut_set => common.setFirstPerson(world, true),
+            T.cut_set => common.setFirstPerson(.{ .world = world, .on = true }),
             T.cut_reset => self.shot(.cut_reset),
             T.cut_settled => self.shot(.cut_settled),
             T.half_set => {
-                common.setFirstPerson(world, false);
-                setHalf(world, true);
+                common.setFirstPerson(.{ .world = world, .on = false });
+                setHalf(.{ .world = world, .on = true });
             },
             else => {},
         }
@@ -280,7 +280,7 @@ pub const Check = struct {
         switch (k) {
             T.half_on => {
                 self.shot(.half_on);
-                setHalf(world, false);
+                setHalf(.{ .world = world, .on = false });
             },
             T.taa_set => {
                 gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
@@ -290,23 +290,23 @@ pub const Check = struct {
                 };
             },
             T.taa_on => self.shot(.taa_on),
-            T.taa_off_set => setSsil(world, false),
+            T.taa_off_set => setSsil(.{ .world = world, .on = false }),
             T.taa_off => self.shot(.taa_off),
             T.rs_set => {
-                setSsil(world, true);
+                setSsil(.{ .world = world, .on = true });
                 gfx.addToGraph(.render_scale) catch |err| self.fail("addToGraph(.render_scale): {s}", .{@errorName(err)});
                 gfx.setUpscaler(.{ .render_scale = 0.6 }) catch |err| self.fail("setUpscaler(0.6): {s}", .{@errorName(err)});
             },
             T.rs_on => self.shot(.rs_on),
-            T.rs_off_set => setSsil(world, false),
+            T.rs_off_set => setSsil(.{ .world = world, .on = false }),
             T.rs_off => self.shot(.rs_off),
             T.fsr_set => {
-                setSsil(world, true);
+                setSsil(.{ .world = world, .on = true });
                 gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
                 gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
             },
             T.fsr_on => self.shot(.fsr_on),
-            T.fsr_off_set => setSsil(world, false),
+            T.fsr_off_set => setSsil(.{ .world = world, .on = false }),
             T.fsr_off => self.shot(.fsr_off),
             T.end => return self.evaluate(),
             else => {},
@@ -396,8 +396,8 @@ pub const Check = struct {
         if (dark_on < dark_off * 1.05 or dark_on < dark_off + 3) self.fail("the wall in the shade is {d:.1} bright with the light on and {d:.1} off, wanted 5% more", .{ dark_on, dark_off });
 
         // Stable: a still camera.
-        const still_on = still(true) orelse return self.unreadable();
-        const still_off = still(false) orelse return self.unreadable();
+        const still_on = still(.{ .on = true }) orelse return self.unreadable();
+        const still_off = still(.{ .on = false }) orelse return self.unreadable();
         log.debug("checks3d: ssil check: still camera: change from frame to frame {d:.4} levels with the light on, {d:.4} off\n", .{ still_on, still_off });
         if (still_on > max_still) self.fail("a still picture changes by {d:.4} levels from one frame to the next with the light on, wanted at most {d:.2}", .{ still_on, max_still });
 
@@ -445,9 +445,9 @@ pub const Check = struct {
         const g_half = tint(rgbAround(half_on, pixelOf(self.vps[@backingInt(Shot.half_on)], near_at, w, h), 4)) - base_h;
         log.debug("checks3d: ssil check: half size: the bounce is {d:.1} levels, {d:.1} at full size\n", .{ g_half, g_settled });
         if (g_half < 0.6 * g_settled) self.fail("at half size the bounce is {d:.1} levels, wanted at least {d:.1}", .{ g_half, 0.6 * g_settled });
-        self.mode("TAA", self.can_taa, imgs[@backingInt(Shot.taa_on)], imgs[@backingInt(Shot.taa_off)], .taa_on, .taa_off, g_settled);
-        self.mode("a render scale of 0.6", true, imgs[@backingInt(Shot.rs_on)], imgs[@backingInt(Shot.rs_off)], .rs_on, .rs_off, g_settled);
-        self.mode("FSR2", true, imgs[@backingInt(Shot.fsr_on)], imgs[@backingInt(Shot.fsr_off)], .fsr_on, .fsr_off, g_settled);
+        self.mode(.{ .name = "TAA", .available = self.can_taa, .imgs = &imgs, .on = .taa_on, .off = .taa_off, .settled = g_settled });
+        self.mode(.{ .name = "a render scale of 0.6", .imgs = &imgs, .on = .rs_on, .off = .rs_off, .settled = g_settled });
+        self.mode(.{ .name = "FSR2", .imgs = &imgs, .on = .fsr_on, .off = .fsr_off, .settled = g_settled });
 
         self.evalFade(.{ .settled = imgs[@backingInt(Shot.fade_ref)].?, .a_on = a_on, .off = a_off, .near = near, .g_settled = g_settled }) orelse return self.unreadable();
 
@@ -516,19 +516,17 @@ pub const Check = struct {
         return st;
     }
 
-    // zlinter-disable-next-line max_positional_args - the comptime shot parameters cannot move into an options struct
-    fn mode(self: *Check, name: []const u8, available: bool, on: ?gfx.Rgba, off: ?gfx.Rgba, comptime s_on: Shot, comptime s_off: Shot, settled: f32) void {
-        _ = s_off;
-        if (!available) {
-            log.debug("checks3d: ssil check: {s}: not available on this device, skipped\n", .{name});
+    fn mode(self: *Check, o: struct { name: []const u8, available: bool = true, imgs: []const ?gfx.Rgba, on: Shot, off: Shot, settled: f32 }) void {
+        if (!o.available) {
+            log.debug("checks3d: ssil check: {s}: not available on this device, skipped\n", .{o.name});
             return;
         }
-        const a = on orelse return;
-        const b = off orelse return;
-        const px = pixelOf(self.vps[@backingInt(s_on)], near_at, a.w, a.h);
+        const a = o.imgs[@backingInt(o.on)] orelse return;
+        const b = o.imgs[@backingInt(o.off)] orelse return;
+        const px = pixelOf(self.vps[@backingInt(o.on)], near_at, a.w, a.h);
         const g = tint(rgbAround(a, px, 6)) - tint(rgbAround(b, px, 6));
-        log.debug("checks3d: ssil check: {s}: the floor near the wall is {d:.1} levels redder with the light on ({d:.1} in the plain picture)\n", .{ name, g, settled });
-        if (g < 0.5 * settled) self.fail("with {s} the bounce is {d:.1} levels, wanted at least {d:.1}", .{ name, g, 0.5 * settled });
+        log.debug("checks3d: ssil check: {s}: the floor near the wall is {d:.1} levels redder with the light on ({d:.1} in the plain picture)\n", .{ o.name, g, o.settled });
+        if (g < 0.5 * o.settled) self.fail("with {s} the bounce is {d:.1} levels, wanted at least {d:.1}", .{ o.name, g, 0.5 * o.settled });
     }
 
     fn unreadable(self: *Check) u8 {
@@ -541,9 +539,9 @@ pub const Check = struct {
         return names[@backingInt(kind)][i];
     }
 
-    fn stillPng(on: bool, i: usize) [:0]const u8 {
+    fn stillPng(o: struct { on: bool, i: usize }) [:0]const u8 {
         const names = comptime common.shotGrid(frames_n, dir ++ "ssil_still_{s}_{d}.png", .{ .{"off"}, .{"on"} });
-        return names[@intFromBool(on)][i];
+        return names[@intFromBool(o.on)][o.i];
     }
 };
 
@@ -598,13 +596,13 @@ fn blockStep(a: gfx.Rgba, b: gfx.Rgba) f32 {
 }
 
 /// The mean change from frame to frame over the series, in levels.
-fn still(on: bool) ?f32 {
+fn still(o: struct { on: bool }) ?f32 {
     var sum: f32 = 0;
     var i: usize = 0;
     while (i + 1 < frames_n) : (i += 1) {
-        const a = gfx.readImageFile(Check.stillPng(on, i)) orelse return null;
+        const a = gfx.readImageFile(Check.stillPng(.{ .on = o.on, .i = i })) orelse return null;
         defer a.deinit();
-        const b = gfx.readImageFile(Check.stillPng(on, i + 1)) orelse return null;
+        const b = gfx.readImageFile(Check.stillPng(.{ .on = o.on, .i = i + 1 })) orelse return null;
         defer b.deinit();
         sum += meanAbsIn(a, b, floorRoi(a));
     }
@@ -618,9 +616,9 @@ fn floorRoi(img: gfx.Rgba) Roi {
     return .{ .x0 = img.w / 8, .x1 = img.w * 7 / 8, .y0 = img.h * 6 / 10, .y1 = img.h - 40 };
 }
 
-fn setHalf(world: *ecs.World, on: bool) void {
-    const ent = common.byName(world, "environment") orelse return;
-    if (world.get(render3d.Environment, ent)) |env| env.ssil_half_resolution = on;
+fn setHalf(o: struct { world: *ecs.World, on: bool }) void {
+    const ent = common.byName(o.world, "environment") orelse return;
+    if (o.world.get(render3d.Environment, ent)) |env| env.ssil_half_resolution = o.on;
 }
 
 fn setRadius(world: *ecs.World, metres: f32) void {
@@ -628,9 +626,9 @@ fn setRadius(world: *ecs.World, metres: f32) void {
     if (world.get(render3d.Environment, ent)) |env| env.ssil_radius = metres;
 }
 
-fn setSsil(world: *ecs.World, on: bool) void {
-    _ = world;
-    if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setSsil(o: struct { world: *ecs.World, on: bool }) void {
+    _ = o.world;
+    if (gfx.stageEnabled(.ssil) != o.on) gfx.setStage(.{ .s = .ssil, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.
@@ -649,8 +647,8 @@ fn setSky(world: *ecs.World, colour: ?[3]f32) void {
     }
 }
 
-fn setPass(name: []const u8, on: bool) void {
-    _ = gfx.setPassEnabled(name, on);
+fn setPass(o: struct { name: []const u8, on: bool }) void {
+    _ = gfx.setPassEnabled(.{ .name = o.name, .on = o.on });
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

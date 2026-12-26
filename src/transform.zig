@@ -200,11 +200,13 @@ fn copyLocal(g: *GlobalTransform2D, t: Transform2D) void {
 }
 
 const Pass = struct {
+    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     dirty: std.atomic.Value(bool) = .init(false),
     max: std.atomic.Value(u32) = .init(0),
 };
 
 fn checkParent(p: *Pass, c: ChildOf) void {
+    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     if (!c.parent.eql(c.rt.seen)) p.dirty.store(true, .monotonic);
 }
 

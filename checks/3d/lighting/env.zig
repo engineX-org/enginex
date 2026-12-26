@@ -32,10 +32,10 @@ pub const Check = struct {
             0 => {
                 aim(world, "mirror up", Vec3.up);
                 aim(world, "mirror down", Vec3.up.neg());
-                setEnabled(world, true);
+                setEnabled(.{ .world = world, .on = true });
             },
             8 => gfx.requestScreenshot(on_png),
-            12 => setEnabled(world, false),
+            12 => setEnabled(.{ .world = world, .on = false }),
             20 => gfx.requestScreenshot(off_png),
             30 => return self.evaluate(),
             else => {},
@@ -107,9 +107,9 @@ fn aim(world: *ecs.World, name: []const u8, dir: Vec3) void {
     t.rot = m3.Quat.lookRotation(normal.neg(), Vec3.up);
 }
 
-fn setEnabled(world: *ecs.World, on: bool) void {
-    const ent = common.byName(world, "environment") orelse return;
-    world.get(render3d.Environment, ent).?.enabled = on;
+fn setEnabled(o: struct { world: *ecs.World, on: bool }) void {
+    const ent = common.byName(o.world, "environment") orelse return;
+    o.world.get(render3d.Environment, ent).?.enabled = o.on;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {

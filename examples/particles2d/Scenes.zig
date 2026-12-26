@@ -136,9 +136,9 @@ fn gray() Color {
     return Color.rgb(1, 1, 1);
 }
 
-pub fn litEmitter(lit: bool) Emitter {
+pub fn litEmitter(o: struct { lit: bool }) Emitter {
     var p = holdEmitter(lit_size, gray(), .alpha, 0);
-    p.lit = lit;
+    p.lit = o.lit;
     return p;
 }
 
@@ -229,8 +229,8 @@ pub fn setup(sc: *Scenes, s: Scene) void {
         },
         .fountain => _ = sc.spawn(fountain_pos, fountainEmitter()),
         .lit => {
-            _ = sc.spawn(lit_pos, litEmitter(true));
-            _ = sc.spawn(unlit_pos, litEmitter(false));
+            _ = sc.spawn(lit_pos, litEmitter(.{ .lit = true }));
+            _ = sc.spawn(unlit_pos, litEmitter(.{ .lit = false }));
         },
         .demo => sc.spawnDemo(),
         .bench => sc.spawnBench(),

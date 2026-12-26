@@ -85,8 +85,8 @@ pub const DataSet = struct {
         return s.dirtyFn(s.ctx, path);
     }
 
-    pub fn setDirty(s: DataSet, path: []const u8, dirty: bool) void {
-        s.setDirtyFn(s.ctx, path, dirty);
+    pub fn setDirty(s: DataSet, o: struct { path: []const u8, dirty: bool }) void {
+        s.setDirtyFn(s.ctx, o.path, o.dirty);
     }
 
     /// Appends the paths of the files read so far (owned by the store).
@@ -187,7 +187,7 @@ pub fn Store(T: type) type {
             inline for (info.field_names, info.field_types, info.field_attrs) |fname, ft, attrs| {
                 if (comptime (!attrs.@"comptime" and !reflect.isSkipped(T, fname))) {
                     if (std.mem.eql(u8, fname, key)) {
-                        reflect.readValue(ft, ctx, node, &@field(out, fname), false) catch return error.InvalidScene;
+                        reflect.readValue(ft, .{ .ctx = ctx, .node = node, .out = &@field(out, fname), .into = .existing }) catch return error.InvalidScene;
                         return;
                     }
                 }

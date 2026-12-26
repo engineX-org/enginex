@@ -247,8 +247,8 @@ pub const Menu = struct {
         return mn;
     }
 
-    fn showEmbers(mn: *Menu, g: *Game, on: bool) void {
-        g.world.get(GpuParticles2D, mn.embers).?.visible = on;
+    fn showEmbers(mn: *Menu, o: struct { g: *Game, on: bool }) void {
+        o.g.world.get(GpuParticles2D, mn.embers).?.visible = o.on;
     }
 
     fn place(mn: *Menu, r: Rect) void {
@@ -259,7 +259,7 @@ pub const Menu = struct {
         mn.mode = .title;
         mn.place(Rect.r(-260, 40, 520, 300));
         mn.logo = true;
-        mn.showEmbers(g, true);
+        mn.showEmbers(.{ .g = g, .on = true });
         mn.dim_a = 0.25;
         mn.build(&.{ .{ .name = "Begin", .id = .start }, .{ .name = "Options", .id = .options }, .{ .name = "Quit", .id = .quit } }, "");
     }
@@ -269,7 +269,7 @@ pub const Menu = struct {
         mn.place(Rect.r(-260, -150, 520, 360));
         g.screen().area_a = 0;
         mn.logo = false;
-        mn.showEmbers(g, false);
+        mn.showEmbers(.{ .g = g, .on = false });
         mn.dim_a = 0.6;
         g.paused = true;
         mn.build(&.{ .{ .name = "Resume", .id = .resume_ }, .{ .name = "Options", .id = .options }, .{ .name = "Return to title", .id = .to_title } }, "Paused");
@@ -285,7 +285,7 @@ pub const Menu = struct {
 
     pub fn hide(mn: *Menu, g: *Game) void {
         mn.mode = .hidden;
-        mn.showEmbers(g, false);
+        mn.showEmbers(.{ .g = g, .on = false });
         g.paused = false;
     }
 

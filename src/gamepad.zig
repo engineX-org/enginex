@@ -76,8 +76,8 @@ var enabled = false;
 pub var log_events = true;
 
 /// Headless runs never poll, so tests cannot be disturbed by a controller on the desk.
-pub fn init(on: bool) void {
-    enabled = on;
+pub fn init(o: struct { on: bool }) void {
+    enabled = o.on;
 }
 
 pub fn poll() void {

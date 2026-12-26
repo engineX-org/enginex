@@ -67,14 +67,14 @@ pub const Check = struct {
         if (k == 0) {
             if (!self.setup(mr0)) return 1;
             self.can_reload = @import("builtin").mode == .debug;
-            common.setPass("taa", false);
-            common.setPass("velocity_view", false);
-            showChains(world, false);
+            common.setPass(.{ .name = "taa", .on = false });
+            common.setPass(.{ .name = "velocity_view", .on = false });
+            showChains(.{ .world = world, .on = false });
         }
         if (self.mutation == .clamp and self.done_at != 0) for (names) |n| clampPalette(animOf(world, n));
         switch (k) {
             4 => gfx.requestScreenshot(png.bg),
-            8 => showChains(world, true),
+            8 => showChains(.{ .world = world, .on = true }),
             12 => {
                 self.vp = render3d.render.frame.vp;
                 gfx.requestScreenshot(png.rest);
@@ -106,12 +106,12 @@ pub const Check = struct {
                 self.reloaded = gfx.reloadEngineShader("pbr.glsl");
             },
             18 => gfx.requestScreenshot(png.reload),
-            20 => setShadows(world, true),
+            20 => setShadows(.{ .world = world, .on = true }),
             28 => gfx.requestScreenshot(png.shadow),
             30 => {
-                setShadows(world, false);
-                common.setPass("taa", true);
-                common.setPass("velocity_view", true);
+                setShadows(.{ .world = world, .on = false });
+                common.setPass(.{ .name = "taa", .on = true });
+                common.setPass(.{ .name = "velocity_view", .on = true });
             },
             46 => gfx.requestScreenshot(png.vel_still),
             48 => {
@@ -132,8 +132,8 @@ pub const Check = struct {
             gfx.requestScreenshot(png.vel_move);
         }
         if (d == 64) {
-            common.setPass("taa", false);
-            common.setPass("velocity_view", false);
+            common.setPass(.{ .name = "taa", .on = false });
+            common.setPass(.{ .name = "velocity_view", .on = false });
         }
         if (d == 76) return self.evaluate();
         return null;
@@ -371,12 +371,12 @@ fn animOf(world: *ecs.World, name: []const u8) *render3d.Animator3D {
     return world.get(render3d.Animator3D, common.byName(world, name).?).?;
 }
 
-fn showChains(world: *ecs.World, on: bool) void {
-    for (names) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.visible = on;
+fn showChains(o: struct { world: *ecs.World, on: bool }) void {
+    for (names) |n| o.world.get(render3d.Mesh3D, common.byName(o.world, n).?).?.visible = o.on;
 }
 
-fn setShadows(world: *ecs.World, on: bool) void {
-    for (names) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.cast_shadows = on;
+fn setShadows(o: struct { world: *ecs.World, on: bool }) void {
+    for (names) |n| o.world.get(render3d.Mesh3D, common.byName(o.world, n).?).?.cast_shadows = o.on;
 }
 
 fn placeCamera(world: *ecs.World) void {

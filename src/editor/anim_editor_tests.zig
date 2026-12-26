@@ -151,23 +151,29 @@ const Rig = struct {
         const q = try rectOf(key);
         c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
         r.settle();
     }
 
     fn press(r: *Rig, key: c.ImGuiKey) void {
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, true);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, false);
         r.settle();
     }
 
     fn typeIn(r: *Rig, key: []const u8, chars: [:0]const u8) !void {
         try r.click(key);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);
         r.press(c.ImGuiKey_A);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, false);
         r.settle();
         c.ImGuiIO_AddInputCharactersUTF8(ig.io(), chars.ptr);
@@ -187,6 +193,7 @@ const Rig = struct {
         const y = q[1] + q[3] * 0.5;
         c.ImGuiIO_AddMousePosEvent(ig.io(), x, y);
         r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
         r.settle();
         for (1..5) |k| {
@@ -194,6 +201,7 @@ const Rig = struct {
             c.ImGuiIO_AddMousePosEvent(ig.io(), x + dx * t, y + dy * t);
             r.settle();
         }
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
         r.settle();
     }
@@ -562,16 +570,16 @@ const steps = struct {
         try e.addMask("upper");
     }
     fn maskJoint(e: Edit) !void {
-        try e.setMaskJoint(0, "Spine", true);
+        try e.setMaskJoint(.{ .index = 0, .joint = "Spine", .on = true });
     }
     fn maskJoint2(e: Edit) !void {
-        try e.setMaskJoint(0, "Head", true);
+        try e.setMaskJoint(.{ .index = 0, .joint = "Head", .on = true });
     }
     fn maskJointOff(e: Edit) !void {
-        try e.setMaskJoint(0, "Spine", false);
+        try e.setMaskJoint(.{ .index = 0, .joint = "Spine", .on = false });
     }
     fn maskChildren(e: Edit) !void {
-        try e.setMaskChildren(0, false);
+        try e.setMaskChildren(.{ .index = 0, .with_children = false });
     }
     fn addLayer(e: Edit) !void {
         _ = try e.addLayer();
@@ -583,7 +591,7 @@ const steps = struct {
         try e.renameMask(0, "torso");
     }
     fn moveLayer(e: Edit) !void {
-        try e.moveLayer(19, true);
+        try e.moveLayer(.{ .id = 19, .up = true });
     }
     fn removeLayer(e: Edit) !void {
         try e.removeLayer(19);

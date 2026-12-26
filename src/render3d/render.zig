@@ -734,16 +734,16 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
 
 /// Sorts `list`, writes its instance rows into the frame's instance array and groups equal static
 /// items into batches.
-fn finishList(list: *DrawList, transparent: bool, with_prev: bool) void {
-    if (list.items.items.len == 0) return;
-    if (transparent) std.sort.pdq(Item, list.items.items, {}, itemBackToFront) else std.sort.pdq(Item, list.items.items, {}, itemLess);
+fn finishList(o: struct { list: *DrawList, transparent: bool, with_prev: bool }) void {
+    if (o.list.items.items.len == 0) return;
+    if (o.transparent) std.sort.pdq(Item, o.list.items.items, {}, itemBackToFront) else std.sort.pdq(Item, o.list.items.items, {}, itemLess);
     var i: u32 = 0;
-    const n: u32 = @intCast(list.items.items.len);
+    const n: u32 = @intCast(o.list.items.items.len);
     while (i < n) {
-        const it = &list.items.items[i];
+        const it = &o.list.items.items[i];
         var j = i + 1;
-        if (!it.skinned and !transparent and it.fade >= 1 and it.morph == no_morph) {
-            while (j < n and list.items.items[j].key == it.key and list.items.items[j].layers == it.layers) j += 1;
+        if (!it.skinned and !o.transparent and it.fade >= 1 and it.morph == no_morph) {
+            while (j < n and o.list.items.items[j].key == it.key and o.list.items.items[j].layers == it.layers) j += 1;
         }
         if (inst_rows.items.len + (j - i) > max_instances) {
             dropped_instances = true;
@@ -751,11 +751,11 @@ fn finishList(list: *DrawList, transparent: bool, with_prev: bool) void {
         }
         const first: u32 = @intCast(inst_rows.items.len);
         const first_prev: u32 = @intCast(prev_inst_rows.items.len);
-        for (list.items.items[i..j]) |x| {
+        for (o.list.items.items[i..j]) |x| {
             inst_rows.append(alloc, x.rows) catch @panic("oom");
-            if (with_prev) prev_inst_rows.append(alloc, prev_pool.items[x.prev]) catch @panic("oom");
+            if (o.with_prev) prev_inst_rows.append(alloc, prev_pool.items[x.prev]) catch @panic("oom");
         }
-        list.batches.append(alloc, .{ .item = i, .count = j - i, .first_inst = first, .first_prev = first_prev }) catch @panic("oom");
+        o.list.batches.append(alloc, .{ .item = i, .count = j - i, .first_inst = first, .first_prev = first_prev }) catch @panic("oom");
         i = j;
     }
 }
@@ -875,7 +875,7 @@ fn giLook(effect: u16, prim: *const assets.Prim) sdfgi.Look {
         };
     }
     const ed = gfx.effectDesc(effect);
-    const mb = materialBlock(ed, prim.*, false);
+    const mb = materialBlock(.{ .ed = ed, .prim = prim.*, .bare = false });
     var emissive_tex = prim.emissive_average;
     var base_tex = prim.base_average;
     for (ed.textures) |ts| if (ts.fixed.len > 0) {
@@ -1233,15 +1233,15 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
         for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) addEntity(&spot_lists[i], e, .shadow, null);
         _ = addPointCasters(e, &point_frusta);
     }
-    finishList(&camera_opaque, false, frame.taa_on);
-    finishList(&camera_transparent, true, frame.taa_on);
-    finishList(&context_opaque, false, false);
-    finishList(&context_transparent, true, false);
-    for (0..n_casc) |i| finishList(&sun_lists[i], false, false);
-    for (0..frame.n_spot_shadows) |i| finishList(&spot_lists[i], false, false);
+    finishList(.{ .list = &camera_opaque, .transparent = false, .with_prev = frame.taa_on });
+    finishList(.{ .list = &camera_transparent, .transparent = true, .with_prev = frame.taa_on });
+    finishList(.{ .list = &context_opaque, .transparent = false, .with_prev = false });
+    finishList(.{ .list = &context_transparent, .transparent = true, .with_prev = false });
+    for (0..n_casc) |i| finishList(.{ .list = &sun_lists[i], .transparent = false, .with_prev = false });
+    for (0..frame.n_spot_shadows) |i| finishList(.{ .list = &spot_lists[i], .transparent = false, .with_prev = false });
     stats.point_lights = frame.n_point_shadows;
     for (0..frame.n_point_shadows * shadow.faces_per_light) |i| {
-        finishList(&point_lists[i], false, false);
+        finishList(.{ .list = &point_lists[i], .transparent = false, .with_prev = false });
         if (point_lists[i].items.items.len > 0) stats.point_faces += 1;
     }
     if (dropped_instances) log.warn("render3d: more than {d} instances in a frame, the rest are not drawn\n", .{max_instances});
@@ -1965,17 +1965,17 @@ fn cullMode(c: fxm.Cull) sg.CullMode {
     };
 }
 
-fn meshLayout(skinned: bool, full: bool) sg.VertexLayoutState {
+fn meshLayout(o: struct { skinned: bool, full: bool }) sg.VertexLayoutState {
     var l = sg.VertexLayoutState{};
-    l.buffers[0].stride = if (skinned) skin_vertex_stride else @sizeOf(assets.Vertex);
+    l.buffers[0].stride = if (o.skinned) skin_vertex_stride else @sizeOf(assets.Vertex);
     l.buffers[1] = .{ .stride = 48, .step_func = .PER_INSTANCE };
     l.attrs[0] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "pos"), .buffer_index = 0 };
     var inst: usize = 1;
-    if (full) {
+    if (o.full) {
         l.attrs[1] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "normal"), .buffer_index = 0 };
         l.attrs[2] = .{ .format = .FLOAT4, .offset = @offsetOf(assets.Vertex, "tangent"), .buffer_index = 0 };
-        l.attrs[3] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = if (skinned) 2 else 0 };
-        if (skinned) l.buffers[2].stride = @sizeOf(assets.Vertex);
+        l.attrs[3] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = if (o.skinned) 2 else 0 };
+        if (o.skinned) l.buffers[2].stride = @sizeOf(assets.Vertex);
         inst = 4;
     }
     l.attrs[inst] = .{ .format = .FLOAT4, .offset = 0, .buffer_index = 1 };
@@ -2009,7 +2009,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
             if (shader_depth_static.id == 0) shader_depth_static = gfx.programShader("depth_static", shd_depth.depthStaticShaderDesc);
             if (key.fade and shader_depth_static_fade.id == 0) shader_depth_static_fade = gfx.programShader("depth_static_fade", shd_depth.depthStaticFadeShaderDesc);
             d.shader = if (key.fade) shader_depth_static_fade else shader_depth_static;
-            d.layout = meshLayout(key.skinned, false);
+            d.layout = meshLayout(.{ .skinned = key.skinned, .full = false });
             d.color_count = 0;
             d.colors[0].pixel_format = .NONE;
             d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
@@ -2040,7 +2040,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
         .ssr_gbuf => {
             if (shader_ssr_static.id == 0) shader_ssr_static = gfx.programShader("ssr_gbuf_static", shd_ssr.ssrGbufStaticShaderDesc);
             d.shader = shader_ssr_static;
-            d.layout = meshLayout(key.skinned, true);
+            d.layout = meshLayout(.{ .skinned = key.skinned, .full = true });
             d.color_count = 2;
             d.colors[0].pixel_format = .RGBA16F;
             d.colors[1].pixel_format = .RGBA16F;
@@ -2048,7 +2048,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
         },
         .pbr => {
             d.shader = pbrShader(key);
-            d.layout = meshLayout(key.skinned, true);
+            d.layout = meshLayout(.{ .skinned = key.skinned, .full = true });
             d.color_count = 1;
             d.colors[0].pixel_format = key.color;
             if (key.blend) d.colors[0].blend = .{
@@ -2273,17 +2273,17 @@ fn applyViewportTile(x: i32, y: i32, w: i32, h: i32) void {
     sg.applyScissorRect(x, y, w, h, gfx.originTopLeft());
 }
 
-fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: bool) void {
+fn drawDepthList(o: struct { list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: bool = true }) void {
     var cur_key: ?PipeKey = null;
     var vsf: shd_depth.SysVsFrame = undefined;
-    vsf.view_proj = vp.m;
-    for (list.batches.items) |b| {
-        const it = &list.items.items[b.item];
+    vsf.view_proj = o.vp.m;
+    for (o.list.batches.items) |b| {
+        const it = &o.list.items.items[b.item];
         const a = assets.get(it.asset);
         const mesh = &a.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         const fading = it.fade < 1;
-        const key = PipeKey{ .kind = .depth, .skinned = it.skinned, .cull = cull, .shadow = shadow_pass, .fade = fading };
+        const key = PipeKey{ .kind = .depth, .skinned = it.skinned, .cull = o.cull, .shadow = o.shadow_pass, .fade = fading };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             sg.applyPipeline(pipeFor(key));
             sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
@@ -2320,18 +2320,18 @@ fn fieldDefault(ed: *const fxm.EffectDesc, name: []const u8) [4]f32 {
 
 /// The parameters of the draw's effect times the factors of the primitive's material, or, for a draw
 /// without a material of its own (`bare`), times the primitive's bare look.
-fn materialBlock(ed: *const fxm.EffectDesc, prim: assets.Prim, bare: bool) shd_pbr.FsMaterial {
+fn materialBlock(o: struct { ed: *const fxm.EffectDesc, prim: assets.Prim, bare: bool }) shd_pbr.FsMaterial {
     var out = std.mem.zeroes(shd_pbr.FsMaterial);
-    const base_color = if (bare) prim.bare.base_color else prim.base_color;
-    const bc = fieldDefault(ed, "base_color");
+    const base_color = if (o.bare) o.prim.bare.base_color else o.prim.base_color;
+    const bc = fieldDefault(o.ed, "base_color");
     out.base_color = .{ base_color[0] * bc[0], base_color[1] * bc[1], base_color[2] * bc[2], base_color[3] * bc[3] };
-    const em = fieldDefault(ed, "emissive");
-    out.emissive = .{ prim.emissive[0] + em[0], prim.emissive[1] + em[1], prim.emissive[2] + em[2] };
-    out.emissive_strength = fieldDefault(ed, "emissive_strength")[0];
-    out.metallic = (if (bare) prim.bare.metallic else prim.metallic) * fieldDefault(ed, "metallic")[0];
-    out.roughness = (if (bare) prim.bare.roughness else prim.roughness) * fieldDefault(ed, "roughness")[0];
-    out.normal_scale = prim.normal_scale * fieldDefault(ed, "normal_scale")[0];
-    out.occlusion = fieldDefault(ed, "occlusion")[0];
+    const em = fieldDefault(o.ed, "emissive");
+    out.emissive = .{ o.prim.emissive[0] + em[0], o.prim.emissive[1] + em[1], o.prim.emissive[2] + em[2] };
+    out.emissive_strength = fieldDefault(o.ed, "emissive_strength")[0];
+    out.metallic = (if (o.bare) o.prim.bare.metallic else o.prim.metallic) * fieldDefault(o.ed, "metallic")[0];
+    out.roughness = (if (o.bare) o.prim.bare.roughness else o.prim.roughness) * fieldDefault(o.ed, "roughness")[0];
+    out.normal_scale = o.prim.normal_scale * fieldDefault(o.ed, "normal_scale")[0];
+    out.occlusion = fieldDefault(o.ed, "occlusion")[0];
     return out;
 }
 
@@ -2506,7 +2506,7 @@ fn runDepthPass(plan: *const pl.Plan, ss: pl.Scene3DStep, stage: @TypeOf(ss.stag
                 const r = shadow.atlasRect(@intCast(i), @intCast(size[0]));
                 applyViewportTile(@intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
                 const before = stats.draws;
-                drawDepthList(&sun_lists[i], s.vp[i], .none, true);
+                drawDepthList(.{ .list = &sun_lists[i], .vp = s.vp[i], .cull = .none });
                 stats.shadow_draws += stats.draws - before;
             };
         },
@@ -2515,7 +2515,7 @@ fn runDepthPass(plan: *const pl.Plan, ss: pl.Scene3DStep, stage: @TypeOf(ss.stag
                 const r = shadow.atlasRect(@intCast(i), @intCast(size[0]));
                 applyViewportTile(@intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
                 const before = stats.draws;
-                drawDepthList(&spot_lists[i], frame.spot_vp[i], .none, true);
+                drawDepthList(.{ .list = &spot_lists[i], .vp = frame.spot_vp[i], .cull = .none });
                 stats.shadow_draws += stats.draws - before;
             }
         },
@@ -2528,7 +2528,7 @@ fn runDepthPass(plan: *const pl.Plan, ss: pl.Scene3DStep, stage: @TypeOf(ss.stag
                 const r = shadow.pointRect(@intCast(s), @intCast(f), point_tile);
                 applyViewportTile(@intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
                 const before = stats.draws;
-                drawDepthList(list, frame.point_vp[s][f], .none, true);
+                drawDepthList(.{ .list = list, .vp = frame.point_vp[s][f], .cull = .none });
                 stats.point_draws += stats.draws - before;
             };
         },
@@ -2792,7 +2792,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         bind.samplers[shd_pbr.SMP_sys_fetch_smp] = gpu.smp_fetch;
         bind.samplers[shd_pbr.SMP_sys_shadow_smp] = gpu.smp_shadow;
         sg.applyBindings(bind);
-        const mb = materialBlock(ed, prim, it.effect == no_effect);
+        const mb = materialBlock(.{ .ed = ed, .prim = prim, .bare = it.effect == no_effect });
         sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
         draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, if (it.fade < 1) it.fade else 0 };
@@ -2818,19 +2818,19 @@ const blend_velocity_alpha: f32 = 0.5;
 
 const VelocityKind = enum { opaque_, masked, blended };
 
-fn drawVelocity(list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velocity.SysVsFrame, prev: bool, kind: VelocityKind) void {
+fn drawVelocity(o: struct { list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velocity.SysVsFrame, prev: bool, kind: VelocityKind }) void {
     var cur_key: ?PipeKey = null;
-    for (list.batches.items) |b| {
-        const it = &list.items.items[b.item];
+    for (o.list.batches.items) |b| {
+        const it = &o.list.items.items[b.item];
         const mesh = &assets.get(it.asset).meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         const this: VelocityKind = if (prim.blend) .blended else if (prim.alpha_cutoff >= 0) .masked else .opaque_;
-        if (this != kind) continue;
-        const cut = kind != .opaque_;
-        const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = if (prim.double_sided) .none else .back, .color = fmt, .fade = !cut and it.fade < 1, .cut = cut, .blend = kind == .blended };
+        if (this != o.kind) continue;
+        const cut = o.kind != .opaque_;
+        const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = if (prim.double_sided) .none else .back, .color = o.fmt, .fade = !cut and it.fade < 1, .cut = cut, .blend = o.kind == .blended };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             sg.applyPipeline(pipeFor(key));
-            sg.applyUniforms(shd_velocity.UB_sys_vs_frame, sg.asRange(vsf));
+            sg.applyUniforms(shd_velocity.UB_sys_vs_frame, sg.asRange(o.vsf));
             cur_key = key;
         }
         if (key.fade) {
@@ -2842,14 +2842,14 @@ fn drawVelocity(list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velo
         bindPrevVb(&bind, mesh.vb, it);
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
-        bind.vertex_buffers[3] = if (prev) gpu.prev_buf[view_set] else gpu.inst_buf[view_set];
-        bind.vertex_buffer_offsets[3] = @intCast((if (prev) b.first_prev else b.first_inst) * 48);
+        bind.vertex_buffers[3] = if (o.prev) gpu.prev_buf[view_set] else gpu.inst_buf[view_set];
+        bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
         bind.index_buffer = mesh.ib;
         if (cut) {
-            const effect: u16 = if (it.effect != no_effect) it.effect else if (kind == .blended) transparent_material else opaque_material;
+            const effect: u16 = if (it.effect != no_effect) it.effect else if (o.kind == .blended) transparent_material else opaque_material;
             if (effect == pl.none_effect) continue;
-            const alpha = materialBlock(gfx.effectDesc(effect), prim, it.effect == no_effect).base_color[3];
-            const fc = shd_velocity.SysFsCut{ .cut = .{ if (kind == .blended) blend_velocity_alpha else prim.alpha_cutoff, if (it.fade < 1) it.fade else 1, alpha, 0 } };
+            const alpha = materialBlock(.{ .ed = gfx.effectDesc(effect), .prim = prim, .bare = it.effect == no_effect }).base_color[3];
+            const fc = shd_velocity.SysFsCut{ .cut = .{ if (o.kind == .blended) blend_velocity_alpha else prim.alpha_cutoff, if (it.fade < 1) it.fade else 1, alpha, 0 } };
             sg.applyUniforms(shd_velocity.UB_sys_fs_cut, sg.asRange(&fc));
             bind.views[shd_velocity.VIEW_base_tex] = prim.views[0];
             bind.samplers[shd_velocity.SMP_smp] = gpu.smp_material;
@@ -2884,11 +2884,11 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     vsf.view_proj = frame.vp.m;
     vsf.cur_vp = if (frame.taa_on) taa.vp.m else frame.vp.m;
     vsf.prev_vp = if (frame.taa_on) taa.prev_vp.m else frame.vp.m;
-    drawVelocity(&camera_opaque, fmt, &vsf, frame.taa_on, .opaque_);
-    drawVelocity(&camera_opaque, fmt, &vsf, frame.taa_on, .masked);
+    drawVelocity(.{ .list = &camera_opaque, .fmt = fmt, .vsf = &vsf, .prev = frame.taa_on, .kind = .opaque_ });
+    drawVelocity(.{ .list = &camera_opaque, .fmt = fmt, .vsf = &vsf, .prev = frame.taa_on, .kind = .masked });
     if (frame.taa_on) {
-        drawVelocity(&context_opaque, fmt, &vsf, false, .opaque_);
-        drawVelocity(&context_opaque, fmt, &vsf, false, .masked);
+        drawVelocity(.{ .list = &context_opaque, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .opaque_ });
+        drawVelocity(.{ .list = &context_opaque, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .masked });
     }
 
     sg.applyPipeline(pipeFor(.{ .kind = .velocity_sky, .cull = .none, .color = fmt }));
@@ -2907,8 +2907,8 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     sg.applyBindings(tri);
     sg.draw(0, 3, 1);
     if (frame.taa_on) {
-        drawVelocity(&camera_transparent, fmt, &vsf, true, .blended);
-        drawVelocity(&context_transparent, fmt, &vsf, false, .blended);
+        drawVelocity(.{ .list = &camera_transparent, .fmt = fmt, .vsf = &vsf, .prev = true, .kind = .blended });
+        drawVelocity(.{ .list = &context_transparent, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .blended });
     }
     particles.drawVelocity(particleView(vsf.cur_vp, vsf.prev_vp), fmt);
     sg.endPass();
@@ -2980,7 +2980,7 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         bind.samplers[shd_ssr.SMP_g_lut_smp] = ibl.lutSampler();
         bind.samplers[shd_ssr.SMP_g_vf_smp] = volfog.lookupSampler();
         sg.applyBindings(bind);
-        const mb = materialBlock(ed, prim, it.effect == no_effect);
+        const mb = materialBlock(.{ .ed = ed, .prim = prim, .bare = it.effect == no_effect });
         comptime std.debug.assert(@sizeOf(@TypeOf(mb)) == @sizeOf(shd_ssr.FsMaterial));
         sg.applyUniforms(shd_ssr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_ssr.SsrGDraw);

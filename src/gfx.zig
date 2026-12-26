@@ -1153,12 +1153,12 @@ fn blendState(b: fxm.BlendMode) sg.BlendState {
     };
 }
 
-fn spriteLayout(with_all: bool) sg.VertexLayoutState {
+fn spriteLayout(o: struct { with_all: bool }) sg.VertexLayoutState {
     var l = sg.VertexLayoutState{};
     l.buffers[0].stride = @sizeOf(Vertex);
     l.attrs[0] = .{ .format = .FLOAT2, .offset = @offsetOf(Vertex, "x") };
     l.attrs[1] = .{ .format = .FLOAT2, .offset = @offsetOf(Vertex, "u") };
-    if (with_all) {
+    if (o.with_all) {
         l.attrs[2] = .{ .format = .FLOAT4, .offset = @offsetOf(Vertex, "r") };
         l.attrs[3] = .{ .format = .FLOAT4, .offset = @offsetOf(Vertex, "mode") };
     }
@@ -1376,9 +1376,9 @@ pub const QualityError = rg.quality.Error || error{NoGraph};
 /// Turns the pass called `name` of the running graph on or off, as the Render Graph panel's switch does.
 /// False when there is no such pass or it cannot be switched off (a present pass without a bypass). A depth
 /// prepass or the velocity stage that an enabled pass reads keeps running while it is switched off.
-pub fn setPassEnabled(name: []const u8, on: bool) bool {
+pub fn setPassEnabled(o: struct { name: []const u8, on: bool }) bool {
     const h = graphHost() orelse return false;
-    for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return h.setEnabled(i, on);
+    for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, o.name)) return h.setEnabled(.{ .pass = i, .on = o.on });
     return false;
 }
 
@@ -1441,9 +1441,9 @@ pub fn setUpscalerSharpness(value: f32) bool {
 /// Switches the stage of a 3D effect in the running graph. The scene's
 /// `Environment` and the cameras hold its parameters. `error.Unavailable` (the reason in `stageAvailability`)
 /// when the graph lacks the stage; `addToGraph` puts it in.
-pub fn setStage(s: Stage, on: bool) QualityError!void {
+pub fn setStage(o: struct { s: Stage, on: bool }) QualityError!void {
     const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setStage(h, s, on);
+    return rg.quality.setStage(h, .{ .s = o.s, .on = o.on });
 }
 
 pub fn stageEnabled(s: Stage) bool {
@@ -1481,11 +1481,11 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
     var d: sg.PipelineDesc = .{};
     switch (key.kind) {
         .sprite => {
-            d = .{ .shader = sh_sprite, .layout = spriteLayout(true), .color_count = 1 };
+            d = .{ .shader = sh_sprite, .layout = spriteLayout(.{ .with_all = true }), .color_count = 1 };
             d.colors[0] = .{ .blend = blendState(key.blend) };
         },
         .sprite_mrt => {
-            d = .{ .shader = sh_sprite_mrt, .layout = spriteLayout(true), .color_count = 2 };
+            d = .{ .shader = sh_sprite_mrt, .layout = spriteLayout(.{ .with_all = true }), .color_count = 2 };
             d.colors[0] = .{ .blend = blendState(key.blend) };
             d.colors[1] = .{ .blend = blendState(key.blend) };
         },
@@ -1506,7 +1506,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
         .effect => {
             const ed = &registry.items[key.effect];
             d = .{ .shader = effectShader(key.effect), .color_count = 1 };
-            if (ed.kind == .inline_quad) d.layout = spriteLayout(false);
+            if (ed.kind == .inline_quad) d.layout = spriteLayout(.{ .with_all = false });
             d.colors[0] = .{ .blend = blendState(key.blend) };
         },
     }
@@ -2381,14 +2381,14 @@ pub fn readImageFile(path: [:0]const u8) ?Rgba {
     return .{ .w = @intCast(w), .h = @intCast(h), .px = out };
 }
 
-fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
+fn writePng(o: struct { path: []const u8, px: []u8, w: i32, h: i32, flip: bool }) void {
     var i: usize = 3;
-    while (i < px.len) : (i += 4) px[i] = 255;
+    while (i < o.px.len) : (i += 4) o.px[i] = 255;
     var pb: [600]u8 = undefined;
-    const z = std.mem.printSentinel(&pb, "{s}", .{path}, 0) catch return;
-    fileio.makeParentDirs(path);
-    c.stbi_flip_vertically_on_write(@intFromBool(flip));
-    if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) log.err("gfx: cannot write {s}\n", .{path});
+    const z = std.mem.printSentinel(&pb, "{s}", .{o.path}, 0) catch return;
+    fileio.makeParentDirs(o.path);
+    c.stbi_flip_vertically_on_write(@intFromBool(o.flip));
+    if (c.stbi_write_png(z.ptr, o.w, o.h, 4, o.px.ptr, o.w * 4) == 0) log.err("gfx: cannot write {s}\n", .{o.path});
 }
 
 // OpenGL exists on Linux only (-Dbackend=gl); glReadPixels is only linked in those builds. A Vulkan
@@ -2411,7 +2411,7 @@ fn captureGlSized(path: []const u8, w: i32, h: i32) void {
     const px = alloc.alloc(u8, n) catch return;
     defer alloc.free(px);
     glReadPixels(0, 0, w, h, 0x1908, 0x1401, px.ptr); // GL_RGBA, GL_UNSIGNED_BYTE
-    writePng(path, px, w, h, true);
+    writePng(.{ .path = path, .px = px, .w = w, .h = h, .flip = true });
 }
 
 /// The swapchain of the frame being drawn. sokol_app acquires the next image on every `sglue.swapchain()`
@@ -2454,7 +2454,7 @@ fn readbackVulkan(path: []const u8) void {
         log.err("gfx: screenshot readback failed\n", .{});
         return;
     }
-    writePng(path, px, w, h, false);
+    writePng(.{ .path = path, .px = px, .w = w, .h = h, .flip = false });
 }
 
 /// Frees the Vulkan timer objects. Call before `sg.shutdown`, which destroys the device.
@@ -2477,7 +2477,7 @@ fn readbackMetal(path: []const u8, bgra: bool) void {
         var i: usize = 0;
         while (i + 3 < px.len) : (i += 4) std.mem.swap(u8, &px[i], &px[i + 2]);
     }
-    writePng(path, px, rt_shot.w, rt_shot.h, false);
+    writePng(.{ .path = path, .px = px, .w = rt_shot.w, .h = rt_shot.h, .flip = false });
 }
 
 // ----------------------------------------------------------------------------- frame
@@ -2656,6 +2656,7 @@ const OutGeo = struct {
     shadow_view: u8 = 0,
 
     fn setViewport(g: *const OutGeo) void {
+        // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
         if (!g.full) sg.applyViewport(g.px[0], g.px[1], g.px[2], g.px[3], true);
     }
 };
@@ -2732,9 +2733,9 @@ fn viewRectOf(cv: *const Canvas, g: *const OutGeo, world: bool) ViewRect {
 /// The views that draw each canvas this frame (a slot of `OutGeo`), with the rectangle each sees.
 var canvas_views: [max_canvases][max_slots]?ViewRect = undefined;
 
-fn needView(cid: u16, g: *const OutGeo, world: bool) void {
-    const r = viewRectOf(&canvases[cid], g, world);
-    const cur = &canvas_views[cid][g.slot];
+fn needView(o: struct { cid: u16, g: *const OutGeo, world: bool }) void {
+    const r = viewRectOf(&canvases[o.cid], o.g, o.world);
+    const cur = &canvas_views[o.cid][o.g.slot];
     // One canvas drawn in both spaces by one view is not culled there.
     cur.* = if (cur.*) |old| (if (old.eql(r)) r else ViewRect.all) else r;
 }
@@ -2750,8 +2751,8 @@ fn packCanvases(plan: *const pl.Plan, runs: []const Run) void {
             if (editor_mode and st.output != 0) continue;
             const g = &geos[ri][st.output];
             switch (st.data) {
-                .canvas => |cs| if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) needView(cs.canvas, g, cs.space == .world),
-                .present => |ps| if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| needView(cid, g, false),
+                .canvas => |cs| if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) needView(.{ .cid = cs.canvas, .g = g, .world = cs.space == .world }),
+                .present => |ps| if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| needView(.{ .cid = cid, .g = g, .world = false }),
                 else => {},
             }
         }
@@ -3228,7 +3229,7 @@ fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const R
         sg.beginPass(.{ .action = pa, .attachments = att });
         (o.g).setViewport();
         drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
-        drawDebug(o.g, false, o.g.px[2], o.g.px[3]);
+        drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
         if (o.r.overlays) for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
         sg.endPass();
         if (fixed_size != null and o.ps.last and !offscreen) {
@@ -3236,9 +3237,10 @@ fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const R
             var wa = sg.PassAction{};
             wa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
             sg.beginPass(.{ .action = wa, .swapchain = frameSwapchain() });
+            // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
             sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
             drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
-            drawDebug(o.g, true, sapp.width(), sapp.height());
+            drawDebug(.{ .g = o.g, .window = true, .w = sapp.width(), .h = sapp.height() });
             for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
             sg.endPass();
         }
@@ -3252,7 +3254,7 @@ fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const R
         sg.beginPass(.{ .action = pa, .attachments = att });
         (o.g).setViewport();
         drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
-        drawDebug(o.g, false, o.g.px[2], o.g.px[3]);
+        drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
         for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
         sg.endPass();
     }
@@ -3261,10 +3263,11 @@ fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const R
     sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
     (o.g).setViewport();
     drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
-    drawDebug(o.g, true, o.g.px[2], o.g.px[3]);
+    drawDebug(.{ .g = o.g, .window = true, .w = o.g.px[2], .h = o.g.px[3] });
     for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
     _ = o.plan;
     if (o.ps.last) {
+        // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
         if (!o.g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
         if (o.shot != null and !is_metal and !is_vk) {
             if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(o.shot.?) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
@@ -3284,7 +3287,7 @@ fn prepareDebug(r: Run, g: *const OutGeo, output: u8) void {
     debug_vp = null;
     debug_depth = null;
     if (comptime !profile.has3d) return;
-    if (output != 0 or debug_frame.of(.d3, debug_scene_view).len == 0) return;
+    if (output != 0 or debug_frame.of(.{ .dim = .d3, .scene_view = debug_scene_view }).len == 0) return;
     const depth = debug_frame.depth[@intFromBool(debug_scene_view)];
     const att: ?sg.View = if (depth) debug_pass.depthTarget(r.set, g.px[2], g.px[3]) else null;
     const vp = render3d_render.debugView(att, g.px[2], g.px[3]) orelse return;
@@ -3292,19 +3295,19 @@ fn prepareDebug(r: Run, g: *const OutGeo, output: u8) void {
     if (depth) debug_depth = r.set;
 }
 
-fn drawDebug(g: *const OutGeo, window: bool, w: i32, h: i32) void {
+fn drawDebug(o: struct { g: *const OutGeo, window: bool, w: i32, h: i32 }) void {
     if (comptime !debug.compiled) return;
     if (debug_frame.lines.len == 0) return;
-    const fw: f32 = @floatFromInt(w);
-    const fh: f32 = @floatFromInt(h);
-    const line_px = @max(1, debug.line_width * fh / g.vh);
+    const fw: f32 = @floatFromInt(o.w);
+    const fh: f32 = @floatFromInt(o.h);
+    const line_px = @max(1, debug.line_width * fh / o.g.vh);
     if (debug_vp) |vp| {
-        const n: u32 = @intCast(debug_frame.of(.d3, debug_scene_view).len);
-        debug_pass.draw(debug_frame.first[0], n, .{ .mvp = vp, .width = fw, .height = fh, .line_px = line_px, .depth_set = debug_depth, .window = window });
+        const n: u32 = @intCast(debug_frame.of(.{ .dim = .d3, .scene_view = debug_scene_view }).len);
+        debug_pass.draw(debug_frame.first[0], n, .{ .mvp = vp, .width = fw, .height = fh, .line_px = line_px, .depth_set = debug_depth, .window = o.window });
     }
-    const n2: u32 = @intCast(debug_frame.of(.d2, debug_scene_view).len);
-    const x = g.xf_world;
-    debug_pass.draw(debug_frame.first[1], n2, .{ .mvp = .{ x[0], 0, 0, 0, 0, x[1], 0, 0, 0, 0, 1, 0, x[2], x[3], 0, 1 }, .width = fw, .height = fh, .line_px = line_px, .window = window });
+    const n2: u32 = @intCast(debug_frame.of(.{ .dim = .d2, .scene_view = debug_scene_view }).len);
+    const x = o.g.xf_world;
+    debug_pass.draw(debug_frame.first[1], n2, .{ .mvp = .{ x[0], 0, 0, 0, 0, x[1], 0, 0, 0, 0, 1, 0, x[2], x[3], 0, 1 }, .width = fw, .height = fh, .line_px = line_px, .window = o.window });
 }
 
 // ----------------------------------------------------------------------------- target viewer

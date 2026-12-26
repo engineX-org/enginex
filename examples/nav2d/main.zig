@@ -203,7 +203,7 @@ pub const Game = struct {
                     n += 1;
                 }
                 const col = agent_colors[l.index % agent_colors.len];
-                d.polyline2d(pts[0..n], false, .{ .color = col });
+                d.polyline2d(.{ .pts = pts[0..n], .closed = false, .s = .{ .color = col } });
                 for (pts[1..n]) |c| d.cross2d(c, 3, .{ .color = col });
             }
         }

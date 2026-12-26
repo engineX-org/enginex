@@ -330,7 +330,7 @@ fn runContextScript3(e: *Editor, dir: []const u8, file: []const u8) void {
     switch (e.frame_no - script_start) {
         5 => c.igSetWindowFocusStr("Scene"),
         10 => {
-            e.doc.setContextOn(false);
+            e.doc.setContextOn(.{ .on = false });
             tabs.open(e, file);
         },
         // Far enough back to see what lies around the file.
@@ -340,11 +340,11 @@ fn runContextScript3(e: *Editor, dir: []const u8, file: []const u8) void {
             e.cam3.eye = e.cam3.pivot().sub(e.cam3.forward().scale(e.cam3.dist));
         },
         70 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_context_off.png", .{dir}) catch return),
-        75 => e.doc.setContextOn(true),
+        75 => e.doc.setContextOn(.{ .on = true }),
         125 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_context_on.png", .{dir}) catch return),
         130 => c.igSetWindowFocusStr("Game"),
         165 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_on.png", .{dir}) catch return),
-        170 => e.doc.setContextOn(false),
+        170 => e.doc.setContextOn(.{ .on = false }),
         205 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_off.png", .{dir}) catch return),
         230 => app.requestQuit(0),
         else => {},
@@ -404,15 +404,21 @@ fn mainMenu(e: *Editor) void {
     defer c.igEndMainMenuBar();
     const d = &e.doc;
     if (c.igBeginMenu("File")) {
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("New scene", null, false, d.editable())) {
             tabs.requestNew(e);
         }
         c.igSeparator();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Save", "Ctrl+S", false, d.editable())) saveScene(e);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Save as...", null, false, d.editable() and !d.isPrefabTab())) e.askPath(.save_as, 0);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Save selection as scene...", null, false, d.editable() and d.selected != null)) e.askPath(.save_selection, d.selected.?);
         c.igSeparator();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Rescan assets", null, false, true)) panels.scanAssets(e);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Reload files from disk", null, false, d.editable())) e.report("reload files", d.reloadFiles());
         c.igEndMenu();
     }
@@ -421,22 +427,31 @@ fn mainMenu(e: *Editor) void {
         var rb: [96]u8 = undefined;
         const ul = ig.labelf(&ub, "Undo {s}", .{d.undoLabel() orelse ""});
         const rl = ig.labelf(&rb, "Redo {s}", .{d.redoLabel() orelse ""});
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx(ul.ptr, "Ctrl+Z", false, d.canUndo())) e.report("undo", d.undo());
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx(rl.ptr, "Ctrl+Shift+Z", false, d.canRedo())) e.report("redo", d.redo());
         c.igSeparator();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, d.editable() and d.selected != null)) {
             if (d.duplicateEntity(d.selected.?)) |n| e.scroll_hierarchy_to = n else |err| e.report("duplicate", err);
         }
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Delete", "Del", false, d.editable() and d.selected != null)) e.report("delete", d.deleteEntity(d.selected.?));
         navigation.menuItem(e);
         c.igEndMenu();
     }
     if (c.igBeginMenu("View")) {
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         _ = c.igMenuItemBoolPtr("Grid", null, &e.show_grid, true);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         _ = c.igMenuItemBoolPtr("Outlines", null, &e.show_outlines, true);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (debug.compiled and navigation.present(e)) _ = c.igMenuItemBoolPtr("Navigation mesh", null, &e.show_nav, true);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Frame selection", "F", false, d.selected != null)) viewport.frameSelected(e);
         c.igSeparator();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Reset layout", null, false, true)) e.reset_layout = true;
         c.igEndMenu();
     }
@@ -492,7 +507,7 @@ fn toolbar(e: *Editor) void {
             if (c.igButton("  Stop  ")) d.stop();
             c.igSameLine();
             const toggle_label = if (d.mode == .paused) " Resume " else " Pause ";
-            if (c.igButton(toggle_label)) d.setPaused(d.mode == .playing);
+            if (c.igButton(toggle_label)) d.setPaused(.{ .paused = d.mode == .playing });
         },
     }
     c.igSameLine();
@@ -566,9 +581,10 @@ fn contextControls(e: *Editor) void {
     const cands = d.contextCandidates(d.active_tab);
     const none = cands.len == 0;
     c.igSameLine();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (none) c.igBeginDisabled(true);
     var on = d.context_on;
-    if (c.igCheckbox("Context", &on)) d.setContextOn(on);
+    if (c.igCheckbox("Context", &on)) d.setContextOn(.{ .on = on });
     if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
         var tb: [240]u8 = undefined;
         const tip = if (d.tabContext()) |p|

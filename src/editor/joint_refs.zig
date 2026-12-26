@@ -46,8 +46,8 @@ pub const Batch = struct {
     graphs: std.ArrayList(struct { live: *graph.Graph, saved: graph.Graph }) = .empty,
     done: bool = false,
 
-    pub fn init(doc: *Doc, dry: bool) Batch {
-        return .{ .doc = doc, .arena = .init(doc.gpa), .dry = dry };
+    pub fn init(o: struct { doc: *Doc, dry: bool }) Batch {
+        return .{ .doc = o.doc, .arena = .init(o.doc.gpa), .dry = o.dry };
     }
 
     /// Frees the batch. The graphs it changed go back to what they were unless `commit` succeeded.

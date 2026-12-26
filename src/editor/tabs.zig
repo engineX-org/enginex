@@ -43,14 +43,14 @@ fn afterChange(ed: *Editor, from: usize) void {
         if (!ed.cam3_placed and ed.doc.selected != null) {
             ed.cam3_placed = true;
             ed.cam3 = @import("cam3.zig").firstView(null);
-            viewport.focusEntity(ed, ed.doc.selected.?, true);
+            viewport.focusEntity(.{ .ed = ed, .sid = ed.doc.selected.?, .fit = true });
             ed.cam3_move.finish(&ed.cam3);
         }
         return;
     }
     // First time here: a prefab tab shows its one instance, framed; a scene tab starts on what it holds.
     if (ed.doc.selected) |s| {
-        viewport.focusEntity(ed, s, true);
+        viewport.focusEntity(.{ .ed = ed, .sid = s, .fit = true });
         focus.finish(&ed.cam, &ed.cam_move);
     } else ed.cam_placed = false;
 }

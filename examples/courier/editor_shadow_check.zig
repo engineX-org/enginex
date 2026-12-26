@@ -58,20 +58,20 @@ pub const Check = struct {
             20 => {
                 s.hideGraphPanel();
                 s.splitViews();
-                s.freezePreview(true);
-                s.showSceneOverlays(false);
+                s.freezePreview(.{ .frozen = true });
+                s.showSceneOverlays(.{ .on = false });
                 s.doc().select(null);
             },
             60 => self.both = take(s, both_png),
-            65 => s.hideView(.game, true),
+            65 => s.hideView(.{ .view = .game, .hidden = true }),
             90 => self.scene_alone = take(s, scene_png),
             95 => {
-                s.hideView(.game, false);
-                s.hideView(.scene, true);
+                s.hideView(.{ .view = .game, .hidden = false });
+                s.hideView(.{ .view = .scene, .hidden = true });
             },
             120 => self.game_alone = take(s, game_png),
             125 => {
-                s.hideView(.scene, false);
+                s.hideView(.{ .view = .scene, .hidden = false });
                 self.shadowsOff(s);
             },
             150 => self.unshadowed = take(s, unshadowed_png),
@@ -113,7 +113,7 @@ pub const Check = struct {
         const file = e.fileio.readFile(path) orelse return self.fail("cannot read {s}", .{path});
         defer e.fileio.alloc.free(file);
         const pos = d.getField(e.math.Vec2, moved_lamp_id, "Transform2D", "pos") catch return self.fail("entity {d} has no Transform2D", .{moved_lamp_id});
-        d.setPos(moved_lamp_id, .{ .x = pos.x + 48, .y = pos.y }, false) catch return self.fail("cannot move entity {d}", .{moved_lamp_id});
+        d.setPos(.{ .sid = moved_lamp_id, .pos = .{ .x = pos.x + 48, .y = pos.y } }) catch return self.fail("cannot move entity {d}", .{moved_lamp_id});
         d.closeEdit() catch return self.fail("cannot end the move", .{});
         const edited = d.sceneBytes() catch return self.fail("no scene text after the move", .{});
         defer e.fileio.alloc.free(edited);

@@ -59,7 +59,7 @@ pub const Check = struct {
             20 => {
                 s.hideGraphPanel();
                 s.focusWindow("Scene");
-                s.showSceneOverlays(false);
+                s.showSceneOverlays(.{ .on = false });
                 s.centerOn(middle_id, 0.7);
                 self.sceneIsCanonical(s);
             },
@@ -76,7 +76,7 @@ pub const Check = struct {
                 self.expectInspectorNote(s, up_to_date);
                 self.shot(s, "editor_nav2d_baked.png");
             },
-            90 => s.report("move", s.doc().setPos(wall_id, .{ .x = 460, .y = 90 }, false)),
+            90 => s.report("move", s.doc().setPos(.{ .sid = wall_id, .pos = .{ .x = 460, .y = 90 } })),
             110 => {
                 const w = s.doc().world();
                 if (nav2d.loadedStamp(w) == nav2d.sourceHash(w)) self.fail("the mesh counts as up to date after a wall moved", .{});
@@ -107,7 +107,7 @@ pub const Check = struct {
                 s.doc().select(null);
             },
             195 => self.shot(s, "editor_nav2d_scene_off.png"),
-            200 => s.showNavigation(true),
+            200 => s.showNavigation(.{ .on = true }),
             220 => {
                 self.scene_rect = s.sceneViewRect();
                 self.shot(s, "editor_nav2d_scene_mesh.png");
@@ -130,13 +130,13 @@ pub const Check = struct {
                 self.shot(s, "editor_nav2d_game.png");
             },
             300 => {
-                s.showNavigation(false);
+                s.showNavigation(.{ .on = false });
                 s.doc().select(null);
             },
             320 => self.shot(s, "editor_nav2d_game_off.png"),
             325 => {
                 s.focusWindow("Scene");
-                s.showNavigation(true);
+                s.showNavigation(.{ .on = true });
                 s.select(agent_id);
                 s.report("play", s.doc().play());
                 self.play_frame = frame;

@@ -270,7 +270,7 @@ fn placeCamera(world: *ecs.World, z: f32) void {
 
 /// Sets the cube and the pillar for a run, and the temporal pass.
 fn configure(world: *ecs.World, run: Run) void {
-    common.setPass("taa", run.taa);
+    common.setPass(.{ .name = "taa", .on = run.taa });
     const cube = world.get(render3d.Mesh3D, common.byName(world, "draw prop") orelse return) orelse return;
     const pillar = world.get(render3d.Mesh3D, common.byName(world, "shadow prop") orelse return) orelse return;
     inline for (.{ cube, pillar }) |mr| {

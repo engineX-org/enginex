@@ -102,8 +102,8 @@ pub const Check = struct {
         if (self.ref) {
             switch (k) {
                 0 => {
-                    setAmbientOcclusion(false);
-                    setSsr(world, true);
+                    setAmbientOcclusion(.{ .on = false });
+                    setSsr(.{ .world = world, .on = true });
                 },
                 8 => gfx.requestScreenshot(ref_png),
                 16 => return 0,
@@ -113,36 +113,36 @@ pub const Check = struct {
         }
         switch (k) {
             0 => {
-                setAmbientOcclusion(false);
-                setSsr(world, false);
+                setAmbientOcclusion(.{ .on = false });
+                setSsr(.{ .world = world, .on = false });
                 self.vp = render3d.render.frame.vp_still;
                 const a = self.vp.transform4(cube_at);
                 const b = self.vp.transform4(cube_at.add(Vec3.v(1, 0, 0)));
                 self.edge_x = cube_at.x + (edge_ndc - a.x / a.w) / (b.x / b.w - a.x / a.w);
             },
             8 => gfx.requestScreenshot(off_png),
-            9 => setSsr(world, true),
+            9 => setSsr(.{ .world = world, .on = true }),
             17 => gfx.requestScreenshot(on_png),
-            18 => setPass("ssr", false),
+            18 => setPass(.{ .name = "ssr", .on = false }),
             26 => gfx.requestScreenshot(stage_off_png),
             27 => {
-                setPass("ssr", true);
+                setPass(.{ .name = "ssr", .on = true });
                 place(world, "cube", cube_far);
             },
             35 => gfx.requestScreenshot(nocube_on_png),
-            36 => setSsr(world, false),
+            36 => setSsr(.{ .world = world, .on = false }),
             44 => gfx.requestScreenshot(nocube_off_png),
             45 => {
-                setSsr(world, true);
+                setSsr(.{ .world = world, .on = true });
                 place(world, "cube", cube_at);
                 place(world, "mirror", Vec3.v(0, -300.1, 0));
                 place(world, "mirror rough", Vec3.v(0, -0.1, 0));
             },
             53 => gfx.requestScreenshot(rough_on_png),
-            54 => setSsr(world, false),
+            54 => setSsr(.{ .world = world, .on = false }),
             62 => gfx.requestScreenshot(rough_off_png),
             63 => {
-                setSsr(world, true);
+                setSsr(.{ .world = world, .on = true });
                 place(world, "mirror", Vec3.v(0, -0.1, 0));
                 place(world, "mirror rough", Vec3.v(0, -200.1, 0));
                 setSky(world, glow);
@@ -150,31 +150,31 @@ pub const Check = struct {
                 place(world, "cube white", cube_at);
             },
             71 => gfx.requestScreenshot(same_on_png),
-            72 => setSsr(world, false),
+            72 => setSsr(.{ .world = world, .on = false }),
             80 => gfx.requestScreenshot(same_off_png),
             81 => {
-                setSsr(world, true);
+                setSsr(.{ .world = world, .on = true });
                 setSky(world, null);
                 place(world, "cube white", Vec3.v(0, -100, -3));
                 place(world, "cube", Vec3.v(self.edge_x, cube_at.y, cube_at.z));
             },
             89 => gfx.requestScreenshot(edge_on_png),
-            90 => setSsr(world, false),
+            90 => setSsr(.{ .world = world, .on = false }),
             98 => gfx.requestScreenshot(edge_off_png),
             99 => {
-                setSsr(world, true);
+                setSsr(.{ .world = world, .on = true });
                 place(world, "cube", cube_at);
             },
-            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(Check.framePng(false, true, k - t_noise)),
+            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.{ .taa = false, .on = true, .i = k - t_noise })),
             108 => {
                 place(world, "cube", cube_far);
                 place(world, "tall", tall_at);
             },
             114 => gfx.requestScreenshot(jag_png),
-            115 => setHalf(world, true),
+            115 => setHalf(.{ .world = world, .on = true }),
             121 => gfx.requestScreenshot(jag_half_png),
             122 => {
-                setHalf(world, false);
+                setHalf(.{ .world = world, .on = false });
                 place(world, "tall", Vec3.v(0, -100, -3));
                 place(world, "cube", cube_at);
             },
@@ -189,16 +189,16 @@ pub const Check = struct {
                 gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
                 gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
             },
-            t_taa_on...t_taa_on + frames_n - 1 => gfx.requestScreenshot(Check.framePng(true, true, k - t_taa_on)),
-            t_taa_on + frames_n => setSsr(world, false),
-            t_taa_off...t_taa_off + frames_n - 1 => gfx.requestScreenshot(Check.framePng(true, false, k - t_taa_off)),
-            t_taa_off + frames_n => setSsr(world, true),
+            t_taa_on...t_taa_on + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.{ .taa = true, .on = true, .i = k - t_taa_on })),
+            t_taa_on + frames_n => setSsr(.{ .world = world, .on = false }),
+            t_taa_off...t_taa_off + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.{ .taa = true, .on = false, .i = k - t_taa_off })),
+            t_taa_off + frames_n => setSsr(.{ .world = world, .on = true }),
             t_ghost - 2 => gfx.requestScreenshot(taa_before_png),
             t_ghost - 1 => place(world, "cube", cube_far),
             t_ghost + 60 => gfx.requestScreenshot(taa_nocube_png),
             t_ghost + 61 => {
                 place(world, "cube", cube_at);
-                common.setFirstPerson(world, true);
+                common.setFirstPerson(.{ .world = world, .on = true });
             },
             t_ghost + 62 => gfx.requestScreenshot(taa_cut_png),
             t_ghost + 122 => gfx.requestScreenshot(taa_cut_settled_png),
@@ -310,9 +310,9 @@ pub const Check = struct {
         if (spot_on > 1.03 * spot_off or spot_on < 0.97 * spot_off) self.fail("the floor in the cube's image is {d:.2} bright with reflections and {d:.2} without, wanted between 0.97x and 1.03x: the white cube has the colour of the sky it stands against, and a reflection that adds to the environment's would be brighter", .{ spot_on, spot_off });
 
         // Still camera, without and with TAA.
-        const noise_msaa = still(false, true) orelse return self.unreadable();
-        const noise_taa_on = still(true, true) orelse return self.unreadable();
-        const noise_taa_off = still(true, false) orelse return self.unreadable();
+        const noise_msaa = still(.{ .taa = false, .on = true }) orelse return self.unreadable();
+        const noise_taa_on = still(.{ .taa = true, .on = true }) orelse return self.unreadable();
+        const noise_taa_off = still(.{ .taa = true, .on = false }) orelse return self.unreadable();
         log.debug("checks3d: ssr check: still camera: change from frame to frame {d:.4} levels without TAA; with TAA {d:.4} with the reflections, {d:.4} without\n", .{ noise_msaa, noise_taa_on, noise_taa_off });
         if (noise_msaa > 0.01) self.fail("a still picture without TAA changes by {d:.4} levels from one frame to the next", .{noise_msaa});
         if (noise_taa_on > noise_taa_off + 0.25) self.fail("with TAA the reflections add {d:.4} levels of frame to frame change over the {d:.4} without them, wanted at most 0.25", .{ noise_taa_on - noise_taa_off, noise_taa_off });
@@ -343,20 +343,20 @@ pub const Check = struct {
         return 1;
     }
 
-    fn framePng(taa: bool, on: bool, i: usize) [:0]const u8 {
+    fn framePng(o: struct { taa: bool, on: bool, i: usize }) [:0]const u8 {
         const names = comptime common.shotGrid(frames_n, dir ++ "ssr_f_{s}_{s}_{d}.png", .{ .{ "msaa", "off" }, .{ "msaa", "on" }, .{ "taa", "off" }, .{ "taa", "on" } });
-        return names[@as(usize, @intFromBool(taa)) * 2 + @intFromBool(on)][i];
+        return names[@as(usize, @intFromBool(o.taa)) * 2 + @intFromBool(o.on)][o.i];
     }
 };
 
 /// The mean change from frame to frame over the series, in levels.
-fn still(taa: bool, on: bool) ?f32 {
+fn still(o: struct { taa: bool, on: bool }) ?f32 {
     var sum: f32 = 0;
     var i: usize = 0;
     while (i + 1 < frames_n) : (i += 1) {
-        const a = gfx.readImageFile(Check.framePng(taa, on, i)) orelse return null;
+        const a = gfx.readImageFile(Check.framePng(.{ .taa = o.taa, .on = o.on, .i = i })) orelse return null;
         defer a.deinit();
-        const b = gfx.readImageFile(Check.framePng(taa, on, i + 1)) orelse return null;
+        const b = gfx.readImageFile(Check.framePng(.{ .taa = o.taa, .on = o.on, .i = i + 1 })) orelse return null;
         defer b.deinit();
         sum += meanAbsIn(a, b, floorRoi(a));
     }
@@ -370,14 +370,14 @@ fn floorRoi(img: gfx.Rgba) Roi {
     return .{ .x0 = img.w / 8, .x1 = img.w * 7 / 8, .y0 = img.h * 6 / 10, .y1 = img.h - 40 };
 }
 
-fn setHalf(world: *ecs.World, on: bool) void {
-    const ent = common.byName(world, "environment") orelse return;
-    if (world.get(render3d.Environment, ent)) |env| env.ssr_half_resolution = on;
+fn setHalf(o: struct { world: *ecs.World, on: bool }) void {
+    const ent = common.byName(o.world, "environment") orelse return;
+    if (o.world.get(render3d.Environment, ent)) |env| env.ssr_half_resolution = o.on;
 }
 
-fn setSsr(world: *ecs.World, on: bool) void {
-    _ = world;
-    if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setSsr(o: struct { world: *ecs.World, on: bool }) void {
+    _ = o.world;
+    if (gfx.stageEnabled(.ssr) != o.on) gfx.setStage(.{ .s = .ssr, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.
@@ -397,12 +397,12 @@ fn setSky(world: *ecs.World, colour: ?[3]f32) void {
 }
 
 /// The ambient occlusion darkens the cube's own image, which the energy check compares with the sky's.
-fn setAmbientOcclusion(on: bool) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| setPass(name, on);
+fn setAmbientOcclusion(o: struct { on: bool }) void {
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| setPass(.{ .name = name, .on = o.on });
 }
 
-fn setPass(name: []const u8, on: bool) void {
-    _ = gfx.setPassEnabled(name, on);
+fn setPass(o: struct { name: []const u8, on: bool }) void {
+    _ = gfx.setPassEnabled(.{ .name = o.name, .on = o.on });
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

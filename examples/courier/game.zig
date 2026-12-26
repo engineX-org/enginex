@@ -297,9 +297,9 @@ pub const Game = struct {
         g.an().tween(.{ .cmd = &cmd, .target = g.fx_e, .path = path, .to = .of(to), .seconds = seconds, .delay = delay }) catch |err| std.debug.panic("courier: tween {s}: {s}", .{ path, @errorName(err) });
     }
 
-    fn later(g: *Game, seconds: f32, a: Action, unscaled: bool) void {
+    fn later(g: *Game, o: struct { seconds: f32, a: Action, unscaled: bool = false }) void {
         var cmd = g.world.commands();
-        _ = g.an().after(&cmd, seconds, .{ .tag = @backingInt(a), .unscaled = unscaled });
+        _ = g.an().after(&cmd, o.seconds, .{ .tag = @backingInt(o.a), .unscaled = o.unscaled });
     }
 
     fn an(g: *Game) *anim.Anim {
@@ -355,16 +355,16 @@ pub const Game = struct {
     }
 
     /// An enemy made during play (the escape troopers); the ones of the level come from the scene.
-    pub fn spawnEnemy(g: *Game, kind: level.EnemyKind, at: Vec2, patrol_range: f32, hostile: bool) ecs.Entity {
-        const path = switch (kind) {
+    pub fn spawnEnemy(g: *Game, o: struct { kind: level.EnemyKind, at: Vec2, patrol_range: f32, hostile: bool }) ecs.Entity {
+        const path = switch (o.kind) {
             .rebel => "prefabs/rebel.scene",
             .trooper => "prefabs/trooper.scene",
             .mite => "prefabs/mite.scene",
         };
-        const ent = scene_load.spawnPrefab(g, path, at);
+        const ent = scene_load.spawnPrefab(g, path, o.at);
         const en = g.world.get(Enemy, ent).?;
-        en.patrol_range = patrol_range;
-        en.hostile = hostile;
+        en.patrol_range = o.patrol_range;
+        en.hostile = o.hostile;
         scene_load.finalizeEnemy(g, ent, en);
         return ent;
     }
@@ -419,8 +419,8 @@ pub const Game = struct {
     }
 
     /// Freezes or frees the hero's controls (dialogue, title, end card). Nothing without a hero.
-    fn freezeHero(g: *Game, frozen: bool) void {
-        if (g.heroOpt()) |hr| hr.h.frozen = frozen;
+    fn freezeHero(g: *Game, o: struct { frozen: bool }) void {
+        if (g.heroOpt()) |hr| hr.h.frozen = o.frozen;
     }
 
     /// The hero's components, for plain code (story, camera, probes, enemies).
@@ -472,8 +472,8 @@ pub const Game = struct {
         g.tween("ScreenFx.area_a", 0.0, 1.4, 3.4);
     }
 
-    fn hudVisible(g: *Game, on: bool) void {
-        g.tween("ScreenFx.hud_a", if (on) 1.0 else 0.0, if (on) 0.8 else 0.0, 0);
+    fn hudVisible(g: *Game, o: struct { on: bool }) void {
+        g.tween("ScreenFx.hud_a", if (o.on) 1.0 else 0.0, if (o.on) 0.8 else 0.0, 0);
     }
 
     fn onAction(g: *Game, action: Action) void {
@@ -497,20 +497,20 @@ pub const Game = struct {
         g.musicPlay("title");
         g.screen().fade_a = 0;
         g.ui.menu.showTitle(g);
-        g.hudVisible(false);
-        g.freezeHero(true);
+        g.hudVisible(.{ .on = false });
+        g.freezeHero(.{ .frozen = true });
     }
 
     pub fn startGame(g: *Game) void {
         if (g.ui.menu.mode != .hidden) g.ui.menu.hide(g);
         if (!g.cam_title.isNull()) g.world.get(camera2d.Camera2D, g.cam_title).?.enabled = false;
         g.snapCamera(-150);
-        g.hudVisible(true);
+        g.hudVisible(.{ .on = true });
         g.state = .play;
         g.tween("ScreenFx.fade_a", 0, 1.2, 0);
-        g.freezeHero(false);
+        g.freezeHero(.{ .frozen = false });
         g.setObjective("Report to Prefect Vael.");
-        g.later(1.0, .area_outpost, false);
+        g.later(.{ .seconds = 1.0, .a = .area_outpost });
         g.musicPlay("outpost");
     }
 
@@ -521,7 +521,7 @@ pub const Game = struct {
         g.dlg_i = 0;
         g.dlg_done = done;
         g.state = .dialog;
-        g.freezeHero(true);
+        g.freezeHero(.{ .frozen = true });
         g.nextLine();
     }
 
@@ -529,7 +529,7 @@ pub const Game = struct {
         if (g.dlg_i >= g.dlg_queue.len) {
             g.dlg_open = false;
             g.state = .play;
-            g.freezeHero(false);
+            g.freezeHero(.{ .frozen = false });
             const d = g.dlg_done;
             g.dlg_done = .none;
             g.dialogDone(d);
@@ -627,7 +627,7 @@ pub const Game = struct {
             f.mine = true;
             g.setObjective("Find the drill crew.");
             g.areaTitle("The Veyra Mine", "where the crystal is cut");
-            g.later(5.8, .mine_toast, false);
+            g.later(.{ .seconds = 5.8, .a = .mine_toast });
         }
         if (!f.drill and g.zone(.drill_crew)) {
             f.drill = true;
@@ -675,12 +675,12 @@ pub const Game = struct {
             }
         }
         for (g.facts.escape[0..g.facts.escape_n]) |sp| {
-            const tr = g.spawnEnemy(.trooper, sp.at, sp.patrol, true);
+            const tr = g.spawnEnemy(.{ .kind = .trooper, .at = sp.at, .patrol_range = sp.patrol, .hostile = true });
             g.world.get(Enemy, tr).?.barks_aggro = &.{ "The courier's alive! Finish it!", "Orders, Courier. Hold still." };
         }
         g.setObjective("Escape. Swing over the pit, then climb the shaft.");
         g.areaTitle("Escape", "");
-        g.later(1.2, .collapse_bridge, false);
+        g.later(.{ .seconds = 1.2, .a = .collapse_bridge });
     }
 
     fn finale(g: *Game) void {
@@ -691,8 +691,8 @@ pub const Game = struct {
 
     fn endCard(g: *Game) void {
         g.state = .end;
-        g.hudVisible(false);
-        g.freezeHero(true);
+        g.hudVisible(.{ .on = false });
+        g.freezeHero(.{ .frozen = true });
         g.tween("ScreenFx.fade_a", 0.85, 1.5, 0);
         g.end_visible = true;
         const secs: i32 = @intFromFloat(g.play_time);
@@ -700,7 +700,7 @@ pub const Game = struct {
         g.end_small_len = s.len;
         g.screen().end_a = 0;
         g.tween("ScreenFx.end_a", 1.0, 2.0, 0);
-        g.later(2.0, .end_ready, false);
+        g.later(.{ .seconds = 2.0, .a = .end_ready });
     }
 
     // ------------------------------------------------------------------ loop
@@ -847,7 +847,7 @@ pub const Game = struct {
         g.deaths += 1;
         g.sfx("death", 0);
         g.tween("ScreenFx.fade_a", 1.0, 0.5, 0.6);
-        g.later(1.1, .respawn, false);
+        g.later(.{ .seconds = 1.1, .a = .respawn });
         g.tween("ScreenFx.fade_a", 0.0, 0.6, 1.1);
     }
 
@@ -1055,7 +1055,7 @@ pub const Game = struct {
 
     pub fn hitstop(g: *Game, t: f32) void {
         app.time_scale = 0.05;
-        g.later(t, .hitstop_end, true);
+        g.later(.{ .seconds = t, .a = .hitstop_end, .unscaled = true });
     }
 
     pub fn flashScreen(g: *Game) void {
@@ -1137,7 +1137,7 @@ pub const Game = struct {
         const names = [2][]const u8{ "ScreenFx.music_db.0", "ScreenFx.music_db.1" };
         g.tween(names[new], 0, 2.5, 0);
         g.tween(names[old], -80, 2.5, 0);
-        g.later(2.5, if (old == 0) .music_stop_a else .music_stop_b, false);
+        g.later(.{ .seconds = 2.5, .a = if (old == 0) .music_stop_a else .music_stop_b });
     }
 
     fn updateAudio(g: *Game, mine_k: f32) void {

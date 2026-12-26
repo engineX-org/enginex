@@ -195,8 +195,8 @@ pub fn setTarget(index: usize) void {
     ui.target = index;
 }
 
-pub fn setShowAll(on: bool) void {
-    ui.show_all = on;
+pub fn setShowAll(o: struct { on: bool }) void {
+    ui.show_all = o.on;
 }
 
 /// Shows clip `clip` of the library `library` at `seconds`; an empty clip ends the preview.
@@ -477,6 +477,7 @@ fn fileBar(doc: *Doc, sub: *const Subject) void {
     c.igSameLine();
     if (ui.w.button("save", .{}, "Save")) ui.save_asked = true;
     c.igSameLine();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!dirty) c.igBeginDisabled(true);
     if (ui.w.button("revert", .{}, "Revert")) ui.revert_asked = true;
     if (!dirty) c.igEndDisabled();

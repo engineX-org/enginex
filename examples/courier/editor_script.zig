@@ -41,7 +41,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         110 => shot(s, &pb, sc, "editor_selected"),
         115 => if (sc.select) |id| {
             if (s.doc().getField(m.Vec2, id, "Transform2D", "pos")) |p| {
-                s.report("move", s.doc().setPos(id, .{ .x = p.x + 96, .y = p.y - 48 }, false));
+                s.report("move", s.doc().setPos(.{ .sid = id, .pos = .{ .x = p.x + 96, .y = p.y - 48 } }));
                 s.report("move", s.doc().closeEdit());
             } else |err| @panic(@errorName(err));
         },
@@ -69,25 +69,25 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         },
         300 => shot(s, &pb, sc, "editor_capsule"),
         // The right-click menu of the hero's row, with Open scene open.
-        305 => s.openRowMenu(sc.capsule, true),
+        305 => s.openRowMenu(.{ .sid = sc.capsule, .submenu = true }),
         325 => shot(s, &pb, sc, "editor_menu"),
         330 => s.closeRowMenu(),
         // A sub-scene in a tab: exactly its file, then with its context.
         340 => {
-            s.setContext(false);
+            s.setContext(.{ .on = false });
             s.openTab(sc.sub_scene);
         },
         350 => if (sc.sub_focus != 0) s.centerOn(sc.sub_focus, 0.2),
         385 => shot(s, &pb, sc, "editor_subscene_alone"),
-        390 => s.setContext(true),
+        390 => s.setContext(.{ .on = true }),
         435 => shot(s, &pb, sc, "editor_subscene_context"),
         // The Game view with the context on and off: the two pictures are the same.
         440 => s.focusWindow("Game"),
         465 => shot(s, &pb, sc, "editor_game_context_on"),
-        470 => s.setContext(false),
+        470 => s.setContext(.{ .on = false }),
         495 => shot(s, &pb, sc, "editor_game_context_off"),
         500 => {
-            s.setContext(true);
+            s.setContext(.{ .on = true });
             s.focusWindow("Scene");
         },
         505 => s.switchTab(0),

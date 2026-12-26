@@ -194,7 +194,7 @@ fn Impl(B: type) type {
             const d = debug.of(w);
             if (ed.show_nav) _ = B.mod.drawMesh(w, d, .{ .color = B.mod.draw.mesh_color });
             const e = ed.doc.entity(sid orelse return) orelse return;
-            _ = B.mod.drawAgentPath(w, d, e, ed.doc.mode == .edit);
+            _ = B.mod.drawAgentPath(.{ .w = w, .d = d, .e = e, .preview = ed.doc.mode == .edit });
         }
     };
 }
@@ -238,6 +238,7 @@ const bake_tip = "Collects the scene's static colliders, bakes them with these s
 pub fn menuItem(ed: *Editor) void {
     if (!present(ed)) return;
     c.igSeparator();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (c.igMenuItemEx("Bake navigation", null, false, ed.doc.editable())) ed.nav_bake_request = true;
     if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) c.igSetTooltip(bake_tip);
 }
@@ -250,6 +251,7 @@ pub fn inspectorControls(ed: *Editor, entry: usize) void {
     };
     if (!mesh_entry) return;
     const off = !ed.doc.editable();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (off) c.igBeginDisabled(true);
     if (c.igButton("Bake navigation")) ed.nav_bake_request = true;
     if (off) c.igEndDisabled();

@@ -547,33 +547,33 @@ pub const Doc = struct {
 
     /// Sets the local `Transform3D` of entity `sid` (a gizmo drag; `merge` joins the edit in progress,
     /// so a drag is one undo step once `closeEdit` runs).
-    pub fn setTransform3D(d: *Doc, sid: u32, t: transform.Transform3D, merge: bool, label: []const u8) Error!void {
-        const e = d.entity(sid) orelse return error.NoSuchEntity;
+    pub fn setTransform3D(d: *Doc, o: struct { sid: u32, t: transform.Transform3D, merge: bool = false, label: []const u8 }) Error!void {
+        const e = d.entity(o.sid) orelse return error.NoSuchEntity;
         const entry = d.reg.indexOf(transform.Transform3D) orelse return error.NoSuchComponent;
         if (d.isDerived(e, entry)) return error.IsDerived;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const fs = &d.reg.entries[entry].fields;
         const before = try d.takeBefore(e, entry);
         defer d.freeBytes(before);
-        inline for (.{ .{ "pos", t.pos }, .{ "rot", t.rot }, .{ "scale", t.scale } }) |kv| {
+        inline for (.{ .{ "pos", o.t.pos }, .{ "rot", o.t.rot }, .{ "scale", o.t.scale } }) |kv| {
             const loc = fields.locate(fs, kv[0]) orelse return error.NoSuchField;
             const v = kv[1];
             @memcpy(live[loc.offset..][0..@sizeOf(@TypeOf(v))], std.mem.asBytes(&v));
         }
-        try d.commit(.{ .sid = sid, .entry = entry, .before = before, .merge = merge, .label = label });
+        try d.commit(.{ .sid = o.sid, .entry = entry, .before = before, .merge = o.merge, .label = o.label });
     }
 
     /// Moves the entity's `Transform2D.pos` (a drag; `merge` joins the edit in progress).
-    pub fn setPos(d: *Doc, sid: u32, pos: m.Vec2, merge: bool) Error!void {
-        const e = d.entity(sid) orelse return error.NoSuchEntity;
+    pub fn setPos(d: *Doc, o: struct { sid: u32, pos: m.Vec2, merge: bool = false }) Error!void {
+        const e = d.entity(o.sid) orelse return error.NoSuchEntity;
         const entry = d.reg.indexOf(transform.Transform2D) orelse return error.NoSuchComponent;
         if (d.isDerived(e, entry)) return error.IsDerived;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return error.NoSuchField;
         const before = try d.takeBefore(e, entry);
         defer d.freeBytes(before);
-        @memcpy(live[loc.offset..][0..8], std.mem.asBytes(&pos));
-        try d.commit(.{ .sid = sid, .entry = entry, .before = before, .merge = merge, .label = "Move" });
+        @memcpy(live[loc.offset..][0..8], std.mem.asBytes(&o.pos));
+        try d.commit(.{ .sid = o.sid, .entry = entry, .before = before, .merge = o.merge, .label = "Move" });
     }
 
     pub fn reloadTimed(d: *Doc, bytes: []const u8) void {
@@ -1197,7 +1197,7 @@ pub const Doc = struct {
             try d.serveFile(x.path, x.before_file);
             d.reloadTimed(x.before_text);
         }
-        try d.apply(c, true);
+        try d.apply(.{ .c = c, .backwards = true });
         if (c.cross != null) d.applyContext();
         d.redo_stack.append(d.gpa, c) catch return error.OutOfMemory;
         if (c.data != .files) d.dirty = true;
@@ -1208,7 +1208,7 @@ pub const Doc = struct {
         try d.closeEdit();
         const c = d.redo_stack.pop() orelse return;
         d.file_report_len = 0;
-        try d.apply(c, false);
+        try d.apply(.{ .c = c, .backwards = false });
         if (c.cross) |x| {
             // Back to the saved file; when that is what the disk has, the tab is clean again.
             try d.serveFile(x.path, x.after_file);
@@ -1220,13 +1220,13 @@ pub const Doc = struct {
         if (c.data != .files) d.dirty = c.cross == null or d.mem_file;
     }
 
-    fn apply(d: *Doc, c: Command, backwards: bool) Error!void {
+    fn apply(d: *Doc, o: struct { c: Command, backwards: bool }) Error!void {
         d.revision +%= 1;
-        switch (c.data) {
+        switch (o.c.data) {
             .field => |f| {
                 const e = d.entity(f.sid) orelse return error.NoSuchEntity;
                 const live = d.world().componentBytes(e, d.reg.ids[f.entry]) orelse return error.LacksComponent;
-                @memcpy(live, if (backwards) f.old else f.new);
+                @memcpy(live, if (o.backwards) f.old else f.new);
                 fields.mapEntities(&d.reg.entries[f.entry].fields, live, d, decodeRef);
                 if (d.host.finalize) |fin| {
                     if (fin(d.host.ctx, e) == .scene) try d.rebuild();
@@ -1235,25 +1235,25 @@ pub const Doc = struct {
             },
             .name => |n| {
                 const e = d.entity(n.sid) orelse return error.NoSuchEntity;
-                d.applyName(e, if (backwards) n.old else n.new);
+                d.applyName(e, if (o.backwards) n.old else n.new);
             },
             .snap => |s| {
-                d.reloadTimed(if (backwards) s.before else s.after);
-                d.selected = if (backwards) s.sel_before else s.sel_after;
+                d.reloadTimed(if (o.backwards) s.before else s.after);
+                d.selected = if (o.backwards) s.sel_before else s.sel_after;
             },
             .data => |x| {
                 const live = try d.dataBytes(x.set, x.path);
-                @memcpy(live, if (backwards) x.old else x.new);
+                @memcpy(live, if (o.backwards) x.old else x.new);
                 d.touchData(x.set, x.path);
             },
             .files => |x| {
                 for (x.files) |f| {
-                    const value = (if (backwards) f.old_value else f.new_value) orelse continue;
+                    const value = (if (o.backwards) f.old_value else f.new_value) orelse continue;
                     @memcpy(try d.dataBytes(f.set.?, f.path), value);
                 }
-                try d.writeFiles(x.files, backwards);
-                d.reportFiles(.{ .prefix = if (backwards) "Undo " else "Redo ", .label = c.label, .verb = if (backwards) "restored" else "wrote", .files = x.files, .skipped = &.{} });
-                try d.filesWritten(x, backwards);
+                try d.writeFiles(.{ .files = x.files, .backwards = o.backwards });
+                d.reportFiles(.{ .prefix = if (o.backwards) "Undo " else "Redo ", .label = o.c.label, .verb = if (o.backwards) "restored" else "wrote", .files = x.files, .skipped = &.{} });
+                try d.filesWritten(.{ .x = x, .backwards = o.backwards });
             },
         }
     }
@@ -1262,11 +1262,11 @@ pub const Doc = struct {
         return if (set) |s| d.dataPath(buf, s, path) else d.sourcePath(buf, path);
     }
 
-    fn writeFiles(d: *Doc, files: []const FileChange, backwards: bool) Error!void {
-        for (files) |f| {
+    fn writeFiles(d: *Doc, o: struct { files: []const FileChange, backwards: bool }) Error!void {
+        for (o.files) |f| {
             var buf: [1024]u8 = undefined;
             const full = try d.filePath(&buf, f.set, f.path);
-            const text_to_write = if (backwards) f.old_text else f.new_text;
+            const text_to_write = if (o.backwards) f.old_text else f.new_text;
             if (text_to_write) |text| {
                 fileio.makeParentDirs(full);
                 if (!fileio.writeFile(full, text)) {
@@ -1296,15 +1296,15 @@ pub const Doc = struct {
         if (skipped.len > 0) d.reportFiles(.{ .prefix = "", .label = label, .verb = "", .files = &.{}, .skipped = skipped });
     }
 
-    fn filesWritten(d: *Doc, x: FilesCmd, backwards: bool) Error!void {
+    fn filesWritten(d: *Doc, o: struct { x: FilesCmd, backwards: bool }) Error!void {
         var maps_changed = false;
-        for (x.files) |f| {
+        for (o.x.files) |f| {
             const set = f.set orelse continue;
-            if (f.old_value != null) d.dataSets()[set].setDirty(f.path, backwards and f.was_dirty);
+            if (f.old_value != null) d.dataSets()[set].setDirty(.{ .path = f.path, .dirty = o.backwards and f.was_dirty });
             if (comptime profile.has3d) {
                 const maps = d.bonemap_set orelse continue;
                 if (maps != set) continue;
-                d.bonemaps.setOnDisk(f.path, (if (backwards) f.old_text else f.new_text) != null);
+                d.bonemaps.setOnDisk(f.path, (if (o.backwards) f.old_text else f.new_text) != null);
                 maps_changed = true;
             }
         }
@@ -1312,9 +1312,9 @@ pub const Doc = struct {
             if (maps_changed) _ = clip_library.reloadChanged();
         }
         var active: ?[]const u8 = null;
-        for (x.tabs) |t| {
-            const want = if (backwards) t.old else t.new;
-            const have = if (backwards) t.new else t.old;
+        for (o.x.tabs) |t| {
+            const want = if (o.backwards) t.old else t.new;
+            const have = if (o.backwards) t.new else t.old;
             if (std.mem.eql(u8, t.path, d.activePath())) {
                 active = want;
                 continue;
@@ -1393,15 +1393,15 @@ pub const Doc = struct {
                 f.new_text = try d.gpa.dupe(u8, out.written());
             } else f.new_text = try d.gpa.dupe(u8, e.text orelse return error.NoSuchData);
         }
-        d.writeFiles(cmd.files, false) catch |err| {
-            d.writeFiles(cmd.files, true) catch |undo_err| console.err("cannot restore the files: {s}", .{@errorName(undo_err)});
+        d.writeFiles(.{ .files = cmd.files, .backwards = false }) catch |err| {
+            d.writeFiles(.{ .files = cmd.files, .backwards = true }) catch |undo_err| console.err("cannot restore the files: {s}", .{@errorName(undo_err)});
             return err;
         };
         try d.pushUndo(.{ .label = try pool.dupe(u8, label), .data = .{ .files = cmd } });
         pushed = true;
         d.revision +%= 1;
         d.reportFiles(.{ .prefix = "", .label = label, .verb = "wrote", .files = cmd.files, .skipped = skipped });
-        try d.filesWritten(cmd, false);
+        try d.filesWritten(.{ .x = cmd, .backwards = false });
     }
 
     /// Makes the prefab file `path` read as `bytes` from now on without writing it: from memory when
@@ -1593,7 +1593,7 @@ pub const Doc = struct {
     /// A data file changed: mark it unsaved and ask the game whether the scene has to be rebuilt
     /// once the edit ends.
     fn touchData(d: *Doc, set: usize, path: []const u8) void {
-        d.dataSets()[set].setDirty(path, true);
+        d.dataSets()[set].setDirty(.{ .path = path, .dirty = true });
         if (d.host.dataChanged) |f| {
             if (f(d.host.ctx, set, path) == .scene) d.rebuild_pending = true;
         }
@@ -1687,7 +1687,7 @@ pub const Doc = struct {
             console.err("cannot write {s}", .{full});
             return error.SaveFailed;
         }
-        d.dataSets()[set].setDirty(path, false);
+        d.dataSets()[set].setDirty(.{ .path = path, .dirty = false });
         console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
         if (comptime profile.has3d) {
             if (set == d.bonemap_set) _ = clip_library.reloadChanged();
@@ -2029,8 +2029,8 @@ pub const Doc = struct {
     }
 
     /// Turns the context preview on or off for all tabs.
-    pub fn setContextOn(d: *Doc, on: bool) void {
-        d.context_on = on;
+    pub fn setContextOn(d: *Doc, o: struct { on: bool }) void {
+        d.context_on = o.on;
         d.applyContext();
     }
 
@@ -2088,21 +2088,21 @@ pub const Doc = struct {
     /// Writes the prefab `root` was made from with the instance's values in it
     /// (`scene.applyToPrefab`), then marks the files changed so the next rebuild reads them again.
     /// Refuses with `error.StalePrefab` when the file changed on disk after the scene loaded it.
-    fn writePrefabFile(d: *Doc, root: Entity, tab: bool) Error![]u8 {
-        const link = d.world().get(scene.PrefabLink, root) orelse return error.NotAnInstance;
+    fn writePrefabFile(d: *Doc, o: struct { root: Entity, tab: bool }) Error![]u8 {
+        const link = d.world().get(scene.PrefabLink, o.root) orelse return error.NotAnInstance;
         var out: std.Io.Writer.Allocating = .init(d.gpa);
         errdefer out.deinit();
         var diag: scene.Diag = .{};
-        const written = if (tab)
-            scene.applyTabToPrefab(d.world(), d.refs().prefabs, root, &out.writer, .{ .diag = &diag })
+        const written = if (o.tab)
+            scene.applyTabToPrefab(d.world(), d.refs().prefabs, o.root, &out.writer, .{ .diag = &diag })
         else
-            scene.applyToPrefab(d.world(), d.refs().prefabs, root, &out.writer, .{ .diag = &diag });
+            scene.applyToPrefab(d.world(), d.refs().prefabs, o.root, &out.writer, .{ .diag = &diag });
         written catch |err| {
             console.lines(.err, diag.message());
             return switch (err) {
                 error.StalePrefab => error.StalePrefab,
                 error.OutOfMemory => error.OutOfMemory,
-                error.Unsupported, error.UnsavedReference => if (tab) error.NotSavable else error.SceneError,
+                error.Unsupported, error.UnsavedReference => if (o.tab) error.NotSavable else error.SceneError,
                 else => error.SceneError,
             };
         };
@@ -2124,7 +2124,7 @@ pub const Doc = struct {
         if (d.mode != .edit) return error.NotInEditMode;
         try d.closeEdit();
         const e = d.entity(sid) orelse return error.NoSuchEntity;
-        d.gpa.free(try d.writePrefabFile(e, false));
+        d.gpa.free(try d.writePrefabFile(.{ .root = e, .tab = false }));
         d.dirty = true;
         try d.rebuild();
     }
@@ -2279,9 +2279,9 @@ pub const Doc = struct {
         sprite_anim.previewEnd(d.world());
     }
 
-    pub fn setPaused(d: *Doc, paused: bool) void {
+    pub fn setPaused(d: *Doc, o: struct { paused: bool }) void {
         if (d.mode == .edit) return;
-        d.mode = if (paused) .paused else .playing;
+        d.mode = if (o.paused) .paused else .playing;
     }
 
     /// Leaves play: everything that happened in the game is gone, the scene is back as it was at Play.
@@ -2321,7 +2321,7 @@ pub const Doc = struct {
                 d.gpa.free(before_file);
                 d.gpa.free(before_text);
             };
-            const after_file = try d.writePrefabFile(root, true);
+            const after_file = try d.writePrefabFile(.{ .root = root, .tab = true });
             d.dirty = false;
             if (record) {
                 errdefer d.gpa.free(after_file);

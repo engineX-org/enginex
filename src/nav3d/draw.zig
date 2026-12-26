@@ -23,7 +23,7 @@ pub fn drawMesh(w: *ecs.World, d: debug.Draw, style: debug.Style) u32 {
     for (0..count) |i| {
         var poly = loaded.polygon(@intCast(i)) orelse continue;
         for (poly.corners[0..poly.len]) |*c| c.* = c.add(up);
-        d.polyline(poly.slice(), true, style);
+        d.polyline(.{ .pts = poly.slice(), .closed = true, .s = style });
     }
     return count;
 }
@@ -53,15 +53,15 @@ pub fn previewPath(w: *ecs.World, e: ecs.Entity, out: *mesh.Path) bool {
 
 /// An agent with no path of its own shows `previewPath` when `preview` is set (for a world whose systems do not
 /// run, as in an editor). Returns the corner the mark is on, or null when nothing was drawn.
-pub fn drawAgentPath(w: *ecs.World, d: debug.Draw, e: ecs.Entity, preview: bool) ?Vec3 {
-    const a = w.get(NavAgent3D, e) orelse return null;
-    const here = (tr.computeWorld3D(w, e) orelse return null).pos;
+pub fn drawAgentPath(o: struct { w: *ecs.World, d: debug.Draw, e: ecs.Entity, preview: bool }) ?Vec3 {
+    const a = o.w.get(NavAgent3D, o.e) orelse return null;
+    const here = (tr.computeWorld3D(o.w, o.e) orelse return null).pos;
     var found: mesh.Path = .{};
     var corners: []const Vec3 = &.{};
     if (a.rt.has_path and a.rt.path.status != .none) {
         const all = a.rt.path.slice();
         corners = all[@min(a.rt.corner, all.len)..];
-    } else if (preview and previewPath(w, e, &found) and found.status != .none and found.len > 1) {
+    } else if (o.preview and previewPath(o.w, o.e, &found) and found.status != .none and found.len > 1) {
         corners = found.slice()[1..];
     }
     if (corners.len == 0) return null;
@@ -70,8 +70,8 @@ pub fn drawAgentPath(w: *ecs.World, d: debug.Draw, e: ecs.Entity, preview: bool)
     pts[0] = here.add(up);
     for (corners, 1..) |c, i| pts[i] = c.add(up);
     const line: debug.Style = .{ .color = path_color, .depth_test = false };
-    d.polyline(pts[0 .. corners.len + 1], false, line);
-    d.cross(pts[1], 0.5, .{ .color = corner_color, .depth_test = false });
-    d.circle(pts[corners.len], Vec3.up, 0.3, line);
+    o.d.polyline(.{ .pts = pts[0 .. corners.len + 1], .closed = false, .s = line });
+    o.d.cross(pts[1], 0.5, .{ .color = corner_color, .depth_test = false });
+    o.d.circle(pts[corners.len], Vec3.up, 0.3, line);
     return corners[0];
 }

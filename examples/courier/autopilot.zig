@@ -451,9 +451,9 @@ pub const MechProbe = struct {
         g.teleportHero(v2(79.0 * 48, 34 * 48));
     }
 
-    fn check(pr: *MechProbe, ok: bool, msg: []const u8) void {
-        log.result(ok, "{s} {s}\n", .{ if (ok) "PASS" else "FAIL", msg });
-        if (!ok) pr.fails += 1;
+    fn check(pr: *MechProbe, o: struct { ok: bool, msg: []const u8 }) void {
+        log.result(o.ok, "{s} {s}\n", .{ if (o.ok) "PASS" else "FAIL", o.msg });
+        if (!o.ok) pr.fails += 1;
     }
 
     pub fn tick(pr: *MechProbe, g: *Game) void {
@@ -471,10 +471,10 @@ pub const MechProbe = struct {
                 p.in_axis = -1;
                 if (@mod(t, 24) == 0) p.in_attack = true;
                 if (g.breakablesLeft() == 0) {
-                    pr.check(t > 80, std.mem.print(&mb, "cracked wall needs several strikes (broke at tick {d})", .{t}) catch "");
+                    pr.check(.{ .ok = t > 80, .msg = std.mem.print(&mb, "cracked wall needs several strikes (broke at tick {d})", .{t}) catch "" });
                     pr.step = 1;
                 } else if (t > 400) {
-                    pr.check(false, "cracked wall breaks under strikes");
+                    pr.check(.{ .ok = false, .msg = "cracked wall breaks under strikes" });
                     pr.step = 1;
                 }
             },
@@ -482,11 +482,11 @@ pub const MechProbe = struct {
                 p.in_axis = -1;
                 if (g.state == .dialog) g.dialogAdvance();
                 if (p.max_hp == 6) {
-                    pr.check(true, "ember vessel raises max health to 6");
+                    pr.check(.{ .ok = true, .msg = "ember vessel raises max health to 6" });
                     pr.step = 2;
                     pr.mark = t;
                 } else if (t > 900) {
-                    pr.check(false, "ember vessel raises max health to 6");
+                    pr.check(.{ .ok = false, .msg = "ember vessel raises max health to 6" });
                     pr.step = 2;
                     pr.mark = t;
                 }
@@ -504,12 +504,12 @@ pub const MechProbe = struct {
             3 => {
                 p.in_heal = true;
                 if (p.hp == 4) {
-                    pr.check(t - pr.mark >= 45 and t - pr.mark <= 60, std.mem.print(&mb, "holding heal restores one mask in ~0.85 s ({d} ticks)", .{t - pr.mark}) catch "");
-                    pr.check(@abs(p.ember - (1.0 - player_mod.heal_cost)) < 0.01, "heal spends one third of the ember");
+                    pr.check(.{ .ok = t - pr.mark >= 45 and t - pr.mark <= 60, .msg = std.mem.print(&mb, "holding heal restores one mask in ~0.85 s ({d} ticks)", .{t - pr.mark}) catch "" });
+                    pr.check(.{ .ok = @abs(p.ember - (1.0 - player_mod.heal_cost)) < 0.01, .msg = "heal spends one third of the ember" });
                     pr.step = 4;
                     pr.mark = t;
                 } else if (t - pr.mark > 120) {
-                    pr.check(false, "holding heal restores one mask");
+                    pr.check(.{ .ok = false, .msg = "holding heal restores one mask" });
                     pr.step = 4;
                     pr.mark = t;
                 }
@@ -519,7 +519,7 @@ pub const MechProbe = struct {
                 if (t - pr.mark == 1) p.in_attack = true;
                 if (t - pr.mark == 10) p.in_attack = true;
                 if (t - pr.mark == 20) {
-                    pr.check(p.attack_cd > player_mod.attack_cooldown - 0.1, "buffered strike fires right after cooldown");
+                    pr.check(.{ .ok = p.attack_cd > player_mod.attack_cooldown - 0.1, .msg = "buffered strike fires right after cooldown" });
                     pr.step = 5;
                 }
             },

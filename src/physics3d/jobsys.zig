@@ -97,6 +97,7 @@ pub const Jobs = struct {
     pool: *jobs.Pool,
     jolt: *jc.JPH_JobSystem,
     queue: *Queue,
+    // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     stop: Atomic(bool) = .init(true),
     /// Helper threads wanted per step.
     helpers: u32,
@@ -127,6 +128,7 @@ pub const Jobs = struct {
     /// Starts the helper threads. Call before `JPH_PhysicsSystem_Update`.
     pub fn begin(self: *Jobs) void {
         if (self.helpers == 0) return;
+        // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
         self.stop.store(false, .release);
         self.pool.hold();
         self.started = 0;
@@ -142,6 +144,7 @@ pub const Jobs = struct {
     /// to drop its reference).
     pub fn end(self: *Jobs) void {
         if (self.helpers == 0) return;
+        // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
         self.stop.store(true, .release);
         for (self.tasks[0..self.started]) |t| self.pool.join(t);
         self.started = 0;

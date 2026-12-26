@@ -459,11 +459,11 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             return null;
         }
 
-        fn write(c: @This(), t: usize, partial: bool) void {
-            if (c.read[t] and c.graph.targets[t].samples > 1) c.bad("target '{s}' is multisampled and an earlier pass already read it: it is resolved once, after the last pass that draws into it", .{c.graph.targets[t].name});
-            if (!c.written[t]) {
-                if (partial and c.graph.targets[t].clear == null) c.bad("target '{s}' is first drawn into by a pass that does not cover every pixel, so it needs a 'clear' colour", .{c.graph.targets[t].name});
-                c.written[t] = true;
+        fn write(c: @This(), o: struct { t: usize, partial: bool }) void {
+            if (c.read[o.t] and c.graph.targets[o.t].samples > 1) c.bad("target '{s}' is multisampled and an earlier pass already read it: it is resolved once, after the last pass that draws into it", .{c.graph.targets[o.t].name});
+            if (!c.written[o.t]) {
+                if (o.partial and c.graph.targets[o.t].clear == null) c.bad("target '{s}' is first drawn into by a pass that does not cover every pixel, so it needs a 'clear' colour", .{c.graph.targets[o.t].name});
+                c.written[o.t] = true;
             }
         }
 
@@ -828,8 +828,8 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     }
                     if (depth_t) |t| if (c.samples(t) > 1) c.bad("stage velocity: depth '{s}' has {d} samples: give it a single-sample depth target of its own", .{ sp.depth, c.samples(t) });
                 }
-                if (color_t) |t| c.write(t, sp.stage != .ssr and sp.stage != .ssil and sp.stage != .glow and sp.stage != .dof and sp.stage != .exposure);
-                if (depth_t) |t| c.write(t, true);
+                if (color_t) |t| c.write(.{ .t = t, .partial = sp.stage != .ssr and sp.stage != .ssil and sp.stage != .glow and sp.stage != .dof and sp.stage != .exposure });
+                if (depth_t) |t| c.write(.{ .t = t, .partial = true });
             },
             .canvas => |cp| {
                 if (find(schema.Layer, args.graph.layers, cp.layer) == null) {
@@ -848,7 +848,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     } else first_key = key;
                     if (k > 0 and std.mem.eql(u8, cp.targets[0], tn)) c.bad("target '{s}' listed twice", .{tn});
                     if (k > 0) if (find(schema.Target, args.graph.targets, cp.targets[0])) |t0| if (c.samples(t0) != c.samples(t)) c.bad("targets '{s}' and '{s}' differ in samples", .{ cp.targets[0], tn });
-                    c.write(t, true);
+                    c.write(.{ .t = t, .partial = true });
                 }
             },
             .lights => |lp| {
@@ -866,7 +866,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     if (out_t != null and out_t.? == t) c.bad("{s} '{s}' is the target the pass draws into", .{ what, name });
                     if (c.samples(t) > 1) c.bad("{s} '{s}' is multisampled; a soft lights pass samples a single-sample target", .{ what, name });
                 }
-                if (out_t) |t| c.write(t, true);
+                if (out_t) |t| c.write(.{ .t = t, .partial = true });
             },
             .fullscreen => |fp| {
                 const out_t = c.target("target", fp.target);
@@ -879,7 +879,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     if (args.reg[e].fsr2) c.fsr2Pass(fp.inputs, out_t, args.viewports[0], p.enabled);
                     if (out_t) |t| {
                         const blend = fp.blend orelse args.reg[e].blend;
-                        c.write(t, blend != .none);
+                        c.write(.{ .t = t, .partial = blend != .none });
                     }
                 }
             },
@@ -937,18 +937,18 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     if (sp.color.len > 0) {
                         const t = find(schema.Target, args.graph.targets, sp.color).?;
                         ss.color = .{ .slot = @intCast(o * nt + t) };
-                        touch(use, o * nt + t, idx, true);
+                        touch(.{ .use = use, .inst = o * nt + t, .step = idx, .write = true });
                         if (schema.running(args.graph, pi)) res_step[o * nt + t] = idx;
                     }
                     if (sp.depth.len > 0) {
                         const t = find(schema.Target, args.graph.targets, sp.depth).?;
                         ss.depth = .{ .slot = @intCast(o * nt + t) };
-                        touch(use, o * nt + t, idx, true);
+                        touch(.{ .use = use, .inst = o * nt + t, .step = idx, .write = true });
                     }
                     for (sp.reads, 0..) |rn, k| {
                         const t = find(schema.Target, args.graph.targets, rn).?;
                         ss.reads[k] = @intCast(o * nt + t);
-                        touch(use, o * nt + t, idx, false);
+                        touch(.{ .use = use, .inst = o * nt + t, .step = idx, .write = false });
                     }
                     ss.n_reads = @intCast(sp.reads.len);
                     if (sp.material.len > 0) ss.material = @intCast(find(fx.EffectDesc, args.reg, sp.material).?);
@@ -962,7 +962,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     for (cp.targets, 0..) |tn, k| {
                         const t = find(schema.Target, args.graph.targets, tn).?;
                         cs.targets[k] = .{ .slot = @intCast(o * nt + t) };
-                        touch(use, o * nt + t, idx, true);
+                        touch(.{ .use = use, .inst = o * nt + t, .step = idx, .write = true });
                         res_step[o * nt + t] = idx;
                     }
                     st.data = .{ .canvas = cs };
@@ -973,19 +973,19 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     if (lp.lit.len > 0) {
                         const lt = find(schema.Target, args.graph.targets, lp.lit).?;
                         ls.lit = @intCast(o * nt + lt);
-                        touch(use, o * nt + lt, idx, false);
+                        touch(.{ .use = use, .inst = o * nt + lt, .step = idx, .write = false });
                     }
                     if (lp.normal.len > 0) {
                         const nt_ = find(schema.Target, args.graph.targets, lp.normal).?;
                         ls.normal = @intCast(o * nt + nt_);
-                        touch(use, o * nt + nt_, idx, false);
+                        touch(.{ .use = use, .inst = o * nt + nt_, .step = idx, .write = false });
                     }
                     if (lp.specular.len > 0) {
                         const st_ = find(schema.Target, args.graph.targets, lp.specular).?;
                         ls.specular = @intCast(o * nt + st_);
-                        touch(use, o * nt + st_, idx, false);
+                        touch(.{ .use = use, .inst = o * nt + st_, .step = idx, .write = false });
                     }
-                    touch(use, o * nt + t, idx, true);
+                    touch(.{ .use = use, .inst = o * nt + t, .step = idx, .write = true });
                     st.data = .{ .lights = ls };
                 },
                 .fullscreen => |fp| {
@@ -995,9 +995,9 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     for (fp.inputs, 0..) |inp, k| {
                         const tt = find(schema.Target, args.graph.targets, inp.target).?;
                         fs.inputs[k] = .{ .view = viewOf(args.reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
-                        touch(use, o * nt + tt, idx, false);
+                        touch(.{ .use = use, .inst = o * nt + tt, .step = idx, .write = false });
                     }
-                    touch(use, o * nt + t, idx, true);
+                    touch(.{ .use = use, .inst = o * nt + t, .step = idx, .write = true });
                     st.data = .{ .fullscreen = fs };
                 },
                 .present => |pp| {
@@ -1006,7 +1006,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     for (pp.inputs, 0..) |inp, k| {
                         const tt = find(schema.Target, args.graph.targets, inp.target).?;
                         ps.inputs[k] = .{ .view = viewOf(args.reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
-                        touch(use, o * nt + tt, idx, false);
+                        touch(.{ .use = use, .inst = o * nt + tt, .step = idx, .write = false });
                     }
                     for (pp.layers, 0..) |ln, k| {
                         const li = find(schema.Layer, args.graph.layers, ln).?;
@@ -1289,13 +1289,13 @@ fn targetKey(t: schema.Target, vp: m.Rect, render_scale: f32) SizeKey {
     return .{ .scale = if (t.scaled) t.scale * render_scale else t.scale, .vp_w = vp.size.x, .vp_h = vp.size.y };
 }
 
-fn touch(use: []Use, inst: usize, step: u32, write: bool) void {
-    const u = &use[inst];
-    u.first = @min(u.first, step);
-    u.last = @max(u.last, step);
-    if (write) {
+fn touch(o: struct { use: []Use, inst: usize, step: u32, write: bool }) void {
+    const u = &o.use[o.inst];
+    u.first = @min(u.first, o.step);
+    u.last = @max(u.last, o.step);
+    if (o.write) {
         u.written = true;
-        u.last_write = @max(u.last_write, step);
+        u.last_write = @max(u.last_write, o.step);
     } else u.read = true;
 }
 

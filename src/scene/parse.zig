@@ -77,13 +77,13 @@ pub fn checkVersion(ctx: *reflect.ReadCtx, root: Pairs) LoadError!void {
 
 pub fn readNumber(ctx: *reflect.ReadCtx, node: Zoir.Node.Index) LoadError!u32 {
     var v: u32 = 0;
-    try reflect.readValue(u32, ctx, node, &v, true);
+    try reflect.readValue(u32, .{ .ctx = ctx, .node = node, .out = &v, .into = .fresh });
     return v;
 }
 
 pub fn readString(ctx: *reflect.ReadCtx, node: Zoir.Node.Index) LoadError![]const u8 {
     var s: []const u8 = "";
-    try reflect.readValue([]const u8, ctx, node, &s, true);
+    try reflect.readValue([]const u8, .{ .ctx = ctx, .node = node, .out = &s, .into = .fresh });
     return s;
 }
 

@@ -178,7 +178,7 @@ const Harness = struct {
         viewport.sceneView(ed);
         c.igEndFrame();
         const f = debug.collect();
-        return .{ f.of(.d2, true).len, f.of(.d2, false).len };
+        return .{ f.of(.{ .dim = .d2, .scene_view = true }).len, f.of(.{ .dim = .d2, .scene_view = false }).len };
     }
 
     fn notes(h: *Harness, T: type, sid: u32, buf: []u8, bad: *usize) []const u8 {
@@ -280,7 +280,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expectEqual([2]usize{ triangles * 3 + path.len - 1 + path_marks, 0 }, h.sceneAndGameLines());
     h.ed.show_nav = false;
     try std.testing.expectEqual([2]usize{ path.len - 1 + path_marks, 0 }, h.sceneAndGameLines());
-    const first = debug.collect().of(.d2, true)[0];
+    const first = debug.collect().of(.{ .dim = .d2, .scene_view = true })[0];
     try std.testing.expectEqual([2]f32{ 40, 60 }, [2]f32{ first.a[0], first.a[1] });
     try std.testing.expectEqual(@as(u8, 1), first.scene_only);
     doc.select(lamp_id);
@@ -290,11 +290,11 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try expectHas(h.notes(nav2d.NavAgent2D, idler_id, &nb, &bad), "no target set, so no path preview");
     try std.testing.expectEqualStrings("", h.notes(nav2d.NavAgent2D, walker_id, &nb, &bad));
 
-    try doc.setPos(lamp_id, .{ .x = 80, .y = 220 }, false);
-    try doc.setPos(crate_id, .{ .x = 320, .y = 220 }, false);
+    try doc.setPos(.{ .sid = lamp_id, .pos = .{ .x = 80, .y = 220 } });
+    try doc.setPos(.{ .sid = crate_id, .pos = .{ .x = 320, .y = 220 } });
     try doc.rename(upper_wall_id, "north wall");
     try expectHas(h.meshNotes(&nb, &bad), "up to date");
-    try doc.setPos(upper_wall_id, .{ .x = 200, .y = 60 }, false);
+    try doc.setPos(.{ .sid = upper_wall_id, .pos = .{ .x = 200, .y = 60 } });
     try doc.closeEdit();
     try expectHas(h.meshNotes(&nb, &bad), "stale");
     try std.testing.expectEqual(@as(usize, 1), bad);

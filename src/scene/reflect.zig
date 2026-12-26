@@ -559,72 +559,74 @@ fn hexNibble(c: u8) ?u32 {
     };
 }
 
-/// Reads `node` into `out`. With `fresh` the memory behind `out` holds no value yet: defaults are
-/// assigned and every field without one must be given. Without it `out` already holds a complete value
-/// (a default or a prefab's) and only the fields named in the file change.
-pub fn readValue(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: bool) ReadError!void {
+pub const ReadInto = enum { fresh, existing };
+
+/// Reads `node` into `out`. With `.into = .fresh` the memory behind `out` holds no value yet: defaults
+/// are assigned and every field without one must be given. With `.existing`, `out` already holds a
+/// complete value (a default or a prefab's) and only the fields named in the file change.
+pub fn readValue(T: type, o: struct { ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, into: ReadInto }) ReadError!void {
     switch (comptime kindOf(T)) {
-        .bool => out.* = switch (node.get(ctx.doc.zoir)) {
+        .bool => o.out.* = switch (o.node.get(o.ctx.doc.zoir)) {
             .true => true,
             .false => false,
-            else => return ctx.failAt(node, "expected true or false", .{}),
+            else => return o.ctx.failAt(o.node, "expected true or false", .{}),
         },
-        .int, .float => out.* = try (ctx).numberNode(T, node),
+        .int, .float => o.out.* = try (o.ctx).numberNode(T, o.node),
         .@"enum" => {
-            const name = switch (node.get(ctx.doc.zoir)) {
-                .enum_literal => |s| s.get(ctx.doc.zoir),
-                else => return ctx.failAt(node, "expected an enum value like .{s}", .{@typeInfo(T).@"enum".field_names[0]}),
+            const name = switch (o.node.get(o.ctx.doc.zoir)) {
+                .enum_literal => |s| s.get(o.ctx.doc.zoir),
+                else => return o.ctx.failAt(o.node, "expected an enum value like .{s}", .{@typeInfo(T).@"enum".field_names[0]}),
             };
-            out.* = std.meta.stringToEnum(T, name) orelse
-                return ctx.failAt(node, "unknown value .{s} for {s} (expected one of: " ++ enumList(T) ++ ")", .{ name, shortTypeName(T) });
+            o.out.* = std.meta.stringToEnum(T, name) orelse
+                return o.ctx.failAt(o.node, "unknown value .{s} for {s} (expected one of: " ++ enumList(T) ++ ")", .{ name, shortTypeName(T) });
         },
         .void => {},
-        .vec2 => switch (node.get(ctx.doc.zoir)) {
+        .vec2 => switch (o.node.get(o.ctx.doc.zoir)) {
             .array_literal => |r| {
-                if (r.len != 2) return ctx.failAt(node, "a Vec2 needs 2 numbers, found {d}", .{r.len});
-                out.x = try (ctx).numberNode(f32, r.at(0));
-                out.y = try (ctx).numberNode(f32, r.at(1));
+                if (r.len != 2) return o.ctx.failAt(o.node, "a Vec2 needs 2 numbers, found {d}", .{r.len});
+                o.out.x = try (o.ctx).numberNode(f32, r.at(0));
+                o.out.y = try (o.ctx).numberNode(f32, r.at(1));
             },
-            else => try readStruct(T, ctx, node, out, fresh),
+            else => try readStruct(T, o.ctx, o.node, o.out, o.into),
         },
-        .vec3 => switch (node.get(ctx.doc.zoir)) {
+        .vec3 => switch (o.node.get(o.ctx.doc.zoir)) {
             .array_literal => |r| {
-                if (r.len != 3) return ctx.failAt(node, "a Vec3 needs 3 numbers, found {d}", .{r.len});
-                out.x = try (ctx).numberNode(f32, r.at(0));
-                out.y = try (ctx).numberNode(f32, r.at(1));
-                out.z = try (ctx).numberNode(f32, r.at(2));
+                if (r.len != 3) return o.ctx.failAt(o.node, "a Vec3 needs 3 numbers, found {d}", .{r.len});
+                o.out.x = try (o.ctx).numberNode(f32, r.at(0));
+                o.out.y = try (o.ctx).numberNode(f32, r.at(1));
+                o.out.z = try (o.ctx).numberNode(f32, r.at(2));
             },
-            else => try readStruct(T, ctx, node, out, fresh),
+            else => try readStruct(T, o.ctx, o.node, o.out, o.into),
         },
-        .quat => switch (node.get(ctx.doc.zoir)) {
+        .quat => switch (o.node.get(o.ctx.doc.zoir)) {
             .array_literal => |r| {
-                if (r.len != 3) return ctx.failAt(node, "a rotation is 3 angles in degrees (pitch, yaw, roll), found {d} numbers", .{r.len});
-                out.* = eulerQuat(.{
-                    .x = try (ctx).numberNode(f32, r.at(0)),
-                    .y = try (ctx).numberNode(f32, r.at(1)),
-                    .z = try (ctx).numberNode(f32, r.at(2)),
+                if (r.len != 3) return o.ctx.failAt(o.node, "a rotation is 3 angles in degrees (pitch, yaw, roll), found {d} numbers", .{r.len});
+                o.out.* = eulerQuat(.{
+                    .x = try (o.ctx).numberNode(f32, r.at(0)),
+                    .y = try (o.ctx).numberNode(f32, r.at(1)),
+                    .z = try (o.ctx).numberNode(f32, r.at(2)),
                 });
             },
-            else => return ctx.failAt(node, "a rotation is .{{ pitch, yaw, roll }} in degrees", .{}),
+            else => return o.ctx.failAt(o.node, "a rotation is .{{ pitch, yaw, roll }} in degrees", .{}),
         },
-        .rect => switch (node.get(ctx.doc.zoir)) {
+        .rect => switch (o.node.get(o.ctx.doc.zoir)) {
             .array_literal => |r| {
-                if (r.len != 4) return ctx.failAt(node, "a Rect needs 4 numbers (x, y, w, h), found {d}", .{r.len});
-                out.pos.x = try (ctx).numberNode(f32, r.at(0));
-                out.pos.y = try (ctx).numberNode(f32, r.at(1));
-                out.size.x = try (ctx).numberNode(f32, r.at(2));
-                out.size.y = try (ctx).numberNode(f32, r.at(3));
+                if (r.len != 4) return o.ctx.failAt(o.node, "a Rect needs 4 numbers (x, y, w, h), found {d}", .{r.len});
+                o.out.pos.x = try (o.ctx).numberNode(f32, r.at(0));
+                o.out.pos.y = try (o.ctx).numberNode(f32, r.at(1));
+                o.out.size.x = try (o.ctx).numberNode(f32, r.at(2));
+                o.out.size.y = try (o.ctx).numberNode(f32, r.at(3));
             },
-            else => try readStruct(T, ctx, node, out, fresh),
+            else => try readStruct(T, o.ctx, o.node, o.out, o.into),
         },
-        .color => switch (node.get(ctx.doc.zoir)) {
+        .color => switch (o.node.get(o.ctx.doc.zoir)) {
             .string_literal => |s| {
-                if (s.len != 6 and s.len != 8) return ctx.failAt(node, "a colour string is 6 or 8 hex digits, found \"{s}\"", .{s});
+                if (s.len != 6 and s.len != 8) return o.ctx.failAt(o.node, "a colour string is 6 or 8 hex digits, found \"{s}\"", .{s});
                 var v: u32 = 0;
-                for (s) |c| v = (v << 4) | (hexNibble(c) orelse return ctx.failAt(node, "\"{s}\" is not a hex colour", .{s}));
+                for (s) |c| v = (v << 4) | (hexNibble(c) orelse return o.ctx.failAt(o.node, "\"{s}\" is not a hex colour", .{s}));
                 const a: f32 = if (s.len == 8) @as(f32, @floatFromInt(v & 0xff)) / 255.0 else 1.0;
                 const rgb = if (s.len == 8) v >> 8 else v;
-                out.* = .{
+                o.out.* = .{
                     .r = @as(f32, @floatFromInt((rgb >> 16) & 0xff)) / 255.0,
                     .g = @as(f32, @floatFromInt((rgb >> 8) & 0xff)) / 255.0,
                     .b = @as(f32, @floatFromInt(rgb & 0xff)) / 255.0,
@@ -632,67 +634,67 @@ pub fn readValue(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: 
                 };
             },
             .array_literal => |r| {
-                if (r.len != 3 and r.len != 4) return ctx.failAt(node, "a Color needs 3 or 4 numbers, found {d}", .{r.len});
-                out.r = try (ctx).numberNode(f32, r.at(0));
-                out.g = try (ctx).numberNode(f32, r.at(1));
-                out.b = try (ctx).numberNode(f32, r.at(2));
-                out.a = if (r.len == 4) try (ctx).numberNode(f32, r.at(3)) else 1.0;
+                if (r.len != 3 and r.len != 4) return o.ctx.failAt(o.node, "a Color needs 3 or 4 numbers, found {d}", .{r.len});
+                o.out.r = try (o.ctx).numberNode(f32, r.at(0));
+                o.out.g = try (o.ctx).numberNode(f32, r.at(1));
+                o.out.b = try (o.ctx).numberNode(f32, r.at(2));
+                o.out.a = if (r.len == 4) try (o.ctx).numberNode(f32, r.at(3)) else 1.0;
             },
-            else => try readStruct(T, ctx, node, out, fresh),
+            else => try readStruct(T, o.ctx, o.node, o.out, o.into),
         },
-        .entity => switch (node.get(ctx.doc.zoir)) {
+        .entity => switch (o.node.get(o.ctx.doc.zoir)) {
             .null => {
-                out.* = Entity.null_entity;
-                if (ctx.fixups) |fx| try fx.append(ctx.gpa, .{ .dest = out, .id = Fixup.null_id, .node = node });
+                o.out.* = Entity.null_entity;
+                if (o.ctx.fixups) |fx| try fx.append(o.ctx.gpa, .{ .dest = o.out, .id = Fixup.null_id, .node = o.node });
             },
             .int_literal => {
-                const fx = ctx.fixups orelse return ctx.failAt(node, "an entity reference is not allowed here", .{});
-                const id = try (ctx).numberNode(u32, node);
-                out.* = Entity.null_entity;
-                try fx.append(ctx.gpa, .{ .dest = out, .id = id, .node = node });
+                const fx = o.ctx.fixups orelse return o.ctx.failAt(o.node, "an entity reference is not allowed here", .{});
+                const id = try (o.ctx).numberNode(u32, o.node);
+                o.out.* = Entity.null_entity;
+                try fx.append(o.ctx.gpa, .{ .dest = o.out, .id = id, .node = o.node });
             },
-            else => return ctx.failAt(node, "expected an entity id or null", .{}),
+            else => return o.ctx.failAt(o.node, "expected an entity id or null", .{}),
         },
-        .string => switch (node.get(ctx.doc.zoir)) {
-            .string_literal => |s| out.* = try ctx.arena.dupe(u8, s),
-            else => return ctx.failAt(node, "expected a string", .{}),
+        .string => switch (o.node.get(o.ctx.doc.zoir)) {
+            .string_literal => |s| o.out.* = try o.ctx.arena.dupe(u8, s),
+            else => return o.ctx.failAt(o.node, "expected a string", .{}),
         },
         .array => {
             const info = @typeInfo(T).array;
-            const r = try arrayItems(ctx, node, "an array");
-            if (r.len != info.len) return ctx.failAt(node, "expected {d} items, found {d}", .{ info.len, r.len });
-            for (out, 0..) |*item, i| try readValue(info.child, ctx, r.at(@intCast(i)), item, fresh);
+            const r = try arrayItems(o.ctx, o.node, "an array");
+            if (r.len != info.len) return o.ctx.failAt(o.node, "expected {d} items, found {d}", .{ info.len, r.len });
+            for (o.out, 0..) |*item, i| try readValue(info.child, .{ .ctx = o.ctx, .node = r.at(@intCast(i)), .out = item, .into = o.into });
         },
         .slice => {
             const Child = @typeInfo(T).pointer.child;
-            const r = try arrayItems(ctx, node, "a list");
-            const items = try ctx.arena.alloc(Child, r.len);
+            const r = try arrayItems(o.ctx, o.node, "a list");
+            const items = try o.ctx.arena.alloc(Child, r.len);
             for (items, 0..) |*item, i| {
                 if (comptime kindOf(Child) == .@"struct") item.* = zeroed(Child);
-                try readValue(Child, ctx, r.at(@intCast(i)), item, true);
+                try readValue(Child, .{ .ctx = o.ctx, .node = r.at(@intCast(i)), .out = item, .into = .fresh });
             }
-            out.* = items;
+            o.out.* = items;
         },
         .optional => {
             const Child = @typeInfo(T).optional.child;
-            switch (node.get(ctx.doc.zoir)) {
-                .null => out.* = null,
+            switch (o.node.get(o.ctx.doc.zoir)) {
+                .null => o.out.* = null,
                 else => {
-                    const was_null = out.* == null;
+                    const was_null = o.out.* == null;
                     if (was_null) {
-                        out.* = @as(Child, undefined);
-                        if (comptime kindOf(Child) == .@"struct") out.* = zeroed(Child);
+                        o.out.* = @as(Child, undefined);
+                        if (comptime kindOf(Child) == .@"struct") o.out.* = zeroed(Child);
                     }
-                    try readValue(Child, ctx, node, &out.*.?, fresh or was_null);
+                    try readValue(Child, .{ .ctx = o.ctx, .node = o.node, .out = &o.out.*.?, .into = if (was_null) .fresh else o.into });
                 },
             }
         },
-        .@"struct" => try readStruct(T, ctx, node, out, fresh),
-        .@"union" => try readUnion(T, ctx, node, out),
+        .@"struct" => try readStruct(T, o.ctx, o.node, o.out, o.into),
+        .@"union" => try readUnion(T, o.ctx, o.node, o.out),
     }
 }
 
-fn readStruct(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: bool) ReadError!void {
+fn readStruct(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, into: ReadInto) ReadError!void {
     @setEvalBranchQuota(1_000_000);
     const info = @typeInfo(T).@"struct";
     const names: []const Zoir.NullTerminatedString, const vals: Zoir.Node.Index.Range = switch (node.get(ctx.doc.zoir)) {
@@ -700,9 +702,9 @@ fn readStruct(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: boo
         .empty_literal => .{ &.{}, .{ .start = node, .len = 0 } },
         else => return ctx.failAt(node, "expected .{{ ... }} with the fields of {s}", .{shortTypeName(T)}),
     };
-    if (fresh) applyDefaults(T, out);
+    if (into == .fresh) applyDefaults(T, out);
     if (comptime hasRuntime(T)) {
-        if (!fresh) toFile(T, out);
+        if (into == .existing) toFile(T, out);
     }
     var seen: [info.field_names.len]bool = @splat(false);
     for (names, 0..) |nm, i| {
@@ -714,7 +716,7 @@ fn readStruct(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: boo
                 if (std.mem.eql(u8, fname, name)) {
                     matched = true;
                     seen[fi] = true;
-                    try readValue(ft, ctx, val, &@field(out, fname), fresh and attrs.defaultValue(ft) == null);
+                    try readValue(ft, .{ .ctx = ctx, .node = val, .out = &@field(out, fname), .into = if (into == .fresh and attrs.defaultValue(ft) == null) .fresh else .existing });
                 }
             }
         }
@@ -729,7 +731,7 @@ fn readStruct(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: boo
             return ctx.fail(ctx.doc.nameLoc(val), "unknown field .{s} of {s} (fields: " ++ fieldList(T) ++ ")", .{ name, shortTypeName(T) });
         }
     }
-    if (fresh) {
+    if (into == .fresh) {
         inline for (info.field_names, info.field_types, info.field_attrs, 0..) |fname, ft, attrs, fi| {
             if (comptime (!attrs.@"comptime" and !isSkipped(T, fname) and attrs.defaultValue(ft) == null)) {
                 if (!seen[fi]) return ctx.failAt(node, "missing field .{s} of {s}", .{ fname, shortTypeName(T) });
@@ -759,7 +761,7 @@ fn readUnion(T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T) ReadError!v
             inline for (info.field_names, info.field_types) |fname, ft| {
                 if (std.mem.eql(u8, comptime variantName(fname, ft), name)) {
                     out.* = @unionInit(T, fname, zeroed(ft));
-                    try readValue(ft, ctx, s.vals.at(0), &@field(out.*, fname), true);
+                    try readValue(ft, .{ .ctx = ctx, .node = s.vals.at(0), .out = &@field(out.*, fname), .into = .fresh });
                     return;
                 }
             }
@@ -1015,7 +1017,7 @@ pub fn writeValue(T: type, w: *Writer, names: EntityNames, v: *const T) WriteErr
             try w.writeAll(" }");
         },
         .optional => if (v.*) |*p| try writeValue(@typeInfo(T).optional.child, w, names, p) else try w.writeAll("null"),
-        .@"struct" => try writeStruct(T, w, names, v, null, true),
+        .@"struct" => try writeStruct(T, .{ .w = w, .names = names, .v = v, .base = null, .meaningful = true }),
         .@"union" => {
             const info = @typeInfo(T).@"union";
             inline for (info.field_names, info.field_types) |n, ft| {
@@ -1036,19 +1038,18 @@ pub fn writeValue(T: type, w: *Writer, names: EntityNames, v: *const T) WriteErr
 /// A struct as `.{ .a = 1, .b = 2 }` with only the fields that differ from `base`. With a null
 /// `base` every field is written. A field with no default is written unless `meaningful` says `base`
 /// is a complete value (a prefab's, or a default the parent field carries).
-// zlinter-disable-next-line max_positional_args - the type parameter cannot move into an options struct
-pub fn writeStruct(T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool) WriteError!void {
+pub fn writeStruct(T: type, o: struct { w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool }) WriteError!void {
     if (comptime hasRuntime(T)) {
-        var x = v.*;
+        var x = o.v.*;
         toFile(T, &x);
         var y: T = undefined;
-        if (base) |b| {
+        if (o.base) |b| {
             y = b.*;
             toFile(T, &y);
         }
-        return writeFields(T, w, names, &x, if (base != null) &y else null, meaningful);
+        return writeFields(T, o.w, o.names, &x, if (o.base != null) &y else null, o.meaningful);
     }
-    return writeFields(T, w, names, v, base, meaningful);
+    return writeFields(T, o.w, o.names, o.v, o.base, o.meaningful);
 }
 
 // zlinter-disable-next-line max_positional_args - the type parameter cannot move into an options struct
@@ -1070,11 +1071,11 @@ fn writeFields(T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*con
                 try w.print(".{f} = ", .{std.zig.fmtId(n)});
                 if (comptime kindOf(ft) == .@"struct") {
                     if (field_meaningful) {
-                        try writeStruct(ft, w, names, fv, &@field(b.*, n), true);
+                        try writeStruct(ft, .{ .w = w, .names = names, .v = fv, .base = &@field(b.*, n), .meaningful = true });
                     } else {
                         var d: ft = zeroed(ft);
                         applyDefaults(ft, &d);
-                        try writeStruct(ft, w, names, fv, &d, false);
+                        try writeStruct(ft, .{ .w = w, .names = names, .v = fv, .base = &d, .meaningful = false });
                     }
                 } else {
                     try writeValue(ft, w, names, fv);

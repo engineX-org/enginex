@@ -529,12 +529,12 @@ test "editor: a drag is one undo step" {
 test "editor: moving an entity edits its transform, and a derived transform refuses" {
     var f = try Fixture.init();
     defer f.deinit();
-    try f.doc.setPos(2, .{ .x = 7, .y = 8 }, false);
-    try f.doc.setPos(2, .{ .x = 9, .y = 8 }, true);
+    try f.doc.setPos(.{ .sid = 2, .pos = .{ .x = 7, .y = 8 } });
+    try f.doc.setPos(.{ .sid = 2, .pos = .{ .x = 9, .y = 8 }, .merge = true });
     try f.doc.closeEdit();
     try std.testing.expectEqual(@as(f32, 9), (try f.doc.getField(Vec2, 2, "Transform2D", "pos")).x);
     try std.testing.expectEqual(@as(usize, 1), f.doc.undo_stack.items.len);
-    try std.testing.expectError(error.IsDerived, f.doc.setPos(1, .{ .x = 1, .y = 1 }, false));
+    try std.testing.expectError(error.IsDerived, f.doc.setPos(.{ .sid = 1, .pos = .{ .x = 1, .y = 1 } }));
     try f.doc.undo();
     try f.expectText(scene_text);
 }
@@ -690,9 +690,9 @@ test "editor: play runs the scene and stop brings back what was edited" {
     try std.testing.expectError(error.NotInEditMode, f.doc.createEntity("x"));
     try std.testing.expectError(error.NotInEditMode, f.doc.save());
     try std.testing.expectError(error.NotInEditMode, f.doc.undo());
-    f.doc.setPaused(true);
+    f.doc.setPaused(.{ .paused = true });
     try std.testing.expectEqual(doc_mod.Mode.paused, f.doc.mode);
-    f.doc.setPaused(false);
+    f.doc.setPaused(.{ .paused = false });
     f.doc.stop();
     try std.testing.expectEqual(doc_mod.Mode.edit, f.doc.mode);
     try f.expectText(edited);
@@ -1126,7 +1126,7 @@ test "editor: reparenting keeps the world position, or the local one, and one un
 test "editor: moving a parent moves its children in the world" {
     var f = try Fixture.init();
     defer f.deinit();
-    try f.doc.setPos(2, .{ .x = 200, .y = 80 }, false);
+    try f.doc.setPos(.{ .sid = 2, .pos = .{ .x = 200, .y = 80 } });
     transform.propagate2D(f.doc.world());
     // The child is at (1, 1) under the lamp.
     const g = f.game.world.get(transform.GlobalTransform2D, f.doc.entity(5).?).?;
@@ -1372,9 +1372,9 @@ test "editor: a sub-scene's tab shows its parent scene as a context the editor b
     try std.testing.expect(!cv.context and cv.z == 4 and cv.z_bias == 0);
 
     // The switch turns it off and on; the main scene has none, a prefab tab has its instancing scene.
-    f.doc.setContextOn(false);
+    f.doc.setContextOn(.{ .on = false });
     try std.testing.expect(f.doc.context == null);
-    f.doc.setContextOn(true);
+    f.doc.setContextOn(.{ .on = true });
     try std.testing.expect(f.doc.context != null);
     try f.doc.switchTab(0);
     try std.testing.expect(f.doc.context == null);
@@ -1646,7 +1646,7 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
     f.doc.select(tab_shelf);
     const shade = try f.doc.createEntity("shade");
     try std.testing.expect(f.doc.parentOf(f.doc.entity(shade).?).?.eql(f.doc.entity(tab_shelf).?));
-    try f.doc.setPos(shade, .{ .x = 1, .y = 2 }, false);
+    try f.doc.setPos(.{ .sid = shade, .pos = .{ .x = 1, .y = 2 } });
     const copy = try f.doc.duplicateEntity(tab_shelf);
     try std.testing.expectEqualStrings("shelf copy", f.game.world.get(scene.Name, f.doc.entity(copy).?).?.str);
     f.doc.select(null);

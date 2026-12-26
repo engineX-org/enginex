@@ -83,8 +83,8 @@ fn installGame(w: *ecs.World) void {
     w.addSystemIn(.post_update, .view, "test.readView", readView);
 }
 
-fn run(order: [5]Module, game_first: bool) !u64 {
-    return runInstalled(order, game_first, 1);
+fn run(o: struct { order: [5]Module, game_first: bool }) !u64 {
+    return runInstalled(o.order, o.game_first, 1);
 }
 
 fn runInstalled(order: [5]Module, game_first: bool, times: usize) !u64 {
@@ -124,10 +124,10 @@ fn runInstalled(order: [5]Module, game_first: bool, times: usize) !u64 {
 }
 
 test "camera3d: physics3d, camera3d, nav3d, steering and render3d give one state in every install order" {
-    const expected = try run(.{ .physics, .camera, .nav, .steering, .render }, false);
+    const expected = try run(.{ .order = .{ .physics, .camera, .nav, .steering, .render }, .game_first = false });
     for (0..120) |i| {
         const order = permutation(i);
-        const got = try run(order, i % 2 == 0);
+        const got = try run(.{ .order = order, .game_first = i % 2 == 0 });
         if (got != expected) log.err("install order {any} changed the state\n", .{order});
         try std.testing.expectEqual(expected, got);
     }

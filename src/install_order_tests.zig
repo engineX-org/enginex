@@ -81,8 +81,8 @@ fn permutation(index: usize) [4]Module {
     return out;
 }
 
-fn run(order: [4]Module, game_first: bool) !u64 {
-    return runInstalled(order, game_first, 1);
+fn run(o: struct { order: [4]Module, game_first: bool }) !u64 {
+    return runInstalled(o.order, o.game_first, 1);
 }
 
 fn runInstalled(order: [4]Module, game_first: bool, times: usize) !u64 {
@@ -126,11 +126,11 @@ fn runInstalled(order: [4]Module, game_first: bool, times: usize) !u64 {
 }
 
 test "ecs: physics2d, camera2d, nav2d and steering give one state in every install order, before or after the game's systems" {
-    const expected = try run(.{ .physics, .camera, .nav, .steering }, false);
+    const expected = try run(.{ .order = .{ .physics, .camera, .nav, .steering }, .game_first = false });
     for ([_]bool{ false, true }) |game_first| {
         for (0..24) |i| {
             const order = permutation(i);
-            const got = try run(order, game_first);
+            const got = try run(.{ .order = order, .game_first = game_first });
             if (got != expected) log.err("install order {any} (game first: {}) changed the state\n", .{ order, game_first });
             try std.testing.expectEqual(expected, got);
         }

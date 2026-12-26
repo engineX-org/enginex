@@ -65,7 +65,7 @@ fn bindAll(map: *input.ActionMap(Act)) void {
 }
 
 pub fn main(init: std.process.Init) !void {
-    gamepad.init(true);
+    gamepad.init(.{ .on = true });
     var map = input.ActionMap(Act){};
     bindAll(&map);
     var raw: [6]f32 = @splat(0);

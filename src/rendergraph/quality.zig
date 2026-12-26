@@ -723,13 +723,13 @@ pub fn stageEnabled(h: *const Host, s: Stage) bool {
 /// Switches the stage of `s`. A depth prepass the stage reads (the one `addToGraph` made for it or one the
 /// graph had) runs while the stage is on, whatever its own switch says. Turning it on is refused
 /// (`error.Unavailable`, the reason in `h.diag`) when the graph has no such stage; turning it off never is.
-pub fn setStage(h: *Host, s: Stage, on: bool) Error!void {
-    const i = findStage(h, s) orelse {
-        if (!on) return;
-        return fail(h, stageAvailability(h, s).?);
+pub fn setStage(h: *Host, o: struct { s: Stage, on: bool }) Error!void {
+    const i = findStage(h, o.s) orelse {
+        if (!o.on) return;
+        return fail(h, stageAvailability(h, o.s).?);
     };
-    if (on) if (stageAvailability(h, s)) |why| return fail(h, why);
-    _ = h.setEnabled(i, on);
+    if (o.on) if (stageAvailability(h, o.s)) |why| return fail(h, why);
+    _ = h.setEnabled(.{ .pass = i, .on = o.on });
 }
 
 const taa_material_name = "materials/taa.material";
@@ -799,25 +799,25 @@ const Builder = struct {
     }
 
     /// `base`, or `base_2`, `base_3` ... when the graph has a target or pass of that name.
-    fn unique(b: *Builder, base: []const u8, comptime of_targets: bool) ![]const u8 {
+    fn unique(b: *Builder, base: []const u8, comptime of: enum { targets, passes }) ![]const u8 {
         var n: usize = 1;
         while (true) : (n += 1) {
             const name = if (n == 1) base else try b.a.print("{s}_{d}", .{ base, n });
-            const taken = if (of_targets) b.tIdx(name) != null else b.pIdx(name) != null;
+            const taken = if (of == .targets) b.tIdx(name) != null else b.pIdx(name) != null;
             if (!taken) return name;
         }
     }
 
     fn addTarget(b: *Builder, t: schema.Target) ![]const u8 {
         var nt = t;
-        nt.name = try b.unique(t.name, true);
+        nt.name = try b.unique(t.name, .targets);
         try b.targets.append(b.a, nt);
         return nt.name;
     }
 
     fn insertPass(b: *Builder, at: usize, p: schema.Pass) !void {
         var np = p;
-        np.name = try b.unique(p.name, false);
+        np.name = try b.unique(p.name, .passes);
         try b.passes.insert(b.a, at, np);
     }
 
@@ -866,7 +866,7 @@ const Builder = struct {
         if (shared) |pi| {
             const depth = b.passes.items[pi].kind.scene3d.depth;
             b.passes.items[pi] = .{
-                .name = try b.unique("velocity", false),
+                .name = try b.unique("velocity", .passes),
                 .enabled = false,
                 .note = note,
                 .kind = .{ .scene3d = .{ .stage = .velocity, .color = vel, .depth = depth } },
@@ -1064,7 +1064,7 @@ fn swapShape(h: *const Host, f: Feature, g: *const schema.Graph, p: schema.Pass)
 ///   pass and no extra target stay, and `.fxaa` after it puts FXAA back in front of SMAA.
 pub fn addToGraph(h: *Host, f: Feature) AddError!void {
     if (f == .fxaa) if (findFxaa(h)) |i| {
-        if (!h.parsed.graph.passes[i].enabled) _ = h.setEnabled(i, true);
+        if (!h.parsed.graph.passes[i].enabled) _ = h.setEnabled(.{ .pass = i, .on = true });
         return;
     };
     if (has(h, f)) return;
@@ -1102,7 +1102,7 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
     const pres = b.passes.items[i].kind.present;
     if (f == .smaa and ap.replaces_other_aa and !b.passes.items[i].enabled) {
         b.passes.items[i] = .{
-            .name = try b.unique("smaa", false),
+            .name = try b.unique("smaa", .passes),
             .enabled = false,
             .note = "Off: the pass copies its input to the window. SMAA works on the final image and draws the HUD layers on top.",
             .kind = .{ .present = .{ .effect = "smaa", .inputs = pres.inputs, .layers = pres.layers } },
@@ -1124,7 +1124,7 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
         const inputs = try b.a.dupe(schema.TextureInput, &.{.{ .slot = "src", .target = mid }});
         const name: []const u8 = if (f == .smaa) "smaa" else "fxaa";
         try b.passes.append(b.a, .{
-            .name = try b.unique(name, false),
+            .name = try b.unique(name, .passes),
             .enabled = f == .fxaa,
             .note = if (f == .smaa)
                 "Off: the pass copies its input to the window. SMAA works on the final image and draws the HUD layers on top."

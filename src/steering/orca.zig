@@ -29,7 +29,9 @@ fn det(a: Vec2, b: Vec2) f32 {
     return a.x * b.y - a.y * b.x;
 }
 
-fn lp1(args: struct { lines: []const Line, line_no: usize, radius: f32, optimum: Vec2, direction_opt: bool, result: *Vec2 }) bool {
+const Goal = enum { point, direction };
+
+fn lp1(args: struct { lines: []const Line, line_no: usize, radius: f32, optimum: Vec2, goal: Goal, result: *Vec2 }) bool {
     const l = args.lines[args.line_no];
     const dotp = l.point.dot(l.direction);
     const disc = dotp * dotp + args.radius * args.radius - l.point.lengthSq();
@@ -48,7 +50,7 @@ fn lp1(args: struct { lines: []const Line, line_no: usize, radius: f32, optimum:
         if (denom >= 0) t_right = @min(t_right, t) else t_left = @max(t_left, t);
         if (t_left > t_right) return false;
     }
-    if (args.direction_opt) {
+    if (args.goal == .direction) {
         args.result.* = if (args.optimum.dot(l.direction) > 0) l.point.add(l.direction.scale(t_right)) else l.point.add(l.direction.scale(t_left));
     } else {
         const t = l.direction.dot(args.optimum.sub(l.point));
@@ -58,8 +60,8 @@ fn lp1(args: struct { lines: []const Line, line_no: usize, radius: f32, optimum:
     return true;
 }
 
-fn lp2(lines: []const Line, radius: f32, opt: Vec2, direction_opt: bool, result: *Vec2) usize {
-    if (direction_opt) {
+fn lp2(lines: []const Line, radius: f32, opt: Vec2, goal: Goal, result: *Vec2) usize {
+    if (goal == .direction) {
         result.* = opt.scale(radius);
     } else if (opt.lengthSq() > radius * radius) {
         result.* = opt.normalized().scale(radius);
@@ -69,7 +71,7 @@ fn lp2(lines: []const Line, radius: f32, opt: Vec2, direction_opt: bool, result:
     for (lines, 0..) |l, i| {
         if (det(l.direction, l.point.sub(result.*)) > 0) {
             const saved = result.*;
-            if (!lp1(.{ .lines = lines, .line_no = i, .radius = radius, .optimum = opt, .direction_opt = direction_opt, .result = result })) {
+            if (!lp1(.{ .lines = lines, .line_no = i, .radius = radius, .optimum = opt, .goal = goal, .result = result })) {
                 result.* = saved;
                 return i;
             }
@@ -100,7 +102,7 @@ fn lp3(lines: []const Line, begin: usize, radius: f32, result: *Vec2) void {
             }
             const saved = result.*;
             const dir = Vec2{ .x = -lines[i].direction.y, .y = lines[i].direction.x };
-            if (lp2(proj[0..n], radius, dir, true, result) < n) result.* = saved;
+            if (lp2(proj[0..n], radius, dir, .direction, result) < n) result.* = saved;
             distance = det(lines[i].direction, lines[i].point.sub(result.*));
         }
     }
@@ -153,7 +155,7 @@ pub fn solve(o: struct { vel: Vec2, radius: f32, preferred: Vec2, max_speed: f32
     const n = @min(o.neighbors.len, max_neighbors);
     for (o.neighbors[0..n], 0..) |nb, i| lines[i] = halfPlane(o.vel, o.radius, nb, o.time_horizon, o.dt);
     var out: Vec2 = undefined;
-    const fail = lp2(lines[0..n], o.max_speed, o.preferred, false, &out);
+    const fail = lp2(lines[0..n], o.max_speed, o.preferred, .point, &out);
     if (fail < n) lp3(lines[0..n], fail, o.max_speed, &out);
     return out;
 }

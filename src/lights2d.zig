@@ -174,14 +174,14 @@ comptime {
 // ------------------------------------------------------------------------------ the frame's input
 
 /// Adds the polygon `points` as occluder segments of this frame. The points are copied.
-pub fn addOccluder(points: []const Vec2, closed: bool, shadow_layers: u32) void {
-    addOccluderIn(points, closed, shadow_layers, false);
+pub fn addOccluder(o: struct { points: []const Vec2, closed: bool = true, shadow_layers: u32 }) void {
+    addOccluderIn(.{ .points = o.points, .closed = o.closed, .shadow_layers = o.shadow_layers, .context = false });
 }
 
-fn addOccluderIn(points: []const Vec2, closed: bool, shadow_layers: u32, context: bool) void {
-    if (points.len < 2) return;
-    for (points[0 .. points.len - 1], points[1..]) |a, b| gfx.occluder_segments.append(alloc, .{ .a = a, .b = b, .mask = shadow_layers, .context = context }) catch return;
-    if (closed and points.len > 2) gfx.occluder_segments.append(alloc, .{ .a = points[points.len - 1], .b = points[0], .mask = shadow_layers, .context = context }) catch return;
+fn addOccluderIn(o: struct { points: []const Vec2, closed: bool, shadow_layers: u32, context: bool }) void {
+    if (o.points.len < 2) return;
+    for (o.points[0 .. o.points.len - 1], o.points[1..]) |a, b| gfx.occluder_segments.append(alloc, .{ .a = a, .b = b, .mask = o.shadow_layers, .context = o.context }) catch return;
+    if (o.closed and o.points.len > 2) gfx.occluder_segments.append(alloc, .{ .a = o.points[o.points.len - 1], .b = o.points[0], .mask = o.shadow_layers, .context = o.context }) catch return;
 }
 
 /// Whether the shadow maps of a view take the segment: the segments of the context preview only count in the Scene view.
@@ -290,7 +290,7 @@ pub fn gatherWorld(w: *ecs.World, alpha: f32, opts: GatherOptions) void {
                     const q = p.mul(g.scale);
                     pts.append(alloc, v2(g.pos.x + q.x * cs - q.y * sn - opts.shift.x, g.pos.y + q.x * sn + q.y * cs - opts.shift.y)) catch break;
                 }
-                addOccluderIn(pts.items, occ.closed, occ.shadow_layers, opts.context);
+                addOccluderIn(.{ .points = pts.items, .closed = occ.closed, .shadow_layers = occ.shadow_layers, .context = opts.context });
             }
         }
     }

@@ -24,9 +24,9 @@ const spots = [_]Spot{
 
 const png_names = [_][:0]const u8{ "zig-out/shadow_sun_on.png", "zig-out/shadow_sun_off.png", "zig-out/shadow_spot_on.png", "zig-out/shadow_spot_off.png" };
 
-fn shotIndex(light: Light, on: bool) usize {
-    const first: usize = if (light == .sun) 0 else 2;
-    return first + @intFromBool(!on);
+fn shotIndex(o: struct { light: Light, on: bool }) usize {
+    const first: usize = if (o.light == .sun) 0 else 2;
+    return first + @intFromBool(!o.on);
 }
 
 pub const Check = struct {
@@ -38,14 +38,14 @@ pub const Check = struct {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => setLights(world, .sun, true),
-            3 => gfx.requestScreenshot(png_names[shotIndex(.sun, true)]),
-            8 => setLights(world, .sun, false),
-            11 => gfx.requestScreenshot(png_names[shotIndex(.sun, false)]),
-            16 => setLights(world, .spot, true),
-            19 => gfx.requestScreenshot(png_names[shotIndex(.spot, true)]),
-            24 => setLights(world, .spot, false),
-            27 => gfx.requestScreenshot(png_names[shotIndex(.spot, false)]),
+            0 => setLights(.{ .world = world, .light = .sun, .shadows = true }),
+            3 => gfx.requestScreenshot(png_names[shotIndex(.{ .light = .sun, .on = true })]),
+            8 => setLights(.{ .world = world, .light = .sun, .shadows = false }),
+            11 => gfx.requestScreenshot(png_names[shotIndex(.{ .light = .sun, .on = false })]),
+            16 => setLights(.{ .world = world, .light = .spot, .shadows = true }),
+            19 => gfx.requestScreenshot(png_names[shotIndex(.{ .light = .spot, .on = true })]),
+            24 => setLights(.{ .world = world, .light = .spot, .shadows = false }),
+            27 => gfx.requestScreenshot(png_names[shotIndex(.{ .light = .spot, .on = false })]),
             36 => return self.evaluate(),
             else => {},
         }
@@ -67,8 +67,8 @@ pub const Check = struct {
         }
         const vp = render3d.render.frame.vp;
         for (spots) |s| {
-            const on = imgs[shotIndex(s.light, true)];
-            const off = imgs[shotIndex(s.light, false)];
+            const on = imgs[shotIndex(.{ .light = s.light, .on = true })];
+            const off = imgs[shotIndex(.{ .light = s.light, .on = false })];
             if (on.w != off.w or on.h != off.h) {
                 self.fail("the two shots of the {s} differ in size", .{@tagName(s.light)});
                 continue;
@@ -95,15 +95,15 @@ pub const Check = struct {
 };
 
 /// Lights `light` alone, with its shadows on or off.
-fn setLights(world: *ecs.World, light: Light, shadows: bool) void {
-    const sun = common.byName(world, "sun") orelse return;
-    const spot = common.byName(world, "spot") orelse return;
-    const sun_light = world.get(render3d.DirectionalLight3D, sun).?;
-    const spot_light = world.get(render3d.SpotLight3D, spot).?;
-    sun_light.enabled = light == .sun;
-    sun_light.cast_shadows = shadows;
-    spot_light.enabled = light == .spot;
-    spot_light.cast_shadows = shadows;
+fn setLights(o: struct { world: *ecs.World, light: Light, shadows: bool }) void {
+    const sun = common.byName(o.world, "sun") orelse return;
+    const spot = common.byName(o.world, "spot") orelse return;
+    const sun_light = o.world.get(render3d.DirectionalLight3D, sun).?;
+    const spot_light = o.world.get(render3d.SpotLight3D, spot).?;
+    sun_light.enabled = o.light == .sun;
+    sun_light.cast_shadows = o.shadows;
+    spot_light.enabled = o.light == .spot;
+    spot_light.cast_shadows = o.shadows;
 }
 
 /// Mean brightness (0..255) of the 7 x 7 pixels around (x, y).

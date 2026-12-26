@@ -279,13 +279,13 @@ pub const Prefabs = struct {
             for (0..items.len) |i| {
                 const node = items.at(@intCast(i));
                 const pairs = try Pairs.of(&ctx, node, "an entity");
-                const blk = try readBlock(&ctx, pairs, node, .{ .local = true, .id = true, .prefab = true, .children = true, .removed_children = true, .expected = ".local (or .id), .name, .prefab, .components, .remove, .children, .removed_children" }, false);
+                const blk = try readBlock(.{ .ctx = &ctx, .pairs = pairs, .node = node, .allowed = .{ .local = true, .id = true, .prefab = true, .children = true, .removed_children = true, .expected = ".local (or .id), .name, .prefab, .components, .remove, .children, .removed_children" } });
                 if (blk.local != null and blk.id != null) return ctx.fail(ctx.doc.loc(node), "an entity has .local or .id, not both", .{});
                 const local: u32 = if (blk.local) |lnode| try parse.readNumber(&ctx, lnode) else blk.id orelse return ctx.fail(ctx.doc.loc(node), "entity without a .local id", .{});
                 try b.addBlock(blk, local);
             }
         } else {
-            const blk = try readBlock(&ctx, root, .root, .{ .prefab = true, .children = true, .removed_children = true, .expected = ".version, .name, .prefab, .components, .remove, .children, .removed_children, or .entities" }, true);
+            const blk = try readBlock(.{ .ctx = &ctx, .pairs = root, .node = .root, .allowed = .{ .prefab = true, .children = true, .removed_children = true, .expected = ".version, .name, .prefab, .components, .remove, .children, .removed_children, or .entities" }, .skip_version = true });
             b.passthrough = true;
             try b.addBlock(blk, 1);
         }
@@ -318,38 +318,38 @@ pub const Allowed = struct {
     expected: []const u8,
 };
 
-pub fn readBlock(ctx: *reflect.ReadCtx, pairs: Pairs, node: Zoir.Node.Index, allowed: Allowed, skip_version: bool) LoadError!Block {
-    var blk: Block = .{ .node = node, .prefab_node = node };
-    for (pairs.names, 0..) |_, k| {
-        const key = pairs.name(ctx, k);
-        const v = pairs.val(k);
-        if (skip_version and std.mem.eql(u8, key, "version")) continue;
-        if (allowed.id and std.mem.eql(u8, key, "id")) {
-            blk.id = try parse.readNumber(ctx, v);
-        } else if (allowed.local and std.mem.eql(u8, key, "local")) {
+pub fn readBlock(o: struct { ctx: *reflect.ReadCtx, pairs: Pairs, node: Zoir.Node.Index, allowed: Allowed, skip_version: bool = false }) LoadError!Block {
+    var blk: Block = .{ .node = o.node, .prefab_node = o.node };
+    for (o.pairs.names, 0..) |_, k| {
+        const key = o.pairs.name(o.ctx, k);
+        const v = o.pairs.val(k);
+        if (o.skip_version and std.mem.eql(u8, key, "version")) continue;
+        if (o.allowed.id and std.mem.eql(u8, key, "id")) {
+            blk.id = try parse.readNumber(o.ctx, v);
+        } else if (o.allowed.local and std.mem.eql(u8, key, "local")) {
             blk.local = v;
         } else if (std.mem.eql(u8, key, "name")) {
-            blk.name = try parse.readString(ctx, v);
-        } else if (allowed.prefab and std.mem.eql(u8, key, "prefab")) {
-            blk.prefab = try parse.readString(ctx, v);
+            blk.name = try parse.readString(o.ctx, v);
+        } else if (o.allowed.prefab and std.mem.eql(u8, key, "prefab")) {
+            blk.prefab = try parse.readString(o.ctx, v);
             blk.prefab_node = v;
         } else if (std.mem.eql(u8, key, "components")) {
             blk.comps = v;
         } else if (std.mem.eql(u8, key, "remove")) {
             blk.remove = v;
-        } else if (allowed.children and std.mem.eql(u8, key, "children")) {
+        } else if (o.allowed.children and std.mem.eql(u8, key, "children")) {
             blk.children = v;
-        } else if (allowed.removed_children and std.mem.eql(u8, key, "removed_children")) {
+        } else if (o.allowed.removed_children and std.mem.eql(u8, key, "removed_children")) {
             blk.removed_children = v;
         } else {
-            return ctx.fail(ctx.doc.nameLoc(v), "unknown key .{s} (expected {s})", .{ key, allowed.expected });
+            return o.ctx.fail(o.ctx.doc.nameLoc(v), "unknown key .{s} (expected {s})", .{ key, o.allowed.expected });
         }
     }
     if (blk.removed_children) |rn| {
-        if (blk.prefab == null) return ctx.fail(ctx.doc.nameLoc(rn), ".removed_children deletes nodes of a prefab, so it needs a .prefab", .{});
+        if (blk.prefab == null) return o.ctx.fail(o.ctx.doc.nameLoc(rn), ".removed_children deletes nodes of a prefab, so it needs a .prefab", .{});
     }
     if (blk.children) |cn| {
-        if (blk.prefab == null) return ctx.fail(ctx.doc.nameLoc(cn), ".children changes the nodes of a prefab, so it needs a .prefab", .{});
+        if (blk.prefab == null) return o.ctx.fail(o.ctx.doc.nameLoc(cn), ".children changes the nodes of a prefab, so it needs a .prefab", .{});
     }
     return blk;
 }
@@ -552,6 +552,7 @@ const Builder = struct {
         defer touched.deinit(b.gpa);
         if (blk.children) |cn| {
             const t = base.?;
+            // zlinter-disable-next-line no_literal_args - std.ArrayList.appendNTimes takes the value positionally
             try touched.appendNTimes(b.gpa, false, t.nodes.len);
             const items: Zoir.Node.Index.Range = switch (cn.get(ctx.doc.zoir)) {
                 .array_literal => |r| r,
@@ -561,7 +562,7 @@ const Builder = struct {
             for (0..items.len) |i| {
                 const node = items.at(@intCast(i));
                 const pairs = try Pairs.of(ctx, node, "a child");
-                const cb = try readBlock(ctx, pairs, node, .{ .local = true, .id = true, .expected = ".local, .id, .name, .components, .remove" }, false);
+                const cb = try readBlock(.{ .ctx = ctx, .pairs = pairs, .node = node, .allowed = .{ .local = true, .id = true, .expected = ".local, .id, .name, .components, .remove" } });
                 const ln = cb.local orelse return ctx.fail(ctx.doc.loc(node), "child without a .local id", .{});
                 const key = try readKey(ctx, ln, b.a);
                 const ti = t.findNode(key) orelse {
@@ -576,6 +577,7 @@ const Builder = struct {
         }
         if (blk.removed_children) |rn| {
             const t = base.?;
+            // zlinter-disable-next-line no_literal_args - std.ArrayList.appendNTimes takes the value positionally
             if (touched.items.len == 0) try touched.appendNTimes(b.gpa, false, t.nodes.len);
             const skip = try b.gpa.alloc(bool, t.nodes.len);
             defer b.gpa.free(skip);
@@ -698,11 +700,11 @@ const Builder = struct {
             const data = try b.a.alignedAlloc(u8, .@"64", @max(e.size, 1));
             if (existing) |ci| {
                 @memcpy(data[0..e.size], n.comps.items[ci].data);
-                try e.read(ctx, cs.val(k), data[0..e.size], false);
+                try e.read(ctx, cs.val(k), data[0..e.size], .existing);
                 n.comps.items[ci].data = data[0..e.size];
             } else {
                 e.initDefault(data[0..e.size]);
-                try e.read(ctx, cs.val(k), data[0..e.size], true);
+                try e.read(ctx, cs.val(k), data[0..e.size], .fresh);
                 try n.comps.append(b.gpa, .{ .entry = @intCast(idx), .data = data[0..e.size] });
             }
             try n.layers.append(b.gpa, .{ .entry = @intCast(idx), .source = src, .data = data[0..e.size] });

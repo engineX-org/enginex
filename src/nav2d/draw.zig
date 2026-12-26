@@ -17,7 +17,7 @@ pub fn drawMesh(w: *ecs.World, d: debug.Draw, style: debug.Style) u32 {
     const loaded = world.loadedMesh(w) orelse return 0;
     for (loaded.tris) |t| {
         const pts = [3]Vec2{ loaded.verts[t.v[0]], loaded.verts[t.v[1]], loaded.verts[t.v[2]] };
-        d.polyline2d(&pts, true, style);
+        d.polyline2d(.{ .pts = &pts, .closed = true, .s = style });
     }
     return @intCast(loaded.tris.len);
 }
@@ -49,15 +49,15 @@ pub fn previewPath(w: *ecs.World, e: ecs.Entity, out: *mesh.Path) bool {
 /// circle at the end. An agent with no path of its own shows `previewPath` when `preview` is set (for
 /// a world whose systems do not run, as in an editor). Returns the corner the mark is on, or null
 /// when nothing was drawn.
-pub fn drawAgentPath(w: *ecs.World, d: debug.Draw, e: ecs.Entity, preview: bool) ?Vec2 {
-    const a = w.get(NavAgent2D, e) orelse return null;
-    const here = (w.get(tr.Transform2D, e) orelse return null).pos;
+pub fn drawAgentPath(o: struct { w: *ecs.World, d: debug.Draw, e: ecs.Entity, preview: bool }) ?Vec2 {
+    const a = o.w.get(NavAgent2D, o.e) orelse return null;
+    const here = (o.w.get(tr.Transform2D, o.e) orelse return null).pos;
     var found: mesh.Path = .{};
     var corners: []const Vec2 = &.{};
     if (a.rt.has_path and a.rt.path.status != .none) {
         const all = a.rt.path.slice();
         corners = all[@min(a.rt.corner, all.len)..];
-    } else if (preview and previewPath(w, e, &found) and found.status != .none and found.len > 1) {
+    } else if (o.preview and previewPath(o.w, o.e, &found) and found.status != .none and found.len > 1) {
         corners = found.slice()[1..];
     }
     if (corners.len == 0) return null;
@@ -65,9 +65,9 @@ pub fn drawAgentPath(w: *ecs.World, d: debug.Draw, e: ecs.Entity, preview: bool)
     pts[0] = here;
     for (corners, 1..) |c, i| pts[i] = c;
     const line: debug.Style = .{ .color = path_color };
-    d.polyline2d(pts[0 .. corners.len + 1], false, line);
-    d.cross2d(pts[1], 3, .{ .color = corner_color });
-    d.circle2d(pts[corners.len], 5, line);
+    o.d.polyline2d(.{ .pts = pts[0 .. corners.len + 1], .closed = false, .s = line });
+    o.d.cross2d(pts[1], 3, .{ .color = corner_color });
+    o.d.circle2d(pts[corners.len], 5, line);
     return corners[0];
 }
 
@@ -76,6 +76,6 @@ pub fn drawAll(w: *ecs.World) void {
     _ = drawMesh(w, d, .{ .color = mesh_color });
     var it = w.query(.{NavAgent2D}).chunks();
     while (it.next()) |ch| {
-        for (ch.entities()) |e| _ = drawAgentPath(w, d, e, false);
+        for (ch.entities()) |e| _ = drawAgentPath(.{ .w = w, .d = d, .e = e, .preview = false });
     }
 }

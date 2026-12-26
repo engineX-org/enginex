@@ -40,13 +40,22 @@ pub const Notes = struct {
         return n.rows[0..n.len];
     }
 
-    pub fn add(n: *Notes, ok: bool, comptime fmt: []const u8, args: anytype) void {
-        if (n.len == n.rows.len) return;
+    pub fn info(n: *Notes, comptime fmt: []const u8, args: anytype) void {
+        _ = n.next(fmt, args);
+    }
+
+    pub fn problem(n: *Notes, comptime fmt: []const u8, args: anytype) void {
+        if (n.next(fmt, args)) |row| row.ok = false;
+    }
+
+    fn next(n: *Notes, comptime fmt: []const u8, args: anytype) ?*Note {
+        if (n.len == n.rows.len) return null;
         const row = &n.rows[n.len];
         const s = std.mem.print(&row.text, fmt, args) catch row.text[0..row.text.len];
-        row.ok = ok;
+        row.ok = true;
         row.len = @intCast(s.len);
         n.len += 1;
+        return row;
     }
 };
 
@@ -67,7 +76,7 @@ pub const Entry = struct {
 
     componentId: *const fn () u16,
     initDefault: *const fn ([]u8) void,
-    read: *const fn (ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8, fresh: bool) reflect.ReadError!void,
+    read: *const fn (ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8, into: reflect.ReadInto) reflect.ReadError!void,
     /// Writes `.Name = .{ ... },` when the value differs from `base`; returns whether it wrote.
     // zlinter-disable-next-line max_positional_args - the entry table holds this function by pointer, so both signatures stay the same
     write: *const fn (w: *std.Io.Writer, names: reflect.EntityNames, cur: []const u8, base: []const u8, base_is_prefab: bool, indent: []const u8) reflect.WriteError!bool,
@@ -102,7 +111,7 @@ fn Thunks(T: type) type {
             p.* = reflect.zeroed(T);
             reflect.applyDefaults(T, p);
         }
-        fn read(ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8, fresh: bool) reflect.ReadError!void {
+        fn read(ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8, into: reflect.ReadInto) reflect.ReadError!void {
             if (@sizeOf(T) == 0) {
                 // A tag: `.{}` is the only value.
                 switch (node.get(ctx.doc.zoir)) {
@@ -111,7 +120,7 @@ fn Thunks(T: type) type {
                 }
             }
             const p: *T = @ptrCast(@alignCast(bytes.ptr));
-            try reflect.readValue(T, ctx, node, p, fresh);
+            try reflect.readValue(T, .{ .ctx = ctx, .node = node, .out = p, .into = into });
         }
         // zlinter-disable-next-line max_positional_args - the entry table holds this function by pointer, so its signature stays the one of the table
         fn write(w: *std.Io.Writer, names: reflect.EntityNames, cur: []const u8, base: []const u8, base_is_prefab: bool, indent: []const u8) reflect.WriteError!bool {
@@ -124,7 +133,7 @@ fn Thunks(T: type) type {
             const b: *const T = @ptrCast(@alignCast(base.ptr));
             if (base_is_prefab and reflect.eql(T, v, b)) return false;
             try w.print("{s}.{f} = ", .{ indent, std.zig.fmtId(comptime nameOf(T)) });
-            try reflect.writeStruct(T, w, names, v, b, base_is_prefab);
+            try reflect.writeStruct(T, .{ .w = w, .names = names, .v = v, .base = b, .meaningful = base_is_prefab });
             try w.writeAll(",\n");
             return true;
         }

@@ -102,7 +102,7 @@ fn applyPassOff() void {
     var it = std.mem.tokenizeScalar(u8, list, ',');
     while (it.next()) |name| {
         for (h.parsed.graph.passes, 0..) |ps, i| {
-            if (std.mem.eql(u8, ps.name, name) and !h.setEnabled(i, false)) log.err("courier: cannot switch off pass {s}\n", .{name});
+            if (std.mem.eql(u8, ps.name, name) and !h.setEnabled(.{ .pass = i, .on = false })) log.err("courier: cannot switch off pass {s}\n", .{name});
         }
     }
 }
