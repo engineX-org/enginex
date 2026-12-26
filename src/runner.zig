@@ -8,17 +8,23 @@
 //!                                                          // `scene.builtin_components`, listing one is a compile error
 //!     pub const Flags = struct { demo: bool = false };     // the game's own flags: `--demo`, `--shot-tick=3`
 //!     pub fn install(ctx: *Ctx[, flags: Flags]) void       // tier 1: world made, scene not loaded yet
-//!     pub fn init(g: *G, ctx: *Ctx[, flags: Flags]) !void  // `g` is undefined; the scene is loaded
+//!     pub fn create(o: struct { gpa: Allocator, ctx: *Ctx[, flags: Flags] }) !*G // allocates the game with `o.gpa`; the scene is loaded
+//!     pub fn destroy(g: *G) void                           // frees what `create` made, `g` too; required with `create`
 //!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after the first load and every editor reload
 //!     pub fn tick(g: *G, ctx: *Ctx, dt: f32) void          // fixed tick; the world updates after it
 //!     pub fn render(g: *G, ctx: *Ctx, alpha: f32) void     // after the render hooks of the world ran: HUD, overlays
-//!     pub fn deinit(g: *G) void
+//!
+//! A `G` without `create` is made as `.{}` by the runner with `ctx.gpa` and freed by it. The game is a
+//! pointer from `create` on, and its address never changes.
+//!
 //!     pub fn tool(ctx: *Ctx[, flags: Flags]) ?u8           // before any window; a code ends the run
 //!     pub fn configure(cfg: *app.Config[, flags: Flags]) void // last word on the app config
 //!     pub fn wantsShots(flags: Flags) bool                 // the run takes screenshots without `--shots`
 //!     pub fn graphName(ctx: *Ctx[, flags: Flags]) []const u8 // the render graph, when a flag picks it
 //!     pub fn sceneName(ctx: *Ctx[, flags: Flags]) ?[]const u8 // the scene, when a flag picks it; null keeps `Options.scene`
-//!     pub fn configureEditor(g: *G, o: *editor.Options[, flags: Flags]) void // scripts, tier 2 host and scene path
+//!     pub fn configureEditor(o: *editor.Options[, flags: Flags]) void // scripts and scene path; runs before the game exists
+//!     pub fn editorScript(g: *G) ?editor.ScriptHook        // the hook of a session `configureEditor` set to `.from_game`
+//!     pub fn editorHost(g: *G) editor.Host                 // a game whose editor host is another type's
 //!     pub fn editorFinalize(g: *G, ctx: *Ctx, e: ecs.Entity) editor.Rebuild   // and the other `editor*`
 //!                                                                              // methods of `editor/host.zig`,
 //!                                                                              // each with `ctx` after `g`
@@ -26,7 +32,7 @@
 //! Tier 1 (`Options.scene` set): the runner owns the world and rebuilds it on an editor reload; entity handles
 //! do not survive that, so a game refreshes them in `sceneLoaded`. Tier 2 (`scene` null): the game owns its
 //! world; the runner gives flags, config, embedded files, modes and editor wiring (`configureEditor` sets
-//! `host` and `scene_path`).
+//! `scene_path`; the host is the game's `editorHost`, or its `editor*` methods when it has `editorWorld`).
 const app = @import("app.zig");
 const audio = @import("audio.zig");
 const build_options = @import("build_options");
@@ -304,7 +310,7 @@ fn Runner(G: type) type {
         opts: Options,
         ctx: Ctx,
         game_flags: Flags,
-        game: G,
+        game: *G,
         world: ecs.World,
         registry: scene.Registry,
         prefabs: scene.Prefabs,
@@ -448,7 +454,7 @@ fn Runner(G: type) type {
         }
 
         fn sceneLoaded(r: *R) void {
-            if (@hasDecl(G, "sceneLoaded")) G.sceneLoaded(&r.game, &r.ctx);
+            if (@hasDecl(G, "sceneLoaded")) G.sceneLoaded(r.game, &r.ctx);
         }
 
         fn fail(r: *R) noreturn {
@@ -461,16 +467,21 @@ fn Runner(G: type) type {
                 r.buildScene(null) catch r.fail();
                 if (r.ctx.flags.workers != null) log.info("ecs: {d} worker threads (--workers)\n", .{r.world.workerCount()});
             }
-            if (@hasDecl(G, "init")) {
-                r.game = undefined;
-                if (@hasDecl(G, "Flags")) try G.init(&r.game, &r.ctx, r.game_flags) else try G.init(&r.game, &r.ctx);
-            } else r.game = .{};
+            if (@hasDecl(G, "create")) {
+                r.game = if (@hasDecl(G, "Flags")) try G.create(.{ .gpa = r.gpa, .ctx = &r.ctx, .flags = r.game_flags }) else try G.create(.{ .gpa = r.gpa, .ctx = &r.ctx });
+            } else {
+                r.game = try r.gpa.create(G);
+                r.game.* = .{};
+            }
             r.game_ready = true;
+            if (comptime build_options.editor) if (r.ctx.mode == .editor) runner_editor.bind(R, G, r);
             if (r.hasScene()) r.sceneLoaded();
         }
 
         fn stop(r: *R) void {
-            if (r.game_ready and @hasDecl(G, "deinit")) G.deinit(&r.game);
+            if (r.game_ready) {
+                if (@hasDecl(G, "create")) G.destroy(r.game) else r.gpa.destroy(r.game);
+            }
             r.game_ready = false;
             r.teardownScene();
             if (r.cur_text) |t| r.gpa.free(t);
@@ -575,7 +586,7 @@ fn Runner(G: type) type {
 
         fn step(r: *R, dt: f32, real_dt: f32) void {
             r.ticks += 1;
-            if (@hasDecl(G, "tick")) G.tick(&r.game, &r.ctx, dt);
+            if (@hasDecl(G, "tick")) G.tick(r.game, &r.ctx, dt);
             if (r.hasScene() and r.opts.world_update == .after_tick) r.world.updateScaled(dt, real_dt);
             if (r.ctx.reload_requested) {
                 r.ctx.reload_requested = false;
@@ -590,7 +601,7 @@ fn Runner(G: type) type {
         fn appRender(p: *anyopaque, alpha: f32, _: f32) void {
             const r = cast(p);
             r.frames += 1;
-            if (@hasDecl(G, "render")) G.render(&r.game, &r.ctx, alpha);
+            if (@hasDecl(G, "render")) G.render(r.game, &r.ctx, alpha);
             r.shots();
         }
 
@@ -719,7 +730,7 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
         if (comptime build_options.editor) {
             var eo = runner_editor.options(R, G, r);
             if (@hasDecl(G, "configureEditor")) {
-                if (@hasDecl(G, "Flags")) G.configureEditor(&r.game, &eo, game_flags) else G.configureEditor(&r.game, &eo);
+                if (@hasDecl(G, "Flags")) G.configureEditor(&eo, game_flags) else G.configureEditor(&eo);
             }
             std.process.exit(editor.run(game, cfg, eo));
         } else {
@@ -763,7 +774,7 @@ pub fn Harness(G: type) type {
             gfx.headless = true;
             errdefer gfx.headless = was;
             try r.start();
-            return .{ .r = r, .ctx = &r.ctx, .game = &r.game, .was_headless = was };
+            return .{ .r = r, .ctx = &r.ctx, .game = r.game, .was_headless = was };
         }
 
         pub fn deinit(h: *Self) void {

@@ -9,6 +9,7 @@ const Game = struct {
     frame: u32,
     scenes: Scenes,
     check: check.Check,
+    gpa: std.mem.Allocator,
 
     pub const Flags = struct {
         check: bool = false,
@@ -20,16 +21,19 @@ const Game = struct {
         cfg.shot_size = .{ 1600, 900 };
     }
 
-    pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .frame = 0, .scenes = Scenes.init(), .check = .{} };
-        if (!flags.check) {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
+        g.* = .{ .frame = 0, .scenes = Scenes.init(), .check = .{}, .gpa = o.gpa };
+        if (!o.flags.check) {
             log.err("sprite2d-check: needs --check\n", .{});
             std.process.exit(2);
         }
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.scenes.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {

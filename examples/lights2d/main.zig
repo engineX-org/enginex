@@ -38,14 +38,17 @@ const Game = struct {
     frame: u32,
     map: e.input.ActionMap(enum { quit, s1, s2, s3, s4, s5, s6, s7, s8, s9 }),
     scenes: *Scenes,
+    gpa: std.mem.Allocator,
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
         cfg.title = "lights2d";
         if (flags.fixed) |f| cfg.shot_size = parseSize(f);
     }
 
-    pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = e.fileio.alloc }) };
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
+        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = o.gpa }), .gpa = o.gpa };
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         g.map.bind(.s1, &.{.{ .key = ._1 }});
         g.map.bind(.s2, &.{.{ .key = ._2 }});
@@ -56,10 +59,12 @@ const Game = struct {
         g.map.bind(.s7, &.{.{ .key = ._7 }});
         g.map.bind(.s8, &.{.{ .key = ._8 }});
         g.map.bind(.s9, &.{.{ .key = ._9 }});
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.scenes.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {

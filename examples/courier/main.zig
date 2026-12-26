@@ -27,6 +27,7 @@ const std = @import("std");
 
 pub const App = struct {
     game: Game,
+    gpa: std.mem.Allocator,
 
     pub fn tool(ctx: *e.app.Ctx) ?u8 {
         const check = ctx.flags.scene_check != null;
@@ -46,8 +47,15 @@ pub const App = struct {
         cfg.title = "Courier \u{2014} Chapter I: The Seal of Veyra";
     }
 
-    pub fn init(a: *App, _: *e.app.Ctx) !void {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*App {
+        const a = try o.gpa.create(App);
+        a.* = .{ .game = undefined, .gpa = o.gpa };
         a.game.load();
+        return a;
+    }
+
+    pub fn destroy(a: *App) void {
+        a.gpa.destroy(a);
     }
 
     pub fn tick(a: *App, _: *e.app.Ctx, dt: f32) void {
@@ -70,8 +78,11 @@ pub const App = struct {
         a.game.render(alpha);
     }
 
-    pub fn configureEditor(a: *App, o: *e.editor.Options) void {
-        o.host = e.editor.Host.from(Game, &a.game);
+    pub fn editorHost(a: *App) e.editor.Host {
+        return e.editor.Host.from(Game, &a.game);
+    }
+
+    pub fn configureEditor(o: *e.editor.Options) void {
         o.scene_path = @import("scene_types.zig").scene_path;
         o.grid = level.tile;
     }

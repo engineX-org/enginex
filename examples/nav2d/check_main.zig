@@ -26,8 +26,9 @@ const Check = struct {
         editor_nav_shots: ?[:0]const u8 = null,
     };
 
-    inner: game.Game,
+    inner: *game.Game,
     checking: bool,
+    gpa: std.mem.Allocator,
     state: check.Check,
     editor_nav: editor_check.Check,
 
@@ -72,30 +73,43 @@ const Check = struct {
     }
 
     pub fn sceneLoaded(g: *Check, ctx: *e.app.Ctx) void {
-        game.Game.sceneLoaded(&g.inner, ctx);
+        game.Game.sceneLoaded(g.inner, ctx);
     }
 
-    pub fn init(g: *Check, ctx: *e.app.Ctx, flags: Flags) !void {
-        g.checking = flags.check;
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Check {
+        const g = try o.gpa.create(Check);
+        errdefer o.gpa.destroy(g);
+        g.gpa = o.gpa;
+        g.checking = o.flags.check;
         g.state = .{};
+        g.inner = try game.Game.create(.{ .gpa = o.gpa, .ctx = o.ctx, .flags = .{ .door = o.flags.door } });
         g.editor_nav = .{ .source = &g.inner.scene_source };
-        if (flags.editor_nav_shots) |dir| g.editor_nav.dir = dir;
-        g.state.expect(flags.expect_state);
-        try game.Game.init(&g.inner, ctx, .{ .door = flags.door });
+        if (o.flags.editor_nav_shots) |dir| g.editor_nav.dir = dir;
+        g.state.expect(o.flags.expect_state);
+        return g;
+    }
+
+    pub fn destroy(g: *Check) void {
+        game.Game.destroy(g.inner);
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Check, ctx: *e.app.Ctx, dt: f32) void {
         g.inner.step(ctx, dt);
-        if (g.checking) g.state.tick(&g.inner) else g.inner.drawOverlay();
+        if (g.checking) g.state.tick(g.inner) else g.inner.drawOverlay();
     }
 
     pub fn render(g: *Check, ctx: *e.app.Ctx, alpha: f32) void {
-        game.Game.render(&g.inner, ctx, alpha);
+        game.Game.render(g.inner, ctx, alpha);
     }
 
-    pub fn configureEditor(g: *Check, o: *e.editor.Options, flags: Flags) void {
+    pub fn configureEditor(o: *e.editor.Options, flags: Flags) void {
         if (!flags.editor_nav_check) return;
-        o.script = g.editor_nav.hook();
+        o.script = .from_game;
+    }
+
+    pub fn editorScript(g: *Check) ?e.editor.ScriptHook {
+        return g.editor_nav.hook();
     }
 };
 

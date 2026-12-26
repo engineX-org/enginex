@@ -263,7 +263,14 @@ const Game = struct {
         cfg.title = "hero3d";
     }
 
-    pub fn init(_: *Game, ctx: *e.app.Ctx, f: Flags) !void {
+    gpa: std.mem.Allocator,
+
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const ctx = o.ctx;
+        const f = o.flags;
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
+        g.* = .{ .gpa = o.gpa };
         const headless = ctx.flags.headless;
         useAssets(ctx);
         font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
@@ -303,10 +310,12 @@ const Game = struct {
             c3.snap(&sim.world);
         }
         bindControls();
+        return g;
     }
 
-    pub fn deinit(_: *Game) void {
+    pub fn destroy(g: *Game) void {
         shutdownGame();
+        g.gpa.destroy(g);
         if (show_trace) e.log.out("{s}", .{trace_buf.written()});
         if (tick_hash_path) |path| {
             if (!e.fileio.writeFile(path, tick_hash_buf.written())) e.log.err("hero3d: cannot write {s}\n", .{path});
@@ -321,14 +330,14 @@ const Game = struct {
         renderGame();
     }
 
-    pub fn configureEditor(_: *Game, o: *e.editor.Options, f: Flags) void {
+    pub fn configureEditor(o: *e.editor.Options, f: Flags) void {
         o.scene_path = "hero3d.scene";
         o.new_entity_components = &.{"Transform3D"};
         o.grid = 1;
         o.script = if (f.editor_nav_check) blk: {
             if (f.editor_nav_shots) |dir| editor_nav.dir = dir;
-            break :blk editor_nav.hook();
-        } else null;
+            break :blk .{ .hook = editor_nav.hook() };
+        } else .none;
         o.script3 = if (f.editor_shots) |dir| .{
             .dir = dir,
             .select = f.editor_select,

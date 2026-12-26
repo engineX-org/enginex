@@ -84,6 +84,7 @@ pub const Game = struct {
     frames: u32,
     shot_path: ?[:0]const u8,
     shot_frame: u32,
+    gpa: std.mem.Allocator,
 
     pub const Flags = struct {
         overlay: bool = false,
@@ -115,29 +116,36 @@ pub const Game = struct {
         g.levelReady();
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
         g.* = .{
-            .world = ctx.world,
+            .world = o.ctx.world,
             .cam = undefined,
             .map = .{},
-            .scene_source = ctx.source,
-            .in_editor = ctx.mode == .editor,
+            .scene_source = o.ctx.source,
+            .in_editor = o.ctx.mode == .editor,
             .level_w = 0,
             .level_h = 0,
             .radius = 0,
             .target_pos = .{},
             .door_entity = null,
-            .door_mode = flags.door,
-            .close_door_on_load = flags.door == .closed,
-            .overlay = flags.overlay,
+            .door_mode = o.flags.door,
+            .close_door_on_load = o.flags.door == .closed,
+            .overlay = o.flags.overlay,
             .ticks = 0,
             .frames = 0,
-            .shot_path = flags.shot,
-            .shot_frame = flags.shot_frame,
+            .shot_path = o.flags.shot,
+            .shot_frame = o.flags.shot_frame,
+            .gpa = o.gpa,
         };
         g.map.bind(.door, &.{.{ .key = .O }});
         g.map.bind(.restart, &.{.{ .key = .R }});
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        return g;
+    }
+
+    pub fn destroy(g: *Game) void {
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {

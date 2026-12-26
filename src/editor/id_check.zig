@@ -80,7 +80,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
         .opts = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists },
         .grid = 16,
     };
-    ed.doc = doc_mod.Doc.init(gpa, ed.opts.host, .{ .scene_path = ed.opts.scene_path, .source_dir = ".zig-cache/id_check" });
+    ed.doc = doc_mod.Doc.init(gpa, ed.opts.boundHost(), .{ .scene_path = ed.opts.scene_path, .source_dir = ".zig-cache/id_check" });
     defer ed.doc.deinit();
 
     const ctx = c.igCreateContext(null);

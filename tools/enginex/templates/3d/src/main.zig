@@ -27,22 +27,26 @@ pub const Game = struct {
 
     map: e.input.ActionMap(Act) = .{},
     font: text.FontVar,
+    gpa: std.mem.Allocator,
 
     pub fn install(ctx: *e.app.Ctx) void {
         e.installDefaults(ctx.world);
     }
 
-    pub fn init(g: *Game, _: *e.app.Ctx) !void {
-        g.* = .{ .font = .{ .font = text.loadFontUpTo("fonts/Cinzel.ttf", 126) } };
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
+        const g = try o.gpa.create(Game);
+        g.* = .{ .font = .{ .font = text.loadFontUpTo("fonts/Cinzel.ttf", 126) }, .gpa = o.gpa };
         g.map.bind(.left, &.{ .{ .key = .LEFT }, .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
         g.map.bind(.right, &.{ .{ .key = .RIGHT }, .{ .key = .D }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
         g.map.bind(.forward, &.{ .{ .key = .UP }, .{ .key = .W }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
         g.map.bind(.back, &.{ .{ .key = .DOWN }, .{ .key = .S }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } });
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        return g;
     }
 
-    pub fn deinit(_: *Game) void {
+    pub fn destroy(g: *Game) void {
         render3d.render.shutdown();
+        g.gpa.destroy(g);
     }
 
     pub fn sceneLoaded(_: *Game, ctx: *e.app.Ctx) void {

@@ -19,6 +19,7 @@ const Game = struct {
     frame: u32,
     scenes: *Scenes,
     check: check.Check,
+    gpa: std.mem.Allocator,
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
         cfg.title = "lights2d";
@@ -28,18 +29,22 @@ const Game = struct {
         }
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        if (!flags.check and ctx.flags.bench == null) {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        if (!o.flags.check and o.ctx.flags.bench == null) {
             log.err("lights2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
-        const scenes = try Scenes.create(.{ .gpa = e.fileio.alloc });
-        g.* = .{ .flags = flags, .opts = .{ .lights = flags.lights, .occluders = flags.occluders }, .frame = 0, .scenes = scenes, .check = .{ .scenes = scenes } };
-        e.lights2d.bench_repeat = flags.repeat;
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
+        const scenes = try Scenes.create(.{ .gpa = o.gpa });
+        g.* = .{ .flags = o.flags, .opts = .{ .lights = o.flags.lights, .occluders = o.flags.occluders }, .frame = 0, .scenes = scenes, .check = .{ .scenes = scenes }, .gpa = o.gpa };
+        e.lights2d.bench_repeat = o.flags.repeat;
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.scenes.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {

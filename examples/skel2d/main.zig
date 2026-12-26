@@ -29,28 +29,32 @@ const Game = struct {
     frame: u32,
     map: e.input.ActionMap(enum { quit, walk, wave }),
     scenes: Scenes,
+    gpa: std.mem.Allocator,
 
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "skel2d";
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags, .in_editor = ctx.mode == .editor, .frame = 0, .map = .{}, .scenes = Scenes.init() };
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
+        g.* = .{ .flags = o.flags, .in_editor = o.ctx.mode == .editor, .frame = 0, .map = .{}, .scenes = Scenes.init(), .gpa = o.gpa };
         if (g.in_editor) {
-            const bytes = ctx.source.read(ctx.gpa, Scenes.scene_path) orelse {
+            const bytes = o.ctx.source.read(o.gpa, Scenes.scene_path) orelse {
                 e.log.err("skel2d: cannot read {s}\n", .{Scenes.scene_path});
                 std.process.exit(1);
             };
-            defer ctx.gpa.free(bytes);
+            defer o.gpa.free(bytes);
             g.scenes.reload(bytes);
         }
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         g.map.bind(.walk, &.{ .{ .key = .D }, .{ .key = .RIGHT } });
         g.map.bind(.wave, &.{.{ .key = .W }});
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.scenes.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
@@ -72,7 +76,7 @@ const Game = struct {
         g.scenes.record(alpha);
     }
 
-    pub fn configureEditor(_: *Game, o: *e.editor.Options, _: Flags) void {
+    pub fn configureEditor(o: *e.editor.Options, _: Flags) void {
         o.scene_path = Scenes.scene_path;
     }
 

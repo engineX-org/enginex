@@ -19,6 +19,7 @@ const Game = struct {
     frame: u32,
     scenes: *Scenes,
     check_state: check.Check,
+    gpa: std.mem.Allocator,
 
     pub fn graphName(ctx: *e.app.Ctx, flags: Flags) []const u8 {
         return if (ctx.flags.bench != null and !flags.check) "plain.zon" else "particles2d.zon";
@@ -32,17 +33,21 @@ const Game = struct {
         }
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        if (!flags.check and ctx.flags.bench == null) {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        if (!o.flags.check and o.ctx.flags.bench == null) {
             log.err("particles2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
-        const scenes = try Scenes.create(.{ .gpa = e.fileio.alloc, .bench_amount = flags.amount, .bench_additive = flags.additive });
-        g.* = .{ .check = flags.check, .frame = 0, .scenes = scenes, .check_state = .{ .scenes = scenes, .repeat = flags.repeat } };
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
+        const scenes = try Scenes.create(.{ .gpa = o.gpa, .bench_amount = o.flags.amount, .bench_additive = o.flags.additive });
+        g.* = .{ .check = o.flags.check, .frame = 0, .scenes = scenes, .check_state = .{ .scenes = scenes, .repeat = o.flags.repeat }, .gpa = o.gpa };
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.scenes.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {

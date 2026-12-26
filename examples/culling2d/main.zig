@@ -30,19 +30,24 @@ const Game = struct {
     frame: u32,
     map: e.input.ActionMap(enum { quit }),
     scenes: *Scenes,
+    gpa: std.mem.Allocator,
 
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "culling2d";
     }
 
-    pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = e.fileio.alloc }) };
-        if (flags.no_cull) gfx.culling = false;
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
+        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = o.gpa }), .gpa = o.gpa };
+        if (o.flags.no_cull) gfx.culling = false;
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.scenes.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {

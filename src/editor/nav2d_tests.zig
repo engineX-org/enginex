@@ -142,7 +142,7 @@ const Harness = struct {
             .opts = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} },
             .grid = 16,
         };
-        h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.host, .{ .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} });
+        h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} });
         h.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;

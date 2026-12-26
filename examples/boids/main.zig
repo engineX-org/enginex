@@ -31,6 +31,7 @@ const Game = struct {
     shot_frame: u32,
     frames: u32,
     fill: Fill,
+    gpa: std.mem.Allocator,
 
     pub const Flags = struct {
         count: u32 = 10_000,
@@ -45,19 +46,22 @@ const Game = struct {
         cfg.max_ticks_per_frame = 2;
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
+        g.gpa = o.gpa;
         g.map = .{};
         g.fill = .{};
         g.frames = 0;
-        g.shot_path = flags.shot;
-        g.shot_frame = flags.shot_frame;
-        g.world = try ecs.World.init(e.fileio.alloc, .{ .threads = ctx.flags.workers });
+        g.shot_path = o.flags.shot;
+        g.shot_frame = o.flags.shot_frame;
+        g.world = try ecs.World.init(o.gpa, .{ .threads = o.ctx.flags.workers });
         sim_mod.install(&g.world, .{
-            .alloc = e.fileio.alloc,
-            .target = std.math.clamp(flags.count, sim_mod.min_boids, sim_mod.max_boids),
-            .parallel_grid = flags.grid == .parallel,
-            .rng = m.Rng.init(flags.seed),
-            .seed = flags.seed,
+            .alloc = o.gpa,
+            .target = std.math.clamp(o.flags.count, sim_mod.min_boids, sim_mod.max_boids),
+            .parallel_grid = o.flags.grid == .parallel,
+            .rng = m.Rng.init(o.flags.seed),
+            .seed = o.flags.seed,
         });
         camera2d.install(&g.world, .{});
         g.cam = g.world.spawn(.{ e.physics2d.Transform2D{}, camera2d.Camera2D{} });
@@ -67,10 +71,12 @@ const Game = struct {
         g.map.bind(.reset, &.{ .{ .key = .R }, .{ .button = .y } });
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         g.font = .{ .font = text.loadFont("fonts/Cormorant.ttf") };
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.world.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {

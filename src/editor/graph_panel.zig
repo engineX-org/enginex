@@ -129,7 +129,7 @@ pub fn draw(ed: *Editor) void {
     drainReload();
     drawToast();
     // A scripted session floats the panel until the script hides it, so the later shots show the other panels.
-    if (ed.opts.script != null) {
+    if (ed.opts.script != .none) {
         ui.scripted = !script_hidden;
         if (script_hidden) return;
     }
