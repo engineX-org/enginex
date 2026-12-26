@@ -222,7 +222,8 @@ pub const Result = struct {
 
 /// Runs `ticks` ticks of the autopilot in a fresh headless world and returns the trace and its hash.
 pub fn run(o: struct { gpa: std.mem.Allocator, seed: u64, ticks: u32, workers: ?u32, scene_text: ?[:0]const u8, tick_log: ?*std.Io.Writer }) !Result {
-    const sim = try game.Sim.create(o.gpa, .{ .workers = o.workers, .scene_text = o.scene_text });
+    var registry = game.initRegistry();
+    const sim = try game.Sim.create(o.gpa, .{ .registry = &registry, .workers = o.workers, .scene_text = o.scene_text });
     defer sim.destroy(o.gpa);
     var out: std.Io.Writer.Allocating = .init(o.gpa);
     errdefer out.deinit();

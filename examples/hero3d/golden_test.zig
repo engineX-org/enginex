@@ -26,10 +26,10 @@ fn printOnly() bool {
 fn measure(pin: pins.Pin, settings: anim_lod.Settings) !autopilot.Result {
     anim_lod.defaults = settings;
     const gpa = e.fileio.alloc;
-    const first = try autopilot.run(gpa, pin.seed, pin.ticks, 0, null, null);
+    const first = try autopilot.run(.{ .gpa = gpa, .seed = pin.seed, .ticks = pin.ticks, .workers = 0, .scene_text = null, .tick_log = null });
     errdefer gpa.free(first.trace);
     for ([_]?u32{ 0, null }) |workers| {
-        const again = try autopilot.run(gpa, pin.seed, pin.ticks, workers, null, null);
+        const again = try autopilot.run(.{ .gpa = gpa, .seed = pin.seed, .ticks = pin.ticks, .workers = workers, .scene_text = null, .tick_log = null });
         defer gpa.free(again.trace);
         try std.testing.expectEqual(first.hash, again.hash);
         try std.testing.expectEqual(first.state, again.state);
