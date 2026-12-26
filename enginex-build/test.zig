@@ -146,6 +146,32 @@ fn verbosityVisit(b: *std.Build, step: *std.Build.Step, seen: *std.AutoHashMapUn
     for (step.dependencies.items) |d| verbosityVisit(b, d, seen, level);
 }
 
+fn addChecks3dRuns(b: *std.Build, o: struct {
+    exe: *std.Build.Step.Compile,
+    check: checks3d_manifest.Check,
+    cwd: std.Build.LazyPath,
+    verbosity: log.Level,
+    into: []const *std.Build.Step,
+}) void {
+    var prev: ?*std.Build.Step = null;
+    for (o.check.runs) |run| {
+        const r = b.addRunArtifact(o.exe);
+        r.setCwd(o.cwd);
+        r.addArgs(&.{ b.fmt("--check={s}", .{o.check.name}), b.fmt("--run={s}", .{run.name}) });
+        r.addArg(if (o.check.kind == .editor) "--editor" else "--lockstep");
+        r.addArgs(o.check.args);
+        r.has_side_effects = true;
+        r.expectExitCode(if (run.fails) 1 else 0);
+        if (run.fails) {
+            r.setEnvironmentVariable(log.env_name, "debug");
+            if (o.verbosity != .debug) r.expectStdErrMatch("XFAIL");
+        }
+        if (prev) |p| r.step.dependOn(p);
+        prev = &r.step;
+        for (o.into) |s| s.dependOn(&r.step);
+    }
+}
+
 fn limitWindowedRunsToOneAtATime(b: *std.Build) void {
     const total = std.process.totalSystemMemory() catch return;
     const exclusive_rss_claim = std.mem.alignForward(u64, total / 2 + 1, 256);
@@ -792,24 +818,22 @@ pub fn add(b: *std.Build, o: Options) void {
         if (c.bench != .none) continue;
         const step = b.step(b.fmt("test-checks3d-{s}", .{c.name}), c.about);
         if (c.kind == .editor and !opt_editor) continue;
-        var prev: ?*std.Build.Step = null;
-        for (c.runs) |run| {
-            const r = b.addRunArtifact(checks3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(&.{ b.fmt("--check={s}", .{c.name}), b.fmt("--run={s}", .{run.name}) });
-            r.addArg(if (c.kind == .editor) "--editor" else "--lockstep");
-            r.addArgs(c.args);
-            r.has_side_effects = true;
-            r.expectExitCode(if (run.fails) 1 else 0);
-            if (run.fails) {
-                r.setEnvironmentVariable(log.env_name, "debug");
-                if (opt_verbosity != .debug) r.expectStdErrMatch("XFAIL");
+        addChecks3dRuns(b, .{ .exe = checks3d.exe, .check = c, .cwd = b.path("."), .verbosity = opt_verbosity, .into = &.{ step, if (c.kind == .editor) test_checks3d_editor else test_checks3d } });
+    }
+    const test_determinism = b.step("test-determinism", "Two lockstep runs of each checks3d entry marked .determinism save byte-identical shots (window and GPU)");
+    {
+        const same_shots = b.addSystemCommand(&.{"sh"});
+        same_shots.addFileArg(b.path("tools/determinism-test.sh"));
+        same_shots.has_side_effects = true;
+        same_shots.expectExitCode(0);
+        for (0..2) |_| {
+            const dir = b.addTempFiles().getDirectory();
+            same_shots.addDirectoryArg(dir);
+            for (checks3d_manifest.checks) |c| {
+                if (c.determinism) addChecks3dRuns(b, .{ .exe = checks3d.exe, .check = c, .cwd = dir, .verbosity = opt_verbosity, .into = &.{&same_shots.step} });
             }
-            if (prev) |p| r.step.dependOn(p);
-            prev = &r.step;
-            step.dependOn(&r.step);
-            (if (c.kind == .editor) test_checks3d_editor else test_checks3d).dependOn(&r.step);
         }
+        test_determinism.dependOn(&same_shots.step);
     }
     const opt_check = b.option([]const u8, "check", "The checks3d entry that bench-checks3d runs");
     const bench_checks3d = b.step("bench-checks3d", "Benchmark one checks3d entry: -Dcheck=<name>, an entry of checks/3d/manifest.zig with a .bench kind");
@@ -1205,7 +1229,7 @@ pub fn add(b: *std.Build, o: Options) void {
         test_hero3d_render.dependOn(&drawn.step);
     }
     const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");
-    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor }) |step| {
+    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
         test_rendered.dependOn(step);
     }
     requireRenderedChecksInTestRendered(b, test_rendered);
