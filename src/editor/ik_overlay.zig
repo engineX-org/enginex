@@ -1,8 +1,8 @@
 const debug = @import("../debug.zig");
+const doc_mod = @import("doc.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const profile = @import("../profile.zig");
-const state = @import("state.zig");
 const std = @import("std");
 
 const ik = if (profile.has3d) @import("../render3d/ik.zig") else struct {};
@@ -26,17 +26,17 @@ pub const cone_length: f32 = 0.35;
 pub const limit_length: f32 = 0.12;
 pub const normal_length: f32 = 0.25;
 
-pub fn overlay(ed: *state.Editor) void {
+pub fn overlay(doc: *doc_mod.Doc) void {
     if (comptime !profile.has3d or !debug.compiled) return;
-    const sid = ed.doc.selected orelse return;
-    const e = ed.doc.entity(sid) orelse return;
-    const w = ed.doc.world();
+    const sid = doc.selected orelse return;
+    const e = doc.entity(sid) orelse return;
+    const w = doc.world();
     const rig = w.get(ik.IkRig, e) orelse return;
     debug.scene_view_only = true;
     defer debug.scene_view_only = false;
     const d = debug.of(w);
     for (0..@min(rig.constraints.len, ik.max_constraints)) |i| {
-        if (ik.probe(w, e, i, ed.doc.mode != .edit)) |p| draw(d, &p);
+        if (ik.probe(w, e, i, doc.mode != .edit)) |p| draw(d, &p);
     }
 }
 

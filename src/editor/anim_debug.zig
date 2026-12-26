@@ -17,9 +17,8 @@ const log = @import("../log.zig");
 const profile = @import("../profile.zig");
 const std = @import("std");
 const c = ig.c;
-const state = @import("state.zig");
 
-const Editor = state.Editor;
+const Editor = @import("Editor.zig");
 const Entity = ecs.Entity;
 const AnimGraph = graph.AnimGraph;
 const Compiled = graph.Compiled;
@@ -215,6 +214,42 @@ pub const Shown = struct {
     seeks: u32,
 };
 
+const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
+const Lookup = if (profile.has3d) render3d_graph.Lookup else enum { unavailable };
+
+fn lookupOf(w: *ecs.World, e: Entity) Lookup {
+    if (comptime !profile.has3d) return .unavailable;
+    return render3d_graph.lookupEntity(w, e);
+}
+
+fn loadError(g: *const graph.AnimGraph) []const u8 {
+    if (comptime !profile.has3d) return "";
+    return render3d_graph.loadErrorOf(g);
+}
+
+fn missingPart(w: *ecs.World, e: Entity) ?[]const u8 {
+    if (comptime !profile.has3d) return "Animation graphs need a 3D build of the engine";
+    const comps = @import("../render3d/components.zig");
+    if (w.get(comps.Mesh3D, e) == null) return "The entity has no Mesh3D: the graph needs a skinned model";
+    if (w.get(comps.Animator3D, e) == null) return "The entity has no Animator3D: the game does not run its graph";
+    return null;
+}
+
+fn problemText(l: Lookup) []const u8 {
+    if (comptime !profile.has3d) return "Animation graphs need a 3D build of the engine";
+    return switch (l) {
+        .binding => "",
+        .no_anim => "The scene has no animation system",
+        .no_graph => "The selected entity has no AnimGraph",
+        .no_mesh_renderer => "The entity has no Mesh3D: the graph needs a skinned model",
+        .no_animator => "The entity has no Animator3D: the game does not run its graph",
+        .model_not_ready => "The model is not loaded (yet)",
+        .load_failed => "The graph or its model did not load",
+        .not_skinned => "The model has no skeleton and skin to run the graph on",
+    };
+}
+
 /// The Animation Graph panel's state between frames. The editor owns one (`Editor.anim_debug`).
 pub const Panel = struct {
     preview: Preview = .{},
@@ -256,177 +291,140 @@ pub const Panel = struct {
     fn setProblem(p: *Panel, comptime fmt: []const u8, args: anytype) void {
         p.problem_len = ig.labelf(&p.problem_buf, fmt, args).len;
     }
-};
 
-const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
-// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
-const Lookup = if (profile.has3d) render3d_graph.Lookup else enum { unavailable };
-
-fn lookupOf(ed: *Editor, e: Entity) Lookup {
-    if (comptime !profile.has3d) return .unavailable;
-    return render3d_graph.lookupEntity(ed.doc.world(), e);
-}
-
-fn loadError(g: *const graph.AnimGraph) []const u8 {
-    if (comptime !profile.has3d) return "";
-    return render3d_graph.loadErrorOf(g);
-}
-
-fn missingPart(w: *ecs.World, e: Entity) ?[]const u8 {
-    if (comptime !profile.has3d) return "Animation graphs need a 3D build of the engine";
-    const comps = @import("../render3d/components.zig");
-    if (w.get(comps.Mesh3D, e) == null) return "The entity has no Mesh3D: the graph needs a skinned model";
-    if (w.get(comps.Animator3D, e) == null) return "The entity has no Animator3D: the game does not run its graph";
-    return null;
-}
-
-fn problemText(l: Lookup) []const u8 {
-    if (comptime !profile.has3d) return "Animation graphs need a 3D build of the engine";
-    return switch (l) {
-        .binding => "",
-        .no_anim => "The scene has no animation system",
-        .no_graph => "The selected entity has no AnimGraph",
-        .no_mesh_renderer => "The entity has no Mesh3D: the graph needs a skinned model",
-        .no_animator => "The entity has no Animator3D: the game does not run its graph",
-        .model_not_ready => "The model is not loaded (yet)",
-        .load_failed => "The graph or its model did not load",
-        .not_skinned => "The model has no skeleton and skin to run the graph on",
-    };
-}
-
-pub fn draw(ed: *Editor) void {
-    const panel = &ed.anim_debug;
-    if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
-    if (!c.igBegin("Animation Graph", null, 0)) {
-        c.igEnd();
-        return;
-    }
-    defer c.igEnd();
-    if (comptime !profile.has3d) return ig.textColoredf(dim, "Animation graphs need a 3D build of the engine", .{});
-    const doc = &ed.doc;
-    const sid = doc.selected orelse return ig.textColoredf(dim, "Nothing selected", .{});
-    const ent = doc.entity(sid) orelse return ig.textColoredf(dim, "Entity #{d} is gone", .{sid});
-    const w = doc.world();
-    const g = w.get(AnimGraph, ent) orelse return ig.textColoredf(dim, "The selected entity has no AnimGraph", .{});
-    if (g.asset.len == 0) return ig.textColoredf(dim, "Its AnimGraph names no asset", .{});
-    const live = doc.mode != .edit;
-
-    var shown_g: *const AnimGraph = g;
-    const cg: *const Compiled = if (live) running: {
-        if (panel.preview.key != null) panel.preview = .{};
-        if (missingPart(w, ent)) |msg| return ig.textColoredf(dim, "{s}", .{msg});
-        const compiled = g.rt.compiled orelse return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
-        if (!std.mem.eql(u8, compiled.path, g.asset)) return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
-        break :running compiled;
-    } else stopped: {
-        switch (lookupOf(ed, ent)) {
-            .binding => |b| {
-                const compiled = g.rt.compiled.?;
-                const key: Key = .{ .sid = sid, .entity = ent.toBits(), .reloads = doc.reloads, .tab = doc.active_tab, .compiled = compiled };
-                shown_g = panel.preview.show(key, g, b);
-                break :stopped compiled;
-            },
-            else => |l| {
-                panel.preview = .{};
-                if (l == .load_failed) {
-                    const msg = loadError(g);
-                    const shown_msg = if (msg.len > 0) msg else "see the Console";
-                    panel.setProblem("{s}: {s}: {s}", .{ problemText(l), g.asset, shown_msg });
-                } else panel.setProblem("{s}", .{problemText(l)});
-                ig.textColoredf(dim, "{s}", .{panel.problem()});
-                return;
-            },
+    pub fn draw(panel: *Panel, ed: *Editor) void {
+        if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
+        if (!c.igBegin("Animation Graph", null, 0)) {
+            c.igEnd();
+            return;
         }
-    };
-    panel.problem_len = 0;
-    const snap = read(shown_g, cg);
-    panel.draw_no +%= 1;
-    panel.last = .{ .snap = snap, .live = live, .time = panel.preview.time, .overridden = if (live) 0 else panel.preview.overridden(), .seeks = panel.preview.seeks };
+        defer c.igEnd();
+        if (comptime !profile.has3d) return ig.textColoredf(dim, "Animation graphs need a 3D build of the engine", .{});
+        const doc = &ed.doc;
+        const sid = doc.selected orelse return ig.textColoredf(dim, "Nothing selected", .{});
+        const ent = doc.entity(sid) orelse return ig.textColoredf(dim, "Entity #{d} is gone", .{sid});
+        const w = doc.world();
+        const g = w.get(AnimGraph, ent) orelse return ig.textColoredf(dim, "The selected entity has no AnimGraph", .{});
+        if (g.asset.len == 0) return ig.textColoredf(dim, "Its AnimGraph names no asset", .{});
+        const live = doc.mode != .edit;
 
-    ig.textf("{s}", .{g.asset});
-    ig.textColoredf(dim, "{s}   tick {d}", .{ if (live) "live" else "preview of the saved state", snap.ticks });
-    if (!live) {
-        _ = c.igSliderFloatEx("Time (s)", &panel.preview.time, 0, max_preview_seconds, "%.2f", c.ImGuiSliderFlags_AlwaysClamp);
-    } else if (doc.mode == .playing) {
-        ig.textColoredf(dim, "The game may set parameters every tick: an edit lasts until it does.", .{});
-    } else {
-        ig.textColoredf(dim, "Paused: an edit stays until you resume.", .{});
-    }
-    c.igSeparator();
-    ig.textf("State: {s}", .{snap.statePath()});
-    var in_transition = false;
-    for (snap.machines[0..snap.machine_n]) |m| in_transition = in_transition or m.next.len > 0;
-    for (snap.machines[0..snap.machine_n]) |m| {
-        if (m.next.len == 0) {
-            if (snap.machine_n < 2 and !in_transition) continue;
-            ig.textf("{s}: {s}", .{ m.name, m.state });
+        var shown_g: *const AnimGraph = g;
+        const cg: *const Compiled = if (live) running: {
+            if (panel.preview.key != null) panel.preview = .{};
+            if (missingPart(w, ent)) |msg| return ig.textColoredf(dim, "{s}", .{msg});
+            const compiled = g.rt.compiled orelse return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
+            if (!std.mem.eql(u8, compiled.path, g.asset)) return ig.textColoredf(dim, "The graph is not loaded yet: let the game tick once", .{});
+            break :running compiled;
+        } else stopped: {
+            switch (lookupOf(w, ent)) {
+                .binding => |b| {
+                    const compiled = g.rt.compiled.?;
+                    const key: Key = .{ .sid = sid, .entity = ent.toBits(), .reloads = doc.reloads, .tab = doc.active_tab, .compiled = compiled };
+                    shown_g = panel.preview.show(key, g, b);
+                    break :stopped compiled;
+                },
+                else => |l| {
+                    panel.preview = .{};
+                    if (l == .load_failed) {
+                        const msg = loadError(g);
+                        const shown_msg = if (msg.len > 0) msg else "see the Console";
+                        panel.setProblem("{s}: {s}: {s}", .{ problemText(l), g.asset, shown_msg });
+                    } else panel.setProblem("{s}", .{problemText(l)});
+                    ig.textColoredf(dim, "{s}", .{panel.problem()});
+                    return;
+                },
+            }
+        };
+        panel.problem_len = 0;
+        const snap = read(shown_g, cg);
+        panel.draw_no +%= 1;
+        panel.last = .{ .snap = snap, .live = live, .time = panel.preview.time, .overridden = if (live) 0 else panel.preview.overridden(), .seeks = panel.preview.seeks };
+
+        ig.textf("{s}", .{g.asset});
+        ig.textColoredf(dim, "{s}   tick {d}", .{ if (live) "live" else "preview of the saved state", snap.ticks });
+        if (!live) {
+            _ = c.igSliderFloatEx("Time (s)", &panel.preview.time, 0, max_preview_seconds, "%.2f", c.ImGuiSliderFlags_AlwaysClamp);
+        } else if (doc.mode == .playing) {
+            ig.textColoredf(dim, "The game may set parameters every tick: an edit lasts until it does.", .{});
         } else {
-            ig.textf("{s}: {s} to {s}", .{ m.name, m.state, m.next });
-            c.igProgressBar(m.progress, ig.v2(-1, 0), null);
-        }
-    }
-    if (c.igCollapsingHeader("Parameters", c.ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (!live and panel.preview.overridden() > 0) {
-            ig.textColoredf(accent, "{d} set in the preview", .{panel.preview.overridden()});
-            c.igSameLineEx(0, 8);
-            if (c.igButton("Reset parameters")) panel.preview.clearParams();
-        }
-        for (snap.params[0..snap.param_n], 0..) |p, i| {
-            var nb: [96]u8 = undefined;
-            c.igPushIDInt(@intCast(i));
-            defer c.igPopID();
-            const label = ig.labelf(&nb, "{s}", .{p.name});
-            var v = p.value;
-            var changed = false;
-            switch (p.kind) {
-                .float => changed = c.igDragFloatEx(label.ptr, &v, 0.05, 0, 0, "%.3f", 0),
-                .bool => {
-                    var on = v != 0;
-                    changed = c.igCheckbox(label.ptr, &on);
-                    v = if (on) 1 else 0;
-                },
-                .int => {
-                    var iv: c_int = toInt(v);
-                    changed = c.igInputIntEx(label.ptr, &iv, 1, 5, 0);
-                    v = @floatFromInt(iv);
-                },
-                .trigger => {
-                    ig.textf("{s}: {s}", .{ p.name, if (v != 0) "set" else "clear" });
-                    c.igSameLineEx(0, 6);
-                    if (c.igButton("Fire")) {
-                        changed = true;
-                        v = 1;
-                    }
-                },
-            }
-            if (changed) {
-                if (live) setParam(g, cg, i, v) else panel.preview.set[i] = v;
-            }
-            if (!live and panel.preview.set[i] != null) {
-                c.igSameLineEx(0, 6);
-                if (c.igSmallButton("Reset")) panel.preview.set[i] = null;
-                c.igSameLineEx(0, 6);
-                ig.textColoredf(accent, "preview", .{});
-            }
-        }
-    }
-    if (c.igCollapsingHeader("Weights", c.ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (snap.layers[0..snap.layer_n], 0..) |lw, i| {
-            var b: [48]u8 = undefined;
-            c.igProgressBar(lw, ig.v2(-120, 0), null);
-            c.igSameLineEx(0, 6);
-            ig.textf("{s}", .{ig.labelf(&b, "layer {d}", .{i})});
+            ig.textColoredf(dim, "Paused: an edit stays until you resume.", .{});
         }
         c.igSeparator();
-        for (snap.clips[0..snap.clip_n]) |cr| {
-            var b: [96]u8 = undefined;
-            c.igProgressBar(cr.weight, ig.v2(-170, 0), null);
-            c.igSameLineEx(0, 6);
-            ig.textf("{s}", .{ig.labelf(&b, "{s} x{d:.1} {d:.2}", .{ cr.name, cr.speed, cr.phase })});
+        ig.textf("State: {s}", .{snap.statePath()});
+        var in_transition = false;
+        for (snap.machines[0..snap.machine_n]) |m| in_transition = in_transition or m.next.len > 0;
+        for (snap.machines[0..snap.machine_n]) |m| {
+            if (m.next.len == 0) {
+                if (snap.machine_n < 2 and !in_transition) continue;
+                ig.textf("{s}: {s}", .{ m.name, m.state });
+            } else {
+                ig.textf("{s}: {s} to {s}", .{ m.name, m.state, m.next });
+                c.igProgressBar(m.progress, ig.v2(-1, 0), null);
+            }
+        }
+        if (c.igCollapsingHeader("Parameters", c.ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (!live and panel.preview.overridden() > 0) {
+                ig.textColoredf(accent, "{d} set in the preview", .{panel.preview.overridden()});
+                c.igSameLineEx(0, 8);
+                if (c.igButton("Reset parameters")) panel.preview.clearParams();
+            }
+            for (snap.params[0..snap.param_n], 0..) |p, i| {
+                var nb: [96]u8 = undefined;
+                c.igPushIDInt(@intCast(i));
+                defer c.igPopID();
+                const label = ig.labelf(&nb, "{s}", .{p.name});
+                var v = p.value;
+                var changed = false;
+                switch (p.kind) {
+                    .float => changed = c.igDragFloatEx(label.ptr, &v, 0.05, 0, 0, "%.3f", 0),
+                    .bool => {
+                        var on = v != 0;
+                        changed = c.igCheckbox(label.ptr, &on);
+                        v = if (on) 1 else 0;
+                    },
+                    .int => {
+                        var iv: c_int = toInt(v);
+                        changed = c.igInputIntEx(label.ptr, &iv, 1, 5, 0);
+                        v = @floatFromInt(iv);
+                    },
+                    .trigger => {
+                        ig.textf("{s}: {s}", .{ p.name, if (v != 0) "set" else "clear" });
+                        c.igSameLineEx(0, 6);
+                        if (c.igButton("Fire")) {
+                            changed = true;
+                            v = 1;
+                        }
+                    },
+                }
+                if (changed) {
+                    if (live) setParam(g, cg, i, v) else panel.preview.set[i] = v;
+                }
+                if (!live and panel.preview.set[i] != null) {
+                    c.igSameLineEx(0, 6);
+                    if (c.igSmallButton("Reset")) panel.preview.set[i] = null;
+                    c.igSameLineEx(0, 6);
+                    ig.textColoredf(accent, "preview", .{});
+                }
+            }
+        }
+        if (c.igCollapsingHeader("Weights", c.ImGuiTreeNodeFlags_DefaultOpen)) {
+            for (snap.layers[0..snap.layer_n], 0..) |lw, i| {
+                var b: [48]u8 = undefined;
+                c.igProgressBar(lw, ig.v2(-120, 0), null);
+                c.igSameLineEx(0, 6);
+                ig.textf("{s}", .{ig.labelf(&b, "layer {d}", .{i})});
+            }
+            c.igSeparator();
+            for (snap.clips[0..snap.clip_n]) |cr| {
+                var b: [96]u8 = undefined;
+                c.igProgressBar(cr.weight, ig.v2(-170, 0), null);
+                c.igSameLineEx(0, 6);
+                ig.textf("{s}", .{ig.labelf(&b, "{s} x{d:.1} {d:.2}", .{ cr.name, cr.speed, cr.phase })});
+            }
+        }
+        if (c.igCollapsingHeader("Transitions", c.ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (snap.history_n == 0) ig.textColoredf(dim, "none yet", .{});
+            for (snap.history[0..snap.history_n]) |h| ig.textf("tick {d}: {s}: {s} to {s}", .{ h.tick, h.machine, h.from, h.to });
         }
     }
-    if (c.igCollapsingHeader("Transitions", c.ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (snap.history_n == 0) ig.textColoredf(dim, "none yet", .{});
-        for (snap.history[0..snap.history_n]) |h| ig.textf("tick {d}: {s}: {s} to {s}", .{ h.tick, h.machine, h.from, h.to });
-    }
-}
+};

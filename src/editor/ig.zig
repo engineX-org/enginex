@@ -69,6 +69,22 @@ pub fn imageRef(view: sokol.gfx.View) c.ImTextureRef {
     return .{ ._TexData = null, ._TexID = simgui.imtextureid(view) };
 }
 
+pub fn itemCentre() ImVec2 {
+    const lo = c.igGetItemRectMin();
+    const hi = c.igGetItemRectMax();
+    return .{ .x = 0.5 * (lo.x + hi.x), .y = 0.5 * (lo.y + hi.y) };
+}
+
+pub fn payloadSid(pl: *const c.ImGuiPayload) u32 {
+    const p: [*]const u8 = @ptrCast(pl.Data.?);
+    return std.mem.readInt(u32, p[0..4], .little);
+}
+
+pub fn payloadPath(pl: *const c.ImGuiPayload) []const u8 {
+    const p: [*]const u8 = @ptrCast(pl.Data.?);
+    return std.mem.sliceTo(p[0..@intCast(pl.DataSize)], 0);
+}
+
 pub inline fn io() *c.ImGuiIO {
     return c.igGetIO();
 }

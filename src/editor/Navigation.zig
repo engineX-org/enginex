@@ -7,13 +7,16 @@ const std = @import("std");
 const stm = @import("sokol").time;
 const c = ig.c;
 const doc_mod = @import("doc.zig");
-const panels = @import("panels.zig");
-const state = @import("state.zig");
+const Editor = @import("Editor.zig");
 
 const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
-const Editor = state.Editor;
 const Doc = doc_mod.Doc;
+const Navigation = @This();
+
+show: bool = false,
+bake_request: bool = false,
+revision: ?u32 = null,
 
 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Error3 = if (profile.has3d) nav3d.Error else error{};
@@ -35,7 +38,6 @@ pub const Report = struct {
     bytes: usize = 0,
     /// The hash of the level the mesh was baked from, as its stamp holds it.
     stamp: u64 = 0,
-    /// Wall time of collecting and baking.
     ms: f64 = 0,
     path_buf: [600]u8 = undefined,
     path_len: usize = 0,
@@ -99,13 +101,13 @@ fn kindOf(w: *ecs.World) ?Kind {
     return if (has2) .d2 else null;
 }
 
-fn shown(ed: *Editor) ?Kind {
-    const kind = kindOf(ed.doc.world()) orelse return null;
-    return if ((kind == .d3) == ed.is3d) kind else null;
+fn shown(w: *ecs.World, is3d: bool) ?Kind {
+    const kind = kindOf(w) orelse return null;
+    return if ((kind == .d3) == is3d) kind else null;
 }
 
-pub fn present(ed: *Editor) bool {
-    return shown(ed) != null;
+pub fn present(w: *ecs.World, is3d: bool) bool {
+    return shown(w, is3d) != null;
 }
 
 fn Impl(B: type) type {
@@ -162,38 +164,22 @@ fn Impl(B: type) type {
             };
         }
 
-        fn runAndReport(ed: *Editor, opt: BakeOptions) void {
-            const r = run(&ed.doc, opt) catch |err| {
-                ed.console.err("bake navigation: {s}", .{why(err)});
-                ed.setStatus("navigation bake failed", .{});
-                return;
-            };
-            ed.console.info("bake navigation: {d} " ++ B.unit ++ ", {d} bytes in {d:.1} ms, written to {s} (a derived file: not an undo step)", .{ r.polygons, r.bytes, r.ms, r.path() });
-            ed.setStatus("navigation baked: {d} " ++ B.unit, .{r.polygons});
-            panels.scanAssets(ed);
-        }
-
         fn isMesh(d: *Doc, entry: usize) bool {
             return d.reg.indexOf(B.Mesh) == entry;
         }
 
-        fn levelEdited(ed: *Editor) void {
-            ed.nav_revision = ed.doc.revision;
-            B.mod.levelChanged(ed.doc.world());
-        }
-
-        fn draw(ed: *Editor) void {
-            const sid = ed.doc.selected;
-            if (!ed.show_nav and sid == null) return;
-            const w = ed.doc.world();
+        fn draw(doc: *Doc, o: struct { mesh: bool }) void {
+            const sid = doc.selected;
+            if (!o.mesh and sid == null) return;
+            const w = doc.world();
             B.mod.resolve(w);
             if (!B.mod.ready(w)) return;
             debug.scene_view_only = true;
             defer debug.scene_view_only = false;
             const d = debug.of(w);
-            if (ed.show_nav) _ = B.mod.drawMesh(w, d, .{ .color = B.mod.draw.mesh_color });
-            const e = ed.doc.entity(sid orelse return) orelse return;
-            _ = B.mod.drawAgentPath(.{ .w = w, .d = d, .e = e, .preview = ed.doc.mode == .edit });
+            if (o.mesh) _ = B.mod.drawMesh(w, d, .{ .color = B.mod.draw.mesh_color });
+            const e = doc.entity(sid orelse return) orelse return;
+            _ = B.mod.drawAgentPath(.{ .w = w, .d = d, .e = e, .preview = doc.mode == .edit });
         }
     };
 }
@@ -213,37 +199,43 @@ pub fn bake(d: *Doc, opt: BakeOptions) BakeError!Report {
     return Impl2.run(d, opt);
 }
 
-pub fn bakeAndReport(ed: *Editor, opt: BakeOptions) void {
+pub fn bakeAndReport(n: *Navigation, ed: *Editor, opt: BakeOptions) void {
+    n.bake_request = false;
     const kind = kindOf(ed.doc.world()) orelse {
         ed.console.err("bake navigation: the game does not use navigation (nav3d.install or nav2d.install)", .{});
         ed.setStatus("navigation bake failed", .{});
         return;
     };
-    if (comptime profile.has3d) {
-        if (kind == .d3) return Impl3.runAndReport(ed, opt);
-    }
-    Impl2.runAndReport(ed, opt);
+    const three = profile.has3d and kind == .d3;
+    const result = if (three) Impl3.run(&ed.doc, opt) else Impl2.run(&ed.doc, opt);
+    const unit: []const u8 = if (three) Three.unit else Two.unit;
+    const r = result catch |err| {
+        ed.console.err("bake navigation: {s}", .{if (three) Impl3.why(err) else Impl2.why(err)});
+        ed.setStatus("navigation bake failed", .{});
+        return;
+    };
+    ed.console.info("bake navigation: {d} {s}, {d} bytes in {d:.1} ms, written to {s} (a derived file: not an undo step)", .{ r.polygons, unit, r.bytes, r.ms, r.path() });
+    ed.setStatus("navigation baked: {d} {s}", .{ r.polygons, unit });
+    ed.assets.scan(ed);
 }
 
 /// Runs a bake a panel asked for, before the frame's panels are drawn: a bake can build the scene again.
-pub fn applyRequests(ed: *Editor) void {
-    if (!ed.nav_bake_request) return;
-    ed.nav_bake_request = false;
-    bakeAndReport(ed, .{});
+pub fn applyRequests(n: *Navigation, ed: *Editor) void {
+    if (n.bake_request) n.bakeAndReport(ed, .{});
 }
 
 const bake_tip = "Collects the scene's static colliders, bakes them with these settings and writes the file into the asset folder.\nIt writes a derived file: Undo does not take a bake back.";
 
-pub fn menuItem(ed: *Editor) void {
-    if (!present(ed)) return;
+pub fn menuItem(n: *Navigation, ed: *Editor) void {
+    if (!present(ed.doc.world(), ed.is3d)) return;
     c.igSeparator();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-    if (c.igMenuItemEx("Bake navigation", null, false, ed.doc.editable())) ed.nav_bake_request = true;
+    if (c.igMenuItemEx("Bake navigation", null, false, ed.doc.editable())) n.bake_request = true;
     if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) c.igSetTooltip(bake_tip);
 }
 
-pub fn inspectorControls(ed: *Editor, entry: usize) void {
-    const kind = shown(ed) orelse return;
+pub fn inspectorControls(n: *Navigation, ed: *Editor, entry: usize) void {
+    const kind = shown(ed.doc.world(), ed.is3d) orelse return;
     const mesh_entry = switch (kind) {
         .d3 => if (comptime profile.has3d) Impl3.isMesh(&ed.doc, entry) else false,
         .d2 => Impl2.isMesh(&ed.doc, entry),
@@ -252,7 +244,7 @@ pub fn inspectorControls(ed: *Editor, entry: usize) void {
     const off = !ed.doc.editable();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (off) c.igBeginDisabled(true);
-    if (c.igButton("Bake navigation")) ed.nav_bake_request = true;
+    if (c.igButton("Bake navigation")) n.bake_request = true;
     if (off) c.igEndDisabled();
     if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) c.igSetTooltip(bake_tip);
     c.igSameLine();
@@ -261,22 +253,19 @@ pub fn inspectorControls(ed: *Editor, entry: usize) void {
 
 /// Tells the navigation module that an edit changed the scene, so the stale note hashes the level again. Never
 /// while the game runs: the note then keeps the hash of the level as Play started it.
-pub fn sync(ed: *Editor) void {
-    const d = &ed.doc;
-    if (d.mode != .edit or ed.nav_revision == d.revision) return;
+pub fn sync(n: *Navigation, d: *Doc) void {
+    if (d.mode != .edit or n.revision == d.revision) return;
     const kind = kindOf(d.world()) orelse return;
-    if (comptime profile.has3d) {
-        if (kind == .d3) return Impl3.levelEdited(ed);
-    }
-    Impl2.levelEdited(ed);
+    n.revision = d.revision;
+    if (profile.has3d and kind == .d3) nav3d.levelChanged(d.world()) else nav2d.levelChanged(d.world());
 }
 
-pub fn overlay(ed: *Editor) void {
+pub fn overlay(n: *Navigation, ed: *Editor) void {
     if (comptime !debug.compiled) return;
-    const kind = shown(ed) orelse return;
-    sync(ed);
+    const kind = shown(ed.doc.world(), ed.is3d) orelse return;
+    n.sync(&ed.doc);
     if (comptime profile.has3d) {
-        if (kind == .d3) return Impl3.draw(ed);
+        if (kind == .d3) return Impl3.draw(&ed.doc, .{ .mesh = n.show });
     }
-    Impl2.draw(ed);
+    Impl2.draw(&ed.doc, .{ .mesh = n.show });
 }

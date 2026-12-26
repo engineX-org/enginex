@@ -1,6 +1,6 @@
 const debug = @import("../debug.zig");
+const doc_mod = @import("doc.zig");
 const profile = @import("../profile.zig");
-const state = @import("state.zig");
 const std = @import("std");
 
 const attach = if (profile.has3d) @import("../render3d/attach.zig") else struct {};
@@ -8,11 +8,11 @@ const attach = if (profile.has3d) @import("../render3d/attach.zig") else struct 
 pub const axis_len: f32 = 0.12;
 pub const marker_radius: f32 = 0.04;
 
-pub fn overlay(ed: *state.Editor) void {
+pub fn overlay(doc: *doc_mod.Doc) void {
     if (comptime !profile.has3d or !debug.compiled) return;
-    const sid = ed.doc.selected orelse return;
-    const e = ed.doc.entity(sid) orelse return;
-    const w = ed.doc.world();
+    const sid = doc.selected orelse return;
+    const e = doc.entity(sid) orelse return;
+    const w = doc.world();
     if (w.get(attach.JointAttachment, e) == null) return;
     const jw = attach.jointWorld(w, e) orelse return;
     debug.scene_view_only = true;

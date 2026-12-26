@@ -48,8 +48,9 @@ const profiler = @import("profiler.zig");
 const report_mod = @import("report.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
-const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
+const editor = if (build_options.editor) @import("editor/api.zig") else struct {};
 const runner_editor = if (build_options.editor) @import("runner_editor.zig") else struct {};
+const Editor = if (build_options.editor) @import("editor/Editor.zig") else struct {};
 
 pub const Mode = enum { play, headless, offscreen, editor };
 
@@ -338,7 +339,7 @@ fn Runner(G: type) type {
         shot_list: [64]u32,
         shot_n: usize,
         materials: []const GraphMaterial,
-        editor: ?*(if (build_options.editor) editor.Editor else anyopaque),
+        editor: ?*(if (build_options.editor) Editor else anyopaque),
 
         fn hasScene(r: *const R) bool {
             return r.opts.scene != null;
@@ -767,7 +768,7 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
             if (@hasDecl(G, "configureEditor")) {
                 if (@hasDecl(G, "Flags")) G.configureEditor(&eo, game_flags) else G.configureEditor(&eo);
             }
-            const ed = editor.Editor.create(.{ .gpa = gpa, .config = eo }) catch @panic("oom");
+            const ed = Editor.create(.{ .gpa = gpa, .config = eo }) catch @panic("oom");
             r.editor = ed;
             const code = ed.run(game, cfg);
             ed.destroy();

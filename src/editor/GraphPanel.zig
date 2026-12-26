@@ -23,9 +23,8 @@ const rg = @import("../rendergraph/rendergraph.zig");
 const std = @import("std");
 const c = ig.c;
 const Console = @import("console.zig").Console;
-const state = @import("state.zig");
 
-const Editor = state.Editor;
+const Editor = @import("Editor.zig");
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 
 const Ui = @This();

@@ -1,6 +1,6 @@
 const context_mod = @import("editor/context.zig");
 const ecs = @import("ecs/ecs.zig");
-const editor = @import("editor/editor.zig");
+const editor = @import("editor/api.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
 const host_mod = @import("editor/host.zig");

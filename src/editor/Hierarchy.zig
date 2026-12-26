@@ -1,0 +1,320 @@
+const ecs = @import("../ecs/ecs.zig");
+const ig = @import("ig.zig");
+const scene = @import("../scene/scene.zig");
+const std = @import("std");
+const c = ig.c;
+const doc_mod = @import("doc.zig");
+const transform = @import("../transform.zig");
+
+const Entity = ecs.Entity;
+const Editor = @import("Editor.zig");
+const Hierarchy = @This();
+
+const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
+const prefab_col = ig.v4(0.5, 0.75, 1.0, 1.0);
+const none: usize = std.math.maxInt(usize);
+
+/// Where the last frame drew the Hierarchy's buttons and rows, as points inside them, for tests that
+/// click and drag them. Zero when not drawn.
+add_entity: c.ImVec2 = .{ .x = 0, .y = 0 },
+duplicate: c.ImVec2 = .{ .x = 0, .y = 0 },
+delete: c.ImVec2 = .{ .x = 0, .y = 0 },
+rows: [96]Row = undefined,
+rows_len: usize = 0,
+scroll_to: ?u32 = null,
+renaming: ?u32 = null,
+rename_buf: [128:0]u8 = @splat(0),
+filter_buf: [64:0]u8 = @splat(0),
+script_menu: ?u32 = null,
+script_submenu: bool = false,
+script_close_menu: bool = false,
+
+pub const Row = struct { sid: u32, at: c.ImVec2 };
+
+/// The point of the row of entity `sid`, or null when it is not drawn.
+pub fn rowOf(h: *const Hierarchy, sid: u32) ?c.ImVec2 {
+    for (h.rows[0..h.rows_len]) |r| if (r.sid == sid) return r.at;
+    return null;
+}
+
+pub fn draw(h: *Hierarchy, ed: *Editor) void {
+    h.add_entity = .{ .x = 0, .y = 0 };
+    h.duplicate = .{ .x = 0, .y = 0 };
+    h.delete = .{ .x = 0, .y = 0 };
+    h.rows_len = 0;
+    if (!c.igBegin("Hierarchy", null, 0)) {
+        c.igEnd();
+        return;
+    }
+    defer c.igEnd();
+    const doc = &ed.doc;
+    const editable = doc.editable();
+    const reloads = doc.reloads;
+
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    if (!editable) c.igBeginDisabled(true);
+    const add_pressed = c.igButton("+ Entity");
+    h.add_entity = ig.itemCentre();
+    if (add_pressed) {
+        if (doc.createEntity("Entity")) |sid| {
+            h.scroll_to = sid;
+            h.renaming = sid;
+            @memcpy(h.rename_buf[0.."Entity".len], "Entity");
+            h.rename_buf["Entity".len] = 0;
+        } else |err| ed.report("create entity", err);
+    }
+    c.igSameLine();
+    const has_sel = doc.selected != null;
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    if (!has_sel) c.igBeginDisabled(true);
+    const dup_pressed = c.igButton("Duplicate");
+    h.duplicate = ig.itemCentre();
+    if (dup_pressed) {
+        if (doc.selected) |s| {
+            if (doc.duplicateEntity(s)) |n| h.scroll_to = n else |err| ed.report("duplicate", err);
+        }
+    }
+    c.igSameLine();
+    const del_pressed = c.igButton("Delete");
+    h.delete = ig.itemCentre();
+    if (del_pressed) {
+        if (doc.selected) |s| ed.report("delete", doc.deleteEntity(s));
+    }
+    if (!has_sel) c.igEndDisabled();
+    if (!editable) c.igEndDisabled();
+    if (doc.reloads != reloads) return;
+
+    c.igSetNextItemWidth(-std.math.floatMin(f32));
+    _ = c.igInputTextWithHint("##filter", "filter by name or id", &h.filter_buf, h.filter_buf.len, 0);
+    c.igSeparator();
+
+    if (c.igBeginChild("##tree", ig.v2(0, 0), 0, 0)) {
+        h.drawTree(ed);
+        const rest = c.igGetContentRegionAvail();
+        if (rest.y > 4) {
+            _ = c.igInvisibleButton("##root_drop", ig.v2(@max(rest.x, 1), rest.y), 0);
+            if (c.igBeginDragDropTarget()) {
+                if (c.igAcceptDragDropPayload("ENTITY", 0)) |pl| {
+                    const keep: transform.Keep = if (ig.io().*.KeyAlt) .local else .world;
+                    if (editable) ed.report("unparent", doc.reparent(ig.payloadSid(pl), null, keep));
+                }
+                c.igEndDragDropTarget();
+            }
+        }
+    }
+    c.igEndChild();
+
+    if (c.igBeginDragDropTarget()) {
+        if (c.igAcceptDragDropPayload("PREFAB", 0)) |pl| {
+            const path = ig.payloadPath(pl);
+            if (editable) ed.addPrefab(path, null);
+        }
+        c.igEndDragDropTarget();
+    }
+}
+
+fn drawTree(h: *Hierarchy, ed: *Editor) void {
+    const doc = &ed.doc;
+    const items = ed.items.items;
+    const n = items.len;
+    if (n == 0) {
+        ig.textColoredf(dim, "No entities with a scene id.", .{});
+        return;
+    }
+    const gpa = ed.gpa;
+    const first = gpa.alloc(usize, n) catch return;
+    defer gpa.free(first);
+    const next = gpa.alloc(usize, n) catch return;
+    defer gpa.free(next);
+    const parent = gpa.alloc(usize, n) catch return;
+    defer gpa.free(parent);
+    @memset(first, none);
+    @memset(next, none);
+    @memset(parent, none);
+    var index: std.AutoHashMapUnmanaged(Entity.Bits, usize) = .empty;
+    defer index.deinit(gpa);
+    index.ensureTotalCapacity(gpa, @intCast(n)) catch return;
+    for (items, 0..) |it, i| index.putAssumeCapacity(it.e.toBits(), i);
+    var i = n;
+    while (i > 0) {
+        i -= 1;
+        if (doc.parentOf(items[i].e)) |p| {
+            if (index.get(p.toBits())) |pi| {
+                parent[i] = pi;
+                next[i] = first[pi];
+                first[pi] = i;
+            }
+        }
+    }
+
+    const reloads = doc.reloads;
+    const filter = std.mem.sliceTo(&h.filter_buf, 0);
+    if (filter.len > 0) {
+        for (items, 0..) |it, k| {
+            var lb: [128]u8 = undefined;
+            const text = doc.labelOf(&lb, it.e);
+            if (ig.indexOfIgnoreCase(text, filter) == null) continue;
+            _ = h.row(.{ .ed = ed, .k = k, .leaf = true });
+            if (doc.reloads != reloads) return;
+        }
+        return;
+    }
+    var any_cycle_guard: u32 = 0;
+    for (0..n) |k| {
+        if (parent[k] != none) continue;
+        h.drawNode(.{ .ed = ed, .k = k, .first = first, .next = next, .guard = &any_cycle_guard, .reloads = reloads });
+        if (doc.reloads != reloads) return;
+    }
+}
+
+pub fn beginRename(h: *Hierarchy, w: *ecs.World, e: Entity, sid: u32) void {
+    h.renaming = sid;
+    const nm = if (w.get(scene.Name, e)) |nn| nn.str else "";
+    const l = @min(nm.len, h.rename_buf.len - 1);
+    @memcpy(h.rename_buf[0..l], nm[0..l]);
+    h.rename_buf[l] = 0;
+}
+
+fn drawNode(h: *Hierarchy, o: struct { ed: *Editor, k: usize, first: []const usize, next: []const usize, guard: *u32, reloads: u32 }) void {
+    o.guard.* += 1;
+    if (o.guard.* > 100_000) return;
+    const has_kids = o.first[o.k] != none;
+    const open = h.row(.{ .ed = o.ed, .k = o.k, .leaf = !has_kids });
+    if (open and has_kids and o.ed.doc.reloads == o.reloads) {
+        var ch = o.first[o.k];
+        while (ch != none and o.ed.doc.reloads == o.reloads) : (ch = o.next[ch]) h.drawNode(.{ .ed = o.ed, .k = ch, .first = o.first, .next = o.next, .guard = o.guard, .reloads = o.reloads });
+    }
+    if (open and has_kids) c.igTreePop();
+}
+
+fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
+    const doc = &o.ed.doc;
+    const it = o.ed.items.items[o.k];
+    const w = doc.world();
+    var lb: [160]u8 = undefined;
+    const text = doc.labelOf(&lb, it.e);
+    var flags: c.ImGuiTreeNodeFlags = c.ImGuiTreeNodeFlags_OpenOnArrow | c.ImGuiTreeNodeFlags_SpanFullWidth | c.ImGuiTreeNodeFlags_DefaultOpen;
+    if (o.leaf) flags |= c.ImGuiTreeNodeFlags_Leaf | c.ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    const selected = doc.selected == it.sid;
+    if (selected) flags |= c.ImGuiTreeNodeFlags_Selected;
+    c.igPushIDInt(@intCast(it.sid));
+    defer c.igPopID();
+
+    if (h.renaming == it.sid) {
+        c.igSetNextItemWidth(-std.math.floatMin(f32));
+        if (c.igIsWindowAppearing() or true) c.igSetKeyboardFocusHere();
+        const done = c.igInputText("##rename", &h.rename_buf, h.rename_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue | c.ImGuiInputTextFlags_AutoSelectAll);
+        if (done or c.igIsItemDeactivated()) {
+            if (done) o.ed.report("rename", doc.rename(it.sid, std.mem.sliceTo(&h.rename_buf, 0)));
+            h.renaming = null;
+        }
+        return false;
+    }
+
+    const is_prefab = w.has(scene.PrefabLink, it.e);
+    const is_node = w.has(scene.PrefabChild, it.e);
+    var shown: [192]u8 = undefined;
+    const label = ig.labelf(&shown, "{s}", .{text});
+    if (h.scroll_to == it.sid) {
+        c.igSetScrollHereY(0.5);
+        h.scroll_to = null;
+    }
+    if (is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, prefab_col);
+    const open = c.igTreeNodeEx(label.ptr, flags);
+    if (is_prefab or is_node) c.igPopStyleColor();
+    if (h.rows_len < h.rows.len) {
+        const lo = c.igGetItemRectMin();
+        const hi = c.igGetItemRectMax();
+        h.rows[h.rows_len] = .{ .sid = it.sid, .at = .{ .x = lo.x + 70, .y = 0.5 * (lo.y + hi.y) } };
+        h.rows_len += 1;
+    }
+    var menu_clicked = c.igIsItemClickedEx(c.ImGuiMouseButton_Right);
+    if (doc.editable() and c.igBeginDragDropSource(0)) {
+        var dragged: u32 = it.sid;
+        _ = c.igSetDragDropPayload("ENTITY", &dragged, @sizeOf(u32), 0);
+        c.igTextUnformatted(label.ptr);
+        c.igEndDragDropSource();
+    }
+    if (c.igBeginDragDropTarget()) {
+        if (c.igAcceptDragDropPayload("ENTITY", 0)) |pl| {
+            const keep: transform.Keep = if (ig.io().*.KeyAlt) .local else .world;
+            if (doc.editable()) o.ed.report("reparent", doc.reparent(ig.payloadSid(pl), it.sid, keep));
+        }
+        c.igEndDragDropTarget();
+    }
+    if (c.igIsItemClicked() and !c.igIsItemToggledOpen()) {
+        doc.select(it.sid);
+        o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = c.igIsMouseDoubleClicked(0) });
+    }
+    if (doc.rowTag(it.e)) |tag| {
+        c.igSameLine();
+        ig.textColoredf(dim, "{s}", .{tag});
+        if (c.igIsItemClicked()) {
+            doc.select(it.sid);
+            o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = c.igIsMouseDoubleClicked(0) });
+        }
+        if (c.igIsItemClickedEx(c.ImGuiMouseButton_Right)) menu_clicked = true;
+    }
+    if (menu_clicked) _ = c.igOpenPopup("row_menu", 0);
+    if (h.script_menu == it.sid) {
+        h.script_menu = null;
+        const r = c.igGetItemRectMin();
+        ig.io().*.MousePos = ig.v2(r.x + 70, r.y + 6);
+        _ = c.igOpenPopup("row_menu", 0);
+    }
+    if (c.igBeginPopup("row_menu", 0)) {
+        if (h.script_close_menu) {
+            h.script_close_menu = false;
+            c.igCloseCurrentPopup();
+        }
+        doc.select(it.sid);
+        const can = doc.editable();
+        const in_tab = doc.isPrefabTab();
+        const tab_root = in_tab and it.sid == doc_mod.prefab_root_id;
+        const node_ok = (!is_node or in_tab) and !tab_root;
+        h.openSceneMenu(o.ed, it.sid);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (!can) c.igBeginDisabled(true);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Rename", "F2", false, true)) h.beginRename(w, it.e, it.sid);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Frame", "F", false, true)) o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = true });
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Save selection as scene...", null, false, !is_node and !tab_root)) o.ed.askPath(.save_selection, it.sid);
+        const unparent_label: [:0]const u8 = if (in_tab) "Move to the root" else "Move to the top level";
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx(unparent_label.ptr, null, false, !tab_root and doc.parentOf(it.e) != null and !(in_tab and doc.parentOf(it.e).?.eql(doc.entity(doc_mod.prefab_root_id).?)))) o.ed.report("unparent", doc.reparent(it.sid, null, .world));
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, node_ok)) {
+            if (doc.duplicateEntity(it.sid)) |nn| h.scroll_to = nn else |err| o.ed.report("duplicate", err);
+        }
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Delete", "Del", false, node_ok)) o.ed.report("delete", doc.deleteEntity(it.sid));
+        if (!can) c.igEndDisabled();
+        c.igEndPopup();
+    }
+    return open;
+}
+
+fn openSceneMenu(h: *Hierarchy, ed: *Editor, sid: u32) void {
+    const doc = &ed.doc;
+    if (h.script_submenu) {
+        h.script_submenu = false;
+        _ = c.igOpenPopupID(c.igGetID("Open scene"), 0);
+    }
+    if (!c.igBeginMenu("Open scene")) return;
+    defer c.igEndMenu();
+    const files = doc.sceneFilesOf(sid) catch {
+        ig.textColoredf(dim, "no file", .{});
+        return;
+    };
+    var picked: ?usize = null;
+    for (files.slice(), 0..) |path, i| {
+        var lb: [200]u8 = undefined;
+        const here = std.mem.eql(u8, path, doc.activePath());
+        const label = ig.labelf(&lb, "{s}{s}###file{d}", .{ path, if (here) "  (this tab)" else "", i });
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx(label.ptr, null, false, doc.editable())) picked = i;
+    }
+    if (picked) |i| ed.tabs.request(ed, files.slice()[i]);
+}

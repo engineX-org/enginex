@@ -85,7 +85,7 @@ test {
     _ = @import("audio_tests.zig");
     _ = @import("platform/paths.zig");
     _ = @import("profile_tests.zig");
-    if (build_options.editor) _ = @import("editor/editor.zig");
+    if (build_options.editor) _ = @import("editor/Editor.zig");
     if (build_options.editor) _ = @import("material/hot.zig");
     if (build_options.editor) _ = @import("material/shdc.zig");
 }

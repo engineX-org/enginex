@@ -27,7 +27,7 @@ const anim_edit = @import("anim_edit.zig");
 const anim_validate = @import("anim_validate.zig");
 const Console = @import("console.zig").Console;
 const doc_mod = @import("doc.zig");
-const state = @import("state.zig");
+const Editor = @import("Editor.zig");
 const widgets = @import("widgets.zig");
 
 const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
@@ -415,7 +415,7 @@ fn drive(ui: *Ui, o: struct { doc: *Doc, run: ?Run, ent: ?ecs.Entity, name: []co
     for (r.cg.params, 0..) |p, i| if (std.mem.eql(u8, p.name, o.name)) anim_debug.setParam(live, r.cg, i, o.value);
 }
 
-pub fn draw(ui: *Ui, ed: *state.Editor) void {
+pub fn draw(ui: *Ui, ed: *Editor) void {
     if (ed.doc.world().resource(anim.Anim) == null) return;
     if (ui.float) {
         const vp = c.igGetMainViewport();

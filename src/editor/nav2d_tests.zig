@@ -12,11 +12,10 @@ const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
 const c = ig.c;
 const doc_mod = @import("doc.zig");
+const Editor = @import("Editor.zig");
 const fields_mod = @import("fields.zig");
 const host_mod = @import("host.zig");
-const navigation = @import("navigation.zig");
-const state = @import("state.zig");
-const viewport = @import("viewport.zig");
+const Navigation = @import("Navigation.zig");
 
 const alloc = std.testing.allocator;
 const Vec2 = m.Vec2;
@@ -110,7 +109,7 @@ const Game = struct {
 const Harness = struct {
     gpa: std.mem.Allocator,
     game: *Game,
-    ed: *state.Editor,
+    ed: *Editor,
     ctx: *c.ImGuiContext,
     was_headless: bool,
     old_root_buf: [512]u8 = undefined,
@@ -133,7 +132,7 @@ const Harness = struct {
         h.game.reg = registry();
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.source.source());
         try h.game.load(o.text);
-        h.ed = try state.Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} } });
+        h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} } });
         h.ed.dpi_override = 1;
         h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"}, .console = &h.ed.console });
         h.ctx = c.igCreateContext(null).?;
@@ -150,7 +149,7 @@ const Harness = struct {
         c.igDestroyContext(h.ctx);
         h.ed.doc.deinit();
         h.ed.items.deinit(alloc);
-        h.ed.tab_cams.deinit(alloc);
+        h.ed.tabs.cams.deinit(alloc);
         h.game.destroy();
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
@@ -169,7 +168,7 @@ const Harness = struct {
         ed.is3d = false;
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(1000, 700), 0);
-        viewport.sceneView(ed);
+        ed.viewport.sceneView(ed);
         c.igEndFrame();
         const f = debug.collect();
         return .{ f.of(.{ .dim = .d2, .scene_view = true }).len, f.of(.{ .dim = .d2, .scene_view = false }).len };
@@ -179,7 +178,7 @@ const Harness = struct {
         const w = h.ed.doc.world();
         const entry = h.ed.doc.reg.indexOf(T).?;
         var list: scene.Notes = .{};
-        navigation.sync(h.ed);
+        h.ed.navigation.sync(&h.ed.doc);
         fields_mod.notesOf(&h.ed.doc.reg.entries[entry], w, h.ed.doc.entity(sid).?, &list);
         var n: usize = 0;
         bad.* = 0;
@@ -226,7 +225,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
 
     const text_before = try doc.sceneBytes();
     defer alloc.free(text_before);
-    const report = try navigation.bake(doc, .{});
+    const report = try Navigation.bake(doc, .{});
     const text_after = try doc.sceneBytes();
     defer alloc.free(text_after);
     try std.testing.expectEqualStrings(text_before, text_after);
@@ -264,7 +263,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expectEqual(runs, nav2d.sourceHashRuns(doc.world()));
 
     try std.testing.expectEqual([2]usize{ 0, 0 }, h.sceneAndGameLines());
-    h.ed.show_nav = true;
+    h.ed.navigation.show = true;
     try std.testing.expectEqual([2]usize{ triangles * 3, 0 }, h.sceneAndGameLines());
 
     doc.select(walker_id);
@@ -272,7 +271,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expect(nav2d.previewPath(doc.world(), doc.entity(walker_id).?, &path));
     try std.testing.expect(path.len >= 3 and path.corners[1].y > 130);
     try std.testing.expectEqual([2]usize{ triangles * 3 + path.len - 1 + path_marks, 0 }, h.sceneAndGameLines());
-    h.ed.show_nav = false;
+    h.ed.navigation.show = false;
     try std.testing.expectEqual([2]usize{ path.len - 1 + path_marks, 0 }, h.sceneAndGameLines());
     const first = debug.collect().of(.{ .dim = .d2, .scene_view = true })[0];
     try std.testing.expectEqual([2]f32{ 40, 60 }, [2]f32{ first.a[0], first.a[1] });
@@ -297,7 +296,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try doc.redo();
     try expectHas(h.meshNotes(&nb, &bad), "stale");
 
-    const again = try navigation.bake(doc, .{});
+    const again = try Navigation.bake(doc, .{});
     notes = h.meshNotes(&nb, &bad);
     try expectHas(notes, "up to date");
     try std.testing.expectEqual(@as(usize, 0), bad);
@@ -313,7 +312,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try expectHas(h.meshNotes(&nb, &bad), "up to date");
 
     try doc.play();
-    try std.testing.expectError(error.NotInEditMode, navigation.bake(doc, .{}));
+    try std.testing.expectError(error.NotInEditMode, Navigation.bake(doc, .{}));
     const walker = doc.entity(walker_id).?;
     doc.world().get(nav2d.NavAgent2D, walker).?.setTarget(.{ .x = 350, .y = 60 });
     doc.world().update(1.0 / 60.0);
@@ -331,11 +330,11 @@ test "editor: a 2D bake says why it cannot run, and a .navmesh2d is a file kind 
     var h = try Harness.create(.{ .gpa = alloc, .dir = s.path(), .text = bare_scene });
     defer h.deinit();
     const doc = &h.ed.doc;
-    try std.testing.expectError(error.NoNavMesh, navigation.bake(doc, .{}));
+    try std.testing.expectError(error.NoNavMesh, Navigation.bake(doc, .{}));
     const sid = try doc.createEntity("navigation");
     try doc.addComponent(sid, "NavMesh2D");
-    try std.testing.expectError(error.NoAsset, navigation.bake(doc, .{}));
-    navigation.bakeAndReport(h.ed, .{});
+    try std.testing.expectError(error.NoAsset, Navigation.bake(doc, .{}));
+    h.ed.navigation.bakeAndReport(h.ed, .{});
     try expectHas(h.ed.console.at(h.ed.console.len() - 1).slice(), "the NavMesh2D names no file");
 
     const set = doc.dataSetFor("sub/cave.navmesh2d").?;

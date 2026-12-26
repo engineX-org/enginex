@@ -4,12 +4,12 @@
 const assets = @import("../render3d/assets.zig");
 const camera3d = @import("../camera3d.zig");
 const components = @import("../render3d/components.zig");
+const doc_mod = @import("doc.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
 const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
 const scene = @import("../scene/scene.zig");
-const state = @import("state.zig");
 const std = @import("std");
 const tr = @import("../transform.zig");
 
@@ -17,7 +17,7 @@ const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
 const Mat4 = m3.Mat4;
 const Aabb = m3.Aabb;
-const Editor = state.Editor;
+const Doc = doc_mod.Doc;
 const Entity = ecs.Entity;
 
 /// Half the side of the box a point-like entity (a light, a camera, an empty) counts as.
@@ -25,18 +25,17 @@ pub const point_extent: f32 = 0.5;
 
 /// The Scene view is 3D when the entities of the open file carry `Transform3D` and none carries
 /// `Transform2D`; an empty file follows the components a new entity starts with.
-pub fn is3d(ed: *Editor) bool {
-    const doc = &ed.doc;
+pub fn is3d(doc: *Doc, items: []const Doc.Item) bool {
     const e3 = doc.reg.indexOf(tr.Transform3D) orelse return false;
     const e2 = doc.reg.indexOf(tr.Transform2D);
     const w = doc.world();
     var any3 = false;
-    for (ed.items.items) |it| {
+    for (items) |it| {
         if (w.hasId(it.e, doc.reg.ids[e3])) any3 = true;
         if (e2) |idx2| if (w.hasId(it.e, doc.reg.ids[idx2])) return false;
     }
     if (any3) return true;
-    for (ed.opts.new_entity_components) |name| {
+    for (doc.opts.new_entity_components) |name| {
         if (doc.entryIndex(name)) |idx| if (idx == e3) return true;
     }
     return false;
@@ -67,9 +66,9 @@ pub fn modelOf(w: *ecs.World, e: Entity) ?*const assets.Asset {
 }
 
 /// Some model of the scene is still to be loaded by the renderer, so boxes around it are not final.
-pub fn modelsPending(ed: *Editor) bool {
-    const w = ed.doc.world();
-    for (ed.items.items) |it| {
+pub fn modelsPending(doc: *Doc, items: []const Doc.Item) bool {
+    const w = doc.world();
+    for (items) |it| {
         const mr = w.get(components.Mesh3D, it.e) orelse continue;
         if (mr.mesh.len > 0 and !mr.rt.failed and mr.rt.asset == assets.invalid) return true;
     }
@@ -113,9 +112,13 @@ pub const Collider = struct {
     };
 };
 
+pub fn isPoint(doc: *Doc, e: Entity) bool {
+    const w = doc.world();
+    return modelOf(w, e) == null and colliderOf(doc, e) == null and lightKind(w, e) == null and !w.has(camera3d.Camera3D, e);
+}
+
 /// Reads `Collider3D` of `e` through the registry, so the game's layer enum does not matter.
-pub fn colliderOf(ed: *Editor, e: Entity) ?Collider {
-    const doc = &ed.doc;
+pub fn colliderOf(doc: *Doc, e: Entity) ?Collider {
     const entry = doc.entryIndex("Collider3D") orelse return null;
     const bytes = doc.world().componentBytes(e, doc.reg.ids[entry]) orelse return null;
     const root = &doc.reg.entries[entry].fields;
@@ -159,11 +162,11 @@ fn fieldFloat(f: *const scene.Field, bytes: []const u8, name: []const u8) ?f32 {
 
 /// The box of everything of `e` that has an extent: its model, else its collider, else a small box
 /// around its position. Null when it has no `Transform3D`.
-pub fn ownBounds(ed: *Editor, e: Entity) ?Aabb {
-    const w = ed.doc.world();
+pub fn ownBounds(doc: *Doc, e: Entity) ?Aabb {
+    const w = doc.world();
     if (boxOf(w, e)) |b| return b.local.transformed(b.world);
     const g = worldOf(w, e) orelse return null;
-    if (colliderOf(ed, e)) |c| {
+    if (colliderOf(doc, e)) |c| {
         const half: Vec3 = switch (c.shape) {
             .box => |h| h,
             .sphere => |r| Vec3.v(r, r, r),
@@ -179,15 +182,14 @@ pub fn ownBounds(ed: *Editor, e: Entity) ?Aabb {
 
 /// What the view frames for entity `sid`: its own box, or when it only is a point (a prefab root
 /// without a model) the boxes of the entities below it.
-pub fn boundsOf(ed: *Editor, sid: u32) ?Aabb {
-    const doc = &ed.doc;
+pub fn boundsOf(doc: *Doc, items: []const Doc.Item, sid: u32) ?Aabb {
     const e = doc.entity(sid) orelse return null;
     const w = doc.world();
     var out: ?Aabb = null;
-    const own = ownBounds(ed, e);
-    const has_extent = boxOf(w, e) != null or colliderOf(ed, e) != null or lightKind(w, e) != null or w.has(camera3d.Camera3D, e);
+    const own = ownBounds(doc, e);
+    const has_extent = boxOf(w, e) != null or colliderOf(doc, e) != null or lightKind(w, e) != null or w.has(camera3d.Camera3D, e);
     if (has_extent) return own;
-    for (ed.items.items) |it| {
+    for (items) |it| {
         if (it.e.eql(e) or !tr.isDescendantOf(w, it.e, e)) continue;
         const b = boxOf(w, it.e) orelse continue;
         const wb = b.local.transformed(b.world);
@@ -200,10 +202,10 @@ pub fn boundsOf(ed: *Editor, sid: u32) ?Aabb {
 }
 
 /// The box around the whole scene, for the first view.
-pub fn sceneBounds(ed: *Editor) ?Aabb {
+pub fn sceneBounds(doc: *Doc, items: []const Doc.Item) ?Aabb {
     var out: ?Aabb = null;
-    for (ed.items.items) |it| {
-        const b = ownBounds(ed, it.e) orelse continue;
+    for (items) |it| {
+        const b = ownBounds(doc, it.e) orelse continue;
         if (out) |*o| {
             o.grow(b.min);
             o.grow(b.max);
