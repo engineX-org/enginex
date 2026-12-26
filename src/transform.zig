@@ -79,7 +79,7 @@ pub const Transform2D = struct {
     pub fn interpolate(prev: PrevTransform2D, cur: Transform2D, alpha: f32) Transform2D {
         if (!prev.valid) return cur;
         var d = cur.rot - prev.rot;
-        d = d - m.TAU * @round(d / m.TAU);
+        d = d - m.tau * @round(d / m.tau);
         return .{
             .pos = prev.pos.lerp(cur.pos, alpha),
             .rot = prev.rot + d * alpha,

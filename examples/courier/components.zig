@@ -34,7 +34,9 @@ pub const CharacterState2D = physics2d.CharacterState2D;
 /// The hero and the enemies collide with the level (`world` and `one_way`), never with each other.
 /// `hazard` colliders are triggers.
 pub const Layer = enum { world, one_way, player, enemy, hazard };
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const L = physics2d.Layers(Layer);
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const Collider = L.Collider2D;
 
 pub fn matrix() L.Matrix {
@@ -152,7 +154,7 @@ pub const Bob = struct {
     pub fn offset(b: Bob) f32 {
         const ph = @mod(b.t, 1.8);
         const k = if (ph < 0.9) ph / 0.9 else 1.0 - (ph - 0.9) / 0.9;
-        return -10.0 * (-(@cos(m.PI * k) - 1.0) * 0.5);
+        return -10.0 * (-(@cos(m.pi * k) - 1.0) * 0.5);
     }
 };
 /// Flickering lamp: the intensity is driven by the alarm clock; `index` offsets the phase (scene).

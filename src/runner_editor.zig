@@ -16,7 +16,7 @@ pub fn options(R: type, G: type, r: *R) editor.Options {
         .new_entity_components = r.opts.editor.new_entity_components,
         .grid = r.opts.editor.grid,
         .world_layer = r.opts.editor.world_layer,
-        .asset_exists = fileio.assetExists,
+        .assetExists = fileio.assetExists,
     };
     return o;
 }
@@ -86,11 +86,11 @@ fn host(R: type, G: type, r: *R) host_mod.Host {
         .play = if (@hasDecl(G, "editorPlay")) T.play else null,
         .shapes = if (@hasDecl(G, "editorShapes")) T.shapes else null,
         .data = if (@hasDecl(G, "editorData")) T.data else null,
-        .data_changed = if (@hasDecl(G, "editorDataChanged")) T.dataChanged else null,
-        .shapes_in = if (@hasDecl(G, "editorShapesIn")) T.shapesIn else null,
-        .context_prepare = if (@hasDecl(G, "editorContextPrepare")) T.contextPrepare else null,
-        .context_draw = if (@hasDecl(G, "editorContextDraw")) T.contextDraw else null,
-        .context_free = if (@hasDecl(G, "editorContextFree")) T.contextFree else null,
+        .dataChanged = if (@hasDecl(G, "editorDataChanged")) T.dataChanged else null,
+        .shapesIn = if (@hasDecl(G, "editorShapesIn")) T.shapesIn else null,
+        .contextPrepare = if (@hasDecl(G, "editorContextPrepare")) T.contextPrepare else null,
+        .contextDraw = if (@hasDecl(G, "editorContextDraw")) T.contextDraw else null,
+        .contextFree = if (@hasDecl(G, "editorContextFree")) T.contextFree else null,
         .overlay = if (@hasDecl(G, "editorOverlay")) T.overlay else null,
     };
 }

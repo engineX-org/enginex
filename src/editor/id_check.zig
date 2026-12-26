@@ -77,7 +77,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     var ed: state.Editor = .{
         .gpa = gpa,
         .doc = undefined,
-        .opts = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .asset_exists = neverExists },
+        .opts = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists },
         .grid = 16,
     };
     ed.doc = doc_mod.Doc.init(gpa, ed.opts.host, .{ .scene_path = ed.opts.scene_path, .source_dir = ".zig-cache/id_check" });

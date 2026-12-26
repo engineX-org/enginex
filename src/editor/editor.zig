@@ -91,7 +91,7 @@ pub fn run(g: loop.Game, config: app.Config, opts: Options) u8 {
         .event = hookEvent,
         .ticking = hookTicking,
         .frame = hookFrame,
-        .after_render = hookAfterRender,
+        .afterRender = hookAfterRender,
         .scripted = scripted(opts),
         .logger = .{ .func = console.sokolLog },
     };
@@ -119,7 +119,7 @@ fn self(ctx: *anyopaque) *Editor {
 
 fn hookInit(ctx: *anyopaque) void {
     const e = self(ctx);
-    gfx.post_frame = postFrame;
+    gfx.postFrame = postFrame;
     gfx.shot_format = gfx.windowFormat();
     sokol.imgui.setup(.{ .logger = .{ .func = sokol.log.func } });
 

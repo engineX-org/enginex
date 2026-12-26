@@ -6,19 +6,19 @@ const Rect = m.Rect;
 const Vec2 = m.Vec2;
 
 /// Tile size in pixels. Rectangles in the scene file that say "tiles" are multiplied by it.
-pub const T: f32 = 48.0;
+pub const tile: f32 = 48.0;
 
 pub const CheckpointId = enum { yard, street, mine, shelter, escape };
 pub const EnemyKind = enum { rebel, trooper, mite };
 pub const NpcId = enum { officer, elder, child, scout };
 pub const ZoneId = enum { briefing, street_bark, shaft_hint, mine_enter, drill_crew, shelter, escape_ring, finale };
 
-pub const MINE_TOP_Y: f32 = 22.0; // camera below this reads as "mine"
+pub const mine_top_y: f32 = 22.0; // camera below this reads as "mine"
 
 pub fn px(p: Vec2) Vec2 {
-    return p.scale(T);
+    return p.scale(tile);
 }
 
 pub fn rpx(r: Rect) Rect {
-    return r.scaled(T);
+    return r.scaled(tile);
 }

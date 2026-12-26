@@ -68,11 +68,11 @@ pub fn advanceClock(ns: u64) void {
     if (SokolClock.fixed_ns) |t| SokolClock.fixed_ns = t + ns;
 }
 
-const BUCKETS = 312;
-const MAX_V: u64 = (1 << 41) - 1;
+const buckets = 312;
+const max_v: u64 = (1 << 41) - 1;
 
 fn bucketIndex(v: u64) usize {
-    const c = @min(v, MAX_V);
+    const c = @min(v, max_v);
     if (c < 8) return @intCast(c);
     const msb: u6 = std.math.log2_int(u64, c);
     const sub = (c >> (msb - 3)) & 7;
@@ -91,7 +91,7 @@ const Series = struct {
     n: u64 = 0,
     sum: u64 = 0,
     max: u64 = 0,
-    hist: [BUCKETS]u32 = @splat(0),
+    hist: [buckets]u32 = @splat(0),
 
     fn add(s: *Series, v: u64) void {
         s.n += 1;
@@ -715,12 +715,12 @@ test "histogram buckets are monotonic and bounded" {
     var v: u64 = 0;
     while (v < 1 << 20) : (v += 1) {
         const b = bucketIndex(v);
-        try std.testing.expect(b >= prev and b < BUCKETS);
+        try std.testing.expect(b >= prev and b < buckets);
         const mid = bucketMid(b);
         if (v >= 8) try std.testing.expect(@abs(@as(f64, @floatFromInt(mid)) - @as(f64, @floatFromInt(v))) <= @as(f64, @floatFromInt(v)) / 16.0 + 1);
         prev = b;
     }
-    try std.testing.expect(bucketIndex(std.math.maxInt(u64)) == BUCKETS - 1);
+    try std.testing.expect(bucketIndex(std.math.maxInt(u64)) == buckets - 1);
 }
 
 test "counter keeps its last value and add sums per frame" {

@@ -47,6 +47,7 @@ const Scratch = test_scratch.Scratch;
 const ImVec2 = ig.ImVec2;
 
 const Layer = enum { world, trigger };
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Collider = p3.Layers(Layer).Collider3D;
 
 /// Ids: 1 and 6 are cubes that overlap along the view (6 is behind 1), 2 is a parent turned a quarter

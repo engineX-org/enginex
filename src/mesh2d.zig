@@ -219,26 +219,26 @@ pub fn trim(a: Allocator, rgba: []const u8, w: u32, h: u32, opt: TrimOptions) Tr
     // The mask has `margin` empty texels all round, so the grown outline is whole at the image edge;
     // the triangles are cut to the image at the end.
     const pad: usize = opt.margin;
-    const W: usize = w + 2 * pad;
-    const H: usize = h + 2 * pad;
-    const mask = try a.alloc(u8, W * H);
+    const mask_w: usize = w + 2 * pad;
+    const mask_h: usize = h + 2 * pad;
+    const mask = try a.alloc(u8, mask_w * mask_h);
     defer a.free(mask);
     @memset(mask, 0);
     var any = false;
     for (0..h) |y| {
         for (0..w) |x| {
             const on = rgba[(y * w + x) * 4 + 3] > opt.alpha_threshold;
-            mask[(y + pad) * W + x + pad] = @intFromBool(on);
+            mask[(y + pad) * mask_w + x + pad] = @intFromBool(on);
             any = any or on;
         }
     }
     if (!any) return .{};
 
-    try grow(a, mask, W, H, opt.margin);
-    closePinches(mask, W, H);
-    try fillHoles(a, mask, W, H);
+    try grow(a, mask, mask_w, mask_h, opt.margin);
+    closePinches(mask, mask_w, mask_h);
+    try fillHoles(a, mask, mask_w, mask_h);
 
-    var rings = try traceRings(a, mask, W, H);
+    var rings = try traceRings(a, mask, mask_w, mask_h);
     defer {
         for (rings.items) |r| a.free(r);
         rings.deinit(a);
@@ -465,8 +465,8 @@ fn traceRings(a: Allocator, mask: []const u8, grid_w: usize, grid_h: usize) Allo
         for (rings.items) |r| a.free(r);
         rings.deinit(a);
     }
-    const VW = grid_w + 1;
-    const nxt = try a.alloc(i32, VW * (grid_h + 1));
+    const verts_w = grid_w + 1;
+    const nxt = try a.alloc(i32, verts_w * (grid_h + 1));
     defer a.free(nxt);
     @memset(nxt, -1);
     const at = struct {
@@ -481,9 +481,9 @@ fn traceRings(a: Allocator, mask: []const u8, grid_w: usize, grid_h: usize) Allo
             if (mask[y * grid_w + x] == 0) continue;
             const xi: i64 = @intCast(x);
             const yi: i64 = @intCast(y);
-            const v00: i32 = @intCast(y * VW + x);
+            const v00: i32 = @intCast(y * verts_w + x);
             const v10 = v00 + 1;
-            const v01: i32 = @intCast((y + 1) * VW + x);
+            const v01: i32 = @intCast((y + 1) * verts_w + x);
             const v11 = v01 + 1;
             if (!at(mask, grid_w, grid_h, xi, yi - 1)) nxt[@intCast(v00)] = v10;
             if (!at(mask, grid_w, grid_h, xi + 1, yi)) nxt[@intCast(v10)] = v11;
@@ -511,11 +511,11 @@ fn traceRings(a: Allocator, mask: []const u8, grid_w: usize, grid_h: usize) Allo
             const p0 = all.items[(i + n - 1) % n];
             const p1 = all.items[i];
             const p2 = all.items[(i + 1) % n];
-            const d1x = @as(i64, @intCast(p1 % VW)) - @as(i64, @intCast(p0 % VW));
-            const d1y = @as(i64, @intCast(p1 / VW)) - @as(i64, @intCast(p0 / VW));
-            const d2x = @as(i64, @intCast(p2 % VW)) - @as(i64, @intCast(p1 % VW));
-            const d2y = @as(i64, @intCast(p2 / VW)) - @as(i64, @intCast(p1 / VW));
-            if (d1x != d2x or d1y != d2y) try keep.append(a, .{ .x = @floatFromInt(p1 % VW), .y = @floatFromInt(p1 / VW) });
+            const d1x = @as(i64, @intCast(p1 % verts_w)) - @as(i64, @intCast(p0 % verts_w));
+            const d1y = @as(i64, @intCast(p1 / verts_w)) - @as(i64, @intCast(p0 / verts_w));
+            const d2x = @as(i64, @intCast(p2 % verts_w)) - @as(i64, @intCast(p1 % verts_w));
+            const d2y = @as(i64, @intCast(p2 / verts_w)) - @as(i64, @intCast(p1 / verts_w));
+            if (d1x != d2x or d1y != d2y) try keep.append(a, .{ .x = @floatFromInt(p1 % verts_w), .y = @floatFromInt(p1 / verts_w) });
         }
         try rings.append(a, try keep.toOwnedSlice(a));
     }

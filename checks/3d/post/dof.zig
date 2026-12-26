@@ -40,6 +40,7 @@ const Vec3 = m3.Vec3;
 const dir = "zig-out/";
 const ref_png = dir ++ "dof_ref.png";
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Dof = e.camera3d.DepthOfField;
 
 const occlusion = [_][]const u8{ "ssao", "ssao_blur" };

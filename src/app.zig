@@ -16,7 +16,7 @@ pub const Mode = runner.Mode;
 pub const StdFlags = runner.StdFlags;
 pub const RenderHook = runner.RenderHook;
 
-pub const TICK: f64 = 1.0 / 60.0;
+pub const tick_seconds: f64 = 1.0 / 60.0;
 
 /// Run `warmup + frames` frames, write the profiler report to `out_path` and quit with code 0.
 pub const Bench = struct {

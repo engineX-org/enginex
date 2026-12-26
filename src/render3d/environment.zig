@@ -165,7 +165,7 @@ pub const Environment = struct {
     volumetric_fog_sky_affect: f32 = 1,
     /// Blend each frame's grid with the last one's at the same place in the world, which removes the
     /// noise of the jittered samples. A camera cut starts the history again.
-    volumetric_fog_temporal_reprojection: bool = true,
+    volumetric_fog_reprojection: bool = true,
     /// 0 to 0.99: the share of the history that stays.
     volumetric_fog_temporal_amount: f32 = 0.9,
 

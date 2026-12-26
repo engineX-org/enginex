@@ -32,7 +32,7 @@ const Scarf = @import("scarf.zig").Scarf;
 const CharacterState2D = comps.CharacterState2D;
 const Transform2D = comps.Transform2D;
 const alloc = e.fileio.alloc;
-const T = level.T;
+const tile = level.tile;
 
 /// Where the game keeps the facts it reads out of the scene.
 pub const Facts = struct {
@@ -137,7 +137,7 @@ fn finalize(g: *Game, res: *scene.LoadResult) void {
                 .relic => f.relic = at,
                 .bridge_ring => f.bridge_ring = at,
                 .escape_trooper => {
-                    f.escape[f.escape_n] = .{ .at = at, .patrol = sp.range * T };
+                    f.escape[f.escape_n] = .{ .at = at, .patrol = sp.range * tile };
                     f.escape_n += 1;
                 },
             }

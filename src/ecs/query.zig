@@ -22,6 +22,7 @@ const ChunkRef = arch_mod.ChunkRef;
 pub fn With(T: type) type {
     return struct {
         pub const ecs_filter = .with;
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         pub const Type = T;
     };
 }
@@ -29,6 +30,7 @@ pub fn With(T: type) type {
 pub fn Without(T: type) type {
     return struct {
         pub const ecs_filter = .without;
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         pub const Type = T;
     };
 }
@@ -283,6 +285,7 @@ pub fn Query(comptime terms: anytype) type {
             comptime var out: [info.param_types.len]Param = undefined;
             comptime var next_term: usize = 0;
             inline for (info.param_types, 0..) |maybe, i| {
+                // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
                 const P = maybe orelse @compileError("query callback parameters must have concrete types");
                 if (with_ctx and i == 0) {
                     out[i] = .{ .kind = .ctx };
@@ -333,6 +336,7 @@ pub fn Query(comptime terms: anytype) type {
         fn colPtr(comptime k: usize, base: arch_mod.ChunkPtr, off: u32) ColPtr(k) {
             const t = data[k];
             const T = t.T;
+            // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
             const Raw = if (comptime isWriteKind(t.kind)) [*]T else [*]const T;
             if (comptime isOptional(t.kind)) {
                 if (off == absent) return null;
@@ -348,6 +352,7 @@ pub fn Query(comptime terms: anytype) type {
         /// Runs `f` for rows `lo..hi` of one chunk. Always inlined into the loop.
         // zlinter-disable-next-line max_positional_args - the comptime function and parameter list cannot move into an options struct
         inline fn runChunk(comptime f: anytype, comptime pl: []const Param, ctx: anytype, ch: ChunkRef, lo: u32, hi: u32, m: *const Match, flat: u32, cmd: ?*Commands) void {
+            // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
             const ColsT = comptime blk: {
                 var tys: [n_data]type = undefined;
                 for (0..n_data) |k| tys[k] = ColPtr(k);

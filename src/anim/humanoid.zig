@@ -102,53 +102,54 @@ pub const Role = enum(u8) {
     }
 
     pub fn required(r: Role) bool {
-        const needed = [_]Role{ .hips, .spine, .upper_arm_l, .upper_arm_r, .lower_arm_l, .lower_arm_r, .upper_leg_l, .upper_leg_r, .lower_leg_l, .lower_leg_r };
-        return std.mem.findScalar(Role, &needed, r) != null;
+        return switch (r) {
+            .hips, .spine, .upper_arm_l, .upper_arm_r, .lower_arm_l, .lower_arm_r, .upper_leg_l, .upper_leg_r, .lower_leg_l, .lower_leg_r => true,
+            // zlinter-disable-next-line require_exhaustive_enum_switch - Role has more than 50 tags and only the listed ones are required
+            else => false,
+        };
     }
 
     /// The parts whose joints this role's bone points at, nearest first. Retargeting lines the bone up with
     /// the first one that both rigs map.
     pub fn aims(r: Role) []const []const u8 {
         const p = r.part();
-        const E = std.mem.eql;
-        if (E(u8, p, "hips")) return &.{ "spine", "chest", "upper_chest", "neck", "head" };
-        if (E(u8, p, "spine")) return &.{ "chest", "upper_chest", "neck", "head" };
-        if (E(u8, p, "chest")) return &.{ "upper_chest", "neck", "head" };
-        if (E(u8, p, "upper_chest")) return &.{ "neck", "head" };
-        if (E(u8, p, "neck")) return &.{"head"};
-        if (E(u8, p, "shoulder")) return &.{"upper_arm"};
-        if (E(u8, p, "upper_arm")) return &.{"lower_arm"};
-        if (E(u8, p, "lower_arm")) return &.{"hand"};
-        if (E(u8, p, "hand")) return &.{ "middle_proximal", "index_proximal", "ring_proximal", "little_proximal" };
-        if (E(u8, p, "upper_leg")) return &.{"lower_leg"};
-        if (E(u8, p, "lower_leg")) return &.{"foot"};
-        if (E(u8, p, "foot")) return &.{"toes"};
-        if (E(u8, p, "thumb_metacarpal")) return &.{"thumb_proximal"};
-        if (E(u8, p, "thumb_proximal")) return &.{"thumb_distal"};
+        const eql = std.mem.eql;
+        if (eql(u8, p, "hips")) return &.{ "spine", "chest", "upper_chest", "neck", "head" };
+        if (eql(u8, p, "spine")) return &.{ "chest", "upper_chest", "neck", "head" };
+        if (eql(u8, p, "chest")) return &.{ "upper_chest", "neck", "head" };
+        if (eql(u8, p, "upper_chest")) return &.{ "neck", "head" };
+        if (eql(u8, p, "neck")) return &.{"head"};
+        if (eql(u8, p, "shoulder")) return &.{"upper_arm"};
+        if (eql(u8, p, "upper_arm")) return &.{"lower_arm"};
+        if (eql(u8, p, "lower_arm")) return &.{"hand"};
+        if (eql(u8, p, "hand")) return &.{ "middle_proximal", "index_proximal", "ring_proximal", "little_proximal" };
+        if (eql(u8, p, "upper_leg")) return &.{"lower_leg"};
+        if (eql(u8, p, "lower_leg")) return &.{"foot"};
+        if (eql(u8, p, "foot")) return &.{"toes"};
+        if (eql(u8, p, "thumb_metacarpal")) return &.{"thumb_proximal"};
+        if (eql(u8, p, "thumb_proximal")) return &.{"thumb_distal"};
         inline for (.{ "index", "middle", "ring", "little" }) |f| {
-            if (E(u8, p, f ++ "_proximal")) return &.{f ++ "_intermediate"};
-            if (E(u8, p, f ++ "_intermediate")) return &.{f ++ "_distal"};
+            if (eql(u8, p, f ++ "_proximal")) return &.{f ++ "_intermediate"};
+            if (eql(u8, p, f ++ "_intermediate")) return &.{f ++ "_distal"};
         }
         return &.{};
     }
 
     pub fn chainParent(r: Role) ?Role {
-        const links = [_][2]Role{
-            .{ .lower_arm_l, .upper_arm_l },
-            .{ .lower_arm_r, .upper_arm_r },
-            .{ .hand_l, .lower_arm_l },
-            .{ .hand_r, .lower_arm_r },
-            .{ .lower_leg_l, .upper_leg_l },
-            .{ .lower_leg_r, .upper_leg_r },
-            .{ .foot_l, .lower_leg_l },
-            .{ .foot_r, .lower_leg_r },
-            .{ .toes_l, .foot_l },
-            .{ .toes_r, .foot_r },
+        return switch (r) {
+            .lower_arm_l => .upper_arm_l,
+            .lower_arm_r => .upper_arm_r,
+            .hand_l => .lower_arm_l,
+            .hand_r => .lower_arm_r,
+            .lower_leg_l => .upper_leg_l,
+            .lower_leg_r => .upper_leg_r,
+            .foot_l => .lower_leg_l,
+            .foot_r => .lower_leg_r,
+            .toes_l => .foot_l,
+            .toes_r => .foot_r,
+            // zlinter-disable-next-line require_exhaustive_enum_switch - Role has more than 50 tags and only the listed ones have a chain parent
+            else => null,
         };
-        for (links) |link| {
-            if (link[0] == r) return link[1];
-        }
-        return null;
     }
 };
 

@@ -3,6 +3,7 @@ const std = @import("std");
 
 pub const Body = extern struct { px: f32, py: f32, vx: f32, vy: f32 };
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const Grid = e.steering.Grid(2, Body);
 
 pub fn configure(o: struct { g: *Grid, alloc: std.mem.Allocator, w: f32, h: f32, cell: f32, max_bodies: usize }) !void {

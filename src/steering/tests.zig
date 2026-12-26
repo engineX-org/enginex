@@ -435,7 +435,7 @@ test "steering: six agents that arrive late at a target held by the others settl
 fn ring(comptime n: usize) [n]Vec2 {
     var out: [n]Vec2 = undefined;
     for (0..n) |i| {
-        const a = m.TAU * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
+        const a = m.tau * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
         out[i] = corner_target.add(.{ .x = 320 * @cos(a), .y = 320 * @sin(a) });
     }
     return out;

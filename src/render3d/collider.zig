@@ -118,6 +118,7 @@ pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?str
 pub fn install(w: *ecs.World, Layer: type) void {
     const MC = ModelCollider(Layer);
     if (!w.firstInstall(MC)) return;
+    // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
     const Collider = p3.Layers(Layer).Collider3D;
     const S = struct {
         fn resolve(world: *ecs.World) void {

@@ -172,7 +172,7 @@ pub const World = struct {
             if (info.size > 0) w.alloc.rawFree(p[0..info.size], .fromByteUnits(info.alignment), @returnAddress());
         }
         for (&w.systems, 0..) |*list, pi| {
-            for (list.items) |s| s.free_state(s.state, w.alloc);
+            for (list.items) |s| s.freeState(s.state, w.alloc);
             list.deinit(w.alloc);
             w.schedules[pi].deinit(w.alloc);
         }
@@ -662,6 +662,7 @@ pub const World = struct {
 
     fn InstallMark(Marked: type) type {
         return struct {
+            // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
             const Key = Marked;
         };
     }
@@ -705,7 +706,7 @@ pub const World = struct {
         const entry = script.Entry.create(w.alloc, T, id);
         w.script_of[id] = @intCast(w.scripts.items.len);
         w.scripts.append(w.alloc, entry) catch @panic("ecs: out of memory (scripts)");
-        if (entry.destroy_fn != null) w.destroy_mask.set(id);
+        if (entry.destroyFn != null) w.destroy_mask.set(id);
     }
 
     fn noteScript(w: *World, T: type, e: Entity) void {
@@ -751,7 +752,7 @@ pub const World = struct {
     }
 
     /// Like `update` for a game that scales its time: `dt` is the scaled delta that moves the game, `real_dt` the
-    /// delta before the scale (`app.TICK` in the engine's loop), which is `World.real_dt` for the systems that read it.
+    /// delta before the scale (`app.tick_seconds` in the engine's loop), which is `World.real_dt` for the systems that read it.
     pub fn updateScaled(w: *World, dt: f32, real_dt: f32) void {
         if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
         w.real_dt = real_dt;

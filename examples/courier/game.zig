@@ -51,8 +51,8 @@ const Body2D = comps.Body2D;
 const CharacterState2D = comps.CharacterState2D;
 const Collider = comps.Collider;
 
-pub const T = level.T;
-pub const INK = Color.hex("14131a");
+pub const tile = level.tile;
+pub const ink = Color.hex("14131a");
 
 pub const State = enum { title, play, dialog, end };
 
@@ -579,13 +579,13 @@ pub const Game = struct {
         return g.facts.zones[@backingInt(id)].hasPoint(g.heroPos().add(v2(0, -10)));
     }
 
-    const BRIEFING = [_]Line{
+    const briefing_lines = [_]Line{
         .{ .name = "Prefect Vael", .text = "Courier Seven. They took you young, and the Throne made you well." },
         .{ .name = "Prefect Vael", .text = "Rebel vermin have dug into the Veyra mine. They steal our crystal and stir up the workers." },
         .{ .name = "Prefect Vael", .text = "Carry this sealed order to the lower shelter. [i]Do not open it.[/i]" },
         .{ .name = "Prefect Vael", .text = "Cut down anyone who stands in your way. The Throne remembers the loyal." },
     };
-    const REVEAL = [_]Line{
+    const reveal_lines = [_]Line{
         .{ .name = "Old Ama", .text = "So. The Emperor sends a child to do it." },
         .{ .name = "Pip", .text = "Are you going to hurt us too?" },
         .{ .name = "", .text = "[i]The seal cracks in your hand. You have carried it all the way down. You read it.[/i]" },
@@ -594,13 +594,13 @@ pub const Game = struct {
         .{ .name = "Old Ama", .text = "The ones you cut down on the way were our sons. They only wanted us to live." },
         .{ .name = "Old Ama", .text = "Take this. Our people made it to climb out of the pit the Empire dug for us." },
     };
-    const RELIC = [_]Line{
+    const relic_lines = [_]Line{
         .{ .name = "", .text = "[i]The clasp locks onto your scarf. It hums, warm as a heartbeat.[/i]" },
         .{ .name = "", .text = "SCARF HOOK. Press [b]K[/b] (or Shift / RB) near a ring to swing from it. Jump to let go." },
         .{ .name = "Trooper", .text = "Charges are set. Orders stand: no survivors." },
         .{ .name = "Trooper", .text = "Nothing personal, Courier. The seal said you too." },
     };
-    const FINALE = [_]Line{
+    const finale_lines = [_]Line{
         .{ .name = "Kesh", .text = "You climbed out of their pit still wearing their colors." },
         .{ .name = "Kesh", .text = "Ama sent word. She says you could have finished the job, and you didn't." },
         .{ .name = "Kesh", .text = "Every soldier who saw you is buried in that mine. As far as the Throne knows, Courier Seven died loyal." },
@@ -608,7 +608,7 @@ pub const Game = struct {
         .{ .name = "Kesh", .text = "Be our eyes inside the Emperor's house, Seven." },
         .{ .name = "", .text = "[i]Far below, the Empire's charges go off in an empty shelter.[/i]" },
     };
-    const VESSEL = [_]Line{
+    const vessel_lines = [_]Line{
         .{ .name = "", .text = "[i]An ember vessel, hidden by the miners. Warmth spreads through you.[/i]" },
         .{ .name = "", .text = "Your health grows by one mask. Strikes fill your ember; hold [b]F[/b] (or Q / B) while standing to heal." },
     };
@@ -617,7 +617,7 @@ pub const Game = struct {
         const f = &g.flags;
         if (!f.briefed and g.zone(.briefing)) {
             f.briefed = true;
-            g.say(&BRIEFING, .briefed);
+            g.say(&briefing_lines, .briefed);
         }
         if (f.briefed and !f.shaft_hint and g.zone(.shaft_hint)) {
             f.shaft_hint = true;
@@ -637,9 +637,9 @@ pub const Game = struct {
         }
         if (!f.reveal and g.zone(.shelter)) {
             f.reveal = true;
-            g.say(&REVEAL, .reveal);
+            g.say(&reveal_lines, .reveal);
         }
-        if (f.escape and !f.escape_cp and g.heroPos().y < 10.5 * T and g.heroPos().x < 78.0 * T) {
+        if (f.escape and !f.escape_cp and g.heroPos().y < 10.5 * tile and g.heroPos().x < 78.0 * tile) {
             f.escape_cp = true;
             g.activateCheckpoint(.escape);
             g.setObjective("Hook the ring above the street and reach the high beam.");
@@ -661,7 +661,7 @@ pub const Game = struct {
         if (g.heroOpt()) |hr| hr.h.has_grapple = true;
         g.sfx("relic", 0);
         g.shake(0.3);
-        g.say(&RELIC, .relic);
+        g.say(&relic_lines, .relic);
     }
 
     fn startEscape(g: *Game) void {
@@ -686,7 +686,7 @@ pub const Game = struct {
     fn finale(g: *Game) void {
         g.alarm = false;
         g.musicPlay("calm");
-        g.say(&FINALE, .finale);
+        g.say(&finale_lines, .finale);
     }
 
     fn endCard(g: *Game) void {
@@ -714,7 +714,7 @@ pub const Game = struct {
     /// the enemies do with the result of the move, scarf, planks, particles).
     //Tweens run last.
     pub fn physicsTick(g: *Game, delta: f32) void {
-        const tick: f32 = @floatCast(app.TICK);
+        const tick: f32 = @floatCast(app.tick_seconds);
         controls.map.update();
         g.real_t += tick;
         if (g.reload_requested) return;
@@ -742,7 +742,7 @@ pub const Game = struct {
         if (g.in_play) {
             const zs = prof.zone("game.story");
             defer zs.end();
-            if (!g.flags.heal_hint and g.hasHero() and g.hero().h.ember >= player_mod.HEAL_COST) {
+            if (!g.flags.heal_hint and g.hasHero() and g.hero().h.ember >= player_mod.heal_cost) {
                 g.flags.heal_hint = true;
                 g.toast("Your ember glows. Hold  F  (Q · B) while standing to heal.", 5.0);
             }
@@ -769,7 +769,7 @@ pub const Game = struct {
     //audio, post).
     fn updateWorldState(g: *Game) void {
         const cam = camera2d.current(&g.world).eye();
-        g.mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
+        g.mine_k = m.clamp01((cam.y - level.mine_top_y * tile) / (4.0 * tile) + 0.5);
         if (!g.halo_e.isNull()) g.world.get(e.lights2d.PointLight2D, g.halo_e).?.intensity = m.lerp(0.14, 0.42, g.mine_k);
         g.updateAudio(g.mine_k);
     }
@@ -779,14 +779,14 @@ pub const Game = struct {
     fn spawnRocks(g: *Game, delta: f32) void {
         const hr = g.heroOpt() orelse return;
         const pp = hr.pos();
-        const in_mine = pp.y > 25.0 * T and pp.x > 83.0 * T;
+        const in_mine = pp.y > 25.0 * tile and pp.x > 83.0 * tile;
         if (g.alarm and in_mine and g.state == .play) {
             g.rock_t -= delta;
             if (g.rock_t <= 0) {
                 g.rock_t = g.rng.range(0.9, 1.6);
                 const x = pp.x + hr.h.facing * g.rng.range(60, 260) +
                     g.rng.range(-60, 60);
-                const ceil_y: f32 = if (x > 109.0 * T) 27.0 * T else 24.0 * T;
+                const ceil_y: f32 = if (x > 109.0 * tile) 27.0 * tile else 24.0 * tile;
                 _ = g.spawn(.{ Transform2D{ .pos = v2(x, ceil_y) }, comps.Rock{ .r = g.rng.range(10, 17) } });
             }
         }
@@ -799,11 +799,11 @@ pub const Game = struct {
             return;
         };
         if (g.state == .play and hr.h.has_grapple and hr.h.anchor == null) {
-            const o = hr.pos().add(player_mod.CHEST);
+            const o = hr.pos().add(player_mod.chest);
             var it = g.world.query(.{ comps.GlobalTransform2D, comps.Ring }).chunks();
             outer: while (it.next()) |ch| {
                 for (ch.slice(comps.GlobalTransform2D)) |rt| {
-                    if (rt.pos.dist(o) < player_mod.GRAPPLE_RANGE and rt.pos.y <
+                    if (rt.pos.dist(o) < player_mod.grapple_range and rt.pos.y <
                         o.y - 10.0)
                     {
                         t = "[K]  Scarf hook";
@@ -1004,14 +1004,14 @@ pub const Game = struct {
         }
         g.sfx("relic", 0);
         g.shake(0.3);
-        g.say(&VESSEL, .none);
+        g.say(&vessel_lines, .none);
     }
 
     // ------------------------------------------------------------------ camera & fx
 
     /// The hero looks 150 px up, or 40 px down while falling faster than 600 px/s.
-    const LOOK_UP: f32 = -150.0;
-    const LOOK_DOWN_WHEN_FALLING: f32 = 40.0;
+    const default_look_up: f32 = -150.0;
+    const look_down_when_falling: f32 = 40.0;
 
     /// Looks up the camera rig the scene holds: the anchor the title camera glides to, the title
     /// camera and the gameplay camera. Returns where they start (the view centre the file gives
@@ -1031,7 +1031,7 @@ pub const Game = struct {
         const follow = g.world.get(camera2d.CameraFollow2D, g.cam_main).?;
         follow.offset.y = look_up;
         camera2d.snap(&g.world);
-        follow.offset.y = LOOK_UP;
+        follow.offset.y = default_look_up;
     }
 
     /// Before the world update: tells the cameras what only the game knows. The camera systems run
@@ -1040,13 +1040,13 @@ pub const Game = struct {
         const w = &g.world;
         if (g.state == .title) {
             // The title camera glides to a point that slowly sweeps along the street.
-            if (!g.cam_anchor.isNull()) w.get(Transform2D, g.cam_anchor).?.pos = v2((24.0 + 20.0 * m.det.sin(g.real_t * 0.035)) * T, 6.6 * T);
+            if (!g.cam_anchor.isNull()) w.get(Transform2D, g.cam_anchor).?.pos = v2((24.0 + 20.0 * m.det.sin(g.real_t * 0.035)) * tile, 6.6 * tile);
             return;
         }
         if (!g.hasHero() or g.cam_main.isNull()) return;
         const p = g.hero();
         w.get(camera2d.Facing, g.hero_e).?.dir = p.h.facing;
-        w.get(camera2d.CameraFollow2D, g.cam_main).?.offset.y = if (p.vel().y > 600.0) LOOK_DOWN_WHEN_FALLING else LOOK_UP;
+        w.get(camera2d.CameraFollow2D, g.cam_main).?.offset.y = if (p.vel().y > 600.0) look_down_when_falling else default_look_up;
     }
 
     pub fn shake(g: *Game, amount: f32) void {

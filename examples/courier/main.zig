@@ -73,7 +73,7 @@ pub const App = struct {
     pub fn configureEditor(a: *App, o: *e.editor.Options) void {
         o.host = e.editor.Host.from(Game, &a.game);
         o.scene_path = @import("scene_types.zig").scene_path;
-        o.grid = level.T;
+        o.grid = level.tile;
     }
 };
 

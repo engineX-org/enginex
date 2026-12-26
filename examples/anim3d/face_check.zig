@@ -258,6 +258,7 @@ fn targetNames(model_file: []const u8) ?Names {
     defer e.fileio.alloc.free(data);
     if (data.len < 20) return null;
     const n = std.mem.readInt(u32, data[12..16], .little);
+    // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
     const Doc = struct { meshes: []const struct { extras: ?struct { targetNames: ?[]const []const u8 = null } = null } };
     const parsed = std.json.parseFromSlice(Doc, e.fileio.alloc, data[20 .. 20 + n], .{ .ignore_unknown_fields = true }) catch return null;
     defer parsed.deinit();

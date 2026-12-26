@@ -21,8 +21,11 @@ const Vec3 = e.math3d.Vec3;
 const Quat = e.math3d.Quat;
 
 pub const Layer = enum { world, player, enemy, pickup };
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const L = p3.Layers(Layer);
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const Collider = L.Collider3D;
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const ModelCollider = render3d.collider.ModelCollider(Layer);
 
 // ------------------------------------------------------------------------------ components

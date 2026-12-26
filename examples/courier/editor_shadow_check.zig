@@ -101,7 +101,9 @@ pub const Check = struct {
     }
 
     fn savesNoDerivedState(self: *Check, s: *e.editor.Session) void {
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         const T = e.transform.Transform2D;
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         const G = e.transform.GlobalTransform2D;
         const d = s.doc();
         const without = d.world().query(.{ T, e.ecs.Without(G) }).count();

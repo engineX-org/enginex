@@ -1,3 +1,4 @@
+// zlinter-disable declaration_naming - the names match the upstream musl and FreeBSD sources, so the code can be compared with them
 // Ported from musl (MIT, https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT), FreeBSD msun / Sun fdlibm
 // and the ARM optimized-routines (MIT), through Zig's compiler_rt and std.math (MIT). Copied so that
 // the bits do not change when the Zig standard library does. Only +, -, *, /, comparisons and bit

@@ -16,6 +16,7 @@ const Color = m.Color;
 const v2 = m.v2;
 const alloc = e.fileio.alloc;
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const Emitter = p2d.GpuParticles2D;
 pub const Scene = enum { burst, sheet, blend, cull, fountain, lit, demo, bench };
 

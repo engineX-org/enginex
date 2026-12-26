@@ -37,10 +37,13 @@ pub const Backend = enum {
 
     /// What a build without `-Dbackend` uses: Metal on macOS, Direct3D 11 on Windows, Vulkan on Linux.
     pub fn platformDefault(os: std.Target.Os.Tag) Backend {
-        if (os == .macos) return .metal;
-        if (os == .windows) return .d3d11;
-        if (os == .linux) return .vulkan;
-        std.process.fatal("no graphics backend for {s}", .{@tagName(os)});
+        return switch (os) {
+            .macos => .metal,
+            .windows => .d3d11,
+            .linux => .vulkan,
+            // zlinter-disable-next-line require_exhaustive_enum_switch - std.Target.Os.Tag has about 40 tags and only three have a graphics backend
+            else => std.process.fatal("no graphics backend for {s}", .{@tagName(os)}),
+        };
     }
 
     /// The backends a target can build: Linux has Vulkan and OpenGL 4.3, Windows has Direct3D 11 and
@@ -489,13 +492,13 @@ fn absolute(b: *Build, p: Build.LazyPath) []const u8 {
 /// The folder of the sokol-shdc package that holds the host build of the tool, and its file name.
 fn shdcSubPath(b: *Build) []const u8 {
     const h = b.graph.host.result;
-    const arm = h.cpu.arch == .aarch64;
-    const dir: []const u8 = if (h.os.tag == .macos)
-        (if (arm) "osx_arm64" else "osx")
-    else if (h.os.tag == .windows)
-        "win32"
-    else
-        (if (arm) "linux_arm64" else "linux");
+    const dir: []const u8 = switch (h.os.tag) {
+        .macos => if (h.cpu.arch == .aarch64) "osx_arm64" else "osx",
+        .linux => if (h.cpu.arch == .aarch64) "linux_arm64" else "linux",
+        .windows => "win32",
+        // zlinter-disable-next-line require_exhaustive_enum_switch - std.Target.Os.Tag has about 40 tags and sokol-shdc ships a host build for three
+        else => "linux",
+    };
     return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
 }
 

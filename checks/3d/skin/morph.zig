@@ -896,19 +896,26 @@ const RefGlb = struct {
         nodes: []const JNode = &.{},
         meshes: []const JMesh = &.{},
         accessors: []const JAcc = &.{},
+        // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
         bufferViews: []const JView = &.{},
         animations: []const JAnim = &.{},
     };
     const JNode = struct { mesh: ?u32 = null, translation: ?[3]f32 = null, rotation: ?[4]f32 = null, scale: ?[3]f32 = null };
+    // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
     const JTarget = struct { POSITION: ?u32 = null };
+    // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
     const JPrim = struct { attributes: struct { POSITION: u32 }, targets: []const JTarget = &.{} };
     const JMesh = struct { primitives: []const JPrim, weights: []const f32 = &.{} };
     const JSparse = struct {
         count: u32,
+        // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
         indices: struct { bufferView: u32, byteOffset: u32 = 0, componentType: u32 },
+        // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
         values: struct { bufferView: u32, byteOffset: u32 = 0 },
     };
+    // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
     const JAcc = struct { bufferView: ?u32 = null, byteOffset: u32 = 0, componentType: u32 = 5126, count: u32, type: []const u8 = "", sparse: ?JSparse = null };
+    // zlinter-disable-next-line field_naming - the glTF file format fixes the key names
     const JView = struct { byteOffset: u32 = 0, byteLength: u32 = 0, byteStride: ?u32 = null };
     const JSampler = struct { input: u32, output: u32 };
     const JChannel = struct { sampler: u32, target: struct { path: []const u8 = "" } };

@@ -69,6 +69,7 @@ const Car = struct {
 const Wheel = struct { turns: f32 = 1 };
 const Axle = struct { len: f32 };
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Collider = physics2d.Layers(enum { world, hero }).Collider2D;
 
 fn registry() scene.Registry {

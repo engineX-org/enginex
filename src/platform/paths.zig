@@ -6,8 +6,11 @@ const std = @import("std");
 const Os = std.Target.Os.Tag;
 
 fn isBsdLike(os: Os) bool {
-    const bsd_like = [_]Os{ .linux, .freebsd, .netbsd, .openbsd, .dragonfly };
-    return std.mem.findScalar(Os, &bsd_like, os) != null;
+    return switch (os) {
+        .linux, .freebsd, .netbsd, .openbsd, .dragonfly => true,
+        // zlinter-disable-next-line require_exhaustive_enum_switch - std.Target.Os.Tag has about 40 tags and only five use the XDG directories
+        else => false,
+    };
 }
 
 /// Builds the per-user directory for `app_name` on `os`. `env` has a method

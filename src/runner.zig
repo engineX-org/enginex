@@ -773,7 +773,7 @@ pub fn Harness(G: type) type {
         }
 
         pub fn tick(h: *Self, n: u32) void {
-            for (0..n) |_| h.r.step(@floatCast(app.TICK), @floatCast(app.TICK));
+            for (0..n) |_| h.r.step(@floatCast(app.tick_seconds), @floatCast(app.tick_seconds));
         }
 
         pub fn saveScene(h: *Self, gpa: std.mem.Allocator) ![]u8 {

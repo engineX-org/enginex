@@ -73,8 +73,8 @@ fn plate(cv: *gfx.Canvas, r: Rect, a: f32) void {
 pub fn draw(g: *Game) void {
     const u = &g.ui;
     const cv = gfx.layer("hud");
-    const W = gfx.view_w;
-    const H = gfx.view_h;
+    const view_w = gfx.view_w;
+    const view_h = gfx.view_h;
 
     // HP: ember vessel that fills from the bottom, then the masks. A scene without a hero has no HUD.
     if (g.screen().hud_a > 0.001 and g.hasHero()) {
@@ -88,7 +88,7 @@ pub fn draw(g: *Game) void {
         if (k > 0) {
             const full = gfx.texture("art/ui/vessel_full.png");
             const src_h = full.h * k;
-            const glow: f32 = 1.0 + (if (k >= player_mod.HEAL_COST) @as(f32, 0.25) else 0);
+            const glow: f32 = 1.0 + (if (k >= player_mod.heal_cost) @as(f32, 0.25) else 0);
             cv.texRegion(full, .{ .pos = v2(vp.x, vp.y + vsz.y * (1.0 - k)), .size = v2(vsz.x, vsz.y * k) }, .{ .pos = v2(0, full.h - src_h), .size = v2(full.w, src_h) }, Color.rgba(glow, glow, glow, a));
         }
         var i: i32 = 0;
@@ -107,7 +107,7 @@ pub fn draw(g: *Game) void {
 
     if (g.prompt.len > 0) {
         const st = u.style(24, Color.hex("efe6d2"), &u.font_text);
-        _ = text.label(.{ .cv = cv, .st = st, .pos = v2(W * 0.5 - 400, H - 110), .width = 800, .al = .center, .s = g.prompt });
+        _ = text.label(.{ .cv = cv, .st = st, .pos = v2(view_w * 0.5 - 400, view_h - 110), .width = 800, .al = .center, .s = g.prompt });
     }
 
     if (g.toast_t > 0 and g.toast_text.len > 0) {
@@ -115,7 +115,7 @@ pub fn draw(g: *Game) void {
         const st = fadeStyle(u.style(25, Color.hex("f0c08c"), &u.font_italic), a);
         const w = (st.font).measure(st.size, g.toast_text) + 28;
         const h = text.lineHeight(st.font, st.size) + 6;
-        const r = Rect{ .pos = v2((W - w) * 0.5, 372 + (50 - h) * 0.5), .size = v2(w, h) };
+        const r = Rect{ .pos = v2((view_w - w) * 0.5, 372 + (50 - h) * 0.5), .size = v2(w, h) };
         plate(cv, r, a);
         _ = text.drawLine(cv, st, r.pos.add(v2(14, 2)), g.toast_text, null);
     }
@@ -126,17 +126,17 @@ pub fn draw(g: *Game) void {
         const st_s = fadeStyle(u.style(24, Color.hex("b9b2a4"), &u.font_italic), a);
         const div_h = 420.0 * 40.0 / 348.0;
         const total = div_h * 2 + text.lineHeight(st_t.font, 54) + text.lineHeight(st_s.font, 24) + 12;
-        const x0 = W * 0.5 - 320;
+        const x0 = view_w * 0.5 - 320;
         var y = 150 + @max(0, (160 - total) * 0.5);
-        y += divider(cv, W * 0.5, y, 420, a) + 4;
+        y += divider(cv, view_w * 0.5, y, 420, a) + 4;
         y += text.label(.{ .cv = cv, .st = st_t, .pos = v2(x0, y), .width = 640, .al = .center, .s = g.area_title }) + 4;
         y += text.label(.{ .cv = cv, .st = st_s, .pos = v2(x0, y), .width = 640, .al = .center, .s = g.area_sub }) + 4;
-        _ = divider(cv, W * 0.5, y, 420, a);
+        _ = divider(cv, view_w * 0.5, y, 420, a);
     }
 
     if (g.currentLine()) |line| drawDialog(g, cv, line);
 
-    if (g.screen().fade_a > 0.001) cv.rect(.{ .size = v2(W, H) }, Color.rgba(0.02, 0.02, 0.03, g.screen().fade_a));
+    if (g.screen().fade_a > 0.001) cv.rect(.{ .size = v2(view_w, view_h) }, Color.rgba(0.02, 0.02, 0.03, g.screen().fade_a));
 
     if (g.end_visible and g.screen().end_a > 0.001) {
         const a = g.screen().end_a;
@@ -147,24 +147,24 @@ pub fn draw(g: *Game) void {
         const small_s = g.end_small[0..g.end_small_len];
         const hint_s = "Chapter II  ·  The Emperor's House  —  coming soon\n\nPress Enter to play again";
         const total = text.labelHeight(big, "x") + 520.0 * 40.0 / 348.0 + text.labelHeight(small, small_s) + 70 + text.labelHeight(hint, hint_s) + 6 * 4;
-        var y = (H - total) * 0.5;
-        y += text.label(.{ .cv = cv, .st = big, .pos = v2(0, y), .width = W, .al = .center, .s = "Chapter I" }) + 6;
-        y += divider(cv, W * 0.5, y, 520, a) + 6;
-        y += text.label(.{ .cv = cv, .st = small, .pos = v2(0, y), .width = W, .al = .center, .s = small_s }) + 6;
+        var y = (view_h - total) * 0.5;
+        y += text.label(.{ .cv = cv, .st = big, .pos = v2(0, y), .width = view_w, .al = .center, .s = "Chapter I" }) + 6;
+        y += divider(cv, view_w * 0.5, y, 520, a) + 6;
+        y += text.label(.{ .cv = cv, .st = small, .pos = v2(0, y), .width = view_w, .al = .center, .s = small_s }) + 6;
         y += 70 + 6;
-        _ = text.label(.{ .cv = cv, .st = hint, .pos = v2(0, y), .width = W, .al = .center, .s = hint_s });
+        _ = text.label(.{ .cv = cv, .st = hint, .pos = v2(0, y), .width = view_w, .al = .center, .s = hint_s });
     }
 
     u.menu.draw(g, cv);
 
     const flash = g.screen().flash_a;
-    if (flash > 0.001) cv.rect(.{ .size = v2(W, H) }, Color.rgba(1, 1, 1, flash));
+    if (flash > 0.001) cv.rect(.{ .size = v2(view_w, view_h) }, Color.rgba(1, 1, 1, flash));
 }
 
 fn drawDialog(g: *Game, cv: *gfx.Canvas, line: game_mod.Line) void {
     const u = &g.ui;
-    const W = gfx.view_w;
-    const H = gfx.view_h;
+    const view_w = gfx.view_w;
+    const view_h = gfx.view_h;
     const name_st = u.style(26, Color.hex("f0a060"), &u.font_title);
     const hint_st = u.style(16, Color.hex("8c8f99"), &u.font_italic);
     const plain = text.Style{ .font = &u.font_text, .size = 27, .color = Color.hex("ebe4d4") };
@@ -179,7 +179,7 @@ fn drawDialog(g: *Game, cv: *gfx.Canvas, line: game_mod.Line) void {
     const div_h = 300.0 * 40.0 / 348.0;
     var content = div_h + 4 + text_h + 4 + text.lineHeight(hint_st.font, 16);
     if (line.name.len > 0) content += text.lineHeight(name_st.font, 26) + 4;
-    const panel = Rect{ .pos = v2(W * 0.5 - 500, H - 218), .size = v2(1000, @max(178, content + 26)) };
+    const panel = Rect{ .pos = v2(view_w * 0.5 - 500, view_h - 218), .size = v2(1000, @max(178, content + 26)) };
     cv.styleBox(.{ .r = panel, .fill = Color.rgba(0.03, 0.035, 0.05, 0.86), .radius = 0, .shadow = Color.rgba(0, 0, 0, 0.5), .shadow_size = 18 });
     const border = Color.rgba(0.42, 0.44, 0.5, 0.55);
     cv.rect(.{ .pos = panel.pos, .size = v2(panel.size.x, 1) }, border);
@@ -411,10 +411,10 @@ pub const Menu = struct {
     pub fn draw(mn: *Menu, g: *Game, cv: *gfx.Canvas) void {
         if (mn.mode == .hidden) return;
         const u = &g.ui;
-        const W = gfx.view_w;
-        const H = gfx.view_h;
+        const view_w = gfx.view_w;
+        const view_h = gfx.view_h;
         cv.z = -1;
-        cv.rect(.{ .size = v2(W, H) }, Color.rgba(0.02, 0.02, 0.035, mn.dim_a));
+        cv.rect(.{ .size = v2(view_w, view_h) }, Color.rgba(0.02, 0.02, 0.035, mn.dim_a));
         cv.z = 0;
         if (mn.mode == .title and mn.logo) {
             const k = 0.5 + 0.5 * @sin(g.real_t * 1000.0 / 900.0);
@@ -426,22 +426,22 @@ pub const Menu = struct {
             const sub = u.style(30, Color.hex("d9d0bf"), &u.font_italic);
             const total = text.lineHeight(big.font, 132) + 560.0 * 40.0 / 348.0 + text.lineHeight(sub.font, 30) + 8;
             var y = 90 + @max(0, (280 - total) * 0.5);
-            const x0 = W * 0.5 - 450;
+            const x0 = view_w * 0.5 - 450;
             y += text.label(.{ .cv = cv, .st = big, .pos = v2(x0, y), .width = 900, .al = .center, .s = "COURIER" }) + 4;
-            y += divider(cv, W * 0.5, y, 560, 1) + 4;
+            y += divider(cv, view_w * 0.5, y, 560, 1) + 4;
             _ = text.label(.{ .cv = cv, .st = sub, .pos = v2(x0, y), .width = 900, .al = .center, .s = "Chapter I  —  The Seal of Veyra" });
         }
         // Radial shade behind the items.
         {
-            const c = v2(W * 0.5, H * 0.5 - 40 + 230);
+            const c = v2(view_w * 0.5, view_h * 0.5 - 40 + 230);
             const rad = v2(520, 230);
             const c0 = Color.rgba(0.01, 0.01, 0.02, 0.85);
             const c1 = Color.rgba(0.01, 0.01, 0.02, 0.6);
             const c2 = Color.rgba(0.01, 0.01, 0.02, 0.0);
             const segs = 40;
             for (0..segs) |i| {
-                const a0 = @as(f32, @floatFromInt(i)) / segs * m.TAU;
-                const a1 = @as(f32, @floatFromInt(i + 1)) / segs * m.TAU;
+                const a0 = @as(f32, @floatFromInt(i)) / segs * m.tau;
+                const a1 = @as(f32, @floatFromInt(i + 1)) / segs * m.tau;
                 const d0 = Vec2.fromAngle(a0).mul(rad);
                 const d1 = Vec2.fromAngle(a1).mul(rad);
                 cv.tri(.{ .tex = null, .repeat = false, .p = .{ c, c.add(d0.scale(0.55)), c.add(d1.scale(0.55)) }, .uv = .{ .{}, .{}, .{} }, .col = .{ c0, c1, c1 } });
@@ -449,7 +449,7 @@ pub const Menu = struct {
             }
         }
         // Items.
-        const box = Rect{ .pos = v2(W * 0.5 + mn.box.pos.x, H * 0.5 + mn.box.pos.y), .size = mn.box.size };
+        const box = Rect{ .pos = v2(view_w * 0.5 + mn.box.pos.x, view_h * 0.5 + mn.box.pos.y), .size = mn.box.size };
         var y = box.pos.y;
         if (mn.heading.len > 0) {
             const h = u.style(44, Color.hex("efe3cb"), &u.font_title);

@@ -13,6 +13,7 @@ const Vertex = gfx.Vertex;
 const Position = sim.Position;
 const Velocity = sim.Velocity;
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Q = ecs.Query(.{ Position, Velocity });
 const max_chunks = 2048;
 const max_jobs = 8192;

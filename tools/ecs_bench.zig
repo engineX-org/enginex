@@ -33,6 +33,7 @@ fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads:
     defer world.deinit();
     const w = &world;
     transform.install2D(w);
+    // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
     const T = transform.Transform2D;
     const trees = 4762;
     var roots: [trees]ecs.Entity = undefined;
@@ -157,6 +158,7 @@ fn runScripts(w: *ecs.World, dt: f32) void {
     w.runPhase(.update, dt);
 }
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Q = ecs.Query(.{ *Position, Velocity });
 
 fn warm(n: usize, comptime body: anytype, args: anytype) void {
@@ -166,7 +168,9 @@ fn warm(n: usize, comptime body: anytype, args: anytype) void {
 // ---------------------------------------------------------------------------------- physics
 
 const BenchLayer = enum { world, body };
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const BL = physics2d.Layers(BenchLayer);
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const BenchCollider = BL.Collider2D;
 const Walker = struct { dir: f32, dt: f32 };
 

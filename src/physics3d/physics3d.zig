@@ -107,6 +107,7 @@ pub const EventKind = events.EventKind;
 pub fn Layers(E: type) type {
     const L2 = physics_layers.Layers(E);
     return struct {
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         pub const Layer = E;
         pub const Matrix = L2.Matrix;
         pub const bit = L2.bit;

@@ -18,7 +18,7 @@ const startup = @import("startup.zig");
 pub const Game = struct {
     ctx: *anyopaque,
     init: *const fn (ctx: *anyopaque) void,
-    /// Fixed tick. `dt` is app.TICK * app.time_scale; `real_dt` is app.TICK.
+    /// Fixed tick. `dt` is app.tick_seconds * app.time_scale; `real_dt` is app.tick_seconds.
     tick: *const fn (ctx: *anyopaque, dt: f32, real_dt: f32) void,
     /// Record a frame; `alpha` in [0,1) interpolates between the last two ticks. The render hooks of the worlds
     /// (`ecs.World.addRenderHook`) have run just before, with the same `alpha`, so the built-in components are drawn.
@@ -43,15 +43,15 @@ pub const Game = struct {
                 const zt = prof.zone("tick");
                 input.beginTick();
                 debug.beginTick();
-                game.tick(game.ctx, @floatCast(app.TICK * app.time_scale), @floatCast(app.TICK));
-                audio.advance(@floatCast(app.TICK));
+                game.tick(game.ctx, @floatCast(app.tick_seconds * app.time_scale), @floatCast(app.tick_seconds));
+                audio.advance(@floatCast(app.tick_seconds));
                 debug.endTick();
                 input.endTick();
                 zt.end();
                 const zr = prof.zone("render.record");
                 gfx.beginFrame();
                 ecs.runRenderHooks(0);
-                game.render(game.ctx, 0, @floatCast(app.TICK));
+                game.render(game.ctx, 0, @floatCast(app.tick_seconds));
                 zr.end();
                 app.frame_count += 1;
                 zf.end();
@@ -100,7 +100,7 @@ pub const EditorHooks = struct {
     frame: *const fn (ctx: *anyopaque, dt: f64) void,
     /// Once per frame after the game recorded its frame and before it is drawn: the editor adds what only
     /// its views show (the context preview).
-    after_render: *const fn (ctx: *anyopaque) void,
+    afterRender: *const fn (ctx: *anyopaque) void,
     /// A script or a check drives the session and ends it, so it can run with no window (`app.Config.offscreen`).
     scripted: bool = false,
     logger: sokol.app.Logger = .{},
@@ -228,25 +228,25 @@ fn frameCb() callconv(.c) void {
     }
     const ticking = if (editor_hooks) |h| h.ticking(h.ctx) else true;
     if (cfg.lockstep) {
-        dt = app.TICK;
-        acc = app.TICK;
+        dt = app.tick_seconds;
+        acc = app.tick_seconds;
         if (fixedClock(cfg)) prof.advanceClock(16_666_667);
     } else if (ticking) acc += dt else acc = 0;
     var ticks: u32 = 0;
-    while (ticking and acc >= app.TICK) {
+    while (ticking and acc >= app.tick_seconds) {
         if (cfg.max_ticks_per_frame) |limit| {
             if (ticks >= limit) {
-                acc = @mod(acc, app.TICK);
+                acc = @mod(acc, app.tick_seconds);
                 break;
             }
         }
         ticks += 1;
-        acc -= app.TICK;
+        acc -= app.tick_seconds;
         const zt = prof.zone("tick");
         input.beginTick();
         debug.beginTick();
-        game.tick(game.ctx, @floatCast(app.TICK * app.time_scale), @floatCast(app.TICK));
-        audio.advance(@floatCast(app.TICK));
+        game.tick(game.ctx, @floatCast(app.tick_seconds * app.time_scale), @floatCast(app.tick_seconds));
+        audio.advance(@floatCast(app.tick_seconds));
         debug.endTick();
         input.endTick();
         zt.end();
@@ -256,10 +256,10 @@ fn frameCb() callconv(.c) void {
     gfx.frame_dt = @floatCast(dt);
     gfx.beginFrame();
     if (editor_hooks) |h| h.frame(h.ctx, dt);
-    const alpha: f32 = if (cfg.lockstep or !ticking) 1.0 else @floatCast(acc / app.TICK);
+    const alpha: f32 = if (cfg.lockstep or !ticking) 1.0 else @floatCast(acc / app.tick_seconds);
     ecs.runRenderHooks(alpha);
     game.render(game.ctx, alpha, @floatCast(dt));
-    if (editor_hooks) |h| h.after_render(h.ctx);
+    if (editor_hooks) |h| h.afterRender(h.ctx);
     zr.end();
     const zs = prof.zone("render.submit");
     gfx.endFrame();

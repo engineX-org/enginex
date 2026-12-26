@@ -21,6 +21,7 @@ const GlobalTransform2D = physics2d.GlobalTransform2D;
 
 const Layer = enum { world, player, enemy, hazard, trigger };
 const L = physics2d.Layers(Layer);
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Collider = L.Collider2D;
 
 const dt: f32 = 1.0 / 60.0;

@@ -18,7 +18,7 @@ const fileio = @import("fileio.zig");
 const m = @import("math.zig");
 const alloc = fileio.alloc;
 
-pub const RATE = 44100;
+pub const rate = 44100;
 
 pub const Bus = enum(u2) { music, ambience, sfx };
 
@@ -91,10 +91,10 @@ const StreamVoice = struct {
     fade: Fade = .{},
 };
 
-pub const MAX_VOICES = 12;
-var voices: [MAX_VOICES]Voice = @splat(.{});
-pub const MAX_STREAMS = 8;
-var streams: [MAX_STREAMS]StreamVoice = @splat(.{});
+pub const max_voices = 12;
+var voices: [max_voices]Voice = @splat(.{});
+pub const max_streams = 8;
+var streams: [max_streams]StreamVoice = @splat(.{});
 var bus_db: [3]f32 = .{ 0, 0, 0 };
 var lock = std.atomic.Value(bool).init(false);
 var enabled = false;
@@ -128,7 +128,7 @@ pub fn init(on: bool) void {
         reverb.setup();
     }
     if (!on) return;
-    saudio.setup(.{ .stream_cb = streamCb, .num_channels = 2, .sample_rate = RATE, .buffer_frames = 1024, .logger = .{ .func = sokol.log.func } });
+    saudio.setup(.{ .stream_cb = streamCb, .num_channels = 2, .sample_rate = rate, .buffer_frames = 1024, .logger = .{ .func = sokol.log.func } });
 }
 
 pub fn shutdown() void {
@@ -179,20 +179,20 @@ pub fn loadStream(rel: []const u8) ?*StreamData {
 // ----------------------------------------------------------------------------- control
 
 fn voiceAt(h: Handle) ?*Voice {
-    if (h.isNone() or h.slot >= MAX_VOICES) return null;
+    if (h.isNone() or h.slot >= max_voices) return null;
     const vc = &voices[h.slot];
     if (vc.snd == null or vc.generation != h.generation) return null;
     return vc;
 }
 
 fn streamAt(h: Handle) ?*StreamVoice {
-    if (h.isNone() or h.slot < MAX_VOICES or h.slot >= MAX_VOICES + MAX_STREAMS) return null;
-    const sv = &streams[h.slot - MAX_VOICES];
+    if (h.isNone() or h.slot < max_voices or h.slot >= max_voices + max_streams) return null;
+    const sv = &streams[h.slot - max_voices];
     if (!sv.active or sv.generation != h.generation) return null;
     return sv;
 }
 
-/// Plays `snd` on the first free voice. Null when all `MAX_VOICES` are busy.
+/// Plays `snd` on the first free voice. Null when all `max_voices` are busy.
 pub fn play(snd: *const Sound, o: PlayOptions) ?Handle {
     acquire();
     defer release();
@@ -206,7 +206,7 @@ pub fn play(snd: *const Sound, o: PlayOptions) ?Handle {
     return null;
 }
 
-/// Starts `data` on a free stream voice. Two streams get two voices. Null when all `MAX_STREAMS` are busy or the
+/// Starts `data` on a free stream voice. Two streams get two voices. Null when all `max_streams` are busy or the
 /// file does not decode.
 pub fn stream(data: *const StreamData, o: StreamOptions) ?Handle {
     acquire();
@@ -226,7 +226,7 @@ pub fn stream(data: *const StreamData, o: StreamOptions) ?Handle {
         sv.fade = .{};
         sv.generation +%= 1;
         if (sv.generation == 0) sv.generation = 1;
-        return .{ .slot = @intCast(MAX_VOICES + i), .generation = sv.generation };
+        return .{ .slot = @intCast(max_voices + i), .generation = sv.generation };
     }
     return null;
 }
@@ -305,7 +305,7 @@ pub fn advance(dt: f32) void {
         const s = vc.snd orelse continue;
         if (stepFade(&vc.fade, &vc.volume_db, dt)) vc.snd = null else vc.gain = m.dbToLinear(vc.volume_db);
         if (enabled or vc.snd == null) continue;
-        vc.pos += vc.pitch * RATE * dt;
+        vc.pos += vc.pitch * rate * dt;
         if (@as(usize, @intFromFloat(vc.pos)) + 1 >= s.frames) {
             if (vc.loop and s.frames > 1) vc.pos = 0 else vc.snd = null;
         }
@@ -385,8 +385,8 @@ pub var reverb: Reverb = .{};
 var comp_env: f32 = 0;
 fn compress(l: *f32, r: *f32) void {
     const peak = @max(@abs(l.*), @abs(r.*));
-    const attack: f32 = 1.0 - @exp(-1.0 / (0.02 * RATE));
-    const rel: f32 = 1.0 - @exp(-1.0 / (0.25 * RATE));
+    const attack: f32 = 1.0 - @exp(-1.0 / (0.02 * rate));
+    const rel: f32 = 1.0 - @exp(-1.0 / (0.25 * rate));
     comp_env += (peak - comp_env) * (if (peak > comp_env) attack else rel);
     const thr = m.dbToLinear(-12);
     if (comp_env > thr) {

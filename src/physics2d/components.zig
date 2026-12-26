@@ -136,6 +136,7 @@ pub const Shape = union(enum) {
 /// it, a circle becomes a capsule of zero length.
 pub fn Collider2D(Layer: type) type {
     return struct {
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
         pub const LayerType = Layer;
         pub const scene_name = "Collider2D";
         pub const scene_dims = .@"2d";

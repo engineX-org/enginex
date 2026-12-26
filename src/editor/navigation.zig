@@ -16,6 +16,7 @@ const nav2d = @import("../nav2d/nav2d.zig");
 const Editor = state.Editor;
 const Doc = doc_mod.Doc;
 
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Error3 = if (profile.has3d) nav3d.Error else error{};
 
 pub const BakeError = doc_mod.Error || Error3 || nav2d.Error || error{
@@ -49,6 +50,7 @@ const Baked = struct { blob: []u8, polygons: u32 };
 
 const Three = struct {
     const mod = nav3d;
+    // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
     const Mesh = nav3d.NavMesh3D;
     const module = "nav3d";
     const component = "NavMesh3D";

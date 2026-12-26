@@ -107,6 +107,17 @@ fn lintStep(b: *std.Build, mirror: ?std.Build.LazyPath) *std.Build.Step {
     builder.addRule(.{ .builtin = .max_positional_args }, .{ .severity = .@"error" });
     builder.addRule(.{ .builtin = .import_ordering }, .{ .severity = .@"error", .group_by_visibility = true });
     builder.addRule(.{ .builtin = .function_naming }, .{});
+    builder.addRule(.{ .builtin = .declaration_naming }, .{
+        .decl_name_min_len = .off,
+        .decl_name_max_len = .{ .@"error" = .{ .len = 30 } },
+        .decl_that_is_namespace = .off,
+    });
+    builder.addRule(.{ .builtin = .field_naming }, .{
+        .enum_field_min_len = .off,
+        .struct_field_min_len = .off,
+        .union_field_min_len = .off,
+        .error_field_min_len = .off,
+    });
     builder.addRule(.{ .builtin = .build_zig_zon }, .{});
 
     if (mirror) |dir| {

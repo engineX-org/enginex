@@ -1,3 +1,4 @@
+// zlinter-disable declaration_naming - the names match the upstream musl and FreeBSD sources, so the code can be compared with them
 // Tables of the pow and exp used by pow.zig. From musl (src/math/pow_data.c, exp_data.c), which has them from
 // the ARM optimized-routines (Copyright (c) 2018, Arm Limited. SPDX-License-Identifier: MIT).
 

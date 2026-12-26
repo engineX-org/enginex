@@ -482,8 +482,8 @@ pub fn validate(T: type, comptime path: []const u8) void {
                             for (s.field_names, s.field_types) |tn, tt| {
                                 if (!std.mem.eql(u8, tn, rn ++ "_deg")) continue;
                                 twin = true;
-                                const expected = if (ft == f32) f32 else m3.Vec3;
-                                if (tt != expected) @compileError("scene: " ++ @typeName(T) ++ "." ++ tn ++ " must be " ++ (if (ft == f32) "an f32" else "a Vec3") ++ " of degrees");
+                                const Expected = if (ft == f32) f32 else m3.Vec3;
+                                if (tt != Expected) @compileError("scene: " ++ @typeName(T) ++ "." ++ tn ++ " must be " ++ (if (ft == f32) "an f32" else "a Vec3") ++ " of degrees");
                                 if (isSkipped(T, tn)) @compileError("scene: " ++ @typeName(T) ++ "." ++ tn ++ " is the file's twin of " ++ rn ++ " and cannot be skipped");
                             }
                             if (!twin) @compileError("scene: " ++ @typeName(T) ++ "." ++ rn ++ " is in `scene_runtime` and needs a field `" ++ rn ++ "_deg` for the file");
@@ -862,6 +862,7 @@ fn eqlFields(T: type, a: *const T, b: *const T) bool {
         },
         .@"union" => {
             const info = @typeInfo(T).@"union";
+            // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
             const Tag = info.tag_type.?;
             if (@as(Tag, a.*) != @as(Tag, b.*)) return false;
             inline for (info.field_names, info.field_types) |n, ft| {

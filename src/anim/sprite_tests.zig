@@ -397,21 +397,21 @@ test "anim: frames from a list and from explicit regions" {
     f.animator().sheet = "anim/free.anim2d";
     f.animator().clip = "all";
     f.animator().restart();
-    var got: [3]sprite2dRect = undefined;
+    var got: [3]Sprite2dRect = undefined;
     for (0..25) |i| {
         f.step();
         if (i == 0) got[0] = rectOf(f);
         if (i == 6) got[1] = rectOf(f);
         if (i == 12) got[2] = rectOf(f);
     }
-    try std.testing.expectEqual(sprite2dRect{ 0, 0, 8, 8 }, got[0]);
-    try std.testing.expectEqual(sprite2dRect{ 8, 0, 8, 12 }, got[1]);
-    try std.testing.expectEqual(sprite2dRect{ 20, 4, 5, 5 }, got[2]);
+    try std.testing.expectEqual(Sprite2dRect{ 0, 0, 8, 8 }, got[0]);
+    try std.testing.expectEqual(Sprite2dRect{ 8, 0, 8, 12 }, got[1]);
+    try std.testing.expectEqual(Sprite2dRect{ 20, 4, 5, 5 }, got[2]);
 }
 
-const sprite2dRect = [4]f32;
+const Sprite2dRect = [4]f32;
 
-fn rectOf(f: *Fx) sprite2dRect {
+fn rectOf(f: *Fx) Sprite2dRect {
     const r = f.sprite().region;
     return .{ r.pos.x, r.pos.y, r.size.x, r.size.y };
 }

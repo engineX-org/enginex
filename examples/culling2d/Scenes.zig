@@ -78,7 +78,7 @@ pub fn create(o: struct { gpa: std.mem.Allocator, bench_sprites: u32 = 20000, be
     sc.tex_dome = gfx.textureFromPixels(tw, th, dome, .RGBA8);
     sc.tex_ring = gfx.textureFromPixels(tw, th, ring, .RGBA8);
     for (0..16) |i| {
-        const a = @as(f32, @floatFromInt(i)) / 16.0 * m.TAU;
+        const a = @as(f32, @floatFromInt(i)) / 16.0 * m.tau;
         const d = Vec2.fromAngle(a);
         const uv_o = v2(0.5 + 0.5 * d.x, 0.5 + 0.5 * d.y);
         const uv_i = v2(0.5 + 0.25 * d.x, 0.5 + 0.25 * d.y);
@@ -251,7 +251,7 @@ fn edgeItems(sc: *const Scenes, w: *gfx.Canvas, n: *gfx.Canvas, v: View, seed: u
             };
             const kind: Kind = @fromBackingInt(@intCast(k % 5));
             const s = 0.5 + rng(&st) * 1.3;
-            sc.item(.{ .w = w, .n = n, .kind = kind, .pos = pos, .rot = rng(&st) * m.TAU, .scale = v2(s, s * (0.7 + rng(&st) * 0.6)), .z = z0(k), .tint = palette(k) });
+            sc.item(.{ .w = w, .n = n, .kind = kind, .pos = pos, .rot = rng(&st) * m.tau, .scale = v2(s, s * (0.7 + rng(&st) * 0.6)), .z = z0(k), .tint = palette(k) });
         }
     }
 }
@@ -265,7 +265,7 @@ fn field(sc: *const Scenes, w: *gfx.Canvas, n: *gfx.Canvas, count: u32, seed: u3
         const pos = v2((rng(&st) * 2 - 1) * field_half.x, (rng(&st) * 2 - 1) * field_half.y);
         const kind: Kind = @fromBackingInt(@intCast(i % 5));
         const s = 0.4 + rng(&st) * 1.4;
-        sc.item(.{ .w = w, .n = n, .kind = kind, .pos = pos, .rot = rng(&st) * m.TAU, .scale = v2(s, s * (0.7 + rng(&st) * 0.6)), .z = z0(i), .tint = palette(i) });
+        sc.item(.{ .w = w, .n = n, .kind = kind, .pos = pos, .rot = rng(&st) * m.tau, .scale = v2(s, s * (0.7 + rng(&st) * 0.6)), .z = z0(i), .tint = palette(i) });
     }
 }
 

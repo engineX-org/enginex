@@ -89,4 +89,5 @@ pub const resources = Registry(ResourceKind, cfg.max_resources);
 pub const bundles = Registry(BundleKind, 1024);
 pub const queries = Registry(QueryKind, 1024);
 
+// zlinter-disable-next-line declaration_naming - zlinter reads an alias of a function as a constant
 pub const componentId = components.of;
