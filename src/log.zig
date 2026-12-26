@@ -24,9 +24,22 @@ extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 var current: Level = .@"error";
 var loaded: bool = false;
 
-/// Set by a program that runs a check which must fail. `err` then prints its lines as XFAIL, at `debug`
-/// only, so a passing run shows nothing from the mutation runs.
-pub var expect_fail: bool = false;
+var expected: ?[]const u8 = null;
+var expected_seen: bool = false;
+
+/// From now until `endExpectedErr`, `err` prints a line that contains `contains` as XFAIL, at `debug`
+/// only; other lines print as usual. The empty default matches every line, for a run that must fail.
+/// `contains` must outlive the expectation.
+pub fn expectErr(o: struct { contains: []const u8 = "" }) void {
+    expected = o.contains;
+    expected_seen = false;
+}
+
+/// Ends the expectation `expectErr` set. True when `err` got a matching line since.
+pub fn endExpectedErr() bool {
+    expected = null;
+    return expected_seen;
+}
 
 pub fn parse(text: []const u8) ?Level {
     return std.meta.stringToEnum(Level, text);
@@ -53,10 +66,12 @@ pub fn enabled(l: Level) bool {
 
 /// A failure and what explains it. Always printed, on stderr.
 pub fn err(comptime fmt: []const u8, args: anytype) void {
-    if (!expect_fail) return std.debug.print(fmt, args);
-    if (!enabled(.debug)) return;
+    const want = expected orelse return std.debug.print(fmt, args);
     var buf: [4096]u8 = undefined;
     const msg = std.mem.print(&buf, fmt, args) catch buf[0..];
+    if (std.mem.find(u8, msg, want) == null) return std.debug.print(fmt, args);
+    expected_seen = true;
+    if (!enabled(.debug)) return;
     if (std.mem.find(u8, msg, "FAIL")) |i| {
         std.debug.print("{s}X{s}", .{ msg[0..i], msg[i..] });
     } else {

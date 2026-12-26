@@ -66,6 +66,7 @@ pub fn enabled() bool {
 fn fail(comptime what: []const u8, args: anytype) void {
     if (failed) return;
     failed = true;
+    _ = log.endExpectedErr();
     log.err("editor check: FAILED {s} in state {s}: " ++ what ++ "\n", .{ fileio.appName(), @tagName(phase) } ++ args);
     if (original) |o| _ = fileio.writeFile(scenePath(), o);
     app.requestQuit(1);
@@ -524,6 +525,7 @@ fn graphSwap(e: *Editor) void {
     if (sh.overridden != 0) return fail("{d} preview parameters outlived the asset change", .{sh.overridden});
     if (s.params[0].value != 0) return fail("the trigger shows {d} after the asset changed", .{s.params[0].value});
     if (!std.mem.eql(u8, s.statePath(), "idle")) return fail("the state path is {s}, want idle", .{s.statePath()});
+    log.expectErr(.{ .contains = missing_asset });
     e.doc.setField(gsid, "AnimGraph", "asset", missing_asset) catch |err| return fail("cannot change the graph asset: {s}", .{@errorName(err)});
     phase = .graph_bad;
 }
@@ -531,6 +533,8 @@ fn graphSwap(e: *Editor) void {
 fn graphBad(_: *Editor) void {
     const msg = anim_debug.problem();
     if (msg.len == 0) return;
+    if (!log.endExpectedErr()) return fail("the panel shows '{s}' but the loader printed no error for {s}", .{ msg, missing_asset });
+    if (std.mem.find(u8, msg, "file not found") == null) return fail("the panel says '{s}' for a graph file that is missing, want file not found", .{msg});
     if (std.mem.find(u8, msg, missing_asset) == null) return fail("the panel says '{s}' for a graph that does not load, want the asset path", .{msg});
     if (std.mem.find(u8, msg, "idle_only") != null) return fail("the panel shows the error of another asset: {s}", .{msg});
     phase = .graph_back;
