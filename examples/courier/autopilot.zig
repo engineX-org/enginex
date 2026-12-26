@@ -91,7 +91,7 @@ pub const Autopilot = struct {
         if (ap.opts.shots_dir != null and ap.shot_t >= 3.0) {
             ap.shot_t = 0;
             var nb: [32]u8 = undefined;
-            requestShot(std.mem.print(&nb, "auto_{d:0>4}", .{@as(u32, @intFromFloat(ap.total * 10))}) catch "auto");
+            ap.requestShot(std.mem.print(&nb, "auto_{d:0>4}", .{@as(u32, @intFromFloat(ap.total * 10))}) catch "auto");
         }
         var sb: [64]u8 = undefined;
         if (ap.ticks % 600 == 0) {
@@ -118,7 +118,7 @@ pub const Autopilot = struct {
         switch (steps[ap.i]) {
             .wait => |w| if (ap.step_t >= w) ap.next(p),
             .shot => |n| {
-                requestShot(n);
+                ap.requestShot(n);
                 ap.next(p);
             },
             .confirm => {
@@ -394,10 +394,17 @@ pub const Autopilot = struct {
         return false;
     }
 
+    fn requestShot(ap: *const Autopilot, name: []const u8) void {
+        const dir = ap.opts.shots_dir orelse return;
+        var buf: [600]u8 = undefined;
+        const path = std.mem.print(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
+        e.gfx.requestScreenshot(path);
+    }
+
     fn fail(ap: *Autopilot, g: *Game, msg: []const u8) void {
         log.err("AUTOPILOT FAIL: {s}\n", .{msg});
         ap.logLine("FAIL: {s}", .{msg});
-        requestShot("fail");
+        ap.requestShot("fail");
         ap.finish(g, 1);
     }
 
@@ -419,17 +426,6 @@ pub const Autopilot = struct {
         e.app.requestQuit(code);
     }
 };
-
-// ----------------------------------------------------------------------------- screenshots
-
-pub var shots_dir: ?[]const u8 = null;
-
-fn requestShot(name: []const u8) void {
-    const dir = shots_dir orelse return;
-    var buf: [600]u8 = undefined;
-    const path = std.mem.print(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
-    e.gfx.requestScreenshot(path);
-}
 
 // ----------------------------------------------------------------------------- probes
 

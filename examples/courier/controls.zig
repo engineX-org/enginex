@@ -22,10 +22,11 @@ pub const Action = enum {
     ui_cancel,
 };
 
-pub var map: input.ActionMap(Action) = .{};
+// zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
+pub const Map = input.ActionMap(Action);
 
-pub fn setup() void {
-    map = .{};
+pub fn init() Map {
+    var map: Map = .{};
     map.bind(.move_left, &.{ .{ .key = .A }, .{ .key = .LEFT }, .{ .button = .dpad_left }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
     map.bind(.move_right, &.{ .{ .key = .D }, .{ .key = .RIGHT }, .{ .button = .dpad_right }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
     map.bind(.move_up, &.{ .{ .key = .W }, .{ .key = .UP }, .{ .button = .dpad_up }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
@@ -46,4 +47,5 @@ pub fn setup() void {
     map.bind(.ui_right, &.{ .{ .key = .RIGHT }, .{ .button = .dpad_right }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
     map.bind(.ui_accept, &.{ .{ .key = .ENTER }, .{ .key = .KP_ENTER }, .{ .key = .SPACE }, .{ .button = .a } });
     map.bind(.ui_cancel, &.{ .{ .key = .ESCAPE }, .{ .button = .b } });
+    return map;
 }

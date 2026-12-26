@@ -205,6 +205,10 @@ pub fn DrawList(P: type) type {
             s.list.clearRetainingCapacity();
         }
 
+        pub fn deinit(s: *Self) void {
+            s.list.deinit(std.heap.c_allocator);
+        }
+
         pub fn add(s: *Self, key: u64, p: P) void {
             s.list.append(std.heap.c_allocator, .{ .key = key, .p = p }) catch @panic("oom");
         }

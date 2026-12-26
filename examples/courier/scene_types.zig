@@ -36,18 +36,6 @@ pub const types = .{
     comps.ScreenFx,
 };
 
-var storage: scene.Registry = undefined;
-var ready = false;
-
-/// The registry, built on first use (component ids are assigned at run time).
-pub fn registry() *const scene.Registry {
-    if (!ready) {
-        storage = scene.Registry.init(scene.gameComponents(types));
-        ready = true;
-    }
-    return &storage;
-}
-
 pub const scene_path = "scenes/chapter1.scene";
 
 pub const file_names = [_][]const u8{
@@ -119,14 +107,23 @@ const embedded_files = blk: {
 };
 
 const embedded: scene.EmbeddedSource = .{ .files = &embedded_files };
-var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
-var layered: scene.LayeredSource = undefined;
 
-/// Where `scene.load` and `scene.instantiate` read files from.
-pub fn source() scene.Source {
-    if (builtin.mode == .debug) {
-        layered = .{ .first = disk.source(), .second = embedded.source() };
-        return layered.source();
+/// The registry of the component types and where files are read from. Its sources point into it, so it
+/// stays where it is once `source` has been called.
+pub const Scenes = struct {
+    registry: scene.Registry,
+    disk: scene.DiskSource,
+    layered: scene.LayeredSource,
+
+    pub fn init() Scenes {
+        return .{ .registry = scene.Registry.init(scene.gameComponents(types)), .disk = .{ .root = e.fileio.project_dir }, .layered = undefined };
     }
-    return embedded.source();
-}
+
+    pub fn source(s: *Scenes) scene.Source {
+        if (builtin.mode == .debug) {
+            s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
+            return s.layered.source();
+        }
+        return embedded.source();
+    }
+};

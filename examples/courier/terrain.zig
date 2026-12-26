@@ -80,24 +80,24 @@ pub const Style = struct {
 
 /// The styles read so far. They stay in memory for the whole run, which is how the editor keeps an
 /// unsaved edit through a rebuild of the scene.
-var style_store: ?e.scene.Store(Style) = null;
+pub const Styles = struct {
+    store: e.scene.Store(Style),
 
-pub fn styles() *e.scene.Store(Style) {
-    if (style_store == null) style_store = e.scene.Store(Style).init(alloc, e.scene.Source.none);
-    return &style_store.?;
-}
+    pub fn init() Styles {
+        return .{ .store = e.scene.Store(Style).init(alloc, e.scene.Source.none) };
+    }
 
-/// Where style files are read from (the scene's source).
-pub fn useSource(src: e.scene.Source) void {
-    styles().source = src;
-}
+    pub fn deinit(s: *Styles) void {
+        s.store.deinit();
+    }
 
-/// The style at `path`; stops with the message when the file is missing or wrong, like a scene.
-pub fn style(path: []const u8) *const Style {
-    var diag: e.scene.Diag = .{};
-    return styles().get(path, &diag) catch |err|
-        std.debug.panic("cannot load style {s}: {s}\n{s}", .{ path, @errorName(err), diag.message() });
-}
+    /// The style at `path`; stops with the message when the file is missing or wrong, like a scene.
+    pub fn get(s: *Styles, path: []const u8) *const Style {
+        var diag: e.scene.Diag = .{};
+        return s.store.get(path, &diag) catch |err|
+            std.debug.panic("cannot load style {s}: {s}\n{s}", .{ path, @errorName(err), diag.message() });
+    }
+};
 
 const Drip = struct { base: Vec2, length: f32, w: f32 };
 pub const Shape = struct {

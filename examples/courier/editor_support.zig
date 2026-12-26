@@ -14,7 +14,6 @@ const Enemy = @import("enemy.zig").Enemy;
 const Game = @import("game.zig").Game;
 const level = @import("level.zig");
 const scene_load = @import("scene_load.zig");
-const terrain = @import("terrain.zig");
 
 pub fn world(g: *Game) *ecs.World {
     return &g.world;
@@ -27,7 +26,7 @@ pub fn sceneRefs(g: *Game) editor.SceneRefs {
 /// Tears the game down and builds it again from `bytes`, as if the scene file said so. The game
 /// restarts at its title screen; `play` skips that.
 pub fn reload(g: *Game, bytes: []const u8) void {
-    scene_load.setOverride(bytes);
+    g.session.setOverride(bytes);
     g.destroy();
     e.app.time_scale = 1.0;
     g.load();
@@ -43,17 +42,9 @@ pub fn finalize(g: *Game, ent: ecs.Entity) editor.Rebuild {
     return .none;
 }
 
-var data_sets: [1]e.scene.DataSet = undefined;
-var data_ready = false;
-
 /// The data files the Inspector can edit: terrain styles.
 pub fn data(g: *Game) []const e.scene.DataSet {
-    _ = g;
-    if (!data_ready) {
-        data_sets[0] = terrain.styles().dataSet("style", ".style");
-        data_ready = true;
-    }
-    return &data_sets;
+    return &g.session.data_sets;
 }
 
 /// A style changed: the drawn colours and textures follow at once (the shapes read the style), and

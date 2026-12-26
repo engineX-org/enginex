@@ -4,7 +4,6 @@ const std = @import("std");
 const m = e.math;
 const gfx = e.gfx;
 const text = e.text;
-const controls = @import("controls.zig");
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const Color = m.Color;
@@ -299,22 +298,22 @@ pub const Menu = struct {
     /// Menu input, run every tick even while the world is paused.
     pub fn tick(mn: *Menu, g: *Game) void {
         if (mn.mode == .hidden) {
-            if (controls.map.justPressed(.pause) and (g.state == .play or g.state == .dialog)) mn.showPause(g);
+            if (g.controls.justPressed(.pause) and (g.state == .play or g.state == .dialog)) mn.showPause(g);
             return;
         }
-        if (controls.map.justPressedAny(&.{ .ui_down, .move_down })) {
+        if (g.controls.justPressedAny(&.{ .ui_down, .move_down })) {
             mn.sel = (mn.sel + 1) % mn.n;
             g.sfx("blip", 0);
-        } else if (controls.map.justPressedAny(&.{ .ui_up, .move_up })) {
+        } else if (g.controls.justPressedAny(&.{ .ui_up, .move_up })) {
             mn.sel = (mn.sel + mn.n - 1) % mn.n;
             g.sfx("blip", 0);
-        } else if (controls.map.justPressedAnyOrRepeat(&.{ .ui_left, .move_left })) {
+        } else if (g.controls.justPressedAnyOrRepeat(&.{ .ui_left, .move_left })) {
             mn.adjust(g, -1);
-        } else if (controls.map.justPressedAnyOrRepeat(&.{ .ui_right, .move_right })) {
+        } else if (g.controls.justPressedAnyOrRepeat(&.{ .ui_right, .move_right })) {
             mn.adjust(g, 1);
-        } else if (controls.map.justPressedAny(&.{ .ui_accept, .confirm })) {
+        } else if (g.controls.justPressedAny(&.{ .ui_accept, .confirm })) {
             mn.activate(g, mn.items[mn.sel].id);
-        } else if (controls.map.justPressedAny(&.{ .ui_cancel, .pause })) {
+        } else if (g.controls.justPressedAny(&.{ .ui_cancel, .pause })) {
             if (mn.mode == .options) mn.back(g) else if (mn.mode == .pause) mn.hide(g);
         }
     }
