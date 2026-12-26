@@ -45,7 +45,10 @@ export DISPLAY=:7
 export vblank_mode=0
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 weston --backend=headless --renderer=gl --socket=wl-ci --width=1920 --height=1080 >~/results/weston.log 2>&1 &
-sleep 3
+for _ in $(seq 1 30); do
+    [ -S "$XDG_RUNTIME_DIR/wl-ci" ] && break
+    sleep 1
+done
 Xwayland :7 -ac -geometry 1920x1080 >~/results/xwayland.log 2>&1 &
 for _ in $(seq 1 20); do
     [ -S /tmp/.X11-unix/X7 ] && break
