@@ -1293,6 +1293,18 @@ test "scene: loading 10000 entities, with the time printed" {
     log.debug("scene: loaded {d} entities ({d} KiB of text) in {d:.2} ms (ZON parse alone {d:.2} ms), saved in {d:.2} ms ({s})\n", .{ n, bytes.len / 1024, t1 - t0, tp1 - tp0, t3 - t2, @tagName(@import("builtin").mode) });
 }
 
+fn lampScene(n: usize) ![:0]u8 {
+    var text: std.Io.Writer.Allocating = .init(alloc);
+    defer text.deinit();
+    try text.writer.writeAll(".{ .version = 1, .entities = .{\n");
+    for (0..n) |k| {
+        const id = k * 5 + 1;
+        try text.writer.print("    .{{ .id = {d}, .prefab = \"prefabs/lamp_top.scene\", .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, 7 }} }} }}, .children = .{{ .{{ .local = 2, .id = {d} }}, .{{ .local = 3, .id = {d} }}, .{{ .local = 4, .id = {d} }}, .{{ .local = 5, .id = {d}, .components = .{{ .Kitchen = .{{ .count = 9 }} }} }} }} }},\n", .{ id, k, id + 1, id + 2, id + 3, id + 4 });
+    }
+    try text.writer.writeAll("} }\n");
+    return scene.dupeZ(alloc, text.written());
+}
+
 test "scene: loading 2000 instances of a five-entity prefab tree with a two-level variant chain" {
     const reg = registry();
     const files = embedded(&.{
@@ -1308,16 +1320,24 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
         .{ .path = "prefabs/lamp_mid.scene", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp_base.scene\", .components = .{ .Kitchen = .{ .count = 11 } }, .children = .{ .{ .local = 3, .components = .{ .Kitchen = .{ .label = \"mid\" } } } } }" },
         .{ .path = "prefabs/lamp_top.scene", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp_mid.scene\", .children = .{ .{ .local = 4, .remove = .{ .Kitchen } }, .{ .local = 5, .components = .{ .Kitchen = .{ .count = 55 } } } } }" },
     });
-    var text: std.Io.Writer.Allocating = .init(alloc);
-    defer text.deinit();
+    const small = 500;
     const n = 2_000;
-    try text.writer.writeAll(".{ .version = 1, .entities = .{\n");
-    for (0..n) |k| {
-        const id = k * 5 + 1;
-        try text.writer.print("    .{{ .id = {d}, .prefab = \"prefabs/lamp_top.scene\", .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, 7 }} }} }}, .children = .{{ .{{ .local = 2, .id = {d} }}, .{{ .local = 3, .id = {d} }}, .{{ .local = 4, .id = {d} }}, .{{ .local = 5, .id = {d}, .components = .{{ .Kitchen = .{{ .count = 9 }} }} }} }} }},\n", .{ id, k, id + 1, id + 2, id + 3, id + 4 });
+    var counts: [2]usize = undefined;
+    for ([_]usize{ small, n }, &counts) |k, *count| {
+        const sample = try lampScene(k);
+        defer alloc.free(sample);
+        var counting = std.testing.FailingAllocator.init(alloc, .{});
+        var sw = try newWorld();
+        defer sw.deinit();
+        var sp = scene.Prefabs.init(counting.allocator(), &reg, files.source());
+        defer sp.deinit();
+        var sl = try loadOk(&sw, &sp, sample);
+        defer sl.deinit();
+        count.* = counting.allocations;
     }
-    try text.writer.writeAll("} }\n");
-    const bytes = try scene.dupeZ(alloc, text.written());
+    log.debug("scene: {d} allocations for {d} instances, {d} for {d}\n", .{ counts[0], small, counts[1], n });
+    try std.testing.expect(counts[1] - counts[0] < small);
+    const bytes = try lampScene(n);
     defer alloc.free(bytes);
 
     var w = try newWorld();
@@ -1345,7 +1365,6 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
     // The saved file loads to the same entities and saves to the same bytes.
     try expectRoundTrip(files.source(), out.written());
     log.debug("scene: loaded {d} instances of a 5-entity tree ({d} entities, {d} KiB, 3-file variant chain) in {d:.2} ms, saved in {d:.2} ms ({s})\n", .{ n, n * 5, bytes.len / 1024, t1 - t0, t3 - t2, @tagName(@import("builtin").mode) });
-    try std.testing.expect(t1 - t0 < 4000);
 }
 
 // ---------------------------------------------------------------------------- .remove, .removed_children
