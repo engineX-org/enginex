@@ -26,7 +26,7 @@ fn ms(from: u64) f64 {
 
 fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64, stamp: *u64) !nav3d.BakeResult {
     var registry = game.initRegistry();
-    const sim = try game.Sim.create(gpa, .{ .registry = &registry, .workers = 0, .wolf_nav = false });
+    const sim = try game.Sim.create(gpa, .{ .registry = &registry, .workers = 0, .draw = null, .wolf_nav = false });
     defer sim.destroy(gpa);
     sim.world.update(0);
     stamp.* = nav3d.sourceHash(&sim.world).?;
@@ -102,7 +102,7 @@ fn horizontal(a: Vec3, b: Vec3) f32 {
 
 fn chase(o: struct { gpa: std.mem.Allocator, workers: ?u32, wolf_nav: bool = true, ticks: u32 }) !Chase {
     var registry = game.initRegistry();
-    const sim = try game.Sim.create(o.gpa, .{ .registry = &registry, .workers = o.workers, .scene_text = room_scene, .wolf_nav = o.wolf_nav });
+    const sim = try game.Sim.create(o.gpa, .{ .registry = &registry, .workers = o.workers, .draw = null, .scene_text = room_scene, .wolf_nav = o.wolf_nav });
     defer sim.destroy(o.gpa);
     sim.world.update(0);
     const baked = try nav3d.bakeWorld(&sim.world, game.Layer, o.gpa, null);
@@ -148,7 +148,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
 
     {
         var registry = game.initRegistry();
-        const sim = game.Sim.create(gpa, .{ .registry = &registry, .workers = 0 }) catch |err| {
+        const sim = game.Sim.create(gpa, .{ .registry = &registry, .workers = 0, .draw = null }) catch |err| {
             log.err("hero3d: nav check FAIL: no sim: {s}\n", .{@errorName(err)});
             return 1;
         };

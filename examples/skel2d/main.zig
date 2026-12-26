@@ -37,7 +37,7 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .flags = o.flags, .in_editor = o.ctx.mode == .editor, .frame = 0, .map = .{}, .scenes = Scenes.init(), .gpa = o.gpa };
+        g.* = .{ .flags = o.flags, .in_editor = o.ctx.mode == .editor, .frame = 0, .map = .{}, .scenes = Scenes.init(.{ .draw = &o.ctx.run.draw }), .gpa = o.gpa };
         if (g.in_editor) {
             const bytes = o.ctx.source.read(o.gpa, Scenes.scene_path) orelse {
                 e.log.err("skel2d: cannot read {s}\n", .{Scenes.scene_path});

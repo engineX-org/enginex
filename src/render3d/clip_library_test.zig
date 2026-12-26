@@ -42,7 +42,7 @@ const Env = struct {
 };
 
 fn newWorld(w: *ecs.World) !void {
-    w.* = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
+    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
     tr.install3D(w);
     camera3d.install(w);
     render.install(w);

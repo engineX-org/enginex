@@ -149,7 +149,7 @@ pub const Check = struct {
         if (self.path_frame) |found| {
             if (frame - found == path_settle_frames) self.shot(s, "editor_nav2d_scene_play.png");
             if (frame - found == path_settle_frames + 5) s.doc().stop();
-            if (frame - found == path_settle_frames + 15) e.app.requestQuit(self.evaluate());
+            if (frame - found == path_settle_frames + 15) s.quit(self.evaluate());
             return;
         }
         const a = self.agent(s);
@@ -160,7 +160,7 @@ pub const Check = struct {
             self.fail("the agent follows no path {d} frames after Play", .{path_wait_frames});
             self.shot(s, "editor_nav2d_scene_play.png");
             s.doc().stop();
-            e.app.requestQuit(1);
+            s.quit(1);
         }
     }
 

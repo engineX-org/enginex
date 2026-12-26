@@ -78,7 +78,7 @@ pub const Context = struct {
         const c = try gpa.create(Context);
         errdefer gpa.destroy(c);
         c.gpa = gpa;
-        c.world = try ecs.World.init(gpa, .{ .threads = 0 });
+        c.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = null });
         errdefer c.world.deinit();
         const refs = host.scene(host.ctx);
         c.prefabs = scene.Prefabs.init(gpa, refs.prefabs.reg, refs.prefabs.source);

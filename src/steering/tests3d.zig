@@ -44,7 +44,7 @@ const InstallOrder = enum { nav_first, steering_first };
 fn runDoorInstalled(workers: u32, door: f32, ticks: u32, order: InstallOrder) !Result {
     const baked = try bakeDoor(door);
     defer alloc.free(baked.blob);
-    var w = try ecs.World.init(alloc, .{ .threads = workers });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = workers, .draw = null });
     defer w.deinit();
     switch (order) {
         .nav_first => {
@@ -124,7 +124,7 @@ test "steering: installing steering before nav3d gives the door crossing the sam
 }
 
 test "steering: a 3D agent with a body gets x and z from steering and keeps its y velocity" {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     steering.install(&w, .{});
     const e = w.spawn(.{
@@ -141,7 +141,7 @@ test "steering: a 3D agent with a body gets x and z from steering and keeps its 
 }
 
 test "steering: 3D agents on different floors do not avoid each other" {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     steering.install(&w, .{});
     const a = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-10, 0, 0) }, steering.SteerAgent{}, steering.SteerGoal{ .kind = .seek, .point = .{ .x = 10, .y = 0 } } });

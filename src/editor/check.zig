@@ -1,7 +1,6 @@
 const anim = @import("../anim/anim.zig");
 const anim_debug = @import("anim_debug.zig");
 const AnimEditor = @import("AnimEditor.zig");
-const app = @import("../app.zig");
 const debug = @import("../debug.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
@@ -45,7 +44,7 @@ const marker_at = [2]f32{ 0.8, 0.7 };
 const marker_half: f32 = 4;
 const marker_tolerance: f32 = 1.5;
 
-const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture };
+const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture, done };
 
 var phase: Phase = .ready;
 var frames: u32 = 0;
@@ -69,7 +68,6 @@ fn fail(comptime what: []const u8, args: anytype) void {
     _ = log.endExpectedErr();
     log.err("editor check: FAILED {s} in state {s}: " ++ what ++ "\n", .{ fileio.appName(), @tagName(phase) } ++ args);
     if (original) |o| _ = fileio.writeFile(scenePath(), o);
-    app.requestQuit(1);
 }
 
 var shot_dir_buf: [1024]u8 = undefined;
@@ -92,7 +90,7 @@ const Parsed = struct { entities: usize, has_name: bool };
 fn parse(e: *Editor, bytes: []const u8, sid: u32, name: []const u8) ?Parsed {
     const z = scene.dupeZ(e.gpa, bytes) catch return null;
     defer e.gpa.free(z);
-    var w = ecs.World.init(e.gpa, .{ .threads = 0 }) catch return null;
+    var w = ecs.World.init(.{ .gpa = e.gpa, .threads = 0, .draw = null }) catch return null;
     defer w.deinit();
     var diag: scene.Diag = .{};
     var r = scene.loadBytes(&w, e.doc.refs().prefabs, "editor-check", z, .{ .diag = &diag }) catch |err| {
@@ -109,7 +107,12 @@ fn parse(e: *Editor, bytes: []const u8, sid: u32, name: []const u8) ?Parsed {
 }
 
 pub fn step(e: *Editor) void {
-    if (failed) return;
+    if (failed or phase == .done) return;
+    defer {
+        if (e.app_run) |r| {
+            if (failed) r.requestQuit(1) else if (phase == .done) r.requestQuit(0);
+        }
+    }
     frames += 1;
     if (frames > give_up_frames) return fail("still waiting after {d} frames", .{give_up_frames});
     switch (phase) {
@@ -163,6 +166,7 @@ pub fn step(e: *Editor) void {
         .skel_off_picture => skelOffPicture(e),
         .skel_on => skelOn(e),
         .skel_on_picture => skelOnPicture(e),
+        .done => return,
     }
 }
 
@@ -388,7 +392,7 @@ fn reloaded(e: *Editor) void {
 
 fn finish() void {
     log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
-    app.requestQuit(0);
+    phase = .done;
 }
 
 const swapped_asset = "anim/idle_only.animgraph";

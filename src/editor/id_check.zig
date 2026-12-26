@@ -65,7 +65,7 @@ fn neverExists(path: []const u8) bool {
 pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     var stub: Stub = undefined;
     stub.source = .{ .files = &.{} };
-    stub.world = try ecs.World.init(gpa, .{ .threads = 0 });
+    stub.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = null });
     defer stub.world.deinit();
     stub.prefabs = scene.Prefabs.init(gpa, reg, stub.source.source());
     defer stub.prefabs.deinit();

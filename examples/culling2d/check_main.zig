@@ -37,7 +37,7 @@ const Game = struct {
         }
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        g.* = .{ .check = o.flags.check, .frame = 0, .scenes = try Scenes.create(.{ .gpa = o.gpa, .bench_sprites = o.flags.sprites, .bench_lights = o.flags.lights }), .state = .{}, .gpa = o.gpa };
+        g.* = .{ .check = o.flags.check, .frame = 0, .scenes = try Scenes.create(.{ .gpa = o.gpa, .draw = &o.ctx.run.draw, .bench_sprites = o.flags.sprites, .bench_lights = o.flags.lights }), .state = .{}, .gpa = o.gpa };
         if (o.flags.no_cull) gfx.culling = false;
         return g;
     }

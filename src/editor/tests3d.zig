@@ -191,7 +191,7 @@ const Game3 = struct {
     fn load(g: *Game3, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
         errdefer alloc.destroy(w);
-        w.* = try ecs.World.init(alloc, .{ .threads = 0 });
+        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
         g.world = w;
         tr.install3D(g.world);
         render3d_render.install(g.world);
@@ -925,7 +925,7 @@ test "editor: a 2D scene keeps the 2D Scene view" {
         }
     } = undefined;
     stub.source = .{ .files = &.{} };
-    stub.world = try ecs.World.init(alloc, .{ .threads = 0 });
+    stub.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer stub.world.deinit();
     stub.prefabs = scene.Prefabs.init(alloc, &reg2, stub.source.source());
     defer stub.prefabs.deinit();

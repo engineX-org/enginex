@@ -510,7 +510,7 @@ fn resolve(b: *CameraBrain3D, cand: ?Cand, dt: f32, snapping: bool) void {
 const testing = std.testing;
 
 fn testWorld() !ecs.World {
-    var w = try ecs.World.init(testing.allocator, .{ .threads = 1 });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 1, .draw = null });
     tr.install3D(&w);
     install(&w);
     return w;

@@ -24,7 +24,7 @@ fn byName(w: *ecs.World, name: []const u8) ?ecs.Entity {
 }
 
 fn newWorld() !ecs.World {
-    return ecs.World.init(alloc, .{ .threads = 0 });
+    return ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
 }
 
 fn count(w: *ecs.World, T: type) usize {

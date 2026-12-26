@@ -924,7 +924,7 @@ test "mesh2d: a Mesh2D loads from a scene file, saves back the same text and dra
         \\}
         \\
     ;
-    var w = try ecs.World.init(testing.allocator, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .draw = null });
     defer w.deinit();
     const reg = scene.Registry.init(.{ transform.Transform2D, Mesh2D });
     var prefabs = scene.Prefabs.init(testing.allocator, &reg, scene.Source.none);

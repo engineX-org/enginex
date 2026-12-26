@@ -811,7 +811,7 @@ pub const Run = struct {
 };
 
 test "lights2d: gather turns components into lights, occluder edges and a canvas tint" {
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
     defer w.deinit();
     defer {
         gfx.lights.clearAndFree(alloc);
@@ -843,7 +843,7 @@ test "lights2d: gather turns components into lights, occluder edges and a canvas
 }
 
 test "lights2d: a world drawn for the context preview is shifted, dimmed and seen only by the Scene view" {
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
     defer w.deinit();
     defer {
         gfx.lights.clearAndFree(alloc);

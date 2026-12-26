@@ -80,7 +80,8 @@ pub const Editor = state.Editor;
 /// read it. It has two pixels per point with `config.high_dpi` and one without, whatever the display.
 /// A session with no script says so and opens a window.
 pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
-    loop.editor_hooks = .{
+    e.app_run = g.run;
+    const hooks: loop.EditorHooks = .{
         .ctx = e,
         .init = hookInit,
         .shutdown = hookShutdown,
@@ -98,7 +99,7 @@ pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
     const k: i32 = if (cfg.high_dpi) offscreen_pixels_per_point else 1;
     cfg.shot_size = if (cfg.offscreen) .{ .w = cfg.width * k, .h = cfg.height * k } else null;
     cfg.loading_frame = false;
-    return (g).run(cfg);
+    return g.start(.{ .cfg = cfg, .editor = hooks });
 }
 
 const offscreen_pixels_per_point = 2;
@@ -315,7 +316,7 @@ fn runScript3(e: *Editor) void {
             e.show_outlines = false;
         },
         295 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_overlays_off.png", .{sc.dir}) catch return),
-        320 => app.requestQuit(0),
+        320 => if (e.app_run) |r| r.requestQuit(0),
         else => {},
     }
 }
@@ -343,7 +344,7 @@ fn runContextScript3(e: *Editor, dir: []const u8, file: []const u8) void {
         165 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_on.png", .{dir}) catch return),
         170 => e.doc.setContextOn(.{ .on = false }),
         205 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_off.png", .{dir}) catch return),
-        230 => app.requestQuit(0),
+        230 => if (e.app_run) |r| r.requestQuit(0),
         else => {},
     }
 }

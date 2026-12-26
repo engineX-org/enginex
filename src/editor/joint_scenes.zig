@@ -321,7 +321,7 @@ const Setup = struct {
         } else {
             const world = gpa.create(ecs.World) catch return error.OutOfMemory;
             defer gpa.destroy(world);
-            world.* = ecs.World.init(gpa, .{ .threads = 0 }) catch return error.OutOfMemory;
+            world.* = ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = null }) catch return error.OutOfMemory;
             defer world.deinit();
             var loaded = scene.loadBytes(world, &prefabs, path, bytes, .{ .diag = &diag, .stale_ok = true }) catch |err| return s.failed(path, err, &diag);
             defer loaded.deinit();

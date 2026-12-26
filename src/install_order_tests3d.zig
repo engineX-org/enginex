@@ -91,7 +91,7 @@ fn runInstalled(order: [5]Module, game_first: bool, times: usize) !u64 {
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     defer render3d.assets.unloadAll();
     w.insertResource(ViewLog{});
@@ -142,7 +142,7 @@ test "camera3d: installDefaults in a 3D build gives a world that propagates tran
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     defer render3d.assets.unloadAll();
     @import("enginex.zig").installDefaults(&w);

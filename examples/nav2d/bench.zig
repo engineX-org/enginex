@@ -56,7 +56,7 @@ const ParJob = struct {
 };
 
 fn parallelHash(gpa: std.mem.Allocator, mesh: *const nav2d.Mesh, pairs: []const Pair, workers: u32) !u64 {
-    var w = try ecs.World.init(gpa, .{ .threads = workers });
+    var w = try ecs.World.init(.{ .gpa = gpa, .threads = workers, .draw = null });
     defer w.deinit();
     const n = w.workerCount() + 1;
     const qs = try gpa.alloc(nav2d.Query, n);

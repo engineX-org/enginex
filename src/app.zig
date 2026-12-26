@@ -1,9 +1,8 @@
-//! `time_scale` scales the tick delta but not the tick rate.
-//!
 //! Headless mode runs the same ticks with no window, audio or GPU, as fast as possible.
 //! Offscreen mode runs lockstep frames on the GPU with no window and no display server.
 const sokol = @import("sokol");
 const sapp = sokol.app;
+const ecs = @import("ecs/ecs.zig");
 const gfx = @import("gfx.zig");
 const m = @import("math.zig");
 const runner = @import("runner.zig");
@@ -71,16 +70,22 @@ pub const Config = struct {
     render_graph: gfx.GraphSource,
 };
 
-pub var time_scale: f32 = 1.0;
-pub var quit_requested = false;
-pub var exit_code: u8 = 0;
-pub var frame_count: u64 = 0;
+/// What the app loop and the game share during one run. The runner owns it and a game reaches it as `ctx.run`.
+pub const Run = struct {
+    /// Scales the tick delta but not the tick rate.
+    time_scale: f32 = 1.0,
+    quit_requested: bool = false,
+    exit_code: u8 = 0,
+    frame_count: u64 = 0,
+    draw: ecs.RenderList,
 
-pub fn requestQuit(code: u8) void {
-    exit_code = code;
-    quit_requested = true;
-    if (!gfx.headless and !gfx.offscreen) sapp.requestQuit();
-}
+    /// Ends the run after this tick or frame with `code` as the exit code of the process.
+    pub fn requestQuit(run: *Run, code: u8) void {
+        run.exit_code = code;
+        run.quit_requested = true;
+        if (!gfx.headless and !gfx.offscreen) sapp.requestQuit();
+    }
+};
 
 pub fn setFullscreen(on: bool) void {
     if (gfx.headless or gfx.offscreen or on == sapp.isFullscreen()) return;

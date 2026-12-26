@@ -90,6 +90,6 @@ pub const Check = struct {
         if (c.expect_state) |want_state| if (want_state != state) log.err("nav2d: FAIL the state is 0x{x:0>16}, the run expects 0x{x:0>16}\n", .{ state, want_state });
         const ok = arrived == total and clear and (c.expect_state == null or c.expect_state.? == state);
         log.result(ok, "nav2d: door={s} ticks={d} arrived={d}/{d} path_clearance={d:.2} (radius {d:.0}) rebakes={d} state=0x{x:0>16} {s}\n", .{ @tagName(g.door_mode), g.ticks, arrived, total, c.min_clearance, g.radius, nav2d.rebakeCount(world), state, if (ok) "ok" else "FAILED" });
-        e.app.requestQuit(if (ok) 0 else 1);
+        g.run.requestQuit(if (ok) 0 else 1);
     }
 };

@@ -70,11 +70,11 @@ mover_light: ecs.Entity,
 mover_wall: ecs.Entity,
 bench: Opts,
 
-pub fn create(o: struct { gpa: std.mem.Allocator }) !*Scenes {
+pub fn create(o: struct { gpa: std.mem.Allocator, draw: *ecs.RenderList }) !*Scenes {
     const sc = try o.gpa.create(Scenes);
     errdefer o.gpa.destroy(sc);
     sc.gpa = o.gpa;
-    sc.world = try ecs.World.init(e.fileio.alloc, .{ .threads = 0 });
+    sc.world = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = 0, .draw = o.draw });
     sc.n_ents = 0;
     sc.current = .falloff;
     sc.bench = .{};

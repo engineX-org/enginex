@@ -185,7 +185,7 @@ const L = p3.Layers(Layer);
 const Collider = L.Collider3D;
 
 fn physicsWorld() !ecs.World {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     p3.install(&w, .{ .layers = L.Matrix.none() });
     return w;
 }
@@ -396,7 +396,7 @@ fn runAgents(threads: u32, ticks: u32, out: []Sample) !void {
     const baked = try nav3d.bake(alloc, &g, settings);
     defer alloc.free(baked.blob);
 
-    var w = try ecs.World.init(alloc, .{ .threads = threads });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
     defer w.deinit();
     nav3d.install(&w);
     try nav3d.setBlob(&w, baked.blob);
@@ -441,7 +441,7 @@ test "nav: an agent follows a target entity that moves, and stops when asked" {
     try room(.{ .g = &g, .pillar = true });
     const baked = try nav3d.bake(alloc, &g, settings);
     defer alloc.free(baked.blob);
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     nav3d.install(&w);
     try nav3d.setBlob(&w, baked.blob);

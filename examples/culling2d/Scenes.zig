@@ -42,7 +42,7 @@ fn enc(v: f32) u8 {
     return @intFromFloat(std.math.clamp(v * 0.5 + 0.5, 0, 1) * 255);
 }
 
-pub fn create(o: struct { gpa: std.mem.Allocator, bench_sprites: u32 = 20000, bench_lights: u32 = 8 }) !*Scenes {
+pub fn create(o: struct { gpa: std.mem.Allocator, draw: *ecs.RenderList, bench_sprites: u32 = 20000, bench_lights: u32 = 8 }) !*Scenes {
     const sc = try o.gpa.create(Scenes);
     errdefer o.gpa.destroy(sc);
     sc.gpa = o.gpa;
@@ -51,7 +51,7 @@ pub fn create(o: struct { gpa: std.mem.Allocator, bench_sprites: u32 = 20000, be
     sc.bench_lights = o.bench_lights;
     sc.emitters = .empty;
     sc.emitters_for = .bench;
-    sc.world = try ecs.World.init(alloc, .{ .threads = 0 });
+    sc.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = o.draw });
     p2d.install(&sc.world);
     const blob = try alloc.alloc(u8, tw * th * 4);
     const dome = try alloc.alloc(u8, tw * th * 4);

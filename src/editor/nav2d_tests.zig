@@ -78,7 +78,7 @@ const Game = struct {
     loaded: scene.LoadResult,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(alloc, .{ .threads = 0 });
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
         nav2d.install(&g.world, .{});
         nav2d.bakeFrom(&g.world, Layer);
         const z = try scene.dupeZ(alloc, text);

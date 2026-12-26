@@ -31,7 +31,7 @@ const Fx = struct {
         f.was_headless = gfx.headless;
         gfx.headless = true;
         errdefer gfx.headless = f.was_headless;
-        f.world = try ecs.World.init(alloc, .{ .threads = 0 });
+        f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
         errdefer f.world.deinit();
         f.reg = registry();
         f.prefabs = scene.Prefabs.init(alloc, &f.reg, scene.Source.none);
@@ -65,7 +65,7 @@ const Fx = struct {
         f.world.update(dt);
         const cv = gfx.layer("world");
         cv.reset();
-        ecs.runRenderHooks(1);
+        f.world.runRenderHooks(1);
         return cv.verts.items;
     }
 };
@@ -261,7 +261,7 @@ test "sprite2d: two outputs each show a parallax layer at the offset of their ow
     f.world.update(dt);
     gfx.layerFor("world", 0).reset();
     gfx.layerFor("world", 1).reset();
-    ecs.runRenderHooks(1);
+    f.world.runRenderHooks(1);
     try std.testing.expectEqual(@as(u8, 2), gfx.outputCount());
     const left = gfx.layerFor("world", 0).verts.items;
     const right = gfx.layerFor("world", 1).verts.items;

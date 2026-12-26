@@ -26,7 +26,7 @@ const EditorScript = struct {
             40 => s.report("play", s.doc().play()),
             80 => s.screenshot(std.mem.print(&buf, "{s}/editor_steering_selected_start.png", .{self.dir}) catch return),
             385 => s.screenshot(std.mem.print(&buf, "{s}/editor_steering_selected_crossing.png", .{self.dir}) catch return),
-            395 => e.app.requestQuit(0),
+            395 => s.quit(0),
             else => {},
         }
     }

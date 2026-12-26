@@ -47,7 +47,7 @@ test "autopilot: the same seed and every worker count give one trace" {
 }
 
 fn newSim(o: struct { registry: *e.scene.Registry, scene_text: ?[:0]const u8 = null, editor: bool = false }) !*game.Sim {
-    const sim = try game.Sim.create(e.fileio.alloc, .{ .registry = o.registry, .workers = null, .scene_text = o.scene_text, .editor = o.editor });
+    const sim = try game.Sim.create(e.fileio.alloc, .{ .registry = o.registry, .workers = null, .draw = null, .scene_text = o.scene_text, .editor = o.editor });
     sim.world.update(0);
     c3.snap(&sim.world);
     return sim;
@@ -145,7 +145,7 @@ test "scene: the saved world loads again with its shapes and bodies" {
     try e.scene.save(&sim.world, &sim.prefabs, &out.writer, .{ .diag = &diag });
     const saved = try e.scene.dupeZ(alloc, out.written());
     defer alloc.free(saved);
-    const again = try game.Sim.create(alloc, .{ .registry = &registry, .workers = null, .scene_text = saved });
+    const again = try game.Sim.create(alloc, .{ .registry = &registry, .workers = null, .draw = null, .scene_text = saved });
     defer again.destroy(alloc);
     for (0..3) |_| again.tick(1.0 / 60.0);
     try std.testing.expectEqual(@as(u32, 0), p3.unbuiltShapes(&again.world));

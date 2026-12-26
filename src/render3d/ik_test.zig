@@ -59,7 +59,7 @@ fn walkSystem(w: *ecs.World) void {
 }
 
 fn newWorld(o: struct { w: *ecs.World, workers: u32, physics: bool }) !void {
-    o.w.* = try ecs.World.init(std.testing.allocator, .{ .threads = o.workers });
+    o.w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = o.workers, .draw = null });
     if (o.physics) p3.install(o.w, .{ .layers = L.Matrix.none() });
     tr.install3D(o.w);
     camera3d.install(o.w);

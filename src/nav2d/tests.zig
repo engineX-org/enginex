@@ -59,7 +59,7 @@ fn obstaclesOf(w: *ecs.World, out: *std.ArrayList(nav2d.Obstacle)) !void {
 }
 
 test "nav2d: an agent walks through the door around a pillar and keeps its radius from the walls" {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     buildRoom(&w, 40);
     setup(&w);
@@ -88,7 +88,7 @@ test "nav2d: an agent walks through the door around a pillar and keeps its radiu
 
 test "nav2d: a gap narrower than the agent blocks it and a gap just wide enough does not" {
     for ([_]struct { gap: f32, passes: bool }{ .{ .gap = 17, .passes = false }, .{ .gap = 19, .passes = true } }) |c| {
-        var w = try ecs.World.init(alloc, .{ .threads = 0 });
+        var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
         defer w.deinit();
         buildRoom(&w, c.gap);
         setup(&w);
@@ -102,7 +102,7 @@ test "nav2d: a gap narrower than the agent blocks it and a gap just wide enough 
 }
 
 test "nav2d: a door that closes and opens again bakes the mesh again and changes the way" {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     buildRoom(&w, 40);
     setup(&w);
@@ -131,7 +131,7 @@ test "nav2d: a door that closes and opens again bakes the mesh again and changes
 }
 
 fn walkHash(workers: u32) !u64 {
-    var w = try ecs.World.init(alloc, .{ .threads = workers });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = workers, .draw = null });
     defer w.deinit();
     buildRoom(&w, 30);
     setup(&w);
@@ -163,7 +163,7 @@ test "nav2d: paths and agent positions are the same for 0, 1 and 4 workers and o
 }
 
 test "nav2d: a saved mesh loads back with the same paths, and damaged bytes are refused" {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     buildRoom(&w, 40);
     setup(&w);
@@ -194,7 +194,7 @@ test "nav2d: a saved mesh loads back with the same paths, and damaged bytes are 
 }
 
 test "nav2d: nearestPoint pulls a point out of a wall and a raycast stops at the wall" {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     buildRoom(&w, 40);
     setup(&w);
@@ -207,7 +207,7 @@ test "nav2d: nearestPoint pulls a point out of a wall and a raycast stops at the
 }
 
 test "nav2d: steering takes the desired velocity of the agent and every agent reaches the target through the door" {
-    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer w.deinit();
     buildRoom(&w, 40);
     setup(&w);
