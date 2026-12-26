@@ -20,7 +20,8 @@ const Allocator = std.mem.Allocator;
 const Vec2 = m.Vec2;
 
 pub const Options = struct {
-    host: host_mod.Host,
+    /// The host the editor edits through. Null until `editor.bind` sets it for a game that is its own host.
+    host: ?host_mod.Host = null,
     /// The scene file, relative to the game's source ("scenes/chapter1.scene").
     scene_path: []const u8,
     /// The folder the scene and prefab files are in: the project folder the build recorded.
@@ -35,9 +36,28 @@ pub const Options = struct {
     assetExists: ?*const fn (path: []const u8) bool = null,
     /// A scripted session (`--editor-shots=<dir>` in the examples): the editor calls the hook once per frame
     /// with a `Session` (see `session.zig`), so a game takes the pictures of its own scenes.
-    script: ?session_mod.Hook = null,
+    script: Script = .none,
     /// The same for a 3D scene (`--editor-shots=<dir>` of a 3D game).
     script3: ?Script3 = null,
+
+    /// Panics when no host is bound yet.
+    pub fn boundHost(o: Options) host_mod.Host {
+        return o.host orelse @panic("editor: the game is its own host, but no host was bound before the editor needed it");
+    }
+};
+
+pub const Script = union(enum) {
+    none,
+    hook: session_mod.Hook,
+    /// The session is scripted and the hook is the game's `editorScript`, taken once the game exists.
+    from_game,
+
+    pub fn active(s: Script) ?session_mod.Hook {
+        return switch (s) {
+            .hook => |h| h,
+            .none, .from_game => null,
+        };
+    }
 };
 
 /// A scripted session on a 3D scene: shots of the Scene view without overlays, with a selection and

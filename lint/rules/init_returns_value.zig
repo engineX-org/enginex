@@ -22,8 +22,7 @@ fn collect(arena: std.mem.Allocator, tree: Ast, node: Ast.Node.Index, out: *std.
         const is_init = isInitName(tree.tokenSlice(name)) and tree.tokenTag(name) == .identifier;
         if (!is_init and !kit.isIdentifier(tree, name, "create")) continue;
         const fills_self = proto.ast.params.len > 0 and
-            kit.pointsToContainer(tree, proto.ast.params[0], container) and
-            !takesRunnerContext(tree, proto.ast.params[1..]);
+            kit.pointsToContainer(tree, proto.ast.params[0], container);
         const returns_pointer = if (proto.ast.return_type.unwrap()) |ret| kit.returnsOwnPointer(tree, ret, container) else false;
         if (fills_self or (is_init and returns_pointer)) try out.append(arena, kit.Span.ofToken(name));
     }
@@ -32,15 +31,6 @@ fn collect(arena: std.mem.Allocator, tree: Ast, node: Ast.Node.Index, out: *std.
 fn isInitName(name: []const u8) bool {
     if (!std.mem.startsWith(u8, name, "init")) return false;
     return name.len == 4 or std.ascii.isUpper(name[4]);
-}
-
-fn takesRunnerContext(tree: Ast, rest: []const Ast.Node.Index) bool {
-    for (rest) |type_node| {
-        const ptr = tree.fullPtrType(type_node) orelse continue;
-        const last = kit.lastName(tree, ptr.ast.child_type) orelse continue;
-        if (std.mem.eql(u8, last, "Ctx")) return true;
-    }
-    return false;
 }
 
 test "init and create never fill a pointer to their own struct" {
@@ -67,8 +57,7 @@ test "init and create never fill a pointer to their own struct" {
         .{ .source = "const T = struct {\n    pub fn init(o: struct { a: u32 }) *Other { _ = o; return undefined; }\n};" },
         .{ .source = "const T = struct {\n    pub fn create(o: struct { gpa: Allocator }) !*T { _ = o; return undefined; }\n};" },
         .{ .source = "const T = struct {\n    pub fn deinit(t: *T) void { _ = t; }\n    pub fn reset(t: *T) void { _ = t; }\n};" },
-        .{ .source = "const G = struct {\n    pub fn init(g: *G, ctx: *e.app.Ctx, flags: Flags) !void { _ = g; _ = ctx; _ = flags; }\n};" },
-        .{ .source = "const G = struct {\n    pub fn init(g: *G, ctx: *Ctx) !void { _ = g; _ = ctx; }\n};" },
+        .{ .source = "const G = struct {\n    pub fn init(g: *G, ctx: *Ctx) !void { _ = g; _ = ctx; }\n};", .hits = &.{"init"} },
         .{ .source = "const A = struct {\n    pub fn init(a: *B) void { _ = a; }\n};\nconst B = struct {};" },
         .{ .source = "// pub fn init(t: *T) void\nconst s = \"fn init(t: *T) void\";\nconst T = struct {};\n" },
     });

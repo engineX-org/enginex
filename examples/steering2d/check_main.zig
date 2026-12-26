@@ -41,10 +41,11 @@ const Check = struct {
         range: f32 = 100,
     };
 
-    inner: game.Game,
+    inner: *game.Game,
     checking: bool,
     state: check.Check,
     editor_script: EditorScript,
+    gpa: std.mem.Allocator,
 
     pub fn tool(ctx: *e.app.Ctx, flags: Flags) ?u8 {
         const n = flags.bench_agents orelse return null;
@@ -60,42 +61,51 @@ const Check = struct {
         cfg.lockstep = cfg.lockstep or flags.check;
     }
 
-    pub fn init(g: *Check, ctx: *e.app.Ctx, flags: Flags) !void {
-        g.checking = flags.check;
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Check {
+        const g = try o.gpa.create(Check);
+        errdefer o.gpa.destroy(g);
+        g.gpa = o.gpa;
+        g.checking = o.flags.check;
         g.state = .{};
-        g.editor_script = .{ .dir = flags.editor_shots orelse "" };
-        g.state.expect(flags.expect_state);
-        try game.Game.init(&g.inner, ctx, .{});
+        g.editor_script = .{ .dir = o.flags.editor_shots orelse "" };
+        g.state.expect(o.flags.expect_state);
+        g.inner = try game.Game.create(.{ .gpa = o.gpa, .ctx = o.ctx, .flags = .{} });
+        return g;
     }
 
-    pub fn deinit(g: *Check) void {
-        game.Game.deinit(&g.inner);
+    pub fn destroy(g: *Check) void {
+        game.Game.destroy(g.inner);
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Check, _: *e.app.Ctx, dt: f32) void {
         g.inner.step(dt);
-        if (g.checking) g.state.tick(&g.inner);
+        if (g.checking) g.state.tick(g.inner);
     }
 
     pub fn render(g: *Check, ctx: *e.app.Ctx, alpha: f32) void {
-        game.Game.render(&g.inner, ctx, alpha);
+        game.Game.render(g.inner, ctx, alpha);
     }
 
-    pub fn configureEditor(g: *Check, o: *e.editor.Options, flags: Flags) void {
-        game.Game.configureEditor(&g.inner, o, .{});
-        if (flags.editor_shots != null) o.script = g.editor_script.hook();
+    pub fn configureEditor(o: *e.editor.Options, flags: Flags) void {
+        game.Game.configureEditor(o, .{});
+        if (flags.editor_shots != null) o.script = .from_game;
+    }
+
+    pub fn editorScript(g: *Check) ?e.editor.ScriptHook {
+        return g.editor_script.hook();
     }
 
     pub fn editorWorld(g: *Check) *e.ecs.World {
-        return game.Game.editorWorld(&g.inner);
+        return game.Game.editorWorld(g.inner);
     }
 
     pub fn editorScene(g: *Check) e.editor.SceneRefs {
-        return game.Game.editorScene(&g.inner);
+        return game.Game.editorScene(g.inner);
     }
 
     pub fn editorReload(g: *Check, bytes: []const u8) void {
-        game.Game.editorReload(&g.inner, bytes);
+        game.Game.editorReload(g.inner, bytes);
     }
 };
 

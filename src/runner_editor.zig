@@ -7,11 +7,15 @@ const host_mod = @import("editor/host.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
 
+fn selfHosted(G: type) bool {
+    return @hasDecl(G, "editorHost") or @hasDecl(G, "editorWorld");
+}
+
 /// A tier 1 game's host reads the runner's world and scene and forwards the optional `editor*` methods;
-/// a tier 2 game is its own host and sets `scene_path` in `configureEditor`.
+/// a tier 2 game is its own host (see `bind`) and sets `scene_path` in `configureEditor`.
 pub fn options(R: type, G: type, r: *R) editor.Options {
     const o: editor.Options = .{
-        .host = if (comptime @hasDecl(G, "editorWorld")) host_mod.Host.from(G, &r.game) else host(R, G, r),
+        .host = if (comptime selfHosted(G)) null else host(R, G, r),
         .scene_path = if (r.opts.scene != null) r.sceneFile() else "",
         .new_entity_components = r.opts.editor.new_entity_components,
         .grid = r.opts.editor.grid,
@@ -19,6 +23,15 @@ pub fn options(R: type, G: type, r: *R) editor.Options {
         .assetExists = fileio.assetExists,
     };
     return o;
+}
+
+/// Gives the editor what only the game can say once `create` made it: the host of a game that is its
+/// own host, and the hook of a session that is `.from_game`.
+pub fn bind(R: type, G: type, r: *R) void {
+    editor.bind(.{
+        .host = if (comptime !selfHosted(G)) null else if (comptime @hasDecl(G, "editorHost")) G.editorHost(r.game) else host_mod.Host.from(G, r.game),
+        .script = if (comptime @hasDecl(G, "editorScript")) G.editorScript(r.game) else null,
+    });
 }
 
 fn host(R: type, G: type, r: *R) host_mod.Host {
@@ -38,43 +51,43 @@ fn host(R: type, G: type, r: *R) host_mod.Host {
         }
         fn finalize(ctx: *anyopaque, e: ecs.Entity) host_mod.Rebuild {
             const s = cast(ctx);
-            return G.editorFinalize(&s.game, &s.ctx, e);
+            return G.editorFinalize(s.game, &s.ctx, e);
         }
         fn play(ctx: *anyopaque) void {
             const s = cast(ctx);
-            G.editorPlay(&s.game, &s.ctx);
+            G.editorPlay(s.game, &s.ctx);
         }
         fn shapes(ctx: *anyopaque, e: ecs.Entity, out: *host_mod.ShapeList) void {
             const s = cast(ctx);
-            G.editorShapes(&s.game, &s.ctx, e, out);
+            G.editorShapes(s.game, &s.ctx, e, out);
         }
         fn data(ctx: *anyopaque) []const scene.DataSet {
             const s = cast(ctx);
-            return G.editorData(&s.game, &s.ctx);
+            return G.editorData(s.game, &s.ctx);
         }
         fn dataChanged(ctx: *anyopaque, set: usize, path: []const u8) host_mod.Rebuild {
             const s = cast(ctx);
-            return G.editorDataChanged(&s.game, &s.ctx, set, path);
+            return G.editorDataChanged(s.game, &s.ctx, set, path);
         }
         fn shapesIn(ctx: *anyopaque, w: *ecs.World, e: ecs.Entity, out: *host_mod.ShapeList) void {
             const s = cast(ctx);
-            G.editorShapesIn(&s.game, &s.ctx, w, e, out);
+            G.editorShapesIn(s.game, &s.ctx, w, e, out);
         }
         fn contextPrepare(ctx: *anyopaque, w: *ecs.World, loaded: *const scene.LoadResult) ?*anyopaque {
             const s = cast(ctx);
-            return G.editorContextPrepare(&s.game, &s.ctx, w, loaded);
+            return G.editorContextPrepare(s.game, &s.ctx, w, loaded);
         }
         fn contextDraw(ctx: *anyopaque, state: ?*anyopaque, w: *ecs.World, cv: *gfx.Canvas, style: context_mod.DrawStyle) void {
             const s = cast(ctx);
-            G.editorContextDraw(&s.game, &s.ctx, state, w, cv, style);
+            G.editorContextDraw(s.game, &s.ctx, state, w, cv, style);
         }
         fn contextFree(ctx: *anyopaque, state: ?*anyopaque) void {
             const s = cast(ctx);
-            G.editorContextFree(&s.game, &s.ctx, state);
+            G.editorContextFree(s.game, &s.ctx, state);
         }
         fn overlay(ctx: *anyopaque, w: *ecs.World) void {
             const s = cast(ctx);
-            G.editorOverlay(&s.game, &s.ctx, w);
+            G.editorOverlay(s.game, &s.ctx, w);
         }
     };
     return .{

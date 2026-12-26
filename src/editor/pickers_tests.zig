@@ -131,7 +131,7 @@ const Rig = struct {
             .opts = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() },
             .grid = 16,
         };
-        r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.host, .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() });
+        r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();

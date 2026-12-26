@@ -17,14 +17,21 @@ const Game = struct {
 
     shot: ?[:0]const u8,
     tick_n: u32,
+    gpa: std.mem.Allocator,
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
         cfg.title = "Render graph: two outputs";
         cfg.lockstep = cfg.lockstep or flags.shot != null;
     }
 
-    pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .shot = flags.shot, .tick_n = 0 };
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
+        g.* = .{ .shot = o.flags.shot, .tick_n = 0, .gpa = o.gpa };
+        return g;
+    }
+
+    pub fn destroy(g: *Game) void {
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, _: *e.app.Ctx, _: f32) void {

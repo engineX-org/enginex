@@ -184,6 +184,7 @@ pub const Game = struct {
     stick: m.Vec2 = .{},
     gestures: u32 = 0,
     mouse_locked: bool = false,
+    gpa: std.mem.Allocator,
 
     pub fn install(ctx: *e.app.Ctx) !void {
         const w = ctx.world;
@@ -197,9 +198,15 @@ pub const Game = struct {
         w.insertResource(Handles{ .speed = asset.param("speed").?, .jump = asset.param("jump").?, .upper = asset.param("upper").?, .grounded = asset.param("grounded").? });
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx) !void {
-        g.* = .{ .world = ctx.world };
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
+        const g = try o.gpa.create(Game);
+        g.* = .{ .world = o.ctx.world, .gpa = o.gpa };
         g.bindInput();
+        return g;
+    }
+
+    pub fn destroy(g: *Game) void {
+        g.gpa.destroy(g);
     }
 
     pub fn sceneLoaded(g: *Game, ctx: *e.app.Ctx) void {

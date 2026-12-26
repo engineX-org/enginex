@@ -75,6 +75,15 @@ const Editor = state.Editor;
 var ed: Editor = undefined;
 var ed_ready = false;
 
+/// Hands the editor what a game provides once it exists: its host, and the hook when `Options.script` is
+/// `.from_game`. The runner calls it after `create`, before the editor's init.
+pub fn bind(o: struct { host: ?Host, script: ?ScriptHook }) void {
+    if (o.host) |h| ed.opts.host = h;
+    if (ed.opts.script == .from_game) {
+        ed.opts.script = .{ .hook = o.script orelse @panic("editor: Options.script is .from_game, but the game has no editorScript or it returned no hook") };
+    }
+}
+
 /// Runs the game inside the editor window. Returns the exit code like `app.runGame`.
 ///
 /// With `config.offscreen`, a session that a script or the editor check drives runs with no window, on
@@ -108,7 +117,7 @@ pub fn run(g: loop.Game, config: app.Config, opts: Options) u8 {
 const offscreen_pixels_per_point = 2;
 
 fn scripted(opts: Options) bool {
-    return check.enabled() or opts.script != null or opts.script3 != null;
+    return check.enabled() or opts.script != .none or opts.script3 != null;
 }
 
 fn self(ctx: *anyopaque) *Editor {
@@ -139,7 +148,7 @@ fn hookInit(ctx: *anyopaque) void {
     } else io.*.IniFilename = &e.ini_path;
     styleUp();
 
-    e.doc = doc.Doc.init(e.gpa, e.opts.host, .{
+    e.doc = doc.Doc.init(e.gpa, e.opts.boundHost(), .{
         .scene_path = e.opts.scene_path,
         .source_dir = e.opts.source_dir,
         .new_entity_components = e.opts.new_entity_components,
@@ -208,7 +217,7 @@ fn hookAfterRender(ctx: *anyopaque) void {
     e.doc.previewAnimatorsEnd();
     if (comptime profile.has3d) context.attach3D(e.doc.context);
     const cx = e.doc.context orelse return;
-    cx.draw(e.opts.host, gfx.layer(e.opts.world_layer));
+    cx.draw(e.opts.boundHost(), gfx.layer(e.opts.world_layer));
 }
 
 fn hookFrame(ctx: *anyopaque, dt: f64) void {
@@ -269,7 +278,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
 const script_start: u32 = 130;
 
 fn runScript(e: *Editor) void {
-    const hook = e.opts.script orelse return;
+    const hook = e.opts.script.active() orelse return;
     var session = Session{ .ed = e };
     hook.step(hook.ctx, &session, e.frame_no);
 }

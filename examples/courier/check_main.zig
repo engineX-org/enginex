@@ -128,8 +128,9 @@ const App = struct {
         editor_shadow_check: bool = false,
     };
 
-    inner: GameApp,
+    inner: *GameApp,
     c: Ctx,
+    gpa: std.mem.Allocator,
 
     pub fn tool(ctx: *e.app.Ctx, _: Flags) ?u8 {
         return GameApp.tool(ctx);
@@ -139,8 +140,13 @@ const App = struct {
         GameApp.configure(cfg);
     }
 
-    pub fn init(a: *App, ctx: *e.app.Ctx, flags: Flags) !void {
-        a.c = .{ .game = &a.inner.game };
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*App {
+        const ctx = o.ctx;
+        const flags = o.flags;
+        const a = try o.gpa.create(App);
+        errdefer o.gpa.destroy(a);
+        a.gpa = o.gpa;
+        a.c = .{ .game = undefined };
         pass_off = flags.pass_off;
         if (flags.no_cull) gfx.culling = false;
         if (flags.seed) |sd| @import("game.zig").seed_override = sd;
@@ -164,23 +170,25 @@ const App = struct {
             }
         }
         applyPassOff();
-        try GameApp.init(&a.inner, ctx);
+        a.inner = try GameApp.create(.{ .gpa = o.gpa, .ctx = ctx });
+        a.c.game = &a.inner.game;
         startDriver(&a.c);
+        return a;
     }
 
     pub fn tick(a: *App, ctx: *e.app.Ctx, dt: f32) void {
         const c = &a.c;
         const g = c.game;
         if (g.quit_requested) {
-            GameApp.tick(&a.inner, ctx, dt);
+            GameApp.tick(a.inner, ctx, dt);
             return;
         }
         if (g.reload_requested) {
-            GameApp.tick(&a.inner, ctx, dt);
+            GameApp.tick(a.inner, ctx, dt);
             startDriver(c);
             return;
         }
-        GameApp.tick(&a.inner, ctx, dt);
+        GameApp.tick(a.inner, ctx, dt);
         switch (c.driver) {
             .none => {},
             .autopilot => |*ap| ap.tick(g, dt),
@@ -192,17 +200,23 @@ const App = struct {
     }
 
     pub fn render(a: *App, ctx: *e.app.Ctx, alpha: f32) void {
-        GameApp.render(&a.inner, ctx, alpha);
+        GameApp.render(a.inner, ctx, alpha);
     }
 
-    pub fn deinit(_: *App) void {
+    pub fn destroy(a: *App) void {
         if (tick_hash_path) |path| {
             if (!e.fileio.writeFile(path, tick_hash_out.written())) log.err("courier: cannot write {s}\n", .{path});
         }
+        GameApp.destroy(a.inner);
+        a.gpa.destroy(a);
     }
 
-    pub fn configureEditor(a: *App, o: *e.editor.Options, flags: Flags) void {
-        GameApp.configureEditor(&a.inner, o);
+    pub fn editorHost(a: *App) e.editor.Host {
+        return GameApp.editorHost(a.inner);
+    }
+
+    pub fn configureEditor(o: *e.editor.Options, flags: Flags) void {
+        GameApp.configureEditor(o);
         if (flags.editor_shots) |dir| {
             editor_script = .{
                 .dir = dir,
@@ -213,9 +227,9 @@ const App = struct {
                 .sub_scene = flags.editor_subscene,
                 .sub_focus = flags.editor_subfocus,
             };
-            o.script = editor_script.hook();
+            o.script = .{ .hook = editor_script.hook() };
         }
-        if (flags.editor_shadow_check) o.script = editor_shadow_check.hook();
+        if (flags.editor_shadow_check) o.script = .{ .hook = editor_shadow_check.hook() };
     }
 };
 

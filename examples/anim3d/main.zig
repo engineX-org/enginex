@@ -38,7 +38,8 @@ const App = struct {
         retarget_mutation: ?retarget_check.Mutation = null,
     };
 
-    game: Game,
+    game: *Game,
+    gpa: std.mem.Allocator,
     flags: Flags,
     font: text.FontVar,
     face_checker: ?face_check.Check,
@@ -51,31 +52,35 @@ const App = struct {
         try Game.install(ctx);
     }
 
-    pub fn init(a: *App, ctx: *e.app.Ctx, flags: Flags) !void {
-        a.* = .{ .game = undefined, .flags = flags, .font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) }, .face_checker = null, .retarget_checker = null, .shot_frame_at = 0, .ticks = 0, .frames = 0 };
-        try Game.init(&a.game, ctx);
-        if (flags.face_check) {
-            if (ctx.mode == .headless) {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*App {
+        const a = try o.gpa.create(App);
+        errdefer o.gpa.destroy(a);
+        a.* = .{ .game = try Game.create(.{ .gpa = o.gpa, .ctx = o.ctx }), .gpa = o.gpa, .flags = o.flags, .font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) }, .face_checker = null, .retarget_checker = null, .shot_frame_at = 0, .ticks = 0, .frames = 0 };
+        if (o.flags.face_check) {
+            if (o.ctx.mode == .headless) {
                 e.log.err("anim3d: --face-check needs a window\n", .{});
                 std.process.exit(2);
             }
-            a.face_checker = .{ .mutation = flags.face_mutation orelse .none };
+            a.face_checker = .{ .mutation = o.flags.face_mutation orelse .none };
         }
-        if (flags.retarget_check) {
-            if (ctx.mode == .headless) {
+        if (o.flags.retarget_check) {
+            if (o.ctx.mode == .headless) {
                 e.log.err("anim3d: --retarget-check needs a window or an offscreen target\n", .{});
                 std.process.exit(2);
             }
-            a.retarget_checker = .{ .mutation = flags.retarget_mutation orelse .none };
+            a.retarget_checker = .{ .mutation = o.flags.retarget_mutation orelse .none };
         }
+        return a;
     }
 
     pub fn sceneLoaded(a: *App, ctx: *e.app.Ctx) void {
         a.game.sceneLoaded(ctx);
     }
 
-    pub fn deinit(_: *App) void {
+    pub fn destroy(a: *App) void {
         render3d.render.shutdown();
+        a.game.destroy();
+        a.gpa.destroy(a);
     }
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
@@ -84,7 +89,7 @@ const App = struct {
     }
 
     pub fn tick(a: *App, ctx: *e.app.Ctx, dt: f32) void {
-        const g = &a.game;
+        const g = a.game;
         a.ticks += 1;
         if (!g.playable()) return;
         if (g.map.justPressed(.quit)) ctx.quit(0);
@@ -123,7 +128,7 @@ const App = struct {
     const bar_color = m.Color.hex("e8b04a");
 
     fn drawOverlay(a: *App, cv: *gfx.Canvas) void {
-        const game = &a.game;
+        const game = a.game;
         const font = &a.font;
         const big: text.Style = .{ .font = font, .size = 30, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
         const small: text.Style = .{ .font = font, .size = 22, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };

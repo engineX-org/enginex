@@ -29,6 +29,7 @@ const Game = struct {
     scenes: Scenes,
     check: check.Check,
     aa_add: aa_add_check.Check,
+    gpa: std.mem.Allocator,
 
     fn modeOf(bench: bool, flags: Flags) Mode {
         if (flags.aa_add_check) return .aa_add_check;
@@ -52,24 +53,29 @@ const Game = struct {
         }
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
-        const mode = modeOf(ctx.flags.bench != null, flags);
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const mode = modeOf(o.ctx.flags.bench != null, o.flags);
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
         g.* = .{
             .mode = mode,
             .frame = 0,
             .scenes = try Scenes.init(.{
                 .want_real = mode != .bench,
-                .bench_path = if (mode == .bench) flags.image else null,
-                .bench_layers = flags.layers,
-                .bench_mode = flags.mode,
+                .bench_path = if (mode == .bench) o.flags.image else null,
+                .bench_layers = o.flags.layers,
+                .bench_mode = o.flags.mode,
             }),
             .check = .{ .scenes = &g.scenes },
             .aa_add = .{},
+            .gpa = o.gpa,
         };
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.scenes.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {

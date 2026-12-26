@@ -34,6 +34,7 @@ const Game = struct {
     frame: u32,
     map: e.input.ActionMap(enum { quit }),
     scenes: Scenes,
+    gpa: std.mem.Allocator,
 
     pub fn graphName(_: *e.app.Ctx, flags: Flags) []const u8 {
         return if (flags.smaa) "smaa.zon" else "mesh2d.zon";
@@ -43,14 +44,18 @@ const Game = struct {
         cfg.title = "mesh2d";
     }
 
-    pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags, .frame = 0, .map = .{}, .scenes = try Scenes.init(.{ .want_real = true }) };
-        if (flags.smaa) g.flags.scene = .smaa;
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
+        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.init(.{ .want_real = true }), .gpa = o.gpa };
+        if (o.flags.smaa) g.flags.scene = .smaa;
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.scenes.deinit();
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {

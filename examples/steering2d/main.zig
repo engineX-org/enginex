@@ -51,6 +51,7 @@ pub const Game = struct {
     frames: u32,
     shot_path: ?[:0]const u8,
     shot_frame: u32,
+    gpa: std.mem.Allocator,
 
     pub const Flags = struct {
         count: u32 = 32,
@@ -65,39 +66,44 @@ pub const Game = struct {
         cfg.title = "Steering in 2D";
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
         g.* = .{
             .registry = scene.Registry.init(scene.gameComponents(scene_types)),
             .prefabs = undefined,
             .loaded = undefined,
             .from_scene = false,
-            .threads_arg = ctx.flags.workers,
-            .debug_arg = flags.debug_draw,
-            .scene_source = ctx.source,
+            .threads_arg = o.ctx.flags.workers,
+            .debug_arg = o.flags.debug_draw,
+            .scene_source = o.ctx.source,
             .world = undefined,
             .cam = undefined,
             .map = .{},
-            .per_group = std.math.clamp(flags.count, 4, 120) & ~@as(u32, 1),
+            .per_group = std.math.clamp(o.flags.count, 4, 120) & ~@as(u32, 1),
             .ticks = 0,
             .frames = 0,
-            .shot_path = flags.shot,
-            .shot_frame = flags.shot_frame,
+            .shot_path = o.flags.shot,
+            .shot_frame = o.flags.shot_frame,
+            .gpa = o.gpa,
         };
-        if (ctx.mode == .editor) {
-            const bytes = ctx.source.read(ctx.gpa, scene_path) orelse {
+        if (o.ctx.mode == .editor) {
+            const bytes = o.ctx.source.read(o.gpa, scene_path) orelse {
                 e.log.err("steering2d: cannot read {s}\n", .{scene_path});
                 std.process.exit(1);
             };
-            defer ctx.gpa.free(bytes);
+            defer o.gpa.free(bytes);
             try g.build(bytes);
         } else try g.build(null);
         g.map.bind(.debug, &.{.{ .key = .D }});
         g.map.bind(.restart, &.{.{ .key = .R }});
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        return g;
     }
 
-    pub fn deinit(g: *Game) void {
+    pub fn destroy(g: *Game) void {
         g.teardown();
+        g.gpa.destroy(g);
     }
 
     pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
@@ -108,7 +114,7 @@ pub const Game = struct {
         g.renderWorld();
     }
 
-    pub fn configureEditor(_: *Game, o: *e.editor.Options, _: Flags) void {
+    pub fn configureEditor(o: *e.editor.Options, _: Flags) void {
         o.scene_path = scene_path;
         o.grid = 20;
     }

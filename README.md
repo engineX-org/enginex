@@ -2454,7 +2454,8 @@ only way to run a game: the loop itself is not public, and `app.Config` is what
 pub const Game = struct {
     pub const components = .{Mover};                           // the game's own; the engine's are built in
     pub fn install(ctx: *e.app.Ctx) void { ... }               // systems, before the scene loads
-    pub fn init(g: *Game, ctx: *e.app.Ctx) !void { ... }       // `g` is undefined; the scene is loaded
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game { ... } // allocates the game; the scene is loaded
+    pub fn destroy(g: *Game) void { ... }                      // frees what `create` made, `g` too
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void { ... } // the world updates after it
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void { ... }
 };
@@ -2464,8 +2465,17 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-Every callback is optional, and `install` and `init` take the game's `Flags` as
-a last parameter. `sceneLoaded(g, ctx)` runs after the first load and after each
+Every callback is optional, and `install` takes the game's `Flags` as a last
+parameter; `create` takes them as a `flags` field of its argument struct.
+`create` and `destroy` come as a pair. `o.gpa` is the allocator of the run
+(`ctx.gpa`): the game keeps it and frees itself with it in `destroy`. A game
+without `create` is made as `.{}` and freed by the runner. The game is a
+pointer, and its address never changes, so it may hand out pointers into itself.
+`configureEditor(o[, flags])` runs before the game exists; a game that is its
+own editor host (`editorWorld`, or `editorHost(g)`) is bound once `create` ran,
+and `editorScript(g)` supplies the hook of a session that set `o.script =
+.from_game`.
+`sceneLoaded(g, ctx)` runs after the first load and after each
 editor reload
 (entity handles do not survive a reload, so refresh them there).
 `ctx.reloadScene()` makes the world and loads the scene again after the current
@@ -2508,7 +2518,7 @@ A flag it does not know
 exits 2 and lists the known ones. A game adds its own with `pub const Flags =
 struct { demo: bool = false,
 shot_tick: u32 = 200 };` (`--demo`, `--shot-tick=7`) and receives the struct in
-`init`.
+`create`.
 `e.app.Harness(Game).init(gpa, options)` runs the same world and callbacks
 headless for a test.
 

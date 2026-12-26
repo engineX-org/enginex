@@ -302,7 +302,7 @@ const Harness = struct {
             .opts = .{ .host = host_mod.Host.from(Game3, h.game), .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"} },
             .grid = 1,
         };
-        h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.host, .{ .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"} });
+        h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"} });
         h.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -939,7 +939,7 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     var ed: state.Editor = .{ .gpa = alloc, .doc = undefined, .opts = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} }, .grid = 16 };
     var s = try Scratch.init();
     defer s.deinit();
-    ed.doc = doc_mod.Doc.init(alloc, ed.opts.host, .{ .scene_path = "scenes/t2.scene", .source_dir = s.path() });
+    ed.doc = doc_mod.Doc.init(alloc, ed.opts.boundHost(), .{ .scene_path = "scenes/t2.scene", .source_dir = s.path() });
     defer ed.doc.deinit();
     defer ed.items.deinit(alloc);
     try ed.doc.list(&ed.items);

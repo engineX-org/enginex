@@ -169,10 +169,11 @@ pub fn sceneView(ed: *Editor) void {
 
 fn hostOverlay(ed: *Editor) void {
     if (comptime !debug.compiled) return;
-    const f = ed.opts.host.overlay orelse return;
+    const host = ed.opts.boundHost();
+    const f = host.overlay orelse return;
     debug.scene_view_only = true;
     defer debug.scene_view_only = false;
-    f(ed.opts.host.ctx, ed.doc.world());
+    f(host.ctx, ed.doc.world());
 }
 
 pub fn gameView(ed: *Editor) void {
