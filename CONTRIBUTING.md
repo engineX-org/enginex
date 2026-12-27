@@ -88,7 +88,9 @@ allow an exception. Pass zlinter flags after `--`, for example
 `zig build lint -- --rule example_fx --format json`. It lives in the child
 build `lint/`, so `zig build lint` and `zig build test-lint-rules` are the only
 steps that fetch zlinter. A game that depends on the engine never sees it, and
-`enginex init` adds no lint step to a game.
+`enginex init` adds no lint step to a game. The `pre-commit` hook and
+`just lint` run `zig build lint -- --max-warnings 0` whenever a Zig or ZON file
+is staged, on the whole repository.
 
 A rule is one file, `lint/rules/<rule_id>.zig`. Copy a small one such as
 `example_pixel_pivot.zig`:
@@ -216,7 +218,7 @@ person who runs it, and that person answers for the change.
 | Docs updated with the change                                      | Review                                                               |
 | A public interface change adds a changelog entry with migration steps | Review                                                           |
 | Examples and templates use the engine's current way               | `example_*` rules in `zig build lint`                                |
-| The Zig source passes the lint rules                              | `zig build lint -- --max-warnings 0` in CI                           |
+| The Zig source passes the lint rules                              | `zig build lint` in `just lint` and the pre-commit hook              |
 | Every lint rule has passing and failing snippets                  | `zig build test-lint-rules` in CI                                    |
 | An init template's `main.zig` stays within 120 lines              | `zig build test-init`                                                |
 | Every commit has `Signed-off-by` and no AI co-author              | `check-commit-trailers` hook at `commit-msg`, after `just hooks`     |

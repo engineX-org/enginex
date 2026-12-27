@@ -209,9 +209,10 @@ types. Prefer encapsulation.
   `test-rendered` does not run. A step that
   stays out of it goes in `rendered_exceptions` in `enginex-build/test.zig`,
   with its reason.
-- `just lint` also runs `zig fmt --check`, `shellcheck`, `actionlint`, the
-  no-comments gate and the pull request
-  message check.
+- `just lint` and the `pre-commit` hook run `zig build lint -- --max-warnings
+  0` when a Zig or ZON file changes. `just lint` also runs `zig fmt --check`,
+  `shellcheck`, `actionlint`, the no-comments gate and the pull request message
+  check.
 
 ## Not enforced yet
 

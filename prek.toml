@@ -30,6 +30,14 @@ files = '\.zig$'
 exclude = '^tools/enginex/templates/'
 
 [[repos.hooks]]
+id = "zlinter"
+name = "zig build lint"
+language = "system"
+entry = "zig build lint -- --max-warnings 0"
+files = '(\.zig|\.zon)$'
+pass_filenames = false
+
+[[repos.hooks]]
 id = "no-comments-gate-test"
 name = "no-comments-gate self-test"
 language = "system"
