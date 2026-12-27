@@ -73,6 +73,7 @@ pub const Game = struct {
         lp.cfg.offscreen = false;
         // sokol_app cannot ask GLX for swap interval 0; Mesa honours this variable when the context is made.
         if (builtin.os.tag == .linux and !c.vsync) _ = setenv("vblank_mode", "0", 1);
+        if (builtin.os.tag == .linux and c.lockstep) _ = setenv("AMD_DEBUG", "nooptvariant", 0);
         sapp.run(.{
             .init_userdata_cb = Loop.initCb,
             .frame_userdata_cb = Loop.frameCb,

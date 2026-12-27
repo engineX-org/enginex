@@ -47,7 +47,9 @@ pub const Config = struct {
     bench: ?Bench = null,
     /// Deterministic frames for screenshot runs: every rendered frame runs exactly one tick, the
     /// wall clock is ignored, the render alpha is 1 and the profiler clock advances by one tick
-    /// per frame. Two runs with the same seed and inputs draw the same images.
+    /// per frame. Two runs with the same seed and inputs draw the same images. On Linux it sets
+    /// `AMD_DEBUG=nooptvariant` unless `AMD_DEBUG` is set: radeonsi on GL otherwise swaps in an optimized
+    /// shader when a background compile finishes, and that shader rounds some pixels a step apart.
     lockstep: bool = false,
     /// Draw every frame offscreen at this many pixels instead of into the window (`gfx.setFixedSize`),
     /// so screenshots do not depend on the display. For screenshot runs; the window shows that image scaled to fit.
