@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Commit gate for comment lines added to Zig code outside third_party/.
 #
-# Claude Code runs this before `git commit` (see .claude/settings.json). Exit
-# status 2 blocks the commit while the branch adds comment lines that the
-# /no-comments skill has not reviewed. Commits made outside Claude Code are not
-# affected.
+# Claude Code runs this with --hook before every Bash command (see
+# .claude/settings.json). Exit status 2 blocks a `git commit` while the branch
+# adds comment lines that the /no-comments skill has not reviewed. Commits made
+# outside Claude Code are not affected.
 #
 # Usage:
 #   no-comments-gate.sh            exit 2 with a message if the review is missing
+#   no-comments-gate.sh --hook     the same, only when the hook input on stdin runs `git commit`
 #   no-comments-gate.sh --list     print the added comment lines as path:line: text
 #   no-comments-gate.sh --record   mark the current comment lines as reviewed
 #
@@ -15,6 +16,15 @@
 # or main. It covers commits, staged and unstaged changes, and untracked files.
 # The review is keyed on each comment's file and text, not its line number.
 set -euo pipefail
+
+# The hook's `if` field cannot be used: Claude Code treats a command it cannot
+# parse (a loop, a heredoc, a `$(...)`) as matching, so it ran the gate on
+# commands that commit nothing.
+if [[ ${1:-} == --hook ]]; then
+    commit_re='(^|[^[:alnum:]_-])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+commit([^[:alnum:]_-]|$)'
+    [[ $(cat) =~ $commit_re ]] || exit 0
+    set -- check
+fi
 
 cd "$(git rev-parse --show-toplevel)"
 
