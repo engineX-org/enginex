@@ -873,9 +873,9 @@ pub fn overlayFor(ui: *Ui, doc: *Doc) void {
     ui.shown.markers = 0;
     const sub = ui.subject(doc) orelse return;
     const v = ui.shows(&sub) orelse return;
-    debug.scene_view_only = true;
-    defer debug.scene_view_only = false;
     const d = debug.of(doc.world());
+    d.beginSceneView();
+    defer d.endSceneView();
     const size = v.height * marker_part * @abs(sub.xf.scale.y);
     var n: usize = 0;
     if (!sub.onModel()) {

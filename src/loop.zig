@@ -7,7 +7,6 @@ const app = @import("app.zig");
 const audio = @import("audio.zig");
 const builtin = @import("builtin");
 const clock = @import("clock.zig");
-const debug = @import("debug.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
@@ -48,13 +47,14 @@ pub const Game = struct {
                 const zf = prof.zone("frame");
                 const zt = prof.zone("tick");
                 g.input.beginTick();
-                debug.beginTick();
+                run.debug.beginTick();
                 g.tick(g.ctx, @floatCast(app.tick_seconds * run.time_scale), @floatCast(app.tick_seconds));
                 g.audio.advance(@floatCast(app.tick_seconds));
-                debug.endTick();
+                run.debug.endTick();
                 g.input.endTick();
                 zt.end();
                 const zr = prof.zone("render.record");
+                run.debug.frameDone();
                 gfx.beginFrame();
                 run.draw.run(0);
                 g.render(g.ctx, 0, @floatCast(app.tick_seconds));
@@ -235,7 +235,7 @@ const Loop = struct {
         if (dt > 0.25) dt = 0.25;
         if (run.frame_count == 0 and cfg.loading_frame and !cfg.lockstep and cfg.bench == null) {
             gfx.beginFrame();
-            gfx.endFrame(.{ .profiler = run.profiler });
+            gfx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug });
             run.frame_count += 1;
             lp.last = stm.now();
             if (cfg.report_startup) log.info("startup: loading frame presented {d:.1} ms after run()\n", .{stm.ms(stm.since(lp.run_start))});
@@ -261,10 +261,10 @@ const Loop = struct {
             lp.acc -= app.tick_seconds;
             const zt = prof.zone("tick");
             game.input.beginTick();
-            debug.beginTick();
+            run.debug.beginTick();
             game.tick(game.ctx, @floatCast(app.tick_seconds * run.time_scale), @floatCast(app.tick_seconds));
             game.audio.advance(@floatCast(app.tick_seconds));
-            debug.endTick();
+            run.debug.endTick();
             game.input.endTick();
             zt.end();
             if (run.quit_requested) break;
@@ -279,7 +279,7 @@ const Loop = struct {
         if (lp.editor) |h| h.afterRender(h.ctx);
         zr.end();
         const zs = prof.zone("render.submit");
-        gfx.endFrame(.{ .profiler = run.profiler });
+        gfx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug });
         zs.end();
         const first_frame = if (cfg.loading_frame and !cfg.lockstep and cfg.bench == null) @as(u64, 1) else 0;
         if (run.frame_count == first_frame and cfg.report_startup) {

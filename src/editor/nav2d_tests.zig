@@ -71,13 +71,16 @@ fn registry() scene.Registry {
 
 const Game = struct {
     world: ecs.World,
+    shapes: debug.Shapes = .{},
+    draw: ecs.RenderList = .{ .gpa = alloc },
     source: scene.EmbeddedSource = .{ .files = &.{} },
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        g.draw.debug = &g.shapes;
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &g.draw });
         nav2d.install(&g.world, .{});
         nav2d.bakeFrom(&g.world, Layer);
         const z = try scene.dupeZ(alloc, text);
@@ -130,6 +133,8 @@ const Harness = struct {
         h.game = try alloc.create(Game);
         h.game.source = .{ .files = &.{} };
         h.game.reg = registry();
+        h.game.shapes = .{};
+        h.game.draw = .{ .gpa = alloc };
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.source.source());
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} } });
@@ -151,6 +156,8 @@ const Harness = struct {
         h.ed.items.deinit(alloc);
         h.ed.tabs.cams.deinit(alloc);
         h.game.destroy();
+        h.game.draw.deinit();
+        h.game.shapes.deinit();
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
         h.ed.destroy();
@@ -161,7 +168,7 @@ const Harness = struct {
 
     fn sceneAndGameLines(h: *Harness) [2]usize {
         const ed = h.ed;
-        debug.frameDone();
+        h.game.shapes.frameDone();
         c.igNewFrame();
         ed.report("edit", ed.doc.closeEdit());
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
@@ -170,7 +177,7 @@ const Harness = struct {
         c.igSetNextWindowSize(ig.v2(1000, 700), 0);
         ed.viewport.sceneView(ed);
         c.igEndFrame();
-        const f = debug.collect();
+        const f = h.game.shapes.collect();
         return .{ f.of(.{ .dim = .d2, .scene_view = true }).len, f.of(.{ .dim = .d2, .scene_view = false }).len };
     }
 
@@ -273,7 +280,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expectEqual([2]usize{ triangles * 3 + path.len - 1 + path_marks, 0 }, h.sceneAndGameLines());
     h.ed.navigation.show = false;
     try std.testing.expectEqual([2]usize{ path.len - 1 + path_marks, 0 }, h.sceneAndGameLines());
-    const first = debug.collect().of(.{ .dim = .d2, .scene_view = true })[0];
+    const first = h.game.shapes.collect().of(.{ .dim = .d2, .scene_view = true })[0];
     try std.testing.expectEqual([2]f32{ 40, 60 }, [2]f32{ first.a[0], first.a[1] });
     try std.testing.expectEqual(@as(u8, 1), first.scene_only);
     doc.select(lamp_id);

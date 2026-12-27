@@ -214,7 +214,7 @@ fn ready(e: *Editor) void {
     if (profile.has3d and scene3.modelsPending(&e.doc, e.items.items)) return;
     const path = e.doc.sourcePath(&scene_file, e.opts.scene_path) catch return fail("the scene path is too long", .{});
     scene_len = path.len;
-    debug.line_width = overlay_line_width;
+    if (debug.Shapes.of(e.doc.world())) |s| s.line_width = overlay_line_width;
     shot_dir_len = (fileio.pathIn(&shot_dir_buf, e.opts.source_dir, shot_dir) orelse return fail("the source folder path is too long", .{})).len;
     original = fileio.readFile(scenePath()) orelse return fail("cannot read the scene file {s}", .{scenePath()});
     const p = parse(e, original.?, 0, "") orelse return fail("the scene file {s} does not parse", .{scenePath()});

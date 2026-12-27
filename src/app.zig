@@ -2,6 +2,7 @@
 //! Offscreen mode runs lockstep frames on the GPU with no window and no display server.
 const sokol = @import("sokol");
 const sapp = sokol.app;
+const debug = @import("debug.zig");
 const ecs = @import("ecs/ecs.zig");
 const gfx = @import("gfx.zig");
 const m = @import("math.zig");
@@ -79,6 +80,8 @@ pub const Run = struct {
     exit_code: u8 = 0,
     frame_count: u64 = 0,
     draw: ecs.RenderList,
+    /// The debug shapes of this run: `debug.enabled`, `debug.line_width`. `draw.debug` points here.
+    debug: debug.Shapes = .{},
     /// What the profiler measured in this run: the recent frames, the totals and the F3 overlay.
     profiler: *profiler.Stats,
 

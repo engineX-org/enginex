@@ -65,6 +65,8 @@ const human_scene =
 
 const Game = struct {
     world: *ecs.World,
+    shapes: debug.Shapes = .{},
+    draw: ecs.RenderList = .{ .gpa = alloc },
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
@@ -73,7 +75,8 @@ const Game = struct {
     fn load(g: *Game, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
         errdefer alloc.destroy(w);
-        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        g.draw.debug = &g.shapes;
+        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &g.draw });
         g.world = w;
         tr.install3D(w);
         render3d_render.install(w);
@@ -87,6 +90,8 @@ const Game = struct {
         g.loaded.deinit();
         g.world.deinit();
         alloc.destroy(g.world);
+        g.draw.deinit();
+        g.shapes.deinit();
     }
 
     pub fn editorWorld(g: *Game) *ecs.World {
@@ -156,6 +161,8 @@ const Fx = struct {
         errdefer alloc.destroy(r.game);
         r.game.disk = .{ .root = o.scratch.path() };
         r.game.reg = registry();
+        r.game.shapes = .{};
+        r.game.draw = .{ .gpa = alloc };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
         try r.game.load(o.scene_text);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.scratch.path(), .console = &r.con });
@@ -299,9 +306,9 @@ const Fx = struct {
     }
 
     fn overlayLines(r: *Fx) []const debug.Line {
-        debug.frameDone();
+        r.game.shapes.frameDone();
         r.panel.overlayFor(&r.doc);
-        const f = debug.collect();
+        const f = r.game.shapes.collect();
         return f.of(.{ .dim = .d3, .scene_view = true })[f.of(.{ .dim = .d3, .scene_view = false }).len..];
     }
 };

@@ -63,8 +63,9 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     if (comptime debug.compiled) {
         const host = ed.opts.boundHost();
         if (host.overlay) |f| {
-            debug.scene_view_only = true;
-            defer debug.scene_view_only = false;
+            const d = debug.of(ed.doc.world());
+            d.beginSceneView();
+            defer d.endSceneView();
             f(host.ctx, ed.doc.world());
         }
     }

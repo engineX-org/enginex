@@ -15,9 +15,9 @@ pub fn overlay(doc: *doc_mod.Doc) void {
     const w = doc.world();
     if (w.get(attach.JointAttachment, e) == null) return;
     const jw = attach.jointWorld(w, e) orelse return;
-    debug.scene_view_only = true;
-    defer debug.scene_view_only = false;
     const d = debug.of(w);
+    d.beginSceneView();
+    defer d.endSceneView();
     const p = jw.pos;
     const s = jw.scale.x;
     d.sphere(p, marker_radius * s, .{ .depth_test = false, .color = .rgb(1, 0.85, 0.1) });

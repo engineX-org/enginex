@@ -387,7 +387,11 @@ test "steering: a crowd of 3000 agents, more than one worker piece, gets the sam
 
 test "steering: with the game flag every agent draws its radius, range and both velocities, and without it nothing is drawn" {
     if (!debug.compiled) return error.SkipZigTest;
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 2, .draw = null });
+    var shapes: debug.Shapes = .{};
+    defer shapes.deinit();
+    var list: ecs.RenderList = .{ .gpa = alloc, .debug = &shapes };
+    defer list.deinit();
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 2, .draw = &list });
     defer w.deinit();
     steering.install(&w, .{ .debug_draw = false });
     _ = spawn2d(&w, .{ .x = 0, .y = 0 }, .{ .x = 50, .y = 0 }, .{});

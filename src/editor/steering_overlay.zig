@@ -7,7 +7,8 @@ pub fn overlay(doc: *doc_mod.Doc) void {
     const sid = doc.selected orelse return;
     const w = doc.world();
     const e = doc.entity(sid) orelse return;
-    debug.scene_view_only = true;
-    defer debug.scene_view_only = false;
-    steering.drawAgent(w, debug.of(w), e);
+    const d = debug.of(w);
+    d.beginSceneView();
+    defer d.endSceneView();
+    steering.drawAgent(w, d, e);
 }

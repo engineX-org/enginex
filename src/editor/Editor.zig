@@ -664,9 +664,11 @@ fn toolbar(e: *Editor) void {
     c.igSameLine();
     _ = c.igCheckbox("Outlines", &e.show_outlines);
     if (comptime debug.compiled) {
-        c.igSameLine();
-        _ = c.igCheckbox("Debug", &debug.enabled);
-        if (c.igIsItemHovered(0)) c.igSetTooltip("Debug shapes of the game and its modules (enginex.debug), in the Scene and Game views.");
+        if (debug.Shapes.of(e.doc.world())) |s| {
+            c.igSameLine();
+            _ = c.igCheckbox("Debug", &s.enabled);
+            if (c.igIsItemHovered(0)) c.igSetTooltip("Debug shapes of the game and its modules (enginex.debug), in the Scene and Game views.");
+        }
         if (Navigation.present(e.doc.world(), e.is3d)) {
             c.igSameLine();
             _ = c.igCheckbox("Nav mesh", &e.navigation.show);

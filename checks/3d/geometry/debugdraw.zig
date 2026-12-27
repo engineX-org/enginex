@@ -61,10 +61,12 @@ pub const Check = struct {
             3 => gfx.requestScreenshot(png_ref),
             8 => self.drawing = true,
             11 => gfx.requestScreenshot(png_on),
-            16 => e.debug.enabled = false,
+            16 => if (e.debug.Shapes.of(world)) |s| {
+                s.enabled = false;
+            },
             19 => gfx.requestScreenshot(png_off),
             24 => {
-                e.debug.enabled = true;
+                if (e.debug.Shapes.of(world)) |s| s.enabled = true;
                 self.drawing = false;
             },
             30 => return self.evaluate(),

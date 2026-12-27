@@ -175,6 +175,8 @@ const Game3 = struct {
     on_disk: bool = false,
     nav: bool = false,
     reg: scene.Registry,
+    shapes: debug.Shapes = .{},
+    draw: ecs.RenderList = .{ .gpa = alloc },
 
     fn registry(nav: bool) scene.Registry {
         if (nav) return scene.Registry.init(scene.gameComponents(.{ Collider, render3d_collider.ModelCollider(Layer) }));
@@ -188,7 +190,8 @@ const Game3 = struct {
     fn load(g: *Game3, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
         errdefer alloc.destroy(w);
-        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        g.draw.debug = &g.shapes;
+        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &g.draw });
         g.world = w;
         tr.install3D(g.world);
         render3d_render.install(g.world);
@@ -212,6 +215,8 @@ const Game3 = struct {
         g.loaded.deinit();
         g.world.deinit();
         alloc.destroy(g.world);
+        g.draw.deinit();
+        g.shapes.deinit();
     }
 
     pub fn editorWorld(g: *Game3) *ecs.World {
@@ -288,6 +293,8 @@ const Harness = struct {
         h.game.on_disk = o.disk;
         h.game.nav = o.nav;
         h.game.reg = Game3.registry(o.nav);
+        h.game.shapes = .{};
+        h.game.draw = .{ .gpa = alloc };
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{
@@ -725,6 +732,8 @@ test "editor: a moved object is saved and comes back from the file" {
     other.source = .{ .files = &prefab_files };
     other.nav = false;
     other.reg = Game3.registry(false);
+    other.shapes = .{};
+    other.draw = .{ .gpa = alloc };
     other.prefabs = scene.Prefabs.init(alloc, &other.reg, other.source.source());
     try other.load(bytes);
     defer other.prefabs.deinit();
@@ -873,32 +882,32 @@ test "editor: the Scene view draws a module's debug shapes for the edited world,
     if (!debug.compiled) return error.SkipZigTest;
     var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();
-    debug.frameDone();
+    h.game.shapes.frameDone();
     h.frame();
-    var f = debug.collect();
+    var f = h.game.shapes.collect();
     try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = false }).len);
     try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = false }).len);
     try std.testing.expectEqual(@as(usize, 12), f.of(.{ .dim = .d3, .scene_view = true }).len);
     try std.testing.expectEqual(@as(usize, 1), f.of(.{ .dim = .d2, .scene_view = true }).len);
     try std.testing.expectEqual([3]f32{ -1, -1, -1 }, f.of(.{ .dim = .d3, .scene_view = true })[0].a);
-    debug.frameDone();
+    h.game.shapes.frameDone();
 
     var t = h.local(h.sid("box a"));
     t.pos = Vec3.v(4, 0, 0);
     try h.ed.doc.setTransform3D(.{ .sid = h.sid("box a"), .t = t, .label = "move" });
     h.frame();
     h.frame();
-    debug.frameDone();
+    h.game.shapes.frameDone();
     h.frame();
-    f = debug.collect();
+    f = h.game.shapes.collect();
     try std.testing.expectEqual(@as(usize, 12), f.of(.{ .dim = .d3, .scene_view = true }).len);
     try std.testing.expectEqual([3]f32{ 3, -1, -1 }, f.of(.{ .dim = .d3, .scene_view = true })[0].a);
-    debug.frameDone();
+    h.game.shapes.frameDone();
 
-    debug.enabled = false;
-    defer debug.enabled = true;
+    h.game.shapes.enabled = false;
+    defer h.game.shapes.enabled = true;
     h.frame();
-    f = debug.collect();
+    f = h.game.shapes.collect();
     try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = true }).len);
     try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = true }).len);
 }
@@ -1883,9 +1892,9 @@ fn navNotes(h: *Harness, buf: []u8, bad: *usize) []const u8 {
 }
 
 fn navFrame(h: *Harness) [2]usize {
-    debug.frameDone();
+    h.game.shapes.frameDone();
     h.frame();
-    const f = debug.collect();
+    const f = h.game.shapes.collect();
     return .{ f.of(.{ .dim = .d3, .scene_view = true }).len, f.of(.{ .dim = .d3, .scene_view = false }).len };
 }
 
@@ -1961,9 +1970,9 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expectEqual([2]usize{ edges + path.len - 1 + 3 + 32, 0 }, navFrame(h));
     h.ed.navigation.show = false;
     try std.testing.expectEqual([2]usize{ path.len - 1 + 3 + 32, 0 }, navFrame(h));
-    debug.frameDone();
+    h.game.shapes.frameDone();
     h.frame();
-    const first = debug.collect().of(.{ .dim = .d3, .scene_view = true })[0];
+    const first = h.game.shapes.collect().of(.{ .dim = .d3, .scene_view = true })[0];
     try expectVec(Vec3.v(-6, nav3d.draw.lift * 2, 0), Vec3.v(first.a[0], first.a[1], first.a[2]), 1e-5);
     try std.testing.expectEqual(@as(u8, 1), first.scene_only);
     doc.select(5);
@@ -2107,9 +2116,9 @@ const attach_scene =
 ;
 
 fn sceneLines(h: *Harness) []const debug.Line {
-    debug.frameDone();
+    h.game.shapes.frameDone();
     h.frame();
-    const f = debug.collect();
+    const f = h.game.shapes.collect();
     return f.of(.{ .dim = .d3, .scene_view = true })[f.of(.{ .dim = .d3, .scene_view = false }).len..];
 }
 
@@ -2207,16 +2216,16 @@ test "editor: the selected entity's steering agent shows its radius, range and b
     const arrow = 5;
 
     h.ed.doc.select(h.sid("lamp"));
-    debug.frameDone();
+    h.game.shapes.frameDone();
     h.frame();
-    var f = debug.collect();
+    var f = h.game.shapes.collect();
     try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = false }).len);
     const others = f.of(.{ .dim = .d3, .scene_view = true }).len;
 
     h.ed.doc.select(h.sid("box a"));
-    debug.frameDone();
+    h.game.shapes.frameDone();
     h.frame();
-    f = debug.collect();
+    f = h.game.shapes.collect();
     try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = false }).len);
     const shown = f.of(.{ .dim = .d3, .scene_view = true });
     try std.testing.expectEqual(others + 2 * circle + 2 * arrow, shown.len);
@@ -2234,9 +2243,9 @@ test "editor: the selected entity's steering agent shows its radius, range and b
     try std.testing.expectEqual(@as(usize, 4), distinct);
 
     h.ed.doc.select(h.sid("lamp"));
-    debug.frameDone();
+    h.game.shapes.frameDone();
     h.frame();
-    try std.testing.expectEqual(others, debug.collect().of(.{ .dim = .d3, .scene_view = true }).len);
+    try std.testing.expectEqual(others, h.game.shapes.collect().of(.{ .dim = .d3, .scene_view = true }).len);
 }
 
 const library_scene =

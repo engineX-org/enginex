@@ -2508,7 +2508,7 @@ pub fn beginFrame() void {
         fb_w = if (fixed_size) |f| f.w else sapp.width();
         fb_h = if (fixed_size) |f| f.h else sapp.height();
         if (editor_mode) applyViewSizes();
-    } else debug.frameDone();
+    }
     const scale = @min(@as(f32, @floatFromInt(fb_w)) / 1280.0, @as(f32, @floatFromInt(fb_h)) / 720.0);
     view_w = @as(f32, @floatFromInt(fb_w)) / scale;
     view_h = @as(f32, @floatFromInt(fb_h)) / scale;
@@ -3319,7 +3319,7 @@ fn drawDebug(o: struct { g: *const OutGeo, window: bool, w: i32, h: i32 }) void 
     if (debug_frame.lines.len == 0) return;
     const fw: f32 = @floatFromInt(o.w);
     const fh: f32 = @floatFromInt(o.h);
-    const line_px = @max(1, debug.line_width * fh / o.g.vh);
+    const line_px = @max(1, debug_frame.line_width * fh / o.g.vh);
     if (debug_vp) |vp| {
         const n: u32 = @intCast(debug_frame.of(.{ .dim = .d3, .scene_view = debug_scene_view }).len);
         debug_pass.draw(debug_frame.first[0], n, .{ .mvp = vp, .width = fw, .height = fh, .line_px = line_px, .depth_set = debug_depth, .window = o.window });
@@ -3410,7 +3410,7 @@ fn peekCapture(src: Target) void {
 
 /// Draws the recorded frame and presents it. `profiler` gets the GPU time of a finished frame, and its overlay is drawn
 /// in the last pass.
-pub fn endFrame(o: struct { profiler: *prof.Stats }) void {
+pub fn endFrame(o: struct { profiler: *prof.Stats, debug: *debug.Shapes }) void {
     if (headless) return;
     const h = &(host orelse return);
     if (h.generation != active_gen) activate();
@@ -3514,7 +3514,7 @@ pub fn endFrame(o: struct { profiler: *prof.Stats }) void {
     }
 
     if (comptime debug.compiled) {
-        debug_frame = debug.collect();
+        debug_frame = o.debug.collect();
         debug_pass.upload(debug_frame.lines);
     }
 
@@ -3634,7 +3634,7 @@ pub fn endFrame(o: struct { profiler: *prof.Stats }) void {
     view_w = saved[2];
     view_h = saved[3];
     slot_imgs = slot_sets[0];
-    debug.frameDone();
+    o.debug.frameDone();
 
     // The editor draws its interface over the views, into the window.
     var editor_shot = false;
