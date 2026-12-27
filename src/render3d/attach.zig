@@ -338,8 +338,9 @@ fn preUpdate(w: *ecs.World) void {
 /// takes back what a frame wrote.
 pub fn install(w: *ecs.World) void {
     if (!w.firstInstall(@This())) return;
-    scene.pick.register(.joint, "", listJoints);
-    anim.registerPicks();
+    const picks = scene.pick.Table.of(w);
+    picks.register(.joint, "", listJoints);
+    anim.registerPicks(picks);
     w.insertResource(tr.AfterPropagate3D{ .f = afterPropagate });
     w.addSystemIn(.pre_update, .assets, "render3d.attach", preUpdate);
 }

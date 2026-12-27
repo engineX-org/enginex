@@ -103,6 +103,8 @@ pub const Game = struct {
     ally_n: usize = 0,
     /// The scene file: its prefabs, the loaded entities, and what the game keeps from it.
     prefabs: scene.Prefabs = undefined,
+    // zlinter-disable-next-line example_scene_source - backlog 153: Courier builds its own scene sources until it is ported
+    edited: scene.LayeredSource = undefined,
     scene_loaded: ?scene.LoadResult = null,
     facts: scene_load.Facts = .{},
     fg: Foreground = .{},
@@ -173,6 +175,7 @@ pub const Game = struct {
     pub const editorWorld = editor_support.world;
     pub const editorScene = editor_support.sceneRefs;
     pub const editorReload = editor_support.reload;
+    pub const editorFiles = editor_support.files;
     pub const editorFinalize = editor_support.finalize;
     pub const editorPlay = editor_support.play;
     pub const editorShapes = editor_support.shapes;

@@ -74,6 +74,7 @@ const Game = struct {
     shapes: debug.Shapes = .{},
     draw: ecs.RenderList = .{ .gpa = alloc },
     source: scene.EmbeddedSource = .{ .files = &.{} },
+    files: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
@@ -107,6 +108,9 @@ const Game = struct {
         g.destroy();
         g.load(bytes) catch @panic("the editor handed over a scene that does not load");
     }
+    pub fn editorFiles(g: *Game) *scene.Source {
+        return &g.files.first;
+    }
 };
 
 const Harness = struct {
@@ -135,7 +139,8 @@ const Harness = struct {
         h.game.reg = registry();
         h.game.shapes = .{};
         h.game.draw = .{ .gpa = alloc };
-        h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.source.source());
+        h.game.files = .{ .first = scene.Source.none, .second = h.game.source.source() };
+        h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.files.source());
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} } });
         h.ed.dpi_override = 1;

@@ -39,9 +39,10 @@ fn listLayerBits(world: *ecs.World, out: scene.ChoiceSink) Answer {
     return .listed;
 }
 
-/// Registers the lists. Calling it again changes nothing.
-pub fn register() void {
-    scene.pick.register(.layer, "", listLayers);
-    scene.pick.register(.render_pass, "", listPasses);
-    scene.pick.registerBits(layer_bits, listLayerBits);
+/// Registers the lists in the table of `w`. Calling it again changes nothing.
+pub fn register(w: *ecs.World) void {
+    const picks = scene.pick.Table.of(w);
+    picks.register(.layer, "", listLayers);
+    picks.register(.render_pass, "", listPasses);
+    picks.registerBits(layer_bits, listLayerBits);
 }

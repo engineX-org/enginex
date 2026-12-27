@@ -96,6 +96,7 @@ const Game = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     disk: scene.DiskSource,
+    files: scene.LayeredSource,
     root: scene.data.Root,
 
     fn load(g: *Game, text: []const u8) !void {
@@ -118,6 +119,9 @@ const Game = struct {
         g.loaded.deinit();
         g.world.deinit();
         g.load(bytes) catch @panic("the editor handed over a scene that does not load");
+    }
+    pub fn editorFiles(g: *Game) *scene.Source {
+        return &g.files.first;
     }
 };
 
@@ -142,7 +146,8 @@ const Fx = struct {
         r.game.reg = registry();
         r.game.shapes = .{};
         r.game.draw = .{ .gpa = alloc };
-        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
+        r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
+        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(o.scene_text);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir, .console = &r.con });
         r.con = .{};

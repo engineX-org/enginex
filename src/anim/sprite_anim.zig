@@ -308,8 +308,8 @@ fn listSheetClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.p
     return .listed;
 }
 
-pub fn registerPicks() void {
-    scene.pick.register(.clip, "sheet", listSheetClips);
+pub fn registerPicks(picks: *scene.pick.Table) void {
+    picks.register(.clip, "sheet", listSheetClips);
 }
 
 /// The clip `clip` plays as with `variant`: `<clip>_<variant>`, else `clip`. An empty `clip` is the

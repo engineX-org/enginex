@@ -50,6 +50,9 @@ fn host(R: type, G: type, r: *R) host_mod.Host {
         fn reload(ctx: *anyopaque, bytes: []const u8) void {
             cast(ctx).reload(bytes);
         }
+        fn files(ctx: *anyopaque) *scene.Source {
+            return &cast(ctx).edited.first;
+        }
         fn finalize(ctx: *anyopaque, e: ecs.Entity) host_mod.Rebuild {
             const s = cast(ctx);
             return G.editorFinalize(s.game, &s.ctx, e);
@@ -96,6 +99,7 @@ fn host(R: type, G: type, r: *R) host_mod.Host {
         .world = T.world,
         .scene = T.sceneRefs,
         .reload = T.reload,
+        .files = T.files,
         .finalize = if (@hasDecl(G, "editorFinalize")) T.finalize else null,
         .play = if (@hasDecl(G, "editorPlay")) T.play else null,
         .shapes = if (@hasDecl(G, "editorShapes")) T.shapes else null,

@@ -13,6 +13,8 @@ pub const Session = struct {
     seed: ?u64,
     ctx: *e.app.Ctx,
     scene_override: ?[:0]u8 = null,
+    // zlinter-disable-next-line example_scene_source - backlog 153: Courier builds its own scene sources until it is ported, and the editor's slot outlives each `Game.load`
+    editor_files: e.scene.LayeredSource = .{ .first = e.scene.Source.none, .second = e.scene.Source.none },
     scratch: render.Scratch = .{},
     styles: terrain.Styles,
     data_sets: [1]e.scene.DataSet,

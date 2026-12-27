@@ -80,6 +80,7 @@ const Game = struct {
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
+    files: scene.LayeredSource,
 
     fn load(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
@@ -106,6 +107,9 @@ const Game = struct {
         g.world.deinit();
         g.load(bytes) catch @panic("the editor handed over a scene that does not load");
     }
+    pub fn editorFiles(g: *Game) *scene.Source {
+        return &g.files.first;
+    }
 };
 
 const Rig = struct {
@@ -122,7 +126,8 @@ const Rig = struct {
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
         r.game.reg = registry();
-        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, source.source());
+        r.game.files = .{ .first = scene.Source.none, .second = source.source() };
+        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(scene_text);
         r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() } });
         r.ed.dpi_override = 1;
@@ -230,7 +235,7 @@ const Rig = struct {
     }
 
     fn request(r: *Rig, sid: u32, comp: []const u8, path: []const u8) scene.pick.Request {
-        return scene.pick.requestFor(r.ed.doc.reg, r.world(), r.entity(sid), comp, path).?;
+        return scene.pick.Request.of(r.ed.doc.reg, r.world(), r.entity(sid), comp, path).?;
     }
 };
 
@@ -258,7 +263,7 @@ const Names = struct {
     fn of(req: *const scene.pick.Request) !Names {
         var s: Names = .{};
         errdefer s.deinit();
-        try expectEqual(scene.pick.Answer.listed, scene.pick.choices(req, .{ .ctx = &s, .add = add }));
+        try expectEqual(scene.pick.Answer.listed, req.choices(.{ .ctx = &s, .add = add }));
         return s;
     }
 
@@ -444,8 +449,8 @@ test "editor: the path list of a Tween is what its target can run: every listed 
         defer all.deinit();
         try expectEqual(every.n, all.list.items.len);
         try expect(all.has("Sprite2D.z") and all.has("Lamp.energy") and all.has("Tween.duration"));
-        try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "Lamp.label"));
-        try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "Lamp"));
+        try expectEqual(@as(?bool, false), req.accepts("Lamp.label"));
+        try expectEqual(@as(?bool, false), req.accepts("Lamp"));
     }
 
     try doc.setField(3, "Tween", "target", r.entity(2));
@@ -463,8 +468,8 @@ test "editor: the path list of a Tween is what its target can run: every listed 
         var cmd = r.world().commands();
         try an.tween(.{ .cmd = &cmd, .target = r.entity(2), .path = path, .to = .of(slot.read(r.world().componentBytes(r.entity(2), slot.comp).?)), .seconds = 0.1 });
     }
-    try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "Sprite2D.z"));
-    try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "Lamp.nope"));
+    try expectEqual(@as(?bool, false), req.accepts("Sprite2D.z"));
+    try expectEqual(@as(?bool, false), req.accepts("Lamp.nope"));
 
     try doc.setField(3, "Tween", "path", "Lamp.tint");
     {
@@ -475,7 +480,7 @@ test "editor: the path list of a Tween is what its target can run: every listed 
         try expectEqualStrings("color", names.list.items[0]);
         for (std.meta.tags(anim.Value.Kind)) |kind| {
             const fits = anim.Value.zero(kind).coerce(.color) != null;
-            try expectEqual(@as(?bool, fits), scene.pick.accepts(&k, @tagName(kind)));
+            try expectEqual(@as(?bool, fits), k.accepts(@tagName(kind)));
         }
     }
     try doc.setField(3, "Tween", "path", "Lamp.energy");
@@ -483,11 +488,11 @@ test "editor: the path list of a Tween is what its target can run: every listed 
         const k = r.request(3, "Tween", "to");
         for (std.meta.tags(anim.Value.Kind)) |kind| {
             const fits = anim.Value.zero(kind).coerce(.float) != null;
-            try expectEqual(@as(?bool, fits), scene.pick.accepts(&k, @tagName(kind)));
+            try expectEqual(@as(?bool, fits), k.accepts(@tagName(kind)));
         }
     }
     try doc.setField(3, "Tween", "path", "Lamp.nope");
-    try expectEqual(@as(?bool, null), scene.pick.accepts(&r.request(3, "Tween", "to"), "float"));
+    try expectEqual(@as(?bool, null), r.request(3, "Tween", "to").accepts("float"));
 }
 
 test "editor: the clips and variants of a SpriteAnimator2D are the sheet's, and a variant the sheet lacks is noted" {
@@ -501,7 +506,7 @@ test "editor: the clips and variants of a SpriteAnimator2D are the sheet's, and 
     defer clips.deinit();
     try expectEqual(sheet.clips.len, clips.list.items.len);
     for (clips.list.items) |name| try expectEqualStrings(name, sprite_anim.resolve(sheet, name, "").?.name);
-    try expectEqual(@as(?bool, false), scene.pick.accepts(&clip_req, "run"));
+    try expectEqual(@as(?bool, false), clip_req.accepts("run"));
     try expect(sprite_anim.resolve(sheet, "run", "") == null);
 
     const variant_req = r.request(5, "SpriteAnimator2D", "variant");
@@ -510,7 +515,7 @@ test "editor: the clips and variants of a SpriteAnimator2D are the sheet's, and 
     try expectEqual(@as(usize, 1), variants.list.items.len);
     try expectEqualStrings("left", variants.list.items[0]);
     try expectEqualStrings("walk_left", sprite_anim.resolve(sheet, "walk", "left").?.name);
-    try expectEqual(@as(?bool, false), scene.pick.accepts(&variant_req, "up"));
+    try expectEqual(@as(?bool, false), variant_req.accepts("up"));
     try expectEqualStrings("walk", sprite_anim.resolve(sheet, "walk", "up").?.name);
 
     r.select(5);
@@ -562,7 +567,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
     defer r.close();
     const doc = &r.ed.doc;
 
-    try expectEqual(@as(?bool, null), scene.pick.accepts(&r.request(5, "Sprite2D", "layer"), "world"));
+    try expectEqual(@as(?bool, null), r.request(5, "Sprite2D", "layer").accepts("world"));
     try doc.setField(5, "Sprite2D", "layer", "wrld");
     {
         const n = r.notes(5, "Sprite2D");
@@ -580,7 +585,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
         defer layers.deinit();
         try expectEqual(plan.layers.len, layers.list.items.len);
         for (layers.list.items) |name| try expect(gfx.tryLayer(name, 0) != null);
-        try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "wrld"));
+        try expectEqual(@as(?bool, false), req.accepts("wrld"));
         try expect(gfx.tryLayer("wrld", 0) == null);
     }
     r.select(5);
@@ -614,7 +619,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
 
     var bits: Names = .{};
     defer bits.deinit();
-    try expectEqual(scene.pick.Answer.listed, scene.pick.bitNames(r.world(), "render_layers", .{ .ctx = &bits, .add = Names.add }));
+    try expectEqual(scene.pick.Answer.listed, scene.pick.Table.bitNames(r.world(), "render_layers", .{ .ctx = &bits, .add = Names.add }));
     try expectEqual(plan.layers.len, bits.list.items.len);
     for (bits.list.items, 0..) |name, i| try expectEqual(@as(?u8, @intCast(i)), plan.layerIndex(name));
     r.select(6);
@@ -644,7 +649,7 @@ test "editor: a camera's output is one of the brain's, and its CameraFollow2D ta
     try expectEqual(@as(usize, brain.output_count), outputs.list.items.len);
     for (0..4) |i| {
         var nb: [8]u8 = undefined;
-        try expectEqual(@as(?bool, i < brain.output_count), scene.pick.accepts(&req, try std.mem.print(&nb, "{d}", .{i})));
+        try expectEqual(@as(?bool, i < brain.output_count), req.accepts(try std.mem.print(&nb, "{d}", .{i})));
     }
     r.select(6);
     try r.click("pick:Camera2D.output");
@@ -658,7 +663,7 @@ test "editor: a camera's output is one of the brain's, and its CameraFollow2D ta
     }
 
     const follow = r.request(6, "CameraFollow2D", "target");
-    for (r.ed.items.items) |it| try expectEqual(r.world().has(Transform2D, it.e), scene.pick.entityAccepted(&follow, it.e));
+    for (r.ed.items.items) |it| try expectEqual(r.world().has(Transform2D, it.e), follow.entityAccepted(it.e));
     try r.click("entity:CameraFollow2D.target");
     try expect(r.has("opt:hub  #1") and r.has("opt:lamp  #2") and r.has("opt:hero  #5"));
     try expect(!r.has("opt:bare  #4") and !r.has("opt:cam  #6") and !r.has("opt:dusk  #7"));
@@ -677,10 +682,9 @@ test "editor: a camera's output is one of the brain's, and its CameraFollow2D ta
 
 test "editor: a light mask is a checkbox per bit, with the names the game gave the bits" {
     const reg = registry();
-    scene.pick.nameBits(lights2d.light_bits, &.{ "world", "player", "", "ui" });
-    defer scene.pick.nameBits(lights2d.light_bits, &.{});
     const r = try Rig.open();
     defer r.close();
+    scene.pick.Table.of(r.world()).nameBits(lights2d.light_bits, &.{ "world", "player", "", "ui" });
     r.select(5);
     try r.click("bits:Sprite2D.light_layers");
     for (0..8) |bit| {

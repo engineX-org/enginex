@@ -55,6 +55,7 @@ const Game = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     disk: scene.DiskSource,
+    files: scene.LayeredSource,
     with_rig: bool,
     root: scene.data.Root = .source,
 
@@ -78,6 +79,9 @@ const Game = struct {
         g.world.deinit();
         g.load(bytes) catch @panic("the editor handed over a scene that does not load");
     }
+    pub fn editorFiles(g: *Game) *scene.Source {
+        return &g.files.first;
+    }
 };
 
 const Rig = struct {
@@ -100,7 +104,8 @@ const Rig = struct {
         r.game.with_rig = o.with_rig;
         r.game.root = o.root;
         r.game.reg = registry();
-        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
+        r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
+        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(if (o.with_rig) hero_scene else Doc.empty_scene);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir, .console = &r.con });
         r.con = .{};
@@ -937,13 +942,13 @@ test "editor: the clips a Skeleton2D picks from are the clips of its clip file" 
     const e = r.doc.entity(3).?;
     const loaded = try w.resource(skel2d.Assets).?.load("rig/hero.skel2d", "rig/hero.clips2d");
     const set = loaded.clips.?;
-    const req = scene.pick.requestFor(r.doc.reg, w, e, "Skeleton2D", "clip").?;
+    const req = scene.pick.Request.of(r.doc.reg, w, e, "Skeleton2D", "clip").?;
     var list: ClipList = .{ .set = set };
-    try expectEqual(scene.pick.Answer.listed, scene.pick.choices(&req, .{ .ctx = &list, .add = ClipList.add }));
+    try expectEqual(scene.pick.Answer.listed, req.choices(.{ .ctx = &list, .add = ClipList.add }));
     try expectEqual(set.clips.len, list.n);
     try expectEqual(@as(usize, 0), list.missing);
     try expect(list.n > 0);
-    try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "moonwalk"));
+    try expectEqual(@as(?bool, false), req.accepts("moonwalk"));
     try expect(set.find("moonwalk") == null);
 }
 

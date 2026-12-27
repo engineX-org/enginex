@@ -194,7 +194,7 @@ pub fn segmentCounts(s: gfx.OccluderSegment, view_is_context: bool) bool {
 /// whatever order the modules are installed in (`sprite2d.install` and `skel2d.install` call it). Calling it again
 /// does nothing.
 pub fn install(w: *ecs.World) void {
-    @import("render_picks.zig").register();
+    @import("render_picks.zig").register(w);
     w.addRenderHook(.gather, gather);
 }
 

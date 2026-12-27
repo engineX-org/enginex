@@ -43,6 +43,7 @@ pub const Game = struct {
     threads_arg: ?u32,
     debug_arg: bool,
     scene_source: e.scene.Source,
+    editor_files: *e.scene.Source,
     world: ecs.World,
     cam: ecs.Entity,
     map: e.input.ActionMap(Act),
@@ -79,6 +80,7 @@ pub const Game = struct {
             .threads_arg = o.ctx.flags.workers,
             .debug_arg = o.flags.debug_draw,
             .scene_source = o.ctx.source,
+            .editor_files = o.ctx.editor_files,
             .world = undefined,
             .cam = undefined,
             .map = .{},
@@ -127,6 +129,10 @@ pub const Game = struct {
 
     pub fn editorScene(g: *Game) e.editor.SceneRefs {
         return .{ .prefabs = &g.prefabs, .loaded = &g.loaded };
+    }
+
+    pub fn editorFiles(g: *Game) *e.scene.Source {
+        return g.editor_files;
     }
 
     pub fn editorReload(g: *Game, bytes: []const u8) void {

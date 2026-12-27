@@ -172,6 +172,7 @@ const Game3 = struct {
     source: scene.EmbeddedSource = .{ .files = &prefab_files },
     /// For tests that save files and read them back through the game: the files live on disk.
     disk: scene.DiskSource = .{ .root = "" },
+    files: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
     on_disk: bool = false,
     nav: bool = false,
     reg: scene.Registry,
@@ -184,7 +185,8 @@ const Game3 = struct {
     }
 
     fn ownSource(g: *Game3) scene.Source {
-        return if (g.on_disk) g.disk.source() else g.source.source();
+        g.files.second = if (g.on_disk) g.disk.source() else g.source.source();
+        return g.files.source();
     }
 
     fn load(g: *Game3, text: []const u8) !void {
@@ -248,6 +250,9 @@ const Game3 = struct {
         alloc.destroy(old_world);
         old_prefabs.deinit();
     }
+    pub fn editorFiles(g: *Game3) *scene.Source {
+        return &g.files.first;
+    }
 };
 
 /// The document of the 3D game and the headless Dear ImGui context the Scene view is drawn in.
@@ -289,6 +294,7 @@ const Harness = struct {
         gfx.headless = true;
         h.game = try alloc.create(Game3);
         h.game.source = .{ .files = &prefab_files };
+        h.game.files = .{ .first = scene.Source.none, .second = scene.Source.none };
         h.game.disk = .{ .root = source_dir };
         h.game.on_disk = o.disk;
         h.game.nav = o.nav;
@@ -919,6 +925,7 @@ test "editor: a 2D scene keeps the 2D Scene view" {
         prefabs: scene.Prefabs,
         loaded: scene.LoadResult,
         source: scene.EmbeddedSource = .{ .files = &.{} },
+        files: scene.LayeredSource,
         pub fn editorWorld(s: *@This()) *ecs.World {
             return &s.world;
         }
@@ -929,11 +936,15 @@ test "editor: a 2D scene keeps the 2D Scene view" {
             _ = s;
             _ = bytes;
         }
+        pub fn editorFiles(s: *@This()) *scene.Source {
+            return &s.files.first;
+        }
     } = undefined;
     stub.source = .{ .files = &.{} };
+    stub.files = .{ .first = scene.Source.none, .second = stub.source.source() };
     stub.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
     defer stub.world.deinit();
-    stub.prefabs = scene.Prefabs.init(alloc, &reg2, stub.source.source());
+    stub.prefabs = scene.Prefabs.init(alloc, &reg2, stub.files.source());
     defer stub.prefabs.deinit();
     const text = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 5, 5 } } } } } }\n";
     const z = try scene.dupeZ(alloc, text);
@@ -2154,13 +2165,13 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     const doc = &h.ed.doc;
     const w = doc.world();
     var listed: Listed = .{};
-    const joint_req = scene.pick.requestFor(doc.reg, w, doc.entity(2).?, "JointAttachment", "joint").?;
-    try std.testing.expectEqual(scene.pick.Answer.listed, scene.pick.choices(&joint_req, .{ .ctx = &listed, .add = Listed.add }));
+    const joint_req = scene.pick.Request.of(doc.reg, w, doc.entity(2).?, "JointAttachment", "joint").?;
+    try std.testing.expectEqual(scene.pick.Answer.listed, joint_req.choices(.{ .ctx = &listed, .add = Listed.add }));
     try std.testing.expectEqual(@as(usize, 3), listed.n);
     try std.testing.expectEqualStrings("Bone0", listed.at(0));
     try std.testing.expectEqualStrings("Bone2", listed.at(2));
-    for (0..listed.n) |i| try std.testing.expectEqual(@as(?bool, true), scene.pick.accepts(&joint_req, listed.at(i)));
-    try std.testing.expectEqual(@as(?bool, false), scene.pick.accepts(&joint_req, "Elbow"));
+    for (0..listed.n) |i| try std.testing.expectEqual(@as(?bool, true), joint_req.accepts(listed.at(i)));
+    try std.testing.expectEqual(@as(?bool, false), joint_req.accepts("Elbow"));
 
     var nb: [1024]u8 = undefined;
     var bad: usize = 0;
@@ -2297,13 +2308,13 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     const en = &doc.reg.entries[entry];
 
     var with_lib: ClipNames = .{};
-    const lib_req = scene.pick.requestFor(doc.reg, w, doc.entity(1).?, "Animator3D", "clip").?;
-    _ = scene.pick.choices(&lib_req, .{ .ctx = &with_lib, .add = ClipNames.add });
+    const lib_req = scene.pick.Request.of(doc.reg, w, doc.entity(1).?, "Animator3D", "clip").?;
+    _ = lib_req.choices(.{ .ctx = &with_lib, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 3), with_lib.n);
     try std.testing.expect(with_lib.has("Sway") and with_lib.has("Walk-loop") and with_lib.has("Wave"));
     var plain: ClipNames = .{};
-    const plain_req = scene.pick.requestFor(doc.reg, w, doc.entity(2).?, "Animator3D", "clip").?;
-    _ = scene.pick.choices(&plain_req, .{ .ctx = &plain, .add = ClipNames.add });
+    const plain_req = scene.pick.Request.of(doc.reg, w, doc.entity(2).?, "Animator3D", "clip").?;
+    _ = plain_req.choices(.{ .ctx = &plain, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 1), plain.n);
     try std.testing.expect(plain.has("Sway"));
 
@@ -2320,8 +2331,8 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     again.ed.doc.select(1);
     for (0..3) |_| again.frame();
     var reloaded: ClipNames = .{};
-    const again_req = scene.pick.requestFor(again.ed.doc.reg, again.ed.doc.world(), again.ed.doc.entity(1).?, "Animator3D", "clip").?;
-    _ = scene.pick.choices(&again_req, .{ .ctx = &reloaded, .add = ClipNames.add });
+    const again_req = scene.pick.Request.of(again.ed.doc.reg, again.ed.doc.world(), again.ed.doc.entity(1).?, "Animator3D", "clip").?;
+    _ = again_req.choices(.{ .ctx = &reloaded, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 3), reloaded.n);
 }
 
@@ -2470,12 +2481,12 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     const md = &render3d_assets.get(w.get(render3d_comps.Mesh3D, hero).?.rt.asset).model;
     const joints = md.skin.?.joints;
 
-    const hips = scene.pick.requestFor(doc.reg, w, hero, "IkRig", "hips").?;
+    const hips = scene.pick.Request.of(doc.reg, w, hero, "IkRig", "hips").?;
     var counter: Listed = .{};
-    try std.testing.expectEqual(scene.pick.Answer.listed, scene.pick.choices(&hips, .{ .ctx = &counter, .add = Listed.add }));
+    try std.testing.expectEqual(scene.pick.Answer.listed, hips.choices(.{ .ctx = &counter, .add = Listed.add }));
     try std.testing.expectEqual(joints.len, counter.n);
-    for (joints) |nd| try std.testing.expectEqual(@as(?bool, true), scene.pick.accepts(&hips, md.nodes[nd].name));
-    try std.testing.expectEqual(@as(?bool, false), scene.pick.accepts(&hips, "tail"));
+    for (joints) |nd| try std.testing.expectEqual(@as(?bool, true), hips.accepts(md.nodes[nd].name));
+    try std.testing.expectEqual(@as(?bool, false), hips.accepts("tail"));
     try std.testing.expect(render3d_attach.jointIndex(md, "tail") == null);
 
     doc.select(1);
@@ -2500,9 +2511,9 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
 
     const world_now = doc.world();
     const hero_now = doc.entity(1).?;
-    const clip = scene.pick.requestFor(doc.reg, world_now, hero_now, "Animator3D", "clip").?;
-    try std.testing.expectEqual(@as(?bool, true), scene.pick.accepts(&clip, "Idle_Loop"));
-    try std.testing.expectEqual(@as(?bool, false), scene.pick.accepts(&clip, "Moonwalk"));
+    const clip = scene.pick.Request.of(doc.reg, world_now, hero_now, "Animator3D", "clip").?;
+    try std.testing.expectEqual(@as(?bool, true), clip.accepts("Idle_Loop"));
+    try std.testing.expectEqual(@as(?bool, false), clip.accepts("Moonwalk"));
     try doc.setField(1, "Animator3D", "clip", @as([]const u8, "Moonwalk"));
     h.settle();
     {
@@ -2514,9 +2525,9 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
         try std.testing.expectEqualStrings("clip: no clip 'Moonwalk'", notes.all()[0].message());
     }
 
-    const parent = scene.pick.requestFor(doc.reg, doc.world(), doc.entity(1).?, "Mesh3D", "visibility_parent").?;
-    try std.testing.expect(scene.pick.entityAccepted(&parent, doc.entity(3).?));
-    try std.testing.expect(!scene.pick.entityAccepted(&parent, doc.entity(2).?));
+    const parent = scene.pick.Request.of(doc.reg, doc.world(), doc.entity(1).?, "Mesh3D", "visibility_parent").?;
+    try std.testing.expect(parent.entityAccepted(doc.entity(3).?));
+    try std.testing.expect(!parent.entityAccepted(doc.entity(2).?));
     try doc.setField(1, "Mesh3D", "visibility_parent", doc.entity(2).?);
     {
         const entry = doc.reg.indexOf(render3d_comps.Mesh3D).?;

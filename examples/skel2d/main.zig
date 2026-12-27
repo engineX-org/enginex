@@ -93,6 +93,10 @@ const Game = struct {
         defer e.fileio.alloc.free(copy);
         g.scenes.reload(copy);
     }
+
+    pub fn editorFiles(g: *Game) *e.scene.Source {
+        return &g.scenes.edited.first;
+    }
 };
 
 pub fn main(init: std.process.Init) void {

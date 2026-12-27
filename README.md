@@ -2976,11 +2976,11 @@ A sibling name that is not a field is a compile error. The clip sets are
 `"skel2d"` and `"sheet"`.
 
 The module that owns the values lists them. It registers one function in its
-`install`, and the function
+`install`, in the table of the world, and the function
 gets the struct that holds the field and its bytes:
 
 ```zig
-scene.pick.register(.clip, "sheet", listSheetClips);
+scene.pick.Table.of(world).register(.clip, "sheet", listSheetClips);
 
 fn listSheetClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
     const sheet = loadSheet(req.text(req.pick.clip.from[0])) orelse return .unknown;
@@ -3009,11 +3009,11 @@ puts the same text in the
 `name` of its `tween_failed` event.
 
 A `layers` or `mask` field with a `bits` hint is a list of checkboxes. The game
-names the bits of a group once, and
+names the bits of a group when it builds its world, and
 bits without a name show their number:
 
 ```zig
-scene.pick.nameBits(enginex.lights2d.light_bits, &.{ "world", "player", "ui" });
+scene.pick.Table.of(world).nameBits(enginex.lights2d.light_bits, &.{ "world", "player", "ui" });
 ```
 
 The groups are `lights2d.light_bits` (a light's `light_mask` and the
@@ -3312,6 +3312,7 @@ A game implements a few methods and passes them in `main`:
 pub fn editorWorld(g: *Game) *ecs.World
 pub fn editorScene(g: *Game) e.editor.SceneRefs               // .{ .prefabs = &g.prefabs, .loaded = &g.scene_loaded.? }
 pub fn editorReload(g: *Game, bytes: []const u8) void         // tear down, rebuild from these scene bytes
+pub fn editorFiles(g: *Game) *e.scene.Source                  // the slot for the files the editor serves from memory
 // optional
 pub fn editorFinalize(g: *Game, ent: ecs.Entity) e.editor.Rebuild   // after an edit; .scene asks for a rebuild
 pub fn editorPlay(g: *Game) void                              // after Play rebuilt the scene (skip a title screen)
@@ -3347,6 +3348,28 @@ that keeps its
 `bytes` instead of the file for every later load;
 Courier does it in
 `examples/courier/scene_load.zig` (`setOverride`) and `editor_support.zig`.
+
+`editorFiles` is required. A host without it does not compile. It returns a
+`scene.Source` the game owns, `scene.Source.none` until the editor sets it.
+The editor points it at the files it serves from memory: a prefab it wrote
+somewhere the game does not read from, or the old text of a prefab while an
+undo went back past its save. The game reads the slot ahead of its own source
+in every `Prefabs` it builds:
+
+```zig
+files: e.scene.LayeredSource = .{ .first = e.scene.Source.none, .second = own_source },
+
+pub fn editorFiles(g: *Game) *e.scene.Source {
+    return &g.files.first;
+}
+
+g.prefabs = e.scene.Prefabs.init(gpa, &g.registry, g.files.source());
+```
+
+A game that is its own host and reads through `ctx.source` returns
+`ctx.editor_files`. The editor prints an error in its console when a file it
+serves does not read back through the game's `Prefabs`.
+
 `editorFinalize`
 returns `.scene` when the
 edit changes what other entities derive from (Courier's solids, zones, spawn

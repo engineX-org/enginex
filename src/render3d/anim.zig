@@ -458,8 +458,8 @@ fn listModelClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.p
     return .listed;
 }
 
-pub fn registerPicks() void {
-    scene.pick.register(.clip, "model", listModelClips);
+pub fn registerPicks(picks: *scene.pick.Table) void {
+    picks.register(.clip, "model", listModelClips);
 }
 
 fn advance(t: *Track, clips: []const Clip, dt: f32) void {

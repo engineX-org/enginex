@@ -547,6 +547,8 @@ pub const Options = struct {
     scene_text: ?[:0]const u8 = null,
     /// The editor builds the scene from any text, so a scene without the hero or the cameras loads.
     editor: bool = false,
+    /// Files read ahead of the sim's own: the editor's, through the game's `editorFiles` slot.
+    files: scene.Source = scene.Source.none,
     wolf_nav: bool = true,
 };
 
@@ -580,6 +582,7 @@ pub const Sim = struct {
     prefabs: scene.Prefabs,
     disk: scene.DiskSource,
     layered: scene.LayeredSource,
+    edited: scene.LayeredSource,
     anim_layered: scene.LayeredSource,
     loaded: scene.LoadResult,
     hero: ecs.Entity,
@@ -594,7 +597,8 @@ pub const Sim = struct {
         s.disk = .{ .root = e.fileio.project_dir };
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
         s.anim_layered = .{ .first = s.disk.source(), .second = anim_embedded.source() };
-        s.prefabs = scene.Prefabs.init(gpa, opt.registry, s.layered.source());
+        s.edited = .{ .first = opt.files, .second = s.layered.source() };
+        s.prefabs = scene.Prefabs.init(gpa, opt.registry, s.edited.source());
 
         var mx = L.Matrix.none();
         mx.collide(.player, .world);

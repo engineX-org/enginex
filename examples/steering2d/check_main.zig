@@ -107,6 +107,10 @@ const Check = struct {
     pub fn editorReload(g: *Check, bytes: []const u8) void {
         game.Game.editorReload(g.inner, bytes);
     }
+
+    pub fn editorFiles(g: *Check) *e.scene.Source {
+        return game.Game.editorFiles(g.inner);
+    }
 };
 
 pub fn main(init: std.process.Init) void {

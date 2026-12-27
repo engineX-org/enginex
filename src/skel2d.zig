@@ -757,7 +757,7 @@ fn listClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.A
 /// this system, as for 3D graphs. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (!w.firstInstall(@This())) return;
-    scene.pick.register(.clip, "skel2d", listClips);
+    scene.pick.Table.of(w).register(.clip, "skel2d", listClips);
     w.insertResource(Assets.init(cfg));
     w.configureSet(.update, .skeleton, .{ .after = &.{.anim} });
     w.addSystemWith(.update, .{ .set = .skeleton, .name = "skel2d", .timed = true }, stepSystem);

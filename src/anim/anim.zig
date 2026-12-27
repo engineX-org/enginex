@@ -705,8 +705,9 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     w.insertResource(Anim.init(w, cfg.registry, cfg.source));
     w.resource(Anim).?.root = cfg.root;
     w.insertResource(AnimEvents{});
-    scene.pick.register(.field_path, "", listFieldPaths);
-    sprite_anim.registerPicks();
+    const picks = scene.pick.Table.of(w);
+    picks.register(.field_path, "", listFieldPaths);
+    sprite_anim.registerPicks(picks);
     w.configureSet(.update, .anim, .{ .before = &.{.skeleton} });
     w.configureSet(.update, .react, .{ .after = &.{ .anim, .skeleton } });
     w.addSystemWith(.update, .{ .set = .anim, .name = "anim", .timed = true }, step);
