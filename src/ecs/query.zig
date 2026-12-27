@@ -13,6 +13,7 @@ const Commands = @import("commands.zig").Commands;
 const prof = @import("prof.zig");
 const reg = @import("registry.zig");
 const std = @import("std");
+const system = @import("system.zig");
 const World = @import("world.zig").World;
 
 const Entity = cfg.Entity;
@@ -532,7 +533,7 @@ pub fn Query(comptime terms: anytype) type {
                     }
                 }
             };
-            var ctx: JC = .{ .q = self, .w = w, .batch = batch, .total = total, .sys = prof.current_sys, .user = ctx_val };
+            var ctx: JC = .{ .q = self, .w = w, .batch = batch, .total = total, .sys = system.current_sys, .user = ctx_val };
             w.lockIteration();
             defer w.unlockIteration();
             w.pool.run(n_jobs, &ctx, Thunk.run);

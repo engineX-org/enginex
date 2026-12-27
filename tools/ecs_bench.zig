@@ -28,7 +28,7 @@ const transform = e.transform;
 /// 100k entities in trees of three levels (1 root, 4 children, 16 grandchildren): the cost of
 /// `transform.propagate2D` for the first pass (depths are worked out), a steady tick, and a tick where
 /// every root moved. Printed in ms, and written to the report as zones.
-fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
+fn benchTransforms(stats: *prof.Stats, alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
     defer world.deinit();
     const w = &world;
@@ -58,13 +58,13 @@ fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads:
     const first = nowMs() - t0;
     for (0..5) |_| transform.propagate2D(w);
     const reps = 100;
-    prof.frameBegin();
+    stats.frameBegin();
     const z = prof.zone(name);
     const t1 = nowMs();
     for (0..reps) |_| transform.propagate2D(w);
     const steady = (nowMs() - t1) / reps;
     z.end();
-    prof.frameEnd();
+    stats.frameEnd();
     const t2 = nowMs();
     for (0..reps) |k| {
         const kf: f32 = @floatFromInt(k);
@@ -104,12 +104,12 @@ fn spawnAll(w: *ecs.World, out: []ecs.Entity) void {
     }
 }
 
-fn frame(comptime name: []const u8, comptime body: anytype, args: anytype) void {
-    prof.frameBegin();
+fn frame(stats: *prof.Stats, comptime name: []const u8, comptime body: anytype, args: anytype) void {
+    stats.frameBegin();
     const z = prof.zone(name);
     @call(.auto, body, args);
     z.end();
-    prof.frameEnd();
+    stats.frameEnd();
 }
 
 fn runEach(q: Q, dt: f32) void {
@@ -195,7 +195,7 @@ fn nowMs() f64 {
     return e.sokol.time.ms(e.sokol.time.now());
 }
 
-fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32, dt: f32) !void {
+fn benchPile(stats: *prof.Stats, alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32, dt: f32) !void {
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
     defer world.deinit();
     const w = &world;
@@ -221,12 +221,12 @@ fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32,
     for (0..30) |_| w.update(dt);
     const measured = 120;
     const t0 = nowMs();
-    for (0..measured) |_| frame(name, tickWorld, .{ w, dt });
+    for (0..measured) |_| frame(stats, name, tickWorld, .{ w, dt });
     const avg = (nowMs() - t0) / measured;
     e.log.out("ecs-bench: {s}: {d} bodies, {d} awake, box2d workers {d}, avg tick {d:.3} ms over the last {d} ticks\n", .{ name, p.bodyCount(), p.awakeBodyCount(), p.box2d_workers, avg, measured });
 }
 
-fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32, dt: f32) !void {
+fn benchCharacters(stats: *prof.Stats, alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32, dt: f32) !void {
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
     defer world.deinit();
     const w = &world;
@@ -255,7 +255,7 @@ fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads:
     for (0..180) |_| w.update(dt);
     const measured = 240;
     const t0 = nowMs();
-    for (0..measured) |_| frame(name, tickWorld, .{ w, dt });
+    for (0..measured) |_| frame(stats, name, tickWorld, .{ w, dt });
     const avg = (nowMs() - t0) / measured;
     var floor_n: usize = 0;
     var cq = w.query(.{physics2d.CharacterState2D});
@@ -274,6 +274,8 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const out_path: []const u8 = if (args.len > 1) args[1] else "zig-out/bench/ecs.json";
     const alloc = fileio.alloc;
+    const stats = try prof.Stats.create(.{ .gpa = alloc });
+    defer stats.destroy();
     var dt: f32 = 1.0 / 60.0;
     std.mem.doNotOptimizeAway(&dt);
 
@@ -289,8 +291,8 @@ pub fn main(init: std.process.Init) !void {
     warm(1, spawnAll, .{ w, es });
     warm(1, destroyAll, .{ w, es });
     for (0..8) |_| {
-        frame("spawn_1m", spawnAll, .{ w, es });
-        frame("destroy_1m", destroyAll, .{ w, es });
+        frame(stats, "spawn_1m", spawnAll, .{ w, es });
+        frame(stats, "destroy_1m", destroyAll, .{ w, es });
     }
 
     // Iterate 1M entities.
@@ -298,9 +300,9 @@ pub fn main(init: std.process.Init) !void {
     const q = w.query(.{ *Position, Velocity });
     warm(3, runEach, .{ q, dt });
     warm(3, runParEach, .{ q, dt });
-    for (0..40) |_| frame("iterate_each_1t", runEach, .{ q, dt });
-    for (0..40) |_| frame("iterate_chunks_1t", runChunks, .{ q, dt });
-    for (0..40) |_| frame("iterate_parEach", runParEach, .{ q, dt });
+    for (0..40) |_| frame(stats, "iterate_each_1t", runEach, .{ q, dt });
+    for (0..40) |_| frame(stats, "iterate_chunks_1t", runChunks, .{ q, dt });
+    for (0..40) |_| frame(stats, "iterate_parEach", runParEach, .{ q, dt });
 
     // Baselines: the same update on plain arrays.
     const pos = try alloc.alloc(Vec3, n_big);
@@ -312,7 +314,7 @@ pub fn main(init: std.process.Init) !void {
         v.* = .{ .x = 1, .y = 0.5, .z = 0.25 };
     }
     warm(3, runSoa, .{ pos, vel, dt });
-    for (0..40) |_| frame("baseline_arrays_1t", runSoa, .{ pos, vel, dt });
+    for (0..40) |_| frame(stats, "baseline_arrays_1t", runSoa, .{ pos, vel, dt });
     const lane_mem = try alloc.alloc(f32, 6 * n_big);
     defer alloc.free(lane_mem);
     @memset(lane_mem, 1);
@@ -325,7 +327,7 @@ pub fn main(init: std.process.Init) !void {
         .vz = lane_mem[5 * n_big ..][0..n_big],
     };
     warm(3, runLanes, .{ lanes, dt });
-    for (0..40) |_| frame("baseline_lanes_1t", runLanes, .{ lanes, dt });
+    for (0..40) |_| frame(stats, "baseline_lanes_1t", runLanes, .{ lanes, dt });
 
     // Position.x started at (i & 1023) and every pass adds 1 * dt.
     const probe = w.get(Position, es[1]).?.v.x;
@@ -341,15 +343,15 @@ pub fn main(init: std.process.Init) !void {
     warm(1, addTags, .{ w, small });
     warm(1, removeTags, .{ w, small });
     for (0..10) |_| {
-        frame("tag_add_100k", addTags, .{ w, small });
-        frame("tag_remove_100k", removeTags, .{ w, small });
+        frame(stats, "tag_add_100k", addTags, .{ w, small });
+        frame(stats, "tag_remove_100k", removeTags, .{ w, small });
     }
     destroyAll(w, small);
 
     // 10k scripts with an update hook.
     for (0..n_scripts) |i| _ = w.spawn(.{Rotor{ .speed = @floatFromInt(i & 7) }});
     warm(3, runScripts, .{ w, dt });
-    for (0..100) |_| frame("scripts_update_10k", runScripts, .{ w, dt });
+    for (0..100) |_| frame(stats, "scripts_update_10k", runScripts, .{ w, dt });
 
     // Sanity: the loops above really did the work.
     const rq = w.query(.{Rotor});
@@ -376,18 +378,18 @@ pub fn main(init: std.process.Init) !void {
     e.log.out("ecs-bench: script check ok, {d} hooks ran {d:.0} times each, total angle {d:.1}\n", .{ checked, updates, angle_sum });
 
     // Physics: a pile of 10k dynamic boxes and 1000 character bodies, without and with workers.
-    try benchPile(alloc, "physics_pile_10k_0w", 0, dt);
-    try benchPile(alloc, "physics_pile_10k_nw", null, dt);
-    try benchCharacters(alloc, "physics_characters_1000_0w", 0, dt);
-    try benchCharacters(alloc, "physics_characters_1000_nw", null, dt);
+    try benchPile(stats, alloc, "physics_pile_10k_0w", 0, dt);
+    try benchPile(stats, alloc, "physics_pile_10k_nw", null, dt);
+    try benchCharacters(stats, alloc, "physics_characters_1000_0w", 0, dt);
+    try benchCharacters(stats, alloc, "physics_characters_1000_nw", null, dt);
 
-    try benchTransforms(alloc, "transform_100k_0w", 0);
-    try benchTransforms(alloc, "transform_100k_nw", null);
+    try benchTransforms(stats, alloc, "transform_100k_0w", 0);
+    try benchTransforms(stats, alloc, "transform_100k_nw", null);
 
     const buf = try alloc.alloc(u8, 256 * 1024);
     defer alloc.free(buf);
     var wr = std.Io.Writer.fixed(buf);
-    try prof.writeReport(&wr, .{
+    try stats.writeReport(&wr, .{
         .build = build_name,
         .backend = "ecs",
         .resolution = .{ .w = 0, .h = 0 },

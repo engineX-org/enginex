@@ -356,6 +356,8 @@ fn Runner(G: type) type {
         fn create(o: struct { gpa: std.mem.Allocator, config: Options, mode: Mode, flags: StdFlags, game_flags: Flags, args: []const [:0]const u8 }) !*R {
             const mixer = try audio.Mixer.create(.{ .gpa = o.gpa });
             errdefer mixer.destroy();
+            const stats = try profiler.Stats.create(.{ .gpa = o.gpa });
+            errdefer stats.destroy();
             const r = try o.gpa.create(R);
             r.* = .{
                 .gpa = o.gpa,
@@ -372,7 +374,7 @@ fn Runner(G: type) type {
                 .loaded = undefined,
                 .input = .{},
                 .audio = mixer,
-                .run = .{ .draw = .{ .gpa = o.gpa } },
+                .run = .{ .draw = .{ .gpa = o.gpa }, .profiler = stats },
                 .diag = .{},
                 .built = false,
                 .echo_reports = true,
@@ -419,6 +421,7 @@ fn Runner(G: type) type {
         fn destroy(r: *R) void {
             r.audio.destroy();
             r.run.draw.deinit();
+            r.run.profiler.destroy();
             r.gpa.destroy(r);
         }
 

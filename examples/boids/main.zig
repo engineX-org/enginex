@@ -120,17 +120,17 @@ const Game = struct {
         return buf[0..out];
     }
 
-    fn drawHud(g: *Game, cv: *gfx.Canvas, s: *const Sim) void {
+    fn drawHud(g: *Game, cv: *gfx.Canvas, s: *const Sim, stats: *const prof.Stats) void {
         var line1: [160]u8 = undefined;
         var line2: [200]u8 = undefined;
         var line3: [160]u8 = undefined;
         var nb: [16]u8 = undefined;
-        const tick_s = prof.recentZone("tick");
-        const grid_s = prof.recentZone("sys.grid");
-        const steer_s = prof.recentZone("sys.steer");
-        const int_s = prof.recentZone("sys.integrate");
-        const rec_s = prof.recentZone("render.record");
-        const frame_s = prof.recentFrame();
+        const tick_s = stats.recentZone("tick");
+        const grid_s = stats.recentZone("sys.grid");
+        const steer_s = stats.recentZone("sys.steer");
+        const int_s = stats.recentZone("sys.integrate");
+        const rec_s = stats.recentZone("render.record");
+        const frame_s = stats.recentFrame();
         const fps: f64 = if (frame_s.avg > 0) 1000.0 / frame_s.avg else 0;
         const l1 = std.mem.print(&line1, "{s} boids{s}", .{ Game.fmtCount(&nb, s.alive), if (s.paused) "   (paused)" else "" }) catch "";
         const l2 = std.mem.print(&line2, "tick {d:.2} ms   grid {d:.2}   steer {d:.2}   integrate {d:.2}   render {d:.2} ms   {d:.0} fps   {d} threads", .{
@@ -163,7 +163,7 @@ const Game = struct {
         cv.rect(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("0b0f1a"));
         cv.rectOutline(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("2a3552"), 2.0 / zoom);
         g.fill.draw(.{ .world = &g.world, .cv = cv, .alpha = alpha, .dt = s.dt, .px = 1.0 / zoom });
-        g.drawHud(gfx.layer("hud"), s);
+        g.drawHud(gfx.layer("hud"), s, ctx.run.profiler);
 
         if (g.shot_path) |p| {
             if (g.frames == g.shot_frame) gfx.requestScreenshot(p);

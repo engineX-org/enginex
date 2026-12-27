@@ -1685,8 +1685,7 @@ world.update(dt);
 - An entity handle is 20 bits of index and 12 of generation in a u32, so a world
   holds
   1048574 entities at once.
-- Zones `ecs.*` appear in profiler reports. Call `sokol.time.setup()` first when
-  no app loop does.
+- Zones `ecs.*` appear in profiler reports.
 
 ## Transform hierarchy
 
@@ -2490,7 +2489,8 @@ tick, the same way, to restart a level. `ctx.mode` is `.play`, `.headless`,
 `.offscreen` or `.editor` (`--offscreen` on a backend that needs a window is
 `.play`); a game never sets `gfx.headless`. `ctx.world` keeps its address across
 reloads. `ctx.run` is the `app.Run` of this run: `ctx.quit(code)` ends it with
-an exit code, and `ctx.run.time_scale` scales the tick delta. An editor script
+an exit code, `ctx.run.time_scale` scales the tick delta, and
+`ctx.run.profiler` has what the profiler measured. An editor script
 ends its session with `s.quit(code)`.
 A scene that does not load prints `file:line:column: error: ...` and exits 1; in
 the editor it goes to the
@@ -6613,10 +6613,20 @@ F3 toggles the profiler overlay. `-Dprofiler=false` compiles the profiler out.
 `--bench=<out.json>` with `--frames=N` and `--warmup=N` runs an example for a
 fixed number of frames and writes a report. The format is in `src/profiler.zig`.
 
+`profiler.zone("name")`, `profiler.counter` and `profiler.add` record into the
+frame in progress from any engine or game code on the main thread. What a run
+measured is its `profiler.Stats`, which a game reads as `ctx.run.profiler`:
+`recentFrame()`, `recentZone("tick")`, `recentZones(rows)`, `frameTimes(out)`,
+`counterLast("gpu.ms")` and `writeReport(writer, info)`. A tool with no app loop
+makes its own with `profiler.Stats.create(.{ .gpa = gpa })` and calls
+`frameBegin()` and `frameEnd()` around each frame, as `tools/ecs_bench.zig`
+does.
+
 ```sh
 zig build -Doptimize=ReleaseFast bench                  # Courier, headless: zig-out/bench/headless.json
 zig build -Doptimize=ReleaseFast ecs-bench              # ECS and transform benchmark: zig-out/bench/ecs.json
 zig build -Doptimize=ReleaseFast audio-bench            # the audio mixer on Courier's sounds and music, no device
+zig build -Doptimize=ReleaseFast profiler-bench         # ns per profiler zone, counter write and frame
 zig build -Doptimize=ReleaseFast boids-bench            # 10k to 200k boids: zig-out/bench/boids_*.json
 zig build -Doptimize=ReleaseFast physics3d-bench        # 10k boxes and 100 characters
 zig build -Doptimize=ReleaseFast det-bench              # deterministic math against the builtins
@@ -6755,6 +6765,7 @@ Every `test-*` step and every `check-*` step is added in
 | `hero3d-hash` | Prints the hero3d autopilot hash and state hash for seeds 1 and 7, to compare machines. |
 | `gamepad-probe` | Prints every gamepad button, stick and trigger change as the action map sees it. No window. |
 | `audio-bench` | Mixes 120 s of Courier's sounds and music with no audio device and prints the time. Use `-Doptimize=ReleaseFast`. |
+| `profiler-bench` | Prints the ns of a profiler zone, a counter write and a frame of bookkeeping with 60 zones. Use `-Doptimize=ReleaseFast`. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
 | `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. Links Vulkan, or GL with `-Dbackend=gl`. |

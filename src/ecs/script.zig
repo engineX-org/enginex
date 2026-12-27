@@ -20,6 +20,7 @@ const cfg = @import("config.zig");
 const prof = @import("prof.zig");
 const reg = @import("registry.zig");
 const std = @import("std");
+const system = @import("system.zig");
 const World = @import("world.zig").World;
 
 const Entity = cfg.Entity;
@@ -238,9 +239,9 @@ pub fn runAll(w: *World) void {
     if (w.scripts.items.len == 0) return;
     const z = prof.zone("ecs.scripts");
     defer z.end();
-    const prev = prof.current_sys;
-    prof.current_sys = script_sys;
-    defer prof.current_sys = prev;
+    const prev = system.current_sys;
+    system.current_sys = script_sys;
+    defer system.current_sys = prev;
     for (w.scripts.items) |entry| {
         entry.startFn(w, entry);
         entry.updateFn(w, entry);

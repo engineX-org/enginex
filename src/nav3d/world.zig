@@ -5,7 +5,6 @@ const log = @import("../log.zig");
 const m3 = @import("../math3d.zig");
 const mesh = @import("mesh.zig");
 const navfile = @import("../navfile.zig");
-const prof = @import("../ecs/prof.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 
@@ -109,7 +108,7 @@ pub const Nav = struct {
     /// The query object of the calling thread.
     pub fn query(n: *Nav) ?*mesh.Query {
         if (n.mesh == null) return null;
-        return &n.queries[prof.thread_index];
+        return &n.queries[ecs.jobs.thread_index];
     }
 };
 

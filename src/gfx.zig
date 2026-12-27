@@ -1911,7 +1911,7 @@ pub fn init(src: GraphSource) void {
     activate();
     if (prof.enabled) {
         sg.enableStats();
-        prof.overlayInit();
+        prof.Stats.overlayInit();
     }
 }
 
@@ -3235,7 +3235,7 @@ fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_f
     }).run();
 }
 
-fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet }) void {
+fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet, profiler: *const prof.Stats }) void {
     const inputs = o.ps.inputs[0..o.ps.n_inputs];
     owned_view = white_tex.view;
     if (o.ps.smaa and o.enabled) owned_view = runSmaaPasses(o.ps, o.smaa_set, o.pass, o.g);
@@ -3291,7 +3291,7 @@ fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const R
         if (o.shot != null and !is_metal and !is_vk) {
             if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(o.shot.?) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
         }
-        prof.drawOverlay(fb_w, fb_h);
+        o.profiler.drawOverlay(fb_w, fb_h);
     }
     sg.endPass();
 }
@@ -3408,7 +3408,9 @@ fn peekCapture(src: Target) void {
     peek_ready = true;
 }
 
-pub fn endFrame() void {
+/// Draws the recorded frame and presents it. `profiler` gets the GPU time of a finished frame, and its overlay is drawn
+/// in the last pass.
+pub fn endFrame(o: struct { profiler: *prof.Stats }) void {
     if (headless) return;
     const h = &(host orelse return);
     if (h.generation != active_gen) activate();
@@ -3476,7 +3478,7 @@ pub fn endFrame() void {
     ctx_frame = false;
     for (runs[0..n_runs], 0..) |r, ri| {
         computeGeo(plan, &geos[ri], r);
-        for (0..plan.outputs) |o| geos[ri][o].slot = @intCast(ri * pl.max_outputs + o);
+        for (0..plan.outputs) |out| geos[ri][out].slot = @intCast(ri * pl.max_outputs + out);
     }
     packCanvases(plan, runs[0..n_runs]);
     const light_first: u32 = @intCast(frame_verts.items.len);
@@ -3486,8 +3488,8 @@ pub fn endFrame() void {
         for (p) |q| frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = 0, .v = 0, .r = 0, .g = 0, .b = 0, .a = 0 }) catch @panic("oom");
     }
     for (0..n_runs) |ri| {
-        for (0..plan.outputs) |o| {
-            const g = &geos[ri][o];
+        for (0..plan.outputs) |out| {
+            const g = &geos[ri][out];
             g.quad_screen = pushQuad(.{}, v2(g.vw, g.vh));
             const half = v2(g.vw, g.vh).scale(0.5 / g.zoom);
             g.quad_world = pushQuad(g.eye.sub(half), g.eye.add(half));
@@ -3619,7 +3621,7 @@ pub fn endFrame() void {
                     // a screenshot reads back from the bound framebuffer on OpenGL.
                     render3d_render.endView();
                     if (comptime debug.compiled) if (debug_frame.lines.len > 0) prepareDebug(r, g, st.output);
-                    runPresent(.{ .plan = plan, .ps = ps, .rt = rt, .g = g, .pass = &plan.passes[st.pass], .shot = shot, .metal_shot = metal_shot, .r = r, .enabled = plan.passes[st.pass].on, .smaa_set = &smaa_sets[r.set][step_i] });
+                    runPresent(.{ .plan = plan, .ps = ps, .rt = rt, .g = g, .pass = &plan.passes[st.pass], .shot = shot, .metal_shot = metal_shot, .r = r, .enabled = plan.passes[st.pass].on, .smaa_set = &smaa_sets[r.set][step_i], .profiler = o.profiler });
                 },
             }
             if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {
@@ -3676,7 +3678,7 @@ pub fn endFrame() void {
         const v = gpu_timer_poll();
         if (v != 0 and (v >> 40) != last_gpu_seq) {
             last_gpu_seq = v >> 40;
-            prof.gpuSample(v & ((1 << 40) - 1));
+            o.profiler.gpuSample(v & ((1 << 40) - 1));
         }
     }
     zfinal.end();

@@ -114,6 +114,20 @@ pub fn build(b: *std.Build) !void {
     audio_bench_run.has_side_effects = true;
     b.step("audio-bench", "Time the audio mixer on Courier's sounds and music with no audio device").dependOn(&audio_bench_run.step);
 
+    const profiler_bench = eng.addGame(.{
+        .name = "profiler-bench",
+        .root_source_file = b.path("tools/profiler_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .profile = .@"2d",
+        .smaa = false,
+        .standard_steps = false,
+    });
+    const profiler_bench_run = b.addRunArtifact(profiler_bench.exe);
+    profiler_bench_run.setCwd(b.path("."));
+    profiler_bench_run.has_side_effects = true;
+    b.step("profiler-bench", "Time a profiler zone, a counter write and a frame of bookkeeping").dependOn(&profiler_bench_run.step);
+
     // Gamepad probe (tools/gamepad_probe.zig): the action map's view of every connected pad, no window.
     //   zig build gamepad-probe
     const gp_probe = eng.addGame(.{
