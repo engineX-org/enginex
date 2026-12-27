@@ -13,7 +13,7 @@
 //! the z axis. Units are the canvas's: a velocity is canvas units per second, gravity is units per second squared
 //! (the default is 98 down, y grows downwards). Collision is not part of the 2D emitter.
 //!
-//! A tick (`advance`, from the `.update` phase) only records what the emitter did: its clock, where it stood, how long
+//! A tick (`Emitters.advance`, from the `.update` phase) only records what the emitter did: its clock, where it stood, how long
 //! the step was. The next frame replays those steps on the device before its passes begin (`gfx` calls `prepare` of every
 //! draw it holds), so a run depends on the ticks and not on the frame rate, and a frame between two ticks draws the
 //! particles moved back along their velocity. Compute shaders run the steps.
@@ -149,11 +149,6 @@ comptime {
 
 // ------------------------------------------------------------------------------ settings
 
-/// Emitters the last frame drew, as read in the render callback or later. The canvas leaves an emitter out of a view
-/// whose rectangle misses its bounds, so it does not count there (`Gfx.cull_stats` counts the ones left out).
-pub var drawn: u32 = 0;
-var drawing: u32 = 0;
-
 /// Steps a frame replays at most per emitter: a stall merges the older ones into one.
 const max_pending = 16;
 const pre_hz: f32 = 60;
@@ -170,6 +165,7 @@ const Hist = struct { idx: i64, lo: [2]f32, hi: [2]f32 };
 
 const Emitter = struct {
     key: u64,
+    owner: *Emitters,
     seen: bool = false,
     created: bool = false,
     sim: ?simm.Sim = null,
@@ -199,30 +195,67 @@ const Emitter = struct {
     lit: f32 = 0,
     /// The rectangle of the particles in the canvas, as the draw handed it over.
     canvas_bounds: Rect = .{},
-};
 
-var emitters: std.array_hash_map.Auto(u64, *Emitter) = .empty;
-
-/// Ticks `advance` has seen, and the count at the last frame.
-var ticks: u64 = 0;
-var ticks_at_frame: u64 = 0;
-var frame_stamp: u64 = std.math.maxInt(u64);
-var frame_alpha: f32 = 1;
-
-fn getEmitter(key: u64) *Emitter {
-    const gop = emitters.getOrPut(alloc, key) catch @panic("oom");
-    if (!gop.found_existing) {
-        const e = alloc.create(Emitter) catch @panic("oom");
-        e.* = .{ .key = key };
-        gop.value_ptr.* = e;
+    fn startCycle(e: *Emitter, p: *const GpuParticles2D) void {
+        e.restart = true;
+        e.n_pending = 0;
+        e.steps_total = 0;
+        e.n_hist = 0;
+        const steps: u32 = if (p.emitting) @intFromFloat(std.math.clamp(@round(p.preprocess * pre_hz), 0, max_pre_steps)) else 0;
+        e.pre_steps = steps;
+        e.t = @as(f32, @floatFromInt(steps)) / pre_hz;
+        e.steps_total = steps;
     }
-    return gop.value_ptr.*;
-}
-
-fn destroyEmitter(e: *Emitter) void {
-    if (e.sim) |*s| s.destroy();
-    alloc.destroy(e);
-}
+    fn pushStep(e: *Emitter, s: process.Step) void {
+        if (e.n_pending == max_pending) {
+            const a = e.pending[0];
+            const b = e.pending[1];
+            e.pending[0] = .{ .t0 = a.t0, .t1 = b.t1, .dt = a.dt + b.dt, .prev = a.prev, .cur = b.cur };
+            std.mem.copyForwards(process.Step, e.pending[1 .. max_pending - 1], e.pending[2..max_pending]);
+            e.n_pending -= 1;
+        }
+        e.pending[e.n_pending] = s;
+        e.n_pending += 1;
+    }
+    fn noteHistory(e: *Emitter, t: f32, x: f32, y: f32) void {
+        const life = @max(e.comp.lifetime, 0.01);
+        if (life != e.hist_life) {
+            e.hist_life = life;
+            e.n_hist = 0;
+        }
+        const idx: i64 = @intFromFloat(@floor(t / (life / hist_slices)));
+        while (e.n_hist > 0 and e.hist[0].idx < idx - hist_slices) {
+            std.mem.copyForwards(Hist, e.hist[0 .. e.n_hist - 1], e.hist[1..e.n_hist]);
+            e.n_hist -= 1;
+        }
+        if (e.n_hist > 0 and e.hist[e.n_hist - 1].idx == idx) {
+            const h = &e.hist[e.n_hist - 1];
+            h.lo = .{ @min(h.lo[0], x), @min(h.lo[1], y) };
+            h.hi = .{ @max(h.hi[0], x), @max(h.hi[1], y) };
+            return;
+        }
+        if (e.n_hist == hist_cap) {
+            std.mem.copyForwards(Hist, e.hist[0 .. hist_cap - 1], e.hist[1..hist_cap]);
+            e.n_hist -= 1;
+        }
+        e.hist[e.n_hist] = .{ .idx = idx, .lo = .{ x, y }, .hi = .{ x, y } };
+        e.n_hist += 1;
+    }
+    fn bounds(e: *const Emitter) Rect {
+        const s = maxScale(e.xf_cur);
+        const r = reach(e.comp) * s;
+        var lo = [2]f32{ e.xf_cur[0][3], e.xf_cur[1][3] };
+        var hi = lo;
+        if (e.local) {
+            lo = .{ @min(lo[0], e.xf_prev[0][3]), @min(lo[1], e.xf_prev[1][3]) };
+            hi = .{ @max(hi[0], e.xf_prev[0][3]), @max(hi[1], e.xf_prev[1][3]) };
+        } else for (e.hist[0..e.n_hist]) |h| {
+            lo = .{ @min(lo[0], h.lo[0]), @min(lo[1], h.lo[1]) };
+            hi = .{ @max(hi[0], h.hi[0]), @max(hi[1], h.hi[1]) };
+        }
+        return .{ .pos = v2(lo[0] - r, lo[1] - r), .size = v2(hi[0] - lo[0] + 2 * r, hi[1] - lo[1] + 2 * r) };
+    }
+};
 
 /// The salt of an emitter's random stream (see `process.emitterSalt`): the id the entity has in its scene
 /// file, or its index when it has none.
@@ -266,56 +299,6 @@ pub fn xfOf(g: transform.GlobalTransform2D) process.Xf {
     };
 }
 
-fn restartEmitter(e: *Emitter, p: *const GpuParticles2D) void {
-    e.restart = true;
-    e.n_pending = 0;
-    e.steps_total = 0;
-    e.n_hist = 0;
-    const steps: u32 = if (p.emitting) @intFromFloat(std.math.clamp(@round(p.preprocess * pre_hz), 0, max_pre_steps)) else 0;
-    e.pre_steps = steps;
-    e.t = @as(f32, @floatFromInt(steps)) / pre_hz;
-    e.steps_total = steps;
-}
-
-fn pushStep(e: *Emitter, s: process.Step) void {
-    if (e.n_pending == max_pending) {
-        // The oldest two become one longer step.
-        const a = e.pending[0];
-        const b = e.pending[1];
-        e.pending[0] = .{ .t0 = a.t0, .t1 = b.t1, .dt = a.dt + b.dt, .prev = a.prev, .cur = b.cur };
-        std.mem.copyForwards(process.Step, e.pending[1 .. max_pending - 1], e.pending[2..max_pending]);
-        e.n_pending -= 1;
-    }
-    e.pending[e.n_pending] = s;
-    e.n_pending += 1;
-}
-
-/// Writes down where the emitter stood at its time `t`.
-fn noteHistory(e: *Emitter, t: f32, x: f32, y: f32) void {
-    const life = @max(e.comp.lifetime, 0.01);
-    if (life != e.hist_life) {
-        e.hist_life = life;
-        e.n_hist = 0;
-    }
-    const idx: i64 = @intFromFloat(@floor(t / (life / hist_slices)));
-    while (e.n_hist > 0 and e.hist[0].idx < idx - hist_slices) {
-        std.mem.copyForwards(Hist, e.hist[0 .. e.n_hist - 1], e.hist[1..e.n_hist]);
-        e.n_hist -= 1;
-    }
-    if (e.n_hist > 0 and e.hist[e.n_hist - 1].idx == idx) {
-        const h = &e.hist[e.n_hist - 1];
-        h.lo = .{ @min(h.lo[0], x), @min(h.lo[1], y) };
-        h.hi = .{ @max(h.hi[0], x), @max(h.hi[1], y) };
-        return;
-    }
-    if (e.n_hist == hist_cap) {
-        std.mem.copyForwards(Hist, e.hist[0 .. hist_cap - 1], e.hist[1..hist_cap]);
-        e.n_hist -= 1;
-    }
-    e.hist[e.n_hist] = .{ .idx = idx, .lo = .{ x, y }, .hi = .{ x, y } };
-    e.n_hist += 1;
-}
-
 fn maxScale(x: process.Xf) f32 {
     const sx = @sqrt(x[0][0] * x[0][0] + x[1][0] * x[1][0]);
     const sy = @sqrt(x[0][1] * x[0][1] + x[1][1] * x[1][1]);
@@ -346,83 +329,120 @@ pub fn reach(p: GpuParticles2D) f32 {
     return shape + off + travel + quad;
 }
 
-/// The rectangle the particles of `e` can be in, in the canvas's coordinates before the canvas transform.
-fn boundsOf(e: *const Emitter) Rect {
-    const s = maxScale(e.xf_cur);
-    const r = reach(e.comp) * s;
-    var lo = [2]f32{ e.xf_cur[0][3], e.xf_cur[1][3] };
-    var hi = lo;
-    if (e.local) {
-        lo = .{ @min(lo[0], e.xf_prev[0][3]), @min(lo[1], e.xf_prev[1][3]) };
-        hi = .{ @max(hi[0], e.xf_prev[0][3]), @max(hi[1], e.xf_prev[1][3]) };
-    } else for (e.hist[0..e.n_hist]) |h| {
-        lo = .{ @min(lo[0], h.lo[0]), @min(lo[1], h.lo[1]) };
-        hi = .{ @max(hi[0], h.hi[0]), @max(hi[1], h.hi[1]) };
-    }
-    return .{ .pos = v2(lo[0] - r, lo[1] - r), .size = v2(hi[0] - lo[0] + 2 * r, hi[1] - lo[1] + 2 * r) };
-}
-
 fn burstEnd(p: GpuParticles2D) f32 {
     return @max(p.lifetime, 1e-4) * (2.0 - std.math.clamp(p.explosiveness, 0, 1));
 }
 
-/// Moves every emitter of `w` on by `dt` seconds: its clock, its place, and a step for the render to replay.
-/// No device calls here, so a headless run does it too.
-pub fn advance(w: *ecs.World, dt: f32) void {
-    ticks += 1;
-    var cmd = w.commands();
-    for (emitters.values()) |e| e.seen = false;
-    const G = transform.GlobalTransform2D;
-    var it = w.query(.{ G, GpuParticles2D }).chunks();
-    while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(G), ch.slice(GpuParticles2D)) |ent, g, *p| {
-            const e = getEmitter(ent.toBits());
-            e.seen = true;
-            const cap = simm.max_amount;
-            if (p.amount > cap and !e.warned) {
-                e.warned = true;
-                log.warn("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
+pub const Emitters = struct {
+    gpa: std.mem.Allocator,
+    table: std.array_hash_map.Auto(u64, *Emitter) = .empty,
+    /// Emitters the last frame drew, as read in the render callback or later. The canvas leaves an emitter out of a
+    /// view whose rectangle misses its bounds, so it does not count there (`Gfx.cull_stats` counts the ones left out).
+    drawn: u32 = 0,
+    drawing: u32 = 0,
+    ticks: u64 = 0,
+    ticks_at_frame: u64 = 0,
+    frame_stamp: u64 = std.math.maxInt(u64),
+    frame_alpha: f32 = 1,
+    order: std.ArrayList(*Emitter) = .empty,
+
+    pub fn of(w: *ecs.World) *Emitters {
+        if (w.resource(Emitters)) |s| return s;
+        w.insertResource(Emitters{ .gpa = w.alloc });
+        return w.resource(Emitters).?;
+    }
+
+    pub fn deinit(self: *Emitters) void {
+        for (self.table.values()) |e| self.destroyEmitter(e);
+        self.table.deinit(self.gpa);
+        self.order.deinit(self.gpa);
+    }
+
+    fn getEmitter(self: *Emitters, key: u64) *Emitter {
+        const gop = self.table.getOrPut(self.gpa, key) catch @panic("oom");
+        if (!gop.found_existing) {
+            const e = self.gpa.create(Emitter) catch @panic("oom");
+            e.* = .{ .key = key, .owner = self };
+            gop.value_ptr.* = e;
+        }
+        return gop.value_ptr.*;
+    }
+
+    fn destroyEmitter(self: *Emitters, e: *Emitter) void {
+        if (e.sim) |*s| s.destroy();
+        self.gpa.destroy(e);
+    }
+
+    /// Moves every emitter of `w` on by `dt` seconds: its clock, its place, and a step for the render to replay.
+    /// No device calls here, so a headless run does it too.
+    pub fn advance(self: *Emitters, w: *ecs.World, dt: f32) void {
+        self.ticks += 1;
+        var cmd = w.commands();
+        for (self.table.values()) |e| e.seen = false;
+        const G = transform.GlobalTransform2D;
+        var it = w.query(.{ G, GpuParticles2D }).chunks();
+        while (it.next()) |ch| {
+            for (ch.entities(), ch.slice(G), ch.slice(GpuParticles2D)) |ent, g, *p| {
+                const e = self.getEmitter(ent.toBits());
+                e.seen = true;
+                const cap = simm.max_amount;
+                if (p.amount > cap and !e.warned) {
+                    e.warned = true;
+                    log.warn("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
+                }
+                const amount = std.math.clamp(p.amount, 1, cap);
+                e.comp = p.*;
+                e.cfg = configOf(p.*, saltOf(w, ent), amount);
+                if (!e.created or e.amount != amount or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
+                    if (e.amount != amount) e.n_pending = 0;
+                    e.amount = amount;
+                    e.local = p.local_coords;
+                    e.created = true;
+                    e.startCycle(p);
+                }
+                e.was_emitting = p.emitting;
+                const cur = xfOf(g);
+                const prev = if (e.have_xf) e.xf_cur else cur;
+                e.have_xf = true;
+                e.xf_prev = prev;
+                e.xf_cur = cur;
+                const h = @max(dt, 0) * @max(p.speed_scale, 0);
+                e.pushStep(.{ .t0 = e.t, .t1 = e.t + h, .dt = h, .prev = prev, .cur = cur });
+                e.t += h;
+                e.last_dt = h;
+                e.steps_total += 1;
+                e.noteHistory(e.t, cur[0][3], cur[1][3]);
+                if (p.despawn_when_done and p.one_shot and p.emitting and e.t >= burstEnd(p.*)) cmd.destroy(ent);
             }
-            const amount = std.math.clamp(p.amount, 1, cap);
-            e.comp = p.*;
-            e.cfg = configOf(p.*, saltOf(w, ent), amount);
-            if (!e.created or e.amount != amount or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
-                if (e.amount != amount) e.n_pending = 0;
-                e.amount = amount;
-                e.local = p.local_coords;
-                e.created = true;
-                restartEmitter(e, p);
+        }
+        var i: usize = 0;
+        while (i < self.table.count()) {
+            const e = self.table.values()[i];
+            if (e.seen) {
+                i += 1;
+                continue;
             }
-            e.was_emitting = p.emitting;
-            const cur = xfOf(g);
-            const prev = if (e.have_xf) e.xf_cur else cur;
-            e.have_xf = true;
-            e.xf_prev = prev;
-            e.xf_cur = cur;
-            const h = @max(dt, 0) * @max(p.speed_scale, 0);
-            pushStep(e, .{ .t0 = e.t, .t1 = e.t + h, .dt = h, .prev = prev, .cur = cur });
-            e.t += h;
-            e.last_dt = h;
-            e.steps_total += 1;
-            noteHistory(e, e.t, cur[0][3], cur[1][3]);
-            if (p.despawn_when_done and p.one_shot and p.emitting and e.t >= burstEnd(p.*)) cmd.destroy(ent);
+            self.destroyEmitter(e);
+            self.table.swapRemoveAt(i);
         }
     }
-    var i: usize = 0;
-    while (i < emitters.count()) {
-        const e = emitters.values()[i];
-        if (e.seen) {
-            i += 1;
-            continue;
+
+    /// Starts the emitter of `entity` again: its particles go and the cycle begins.
+    pub fn restart(self: *Emitters, entity: ecs.Entity) void {
+        if (self.table.get(entity.toBits())) |e| {
+            e.was_emitting = false;
         }
-        destroyEmitter(e);
-        emitters.swapRemoveAt(i);
     }
-}
+
+    pub fn info(self: *Emitters, entity: ecs.Entity) ?Info {
+        const e = self.table.get(entity.toBits()) orelse return null;
+        return .{ .time = e.t, .steps = e.steps_total, .amount = e.amount, .bounds = e.canvas_bounds };
+    }
+};
 
 /// The system of the `.update` phase.
 pub fn system(w: *ecs.World) void {
-    advance(w, w.dt);
+    Emitters.of(w).advance(w, w.dt);
 }
 
 pub fn install(w: *ecs.World) void {
@@ -430,13 +450,6 @@ pub fn install(w: *ecs.World) void {
     @import("render_picks.zig").register(w);
     w.addSystem(.update, system);
     w.addRenderHook(.draw, drawHook);
-}
-
-/// Starts the emitter of `entity` again: its particles go and the cycle begins.
-pub fn restart(entity: ecs.Entity) void {
-    if (emitters.get(entity.toBits())) |e| {
-        e.was_emitting = false;
-    }
 }
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
@@ -452,11 +465,6 @@ pub const Info = struct {
     /// The rectangle its particles can be in, as the last draw handed it to the canvas (after the canvas transform).
     bounds: Rect,
 };
-
-pub fn info(entity: ecs.Entity) ?Info {
-    const e = emitters.get(entity.toBits()) orelse return null;
-    return .{ .time = e.t, .steps = e.steps_total, .amount = e.amount, .bounds = e.canvas_bounds };
-}
 
 /// The state the CPU reference makes of `p` after the preprocess steps and `steps` steps of `dt` with the emitter
 /// standing at `xf` all the time, as the render would after that many ticks of an emitter that does not move.
@@ -521,55 +529,61 @@ fn prepare(data: *anyopaque, gx: *gfx.Gfx) void {
 
 const PipeKey = struct { target: gfx.CustomTarget, additive: bool };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
-var pipes: std.ArrayList(PipeEntry) = .empty;
-var sh_plain: sg.Shader = .{};
-var sh_mrt: sg.Shader = .{};
-var smp_tex: sg.Sampler = .{};
 
-fn pipeline(gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
-    for (pipes.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
-    const t = key.target;
-    if (sh_plain.id == 0) {
-        sh_plain = gx.programShader("particles2d", shd.particles2dShaderDesc);
-        sh_mrt = gx.programShader("particles2d_mrt", shd.particles2dMrtShaderDesc);
-    }
-    var d: sg.PipelineDesc = .{ .shader = if (t.n == 2) sh_mrt else sh_plain, .color_count = t.n };
-    const blend: sg.BlendState = if (key.additive) .{
-        .enabled = true,
-        .src_factor_rgb = .SRC_ALPHA,
-        .dst_factor_rgb = .ONE,
-        .src_factor_alpha = .ZERO,
-        .dst_factor_alpha = .ONE,
-    } else .{
-        .enabled = true,
-        .src_factor_rgb = .SRC_ALPHA,
-        .dst_factor_rgb = .ONE_MINUS_SRC_ALPHA,
-        .src_factor_alpha = .ONE,
-        .dst_factor_alpha = .ONE_MINUS_SRC_ALPHA,
-    };
-    for (0..t.n) |i| d.colors[i].blend = blend;
-    if (!t.swapchain) {
-        d.sample_count = t.samples;
-        d.depth.pixel_format = .NONE;
-        for (0..t.n) |i| d.colors[i].pixel_format = t.fmt[i];
-    }
-    const pipe = sg.makePipeline(d);
-    pipes.append(alloc, .{ .key = key, .pipe = pipe }) catch @panic("oom");
-    return pipe;
-}
+pub const Pipes = struct {
+    list: std.ArrayList(PipeEntry) = .empty,
+    sh_plain: sg.Shader = .{},
+    sh_mrt: sg.Shader = .{},
+    smp_tex: sg.Sampler = .{},
 
-/// The renderer rebuilds its pipelines (the shaders were recompiled).
-pub fn invalidate() void {
-    for (pipes.items) |p| sg.destroyPipeline(p.pipe);
-    pipes.clearRetainingCapacity();
-    if (sh_plain.id != 0) {
-        sg.destroyShader(sh_plain);
-        sg.destroyShader(sh_mrt);
+    fn pipeline(self: *Pipes, gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
+        for (self.list.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
+        const t = key.target;
+        if (self.sh_plain.id == 0) {
+            self.sh_plain = gx.programShader("particles2d", shd.particles2dShaderDesc);
+            self.sh_mrt = gx.programShader("particles2d_mrt", shd.particles2dMrtShaderDesc);
+        }
+        var d: sg.PipelineDesc = .{ .shader = if (t.n == 2) self.sh_mrt else self.sh_plain, .color_count = t.n };
+        const blend: sg.BlendState = if (key.additive) .{
+            .enabled = true,
+            .src_factor_rgb = .SRC_ALPHA,
+            .dst_factor_rgb = .ONE,
+            .src_factor_alpha = .ZERO,
+            .dst_factor_alpha = .ONE,
+        } else .{
+            .enabled = true,
+            .src_factor_rgb = .SRC_ALPHA,
+            .dst_factor_rgb = .ONE_MINUS_SRC_ALPHA,
+            .src_factor_alpha = .ONE,
+            .dst_factor_alpha = .ONE_MINUS_SRC_ALPHA,
+        };
+        for (0..t.n) |i| d.colors[i].blend = blend;
+        if (!t.swapchain) {
+            d.sample_count = t.samples;
+            d.depth.pixel_format = .NONE;
+            for (0..t.n) |i| d.colors[i].pixel_format = t.fmt[i];
+        }
+        const pipe = sg.makePipeline(d);
+        self.list.append(alloc, .{ .key = key, .pipe = pipe }) catch @panic("oom");
+        return pipe;
     }
-    sh_plain = .{};
-    sh_mrt = .{};
-    simm.invalidatePipelines();
-}
+
+    pub fn invalidate(self: *Pipes) void {
+        for (self.list.items) |p| sg.destroyPipeline(p.pipe);
+        self.list.clearRetainingCapacity();
+        if (self.sh_plain.id != 0) {
+            sg.destroyShader(self.sh_plain);
+            sg.destroyShader(self.sh_mrt);
+        }
+        self.sh_plain = .{};
+        self.sh_mrt = .{};
+    }
+
+    /// Frees the memory of the list. The device objects end with the device.
+    pub fn deinit(self: *Pipes) void {
+        self.list.deinit(alloc);
+    }
+};
 
 fn lerpXf(a: process.Xf, b: process.Xf, s: f32) process.Xf {
     var o: process.Xf = undefined;
@@ -589,18 +603,19 @@ fn lessKey(_: void, a: *Emitter, b: *Emitter) bool {
 
 fn drawHook(w: *ecs.World, alpha: f32) void {
     const gx = gfx.Gfx.of(w) orelse return;
-    if (frame_stamp != gx.frame_count) {
-        frame_stamp = gx.frame_count;
-        frame_alpha = std.math.clamp(alpha, 0, 1);
-        drawn = drawing;
-        drawing = 0;
-        if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gx.frame_dt, 0, 0.1));
-        ticks_at_frame = ticks;
+    const st = Emitters.of(w);
+    if (st.frame_stamp != gx.frame_count) {
+        st.frame_stamp = gx.frame_count;
+        st.frame_alpha = std.math.clamp(alpha, 0, 1);
+        st.drawn = st.drawing;
+        st.drawing = 0;
+        if (alpha >= 1 and st.ticks == st.ticks_at_frame) st.advance(w, std.math.clamp(gx.frame_dt, 0, 0.1));
+        st.ticks_at_frame = st.ticks;
     }
-    var order: std.ArrayList(*Emitter) = .empty;
-    defer order.deinit(alloc);
-    for (emitters.values()) |e| {
-        if (e.seen and e.comp.visible and e.have_xf) order.append(alloc, e) catch @panic("oom");
+    const order = &st.order;
+    order.clearRetainingCapacity();
+    for (st.table.values()) |e| {
+        if (e.seen and e.comp.visible and e.have_xf) order.append(st.gpa, e) catch @panic("oom");
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
     for (order.items) |e| {
@@ -611,7 +626,7 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
         e.modulate = cv.modulate.mul(p.modulate);
         e.lit = if (p.lit and p.blend == .alpha) (if (p.light_layers == 0) 1 else 1 + @as(f32, @floatFromInt(p.light_layers))) else 0;
         cv.z = p.z;
-        cv.custom(.{ .data = e, .bounds = boundsOf(e), .prepare = prepare, .draw = drawEmitter });
+        cv.custom(.{ .data = e, .bounds = e.bounds(), .prepare = prepare, .draw = drawEmitter });
         const b = cv.customs.items[cv.customs.items.len - 1].bounds;
         e.canvas_bounds = b;
         cv.z = was_z;
@@ -621,9 +636,12 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
 fn drawEmitter(data: *anyopaque, env: *const gfx.CustomEnv) void {
     const e: *Emitter = @ptrCast(@alignCast(data));
     const s = if (e.sim) |*sm| sm else return;
-    drawing += 1;
+    const st = e.owner;
+    st.drawing += 1;
+    const frame_alpha = st.frame_alpha;
+    const pipes = &env.gfx.particles2d;
     const p = &e.comp;
-    sg.applyPipeline(pipeline(env.gfx, .{ .target = env.target, .additive = p.blend == .additive }));
+    sg.applyPipeline(pipes.pipeline(env.gfx, .{ .target = env.target, .additive = p.blend == .additive }));
     var vs = std.mem.zeroes(shd.PqVs);
     vs.xform = env.xform;
     const cx = e.canvas_xf;
@@ -647,15 +665,15 @@ fn drawEmitter(data: *anyopaque, env: *const gfx.CustomEnv) void {
     vs.modulate = .{ e.modulate.r, e.modulate.g, e.modulate.b, e.modulate.a };
     var fs = std.mem.zeroes(shd.PqFs);
     fs.shape = .{ if (textured) 2 else if (p.square) 1 else 0, p.edge_softness, e.lit, 0 };
-    if (smp_tex.id == 0) smp_tex = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+    if (pipes.smp_tex.id == 0) pipes.smp_tex = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     var bind = sg.Bindings{};
     const tx = s.textures();
     bind.views[shd.VIEW_st_a] = tx[0];
     bind.views[shd.VIEW_st_b] = tx[1];
     bind.views[shd.VIEW_st_c] = tx[2];
     bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else env.gfx.white_tex.view;
-    bind.samplers[shd.SMP_st_smp] = simm.sampler();
-    bind.samplers[shd.SMP_tex_smp] = smp_tex;
+    bind.samplers[shd.SMP_st_smp] = s.pipes.fetch;
+    bind.samplers[shd.SMP_tex_smp] = pipes.smp_tex;
     sg.applyBindings(bind);
     sg.applyUniforms(shd.UB_pq_vs, sg.asRange(&vs));
     sg.applyUniforms(shd.UB_pq_fs, sg.asRange(&fs));

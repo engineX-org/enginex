@@ -69,6 +69,93 @@ pub const Pass = struct {
     bench_repeat: u32 = 1,
     soft_used: bool = false,
     stats: Stats = .{},
+    specular_wanted: bool = false,
+    specular_warned: bool = false,
+    gpu: Gpu = .{},
+    all_segs: std.ArrayList(Seg) = .empty,
+    /// The shadow map row of each light of `Gfx.lights` for each view, or -1.
+    row_of: [max_views]std.ArrayList(i8) = @splat(.empty),
+    rows_used: u32 = 0,
+    row_uniform: [max_shadow_lights * 3][4]f32 = @splat(@splat(0)),
+    seg_texels: [][4]f32 = &.{},
+
+    fn ensureGpu(self: *Pass) void {
+        const gpu = &self.gpu;
+        if (gpu.ready) return;
+        gpu.ready = true;
+        gpu.supported = sg.queryPixelformat(.R32F).render and sg.queryPixelformat(.RG32F).render and sg.queryPixelformat(.RGBA32F).sample;
+        gpu.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        gpu.smp_lin = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        const white = [4]u8{ 255, 255, 255, 255 };
+        const flat = [4]u8{ 128, 128, 255, 0 };
+        gpu.flat_lit_img = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &white, .size = 4 } });
+        gpu.flat_lit = sg.makeView(.{ .texture = .{ .image = gpu.flat_lit_img } });
+        gpu.flat_normal_img = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &flat, .size = 4 } });
+        gpu.flat_normal = sg.makeView(.{ .texture = .{ .image = gpu.flat_normal_img } });
+        const none = [4]u8{ 0, 0, 0, 0 };
+        gpu.flat_specular_img = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &none, .size = 4 } });
+        gpu.flat_specular = sg.makeView(.{ .texture = .{ .image = gpu.flat_specular_img } });
+        if (!gpu.supported) return;
+        self.seg_texels = alloc.alloc([4]f32, max_shadow_lights * max_segments) catch @panic("oom");
+        @memset(self.seg_texels, @splat(0));
+        gpu.map_img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = map_columns, .height = max_shadow_lights, .pixel_format = .R32F });
+        gpu.map_att = sg.makeView(.{ .color_attachment = .{ .image = gpu.map_img } });
+        gpu.map_tex = sg.makeView(.{ .texture = .{ .image = gpu.map_img } });
+        gpu.seg_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = max_segments, .height = max_shadow_lights, .pixel_format = .RGBA32F });
+        gpu.seg_tex = sg.makeView(.{ .texture = .{ .image = gpu.seg_img } });
+        gpu.lev_img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = map_columns, .height = max_shadow_lights * levels, .pixel_format = .RG32F });
+        gpu.lev_att = sg.makeView(.{ .color_attachment = .{ .image = gpu.lev_img } });
+        gpu.lev_tex = sg.makeView(.{ .texture = .{ .image = gpu.lev_img } });
+        self.makePipes();
+        // Vulkan: an image must be written before a pass samples it.
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 1e9, .g = 1e9, .b = 0, .a = 0 } };
+        inline for (.{ gpu.map_att, gpu.lev_att }) |att| {
+            var at = sg.Attachments{};
+            at.colors[0] = att;
+            sg.beginPass(.{ .action = pa, .attachments = at });
+            sg.endPass();
+        }
+    }
+
+    fn makePipes(self: *Pass) void {
+        const gpu = &self.gpu;
+        gpu.shader = sg.makeShader(shd.light2dShadowShaderDesc(sg.queryBackend()));
+        var d: sg.PipelineDesc = .{ .shader = gpu.shader, .color_count = 1 };
+        d.colors[0].pixel_format = .R32F;
+        d.sample_count = 1;
+        d.depth.pixel_format = .NONE;
+        gpu.pipe = sg.makePipeline(d);
+        gpu.lev_shader = sg.makeShader(shd.light2dLevelsShaderDesc(sg.queryBackend()));
+        d = .{ .shader = gpu.lev_shader, .color_count = 1 };
+        d.colors[0].pixel_format = .RG32F;
+        d.sample_count = 1;
+        d.depth.pixel_format = .NONE;
+        gpu.lev_pipe = sg.makePipeline(d);
+    }
+
+    pub fn invalidate(self: *Pass) void {
+        const gpu = &self.gpu;
+        if (!gpu.ready or !gpu.supported) return;
+        if (gpu.pipe.id != 0) sg.destroyPipeline(gpu.pipe);
+        if (gpu.shader.id != 0) sg.destroyShader(gpu.shader);
+        if (gpu.lev_pipe.id != 0) sg.destroyPipeline(gpu.lev_pipe);
+        if (gpu.lev_shader.id != 0) sg.destroyShader(gpu.lev_shader);
+        self.makePipes();
+    }
+
+    /// Frees the memory of the pass. Its device objects end with the device.
+    pub fn deinit(self: *Pass) void {
+        self.all_segs.deinit(alloc);
+        for (&self.row_of) |*list| list.deinit(alloc);
+        alloc.free(self.seg_texels);
+    }
+
+    pub fn warnNoSpecularTarget(self: *Pass) void {
+        if (self.specular_warned) return;
+        self.specular_warned = true;
+        log.warn("lights2d: a specular map is drawn but the graph has no specular target: add an `rgba8` target cleared to zero, a canvas pass for the layer `speculars` and `.specular = \"specular\"` to the soft lights pass\n", .{});
+    }
 };
 pub const Stats = struct { rows: u32 = 0, segments: u32 = 0, dropped: u32 = 0 };
 
@@ -351,15 +438,6 @@ const Borrowed = struct {
     }
 };
 
-var specular_wanted = false;
-var specular_warned = false;
-
-fn warnNoSpecularTarget() void {
-    if (specular_warned) return;
-    specular_warned = true;
-    log.warn("lights2d: a specular map is drawn but the graph has no specular target: add an `rgba8` target cleared to zero, a canvas pass for the layer `speculars` and `.specular = \"specular\"` to the soft lights pass\n", .{});
-}
-
 /// `drawSprite` for a part of the texture. The normal map is read with the same UVs and wrap as the
 /// diffuse texture, and its x is mirrored when the UVs run right to left and its y when they run
 /// bottom to top; the transform of `world` then turns the normals with the sprite, so a mirrored or turned
@@ -387,8 +465,8 @@ pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canv
         was.end(nc);
     }
     if (tex.specular != null) {
-        specular_wanted = true;
-        if (speculars == null and normals != null) warnNoSpecularTarget();
+        world.specular_drawn = true;
+        if (speculars == null and normals != null) world.specular_unmet = true;
     }
     if (speculars) |sc| {
         const was = Borrowed.begin(sc, world);
@@ -405,8 +483,6 @@ fn quadOn(cv: *gfx.Canvas, tex: *const gfx.Texture, q: Quad, col: Color) void {
     const e = q.rect.end();
     cv.quadWrap(.{ .tex = tex, .repeat = q.wrap, .p = .{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) }, .uv = .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, .col = .{ col, col, col, col } });
 }
-
-var normal_scratch: std.ArrayList(gfx.NormalVertex) = .empty;
 
 /// `drawSprite` for a triangle mesh: `world` gets the mesh with `tex.diffuse`, `normals` the same
 /// triangles with `tex.normal` (vertex colours do not tint normals) and `speculars` with `tex.specular`, all
@@ -431,18 +507,15 @@ pub fn drawMaps(o: struct { world: *gfx.Canvas, normals: ?*gfx.Canvas, speculars
     if (o.normals) |nc| {
         const was = Borrowed.begin(nc, o.world);
         if (o.tex.normal) |n| {
-            normal_scratch.clearRetainingCapacity();
-            normal_scratch.ensureTotalCapacity(alloc, o.verts.len) catch return;
-            for (o.verts, 0..) |v, k| normal_scratch.appendAssumeCapacity(.{ .pos = v.pos, .uv = v.uv, .turn = if (o.turns) |t| t[k] else .{ 1, 0, 0, 1 } });
-            nc.normalMesh(n, o.wrap, normal_scratch.items, o.indices);
+            nc.normalMesh(.{ .tex = n, .wrap = o.wrap, .verts = o.verts, .turns = o.turns, .indices = o.indices });
         } else {
             nc.fillMesh(.{ .tex = o.tex.diffuse, .wrap = o.wrap, .verts = o.verts, .indices = o.indices, .colour = flat_normal, .coverage = cover });
         }
         was.end(nc);
     }
     if (o.tex.specular != null) {
-        specular_wanted = true;
-        if (o.speculars == null and o.normals != null) warnNoSpecularTarget();
+        o.world.specular_drawn = true;
+        if (o.speculars == null and o.normals != null) o.world.specular_unmet = true;
     }
     if (o.speculars) |sc| {
         const was = Borrowed.begin(sc, o.world);
@@ -482,82 +555,10 @@ const Gpu = struct {
     flat_specular_img: sg.Image = .{},
     flat_specular: sg.View = .{},
 };
-var gpu: Gpu = .{};
-
 const Seg = gfx.OccluderSegment;
 
-var all_segs: std.ArrayList(Seg) = .empty;
 /// The most views one frame builds shadows for: the outputs of a game, or the views of an editor.
 pub const max_views = @max(@import("rendergraph/plan.zig").max_outputs, gfx.max_views);
-/// The shadow map row of each light of `Gfx.lights` for each view, or -1.
-var row_of: [max_views]std.ArrayList(i8) = @splat(.empty);
-var rows_used: u32 = 0;
-var row_uniform: [max_shadow_lights * 3][4]f32 = undefined;
-
-const SegStore = struct {
-    var texels: [max_shadow_lights * max_segments][4]f32 = undefined;
-};
-
-fn ensureGpu() void {
-    if (gpu.ready) return;
-    gpu.ready = true;
-    gpu.supported = sg.queryPixelformat(.R32F).render and sg.queryPixelformat(.RG32F).render and sg.queryPixelformat(.RGBA32F).sample;
-    gpu.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    gpu.smp_lin = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    const white = [4]u8{ 255, 255, 255, 255 };
-    const flat = [4]u8{ 128, 128, 255, 0 };
-    gpu.flat_lit_img = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &white, .size = 4 } });
-    gpu.flat_lit = sg.makeView(.{ .texture = .{ .image = gpu.flat_lit_img } });
-    gpu.flat_normal_img = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &flat, .size = 4 } });
-    gpu.flat_normal = sg.makeView(.{ .texture = .{ .image = gpu.flat_normal_img } });
-    const none = [4]u8{ 0, 0, 0, 0 };
-    gpu.flat_specular_img = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &none, .size = 4 } });
-    gpu.flat_specular = sg.makeView(.{ .texture = .{ .image = gpu.flat_specular_img } });
-    if (!gpu.supported) return;
-    gpu.map_img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = map_columns, .height = max_shadow_lights, .pixel_format = .R32F });
-    gpu.map_att = sg.makeView(.{ .color_attachment = .{ .image = gpu.map_img } });
-    gpu.map_tex = sg.makeView(.{ .texture = .{ .image = gpu.map_img } });
-    gpu.seg_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = max_segments, .height = max_shadow_lights, .pixel_format = .RGBA32F });
-    gpu.seg_tex = sg.makeView(.{ .texture = .{ .image = gpu.seg_img } });
-    gpu.lev_img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = map_columns, .height = max_shadow_lights * levels, .pixel_format = .RG32F });
-    gpu.lev_att = sg.makeView(.{ .color_attachment = .{ .image = gpu.lev_img } });
-    gpu.lev_tex = sg.makeView(.{ .texture = .{ .image = gpu.lev_img } });
-    makePipes();
-    // Vulkan: an image must be written before a pass samples it.
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 1e9, .g = 1e9, .b = 0, .a = 0 } };
-    inline for (.{ gpu.map_att, gpu.lev_att }) |att| {
-        var at = sg.Attachments{};
-        at.colors[0] = att;
-        sg.beginPass(.{ .action = pa, .attachments = at });
-        sg.endPass();
-    }
-}
-
-fn makePipes() void {
-    gpu.shader = sg.makeShader(shd.light2dShadowShaderDesc(sg.queryBackend()));
-    var d: sg.PipelineDesc = .{ .shader = gpu.shader, .color_count = 1 };
-    d.colors[0].pixel_format = .R32F;
-    d.sample_count = 1;
-    d.depth.pixel_format = .NONE;
-    gpu.pipe = sg.makePipeline(d);
-    gpu.lev_shader = sg.makeShader(shd.light2dLevelsShaderDesc(sg.queryBackend()));
-    d = .{ .shader = gpu.lev_shader, .color_count = 1 };
-    d.colors[0].pixel_format = .RG32F;
-    d.sample_count = 1;
-    d.depth.pixel_format = .NONE;
-    gpu.lev_pipe = sg.makePipeline(d);
-}
-
-/// Drops the GPU objects of the shadow pass (the shaders were recompiled).
-pub fn invalidate() void {
-    if (!gpu.ready or !gpu.supported) return;
-    if (gpu.pipe.id != 0) sg.destroyPipeline(gpu.pipe);
-    if (gpu.shader.id != 0) sg.destroyShader(gpu.shader);
-    if (gpu.lev_pipe.id != 0) sg.destroyPipeline(gpu.lev_pipe);
-    if (gpu.lev_shader.id != 0) sg.destroyShader(gpu.lev_shader);
-    makePipes();
-}
 
 /// The view the shadow maps are built for.
 pub const View = struct {
@@ -595,11 +596,13 @@ fn segDistance(p: Vec2, s: Seg) f32 {
 /// views that see the same occluders share its row; a directional light has a row for each view. Does
 /// nothing when no light casts a shadow.
 pub fn buildShadows(gx: *gfx.Gfx, views: []const View) void {
-    for (&row_of) |*list| list.clearRetainingCapacity();
-    rows_used = 0;
+    const st = &gx.lights2d;
+    for (&st.row_of) |*list| list.clearRetainingCapacity();
+    st.rows_used = 0;
     var stats: Stats = .{};
-    defer gx.lights2d.stats = stats;
-    ensureGpu();
+    defer st.stats = stats;
+    st.ensureGpu();
+    const gpu = &st.gpu;
     const lights = gx.lights.items;
     var row_light: [max_shadow_lights]u32 = undefined;
     var row_view: [max_shadow_lights]u8 = undefined;
@@ -623,27 +626,28 @@ pub fn buildShadows(gx: *gfx.Gfx, views: []const View) void {
                 want += 1;
                 if (l.kind == .point) shared.* = row;
             }
-            row_of[o].append(alloc, row) catch return;
+            st.row_of[o].append(alloc, row) catch return;
         }
     }
     if (want == 0) return;
     if (!gpu.supported) {
         if (!gpu.warned) log.warn("gfx: warning: soft shadows need a 32 bit float render target, the lights draw without shadows\n", .{});
         gpu.warned = true;
-        for (row_of[0..views.len]) |*list| @memset(list.items, -1);
+        for (st.row_of[0..views.len]) |*list| @memset(list.items, -1);
         return;
     }
-    rows_used = @min(want, max_shadow_lights);
+    st.rows_used = @min(want, max_shadow_lights);
 
-    all_segs.clearRetainingCapacity();
+    st.all_segs.clearRetainingCapacity();
     for (gx.occluders.items) |o| {
         const e = o.end();
         const c = [4]Vec2{ o.pos, v2(e.x, o.pos.y), e, v2(o.pos.x, e.y) };
-        for (0..4) |k| all_segs.append(alloc, .{ .a = c[k], .b = c[(k + 1) % 4], .mask = 1 }) catch return;
+        for (0..4) |k| st.all_segs.append(alloc, .{ .a = c[k], .b = c[(k + 1) % 4], .mask = 1 }) catch return;
     }
-    all_segs.appendSlice(alloc, gx.occluder_segments.items) catch return;
+    st.all_segs.appendSlice(alloc, gx.occluder_segments.items) catch return;
 
-    for (0..rows_used) |r| {
+    const texels = st.seg_texels;
+    for (0..st.rows_used) |r| {
         const l = lights[row_light[r]];
         const rv = views[row_view[r]];
         const half_diag = 0.5 * @sqrt(rv.w * rv.w + rv.h * rv.h) / rv.zoom * 1.05;
@@ -652,7 +656,7 @@ pub fn buildShadows(gx: *gfx.Gfx, views: []const View) void {
         var dropped: u32 = 0;
         const dir_to = if (l.kind == .directional) l.direction.scale(-1).normalized() else Vec2{};
         const perp = v2(-dir_to.y, dir_to.x);
-        for (all_segs.items) |s| {
+        for (st.all_segs.items) |s| {
             if (s.mask & l.shadow_mask == 0 or !segmentCounts(s, rv.ctx)) continue;
             if (l.kind == .point) {
                 if (segDistance(l.pos, s) > l.radius) continue;
@@ -668,25 +672,25 @@ pub fn buildShadows(gx: *gfx.Gfx, views: []const View) void {
                 dropped += 1;
                 continue;
             }
-            SegStore.texels[base + n] = .{ s.a.x, s.a.y, s.b.x, s.b.y };
+            texels[base + n] = .{ s.a.x, s.a.y, s.b.x, s.b.y };
             n += 1;
         }
         stats.segments += @intCast(n);
         stats.dropped += dropped;
         if (l.kind == .point) {
-            row_uniform[r * 3] = .{ l.pos.x, l.pos.y, l.radius, 0 };
-            row_uniform[r * 3 + 1] = .{ 0, 0, @floatFromInt(n), 0 };
-            row_uniform[r * 3 + 2] = .{ columnsFor(l.radius), 0, 0, 0 };
+            st.row_uniform[r * 3] = .{ l.pos.x, l.pos.y, l.radius, 0 };
+            st.row_uniform[r * 3 + 1] = .{ 0, 0, @floatFromInt(n), 0 };
+            st.row_uniform[r * 3 + 2] = .{ columnsFor(l.radius), 0, 0, 0 };
         } else {
-            row_uniform[r * 3] = .{ rv.eye.x, rv.eye.y, l.radius, 1 };
-            row_uniform[r * 3 + 1] = .{ dir_to.x, dir_to.y, @floatFromInt(n), half_diag };
-            row_uniform[r * 3 + 2] = .{ map_columns, 0, 0, 0 };
+            st.row_uniform[r * 3] = .{ rv.eye.x, rv.eye.y, l.radius, 1 };
+            st.row_uniform[r * 3 + 1] = .{ dir_to.x, dir_to.y, @floatFromInt(n), half_diag };
+            st.row_uniform[r * 3 + 2] = .{ map_columns, 0, 0, 0 };
         }
     }
-    stats.rows = rows_used;
+    stats.rows = st.rows_used;
 
     sg.writeImageTransient(.{
-        .src = .{ .data = .{ .ptr = &SegStore.texels, .size = @sizeOf(@TypeOf(SegStore.texels)) }, .bytes_per_row = max_segments * 16 },
+        .src = .{ .data = .{ .ptr = st.seg_texels.ptr, .size = st.seg_texels.len * @sizeOf([4]f32) }, .bytes_per_row = max_segments * 16 },
         .dst = .{ .image = gpu.seg_img },
         .size = .{ .width = max_segments, .height = max_shadow_lights, .num_slices = 1 },
     });
@@ -694,13 +698,13 @@ pub fn buildShadows(gx: *gfx.Gfx, views: []const View) void {
     pa.colors[0] = .{ .load_action = .DONTCARE, .store_action = .STORE };
     var at = sg.Attachments{};
     var rep_n: u32 = 0;
-    while (rep_n < gx.lights2d.bench_repeat) : (rep_n += 1) {
+    while (rep_n < st.bench_repeat) : (rep_n += 1) {
         at.colors[0] = gpu.map_att;
         sg.beginPass(.{ .action = pa, .attachments = at });
         sg.applyPipeline(gpu.pipe);
         var fsp = std.mem.zeroes(shd.ShadowParams);
-        fsp.info = .{ 0, @floatFromInt(rows_used), 0, 0 };
-        @memcpy(fsp.rows[0 .. max_shadow_lights * 3], row_uniform[0 .. max_shadow_lights * 3]);
+        fsp.info = .{ 0, @floatFromInt(st.rows_used), 0, 0 };
+        @memcpy(fsp.rows[0 .. max_shadow_lights * 3], st.row_uniform[0 .. max_shadow_lights * 3]);
         sg.applyUniforms(shd.UB_shadow_params, sg.asRange(&fsp));
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_seg_tex] = gpu.seg_tex;
@@ -715,8 +719,8 @@ pub fn buildShadows(gx: *gfx.Gfx, views: []const View) void {
         sg.beginPass(.{ .action = pa, .attachments = at });
         sg.applyPipeline(gpu.lev_pipe);
         var lp = std.mem.zeroes(shd.LevelParams);
-        lp.info = .{ 0, @floatFromInt(rows_used), levels, 0 };
-        @memcpy(lp.rows[0 .. max_shadow_lights * 3], row_uniform[0 .. max_shadow_lights * 3]);
+        lp.info = .{ 0, @floatFromInt(st.rows_used), levels, 0 };
+        @memcpy(lp.rows[0 .. max_shadow_lights * 3], st.row_uniform[0 .. max_shadow_lights * 3]);
         sg.applyUniforms(shd.UB_level_params, sg.asRange(&lp));
         bind = .{};
         bind.views[shd.VIEW_map_tex] = gpu.map_tex;
@@ -751,10 +755,12 @@ pub const Run = struct {
 
     /// Draws the lights of the frame additively into the pass that is open.
     pub fn run(a: Run) void {
-        if (specular_wanted and a.specular == null) warnNoSpecularTarget();
+        const st = &a.gfx.lights2d;
+        if (st.specular_wanted and a.specular == null) st.warnNoSpecularTarget();
+        const gpu = &st.gpu;
         const lights = a.gfx.lights.items;
         if (lights.len == 0) return;
-        const repeat = a.gfx.lights2d.bench_repeat;
+        const repeat = st.bench_repeat;
         sg.applyPipeline(a.pipe);
         sg.applyUniforms(shd.UB_vs_params, sg.asRange(&shd.VsParams{ .xform = a.xf }));
         var rep_n: u32 = 0;
@@ -766,7 +772,7 @@ pub const Run = struct {
                     const sy = l.pos.y - a.eye.y;
                     if (@abs(sx) - l.radius > a.w * 0.5 / a.zoom or @abs(sy) - l.radius > a.h * 0.5 / a.zoom) continue;
                 }
-                const row: i32 = if (i < row_of[a.view].items.len) row_of[a.view].items[i] else -1;
+                const row: i32 = if (i < st.row_of[a.view].items.len) st.row_of[a.view].items[i] else -1;
                 var f = std.mem.zeroes(shd.FsParams);
                 const e = l.intensity;
                 f.light = .{ l.pos.x, l.pos.y, l.radius, if (l.kind == .point) 0 else 1 };
@@ -779,8 +785,8 @@ pub const Run = struct {
                 f.shadow = .{ l.shadow_color.r, l.shadow_color.g, l.shadow_color.b, l.shadow };
                 const dir_to = if (l.kind == .directional) l.direction.scale(-1).normalized() else Vec2{};
                 if (l.kind == .directional) f.light = .{ a.eye.x, a.eye.y, l.radius, 1 };
-                f.dirx = .{ dir_to.x, dir_to.y, if (row >= 0 and l.kind == .directional) row_uniform[@as(usize, @intCast(row)) * 3 + 1][3] else 0, @floatFromInt(row) };
-                const cols: f32 = if (row >= 0) row_uniform[@as(usize, @intCast(row)) * 3 + 2][0] else map_columns;
+                f.dirx = .{ dir_to.x, dir_to.y, if (row >= 0 and l.kind == .directional) st.row_uniform[@as(usize, @intCast(row)) * 3 + 1][3] else 0, @floatFromInt(row) };
+                const cols: f32 = if (row >= 0) st.row_uniform[@as(usize, @intCast(row)) * 3 + 2][0] else map_columns;
                 f.misc = .{ @floatFromInt(l.light_mask), if (a.flipped) 1 else 0, cols, shadow_bias };
                 sg.applyUniforms(shd.UB_fs_params, sg.asRange(&f));
                 var bind = sg.Bindings{};

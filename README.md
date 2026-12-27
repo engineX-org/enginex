@@ -1828,7 +1828,8 @@ lifetime). `Canvas.custom` records the draw like any
 other, with those bounds (after the canvas transform) as its box, so the canvas
 keeps it for the outputs whose view sees the box and
 leaves it out of the others, with `ctx.gfx.cull_stats` counting it
-(`particles2d.drawn` counts the emitters the last frame drew).
+(`particles2d.Emitters.of(world).drawn` counts the emitters of that world the
+last frame drew).
 An emitter that is left out still simulates, so panning to it shows the right
 particles. The bound is not tight.
 

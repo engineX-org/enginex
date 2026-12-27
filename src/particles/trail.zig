@@ -38,25 +38,6 @@ pub fn pointsFor(amount: u32, want: u32) u32 {
     return @min(@max(want, min_points), @min(fit, max_points));
 }
 
-var pipe_record: sg.Pipeline = .{};
-var pipe_clear: sg.Pipeline = .{};
-
-fn pipelines(gx: *gfx.Gfx) void {
-    simm.prepare();
-    if (pipe_record.id != 0) return;
-    pipe_record = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_trail_record", shd.particlesTrailRecordShaderDesc) });
-    pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_trail_clear", shd.particlesTrailClearShaderDesc) });
-}
-
-pub fn invalidatePipelines() void {
-    if (pipe_record.id != 0) {
-        sg.destroyPipeline(pipe_record);
-        sg.destroyPipeline(pipe_clear);
-    }
-    pipe_record = .{};
-    pipe_clear = .{};
-}
-
 pub const History = struct {
     amount: u32,
     points: u32,
@@ -66,11 +47,16 @@ pub const History = struct {
     img: sg.Image,
     tex: sg.View,
     store: sg.View,
+    pipes: *const simm.Pipes,
 
     pub fn init(gx: *gfx.Gfx, amount: u32, points: u32) History {
         const texels = @as(u64, amount) * points;
         const height: u32 = @intCast((texels + width - 1) / width);
-        pipelines(gx);
+        const pipes = &gx.particle_pipes;
+        if (pipes.trail_record.id == 0) {
+            pipes.trail_record = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_trail_record", shd.particlesTrailRecordShaderDesc) });
+            pipes.trail_clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_trail_clear", shd.particlesTrailClearShaderDesc) });
+        }
         const img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = @intCast(width), .height = @intCast(height), .pixel_format = .RGBA32F });
         var h: History = .{
             .amount = amount,
@@ -79,6 +65,7 @@ pub const History = struct {
             .img = img,
             .tex = sg.makeView(.{ .texture = .{ .image = img } }),
             .store = sg.makeView(.{ .storage_image = .{ .image = img } }),
+            .pipes = pipes,
         };
         h.clear();
         return h;
@@ -95,7 +82,7 @@ pub const History = struct {
     pub fn clear(h: *History) void {
         h.count = 0;
         sg.beginPass(.{ .compute = true });
-        sg.applyPipeline(pipe_clear);
+        sg.applyPipeline(h.pipes.trail_clear);
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_clear_h] = h.store;
         sg.applyBindings(bind);
@@ -111,11 +98,11 @@ pub const History = struct {
         const slot = h.count % h.points;
         h.count += 1;
         sg.beginPass(.{ .compute = true });
-        sg.applyPipeline(pipe_record);
+        sg.applyPipeline(h.pipes.trail_record);
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_in_a] = s.textures()[0];
         bind.views[shd.VIEW_out_h] = h.store;
-        bind.samplers[shd.SMP_fetch_smp] = simm.sampler();
+        bind.samplers[shd.SMP_fetch_smp] = h.pipes.fetch;
         sg.applyBindings(bind);
         var p = std.mem.zeroes(shd.PtParams);
         p.p0 = .{ @floatFromInt(h.amount), @floatFromInt(slot), t, @floatFromInt(h.points) };
