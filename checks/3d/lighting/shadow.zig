@@ -35,17 +35,18 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
             0 => setLights(.{ .world = world, .light = .sun, .shadows = true }),
-            3 => gfx.requestScreenshot(png_names[shotIndex(.{ .light = .sun, .on = true })]),
+            3 => gx.requestScreenshot(png_names[shotIndex(.{ .light = .sun, .on = true })]),
             8 => setLights(.{ .world = world, .light = .sun, .shadows = false }),
-            11 => gfx.requestScreenshot(png_names[shotIndex(.{ .light = .sun, .on = false })]),
+            11 => gx.requestScreenshot(png_names[shotIndex(.{ .light = .sun, .on = false })]),
             16 => setLights(.{ .world = world, .light = .spot, .shadows = true }),
-            19 => gfx.requestScreenshot(png_names[shotIndex(.{ .light = .spot, .on = true })]),
+            19 => gx.requestScreenshot(png_names[shotIndex(.{ .light = .spot, .on = true })]),
             24 => setLights(.{ .world = world, .light = .spot, .shadows = false }),
-            27 => gfx.requestScreenshot(png_names[shotIndex(.{ .light = .spot, .on = false })]),
+            27 => gx.requestScreenshot(png_names[shotIndex(.{ .light = .spot, .on = false })]),
             36 => return self.evaluate(),
             else => {},
         }

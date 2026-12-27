@@ -60,7 +60,7 @@ const Game = struct {
     root: scene.data.Root = .source,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         anim.install(&g.world, .{ .registry = &g.reg, .source = g.disk.source(), .root = g.root });
         if (g.with_rig) skel2d.install(&g.world, .{ .source = g.disk.source() });
         const z = try scene.dupeZ(alloc, text);

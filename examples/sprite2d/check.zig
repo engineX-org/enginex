@@ -120,13 +120,13 @@ pub const Check = struct {
     }
 
     /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-    pub fn drive(c: *Check, scenes: *Scenes, frame: u32) ?u8 {
+    pub fn drive(c: *Check, gx: *gfx.Gfx, scenes: *Scenes, frame: u32) ?u8 {
         const n: u32 = order.len * per_scene;
         if (frame < n) {
             const k = frame / per_scene;
             const f = frame % per_scene;
             if (f == 0) scenes.setup(order[k]);
-            if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
+            if (f == shot_at) gx.requestScreenshot(scenePath(order[k]));
             return null;
         }
         const a = frame - n;
@@ -137,7 +137,7 @@ pub const Check = struct {
             if (f >= anim_first and (f - anim_first) % anim_every == 0 and (f - anim_first) / anim_every < anim_shots) {
                 const i = (f - anim_first) / anim_every;
                 var buf: [96]u8 = undefined;
-                gfx.requestScreenshot(animPath(&buf, anim_scenes[k], i));
+                gx.requestScreenshot(animPath(&buf, anim_scenes[k], i));
                 c.checkAnimRegions(scenes, anim_scenes[k], i);
             }
             return null;
@@ -190,7 +190,8 @@ const Shot = struct {
             log.err("sprite2d: FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
             return null;
         };
-        return .{ .img = img, .kx = @as(f32, @floatFromInt(img.w)) / gfx.view_w, .ky = @as(f32, @floatFromInt(img.h)) / gfx.view_h };
+        const k = gfx.viewScale(@intCast(img.w), @intCast(img.h));
+        return .{ .img = img, .kx = k, .ky = k };
     }
 
     fn deinit(s: Shot) void {

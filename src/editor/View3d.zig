@@ -5,7 +5,6 @@
 const camera3d = @import("../camera3d.zig");
 const decal = @import("../render3d/decal.zig");
 const ecs = @import("../ecs/ecs.zig");
-const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
 const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
@@ -572,14 +571,14 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         v.focus(ed, f.sid, f.fit);
     };
     const k = ed.dpi();
-    gfx.requestView(1, .{
+    ed.gx.requestView(1, .{
         .w = @intFromFloat(@round(avail.x * k)),
         .h = @intFromFloat(@round(avail.y * k)),
         .zoom_px = 1,
         .view3d = v.cam.view3d(),
     });
-    if (gfx.viewImage(1)) |img| {
-        const flip = gfx.viewFlipped();
+    if (ed.gx.viewImage(1)) |img| {
+        const flip = ed.gx.viewFlipped();
         c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
     } else c.igDummy(avail);
 

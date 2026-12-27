@@ -31,18 +31,19 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
             0 => setShadows(.{ .world = world, .on = true }),
             3 => {
                 self.on_lights = render3d.render.stats.point_lights;
-                gfx.requestScreenshot(on_png);
+                gx.requestScreenshot(on_png);
             },
             12 => setShadows(.{ .world = world, .on = false }),
             15 => {
                 self.off_lights = render3d.render.stats.point_lights;
-                gfx.requestScreenshot(off_png);
+                gx.requestScreenshot(off_png);
             },
             24 => return self.evaluate(),
             else => {},

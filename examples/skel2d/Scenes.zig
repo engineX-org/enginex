@@ -50,7 +50,7 @@ edited: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Sou
 reg: scene.Registry,
 current: ?*Loaded = null,
 plain: ?*ecs.World = null,
-draw: *ecs.RenderList,
+link: *ecs.RunLink,
 which: Scene = .hero,
 ticks: u32 = 0,
 hero: ecs.Entity = ecs.Entity.null_entity,
@@ -63,8 +63,8 @@ seams_found: bool = true,
 
 pub const seam_names = [_][]const u8{ "leg_l", "leg_r", "arm_l", "arm_r" };
 
-pub fn init(o: struct { draw: *ecs.RenderList }) Scenes {
-    return .{ .reg = scene.Registry.init(scene.builtin_components), .draw = o.draw };
+pub fn init(o: struct { link: *ecs.RunLink }) Scenes {
+    return .{ .reg = scene.Registry.init(scene.builtin_components), .link = o.link };
 }
 
 fn worldPtr(sc: *Scenes) *ecs.World {
@@ -101,7 +101,7 @@ pub fn setWave(sc: *Scenes, s: f32) void {
 fn plateScene(sc: *Scenes, s: Scene) void {
     const gpa = e.fileio.alloc;
     const w = gpa.create(ecs.World) catch @panic("oom");
-    w.* = ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = sc.draw }) catch @panic("oom");
+    w.* = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
     anim.install(w, .{ .registry = &sc.reg, .source = sc.source.source() });
     skel2d.install(w, .{ .source = sc.source.source() });
     sc.plain = w;
@@ -147,7 +147,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
         .hero, .still, .seam, .mixed => {
             const gpa = e.fileio.alloc;
             const l = gpa.create(Loaded) catch @panic("oom");
-            l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = sc.draw }) catch @panic("oom");
+            l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
             l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.source.source());
             anim.install(&l.world, .{ .registry = &sc.reg, .source = sc.source.source() });
             skel2d.install(&l.world, .{ .source = sc.source.source() });
@@ -197,7 +197,7 @@ pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
     sc.wave = 0;
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
-    l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = sc.draw }) catch @panic("oom");
+    l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
     sc.disk = .{ .root = e.fileio.assetRoot() };
     sc.disk_first = .{ .first = sc.disk.source(), .second = sc.source.source() };
     const edited = sc.disk_first.source();
@@ -273,9 +273,9 @@ fn recordSeams(sc: *Scenes, alpha: f32) void {
     };
 }
 
-pub fn record(sc: *Scenes, alpha: f32) void {
-    gfx.setView(v2(0, 0), 1);
-    const w = gfx.layer("world");
+pub fn record(sc: *Scenes, gx: *gfx.Gfx, alpha: f32) void {
+    gx.setView(v2(0, 0), 1);
+    const w = gx.layer("world");
     w.lit = sc.which != .seam;
     w.light_layers = 0;
     w.z = -1000;

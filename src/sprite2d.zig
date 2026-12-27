@@ -233,6 +233,7 @@ fn lessItem(_: void, a: Item, b: Item) bool {
 }
 
 fn drawHook(w: *ecs.World, alpha: f32) void {
+    const gx = gfx.Gfx.of(w) orelse return;
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     ordered.clearRetainingCapacity();
@@ -250,36 +251,36 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
     std.mem.sort(Item, ordered.items, {}, lessItem);
     for (ordered.items) |item| {
         if (item.plx) |px| {
-            drawParallax(item, px);
+            drawParallax(gx, item, px);
             continue;
         }
         const sp = item.sp.*;
-        const normals: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.normal_layer, 0) else null;
-        const speculars: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.specular_layer, 0) else null;
-        drawIn(gfx.layer(sp.layer), normals, speculars, item.t, sp);
+        const normals: ?*gfx.Canvas = if (sp.lit and gx.lights2d.soft_used) gx.tryLayer(sp.normal_layer, 0) else null;
+        const speculars: ?*gfx.Canvas = if (sp.lit and gx.lights2d.soft_used) gx.tryLayer(sp.specular_layer, 0) else null;
+        drawIn(gx.layer(sp.layer), normals, speculars, item.t, sp);
     }
 }
 
-fn drawParallax(item: Item, px: Parallax2D) void {
+fn drawParallax(gx: *gfx.Gfx, item: Item, px: Parallax2D) void {
     const sp = item.sp.*;
     if (!sp.visible or sp.texture.len == 0) return;
-    const outputs: u8 = if (gfx.layerIsPerOutput(sp.layer)) gfx.outputCount() else 1;
+    const outputs: u8 = if (gx.layerIsPerOutput(sp.layer)) gx.outputCount() else 1;
     const quad = quadOf(sp, gfx.texture(sp.texture)).rect;
     const size = quad.size.mul(.{ .x = @abs(item.t.scale.x), .y = @abs(item.t.scale.y) });
     const reach = size.scale(0.5).length();
     for (0..outputs) |o| {
         const out: u8 = @intCast(o);
-        const view = gfx.outputView(out);
+        const view = gx.outputView(out);
         var base = item.t.pos.add(view.center.sub(px.origin).mul(Vec2.one.sub(px.factor)));
-        const half = m.v2(gfx.view_w, gfx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
+        const half = m.v2(gx.view_w, gx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
         const lo = quad.pos.mul(item.t.scale);
         base.x = covered(.{ .base = base.x, .low_offset = lo.x, .extent = size.x, .view_lo = view.center.x - half.x, .view_hi = view.center.x + half.x, .mode = px.cover_x });
         base.y = covered(.{ .base = base.y, .low_offset = lo.y, .extent = size.y, .view_lo = view.center.y - half.y, .view_hi = view.center.y + half.y, .mode = px.cover_y });
         const tiles_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
         const tiles_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
-        const cv = gfx.layerFor(sp.layer, out);
-        const normals: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.normal_layer, out) else null;
-        const speculars: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.specular_layer, out) else null;
+        const cv = gx.layerFor(sp.layer, out);
+        const normals: ?*gfx.Canvas = if (sp.lit and gx.lights2d.soft_used) gx.tryLayer(sp.normal_layer, out) else null;
+        const speculars: ?*gfx.Canvas = if (sp.lit and gx.lights2d.soft_used) gx.tryLayer(sp.specular_layer, out) else null;
         var ix: u32 = 0;
         while (ix < tiles_x.count) : (ix += 1) {
             var iy: u32 = 0;

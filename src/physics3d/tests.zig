@@ -48,7 +48,7 @@ fn matrix() L.Matrix {
 }
 
 fn newWorld(threads: u32) !World {
-    var w = try World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
+    var w = try World.init(.{ .gpa = alloc, .threads = threads, .link = null });
     p3.install(&w, .{ .layers = matrix() });
     return w;
 }

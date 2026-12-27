@@ -2,7 +2,6 @@ const clip_library = @import("../render3d/clip_library.zig");
 const debug = @import("../debug.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
-const gfx = @import("../gfx.zig");
 const hum = @import("../anim/humanoid.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
@@ -66,7 +65,7 @@ const human_scene =
 const Game = struct {
     world: *ecs.World,
     shapes: debug.Shapes = .{},
-    draw: ecs.RenderList = .{ .gpa = alloc },
+    link: ecs.RunLink = .{ .gpa = alloc },
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
@@ -76,8 +75,8 @@ const Game = struct {
     fn load(g: *Game, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
         errdefer alloc.destroy(w);
-        g.draw.debug = &g.shapes;
-        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &g.draw });
+        g.link.debug = &g.shapes;
+        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &g.link });
         g.world = w;
         tr.install3D(w);
         render3d_render.install(w);
@@ -91,7 +90,7 @@ const Game = struct {
         g.loaded.deinit();
         g.world.deinit();
         alloc.destroy(g.world);
-        g.draw.deinit();
+        g.link.deinit();
         g.shapes.deinit();
     }
 
@@ -129,7 +128,6 @@ const Fx = struct {
     ctx: *c.ImGuiContext,
     con: Console,
     panel: BonemapEditor,
-    was_headless: bool,
     root: [256]u8 = undefined,
     root_len: usize = 0,
     assets_buf: [64]u8 = undefined,
@@ -154,8 +152,6 @@ const Fx = struct {
     fn launch(o: struct { scratch: *const Scratch, select: ?u32, scene_text: []const u8 }) !*Fx {
         const r = try alloc.create(Fx);
         errdefer alloc.destroy(r);
-        r.was_headless = gfx.headless;
-        gfx.headless = true;
         const old = fileio.assetRoot();
         @memcpy(r.root[0..old.len], old);
         r.root_len = old.len;
@@ -166,7 +162,7 @@ const Fx = struct {
         r.game.disk = .{ .root = o.scratch.path() };
         r.game.reg = registry();
         r.game.shapes = .{};
-        r.game.draw = .{ .gpa = alloc };
+        r.game.link = .{ .gpa = alloc };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(o.scene_text);
@@ -195,7 +191,6 @@ const Fx = struct {
         alloc.destroy(r.game);
         render3d_assets.unloadAll();
         fileio.setAssetRoot(r.root[0..r.root_len]);
-        gfx.headless = r.was_headless;
         alloc.destroy(r);
     }
 

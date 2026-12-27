@@ -6,8 +6,6 @@ const log = e.log;
 const check = @import("check.zig");
 const Scenes = @import("Scenes.zig");
 
-const gfx = e.gfx;
-
 const Game = struct {
     pub const Flags = struct {
         sprites: u32 = 20000,
@@ -31,14 +29,15 @@ const Game = struct {
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const gx = o.ctx.gfx;
         if (!o.flags.check and o.ctx.flags.bench == null) {
             log.err("culling2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        g.* = .{ .check = o.flags.check, .frame = 0, .scenes = try Scenes.create(.{ .gpa = o.gpa, .draw = &o.ctx.run.draw, .bench_sprites = o.flags.sprites, .bench_lights = o.flags.lights }), .state = .{}, .gpa = o.gpa };
-        if (o.flags.no_cull) gfx.culling = false;
+        g.* = .{ .check = o.flags.check, .frame = 0, .scenes = try Scenes.create(.{ .gpa = o.gpa, .link = &o.ctx.run.link, .bench_sprites = o.flags.sprites, .bench_lights = o.flags.lights }), .state = .{}, .gpa = o.gpa };
+        if (o.flags.no_cull) gx.culling = false;
         return g;
     }
 
@@ -52,17 +51,18 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
         defer g.frame += 1;
         if (g.check) {
-            const r = g.state.drive(g.scenes, g.frame);
+            const r = g.state.drive(gx, g.scenes, g.frame);
             if (r.done) |code| {
                 ctx.quit(code);
                 return;
             }
-            g.scenes.record(r.frame);
+            g.scenes.record(gx, r.frame);
         } else {
-            g.scenes.setup(.bench);
-            g.scenes.record(g.frame);
+            g.scenes.setup(gx, .bench);
+            g.scenes.record(gx, g.frame);
         }
     }
 };

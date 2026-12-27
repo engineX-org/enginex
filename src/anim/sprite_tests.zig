@@ -144,7 +144,7 @@ const Fx = struct {
         const f = try o.gpa.create(Fx);
         errdefer o.gpa.destroy(f);
         f.gpa = o.gpa;
-        f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         f.reg = registry();
         f.prefabs = scene.Prefabs.init(alloc, &f.reg, embedded().source());
         f.tick = 0;

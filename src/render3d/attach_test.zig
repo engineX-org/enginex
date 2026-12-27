@@ -20,7 +20,6 @@ const JointAttachment = attach.JointAttachment;
 const dt: f32 = 1.0 / 60.0;
 
 const Env = struct {
-    was_headless: bool,
     root: [256]u8 = undefined,
     root_len: usize = 0,
 
@@ -29,8 +28,7 @@ const Env = struct {
     }
 
     fn beginIn(dir: []const u8) Env {
-        var e: Env = .{ .was_headless = gfx.headless };
-        gfx.headless = true;
+        var e: Env = .{};
         const r = fileio.assetRoot();
         @memcpy(e.root[0..r.len], r);
         e.root_len = r.len;
@@ -41,7 +39,6 @@ const Env = struct {
     fn end(e: *Env) void {
         assets.unloadAll();
         fileio.setAssetRoot(e.root[0..e.root_len]);
-        gfx.headless = e.was_headless;
     }
 };
 
@@ -55,8 +52,8 @@ fn walkSystem(w: *ecs.World) void {
     w.query(.{ *tr.Transform3D, *Walker }).each(walkFn);
 }
 
-fn newWorld(w: *ecs.World, workers: u32) !void {
-    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = workers, .draw = null });
+fn newWorld(w: *ecs.World, workers: u32, link: ?*ecs.RunLink) !void {
+    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = workers, .link = link });
     tr.install3D(w);
     camera3d.install(w);
     render.install(w);
@@ -103,7 +100,7 @@ fn runFollow(workers: u32, lod: anim_lod.Settings) !void {
     anim_lod.defaults = lod;
     defer anim_lod.defaults = .{};
     var w: ecs.World = undefined;
-    try newWorld(&w, workers);
+    try newWorld(&w, workers, null);
     defer w.deinit();
     defer anim_lod.deinit();
     const r = spawnRig(&w, "Bone2", "Run-loop");
@@ -135,7 +132,7 @@ test "render3d: an unknown joint name leaves the entity at the target's origin a
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0);
+    try newWorld(&w, 0, null);
     defer w.deinit();
     const r = spawnRig(&w, "Elbow", "Run-loop");
     for (0..5) |_| w.update(dt);
@@ -179,7 +176,7 @@ test "render3d: a reloaded or swapped model re-resolves the joint, and the picke
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0);
+    try newWorld(&w, 0, null);
     defer w.deinit();
     const r = spawnRig(&w, "Bone2", "Run-loop");
     for (0..3) |_| w.update(dt);
@@ -212,7 +209,7 @@ test "render3d: the children of an attached entity follow it through the hierarc
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0);
+    try newWorld(&w, 0, null);
     defer w.deinit();
     const r = spawnRig(&w, "Bone2", "Run-loop");
     const flame = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0.5, 0) }, tr.ChildOf{ .parent = r.sword }, tr.PrevTransform3D{} });
@@ -234,10 +231,14 @@ test "render3d: a frame places the attachment where the skin is at that alpha, a
     anim_lod.defaults = anim_lod.off;
     defer anim_lod.defaults = .{};
     var a: ecs.World = undefined;
-    try newWorld(&a, 0);
+    try newWorld(&a, 0, null);
     defer a.deinit();
+    const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    defer link.deinit();
     var b: ecs.World = undefined;
-    try newWorld(&b, 0);
+    try newWorld(&b, 0, &link);
     defer b.deinit();
     defer anim_lod.deinit();
     const ra = spawnRig(&a, "Bone2", "Run-loop");
@@ -289,7 +290,7 @@ test "render3d: a joint of a rig with 163 joints is listed and followed" {
     var env = Env.beginIn("examples/anim3d/assets");
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w, 0);
+    try newWorld(&w, 0, null);
     defer w.deinit();
     const r = spawnModel(&w, "human.glb", "wrist.R", "Idle_Loop");
     var worst: f32 = 0;

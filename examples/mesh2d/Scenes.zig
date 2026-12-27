@@ -194,7 +194,7 @@ pub fn init(o: struct { want_real: bool, bench_path: ?[:0]const u8 = null, bench
         .tests = undefined,
         .real = .empty,
         .bench_img = null,
-        .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null }),
+        .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null }),
         .comp_ents = .empty,
         .current = .quad,
         .bench_layers = o.bench_layers,
@@ -212,8 +212,8 @@ pub fn deinit(sc: *Scenes) void {
     sc.world.deinit();
 }
 
-fn setAmbient(a: f32) void {
-    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
+fn setAmbient(gx: *gfx.Gfx, a: f32) void {
+    gx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
 }
 
 fn spawnComp(sc: *Scenes, img: *const Img, pos: Vec2, scale: f32) void {
@@ -276,7 +276,7 @@ fn drawCell(o: struct { w: *gfx.Canvas, n: ?*gfx.Canvas, c: Cell, mode: Mode, li
 }
 
 /// Empties the world and builds `s`. Call it between frames.
-pub fn setup(sc: *Scenes, s: Scene) void {
+pub fn setup(sc: *Scenes, gx: *gfx.Gfx, s: Scene) void {
     for (sc.comp_ents.items) |ent| sc.world.destroy(ent);
     sc.comp_ents.clearRetainingCapacity();
     sc.current = s;
@@ -284,7 +284,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
         .lit_quad, .lit_rect, .lit_trim, .lit_comp => true,
         .quad, .rect, .trim, .comp, .real_quad, .real_trim, .odd_quad, .odd_trim, .odd_grid, .bench, .smaa, .aa_add => false,
     };
-    setAmbient(if (lit) ambient else 1);
+    setAmbient(gx, if (lit) ambient else 1);
     if (s == .comp or s == .lit_comp) {
         var cells: [12]Cell = undefined;
         for (sc.testCells(.{ .out = &cells, .odd = false })) |c| sc.spawnComp(c.img, c.pos, c.scale);
@@ -302,12 +302,12 @@ fn scenePlaces(s: Scene) ?Mode {
     };
 }
 
-pub fn record(sc: *Scenes, alpha: f32) void {
-    gfx.setView(v2(0, 0), 1);
-    const w = gfx.layer("world");
-    if (sc.current == .bench) return sc.recordBench(w);
+pub fn record(sc: *Scenes, gx: *gfx.Gfx, alpha: f32) void {
+    gx.setView(v2(0, 0), 1);
+    const w = gx.layer("world");
+    if (sc.current == .bench) return sc.recordBench(gx, w);
     if (sc.current == .smaa or sc.current == .aa_add) return recordSmaa(w);
-    const n = gfx.layer("normals");
+    const n = gx.layer("normals");
     const mode = scenePlaces(sc.current).?;
     const lit = switch (sc.current) {
         .lit_quad, .lit_rect, .lit_trim, .lit_comp => true,
@@ -328,7 +328,7 @@ pub fn record(sc: *Scenes, alpha: f32) void {
     }
     w.lit = false;
     if (lit) {
-        gfx.lights.append(alloc, .{
+        gx.lights.append(alloc, .{
             .pos = light_pos,
             .color = .{ .r = 1, .g = 0.95, .b = 0.85, .a = 1 },
             .intensity = 1.3,
@@ -353,14 +353,14 @@ fn recordSmaa(w: *gfx.Canvas) void {
     w.xf = .{};
 }
 
-fn recordBench(sc: *const Scenes, w: *gfx.Canvas) void {
+fn recordBench(sc: *const Scenes, gx: *gfx.Gfx, w: *gfx.Canvas) void {
     const img = &(sc.bench_img orelse return);
-    const k: f32 = gfx.view_h / @as(f32, @floatFromInt(img.h));
+    const k: f32 = gx.view_h / @as(f32, @floatFromInt(img.h));
     const wd = @as(f32, @floatFromInt(img.w)) * k;
     var i: u32 = 0;
     while (i < sc.bench_layers) : (i += 1) {
         const fi: f32 = @floatFromInt(i);
-        const pos = v2(-wd * 0.5 + fi * 11 - 60, -gfx.view_h * 0.5);
+        const pos = v2(-wd * 0.5 + fi * 11 - 60, -gx.view_h * 0.5);
         w.xf = gfx.Xform.make(pos, 0, v2(k, k));
         const tint = Color.rgb(1, 1, 1).withAlpha(0.9);
         w.modulate = tint;

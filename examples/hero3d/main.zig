@@ -104,7 +104,7 @@ const Game = struct {
     map: e.input.ActionMap(Act) = .{},
     in_editor: bool = false,
     sim_workers: ?u32 = null,
-    draw: ?*e.ecs.RenderList = null,
+    link: ?*e.ecs.RunLink = null,
     sim_text: ?[:0]u8 = null,
     // zlinter-disable-next-line example_scene_source - backlog 143: hero3d builds its own scene sources in each `Sim`, and the editor's slot outlives them
     editor_files: e.scene.LayeredSource = .{ .first = e.scene.Source.none, .second = e.scene.Source.none },
@@ -139,7 +139,7 @@ const Game = struct {
         }
         const bake = f.nav_bake orelse return null;
         useAssets(ctx);
-        gfx.headless = true;
+        ctx.gfx.headless = true;
         return @import("nav_check.zig").bake(e.fileio.alloc, if (bake.len == 0) null else bake);
     }
 
@@ -181,8 +181,8 @@ const Game = struct {
 
         g.in_editor = ctx.mode == .editor;
         g.sim_workers = ctx.flags.workers;
-        g.draw = &ctx.run.draw;
-        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .draw = g.draw, .scene_text = g.scene_override, .editor = g.in_editor, .files = g.editor_files.source() });
+        g.link = &ctx.run.link;
+        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .link = g.link, .scene_text = g.scene_override, .editor = g.in_editor, .files = g.editor_files.source() });
         if (g.ap != null and g.show_trace) g.ap.?.trace = &g.trace_buf.writer;
         if (g.ap != null) if (f.tick_hash) |path| {
             g.tick_hash_path = path;
@@ -194,7 +194,7 @@ const Game = struct {
             g.sim.world.update(0);
             c3.snap(&g.sim.world);
         }
-        g.bindControls();
+        g.bindControls(ctx);
         return g;
     }
 
@@ -209,7 +209,7 @@ const Game = struct {
         g.gpa.destroy(g);
     }
 
-    fn bindControls(g: *Game) void {
+    fn bindControls(g: *Game, ctx: *e.app.Ctx) void {
         const map = &g.map;
         map.bind(.fwd, &.{ .{ .key = .W }, .{ .key = .UP }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
         map.bind(.back, &.{ .{ .key = .S }, .{ .key = .DOWN }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } });
@@ -223,12 +223,12 @@ const Game = struct {
         map.bind(.mouse, &.{.{ .key = .TAB }});
         map.bind(.quit, &.{.{ .key = .ESCAPE }});
         if (g.start_fp) g.sim.setFirstPerson(.{ .on = true });
-        if (!gfx.headless and g.ap == null and !g.in_editor) g.setMouse(.{ .on = true });
+        if (!ctx.gfx.headless and g.ap == null and !g.in_editor) g.setMouse(.{ .run = ctx.run, .on = true });
     }
 
-    fn setMouse(g: *Game, o: struct { on: bool }) void {
+    fn setMouse(g: *Game, o: struct { run: *e.app.Run, on: bool }) void {
         g.mouse_captured = o.on;
-        e.input.lockMouse(o.on);
+        o.run.lockMouse(o.on);
     }
 
     fn readControls(g: *Game, in: *const e.input.State) void {
@@ -253,13 +253,14 @@ const Game = struct {
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        const gx = ctx.gfx;
         const sim = g.sim;
         g.tick_count += 1;
         if (g.in_editor and !sim.playable()) return;
         g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         if (g.map.justPressed(.cam)) sim.setFirstPerson(.{ .on = !sim.firstPerson() });
-        if (g.map.justPressed(.mouse) and !gfx.headless) g.setMouse(.{ .on = !g.mouse_captured });
+        if (g.map.justPressed(.mouse) and !gx.headless) g.setMouse(.{ .run = ctx.run, .on = !g.mouse_captured });
         if (g.map.justPressed(.debug)) {
             const n = @typeInfo(render3d.render.Debug).@"enum".field_names.len;
             render3d.settings.debug = @fromBackingInt(@intCast((@backingInt(render3d.settings.debug) + 1) % n));
@@ -277,7 +278,7 @@ const Game = struct {
         }
     }
 
-    fn drawHud(g: *Game, cv: *gfx.Canvas) void {
+    fn drawHud(g: *Game, gx: *gfx.Gfx, cv: *gfx.Canvas) void {
         const sim = g.sim;
         if (!sim.playable()) return;
         const st = sim.stats();
@@ -293,10 +294,11 @@ const Game = struct {
             cv.rect(m.Rect.r(26 + @as(f32, @floatFromInt(i)) * 26, 62, 20, 20), col);
         }
         if (h.crystals == st.crystals_total and st.crystals_total > 0) _ = text.drawLine(cv, big, m.v2(24, 92), "All crystals found", null);
-        _ = text.drawLine(cv, small, m.v2(24, gfx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
+        _ = text.drawLine(cv, small, m.v2(24, gx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
         g.frames += 1;
         if (g.opt_debug_draw and !g.in_editor) debugShapes(&g.sim.world);
         if (prof.enabled) {
@@ -319,8 +321,8 @@ const Game = struct {
             prof.counter("render3d.occlusion_culled", s.occlusion_culled);
             prof.counter("render3d.occluder_triangles", s.occluder_triangles);
         }
-        if (!gfx.headless) g.drawHud(gfx.layer("hud"));
-        if (g.shadow_bias_checker) |*hc| if (hc.step(g.sim, g.frames, g.tick_count)) |code| ctx.quit(code);
+        if (!gx.headless) g.drawHud(gx, gx.layer("hud"));
+        if (g.shadow_bias_checker) |*hc| if (hc.step(gx, g.sim, g.frames, g.tick_count)) |code| ctx.quit(code);
     }
 
     pub fn configureEditor(o: *e.editor.Options, f: Flags) void {
@@ -351,7 +353,7 @@ const Game = struct {
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
         g.sim.destroy(e.fileio.alloc);
-        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .draw = g.draw, .scene_text = scene_copy, .editor = true, .files = g.editor_files.source() }) catch |err| {
+        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .link = g.link, .scene_text = scene_copy, .editor = true, .files = g.editor_files.source() }) catch |err| {
             e.log.err("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
             @panic("scene");
         };

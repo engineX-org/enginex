@@ -117,13 +117,14 @@ pub const Check = struct {
     failed: bool = false,
     vps: [n_shots]m3.Mat4 = @splat(m3.Mat4.identity),
 
-    fn shot(self: *Check, comptime s: Shot) void {
+    fn shot(self: *Check, gx: *gfx.Gfx, comptime s: Shot) void {
         self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
-        gfx.requestScreenshot(path(s));
+        gx.requestScreenshot(path(s));
     }
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 60 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -132,27 +133,27 @@ pub const Check = struct {
                 setPitch(world, pitches[0]);
                 render3d.settings.debug = .ao;
             },
-            T.a_ao => self.shot(.a_ao),
+            T.a_ao => self.shot(gx, .a_ao),
             T.a_on_set => render3d.settings.debug = .none,
-            T.a_on => self.shot(.a_on),
-            T.a_off_set => setPasses(.{ .on = false }),
-            T.a_off => self.shot(.a_off),
+            T.a_on => self.shot(gx, .a_on),
+            T.a_off_set => setPasses(.{ .gfx = gx, .on = false }),
+            T.a_off => self.shot(gx, .a_off),
             T.b_set => {
-                setPasses(.{ .on = true });
+                setPasses(.{ .gfx = gx, .on = true });
                 setPitch(world, pitches[1]);
                 render3d.settings.debug = .ao;
             },
-            T.b_ao => self.shot(.b_ao),
+            T.b_ao => self.shot(gx, .b_ao),
             T.b_on_set => render3d.settings.debug = .none,
-            T.b_on => self.shot(.b_on),
-            T.b_off_set => setPasses(.{ .on = false }),
-            T.b_off => self.shot(.b_off),
+            T.b_on => self.shot(gx, .b_on),
+            T.b_off_set => setPasses(.{ .gfx = gx, .on = false }),
+            T.b_off => self.shot(gx, .b_off),
             T.m_set => {
-                setPasses(.{ .on = true });
+                setPasses(.{ .gfx = gx, .on = true });
                 setPitch(world, pitches[0]);
             },
             T.m_off_set => {
-                setPasses(.{ .on = false });
+                setPasses(.{ .gfx = gx, .on = false });
                 setPitch(world, pitches[0]);
             },
             T.end => return self.evaluate(),
@@ -161,13 +162,13 @@ pub const Check = struct {
         // The moving camera: one picture per frame, the camera turned a little more each time.
         if (k >= T.m_on and k < T.m_on + series_n) {
             const i = k - T.m_on;
-            gfx.requestScreenshot(Check.seriesPng(.{ .on = true, .i = i }));
+            gx.requestScreenshot(Check.seriesPng(.{ .on = true, .i = i }));
             setYaw(world, dyaw * @as(f32, @floatFromInt(i + 1)));
         }
         if (k >= T.m_off_set and k < T.m_off) setYaw(world, 0);
         if (k >= T.m_off and k < T.m_off + series_n) {
             const i = k - T.m_off;
-            gfx.requestScreenshot(Check.seriesPng(.{ .on = false, .i = i }));
+            gx.requestScreenshot(Check.seriesPng(.{ .on = false, .i = i }));
             setYaw(world, dyaw * @as(f32, @floatFromInt(i + 1)));
         }
         return null;
@@ -276,8 +277,9 @@ fn setYaw(world: *ecs.World, yaw: f32) void {
     world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.yaw = yaw;
 }
 
-fn setPasses(o: struct { on: bool }) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |n| _ = gfx.setPassEnabled(.{ .name = n, .on = o.on });
+fn setPasses(o: struct { gfx: *gfx.Gfx, on: bool }) void {
+    const gx = o.gfx;
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |n| _ = gx.setPassEnabled(.{ .name = n, .on = o.on });
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, w: usize, h: usize) ?[2]usize {

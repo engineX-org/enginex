@@ -37,7 +37,6 @@ const cam3d = @import("../camera3d.zig");
 const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
-const gfx = @import("../gfx.zig");
 const jobs = @import("../ecs/jobs.zig");
 const m3 = @import("../math3d.zig");
 const profiler = @import("../profiler.zig");
@@ -599,8 +598,9 @@ fn sumUp() void {
     stats.peak_bytes = @max(stats.peak_bytes, res + sr.staged);
 }
 
-/// One streaming step, from the renderer's resolve system, before the models of this update resolve.
-pub fn update(w: *ecs.World) void {
+/// One streaming step, from the renderer's resolve system, before the models of this update resolve. `view_h` is the
+/// height of the canvas the world is drawn on (`Gfx.view_h`).
+pub fn update(w: *ecs.World, view_h: f32) void {
     if (!settings.enabled) return;
     const t0 = stm.now();
     const c0 = cpuNs();
@@ -617,7 +617,7 @@ pub fn update(w: *ecs.World) void {
     pump();
     const view = cam3d.current(w);
     const half_tan = @tan(@max(view.fov, 0.01) * 0.5);
-    var sc: Scan = .{ .focus = focus_override orelse view.pos, .view_scale = gfx.view_h / (2 * half_tan), .lead = @max(settings.load_radius - view.far, 0) };
+    var sc: Scan = .{ .focus = focus_override orelse view.pos, .view_scale = view_h / (2 * half_tan), .lead = @max(settings.load_radius - view.far, 0) };
     for (entries.items) |e| {
         e.dist = std.math.inf(f32);
         e.need_px = 0;
@@ -704,16 +704,13 @@ fn reset() void {
 
 test "streaming: models load in the background, unload behind the camera and stay under the budget" {
     clock.ensure();
-    const was_headless = gfx.headless;
-    gfx.headless = true;
-    defer gfx.headless = was_headless;
     FakeIo.rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest;
     defer alloc.free(FakeIo.rig);
     FakeIo.reads.store(0, .monotonic);
     fileio.asset_io = .{ .read = FakeIo.read, .size = FakeIo.size };
     defer fileio.asset_io = fileio.fs_io;
 
-    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .link = null });
     defer w.deinit();
     tr.install3D(&w);
     cam3d.install(&w);
@@ -761,15 +758,12 @@ test "streaming: models load in the background, unload behind the camera and sta
 
 test "streaming: a mesh that distance culling keeps out of the picture is not loaded until the camera is near its range" {
     clock.ensure();
-    const was_headless = gfx.headless;
-    gfx.headless = true;
-    defer gfx.headless = was_headless;
     FakeIo.rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest;
     defer alloc.free(FakeIo.rig);
     fileio.asset_io = .{ .read = FakeIo.read, .size = FakeIo.size };
     defer fileio.asset_io = fileio.fs_io;
 
-    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .link = null });
     defer w.deinit();
     tr.install3D(&w);
     cam3d.install(&w);

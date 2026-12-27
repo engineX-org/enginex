@@ -96,16 +96,17 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
                 0 => {
-                    setAmbientOcclusion(.{ .on = false });
+                    setAmbientOcclusion(.{ .gfx = gx, .on = false });
                     setSsr(.{ .world = world, .on = true });
                 },
-                8 => gfx.requestScreenshot(ref_png),
+                8 => gx.requestScreenshot(ref_png),
                 16 => return 0,
                 else => {},
             }
@@ -113,34 +114,34 @@ pub const Check = struct {
         }
         switch (k) {
             0 => {
-                setAmbientOcclusion(.{ .on = false });
+                setAmbientOcclusion(.{ .gfx = gx, .on = false });
                 setSsr(.{ .world = world, .on = false });
                 self.vp = render3d.render.frame.vp_still;
                 const a = self.vp.transform4(cube_at);
                 const b = self.vp.transform4(cube_at.add(Vec3.v(1, 0, 0)));
                 self.edge_x = cube_at.x + (edge_ndc - a.x / a.w) / (b.x / b.w - a.x / a.w);
             },
-            8 => gfx.requestScreenshot(off_png),
+            8 => gx.requestScreenshot(off_png),
             9 => setSsr(.{ .world = world, .on = true }),
-            17 => gfx.requestScreenshot(on_png),
-            18 => setPass(.{ .name = "ssr", .on = false }),
-            26 => gfx.requestScreenshot(stage_off_png),
+            17 => gx.requestScreenshot(on_png),
+            18 => setPass(.{ .gfx = gx, .name = "ssr", .on = false }),
+            26 => gx.requestScreenshot(stage_off_png),
             27 => {
-                setPass(.{ .name = "ssr", .on = true });
+                setPass(.{ .gfx = gx, .name = "ssr", .on = true });
                 place(world, "cube", cube_far);
             },
-            35 => gfx.requestScreenshot(nocube_on_png),
+            35 => gx.requestScreenshot(nocube_on_png),
             36 => setSsr(.{ .world = world, .on = false }),
-            44 => gfx.requestScreenshot(nocube_off_png),
+            44 => gx.requestScreenshot(nocube_off_png),
             45 => {
                 setSsr(.{ .world = world, .on = true });
                 place(world, "cube", cube_at);
                 place(world, "mirror", Vec3.v(0, -300.1, 0));
                 place(world, "mirror rough", Vec3.v(0, -0.1, 0));
             },
-            53 => gfx.requestScreenshot(rough_on_png),
+            53 => gx.requestScreenshot(rough_on_png),
             54 => setSsr(.{ .world = world, .on = false }),
-            62 => gfx.requestScreenshot(rough_off_png),
+            62 => gx.requestScreenshot(rough_off_png),
             63 => {
                 setSsr(.{ .world = world, .on = true });
                 place(world, "mirror", Vec3.v(0, -0.1, 0));
@@ -149,30 +150,30 @@ pub const Check = struct {
                 place(world, "cube", Vec3.v(0, -100, -3));
                 place(world, "cube white", cube_at);
             },
-            71 => gfx.requestScreenshot(same_on_png),
+            71 => gx.requestScreenshot(same_on_png),
             72 => setSsr(.{ .world = world, .on = false }),
-            80 => gfx.requestScreenshot(same_off_png),
+            80 => gx.requestScreenshot(same_off_png),
             81 => {
                 setSsr(.{ .world = world, .on = true });
                 setSky(world, null);
                 place(world, "cube white", Vec3.v(0, -100, -3));
                 place(world, "cube", Vec3.v(self.edge_x, cube_at.y, cube_at.z));
             },
-            89 => gfx.requestScreenshot(edge_on_png),
+            89 => gx.requestScreenshot(edge_on_png),
             90 => setSsr(.{ .world = world, .on = false }),
-            98 => gfx.requestScreenshot(edge_off_png),
+            98 => gx.requestScreenshot(edge_off_png),
             99 => {
                 setSsr(.{ .world = world, .on = true });
                 place(world, "cube", cube_at);
             },
-            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.{ .taa = false, .on = true, .i = k - t_noise })),
+            t_noise...t_noise + frames_n - 1 => gx.requestScreenshot(Check.framePng(.{ .taa = false, .on = true, .i = k - t_noise })),
             108 => {
                 place(world, "cube", cube_far);
                 place(world, "tall", tall_at);
             },
-            114 => gfx.requestScreenshot(jag_png),
+            114 => gx.requestScreenshot(jag_png),
             115 => setHalf(.{ .world = world, .on = true }),
-            121 => gfx.requestScreenshot(jag_half_png),
+            121 => gx.requestScreenshot(jag_half_png),
             122 => {
                 setHalf(.{ .world = world, .on = false });
                 place(world, "tall", Vec3.v(0, -100, -3));
@@ -184,24 +185,25 @@ pub const Check = struct {
     }
 
     fn stepTaa(self: *Check, world: *ecs.World, k: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         switch (k) {
             t_taa => {
-                gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
-                gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
+                gx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
+                gx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
             },
-            t_taa_on...t_taa_on + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.{ .taa = true, .on = true, .i = k - t_taa_on })),
+            t_taa_on...t_taa_on + frames_n - 1 => gx.requestScreenshot(Check.framePng(.{ .taa = true, .on = true, .i = k - t_taa_on })),
             t_taa_on + frames_n => setSsr(.{ .world = world, .on = false }),
-            t_taa_off...t_taa_off + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.{ .taa = true, .on = false, .i = k - t_taa_off })),
+            t_taa_off...t_taa_off + frames_n - 1 => gx.requestScreenshot(Check.framePng(.{ .taa = true, .on = false, .i = k - t_taa_off })),
             t_taa_off + frames_n => setSsr(.{ .world = world, .on = true }),
-            t_ghost - 2 => gfx.requestScreenshot(taa_before_png),
+            t_ghost - 2 => gx.requestScreenshot(taa_before_png),
             t_ghost - 1 => place(world, "cube", cube_far),
-            t_ghost + 60 => gfx.requestScreenshot(taa_nocube_png),
+            t_ghost + 60 => gx.requestScreenshot(taa_nocube_png),
             t_ghost + 61 => {
                 place(world, "cube", cube_at);
                 common.setFirstPerson(.{ .world = world, .on = true });
             },
-            t_ghost + 62 => gfx.requestScreenshot(taa_cut_png),
-            t_ghost + 122 => gfx.requestScreenshot(taa_cut_settled_png),
+            t_ghost + 62 => gx.requestScreenshot(taa_cut_png),
+            t_ghost + 122 => gx.requestScreenshot(taa_cut_settled_png),
             t_ghost + 123 => return self.evaluate(),
             else => {},
         }
@@ -376,8 +378,9 @@ fn setHalf(o: struct { world: *ecs.World, on: bool }) void {
 }
 
 fn setSsr(o: struct { world: *ecs.World, on: bool }) void {
+    const gx = gfx.Gfx.of(o.world).?;
     _ = o.world;
-    if (gfx.stageEnabled(.ssr) != o.on) gfx.setStage(.{ .s = .ssr, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+    if (gx.stageEnabled(.ssr) != o.on) gx.setStage(.{ .s = .ssr, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.
@@ -397,12 +400,14 @@ fn setSky(world: *ecs.World, colour: ?[3]f32) void {
 }
 
 /// The ambient occlusion darkens the cube's own image, which the energy check compares with the sky's.
-fn setAmbientOcclusion(o: struct { on: bool }) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| setPass(.{ .name = name, .on = o.on });
+fn setAmbientOcclusion(o: struct { gfx: *gfx.Gfx, on: bool }) void {
+    const gx = o.gfx;
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| setPass(.{ .gfx = gx, .name = name, .on = o.on });
 }
 
-fn setPass(o: struct { name: []const u8, on: bool }) void {
-    _ = gfx.setPassEnabled(.{ .name = o.name, .on = o.on });
+fn setPass(o: struct { gfx: *gfx.Gfx, name: []const u8, on: bool }) void {
+    const gx = o.gfx;
+    _ = gx.setPassEnabled(.{ .name = o.name, .on = o.on });
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

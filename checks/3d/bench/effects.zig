@@ -37,10 +37,11 @@ pub const particles = struct {
 
 pub const fsr2 = struct {
     pub const Check = struct {
-        pub fn start(_: *Check, _: []const u8, _: ?[]const u8) void {
-            const h = e.gfx.graphHost() orelse return;
+        pub fn ready(_: *Check, world: *e.ecs.World) void {
+            const gx = e.gfx.Gfx.of(world).?;
+            const h = gx.graphHost() orelse return;
             _ = h.setRenderScale(0.5);
-            common.setPass(.{ .name = "fsr2", .on = true });
+            common.setPass(.{ .gfx = gx, .name = "fsr2", .on = true });
         }
     };
 };

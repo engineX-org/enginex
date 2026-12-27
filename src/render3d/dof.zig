@@ -92,21 +92,21 @@ var smp_linear: sg.Sampler = .{};
 var smp_fetch: sg.Sampler = .{};
 
 /// Makes the pipelines and the samplers; call when the graph is activated.
-pub fn prepare() void {
+pub fn prepare(gx: *gfx.Gfx) void {
     if (smp_linear.id == 0) {
         smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
         smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     }
     if (pipe_copy.id != 0) return;
-    pipe_copy = fullscreen("dof_copy", shd.dofCopyShaderDesc);
-    pipe_coc = fullscreen("dof_coc", shd.dofCocShaderDesc);
-    pipe_line = fullscreen("dof_line", shd.dofLineShaderDesc);
-    pipe_circle = fullscreen("dof_circle", shd.dofCircleShaderDesc);
-    pipe_out = fullscreen("dof_out", shd.dofOutShaderDesc);
+    pipe_copy = fullscreen(gx, "dof_copy", shd.dofCopyShaderDesc);
+    pipe_coc = fullscreen(gx, "dof_coc", shd.dofCocShaderDesc);
+    pipe_line = fullscreen(gx, "dof_line", shd.dofLineShaderDesc);
+    pipe_circle = fullscreen(gx, "dof_circle", shd.dofCircleShaderDesc);
+    pipe_out = fullscreen(gx, "dof_out", shd.dofOutShaderDesc);
 }
 
-fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
-    var d: sg.PipelineDesc = .{ .shader = gfx.programShader(name, f), .color_count = 1 };
+fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
+    var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = .RGBA16F;
     d.depth.pixel_format = .NONE;
     return sg.makePipeline(d);
@@ -118,10 +118,10 @@ fn begin(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings, w: i32, h: i32) voi
     var at = sg.Attachments{};
     at.colors[0] = att;
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, w, h, gfx.originTopLeft());
+    sg.applyViewport(0, 0, w, h, sg.queryFeatures().origin_top_left);
     sg.applyPipeline(pipe);
     sg.applyBindings(bind);
-    const v = shd.VsParams{ .flip = if (gfx.originTopLeft()) 0 else 1 };
+    const v = shd.VsParams{ .flip = if (sg.queryFeatures().origin_top_left) 0 else 1 };
     sg.applyUniforms(shd.UB_vs_params, sg.asRange(&v));
 }
 

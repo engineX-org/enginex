@@ -93,9 +93,10 @@ pub const Check = struct {
     }
 
     fn series(self: *Check, world: *ecs.World, s: Series, i: u32) void {
+        const gx = gfx.Gfx.of(world).?;
         if (s == .off and i == 0) self.vp = render3d.render.frame.vp_still;
         place(world, step_x * @as(f32, @floatFromInt(i)));
-        gfx.requestScreenshot(Check.seriesPng(s, i));
+        gx.requestScreenshot(Check.seriesPng(s, i));
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {

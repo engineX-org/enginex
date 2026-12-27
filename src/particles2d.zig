@@ -150,7 +150,7 @@ comptime {
 // ------------------------------------------------------------------------------ settings
 
 /// Emitters the last frame drew, as read in the render callback or later. The canvas leaves an emitter out of a view
-/// whose rectangle misses its bounds, so it does not count there (`gfx.cull_stats` counts the ones left out).
+/// whose rectangle misses its bounds, so it does not count there (`Gfx.cull_stats` counts the ones left out).
 pub var drawn: u32 = 0;
 var drawing: u32 = 0;
 
@@ -486,8 +486,8 @@ pub fn replay(o: struct { a: std.mem.Allocator, p: GpuParticles2D, salt: u32, xf
 // ------------------------------------------------------------------------------ the device side
 
 /// Before the passes of the frame: replays the steps since the last frame on the device.
-fn prepare(key: u64) void {
-    const e = emitters.get(key) orelse return;
+fn prepare(data: *anyopaque, gx: *gfx.Gfx) void {
+    const e: *Emitter = @ptrCast(@alignCast(data));
     if (e.sim) |*s| {
         if (s.amount != e.amount) {
             s.destroy();
@@ -496,7 +496,7 @@ fn prepare(key: u64) void {
         }
     }
     if (e.sim == null) {
-        e.sim = simm.Sim.init(e.amount);
+        e.sim = simm.Sim.init(gx, e.amount);
         e.restart = false;
     } else if (e.restart) {
         e.sim.?.clear();
@@ -526,12 +526,12 @@ var sh_plain: sg.Shader = .{};
 var sh_mrt: sg.Shader = .{};
 var smp_tex: sg.Sampler = .{};
 
-fn pipeline(key: PipeKey) sg.Pipeline {
+fn pipeline(gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
     for (pipes.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
     const t = key.target;
     if (sh_plain.id == 0) {
-        sh_plain = gfx.programShader("particles2d", shd.particles2dShaderDesc);
-        sh_mrt = gfx.programShader("particles2d_mrt", shd.particles2dMrtShaderDesc);
+        sh_plain = gx.programShader("particles2d", shd.particles2dShaderDesc);
+        sh_mrt = gx.programShader("particles2d_mrt", shd.particles2dMrtShaderDesc);
     }
     var d: sg.PipelineDesc = .{ .shader = if (t.n == 2) sh_mrt else sh_plain, .color_count = t.n };
     const blend: sg.BlendState = if (key.additive) .{
@@ -588,12 +588,13 @@ fn lessKey(_: void, a: *Emitter, b: *Emitter) bool {
 }
 
 fn drawHook(w: *ecs.World, alpha: f32) void {
-    if (frame_stamp != gfx.frame_count) {
-        frame_stamp = gfx.frame_count;
+    const gx = gfx.Gfx.of(w) orelse return;
+    if (frame_stamp != gx.frame_count) {
+        frame_stamp = gx.frame_count;
         frame_alpha = std.math.clamp(alpha, 0, 1);
         drawn = drawing;
         drawing = 0;
-        if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gfx.frame_dt, 0, 0.1));
+        if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gx.frame_dt, 0, 0.1));
         ticks_at_frame = ticks;
     }
     var order: std.ArrayList(*Emitter) = .empty;
@@ -604,25 +605,25 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
     std.mem.sort(*Emitter, order.items, {}, lessKey);
     for (order.items) |e| {
         const p = &e.comp;
-        const cv = gfx.layer(p.layer);
+        const cv = gx.layer(p.layer);
         const was_z = cv.z;
         e.canvas_xf = cv.xf;
         e.modulate = cv.modulate.mul(p.modulate);
         e.lit = if (p.lit and p.blend == .alpha) (if (p.light_layers == 0) 1 else 1 + @as(f32, @floatFromInt(p.light_layers))) else 0;
         cv.z = p.z;
-        cv.custom(.{ .data = e.key, .bounds = boundsOf(e), .prepare = prepare, .draw = drawEmitter });
+        cv.custom(.{ .data = e, .bounds = boundsOf(e), .prepare = prepare, .draw = drawEmitter });
         const b = cv.customs.items[cv.customs.items.len - 1].bounds;
         e.canvas_bounds = b;
         cv.z = was_z;
     }
 }
 
-fn drawEmitter(key: u64, env: *const gfx.CustomEnv) void {
-    const e = emitters.get(key) orelse return;
+fn drawEmitter(data: *anyopaque, env: *const gfx.CustomEnv) void {
+    const e: *Emitter = @ptrCast(@alignCast(data));
     const s = if (e.sim) |*sm| sm else return;
     drawing += 1;
     const p = &e.comp;
-    sg.applyPipeline(pipeline(.{ .target = env.target, .additive = p.blend == .additive }));
+    sg.applyPipeline(pipeline(env.gfx, .{ .target = env.target, .additive = p.blend == .additive }));
     var vs = std.mem.zeroes(shd.PqVs);
     vs.xform = env.xform;
     const cx = e.canvas_xf;
@@ -652,7 +653,7 @@ fn drawEmitter(key: u64, env: *const gfx.CustomEnv) void {
     bind.views[shd.VIEW_st_a] = tx[0];
     bind.views[shd.VIEW_st_b] = tx[1];
     bind.views[shd.VIEW_st_c] = tx[2];
-    bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else gfx.white_tex.view;
+    bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else env.gfx.white_tex.view;
     bind.samplers[shd.SMP_st_smp] = simm.sampler();
     bind.samplers[shd.SMP_tex_smp] = smp_tex;
     sg.applyBindings(bind);

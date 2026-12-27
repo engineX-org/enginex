@@ -58,11 +58,11 @@ const Diff = struct { px: u64 = 0, max: u8 = 0, band: [3]u64 = .{ 0, 0, 0 }, ink
 
 /// The pixels that differ between two screenshots, in three bands of rows (the three scales of the
 /// grid), and how many pixels of the first one differ from its corner (the picture has content).
-fn compare(a: gfx.Rgba, b: gfx.Rgba) ?Diff {
+fn compare(gx: *gfx.Gfx, a: gfx.Rgba, b: gfx.Rgba) ?Diff {
     if (a.w != b.w or a.h != b.h) return null;
     var d = Diff{};
     for (0..a.h) |y| {
-        const wy = (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(a.h)) * gfx.view_h - gfx.view_h / 2;
+        const wy = (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(a.h)) * gx.view_h - gx.view_h / 2;
         const band: usize = if (wy < -150) 0 else if (wy < 150) 1 else 2;
         for (0..a.w) |x| {
             const o = (y * a.w + x) * 4;
@@ -85,14 +85,14 @@ fn compare(a: gfx.Rgba, b: gfx.Rgba) ?Diff {
 }
 
 /// `first` and `second` are the same picture to within one step on at most this share of the pixels.
-fn pairNear(r: *Report, first: Scene, second: Scene, share: f64) void {
+fn pairNear(gx: *gfx.Gfx, r: *Report, first: Scene, second: Scene, share: f64) void {
     const a = gfx.readImageFile(scenePath(first)) orelse return r.fail(@tagName(second), "cannot read {s}", .{scenePath(first)});
     defer a.deinit();
     const b = gfx.readImageFile(scenePath(second)) orelse return r.fail(@tagName(second), "cannot read {s}", .{scenePath(second)});
     defer b.deinit();
     var name_buf: [64]u8 = undefined;
     const name = std.mem.print(&name_buf, "{s} ~ {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
-    const d = compare(a, b) orelse return r.fail(name, "the pictures differ in size", .{});
+    const d = compare(gx, a, b) orelse return r.fail(name, "the pictures differ in size", .{});
     const frac = @as(f64, @floatFromInt(d.px)) / @as(f64, @floatFromInt(@as(u64, a.w) * a.h));
     r.is(name, d.max <= (if (wholeScale(a)) @as(u8, 1) else 16) and frac <= share, "{d} pixels differ ({d:.3} % of the picture), largest step {d}", .{ d.px, frac * 100, d.max });
 }
@@ -107,7 +107,8 @@ fn wholeScale(a: gfx.Rgba) bool {
 // differ in the last bits, and a sampler that rounds its weights, as RADV's does, turns a weight that is
 // a tie into a step of 1 on a pixel: at a whole scale at most 1 pixel in 100000 may be a step off, at
 // another scale a step of 16 on 0.2 % of the pixels.
-fn pair(o: struct { r: *Report, first: Scene, second: Scene, bands: bool = true, same_triangles: bool }) void {
+fn pair(o: struct { gfx: *gfx.Gfx, r: *Report, first: Scene, second: Scene, bands: bool = true, same_triangles: bool }) void {
+    const gx = o.gfx;
     const a = gfx.readImageFile(scenePath(o.first)) orelse {
         o.r.fail(@tagName(o.second), "cannot read {s} (a screenshot needs Metal, or a GL build)", .{scenePath(o.first)});
         return;
@@ -120,7 +121,7 @@ fn pair(o: struct { r: *Report, first: Scene, second: Scene, bands: bool = true,
     defer b.deinit();
     var name_buf: [64]u8 = undefined;
     const name = std.mem.print(&name_buf, "{s} == {s}", .{ @tagName(o.second), @tagName(o.first) }) catch "pair";
-    const d = compare(a, b) orelse {
+    const d = compare(gx, a, b) orelse {
         o.r.fail(name, "the pictures differ in size", .{});
         return;
     };
@@ -135,37 +136,37 @@ pub const Check = struct {
     scenes: *Scenes,
 
     /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-    pub fn drive(c: *Check, frame: u32) ?u8 {
+    pub fn drive(c: *Check, gx: *gfx.Gfx, frame: u32) ?u8 {
         if (frame < order.len * per_scene) {
             const k = frame / per_scene;
             const f = frame % per_scene;
-            if (f == 0) c.scenes.setup(order[k]);
-            if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
+            if (f == 0) c.scenes.setup(gx, order[k]);
+            if (f == shot_at) gx.requestScreenshot(scenePath(order[k]));
             return null;
         }
         if (frame < order.len * per_scene + 4) return null;
-        return c.evaluate();
+        return c.evaluate(gx);
     }
 
-    fn evaluate(c: *Check) u8 {
+    fn evaluate(c: *Check, gx: *gfx.Gfx) u8 {
         var r = Report{};
         const fractions = [4]f64{ 0.85, 0.9, 0.6, 0.35 };
         for (&c.scenes.tests, fractions) |*img, f| r.measure(img, f);
         for (c.scenes.real.items) |*img| r.measure(img, 1.0);
-        pair(.{ .r = &r, .first = .quad, .second = .rect, .same_triangles = true });
-        pair(.{ .r = &r, .first = .quad, .second = .trim, .same_triangles = false });
-        pair(.{ .r = &r, .first = .trim, .second = .comp, .same_triangles = true });
-        pair(.{ .r = &r, .first = .lit_quad, .second = .lit_rect, .same_triangles = true });
-        pair(.{ .r = &r, .first = .lit_quad, .second = .lit_trim, .same_triangles = false });
-        pair(.{ .r = &r, .first = .lit_trim, .second = .lit_comp, .same_triangles = true });
+        pair(.{ .gfx = gx, .r = &r, .first = .quad, .second = .rect, .same_triangles = true });
+        pair(.{ .gfx = gx, .r = &r, .first = .quad, .second = .trim, .same_triangles = false });
+        pair(.{ .gfx = gx, .r = &r, .first = .trim, .second = .comp, .same_triangles = true });
+        pair(.{ .gfx = gx, .r = &r, .first = .lit_quad, .second = .lit_rect, .same_triangles = true });
+        pair(.{ .gfx = gx, .r = &r, .first = .lit_quad, .second = .lit_trim, .same_triangles = false });
+        pair(.{ .gfx = gx, .r = &r, .first = .lit_trim, .second = .lit_comp, .same_triangles = true });
         // Courier's art is up to 1629 texels wide: the UVs of other triangles differ in the last bits and a linear
         // sampler turns that into a step on a few pixels. The measure above (no texel missed) is the exact one.
-        pairNear(&r, .real_quad, .real_trim, 0.001);
+        pairNear(gx, &r, .real_quad, .real_trim, 0.001);
         // Scales a linear sampler does not map to the same weights: the interpolation of a different set of
         // triangles differs in the last bits, so a few pixels are a step off, for a trim and for the
         // rectangle cut along its other diagonal alike.
-        pairNear(&r, .odd_quad, .odd_trim, 0.002);
-        pairNear(&r, .odd_quad, .odd_grid, 0.005);
+        pairNear(gx, &r, .odd_quad, .odd_trim, 0.002);
+        pairNear(gx, &r, .odd_quad, .odd_grid, 0.005);
         log.result(!(r.failed), "mesh2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
         return if (r.failed) 1 else 0;
     }

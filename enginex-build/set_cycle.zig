@@ -16,7 +16,7 @@ fn first(_: *ecs.World) void {}
 fn second(_: *ecs.World) void {}
 
 pub fn main() !void {
-    var w = try ecs.World.init(.{ .gpa = std.heap.page_allocator, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = std.heap.page_allocator, .threads = 0, .link = null });
     defer w.deinit();
     w.addSystemIn(.update, .physics, "physics.step", first);
     w.addSystemIn(.update, .camera, "camera.follow", second);

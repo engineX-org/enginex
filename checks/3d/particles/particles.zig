@@ -167,6 +167,7 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
@@ -180,16 +181,16 @@ pub const Check = struct {
         self.pk += 1;
         switch (self.phase) {
             .empty => {
-                if (self.pk == 3) gfx.requestScreenshot(empty_png);
+                if (self.pk == 3) gx.requestScreenshot(empty_png);
                 if (self.pk == 8) {
                     enable(.{ .world = world, .name = "probe", .on = true });
-                    setStage(.{ .on = false });
+                    setStage(.{ .gfx = gx, .on = false });
                 }
-                if (self.pk == 40) gfx.requestScreenshot(stage_off_png);
+                if (self.pk == 40) gx.requestScreenshot(stage_off_png);
                 if (self.pk == 44) {
                     enable(.{ .world = world, .name = "probe" });
                     hide(.{ .world = world, .name = "probe", .on = true });
-                    setStage(.{ .on = true });
+                    setStage(.{ .gfx = gx, .on = true });
                     self.go(.stage_off);
                 }
             },
@@ -206,7 +207,7 @@ pub const Check = struct {
                     self.probe_n = info.steps;
                     self.probe_dt = info.time / @as(f32, @floatFromInt(info.steps));
                     self.probe_vp = render3d.render.frame.vp_still;
-                    gfx.requestScreenshot(probe_png);
+                    gx.requestScreenshot(probe_png);
                 }
                 if (self.probe_n != 0 and self.pk > 8 + probe_steps) {
                     enable(.{ .world = world, .name = "probe" });
@@ -220,7 +221,7 @@ pub const Check = struct {
                 if (info.steps == cloud_steps and self.cloud_n == 0) {
                     self.cloud_n = info.steps;
                     self.cloud_vp = render3d.render.frame.vp_still;
-                    gfx.requestScreenshot(if (self.repeat) cloud_repeat_png else cloud_gpu_png);
+                    gx.requestScreenshot(if (self.repeat) cloud_repeat_png else cloud_gpu_png);
                 }
                 if (self.cloud_n != 0 and self.pk > 10 + cloud_steps) {
                     if (self.repeat) return self.evaluateRepeat();
@@ -231,7 +232,7 @@ pub const Check = struct {
                 const info = particles.info(entity(world, "dropper") orelse return null) orelse return null;
                 if (info.steps == floor_steps and self.floor_n == 0) {
                     self.floor_n = info.steps;
-                    gfx.requestScreenshot(floor_off_png);
+                    gx.requestScreenshot(floor_off_png);
                 }
                 if (self.floor_n != 0 and self.pk > 10 + floor_steps) {
                     setCollider(.{ .world = world, .on = true });
@@ -246,7 +247,7 @@ pub const Check = struct {
                 if (info.steps == floor_steps and self.floor_n == 0) {
                     self.floor_n = info.steps;
                     self.floor_vp = render3d.render.frame.vp_still;
-                    gfx.requestScreenshot(floor_on_png);
+                    gx.requestScreenshot(floor_on_png);
                 }
                 if (self.floor_n != 0 and self.pk > 10 + floor_steps) {
                     for ([_][]const u8{ "dropper", "hider" }) |n| {
@@ -263,13 +264,13 @@ pub const Check = struct {
                 const info = particles.info(entity(world, "world dot") orelse return null) orelse return null;
                 if (info.steps >= 10) {
                     self.local_vp = render3d.render.frame.vp_still;
-                    gfx.requestScreenshot(local_a_png);
+                    gx.requestScreenshot(local_a_png);
                     self.go(.local_b);
                 }
             },
             .local_b => {
                 if (self.pk == 6) for ([_][]const u8{ "world dot", "local dot" }) |n| shift(world, n, 1.5);
-                if (self.pk == 16) gfx.requestScreenshot(local_b_png);
+                if (self.pk == 16) gx.requestScreenshot(local_b_png);
                 if (self.pk == 22) {
                     for ([_][]const u8{ "world dot", "local dot" }) |n| {
                         enable(.{ .world = world, .name = n });
@@ -284,7 +285,7 @@ pub const Check = struct {
                 if (info.steps == 5 and self.soft_n == 0) {
                     self.soft_n = info.steps;
                     self.soft_vp = render3d.render.frame.vp_still;
-                    gfx.requestScreenshot(soft_on_png);
+                    gx.requestScreenshot(soft_on_png);
                 }
                 if (self.soft_n != 0 and self.pk > 20) {
                     const p = world.get(render3d.GpuParticles3D, entity(world, "soft").?).?;
@@ -298,7 +299,7 @@ pub const Check = struct {
                 const info = particles.info(entity(world, "soft") orelse return null) orelse return null;
                 if (info.steps == 5 and self.soft_n == 0) {
                     self.soft_n = info.steps;
-                    gfx.requestScreenshot(soft_off_png);
+                    gx.requestScreenshot(soft_off_png);
                 }
                 if (self.soft_n != 0 and self.pk > 20) {
                     enable(.{ .world = world, .name = "soft" });
@@ -312,7 +313,7 @@ pub const Check = struct {
                     hide(.{ .world = world, .name = "fountain", .on = false });
                     startEmitter(world, "fountain");
                 }
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) {
                     self.go(.series_steady_wait);
                 }
@@ -321,7 +322,7 @@ pub const Check = struct {
             .series_steady => {
                 const s = self.sr(1);
                 s.len = steady_frames;
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) {
                     self.go(.series_move);
                 }
@@ -330,7 +331,7 @@ pub const Check = struct {
                 const s = self.sr(2);
                 place(world, "fountain", Vec3.v(move_per_frame * @as(f32, @floatFromInt(self.pk)), 0, 0));
                 if (self.pop) hide(.{ .world = world, .name = "fountain", .on = self.pk == 20 });
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) {
                     self.moved = self.pk;
                     self.go(.series_move_steady);
@@ -340,7 +341,7 @@ pub const Check = struct {
                 const s = self.sr(4);
                 s.len = moving_frames;
                 place(world, "fountain", Vec3.v(move_per_frame * @as(f32, @floatFromInt(self.moved + self.pk)), 0, 0));
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) self.go(.series_stop_wait);
             },
             .series_stop_wait => {
@@ -351,7 +352,7 @@ pub const Check = struct {
                 const s = self.sr(3);
                 if (self.pk == 1) enable(.{ .world = world, .name = "fountain" });
                 if (self.pop) hide(.{ .world = world, .name = "fountain", .on = self.pk == 20 });
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) {
                     self.go(.drain);
                 }
@@ -361,16 +362,16 @@ pub const Check = struct {
                 self.go(if (self.aa == 0) .end_shot else .ghost);
             },
             .end_shot => {
-                if (self.pk == 10) gfx.requestScreenshot(end_png);
+                if (self.pk == 10) gx.requestScreenshot(end_png);
                 if (self.pk == 16) self.go(.ghost);
             },
             .aa_setup => {
                 if (self.aa == 1) {
-                    gfx.addToGraph(.taa) catch |err| self.fail("cannot add TAA to the graph: {s}", .{@errorName(err)});
-                    gfx.setAntialiasing(.taa) catch |err| self.fail("cannot switch TAA on: {s}", .{@errorName(err)});
+                    gx.addToGraph(.taa) catch |err| self.fail("cannot add TAA to the graph: {s}", .{@errorName(err)});
+                    gx.setAntialiasing(.taa) catch |err| self.fail("cannot switch TAA on: {s}", .{@errorName(err)});
                 } else {
-                    gfx.addToGraph(.fsr2) catch |err| self.fail("cannot add FSR2 to the graph: {s}", .{@errorName(err)});
-                    gfx.setUpscaler(.{ .fsr2 = .quality }) catch |err| self.fail("cannot switch FSR2 on: {s}", .{@errorName(err)});
+                    gx.addToGraph(.fsr2) catch |err| self.fail("cannot add FSR2 to the graph: {s}", .{@errorName(err)});
+                    gx.setUpscaler(.{ .fsr2 = .quality }) catch |err| self.fail("cannot switch FSR2 on: {s}", .{@errorName(err)});
                 }
                 if (self.failed) return 1;
                 self.go(.aa_wait);
@@ -403,13 +404,13 @@ pub const Check = struct {
                     self.ghost_n = 1;
                     self.ghost_vp = render3d.render.frame.vp_still;
                     self.ghost_ja = render3d.render.jitterNdc();
-                    gfx.requestScreenshot(ghost_pngs[self.aa][0]);
+                    gx.requestScreenshot(ghost_pngs[self.aa][0]);
                 }
                 const ghost_steps: u32 = if (self.stay) ghost_a_steps + 1 else ghost_b_steps;
                 if (info.steps == @as(u32, ghost_steps) and self.ghost_n == 1) {
                     self.ghost_n = 2;
                     self.ghost_jb = render3d.render.jitterNdc();
-                    gfx.requestScreenshot(ghost_pngs[self.aa][1]);
+                    gx.requestScreenshot(ghost_pngs[self.aa][1]);
                 }
                 if (self.ghost_n == 2 and info.steps > ghost_b_steps + 6) {
                     enable(.{ .world = world, .name = "mover" });
@@ -421,12 +422,12 @@ pub const Check = struct {
                 if (self.ghost_n == 3 and self.pk >= self.ghost_pk + 40 and std.meta.eql(render3d.render.jitterNdc(), self.ghost_jb)) {
                     self.ghost_n = 4;
                     self.ghost_c_pk = self.pk;
-                    gfx.requestScreenshot(ghost_pngs[self.aa][2]);
+                    gx.requestScreenshot(ghost_pngs[self.aa][2]);
                 }
                 if (self.ghost_n == 4 and self.pk > self.ghost_c_pk and std.meta.eql(render3d.render.jitterNdc(), self.ghost_ja)) {
                     self.ghost_n = 5;
                     self.ghost_c_pk = self.pk;
-                    gfx.requestScreenshot(ghost_pngs[self.aa][3]);
+                    gx.requestScreenshot(ghost_pngs[self.aa][3]);
                 }
                 if (self.ghost_n == 5 and self.pk == self.ghost_c_pk + 8) {
                     enable(.{ .world = world, .name = "noise" });
@@ -464,12 +465,13 @@ pub const Check = struct {
 
     /// The reference run: the default graph has no stage, so emitters that run draw nothing.
     fn stepRef(self: *Check, world: *ecs.World) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         self.pk += 1;
         switch (self.pk) {
             1 => {
                 for ([_][]const u8{ "probe", "cloud", "fountain" }) |n| startEmitter(world, n);
             },
-            40 => gfx.requestScreenshot(ref_png),
+            40 => gx.requestScreenshot(ref_png),
             48 => return 0,
             else => {},
         }
@@ -477,11 +479,11 @@ pub const Check = struct {
     }
 
     /// One call per frame: asks for the shot of this frame and reads the one of two frames ago, comparing it with the one before.
-    fn sample(self: *Check, s: *Series) void {
+    fn sample(self: *Check, gx: *gfx.Gfx, s: *Series) void {
         _ = self;
         const call = s.calls;
         s.calls += 1;
-        if (call < s.len) gfx.requestScreenshot(series_names[call % 3]);
+        if (call < s.len) gx.requestScreenshot(series_names[call % 3]);
         if (call >= 2 and call - 2 < s.len) {
             const idx = call - 2;
             const path = series_names[idx % 3];
@@ -855,8 +857,9 @@ fn setCollider(o: struct { world: *ecs.World, on: bool }) void {
     enable(.{ .world = o.world, .name = "floor", .on = o.on });
 }
 
-fn setStage(o: struct { on: bool }) void {
-    _ = gfx.setStage(.{ .s = .particles, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+fn setStage(o: struct { gfx: *gfx.Gfx, on: bool }) void {
+    const gx = o.gfx;
+    _ = gx.setStage(.{ .s = .particles, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

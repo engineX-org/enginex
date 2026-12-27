@@ -21,17 +21,19 @@ const Fx = struct {
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
-    was_headless: bool,
+    gx: *gfx.Gfx,
+    link: ecs.RunLink,
     gpa: std.mem.Allocator,
 
     fn create(o: struct { gpa: std.mem.Allocator, text: [:0]const u8 }) !*Fx {
         const f = try o.gpa.create(Fx);
         errdefer o.gpa.destroy(f);
         f.gpa = o.gpa;
-        f.was_headless = gfx.headless;
-        gfx.headless = true;
-        errdefer gfx.headless = f.was_headless;
-        f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        f.gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .headless = true });
+        errdefer f.gx.destroy();
+        f.link = .{ .gpa = o.gpa, .gfx = f.gx };
+        errdefer f.link.deinit();
+        f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &f.link });
         errdefer f.world.deinit();
         f.reg = registry();
         f.prefabs = scene.Prefabs.init(alloc, &f.reg, scene.Source.none);
@@ -51,7 +53,8 @@ const Fx = struct {
         f.loaded.deinit();
         f.prefabs.deinit();
         f.world.deinit();
-        gfx.headless = f.was_headless;
+        f.link.deinit();
+        f.gx.destroy();
         f.gpa.destroy(f);
     }
 
@@ -63,7 +66,7 @@ const Fx = struct {
 
     fn draw(f: *Fx) []const gfx.Vertex {
         f.world.update(dt);
-        const cv = gfx.layer("world");
+        const cv = f.gx.layer("world");
         cv.reset();
         f.world.runRenderHooks(1);
         return cv.verts.items;
@@ -220,7 +223,7 @@ fn expectCovers(verts: []const gfx.Vertex, from: f32, to: f32) !void {
 test "sprite2d: a tiled parallax layer covers the view at any camera position" {
     var f = try Fx.create(.{ .gpa = alloc, .text = repeat_scene });
     defer f.destroy();
-    const half = gfx.view_w / 2;
+    const half = f.gx.view_w / 2;
     for ([_]f32{ 0, 37.5, -1234.5, 99999, -300 }) |x| {
         f.moveCamera(m.v2(x, 0));
         try expectCovers(f.draw(), x - half, x + half);
@@ -251,20 +254,19 @@ const split_scene =
 ;
 
 test "sprite2d: two outputs each show a parallax layer at the offset of their own view" {
-    try std.testing.expect(gfx.initHeadless(.{ .name = "split.zon", .embedded = split_graph }));
-    defer gfx.deinitHeadless();
     var f = try Fx.create(.{ .gpa = alloc, .text = split_scene });
     defer f.destroy();
+    try std.testing.expect(f.gx.setupHeadless(.{ .name = "split.zon", .embedded = split_graph }));
     _ = f.world.resource(camera2d.CameraBrain2D).?.addOutput(m.Rect.r(0.5, 0, 0.5, 1)).?;
     f.world.update(dt);
     camera2d.snap(&f.world);
     f.world.update(dt);
-    gfx.layerFor("world", 0).reset();
-    gfx.layerFor("world", 1).reset();
+    f.gx.layerFor("world", 0).reset();
+    f.gx.layerFor("world", 1).reset();
     f.world.runRenderHooks(1);
-    try std.testing.expectEqual(@as(u8, 2), gfx.outputCount());
-    const left = gfx.layerFor("world", 0).verts.items;
-    const right = gfx.layerFor("world", 1).verts.items;
+    try std.testing.expectEqual(@as(u8, 2), f.gx.outputCount());
+    const left = f.gx.layerFor("world", 0).verts.items;
+    const right = f.gx.layerFor("world", 1).verts.items;
     try std.testing.expectEqual(@as(usize, 6), left.len);
     try std.testing.expectEqual(@as(usize, 6), right.len);
     try expectQuad(left, 0, m.v2(98, -2), m.v2(102, 2));
@@ -346,9 +348,7 @@ test "sprite2d: a game's own draw list sorted by orderKey is in the order the en
 }
 
 fn tileResidues(f: *Fx, view_w: f32, cam_x: f32) !struct { lo: f32, hi: f32, off: f32 } {
-    const was = gfx.view_w;
-    gfx.view_w = view_w;
-    defer gfx.view_w = was;
+    f.gx.view_w = view_w;
     f.moveCamera(m.v2(cam_x, 0));
     const verts = f.draw();
     const n = verts.len / 6;

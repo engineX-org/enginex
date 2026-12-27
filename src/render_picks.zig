@@ -11,15 +11,18 @@ const Answer = scene.pick.Answer;
 
 pub const layer_bits = "render_layers";
 
+fn graphOf(w: *const ecs.World) ?*@import("rendergraph/host.zig").Host {
+    return (gfx.Gfx.of(w) orelse return null).graphHost();
+}
+
 fn listLayers(req: *const scene.pick.Request, out: scene.ChoiceSink) Answer {
-    _ = req;
-    const h = gfx.graphHost() orelse return .unknown;
+    const h = graphOf(req.world) orelse return .unknown;
     for (h.plan.layers) |l| out.name(l.name);
     return .listed;
 }
 
 fn listPasses(req: *const scene.pick.Request, out: scene.ChoiceSink) Answer {
-    const h = gfx.graphHost() orelse return .unknown;
+    const h = graphOf(req.world) orelse return .unknown;
     const want = req.pick.render_pass.effect;
     for (h.parsed.graph.passes) |p| {
         const effect: []const u8 = switch (p.kind) {
@@ -33,8 +36,7 @@ fn listPasses(req: *const scene.pick.Request, out: scene.ChoiceSink) Answer {
 }
 
 fn listLayerBits(world: *ecs.World, out: scene.ChoiceSink) Answer {
-    _ = world;
-    const h = gfx.graphHost() orelse return .unknown;
+    const h = graphOf(world) orelse return .unknown;
     for (h.plan.layers) |l| out.name(l.name);
     return .listed;
 }

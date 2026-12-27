@@ -141,7 +141,7 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
         return;
     }
     defer c.igEnd();
-    const h = gfx.graphHost() orelse {
+    const h = ed.gx.graphHost() orelse {
         ig.textColoredf(dim, "No render graph is loaded.", .{});
         return;
     };
@@ -158,11 +158,11 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
         c.igSeparator();
         ui.settings(h);
         c.igSeparator();
-        ui.targetList(h);
+        ui.targetList(ed.gx, h);
     }
     c.igEndChild();
     c.igSameLine();
-    if (c.igBeginChild("##viewer", ig.v2(0, 0), 0, 0)) ui.viewer(h, ed.dpi());
+    if (c.igBeginChild("##viewer", ig.v2(0, 0), 0, 0)) ui.viewer(ed.gx, h, ed.dpi());
     c.igEndChild();
 }
 
@@ -328,9 +328,7 @@ fn upLabel(mode: quality_api.Upscaler) [:0]const u8 {
     };
 }
 
-/// The Quality section: antialiasing, upscaling, the render scale and sharpness that go with them, and
-/// the notes of the plan. It sets modes with `rendergraph.quality`, as `gfx.setAntialiasing` and
-/// `gfx.setUpscaler` do, so a game and the panel share one code path.
+/// The Quality section: antialiasing, upscaling, and the render scale and sharpness that go with them.
 pub fn quality(ui: *Ui, h: *rg.host.Host) void {
     ui.q_combo = @splat(@splat(0));
     ui.q_option = @splat(@splat(@splat(0)));
@@ -752,7 +750,7 @@ fn editFloats(name: []const u8, v: []f32, hint: rg.material.Hint) bool {
 
 const sample_choices = [_]u8{ 1, 2, 4, 8 };
 
-fn targetList(ui: *Ui, h: *rg.host.Host) void {
+fn targetList(ui: *Ui, gx: *gfx.Gfx, h: *rg.host.Host) void {
     if (!c.igCollapsingHeader("Targets", c.ImGuiTreeNodeFlags_DefaultOpen)) return;
     const flags = c.ImGuiTableFlags_RowBg | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_BordersInnerV;
     if (!c.igBeginTableEx("targets", 3, flags, ig.v2(0, 0), 0)) return;
@@ -783,7 +781,7 @@ fn targetList(ui: *Ui, h: *rg.host.Host) void {
             }
             c.igEndCombo();
         }
-        const real = gfx.effectiveSamples(t.samples, t.format);
+        const real = gx.effectiveSamples(t.samples, t.format);
         if (real != t.samples) {
             c.igSameLine();
             ig.textColoredf(dim, "{d}x here", .{real});
@@ -802,7 +800,7 @@ fn isFloatFormat(f: rg.schema.Format) bool {
 
 const output_entry = gfx.output_target;
 
-fn viewer(ui: *Ui, h: *rg.host.Host, k: f32) void {
+fn viewer(ui: *Ui, gx: *gfx.Gfx, h: *rg.host.Host, k: f32) void {
     ui.preview = @splat(0);
     const targets = h.plan.targets;
     if (targets.len == 0) return;
@@ -867,8 +865,8 @@ fn viewer(ui: *Ui, h: *rg.host.Host, k: f32) void {
         ig.textColoredf(dim, "A depth target cannot be shown.", .{});
         return;
     }
-    gfx.peekTarget(t.name, ui.channel, ui.ev);
-    if (gfx.peekImage()) |img| {
+    gx.peekTarget(t.name, ui.channel, ui.ev);
+    if (gx.peekImage()) |img| {
         if (idx == targets.len) {
             ig.textColoredf(dim, "{s}   {d} x {d}   what the view shows", .{ t.name, img.w, img.h });
         } else ig.textColoredf(dim, "{s}   {d} x {d}   {s}   after '{s}'", .{ t.name, img.w, img.h, @tagName(t.format), lastWriter(h, t) });
@@ -880,7 +878,7 @@ fn viewer(ui: *Ui, h: *rg.host.Host, k: f32) void {
             hh = avail.y;
             w = hh * aspect;
         }
-        const flip = gfx.viewFlipped();
+        const flip = gx.viewFlipped();
         c.igImageEx(ig.imageRef(img.view), ig.v2(w, hh), ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
         const lo = c.igGetItemRectMin();
         const hi = c.igGetItemRectMax();

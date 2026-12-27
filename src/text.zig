@@ -6,6 +6,7 @@ const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
 const log = @import("log.zig");
 const m = @import("math.zig");
+const sg = @import("sokol").gfx;
 const std = @import("std");
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -79,7 +80,7 @@ pub const FontVar = struct {
     spacing: f32 = 0,
 
     pub fn measure(fv: *const FontVar, size: f32, s: []const u8) f32 {
-        if (gfx.headless) return @as(f32, @floatFromInt(s.len)) * size * 0.5;
+        if (fv.font.glyphs.count() == 0) return @as(f32, @floatFromInt(s.len)) * size * 0.5;
         var w: f32 = 0;
         const k = size / base;
         var it = (std.unicode.Utf8View.init(s) catch return 0).iterator();
@@ -123,13 +124,20 @@ pub fn loadFont(rel: []const u8) *Font {
 }
 
 /// Like `loadFont`, baking only the code points up to `last` (126 for ASCII text): every glyph is a signed
-/// distance field made on the CPU at load, about 1 ms each. A font loaded before is returned as it is.
+/// distance field made on the CPU at load, about 1 ms each. A font loaded before is returned as it is. A run with
+/// no graphics device bakes nothing. It never draws, and `FontVar.measure` then gives half the size for each byte.
 pub fn loadFontUpTo(rel: []const u8, last: u21) *Font {
+    return fontUpTo(.{ .rel = rel, .last = last, .bake = sg.isvalid() });
+}
+
+fn fontUpTo(o: struct { rel: []const u8, last: u21, bake: bool }) *Font {
+    const rel = o.rel;
+    const last = o.last;
     if (fonts.get(rel)) |cached| return cached;
     const f = alloc.create(Font) catch @panic("oom");
     f.* = .{};
     fonts.put(alloc, alloc.dupe(u8, rel) catch @panic("oom"), f) catch @panic("oom");
-    if (gfx.headless) return f;
+    if (!o.bake) return f;
     f.data = fileio.readAsset(rel) orelse {
         log.err("text: missing font {s}\n", .{rel});
         return f;
@@ -177,7 +185,7 @@ pub fn ascent(fv: *const FontVar, size: f32) f32 {
 /// Draws one line with its box top-left at `pos` (line box: ascent + descent).
 /// `max_chars` limits the drawn codepoints (typewriter); returns the pen advance.
 pub fn drawLine(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize) f32 {
-    if (gfx.headless or atlas_px.len == 0) return 0;
+    if (!sg.isvalid() or atlas_px.len == 0) return 0;
     if (dirty) upload();
     const pass_count: usize = 3;
     var w: f32 = 0;
@@ -210,7 +218,7 @@ fn drawPass(o: struct { cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, ma
     const k = o.st.size / base;
     const unit = sdf_unit / o.st.size;
     const edge = @max(0.502 - fv.embolden - o.grow * unit, 0.03);
-    const soft = @max(unit * 0.55 / @max(gfx.pixelScale(), 1.0), 0.004);
+    const soft = @max(unit * 0.55 / @max(o.cv.pixel_scale, 1.0), 0.004);
     var x = o.pos.x;
     const base_y = o.pos.y + fv.font.ascent * k;
     var it = (std.unicode.Utf8View.init(o.s) catch return 0).iterator();
@@ -383,11 +391,9 @@ pub fn rich(o: struct { cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, widt
 test "loading a font twice reuses its glyphs instead of baking new ones" {
     // Text drawing cannot be observed headless, so this checks the atlas directly.
     fileio.setAssetRoot("src/testdata");
-    gfx.headless = false;
-    defer gfx.headless = true;
-    const a = loadFont("fonts/Cinzel.ttf");
+    const a = fontUpTo(.{ .rel = "fonts/Cinzel.ttf", .last = 255, .bake = true });
     const pen = .{ pen_x, pen_y };
-    const b = loadFont("fonts/Cinzel.ttf");
+    const b = fontUpTo(.{ .rel = "fonts/Cinzel.ttf", .last = 255, .bake = true });
     try std.testing.expect(a == b);
     try std.testing.expect(a.glyphs.count() > 0);
     try std.testing.expectEqual(pen, .{ pen_x, pen_y });

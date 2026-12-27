@@ -13,7 +13,7 @@
 //!
 //! `-Ddebug-draw=false` (the default outside Debug builds) compiles every call to nothing.
 //! `ctx.run.debug.enabled = false` turns it off at run time. A world draws into the shapes of the run that draws it
-//! (`World.init` with `.draw = &ctx.run.draw`); a world with no draw list gets a handle whose calls are empty.
+//! (`World.init` with `.link = &ctx.run.link`); a world with no link gets a handle whose calls are empty.
 const build_options = @import("build_options");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
@@ -34,8 +34,8 @@ const gpa = fileio.uncounted;
 pub const compiled = build_options.debug_draw;
 
 /// The debug shapes of a run, `ctx.run.debug`: the switch, the line width and the lists of the worlds the run
-/// draws. A world finds it through its draw list (`ecs.RenderList.debug`), so a world with no draw list, or
-/// with a list that has no shapes, gets a handle whose calls are empty.
+/// draws. A world finds it through its link to the run (`ecs.RunLink.debug`), so a world with no link, or
+/// with a link that has no shapes, gets a handle whose calls are empty.
 pub const Shapes = struct {
     /// The run-time switch. While false nothing is appended and nothing is drawn.
     enabled: bool = true,
@@ -49,7 +49,7 @@ pub const Shapes = struct {
 
     /// The shapes of the run that draws `w`, or null when no run does.
     pub fn of(w: *const ecs.World) ?*Shapes {
-        return (w.draw orelse return null).debug;
+        return (w.link orelse return null).debug;
     }
 
     /// The lists of worlds that are still alive stop taking shapes.
@@ -75,7 +75,7 @@ pub const Shapes = struct {
         for (s.lists.items) |l| l.in_tick = false;
     }
 
-    /// Merges every list and lays out what this frame draws. `gfx.endFrame` calls it; the slices are
+    /// Merges every list and lays out what this frame draws. `Gfx.endFrame` calls it; the slices are
     /// valid until the next call.
     pub fn collect(s: *Shapes) Frame {
         var f: Frame = .{ .line_width = s.line_width };
@@ -482,9 +482,9 @@ fn testSystem(q: ecs.Query(.{TestPos}), list: ecs.Res(List)) void {
 fn testFill(alloc: std.mem.Allocator, threads: u32, out: *[2]std.ArrayList(Line)) !void {
     var shapes: Shapes = .{};
     defer shapes.deinit();
-    var list: ecs.RenderList = .{ .gpa = alloc, .debug = &shapes };
+    var list: ecs.RunLink = .{ .gpa = alloc, .debug = &shapes };
     defer list.deinit();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = &list });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .link = &list });
     defer w.deinit();
     install(&w);
     for (0..6000) |i| {
@@ -518,9 +518,9 @@ test "debug: a shape lives for a frame or for its ticks, and the Scene view's sh
     if (!compiled) return error.SkipZigTest;
     var shapes: Shapes = .{};
     defer shapes.deinit();
-    var list: ecs.RenderList = .{ .gpa = std.testing.allocator, .debug = &shapes };
+    var list: ecs.RunLink = .{ .gpa = std.testing.allocator, .debug = &shapes };
     defer list.deinit();
-    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = &list });
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = &list });
     defer w.deinit();
     const d = of(&w);
     d.line(Vec3.v(0, 0, 0), Vec3.v(1, 0, 0), .{});

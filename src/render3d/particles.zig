@@ -213,7 +213,7 @@ const Emitter = struct {
             .clock = e.t,
             .lifetime = @max(p.trail_lifetime, 0.01),
             .back = back,
-            .move_dt = @max(gfx.frame_dt, 0) * @max(p.speed_scale, 0),
+            .move_dt = @max(o.view.gfx.frame_dt, 0) * @max(p.speed_scale, 0),
             .xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, frame_alpha) else process.xf_identity,
             .scale_min = pr.scale_min,
             .scale_max = pr.scale_max,
@@ -226,7 +226,7 @@ const Emitter = struct {
         const p = &e.comp;
         const s = &e.sim.?;
         (e).drawTrails(.{ .view = o.view, .fmt = o.fmt, .samples = o.samples, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity });
-        sg.applyPipeline(pipeline(.{ .color = o.fmt, .samples = o.samples, .additive = p.blend == .additive, .velocity = o.velocity }));
+        sg.applyPipeline(pipeline(o.view.gfx, .{ .color = o.fmt, .samples = o.samples, .additive = p.blend == .additive, .velocity = o.velocity }));
         var vs = std.mem.zeroes(shd.PdVs);
         vs.view_proj = o.view.view_proj.m;
         vs.cam_right = .{ o.view.right.x, o.view.right.y, o.view.right.z, @floatFromInt(simm.state_width) };
@@ -256,11 +256,11 @@ const Emitter = struct {
         bind.views[shd.VIEW_st_a] = tx[0];
         bind.views[shd.VIEW_st_b] = tx[1];
         bind.views[shd.VIEW_st_c] = tx[2];
-        bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else gfx.white_tex.view;
+        bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else o.view.gfx.white_tex.view;
         bind.samplers[shd.SMP_st_smp] = simm.sampler();
         bind.samplers[shd.SMP_tex_smp] = smp_tex;
         if (!o.velocity) {
-            bind.views[shd.VIEW_scene_depth] = o.depth_view orelse gfx.white_tex.view;
+            bind.views[shd.VIEW_scene_depth] = o.depth_view orelse o.view.gfx.white_tex.view;
             bind.samplers[shd.SMP_depth_smp] = simm.sampler();
         }
         sg.applyBindings(bind);
@@ -269,7 +269,7 @@ const Emitter = struct {
             var vv = std.mem.zeroes(shd.PdVel);
             vv.cur_vp = o.view.cur_vp.m;
             vv.prev_vp = o.view.prev_vp.m;
-            vv.move = .{ @max(gfx.frame_dt, 0) * @max(p.speed_scale, 0), 0, 0, 0 };
+            vv.move = .{ @max(o.view.gfx.frame_dt, 0) * @max(p.speed_scale, 0), 0, 0, 0 };
             sg.applyUniforms(shd.UB_pd_vel, sg.asRange(&vv));
         }
         sg.applyUniforms(shd.UB_pd_fs, sg.asRange(&fs));
@@ -463,11 +463,11 @@ pub fn system(w: *ecs.World) void {
 /// For `render.beginFrame`: a frame draws the emitters at `alpha` of the way from the last but one tick to
 /// the last. A world that is not ticking (the editor outside play mode) shows its particles moving anyway,
 /// in real time.
-pub fn beginFrame(w: *ecs.World, alpha: f32) void {
-    trailm.beginFrame(w, alpha);
+pub fn beginFrame(gx: *gfx.Gfx, w: *ecs.World, alpha: f32) void {
+    trailm.beginFrame(gx, w, alpha);
     frame_alpha = std.math.clamp(alpha, 0, 1);
     flushed = false;
-    if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gfx.frame_dt, 0, 0.1));
+    if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gx.frame_dt, 0, 0.1));
     ticks_at_frame = ticks;
 }
 
@@ -518,7 +518,7 @@ pub fn replay(o: struct { a: std.mem.Allocator, p: GpuParticles3D, salt: u32, xf
 
 // ------------------------------------------------------------------------------ the device side
 
-fn flush() void {
+fn flush(gx: *gfx.Gfx) void {
     if (flushed) return;
     flushed = true;
     for (emitters.values()) |e| {
@@ -531,7 +531,7 @@ fn flush() void {
         }
         var fresh = false;
         if (e.sim == null) {
-            e.sim = simm.Sim.init(e.amount);
+            e.sim = simm.Sim.init(gx, e.amount);
             e.restart = false;
             fresh = true;
         } else if (e.restart) {
@@ -540,7 +540,7 @@ fn flush() void {
             fresh = true;
         }
         const s = &e.sim.?;
-        syncHistory(e, fresh);
+        syncHistory(gx, e, fresh);
         const xf = e.xf_cur;
         var k: u32 = 0;
         while (k < e.pre_steps) : (k += 1) {
@@ -560,7 +560,7 @@ fn flush() void {
 }
 
 /// Makes, resizes or drops the position history of the trails of `e` to what its component asks for.
-fn syncHistory(e: *Emitter, fresh: bool) void {
+fn syncHistory(gx: *gfx.Gfx, e: *Emitter, fresh: bool) void {
     const want: u32 = if (e.comp.trail_enabled) ptrail.pointsFor(e.amount, e.comp.trail_points) else 0;
     if (e.comp.trail_enabled and want == 0 and !e.trail_warned) {
         e.trail_warned = true;
@@ -576,7 +576,7 @@ fn syncHistory(e: *Emitter, fresh: bool) void {
         }
     }
     if (e.hist == null and want != 0) {
-        e.hist = ptrail.History.init(e.amount, want);
+        e.hist = ptrail.History.init(gx, e.amount, want);
         e.rec_t = -1.0e30;
     } else if (fresh) {
         if (e.hist) |*h| h.clear();
@@ -589,10 +589,10 @@ const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 var pipes: std.ArrayList(PipeEntry) = .empty;
 var smp_tex: sg.Sampler = .{};
 
-fn pipeline(key: PipeKey) sg.Pipeline {
+fn pipeline(gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
     for (pipes.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
     var d: sg.PipelineDesc = .{
-        .shader = if (key.velocity) gfx.programShader("particles_velocity", shd.particlesVelocityShaderDesc) else gfx.programShader("particles_draw", shd.particlesDrawShaderDesc),
+        .shader = if (key.velocity) gx.programShader("particles_velocity", shd.particlesVelocityShaderDesc) else gx.programShader("particles_draw", shd.particlesDrawShaderDesc),
         .cull_mode = .NONE,
         .sample_count = key.samples,
     };
@@ -612,17 +612,17 @@ fn pipeline(key: PipeKey) sg.Pipeline {
 }
 
 /// Makes what the draw needs when the graph is activated on this device.
-pub fn prepare(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
+pub fn prepare(gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     stage_present = true;
     simm.prepare();
     if (smp_tex.id == 0) smp_tex = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     const cu = ss.color.?;
     const fmt = gfx.slotFormat(plan, cu.slot);
-    const samples = gfx.slotSamples(plan, cu.slot);
-    _ = pipeline(.{ .color = fmt, .samples = samples, .additive = false });
-    _ = pipeline(.{ .color = fmt, .samples = samples, .additive = true });
-    trailm.prepare(fmt, samples);
-    trailm.preparePipelines(fmt, samples);
+    const samples = gx.slotSamples(plan, cu.slot);
+    _ = pipeline(gx, .{ .color = fmt, .samples = samples, .additive = false });
+    _ = pipeline(gx, .{ .color = fmt, .samples = samples, .additive = true });
+    trailm.prepare(gx, fmt, samples);
+    trailm.preparePipelines(gx, fmt, samples);
 }
 
 pub fn invalidatePipelines() void {
@@ -662,9 +662,9 @@ pub fn beginPrepare() void {
 
 /// Replays the steps of the ticks since the last frame on the device, before a pass that draws the particles (the
 /// velocity stage may come before the particles stage). Not inside a pass.
-pub fn flushFrame() void {
+pub fn flushFrame(gx: *gfx.Gfx) void {
     if (stage_present) {
-        flush();
+        flush(gx);
         trailm.flushFrame();
     }
 }
@@ -689,20 +689,21 @@ fn lessKey(_: void, a: *Emitter, b: *Emitter) bool {
 /// into the colour and depth of the plan step. The pass runs with nothing to draw too: it may be the one
 /// that resolves the multisampled colour.
 pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
-    flush();
+    const gx = view.gfx;
+    flush(gx);
     trailm.flushFrame();
     var depth_view: ?sg.View = null;
     var depth_ratio = [2]f32{ 1, 1 };
     if (ss.n_reads > 0 and !view.ortho) {
-        depth_view = gfx.slotTexture(ss.reads[0]);
-        const ds = gfx.slotSize(ss.reads[0]);
-        const cs = gfx.slotSize(ss.color.?.slot);
+        depth_view = gx.slotTexture(ss.reads[0]);
+        const ds = gx.slotSize(ss.reads[0]);
+        const cs = gx.slotSize(ss.color.?.slot);
         depth_ratio = .{ @as(f32, @floatFromInt(ds.w)) / @as(f32, @floatFromInt(cs.w)), @as(f32, @floatFromInt(ds.h)) / @as(f32, @floatFromInt(cs.h)) };
     }
     const cu = ss.color.?;
     const du = ss.depth.?;
-    const size = gfx.slotSize(cu.slot);
-    const samples = gfx.slotSamples(plan, cu.slot);
+    const size = gx.slotSize(cu.slot);
+    const samples = gx.slotSamples(plan, cu.slot);
     var pa = sg.PassAction{};
     pa.colors[0] = if (cu.clear) |cc| .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } } else .{ .load_action = .LOAD };
     pa.depth = if (du.clear) |cv|
@@ -710,14 +711,14 @@ pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
     else
         .{ .load_action = .LOAD, .store_action = .STORE };
     var at = sg.Attachments{};
-    at.colors[0] = gfx.slotAttachment(cu.slot);
+    at.colors[0] = gx.slotAttachment(cu.slot);
     if (samples > 1 and cu.resolve) {
-        at.resolves[0] = gfx.slotResolve(cu.slot);
+        at.resolves[0] = gx.slotResolve(cu.slot);
         pa.colors[0].store_action = .DONTCARE;
     }
-    at.depth_stencil = gfx.slotAttachment(du.slot);
+    at.depth_stencil = gx.slotAttachment(du.slot);
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, size.w, size.h, gfx.originTopLeft());
+    sg.applyViewport(0, 0, size.w, size.h, gx.origin_top_left);
 
     var order: std.ArrayList(*Emitter) = .empty;
     defer order.deinit(alloc);

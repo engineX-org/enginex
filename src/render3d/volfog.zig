@@ -171,11 +171,11 @@ var dummy_view: sg.View = .{};
 const clear_texel = [4]u16{ 0, 0, 0, 0x3c00 };
 
 /// Makes the pipelines and shared resources; call when the graph is activated.
-pub fn prepare() void {
+pub fn prepare(gx: *gfx.Gfx) void {
     if (pipe_inject.id == 0) {
-        pipe_inject = sg.makePipeline(.{ .compute = true, .shader = gfx.programShader("volfog_inject", shd.volfogInjectShaderDesc) });
-        pipe_integrate = sg.makePipeline(.{ .compute = true, .shader = gfx.programShader("volfog_integrate", shd.volfogIntegrateShaderDesc) });
-        pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gfx.programShader("volfog_clear", shd.volfogClearShaderDesc) });
+        pipe_inject = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_inject", shd.volfogInjectShaderDesc) });
+        pipe_integrate = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_integrate", shd.volfogIntegrateShaderDesc) });
+        pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_clear", shd.volfogClearShaderDesc) });
     }
     ensureResources();
 }
@@ -319,7 +319,7 @@ pub const Run = struct {
         p.geom = geom;
         p.atlas = .{ @floatFromInt(g.columns()), @floatFromInt(g.rows()), 0, 0 };
         p.prev_geom = s.prev_geom;
-        p.temporal = .{ if (reset) 0 else std.math.clamp(e.volumetric_fog_temporal_amount, 0, 0.99), if (gfx.originTopLeft()) 1 else 0, 0, 0 };
+        p.temporal = .{ if (reset) 0 else std.math.clamp(e.volumetric_fog_temporal_amount, 0, 0.99), if (sg.queryFeatures().origin_top_left) 1 else 0, 0, 0 };
         p.fog_a = .{ e.volumetric_fog_density, e.fog_height_falloff, e.fog_height, e.volumetric_fog_anisotropy };
         p.fog_albedo = .{ e.volumetric_fog_albedo.r, e.volumetric_fog_albedo.g, e.volumetric_fog_albedo.b, 0 };
         p.fog_emit = .{ e.volumetric_fog_emission.r, e.volumetric_fog_emission.g, e.volumetric_fog_emission.b, 0 };

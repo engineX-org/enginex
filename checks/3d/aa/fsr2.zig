@@ -42,13 +42,15 @@ pub const Check = struct {
     /// The view when the check started: the camera has to stay there, or the shots do not compare.
     vp0: e.math3d.Mat4 = e.math3d.Mat4.identity,
 
-    pub fn start(_: *Check, _: []const u8, _: ?[]const u8) void {
-        setScale(0.5);
-        common.setPass(.{ .name = "fsr2", .on = true });
+    pub fn ready(_: *Check, world: *ecs.World) void {
+        const gx = gfx.Gfx.of(world).?;
+        setScale(gx, 0.5);
+        common.setPass(.{ .gfx = gx, .name = "fsr2", .on = true });
     }
 
     /// Call once per rendered frame. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
@@ -66,32 +68,32 @@ pub const Check = struct {
         const h = g + 4 + gone;
         switch (k) {
             0 => {
-                common.setPass(.{ .name = "fsr2", .on = true });
+                common.setPass(.{ .gfx = gx, .name = "fsr2", .on = true });
                 taa.place(world, rest);
             },
-            a + 1 => common.setPass(.{ .name = "fsr2", .on = false }),
-            a + 5 => gfx.requestScreenshot(bilinear_png),
+            a + 1 => common.setPass(.{ .gfx = gx, .name = "fsr2", .on = false }),
+            a + 5 => gx.requestScreenshot(bilinear_png),
             b => {
-                setScale(1);
-                common.setPass(.{ .name = "fsr2", .on = true });
+                setScale(gx, 1);
+                common.setPass(.{ .gfx = gx, .name = "fsr2", .on = true });
             },
-            c => gfx.requestScreenshot(native_png),
-            c + 2 => common.setPass(.{ .name = "fsr2", .on = false }),
-            c + 6 => gfx.requestScreenshot(still_png),
+            c => gx.requestScreenshot(native_png),
+            c + 2 => common.setPass(.{ .gfx = gx, .name = "fsr2", .on = false }),
+            c + 6 => gx.requestScreenshot(still_png),
             d => {
-                setScale(0.5);
-                common.setPass(.{ .name = "fsr2", .on = true });
+                setScale(gx, 0.5);
+                common.setPass(.{ .gfx = gx, .name = "fsr2", .on = true });
             },
-            f => gfx.requestScreenshot(ref_png),
+            f => gx.requestScreenshot(ref_png),
             f + 4 => taa.place(world, away),
-            f + 4 + settle => gfx.requestScreenshot(away_png),
+            f + 4 + settle => gx.requestScreenshot(away_png),
             g => taa.place(world, rest),
-            g + gone => gfx.requestScreenshot(back_png),
-            h => gfx.requestScreenshot(old_png),
+            g + gone => gx.requestScreenshot(back_png),
+            h => gx.requestScreenshot(old_png),
             h + 4 => common.setFirstPerson(.{ .world = world, .on = true }),
-            h + 4 + 1 => gfx.requestScreenshot(cut_png),
-            h + 4 + 1 + settle => gfx.requestScreenshot(late_png),
-            h + 4 + 1 + settle + 6 => return self.evaluate(),
+            h + 4 + 1 => gx.requestScreenshot(cut_png),
+            h + 4 + 1 + settle => gx.requestScreenshot(late_png),
+            h + 4 + 1 + settle + 6 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -102,7 +104,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
         defer ref.deinit();
         const bil = gfx.readImageFile(bilinear_png) orelse return self.unreadable();
@@ -122,7 +124,7 @@ pub const Check = struct {
         const late = gfx.readImageFile(late_png) orelse return self.unreadable();
         defer late.deinit();
 
-        const win = gfx.fbSize();
+        const win = gx.fbSize();
         for ([_]gfx.Rgba{ ref, bil, native, still, far, back, old, cut, late }) |img| {
             if (img.w != ref.w or img.h != ref.h) {
                 self.fail("the shots differ in size: {d} x {d} against {d} x {d}", .{ img.w, img.h, ref.w, ref.h });
@@ -179,8 +181,8 @@ pub const Check = struct {
 };
 
 /// The graph's render scale, as the panel's slider sets it.
-fn setScale(scale: f32) void {
-    const hh = gfx.graphHost() orelse return;
+fn setScale(gx: *gfx.Gfx, scale: f32) void {
+    const hh = gx.graphHost() orelse return;
     _ = hh.setRenderScale(scale);
 }
 

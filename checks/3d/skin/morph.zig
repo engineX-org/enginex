@@ -128,6 +128,7 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 10 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
@@ -143,7 +144,7 @@ pub const Check = struct {
         switch (self.phase) {
             .bg => {
                 if (k == 0) showOnly(world, null);
-                if (k == 3) gfx.requestScreenshot(path_bg);
+                if (k == 3) gx.requestScreenshot(path_bg);
                 if (k == 6) self.phase = .cases;
             },
             .cases => self.stepCases(world),
@@ -154,7 +155,7 @@ pub const Check = struct {
             .lod => self.stepLod(world),
             .done => {
                 self.phase_step += 1;
-                if (self.phase_step == 5) return self.evaluate();
+                if (self.phase_step == 5) return self.evaluate(gx);
             },
         }
         return null;
@@ -288,6 +289,7 @@ pub const Check = struct {
     }
 
     fn stepCases(self: *Check, world: *ecs.World) void {
+        const gx = gfx.Gfx.of(world).?;
         const c = cases[self.case];
         if (self.case_step == 0) {
             showOnly(world, c.model);
@@ -302,7 +304,7 @@ pub const Check = struct {
         }
         if (self.case_step == per_case - 2) {
             self.record(.{ .world = world, .slot = self.case, .model = c.model, .w_in = c.w, .curled = c.curl, .off = Vec3.v(c.dx, 0, 0) });
-            gfx.requestScreenshot(Check.casePath(self.case));
+            gx.requestScreenshot(Check.casePath(self.case));
         }
         self.advanceCase();
     }
@@ -339,10 +341,11 @@ pub const Check = struct {
     }
 
     fn stepHand(self: *Check, world: *ecs.World) void {
+        const gx = gfx.Gfx.of(world).?;
         const s = self.phase_step;
         if (s >= 1) {
             self.record(.{ .world = world, .slot = cases.len + s - 1, .model = .cube, .w_in = handWeights(s - 1), .curled = false, .off = Vec3.v(0, 0, 0) });
-            gfx.requestScreenshot(Check.seriesPath("hand", s - 1));
+            gx.requestScreenshot(Check.seriesPath("hand", s - 1));
         }
         if (s == 0) showOnly(world, .cube);
         if (s < series_len) self.setWeights(world, .cube, handWeights(s));
@@ -354,6 +357,7 @@ pub const Check = struct {
     }
 
     fn stepClip(self: *Check, world: *ecs.World) void {
+        const gx = gfx.Gfx.of(world).?;
         const ent = common.byName(world, "cube").?;
         const an = world.get(render3d.Animator3D, ent).?;
         const mw = world.get(render3d.MorphWeights, ent).?;
@@ -371,7 +375,7 @@ pub const Check = struct {
                 self.clip_hi = @max(self.clip_hi, mw.weights[i]);
             }
             self.record(.{ .world = world, .slot = cases.len + series_len + s - 1, .model = .cube, .w_in = .{ mw.weights[0], mw.weights[1], 0 }, .curled = false, .off = Vec3.v(0, 0, 0) });
-            gfx.requestScreenshot(Check.seriesPath("clip", s - 1));
+            gx.requestScreenshot(Check.seriesPath("clip", s - 1));
         }
         self.phase_step += 1;
         if (self.phase_step == series_len + 1) {
@@ -385,6 +389,7 @@ pub const Check = struct {
     }
 
     fn recordInto(self: *Check, o: struct { world: *ecs.World, s: *Shot, model: Model, w_in: [nt]f32, curled: bool, off: Vec3 }) void {
+        const gx = gfx.Gfx.of(o.world).?;
         const ref = &self.refs[@backingInt(o.model)];
         var w = o.w_in;
         if (o.model == .grid_default) w = ref.defaults;
@@ -410,12 +415,13 @@ pub const Check = struct {
                 wrong = .{ sk[0] + delta[0], sk[1] + delta[1], sk[2] + delta[2] };
             }
             if (o.model == .ribbon and self.mutation == .order) std.mem.swap([3]f32, &right, &wrong);
-            o.s.pts[i] = project(vp, ref.world(right).add(o.off));
-            o.s.wrong[i] = project(vp, ref.world(wrong).add(o.off));
+            o.s.pts[i] = project(gx, vp, ref.world(right).add(o.off));
+            o.s.wrong[i] = project(gx, vp, ref.world(wrong).add(o.off));
         }
     }
 
     fn stepExtra(self: *Check, world: *ecs.World) void {
+        const gx = gfx.Gfx.of(world).?;
         if (self.extra == 0 and self.extra_step == 0) {
             const an = world.get(render3d.Animator3D, common.byName(world, "cube").?).?;
             an.cur = .{};
@@ -438,7 +444,7 @@ pub const Check = struct {
                 if (s == extra_len - 2) {
                     self.recordInto(.{ .world = world, .s = &self.shots[base], .model = .grid, .w_in = x.w, .curled = false, .off = Vec3.v(-2.5, 0, 0) });
                     self.recordInto(.{ .world = world, .s = &self.shots[base + 1], .model = .grid2, .w_in = x.w2, .curled = false, .off = Vec3.v(2.5, 0, 0) });
-                    gfx.requestScreenshot(Check.extraPath(self.extra));
+                    gx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
             .normals, .shadow => {
@@ -452,21 +458,21 @@ pub const Check = struct {
                 }
                 if (s == extra_len - 2) {
                     self.recordInto(.{ .world = world, .s = &self.shots[base], .model = .grid, .w_in = x.w, .curled = false, .off = Vec3.v(0, 0, 0) });
-                    gfx.requestScreenshot(Check.extraPath(self.extra));
+                    gx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
             .vel_still, .vel_move => {
                 if (s == 0) {
                     showOnly(world, .cube);
                     setShadows(.{ .world = world, .on = false });
-                    common.setPass(.{ .name = "taa", .on = true });
-                    common.setPass(.{ .name = "velocity_view", .on = true });
+                    common.setPass(.{ .gfx = gx, .name = "taa", .on = true });
+                    common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = true });
                     self.setWeights(world, .cube, if (x.kind == .vel_still) .{ 0.6, 0, 0 } else .{ 0, 0, 0 });
                 }
                 if (x.kind == .vel_move and s >= 1 and s < 24) self.setWeights(world, .cube, .{ 0.03 * @as(f32, @floatFromInt(s)), 0, 0 });
                 if (s == extra_len + 6) {
                     self.recordInto(.{ .world = world, .s = &self.shots[base], .model = .cube, .w_in = .{ 0.03 * @as(f32, @floatFromInt(s - 1)), 0, 0 }, .curled = false, .off = Vec3.v(0, 0, 0) });
-                    gfx.requestScreenshot(Check.extraPath(self.extra));
+                    gx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
         }
@@ -479,8 +485,8 @@ pub const Check = struct {
             self.extra_step = 0;
             self.extra += 1;
             if (self.extra == extras.len) {
-                common.setPass(.{ .name = "taa", .on = false });
-                common.setPass(.{ .name = "velocity_view", .on = false });
+                common.setPass(.{ .gfx = gx, .name = "taa", .on = false });
+                common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false });
                 setShadows(.{ .world = world, .on = false });
                 moveEntity(world, "grid", Vec3.v(0, 0, 0));
                 moveEntity(world, "grid2", Vec3.v(0, 0, 0));
@@ -490,7 +496,7 @@ pub const Check = struct {
         }
     }
 
-    fn evaluateExtras(self: *Check, bg: gfx.Rgba) void {
+    fn evaluateExtras(self: *Check, gx: *gfx.Gfx, bg: gfx.Rgba) void {
         var imgs: [extras.len]gfx.Rgba = undefined;
         var have: usize = 0;
         defer for (imgs[0..have]) |im| im.deinit();
@@ -520,9 +526,9 @@ pub const Check = struct {
             const s = &self.shots[extra_base + 2];
             _ = s;
             const vp = self.vpOf();
-            const centre = luma(img, project(vp, Vec3.v(0, 0, 0)));
-            const strip = luma(img, project(vp, Vec3.v(1.31, 0.2, 0)));
-            const left = luma(img, project(vp, Vec3.v(-0.75, 0.2, 0)));
+            const centre = luma(img, project(gx, vp, Vec3.v(0, 0, 0)));
+            const strip = luma(img, project(gx, vp, Vec3.v(1.31, 0.2, 0)));
+            const left = luma(img, project(gx, vp, Vec3.v(-0.75, 0.2, 0)));
             log.debug("checks3d: morph check {s}: the strip by the moved column is {d:.2} times as bright as the face, the left of the face {d:.2} times\n", .{ extras[1].name, strip / centre, left / centre });
             if (strip / centre < 1.06) self.fail("the normal deltas do not light the strip by the moved column ({d:.2} times the face, wanted 1.06 or more)", .{strip / centre});
             if (@abs(left / centre - 1) > 0.05) self.fail("the unmoved side of the face is {d:.2} times as bright as its middle", .{left / centre});
@@ -550,12 +556,12 @@ pub const Check = struct {
             var inside_dark: u32 = 0;
             var inside_n: u32 = 0;
             for (gp) |g| {
-                const pt = project(vp, c.add(g.sub(c).scale(0.4)));
+                const pt = project(gx, vp, c.add(g.sub(c).scale(0.4)));
                 if (!inside(bg, pt, 8)) continue;
                 inside_n += 1;
                 if (luma(on_img, pt) < 0.85 * luma(off_img, pt)) inside_dark += 1;
             }
-            const cp = project(vp, c);
+            const cp = project(gx, vp, c);
             const centre_dark = luma(on_img, cp) < 0.85 * luma(off_img, cp);
             log.debug("checks3d: morph check shadow, weights {d:.0} {d:.0} {d:.0}: the ground is darker with shadows on at {d} of {d} points inside the shadow of the shape and {s} at its middle\n", .{ sh.w[0], sh.w[1], sh.w[2], inside_dark, inside_n, if (centre_dark) "darker" else "not darker" });
             if (inside_n < 3 or inside_dark < inside_n or !centre_dark) self.fail("the shadow of the morphed shape is not where its vertices put it (weights {d:.0} {d:.0} {d:.0})", .{ sh.w[0], sh.w[1], sh.w[2] });
@@ -623,7 +629,7 @@ pub const Check = struct {
         sk.palette(pose, &self.pal);
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         const bg = gfx.readImageFile(path_bg) orelse {
             self.fail("cannot read {s} (a screenshot needs Metal, or a GL build)", .{path_bg});
             return 1;
@@ -713,7 +719,7 @@ pub const Check = struct {
             log.debug("checks3d: morph check {s} series: {d} frames, the box is at most {d} px from the expected one and moves at most {d} px more than it, widths from {d} to {d} px\n", .{ kind, series_len, worst_err, worst_extra, lo, hi });
             if (hi - lo < 20) self.fail("{s} series: the shape hardly moves (widths {d} to {d} px)", .{ kind, lo, hi });
         }
-        self.evaluateExtras(bg);
+        self.evaluateExtras(gx, bg);
         log.debug("checks3d: morph check clip weights: {d:.6} at most from the file's keys, between {d:.3} and {d:.3}\n", .{ self.clip_err, self.clip_lo, self.clip_hi });
         if (self.clip_err > 1e-4) self.fail("the weights the Animator3D wrote are {d:.6} from the file's keys", .{self.clip_err});
         if (self.clip_hi - self.clip_lo < 0.3) self.fail("the clip's weights hardly change ({d:.3} to {d:.3})", .{ self.clip_lo, self.clip_hi });
@@ -802,9 +808,9 @@ fn maskBox(img: gfx.Rgba, bg: gfx.Rgba) Box {
     return b;
 }
 
-fn project(vp: Mat4, p: Vec3) [2]i32 {
+fn project(gx: *gfx.Gfx, vp: Mat4, p: Vec3) [2]i32 {
     const clip = vp.transform4(p);
-    const fb = gfx.fbSize();
+    const fb = gx.fbSize();
     return .{
         @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(fb.w))),
         @intFromFloat((1 - (clip.y / clip.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(fb.h))),

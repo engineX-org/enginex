@@ -26,11 +26,11 @@ pub fn prepare() void {
     if (smp_fetch.id == 0) smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
 }
 
-fn pipelines() void {
+fn pipelines(gx: *gfx.Gfx) void {
     prepare();
     if (pipe_step.id != 0) return;
-    pipe_step = sg.makePipeline(.{ .compute = true, .shader = gfx.programShader("particles_step", shd.particlesStepShaderDesc) });
-    pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gfx.programShader("particles_clear", shd.particlesClearShaderDesc) });
+    pipe_step = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_step", shd.particlesStepShaderDesc) });
+    pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_clear", shd.particlesClearShaderDesc) });
 }
 
 /// Pipelines go when shaders reload.
@@ -67,10 +67,10 @@ pub const Sim = struct {
     height: u32,
     gpu: Gpu,
 
-    pub fn init(amount_: u32) Sim {
+    pub fn init(gx: *gfx.Gfx, amount_: u32) Sim {
         const amount = @min(@max(amount_, 1), max_amount);
         const h = proc.stateHeight(amount, state_width);
-        pipelines();
+        pipelines(gx);
         var g: Gpu = .{ .img = undefined, .tex = undefined, .store = undefined };
         for (0..2) |set| for (0..3) |k| {
             const img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = @intCast(state_width), .height = @intCast(h), .pixel_format = .RGBA32F });

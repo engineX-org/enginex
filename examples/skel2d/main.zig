@@ -15,7 +15,6 @@ const e = @import("enginex");
 const Scenes = @import("Scenes.zig");
 const std = @import("std");
 
-const gfx = e.gfx;
 const Scene = Scenes.Scene;
 
 const Game = struct {
@@ -37,7 +36,7 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .flags = o.flags, .in_editor = o.ctx.mode == .editor, .frame = 0, .map = .{}, .scenes = Scenes.init(.{ .draw = &o.ctx.run.draw }), .gpa = o.gpa };
+        g.* = .{ .flags = o.flags, .in_editor = o.ctx.mode == .editor, .frame = 0, .map = .{}, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .gpa = o.gpa };
         if (g.in_editor) {
             const bytes = o.ctx.source.read(o.gpa, Scenes.scene_path) orelse {
                 e.log.err("skel2d: cannot read {s}\n", .{Scenes.scene_path});
@@ -67,13 +66,14 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        const gx = ctx.gfx;
         defer g.frame += 1;
         if (g.frame == 0 and !g.in_editor) g.scenes.setup(g.flags.scene);
         if (g.flags.shot) |p| {
-            if (g.frame == 60) gfx.requestScreenshot(p);
+            if (g.frame == 60) gx.requestScreenshot(p);
             if (g.frame == 66) ctx.quit(0);
         }
-        g.scenes.record(alpha);
+        g.scenes.record(gx, alpha);
     }
 
     pub fn configureEditor(o: *e.editor.Options, _: Flags) void {

@@ -147,6 +147,7 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         const now = nowNs();
         defer self.last_ns = now;
@@ -209,7 +210,7 @@ pub const Check = struct {
                     for (windows, 0..) |wd, wi| {
                         const first = windowStart(wd.station, wd.ahead);
                         const j: i32 = i - first;
-                        if (j >= 0 and j < shots_per_window) gfx.requestScreenshot(Check.shotPath(.{ .ref = self.ref, .idx = wi * shots_per_window + @as(usize, @intCast(j)) }));
+                        if (j >= 0 and j < shots_per_window) gx.requestScreenshot(Check.shotPath(.{ .ref = self.ref, .idx = wi * shots_per_window + @as(usize, @intCast(j)) }));
                     }
                     self.pos += 1;
                 }

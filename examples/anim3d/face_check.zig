@@ -50,7 +50,7 @@ pub const Check = struct {
     reach: [cases.len]Rect = undefined,
     box: [cases.len][2]Vec3 = undefined,
 
-    pub fn step(self: *Check, g: *Game, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, gx: *gfx.Gfx, g: *Game, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 5 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -69,7 +69,7 @@ pub const Check = struct {
             if (k >= at and k < at + case_len) active = c;
             if (k == at + case_len / 2) {
                 self.vp = render3d.render.frame.vp;
-                gfx.requestScreenshot(png_cases[c]);
+                gx.requestScreenshot(png_cases[c]);
             }
         }
         if (active) |c| if (self.mutation != .ignore) {
@@ -78,8 +78,8 @@ pub const Check = struct {
         g.world.get(e.transform.Transform3D, g.human).?.pos.x = if (self.mutation == .stray and active != null) stray_shift else 0;
         const end = first_case_at + cases.len * case_len;
         switch (k) {
-            first_case_at - 6 => gfx.requestScreenshot(png_off),
-            end + 4 => gfx.requestScreenshot(png_off_again),
+            first_case_at - 6 => gx.requestScreenshot(png_off),
+            end + 4 => gx.requestScreenshot(png_off_again),
             else => {},
         }
         if (k == end + 16) return self.evaluate(g);

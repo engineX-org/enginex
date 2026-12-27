@@ -96,7 +96,7 @@ fn saveToString(w: *ecs.World, prefabs: *scene.Prefabs) ![]u8 {
 
 test "render3d: a 3D scene file loads every 3D component and round trips" {
     const reg = registry();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
@@ -136,7 +136,7 @@ test "render3d: a 3D scene file loads every 3D component and round trips" {
     defer alloc.free(first_raw);
     const first = try alloc.dupeSentinel(u8, first_raw, 0);
     defer alloc.free(first);
-    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
     var prefabs2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs2.deinit();
@@ -170,7 +170,7 @@ const gi_text =
 
 test "render3d: gi_mode and the SDFGI settings load, gi_mode defaults to static, and they round trip" {
     const reg = registry();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
@@ -199,7 +199,7 @@ test "render3d: gi_mode and the SDFGI settings load, gi_mode defaults to static,
     try std.testing.expect(std.mem.find(u8, first, ".gi_mode = .dynamic") != null);
     try std.testing.expect(std.mem.find(u8, first, ".gi_mode = .disabled") != null);
     try std.testing.expect(std.mem.find(u8, first, ".gi_mode = .static") == null);
-    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
     var prefabs2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs2.deinit();
@@ -228,7 +228,7 @@ const decal_text =
 
 test "render3d: decals load with their defaults, mesh layers load, and both round trip" {
     const reg = registry();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
@@ -252,7 +252,7 @@ test "render3d: decals load with their defaults, mesh layers load, and both roun
     try std.testing.expect(std.mem.find(u8, first, "\"decals/oil_n.png\"") != null);
     const first0 = try alloc.dupeSentinel(u8, first, 0);
     defer alloc.free(first0);
-    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
     var prefabs2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs2.deinit();
@@ -266,7 +266,7 @@ test "render3d: decals load with their defaults, mesh layers load, and both roun
 test "render3d: the Environment has no switch of its own for an effect, so a scene that sets one does not load" {
     const reg = registry();
     inline for (.{ "ssr", "ssil", "sdfgi", "glow", "volumetric_fog" }) |field| {
-        var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         defer w.deinit();
         var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
         defer prefabs.deinit();

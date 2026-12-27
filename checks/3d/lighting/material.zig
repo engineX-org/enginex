@@ -52,13 +52,14 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
             0 => setSky(world, .{ 1, 0, 0 }),
-            8 => gfx.requestScreenshot(red_png),
+            8 => gx.requestScreenshot(red_png),
             12 => setSky(world, .{ 0, 1, 0 }),
-            20 => gfx.requestScreenshot(green_png),
+            20 => gx.requestScreenshot(green_png),
             30 => return self.evaluate(),
             else => {},
         }

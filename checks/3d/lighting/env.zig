@@ -26,6 +26,7 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
@@ -34,9 +35,9 @@ pub const Check = struct {
                 aim(world, "mirror down", Vec3.up.neg());
                 setEnabled(.{ .world = world, .on = true });
             },
-            8 => gfx.requestScreenshot(on_png),
+            8 => gx.requestScreenshot(on_png),
             12 => setEnabled(.{ .world = world, .on = false }),
-            20 => gfx.requestScreenshot(off_png),
+            20 => gx.requestScreenshot(off_png),
             30 => return self.evaluate(),
             else => {},
         }

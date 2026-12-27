@@ -89,13 +89,14 @@ const App = struct {
     }
 
     pub fn tick(a: *App, ctx: *e.app.Ctx, dt: f32) void {
+        const gx = ctx.gfx;
         const g = a.game;
         a.ticks += 1;
         if (!g.playable()) return;
         if (g.map.justPressed(.quit)) ctx.quit(0);
         if (g.map.justPressed(.lock_mouse) and ctx.mode == .play) {
             g.mouse_locked = !g.mouse_locked;
-            e.input.lockMouse(g.mouse_locked);
+            ctx.run.lockMouse(g.mouse_locked);
         }
         if (a.flags.demo and a.ticks == 440) g.orbit().yaw = std.math.pi;
         g.step(dt, if (a.flags.demo) demoControls(a.ticks) else null);
@@ -108,18 +109,19 @@ const App = struct {
             orbit.pitch = 0.05;
             orbit.yaw = -0.3;
         }
-        if (a.face_checker) |*fc| if (fc.step(g, a.frames, a.ticks)) |code| ctx.quit(code);
-        if (a.retarget_checker) |*rc| if (rc.step(g, a.frames, a.ticks)) |code| ctx.quit(code);
+        if (a.face_checker) |*fc| if (fc.step(gx, g, a.frames, a.ticks)) |code| ctx.quit(code);
+        if (a.retarget_checker) |*rc| if (rc.step(gx, g, a.frames, a.ticks)) |code| ctx.quit(code);
     }
 
     pub fn render(a: *App, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
         a.frames += 1;
         if (!a.game.playable()) return;
-        if (a.retarget_checker == null) a.drawOverlay(gfx.layer("hud"));
+        if (a.retarget_checker == null) a.drawOverlay(gx, gx.layer("hud"));
         if (a.flags.shot) |p| {
             if (a.shot_frame_at == 0 and a.ticks >= a.flags.shot_tick and a.frames > 2) {
                 a.shot_frame_at = a.frames;
-                gfx.requestScreenshot(p);
+                gx.requestScreenshot(p);
             }
             if (a.shot_frame_at != 0 and a.frames == a.shot_frame_at + 8) ctx.quit(0);
         }
@@ -127,7 +129,7 @@ const App = struct {
 
     const bar_color = m.Color.hex("e8b04a");
 
-    fn drawOverlay(a: *App, cv: *gfx.Canvas) void {
+    fn drawOverlay(a: *App, gx: *gfx.Gfx, cv: *gfx.Canvas) void {
         const game = a.game;
         const font = &a.font;
         const big: text.Style = .{ .font = font, .size = 30, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
@@ -154,8 +156,8 @@ const App = struct {
             y += 26;
         }
         _ = text.drawLine(cv, small, m.v2(18, y + 6), std.mem.print(&buf, "gestures {d}", .{game.gestures}) catch "", null);
-        _ = text.drawLine(cv, small, m.v2(18, gfx.view_h - 58), "WASD move  Shift run  Space jump  F gesture  Q/E camera  Tab mouse", null);
-        _ = text.drawLine(cv, small, m.v2(18, gfx.view_h - 32), "Gamepad: left stick move (half walks, full runs)  RT/B run  A jump  X/Y gesture  right stick camera", null);
+        _ = text.drawLine(cv, small, m.v2(18, gx.view_h - 58), "WASD move  Shift run  Space jump  F gesture  Q/E camera  Tab mouse", null);
+        _ = text.drawLine(cv, small, m.v2(18, gx.view_h - 32), "Gamepad: left stick move (half walks, full runs)  RT/B run  A jump  X/Y gesture  right stick camera", null);
     }
 };
 

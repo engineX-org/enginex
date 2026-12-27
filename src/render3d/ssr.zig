@@ -90,21 +90,21 @@ var smp_linear: sg.Sampler = .{};
 var smp_fetch: sg.Sampler = .{};
 
 /// Makes the pipelines and samplers; call when the graph is activated.
-pub fn prepare() void {
+pub fn prepare(gx: *gfx.Gfx) void {
     if (smp_linear.id == 0) {
         smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
         smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     }
     if (pipe_down.id != 0) return;
-    pipe_down = fullscreen("ssr_down", shd.ssrDownShaderDesc);
-    pipe_trace = fullscreen("ssr_trace", shd.ssrTraceShaderDesc);
-    pipe_resolve = fullscreen("ssr_resolve", shd.ssrResolveShaderDesc);
-    pipe_comp = fullscreen("ssr_comp", shd.ssrCompShaderDesc);
-    pipe_copy = fullscreen("ssr_copy", shd.ssrCopyShaderDesc);
+    pipe_down = fullscreen(gx, "ssr_down", shd.ssrDownShaderDesc);
+    pipe_trace = fullscreen(gx, "ssr_trace", shd.ssrTraceShaderDesc);
+    pipe_resolve = fullscreen(gx, "ssr_resolve", shd.ssrResolveShaderDesc);
+    pipe_comp = fullscreen(gx, "ssr_comp", shd.ssrCompShaderDesc);
+    pipe_copy = fullscreen(gx, "ssr_copy", shd.ssrCopyShaderDesc);
 }
 
-fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
-    var d: sg.PipelineDesc = .{ .shader = gfx.programShader(name, f), .color_count = 1 };
+fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
+    var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = .RGBA16F;
     d.depth.pixel_format = .NONE;
     return sg.makePipeline(d);
@@ -136,7 +136,7 @@ pub fn beginGbuffer(set: usize, w: i32, h: i32, half: bool) void {
     at.colors[1] = s.wt.att;
     at.depth_stencil = s.depth.att;
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, w, h, gfx.originTopLeft());
+    sg.applyViewport(0, 0, w, h, sg.queryFeatures().origin_top_left);
 }
 
 /// The radius in pixels of the filter over the trace at roughness 0, and what each unit of roughness squared adds.
@@ -169,7 +169,7 @@ pub const Run = struct {
 };
 
 fn flip() shd.VsParams {
-    return .{ .flip = if (gfx.originTopLeft()) 0 else 1 };
+    return .{ .flip = if (sg.queryFeatures().origin_top_left) 0 else 1 };
 }
 
 fn drawPass(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings) void {
@@ -210,7 +210,7 @@ pub fn finish(r: Run) void {
 
     var tp = std.mem.zeroes(shd.SsrTraceParams);
     tp.proj = r.proj;
-    tp.cam = .{ r.near, r.far, if (gfx.originTopLeft()) 0 else 1, r.noise_phase };
+    tp.cam = .{ r.near, r.far, if (sg.queryFeatures().origin_top_left) 0 else 1, r.noise_phase };
     tp.rot0 = r.rot[0];
     tp.rot1 = r.rot[1];
     tp.rot2 = r.rot[2];

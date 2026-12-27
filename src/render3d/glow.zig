@@ -69,19 +69,19 @@ var smp_linear: sg.Sampler = .{};
 var smp_fetch: sg.Sampler = .{};
 
 /// Makes the pipelines and the sampler; call when the graph is activated.
-pub fn prepare() void {
+pub fn prepare(gx: *gfx.Gfx) void {
     if (smp_linear.id == 0) {
         smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
         smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     }
     if (pipe_down.id != 0) return;
-    pipe_down = fullscreen("glow_down", shd.glowDownShaderDesc);
-    pipe_blur = fullscreen("glow_blur", shd.glowBlurShaderDesc);
-    pipe_apply = fullscreen("glow_apply", shd.glowApplyShaderDesc);
+    pipe_down = fullscreen(gx, "glow_down", shd.glowDownShaderDesc);
+    pipe_blur = fullscreen(gx, "glow_blur", shd.glowBlurShaderDesc);
+    pipe_apply = fullscreen(gx, "glow_apply", shd.glowApplyShaderDesc);
 }
 
-fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
-    var d: sg.PipelineDesc = .{ .shader = gfx.programShader(name, f), .color_count = 1 };
+fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
+    var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = .RGBA16F;
     d.depth.pixel_format = .NONE;
     return sg.makePipeline(d);
@@ -113,10 +113,10 @@ fn drawPass(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings, w: i32, h: i32) 
     var at = sg.Attachments{};
     at.colors[0] = att;
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, w, h, gfx.originTopLeft());
+    sg.applyViewport(0, 0, w, h, sg.queryFeatures().origin_top_left);
     sg.applyPipeline(pipe);
     sg.applyBindings(bind);
-    const v = shd.VsParams{ .flip = if (gfx.originTopLeft()) 0 else 1 };
+    const v = shd.VsParams{ .flip = if (sg.queryFeatures().origin_top_left) 0 else 1 };
     sg.applyUniforms(shd.UB_vs_params, sg.asRange(&v));
 }
 
@@ -239,7 +239,7 @@ fn apply(r: Run, s: ?*const Set, mode: f32) void {
     for (0..4) |i| ap.w0[i] = if (i <= last) r.p.weights[i] * k else 0;
     for (0..3) |i| ap.w1[i] = if (i + 4 <= last) r.p.weights[i + 4] * k else 0;
     ap.w1[3] = mode;
-    ap.misc = .{ if (r.p.map != null) r.p.map_strength else 0, if (gfx.originTopLeft()) 0 else 1, r.p.mix, 0 };
+    ap.misc = .{ if (r.p.map != null) r.p.map_strength else 0, if (sg.queryFeatures().origin_top_left) 0 else 1, r.p.mix, 0 };
     sg.applyUniforms(shd.UB_glow_apply_params, sg.asRange(&ap));
     sg.draw(0, 3, 1);
     sg.endPass();

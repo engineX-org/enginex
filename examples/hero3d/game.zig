@@ -542,7 +542,7 @@ pub const Options = struct {
     registry: *scene.Registry,
     workers: ?u32 = null,
     /// The list of the run that draws the world, or null when nothing draws it (a test, a headless tool).
-    draw: ?*ecs.RenderList,
+    link: ?*ecs.RunLink,
     /// The scene to load instead of the embedded one (text read by the caller).
     scene_text: ?[:0]const u8 = null,
     /// The editor builds the scene from any text, so a scene without the hero or the cameras loads.
@@ -593,7 +593,7 @@ pub const Sim = struct {
     pub fn create(gpa: std.mem.Allocator, opt: Options) !*Sim {
         const s = try gpa.create(Sim);
         errdefer gpa.destroy(s);
-        s.world = try ecs.World.init(.{ .gpa = gpa, .threads = opt.workers, .draw = opt.draw });
+        s.world = try ecs.World.init(.{ .gpa = gpa, .threads = opt.workers, .link = opt.link });
         s.disk = .{ .root = e.fileio.project_dir };
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
         s.anim_layered = .{ .first = s.disk.source(), .second = anim_embedded.source() };
@@ -716,7 +716,7 @@ pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) !
             return err;
         };
     } else {
-        var world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = null });
+        var world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
         defer world.deinit();
         var loaded = scene.loadBytes(&world, &prefabs, rel, bytes, .{ .diag = &diag }) catch |err| {
             e.log.err("{s}\n", .{diag.message()});

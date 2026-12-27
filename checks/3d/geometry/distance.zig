@@ -76,6 +76,7 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 30 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -94,7 +95,7 @@ pub const Check = struct {
             if (j >= settle) {
                 var buf: [64]u8 = undefined;
                 const name = shotName(&buf, run, j - settle);
-                gfx.requestScreenshot(name);
+                gx.requestScreenshot(name);
                 self.pending = .{ .run = run, .shot = j - settle };
             }
         }
@@ -270,7 +271,8 @@ fn placeCamera(world: *ecs.World, z: f32) void {
 
 /// Sets the cube and the pillar for a run, and the temporal pass.
 fn configure(world: *ecs.World, run: Run) void {
-    common.setPass(.{ .name = "taa", .on = run.taa });
+    const gx = gfx.Gfx.of(world).?;
+    common.setPass(.{ .gfx = gx, .name = "taa", .on = run.taa });
     const cube = world.get(render3d.Mesh3D, common.byName(world, "draw prop") orelse return) orelse return;
     const pillar = world.get(render3d.Mesh3D, common.byName(world, "shadow prop") orelse return) orelse return;
     inline for (.{ cube, pillar }) |mr| {

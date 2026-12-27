@@ -1,7 +1,6 @@
 const camera3d = @import("camera3d.zig");
 const det = @import("det.zig");
 const ecs = @import("ecs/ecs.zig");
-const gfx = @import("gfx.zig");
 const log = @import("log.zig");
 const nav3d = @import("nav3d/nav3d.zig");
 const physics3d = @import("physics3d/physics3d.zig");
@@ -88,10 +87,7 @@ fn run(o: struct { order: [5]Module, game_first: bool }) !u64 {
 }
 
 fn runInstalled(order: [5]Module, game_first: bool, times: usize) !u64 {
-    const was_headless = gfx.headless;
-    gfx.headless = true;
-    defer gfx.headless = was_headless;
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     defer render3d.assets.unloadAll();
     w.insertResource(ViewLog{});
@@ -139,10 +135,7 @@ test "camera3d: installing every module a second time changes nothing" {
 }
 
 test "camera3d: installDefaults in a 3D build gives a world that propagates transforms and follows a camera target" {
-    const was_headless = gfx.headless;
-    gfx.headless = true;
-    defer gfx.headless = was_headless;
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     defer render3d.assets.unloadAll();
     @import("enginex.zig").installDefaults(&w);

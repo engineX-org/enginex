@@ -1,7 +1,6 @@
 //! The Scene and Game views: the frame the render graph draws into an image of the panel's size,
 //! shown in an ImGui panel, with the editor camera, grid, outlines, picking and moving on top.
 const debug = @import("../debug.zig");
-const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
 const m = @import("../math.zig");
 const profile = @import("../profile.zig");
@@ -82,14 +81,14 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     }
 
     const k = ed.dpi();
-    gfx.requestView(1, .{
+    ed.gx.requestView(1, .{
         .w = @intFromFloat(@round(avail.x * k)),
         .h = @intFromFloat(@round(avail.y * k)),
         .zoom_px = v.cam.zoom * k,
         .center = v.cam.center,
     });
-    if (gfx.viewImage(1)) |img| {
-        const flip = gfx.viewFlipped();
+    if (ed.gx.viewImage(1)) |img| {
+        const flip = ed.gx.viewFlipped();
         c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
     } else c.igDummy(avail);
 
@@ -193,9 +192,9 @@ pub fn gameView(v: *Viewport, ed: *const Editor) void {
     v.game.size = avail;
     v.game.visible = true;
     const k = ed.dpi();
-    gfx.requestView(0, .{ .w = @intFromFloat(@round(avail.x * k)), .h = @intFromFloat(@round(avail.y * k)) });
-    if (gfx.viewImage(0)) |img| {
-        const flip = gfx.viewFlipped();
+    ed.gx.requestView(0, .{ .w = @intFromFloat(@round(avail.x * k)), .h = @intFromFloat(@round(avail.y * k)) });
+    if (ed.gx.viewImage(0)) |img| {
+        const flip = ed.gx.viewFlipped();
         c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
     } else c.igDummy(avail);
     v.game.hovered = c.igIsItemHovered(0);

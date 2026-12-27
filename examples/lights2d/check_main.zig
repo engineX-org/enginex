@@ -36,9 +36,9 @@ const Game = struct {
         }
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        const scenes = try Scenes.create(.{ .gpa = o.gpa, .draw = &o.ctx.run.draw });
+        const scenes = try Scenes.create(.{ .gpa = o.gpa, .link = &o.ctx.run.link });
         g.* = .{ .flags = o.flags, .opts = .{ .lights = o.flags.lights, .occluders = o.flags.occluders }, .frame = 0, .scenes = scenes, .check = .{ .scenes = scenes }, .gpa = o.gpa };
-        e.lights2d.bench_repeat = o.flags.repeat;
+        o.ctx.gfx.lights2d.bench_repeat = o.flags.repeat;
         return g;
     }
 
@@ -48,17 +48,18 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
         defer g.frame += 1;
         if (g.flags.check) {
-            if (g.check.drive(g.frame)) |code| {
+            if (g.check.drive(gx, g.frame)) |code| {
                 ctx.quit(code);
                 return;
             }
             g.scenes.animate(check.seriesFrame(g.frame));
-            g.scenes.record(g.frame);
+            g.scenes.record(gx, g.frame);
         } else {
-            if (g.frame == 0) g.scenes.setup(.bench, g.opts);
-            g.scenes.record(g.frame);
+            if (g.frame == 0) g.scenes.setup(gx, .bench, g.opts);
+            g.scenes.record(gx, g.frame);
         }
     }
 };

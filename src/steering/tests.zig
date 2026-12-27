@@ -24,7 +24,7 @@ pub const Report = struct {
 };
 
 fn newWorld(workers: u32) !ecs.World {
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = workers, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = workers, .link = null });
     steering.install(&w, .{ .seed = 7 });
     return w;
 }
@@ -389,9 +389,9 @@ test "steering: with the game flag every agent draws its radius, range and both 
     if (!debug.compiled) return error.SkipZigTest;
     var shapes: debug.Shapes = .{};
     defer shapes.deinit();
-    var list: ecs.RenderList = .{ .gpa = alloc, .debug = &shapes };
+    var list: ecs.RunLink = .{ .gpa = alloc, .debug = &shapes };
     defer list.deinit();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 2, .draw = &list });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 2, .link = &list });
     defer w.deinit();
     steering.install(&w, .{ .debug_draw = false });
     _ = spawn2d(&w, .{ .x = 0, .y = 0 }, .{ .x = 50, .y = 0 }, .{});

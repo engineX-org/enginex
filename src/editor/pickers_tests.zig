@@ -81,9 +81,11 @@ const Game = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     files: scene.LayeredSource,
+    gx: *gfx.Gfx,
+    link: ecs.RunLink,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &g.link });
         anim.install(&g.world, .{ .registry = &g.reg, .source = source.source() });
         sprite2d.install(&g.world);
         camera2d.install(&g.world, .{});
@@ -126,10 +128,12 @@ const Rig = struct {
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
         r.game.reg = registry();
+        r.game.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+        r.game.link = .{ .gpa = alloc, .gfx = r.game.gx };
         r.game.files = .{ .first = scene.Source.none, .second = source.source() };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(scene_text);
-        r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() } });
+        r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() }, .gfx = r.game.gx });
         r.ed.dpi_override = 1;
         r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path(), .console = &r.ed.console });
         r.ctx = c.igCreateContext(null).?;
@@ -151,6 +155,8 @@ const Rig = struct {
         r.ed.items.deinit(alloc);
         r.game.loaded.deinit();
         r.game.world.deinit();
+        r.game.link.deinit();
+        r.game.gx.destroy();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
         r.ed.destroy();
@@ -562,9 +568,10 @@ test "editor: the files of a TimelinePlayer, an AnimGraph and a SpriteAnimator2D
 const graph_path = "tools/enginex/templates/2d/src/render.zon";
 
 test "editor: the layers and the composite pass of a 2D component are the render graph's, a camera's layer mask has a checkbox per layer, and names the graph lacks are noted" {
-    try expect(gfx.graphHost() == null);
     const r = try Rig.open();
     defer r.close();
+    const gx = r.game.gx;
+    try expect(gx.graphHost() == null);
     const doc = &r.ed.doc;
 
     try expectEqual(@as(?bool, null), r.request(5, "Sprite2D", "layer").accepts("world"));
@@ -575,18 +582,17 @@ test "editor: the layers and the composite pass of a 2D component are the render
     }
     try doc.setField(5, "Sprite2D", "layer", "world");
 
-    try expect(gfx.initHeadless(.{ .name = "render.zon", .path = graph_path }));
-    defer gfx.deinitHeadless();
-    const plan = &gfx.graphHost().?.plan;
+    try expect(gx.setupHeadless(.{ .name = "render.zon", .path = graph_path }));
+    const plan = &gx.graphHost().?.plan;
 
     for ([_][]const u8{ "layer", "normal_layer" }) |field| {
         const req = r.request(5, "Sprite2D", field);
         var layers = try Names.of(&req);
         defer layers.deinit();
         try expectEqual(plan.layers.len, layers.list.items.len);
-        for (layers.list.items) |name| try expect(gfx.tryLayer(name, 0) != null);
+        for (layers.list.items) |name| try expect(gx.tryLayer(name, 0) != null);
         try expectEqual(@as(?bool, false), req.accepts("wrld"));
-        try expect(gfx.tryLayer("wrld", 0) == null);
+        try expect(gx.tryLayer("wrld", 0) == null);
     }
     r.select(5);
     try r.click("pick:Sprite2D.layer");
@@ -608,7 +614,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
     try expectEqual(@as(usize, 1), passes.list.items.len);
     for (plan.passes) |p| {
         var nb: [96]u8 = undefined;
-        const takes = if (gfx.setUniform(try std.mem.print(&nb, "{s}.modulate", .{p.name}), m.Color.white)) |_| true else |_| false;
+        const takes = if (gx.setUniform(try std.mem.print(&nb, "{s}.modulate", .{p.name}), m.Color.white)) |_| true else |_| false;
         try expectEqual(takes, passes.has(p.name));
     }
     try doc.setField(7, "CanvasModulate", "pass", "look");

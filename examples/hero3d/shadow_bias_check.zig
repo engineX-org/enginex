@@ -89,7 +89,7 @@ pub const Check = struct {
     vps: [phases.len]m3.Mat4 = @splat(m3.Mat4.identity),
     sun: ?render3d.render.Sun = null,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, gx: *gfx.Gfx, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const f = frames - self.t0;
@@ -100,7 +100,7 @@ pub const Check = struct {
             shot_frame => {
                 self.vps[i] = render3d.render.frame.vp;
                 if (i == 2) self.sun = render3d.render.frame.sun;
-                gfx.requestScreenshot(png_names[i]);
+                gx.requestScreenshot(png_names[i]);
             },
             else => {},
         }

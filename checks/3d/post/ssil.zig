@@ -161,9 +161,9 @@ pub const Check = struct {
     vps: [n_shots]m3.Mat4 = @splat(m3.Mat4.identity),
     can_taa: bool = true,
 
-    fn shot(self: *Check, comptime s: Shot) void {
+    fn shot(self: *Check, gx: *gfx.Gfx, comptime s: Shot) void {
         self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
-        gfx.requestScreenshot(path(s));
+        gx.requestScreenshot(path(s));
     }
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
@@ -172,13 +172,14 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
                 0 => setSsil(.{ .world = world, .on = false }),
-                8 => self.shot(.ref),
+                8 => self.shot(gx, .ref),
                 16 => return 0,
                 else => {},
             }
@@ -186,36 +187,36 @@ pub const Check = struct {
         }
         switch (k) {
             0 => setSsil(.{ .world = world, .on = false }),
-            T.a_off => self.shot(.a_off),
+            T.a_off => self.shot(gx, .a_off),
             T.on => setSsil(.{ .world = world, .on = true }),
-            T.d10 => self.shot(.a_d10),
-            T.d60 => self.shot(.a_d60),
-            T.d120 => self.shot(.a_d120),
-            T.still_on...T.still_on + frames_n - 1 => gfx.requestScreenshot(Check.stillPng(.{ .on = true, .i = k - T.still_on })),
+            T.d10 => self.shot(gx, .a_d10),
+            T.d60 => self.shot(gx, .a_d60),
+            T.d120 => self.shot(gx, .a_d120),
+            T.still_on...T.still_on + frames_n - 1 => gx.requestScreenshot(Check.stillPng(.{ .on = true, .i = k - T.still_on })),
             T.off2 => setSsil(.{ .world = world, .on = false }),
-            T.still_off...T.still_off + frames_n - 1 => gfx.requestScreenshot(Check.stillPng(.{ .on = false, .i = k - T.still_off })),
+            T.still_off...T.still_off + frames_n - 1 => gx.requestScreenshot(Check.stillPng(.{ .on = false, .i = k - T.still_off })),
             T.fade_env => setSsil(.{ .world = world, .on = true }),
-            T.fade_stage_off => setPass(.{ .name = "ssil", .on = false }),
-            T.fade_stage => setPass(.{ .name = "ssil", .on = true }),
+            T.fade_stage_off => setPass(.{ .gfx = gx, .name = "ssil", .on = false }),
+            T.fade_stage => setPass(.{ .gfx = gx, .name = "ssil", .on = true }),
             T.fade_reset => render3d.render.resetHistory(),
-            T.fade_ref => self.shot(.fade_ref),
+            T.fade_ref => self.shot(gx, .fade_ref),
             T.fade_half => setHalf(.{ .world = world, .on = true }),
             T.fade_half_end => setHalf(.{ .world = world, .on = false }),
             T.stage_off => {
                 setSsil(.{ .world = world, .on = true });
-                setPass(.{ .name = "ssil", .on = false });
+                setPass(.{ .gfx = gx, .name = "ssil", .on = false });
             },
-            T.stage_off_shot => self.shot(.stage_off),
+            T.stage_off_shot => self.shot(gx, .stage_off),
             // Nothing but the floor, under the sky.
             T.e_set => {
-                setPass(.{ .name = "ssil", .on = true });
+                setPass(.{ .gfx = gx, .name = "ssil", .on = true });
                 setSky(world, .{ 0.3, 2.5, 2.5 });
                 place(world, "wall red", Vec3.v(0, hidden_y, -4.2));
                 place(world, "metal", Vec3.v(2.5, hidden_y, -3.2));
             },
-            T.e_on => self.shot(.e_on),
+            T.e_on => self.shot(gx, .e_on),
             T.e_off_set => setSsil(.{ .world = world, .on = false }),
-            T.e_off => self.shot(.e_off),
+            T.e_off => self.shot(gx, .e_off),
             // Two white walls, one in the sun and one in the shade.
             T.c_set => {
                 setSky(world, null);
@@ -224,9 +225,9 @@ pub const Check = struct {
                 place(world, "wall lit", Vec3.v(2.6, 0, -1));
                 place(world, "wall dark", Vec3.v(-2.6, 0, -1));
             },
-            T.c_on => self.shot(.c_on),
+            T.c_on => self.shot(gx, .c_on),
             T.c_off_set => setSsil(.{ .world = world, .on = false }),
-            T.c_off => self.shot(.c_off),
+            T.c_off => self.shot(gx, .c_off),
             // A narrow red pillar, and a camera that starts to the left of it.
             T.j_set => {
                 setSsil(.{ .world = world, .on = true });
@@ -239,11 +240,11 @@ pub const Check = struct {
             T.j_start...T.j_move - 1 => place(world, "focus", Vec3.v(j_x0 + j_dx * @as(f32, @floatFromInt(k - T.j_start + 1)), 0.8, -3)),
             T.j_move => {
                 place(world, "focus", Vec3.v(j_x0 + j_dx * @as(f32, @floatFromInt(T.j_steps)), 0.8, -3));
-                self.shot(.j_move);
+                self.shot(gx, .j_move);
             },
-            T.j_static => self.shot(.j_static),
+            T.j_static => self.shot(gx, .j_static),
             T.j_off_set => setSsil(.{ .world = world, .on = false }),
-            T.j_off => self.shot(.j_off),
+            T.j_off => self.shot(gx, .j_off),
             // The red wall again, with the camera where it was: a reset of the history, then a camera cut.
             T.h_set => {
                 setSsil(.{ .world = world, .on = true });
@@ -252,62 +253,63 @@ pub const Check = struct {
                 place(world, "metal", Vec3.v(2.5, 0.02, -3.2));
                 place(world, "focus", Vec3.v(0, 0.8, -3));
             },
-            T.h_settled => self.shot(.h_settled),
+            T.h_settled => self.shot(gx, .h_settled),
             T.h_settled + 1 => {
                 render3d.render.resetHistory();
-                self.shot(.h_reset);
+                self.shot(gx, .h_reset);
             },
-            T.h_next + 1 => self.shot(.h_next),
-            T.h_recovered => self.shot(.h_recovered),
+            T.h_next + 1 => self.shot(gx, .h_next),
+            T.h_recovered => self.shot(gx, .h_recovered),
             T.cut_set => common.setFirstPerson(.{ .world = world, .on = true }),
-            T.cut_reset => self.shot(.cut_reset),
-            T.cut_settled => self.shot(.cut_settled),
+            T.cut_reset => self.shot(gx, .cut_reset),
+            T.cut_settled => self.shot(gx, .cut_settled),
             T.half_set => {
                 common.setFirstPerson(.{ .world = world, .on = false });
                 setHalf(.{ .world = world, .on = true });
             },
             else => {},
         }
-        if (k + 1 >= T.fade_env and k + 1 < T.fade_env + fade_n) gfx.requestScreenshot(Check.fadePng(.stage_switched_on, k + 1 - T.fade_env));
-        if (k + 1 >= T.fade_stage and k + 1 < T.fade_stage + fade_n) gfx.requestScreenshot(Check.fadePng(.pass_switched_on, k + 1 - T.fade_stage));
-        if (k + 1 >= T.fade_reset and k + 1 < T.fade_reset + fade_n) gfx.requestScreenshot(Check.fadePng(.history_reset, k + 1 - T.fade_reset));
-        if (k + 1 >= T.fade_half and k + 1 < T.fade_half + fade_n) gfx.requestScreenshot(Check.fadePng(.half_size, k + 1 - T.fade_half));
+        if (k + 1 >= T.fade_env and k + 1 < T.fade_env + fade_n) gx.requestScreenshot(Check.fadePng(.stage_switched_on, k + 1 - T.fade_env));
+        if (k + 1 >= T.fade_stage and k + 1 < T.fade_stage + fade_n) gx.requestScreenshot(Check.fadePng(.pass_switched_on, k + 1 - T.fade_stage));
+        if (k + 1 >= T.fade_reset and k + 1 < T.fade_reset + fade_n) gx.requestScreenshot(Check.fadePng(.history_reset, k + 1 - T.fade_reset));
+        if (k + 1 >= T.fade_half and k + 1 < T.fade_half + fade_n) gx.requestScreenshot(Check.fadePng(.half_size, k + 1 - T.fade_half));
         return self.stepModes(world, k);
     }
 
     /// Half size, then TAA, a render scale and FSR2 on the same view. Each is measured with the light on and off.
     fn stepModes(self: *Check, world: *ecs.World, k: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         switch (k) {
             T.half_on => {
-                self.shot(.half_on);
+                self.shot(gx, .half_on);
                 setHalf(.{ .world = world, .on = false });
             },
             T.taa_set => {
-                gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
-                gfx.setAntialiasing(.taa) catch |err| {
+                gx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
+                gx.setAntialiasing(.taa) catch |err| {
                     self.can_taa = false;
                     self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
                 };
             },
-            T.taa_on => self.shot(.taa_on),
+            T.taa_on => self.shot(gx, .taa_on),
             T.taa_off_set => setSsil(.{ .world = world, .on = false }),
-            T.taa_off => self.shot(.taa_off),
+            T.taa_off => self.shot(gx, .taa_off),
             T.rs_set => {
                 setSsil(.{ .world = world, .on = true });
-                gfx.addToGraph(.render_scale) catch |err| self.fail("addToGraph(.render_scale): {s}", .{@errorName(err)});
-                gfx.setUpscaler(.{ .render_scale = 0.6 }) catch |err| self.fail("setUpscaler(0.6): {s}", .{@errorName(err)});
+                gx.addToGraph(.render_scale) catch |err| self.fail("addToGraph(.render_scale): {s}", .{@errorName(err)});
+                gx.setUpscaler(.{ .render_scale = 0.6 }) catch |err| self.fail("setUpscaler(0.6): {s}", .{@errorName(err)});
             },
-            T.rs_on => self.shot(.rs_on),
+            T.rs_on => self.shot(gx, .rs_on),
             T.rs_off_set => setSsil(.{ .world = world, .on = false }),
-            T.rs_off => self.shot(.rs_off),
+            T.rs_off => self.shot(gx, .rs_off),
             T.fsr_set => {
                 setSsil(.{ .world = world, .on = true });
-                gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
-                gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
+                gx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
+                gx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
             },
-            T.fsr_on => self.shot(.fsr_on),
+            T.fsr_on => self.shot(gx, .fsr_on),
             T.fsr_off_set => setSsil(.{ .world = world, .on = false }),
-            T.fsr_off => self.shot(.fsr_off),
+            T.fsr_off => self.shot(gx, .fsr_off),
             T.end => return self.evaluate(),
             else => {},
         }
@@ -627,8 +629,9 @@ fn setRadius(world: *ecs.World, metres: f32) void {
 }
 
 fn setSsil(o: struct { world: *ecs.World, on: bool }) void {
+    const gx = gfx.Gfx.of(o.world).?;
     _ = o.world;
-    if (gfx.stageEnabled(.ssil) != o.on) gfx.setStage(.{ .s = .ssil, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+    if (gx.stageEnabled(.ssil) != o.on) gx.setStage(.{ .s = .ssil, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.
@@ -647,8 +650,9 @@ fn setSky(world: *ecs.World, colour: ?[3]f32) void {
     }
 }
 
-fn setPass(o: struct { name: []const u8, on: bool }) void {
-    _ = gfx.setPassEnabled(.{ .name = o.name, .on = o.on });
+fn setPass(o: struct { gfx: *gfx.Gfx, name: []const u8, on: bool }) void {
+    const gx = o.gfx;
+    _ = gx.setPassEnabled(.{ .name = o.name, .on = o.on });
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

@@ -70,11 +70,11 @@ mover_light: ecs.Entity,
 mover_wall: ecs.Entity,
 bench: Opts,
 
-pub fn create(o: struct { gpa: std.mem.Allocator, draw: *ecs.RenderList }) !*Scenes {
+pub fn create(o: struct { gpa: std.mem.Allocator, link: *ecs.RunLink }) !*Scenes {
     const sc = try o.gpa.create(Scenes);
     errdefer o.gpa.destroy(sc);
     sc.gpa = o.gpa;
-    sc.world = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = 0, .draw = o.draw });
+    sc.world = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = 0, .link = o.link });
     sc.n_ents = 0;
     sc.current = .falloff;
     sc.bench = .{};
@@ -128,16 +128,16 @@ fn spawnDirectional(sc: *Scenes, rot: f32, l: l2d.DirectionalLight2D) ecs.Entity
     return ent;
 }
 
-pub fn setAmbient(a: f32) void {
-    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
+pub fn setAmbient(gx: *gfx.Gfx, a: f32) void {
+    gx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
 }
 
 /// Empties the world and builds `s`. Call it between frames.
-pub fn setup(sc: *Scenes, s: Scene, opts: Opts) void {
+pub fn setup(sc: *Scenes, gx: *gfx.Gfx, s: Scene, opts: Opts) void {
     for (sc.ents[0..sc.n_ents]) |ent| sc.world.destroy(ent);
     sc.n_ents = 0;
     sc.current = s;
-    setAmbient(ambient);
+    setAmbient(gx, ambient);
     switch (s) {
         .falloff => _ = sc.spawnLight(falloff_light, .{ .range = falloff_range, .intensity = falloff_energy }),
         .shadow => {
@@ -184,10 +184,10 @@ fn rng(state: *u32) f32 {
     return @as(f32, @floatFromInt(state.* >> 8)) / 16777216.0;
 }
 
-pub fn record(sc: *const Scenes, frame: u32) void {
-    gfx.setView(v2(0, 0), 1);
-    const w = gfx.layer("world");
-    const n = gfx.layer("normals");
+pub fn record(sc: *const Scenes, gx: *gfx.Gfx, frame: u32) void {
+    gx.setView(v2(0, 0), 1);
+    const w = gx.layer("world");
+    const n = gx.layer("normals");
     w.lit = true;
     w.light_layers = 0;
     w.rect(Rect.r(-700, -400, 1400, 800), Color.rgb(floor_gray, floor_gray, floor_gray));
@@ -206,10 +206,10 @@ pub fn record(sc: *const Scenes, frame: u32) void {
         .falloff, .shadow, .soft_small, .soft_big, .dir_small, .dir_big, .series, .bench => {},
     }
     w.lit = false;
-    if (sc.current == .bench) sc.recordBench(frame);
+    if (sc.current == .bench) sc.recordBench(gx, frame);
 }
 
-fn recordBench(sc: *const Scenes, frame: u32) void {
+fn recordBench(sc: *const Scenes, gx: *gfx.Gfx, frame: u32) void {
     const t: f32 = @floatFromInt(frame);
     var st: u32 = 12345;
     var i: u32 = 0;
@@ -217,7 +217,7 @@ fn recordBench(sc: *const Scenes, frame: u32) void {
         const x = rng(&st) * 1200 - 600;
         const y = rng(&st) * 660 - 330;
         const pts = [_]Vec2{ v2(x, y), v2(x + 28, y), v2(x + 28, y + 28), v2(x, y + 28) };
-        l2d.addOccluder(.{ .points = &pts, .shadow_layers = 1 });
+        gx.addOccluder(.{ .points = &pts, .shadow_layers = 1 });
     }
     st = 777;
     i = 0;
@@ -225,7 +225,7 @@ fn recordBench(sc: *const Scenes, frame: u32) void {
         const x = rng(&st) * 1000 - 500;
         const y = rng(&st) * 560 - 280;
         const ph = rng(&st) * 6.28;
-        gfx.lights.append(e.fileio.alloc, .{
+        gx.lights.append(e.fileio.alloc, .{
             .pos = v2(x + 40 * @cos(t * 0.03 + ph), y + 40 * @sin(t * 0.03 + ph)),
             .color = .white,
             .intensity = 0.8,

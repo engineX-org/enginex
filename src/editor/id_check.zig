@@ -9,6 +9,7 @@
 //! Each component is drawn from its default value, again for every variant of every union and with
 //! every optional both set and null, so the payload widgets of a union are drawn too.
 const ecs = @import("../ecs/ecs.zig");
+const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
@@ -70,7 +71,7 @@ fn neverExists(path: []const u8) bool {
 pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     var stub: Stub = undefined;
     stub.source = .{ .files = &.{} };
-    stub.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = null });
+    stub.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
     defer stub.world.deinit();
     stub.files = .{ .first = scene.Source.none, .second = stub.source.source() };
     stub.prefabs = scene.Prefabs.init(gpa, reg, stub.files.source());
@@ -80,7 +81,9 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/probe.scene", empty, .{});
     defer stub.loaded.deinit();
 
-    const ed = try Editor.create(.{ .gpa = gpa, .config = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists } });
+    const gx = try gfx.Gfx.create(.{ .gpa = gpa, .headless = true });
+    defer gx.destroy();
+    const ed = try Editor.create(.{ .gpa = gpa, .config = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists }, .gfx = gx });
     defer ed.destroy();
     ed.doc = doc_mod.Doc.init(gpa, ed.opts.boundHost(), .{ .scene_path = ed.opts.scene_path, .source_dir = ".zig-cache/id_check", .console = &ed.console });
     defer ed.doc.deinit();

@@ -52,7 +52,7 @@ pub const Config = struct {
     /// `AMD_DEBUG=nooptvariant` unless `AMD_DEBUG` is set: radeonsi on GL otherwise swaps in an optimized
     /// shader when a background compile finishes, and that shader rounds some pixels a step apart.
     lockstep: bool = false,
-    /// Draw every frame offscreen at this many pixels instead of into the window (`gfx.setFixedSize`),
+    /// Draw every frame offscreen at this many pixels instead of into the window (`Gfx.setFixedSize`),
     /// so screenshots do not depend on the display. For screenshot runs; the window shows that image scaled to fit.
     shot_size: ?m.Size = null,
     /// false asks the platform not to wait for vblank. Only honoured on Metal (displaySyncEnabled);
@@ -81,9 +81,10 @@ pub const Run = struct {
     quit_requested: bool = false,
     exit_code: u8 = 0,
     frame_count: u64 = 0,
-    draw: ecs.RenderList,
-    /// The debug shapes of this run: `debug.enabled`, `debug.line_width`. `draw.debug` points here.
+    /// What the worlds of this run name in `World.init` to be drawn by it.
+    link: ecs.RunLink,
     debug: debug.Shapes = .{},
+    gfx: *gfx.Gfx,
     /// What the profiler measured in this run: the recent frames, the totals and the F3 overlay.
     profiler: *profiler.Stats,
 
@@ -91,14 +92,19 @@ pub const Run = struct {
     pub fn requestQuit(run: *Run, code: u8) void {
         run.exit_code = code;
         run.quit_requested = true;
-        if (!gfx.headless and !gfx.offscreen) sapp.requestQuit();
+        if (!run.gfx.headless and !run.gfx.offscreen) sapp.requestQuit();
+    }
+
+    /// Hides the pointer and reports raw movement (mouse look). Does nothing in headless and offscreen runs.
+    pub fn lockMouse(run: *Run, on: bool) void {
+        if (!run.gfx.headless and !run.gfx.offscreen) sapp.lockMouse(on);
+    }
+
+    pub fn setFullscreen(run: *Run, on: bool) void {
+        if (run.gfx.headless or run.gfx.offscreen or on == sapp.isFullscreen()) return;
+        sapp.toggleFullscreen();
     }
 };
-
-pub fn setFullscreen(on: bool) void {
-    if (gfx.headless or gfx.offscreen or on == sapp.isFullscreen()) return;
-    sapp.toggleFullscreen();
-}
 
 test "a game cannot start the frame loop itself" {
     comptime {
@@ -141,4 +147,25 @@ test "a game whose flag picks the scene loads the one it asks for" {
         defer h.deinit();
         try std.testing.expectEqual(c.entities, h.ctx.world.entityCount());
     }
+}
+
+test "a render graph names an effect the game gave in its options" {
+    const std = @import("std");
+    const Bare = struct {};
+    const graph =
+        \\.{
+        \\    .layers = .{.{ .name = "world" }},
+        \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }, .{ .name = "graded" } },
+        \\    .passes = .{
+        \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "grade", .kind = .{ .fullscreen = .{ .effect = "mine", .inputs = .{.{ .slot = "src", .target = "scene" }}, .target = "graded" } } },
+        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "graded" }} } } },
+        \\    },
+        \\}
+    ;
+    const mine: gfx.EffectDesc = .{ .name = "mine", .kind = .fullscreen, .textures = &.{.{ .name = "src", .view = 0 }}, .blocks = &.{} };
+    var h = try Harness(Bare).init(std.testing.allocator, .{ .name = "effects-test", .assets = false, .audio = false, .effects = &.{mine} });
+    defer h.deinit();
+    try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "effects.zon", .embedded = graph }));
+    try std.testing.expect(h.ctx.gfx.passEnabled("grade").?);
 }

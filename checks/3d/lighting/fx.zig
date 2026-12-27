@@ -25,21 +25,22 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
             0 => {
-                setAo(.{ .on = false });
+                setAo(.{ .gfx = gx, .on = false });
                 setFog(.{ .world = world, .on = false });
             },
-            8 => gfx.requestScreenshot(base_png),
-            12 => setAo(.{ .on = true }),
-            20 => gfx.requestScreenshot(ao_png),
+            8 => gx.requestScreenshot(base_png),
+            12 => setAo(.{ .gfx = gx, .on = true }),
+            20 => gx.requestScreenshot(ao_png),
             24 => {
-                setAo(.{ .on = false });
+                setAo(.{ .gfx = gx, .on = false });
                 setFog(.{ .world = world, .on = true });
             },
-            32 => gfx.requestScreenshot(fog_png),
+            32 => gx.requestScreenshot(fog_png),
             40 => return self.evaluate(),
             else => {},
         }
@@ -95,8 +96,9 @@ pub const Check = struct {
 };
 
 /// The same switches the Render Graph panel has: the occlusion passes on or off.
-fn setAo(o: struct { on: bool }) void {
-    const h = gfx.graphHost() orelse return;
+fn setAo(o: struct { gfx: *gfx.Gfx, on: bool }) void {
+    const gx = o.gfx;
+    const h = gx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }

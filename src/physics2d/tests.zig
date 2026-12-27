@@ -75,7 +75,7 @@ fn matrix(o: struct { player_enemy: bool }) L.Matrix {
 }
 
 fn newWorld(threads: u32, mx: L.Matrix) !World {
-    var w = try World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
+    var w = try World.init(.{ .gpa = alloc, .threads = threads, .link = null });
     physics2d.install(&w, .{ .layers = mx });
     return w;
 }

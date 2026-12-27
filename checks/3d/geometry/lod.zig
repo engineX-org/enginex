@@ -96,6 +96,7 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 30 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
@@ -124,7 +125,7 @@ pub const Check = struct {
             if (j >= settle) {
                 if (runs[run].kind == .ref or runs[run].kind == .hidden or runs[run].kind == .on) {
                     var buf: [64]u8 = undefined;
-                    gfx.requestScreenshot(shotName(&buf, run, j - settle));
+                    gx.requestScreenshot(shotName(&buf, run, j - settle));
                 }
                 self.pending = .{ .run = run, .shot = j - settle };
             }
@@ -148,7 +149,8 @@ pub const Check = struct {
     }
 
     fn configure(self: *Check, world: *ecs.World, run: Run) void {
-        common.setPass(.{ .name = "taa", .on = run.taa });
+        const gx = gfx.Gfx.of(world).?;
+        common.setPass(.{ .gfx = gx, .name = "taa", .on = run.taa });
         const mr = prop(world) orelse return;
         lod.settings = self.base;
         lod.settings.enabled = run.kind == .on or run.kind == .wobble or run.kind == .hook;

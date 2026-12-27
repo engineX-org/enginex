@@ -23,7 +23,7 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .draw = &o.ctx.run.draw }), .check = .{ .scenes = &g.scenes }, .gpa = o.gpa };
+        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{ .scenes = &g.scenes }, .gpa = o.gpa };
         if (!o.flags.check) {
             log.err("skel2d-check: needs --check\n", .{});
             std.process.exit(2);
@@ -37,13 +37,15 @@ const Game = struct {
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        const gx = ctx.gfx;
         g.scenes.tick(dt);
         defer g.frame += 1;
-        if (g.check.drive(g.frame)) |code| ctx.quit(code);
+        if (g.check.drive(gx, g.frame)) |code| ctx.quit(code);
     }
 
-    pub fn render(g: *Game, _: *e.app.Ctx, alpha: f32) void {
-        g.scenes.record(alpha);
+    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        const gx = ctx.gfx;
+        g.scenes.record(gx, alpha);
     }
 };
 

@@ -8,7 +8,6 @@ const clip_mod = @import("../anim/clip.zig");
 const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
-const gfx = @import("../gfx.zig");
 const glue = @import("retarget.zig");
 const hum = @import("../anim/humanoid.zig");
 const ik = @import("ik.zig");
@@ -36,13 +35,11 @@ const Layer = enum { world };
 const L = p3.Layers(Layer);
 
 const Env = struct {
-    was_headless: bool,
     root: [256]u8 = undefined,
     root_len: usize = 0,
 
     fn begin() Env {
-        var e: Env = .{ .was_headless = gfx.headless };
-        gfx.headless = true;
+        var e: Env = .{};
         const r = fileio.assetRoot();
         @memcpy(e.root[0..r.len], r);
         e.root_len = r.len;
@@ -54,12 +51,11 @@ const Env = struct {
     fn end(e: *Env) void {
         assets.unloadAll();
         fileio.setAssetRoot(e.root[0..e.root_len]);
-        gfx.headless = e.was_headless;
     }
 };
 
 fn newWorld(w: *ecs.World, workers: u32) !void {
-    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = workers, .draw = null });
+    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = workers, .link = null });
     tr.install3D(w);
     camera3d.install(w);
     render.install(w);

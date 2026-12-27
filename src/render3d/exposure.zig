@@ -91,19 +91,19 @@ var measure_ok: bool = true;
 var warned: bool = false;
 
 /// Makes the pipelines and the sampler; call when the graph is activated.
-pub fn prepare() void {
+pub fn prepare(gx: *gfx.Gfx) void {
     if (smp_fetch.id == 0) {
         smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     }
     if (pipe_reduce.id != 0) return;
     measure_ok = sg.queryPixelformat(.RGBA32F).render;
-    pipe_reduce = fullscreen("exp_reduce", shd.expReduceShaderDesc, .RGBA32F);
-    pipe_adapt = fullscreen("exp_adapt", shd.expAdaptShaderDesc, .RGBA32F);
-    pipe_apply = fullscreen("exp_apply", shd.expApplyShaderDesc, .RGBA16F);
+    pipe_reduce = fullscreen(gx, "exp_reduce", shd.expReduceShaderDesc, .RGBA32F);
+    pipe_adapt = fullscreen(gx, "exp_adapt", shd.expAdaptShaderDesc, .RGBA32F);
+    pipe_apply = fullscreen(gx, "exp_apply", shd.expApplyShaderDesc, .RGBA16F);
 }
 
-fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc, format: sg.PixelFormat) sg.Pipeline {
-    var d: sg.PipelineDesc = .{ .shader = gfx.programShader(name, f), .color_count = 1 };
+fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc, format: sg.PixelFormat) sg.Pipeline {
+    var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = format;
     d.depth.pixel_format = .NONE;
     return sg.makePipeline(d);
@@ -145,10 +145,10 @@ fn drawPass(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings, w: i32, h: i32) 
     var at = sg.Attachments{};
     at.colors[0] = att;
     sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, w, h, gfx.originTopLeft());
+    sg.applyViewport(0, 0, w, h, sg.queryFeatures().origin_top_left);
     sg.applyPipeline(pipe);
     sg.applyBindings(bind);
-    const v = shd.VsParams{ .flip = if (gfx.originTopLeft()) 0 else 1 };
+    const v = shd.VsParams{ .flip = if (sg.queryFeatures().origin_top_left) 0 else 1 };
     sg.applyUniforms(shd.UB_vs_params, sg.asRange(&v));
 }
 

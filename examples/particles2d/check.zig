@@ -107,10 +107,10 @@ pub const Check = struct {
     }
 
     /// Asks for a shot of this frame when the first emitter has taken `steps` steps, and keeps what the picture must show.
-    fn takeShot(self: *Check, o: struct { s: *Shot, ent: e.ecs.Entity, steps: u32, path: []const u8, pos: Vec2 }) void {
+    fn takeShot(self: *Check, o: struct { gfx: *gfx.Gfx, s: *Shot, ent: e.ecs.Entity, steps: u32, path: []const u8, pos: Vec2 }) void {
         const info = p2d.info(o.ent) orelse return;
         if (info.steps != o.steps or o.s.taken) return;
-        gfx.requestScreenshot(o.path);
+        o.gfx.requestScreenshot(o.path);
         o.s.taken = true;
         o.s.eye = self.eye;
         o.s.steps = o.steps;
@@ -122,14 +122,14 @@ pub const Check = struct {
     }
 
     /// Call once per rendered frame before it is recorded. Returns the exit code when the check is over.
-    pub fn drive(self: *Check, frame: u32) ?u8 {
+    pub fn drive(self: *Check, gx: *gfx.Gfx, frame: u32) ?u8 {
         _ = frame;
         self.last_drawn = p2d.drawn;
-        self.last_culled = gfx.cull_stats.culled;
+        self.last_culled = gx.cull_stats.culled;
         if (!self.started) {
             self.started = true;
             for (&self.serie, [_][]const u8{ "start", "steady", "move", "stop" }) |*s, n| s.* = .{ .name = n };
-            self.scenes.setup(.burst);
+            self.scenes.setup(gx, .burst);
         }
         self.pk += 1;
         if (self.pk > 900) {
@@ -139,39 +139,39 @@ pub const Check = struct {
         switch (self.phase) {
             .burst => {
                 const ent = self.scenes.emitters()[0];
-                self.takeShot(.{ .s = &self.burst, .ent = ent, .steps = Scenes.burst_steps, .path = if (self.repeat) burst_repeat_png else burst_png, .pos = Scenes.burst_pos });
+                self.takeShot(.{ .gfx = gx, .s = &self.burst, .ent = ent, .steps = Scenes.burst_steps, .path = if (self.repeat) burst_repeat_png else burst_png, .pos = Scenes.burst_pos });
                 if (self.burst.taken and self.pk > Scenes.burst_steps + 4) {
                     if (self.repeat) return self.evaluateRepeat();
-                    self.scenes.setup(.burst);
+                    self.scenes.setup(gx, .burst);
                     self.go(.burst_gone);
                 }
             },
             .burst_gone => {
                 const ent = self.scenes.emitters()[0];
-                self.takeShot(.{ .s = &self.gone, .ent = ent, .steps = Scenes.burst_gone_steps, .path = burst_gone_png, .pos = Scenes.burst_pos });
+                self.takeShot(.{ .gfx = gx, .s = &self.gone, .ent = ent, .steps = Scenes.burst_gone_steps, .path = burst_gone_png, .pos = Scenes.burst_pos });
                 if (self.gone.taken and self.pk > Scenes.burst_gone_steps + 4) {
-                    self.scenes.setup(.sheet);
+                    self.scenes.setup(gx, .sheet);
                     self.go(.sheet);
                 }
             },
             .sheet => {
                 const ent = self.scenes.emitters()[0];
-                for (&self.sheet, Scenes.sheet_steps, sheet_pngs) |*s, steps, path| self.takeShot(.{ .s = s, .ent = ent, .steps = steps, .path = path, .pos = v2(0, 0) });
+                for (&self.sheet, Scenes.sheet_steps, sheet_pngs) |*s, steps, path| self.takeShot(.{ .gfx = gx, .s = s, .ent = ent, .steps = steps, .path = path, .pos = v2(0, 0) });
                 if (self.sheet[3].taken and self.pk > Scenes.sheet_steps[3] + 4) {
-                    self.scenes.setup(.blend);
+                    self.scenes.setup(gx, .blend);
                     self.go(.blend);
                 }
             },
             .blend => {
-                if (self.pk == 10) gfx.requestScreenshot(blend_png);
+                if (self.pk == 10) gx.requestScreenshot(blend_png);
                 if (self.pk == 16) {
-                    self.scenes.setup(.cull);
+                    self.scenes.setup(gx, .cull);
                     self.go(.cull_near);
                 }
             },
             .cull_near => {
                 const ent = self.scenes.emitters()[0];
-                self.takeShot(.{ .s = &self.cull_near, .ent = ent, .steps = Scenes.burst_steps, .path = cull_near_png, .pos = Scenes.burst_pos });
+                self.takeShot(.{ .gfx = gx, .s = &self.cull_near, .ent = ent, .steps = Scenes.burst_steps, .path = cull_near_png, .pos = Scenes.burst_pos });
                 if (self.cull_near.taken and self.cull_near.drawn == 0) {
                     self.cull_near.drawn = self.last_drawn;
                     self.cull_near.culled = self.last_culled;
@@ -183,47 +183,47 @@ pub const Check = struct {
             },
             .cull_far => {
                 const ent = self.scenes.emitters()[1];
-                self.takeShot(.{ .s = &self.cull_far, .ent = ent, .steps = cull_far_steps, .path = cull_far_png, .pos = Scenes.cull_far });
+                self.takeShot(.{ .gfx = gx, .s = &self.cull_far, .ent = ent, .steps = cull_far_steps, .path = cull_far_png, .pos = Scenes.cull_far });
                 if (self.cull_far.taken and self.cull_far.drawn == 0) {
                     self.cull_far.drawn = self.last_drawn;
                     self.cull_far.culled = self.last_culled;
                 }
                 if (self.cull_far.taken and self.pk > 40) {
                     self.eye = .{};
-                    self.scenes.setup(.lit);
+                    self.scenes.setup(gx, .lit);
                     self.go(.lit);
                 }
             },
             .lit => {
-                if (self.pk == 10) gfx.requestScreenshot(lit_png);
+                if (self.pk == 10) gx.requestScreenshot(lit_png);
                 if (self.pk == 16) {
-                    self.scenes.setup(.fountain);
+                    self.scenes.setup(gx, .fountain);
                     self.go(.series_start);
                 }
             },
             .series_start => {
                 const s = &self.serie[0];
                 if (self.pk == 1) self.scenes.comp(self.scenes.emitters()[0]).emitting = true;
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) self.go(.series_steady_wait);
             },
             .series_steady_wait => if (self.pk == 160) self.go(.series_steady),
             .series_steady => {
                 const s = &self.serie[1];
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) self.go(.series_move);
             },
             .series_move => {
                 const s = &self.serie[2];
                 const x = 3.0 * @as(f32, @floatFromInt(@min(self.pk, series_frames + 4)));
                 self.scenes.moveTo(self.scenes.emitters()[0], v2(Scenes.fountain_pos.x + x, Scenes.fountain_pos.y));
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) self.go(.series_stop);
             },
             .series_stop => {
                 const s = &self.serie[3];
                 if (self.pk == 1) self.scenes.comp(self.scenes.emitters()[0]).emitting = false;
-                self.sample(s);
+                self.sample(gx, s);
                 if (done(s)) self.go(.evaluate);
             },
             .evaluate => return self.evaluate(),
@@ -232,12 +232,12 @@ pub const Check = struct {
     }
 
     /// One call per frame: asks for the shot of this frame and reads the one of two frames ago, comparing it with the one before.
-    fn sample(self: *Check, s: *Series) void {
+    fn sample(self: *Check, gx: *gfx.Gfx, s: *Series) void {
         const call = s.calls;
         s.calls += 1;
         const info = p2d.info(self.scenes.emitters()[0]);
         if (call < series_frames) {
-            gfx.requestScreenshot(series_names[call % 3]);
+            gx.requestScreenshot(series_names[call % 3]);
             self.ser_bounds[call % 3] = if (info) |i| i.bounds else .{};
         }
         if (call >= 2 and call - 2 < series_frames) {

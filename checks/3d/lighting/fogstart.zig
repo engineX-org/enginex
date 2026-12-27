@@ -48,12 +48,13 @@ pub const Check = struct {
     failed: bool = false,
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const n = frames - self.t0;
         const phase = n / 12;
         if (n % 12 == 0) self.setup(world, phase);
-        if (n % 12 == 10 and phase < 10) gfx.requestScreenshot(path(@fromBackingInt(@intCast(phase))));
+        if (n % 12 == 10 and phase < 10) gx.requestScreenshot(path(@fromBackingInt(@intCast(phase))));
         if (n == 12 * 10 + 4) return self.evaluate();
         return null;
     }

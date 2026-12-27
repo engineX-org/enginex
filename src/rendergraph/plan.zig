@@ -300,9 +300,6 @@ pub const Options = struct {
     merge: bool = true,
 };
 
-/// The largest sample count the graphics device multisamples, set by `gfx` once the device exists.
-pub var max_samples: u8 = 8;
-
 /// The render scale a graph's enabled `fsr2` passes ask for with `quality`, or null when none does.
 pub fn fsr2Scale(graph: *const schema.Graph, reg: []const fx.EffectDesc) ?f32 {
     for (graph.passes) |p| {

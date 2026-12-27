@@ -33,22 +33,22 @@ pub const Check = struct {
     failed: bool = false,
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
-        _ = world;
+        const gx = gfx.Gfx.of(world).?;
         // The orbit camera eases towards its place for a few seconds.
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         switch (k) {
             0 => {
-                setPass(.{ .name = "taa", .on = true });
-                setParam("materials/tonemap.material", "exposure", exposure);
-                setParam("materials/tonemap.material", "saturation", 1);
-                setParam("materials/tonemap.material", "vignette", 0);
-                setParam("materials/taa.material", "sharpen", 0);
+                setPass(.{ .gfx = gx, .name = "taa", .on = true });
+                setParam(gx, "materials/tonemap.material", "exposure", exposure);
+                setParam(gx, "materials/tonemap.material", "saturation", 1);
+                setParam(gx, "materials/tonemap.material", "vignette", 0);
+                setParam(gx, "materials/taa.material", "sharpen", 0);
             },
-            50 => gfx.requestScreenshot(flat_png),
-            52 => setParam("materials/taa.material", "sharpen", sharpen),
-            102 => gfx.requestScreenshot(sharp_png),
+            50 => gx.requestScreenshot(flat_png),
+            52 => setParam(gx, "materials/taa.material", "sharpen", sharpen),
+            102 => gx.requestScreenshot(sharp_png),
             106 => return self.evaluate(),
             else => {},
         }
@@ -145,14 +145,15 @@ fn hdrOf(level: u8) f32 {
     return x / exposure;
 }
 
-fn setPass(o: struct { name: []const u8, on: bool }) void {
-    const h = gfx.graphHost() orelse return;
+fn setPass(o: struct { gfx: *gfx.Gfx, name: []const u8, on: bool }) void {
+    const gx = o.gfx;
+    const h = gx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, o.name)) _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }
 }
 
-fn setParam(material: []const u8, field: []const u8, v: f32) void {
-    const h = gfx.graphHost() orelse return;
+fn setParam(gx: *gfx.Gfx, material: []const u8, field: []const u8, v: f32) void {
+    const h = gx.graphHost() orelse return;
     _ = e.rendergraph.host.setMaterialParam(h, material, field, &.{v});
 }

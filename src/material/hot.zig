@@ -13,7 +13,7 @@
 //! of the machine it runs on and passes the path in `build_options.shdc_path`). `ENGINEX_SHDC`
 //! overrides it. Output goes to `shader_cache` in the user data folder. Only the
 //! language of the running backend is compiled: glsl410 (GL), glsl300es (GLES), hlsl5 (D3D11),
-//! metal_macos (Metal), spirv_vk (Vulkan; the compiled SPIR-V goes to sokol as bytecode). The result becomes shaders and pipelines in `gfx.replacePrograms`; on any
+//! metal_macos (Metal), spirv_vk (Vulkan; the compiled SPIR-V goes to sokol as bytecode). The result becomes shaders and pipelines in `Gfx.replacePrograms`; on any
 //! error nothing changes and the message (shdc's own, `file:line:col: error: ...`) is queued for
 //! the editor's Console and toast.
 //!
@@ -239,15 +239,15 @@ fn start() void {
     scan();
 }
 
-pub fn reloadEngineFile(name: []const u8) bool {
+pub fn reloadEngineFile(gx: *gfx.Gfx, name: []const u8) bool {
     if (!started) start();
     var pb: [1024]u8 = undefined;
-    return reload(std.mem.print(&pb, "{s}/{s}", .{ build_options.shader_dir, name }) catch return false);
+    return reload(gx, std.mem.print(&pb, "{s}/{s}", .{ build_options.shader_dir, name }) catch return false);
 }
 
-/// Call once per frame from `gfx.beginFrame` with a millisecond clock. Compiles a watched file
+/// Call once per frame from `Gfx.beginFrame` with a millisecond clock. Compiles a watched file
 /// that changed and hands the result to the renderer.
-pub fn poll(now_ms: u64) void {
+pub fn poll(gx: *gfx.Gfx, now_ms: u64) void {
     if (!started) {
         start();
         last_scan_ms = now_ms;
@@ -266,12 +266,12 @@ pub fn poll(now_ms: u64) void {
         const hash = std.hash.Wyhash.hash(0, data);
         if (hash == f.hash) continue;
         f.hash = hash;
-        _ = reload(f.path);
+        _ = reload(gx, f.path);
     }
 }
 
 /// Compiles `path` and swaps the programs in. Used by the watcher and by tests.
-pub fn reload(path: []const u8) bool {
+pub fn reload(gx: *gfx.Gfx, path: []const u8) bool {
     var d: shdc.Diag = .{};
     var progs = compileFile(alloc, sg.queryBackend(), path, out_dir_buf[0..out_dir_len], &d) catch {
         emit(.{ .ok = false, .text = std.mem.trim(u8, d.message(), "\n") });
@@ -284,7 +284,7 @@ pub fn reload(path: []const u8) bool {
     var d2: shdc.Diag = .{};
     var ptrs: [reflect.max_programs]*shdc.Dyn = undefined;
     for (progs.items, 0..) |*p, i| ptrs[i] = p;
-    if (gfx.replacePrograms(ptrs[0..progs.items.len], &d2)) {
+    if (gx.replacePrograms(ptrs[0..progs.items.len], &d2)) {
         // The renderer keeps the programs it took; the rest is freed here.
         progs.clearRetainingCapacity();
         var buf: [256]u8 = undefined;

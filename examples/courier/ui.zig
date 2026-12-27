@@ -70,10 +70,11 @@ fn plate(cv: *gfx.Canvas, r: Rect, a: f32) void {
 }
 
 pub fn draw(g: *Game) void {
+    const gx = g.session.ctx.gfx;
     const u = &g.ui;
-    const cv = gfx.layer("hud");
-    const view_w = gfx.view_w;
-    const view_h = gfx.view_h;
+    const cv = gx.layer("hud");
+    const view_w = gx.view_w;
+    const view_h = gx.view_h;
 
     // HP: ember vessel that fills from the bottom, then the masks. A scene without a hero has no HUD.
     if (g.screen().hud_a > 0.001 and g.hasHero()) {
@@ -161,9 +162,10 @@ pub fn draw(g: *Game) void {
 }
 
 fn drawDialog(g: *Game, cv: *gfx.Canvas, line: game_mod.Line) void {
+    const gx = g.session.ctx.gfx;
     const u = &g.ui;
-    const view_w = gfx.view_w;
-    const view_h = gfx.view_h;
+    const view_w = gx.view_w;
+    const view_h = gx.view_h;
     const name_st = u.style(26, Color.hex("f0a060"), &u.font_title);
     const hint_st = u.style(16, Color.hex("8c8f99"), &u.font_italic);
     const plain = text.Style{ .font = &u.font_text, .size = 27, .color = Color.hex("ebe4d4") };
@@ -242,7 +244,7 @@ pub const Menu = struct {
                 },
             },
         });
-        mn.loadSettings();
+        mn.loadSettings(g);
         return mn;
     }
 
@@ -335,7 +337,7 @@ pub const Menu = struct {
             else => return,
         }
         mn.applySettings(g);
-        mn.saveSettings();
+        mn.saveSettings(g);
     }
 
     fn activate(mn: *Menu, g: *Game, id: ItemId) void {
@@ -366,12 +368,12 @@ pub const Menu = struct {
         g.session.ctx.audio.setBusDb(.music, -5.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.music)) / 10.0, 0.0001)));
         g.session.ctx.audio.setBusDb(.sfx, -3.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.sfx)) / 10.0, 0.0001)));
         g.session.ctx.audio.setBusDb(.ambience, -9.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.sfx)) / 10.0, 0.0001)));
-        e.app.setFullscreen(s.fullscreen);
+        g.session.ctx.run.setFullscreen(s.fullscreen);
         e.camera2d.setShakeScale(&g.world, if (s.shake) 1.0 else 0.0);
     }
 
-    fn loadSettings(mn: *Menu) void {
-        if (gfx.headless) return;
+    fn loadSettings(mn: *Menu, g: *Game) void {
+        if (g.session.ctx.gfx.headless) return;
         var buf: [600]u8 = undefined;
         const data = e.fileio.readFile(e.fileio.userPath(&buf, "settings.cfg")) orelse return;
         defer alloc.free(data);
@@ -387,8 +389,8 @@ pub const Menu = struct {
         }
     }
 
-    fn saveSettings(mn: *Menu) void {
-        if (gfx.headless) return;
+    fn saveSettings(mn: *Menu, g: *Game) void {
+        if (g.session.ctx.gfx.headless) return;
         var buf: [600]u8 = undefined;
         var out: [200]u8 = undefined;
         const s = mn.settings;
@@ -408,10 +410,11 @@ pub const Menu = struct {
     }
 
     pub fn draw(mn: *Menu, g: *Game, cv: *gfx.Canvas) void {
+        const gx = g.session.ctx.gfx;
         if (mn.mode == .hidden) return;
         const u = &g.ui;
-        const view_w = gfx.view_w;
-        const view_h = gfx.view_h;
+        const view_w = gx.view_w;
+        const view_h = gx.view_h;
         cv.z = -1;
         cv.rect(.{ .size = v2(view_w, view_h) }, Color.rgba(0.02, 0.02, 0.035, mn.dim_a));
         cv.z = 0;

@@ -1,8 +1,8 @@
 //! The rendered check of SMAA in a 2D game (`--smaa-check`, needs a window and a GPU that can save a
 //! screenshot). The scene is three rectangles turned by other angles on a flat background, drawn
-//! with hard edges (`scenes.setup(.smaa)`); the graph is `smaa.zon`. Screenshots are taken with
+//! with hard edges (`scenes.setup(gx, .smaa)`); the graph is `smaa.zon`. Screenshots are taken with
 //! SMAA off, at each preset and at a high edge threshold, through the settings a game and the
-//! editor's Quality section use (`gfx.setAntialiasing`, `gfx.setUniform`).
+//! editor's Quality section use (`Gfx.setAntialiasing`, `Gfx.setUniform`).
 //!
 //! - Off: the pass copies its input; this picture is the reference the others are measured against.
 //! - Each preset: at least 0.35 of the edge pixels of the unantialiased picture take a value in
@@ -26,27 +26,27 @@ const ultra_png = dir ++ "mesh2d_smaa_ultra.png";
 const thr_png = dir ++ "mesh2d_smaa_threshold.png";
 
 /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-pub fn drive(frame: u32) ?u8 {
+pub fn drive(gx: *gfx.Gfx, frame: u32) ?u8 {
     switch (frame) {
-        4 => set(.none, 0),
-        10 => gfx.requestScreenshot(off_png),
-        14 => set(.{ .smaa = .low }, 0),
-        20 => gfx.requestScreenshot(low_png),
-        24 => set(.{ .smaa = .high }, 0),
-        30 => gfx.requestScreenshot(high_png),
-        34 => set(.{ .smaa = .ultra }, 0),
-        40 => gfx.requestScreenshot(ultra_png),
-        44 => set(.{ .smaa = .high }, 0.4),
-        50 => gfx.requestScreenshot(thr_png),
+        4 => set(gx, .none, 0),
+        10 => gx.requestScreenshot(off_png),
+        14 => set(gx, .{ .smaa = .low }, 0),
+        20 => gx.requestScreenshot(low_png),
+        24 => set(gx, .{ .smaa = .high }, 0),
+        30 => gx.requestScreenshot(high_png),
+        34 => set(gx, .{ .smaa = .ultra }, 0),
+        40 => gx.requestScreenshot(ultra_png),
+        44 => set(gx, .{ .smaa = .high }, 0.4),
+        50 => gx.requestScreenshot(thr_png),
         56 => return evaluate(),
         else => {},
     }
     return null;
 }
 
-fn set(mode: gfx.Antialiasing, threshold: f32) void {
-    gfx.setAntialiasing(mode) catch |err| fatal("setAntialiasing: {s}", .{@errorName(err)});
-    gfx.setUniform("smaa.edge_threshold", threshold) catch |err| fatal("smaa.edge_threshold: {s}", .{@errorName(err)});
+fn set(gx: *gfx.Gfx, mode: gfx.Antialiasing, threshold: f32) void {
+    gx.setAntialiasing(mode) catch |err| fatal("setAntialiasing: {s}", .{@errorName(err)});
+    gx.setUniform("smaa.edge_threshold", threshold) catch |err| fatal("smaa.edge_threshold: {s}", .{@errorName(err)});
 }
 
 fn fatal(comptime fmt: []const u8, args: anytype) noreturn {

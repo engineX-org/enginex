@@ -34,9 +34,9 @@ pub fn main() !void {
     e.clock.ensure();
     var shapes: debug.Shapes = .{};
     defer shapes.deinit();
-    var list: ecs.RenderList = .{ .gpa = e.fileio.alloc, .debug = &shapes };
+    var list: ecs.RunLink = .{ .gpa = e.fileio.alloc, .debug = &shapes };
     defer list.deinit();
-    var world = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = 0, .draw = &list });
+    var world = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = 0, .link = &list });
     defer world.deinit();
     debug.install(&world);
     var of_ns: Times = .{};

@@ -2,7 +2,7 @@
 //!
 //!     if (comptime e.build_options.editor) {
 //!         if (hasFlag(args, "editor")) {
-//!             const ed = try e.editor.Editor.create(.{ .gpa = gpa, .config = .{
+//!             const ed = try e.editor.Editor.create(.{ .gpa = gpa, .gfx = ctx.gfx, .config = .{
 //!                 .host = e.editor.Host.from(Game, &game),
 //!                 .scene_path = "scenes/chapter1.scene",
 //!             } });
@@ -110,17 +110,20 @@ skel2d_editor: Skel2dEditor,
 bonemap_editor: BonemapEditor,
 /// Points per pixel of the window, for a test without a window.
 dpi_override: ?f32 = null,
+gx: *gfx.Gfx,
 /// The run this editor hosts, from `run` on. A script or the editor check ends the run through it.
 app_run: ?*app.Run = null,
 /// The editor check of this session, from the first frame to shutdown; null when `Check.enabled` is false.
 check: ?*Check = null,
 
 /// The editor of one session. `run` hosts the app loop with it, and `destroy` frees it. The
-/// document is not open yet: `run` opens it, and a caller without the app loop sets `doc` itself.
-pub fn create(o: struct { gpa: Allocator, config: Options }) !*Editor {
+/// document is not open yet: `run` opens it, and a caller without the app loop sets `doc` itself. `gfx` is the
+/// renderer of the run the editor will host (`ctx.gfx`).
+pub fn create(o: struct { gpa: Allocator, config: Options, gfx: *gfx.Gfx }) !*Editor {
     const ed = try o.gpa.create(Editor);
     ed.* = .{
         .gpa = o.gpa,
+        .gx = o.gfx,
         .doc = undefined,
         .opts = o.config,
         .grid = o.config.grid,
@@ -146,7 +149,7 @@ pub fn bind(ed: *Editor, o: struct { host: ?host_mod.Host, script: ?session_mod.
 }
 
 pub fn dpi(ed: *const Editor) f32 {
-    return ed.dpi_override orelse gfx.windowScale();
+    return ed.dpi_override orelse ed.gx.windowScale();
 }
 
 pub fn snapping(ed: *const Editor) bool {
@@ -234,7 +237,7 @@ pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
         .scripted = e.scripted(),
         .logger = .{ .func = console_mod.Console.sokolLog, .user_data = &e.console },
     };
-    gfx.editor_mode = true;
+    e.gx.editor_mode = true;
     var cfg = config;
     cfg.headless = false;
     cfg.lockstep = false;
@@ -256,8 +259,9 @@ fn self(ctx: *anyopaque) *Editor {
 
 fn hookInit(ctx: *anyopaque) void {
     const e = self(ctx);
-    gfx.postFrame = postFrame;
-    gfx.shot_format = gfx.windowFormat();
+    e.gx.postFrame = postFrame;
+    e.gx.post_ctx = e;
+    e.gx.shot_format = e.gx.windowFormat();
     sokol.imgui.setup(.{ .logger = .{ .func = sokol.log.func } });
 
     const io = ig.io();
@@ -344,17 +348,17 @@ fn hookAfterRender(ctx: *anyopaque) void {
     e.doc.previewAnimatorsEnd();
     if (comptime profile.has3d) context.attach3D(e.doc.context);
     const cx = e.doc.context orelse return;
-    cx.draw(e.opts.boundHost(), gfx.layer(e.opts.world_layer));
+    cx.draw(e.opts.boundHost(), e.gx.layer(e.opts.world_layer));
 }
 
 fn hookFrame(ctx: *anyopaque, dt: f64) void {
     const e = self(ctx);
-    const window = gfx.windowSize();
+    const window = e.gx.windowSize();
     sokol.imgui.newFrame(.{
         .width = window.w,
         .height = window.h,
         .delta_time = dt,
-        .dpi_scale = gfx.windowScale(),
+        .dpi_scale = e.gx.windowScale(),
     });
     if (comptime profile.has3d) View3d.beginFrame();
     e.frame_no += 1;
@@ -374,7 +378,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     if (e.check) |ck| ck.step(e);
     e.runScript();
     e.runScript3();
-    if (e.freeze_preview) gfx.frame_dt = 0;
+    if (e.freeze_preview) e.gx.frame_dt = 0;
     if (!c.igIsAnyItemActive() and e.viewport.drag == null and !e.view3d.gz.active) e.report("edit", e.doc.closeEdit());
     e.report("list", e.doc.list(&e.items));
     e.is3d = profile.has3d and scene3.is3d(&e.doc, e.items.items);
@@ -421,7 +425,7 @@ fn runScript3(e: *Editor) void {
             e.show_outlines = false;
             e.doc.select(null);
         },
-        60 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_normal.png", .{sc.dir}) catch return),
+        60 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_normal.png", .{sc.dir}) catch return),
         65 => {
             e.doc.select(sc.select);
             e.hierarchy.scroll_to = sc.select;
@@ -429,11 +433,11 @@ fn runScript3(e: *Editor) void {
             e.viewport.frameSelected(e);
             e.view3d.cam_move.finish(&e.view3d.cam);
         },
-        100 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_translate.png", .{sc.dir}) catch return),
+        100 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_translate.png", .{sc.dir}) catch return),
         105 => e.view3d.gizmo_op = .rotate,
-        140 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_rotate.png", .{sc.dir}) catch return),
+        140 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_rotate.png", .{sc.dir}) catch return),
         145 => e.view3d.gizmo_op = .scale,
-        180 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_scale.png", .{sc.dir}) catch return),
+        180 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_scale.png", .{sc.dir}) catch return),
         185 => {
             e.view3d.gizmo_op = .translate;
             e.show_grid = true;
@@ -443,14 +447,14 @@ fn runScript3(e: *Editor) void {
             e.view3d.cam.dist = 14;
             e.view3d.cam.eye = pv.sub(e.view3d.cam.forward().scale(e.view3d.cam.dist));
         },
-        225 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_overlays.png", .{sc.dir}) catch return),
+        225 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_overlays.png", .{sc.dir}) catch return),
         230 => c.igSetWindowFocusStr("Game"),
-        260 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_overlays_on.png", .{sc.dir}) catch return),
+        260 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_overlays_on.png", .{sc.dir}) catch return),
         265 => {
             e.show_grid = false;
             e.show_outlines = false;
         },
-        295 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_overlays_off.png", .{sc.dir}) catch return),
+        295 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_overlays_off.png", .{sc.dir}) catch return),
         320 => if (e.app_run) |r| r.requestQuit(0),
         else => {},
     }
@@ -469,13 +473,13 @@ fn runContextScript3(e: *Editor, dir: []const u8, file: []const u8) void {
             e.view3d.cam.dist = 16;
             e.view3d.cam.eye = e.view3d.cam.pivot().sub(e.view3d.cam.forward().scale(e.view3d.cam.dist));
         },
-        70 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_context_off.png", .{dir}) catch return),
+        70 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_context_off.png", .{dir}) catch return),
         75 => e.doc.setContextOn(.{ .on = true }),
-        125 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_context_on.png", .{dir}) catch return),
+        125 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_context_on.png", .{dir}) catch return),
         130 => c.igSetWindowFocusStr("Game"),
-        165 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_on.png", .{dir}) catch return),
+        165 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_on.png", .{dir}) catch return),
         170 => e.doc.setContextOn(.{ .on = false }),
-        205 => gfx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_off.png", .{dir}) catch return),
+        205 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_game_context_off.png", .{dir}) catch return),
         230 => if (e.app_run) |r| r.requestQuit(0),
         else => {},
     }
@@ -788,7 +792,8 @@ fn buildLayout(id: c.ImGuiID, size: ig.ImVec2, split_views: bool) void {
     ig.igDockBuilderFinish(id);
 }
 
-fn postFrame(_: ?*anyopaque, shot: gfx.ShotTarget) void {
+fn postFrame(ctx: ?*anyopaque, shot: gfx.ShotTarget) void {
+    const e = self(ctx orelse return);
     sokol.imgui.flush();
     var pa = sg.PassAction{};
     pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0.07, .g = 0.07, .b = 0.08, .a = 1 } };
@@ -802,13 +807,13 @@ fn postFrame(_: ?*anyopaque, shot: gfx.ShotTarget) void {
         sokol.imgui.draw();
         sg.endPass();
         if (!shot.window) return;
-        sg.beginPass(.{ .action = pa, .swapchain = gfx.frameSwapchain() });
+        sg.beginPass(.{ .action = pa, .swapchain = e.gx.frameSwapchain() });
         sg.endPass();
         return;
     }
-    sg.beginPass(.{ .action = pa, .swapchain = gfx.frameSwapchain() });
+    sg.beginPass(.{ .action = pa, .swapchain = e.gx.frameSwapchain() });
     sokol.imgui.draw();
-    if (shot.gl_path) |p| gfx.captureNow(p);
+    if (shot.gl_path) |p| e.gx.captureNow(p);
     sg.endPass();
 }
 

@@ -1,5 +1,4 @@
 const ecs = @import("ecs/ecs.zig");
-const gfx = @import("gfx.zig");
 const particles2d = @import("particles2d.zig");
 const std = @import("std");
 const tr = @import("transform.zig");
@@ -12,10 +11,7 @@ fn spawn(w: *ecs.World, p: particles2d.GpuParticles2D) ecs.Entity {
 }
 
 test "particles2d: a one-shot burst that despawns is removed when its last particle is dead, and others stay" {
-    const was = gfx.headless;
-    gfx.headless = true;
-    defer gfx.headless = was;
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     particles2d.install(&w);
     const spread = spawn(&w, .{ .one_shot = true, .despawn_when_done = true, .lifetime = 0.5, .explosiveness = 0 });

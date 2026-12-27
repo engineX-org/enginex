@@ -72,6 +72,12 @@ pub const Mat = struct {
     unsaved: bool = false,
 };
 
+pub const Caps = struct {
+    max_samples: u8 = 8,
+    /// Why the backend cannot run the `sdfgi` stage, or null. While set, the stage is refused with this reason.
+    sdfgi_unsupported: ?[]const u8 = null,
+};
+
 pub const Host = struct {
     gpa: std.mem.Allocator,
     reg: *fx.Registry,
@@ -92,8 +98,9 @@ pub const Host = struct {
     /// The graph as the file has it, kept from the first time game code adds to the running graph. Panel
     /// additions go into it too; what game code adds does not. `save` writes it with the current `Settings`.
     file_graph: ?schema.Graph = null,
-    /// Set while `gfx.addToGraph` runs: the additions are the game's, not edits of the file.
+    /// Set while `Gfx.addToGraph` runs: the additions are the game's, not edits of the file.
     adding_for_game: bool = false,
+    caps: Caps = .{},
 
     pub const InitError = error{ InvalidGraph, OutOfMemory };
 

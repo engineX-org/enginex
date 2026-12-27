@@ -19,7 +19,6 @@ const e = @import("enginex");
 const Scenes = @import("Scenes.zig");
 const std = @import("std");
 
-const gfx = e.gfx;
 const Scene = Scenes.Scene;
 
 const Game = struct {
@@ -64,11 +63,12 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        const gx = ctx.gfx;
         defer g.frame += 1;
-        if (g.frame == 0) g.scenes.setup(g.flags.scene);
-        g.scenes.record(alpha);
+        if (g.frame == 0) g.scenes.setup(gx, g.flags.scene);
+        g.scenes.record(gx, alpha);
         if (g.flags.shot) |p| {
-            if (g.frame == g.flags.shot_frame) gfx.requestScreenshot(p);
+            if (g.frame == g.flags.shot_frame) gx.requestScreenshot(p);
             if (g.frame == g.flags.shot_frame + 6) ctx.quit(0);
         }
     }

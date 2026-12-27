@@ -51,6 +51,7 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (!e.debug.compiled) {
             log.debug("checks3d: debugdraw needs a build with -Ddebug-draw=true\n", .{});
             return 2;
@@ -58,18 +59,18 @@ pub const Check = struct {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            3 => gfx.requestScreenshot(png_ref),
+            3 => gx.requestScreenshot(png_ref),
             8 => self.drawing = true,
-            11 => gfx.requestScreenshot(png_on),
+            11 => gx.requestScreenshot(png_on),
             16 => if (e.debug.Shapes.of(world)) |s| {
                 s.enabled = false;
             },
-            19 => gfx.requestScreenshot(png_off),
+            19 => gx.requestScreenshot(png_off),
             24 => {
                 if (e.debug.Shapes.of(world)) |s| s.enabled = true;
                 self.drawing = false;
             },
-            30 => return self.evaluate(),
+            30 => return self.evaluate(gx),
             else => {},
         }
         if (self.drawing) drawShapes(world);
@@ -81,7 +82,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         const ref = gfx.readImageFile(png_ref) orelse return self.unreadable();
         defer ref.deinit();
         const on = gfx.readImageFile(png_on) orelse return self.unreadable();
@@ -106,9 +107,9 @@ pub const Check = struct {
         var circle_hits: u32 = 0;
         for (0..8) |i| {
             const a = std.math.tau * (@as(f32, @floatFromInt(i)) + 0.5) / 8;
-            if (near(on, project2d(on, circle_at.add(m.v2(@cos(a) * circle_r, @sin(a) * circle_r))), magenta)) circle_hits += 1;
+            if (near(on, project2d(gx, on, circle_at.add(m.v2(@cos(a) * circle_r, @sin(a) * circle_r))), magenta)) circle_hits += 1;
         }
-        const middle = near(on, project2d(on, circle_at), magenta);
+        const middle = near(on, project2d(gx, on, circle_at), magenta);
         log.debug("checks3d: debugdraw: line in front of the wall {d}/5, depth tested box behind the wall {d}/12 edges, the same box on top {d}/12 edges, 2D circle {d}/8 and its middle {s}\n", .{ line_hits, hidden, shown, circle_hits, if (middle) "drawn" else "empty" });
         if (line_hits != 5) self.fail("the line in front of the wall shows at {d} of 5 points", .{line_hits});
         if (hidden != 0) self.fail("the depth tested box behind the wall shows at {d} of 12 edges", .{hidden});
@@ -135,12 +136,12 @@ fn project(img: gfx.Rgba, p: Vec3) Px {
     };
 }
 
-fn project2d(img: gfx.Rgba, p: m.Vec2) Px {
-    const v = gfx.outputView(0);
-    const k = @as(f32, @floatFromInt(img.w)) / gfx.view_w;
+fn project2d(gx: *gfx.Gfx, img: gfx.Rgba, p: m.Vec2) Px {
+    const v = gx.outputView(0);
+    const k = @as(f32, @floatFromInt(img.w)) / gx.view_w;
     return .{
-        .x = @intFromFloat(((p.x - v.center.x) * v.zoom + gfx.view_w * 0.5) * k),
-        .y = @intFromFloat(((p.y - v.center.y) * v.zoom + gfx.view_h * 0.5) * k),
+        .x = @intFromFloat(((p.x - v.center.x) * v.zoom + gx.view_w * 0.5) * k),
+        .y = @intFromFloat(((p.y - v.center.y) * v.zoom + gx.view_h * 0.5) * k),
     };
 }
 

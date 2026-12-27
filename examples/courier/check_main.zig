@@ -102,9 +102,9 @@ fn startDriver(c: *Ctx) void {
 }
 
 /// `--pass-off=a,b`: render graph passes to switch off (their targets are still cleared).
-fn applyPassOff(pass_off: ?[]const u8) void {
+fn applyPassOff(gx: *gfx.Gfx, pass_off: ?[]const u8) void {
     const list = pass_off orelse return;
-    const h = gfx.graphHost() orelse return;
+    const h = gx.graphHost() orelse return;
     var it = std.mem.tokenizeScalar(u8, list, ',');
     while (it.next()) |name| {
         for (h.parsed.graph.passes, 0..) |ps, i| {
@@ -157,7 +157,7 @@ const App = struct {
         a.c = .{ .game = undefined };
         a.tick_hash = null;
         a.script = .none;
-        if (flags.no_cull) gfx.culling = false;
+        if (flags.no_cull) ctx.gfx.culling = false;
         if (flags.tick_hash) |path| a.tick_hash = .{ .path = path, .out = std.Io.Writer.Allocating.init(e.fileio.alloc) };
         if (flags.autopilot != null) {
             a.c.proto = .{ .autopilot = .{ .opts = .{
@@ -185,7 +185,7 @@ const App = struct {
                 std.process.exit(2);
             }
         }
-        applyPassOff(flags.pass_off);
+        applyPassOff(ctx.gfx, flags.pass_off);
         const scripted_seed: ?u64 = if (a.script == .none) null else 1;
         a.inner = try GameApp.create(.{ .gpa = o.gpa, .ctx = ctx, .seed = flags.seed orelse scripted_seed });
         a.c.game = &a.inner.game;

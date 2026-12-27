@@ -1,7 +1,7 @@
 //! The effect registry: the shaders a render graph can name, with their texture slots and uniform
 //! blocks. The graph compiler reads only the descriptions. `gfx` uses the shader functions.
 //!
-//! Games register their own effects with `Registry.add` (see `gfx.registerEffect`).
+//! Games register their own effects with `Registry.add` (see `app.Options.effects`).
 const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
@@ -27,11 +27,11 @@ pub const Cull = enum { back, front, none };
 
 /// Where a uniform field gets its value.
 pub const FieldKind = union(enum) {
-    /// Set by the graph (`set`) or by the game (`gfx.setUniform`). Keeps its value across frames.
+    /// Set by the graph (`set`) or by the game (`Gfx.setUniform`). Keeps its value across frames.
     user,
     /// 1 when the sampled texture is stored bottom-up, else 0.
     flip,
-    /// `gfx.time`.
+    /// `Gfx.time`.
     time,
     /// The world point at the middle of the output (view centre plus shake), x and y.
     eye,

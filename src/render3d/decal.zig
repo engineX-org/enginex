@@ -27,7 +27,6 @@ const std = @import("std");
 const sg = sokol.gfx;
 const c = @import("cdeps");
 const fileio = @import("../fileio.zig");
-const gfx = @import("../gfx.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 
@@ -225,7 +224,7 @@ pub fn layerOf(path: []const u8) i32 {
 /// Whether the GPU has texture arrays; when not, decals are off (with a warning once).
 pub fn available() bool {
     if (supported) |s| return s;
-    if (gfx.headless) return false;
+    if (!sg.isvalid()) return false;
     const lim = sg.queryLimits();
     supported = lim.max_image_array_layers >= 1 and lim.max_image_size_array >= 16;
     if (!supported.?) log.warn("gfx: warning: this device has no texture arrays, decals are not drawn\n", .{});

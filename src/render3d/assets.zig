@@ -13,7 +13,6 @@ const sg = sokol.gfx;
 const c = @import("cdeps");
 const clip_library = @import("clip_library.zig");
 const fileio = @import("../fileio.zig");
-const gfx = @import("../gfx.zig");
 const jobs = @import("../ecs/jobs.zig");
 const lod = @import("lod.zig");
 const math = @import("../math.zig");
@@ -208,7 +207,7 @@ pub fn loadMany(pool: ?*jobs.Pool, paths: []const []const u8) void {
         };
         fresh.append(alloc, a) catch @panic("oom");
     }
-    if (!gfx.headless) predecode(pool, fresh.items);
+    if (sg.isvalid()) predecode(pool, fresh.items);
     for (fresh.items) |a| {
         defer freePre(a);
         buildPrims(a) catch {
@@ -243,7 +242,7 @@ fn parseCpu(o: struct { path: []const u8, timed: bool, diag: *ModelDiag }) LoadE
         .meshes = try alloc.alloc(MeshGpu, md.meshes.len),
         .tex_srgb = try alloc.alloc(Tex, md.images.len),
         .tex_linear = try alloc.alloc(Tex, md.images.len),
-        .has_gpu = !gfx.headless,
+        .has_gpu = sg.isvalid(),
     };
     @memset(a.tex_srgb, .{});
     @memset(a.tex_linear, .{});
@@ -653,7 +652,7 @@ pub fn stage(path: []const u8, cap: u32, diag: *ModelDiag) ?*Asset {
         return null;
     };
     @memset(a.pre, null);
-    if (!gfx.headless) {
+    if (sg.isvalid()) {
         var seen: std.ArrayList(u32) = .empty;
         defer seen.deinit(alloc);
         if (!usedImages(a, &seen)) {

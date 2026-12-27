@@ -42,7 +42,7 @@ fn enc(v: f32) u8 {
     return @intFromFloat(std.math.clamp(v * 0.5 + 0.5, 0, 1) * 255);
 }
 
-pub fn create(o: struct { gpa: std.mem.Allocator, draw: *ecs.RenderList, bench_sprites: u32 = 20000, bench_lights: u32 = 8 }) !*Scenes {
+pub fn create(o: struct { gpa: std.mem.Allocator, link: *ecs.RunLink, bench_sprites: u32 = 20000, bench_lights: u32 = 8 }) !*Scenes {
     const sc = try o.gpa.create(Scenes);
     errdefer o.gpa.destroy(sc);
     sc.gpa = o.gpa;
@@ -51,7 +51,7 @@ pub fn create(o: struct { gpa: std.mem.Allocator, draw: *ecs.RenderList, bench_s
     sc.bench_lights = o.bench_lights;
     sc.emitters = .empty;
     sc.emitters_for = .bench;
-    sc.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = o.draw });
+    sc.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = o.link });
     p2d.install(&sc.world);
     const blob = try alloc.alloc(u8, tw * th * 4);
     const dome = try alloc.alloc(u8, tw * th * 4);
@@ -110,7 +110,7 @@ pub fn tick(sc: *Scenes, dt: f32) void {
 
 const shot_frame: u32 = 8;
 
-fn spawnParticles(sc: *Scenes, scene: Scene) void {
+fn spawnParticles(sc: *Scenes, gx: *gfx.Gfx, scene: Scene) void {
     const s = family(scene);
     if (s == sc.emitters_for and sc.emitters.items.len > 0) {
         for (sc.emitters.items) |ent| p2d.restart(ent);
@@ -121,7 +121,7 @@ fn spawnParticles(sc: *Scenes, scene: Scene) void {
     sc.emitters.clearRetainingCapacity();
     if (s == .bench) return;
     for (0..outputs(s)) |o| {
-        const v = viewOf(s, o, shot_frame);
+        const v = viewOf(gx, s, o, shot_frame);
         const hf = v.half();
         const spots = [_]Vec2{
             v2(v.center.x - hf.x + 30, v.center.y - 40),
@@ -153,9 +153,9 @@ fn spawnParticles(sc: *Scenes, scene: Scene) void {
     }
 }
 
-pub fn setup(sc: *Scenes, s: Scene) void {
+pub fn setup(sc: *Scenes, gx: *gfx.Gfx, s: Scene) void {
     sc.current = s;
-    sc.spawnParticles(s);
+    sc.spawnParticles(gx, s);
 }
 
 pub const View = struct {
@@ -185,15 +185,15 @@ fn sourceOutput(s: Scene, o: usize) usize {
     };
 }
 
-pub fn viewOf(s: Scene, o: usize, frame: u32) View {
+pub fn viewOf(gx: *gfx.Gfx, s: Scene, o: usize, frame: u32) View {
     const t: f32 = @floatFromInt(frame);
     switch (s) {
-        .single, .bench => return .{ .center = v2(150 + 7 * t, 60 + 3 * t), .zoom = 1, .w = gfx.view_w, .h = gfx.view_h },
-        .zoom => return .{ .center = v2(-300 + 5 * t, 200 - 2 * t), .zoom = 1.7, .w = gfx.view_w, .h = gfx.view_h },
+        .single, .bench => return .{ .center = v2(150 + 7 * t, 60 + 3 * t), .zoom = 1, .w = gx.view_w, .h = gx.view_h },
+        .zoom => return .{ .center = v2(-300 + 5 * t, 200 - 2 * t), .zoom = 1.7, .w = gx.view_w, .h = gx.view_h },
         .left, .right, .split => return if (sourceOutput(s, o) == 0)
-            .{ .center = v2(-200 + 6 * t, 80), .zoom = 1, .w = gfx.view_w * 0.5, .h = gfx.view_h }
+            .{ .center = v2(-200 + 6 * t, 80), .zoom = 1, .w = gx.view_w * 0.5, .h = gx.view_h }
         else
-            .{ .center = v2(1300 - 4 * t, 700 + 2 * t), .zoom = 0.75, .w = gfx.view_w * 0.5, .h = gfx.view_h },
+            .{ .center = v2(1300 - 4 * t, 700 + 2 * t), .zoom = 0.75, .w = gx.view_w * 0.5, .h = gx.view_h },
     }
 }
 
@@ -269,12 +269,12 @@ fn field(sc: *const Scenes, w: *gfx.Canvas, n: *gfx.Canvas, count: u32, seed: u3
     }
 }
 
-fn lightsFor(v: View, seed: u32) void {
+fn lightsFor(gx: *gfx.Gfx, v: View, seed: u32) void {
     var st: u32 = seed;
     const h = v.half();
     for (0..2) |_| {
         const p = v2(v.center.x + (rng(&st) * 2 - 1) * h.x * 0.7, v.center.y + (rng(&st) * 2 - 1) * h.y * 0.7);
-        gfx.lights.append(alloc, .{ .pos = p, .color = Color.rgb(1, 0.9, 0.7), .intensity = 1.4, .radius = 380, .shadow = 1, .size = 6 }) catch @panic("oom");
+        gx.lights.append(alloc, .{ .pos = p, .color = Color.rgb(1, 0.9, 0.7), .intensity = 1.4, .radius = 380, .shadow = 1, .size = 6 }) catch @panic("oom");
     }
     for (0..6) |k| {
         const side = k % 4;
@@ -288,18 +288,18 @@ fn lightsFor(v: View, seed: u32) void {
         };
         const edge = v2(v.center.x + out.x * h.x + (if (out.x == 0) along * h.x else 0), v.center.y + out.y * h.y + (if (out.y == 0) along * h.y else 0));
         const lp = edge.add(out.scale(away));
-        gfx.lights.append(alloc, .{ .pos = lp, .color = palette(k + 1), .intensity = 1.6, .radius = 520, .shadow = 1, .size = 8 }) catch @panic("oom");
+        gx.lights.append(alloc, .{ .pos = lp, .color = palette(k + 1), .intensity = 1.6, .radius = 520, .shadow = 1, .size = 8 }) catch @panic("oom");
         const wall_c = edge.add(out.scale(away * 0.5));
         const along_v = v2(-out.y, out.x);
         const a = wall_c.add(along_v.scale(70));
         const b = wall_c.sub(along_v.scale(70));
         const th_v = out.scale(10);
         const poly = [_]Vec2{ a, b, b.add(th_v), a.add(th_v) };
-        l2d.addOccluder(.{ .points = &poly, .shadow_layers = 1 });
+        gx.addOccluder(.{ .points = &poly, .shadow_layers = 1 });
     }
     const c = v.center;
     const poly = [_]Vec2{ c.add(v2(-60, -20)), c.add(v2(80, -20)), c.add(v2(80, -10)), c.add(v2(-60, -10)) };
-    l2d.addOccluder(.{ .points = &poly, .shadow_layers = 1 });
+    gx.addOccluder(.{ .points = &poly, .shadow_layers = 1 });
 }
 
 fn background(sc: *const Scenes, bg: *gfx.Canvas, v: View) void {
@@ -329,7 +329,7 @@ fn hud(h: *gfx.Canvas, v: View) void {
 }
 
 /// Records the frame of `frame` (the frames of two runs of a scene are the same).
-pub fn record(sc: *const Scenes, frame: u32) void {
+pub fn record(sc: *const Scenes, gx: *gfx.Gfx, frame: u32) void {
     const n_out = outputs(sc.current);
     var rects: [2]Rect = undefined;
     if (sc.current == .left) {
@@ -341,33 +341,33 @@ pub fn record(sc: *const Scenes, frame: u32) void {
     } else {
         rects = .{ Rect.r(0, 0, 0.5, 1), Rect.r(0.5, 0, 0.5, 1) };
     }
-    gfx.setOutputs(rects[0..n_out]);
-    const w = gfx.layer("world");
-    const n = gfx.layer("normals");
+    gx.setOutputs(rects[0..n_out]);
+    const w = gx.layer("world");
+    const n = gx.layer("normals");
     w.lit = true;
     w.z = -10;
     w.rect(Rect.r(-5000, -3000, 10000, 6000), Color.rgba(0.55, 0.55, 0.55, 0.6));
     w.lit = false;
     if (sc.current != .bench) {
-        for (0..outputs(family(sc.current))) |so| lightsFor(viewOf(.split, so, frame), 99 + @as(u32, @intCast(so)) * 13);
+        for (0..outputs(family(sc.current))) |so| lightsFor(gx, viewOf(gx, .split, so, frame), 99 + @as(u32, @intCast(so)) * 13);
     }
     for (0..n_out) |o| {
-        const v = viewOf(sc.current, o, frame);
-        gfx.setOutputView(@intCast(o), .{ .center = v.center, .zoom = v.zoom });
+        const v = viewOf(gx, sc.current, o, frame);
+        gx.setOutputView(@intCast(o), .{ .center = v.center, .zoom = v.zoom });
         const so: u32 = @intCast(sourceOutput(sc.current, o));
-        sc.background(gfx.layerFor("bg", @intCast(o)), v);
-        hud(gfx.layerFor("hud", @intCast(o)), v);
+        sc.background(gx.layerFor("bg", @intCast(o)), v);
+        hud(gx.layerFor("hud", @intCast(o)), v);
         if (sc.current != .bench) {
             sc.edgeItems(w, n, v, 4242 + so * 77);
         }
     }
     if (sc.current == .bench) {
         sc.field(w, n, sc.bench_sprites, 2024);
-        lightsFor(viewOf(sc.current, 0, frame), 5);
+        lightsFor(gx, viewOf(gx, sc.current, 0, frame), 5);
         var st: u32 = 31;
         for (0..sc.bench_lights) |_| {
             const p = v2((rng(&st) * 2 - 1) * field_half.x, (rng(&st) * 2 - 1) * field_half.y);
-            gfx.lights.append(alloc, .{ .pos = p, .color = Color.white, .intensity = 0.8, .radius = 300, .shadow = 0 }) catch @panic("oom");
+            gx.lights.append(alloc, .{ .pos = p, .color = Color.white, .intensity = 0.8, .radius = 300, .shadow = 0 }) catch @panic("oom");
         }
     } else {
         sc.field(w, n, 1500, 2024);

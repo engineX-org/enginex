@@ -161,7 +161,7 @@ const Fx = struct {
         const f = try o.gpa.create(Fx);
         errdefer o.gpa.destroy(f);
         f.gpa = o.gpa;
-        f.world = try ecs.World.init(.{ .gpa = alloc, .threads = o.threads, .draw = null });
+        f.world = try ecs.World.init(.{ .gpa = alloc, .threads = o.threads, .link = null });
         f.reg = registry();
         f.prefabs = scene.Prefabs.init(alloc, &f.reg, embedded().source());
         f.tick = 0;
@@ -313,7 +313,7 @@ test "skel2d: a saved scene resumes the animation bit for bit" {
     defer alloc.free(text);
     try std.testing.expect(std.mem.find(u8, text, ".Skeleton2D") != null);
 
-    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
     var p2 = scene.Prefabs.init(alloc, &reg, embedded().source());
     defer p2.deinit();
@@ -328,7 +328,7 @@ test "skel2d: a saved scene resumes the animation bit for bit" {
 
 test "skel2d: files that do not hold together are refused with a message" {
     const reg = registry();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     anim.install(&w, .{ .registry = &reg, .source = embedded().source() });
     skel2d.install(&w, .{ .source = embedded().source() });
@@ -411,24 +411,24 @@ const lights2d = @import("lights2d.zig");
 const sprite2d = @import("sprite2d.zig");
 
 fn expectLightsBeforeDraws(w: *ecs.World) !void {
-    var lone = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var lone = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer lone.deinit();
     lights2d.install(&lone);
     try std.testing.expectEqual(@as(usize, 2), w.render_hooks.items.len);
     try std.testing.expect(w.render_hooks.items[0].f == lone.render_hooks.items[0].f);
     const pos = @import("math.zig").v2(10, 20);
     _ = w.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, lights2d.PointLight2D{} });
-    gfx.lights.clearRetainingCapacity();
+    const gx = gfx.Gfx.of(w).?;
     w.runRenderHooks(1);
-    try std.testing.expectEqual(@as(usize, 1), gfx.lights.items.len);
-    gfx.lights.clearRetainingCapacity();
+    try std.testing.expectEqual(@as(usize, 1), gx.lights.items.len);
 }
 
 test "sprite2d: a world that installs only sprite2d gathers its 2D lights before its sprites draw" {
-    const was = gfx.headless;
-    gfx.headless = true;
-    defer gfx.headless = was;
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    defer link.deinit();
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &link });
     defer w.deinit();
     sprite2d.install(&w);
     try expectLightsBeforeDraws(&w);
@@ -436,10 +436,11 @@ test "sprite2d: a world that installs only sprite2d gathers its 2D lights before
 
 test "skel2d: a world that installs only skel2d gathers its 2D lights before its skeletons draw" {
     const reg = registry();
-    const was = gfx.headless;
-    gfx.headless = true;
-    defer gfx.headless = was;
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    defer link.deinit();
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &link });
     defer w.deinit();
     anim.install(&w, .{ .registry = &reg, .source = embedded().source() });
     skel2d.install(&w, .{ .source = embedded().source() });

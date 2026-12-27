@@ -654,7 +654,7 @@ test "anim: graph the state hash is the same on every run and after a scene save
     try testing.expectEqual(hashOf(&a), hashOf(&b));
 
     var reg = scene.Registry.init(.{AnimGraph});
-    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .link = null });
     defer w.deinit();
     var disk: scene.DiskSource = .{ .root = "." };
     var prefabs = scene.Prefabs.init(testing.allocator, &reg, disk.source());
@@ -669,7 +669,7 @@ test "anim: graph the state hash is the same on every run and after a scene save
     const saved = try scene.dupeZ(testing.allocator, out.written());
     defer testing.allocator.free(saved);
 
-    var w2 = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .draw = null });
+    var w2 = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .link = null });
     defer w2.deinit();
     var loaded = try scene.loadBytes(&w2, &prefabs, "test.scene", saved, .{ .diag = &diag });
     defer loaded.deinit();
