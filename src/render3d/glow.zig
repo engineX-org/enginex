@@ -19,6 +19,7 @@
 const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
+const Assets = @import("../Assets.zig");
 const envm = @import("environment.zig");
 const gfx = @import("../gfx.zig");
 const m = @import("../math.zig");
@@ -135,7 +136,7 @@ pub const Params = struct {
     map: ?sg.View,
     map_strength: f32,
 
-    pub fn of(e: *const envm.Environment) Params {
+    pub fn of(e: *const envm.Environment, loaded: *Assets) Params {
         var w = [levels]f32{ e.glow_level_1, e.glow_level_2, e.glow_level_3, e.glow_level_4, e.glow_level_5, e.glow_level_6, e.glow_level_7 };
         for (&w) |*x| x.* = @max(x.*, 0);
         if (e.glow_normalized) {
@@ -155,7 +156,7 @@ pub const Params = struct {
             .threshold = e.glow_hdr_threshold,
             .scale = e.glow_hdr_scale,
             .cap = e.glow_hdr_luminance_cap,
-            .map = if (e.glow_map.len > 0 and e.glow_map_strength > 0.001) gfx.texture(e.glow_map).view else null,
+            .map = if (e.glow_map.len > 0 and e.glow_map_strength > 0.001) loaded.texture(e.glow_map).view else null,
             .map_strength = e.glow_map_strength,
         };
     }

@@ -89,7 +89,6 @@ fn run(o: struct { order: [5]Module, game_first: bool }) !u64 {
 fn runInstalled(order: [5]Module, game_first: bool, times: usize) !u64 {
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    defer render3d.assets.unloadAll();
     w.insertResource(ViewLog{});
     if (game_first) installGame(&w);
     for (0..times) |_| {
@@ -137,7 +136,6 @@ test "camera3d: installing every module a second time changes nothing" {
 test "camera3d: installDefaults in a 3D build gives a world that propagates transforms and follows a camera target" {
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    defer render3d.assets.unloadAll();
     @import("enginex.zig").installDefaults(&w);
     const parent = w.spawn(.{Transform3D{ .pos = Vec3.v(100, 0, 0) }});
     const child = w.spawn(.{ Transform3D{ .pos = Vec3.v(10, 0, 0) }, tr.ChildOf{ .parent = parent } });

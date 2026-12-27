@@ -17,6 +17,7 @@ const render3d_assets = @import("../render3d/assets.zig");
 const render3d_attach = @import("../render3d/attach.zig");
 const render3d_comps = @import("../render3d/components.zig");
 const render3d_render = @import("../render3d/render.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
@@ -261,6 +262,7 @@ const Harness = struct {
     scratch: Scratch,
     game: *Game3,
     gx: *gfx.Gfx,
+    loaded: *RunAssets,
     ed: *Editor,
     ctx: *c.ImGuiContext,
     /// Draw the Hierarchy too, as the editor's frame does.
@@ -278,7 +280,7 @@ const Harness = struct {
         return create(.{ .gpa = alloc, .text = text, .disk = true });
     }
 
-    fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{} }) !*Harness {
+    fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "" }) !*Harness {
         const h = try o.gpa.create(Harness);
         errdefer o.gpa.destroy(h);
         h.gpa = o.gpa;
@@ -299,7 +301,9 @@ const Harness = struct {
         h.game.reg = Game3.registry(o.nav);
         h.game.shapes = .{};
         h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
-        h.game.link = .{ .gpa = alloc, .gfx = h.gx };
+        h.loaded = try RunAssets.create(.{ .gpa = alloc });
+        h.loaded.files.setRoot(o.asset_root);
+        h.game.link = .{ .gpa = alloc, .gfx = h.gx, .assets = h.loaded };
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{
@@ -308,7 +312,7 @@ const Harness = struct {
             .source_dir = source_dir,
             .new_entity_components = &.{"Transform3D"},
             .grid = 1,
-        }, .gfx = h.gx });
+        }, .gfx = h.gx, .assets = h.loaded });
         h.ed.dpi_override = 1;
         h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"}, .console = &h.ed.console });
         h.ctx = c.igCreateContext(null).?;
@@ -335,7 +339,7 @@ const Harness = struct {
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
         h.ed.destroy();
-        render3d_assets.unloadAll();
+        h.loaded.destroy();
         h.scratch.deinit();
         h.gpa.destroy(h);
     }
@@ -952,7 +956,9 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     defer stub.loaded.deinit();
     const gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
     defer gx.destroy();
-    const ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} }, .gfx = gx });
+    const loaded = try RunAssets.create(.{ .gpa = alloc });
+    defer loaded.destroy();
+    const ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} }, .gfx = gx, .assets = loaded });
     defer ed.destroy();
     var s = try Scratch.init();
     defer s.deinit();
@@ -1912,19 +1918,15 @@ fn navFrame(h: *Harness) [2]usize {
 
 test "editor: Bake navigation writes the mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall marks it stale" {
     if (!debug.compiled) return error.SkipZigTest;
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     var s = try Scratch.init();
     defer s.deinit();
-    fileio.setAssetRoot(s.path());
-    defer fileio.setAssetRoot(old_root);
     var pb: [256]u8 = undefined;
-    const file = fileio.assetPath(&pb, "level.navmesh");
+    const file = fileio.pathIn(&pb, s.path(), "level.navmesh").?;
     try std.testing.expect(fileio.writeFile(file, "not a mesh"));
     var sb: [256]u8 = undefined;
-    try std.testing.expect(fileio.writeFile(fileio.assetPath(&sb, "level.navmesh.stamp"), "old"));
+    try std.testing.expect(fileio.writeFile(fileio.pathIn(&sb, s.path(), "level.navmesh.stamp").?, "old"));
 
-    var h = try Harness.createNav(nav_scene);
+    var h = try Harness.create(.{ .gpa = alloc, .text = nav_scene, .nav = true, .asset_root = s.path() });
     defer h.deinit();
     const doc = &h.ed.doc;
     var nb: [1024]u8 = undefined;
@@ -1943,7 +1945,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expect(!doc.dirty and !doc.canUndo());
     try std.testing.expectEqualStrings(file, report.path());
 
-    var fresh: Game3 = .{ .world = undefined, .prefabs = undefined, .loaded = undefined, .nav = true, .reg = Game3.registry(true) };
+    var fresh: Game3 = .{ .world = undefined, .prefabs = undefined, .loaded = undefined, .nav = true, .reg = Game3.registry(true), .link = .{ .gpa = alloc, .assets = h.loaded } };
     fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.ownSource());
     try fresh.load(nav_scene);
     defer {
@@ -1958,7 +1960,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expectEqualSlices(u8, want.blob, written);
     try std.testing.expectEqual(want.polygons, report.polygons);
     try std.testing.expectEqual(want.blob.len, report.bytes);
-    try std.testing.expectEqual(nav3d.sourceHash(fresh.world), nav3d.readStamp("level.navmesh"));
+    try std.testing.expectEqual(nav3d.sourceHash(fresh.world), nav3d.readStamp(&h.loaded.files, "level.navmesh"));
     try std.testing.expectEqual(nav3d.sourceHash(fresh.world).?, report.stamp);
 
     const mesh = nav3d.loadedMesh(doc.world()).?;
@@ -2042,17 +2044,13 @@ test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game 
 }
 
 test "editor: a .navmesh is a known file kind in the asset folder, listed for the picker and not opened for editing" {
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     var s = try Scratch.init();
     defer s.deinit();
-    fileio.setAssetRoot(s.path());
-    defer fileio.setAssetRoot(old_root);
     var pb: [256]u8 = undefined;
-    const cave = fileio.assetPath(&pb, "sub/cave.navmesh");
+    const cave = fileio.pathIn(&pb, s.path(), "sub/cave.navmesh").?;
     fileio.makeParentDirs(cave);
     try std.testing.expect(fileio.writeFile(cave, "x"));
-    var h = try Harness.createNav(nav_scene);
+    var h = try Harness.create(.{ .gpa = alloc, .text = nav_scene, .nav = true, .asset_root = s.path() });
     defer h.deinit();
     const set = h.ed.doc.dataSetFor("sub/cave.navmesh").?;
     try std.testing.expect(!h.ed.doc.dataSets()[set].edit);
@@ -2072,13 +2070,9 @@ test "editor: a .navmesh is a known file kind in the asset folder, listed for th
 }
 
 test "editor: the stale note hashes the level once per change of the scene, not once per frame, and once for a whole Play" {
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
     var s = try Scratch.init();
     defer s.deinit();
-    fileio.setAssetRoot(s.path());
-    defer fileio.setAssetRoot(old_root);
-    var h = try Harness.createNav(nav_scene);
+    var h = try Harness.create(.{ .gpa = alloc, .text = nav_scene, .nav = true, .asset_root = s.path() });
     defer h.deinit();
     const doc = &h.ed.doc;
     _ = try Navigation.bake(doc, .{});
@@ -2156,11 +2150,7 @@ const Listed = struct {
 
 test "editor: pick a joint of the target's model, save and reload: the scene keeps the joint's name, the Scene view draws the joint and the Inspector says why a typo fails" {
     if (!debug.compiled) return error.SkipZigTest;
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot("src/testdata/models");
-    defer fileio.setAssetRoot(old_root);
-    var h = try Harness.createDisk(attach_scene);
+    var h = try Harness.create(.{ .gpa = alloc, .text = attach_scene, .disk = true, .asset_root = "src/testdata/models" });
     defer h.deinit();
     h.inspector = true;
     const doc = &h.ed.doc;
@@ -2202,7 +2192,7 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     try expectHas(file, ".joint = \"Bone2\"");
     try expectLacks(file, "joint = 2");
 
-    var again = try Harness.createDisk(file);
+    var again = try Harness.create(.{ .gpa = alloc, .text = file, .disk = true, .asset_root = "src/testdata/models" });
     defer again.deinit();
     try std.testing.expectEqualStrings("Bone2", try again.ed.doc.getString(2, "JointAttachment", "joint"));
     again.ed.doc.select(2);
@@ -2294,11 +2284,7 @@ const ClipNames = struct {
 
 test "editor: the Inspector lists the clips an entity can play with its libraries, and the libraries are a list of .glb files that a save keeps" {
     if (!debug.compiled) return error.SkipZigTest;
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot("src/testdata/models");
-    defer fileio.setAssetRoot(old_root);
-    var h = try Harness.createDisk(library_scene);
+    var h = try Harness.create(.{ .gpa = alloc, .text = library_scene, .disk = true, .asset_root = "src/testdata/models" });
     defer h.deinit();
     h.inspector = true;
     const doc = &h.ed.doc;
@@ -2327,7 +2313,7 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     const file = try h.scratch.read("scenes/t3.scene");
     defer fileio.alloc.free(file);
     try expectHas(file, ".libraries = .{ \"lib_clips.glb\" }");
-    var again = try Harness.createDisk(file);
+    var again = try Harness.create(.{ .gpa = alloc, .text = file, .disk = true, .asset_root = "src/testdata/models" });
     defer again.deinit();
     again.ed.doc.select(1);
     for (0..3) |_| again.frame();
@@ -2386,11 +2372,7 @@ fn startsAt(lines: []const debug.Line, p: Vec3, col: [4]u8) ?debug.Line {
 
 test "editor: the selected entity's IkRig shows each target, pole, chain, the look-at cone and the foot rays in the Scene view, dimmed at weight 0, and nothing when another entity is selected" {
     if (!debug.compiled) return error.SkipZigTest;
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot("examples/anim3d/assets");
-    defer fileio.setAssetRoot(old_root);
-    var h = try Harness.create(.{ .gpa = alloc, .text = ik_scene });
+    var h = try Harness.create(.{ .gpa = alloc, .text = ik_scene, .asset_root = "examples/anim3d/assets" });
     defer h.deinit();
     const doc = &h.ed.doc;
     const w = doc.world();
@@ -2469,17 +2451,13 @@ fn scrollInspectorTo(h: *Harness, comp: [:0]const u8) void {
 
 test "editor: the joints of an IkRig and of each constraint in its list are picked from the model's joints, a clip the model lacks is noted, and model files are picked by extension" {
     if (!debug.compiled) return error.SkipZigTest;
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot("examples/anim3d/assets");
-    defer fileio.setAssetRoot(old_root);
-    var h = try Harness.create(.{ .gpa = alloc, .text = ik_scene });
+    var h = try Harness.create(.{ .gpa = alloc, .text = ik_scene, .asset_root = "examples/anim3d/assets" });
     defer h.deinit();
     h.inspector = true;
     const doc = &h.ed.doc;
     const w = doc.world();
     const hero = doc.entity(1).?;
-    const md = &render3d_assets.get(w.get(render3d_comps.Mesh3D, hero).?.rt.asset).model;
+    const md = &h.loaded.models.get(w.get(render3d_comps.Mesh3D, hero).?.rt.asset).model;
     const joints = md.skin.?.joints;
 
     const hips = scene.pick.Request.of(doc.reg, w, hero, "IkRig", "hips").?;

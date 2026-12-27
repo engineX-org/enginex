@@ -80,7 +80,7 @@ pub const Mesh3D = struct {
     shadow_distance: f32 = 0,
     shadow_distance_margin: f32 = 2,
     /// How much finer than the others this mesh keeps its levels of detail (see `render3d.lod`): 2 holds them
-    /// to half the screen error, 0.5 allows twice as much. It multiplies the global `lod.settings.bias`.
+    /// to half the screen error, 0.5 allows twice as much. It multiplies `lod.Settings.bias`.
     lod_bias: f32 = 1,
     /// The layers the mesh is on, a bit each: a `Decal` marks it only when the two share a bit with its `mask`.
     layers: u32 = 1,

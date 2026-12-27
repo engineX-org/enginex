@@ -33,6 +33,7 @@
 const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
 const assets = @import("assets.zig");
+const Assets = @import("../Assets.zig");
 const camera3d = @import("../camera3d.zig");
 const clock = @import("../clock.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -255,7 +256,7 @@ const JobOut = struct {
     fn planRow(acc: *JobOut, o: struct { base: u32, row: u32, e: ecs.Entity, a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig }) void {
         o.a.lod.plan = .none;
         if (o.mr.rt.asset == assets.invalid) return;
-        const md = &assets.get(o.mr.rt.asset).model;
+        const md = &tc.models[o.mr.rt.asset].?.model;
         const sk = if (md.skeleton) |*s| s else {
             if (!md.morph_clips or o.a.pal_tick != anim.palettes.epoch) return;
             (o.a).step(md, tc.dt, o.xf);
@@ -351,6 +352,7 @@ var tc: struct {
     ortho: bool = false,
     ortho_half: f32 = 1,
     frame: u32 = 0,
+    models: []const ?*assets.Asset = &.{},
 } = .{};
 
 fn useGraph(g: ?*graph.AnimGraph) bool {
@@ -382,7 +384,7 @@ fn assignSlots() u32 {
             bits_left &= bits_left - 1;
             const a = &j.ch.slice(Animator3D)[row];
             const e = j.ch.entities()[row];
-            const n: usize = assets.get(j.ch.slice(Mesh3D)[row].rt.asset).model.skeleton.?.joints;
+            const n: usize = tc.models[j.ch.slice(Mesh3D)[row].rt.asset].?.model.skeleton.?.joints;
             if (a.lod.slot != anim.FramePalettes.none and a.lod.slot < slots.items.len) {
                 const sl = &slots.items[a.lod.slot];
                 if (sl.used and sl.owner == e.index) releaseSlot(a.lod.slot);
@@ -578,7 +580,7 @@ fn mixRows(dst: []Rows, from: []const Rows, to: []const Rows, f: f32) void {
 
 fn leadFn(a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
     if (a.lod.plan != .leader) return;
-    const md = &assets.get(mr.rt.asset).model;
+    const md = &tc.models[mr.rt.asset].?.model;
     const sk = &md.skeleton.?;
     const n: usize = sk.joints;
     const first = beginEval(a, n);
@@ -599,7 +601,7 @@ fn showFn(a: *Animator3D, mr: *const Mesh3D) void {
         .none, .hidden, .pending => return,
         .hold, .leader, .member, .deferred => {},
     }
-    const sk = &assets.get(mr.rt.asset).model.skeleton.?;
+    const sk = &tc.models[mr.rt.asset].?.model.skeleton.?;
     const n: usize = sk.joints;
     if (a.lod.plan == .member) {
         a.lod.acc_dt = 0;
@@ -715,6 +717,7 @@ fn memberJob(j: *const Job, _: usize) void {
 /// The serial part of the tick must have run (`anim.palettes.assign`, `anim_graph.resolve`). Steps every animated
 /// entity's logic and evaluates the poses the settings call for. The result does not depend on the worker count.
 pub fn tick(w: *ecs.World, dt: f32) void {
+    tc.models = (Assets.of(w) orelse return).models.slots.items;
     dirty = true;
     const st = of(w).*;
     tc.frame = frameOf(w).n;
@@ -792,7 +795,7 @@ var caught = std.atomic.Value(u32).init(0);
 fn catchFn(a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
     if (!a.lod.stale or a.lod.drawn != tc.frame) return;
     if (mr.rt.asset == assets.invalid or a.pal_tick != anim.palettes.epoch) return;
-    const md = &assets.get(mr.rt.asset).model;
+    const md = &tc.models[mr.rt.asset].?.model;
     const sk = if (md.skeleton) |*s| s else return;
     const n: usize = sk.joints;
     const out = target(a, n);
@@ -826,6 +829,7 @@ pub fn catchUp(w: *ecs.World) void {
         stats.caught_up = 0;
         return;
     }
+    tc.models = (Assets.of(w) orelse return).models.slots.items;
     tc.frame = frameOf(w).n;
     caught.store(0, .monotonic);
     ik.gatherDrawn(w, tc.frame);
@@ -840,6 +844,7 @@ pub fn wake(w: *ecs.World, e: ecs.Entity) void {
     const a = w.get(Animator3D, e) orelse return;
     if (!a.lod.stale) return;
     const mr = w.get(Mesh3D, e) orelse return;
+    tc.models = (Assets.of(w) orelse return).models.slots.items;
     tc.frame = frameOf(w).n;
     markDrawn(w, a);
     ik.gatherEntity(w, e);

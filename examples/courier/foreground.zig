@@ -22,17 +22,14 @@ const Piece = struct { tex: *gfx.Texture, anchor: Vec2, k: f32, flip: bool, hang
 pub const Foreground = struct {
     pieces: std.ArrayList(Piece) = .empty,
 
-    fn tex(name: []const u8) *gfx.Texture {
-        var buf: [64]u8 = undefined;
-        return gfx.texture(std.mem.print(&buf, "art/fg/{s}.png", .{name}) catch @panic("print buffer too small"));
-    }
-
-    fn add(f: *Foreground, o: struct { name: []const u8, anchor: Vec2, hang: bool, k0: f32, flip: bool }) void {
+    fn add(f: *Foreground, o: struct { assets: *e.Assets, name: []const u8, anchor: Vec2, hang: bool, k0: f32, flip: bool }) void {
         const k = if (std.mem.eql(u8, o.name, "post")) o.k0 * 0.62 else o.k0;
-        f.pieces.append(alloc, .{ .tex = tex(o.name), .anchor = o.anchor, .k = k, .flip = o.flip, .hang = o.hang, .alpha = if (o.hang) 0.82 else 0.92 }) catch @panic("oom");
+        var buf: [64]u8 = undefined;
+        const tex = o.assets.texture(std.mem.print(&buf, "art/fg/{s}.png", .{o.name}) catch @panic("print buffer too small"));
+        f.pieces.append(alloc, .{ .tex = tex, .anchor = o.anchor, .k = k, .flip = o.flip, .hang = o.hang, .alpha = if (o.hang) 0.82 else 0.92 }) catch @panic("oom");
     }
 
-    pub fn setup(specs: []const terrain.Spec) Foreground {
+    pub fn setup(assets: *e.Assets, specs: []const terrain.Spec) Foreground {
         var f = Foreground{};
         var rng = m.Rng.init(91);
         for (specs) |s| {
@@ -47,7 +44,7 @@ pub const Foreground = struct {
                     const name = if (mine) mine_bottom[rng.below(mine_bottom.len)] else bottom[rng.below(bottom.len)];
                     const k = rng.range(0.8, 1.1);
                     const flip = rng.randf() < 0.5;
-                    f.add(.{ .name = name, .anchor = v2(x * tile, (r.pos.y + 2.3) * tile), .hang = false, .k0 = k, .flip = flip });
+                    f.add(.{ .assets = assets, .name = name, .anchor = v2(x * tile, (r.pos.y + 2.3) * tile), .hang = false, .k0 = k, .flip = flip });
                     x += rng.range(9, 17);
                 }
             }
@@ -58,7 +55,7 @@ pub const Foreground = struct {
                     const name2 = top[rng.below(top.len)];
                     const k = rng.range(0.55, 0.75);
                     const flip = rng.randf() < 0.5;
-                    f.add(.{ .name = name2, .anchor = v2(x2 * tile, 25.6 * tile), .hang = true, .k0 = k, .flip = flip });
+                    f.add(.{ .assets = assets, .name = name2, .anchor = v2(x2 * tile, 25.6 * tile), .hang = true, .k0 = k, .flip = flip });
                     x2 += rng.range(8, 15);
                 }
             }
@@ -66,7 +63,7 @@ pub const Foreground = struct {
         // The bluff above the mine reads as a ceiling from inside the cave.
         for ([2]f32{ 88.0, 104.0 }) |x3| {
             const i: usize = @intFromFloat(x3);
-            f.add(.{ .name = top[i % 3], .anchor = v2(x3 * tile, 25.6 * tile), .hang = true, .k0 = 0.6, .flip = i % 2 == 0 });
+            f.add(.{ .assets = assets, .name = top[i % 3], .anchor = v2(x3 * tile, 25.6 * tile), .hang = true, .k0 = 0.6, .flip = i % 2 == 0 });
         }
         return f;
     }

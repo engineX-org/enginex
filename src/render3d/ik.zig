@@ -48,6 +48,7 @@ const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
 const assets = @import("assets.zig");
+const Assets = @import("../Assets.zig");
 const attach = @import("attach.zig");
 const ecs = @import("../ecs/ecs.zig");
 const ikm = @import("../anim/ik.zig");
@@ -168,7 +169,7 @@ pub const IkRig = struct {
             out.info("waiting for the model to load", .{});
             return;
         }
-        const md = &assets.get(mr.rt.asset).model;
+        const md = &(Assets.of(w) orelse return).models.get(mr.rt.asset).model;
         if (md.skeleton == null) {
             out.problem("{s} has no joints", .{mr.mesh});
             return;
@@ -496,6 +497,7 @@ fn groundDelta(gt: GlobalTransform3D, up_m: Vec3, point: Vec3) f32 {
 /// Fills the plan of every entity that has an `IkRig`, in query order, in one serial pass. Call it once per tick before the poses are
 /// evaluated.
 pub fn gather(w: *ecs.World, dt: f32) void {
+    const models = &(Assets.of(w) orelse return).models;
     var it = w.query(.{ *IkRig, Mesh3D, *const Animator3D }).chunks();
     while (it.next()) |ch| {
         const rigs = ch.slice(IkRig);
@@ -508,12 +510,13 @@ pub fn gather(w: *ecs.World, dt: f32) void {
                 rig.rt.active = false;
                 continue;
             }
-            gatherOne(.{ .w = w, .e = e, .rig = rig, .mr = &mrs[i], .an = &ans[i], .dt = dt });
+            gatherOne(.{ .w = w, .models = models, .e = e, .rig = rig, .mr = &mrs[i], .an = &ans[i], .dt = dt });
         }
     }
 }
 
 pub fn gatherDrawn(w: *ecs.World, frame: u32) void {
+    const models = &(Assets.of(w) orelse return).models;
     var it = w.query(.{ *IkRig, Mesh3D, *const Animator3D }).chunks();
     while (it.next()) |ch| {
         const rigs = ch.slice(IkRig);
@@ -521,7 +524,7 @@ pub fn gatherDrawn(w: *ecs.World, frame: u32) void {
         const ans = ch.slice(Animator3D);
         for (ch.entities(), 0..) |e, i| {
             if (!ans[i].lod.stale or ans[i].lod.drawn != frame) continue;
-            gatherOne(.{ .w = w, .e = e, .rig = &rigs[i], .mr = &mrs[i], .an = &ans[i], .dt = 0 });
+            gatherOne(.{ .w = w, .models = models, .e = e, .rig = &rigs[i], .mr = &mrs[i], .an = &ans[i], .dt = 0 });
         }
     }
 }
@@ -530,10 +533,10 @@ pub fn gatherEntity(w: *ecs.World, e: Entity) void {
     const rig = w.get(IkRig, e) orelse return;
     const mr = w.get(Mesh3D, e) orelse return;
     const an = w.get(Animator3D, e) orelse return;
-    gatherOne(.{ .w = w, .e = e, .rig = rig, .mr = mr, .an = an, .dt = 0 });
+    gatherOne(.{ .w = w, .models = &(Assets.of(w) orelse return).models, .e = e, .rig = rig, .mr = mr, .an = an, .dt = 0 });
 }
 
-fn gatherOne(o: struct { w: *ecs.World, e: Entity, rig: *IkRig, mr: *const Mesh3D, an: *const Animator3D, dt: f32 }) void {
+fn gatherOne(o: struct { w: *ecs.World, models: *const assets.Models, e: Entity, rig: *IkRig, mr: *const Mesh3D, an: *const Animator3D, dt: f32 }) void {
     const rt = &o.rig.rt;
     rt.active = false;
     rt.plan.n = 0;
@@ -542,7 +545,7 @@ fn gatherOne(o: struct { w: *ecs.World, e: Entity, rig: *IkRig, mr: *const Mesh3
         rt.state = .no_model;
         return;
     }
-    const md = &assets.get(o.mr.rt.asset).model;
+    const md = &o.models.get(o.mr.rt.asset).model;
     if (!resolve(o.rig, o.mr, md)) return;
     const rw = std.math.clamp(o.rig.weight, 0, 1);
     if (!(rw > 0)) {
@@ -691,7 +694,7 @@ pub fn probe(w: *ecs.World, e: Entity, index: usize, smoothed: bool) ?Probe {
     const mr = w.get(Mesh3D, e) orelse return null;
     const an = w.get(Animator3D, e) orelse return null;
     if (mr.rt.asset == assets.invalid) return null;
-    const md = &assets.get(mr.rt.asset).model;
+    const md = &(Assets.of(w) orelse return null).models.get(mr.rt.asset).model;
     const sk = if (md.skeleton) |*s| s else return null;
     var buf: [max_names]u16 = undefined;
     const all = chainOf(md, sk, c, &buf) orelse return null;

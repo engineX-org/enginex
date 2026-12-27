@@ -36,26 +36,12 @@ fn sizeFake(_: ?*anyopaque, _: []const u8) ?u64 {
     return null;
 }
 
-const Silent = struct {
-    saved: fileio.AssetIo,
-
-    fn begin() Silent {
-        const saved = fileio.asset_io;
-        fileio.asset_io = .{ .read = readFake, .size = sizeFake };
-        return .{ .saved = saved };
-    }
-
-    fn end(s: Silent) void {
-        fileio.asset_io = s.saved;
-    }
-};
+const fake_files: fileio.AssetFiles = .{ .io = .{ .read = readFake, .size = sizeFake } };
 
 test "audio: two callers that stream at once get two voices and stopping one leaves the other" {
-    const s = Silent.begin();
-    defer s.end();
     const mx = try audio.Mixer.create(.{ .gpa = alloc });
     defer mx.destroy();
-    const data = audio.loadStream("music/a.mp3").?;
+    const data = audio.StreamData.load(&fake_files, "music/a.mp3").?;
     const first = mx.stream(data, .{}).?;
     const second = mx.stream(data, .{ .bus = .ambience }).?;
     try std.testing.expect(first.slot != second.slot);
@@ -67,11 +53,9 @@ test "audio: two callers that stream at once get two voices and stopping one lea
 }
 
 test "audio: a stale handle does nothing, even after its voice is reused" {
-    const s = Silent.begin();
-    defer s.end();
     const mx = try audio.Mixer.create(.{ .gpa = alloc });
     defer mx.destroy();
-    const snd = audio.loadWav("sfx/a.wav").?;
+    const snd = audio.Sound.load(&fake_files, "sfx/a.wav").?;
     const old = mx.play(snd, .{}).?;
     mx.stop(old);
     const reused = mx.play(snd, .{ .loop = true }).?;
@@ -87,11 +71,9 @@ test "audio: a stale handle does nothing, even after its voice is reused" {
 }
 
 test "audio: a fade out ends the voice, a sound ends when it is over, a loop does not" {
-    const s = Silent.begin();
-    defer s.end();
     const mx = try audio.Mixer.create(.{ .gpa = alloc });
     defer mx.destroy();
-    const snd = audio.loadWav("sfx/a.wav").?;
+    const snd = audio.Sound.load(&fake_files, "sfx/a.wav").?;
     const faded = mx.play(snd, .{ .loop = true }).?;
     const looped = mx.play(snd, .{ .loop = true }).?;
     const once = mx.play(snd, .{}).?;
@@ -105,14 +87,12 @@ test "audio: a fade out ends the voice, a sound ends when it is over, a loop doe
 }
 
 test "audio: two mixers keep their own voices, and a mixer with no device mixes what the caller pulls" {
-    const s = Silent.begin();
-    defer s.end();
     const a = try audio.Mixer.create(.{ .gpa = alloc });
     defer a.destroy();
     const b = try audio.Mixer.create(.{ .gpa = alloc });
     defer b.destroy();
     a.open(.{ .on = true, .device = false });
-    const snd = audio.loadWav("sfx/a.wav").?;
+    const snd = audio.Sound.load(&fake_files, "sfx/a.wav").?;
     const h = a.play(snd, .{}).?;
     try std.testing.expectEqual(@as(usize, 1), a.activeVoices());
     try std.testing.expectEqual(@as(usize, 0), b.activeVoices());
@@ -137,6 +117,7 @@ fn sceneGame() !app.Harness(Game) {
     return app.Harness(Game).init(alloc, .{
         .name = "audio-test",
         .assets = false,
+        .asset_io = fake_files.io,
         .audio = false,
         .scene = "main.scene",
         .files = &.{.{ .path = "main.scene", .bytes = scene_text }},
@@ -152,8 +133,6 @@ fn find(h: *app.Harness(Game), name: []const u8) ecs.Entity {
 }
 
 test "audio: a scene with AudioSource plays it, the game controls it, and removing the entity stops it" {
-    const s = Silent.begin();
-    defer s.end();
     var h = try sceneGame();
     defer h.deinit();
     try std.testing.expectEqual(@as(usize, 0), h.ctx.audio.activeVoices());
@@ -185,8 +164,6 @@ test "audio: a scene with AudioSource plays it, the game controls it, and removi
 }
 
 test "audio: ctx.reloadScene stops the voices of the old world and the new world plays its own" {
-    const s = Silent.begin();
-    defer s.end();
     var h = try sceneGame();
     defer h.deinit();
     h.tick(1);
@@ -199,8 +176,6 @@ test "audio: ctx.reloadScene stops the voices of the old world and the new world
 }
 
 test "audio: AudioSource is saved with the scene and the voice state is not" {
-    const s = Silent.begin();
-    defer s.end();
     var h = try sceneGame();
     defer h.deinit();
     h.tick(1);

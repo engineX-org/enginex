@@ -16,17 +16,18 @@ const sounds = [_][]const u8{ "blip_0", "checkpoint_0", "clang_0", "cloth_0", "c
 
 pub fn main() !void {
     e.clock.ensure();
-    e.fileio.setAssetRoot("examples/courier/assets");
+    var files: e.fileio.AssetFiles = .{};
+    files.setRoot("examples/courier/assets");
     const mx = try audio.Mixer.create(.{ .gpa = e.fileio.alloc });
     defer mx.destroy();
     mx.open(.{ .on = true, .device = false });
     for (sounds, 0..) |name, i| {
         var buf: [96]u8 = undefined;
-        const snd = audio.loadWav(try std.mem.print(&buf, "audio/sfx/{s}.wav", .{name})) orelse return error.MissingSound;
+        const snd = audio.Sound.load(&files, try std.mem.print(&buf, "audio/sfx/{s}.wav", .{name})) orelse return error.MissingSound;
         _ = mx.play(snd, .{ .loop = true, .volume_db = -12, .bus = if (i < 10) .sfx else .ambience }) orelse return error.NoVoice;
     }
     for ([_][]const u8{ "audio/music/title.mp3", "audio/music/amb_mine.mp3" }) |rel| {
-        _ = mx.stream(audio.loadStream(rel) orelse return error.MissingStream, .{ .volume_db = -6 }) orelse return error.NoVoice;
+        _ = mx.stream(audio.StreamData.load(&files, rel) orelse return error.MissingStream, .{ .volume_db = -6 }) orelse return error.NoVoice;
     }
     var out: [block_frames * 2]f32 = undefined;
     const blocks = seconds * audio.rate / block_frames;

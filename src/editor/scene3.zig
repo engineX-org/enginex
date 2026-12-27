@@ -9,6 +9,7 @@ const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
 const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const tr = @import("../transform.zig");
@@ -62,7 +63,7 @@ pub fn parentWorld(w: *ecs.World, e: Entity) tr.GlobalTransform3D {
 pub fn modelOf(w: *ecs.World, e: Entity) ?*const assets.Asset {
     const mr = w.get(components.Mesh3D, e) orelse return null;
     if (mr.rt.asset == assets.invalid) return null;
-    return assets.get(mr.rt.asset);
+    return (RunAssets.of(w) orelse return null).models.get(mr.rt.asset);
 }
 
 /// Some model of the scene is still to be loaded by the renderer, so boxes around it are not final.

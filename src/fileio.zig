@@ -108,15 +108,6 @@ test "fileio: the counting allocator keeps exact counts while several threads al
     try std.testing.expectEqual(@as(u64, 8 * 40000), after.frees - before.frees);
 }
 
-var root_buf: [1024]u8 = undefined;
-var root_len: usize = 0;
-
-/// Sets the folder `assetPath` resolves against.
-pub fn setAssetRoot(path: []const u8) void {
-    @memcpy(root_buf[0..path.len], path);
-    root_len = path.len;
-}
-
 /// The folder of the game's source files (scenes, render graph, styles), as the build saw it. Debug
 /// and editor builds read and write files there. A shipping build (an optimized build without the
 /// editor) leaves it empty so that no path of the build machine ends up in the binary.
@@ -125,9 +116,7 @@ pub const project_dir: []const u8 = blk: {
     break :blk if (std.mem.endsWith(u8, d, "/.")) d[0 .. d.len - 2] else d;
 };
 
-/// The path of the file `rel` in the folder `root`, zero-terminated in `buf`, or null when it does not fit. Every file
-/// of the project and of the asset folder gets its path here, from a root that does not depend on the working
-/// directory: `project_dir`, `assetRoot()` or the folder an editor document was opened on.
+/// The path of the file `rel` in the folder `root`, zero-terminated in `buf`, or null when it does not fit.
 pub fn pathIn(buf: []u8, root: []const u8, rel: []const u8) ?[:0]const u8 {
     return std.mem.printSentinel(buf, "{s}/{s}", .{ root, rel }, 0) catch null;
 }
@@ -164,60 +153,15 @@ fn dirExists(path: []const u8) bool {
     return true;
 }
 
-/// Sets the asset root the build gave the game (`GameOptions.assets`): that folder in the source
-/// tree when it exists (a shipping build does not know it), else `assets` next to the executable
-/// (where the build installs a copy). A shipping build also tries `assets` in the working directory;
-/// a build that knows its project folder never looks there. False, with the root unchanged, when none
-/// exists.
-pub fn useDefaultAssetRoot() bool {
-    if (build_options.assets_dir.len > 0 and dirExists(build_options.assets_dir)) {
-        setAssetRoot(build_options.assets_dir);
-        return true;
-    }
-    const io = std.Io.Threaded.global_single_threaded.io();
-    var exe_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    if (std.process.executableDirPath(io, &exe_buf)) |n| {
-        var buf: [1024]u8 = undefined;
-        const next_to_exe = std.mem.print(&buf, "{s}/assets", .{exe_buf[0..n]}) catch "";
-        if (next_to_exe.len > 0 and dirExists(next_to_exe)) {
-            setAssetRoot(next_to_exe);
-            return true;
-        }
-    } else |err| log.debug("assets: cannot find the executable folder: {s}", .{@errorName(err)});
-    if (project_dir.len == 0 and dirExists("assets")) {
-        setAssetRoot("assets");
-        return true;
-    }
-    return false;
-}
-
-/// The folder `assetPath` resolves against.
-pub fn assetRoot() []const u8 {
-    return root_buf[0..root_len];
-}
-
 /// The folder of the project that the build writes generated files in (`SheetSource` in `enginex-build/game.zig`). An asset below it
 /// that is not in the asset root is read from the project folder, so a run from the source tree finds it; the
 /// installed assets hold a copy.
 pub const generated_dir = ".enginex";
 
-pub fn assetPath(buf: []u8, rel: []const u8) [:0]const u8 {
-    const path = pathIn(buf, root_buf[0..root_len], rel).?;
-    if (project_dir.len > 0 and std.mem.startsWith(u8, rel, generated_dir ++ "/") and !exists(path)) {
-        return projectPath(buf, rel).?;
-    }
-    return path;
-}
-
 pub fn exists(path: [:0]const u8) bool {
     const f = fopen(path.ptr, "rb") orelse return false;
     _ = fclose(f);
     return true;
-}
-
-pub fn assetExists(rel: []const u8) bool {
-    var buf: [1024]u8 = undefined;
-    return exists(assetPath(&buf, rel));
 }
 
 pub fn readFile(path: [:0]const u8) ?[]u8 {
@@ -234,10 +178,10 @@ pub fn readFile(path: [:0]const u8) ?[]u8 {
     return mem;
 }
 
-/// Where the bytes of an asset come from. The engine reads every model and texture of the asset root
-/// through `asset_io`, so a platform with its own file system (a console, a package, a network
-/// mount) replaces the two functions and nothing else changes. Both are called from worker threads
-/// while assets stream, so they must be thread safe. `read` returns bytes allocated with `alloc`.
+/// Where the bytes of an asset come from, for a platform with its own file system (a console, a package, a network
+/// mount): set `AssetFiles.io` and the engine reads every model, texture and sound through it. Both functions are
+/// called from worker threads while assets stream, so they must be thread safe. `read` returns bytes allocated with
+/// `alloc`.
 pub const AssetIo = struct {
     ctx: ?*anyopaque = null,
     read: *const fn (ctx: ?*anyopaque, rel: []const u8) ?[]u8,
@@ -245,44 +189,87 @@ pub const AssetIo = struct {
     size: *const fn (ctx: ?*anyopaque, rel: []const u8) ?u64,
 };
 
-fn fsRead(_: ?*anyopaque, rel: []const u8) ?[]u8 {
-    var buf: [1024]u8 = undefined;
-    return readFile(assetPath(&buf, rel));
-}
+pub const AssetFiles = struct {
+    root_buf: [1024]u8 = undefined,
+    root_len: usize = 0,
+    /// Null reads the files below the root through libc.
+    io: ?AssetIo = null,
 
-fn fsSize(_: ?*anyopaque, rel: []const u8) ?u64 {
-    var buf: [1024]u8 = undefined;
-    const path = assetPath(&buf, rel);
-    const f = fopen(path.ptr, "rb") orelse return null;
-    defer _ = fclose(f);
-    _ = fseek(f, 0, 2);
-    return @intCast(ftell(f));
-}
+    pub fn setRoot(f: *AssetFiles, dir: []const u8) void {
+        @memcpy(f.root_buf[0..dir.len], dir);
+        f.root_len = dir.len;
+    }
 
-/// The default: files below the asset root, through libc.
-pub const fs_io: AssetIo = .{ .read = fsRead, .size = fsSize };
+    pub fn root(f: *const AssetFiles) []const u8 {
+        return f.root_buf[0..f.root_len];
+    }
 
-/// The back end in use. Set it before the first asset loads.
-pub var asset_io: AssetIo = fs_io;
+    /// Sets the asset root the build gave the game (`GameOptions.assets`): that folder in the source
+    /// tree when it exists (a shipping build does not know it), else `assets` next to the executable
+    /// (where the build installs a copy). A shipping build also tries `assets` in the working directory;
+    /// a build that knows its project folder never looks there. False, with the root unchanged, when none
+    /// exists.
+    pub fn useDefaultRoot(f: *AssetFiles) bool {
+        if (build_options.assets_dir.len > 0 and dirExists(build_options.assets_dir)) {
+            f.setRoot(build_options.assets_dir);
+            return true;
+        }
+        const io = std.Io.Threaded.global_single_threaded.io();
+        var exe_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        if (std.process.executableDirPath(io, &exe_buf)) |n| {
+            var buf: [1024]u8 = undefined;
+            const next_to_exe = std.mem.print(&buf, "{s}/assets", .{exe_buf[0..n]}) catch "";
+            if (next_to_exe.len > 0 and dirExists(next_to_exe)) {
+                f.setRoot(next_to_exe);
+                return true;
+            }
+        } else |err| log.debug("assets: cannot find the executable folder: {s}", .{@errorName(err)});
+        if (project_dir.len == 0 and dirExists("assets")) {
+            f.setRoot("assets");
+            return true;
+        }
+        return false;
+    }
 
-pub fn readAsset(rel: []const u8) ?[]u8 {
-    return asset_io.read(asset_io.ctx, rel);
-}
+    pub fn path(f: *const AssetFiles, buf: []u8, rel: []const u8) [:0]const u8 {
+        const full = pathIn(buf, f.root(), rel).?;
+        if (project_dir.len > 0 and std.mem.startsWith(u8, rel, generated_dir ++ "/") and !exists(full)) {
+            return projectPath(buf, rel).?;
+        }
+        return full;
+    }
 
-/// The size of an asset file in bytes, or null when it does not exist.
-pub fn assetSize(rel: []const u8) ?u64 {
-    return asset_io.size(asset_io.ctx, rel);
-}
+    pub fn has(f: *const AssetFiles, rel: []const u8) bool {
+        var buf: [1024]u8 = undefined;
+        return exists(f.path(&buf, rel));
+    }
 
-/// The modification time of an asset file in nanoseconds since the epoch, or 0 when the file is not on the
-/// file system (another back end, a packaged asset) or the platform does not say.
-pub fn assetModified(rel: []const u8) i96 {
-    var buf: [1024]u8 = undefined;
-    const full = assetPath(&buf, rel);
-    const io = std.Io.Threaded.global_single_threaded.io();
-    const info = std.Io.Dir.cwd().statFile(io, full, .{}) catch return 0;
-    return info.mtime.nanoseconds;
-}
+    /// The bytes of the asset `rel`, allocated with `alloc`, or null when it cannot be read.
+    pub fn read(f: *const AssetFiles, rel: []const u8) ?[]u8 {
+        if (f.io) |io| return io.read(io.ctx, rel);
+        var buf: [1024]u8 = undefined;
+        return readFile(f.path(&buf, rel));
+    }
+
+    pub fn size(f: *const AssetFiles, rel: []const u8) ?u64 {
+        if (f.io) |io| return io.size(io.ctx, rel);
+        var buf: [1024]u8 = undefined;
+        const file = fopen(f.path(&buf, rel).ptr, "rb") orelse return null;
+        defer _ = fclose(file);
+        _ = fseek(file, 0, 2);
+        return @intCast(ftell(file));
+    }
+
+    /// The modification time of an asset file in nanoseconds since the epoch, or 0 when the file is not on the
+    /// file system (another back end, a packaged asset) or the platform does not say.
+    pub fn modified(f: *const AssetFiles, rel: []const u8) i96 {
+        var buf: [1024]u8 = undefined;
+        const full = f.path(&buf, rel);
+        const io = std.Io.Threaded.global_single_threaded.io();
+        const info = std.Io.Dir.cwd().statFile(io, full, .{}) catch return 0;
+        return info.mtime.nanoseconds;
+    }
+};
 
 pub fn writeFile(path: [:0]const u8, data: []const u8) bool {
     const f = fopen(path.ptr, "wb") orelse return false;
@@ -343,26 +330,13 @@ pub fn makeDir(path: [:0]const u8) void {
     paths.makeDir(path);
 }
 
-var app_name_buf: [64]u8 = undefined;
-var app_name_len: usize = 0;
-
-/// Names the per-user folder.
-pub fn setAppName(name: []const u8) void {
-    const n = @min(name.len, app_name_buf.len);
-    @memcpy(app_name_buf[0..n], name[0..n]);
-    app_name_len = n;
-}
-
-pub fn appName() []const u8 {
-    return if (app_name_len == 0) "Game" else app_name_buf[0..app_name_len];
-}
-
-/// Path of `name` inside the per-user data directory (see platform/paths.zig). Creates the directory.
-pub fn userPath(buf: []u8, name: []const u8) [:0]const u8 {
+/// Path of `name` inside the per-user data directory of the game `app` (see platform/paths.zig).
+/// Creates the directory.
+pub fn userPath(o: struct { buf: []u8, app: []const u8, name: []const u8 }) [:0]const u8 {
     var dir_buf: [512]u8 = undefined;
-    const dir = paths.userDir(&dir_buf, appName());
+    const dir = paths.userDir(&dir_buf, o.app);
     const sep = paths.separators[paths.separators.len - 1];
-    const full = std.mem.printSentinel(buf, "{s}{c}{s}", .{ dir, sep, name }, 0) catch @panic("print buffer too small");
+    const full = std.mem.printSentinel(o.buf, "{s}{c}{s}", .{ dir, sep, o.name }, 0) catch @panic("print buffer too small");
     makeParentDirs(full);
     return full;
 }

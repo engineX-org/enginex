@@ -24,9 +24,11 @@ fn ms(from: u64) f64 {
     return stm.ms(stm.since(from));
 }
 
-fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64, stamp: *u64) !nav3d.BakeResult {
+fn bakeLevel(gpa: std.mem.Allocator, loaded: *e.Assets, bake_ms: *f64, stamp: *u64) !nav3d.BakeResult {
     var registry = game.initRegistry();
-    const sim = try game.Sim.create(gpa, .{ .registry = &registry, .workers = 0, .link = null, .wolf_nav = false });
+    var link: e.ecs.RunLink = .{ .gpa = gpa, .assets = loaded };
+    defer link.deinit();
+    const sim = try game.Sim.create(gpa, .{ .registry = &registry, .workers = 0, .link = &link, .wolf_nav = false });
     defer sim.destroy(gpa);
     sim.world.update(0);
     stamp.* = nav3d.sourceHash(&sim.world).?;
@@ -35,17 +37,17 @@ fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64, stamp: *u64) !nav3d.BakeResu
     return nav3d.bakeWorld(&sim.world, game.Layer, gpa, null);
 }
 
-pub fn bake(gpa: std.mem.Allocator, file: ?[]const u8) u8 {
+pub fn bake(gpa: std.mem.Allocator, loaded: *e.Assets, file: ?[]const u8) u8 {
     e.clock.ensure();
     var took: f64 = 0;
     var stamp: u64 = 0;
-    const baked = bakeLevel(gpa, &took, &stamp) catch |err| {
+    const baked = bakeLevel(gpa, loaded, &took, &stamp) catch |err| {
         log.err("hero3d: cannot bake the level: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer gpa.free(baked.blob);
     var buf: [512]u8 = undefined;
-    const path = if (file) |f| std.mem.printSentinel(&buf, "{s}", .{f}, 0) catch return 1 else e.fileio.assetPath(&buf, asset);
+    const path = if (file) |f| std.mem.printSentinel(&buf, "{s}", .{f}, 0) catch return 1 else loaded.files.path(&buf, asset);
     nav3d.save(path, baked.blob) catch |err| {
         log.err("hero3d: cannot write {s}: {s}\n", .{ path, @errorName(err) });
         return 1;
@@ -100,9 +102,11 @@ fn horizontal(a: Vec3, b: Vec3) f32 {
     return @sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
 }
 
-fn chase(o: struct { gpa: std.mem.Allocator, workers: ?u32, wolf_nav: bool = true, ticks: u32 }) !Chase {
+fn chase(o: struct { gpa: std.mem.Allocator, assets: *e.Assets, workers: ?u32, wolf_nav: bool = true, ticks: u32 }) !Chase {
     var registry = game.initRegistry();
-    const sim = try game.Sim.create(o.gpa, .{ .registry = &registry, .workers = o.workers, .link = null, .scene_text = room_scene, .wolf_nav = o.wolf_nav });
+    var link: e.ecs.RunLink = .{ .gpa = o.gpa, .assets = o.assets };
+    defer link.deinit();
+    const sim = try game.Sim.create(o.gpa, .{ .registry = &registry, .workers = o.workers, .link = &link, .scene_text = room_scene, .wolf_nav = o.wolf_nav });
     defer sim.destroy(o.gpa);
     sim.world.update(0);
     const baked = try nav3d.bakeWorld(&sim.world, game.Layer, o.gpa, null);
@@ -127,28 +131,30 @@ fn chase(o: struct { gpa: std.mem.Allocator, workers: ?u32, wolf_nav: bool = tru
     return out;
 }
 
-pub fn run(gpa: std.mem.Allocator) u8 {
+pub fn run(gpa: std.mem.Allocator, loaded: *e.Assets) u8 {
     e.clock.ensure();
     var ok = true;
 
     var took: f64 = 0;
     var stamp: u64 = 0;
-    const fresh = bakeLevel(gpa, &took, &stamp) catch |err| {
+    const fresh = bakeLevel(gpa, loaded, &took, &stamp) catch |err| {
         log.err("hero3d: nav check FAIL: cannot bake the level: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer gpa.free(fresh.blob);
     log.debug("hero3d: baked the level: {d} polygons, {d} bytes, {d:.1} ms\n", .{ fresh.polygons, fresh.blob.len, took });
-    if (e.fileio.readAsset(asset)) |committed| {
+    if (loaded.files.read(asset)) |committed| {
         defer e.fileio.alloc.free(committed);
         failf(&ok, std.mem.eql(u8, committed, fresh.blob), "{s} is not what a fresh bake makes ({d} bytes against {d}); run `zig build hero3d-nav-bake`", .{ asset, committed.len, fresh.blob.len });
     } else fail(&ok, "{s} is missing; run `zig build hero3d-nav-bake`", .{asset});
     failf(&ok, fresh.polygons > 50, "the level has {d} polygons", .{fresh.polygons});
-    failf(&ok, nav3d.readStamp(asset) == stamp, "{s}{s} holds {?x}, the level's static colliders and bake settings give {x}; run `zig build hero3d-nav-bake`", .{ asset, nav3d.stamp_ext, nav3d.readStamp(asset), stamp });
+    failf(&ok, nav3d.readStamp(&loaded.files, asset) == stamp, "{s}{s} holds {?x}, the level's static colliders and bake settings give {x}; run `zig build hero3d-nav-bake`", .{ asset, nav3d.stamp_ext, nav3d.readStamp(&loaded.files, asset), stamp });
 
     {
         var registry = game.initRegistry();
-        const sim = game.Sim.create(gpa, .{ .registry = &registry, .workers = 0, .link = null }) catch |err| {
+        var link: e.ecs.RunLink = .{ .gpa = gpa, .assets = loaded };
+        defer link.deinit();
+        const sim = game.Sim.create(gpa, .{ .registry = &registry, .workers = 0, .link = &link }) catch |err| {
             log.err("hero3d: nav check FAIL: no sim: {s}\n", .{@errorName(err)});
             return 1;
         };
@@ -178,11 +184,11 @@ pub fn run(gpa: std.mem.Allocator) u8 {
         }
     }
 
-    const around = chase(.{ .gpa = gpa, .workers = 0, .ticks = 1500 }) catch |err| {
+    const around = chase(.{ .gpa = gpa, .assets = loaded, .workers = 0, .ticks = 1500 }) catch |err| {
         log.err("hero3d: nav check FAIL: chase: {s}\n", .{@errorName(err)});
         return 1;
     };
-    const straight = chase(.{ .gpa = gpa, .workers = 0, .wolf_nav = false, .ticks = 1500 }) catch |err| {
+    const straight = chase(.{ .gpa = gpa, .assets = loaded, .workers = 0, .wolf_nav = false, .ticks = 1500 }) catch |err| {
         log.err("hero3d: nav check FAIL: straight chase: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -190,8 +196,8 @@ pub fn run(gpa: std.mem.Allocator) u8 {
     failf(&ok, around.reached != null, "the wolf following the path never came within 1.5 m of the hero (closest {d:.2} m)", .{around.closest});
     failf(&ok, straight.reached == null and straight.closest > 3.0, "the straight chase was expected to stay outside the room (closest {d:.2} m)", .{straight.closest});
 
-    const all = chase(.{ .gpa = gpa, .workers = null, .ticks = 1500 }) catch return 1;
-    const four = chase(.{ .gpa = gpa, .workers = 4, .ticks = 1500 }) catch return 1;
+    const all = chase(.{ .gpa = gpa, .assets = loaded, .workers = null, .ticks = 1500 }) catch return 1;
+    const four = chase(.{ .gpa = gpa, .assets = loaded, .workers = 4, .ticks = 1500 }) catch return 1;
     for ([_]Chase{ all, four }) |c| {
         failf(&ok, c.reached == around.reached and @as(u32, @bitCast(c.wolf.x)) == @as(u32, @bitCast(around.wolf.x)) and @as(u32, @bitCast(c.wolf.z)) == @as(u32, @bitCast(around.wolf.z)), "a chase with more workers ended at tick {?d}, ({d:.4}, {d:.4}), not tick {?d}, ({d:.4}, {d:.4})", .{ c.reached, c.wolf.x, c.wolf.z, around.reached, around.wolf.x, around.wolf.z });
     }

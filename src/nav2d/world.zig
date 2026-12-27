@@ -1,3 +1,4 @@
+const Assets = @import("../Assets.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const geometry = @import("geometry.zig");
@@ -135,9 +136,10 @@ pub fn setMesh(w: *ecs.World, new: mesh.Mesh) mesh.Error!void {
 }
 
 pub fn load(w: *ecs.World, asset: []const u8) Error!void {
-    const bytes = fileio.readAsset(asset) orelse return error.FileNotFound;
+    const files = &(Assets.of(w) orelse return error.FileNotFound).files;
+    const bytes = files.read(asset) orelse return error.FileNotFound;
     defer fileio.alloc.free(bytes);
-    try setBaked(w, bytes, navfile.readStamp(asset));
+    try setBaked(w, bytes, navfile.readStamp(files, asset));
 }
 
 /// Uses `blob` as a baked file whose stamp is `stamp`: the mesh is not baked again at run time.

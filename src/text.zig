@@ -1,12 +1,12 @@
 //! TTF text through one shared signed-distance-field atlas (stb_truetype).
 //! SDF glyphs scale to any size and give outlines, shadows and synthetic weight (stb_truetype
 //! cannot select variable-font weights).
+const Assets = @import("Assets.zig");
 const c = @import("cdeps");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
 const log = @import("log.zig");
 const m = @import("math.zig");
-const sg = @import("sokol").gfx;
 const std = @import("std");
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -29,6 +29,7 @@ const Glyph = struct {
 };
 
 pub const Font = struct {
+    atlas: *Atlas,
     info: c.stbtt_fontinfo = undefined,
     data: []u8 = &.{},
     scale: f32 = 1, // font units -> base pixels
@@ -48,26 +49,27 @@ pub const Font = struct {
         var g = Glyph{ .uv0 = .{}, .uv1 = .{}, .off = .{}, .size = .{}, .advance = @as(f32, @floatFromInt(adv)) * f.scale };
         if (sdf != null) {
             defer c.stbtt_FreeSDF(sdf, null);
-            if (pen_x + w + 1 >= atlas_size) {
-                pen_x = 1;
-                pen_y += row_h + 1;
-                row_h = 0;
+            const at = f.atlas;
+            if (at.pen_x + w + 1 >= atlas_size) {
+                at.pen_x = 1;
+                at.pen_y += at.row_h + 1;
+                at.row_h = 0;
             }
-            if (pen_y + h + 1 >= atlas_size) {
+            if (at.pen_y + h + 1 >= atlas_size) {
                 log.err("text: atlas full\n", .{});
                 return;
             }
             for (0..@intCast(h)) |row| {
-                const dst = @as(usize, @intCast(pen_y)) * @as(usize, @intCast(atlas_size)) + row * @as(usize, @intCast(atlas_size)) + @as(usize, @intCast(pen_x));
-                @memcpy(atlas_px[dst .. dst + @as(usize, @intCast(w))], sdf[row * @as(usize, @intCast(w)) ..][0..@intCast(w)]);
+                const dst = @as(usize, @intCast(at.pen_y)) * @as(usize, @intCast(atlas_size)) + row * @as(usize, @intCast(atlas_size)) + @as(usize, @intCast(at.pen_x));
+                @memcpy(at.px[dst .. dst + @as(usize, @intCast(w))], sdf[row * @as(usize, @intCast(w)) ..][0..@intCast(w)]);
             }
             const af: f32 = @floatFromInt(atlas_size);
-            g.uv0 = v2(@as(f32, @floatFromInt(pen_x)) / af, @as(f32, @floatFromInt(pen_y)) / af);
-            g.uv1 = v2(@as(f32, @floatFromInt(pen_x + w)) / af, @as(f32, @floatFromInt(pen_y + h)) / af);
+            g.uv0 = v2(@as(f32, @floatFromInt(at.pen_x)) / af, @as(f32, @floatFromInt(at.pen_y)) / af);
+            g.uv1 = v2(@as(f32, @floatFromInt(at.pen_x + w)) / af, @as(f32, @floatFromInt(at.pen_y + h)) / af);
             g.off = v2(@floatFromInt(xo), @floatFromInt(yo));
             g.size = v2(@floatFromInt(w), @floatFromInt(h));
-            pen_x += w + 1;
-            row_h = @max(row_h, h);
+            at.pen_x += w + 1;
+            at.row_h = @max(at.row_h, h);
         }
         f.glyphs.put(alloc, cp, g) catch @panic("oom");
     }
@@ -105,70 +107,95 @@ pub const Style = struct {
     shadow_outline: f32 = 1,
 };
 
-var atlas_px: []u8 = &.{};
-pub var atlas: gfx.Texture = .{};
-var pen_x: c_int = 1;
-var pen_y: c_int = 1;
-var row_h: c_int = 0;
-var dirty = false;
-/// Fonts live for the whole process. A font loaded a second time (for example after a scene reload)
-/// reuses its glyphs, not bakes new ones.
-var fonts: std.StringHashMapUnmanaged(*Font) = .empty;
+pub const Atlas = struct {
+    px: []u8 = &.{},
+    tex: gfx.Texture = .{},
+    pen_x: c_int = 1,
+    pen_y: c_int = 1,
+    row_h: c_int = 0,
+    dirty: bool = false,
+    device: *const bool,
+
+    fn upload(at: *Atlas) void {
+        if (at.tex.img.id != 0) gfx.destroyTexture(&at.tex);
+        at.tex = gfx.textureFromPixels(atlas_size, atlas_size, at.px, .R8);
+        at.dirty = false;
+    }
+};
 
 const extra_cps = [_]u21{ 0x2014, 0x2013, 0x2039, 0x203A, 0x2026, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022 };
 
-/// Bakes a font's glyphs. Works at any time, `init` included: the atlas reaches the GPU by itself
-/// before the first line that draws.
-pub fn loadFont(rel: []const u8) *Font {
-    return loadFontUpTo(rel, 255);
-}
+pub const Fonts = struct {
+    owner: *Assets,
+    atlas: Atlas,
+    by_path: std.StringHashMapUnmanaged(*Font) = .empty,
 
-/// Like `loadFont`, baking only the code points up to `last` (126 for ASCII text): every glyph is a signed
-/// distance field made on the CPU at load, about 1 ms each. A font loaded before is returned as it is. A run with
-/// no graphics device bakes nothing. It never draws, and `FontVar.measure` then gives half the size for each byte.
-pub fn loadFontUpTo(rel: []const u8, last: u21) *Font {
-    return fontUpTo(.{ .rel = rel, .last = last, .bake = sg.isvalid() });
-}
+    pub fn init(owner: *Assets) Fonts {
+        return .{ .owner = owner, .atlas = .{ .device = &owner.device } };
+    }
 
-fn fontUpTo(o: struct { rel: []const u8, last: u21, bake: bool }) *Font {
-    const rel = o.rel;
-    const last = o.last;
-    if (fonts.get(rel)) |cached| return cached;
-    const f = alloc.create(Font) catch @panic("oom");
-    f.* = .{};
-    fonts.put(alloc, alloc.dupe(u8, rel) catch @panic("oom"), f) catch @panic("oom");
-    if (!o.bake) return f;
-    f.data = fileio.readAsset(rel) orelse {
-        log.err("text: missing font {s}\n", .{rel});
+    pub fn deinit(fs: *Fonts) void {
+        var it = fs.by_path.iterator();
+        while (it.next()) |e| {
+            const f = e.value_ptr.*;
+            f.glyphs.deinit(alloc);
+            if (f.data.len > 0) alloc.free(f.data);
+            alloc.destroy(f);
+            alloc.free(e.key_ptr.*);
+        }
+        fs.by_path.deinit(alloc);
+        if (fs.atlas.tex.img.id != 0 and fs.owner.device) gfx.destroyTexture(&fs.atlas.tex);
+        if (fs.atlas.px.len > 0) alloc.free(fs.atlas.px);
+        fs.* = init(fs.owner);
+    }
+
+    /// Bakes a font's glyphs. Works at any time, `init` included: the atlas reaches the GPU by itself
+    /// before the first line that draws.
+    pub fn load(fs: *Fonts, rel: []const u8) *Font {
+        return fs.loadUpTo(rel, 255);
+    }
+
+    /// Like `load`, baking only the code points up to `last` (126 for ASCII text): every glyph is a signed
+    /// distance field made on the CPU at load, about 1 ms each. A font loaded before is returned as it is. A run with
+    /// no graphics device bakes nothing. It never draws, and `FontVar.measure` then gives half the size for each byte.
+    pub fn loadUpTo(fs: *Fonts, rel: []const u8, last: u21) *Font {
+        return fs.loadWith(.{ .rel = rel, .last = last, .bake = fs.owner.device });
+    }
+
+    fn loadWith(fs: *Fonts, o: struct { rel: []const u8, last: u21, bake: bool }) *Font {
+        const rel = o.rel;
+        const last = o.last;
+        if (fs.by_path.get(rel)) |cached| return cached;
+        const f = alloc.create(Font) catch @panic("oom");
+        f.* = .{ .atlas = &fs.atlas };
+        fs.by_path.put(alloc, alloc.dupe(u8, rel) catch @panic("oom"), f) catch @panic("oom");
+        if (!o.bake) return f;
+        f.data = fs.owner.files.read(rel) orelse {
+            log.err("text: missing font {s}\n", .{rel});
+            return f;
+        };
+        if (fs.atlas.px.len == 0) {
+            fs.atlas.px = alloc.alloc(u8, @intCast(atlas_size * atlas_size)) catch @panic("oom");
+            @memset(fs.atlas.px, 0);
+        }
+        _ = c.stbtt_InitFont(&f.info, f.data.ptr, c.stbtt_GetFontOffsetForIndex(f.data.ptr, 0));
+        f.scale = c.stbtt_ScaleForMappingEmToPixels(&f.info, base);
+        var asc: c_int = 0;
+        var desc: c_int = 0;
+        var gap: c_int = 0;
+        c.stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
+        f.ascent = @as(f32, @floatFromInt(asc)) * f.scale;
+        f.descent = @as(f32, @floatFromInt(desc)) * f.scale;
+        var cp: u21 = 32;
+        while (cp <= last) : (cp += 1) {
+            if (cp >= 127 and cp < 160) continue;
+            (f).bake(cp);
+        }
+        if (last >= 255) for (extra_cps) |e| (f).bake(e);
+        fs.atlas.dirty = true;
         return f;
-    };
-    if (atlas_px.len == 0) {
-        atlas_px = alloc.alloc(u8, @intCast(atlas_size * atlas_size)) catch @panic("oom");
-        @memset(atlas_px, 0);
     }
-    _ = c.stbtt_InitFont(&f.info, f.data.ptr, c.stbtt_GetFontOffsetForIndex(f.data.ptr, 0));
-    f.scale = c.stbtt_ScaleForMappingEmToPixels(&f.info, base);
-    var asc: c_int = 0;
-    var desc: c_int = 0;
-    var gap: c_int = 0;
-    c.stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
-    f.ascent = @as(f32, @floatFromInt(asc)) * f.scale;
-    f.descent = @as(f32, @floatFromInt(desc)) * f.scale;
-    var cp: u21 = 32;
-    while (cp <= last) : (cp += 1) {
-        if (cp >= 127 and cp < 160) continue;
-        (f).bake(cp);
-    }
-    if (last >= 255) for (extra_cps) |e| (f).bake(e);
-    dirty = true;
-    return f;
-}
-
-fn upload() void {
-    if (atlas.img.id != 0) gfx.destroyTexture(&atlas);
-    atlas = gfx.textureFromPixels(atlas_size, atlas_size, atlas_px, .R8);
-    dirty = false;
-}
+};
 
 fn glyphOf(f: *const Font, cp: u21) ?Glyph {
     return f.glyphs.get(cp) orelse f.glyphs.get('?');
@@ -185,8 +212,9 @@ pub fn ascent(fv: *const FontVar, size: f32) f32 {
 /// Draws one line with its box top-left at `pos` (line box: ascent + descent).
 /// `max_chars` limits the drawn codepoints (typewriter); returns the pen advance.
 pub fn drawLine(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize) f32 {
-    if (!sg.isvalid() or atlas_px.len == 0) return 0;
-    if (dirty) upload();
+    const at = st.font.font.atlas;
+    if (!at.device.* or at.px.len == 0) return 0;
+    if (at.dirty) at.upload();
     const pass_count: usize = 3;
     var w: f32 = 0;
     for (0..pass_count) |pass| {
@@ -232,7 +260,7 @@ fn drawPass(o: struct { cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, ma
         const g = glyphOf(fv.font, cp) orelse continue;
         if (g.size.x > 0) {
             const p0 = v2(x + g.off.x * k, base_y + g.off.y * k);
-            o.cv.glyph(.{ .tex = &atlas, .p0 = p0, .p1 = p0.add(g.size.scale(k)), .uv0 = g.uv0, .uv1 = g.uv1, .col = o.col, .edge = edge, .soft = soft });
+            o.cv.glyph(.{ .tex = &fv.font.atlas.tex, .p0 = p0, .p1 = p0.add(g.size.scale(k)), .uv0 = g.uv0, .uv1 = g.uv1, .col = o.col, .edge = edge, .soft = soft });
         }
         x += g.advance * k + fv.spacing;
     }
@@ -390,11 +418,14 @@ pub fn rich(o: struct { cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, widt
 
 test "loading a font twice reuses its glyphs instead of baking new ones" {
     // Text drawing cannot be observed headless, so this checks the atlas directly.
-    fileio.setAssetRoot("src/testdata");
-    const a = fontUpTo(.{ .rel = "fonts/Cinzel.ttf", .last = 255, .bake = true });
-    const pen = .{ pen_x, pen_y };
-    const b = fontUpTo(.{ .rel = "fonts/Cinzel.ttf", .last = 255, .bake = true });
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    loaded.files.setRoot("src/testdata");
+    const fs = &loaded.fonts;
+    const a = fs.loadWith(.{ .rel = "fonts/Cinzel.ttf", .last = 255, .bake = true });
+    const pen = .{ fs.atlas.pen_x, fs.atlas.pen_y };
+    const b = fs.loadWith(.{ .rel = "fonts/Cinzel.ttf", .last = 255, .bake = true });
     try std.testing.expect(a == b);
     try std.testing.expect(a.glyphs.count() > 0);
-    try std.testing.expectEqual(pen, .{ pen_x, pen_y });
+    try std.testing.expectEqual(pen, .{ fs.atlas.pen_x, fs.atlas.pen_y });
 }

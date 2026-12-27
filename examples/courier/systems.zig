@@ -104,7 +104,7 @@ fn pickups(q: ecs.Query(.{ comps.Pickup, comps.GlobalTransform2D, e.sprite2d.Spr
         for (ch.entities(), ch.slice(comps.Pickup), ch.slice(comps.GlobalTransform2D), ch.slice(e.sprite2d.Sprite2D)) |pe, pk, t, sp| {
             switch (pk.kind) {
                 .relic => {
-                    const rp = t.pos.add(e.sprite2d.quadOf(sp, e.gfx.texture(sp.texture)).rect.pos.mul(t.scale));
+                    const rp = t.pos.add(e.sprite2d.quadOf(sp, g.session.ctx.assets.texture(sp.texture)).rect.pos.mul(t.scale));
                     if (at.dist(rp.add(v2(60, 60))) < 90.0) g.takeRelic(pe);
                 },
                 .vessel => if (at.dist(t.pos) < 60.0) g.takeVessel(pe),

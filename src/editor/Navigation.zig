@@ -140,7 +140,7 @@ fn Impl(B: type) type {
             const path = if (opt.out_dir) |dir|
                 std.mem.printSentinel(&report.path_buf, "{s}/{s}", .{ dir, asset }, 0) catch return error.WriteFailed
             else
-                fileio.assetPath(&report.path_buf, asset);
+                (d.run_assets orelse return error.WriteFailed).files.path(&report.path_buf, asset);
             report.path_len = path.len;
             report.polygons = baked.polygons;
             report.bytes = baked.blob.len;

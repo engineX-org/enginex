@@ -1,9 +1,8 @@
 const anim = @import("anim.zig");
 const anim_lod = @import("anim_lod.zig");
-const assets = @import("assets.zig");
+const Assets = @import("../Assets.zig");
 const attach = @import("attach.zig");
 const camera3d = @import("../camera3d.zig");
-const clip_library = @import("clip_library.zig");
 const clip_mod = @import("../anim/clip.zig");
 const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -35,27 +34,23 @@ const Layer = enum { world };
 const L = p3.Layers(Layer);
 
 const Env = struct {
-    root: [256]u8 = undefined,
-    root_len: usize = 0,
+    loaded: *Assets,
+    link: ecs.RunLink,
 
-    fn begin() Env {
-        var e: Env = .{};
-        const r = fileio.assetRoot();
-        @memcpy(e.root[0..r.len], r);
-        e.root_len = r.len;
-        fileio.setAssetRoot("examples/anim3d/assets");
-        assets.unloadAll();
-        return e;
+    fn begin() !Env {
+        const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+        loaded.files.setRoot("examples/anim3d/assets");
+        return .{ .loaded = loaded, .link = .{ .gpa = std.testing.allocator, .assets = loaded } };
     }
 
     fn end(e: *Env) void {
-        assets.unloadAll();
-        fileio.setAssetRoot(e.root[0..e.root_len]);
+        e.link.deinit();
+        e.loaded.destroy();
     }
 };
 
-fn newWorld(w: *ecs.World, workers: u32) !void {
-    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = workers, .link = null });
+fn newWorld(w: *ecs.World, link: *ecs.RunLink, workers: u32) !void {
+    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = workers, .link = link });
     tr.install3D(w);
     camera3d.install(w);
     render.install(w);
@@ -72,7 +67,7 @@ fn spawn(w: *ecs.World, mesh: []const u8, libraries: []const []const u8, clip: [
 }
 
 fn modelOf(w: *ecs.World, e: Entity) *const Model {
-    return &assets.get(w.get(comps.Mesh3D, e).?.rt.asset).model;
+    return &Assets.of(w).?.models.get(w.get(comps.Mesh3D, e).?.rt.asset).model;
 }
 
 fn palette(w: *ecs.World, e: Entity) []const Rows {
@@ -102,13 +97,13 @@ const Rigged = struct {
     rig: rt.Rig,
     view: glue.Mapping,
 
-    fn load(path: []const u8) !*Rigged {
+    fn load(files: *const fileio.AssetFiles, path: []const u8) !*Rigged {
         const self = try std.testing.allocator.create(Rigged);
-        self.md = try Model.load(std.testing.allocator, path, .{});
+        self.md = try Model.load(.{ .gpa = std.testing.allocator, .files = files, .path = path });
         self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         const a = self.arena.allocator();
         self.rig = try glue.rigOfModel(a, &self.md);
-        self.view = glue.mappingOf(a, &self.md).?;
+        self.view = glue.mappingOf(a, files, &self.md).?;
         return self;
     }
 
@@ -148,11 +143,11 @@ const Rigged = struct {
 };
 
 test "retarget: the name guess maps every humanoid role each rig has, with the left roles on the +x side" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
-    const a = try Rigged.load("character.glb");
+    const a = try Rigged.load(&env.loaded.files, "character.glb");
     defer a.deinit();
-    const b = try Rigged.load("human.glb");
+    const b = try Rigged.load(&env.loaded.files, "human.glb");
     defer b.deinit();
     try std.testing.expectEqual(hum.Scheme.ue, a.view.guessed.scheme);
     try std.testing.expectEqual(hum.Scheme.makehuman, b.view.guessed.scheme);
@@ -261,9 +256,9 @@ test "retarget: the guess knows the naming of Mixamo, Rigify, MakeHuman and the 
 }
 
 test "retarget: a bone map file round trips, an explicit entry wins over the guess, and a wrong entry is reported" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
-    const a = try Rigged.load("character.glb");
+    const a = try Rigged.load(&env.loaded.files, "character.glb");
     defer a.deinit();
     const names = a.rig.names;
     const parents = a.md.skeleton.?.parent;
@@ -353,15 +348,15 @@ fn measure(o: struct { w: *ecs.World, ea: Entity, a: *const Rigged, eb: Entity, 
 }
 
 test "retarget: a walk and clips with large arm motion play on the MakeHuman rig with the limbs where the UE rig puts them" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
-    const a = try Rigged.load("character.glb");
+    const a = try Rigged.load(&env.loaded.files, "character.glb");
     defer a.deinit();
-    const b = try Rigged.load("human.glb");
+    const b = try Rigged.load(&env.loaded.files, "human.glb");
     defer b.deinit();
     for ([_][]const u8{ "Walk_Loop", "Spell_Simple_Shoot", "Punch_Jab" }) |clip| {
         var w: ecs.World = undefined;
-        try newWorld(&w, 0);
+        try newWorld(&w, &env.link, 0);
         defer w.deinit();
         defer anim_lod.deinit();
         const ea = spawn(&w, "character.glb", &ual, clip, .{});
@@ -376,21 +371,21 @@ test "retarget: a walk and clips with large arm motion play on the MakeHuman rig
         for (err.body[0..2]) |e| try std.testing.expect(e <= hand_bound);
         for (err.body[2..]) |e| try std.testing.expect(e <= foot_head_bound);
     }
-    try std.testing.expect(clip_library.stats.retargets >= 1);
+    try std.testing.expect(env.loaded.clips.stats.retargets >= 1);
 }
 
 test "retarget: the arms of the A-pose rig stay out of the body when the clip comes from a T-pose rig" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
-    const a = try Rigged.load("character.glb");
+    const a = try Rigged.load(&env.loaded.files, "character.glb");
     defer a.deinit();
-    const b = try Rigged.load("human.glb");
+    const b = try Rigged.load(&env.loaded.files, "human.glb");
     defer b.deinit();
     const rest_a = @abs(a.pos(.hand_l).x - a.pos(.hips).x) / a.height();
     const rest_b = @abs(b.pos(.hand_l).x - b.pos(.hips).x) / b.height();
     try std.testing.expect(rest_a > 0.8 and rest_b < 0.7);
     var w: ecs.World = undefined;
-    try newWorld(&w, 0);
+    try newWorld(&w, &env.link, 0);
     defer w.deinit();
     defer anim_lod.deinit();
     const ea = spawn(&w, "character.glb", &ual, "Walk_Loop", .{});
@@ -413,9 +408,9 @@ const Source = struct {
     arena: std.heap.ArenaAllocator,
     map: hum.BoneMap,
 
-    fn load() !*Source {
+    fn load(files: *const fileio.AssetFiles) !*Source {
         const self = try std.testing.allocator.create(Source);
-        self.md = try Model.load(std.testing.allocator, "character_clips.glb", .{});
+        self.md = try Model.load(.{ .gpa = std.testing.allocator, .files = files, .path = "character_clips.glb" });
         self.arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         self.rig = try glue.rigOfModel(self.arena.allocator(), &self.md);
         self.map = hum.guess(self.rig.names).map;
@@ -453,11 +448,11 @@ fn at(m: Rows) Vec3 {
 }
 
 test "retarget: a clip retargeted from the UE rig to the MakeHuman rig and back comes back within a centimetre" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
-    const src = try Source.load();
+    const src = try Source.load(&env.loaded.files);
     defer src.deinit();
-    const b = try Rigged.load("human.glb");
+    const b = try Rigged.load(&env.loaded.files, "human.glb");
     defer b.deinit();
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -518,11 +513,11 @@ fn scaledRig(a: std.mem.Allocator, r: *const rt.Rig, k: f32) !rt.Rig {
 }
 
 test "retarget: the hips travel in proportion to the leg length of the target" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
-    const src = try Source.load();
+    const src = try Source.load(&env.loaded.files);
     defer src.deinit();
-    const b = try Rigged.load("human.glb");
+    const b = try Rigged.load(&env.loaded.files, "human.glb");
     defer b.deinit();
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -549,11 +544,11 @@ test "retarget: the hips travel in proportion to the leg length of the target" {
 }
 
 test "retarget: a map that swaps left and right puts the hands on the other side" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
-    const src = try Source.load();
+    const src = try Source.load(&env.loaded.files);
     defer src.deinit();
-    const b = try Rigged.load("human.glb");
+    const b = try Rigged.load(&env.loaded.files, "human.glb");
     defer b.deinit();
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -589,10 +584,10 @@ fn armRig(slot: *[1]ik.Constraint, target: Entity) ik.IkRig {
 
 const Crowd = struct { pals: [4][]u8, shared: u32, hand: Vec3, attached: Vec3 };
 
-fn runCrowd(workers: u32, reach: ?Vec3) !Crowd {
+fn runCrowd(env: *Env, workers: u32, reach: ?Vec3) !Crowd {
     var arm: [1]ik.Constraint = undefined;
     var w: ecs.World = undefined;
-    try newWorld(&w, workers);
+    try newWorld(&w, &env.link, workers);
     defer w.deinit();
     defer anim_lod.deinit();
     _ = w.spawn(.{ tr.Transform3D{ .pos = .{ .z = -0.5 } }, comps.Camera3D{ .fov_deg = 55, .far = 200 } });
@@ -618,10 +613,10 @@ fn runCrowd(workers: u32, reach: ?Vec3) !Crowd {
 }
 
 test "retarget: a retargeted clip is an ordinary clip: level of detail, shared poses, IK and attachments, the same for 0 and 4 workers" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var plain: [2]Crowd = undefined;
-    for ([_]u32{ 0, 4 }, 0..) |workers, i| plain[i] = try runCrowd(workers, null);
+    for ([_]u32{ 0, 4 }, 0..) |workers, i| plain[i] = try runCrowd(&env, workers, null);
     defer for (plain) |c| for (c.pals) |p| std.testing.allocator.free(p);
     for (plain[0].pals, plain[1].pals) |x, y| try std.testing.expectEqualSlices(u8, x, y);
     try std.testing.expect(plain[0].shared >= 1);
@@ -633,7 +628,7 @@ test "retarget: a retargeted clip is an ordinary clip: level of detail, shared p
     const goal = plain[0].hand.add(Vec3.v(-0.04, 0.07, 0.05));
 
     var with: [2]Crowd = undefined;
-    for ([_]u32{ 0, 4 }, 0..) |workers, i| with[i] = try runCrowd(workers, goal);
+    for ([_]u32{ 0, 4 }, 0..) |workers, i| with[i] = try runCrowd(&env, workers, goal);
     defer for (with) |c| for (c.pals) |p| std.testing.allocator.free(p);
     for (with[0].pals, with[1].pals) |x, y| try std.testing.expectEqualSlices(u8, x, y);
     try std.testing.expect(with[0].hand.sub(goal).length() < 0.02);
@@ -642,7 +637,7 @@ test "retarget: a retargeted clip is an ordinary clip: level of detail, shared p
 }
 
 test "retarget: the Inspector notes name the roles and the bone map entries that are missing or wrong, and a changed bone map rebakes the library" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var s = try Scratch.init();
     defer s.deinit();
@@ -652,10 +647,9 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
         try s.write(name, data);
     }
     try s.write("human.bonemap", ".{}");
-    fileio.setAssetRoot(s.path());
-    clip_library.deinit();
+    env.loaded.files.setRoot(s.path());
     var w: ecs.World = undefined;
-    try newWorld(&w, 0);
+    try newWorld(&w, &env.link, 0);
     defer w.deinit();
     defer anim_lod.deinit();
     const e = spawn(&w, "human.glb", &ual, "Walk_Loop", .{});
@@ -667,7 +661,7 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
     try std.testing.expect(std.mem.find(u8, notes.all()[0].message(), "retargeted from ue to makehuman") != null);
     try std.testing.expect(std.mem.find(u8, notes.all()[1].message(), "jaw") != null);
     for (notes.all()) |n| try std.testing.expect(n.ok);
-    const before = clip_library.stats.retargets;
+    const before = env.loaded.clips.stats.retargets;
     const walk_before = try std.testing.allocator.dupe(u8, paletteBytes(&w, e));
     defer std.testing.allocator.free(walk_before);
 
@@ -682,9 +676,9 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
         \\    .hips_scale = 1.0,
         \\}
     );
-    try std.testing.expect(clip_library.reloadChanged());
+    try std.testing.expect(env.loaded.clips.reloadChanged());
     for (0..5) |_| w.update(dt);
-    try std.testing.expectEqual(before + 1, clip_library.stats.retargets);
+    try std.testing.expectEqual(before + 1, env.loaded.clips.stats.retargets);
     notes = .{};
     anim.Animator3D.sceneNotes(w.get(anim.Animator3D, e).?, &w, e, &notes);
     var saw_unknown = false;

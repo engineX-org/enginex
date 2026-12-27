@@ -137,7 +137,7 @@ fn finalize(g: *Game, res: *scene.LoadResult) void {
 
     const terrain = Terrain.setup(specs.items);
     for (terrain_ents.items, terrain.shapes.items) |ent, shape| w.get(comps.TerrainArt, ent).?.* = shape;
-    g.fg = Foreground.setup(specs.items);
+    g.fg = Foreground.setup(g.session.ctx.assets, specs.items);
 }
 
 /// Builds a scene that is only held for the editor's context preview (`editor_context.zig`), in `w`

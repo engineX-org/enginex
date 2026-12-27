@@ -191,7 +191,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
         const g = a.graphOf();
         if (n == 2) {
             const mr = a.sim.world.get(render3d.Mesh3D, a.ent).?;
-            const md = &render3d.assets.get(mr.rt.asset).model;
+            const md = &e.Assets.of(a.sim.world).?.models.get(mr.rt.asset).model;
             jump_dur = md.clips[md.clipIndex("Jump").?].duration;
             attack_dur = md.clips[md.clipIndex("Attack1").?].duration;
         }
@@ -258,7 +258,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     b.capture();
     {
         const mr = a.sim.world.get(render3d.Mesh3D, a.ent).?;
-        const md = &render3d.assets.get(mr.rt.asset).model;
+        const md = &e.Assets.of(a.sim.world).?.models.get(mr.rt.asset).model;
         var masked_same: u32 = 0;
         for ([_][]const u8{ "Hips", "LegLUp", "LegRLo", "Root" }) |nm| {
             const j = jointIndex(md, nm) orelse return error.NoJoint;

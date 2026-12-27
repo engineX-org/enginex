@@ -26,6 +26,7 @@ const gfx = @import("../gfx.zig");
 const host_mod = @import("host.zig");
 const m = @import("../math.zig");
 const render3d_render = @import("../render3d/render.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
 const std = @import("std");
@@ -111,9 +112,8 @@ pub const Context = struct {
         c.gpa.destroy(c);
     }
 
-    /// Records the context into `cv`, a canvas of the world layer, as commands of the Scene view only.
     /// Call it once a frame after the game recorded its own.
-    pub fn draw(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
+    pub fn draw(c: *Context, loaded: *RunAssets, host: host_mod.Host, cv: *gfx.Canvas) void {
         const saved = .{ cv.xf, cv.z, cv.modulate, cv.blend, cv.context, cv.z_bias };
         defer {
             cv.xf = saved[0];
@@ -131,7 +131,7 @@ pub const Context = struct {
         cv.z = 0;
         cv.blend = .alpha;
         if (host.contextDraw) |f| return f(host.ctx, c.state, &c.world, cv, style);
-        drawFallback(c, host, cv);
+        drawFallback(c, loaded, host, cv);
     }
 };
 
@@ -145,7 +145,7 @@ const ink = m.Color.rgba(0.85, 0.87, 0.95, 1);
 const fill = m.Color.rgba(0.55, 0.6, 0.75, 0.35);
 
 /// What any game gets: the outlines of its entities, or a marker where an entity is.
-fn drawFallback(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
+fn drawFallback(c: *Context, loaded: *RunAssets, host: host_mod.Host, cv: *gfx.Canvas) void {
     var q = c.world.query(.{transform.GlobalTransform2D}).chunks();
     while (q.next()) |ch| {
         for (ch.entities(), ch.slice(transform.GlobalTransform2D)) |e, t| {
@@ -154,7 +154,7 @@ fn drawFallback(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
             if (c.world.get(sprite2d.Sprite2D, e)) |sp| {
                 var plain = sp.*;
                 plain.lit = false;
-                sprite2d.drawIn(cv, null, null, t.local(), plain);
+                sprite2d.drawIn(.{ .assets = loaded, .cv = cv, .t = t.local(), .sp = plain });
             } else if (list.len == 0) list.add(.{ .kind = .marker, .geom = .{ .point = t.pos } });
             for (list.slice()) |s| drawShape(cv, s);
         }

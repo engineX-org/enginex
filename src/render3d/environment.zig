@@ -402,9 +402,9 @@ pub const Source = struct {
     }
 };
 
-/// Bakes the sky the settings describe. A panorama that cannot be read gives null (the reason is
-/// printed): the caller keeps what it had.
-pub fn bake(gpa: std.mem.Allocator, e: *const Environment) ?Source {
+/// Bakes the sky the settings describe; a panorama is read from `files`. A panorama that cannot be read gives
+/// null (the reason is printed): the caller keeps what it had.
+pub fn bake(gpa: std.mem.Allocator, files: *const fileio.AssetFiles, e: *const Environment) ?Source {
     switch (e.sky) {
         .procedural => {
             const px = gpa.alloc(f32, proc_w * proc_h * 3) catch return null;
@@ -419,17 +419,16 @@ pub fn bake(gpa: std.mem.Allocator, e: *const Environment) ?Source {
             return buildSource(gpa, .{ .w = proc_w, .h = proc_h, .rgb = px }, 0) catch null;
         },
         .panorama => {
-            const img = loadPanorama(gpa, e.panorama) orelse return null;
+            const img = loadPanorama(gpa, files, e.panorama) orelse return null;
             defer img.deinit(gpa);
             return buildSource(gpa, img, std.math.degreesToRadians(e.rotation_deg)) catch null;
         },
     }
 }
 
-/// Reads an `.hdr`, or a png or jpg (decoded from sRGB to linear), from the asset folder.
-pub fn loadPanorama(gpa: std.mem.Allocator, path: []const u8) ?hdr.Image {
+pub fn loadPanorama(gpa: std.mem.Allocator, files: *const fileio.AssetFiles, path: []const u8) ?hdr.Image {
     if (path.len == 0) return null;
-    const bytes = fileio.readAsset(path) orelse {
+    const bytes = files.read(path) orelse {
         log.err("render3d: cannot read panorama '{s}'\n", .{path});
         return null;
     };
@@ -668,7 +667,7 @@ test "environment: a constant sky lights every normal with its own colour" {
     // quantisation; the coefficients need an exact check of their own.
     const col = Color{ .r = 0.8, .g = 0.4, .b = 0.1, .a = 1 };
     const env = flatSky(col);
-    const src = bake(testing.allocator, &env).?;
+    const src = bake(testing.allocator, &.{}, &env).?;
     defer src.deinit(testing.allocator);
     const normals = [_]Vec3{ Vec3.v(0, 1, 0), Vec3.v(0, -1, 0), Vec3.v(1, 0, 0), Vec3.v(0, 0, -1), Vec3.v(0.6, 0.0, 0.8), Vec3.v(0.3, -0.5, 0.812403) };
     for (normals) |n| {
@@ -685,7 +684,7 @@ test "environment: a sky lit from above lights up-facing normals most" {
     env.zenith = .{ .r = 1, .g = 1, .b = 1, .a = 1 };
     env.horizon = Color.black;
     env.curve = 1;
-    const src = bake(testing.allocator, &env).?;
+    const src = bake(testing.allocator, &.{}, &env).?;
     defer src.deinit(testing.allocator);
     const Case = struct { n: Vec3, min: f32, max: f32 };
     const table = [_]Case{
@@ -704,7 +703,7 @@ test "environment: a sky lit from above lights up-facing normals most" {
 
 test "environment: the source chain has every level and the bake settings decide a rebake" {
     const env = Environment{};
-    const src = bake(testing.allocator, &env).?;
+    const src = bake(testing.allocator, &.{}, &env).?;
     defer src.deinit(testing.allocator);
     try testing.expectEqual(@as(u32, proc_w), src.w);
     try testing.expectEqual(@as(u32, 10), src.mips);

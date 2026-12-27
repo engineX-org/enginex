@@ -17,6 +17,7 @@
 //! the corner of the window, so a shader that does not compile is not missed.
 const fixed_text = @import("../fixed_text.zig");
 const gfx = @import("../gfx.zig");
+const hot = @import("../material/hot.zig");
 const ig = @import("ig.zig");
 const profile = @import("../profile.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
@@ -94,9 +95,9 @@ fn setStatus(ui: *Ui, comptime fmt: []const u8, args: anytype) void {
     fixed_text.printZ(&ui.status, fmt, args);
 }
 
-fn drainReload(ui: *Ui) void {
-    var ev: gfx.reload_events.Event = undefined;
-    while (gfx.reload_events.nextEvent(&ev)) {
+fn drainReload(ui: *Ui, watch: *hot.Watch) void {
+    var ev: hot.Event = undefined;
+    while (watch.nextEvent(&ev)) {
         if (ev.ok) {
             ui.console.info("shaders: {s}", .{ev.slice()});
             ui.setToast(.{ .ok = true, .text = ev.slice() });
@@ -123,7 +124,7 @@ fn drawToast(ui: *Ui) void {
 }
 
 pub fn draw(ui: *Ui, ed: *Editor) void {
-    ui.drainReload();
+    ui.drainReload(&ed.run_assets.hot);
     ui.drawToast();
     if (ed.opts.script != .none) {
         ui.scripted = !ui.script_hidden;

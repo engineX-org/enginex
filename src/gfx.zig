@@ -16,6 +16,7 @@ const std = @import("std");
 const sg = sokol.gfx;
 const sapp = sokol.app;
 const sglue = sokol.glue;
+const Assets = @import("Assets.zig");
 const build_options = @import("build_options");
 const c = @import("cdeps");
 const fileio = @import("fileio.zig");
@@ -51,16 +52,6 @@ const editor_build = build_options.editor;
 const shdc = if (editor_build) @import("material/shdc.zig") else struct {
     pub const Dyn = struct { name: []const u8 = "", shader: sg.Shader = .{} };
 };
-const hot = if (editor_build) @import("material/hot.zig") else struct {
-    // zlinter-disable-next-line no_empty_block - without the editor build nothing is watched for hot reload
-    pub fn addDir(_: []const u8) void {}
-    // zlinter-disable-next-line no_empty_block - without the editor build nothing is watched for hot reload
-    pub fn poll(_: *Gfx, _: u64) void {}
-    pub fn reloadEngineFile(_: *Gfx, _: []const u8) bool {
-        return false;
-    }
-};
-
 const alloc = fileio.alloc;
 
 pub const Vertex = extern struct {
@@ -213,6 +204,7 @@ pub const CustomTarget = struct {
 /// What a custom draw gets when the pass reaches it.
 pub const CustomEnv = struct {
     gfx: *Gfx,
+    assets: *Assets,
     target: CustomTarget,
     /// Canvas coordinates to clip space, as the sprites use it: `x * xform[0] + xform[2]`, `y * xform[1] + xform[3]`.
     xform: [4]f32,
@@ -1110,12 +1102,6 @@ pub const Gfx = struct {
         return false;
     }
 
-    /// Editor builds: recompiles the engine's shader file `name` (`pbr.glsl`) and swaps its programs in, as the watcher does when
-    /// the file changes (the watcher is off in lockstep runs). True when the programs were swapped in; elsewhere it does nothing.
-    pub fn reloadEngineShader(self: *Gfx, name: []const u8) bool {
-        return hot.reloadEngineFile(self, name);
-    }
-
     /// Editor builds. Replaces shader programs by freshly compiled ones (`material/hot.zig`) and
     /// rebuilds the pipelines that use them. All or nothing: when the GPU, a precompiled effect or a
     /// material refuses one program, the reason is in `diag` and everything keeps running as before.
@@ -1496,7 +1482,6 @@ pub const Gfx = struct {
         }
         if (!self.loadGraph(src)) std.process.exit(1);
         self.host.?.caps = .{ .max_samples = self.max_samples, .sdfgi_unsupported = if (sg.queryBackend() == .GLCORE) sdfgi_needs else null };
-        for (src.shader_dirs) |dir| hot.addDir(dir);
         self.activate();
         if (prof.enabled) {
             sg.enableStats();
@@ -1851,7 +1836,6 @@ pub const Gfx = struct {
         if (self.host) |*h| {
             if (self.hot_reload and !self.headless) {
                 const now_ms: u64 = @intFromFloat(sokol.time.ms(sokol.time.now()));
-                if (comptime editor_build) hot.poll(self, now_ms);
                 switch (h.poll(now_ms)) {
                     .unchanged => {},
                     .reloaded => log.info("gfx: reloaded {s}\n", .{h.source.path orelse h.source.name}),
@@ -2071,7 +2055,7 @@ pub const Gfx = struct {
         }
     }
 
-    fn drawBatches(self: *Gfx, o: struct { list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool }) void {
+    fn drawBatches(self: *Gfx, o: struct { list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool, assets: *Assets }) void {
         var cur: i32 = -1;
         for (o.list) |b| {
             if (b.custom != 0) {
@@ -2080,6 +2064,7 @@ pub const Gfx = struct {
                 const d = o.pipes_for.dest;
                 const env = CustomEnv{
                     .gfx = self,
+                    .assets = o.assets,
                     .target = .{ .n = d.n, .fmt = d.fmt, .swapchain = d.swapchain, .samples = d.samples },
                     .xform = o.xf,
                 };
@@ -2143,14 +2128,14 @@ pub const Gfx = struct {
         sg.beginPass(.{ .action = pa, .attachments = at });
     }
 
-    fn drawEffectFullscreen(self: *Gfx, o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool }) void {
+    fn drawEffectFullscreen(self: *Gfx, o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool, assets: *Assets }) void {
         const ed = &self.registry.items[o.effect];
         sg.applyPipeline(o.pipe);
         self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled });
         var bind = sg.Bindings{};
         for (o.inputs) |inp| bind.views[inp.view] = self.slot_imgs[inp.slot].tex;
         for (ed.textures) |ts| if (ts.fixed.len > 0) {
-            bind.views[ts.view] = texture(ts.fixed).view;
+            bind.views[ts.view] = o.assets.texture(ts.fixed).view;
         } else if (ts.owned) {
             bind.views[ts.view] = self.owned_view;
         };
@@ -2409,7 +2394,7 @@ pub const Gfx = struct {
         }).run();
     }
 
-    fn runPresent(self: *Gfx, o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet, profiler: *const prof.Stats }) void {
+    fn runPresent(self: *Gfx, o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet, profiler: *const prof.Stats, assets: *Assets }) void {
         const inputs = o.ps.inputs[0..o.ps.n_inputs];
         const batches_cur = if (self.cur_ctx) &self.batches_all else &self.batches;
         self.owned_view = self.white_tex.view;
@@ -2421,9 +2406,9 @@ pub const Gfx = struct {
             att.colors[0] = t.att;
             sg.beginPass(.{ .action = pa, .attachments = att });
             (o.g).setViewport();
-            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
+            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled, .assets = o.assets });
             self.drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
-            if (o.r.overlays) for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false });
+            if (o.r.overlays) for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
             sg.endPass();
             if (self.fixed_size != null and o.ps.last and !self.offscreen) {
                 var wa = sg.PassAction{};
@@ -2431,9 +2416,9 @@ pub const Gfx = struct {
                 sg.beginPass(.{ .action = wa, .swapchain = self.frameSwapchain() });
                 // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
                 sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
-                self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
+                self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled, .assets = o.assets });
                 self.drawDebug(.{ .g = o.g, .window = true, .w = sapp.width(), .h = sapp.height() });
-                for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false });
+                for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
                 sg.endPass();
             }
             return;
@@ -2445,18 +2430,18 @@ pub const Gfx = struct {
             att.colors[0] = self.rt_shot.att;
             sg.beginPass(.{ .action = pa, .attachments = att });
             (o.g).setViewport();
-            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
+            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled, .assets = o.assets });
             self.drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
-            for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false });
+            for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
             sg.endPass();
         }
         var pa = sg.PassAction{};
         pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
         sg.beginPass(.{ .action = pa, .swapchain = self.frameSwapchain() });
         (o.g).setViewport();
-        self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
+        self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled, .assets = o.assets });
         self.drawDebug(.{ .g = o.g, .window = true, .w = o.g.px[2], .h = o.g.px[3] });
-        for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false });
+        for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
         _ = o.plan;
         if (o.ps.last) {
             // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
@@ -2551,7 +2536,7 @@ pub const Gfx = struct {
 
     /// Draws the recorded frame and presents it. `profiler` gets the GPU time of a finished frame, and its overlay is drawn
     /// in the last pass.
-    pub fn endFrame(self: *Gfx, o: struct { profiler: *prof.Stats, debug: *debug.Shapes }) void {
+    pub fn endFrame(self: *Gfx, o: struct { profiler: *prof.Stats, debug: *debug.Shapes, assets: *Assets }) void {
         if (self.headless) return;
         const h = &(self.host orelse return);
         if (h.generation != self.active_gen) self.activate();
@@ -2725,7 +2710,7 @@ pub const Gfx = struct {
                         if (st.begin) self.beginOffscreen(cs.targets[0..cs.n_targets]);
                         if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) {
                             const world = cs.space == .world;
-                            self.drawBatches(.{ .list = batches_cur[cs.canvas][g.slot].items, .pipes_for = rt.sprite, .xf = if (world) g.xf_world else g.xf_screen, .rt = rt, .g = g, .canvas = &self.canvases[cs.canvas], .world = world });
+                            self.drawBatches(.{ .list = batches_cur[cs.canvas][g.slot].items, .pipes_for = rt.sprite, .xf = if (world) g.xf_world else g.xf_screen, .rt = rt, .g = g, .canvas = &self.canvases[cs.canvas], .world = world, .assets = o.assets });
                         }
                         if (st.end) sg.endPass();
                     },
@@ -2745,7 +2730,7 @@ pub const Gfx = struct {
                             self.runHistory(.{ .plan = plan, .fs = fs, .hs = &self.hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset });
                         } else {
                             if (st.begin) self.beginOffscreen(&.{fs.target});
-                            if (on or self.registry.items[fs.effect].bypass) self.drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on });
+                            if (on or self.registry.items[fs.effect].bypass) self.drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on, .assets = o.assets });
                             if (st.end) sg.endPass();
                         }
                     },
@@ -2754,7 +2739,7 @@ pub const Gfx = struct {
                         // a screenshot reads back from the bound framebuffer on OpenGL.
                         render3d_render.endView(self);
                         if (comptime debug.compiled) if (self.debug_frame.lines.len > 0) self.prepareDebug(r, g, st.output);
-                        self.runPresent(.{ .plan = plan, .ps = ps, .rt = rt, .g = g, .pass = &plan.passes[st.pass], .shot = shot, .metal_shot = metal_shot, .r = r, .enabled = plan.passes[st.pass].on, .smaa_set = &self.smaa_sets[r.set][step_i], .profiler = o.profiler });
+                        self.runPresent(.{ .plan = plan, .ps = ps, .rt = rt, .g = g, .pass = &plan.passes[st.pass], .shot = shot, .metal_shot = metal_shot, .r = r, .enabled = plan.passes[st.pass].on, .smaa_set = &self.smaa_sets[r.set][step_i], .profiler = o.profiler, .assets = o.assets });
                     },
                 }
                 if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {
@@ -2834,7 +2819,6 @@ const first_indices: usize = 1 << 16;
 const first_verts: usize = 1 << 20;
 /// A frame above `max_verts` (2^26, 3 GiB of vertices) is cut at that size and reported.
 pub const max_verts: usize = 1 << 26;
-var tex_cache: std.StringHashMapUnmanaged(*Texture) = .empty;
 
 pub fn textureFromPixels(w: i32, h: i32, pixels: []const u8, fmt: sg.PixelFormat) Texture {
     const img = sg.makeImage(.{ .width = w, .height = h, .pixel_format = fmt, .data = .{ .ptr = pixels.ptr, .size = pixels.len } });
@@ -2847,56 +2831,7 @@ pub fn destroyTexture(t: *Texture) void {
     t.* = .{};
 }
 
-const white_pixel = [4]u8{ 255, 255, 255, 255 };
-
-/// Loads a PNG relative to the asset root, cached by path. A missing file gives a white texel.
-pub fn texture(rel: []const u8) *Texture {
-    if (tex_cache.get(rel)) |t| return t;
-    const t = alloc.create(Texture) catch @panic("oom");
-    if (!sg.isvalid()) {
-        var w: c_int = 1;
-        var h: c_int = 1;
-        var comp: c_int = 0;
-        if (fileio.readAsset(rel)) |data| {
-            defer alloc.free(data);
-            _ = c.stbi_info_from_memory(data.ptr, @intCast(data.len), &w, &h, &comp);
-        }
-        t.* = .{ .w = @floatFromInt(w), .h = @floatFromInt(h) };
-    } else if (fileio.readAsset(rel)) |data| {
-        defer alloc.free(data);
-        var w: c_int = 0;
-        var h: c_int = 0;
-        var comp: c_int = 0;
-        const px = c.stbi_load_from_memory(data.ptr, @intCast(data.len), &w, &h, &comp, 4);
-        if (px == null) {
-            log.err("gfx: cannot decode {s}\n", .{rel});
-            t.* = textureFromPixels(1, 1, &white_pixel, .RGBA8);
-        } else {
-            defer c.stbi_image_free(px);
-            const n: usize = @intCast(w * h * 4);
-            t.* = textureFromPixels(w, h, px[0..n], .RGBA8);
-        }
-    } else {
-        log.err("gfx: missing {s}\n", .{rel});
-        t.* = textureFromPixels(1, 1, &white_pixel, .RGBA8);
-    }
-    const key = alloc.dupe(u8, rel) catch @panic("oom");
-    tex_cache.put(alloc, key, t) catch @panic("oom");
-    return t;
-}
-
-/// Names a texture made in code (`textureFromPixels`) so that `texture(name)`, and the `art` field of a
-/// component, find it. A name that is taken is replaced.
-pub fn registerTexture(rel: []const u8, tex: Texture) void {
-    if (tex_cache.get(rel)) |t| {
-        t.* = tex;
-        return;
-    }
-    const t = alloc.create(Texture) catch @panic("oom");
-    t.* = tex;
-    const key = alloc.dupe(u8, rel) catch @panic("oom");
-    tex_cache.put(alloc, key, t) catch @panic("oom");
-}
+pub const white_pixel = [4]u8{ 255, 255, 255, 255 };
 
 const Target = struct {
     img: sg.Image = .{},
@@ -3148,7 +3083,6 @@ pub const Stage = rg.quality.Stage;
 pub const QualityError = rg.quality.Error || error{NoGraph};
 
 pub const GraphSource = rg.host.Source;
-pub const reload_events = if (editor_build) hot else struct {};
 pub const EffectDesc = fxm.EffectDesc;
 
 const max_canvases = pl.max_layers * pl.max_outputs;

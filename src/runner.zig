@@ -36,6 +36,7 @@
 //! A tier 2 host has `editorFiles(g: *G) *scene.Source`, or it does not compile: the slot its `Prefabs` read
 //! ahead of its own files (`editor/host.zig`). A game that reads through `ctx.source` returns `ctx.editor_files`.
 const app = @import("app.zig");
+const Assets = @import("Assets.zig");
 const audio = @import("audio.zig");
 const build_options = @import("build_options");
 const cpu = @import("platform/cpu.zig");
@@ -120,6 +121,12 @@ pub const Options = struct {
     files: []const scene.EmbeddedFile = &.{},
     /// false: the game has no assets folder, so a run without `--assets` does not look for one.
     assets: bool = true,
+    /// Reads the asset files of a platform with its own file system. Null reads them below the asset folder.
+    asset_io: ?fileio.AssetIo = null,
+    /// A texture of a model larger than this is halved until it fits.
+    max_texture_size: u32 = 2048,
+    /// The side of a decal texture, a power of two.
+    decal_size: u32 = 512,
     audio: bool = true,
     high_dpi: bool = true,
     loading_frame: bool = false,
@@ -150,6 +157,7 @@ pub const Ctx = struct {
     input: *input.State,
     audio: *audio.Mixer,
     gfx: *gfx.Gfx,
+    assets: *Assets,
     run: *app.Run,
     mode: Mode,
     lockstep: bool,
@@ -371,6 +379,8 @@ fn Runner(G: type) type {
             errdefer stats.destroy();
             const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .effects = o.config.effects, .headless = o.flags.headless });
             errdefer gx.destroy();
+            const loaded = try Assets.create(.{ .gpa = o.gpa, .io = o.config.asset_io, .max_texture_size = o.config.max_texture_size, .decal_size = o.config.decal_size });
+            errdefer loaded.destroy();
             const r = try o.gpa.create(R);
             r.* = .{
                 .gpa = o.gpa,
@@ -388,7 +398,7 @@ fn Runner(G: type) type {
                 .loaded = undefined,
                 .input = .{},
                 .audio = mixer,
-                .run = .{ .link = .{ .gpa = o.gpa }, .gfx = gx, .profiler = stats },
+                .run = .{ .link = .{ .gpa = o.gpa }, .gfx = gx, .assets = loaded, .profiler = stats },
                 .diag = .{},
                 .built = false,
                 .echo_reports = true,
@@ -404,6 +414,8 @@ fn Runner(G: type) type {
             };
             r.run.link.debug = &r.run.debug;
             r.run.link.gfx = gx;
+            r.run.link.assets = loaded;
+            loaded.load_times = &r.run.startup;
             r.layered = .{ .first = r.disk.source(), .second = r.embedded.source() };
             r.edited = .{ .first = scene.Source.none, .second = r.layered.source() };
             r.ctx = .{
@@ -417,6 +429,7 @@ fn Runner(G: type) type {
                 .input = &r.input,
                 .audio = mixer,
                 .gfx = gx,
+                .assets = loaded,
                 .run = &r.run,
                 .mode = o.mode,
                 .lockstep = o.flags.lockstep,
@@ -442,6 +455,7 @@ fn Runner(G: type) type {
             r.run.link.deinit();
             r.run.debug.deinit();
             r.run.gfx.destroy();
+            r.run.assets.destroy();
             r.run.profiler.destroy();
             r.gpa.destroy(r);
         }
@@ -772,13 +786,13 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
         if (code) |c| std.process.exit(c);
     }
     if (flags.scene_fmt orelse flags.scene_check) |path| {
-        if (flags.assets) |a| fileio.setAssetRoot(a) else _ = fileio.useDefaultAssetRoot();
+        if (flags.assets) |a| r.run.assets.files.setRoot(a) else _ = r.run.assets.files.useDefaultRoot();
         std.process.exit(r.formatFile(path, flags.scene_check != null));
     }
     for ([_]struct { ?[:0]const u8, bool }{ .{ flags.graph_fmt, false }, .{ flags.graph_check, true } }) |c| {
         if (c[0]) |path| std.process.exit(@import("rendergraph/host.zig").formatFile(path, c[1]));
     }
-    if (flags.assets) |a| fileio.setAssetRoot(a) else if (opts.assets and !fileio.useDefaultAssetRoot()) {
+    if (flags.assets) |a| r.run.assets.files.setRoot(a) else if (opts.assets and !r.run.assets.files.useDefaultRoot()) {
         log.err("{s}: cannot find the assets folder (pass --assets=<dir>)\n", .{opts.name});
         std.process.exit(2);
     }
@@ -791,7 +805,7 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
             if (@hasDecl(G, "configureEditor")) {
                 if (@hasDecl(G, "Flags")) G.configureEditor(&eo, game_flags) else G.configureEditor(&eo);
             }
-            const ed = Editor.create(.{ .gpa = gpa, .config = eo, .gfx = r.run.gfx }) catch @panic("oom");
+            const ed = Editor.create(.{ .gpa = gpa, .config = eo, .gfx = r.run.gfx, .assets = r.run.assets }) catch @panic("oom");
             r.editor = ed;
             const code = ed.run(game, cfg);
             ed.destroy();
@@ -805,7 +819,7 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
 }
 
 /// The runner with no loop and no window, for tests of a game: the same world, scene and callbacks in
-/// headless mode.
+/// headless mode. Unless `Options.assets` is false it reads the assets the build gave the game, when they are there.
 pub fn Harness(G: type) type {
     return struct {
         const Self = @This();
@@ -832,6 +846,7 @@ pub fn Harness(G: type) type {
             const r = try R.create(.{ .gpa = gpa, .config = o, .mode = .headless, .flags = .{ .headless = true }, .game_flags = game_flags, .args = &.{} });
             errdefer r.destroy();
             r.echo_reports = false;
+            if (o.assets) _ = r.run.assets.files.useDefaultRoot();
             try r.start();
             return .{ .r = r, .ctx = &r.ctx, .game = r.game };
         }

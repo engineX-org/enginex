@@ -1,11 +1,10 @@
 const anim = @import("anim.zig");
 const anim_lod = @import("anim_lod.zig");
-const assets = @import("assets.zig");
+const Assets = @import("../Assets.zig");
 const attach = @import("attach.zig");
 const camera3d = @import("../camera3d.zig");
 const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
-const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const ik = @import("ik.zig");
 const m3 = @import("../math3d.zig");
@@ -26,21 +25,18 @@ const Layer = enum { world, body };
 const L = p3.Layers(Layer);
 
 const Env = struct {
-    root: [256]u8 = undefined,
-    root_len: usize = 0,
+    loaded: *Assets,
+    link: ecs.RunLink,
 
-    fn begin() Env {
-        var e: Env = .{};
-        const r = fileio.assetRoot();
-        @memcpy(e.root[0..r.len], r);
-        e.root_len = r.len;
-        fileio.setAssetRoot("examples/anim3d/assets");
-        return e;
+    fn begin() !Env {
+        const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+        loaded.files.setRoot("examples/anim3d/assets");
+        return .{ .loaded = loaded, .link = .{ .gpa = std.testing.allocator, .assets = loaded } };
     }
 
     fn end(e: *Env) void {
-        assets.unloadAll();
-        fileio.setAssetRoot(e.root[0..e.root_len]);
+        e.link.deinit();
+        e.loaded.destroy();
     }
 };
 
@@ -55,7 +51,7 @@ fn walkSystem(w: *ecs.World) void {
     w.query(.{ *tr.Transform3D, *const Walker }).each(walkFn);
 }
 
-fn newWorld(o: struct { w: *ecs.World, workers: u32, physics: bool, link: ?*ecs.RunLink = null }) !void {
+fn newWorld(o: struct { w: *ecs.World, workers: u32, physics: bool, link: *ecs.RunLink }) !void {
     o.w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = o.workers, .link = o.link });
     if (o.physics) p3.install(o.w, .{ .layers = L.Matrix.none() });
     tr.install3D(o.w);
@@ -100,7 +96,7 @@ fn spawnChar(w: *ecs.World, pos: Vec3, rot: Quat, clip: []const u8, rig: ?ik.IkR
 }
 
 fn modelOf(w: *ecs.World, e: Entity) *const @import("model.zig").Model {
-    return &assets.get(w.get(comps.Mesh3D, e).?.rt.asset).model;
+    return &Assets.of(w).?.models.get(w.get(comps.Mesh3D, e).?.rt.asset).model;
 }
 
 fn jointModel(w: *ecs.World, e: Entity, name: []const u8) Vec3 {
@@ -144,10 +140,10 @@ fn armRig(slot: *[1]ik.Constraint, target: Entity) ik.IkRig {
 }
 
 test "ik: an arm reaches an entity that moves, an attachment on its hand follows the result, and the logic pose stays the clip's" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 5 }, Quat.identity, "Idle_Loop", null);
@@ -177,10 +173,10 @@ test "ik: an arm reaches an entity that moves, an attachment on its hand follows
 }
 
 test "ik: a target out of reach leaves the arm at full extension and the Inspector says what is wrong with a bad name" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     const far = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 0.3, .y = 1.2, .z = 5 } }, tr.PrevTransform3D{} });
@@ -227,13 +223,13 @@ fn stepSizes(series: []const Vec3, per: usize, out: []f32) void {
 }
 
 test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight moves joints no faster than the clip plus the reach" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     for ([_]bool{ true, false }) |lod| {
         anim_lod.defaults = if (lod) .{} else anim_lod.off;
         defer anim_lod.defaults = .{};
         var w: ecs.World = undefined;
-        try newWorld(.{ .w = &w, .workers = 0, .physics = false });
+        try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
         defer w.deinit();
         defer anim_lod.deinit();
         const reach_probe = spawnChar(&w, .{ .x = 9 }, Quat.identity, "Walk_Loop", null);
@@ -286,9 +282,12 @@ test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight
 
 const Run = struct { hash: u64 = 0, worst_ik: f32 = 0, worst_plain: f32 = 0, hips_min: f32 = 0 };
 
-fn slopeRun(workers: u32, deg: f32, with_ik: bool) !Run {
+fn slopeRun(env: *Env, o: struct { workers: u32, deg: f32, with_ik: bool }) !Run {
+    const workers = o.workers;
+    const deg = o.deg;
+    const with_ik = o.with_ik;
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = workers, .physics = true });
+    try newWorld(.{ .w = &w, .workers = workers, .physics = true, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     floor(&w);
@@ -321,21 +320,21 @@ fn slopeRun(workers: u32, deg: f32, with_ik: bool) !Run {
 }
 
 test "ik: feet stay on a slope while the character walks up it, the same for 0 and 4 workers, and the feet leave it without IK" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
-    const a = try slopeRun(0, 16, true);
-    const b = try slopeRun(4, 16, true);
-    const plain = try slopeRun(0, 16, false);
+    const a = try slopeRun(&env, .{ .workers = 0, .deg = 16, .with_ik = true });
+    const b = try slopeRun(&env, .{ .workers = 4, .deg = 16, .with_ik = true });
+    const plain = try slopeRun(&env, .{ .workers = 0, .deg = 16, .with_ik = false });
     try std.testing.expectEqual(a.hash, b.hash);
     try std.testing.expect(a.worst_ik < 0.035);
     try std.testing.expect(plain.worst_plain > 0.07);
 }
 
 test "ik: the hips drop by what the lower foot needs on a ledge and both feet stand on their own ground" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = true });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = true, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     ground(.{ .w = &w, .x = -3, .y = -0.5, .z = 0, .hx = 3, .hy = 0.5, .hz = 20, .rot = Quat.identity });
@@ -358,10 +357,10 @@ test "ik: the hips drop by what the lower foot needs on a ledge and both feet st
 }
 
 test "ik: an entity with IK never shares a pose with one without, and two with the same plan do" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20 }, Quat.identity, "Idle_Loop", null);
@@ -380,10 +379,10 @@ test "ik: an entity with IK never shares a pose with one without, and two with t
 }
 
 test "ik: a far entity skips IK at its low level of detail and shows the pose of one without" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .fov_deg = 55, .far = 200 } });
@@ -402,14 +401,13 @@ test "ik: a far entity skips IK at its low level of detail and shows the pose of
 }
 
 test "ik: an entity that was hidden gets its IK pose in the frame that draws it again" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
-    defer link.deinit();
+    env.link.gfx = gx;
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &link });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20, .z = -4 }, Quat.identity, "Idle_Loop", null);
@@ -456,10 +454,10 @@ fn localTurn(w: *ecs.World, a: Entity, b: Entity, name: []const u8) f32 {
 }
 
 test "ik: look-at and chain constraints on a character keep every joint inside its limits" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     const gaze = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 1.5, .y = 1.7, .z = 2 } }, tr.PrevTransform3D{} });
@@ -488,10 +486,10 @@ test "ik: look-at and chain constraints on a character keep every joint inside i
 }
 
 test "ik: probe gives a constraint's chain, target, pole and foot ray in world space and leaves the rig as it was" {
-    var env = Env.begin();
+    var env = try Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = true });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = true, .link = &env.link });
     defer w.deinit();
     defer anim_lod.deinit();
     floor(&w);

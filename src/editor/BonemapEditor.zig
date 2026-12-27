@@ -34,6 +34,7 @@ const render3d_assets = @import("../render3d/assets.zig");
 const render3d_attach = @import("../render3d/attach.zig");
 const render3d_comps = @import("../render3d/components.zig");
 const rt = @import("../anim/retarget.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const transform = @import("../transform.zig");
@@ -257,6 +258,7 @@ fn act(ui: *Ui, r: anytype) void {
 }
 
 const Subject = struct {
+    loaded: *RunAssets,
     entity: ecs.Entity,
     md: *const Model,
     animator: ?*render3d_anim.Animator3D,
@@ -279,9 +281,11 @@ fn subject(ui: *Ui, doc: *Doc) ?Subject {
     const w = doc.world();
     const mr = w.get(render3d_comps.Mesh3D, ent) orelse return null;
     if (mr.rt.asset == render3d_assets.invalid) return null;
-    const md = &render3d_assets.get(mr.rt.asset).model;
+    const loaded = doc.run_assets orelse return null;
+    const md = &loaded.models.get(mr.rt.asset).model;
     if (md.skeleton == null or md.skin == null) return null;
     var s: Subject = .{
+        .loaded = loaded,
         .ui = ui,
         .entity = ent,
         .md = md,
@@ -340,7 +344,7 @@ fn refresh(ui: *Ui, doc: *Doc, sub: *const Subject, file: *const hum.File) void 
     h.update(w.buffered());
     h.update(ui.openAsset());
     h.update(std.mem.asBytes(&sub.md));
-    h.update(std.mem.asBytes(&clip_library.epoch));
+    h.update(std.mem.asBytes(&sub.loaded.clips.epoch));
     h.update(std.mem.asBytes(&ui.target));
     const key = h.final() | 1;
     const cache = &ui.cache;
@@ -353,7 +357,7 @@ fn refresh(ui: *Ui, doc: *Doc, sub: *const Subject, file: *const hum.File) void 
     const rig: rt.Rig = if (sub.onModel())
         glue.rigOfModel(a, sub.md) catch return
     else
-        clip_library.rigOf(a, ui.openAsset()) orelse return;
+        sub.loaded.clips.rigOf(a, ui.openAsset()) orelse return;
     const depth = a.alloc(u8, rig.joints()) catch return;
     var lo: f32 = std.math.floatMax(f32);
     var hi: f32 = -std.math.floatMax(f32);
@@ -663,14 +667,15 @@ fn fixGone(ui: *Ui, doc: *Doc, e: Edit, v: *const View, sub: *const Subject) voi
 fn libraryFiles(ui: *Ui, sub: *const Subject, out: *[max_libraries][]const u8) usize {
     const cache = &ui.cache;
     var h = std.hash.Wyhash.init(0);
-    h.update(fileio.assetRoot());
+    const root = sub.loaded.files.root();
+    h.update(root);
     h.update(sub.md.path);
     const key = h.final() | 1;
     if (cache.files_key != key) {
         cache.files_key = key;
         for (cache.files.items) |f| fileio.alloc.free(f);
         cache.files.clearRetainingCapacity();
-        fileio.listFiles(fileio.alloc, fileio.assetRoot(), ".glb", &cache.files) catch |err| ui.console.err("cannot list the models: {s}", .{@errorName(err)});
+        fileio.listFiles(fileio.alloc, root, ".glb", &cache.files) catch |err| ui.console.err("cannot list the models: {s}", .{@errorName(err)});
         std.mem.sort([]u8, cache.files.items, {}, struct {
             fn less(_: void, a: []u8, b: []u8) bool {
                 return std.mem.lessThan(u8, a, b);
@@ -692,16 +697,16 @@ fn libraryFiles(ui: *Ui, sub: *const Subject, out: *[max_libraries][]const u8) u
     return n;
 }
 
-fn clipsOf(ui: *Ui, library: []const u8) []const []const u8 {
+fn clipsOf(ui: *Ui, clips: *clip_library.Clips, library: []const u8) []const []const u8 {
     const cache = &ui.cache;
-    var h = std.hash.Wyhash.init(clip_library.epoch);
+    var h = std.hash.Wyhash.init(clips.epoch);
     h.update(library);
     const key = h.final() | 1;
     if (cache.clips_key == key) return cache.clips;
     cache.clips_key = key;
     if (cache.clips_arena == null) cache.clips_arena = .init(fileio.alloc);
     _ = cache.clips_arena.?.reset(.retain_capacity);
-    cache.clips = if (library.len == 0) &.{} else clip_library.clipNames(cache.clips_arena.?.allocator(), library);
+    cache.clips = if (library.len == 0) &.{} else clips.clipNames(cache.clips_arena.?.allocator(), library);
     return cache.clips;
 }
 
@@ -716,7 +721,7 @@ fn previewBar(ui: *Ui, doc: *Doc, sub: *const Subject) void {
     var names: [129][]const u8 = undefined;
     names[0] = "";
     var n: usize = 1;
-    for (ui.clipsOf(ui.previewLibrary())) |name| {
+    for (ui.clipsOf(&sub.loaded.clips, ui.previewLibrary())) |name| {
         if (n == names.len) break;
         names[n] = name;
         n += 1;
@@ -768,7 +773,7 @@ fn preview(ui: *Ui, doc: *Doc, sub: *const Subject) ?*const clip_library.Preview
     h.update(&.{0});
     h.update(ui.previewClip());
     h.update(std.mem.asBytes(&sub.md));
-    h.update(std.mem.asBytes(&clip_library.epoch));
+    h.update(std.mem.asBytes(&sub.loaded.clips.epoch));
     var mb: [1024]u8 = undefined;
     var lb: [1024]u8 = undefined;
     const model_map = mapText(doc, glue.pathOf(&mb, sub.md.path), &h);
@@ -778,13 +783,13 @@ fn preview(ui: *Ui, doc: *Doc, sub: *const Subject) ?*const clip_library.Preview
     if (cache.preview_key != key) {
         cache.preview_key = key;
         if (cache.preview) |*p| p.deinit();
-        cache.preview = clip_library.preview(
-            ui.previewLibrary(),
-            ui.previewClip(),
-            sub.md,
-            if (library_map) |f| .{ .file = f.* } else .disk,
-            if (model_map) |f| .{ .file = f.* } else .disk,
-        );
+        cache.preview = sub.loaded.clips.preview(.{
+            .path = ui.previewLibrary(),
+            .clip = ui.previewClip(),
+            .md = sub.md,
+            .library_map = if (library_map) |f| .{ .file = f.* } else .disk,
+            .model_map = if (model_map) |f| .{ .file = f.* } else .disk,
+        });
     }
     return &cache.preview.?;
 }

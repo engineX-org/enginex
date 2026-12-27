@@ -14,13 +14,11 @@
 //! its material, but only what that pass shades: the screen space passes that run on their own buffers (ambient
 //! occlusion, indirect light and the reflection stage's own surface data) do not see them.
 //!
-//! The textures. Every decal texture in the scene is a layer of one RGBA8 texture array (`layer_size` squared, a full mip
-//! chain, 256 layers at most), made when the set of textures changes. An array rather than an atlas, because a layer is
-//! sampled with hardware wrapping, mipmaps and anisotropic filtering and cannot bleed into its neighbours at a low mip,
-//! and every backend (Metal, Vulkan, OpenGL, Direct3D 11) has them. A picture that is not `layer_size` square is scaled
-//! to it. Albedo and emission are sRGB, decoded in the shader; normals and the ORM texture are linear.
+//! The textures. A scene uses 256 decal textures at most. A picture that is not `Layers.size` square is scaled to it.
+//! Albedo and emission are sRGB; normals and the ORM texture are linear.
 //!
 //! Colours (`modulate`) are sRGB as written, like everywhere else.
+const Assets = @import("../Assets.zig");
 const log = @import("../log.zig");
 const sokol = @import("sokol");
 const std = @import("std");
@@ -160,19 +158,115 @@ pub fn pack(d: Decal, world: Mat4, eye: Vec3, tex_layers: [4]i32) ?Packed {
 
 const gpa = fileio.alloc;
 
-/// Side of a layer, a power of two. A change rebuilds the array.
-pub var layer_size: u32 = 512;
-
 const Layer = struct {
     path: []u8,
-    /// All mips, one after the other, from `layer_size` squared down to one texel; empty when the file did not load.
     mips: []const u8,
 };
 
-var layers: std.ArrayList(Layer) = .empty;
-var dirty = false;
-var warned_full = false;
-var built_size: u32 = 0;
+pub const Layers = struct {
+    owner: *Assets,
+    /// Side of a layer, a power of two.
+    size: u32,
+    list: std.ArrayList(Layer) = .empty,
+    dirty: bool = false,
+    warned_full: bool = false,
+
+    pub fn init(o: struct { owner: *Assets, size: u32 }) Layers {
+        std.debug.assert(std.math.isPowerOfTwo(o.size));
+        return .{ .owner = o.owner, .size = o.size };
+    }
+
+    pub fn deinit(ls: *Layers) void {
+        for (ls.list.items) |l| {
+            gpa.free(l.path);
+            gpa.free(l.mips);
+        }
+        ls.list.clearAndFree(gpa);
+        ls.dirty = true;
+    }
+
+    /// The layer of the texture file `path`, loading it on the first call; -1 for no path, a file that cannot be read, or a
+    /// full array.
+    pub fn of(ls: *Layers, path: []const u8) i32 {
+        if (path.len == 0) return -1;
+        for (ls.list.items, 0..) |l, i| if (std.mem.eql(u8, l.path, path)) return if (l.mips.len > 0) @intCast(i) else -1;
+        if (ls.list.items.len >= max_layers) {
+            if (!ls.warned_full) log.warn("render3d: more than {d} decal textures, the rest are not used\n", .{max_layers});
+            ls.warned_full = true;
+            return -1;
+        }
+        const mips = ls.decodeFile(path) orelse blk: {
+            log.err("render3d: missing or unreadable decal texture {s}\n", .{path});
+            break :blk &.{};
+        };
+        ls.list.append(gpa, .{ .path = gpa.dupe(u8, path) catch @panic("oom"), .mips = mips }) catch @panic("oom");
+        ls.dirty = true;
+        return if (mips.len > 0) @intCast(ls.list.items.len - 1) else -1;
+    }
+
+    /// Makes the texture array when the set of textures has changed. Call before the passes use `view`.
+    pub fn sync(ls: *Layers) void {
+        if (!available(ls.owner.device)) return;
+        if (dummy_img.id == 0) {
+            const white = [4]u8{ 255, 255, 255, 255 };
+            dummy_img = sg.makeImage(.{ .type = .ARRAY, .width = 1, .height = 1, .num_slices = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &white, .size = 4 } });
+            dummy_view = sg.makeView(.{ .texture = .{ .image = dummy_img } });
+            smp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE, .max_anisotropy = 8 });
+        }
+        if (!ls.dirty) return;
+        ls.dirty = false;
+        if (img.id != 0) {
+            sg.destroyView(tex);
+            sg.destroyImage(img);
+            img = .{};
+            tex = .{};
+        }
+        var n = ls.list.items.len;
+        const lim = sg.queryLimits();
+        n = @min(n, @as(usize, @intCast(@max(lim.max_image_array_layers, 0))));
+        if (n == 0) return;
+        const s: usize = ls.size;
+        const levels = mipCount(s);
+        var total: usize = 0;
+        for (0..levels) |k| total += n * mipBytes(s, k);
+        const data = gpa.alloc(u8, total) catch return;
+        defer gpa.free(data);
+        @memset(data, 0);
+        var off: usize = 0;
+        var mip_off: usize = 0;
+        for (0..levels) |k| {
+            const bytes = mipBytes(s, k);
+            for (ls.list.items[0..n]) |l| {
+                if (l.mips.len >= mip_off + bytes) @memcpy(data[off..][0..bytes], l.mips[mip_off..][0..bytes]);
+                off += bytes;
+            }
+            mip_off += bytes;
+        }
+        img = sg.makeImage(.{
+            .type = .ARRAY,
+            .width = @intCast(s),
+            .height = @intCast(s),
+            .num_slices = @intCast(n),
+            .num_mipmaps = @intCast(levels),
+            .pixel_format = .RGBA8,
+            .data = .{ .ptr = data.ptr, .size = data.len },
+        });
+        tex = sg.makeView(.{ .texture = .{ .image = img } });
+    }
+
+    fn decodeFile(ls: *const Layers, path: []const u8) ?[]u8 {
+        const bytes = ls.owner.files.read(path) orelse return null;
+        defer gpa.free(bytes);
+        var w: c_int = 0;
+        var h: c_int = 0;
+        var comp: c_int = 0;
+        const px = c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &comp, 4);
+        if (px == null) return null;
+        defer c.stbi_image_free(px);
+        return buildLayer(px[0..@intCast(w * h * 4)], @intCast(w), @intCast(h), ls.size);
+    }
+};
+
 var img: sg.Image = .{};
 var tex: sg.View = .{};
 var smp: sg.Sampler = .{};
@@ -180,106 +274,13 @@ var dummy_img: sg.Image = .{};
 var dummy_view: sg.View = .{};
 var supported: ?bool = null;
 
-/// Sets the side of a layer (rounded to a power of two, 16 to 2048). Cheap to call every frame with the same value.
-pub fn setLayerSize(size: u32) void {
-    const s = std.math.clamp(std.math.ceilPowerOfTwo(u32, @max(size, 1)) catch 2048, 16, 2048);
-    if (s == layer_size) return;
-    layer_size = s;
-    for (layers.items) |*l| {
-        gpa.free(l.mips);
-        l.mips = decodeFile(l.path) orelse &.{};
-    }
-    dirty = true;
-}
-
-/// Drops every texture. The next frame that has decals loads the ones it needs again.
-pub fn clear() void {
-    for (layers.items) |l| {
-        gpa.free(l.path);
-        gpa.free(l.mips);
-    }
-    layers.clearRetainingCapacity();
-    dirty = true;
-}
-
-/// The layer of the texture file `path`, loading it on the first call; -1 for no path, a file that cannot be read, or a
-/// full array.
-pub fn layerOf(path: []const u8) i32 {
-    if (path.len == 0) return -1;
-    for (layers.items, 0..) |l, i| if (std.mem.eql(u8, l.path, path)) return if (l.mips.len > 0) @intCast(i) else -1;
-    if (layers.items.len >= max_layers) {
-        if (!warned_full) log.warn("render3d: more than {d} decal textures, the rest are not used\n", .{max_layers});
-        warned_full = true;
-        return -1;
-    }
-    const mips = decodeFile(path) orelse blk: {
-        log.err("render3d: missing or unreadable decal texture {s}\n", .{path});
-        break :blk &.{};
-    };
-    layers.append(gpa, .{ .path = gpa.dupe(u8, path) catch @panic("oom"), .mips = mips }) catch @panic("oom");
-    dirty = true;
-    return if (mips.len > 0) @intCast(layers.items.len - 1) else -1;
-}
-
-/// Whether the GPU has texture arrays; when not, decals are off (with a warning once).
-pub fn available() bool {
+pub fn available(device: bool) bool {
     if (supported) |s| return s;
-    if (!sg.isvalid()) return false;
+    if (!device) return false;
     const lim = sg.queryLimits();
     supported = lim.max_image_array_layers >= 1 and lim.max_image_size_array >= 16;
     if (!supported.?) log.warn("gfx: warning: this device has no texture arrays, decals are not drawn\n", .{});
     return supported.?;
-}
-
-/// Makes the array when the set of textures has changed. Call before the passes use `view`.
-pub fn sync() void {
-    if (!available()) return;
-    if (dummy_img.id == 0) {
-        const white = [4]u8{ 255, 255, 255, 255 };
-        dummy_img = sg.makeImage(.{ .type = .ARRAY, .width = 1, .height = 1, .num_slices = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &white, .size = 4 } });
-        dummy_view = sg.makeView(.{ .texture = .{ .image = dummy_img } });
-        smp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE, .max_anisotropy = 8 });
-    }
-    if (!dirty) return;
-    dirty = false;
-    if (img.id != 0) {
-        sg.destroyView(tex);
-        sg.destroyImage(img);
-        img = .{};
-        tex = .{};
-    }
-    var n = layers.items.len;
-    const lim = sg.queryLimits();
-    n = @min(n, @as(usize, @intCast(@max(lim.max_image_array_layers, 0))));
-    if (n == 0) return;
-    const s: usize = layer_size;
-    const levels = mipCount(s);
-    var total: usize = 0;
-    for (0..levels) |k| total += n * mipBytes(s, k);
-    const data = gpa.alloc(u8, total) catch return;
-    defer gpa.free(data);
-    @memset(data, 0);
-    var off: usize = 0;
-    var mip_off: usize = 0;
-    for (0..levels) |k| {
-        const bytes = mipBytes(s, k);
-        for (layers.items[0..n]) |l| {
-            if (l.mips.len >= mip_off + bytes) @memcpy(data[off..][0..bytes], l.mips[mip_off..][0..bytes]);
-            off += bytes;
-        }
-        mip_off += bytes;
-    }
-    img = sg.makeImage(.{
-        .type = .ARRAY,
-        .width = @intCast(s),
-        .height = @intCast(s),
-        .num_slices = @intCast(n),
-        .num_mipmaps = @intCast(levels),
-        .pixel_format = .RGBA8,
-        .data = .{ .ptr = data.ptr, .size = data.len },
-    });
-    tex = sg.makeView(.{ .texture = .{ .image = img } });
-    built_size = layer_size;
 }
 
 /// The array (one white layer when no decal has a texture).
@@ -298,18 +299,6 @@ fn mipCount(s: usize) usize {
 fn mipBytes(s: usize, k: usize) usize {
     const w = @max(1, s >> @intCast(k));
     return w * w * 4;
-}
-
-fn decodeFile(path: []const u8) ?[]u8 {
-    const bytes = fileio.readAsset(path) orelse return null;
-    defer gpa.free(bytes);
-    var w: c_int = 0;
-    var h: c_int = 0;
-    var comp: c_int = 0;
-    const px = c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &comp, 4);
-    if (px == null) return null;
-    defer c.stbi_image_free(px);
-    return buildLayer(px[0..@intCast(w * h * 4)], @intCast(w), @intCast(h), layer_size);
 }
 
 /// A picture scaled to `s` x `s` (halved by averaging while it is at least twice that, then resampled bilinearly), with

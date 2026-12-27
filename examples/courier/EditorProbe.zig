@@ -56,7 +56,7 @@ fn readSaved(d: *editor.Doc, rel: []const u8) ?[]u8 {
     return e.fileio.readFile(d.sourcePath(&buf, rel) catch return null);
 }
 
-fn checkProjectFiles(p: *Probe) void {
+fn checkProjectFiles(p: *Probe, files: *const e.fileio.AssetFiles) void {
     const alloc = e.fileio.alloc;
     var buf: [1024]u8 = undefined;
     const graph_file = e.fileio.projectPath(&buf, "render.zon").?;
@@ -70,7 +70,7 @@ fn checkProjectFiles(p: *Probe) void {
             graph.deinit();
         } else |_| p.fail("the render graph of the project parses");
     } else p.fail("the render graph is read from the project folder");
-    if (e.fileio.readAsset("art/rock_outpost.png")) |bytes| {
+    if (files.read("art/rock_outpost.png")) |bytes| {
         alloc.free(bytes);
     } else p.fail("an asset is read from the asset folder");
 }
@@ -93,7 +93,7 @@ pub fn run(p: *Probe, g: *Game) u8 {
     var con: editor.console.Console = .{};
     var d = editor.Doc.init(alloc, editor.Host.from(Game, g), .{ .scene_path = types.scene_path, .source_dir = out_dir, .console = &con });
     defer d.deinit();
-    p.checkProjectFiles();
+    p.checkProjectFiles(&g.session.ctx.assets.files);
 
     p.same(&d, file, "the scene saved without edits is the file");
     const rebel = idOf(g, "rebel 1");
@@ -278,7 +278,7 @@ fn checkContext(p: *Probe, g: *Game, d: *editor.Doc) void {
 
     gx.beginFrame();
     g.render(0.5);
-    cx.draw(host, cv);
+    cx.draw(g.session.ctx.assets, host, cv);
     const on = digest(cv);
     p.check(on.cmds == off.cmds and on.hash == off.hash, "the game's own commands are the same with the context on");
     var own_lights: usize = 0;

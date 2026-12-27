@@ -73,6 +73,7 @@ const bone_marks = if (profile.has3d) [_]struct { name: []const u8, role: Bonema
 } else no_value;
 
 gpa: Allocator,
+app_name: []const u8,
 phase: Phase = .ready,
 frames: u32 = 0,
 original: ?[]u8 = null,
@@ -133,9 +134,9 @@ pub fn enabled() bool {
 
 /// The check of one editor session, at its first step. The editor that runs it steps it once a frame
 /// and destroys it when the session ends.
-pub fn create(o: struct { gpa: Allocator }) !*Check {
+pub fn create(o: struct { gpa: Allocator, app_name: []const u8 }) !*Check {
     const ck = try o.gpa.create(Check);
-    ck.* = .{ .gpa = o.gpa };
+    ck.* = .{ .gpa = o.gpa, .app_name = o.app_name };
     return ck;
 }
 
@@ -152,7 +153,7 @@ fn fail(ck: *Check, comptime what: []const u8, args: anytype) void {
     if (ck.failed) return;
     ck.failed = true;
     _ = log.endExpectedErr();
-    log.err("editor check: FAILED {s} in state {s}: " ++ what ++ "\n", .{ fileio.appName(), @tagName(ck.phase) } ++ args);
+    log.err("editor check: FAILED {s} in state {s}: " ++ what ++ "\n", .{ ck.app_name, @tagName(ck.phase) } ++ args);
     if (ck.original) |o| _ = fileio.writeFile(ck.scenePath(), o);
 }
 
@@ -349,19 +350,20 @@ fn projectFiles(ck: *Check, e: *Editor) ?void {
         ck.fail("the render graph in use is not the file {s}", .{graph_file});
         return null;
     }
-    if (fileio.assetRoot().len == 0) return;
+    const asset_files = &e.run_assets.files;
+    if (asset_files.root().len == 0) return;
     var files: std.ArrayList([]u8) = .empty;
     defer {
         for (files.items) |f| e.gpa.free(f);
         files.deinit(e.gpa);
     }
-    fileio.listFiles(e.gpa, fileio.assetRoot(), "", &files) catch {
-        ck.fail("cannot list the asset folder {s}", .{fileio.assetRoot()});
+    fileio.listFiles(e.gpa, asset_files.root(), "", &files) catch {
+        ck.fail("cannot list the asset folder {s}", .{asset_files.root()});
         return null;
     };
     if (files.items.len == 0) return;
-    const asset = fileio.readAsset(files.items[0]) orelse {
-        ck.fail("the asset {s} of {s} cannot be read", .{ files.items[0], fileio.assetRoot() });
+    const asset = asset_files.read(files.items[0]) orelse {
+        ck.fail("the asset {s} of {s} cannot be read", .{ files.items[0], asset_files.root() });
         return null;
     };
     fileio.alloc.free(asset);
@@ -472,7 +474,7 @@ fn reloaded(ck: *Check, e: *Editor) void {
 }
 
 fn finish(ck: *Check) void {
-    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ fileio.appName(), ck.file_entities, ck.changed_percent, min_changed_percent, if (ck.graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ck.node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ck.ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (ck.bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (ck.skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
+    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ ck.app_name, ck.file_entities, ck.changed_percent, min_changed_percent, if (ck.graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ck.node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ck.ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (ck.bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (ck.skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
     ck.phase = .done;
 }
 
@@ -995,7 +997,7 @@ fn boneEntity(e: *Editor) ?u32 {
         const asset = scene3.modelOf(w, it.e) orelse continue;
         if (asset.model.skeleton == null) continue;
         var pb: [1024]u8 = undefined;
-        if (fileio.assetSize(render3d_retarget.pathOf(&pb, asset.model.path)) != null) return it.sid;
+        if (e.run_assets.files.size(render3d_retarget.pathOf(&pb, asset.model.path)) != null) return it.sid;
     }
     return null;
 }
@@ -1053,7 +1055,7 @@ fn boneOn(ck: *Check, e: *Editor) void {
     const path = render3d_retarget.pathOf(&pb, asset.model.path);
     if (!std.mem.eql(u8, e.bonemap_editor.openPath(), path)) return ck.fail("the Bone Map panel shows '{s}', the selected model's map is '{s}'", .{ e.bonemap_editor.openPath(), path });
     const ed = BonemapEditor.Edit.open(d, path) catch return ck.fail("the bone map {s} does not open in the editor", .{path});
-    const on_disk = fileio.readAsset(path) orelse return ck.fail("the bone map {s} is not in the asset folder", .{path});
+    const on_disk = e.run_assets.files.read(path) orelse return ck.fail("the bone map {s} is not in the asset folder", .{path});
     defer fileio.alloc.free(on_disk);
     const text = ed.text() catch return ck.fail("the editor cannot write the bone map", .{});
     defer e.gpa.free(text);

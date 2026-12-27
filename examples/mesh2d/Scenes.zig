@@ -43,6 +43,7 @@ pub const Img = struct {
 
 const Scenes = @This();
 
+assets: *e.Assets,
 tests: [4]Img,
 real: std.ArrayList(Img),
 bench_img: ?Img,
@@ -100,7 +101,7 @@ fn distTo(kind: usize, x: f32, y: f32) f32 {
     }
 }
 
-fn makeTest(kind: usize) !Img {
+fn makeTest(assets: *e.Assets, kind: usize) !Img {
     const px = try alloc.alloc(u8, test_w * test_h * 4);
     const npx = try alloc.alloc(u8, test_w * test_h * 4);
     for (0..test_h) |y| {
@@ -123,7 +124,7 @@ fn makeTest(kind: usize) !Img {
             npx[o..][0..4].* = .{ enc(nx / l), enc(ny / l), enc(nz / l), a };
         }
     }
-    return finish(names[kind], test_w, test_h, px, npx);
+    return finish(.{ .assets = assets, .name = names[kind], .w = test_w, .h = test_h, .px = px, .npx = npx });
 }
 
 fn gridMesh(w: u32, h: u32, nx: u32, ny: u32) !mesh2d.Mesh {
@@ -150,7 +151,12 @@ fn enc(v: f32) u8 {
     return @intFromFloat(@round((v * 0.5 + 0.5) * 255));
 }
 
-fn finish(name: []const u8, w: u32, h: u32, px: []u8, npx: []u8) !Img {
+fn finish(o: struct { assets: *e.Assets, name: []const u8, w: u32, h: u32, px: []u8, npx: []u8 }) !Img {
+    const name = o.name;
+    const w = o.w;
+    const h = o.h;
+    const px = o.px;
+    const npx = o.npx;
     var buf: [128]u8 = undefined;
     const art = try alloc.dupe(u8, try std.mem.print(&buf, "mesh2d/{s}.png", .{name}));
     const art_n = try alloc.dupe(u8, try std.mem.print(&buf, "mesh2d/{s}_n.png", .{name}));
@@ -167,13 +173,13 @@ fn finish(name: []const u8, w: u32, h: u32, px: []u8, npx: []u8) !Img {
         .art = art,
         .art_normal = art_n,
     };
-    gfx.registerTexture(art, img.tex);
-    gfx.registerTexture(art_n, img.normal);
+    o.assets.registerTexture(art, img.tex);
+    o.assets.registerTexture(art_n, img.normal);
     alloc.free(npx);
     return img;
 }
 
-fn loadReal(path: [:0]const u8) !?Img {
+fn loadReal(assets: *e.Assets, path: [:0]const u8) !?Img {
     const rgba = gfx.readImageFile(path) orelse return null;
     const npx = try alloc.alloc(u8, rgba.w * rgba.h * 4);
     for (0..rgba.h) |y| for (0..rgba.w) |x| {
@@ -186,11 +192,12 @@ fn loadReal(path: [:0]const u8) !?Img {
         npx[o..][0..4].* = .{ enc(nx / l), enc(ny / l), enc(0.9 / l), rgba.px[o + 3] };
     };
     const base = std.Io.Dir.path.basename(path);
-    return try finish(try alloc.dupe(u8, base[0 .. base.len - 4]), @intCast(rgba.w), @intCast(rgba.h), rgba.px, npx);
+    return try finish(.{ .assets = assets, .name = try alloc.dupe(u8, base[0 .. base.len - 4]), .w = @intCast(rgba.w), .h = @intCast(rgba.h), .px = rgba.px, .npx = npx });
 }
 
-pub fn init(o: struct { want_real: bool, bench_path: ?[:0]const u8 = null, bench_layers: u32 = 8, bench_mode: Mode = .quad }) !Scenes {
+pub fn init(o: struct { assets: *e.Assets, want_real: bool, bench_path: ?[:0]const u8 = null, bench_layers: u32 = 8, bench_mode: Mode = .quad }) !Scenes {
     var sc: Scenes = .{
+        .assets = o.assets,
         .tests = undefined,
         .real = .empty,
         .bench_img = null,
@@ -200,11 +207,11 @@ pub fn init(o: struct { want_real: bool, bench_path: ?[:0]const u8 = null, bench
         .bench_layers = o.bench_layers,
         .bench_mode = o.bench_mode,
     };
-    for (&sc.tests, 0..) |*t, i| t.* = try makeTest(i);
+    for (&sc.tests, 0..) |*t, i| t.* = try makeTest(o.assets, i);
     if (o.want_real) for (real_paths) |p| {
-        if (try loadReal(p)) |img| try sc.real.append(alloc, img) else e.log.err("mesh2d: cannot read {s}\n", .{p});
+        if (try loadReal(o.assets, p)) |img| try sc.real.append(alloc, img) else e.log.err("mesh2d: cannot read {s}\n", .{p});
     };
-    if (o.bench_path) |p| sc.bench_img = try loadReal(p);
+    if (o.bench_path) |p| sc.bench_img = try loadReal(o.assets, p);
     return sc;
 }
 
@@ -320,7 +327,7 @@ pub fn record(sc: *Scenes, gx: *gfx.Gfx, alpha: f32) void {
         var cells: [8]Cell = undefined;
         for (sc.realCells(&cells)) |c| drawCell(.{ .w = w, .n = n, .c = c, .mode = mode, .lit = false });
     } else if (mode == .comp) {
-        mesh2d.draw(&sc.world, w, if (lit) n else null, null, alpha);
+        mesh2d.draw(.{ .world = &sc.world, .assets = sc.assets, .cv = w, .normals = if (lit) n else null, .alpha = alpha });
     } else {
         var cells: [12]Cell = undefined;
         const odd = sc.current == .odd_quad or sc.current == .odd_trim or sc.current == .odd_grid;

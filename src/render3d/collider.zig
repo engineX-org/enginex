@@ -8,7 +8,7 @@
 //!     // a prop: Transform3D, Mesh3D{ .mesh = "props/boulder.glb" }, MC{ .mode = .hull, .layer = .world }
 //!
 //! `shapeFor` is the same thing as a function, for code that spawns bodies itself.
-const assets = @import("assets.zig");
+const Assets = @import("../Assets.zig");
 const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
@@ -68,8 +68,9 @@ fn q(v: f32) i32 {
 /// The collider shape and offset for `source` at `scale`. Registers a physics mesh the first time.
 /// Null when the model cannot be loaded.
 pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?struct { shape: p3.Shape, offset: Vec3 } {
-    const h = assets.load(w.pool, source) catch return null;
-    const md = &assets.get(h).model;
+    const models = &(Assets.of(w) orelse return null).models;
+    const h = models.load(w.pool, source) catch return null;
+    const md = &models.get(h).model;
     if (mode == .box) {
         const b = md.bounds;
         const c = b.center().mul(scale);

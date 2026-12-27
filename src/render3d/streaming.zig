@@ -1,8 +1,6 @@
 //! Asset streaming: models load when the camera comes near and unload when it goes away, on a worker thread, under a
 //! memory budget, and their textures start small and gain mips as the camera nears.
 //!
-//!     render3d.streaming.settings = .{ .enabled = true, .memory_budget_mb = 512, .load_radius = 150, .unload_radius = 200 };
-//!
 //! With `enabled` false (the default) nothing here runs and models load as they always did.
 //!
 //! The streamed things are the `Mesh3D`s whose `mesh` is a file (not `builtin:`). Each model path is one
@@ -25,7 +23,7 @@
 //!   at least `mip_margin` times larger than the object looks on the screen, so the levels the GPU samples are
 //!   in it and the swap changes no pixel. Textures never shrink while the model stays.
 //!
-//! Models that something else loaded (`assets.load`, a collider) stay where they are and are not counted.
+//! Models that something else loaded (`Models.load`, a collider) stay where they are and are not counted.
 const builtin = @import("builtin");
 const clock = @import("../clock.zig");
 const log = @import("../log.zig");
@@ -33,6 +31,7 @@ const sokol = @import("sokol");
 const std = @import("std");
 const stm = sokol.time;
 const assets = @import("assets.zig");
+const Assets = @import("../Assets.zig");
 const cam3d = @import("../camera3d.zig");
 const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -65,8 +64,6 @@ pub const Settings = struct {
     /// The most the main thread uploads to the GPU in one update; one model or image always goes through.
     upload_mb_per_frame: f32 = 8,
 };
-
-pub var settings: Settings = .{};
 
 pub const Stats = struct {
     /// Streamed models on the GPU and what they hold.
@@ -101,10 +98,6 @@ pub const Stats = struct {
     finish_ms_max: f32 = 0,
 };
 
-pub var stats: Stats = .{};
-
-var focus_override: ?Vec3 = null;
-
 const Timespec = extern struct { sec: c_long, nsec: c_long };
 
 /// CPU time of the calling thread in nanoseconds; the wall clock where the platform has no thread clock here.
@@ -120,41 +113,6 @@ fn cpuNs() u64 {
     var ts: Timespec = undefined;
     if (C.clock_gettime(id, &ts) != 0) return 0;
     return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-}
-
-/// Streams around `p` instead of the camera (a map screen, a cut scene); null goes back to the camera.
-pub fn setFocus(p: ?Vec3) void {
-    focus_override = p;
-}
-
-/// True when, as of the last update, an entity that uses the model at `path` is within `load_radius`: the
-/// model is wanted, whether or not a job could start yet. For checks.
-pub fn wanted(path: []const u8) bool {
-    const idx = by_path.get(path) orelse return false;
-    return entries.items[idx].wanted;
-}
-
-/// True while a model with an entity within `max_dist` metres is not yet there at the quality its distance
-/// asks for: not loaded, a job running or textures that are to grow. A camera that waits for this to turn false
-/// before it moves nearer cannot see a model pop in, whatever the speed of the workers. For checks.
-pub fn pending(max_dist: f32) bool {
-    for (entries.items) |e| {
-        if (e.users == 0 or e.dist > max_dist) continue;
-        switch (e.phase) {
-            .absent, .loading => return true,
-            .failed => {},
-            .ready => {
-                if (e.job != null) return true;
-                if (settings.streaming_mipmaps and !e.pinned and wantCap(e) > assets.get(e.handle).tex_cap) return true;
-            },
-        }
-    }
-    return false;
-}
-
-/// True for a mesh the streamer owns while streaming is on: the normal loader leaves it alone.
-pub fn holds(path: []const u8) bool {
-    return settings.enabled and !std.mem.startsWith(u8, path, "builtin:");
 }
 
 const Phase = enum { absent, loading, ready, failed };
@@ -182,6 +140,7 @@ const Entry = struct {
 const Kind = enum { load, upgrade };
 
 const Job = struct {
+    models: *const assets.Models,
     kind: Kind,
     entry: *Entry,
     cap: u32,
@@ -196,10 +155,6 @@ const Job = struct {
     done: std.atomic.Value(u32) = .init(0),
 };
 
-var entries: std.ArrayList(*Entry) = .empty;
-var by_path: std.StringHashMapUnmanaged(u32) = .empty;
-var running: std.ArrayList(*Job) = .empty;
-
 const Cand = struct { e: *Entry, dist: f32 };
 
 const Scratch = struct {
@@ -210,47 +165,10 @@ const Scratch = struct {
     }
 };
 
-const Scan = struct { focus: Vec3, view_scale: f32, lead: f32 };
+const Scan = struct { streamer: *Streamer, focus: Vec3, view_scale: f32, lead: f32 };
 
 fn isBuiltin(path: []const u8) bool {
     return std.mem.startsWith(u8, path, "builtin:");
-}
-
-fn entryFor(mr: *Mesh3D) *Entry {
-    if (mr.rt.stream < entries.items.len) {
-        const e = entries.items[mr.rt.stream];
-        if (std.mem.eql(u8, e.path, mr.mesh)) return e;
-    }
-    const idx: u32 = if (by_path.get(mr.mesh)) |i| i else blk: {
-        const e = alloc.create(Entry) catch @panic("oom");
-        e.* = .{ .path = alloc.dupe(u8, mr.mesh) catch @panic("oom") };
-        if (assets.find(e.path)) |h| {
-            if (!assets.get(h).streamed) {
-                e.phase = .ready;
-                e.handle = h;
-                e.pinned = true;
-            }
-        }
-        entries.append(alloc, e) catch @panic("oom");
-        by_path.put(alloc, e.path, @intCast(entries.items.len - 1)) catch @panic("oom");
-        break :blk @intCast(entries.items.len - 1);
-    };
-    mr.rt.stream = idx;
-    return entries.items[idx];
-}
-
-fn scanOne(sc: *Scan, mr: *Mesh3D, g: tr.GlobalTransform3D) void {
-    if (mr.mesh.len == 0 or mr.rt.failed or isBuiltin(mr.mesh)) return;
-    const e = entryFor(mr);
-    e.users += 1;
-    const sx = @max(@abs(g.scale.x), @max(@abs(g.scale.y), @abs(g.scale.z)));
-    const r = e.radius * sx;
-    const dc = g.pos.sub(sc.focus).length();
-    const ds = @max(dc - r, 0);
-    if (outOfRange(sc, mr, dc)) return finishScan(e, mr);
-    e.dist = @min(e.dist, ds);
-    if (r > 0) e.need_px = @max(e.need_px, 2 * r * sc.view_scale / @max(ds, 0.25));
-    finishScan(e, mr);
 }
 
 /// An entity that distance culling keeps out of the picture (past `visibility_range_end`, and past its shadow
@@ -275,78 +193,9 @@ fn finishScan(e: *Entry, mr: *Mesh3D) void {
     }
 }
 
-fn budgetBytes() usize {
-    return @intFromFloat(@max(settings.memory_budget_mb, 0) * 1024 * 1024);
-}
-
-fn resident() usize {
-    var n: usize = 0;
-    for (entries.items) |e| if (e.phase == .ready and !e.pinned and assets.alive(e.handle)) {
-        n += assets.get(e.handle).bytes;
-    };
-    return n;
-}
-
-fn pendingFree() usize {
-    var n: usize = 0;
-    for (entries.items) |e| if (e.evict and e.phase == .ready) {
-        n += assets.get(e.handle).bytes;
-    };
-    return n;
-}
-
-/// What the streamed models hold and what jobs decoded and keep for their upload.
-fn committed() usize {
-    var n = resident();
-    for (running.items) |j| if (j.done.load(.acquire) != 0) {
-        n += j.staged;
-    };
-    return n;
-}
-
-fn stagedAndReserved() struct { staged: usize, reserved: usize } {
-    var s: usize = 0;
-    var r: usize = 0;
-    for (running.items) |j| {
-        if (j.done.load(.acquire) != 0) s += j.staged else r += j.reserved;
-    }
-    return .{ .staged = s, .reserved = r };
-}
-
-fn unloadEntry(e: *Entry) void {
-    std.debug.assert(e.phase == .ready and !e.pinned and e.job == null);
-    e.known_bytes = assets.get(e.handle).bytes;
-    assets.unload(e.handle);
-    e.handle = assets.invalid;
-    e.phase = .absent;
-    e.evict = false;
-    stats.unloads += 1;
-}
-
-fn farthestVictim(o: struct { min_dist: f32, skip_marked: bool }) ?*Entry {
-    var best: ?*Entry = null;
-    for (entries.items) |e| {
-        if (e.phase != .ready or e.pinned or e.job != null or !assets.alive(e.handle)) continue;
-        if (o.skip_marked and e.evict) continue;
-        if (e.users > 0 and e.dist <= o.min_dist) continue;
-        if (best == null or e.dist > best.?.dist) best = e;
-    }
-    return best;
-}
-
 fn pow2Ceil(x: f32) u32 {
     const v: u32 = @intFromFloat(std.math.clamp(@ceil(x), 1, 1 << 16));
     return std.math.ceilPowerOfTwo(u32, v) catch 1 << 16;
-}
-
-fn wantCap(e: *const Entry) u32 {
-    const lo = @min(settings.min_texture_size, assets.max_texture_size);
-    return std.math.clamp(pow2Ceil(e.need_px * settings.mip_margin), lo, assets.max_texture_size);
-}
-
-fn initialCap() u32 {
-    if (!settings.streaming_mipmaps) return assets.max_texture_size;
-    return @min(settings.initial_texture_size, assets.max_texture_size);
 }
 
 fn texBytes(a: *const assets.Asset) usize {
@@ -363,12 +212,12 @@ fn jobFn(ctx: *anyopaque, _: u32, _: u32) void {
     const t0 = stm.now();
     switch (j.kind) {
         .load => {
-            j.asset = assets.stage(j.entry.path, j.cap, &j.diag);
+            j.asset = j.models.stage(j.entry.path, j.cap, &j.diag);
             if (j.asset) |a| j.staged = assets.stagedBytes(a);
         },
         .upgrade => {
             const a = j.asset.?;
-            assets.decodeUpgrade(a, j.cap, j.mips);
+            j.models.decodeUpgrade(a, j.cap, j.mips);
             for (j.mips) |m| if (m) |mm| {
                 j.staged += mm.data.len;
             };
@@ -376,36 +225,6 @@ fn jobFn(ctx: *anyopaque, _: u32, _: u32) void {
     }
     j.ns = stm.since(t0);
     j.done.store(1, .release);
-}
-
-fn startJob(o: struct { pool: ?*jobs.Pool, inline_ran: *bool, kind: Kind, e: *Entry, cap: u32, reserved: usize }) void {
-    const j = alloc.create(Job) catch @panic("oom");
-    j.* = .{ .kind = o.kind, .entry = o.e, .cap = o.cap, .reserved = o.reserved };
-    if (o.kind == .upgrade) {
-        const a = assets.get(o.e.handle);
-        j.asset = a;
-        j.mips = alloc.alloc(?assets.Mipped, a.model.images.len) catch @panic("oom");
-        @memset(j.mips, null);
-    } else o.e.phase = .loading;
-    o.e.job = j;
-    const workers = if (o.pool) |p| p.n_workers else 0;
-    if (workers > 0) {
-        if (!o.pool.?.spawnBackground(j, jobFn)) {
-            cancelJob(j);
-            return;
-        }
-        running.append(alloc, j) catch @panic("oom");
-    } else {
-        // No worker threads: do it here, one job per update.
-        if (o.inline_ran.*) {
-            cancelJob(j);
-            return;
-        }
-        o.inline_ran.* = true;
-        running.append(alloc, j) catch @panic("oom");
-        jobFn(j, 0, 0);
-        stats.inline_jobs += 1;
-    }
 }
 
 /// A job that did not start: back to what the entry was.
@@ -423,242 +242,417 @@ fn freeJob(j: *Job) void {
     alloc.destroy(j);
 }
 
-/// Takes a finished load: frees room if needed, then puts the model on the GPU. True when the job is over.
-fn finishLoad(j: *Job, spent: *usize) bool {
-    const e = j.entry;
-    const a = j.asset orelse {
-        log.err("render3d: streaming: cannot load model '{s}': {s}\n", .{ e.path, std.mem.trimEnd(u8, j.diag.message(), "\n") });
-        e.phase = .failed;
-        stats.failed += 1;
-        return true;
-    };
-    const budget = budgetBytes();
-    while (committed() > budget) {
-        const v = farthestVictim(.{ .min_dist = settings.load_radius, .skip_marked = false }) orelse break;
-        unloadEntry(v);
-    }
-    if (committed() > budget) {
-        assets.discard(a);
-        j.asset = null;
-        e.phase = .absent;
-        e.cooldown = 30;
-        stats.starved += 1;
-        return true;
-    }
-    const t0 = stm.now();
-    defer stats.finish_ms_max = @max(stats.finish_ms_max, @as(f32, @floatCast(stm.ms(stm.since(t0)))));
-    const h = assets.finish(a) orelse {
-        j.asset = null;
-        e.phase = .failed;
-        stats.failed += 1;
-        return true;
-    };
-    j.asset = null;
-    const ga = assets.get(h);
-    e.handle = h;
-    e.phase = .ready;
-    e.known_bytes = ga.bytes;
-    const ext = ga.model.bounds.extents();
-    e.radius = ext.length();
-    stats.loads += 1;
-    spent.* += ga.bytes;
-    return true;
-}
-
-/// Swaps in the bigger textures of a finished upgrade, as far as this update's upload budget goes.
-fn finishUpgrade(j: *Job, spent: *usize, limit: usize) bool {
-    const a = assets.get(j.entry.handle);
-    if (j.next_image == 0) {
-        const budget = budgetBytes();
-        while (committed() > budget) {
-            const v = farthestVictim(.{ .min_dist = settings.load_radius, .skip_marked = false }) orelse break;
-            unloadEntry(v);
-        }
-        if (committed() > budget) {
-            // The bigger textures do not fit after all: keep the small ones.
-            assets.dropUpgrade(j.mips);
-            @memset(j.mips, null);
-            j.staged = 0;
-            j.entry.cooldown = 30;
-            stats.starved += 1;
-            return true;
-        }
-    }
-    var i = j.next_image;
-    while (i < j.mips.len) : (i += 1) {
-        const mp = j.mips[i] orelse continue;
-        if (spent.* >= limit and spent.* > 0) {
-            j.next_image = i;
-            return false;
-        }
-        j.mips[i] = null;
-        spent.* += mp.data.len;
-        j.staged -|= mp.data.len;
-        assets.swapTexture(a, @intCast(i), mp);
-    }
-    a.tex_cap = j.cap;
-    stats.upgrades += 1;
-    return true;
-}
-
-fn pump() void {
-    for (entries.items) |e| {
-        if (e.phase != .ready or e.pinned or e.job != null) continue;
-        if (e.evict or (e.dist > settings.unload_radius)) unloadEntry(e);
-    }
-    const limit: usize = @intFromFloat(@max(settings.upload_mb_per_frame, 0) * 1024 * 1024);
-    var spent: usize = 0;
-    var i: usize = 0;
-    while (i < running.items.len) {
-        const j = running.items[i];
-        if (j.done.load(.acquire) == 0) {
-            i += 1;
-            continue;
-        }
-        if (spent >= limit and spent > 0) break;
-        stats.job_ms_max = @max(stats.job_ms_max, @as(f32, @floatCast(stm.ms(j.ns))));
-        const over = switch (j.kind) {
-            .load => finishLoad(j, &spent),
-            .upgrade => finishUpgrade(j, &spent, limit),
-        };
-        if (!over) break;
-        _ = running.swapRemove(i);
-        freeJob(j);
-    }
-}
-
 fn byDist(_: void, a: Cand, b: Cand) bool {
     return a.dist < b.dist;
 }
 
-/// Starts what the camera needs: nearest first, as many as `max_jobs` and the budget allow.
-fn startJobs(w: *ecs.World) void {
-    const pool = w.pool;
-    var inline_ran = false;
-    if (w.resource(Scratch) == null) w.insertResource(Scratch{});
-    const cands = &w.resource(Scratch).?.cands;
-    cands.clearRetainingCapacity();
-    for (entries.items) |e| {
-        if (e.cooldown > 0) e.cooldown -= 1;
-        e.wanted = e.users > 0 and e.dist <= settings.load_radius;
-        if (e.users == 0 or e.job != null or e.dist > settings.load_radius) continue;
-        switch (e.phase) {
-            .absent => if (e.cooldown == 0) cands.append(alloc, .{ .e = e, .dist = e.dist }) catch return,
-            .ready => if (settings.streaming_mipmaps and !e.pinned and e.cooldown == 0) {
-                if (wantCap(e) > assets.get(e.handle).tex_cap) cands.append(alloc, .{ .e = e, .dist = e.dist }) catch return;
-            },
-            else => {},
-        }
+pub const Streamer = struct {
+    owner: *Assets,
+    settings: Settings = .{},
+    stats: Stats = .{},
+    focus_override: ?Vec3 = null,
+    entries: std.ArrayList(*Entry) = .empty,
+    by_path: std.StringHashMapUnmanaged(u32) = .empty,
+    running: std.ArrayList(*Job) = .empty,
+
+    /// Streams around `p` instead of the camera (a map screen, a cut scene); null goes back to the camera.
+    pub fn setFocus(st: *Streamer, p: ?Vec3) void {
+        st.focus_override = p;
     }
-    std.mem.sort(Cand, cands.items, {}, byDist);
-    for (cands.items) |c| {
-        if (running.items.len >= @max(settings.max_jobs, 1)) break;
-        const e = c.e;
-        const budget = budgetBytes();
-        var need: usize = 0;
-        var cap: u32 = 0;
-        if (e.phase == .absent) {
-            need = if (e.known_bytes > 0) e.known_bytes else (fileio.assetSize(e.path) orelse 0) * 2;
-            cap = initialCap();
+
+    /// True when, as of the last update, an entity that uses the model at `path` is within `load_radius`: the
+    /// model is wanted, whether or not a job could start yet. For checks.
+    pub fn wanted(st: *const Streamer, path: []const u8) bool {
+        const idx = st.by_path.get(path) orelse return false;
+        return st.entries.items[idx].wanted;
+    }
+
+    /// True while a model with an entity within `max_dist` metres is not yet there at the quality its distance
+    /// asks for: not loaded, a job running or textures that are to grow. A camera that waits for this to turn false
+    /// before it moves nearer cannot see a model pop in, whatever the speed of the workers. For checks.
+    pub fn pending(st: *const Streamer, max_dist: f32) bool {
+        for (st.entries.items) |e| {
+            if (e.users == 0 or e.dist > max_dist) continue;
+            switch (e.phase) {
+                .absent, .loading => return true,
+                .failed => {},
+                .ready => {
+                    if (e.job != null) return true;
+                    if (st.settings.streaming_mipmaps and !e.pinned and st.wantCap(e) > st.owner.models.get(e.handle).tex_cap) return true;
+                },
+            }
+        }
+        return false;
+    }
+
+    /// True for a mesh the streamer owns while streaming is on: the normal loader leaves it alone.
+    pub fn holds(st: *const Streamer, path: []const u8) bool {
+        return st.settings.enabled and !std.mem.startsWith(u8, path, "builtin:");
+    }
+
+    fn entryFor(st: *Streamer, mr: *Mesh3D) *Entry {
+        if (mr.rt.stream < st.entries.items.len) {
+            const e = st.entries.items[mr.rt.stream];
+            if (std.mem.eql(u8, e.path, mr.mesh)) return e;
+        }
+        const idx: u32 = if (st.by_path.get(mr.mesh)) |i| i else blk: {
+            const e = alloc.create(Entry) catch @panic("oom");
+            e.* = .{ .path = alloc.dupe(u8, mr.mesh) catch @panic("oom") };
+            if (st.owner.models.find(e.path)) |h| {
+                if (!st.owner.models.get(h).streamed) {
+                    e.phase = .ready;
+                    e.handle = h;
+                    e.pinned = true;
+                }
+            }
+            st.entries.append(alloc, e) catch @panic("oom");
+            st.by_path.put(alloc, e.path, @intCast(st.entries.items.len - 1)) catch @panic("oom");
+            break :blk @intCast(st.entries.items.len - 1);
+        };
+        mr.rt.stream = idx;
+        return st.entries.items[idx];
+    }
+
+    fn budgetBytes(st: *const Streamer) usize {
+        return @intFromFloat(@max(st.settings.memory_budget_mb, 0) * 1024 * 1024);
+    }
+
+    fn resident(st: *const Streamer) usize {
+        var n: usize = 0;
+        for (st.entries.items) |e| if (e.phase == .ready and !e.pinned and st.owner.models.alive(e.handle)) {
+            n += st.owner.models.get(e.handle).bytes;
+        };
+        return n;
+    }
+
+    fn pendingFree(st: *const Streamer) usize {
+        var n: usize = 0;
+        for (st.entries.items) |e| if (e.evict and e.phase == .ready) {
+            n += st.owner.models.get(e.handle).bytes;
+        };
+        return n;
+    }
+
+    fn committed(st: *const Streamer) usize {
+        var n = st.resident();
+        for (st.running.items) |j| if (j.done.load(.acquire) != 0) {
+            n += j.staged;
+        };
+        return n;
+    }
+
+    fn stagedAndReserved(st: *const Streamer) struct { staged: usize, reserved: usize } {
+        var s: usize = 0;
+        var r: usize = 0;
+        for (st.running.items) |j| {
+            if (j.done.load(.acquire) != 0) s += j.staged else r += j.reserved;
+        }
+        return .{ .staged = s, .reserved = r };
+    }
+
+    fn unloadEntry(st: *Streamer, e: *Entry) void {
+        std.debug.assert(e.phase == .ready and !e.pinned and e.job == null);
+        e.known_bytes = st.owner.models.get(e.handle).bytes;
+        st.owner.models.unload(e.handle);
+        e.handle = assets.invalid;
+        e.phase = .absent;
+        e.evict = false;
+        st.stats.unloads += 1;
+    }
+
+    fn farthestVictim(st: *const Streamer, o: struct { min_dist: f32, skip_marked: bool }) ?*Entry {
+        var best: ?*Entry = null;
+        for (st.entries.items) |e| {
+            if (e.phase != .ready or e.pinned or e.job != null or !st.owner.models.alive(e.handle)) continue;
+            if (o.skip_marked and e.evict) continue;
+            if (e.users > 0 and e.dist <= o.min_dist) continue;
+            if (best == null or e.dist > best.?.dist) best = e;
+        }
+        return best;
+    }
+
+    fn wantCap(st: *const Streamer, e: *const Entry) u32 {
+        const lo = @min(st.settings.min_texture_size, st.owner.models.max_texture_size);
+        return std.math.clamp(pow2Ceil(e.need_px * st.settings.mip_margin), lo, st.owner.models.max_texture_size);
+    }
+
+    fn initialCap(st: *const Streamer) u32 {
+        if (!st.settings.streaming_mipmaps) return st.owner.models.max_texture_size;
+        return @min(st.settings.initial_texture_size, st.owner.models.max_texture_size);
+    }
+
+    fn startJob(st: *Streamer, o: struct { pool: ?*jobs.Pool, inline_ran: *bool, kind: Kind, e: *Entry, cap: u32, reserved: usize }) void {
+        const j = alloc.create(Job) catch @panic("oom");
+        j.* = .{ .models = &st.owner.models, .kind = o.kind, .entry = o.e, .cap = o.cap, .reserved = o.reserved };
+        if (o.kind == .upgrade) {
+            const a = st.owner.models.get(o.e.handle);
+            j.asset = a;
+            j.mips = alloc.alloc(?assets.Mipped, a.model.images.len) catch @panic("oom");
+            @memset(j.mips, null);
+        } else o.e.phase = .loading;
+        o.e.job = j;
+        const workers = if (o.pool) |p| p.n_workers else 0;
+        if (workers > 0) {
+            if (!o.pool.?.spawnBackground(j, jobFn)) {
+                cancelJob(j);
+                return;
+            }
+            st.running.append(alloc, j) catch @panic("oom");
         } else {
-            const a = assets.get(e.handle);
-            cap = wantCap(e);
-            const grow = @as(f32, @floatFromInt(cap)) / @as(f32, @floatFromInt(@max(a.tex_cap, 1)));
-            need = @intFromFloat(@as(f32, @floatFromInt(texBytes(a))) * @min(grow * grow, 16));
+            if (o.inline_ran.*) {
+                cancelJob(j);
+                return;
+            }
+            o.inline_ran.* = true;
+            st.running.append(alloc, j) catch @panic("oom");
+            jobFn(j, 0, 0);
+            st.stats.inline_jobs += 1;
         }
-        const sr = stagedAndReserved();
-        const used = resident() + sr.staged + sr.reserved;
-        var free_after = used -| pendingFree();
-        while (free_after + need > budget) {
-            const v = farthestVictim(.{ .min_dist = settings.load_radius, .skip_marked = true }) orelse break;
-            v.evict = true;
-            free_after -|= assets.get(v.handle).bytes;
-        }
-        if (free_after + need > budget) {
-            stats.starved += 1;
-            continue;
-        }
-        startJob(.{ .pool = pool, .inline_ran = &inline_ran, .kind = if (e.phase == .absent) .load else .upgrade, .e = e, .cap = cap, .reserved = need });
     }
-}
 
-fn sumUp() void {
-    var res: usize = 0;
-    var n: u32 = 0;
-    for (entries.items) |e| if (e.phase == .ready and !e.pinned and assets.alive(e.handle)) {
-        res += assets.get(e.handle).bytes;
-        n += 1;
-    };
-    const sr = stagedAndReserved();
-    stats.loaded = n;
-    stats.resident_bytes = res;
-    stats.staged_bytes = sr.staged;
-    stats.reserved_bytes = sr.reserved;
-    stats.in_flight = @intCast(running.items.len);
-    stats.peak_bytes = @max(stats.peak_bytes, res + sr.staged);
-}
-
-/// One streaming step, from the renderer's resolve system, before the models of this update resolve. `view_h` is the
-/// height of the canvas the world is drawn on (`Gfx.view_h`).
-pub fn update(w: *ecs.World, view_h: f32) void {
-    if (!settings.enabled) return;
-    const t0 = stm.now();
-    const c0 = cpuNs();
-    const z = profiler.zone("render3d.streaming");
-    defer z.end();
-    // Entries whose model went away under them (`assets.unloadAll`) start over.
-    for (entries.items) |e| {
-        if (e.phase == .ready and !assets.alive(e.handle)) {
-            e.phase = .absent;
-            e.handle = assets.invalid;
-            e.evict = false;
+    fn finishLoad(st: *Streamer, j: *Job, spent: *usize) bool {
+        const e = j.entry;
+        const a = j.asset orelse {
+            log.err("render3d: streaming: cannot load model '{s}': {s}\n", .{ e.path, std.mem.trimEnd(u8, j.diag.message(), "\n") });
+            e.phase = .failed;
+            st.stats.failed += 1;
+            return true;
+        };
+        const budget = st.budgetBytes();
+        while (st.committed() > budget) {
+            const v = st.farthestVictim(.{ .min_dist = st.settings.load_radius, .skip_marked = false }) orelse break;
+            st.unloadEntry(v);
         }
-    }
-    pump();
-    const view = cam3d.current(w);
-    const half_tan = @tan(@max(view.fov, 0.01) * 0.5);
-    var sc: Scan = .{ .focus = focus_override orelse view.pos, .view_scale = view_h / (2 * half_tan), .lead = @max(settings.load_radius - view.far, 0) };
-    for (entries.items) |e| {
-        e.dist = std.math.inf(f32);
-        e.need_px = 0;
-        e.users = 0;
-    }
-    w.query(.{ *Mesh3D, tr.GlobalTransform3D }).eachCtx(&sc, scanOne);
-    startJobs(w);
-    sumUp();
-    const ms: f32 = @floatCast(stm.ms(stm.since(t0)));
-    stats.update_ms = ms;
-    stats.update_ms_max = @max(stats.update_ms_max, ms);
-    stats.update_cpu_ms = @as(f32, @floatFromInt(cpuNs() -| c0)) / 1e6;
-    stats.update_cpu_ms_max = @max(stats.update_cpu_ms_max, stats.update_cpu_ms);
-    if (profiler.enabled) {
-        profiler.counter("stream.resident_mb", @as(f32, @floatFromInt(stats.resident_bytes)) / (1024 * 1024));
-        profiler.counter("stream.in_flight", stats.in_flight);
-    }
-}
-
-/// Waits for the jobs, frees the table and the models it made. Call before `assets.unloadAll`.
-pub fn shutdown() void {
-    for (running.items) |j| {
-        while (j.done.load(.acquire) == 0) std.atomic.spinLoopHint();
-        if (j.kind == .load) {
-            if (j.asset) |a| assets.discard(a);
+        if (st.committed() > budget) {
+            st.owner.models.discard(a);
             j.asset = null;
+            e.phase = .absent;
+            e.cooldown = 30;
+            st.stats.starved += 1;
+            return true;
         }
-        freeJob(j);
+        const t0 = stm.now();
+        defer st.stats.finish_ms_max = @max(st.stats.finish_ms_max, @as(f32, @floatCast(stm.ms(stm.since(t0)))));
+        const h = st.owner.models.finish(a) orelse {
+            j.asset = null;
+            e.phase = .failed;
+            st.stats.failed += 1;
+            return true;
+        };
+        j.asset = null;
+        const ga = st.owner.models.get(h);
+        e.handle = h;
+        e.phase = .ready;
+        e.known_bytes = ga.bytes;
+        const ext = ga.model.bounds.extents();
+        e.radius = ext.length();
+        st.stats.loads += 1;
+        spent.* += ga.bytes;
+        return true;
     }
-    running.deinit(alloc);
-    running = .empty;
-    for (entries.items) |e| {
-        alloc.free(e.path);
-        alloc.destroy(e);
+
+    fn finishUpgrade(st: *Streamer, j: *Job, spent: *usize, limit: usize) bool {
+        const a = st.owner.models.get(j.entry.handle);
+        if (j.next_image == 0) {
+            const budget = st.budgetBytes();
+            while (st.committed() > budget) {
+                const v = st.farthestVictim(.{ .min_dist = st.settings.load_radius, .skip_marked = false }) orelse break;
+                st.unloadEntry(v);
+            }
+            if (st.committed() > budget) {
+                assets.dropUpgrade(j.mips);
+                @memset(j.mips, null);
+                j.staged = 0;
+                j.entry.cooldown = 30;
+                st.stats.starved += 1;
+                return true;
+            }
+        }
+        var i = j.next_image;
+        while (i < j.mips.len) : (i += 1) {
+            const mp = j.mips[i] orelse continue;
+            if (spent.* >= limit and spent.* > 0) {
+                j.next_image = i;
+                return false;
+            }
+            j.mips[i] = null;
+            spent.* += mp.data.len;
+            j.staged -|= mp.data.len;
+            st.owner.models.swapTexture(a, @intCast(i), mp);
+        }
+        a.tex_cap = j.cap;
+        st.stats.upgrades += 1;
+        return true;
     }
-    entries.deinit(alloc);
-    entries = .empty;
-    by_path.deinit(alloc);
-    by_path = .empty;
-    stats = .{};
-    focus_override = null;
+
+    fn pump(st: *Streamer) void {
+        for (st.entries.items) |e| {
+            if (e.phase != .ready or e.pinned or e.job != null) continue;
+            if (e.evict or (e.dist > st.settings.unload_radius)) st.unloadEntry(e);
+        }
+        const limit: usize = @intFromFloat(@max(st.settings.upload_mb_per_frame, 0) * 1024 * 1024);
+        var spent: usize = 0;
+        var i: usize = 0;
+        while (i < st.running.items.len) {
+            const j = st.running.items[i];
+            if (j.done.load(.acquire) == 0) {
+                i += 1;
+                continue;
+            }
+            if (spent >= limit and spent > 0) break;
+            st.stats.job_ms_max = @max(st.stats.job_ms_max, @as(f32, @floatCast(stm.ms(j.ns))));
+            const over = switch (j.kind) {
+                .load => st.finishLoad(j, &spent),
+                .upgrade => st.finishUpgrade(j, &spent, limit),
+            };
+            if (!over) break;
+            _ = st.running.swapRemove(i);
+            freeJob(j);
+        }
+    }
+
+    fn startJobs(st: *Streamer, w: *ecs.World) void {
+        const pool = w.pool;
+        var inline_ran = false;
+        if (w.resource(Scratch) == null) w.insertResource(Scratch{});
+        const cands = &w.resource(Scratch).?.cands;
+        cands.clearRetainingCapacity();
+        for (st.entries.items) |e| {
+            if (e.cooldown > 0) e.cooldown -= 1;
+            e.wanted = e.users > 0 and e.dist <= st.settings.load_radius;
+            if (e.users == 0 or e.job != null or e.dist > st.settings.load_radius) continue;
+            switch (e.phase) {
+                .absent => if (e.cooldown == 0) cands.append(alloc, .{ .e = e, .dist = e.dist }) catch return,
+                .ready => if (st.settings.streaming_mipmaps and !e.pinned and e.cooldown == 0) {
+                    if (st.wantCap(e) > st.owner.models.get(e.handle).tex_cap) cands.append(alloc, .{ .e = e, .dist = e.dist }) catch return;
+                },
+                else => {},
+            }
+        }
+        std.mem.sort(Cand, cands.items, {}, byDist);
+        for (cands.items) |c| {
+            if (st.running.items.len >= @max(st.settings.max_jobs, 1)) break;
+            const e = c.e;
+            const budget = st.budgetBytes();
+            var need: usize = 0;
+            var cap: u32 = 0;
+            if (e.phase == .absent) {
+                need = if (e.known_bytes > 0) e.known_bytes else (st.owner.files.size(e.path) orelse 0) * 2;
+                cap = st.initialCap();
+            } else {
+                const a = st.owner.models.get(e.handle);
+                cap = st.wantCap(e);
+                const grow = @as(f32, @floatFromInt(cap)) / @as(f32, @floatFromInt(@max(a.tex_cap, 1)));
+                need = @intFromFloat(@as(f32, @floatFromInt(texBytes(a))) * @min(grow * grow, 16));
+            }
+            const sr = st.stagedAndReserved();
+            const used = st.resident() + sr.staged + sr.reserved;
+            var free_after = used -| st.pendingFree();
+            while (free_after + need > budget) {
+                const v = st.farthestVictim(.{ .min_dist = st.settings.load_radius, .skip_marked = true }) orelse break;
+                v.evict = true;
+                free_after -|= st.owner.models.get(v.handle).bytes;
+            }
+            if (free_after + need > budget) {
+                st.stats.starved += 1;
+                continue;
+            }
+            st.startJob(.{ .pool = pool, .inline_ran = &inline_ran, .kind = if (e.phase == .absent) .load else .upgrade, .e = e, .cap = cap, .reserved = need });
+        }
+    }
+
+    fn sumUp(st: *Streamer) void {
+        var res: usize = 0;
+        var n: u32 = 0;
+        for (st.entries.items) |e| if (e.phase == .ready and !e.pinned and st.owner.models.alive(e.handle)) {
+            res += st.owner.models.get(e.handle).bytes;
+            n += 1;
+        };
+        const sr = st.stagedAndReserved();
+        st.stats.loaded = n;
+        st.stats.resident_bytes = res;
+        st.stats.staged_bytes = sr.staged;
+        st.stats.reserved_bytes = sr.reserved;
+        st.stats.in_flight = @intCast(st.running.items.len);
+        st.stats.peak_bytes = @max(st.stats.peak_bytes, res + sr.staged);
+    }
+
+    /// One streaming step, from the renderer's resolve system, before the models of this update resolve. `view_h` is the
+    /// height of the canvas the world is drawn on (`Gfx.view_h`); null for a world nothing draws, whose textures stay
+    /// at their smallest size.
+    pub fn update(st: *Streamer, w: *ecs.World, view_h: ?f32) void {
+        if (!st.settings.enabled) return;
+        const t0 = stm.now();
+        const c0 = cpuNs();
+        const z = profiler.zone("render3d.streaming");
+        defer z.end();
+        for (st.entries.items) |e| {
+            if (e.phase == .ready and !st.owner.models.alive(e.handle)) {
+                e.phase = .absent;
+                e.handle = assets.invalid;
+                e.evict = false;
+            }
+        }
+        st.pump();
+        const view = cam3d.current(w);
+        const half_tan = @tan(@max(view.fov, 0.01) * 0.5);
+        var sc: Scan = .{ .streamer = st, .focus = st.focus_override orelse view.pos, .view_scale = if (view_h) |h| h / (2 * half_tan) else 0, .lead = @max(st.settings.load_radius - view.far, 0) };
+        for (st.entries.items) |e| {
+            e.dist = std.math.inf(f32);
+            e.need_px = 0;
+            e.users = 0;
+        }
+        w.query(.{ *Mesh3D, tr.GlobalTransform3D }).eachCtx(&sc, scanOne);
+        st.startJobs(w);
+        st.sumUp();
+        const ms: f32 = @floatCast(stm.ms(stm.since(t0)));
+        st.stats.update_ms = ms;
+        st.stats.update_ms_max = @max(st.stats.update_ms_max, ms);
+        st.stats.update_cpu_ms = @as(f32, @floatFromInt(cpuNs() -| c0)) / 1e6;
+        st.stats.update_cpu_ms_max = @max(st.stats.update_cpu_ms_max, st.stats.update_cpu_ms);
+        if (profiler.enabled) {
+            profiler.counter("stream.resident_mb", @as(f32, @floatFromInt(st.stats.resident_bytes)) / (1024 * 1024));
+            profiler.counter("stream.in_flight", st.stats.in_flight);
+        }
+    }
+
+    /// Waits for the jobs, frees the table and the models that were staged. Call before the models unload.
+    pub fn deinit(st: *Streamer) void {
+        for (st.running.items) |j| {
+            while (j.done.load(.acquire) == 0) std.atomic.spinLoopHint();
+            if (j.kind == .load) {
+                if (j.asset) |a| st.owner.models.discard(a);
+                j.asset = null;
+            }
+            freeJob(j);
+        }
+        st.running.deinit(alloc);
+        st.running = .empty;
+        for (st.entries.items) |e| {
+            alloc.free(e.path);
+            alloc.destroy(e);
+        }
+        st.entries.deinit(alloc);
+        st.entries = .empty;
+        st.by_path.deinit(alloc);
+        st.by_path = .empty;
+        st.stats = .{};
+        st.focus_override = null;
+    }
+};
+
+fn scanOne(sc: *Scan, mr: *Mesh3D, g: tr.GlobalTransform3D) void {
+    if (mr.mesh.len == 0 or mr.rt.failed or isBuiltin(mr.mesh)) return;
+    const e = sc.streamer.entryFor(mr);
+    e.users += 1;
+    const sx = @max(@abs(g.scale.x), @max(@abs(g.scale.y), @abs(g.scale.z)));
+    const r = e.radius * sx;
+    const dc = g.pos.sub(sc.focus).length();
+    const ds = @max(dc - r, 0);
+    if (outOfRange(sc, mr, dc)) return finishScan(e, mr);
+    e.dist = @min(e.dist, ds);
+    if (r > 0) e.need_px = @max(e.need_px, 2 * r * sc.view_scale / @max(ds, 0.25));
+    finishScan(e, mr);
 }
 
 // ------------------------------------------------------------------------------ tests
@@ -697,37 +691,34 @@ fn expectNear(w: *ecs.World, ents: []const ecs.Entity, x: f32, radius_in: f32, r
     }
 }
 
-fn reset() void {
-    shutdown();
-    settings = .{};
-}
-
 test "streaming: models load in the background, unload behind the camera and stay under the budget" {
     clock.ensure();
     FakeIo.rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest;
     defer alloc.free(FakeIo.rig);
     FakeIo.reads.store(0, .monotonic);
-    fileio.asset_io = .{ .read = FakeIo.read, .size = FakeIo.size };
-    defer fileio.asset_io = fileio.fs_io;
+    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .read = FakeIo.read, .size = FakeIo.size } });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = testing.allocator, .assets = loaded };
+    defer link.deinit();
+    const st = &loaded.streaming;
+    const stats = &st.stats;
 
-    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .link = null });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .link = &link });
     defer w.deinit();
     tr.install3D(&w);
     cam3d.install(&w);
     render.install(&w);
-    defer assets.unloadAll();
-    defer reset();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 100 } });
     var ents: [10]ecs.Entity = undefined;
     for (&ents, 0..) |*en, i| {
         en.* = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(@as(f32, @floatFromInt(i)) * 100, 0, 0) }, Mesh3D{ .mesh = names[i] } });
     }
 
-    settings = .{ .enabled = true, .memory_budget_mb = 0.12, .load_radius = 150, .unload_radius = 200 };
+    st.settings = .{ .enabled = true, .memory_budget_mb = 0.12, .load_radius = 150, .unload_radius = 200 };
     var x: f32 = 0;
     var most: u32 = 0;
     while (x <= 900) : (x += 25) {
-        setFocus(Vec3.v(x, 0, 0));
+        st.setFocus(Vec3.v(x, 0, 0));
         var tries: u32 = 0;
         // The camera waits for the loads it asked for, as a slow walk would.
         while (tries < 100_000) : (tries += 1) {
@@ -736,12 +727,12 @@ test "streaming: models load in the background, unload behind the camera and sta
             _ = usleep(1000);
         }
         try testing.expect(stats.in_flight == 0);
-        try testing.expect(stats.resident_bytes + stats.staged_bytes <= budgetBytes());
+        try testing.expect(stats.resident_bytes + stats.staged_bytes <= st.budgetBytes());
         most = @max(most, stats.loaded);
         // Everything within the load radius is there, nothing beyond the unload radius is held.
         try expectNear(&w, &ents, x, 150, 200);
     }
-    log.debug("streaming test: {d} loads, {d} unloads, at most {d} loaded, peak {d} bytes of {d}\n", .{ stats.loads, stats.unloads, most, stats.peak_bytes, budgetBytes() });
+    log.debug("streaming test: {d} loads, {d} unloads, at most {d} loaded, peak {d} bytes of {d}\n", .{ stats.loads, stats.unloads, most, stats.peak_bytes, st.budgetBytes() });
     try testing.expectEqual(@as(u32, 0), stats.starved);
     try testing.expect(stats.unloads >= 6);
     try testing.expect(stats.loads >= 10);
@@ -749,7 +740,7 @@ test "streaming: models load in the background, unload behind the camera and sta
     try testing.expectEqual(stats.loads, FakeIo.reads.load(.monotonic));
 
     // Far from everything, everything is freed.
-    setFocus(Vec3.v(5000, 0, 0));
+    st.setFocus(Vec3.v(5000, 0, 0));
     w.update(1.0 / 60.0);
     w.update(1.0 / 60.0);
     try testing.expectEqual(@as(u32, 0), stats.loaded);
@@ -760,23 +751,25 @@ test "streaming: a mesh that distance culling keeps out of the picture is not lo
     clock.ensure();
     FakeIo.rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest;
     defer alloc.free(FakeIo.rig);
-    fileio.asset_io = .{ .read = FakeIo.read, .size = FakeIo.size };
-    defer fileio.asset_io = fileio.fs_io;
+    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .read = FakeIo.read, .size = FakeIo.size } });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = testing.allocator, .assets = loaded };
+    defer link.deinit();
+    const st = &loaded.streaming;
+    const stats = &st.stats;
 
-    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .link = null });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 3, .link = &link });
     defer w.deinit();
     tr.install3D(&w);
     cam3d.install(&w);
     render.install(&w);
-    defer assets.unloadAll();
-    defer reset();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 100 } });
     const culled = w.spawn(.{ tr.Transform3D{}, Mesh3D{ .mesh = "m0.glb", .cast_shadows = false, .visibility_range_end = 40 } });
     const plain = w.spawn(.{ tr.Transform3D{}, Mesh3D{ .mesh = "m1.glb", .cast_shadows = false } });
 
     // The lead is 150 - 100 m: the model of a mesh with a range of 40 m loads 90 m from it.
-    settings = .{ .enabled = true, .memory_budget_mb = 1, .load_radius = 150, .unload_radius = 200 };
-    setFocus(Vec3.v(120, 0, 0));
+    st.settings = .{ .enabled = true, .memory_budget_mb = 1, .load_radius = 150, .unload_radius = 200 };
+    st.setFocus(Vec3.v(120, 0, 0));
     for (0..100_000) |_| {
         w.update(1.0 / 60.0);
         _ = usleep(1000);
@@ -786,7 +779,7 @@ test "streaming: a mesh that distance culling keeps out of the picture is not lo
     try testing.expect(w.get(Mesh3D, plain).?.rt.asset != assets.invalid);
     try testing.expect(w.get(Mesh3D, culled).?.rt.asset == assets.invalid);
 
-    setFocus(Vec3.v(80, 0, 0));
+    st.setFocus(Vec3.v(80, 0, 0));
     for (0..100_000) |_| {
         w.update(1.0 / 60.0);
         _ = usleep(1000);

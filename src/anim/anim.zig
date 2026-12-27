@@ -690,8 +690,7 @@ pub const Config = struct {
     registry: *const scene.Registry,
     source: scene.Source = scene.Source.none,
     /// Where the files of `source` are on disk, for the editor, which lists them there and saves an
-    /// animation graph there: below the game's source folder, or below the asset folder
-    /// (`fileio.assetRoot`).
+    /// animation graph there: below the game's source folder, or below the asset folder.
     root: scene.data.Root = .source,
 };
 

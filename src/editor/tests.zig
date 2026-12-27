@@ -10,6 +10,7 @@ const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const physics2d = @import("../physics2d/physics2d.zig");
 const profile = @import("../profile.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
@@ -1394,7 +1395,9 @@ test "editor: a sub-scene's tab shows its parent scene as a context the editor b
         cv.fx_params.deinit(fileio.alloc);
     }
     cv.z = 4;
-    cx.draw(host_mod.Host.from(Game, f.game), &cv);
+    const loaded = try RunAssets.create(.{ .gpa = alloc });
+    defer loaded.destroy();
+    cx.draw(loaded, host_mod.Host.from(Game, f.game), &cv);
     try std.testing.expect(cv.cmds.items.len > 0);
     for (cv.cmds.items) |cmd| {
         try std.testing.expect(cmd.context);
@@ -1447,7 +1450,9 @@ test "editor: a Sprite2D has its fields in the inspector and the context preview
     defer alloc.free(text);
     try std.testing.expect(std.mem.find(u8, text, ".Sprite2D = .{ .texture = \"test/sheet.png\", .region = .{ 16, 0, 16, 16 }, .flip_x = true }") != null);
 
-    gfx.registerTexture("test/sheet.png", .{ .w = 64, .h = 32 });
+    const loaded = try RunAssets.create(.{ .gpa = alloc });
+    defer loaded.destroy();
+    loaded.registerTexture("test/sheet.png", .{ .w = 64, .h = 32 });
     const cx = try context_mod.Context.create(alloc, host_mod.Host.from(Game, f.game), .{ .bytes = text, .hide = "scenes/none.scene", .path = "scenes/t.scene", .console = f.con });
     defer cx.destroy(host_mod.Host.from(Game, f.game));
     var cv: gfx.Canvas = .{};
@@ -1457,7 +1462,7 @@ test "editor: a Sprite2D has its fields in the inspector and the context preview
         cv.items.deinit(fileio.alloc);
         cv.fx_params.deinit(fileio.alloc);
     }
-    cx.draw(host_mod.Host.from(Game, f.game), &cv);
+    cx.draw(loaded, host_mod.Host.from(Game, f.game), &cv);
 
     var sprites: usize = 0;
     for (cv.cmds.items) |cmd| {
@@ -1619,7 +1624,9 @@ test "editor: a file used through other files shows the scene that holds it, pla
         cv.cmds.deinit(fileio.alloc);
         cv.fx_params.deinit(fileio.alloc);
     }
-    cx.draw(host_mod.Host.from(Game, f.game), &cv);
+    const loaded = try RunAssets.create(.{ .gpa = alloc });
+    defer loaded.destroy();
+    cx.draw(loaded, host_mod.Host.from(Game, f.game), &cv);
     try std.testing.expectEqual(@as(usize, 48), cv.verts.items.len);
     const want = [_]Vec2{ .{ .x = -35, .y = 0 }, .{ .x = -5, .y = 0 }, .{ .x = -34, .y = 1 }, .{ .x = -160, .y = 75 } };
     var seen: [4]bool = @splat(false);

@@ -218,14 +218,14 @@ pub const Terrain = struct {
         return out.items;
     }
 
-    fn drawBuilt(cv: *gfx.Canvas, st: *const Style, r: Rect) void {
+    fn drawBuilt(cv: *gfx.Canvas, assets: *e.Assets, st: *const Style, r: Rect) void {
         const wood = st.wood;
         switch (st.kind) {
             .plank => {
-                const w = gfx.texture(st.walkway);
+                const w = assets.texture(st.walkway);
                 cv.texRect(.{ .tex = w, .r = Rect.r(r.pos.x - 4, r.pos.y - 6, r.size.x + 8, w.h), .tile = true, .col = wood, .flip_h = false });
                 // Rope hangers up into the dark.
-                const rope = gfx.texture(st.rope);
+                const rope = assets.texture(st.rope);
                 for ([2]f32{ r.pos.x + 12, r.end().x - 12 }) |x| {
                     const saved = cv.xf;
                     cv.xf = saved.mul(gfx.Xform.make(v2(x, r.pos.y), -m.pi * 0.5, Vec2.one));
@@ -234,16 +234,16 @@ pub const Terrain = struct {
                 }
             },
             .beam => {
-                const g = gfx.texture(st.girder);
+                const g = assets.texture(st.girder);
                 cv.texRect(.{ .tex = g, .r = Rect.r(r.pos.x, r.pos.y - 6, r.size.x, g.h), .tile = true, .col = wood, .flip_h = false });
             },
             .timber => {
                 if (r.size.x <= 3.2 * tile and r.size.y <= 2.0 * tile and r.pos.y < 20.0 * tile) {
-                    const cr = gfx.texture(st.crates);
+                    const cr = assets.texture(st.crates);
                     cv.texRect(.{ .tex = cr, .r = Rect.r(r.pos.x - 4, r.pos.y - 8, r.size.x + 8, r.size.y + 12), .tile = false, .col = Color.white, .flip_h = false });
                     return;
                 }
-                const post = gfx.texture(st.post);
+                const post = assets.texture(st.post);
                 if (r.size.y > r.size.x * 1.5) {
                     cv.texRect(.{ .tex = post, .r = Rect.r(r.center().x - post.w * 0.5, r.pos.y, post.w, r.size.y), .tile = true, .col = wood, .flip_h = false });
                     return;
@@ -253,7 +253,7 @@ pub const Terrain = struct {
                     cv.texRect(.{ .tex = post, .r = Rect.r(x - post.w * 0.5, r.pos.y + 20, post.w, r.size.y - 20), .tile = true, .col = wood, .flip_h = false });
                     x += @max(60.0, (r.size.x - 16.0) / @max(1.0, @floor(r.size.x / 80.0)));
                 }
-                const w2 = gfx.texture(st.walkway);
+                const w2 = assets.texture(st.walkway);
                 cv.texRect(.{ .tex = w2, .r = Rect.r(r.pos.x - 4, r.pos.y - 6, r.size.x + 8, w2.h), .tile = true, .col = wood, .flip_h = false });
             },
             .rock => {},
@@ -265,18 +265,17 @@ pub const Terrain = struct {
         for (rects) |b| cv.rect(b, Color.hex("16181f"));
     }
 
-    /// One rock mass, plank, beam or timber.
-    pub fn drawShape(cv: *gfx.Canvas, s: *const Shape) void {
+    pub fn drawShape(cv: *gfx.Canvas, assets: *e.Assets, s: *const Shape) void {
         const st = s.style;
         const fade_top = st.shade.withAlpha(0.0);
         const fade_bot = st.shade;
         {
             const r = s.r;
             if (st.built()) {
-                drawBuilt(cv, st, r);
+                drawBuilt(cv, assets, st, r);
                 return;
             }
-            const tex = gfx.texture(st.rock);
+            const tex = assets.texture(st.rock);
             cv.polygon(s.poly, st.rock_tint, tex, 1.0 / 512.0);
             // Fade into darkness away from the lit top edge: masses read as foreground rock.
             const fade_h = @min(r.size.y - 18.0, st.shade_height);
@@ -305,11 +304,11 @@ pub const Terrain = struct {
             cv.polyline(closed.items, st.ink, 3.5);
             if (r.size.x >= 90.0) {
                 // Decorated lip: worn stone rim with tufts poking above the walk line.
-                const et = gfx.texture(st.lip);
+                const et = assets.texture(st.lip);
                 cv.texRect(.{ .tex = et, .r = Rect.r(r.pos.x - 4, r.pos.y - 12, r.size.x + 8, et.h), .tile = true, .col = st.lip_tint, .flip_h = false });
                 if (st.edge.len > 0 and r.end().y <= 28.0 and r.pos.y < 30.0) {
                     // This compares pixel coordinates with tile numbers, so it never holds.
-                    const eb = gfx.texture(st.edge);
+                    const eb = assets.texture(st.edge);
                     cv.texRect(.{ .tex = eb, .r = Rect.r(r.pos.x - 6, r.end().y - 22, r.size.x + 12, eb.h), .tile = true, .col = st.lip_tint, .flip_h = false });
                 }
             } else {

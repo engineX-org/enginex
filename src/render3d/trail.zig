@@ -16,6 +16,7 @@ const log = @import("../log.zig");
 const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
+const Assets = @import("../Assets.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
@@ -79,7 +80,7 @@ pub const Look = struct {
         fs.shape = .{ if (textured) 1 else 0, look.edge_softness, 0, 0 };
         fs.soft = .{ look.softness, o.view.near, o.view.far, if (o.depth_view != null) 1 else 0 };
         fs.depth_px = .{ o.depth_ratio[0], o.depth_ratio[1], 0, 0 };
-        o.bind.views[shd.VIEW_tex] = if (textured) gfx.texture(look.texture).view else o.view.gfx.white_tex.view;
+        o.bind.views[shd.VIEW_tex] = if (textured) o.view.assets.texture(look.texture).view else o.view.gfx.white_tex.view;
         o.bind.samplers[shd.SMP_tex_smp] = smp_tex;
         if (!o.velocity) {
             o.bind.views[shd.VIEW_scene_depth] = o.depth_view orelse o.view.gfx.white_tex.view;
@@ -120,6 +121,7 @@ pub const Trail3D = struct {
 
 pub const View = struct {
     gfx: *gfx.Gfx,
+    assets: *Assets,
     view_proj: Mat4,
     right: Vec3,
     up: Vec3,

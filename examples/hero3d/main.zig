@@ -62,13 +62,14 @@ fn needWindow(headless: bool, name: []const u8) void {
 }
 
 fn useAssets(ctx: *e.app.Ctx) void {
+    const files = &ctx.assets.files;
     if (ctx.flags.assets) |dir| {
-        e.fileio.setAssetRoot(dir);
-    } else if (!e.fileio.useDefaultAssetRoot()) {
+        files.setRoot(dir);
+    } else if (!files.useDefaultRoot()) {
         e.log.err("hero3d: cannot find the assets (run from the repository root or pass --assets=<dir>)\n", .{});
         std.process.exit(2);
     }
-    if (!e.fileio.assetExists("hero.glb") or !e.fileio.assetExists("fonts/Cormorant.ttf")) {
+    if (!files.has("hero.glb") or !files.has("fonts/Cormorant.ttf")) {
         e.log.err("hero3d: the asset folder needs hero.glb and fonts/Cormorant.ttf\n", .{});
         std.process.exit(2);
     }
@@ -140,7 +141,7 @@ const Game = struct {
         const bake = f.nav_bake orelse return null;
         useAssets(ctx);
         ctx.gfx.headless = true;
-        return @import("nav_check.zig").bake(e.fileio.alloc, if (bake.len == 0) null else bake);
+        return @import("nav_check.zig").bake(e.fileio.alloc, ctx.assets, if (bake.len == 0) null else bake);
     }
 
     pub fn wantsShots(f: Flags) bool {
@@ -161,7 +162,7 @@ const Game = struct {
         g.* = .{
             .gpa = o.gpa,
             .registry = game.initRegistry(),
-            .font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) },
+            .font = .{ .font = ctx.assets.fonts.loadUpTo("fonts/Cormorant.ttf", 126) },
             .trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc),
             .tick_hash_buf = std.Io.Writer.Allocating.init(e.fileio.alloc),
         };

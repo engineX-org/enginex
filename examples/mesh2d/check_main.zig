@@ -61,6 +61,7 @@ const Game = struct {
             .mode = mode,
             .frame = 0,
             .scenes = try Scenes.init(.{
+                .assets = o.ctx.assets,
                 .want_real = mode != .bench,
                 .bench_path = if (mode == .bench) o.flags.image else null,
                 .bench_layers = o.flags.layers,

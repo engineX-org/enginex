@@ -280,7 +280,7 @@ fn rigOf(doc: *Doc, ent: ecs.Entity, a: Allocator) Rig {
         const mr = w.get(render3d_comps.Mesh3D, ent) orelse return .{};
         if (doc.mode == .edit) _ = render3d_graph.lookupEntity(w, ent);
         if (mr.rt.asset == render3d_assets.invalid) return .{};
-        const md = &render3d_assets.get(mr.rt.asset).model;
+        const md = &(doc.run_assets orelse return .{}).models.get(mr.rt.asset).model;
         const clips = if (w.get(render3d_anim.Animator3D, ent)) |an| render3d_anim.clipsOf(an, md) else md.clips;
         var rig: Rig = .{ .from = md.path, .key = @intFromPtr(clips.ptr) +% clips.len };
         const out = a.alloc(graph.ClipDuration, clips.len) catch return rig;

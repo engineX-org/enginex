@@ -7,6 +7,7 @@ const log = @import("../log.zig");
 const m = @import("../math.zig");
 const nav2d = @import("../nav2d/nav2d.zig");
 const phys = @import("../physics2d/components.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
@@ -119,8 +120,7 @@ const Harness = struct {
     gx: *gfx.Gfx,
     ed: *Editor,
     ctx: *c.ImGuiContext,
-    old_root_buf: [512]u8 = undefined,
-    old_root_len: usize = 0,
+    loaded: *RunAssets,
     source_buf: [64]u8 = undefined,
 
     fn create(o: struct { gpa: std.mem.Allocator, dir: []const u8, text: []const u8 }) !*Harness {
@@ -128,20 +128,18 @@ const Harness = struct {
         errdefer o.gpa.destroy(h);
         h.gpa = o.gpa;
         const source_dir = try std.mem.print(&h.source_buf, "{s}/src", .{o.dir});
-        const old_root = fileio.assetRoot();
-        @memcpy(h.old_root_buf[0..old_root.len], old_root);
-        h.old_root_len = old_root.len;
-        fileio.setAssetRoot(o.dir);
+        h.loaded = try RunAssets.create(.{ .gpa = alloc });
+        h.loaded.files.setRoot(o.dir);
         h.game = try alloc.create(Game);
         h.game.source = .{ .files = &.{} };
         h.game.reg = registry();
         h.game.shapes = .{};
         h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
-        h.game.link = .{ .gpa = alloc, .gfx = h.gx };
+        h.game.link = .{ .gpa = alloc, .gfx = h.gx, .assets = h.loaded };
         h.game.files = .{ .first = scene.Source.none, .second = h.game.source.source() };
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.files.source());
         try h.game.load(o.text);
-        h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} }, .gfx = h.gx });
+        h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} }, .gfx = h.gx, .assets = h.loaded });
         h.ed.dpi_override = 1;
         h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"}, .console = &h.ed.console });
         h.ctx = c.igCreateContext(null).?;
@@ -166,7 +164,7 @@ const Harness = struct {
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
         h.ed.destroy();
-        fileio.setAssetRoot(h.old_root_buf[0..h.old_root_len]);
+        h.loaded.destroy();
         h.gpa.destroy(h);
     }
 
@@ -243,7 +241,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expect(!doc.dirty and !doc.canUndo());
     try std.testing.expectEqualStrings(file, report.path());
 
-    var fresh: Game = .{ .world = undefined, .reg = reg, .prefabs = undefined, .loaded = undefined };
+    var fresh: Game = .{ .world = undefined, .reg = reg, .prefabs = undefined, .loaded = undefined, .link = .{ .gpa = alloc, .assets = h.loaded } };
     fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.source.source());
     try fresh.load(nav_scene);
     defer {
@@ -260,7 +258,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     const triangles = want_mesh.tris.len;
     try std.testing.expectEqual(triangles, report.polygons);
     try std.testing.expectEqual(want.len, report.bytes);
-    try std.testing.expectEqual(nav2d.sourceHash(&fresh.world), nav2d.readStamp(asset));
+    try std.testing.expectEqual(nav2d.sourceHash(&fresh.world), nav2d.readStamp(&h.loaded.files, asset));
     try std.testing.expectEqual(nav2d.sourceHash(&fresh.world).?, report.stamp);
 
     try std.testing.expectEqual(triangles, nav2d.loadedMesh(doc.world()).?.tris.len);

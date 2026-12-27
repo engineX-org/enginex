@@ -18,9 +18,11 @@ pub const Store = struct {
     gpa: Allocator,
     arena: std.heap.ArenaAllocator,
     items: std.StringHashMapUnmanaged(*Item) = .empty,
+    /// The asset folder the maps are read from. Null reads none, so every map starts empty.
+    files: ?*const fileio.AssetFiles,
 
-    pub fn init(gpa: Allocator) Store {
-        return .{ .gpa = gpa, .arena = .init(gpa) };
+    pub fn init(gpa: Allocator, files: ?*const fileio.AssetFiles) Store {
+        return .{ .gpa = gpa, .arena = .init(gpa), .files = files };
     }
 
     pub fn deinit(s: *Store) void {
@@ -29,7 +31,7 @@ pub const Store = struct {
     }
 
     fn read(s: *Store, path: []const u8, diag: *Diag) Error!Item {
-        const data = fileio.readAsset(path) orelse return .{ .value = .{} };
+        const data = (s.files orelse return .{ .value = .{} }).read(path) orelse return .{ .value = .{} };
         defer fileio.alloc.free(data);
         const a = s.arena.allocator();
         const src = try a.allocSentinel(u8, data.len, 0);

@@ -76,8 +76,8 @@ const Sample = struct {
     shadow_triangles: u64 = 0,
 };
 
-pub fn prepare(_: []const u8) void {
-    lod.settings.enabled = true;
+pub fn prepare(ctx: *e.app.Ctx, _: []const u8) void {
+    ctx.assets.models.lod.enabled = true;
 }
 
 pub const Check = struct {
@@ -100,7 +100,7 @@ pub const Check = struct {
         if (tick_count < 30 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
-            self.base = lod.settings;
+            self.base = e.Assets.of(world).?.models.lod;
             self.configure(world, runs[0]);
         }
         const k = frames - self.t0;
@@ -152,19 +152,21 @@ pub const Check = struct {
         const gx = gfx.Gfx.of(world).?;
         common.setPass(.{ .gfx = gx, .name = "taa", .on = run.taa });
         const mr = prop(world) orelse return;
-        lod.settings = self.base;
-        lod.settings.enabled = run.kind == .on or run.kind == .wobble or run.kind == .hook;
-        lod.settings.threshold_px = check_threshold_px;
-        if (lod.settings.enabled) switch (self.mutation) {
+        const models = &e.Assets.of(world).?.models;
+        const settings = &models.lod;
+        settings.* = self.base;
+        settings.enabled = run.kind == .on or run.kind == .wobble or run.kind == .hook;
+        settings.threshold_px = check_threshold_px;
+        if (settings.enabled) switch (self.mutation) {
             .none => {},
-            .coarse => lod.settings.threshold_px = 30,
-            .hysteresis => lod.settings.hysteresis = 0,
+            .coarse => settings.threshold_px = 30,
+            .hysteresis => settings.hysteresis = 0,
         };
         mr.visible = run.kind != .hidden;
         mr.rt.lod = lod.unknown;
         mr.rt.shadow_lod = lod.unknown;
-        self.prop_errors = render3d.assets.get(mr.rt.asset).model.lod_error;
-        render3d.assets.get(mr.rt.asset).finest_lod = if (run.kind == .hook) 0xfe else 0;
+        self.prop_errors = models.get(mr.rt.asset).model.lod_error;
+        models.get(mr.rt.asset).finest_lod = if (run.kind == .hook) 0xfe else 0;
         if (run.kind == .wobble) {
             // The first place the on run left level 0.
             for (self.samples[on_off]) |s| if (s.level > 0 and s.level != lod.unknown) {

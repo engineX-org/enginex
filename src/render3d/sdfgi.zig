@@ -134,6 +134,7 @@ pub const Run = struct {
     env: *const envm.Environment,
     cam_pos: Vec3,
     statics: []const Static,
+    models: []const ?*assets.Asset,
     lights: []const lights_mod.Packed,
     sun_dir: ?Vec3,
     sun_color: [3]f32,
@@ -161,7 +162,7 @@ pub const Run = struct {
         s.frame_no +%= 1;
 
         s.dirty.clearRetainingCapacity();
-        trackStatics(s, r.statics);
+        trackStatics(s, &r);
         s.tri_data.clearRetainingCapacity();
 
         var p = std.mem.zeroes(GiParams);
@@ -966,11 +967,11 @@ fn cellSize(cell0: f32, c: usize) f32 {
 // ------------------------------------------------------------------------------ the statics
 
 /// Compares the statics with what the last frame voxelised; what changed marks its bounds dirty.
-fn trackStatics(s: *Set, statics: []const Static) void {
+fn trackStatics(s: *Set, r: *const Run) void {
     var it = s.table.valueIterator();
     while (it.next()) |e| e.seen = false;
-    for (statics) |st| {
-        const a = assets.get(st.asset);
+    for (r.statics) |st| {
+        const a = r.models[st.asset].?;
         if (a.skinned()) continue;
         const rows = st.world.rows3x4();
         const bounds = a.model.bounds.transformed(st.world);
@@ -1040,7 +1041,7 @@ fn boxOf(c: *const Cascade, d: Dims, cs: f32, b: Aabb) ?Box {
 fn gatherTriangles(s: *Set, r: *const Run, region: Aabb) u32 {
     const first = s.tri_data.items.len;
     for (r.statics) |st| {
-        const a = assets.get(st.asset);
+        const a = r.models[st.asset].?;
         if (a.skinned()) continue;
         const wb = a.model.bounds.transformed(st.world);
         if (wb.max.x < region.min.x or wb.min.x > region.max.x) continue;

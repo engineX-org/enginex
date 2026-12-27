@@ -55,7 +55,7 @@ const App = struct {
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*App {
         const a = try o.gpa.create(App);
         errdefer o.gpa.destroy(a);
-        a.* = .{ .game = try Game.create(.{ .gpa = o.gpa, .ctx = o.ctx }), .gpa = o.gpa, .flags = o.flags, .font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) }, .face_checker = null, .retarget_checker = null, .shot_frame_at = 0, .ticks = 0, .frames = 0 };
+        a.* = .{ .game = try Game.create(.{ .gpa = o.gpa, .ctx = o.ctx }), .gpa = o.gpa, .flags = o.flags, .font = .{ .font = o.ctx.assets.fonts.loadUpTo("fonts/Cormorant.ttf", 126) }, .face_checker = null, .retarget_checker = null, .shot_frame_at = 0, .ticks = 0, .frames = 0 };
         if (o.flags.face_check) {
             if (o.ctx.mode == .headless) {
                 e.log.err("anim3d: --face-check needs a window\n", .{});

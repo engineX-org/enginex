@@ -120,9 +120,9 @@ pub const Scarf = struct {
 
     /// Draws in world space; `body` is the interpolated body position this frame, so the
     /// cloth moves with the hero between physics ticks.
-    pub fn draw(s: *const Scarf, cv: *gfx.Canvas, body: Vec2, tint_mul: Color) void {
-        const tex_long = gfx.texture("art/v3/scarf_long.png");
-        const tex_short = gfx.texture("art/v3/scarf_short.png");
+    pub fn draw(s: *const Scarf, assets: *e.Assets, cv: *gfx.Canvas, body: Vec2, tint_mul: Color) void {
+        const tex_long = assets.texture("art/v3/scarf_long.png");
+        const tex_short = assets.texture("art/v3/scarf_short.png");
         const order = [2]usize{ 1, 0 };
         for (order) |i| {
             const tail = &s.tails[i];

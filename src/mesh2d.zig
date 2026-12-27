@@ -7,11 +7,8 @@
 //! it that share texture, wrap, blend and z. A mesh that covers the pixels of a quad with the same
 //! UVs draws the same bytes.
 //!
-//! A game draws the components of a world with one call per canvas:
-//!
-//!     mesh2d.draw(&world, ctx.gfx.layer("world"), null, null, alpha);
-//!
-//! and registers `mesh2d.Mesh2D` in its scene registry so scenes and the editor's inspector have it.
+//! A game draws the components of a world with one `draw` call per canvas and registers `mesh2d.Mesh2D` in its
+//! scene registry so scenes and the editor's inspector have it.
 //!
 //! The trim cuts the fill cost of a sprite with large transparent parts, such as a parallax plate:
 //! a quad shades every pixel of its rectangle, a trimmed mesh only the part around the opaque
@@ -28,6 +25,7 @@
 //! so a `margin` above `epsilon + 0.5` keeps every texel a quad would draw. Pieces never overlap
 //! where the texture is not empty, so a translucent texel is blended once. `coverageGaps` measures
 //! the result.
+const Assets = @import("Assets.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
@@ -97,10 +95,16 @@ comptime {
     reflect.validate(Mesh2D, "Mesh2D");
 }
 
-/// Draws the `Mesh2D` components of `w` into `cv`, at their z. With `normals` and `speculars`, the entities
-/// that are lit also draw their maps there for the soft lights, as `lights2d.drawMesh` does. `alpha`
-/// is the render alpha.
-pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, alpha: f32) void {
+/// Draws the `Mesh2D` components of `world` into `cv`, at their z, with their textures from `assets`.
+/// With `normals` and `speculars`, the entities that are lit also draw their maps there for the
+/// soft lights, as `lights2d.drawMesh` does. `alpha` is the render alpha.
+pub fn draw(o: struct { world: *ecs.World, assets: *Assets, cv: *gfx.Canvas, normals: ?*gfx.Canvas = null, speculars: ?*gfx.Canvas = null, alpha: f32 }) void {
+    const w = o.world;
+    const loaded = o.assets;
+    const cv = o.cv;
+    const normals = o.normals;
+    const speculars = o.speculars;
+    const alpha = o.alpha;
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     var it = w.query(.{ G, ?P, Mesh2D }).chunks();
@@ -117,13 +121,13 @@ pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*
             cv.xf = was_xf.mul(gfx.Xform.make(t.pos, t.rot, t.scale));
             cv.z = mesh.z;
             cv.modulate = was_mod.mul(mesh.modulate);
-            const tex: ?*const gfx.Texture = if (mesh.art.len > 0) gfx.texture(mesh.art) else null;
+            const tex: ?*const gfx.Texture = if (mesh.art.len > 0) loaded.texture(mesh.art) else null;
             const maps = mesh.normal_art.len > 0 or mesh.specular_art.len > 0;
             if (normals != null and tex != null and (maps or (was_lit and mesh.lit))) {
                 const tx: lights2d.CanvasTexture = .{
                     .diffuse = tex.?,
-                    .normal = if (mesh.normal_art.len > 0) gfx.texture(mesh.normal_art) else null,
-                    .specular = if (mesh.specular_art.len > 0) gfx.texture(mesh.specular_art) else null,
+                    .normal = if (mesh.normal_art.len > 0) loaded.texture(mesh.normal_art) else null,
+                    .specular = if (mesh.specular_art.len > 0) loaded.texture(mesh.specular_art) else null,
                     .specular_color = mesh.specular_color,
                     .specular_shininess = mesh.specular_shininess,
                 };
@@ -951,7 +955,9 @@ test "mesh2d: a Mesh2D loads from a scene file, saves back the same text and dra
         cv.indices.deinit(fileio.alloc);
         cv.cmds.deinit(fileio.alloc);
     }
-    draw(&w, &cv, null, null, 1);
+    const run_assets = try Assets.create(.{ .gpa = testing.allocator });
+    defer run_assets.destroy();
+    draw(.{ .world = &w, .assets = run_assets, .cv = &cv, .alpha = 1 });
     try testing.expectEqual(@as(usize, 3), cv.verts.items.len);
     try testing.expectEqual(@as(usize, 3), cv.indices.items.len);
     try testing.expectEqual(@as(f32, 18), cv.verts.items[1].x);

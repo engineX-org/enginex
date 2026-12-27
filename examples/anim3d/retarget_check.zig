@@ -128,7 +128,7 @@ pub const Check = struct {
 
     fn jointsOf(self: *Check, g: *Game, which: usize, ent: e.ecs.Entity, out: *[effectors.len + 1]Vec3) void {
         const mr = g.world.get(render3d.Mesh3D, ent).?;
-        const md = &render3d.assets.get(mr.rt.asset).model;
+        const md = &e.Assets.of(g.world).?.models.get(mr.rt.asset).model;
         const an = g.world.get(render3d.Animator3D, ent).?;
         const rows = render3d.anim.palettes.current(an) orelse return;
         const xf = g.world.get(e.transform.Transform3D, ent).?;
@@ -155,12 +155,13 @@ pub const Check = struct {
     fn mapJoints(self: *Check, g: *Game) void {
         self.mapped = true;
         const ents = [2]e.ecs.Entity{ self.a, g.human };
+        const loaded = e.Assets.of(g.world).?;
         for (ents, 0..) |ent, r| {
             const mr = g.world.get(render3d.Mesh3D, ent).?;
-            const md = &render3d.assets.get(mr.rt.asset).model;
+            const md = &loaded.models.get(mr.rt.asset).model;
             var arena = std.heap.ArenaAllocator.init(e.fileio.alloc);
             defer arena.deinit();
-            const view = render3d.retarget.mappingOf(arena.allocator(), md) orelse return;
+            const view = render3d.retarget.mappingOf(arena.allocator(), &loaded.files, md) orelse return;
             for (effectors, 0..) |role, k| self.joints[r][k] = view.current.map.joint(role) orelse 0;
             self.joints[r][effectors.len] = view.current.map.joint(.hips) orelse 0;
         }

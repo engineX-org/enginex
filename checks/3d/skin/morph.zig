@@ -132,7 +132,7 @@ pub const Check = struct {
         if (tick_count < 10 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
-            for (model_files, 0..) |f, i| self.refs[i] = RefGlb.read(e.fileio.alloc, f) catch |err| {
+            for (model_files, 0..) |f, i| self.refs[i] = RefGlb.read(e.fileio.alloc, &e.Assets.of(world).?.files, f) catch |err| {
                 log.err("checks3d: FAIL cannot read {s} again for the reference: {s}\n", .{ f, @errorName(err) });
                 return 1;
             };
@@ -619,7 +619,7 @@ pub const Check = struct {
 
     fn ribbonPalette(self: *Check, world: *ecs.World) void {
         const mr = world.get(render3d.Mesh3D, common.byName(world, "ribbon").?).?;
-        const md = &render3d.assets.get(mr.rt.asset).model;
+        const md = &e.Assets.of(world).?.models.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
         arena.reset();
@@ -927,8 +927,8 @@ const RefGlb = struct {
     const JChannel = struct { sampler: u32, target: struct { path: []const u8 = "" } };
     const JAnim = struct { samplers: []const JSampler = &.{}, channels: []const JChannel = &.{} };
 
-    fn read(gpa: std.mem.Allocator, rel: []const u8) !RefGlb {
-        const data = e.fileio.readAsset(rel) orelse return error.NotFound;
+    fn read(gpa: std.mem.Allocator, files: *const e.fileio.AssetFiles, rel: []const u8) !RefGlb {
+        const data = files.read(rel) orelse return error.NotFound;
         if (data.len < 20 or !std.mem.eql(u8, data[0..4], "glTF")) return error.Invalid;
         const jlen = std.mem.readInt(u32, data[12..16], .little);
         const json_text = data[20..][0..jlen];
