@@ -315,8 +315,8 @@ const Loop = struct {
         const lp: *Loop = @ptrCast(@alignCast(user_data));
         const game = lp.game;
         lp.finishBench(.{ .truncated = true });
-        game.shutdown(game.ctx);
         if (lp.editor) |h| h.shutdown(h.ctx);
+        game.shutdown(game.ctx);
         game.audio.close();
         gfx.shutdownTimer();
         sokol.gfx.shutdown();

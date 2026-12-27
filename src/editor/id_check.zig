@@ -44,6 +44,7 @@ const Stub = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     source: scene.EmbeddedSource = .{ .files = &.{} },
+    files: scene.LayeredSource,
 
     pub fn editorWorld(s: *Stub) *ecs.World {
         return &s.world;
@@ -54,6 +55,9 @@ const Stub = struct {
     pub fn editorReload(s: *Stub, bytes: []const u8) void {
         _ = s;
         _ = bytes;
+    }
+    pub fn editorFiles(s: *Stub) *scene.Source {
+        return &s.files.first;
     }
 };
 
@@ -68,7 +72,8 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     stub.source = .{ .files = &.{} };
     stub.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = null });
     defer stub.world.deinit();
-    stub.prefabs = scene.Prefabs.init(gpa, reg, stub.source.source());
+    stub.files = .{ .first = scene.Source.none, .second = stub.source.source() };
+    stub.prefabs = scene.Prefabs.init(gpa, reg, stub.files.source());
     defer stub.prefabs.deinit();
     const empty = try scene.dupeZ(gpa, doc_mod.Doc.empty_scene);
     defer gpa.free(empty);

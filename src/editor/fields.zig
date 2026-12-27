@@ -82,9 +82,9 @@ const NoteWalk = struct {
             },
             .array, .slice => {
                 const el = f.elem.?;
-                const n: usize = if (f.kind == .array) f.len else sliceOf(bytes).len;
+                const n: usize = if (f.kind == .array) f.len else scene.pick.sliceBytes(bytes).len;
                 if (n == 0) return;
-                const base: []u8 = if (f.kind == .array) bytes else sliceOf(bytes).ptr[0 .. n * el.size];
+                const base: []u8 = if (f.kind == .array) bytes else @constCast(scene.pick.sliceBytes(bytes).ptr)[0 .. n * el.size];
                 var item = el.*;
                 item.hint = f.hint;
                 for (0..n) |i| {
@@ -104,7 +104,7 @@ const NoteWalk = struct {
                 s.walkField(parent, parent_bytes, &f.fields[i], unionPayload(f, bytes));
             },
             .string => if (f.hint.pick) |p| {
-                if (!f.hint.reported) s.check(.{ .parent = parent, .parent_bytes = parent_bytes, .f = f, .p = p, .value = scene.pick.stringOf(bytes) });
+                if (!f.hint.reported) s.check(.{ .parent = parent, .parent_bytes = parent_bytes, .f = f, .p = p, .value = scene.pick.sliceBytes(bytes) });
             },
             .int => if (f.hint.pick) |p| {
                 var nb: [24]u8 = undefined;
@@ -116,10 +116,10 @@ const NoteWalk = struct {
                 if (ent.isNull()) return;
                 const req = pickRequest(.{ .reg = s.reg, .w = s.w, .e = s.e, .p = p, .f = f, .parent = parent, .parent_bytes = parent_bytes });
                 if (!s.w.isAlive(ent)) return s.out.problem("{s}: the entity is gone", .{s.where()});
-                if (scene.pick.entityAccepted(&req, ent)) return;
+                if (req.entityAccepted(ent)) return;
                 var lb: [24]u8 = undefined;
                 const name: []const u8 = if (s.w.get(scene.Name, ent)) |n| n.str else std.mem.print(&lb, "entity {d}", .{ent.toBits()}) catch "the entity";
-                if (scene.pick.entityComponent(&req)) |ci| {
+                if (req.entityComponent()) |ci| {
                     s.out.problem("{s}: {s} has no {s}", .{ s.where(), name, s.reg.entries[ci].name });
                 } else s.out.problem("{s}: {s} has no component", .{ s.where(), name });
             },
@@ -130,7 +130,7 @@ const NoteWalk = struct {
     fn check(s: *NoteWalk, o: struct { parent: *const Field, parent_bytes: []u8, f: *const Field, p: scene.Pick, value: []const u8 }) void {
         if (o.value.len == 0 or o.p == .entity_with) return;
         const req = pickRequest(.{ .reg = s.reg, .w = s.w, .e = s.e, .p = o.p, .f = o.f, .parent = o.parent, .parent_bytes = o.parent_bytes });
-        if (scene.pick.accepts(&req, o.value) orelse true) return;
+        if (req.accepts(o.value) orelse true) return;
         const at = s.where();
         switch (o.p) {
             .field_path => if (o.f.kind == .@"union") s.out.problem("{s}: the field takes no {s}", .{ at, o.value }) else s.out.problem("{s}: '{s}' is not a field that can be animated", .{ at, o.value }),
@@ -152,18 +152,8 @@ pub fn pickNotes(o: struct { reg: *const scene.Registry, w: *ecs.World, e: Entit
     s.walkField(&o.en.fields, o.bytes, &o.en.fields, o.bytes);
 }
 
-fn readUsize(bytes: []const u8) usize {
-    return std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little);
-}
-
 fn writeUsize(bytes: []u8, v: usize) void {
     std.mem.writeInt(usize, bytes[0..@sizeOf(usize)], v, .little);
-}
-
-/// The bytes of a string or slice value: pointer, then length.
-pub fn sliceOf(bytes: []const u8) struct { ptr: [*]u8, len: usize } {
-    const p = readUsize(bytes);
-    return .{ .ptr = @ptrFromInt(p), .len = readUsize(bytes[@sizeOf(usize)..]) };
 }
 
 pub fn setSlice(bytes: []u8, ptr: [*]const u8, len: usize) void {
@@ -231,16 +221,16 @@ const PoolCopy = struct {
     fn visit(s: *PoolCopy, f: *const Field, bytes: []u8) void {
         switch (f.kind) {
             .string => {
-                const sl = sliceOf(bytes);
+                const sl = scene.pick.sliceBytes(bytes);
                 if (sl.len == 0) return;
-                const dup = s.pool.dupe(u8, sl.ptr[0..sl.len]) catch {
+                const dup = s.pool.dupe(u8, sl) catch {
                     s.failed = true;
                     return;
                 };
                 setSlice(bytes, dup.ptr, dup.len);
             },
             .slice => {
-                const sl = sliceOf(bytes);
+                const sl = scene.pick.sliceBytes(bytes);
                 if (sl.len == 0) return;
                 const e = f.elem.?;
                 const mem = s.pool.alignedAlloc(u8, .@"16", sl.len * e.size) catch {

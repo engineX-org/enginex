@@ -109,7 +109,7 @@ face on the collar). `--face-mutation=ignore` leaves the weights at 0 and must
 fail it.
 
 `zig build test-anim3d-editor` opens the editor on the scene with
-`ENGINEX_EDITOR_CHECK=1` (`src/editor/check.zig`): the scene loads, the Scene
+`ENGINEX_EDITOR_CHECK=1` (`src/editor/Check.zig`): the scene loads, the Scene
 view draws the character, an edit saves, undoes and saves again to the same
 bytes. It then drives the Animation Graph panel on the character: the preview
 reads the saved state without changing the scene, a parameter and the time

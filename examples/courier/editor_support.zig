@@ -32,6 +32,10 @@ pub fn reload(g: *Game, bytes: []const u8) void {
     g.load();
 }
 
+pub fn files(g: *Game) *e.scene.Source {
+    return &g.session.editor_files.first;
+}
+
 /// After an edit: what the game derives from the entity's components. Sprites refresh in place; a
 /// change to anything the other objects depend on (rectangles, colliders, terrain art, zones, spawn points, enemies) asks for the scene to be built again once the edit ends.
 pub fn finalize(g: *Game, ent: ecs.Entity) editor.Rebuild {

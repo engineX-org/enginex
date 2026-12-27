@@ -46,6 +46,7 @@ disk: scene.DiskSource = .{ .root = "" },
 disk_first: scene.LayeredSource = undefined,
 project: scene.DiskSource = .{ .root = e.fileio.project_dir },
 project_first: scene.LayeredSource = undefined,
+edited: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
 reg: scene.Registry,
 current: ?*Loaded = null,
 plain: ?*ecs.World = null,
@@ -201,7 +202,8 @@ pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
     sc.disk_first = .{ .first = sc.disk.source(), .second = sc.source.source() };
     const edited = sc.disk_first.source();
     sc.project_first = .{ .first = sc.project.source(), .second = sc.source.source() };
-    l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.project_first.source());
+    sc.edited.second = sc.project_first.source();
+    l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.edited.source());
     anim.install(&l.world, .{ .registry = &sc.reg, .source = edited, .root = .assets });
     skel2d.install(&l.world, .{ .source = edited, .root = .assets });
     var diag: scene.Diag = .{};

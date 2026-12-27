@@ -69,6 +69,7 @@ const Game = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     disk: scene.DiskSource,
+    files: scene.LayeredSource,
 
     fn load(g: *Game, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
@@ -102,6 +103,9 @@ const Game = struct {
         old_loaded.deinit();
         old_world.deinit();
         alloc.destroy(old_world);
+    }
+    pub fn editorFiles(g: *Game) *scene.Source {
+        return &g.files.first;
     }
 };
 
@@ -156,7 +160,8 @@ const Fx = struct {
         errdefer alloc.destroy(r.game);
         r.game.disk = .{ .root = o.scratch.path() };
         r.game.reg = registry();
-        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
+        r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
+        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(o.scene_text);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.scratch.path(), .console = &r.con });
         r.con = .{};
