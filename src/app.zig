@@ -5,6 +5,7 @@ const sapp = sokol.app;
 const ecs = @import("ecs/ecs.zig");
 const gfx = @import("gfx.zig");
 const m = @import("math.zig");
+const profiler = @import("profiler.zig");
 const runner = @import("runner.zig");
 
 pub const runGame = runner.runGame;
@@ -78,6 +79,8 @@ pub const Run = struct {
     exit_code: u8 = 0,
     frame_count: u64 = 0,
     draw: ecs.RenderList,
+    /// What the profiler measured in this run: the recent frames, the totals and the F3 overlay.
+    profiler: *profiler.Stats,
 
     /// Ends the run after this tick or frame with `code` as the exit code of the process.
     pub fn requestQuit(run: *Run, code: u8) void {

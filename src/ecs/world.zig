@@ -512,7 +512,7 @@ pub const World = struct {
     /// that owns the world; systems get their queries as parameters.
     pub fn query(w: *World, comptime terms: anytype) query_mod.Query(terms) {
         const Q = query_mod.Query(terms);
-        std.debug.assert(prof.thread_index == 0);
+        std.debug.assert(jobs.thread_index == 0);
         const id = reg.queries.of(Q);
         if (id >= w.query_caches.items.len) {
             const old = w.query_caches.items.len;
@@ -595,7 +595,7 @@ pub const World = struct {
     /// A command recorder for the calling thread. Outside systems its records are applied first
     /// at the next sync.
     pub fn commands(w: *World) cmds.Commands {
-        return .{ .world = w, .buf = &w.cmd_bufs[prof.thread_index], .sys = prof.current_sys };
+        return .{ .world = w, .buf = &w.cmd_bufs[jobs.thread_index], .sys = system.current_sys };
     }
 
     /// Applies all recorded commands in deterministic order. Runs automatically after each phase.

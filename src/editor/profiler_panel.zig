@@ -6,7 +6,7 @@ const c = ig.c;
 
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 
-pub fn draw(w: *ecs.World) void {
+pub fn draw(w: *ecs.World, stats: ?*const profiler.Stats) void {
     if (!c.igBegin("Profiler", null, 0)) {
         c.igEnd();
         return;
@@ -16,15 +16,16 @@ pub fn draw(w: *ecs.World) void {
         ig.textColoredf(dim, "Built with -Dprofile=false.", .{});
         return;
     }
-    const fr = profiler.recentFrame();
+    const s = stats orelse return;
+    const fr = s.recentFrame();
     ig.textf("frame {d:.2} ms avg   {d:.2} p95   {d:.2} max", .{ fr.avg, fr.p95, fr.max });
-    ig.textf("gpu {d:.2} ms   draws {d:.0}   passes {d:.0}   vertices {d:.0}", .{ profiler.counterLast("gpu.ms"), profiler.counterLast("gpu.draws"), profiler.counterLast("gpu.passes"), profiler.counterLast("gfx.vertices") });
-    ig.textf("allocs/frame {d:.0}   live {d:.0} KB   entities {d}", .{ profiler.counterLast("mem.allocs"), profiler.counterLast("mem.live_kb"), w.entityCount() });
+    ig.textf("gpu {d:.2} ms   draws {d:.0}   passes {d:.0}   vertices {d:.0}", .{ s.counterLast("gpu.ms"), s.counterLast("gpu.draws"), s.counterLast("gpu.passes"), s.counterLast("gfx.vertices") });
+    ig.textf("allocs/frame {d:.0}   live {d:.0} KB   entities {d}", .{ s.counterLast("mem.allocs"), s.counterLast("mem.live_kb"), w.entityCount() });
     var times: [profiler.ring_len]f32 = undefined;
-    const nt = profiler.frameTimes(&times);
+    const nt = s.frameTimes(&times);
     c.igPlotLinesEx("##frames", &times, @intCast(nt), 0, "frame ms", 0, 33, ig.v2(-std.math.floatMin(f32), 56), @sizeOf(f32));
     var rows: [24]profiler.ZoneRow = undefined;
-    const n = profiler.recentZones(&rows);
+    const n = s.recentZones(&rows);
     if (c.igBeginTable("zones", 4, c.ImGuiTableFlags_RowBg | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_ScrollY)) {
         c.igTableSetupColumnEx("zone", c.ImGuiTableColumnFlags_WidthStretch, 3, 0);
         c.igTableSetupColumnEx("avg ms", 0, 1, 0);

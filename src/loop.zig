@@ -32,6 +32,7 @@ pub const Game = struct {
     /// Runs the app loop until the run quits and returns its exit code. `editor` hosts the frame.
     pub fn start(g: Game, o: struct { cfg: app.Config, editor: ?EditorHooks = null }) u8 {
         clock.ensure();
+        defer prof.useRealClock();
         var lp: Loop = .{ .game = g, .cfg = o.cfg, .editor = o.editor, .run_start = stm.now() };
         const run = g.run;
         const c = o.cfg;
@@ -43,7 +44,7 @@ pub const Game = struct {
             g.audio.open(.{ .on = false });
             g.init(g.ctx);
             while (!run.quit_requested) {
-                prof.frameBegin();
+                run.profiler.frameBegin();
                 const zf = prof.zone("frame");
                 const zt = prof.zone("tick");
                 g.input.beginTick();
@@ -61,7 +62,7 @@ pub const Game = struct {
                 run.frame_count += 1;
                 zf.end();
                 lp.sampleMem();
-                prof.frameEnd();
+                run.profiler.frameEnd();
                 if (lp.benchFrameDone()) break;
             }
             lp.finishBench(.{ .truncated = true });
@@ -158,7 +159,7 @@ const Loop = struct {
         defer fileio.alloc.free(buf);
         var w = std.Io.Writer.fixed(buf);
         const fb = gfx.fbSize();
-        prof.writeReport(&w, .{ .build = switch (builtin.mode) {
+        lp.game.run.profiler.writeReport(&w, .{ .build = switch (builtin.mode) {
             .Debug => "Debug",
             .ReleaseSafe => "ReleaseSafe",
             .ReleaseFast => "ReleaseFast",
@@ -171,14 +172,14 @@ const Loop = struct {
         const path = std.mem.printSentinel(&path_buf, "{s}", .{b.out_path}, 0) catch return;
         fileio.makeParentDirs(path);
         if (fileio.writeFile(path, w.buffered())) {
-            log.info("bench: wrote {s} ({d} frames{s})\n", .{ b.out_path, prof.measuredFrames(), if (o.truncated) ", truncated" else "" });
+            log.info("bench: wrote {s} ({d} frames{s})\n", .{ b.out_path, lp.game.run.profiler.measuredFrames(), if (o.truncated) ", truncated" else "" });
         } else log.err("bench: cannot write {s}\n", .{b.out_path});
     }
 
     fn benchFrameDone(lp: *Loop) bool {
         const b = lp.cfg.bench orelse return false;
         lp.bench_n += 1;
-        if (lp.bench_n == b.warmup) prof.resetStats();
+        if (lp.bench_n == b.warmup) lp.game.run.profiler.reset();
         if (lp.bench_n < b.warmup + b.frames) return false;
         lp.finishBench(.{ .truncated = false });
         return true;
@@ -226,7 +227,7 @@ const Loop = struct {
         const run = game.run;
         const frame0_start = stm.now();
         gfx.gpuTimerBegin();
-        prof.frameBegin();
+        run.profiler.frameBegin();
         const zf = prof.zone("frame");
         const now = stm.now();
         var dt = stm.sec(stm.diff(now, lp.last));
@@ -234,12 +235,12 @@ const Loop = struct {
         if (dt > 0.25) dt = 0.25;
         if (run.frame_count == 0 and cfg.loading_frame and !cfg.lockstep and cfg.bench == null) {
             gfx.beginFrame();
-            gfx.endFrame();
+            gfx.endFrame(.{ .profiler = run.profiler });
             run.frame_count += 1;
             lp.last = stm.now();
             if (cfg.report_startup) log.info("startup: loading frame presented {d:.1} ms after run()\n", .{stm.ms(stm.since(lp.run_start))});
             zf.end();
-            prof.frameEnd();
+            run.profiler.frameEnd();
             return;
         }
         const ticking = if (lp.editor) |h| h.ticking(h.ctx) else true;
@@ -278,7 +279,7 @@ const Loop = struct {
         if (lp.editor) |h| h.afterRender(h.ctx);
         zr.end();
         const zs = prof.zone("render.submit");
-        gfx.endFrame();
+        gfx.endFrame(.{ .profiler = run.profiler });
         zs.end();
         const first_frame = if (cfg.loading_frame and !cfg.lockstep and cfg.bench == null) @as(u64, 1) else 0;
         if (run.frame_count == first_frame and cfg.report_startup) {
@@ -289,7 +290,7 @@ const Loop = struct {
         run.frame_count += 1;
         zf.end();
         lp.sampleMem();
-        prof.frameEnd();
+        run.profiler.frameEnd();
         if (lp.benchFrameDone()) {
             run.quit_requested = true;
             if (!cfg.offscreen) sapp.requestQuit();
@@ -304,7 +305,7 @@ const Loop = struct {
             return;
         }
         if (prof.enabled and ev.*.type == .KEY_DOWN and ev.*.key_code == .F3) {
-            if (!ev.*.key_repeat) prof.toggleOverlay();
+            if (!ev.*.key_repeat) lp.game.run.profiler.toggleOverlay();
             return;
         }
         lp.game.input.onEvent(ev);

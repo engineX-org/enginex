@@ -379,7 +379,7 @@ fn moveOne(e: Entity, t: *Transform2D, b: *Body2D, cs: *CharacterState2D, cmd: *
         now[n] = info.entity;
         n += 1;
     }
-    const out = &p.thread_events[prof.thread_index];
+    const out = &p.thread_events[ecs.jobs.thread_index];
     for (now[0..n]) |x| {
         var had = false;
         for (cs.touching[0..cs.touching_count]) |y| had = had or x.eql(y);

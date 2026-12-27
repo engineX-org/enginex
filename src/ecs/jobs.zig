@@ -6,7 +6,6 @@
 //! Jobs may be submitted from inside a job (a system calling `parEach`): the submitter always
 //! works on its own job and helps with other open jobs while it waits, so nesting cannot deadlock.
 const cfg = @import("config.zig");
-const prof = @import("prof.zig");
 const std = @import("std");
 
 const sync = @import("../platform/sync.zig");
@@ -14,6 +13,10 @@ const sync = @import("../platform/sync.zig");
 const Atomic = std.atomic.Value;
 
 pub const RunFn = *const fn (ctx: *anyopaque, index: u32, thread: u32) void;
+
+/// Index of the current thread inside its world: 0 for the thread that owns the world, 1..n for
+/// pool workers. Also selects the command buffer.
+pub threadlocal var thread_index: u32 = 0;
 
 const max_slots = 16;
 const slot_free: u32 = 0;
@@ -119,7 +122,7 @@ pub const Pool = struct {
     }
 
     fn workerMain(p: *Pool, index: u32) void {
-        prof.thread_index = index;
+        thread_index = index;
         sync.setThreadHighPriority();
         var idle: u32 = 0;
         while (!p.stop.load(.acquire)) {
@@ -176,7 +179,7 @@ pub const Pool = struct {
     /// Calls `f(ctx, i, thread)` for every i in [0, count), spread over the workers and the calling
     /// thread, and returns when all calls finished.
     pub fn run(p: *Pool, count: u32, ctx: *anyopaque, f: RunFn) align(cfg.hot_fn_align) void {
-        const thread = prof.thread_index;
+        const thread = thread_index;
         if (count == 0) return;
         const s = if (p.n_workers == 0 or count == 1) null else p.acquireSlot();
         if (s == null) {
@@ -202,7 +205,7 @@ pub const Pool = struct {
 
     /// Works on the job, helps with others until every index finished, then frees the slot.
     fn finish(p: *Pool, slot: *Slot, count: u32) void {
-        const thread = prof.thread_index;
+        const thread = thread_index;
         while (true) {
             const i = slot.next.fetchAdd(1, .monotonic);
             if (i >= count) break;
@@ -265,7 +268,7 @@ pub const Pool = struct {
     /// Waits for a task from `spawn`, running it on this thread when no worker has started it, and
     /// runs other tasks while it waits.
     pub fn join(p: *Pool, task: Task) void {
-        const thread = prof.thread_index;
+        const thread = thread_index;
         const s = &p.tq_slots[task.idx];
         if (s.status.cmpxchgStrong(task_pending, task_claimed, .acquire, .monotonic) == null) p.runTask(s, thread);
         while (s.status.load(.acquire) != task_done) {

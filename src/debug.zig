@@ -19,7 +19,6 @@ const fileio = @import("fileio.zig");
 const log = @import("log.zig");
 const m = @import("math.zig");
 const m3 = @import("math3d.zig");
-const prof = @import("ecs/prof.zig");
 const std = @import("std");
 
 const no_value: void = {};
@@ -155,7 +154,7 @@ pub fn install(w: *ecs.World) void {
 pub fn of(w: *ecs.World) Draw {
     if (!compiled) return .{};
     if (!enabled) return .{ .list = null };
-    const unordered = prof.thread_index != 0 or !w.structuralChangeAllowed();
+    const unordered = ecs.jobs.thread_index != 0 or !w.structuralChangeAllowed();
     if (w.resource(List)) |l| return .{ .list = l, .unordered = unordered };
     if (unordered) {
         if (!warned) log.warn("debug: a system drew into a world without a debug list; call debug.install(&world) once before the systems run\n", .{});
@@ -274,7 +273,7 @@ pub const Draw = struct {
     fn push(d: Draw, dim: Dim, a: Vec3, b: Vec3, s: Style) void {
         if (!compiled) return;
         const l = d.list orelse return;
-        const t = prof.thread_index;
+        const t = ecs.jobs.thread_index;
         if (t >= l.bufs.len) return;
         const buf = &l.bufs[t];
         if (d.unordered or t != 0) buf.unordered = true;

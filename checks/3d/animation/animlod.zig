@@ -774,6 +774,8 @@ fn benchInner(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_wor
         .{ .name = "all", .st = only(.{ .rate_lod = true, .share_poses = true, .budget = 1000, .skip_hidden = true }) },
     };
     var wbuf: [8]u8 = undefined;
+    const stats = try e.profiler.Stats.create(.{ .gpa = gpa });
+    defer stats.destroy();
     const picked: [1]?u32 = .{only_workers};
     const worker_list: []const ?u32 = if (only_workers != null) &picked else &.{ 0, 1, 2, 4, 8, null };
     for (worker_list) |workers| {
@@ -791,9 +793,9 @@ fn benchInner(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_wor
             var ev: u64 = 0;
             var zone_ns: [6]f64 = @splat(0);
             for (&times) |*t| {
-                e.profiler.frameBegin();
+                stats.frameBegin();
                 sim.tick(dt);
-                e.profiler.frameEnd();
+                stats.frameEnd();
                 zone_ns[5] += @floatFromInt(e.profiler.lastFrame("anim_lod.jobs").ns);
                 zone_ns[0] += @floatFromInt(e.profiler.lastFrame("anim_lod.slots").ns);
                 zone_ns[1] += @floatFromInt(e.profiler.lastFrame("anim_lod.plan").ns);

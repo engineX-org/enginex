@@ -21,6 +21,10 @@ const World = @import("world.zig").World;
 
 const Mask = cfg.Mask;
 
+/// Key of the system running on this thread (0 outside systems). Commands recorded under it are
+/// applied in this order.
+pub threadlocal var current_sys: u32 = 0;
+
 /// Phases run in this order. Add new ones anywhere; the scheduler reads the enum.
 pub const Phase = enum { pre_update, update, post_update, render_extract };
 pub const phase_count = @typeInfo(Phase).@"enum".field_names.len;
@@ -365,9 +369,9 @@ pub const LevelCtx = struct {
 pub fn runLevelItem(ctx_ptr: *anyopaque, idx: u32, thread: u32) void {
     const ctx: *LevelCtx = @ptrCast(@alignCast(ctx_ptr));
     const s = &ctx.systems[ctx.order[idx]];
-    const prev = prof.current_sys;
-    prof.current_sys = s.id;
-    defer prof.current_sys = prev;
+    const prev = current_sys;
+    current_sys = s.id;
+    defer current_sys = prev;
     var cmd: cmds.Commands = .{ .world = ctx.w, .buf = &ctx.w.cmd_bufs[thread], .sys = s.id };
     if (s.zone_id == System.no_zone) {
         s.run(ctx.w, s.state, &cmd);

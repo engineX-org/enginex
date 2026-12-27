@@ -5,7 +5,6 @@ const log = @import("../log.zig");
 const m = @import("../math.zig");
 const mesh = @import("mesh.zig");
 const navfile = @import("../navfile.zig");
-const prof = @import("../ecs/prof.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 
@@ -113,7 +112,7 @@ pub const Nav = struct {
 
     pub fn query(n: *Nav) ?*mesh.Query {
         if (n.mesh == null or n.queries.len == 0) return null;
-        return &n.queries[@min(prof.thread_index, n.queries.len - 1)];
+        return &n.queries[@min(ecs.jobs.thread_index, n.queries.len - 1)];
     }
 };
 

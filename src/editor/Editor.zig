@@ -386,7 +386,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.assets.draw(e);
     e.assets.stylePanel(e);
     e.console_panel.draw(e);
-    profiler_panel.draw(e.world());
+    profiler_panel.draw(e.world(), if (e.app_run) |r| r.profiler else null);
     e.graph_panel.draw(e);
     e.anim_debug.draw(e);
     e.anim_editor.draw(e);

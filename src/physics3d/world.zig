@@ -9,7 +9,6 @@ const jobsys = @import("jobsys.zig");
 const layers = @import("../physics2d/layers.zig");
 const log = @import("../log.zig");
 const pose = @import("pose.zig");
-const prof = @import("../ecs/prof.zig");
 const std = @import("std");
 
 const Vec3 = pose.Vec3;
@@ -679,7 +678,7 @@ pub const Physics3D = struct {
     // ------------------------------------------------------------------ queries
 
     fn setQuery(p: *const Physics3D, mask: LayerMask, opt: QueryOptions) struct { of: *jc.JPH_ObjectLayerFilter, bf: *jc.JPH_BodyFilter } {
-        const t = prof.thread_index;
+        const t = jobs.thread_index;
         const q = &p.qctx[t];
         q.bits = mask.bits;
         q.triggers = mask.triggers;
@@ -748,7 +747,7 @@ pub const Physics3D = struct {
     /// builds nothing; the caller releases the result with `Made.release`.
     fn queryShape(p: *Physics3D, shape: Shape) ?Made {
         if (shape == .sphere) {
-            const q = &p.qctx[prof.thread_index];
+            const q = &p.qctx[jobs.thread_index];
             if (q.sphere) |s| {
                 if (q.sphere_r == shape.sphere) return .{ .shape = s, .owned = false };
                 jc.JPH_Shape_Destroy(s);
@@ -834,7 +833,7 @@ fn physOf(ud: ?*anyopaque) *Physics3D {
 }
 
 fn pushRaw(p: *Physics3D, ev: RawEvent) void {
-    p.raw[prof.thread_index].append(gpa, ev) catch @panic("physics3d: out of memory");
+    p.raw[jobs.thread_index].append(gpa, ev) catch @panic("physics3d: out of memory");
 }
 
 fn onContactAdded(ud: ?*anyopaque, b1: ?*const jc.JPH_Body, b2: ?*const jc.JPH_Body, _: ?*const jc.JPH_ContactManifold, _: [*c]jc.JPH_ContactSettings) callconv(.c) void {
@@ -871,12 +870,12 @@ const contact_procs: jc.JPH_ContactListener_Procs = .{
 
 fn onBodyActivated(ud: ?*anyopaque, id: u32, body_ud: u64) callconv(.c) void {
     const p = physOf(ud);
-    p.acts[prof.thread_index].append(gpa, .{ .id = id, .ud = body_ud, .awake = true }) catch @panic("physics3d: out of memory");
+    p.acts[jobs.thread_index].append(gpa, .{ .id = id, .ud = body_ud, .awake = true }) catch @panic("physics3d: out of memory");
 }
 
 fn onBodyDeactivated(ud: ?*anyopaque, id: u32, body_ud: u64) callconv(.c) void {
     const p = physOf(ud);
-    p.acts[prof.thread_index].append(gpa, .{ .id = id, .ud = body_ud, .awake = false }) catch @panic("physics3d: out of memory");
+    p.acts[jobs.thread_index].append(gpa, .{ .id = id, .ud = body_ud, .awake = false }) catch @panic("physics3d: out of memory");
 }
 
 const activation_procs: jc.JPH_BodyActivationListener_Procs = .{
