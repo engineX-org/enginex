@@ -129,6 +129,41 @@ expect pass "code added above a reviewed comment"
 append "$lib" '// new after review'
 expect block "comment added after the review"
 
+# hook <pass|block> <description> <command>: run the gate as the hook does,
+# with the hook input of a Bash call to <command> on stdin.
+hook() {
+    local want=$1 desc=$2 cmd=$3 rc got json
+    json=$(printf '%s' "$cmd" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    rc=0
+    (cd "$repo" && printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$json" | "$script" --hook >/dev/null 2>&1) || rc=$?
+    case $rc in
+    0) got=pass ;;
+    2) got=block ;;
+    *) got="exit $rc" ;;
+    esac
+    if [[ $got == "$want" ]]; then
+        echo "ok    hook: $desc"
+    else
+        echo "FAIL  hook: $desc (expected $want, got $got)"
+        failures=$((failures + 1))
+    fi
+}
+
+new_repo hook
+append "$lib" '// not reviewed'
+# shellcheck disable=SC2016 # the commands are hook input text, never expanded
+{
+    hook block "git commit" 'git commit -m "x"'
+    hook block "git commit after other commands" 'cd /tmp && git add -A && git commit -s'
+    hook block "git with options before commit" 'git -C "$wt" -c user.name=x commit -q'
+    hook block "git commit in a loop" 'for f in a b; do git commit -m "$f"; done'
+    hook pass "git status" 'git status --short'
+    hook pass "git commit-tree" 'git commit-tree HEAD^{tree} -m x'
+    hook pass "a loop that commits nothing" 'for f in a b; do echo "$f"; done'
+    hook pass "a heredoc that commits nothing" "$(printf 'cat <<EOF\nx\nEOF')"
+    hook pass "a command substitution" 'echo $(git rev-parse HEAD)'
+}
+
 new_repo list
 append "$lib" '// listed'
 got=$(cd "$repo" && "$script" --list)
