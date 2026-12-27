@@ -33,6 +33,8 @@
 //! do not survive that, so a game refreshes them in `sceneLoaded`. Tier 2 (`scene` null): the game owns its
 //! world; the runner gives flags, config, embedded files, modes and editor wiring (`configureEditor` sets
 //! `scene_path`; the host is the game's `editorHost`, or its `editor*` methods when it has `editorWorld`).
+//! A tier 2 host has `editorFiles(g: *G) *scene.Source`, or it does not compile: the slot its `Prefabs` read
+//! ahead of its own files (`editor/host.zig`). A game that reads through `ctx.source` returns `ctx.editor_files`.
 const app = @import("app.zig");
 const audio = @import("audio.zig");
 const build_options = @import("build_options");
@@ -135,8 +137,12 @@ pub const Ctx = struct {
     world: *ecs.World,
     registry: *scene.Registry,
     prefabs: *scene.Prefabs,
-    /// Disk (in a build with a project folder) over the embedded files.
+    /// Disk (in a build with a project folder) over the embedded files. In an editor session the files
+    /// the editor serves from memory come first.
     source: scene.Source,
+    /// The slot `source` reads first in an editor session. A game that is its own editor host and builds
+    /// its `Prefabs` from `source` returns it from `editorFiles`.
+    editor_files: *scene.Source,
     loaded: *scene.LoadResult,
     input: *input.State,
     audio: *audio.Mixer,
@@ -324,6 +330,7 @@ fn Runner(G: type) type {
         disk: scene.DiskSource,
         embedded: scene.EmbeddedSource,
         layered: scene.LayeredSource,
+        edited: scene.LayeredSource,
         loaded: scene.LoadResult,
         input: input.State,
         audio: *audio.Mixer,
@@ -371,6 +378,7 @@ fn Runner(G: type) type {
                 .disk = .{ .root = fileio.project_dir },
                 .embedded = .{ .files = o.config.files },
                 .layered = undefined,
+                .edited = undefined,
                 .loaded = undefined,
                 .input = .{},
                 .audio = mixer,
@@ -389,12 +397,14 @@ fn Runner(G: type) type {
                 .editor = null,
             };
             r.layered = .{ .first = r.disk.source(), .second = r.embedded.source() };
+            r.edited = .{ .first = scene.Source.none, .second = r.layered.source() };
             r.ctx = .{
                 .gpa = o.gpa,
                 .world = &r.world,
                 .registry = &r.registry,
                 .prefabs = &r.prefabs,
-                .source = r.layered.source(),
+                .source = if (o.mode == .editor) r.edited.source() else r.layered.source(),
+                .editor_files = &r.edited.first,
                 .loaded = &r.loaded,
                 .input = &r.input,
                 .audio = mixer,

@@ -57,7 +57,8 @@ pub const Facts = struct {
 /// Loads the scene and builds the world. Stops with the message (file, line, column) when the file is
 /// wrong: there is no game without it.
 pub fn load(g: *Game) void {
-    g.prefabs = scene.Prefabs.init(alloc, &g.scenes.registry, g.scenes.source());
+    g.edited = .{ .first = g.session.editor_files.source(), .second = g.scenes.source() };
+    g.prefabs = scene.Prefabs.init(alloc, &g.scenes.registry, g.edited.source());
     g.session.styles.store.source = g.scenes.source();
     var diag: scene.Diag = .{};
     const loaded = if (g.session.scene_override) |bytes|

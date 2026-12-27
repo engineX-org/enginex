@@ -43,12 +43,12 @@ const profiler_panel = @import("profiler_panel.zig");
 const session_mod = @import("session.zig");
 const state = @import("state.zig");
 
-const check = @import("check.zig");
 const scene3 = @import("scene3.zig");
 
 const AnimEditor = @import("AnimEditor.zig");
 const Assets = @import("Assets.zig");
 const BonemapEditor = if (profile.has3d) @import("BonemapEditor.zig") else struct {};
+const Check = @import("Check.zig");
 const ConsolePanel = @import("ConsolePanel.zig");
 const Editor = @This();
 const GraphPanel = @import("GraphPanel.zig");
@@ -112,6 +112,8 @@ bonemap_editor: BonemapEditor,
 dpi_override: ?f32 = null,
 /// The run this editor hosts, from `run` on. A script or the editor check ends the run through it.
 app_run: ?*app.Run = null,
+/// The editor check of this session, from the first frame to shutdown; null when `Check.enabled` is false.
+check: ?*Check = null,
 
 /// The editor of one session. `run` hosts the app loop with it, and `destroy` frees it. The
 /// document is not open yet: `run` opens it, and a caller without the app loop sets `doc` itself.
@@ -245,7 +247,7 @@ pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
 const offscreen_pixels_per_point = 2;
 
 fn scripted(e: *const Editor) bool {
-    return check.enabled() or e.opts.script != .none or e.opts.script3 != null;
+    return Check.enabled() or e.opts.script != .none or e.opts.script3 != null;
 }
 
 fn self(ctx: *anyopaque) *Editor {
@@ -278,10 +280,13 @@ fn hookInit(ctx: *anyopaque) void {
     });
     e.assets.scan(e);
     e.console.info("editor: {s}/{s}, layout in {s}", .{ e.opts.source_dir, e.opts.scene_path, path });
+    if (Check.enabled()) e.check = Check.create(.{ .gpa = e.gpa }) catch |err| @panic(@errorName(err));
 }
 
 fn hookShutdown(ctx: *anyopaque) void {
     const e = self(ctx);
+    if (e.check) |ck| ck.destroy();
+    e.check = null;
     sokol.imgui.shutdown();
     e.anim_editor.reset();
     e.skel2d_editor.reset();
@@ -366,7 +371,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     }
     e.tabs.applyRequests(e);
     e.navigation.applyRequests(e);
-    if (check.enabled()) check.step(e);
+    if (e.check) |ck| ck.step(e);
     e.runScript();
     e.runScript3();
     if (e.freeze_preview) gfx.frame_dt = 0;

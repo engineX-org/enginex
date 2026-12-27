@@ -106,6 +106,8 @@ const Game = struct {
     sim_workers: ?u32 = null,
     draw: ?*e.ecs.RenderList = null,
     sim_text: ?[:0]u8 = null,
+    // zlinter-disable-next-line example_scene_source - backlog 143: hero3d builds its own scene sources in each `Sim`, and the editor's slot outlives them
+    editor_files: e.scene.LayeredSource = .{ .first = e.scene.Source.none, .second = e.scene.Source.none },
     ap: ?autopilot.Autopilot = null,
     font: text.FontVar,
     mouse_captured: bool = false,
@@ -180,7 +182,7 @@ const Game = struct {
         g.in_editor = ctx.mode == .editor;
         g.sim_workers = ctx.flags.workers;
         g.draw = &ctx.run.draw;
-        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .draw = g.draw, .scene_text = g.scene_override, .editor = g.in_editor });
+        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .draw = g.draw, .scene_text = g.scene_override, .editor = g.in_editor, .files = g.editor_files.source() });
         if (g.ap != null and g.show_trace) g.ap.?.trace = &g.trace_buf.writer;
         if (g.ap != null) if (f.tick_hash) |path| {
             g.tick_hash_path = path;
@@ -349,12 +351,16 @@ const Game = struct {
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
         g.sim.destroy(e.fileio.alloc);
-        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .draw = g.draw, .scene_text = scene_copy, .editor = true }) catch |err| {
+        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .draw = g.draw, .scene_text = scene_copy, .editor = true, .files = g.editor_files.source() }) catch |err| {
             e.log.err("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
             @panic("scene");
         };
         if (g.sim_text) |old| e.fileio.alloc.free(old);
         g.sim_text = scene_copy;
+    }
+
+    pub fn editorFiles(g: *Game) *e.scene.Source {
+        return &g.editor_files.first;
     }
 
     pub fn editorOverlay(g: *Game, world: *ecs.World) void {

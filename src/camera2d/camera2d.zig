@@ -103,8 +103,8 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     var b: CameraBrain2D = .{};
     b.outputs[0].view_size = cfg.view_size;
     w.insertResource(b);
-    @import("../render_picks.zig").register();
-    scene.pick.register(.output, "", listOutputs);
+    @import("../render_picks.zig").register(w);
+    scene.pick.Table.of(w).register(.output, "", listOutputs);
     w.configureSet(.post_update, .camera, .{ .after = &.{ .transform, .physics, .game, .react }, .before = &.{.view} });
     w.addSystemIn(.post_update, .camera, "camera2d.update", systems.update);
     w.addRenderHook(.views, frameHook);

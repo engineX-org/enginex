@@ -4,6 +4,7 @@
 //!     pub fn editorWorld(g: *Game) *ecs.World
 //!     pub fn editorScene(g: *Game) editor.SceneRefs        // prefabs and the loaded scene
 //!     pub fn editorReload(g: *Game, bytes: []const u8) void // tear down and rebuild from these scene bytes
+//!     pub fn editorFiles(g: *Game) *scene.Source           // the slot for the files the editor serves from memory
 //!
 //! and optionally
 //!
@@ -24,6 +25,18 @@
 //!
 //! `editorReload` must read the scene and prefab files again (the editor writes them): a game that
 //! keeps its `Prefabs` across a reload gets them refreshed by the editor first.
+//!
+//! `editorFiles` returns a `scene.Source` the game owns, `scene.Source.none` until the editor sets it.
+//! The editor points it at the files it serves in place of the game's own: a prefab it wrote somewhere
+//! the game does not read from, or the old text of a prefab while an undo went back past its save. The
+//! game reads the slot ahead of its own source, at every read, in every `Prefabs` it builds:
+//!
+//!     files: scene.LayeredSource = .{ .first = scene.Source.none, .second = own_source },
+//!     pub fn editorFiles(g: *Game) *scene.Source { return &g.files.first; }
+//!     ... scene.Prefabs.init(gpa, &g.registry, g.files.source())
+//!
+//! The editor prints an error in its console when a file it serves does not read back through the
+//! game's `Prefabs`.
 const context_mod = @import("context.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
@@ -122,6 +135,8 @@ pub const Host = struct {
     world: *const fn (ctx: *anyopaque) *ecs.World,
     scene: *const fn (ctx: *anyopaque) SceneRefs,
     reload: *const fn (ctx: *anyopaque, bytes: []const u8) void,
+    /// The slot the game reads ahead of its own source (see the top of this file). The editor sets it.
+    files: *const fn (ctx: *anyopaque) *scene.Source,
     finalize: ?*const fn (ctx: *anyopaque, e: ecs.Entity) Rebuild = null,
     play: ?*const fn (ctx: *anyopaque) void = null,
     shapes: ?*const fn (ctx: *anyopaque, e: ecs.Entity, out: *ShapeList) void = null,
@@ -152,6 +167,9 @@ pub const Host = struct {
             }
             fn reload(ctx: *anyopaque, bytes: []const u8) void {
                 G.editorReload(cast(ctx), bytes);
+            }
+            fn files(ctx: *anyopaque) *scene.Source {
+                return G.editorFiles(cast(ctx));
             }
             fn finalize(ctx: *anyopaque, e: ecs.Entity) Rebuild {
                 return G.editorFinalize(cast(ctx), e);
@@ -189,6 +207,7 @@ pub const Host = struct {
             .world = T.world,
             .scene = T.sceneRefs,
             .reload = T.reload,
+            .files = T.files,
             .finalize = if (@hasDecl(G, "editorFinalize")) T.finalize else null,
             .play = if (@hasDecl(G, "editorPlay")) T.play else null,
             .shapes = if (@hasDecl(G, "editorShapes")) T.shapes else null,

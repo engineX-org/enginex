@@ -300,7 +300,7 @@ pub const Doc = struct {
 
     pub fn deinit(d: *Doc) void {
         d.dropContext();
-        scene.setEditorOverlay(null);
+        d.host.files(d.host.ctx).* = scene.Source.none;
         d.written.deinit(d.gpa);
         d.clearStack(&d.undo_stack);
         d.clearStack(&d.redo_stack);
@@ -536,8 +536,7 @@ pub const Doc = struct {
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const loc = fields.locate(&d.reg.entries[entry].fields, path) orelse return error.NoSuchField;
         if (loc.field.kind != .string) return error.WrongValueSize;
-        const sl = fields.sliceOf(live[loc.offset..][0..loc.field.size]);
-        return sl.ptr[0..sl.len];
+        return scene.pick.sliceBytes(live[loc.offset..][0..loc.field.size]);
     }
 
     /// The local `Transform3D` of entity `sid`.
@@ -1429,7 +1428,7 @@ pub const Doc = struct {
         while (i < d.written.items.len) {
             if (std.mem.eql(u8, d.written.items[i].path, path)) _ = d.written.orderedRemove(i) else i += 1;
         }
-        d.syncOverlay();
+        d.syncEditorFiles();
         d.files_changed = true;
     }
 
@@ -2439,14 +2438,18 @@ pub const Doc = struct {
             }
         }
         if (!replaced) try d.written.append(d.gpa, .{ .path = owned_path, .bytes = owned });
-        d.syncOverlay();
+        d.syncEditorFiles();
         d.files_changed = true;
+        const served = if (d.refs().prefabs.source.read(d.gpa, path)) |back| served: {
+            defer d.gpa.free(back);
+            break :served std.mem.eql(u8, back, bytes);
+        } else false;
+        if (!served) d.opts.console.err("the game does not read {s} as the editor serves it: its Prefabs must read the editorFiles slot first", .{path});
     }
 
-    /// Points `scene.setEditorOverlay` at the files served from memory, or at nothing.
-    fn syncOverlay(d: *Doc) void {
+    fn syncEditorFiles(d: *Doc) void {
         d.written_source = .{ .files = d.written.items };
-        scene.setEditorOverlay(if (d.written.items.len > 0) d.written_source.source() else null);
+        d.host.files(d.host.ctx).* = if (d.written.items.len > 0) d.written_source.source() else scene.Source.none;
     }
 
     /// Writes the active scene tab under `path` (relative to the source directory, ending in `.scene`)

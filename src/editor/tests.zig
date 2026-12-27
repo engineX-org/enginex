@@ -289,6 +289,7 @@ const Game = struct {
     reloads: u32 = 0,
     played: u32 = 0,
     source: scene.Source = scene.Source.none,
+    files: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
 
     fn load(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
@@ -313,7 +314,8 @@ const Game = struct {
         g.looks = scene.Store(Look).init(alloc, g.source);
         g.data_sets = .{g.looks.dataSet("look", ".style")};
         g.reg = o.kind.registry();
-        g.prefabs = scene.Prefabs.init(alloc, &g.reg, g.source);
+        g.files = .{ .first = scene.Source.none, .second = g.source };
+        g.prefabs = scene.Prefabs.init(alloc, &g.reg, g.files.source());
         g.finalized = 0;
         g.reloads = 0;
         g.played = 0;
@@ -351,6 +353,9 @@ const Game = struct {
         g.world.deinit();
         g.load(bytes) catch @panic("the editor handed over a scene that does not load");
         g.reloads += 1;
+    }
+    pub fn editorFiles(g: *Game) *scene.Source {
+        return &g.files.first;
     }
     pub fn editorFinalize(g: *Game, e: Entity) host_mod.Rebuild {
         g.finalized += 1;
@@ -922,6 +927,26 @@ test "editor: a prefab opens in its own tab with its own history; saving writes 
     defer fileio.alloc.free(cl);
     try std.testing.expect(std.mem.find(u8, cl, ".energy = 9") != null);
     try std.testing.expect(std.mem.find(u8, cl, ".id = 2,") != null);
+}
+
+test "editor: a saved prefab reads back through the game's editorFiles slot, and the Console says when a game skips the slot" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    f.doc.select(2);
+    _ = try f.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene");
+    const served = f.game.prefabs.source.read(alloc, "prefabs/lamp_set.scene") orelse return error.TestUnexpectedResult;
+    alloc.free(served);
+    var said = false;
+    for (0..f.con.len()) |i| said = said or std.mem.find(u8, f.con.at(i).slice(), "editorFiles") != null;
+    try std.testing.expect(!said);
+
+    var skips = try Fixture.init();
+    defer skips.deinit();
+    skips.game.prefabs.source = skips.game.source;
+    skips.doc.select(2);
+    try std.testing.expect(std.meta.isError(skips.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene")));
+    for (0..skips.con.len()) |i| said = said or std.mem.find(u8, skips.con.at(i).slice(), "editorFiles") != null;
+    try std.testing.expect(said);
 }
 
 test "editor: dropping a scene file instances all of its entities at the drop position" {

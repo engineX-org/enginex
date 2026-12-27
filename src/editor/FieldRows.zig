@@ -158,7 +158,7 @@ fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
             return;
         },
         .array, .slice => {
-            const n: usize = if (f.kind == .array) f.len else fields.sliceOf(bytes).len;
+            const n: usize = if (f.kind == .array) f.len else scene.pick.sliceBytes(bytes).len;
             var hb: [128]u8 = undefined;
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
             const open = c.igTreeNodeEx(ig.labelf(&hb, "{s}  [{d}]###arr", .{ f.name, n }).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
@@ -256,8 +256,7 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
     c.igSameLine();
     if (c.igButton("...")) _ = c.igOpenPopup("pick_asset", 0);
     if (c.igIsItemHovered(0)) c.igSetTooltip("Choose a file");
-    const sl = fields.sliceOf(bytes);
-    const current: []const u8 = sl.ptr[0..sl.len];
+    const current = scene.pick.sliceBytes(bytes);
     if (c.igBeginPopup("pick_asset", 0)) {
         if (ed.assets.pick(ed, kind, &f.hint, current)) |chosen| {
             const dup = ed.doc.pool.allocator().dupe(u8, chosen) catch null;
@@ -328,8 +327,7 @@ pub fn thumbnail(path: []const u8, max_w: f32, max_h: f32) void {
 }
 
 fn styleSection(ctx: *FieldRows, path_bytes: []u8) void {
-    const sl = fields.sliceOf(path_bytes);
-    const path: []const u8 = sl.ptr[0..sl.len];
+    const path = scene.pick.sliceBytes(path_bytes);
     if (path.len == 0) return;
     const ed = ctx.ed;
     const doc = &ed.doc;
@@ -442,7 +440,7 @@ fn widget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
         },
         .array, .slice => {
             const el = f.elem.?;
-            const n: usize = if (f.kind == .array) f.len else fields.sliceOf(bytes).len;
+            const n: usize = if (f.kind == .array) f.len else scene.pick.sliceBytes(bytes).len;
             if (n == 0 or n > 16 or el.kind != .string) {
                 ig.textColoredf(dim, "{s}", .{f.type_name});
                 return false;
@@ -473,9 +471,9 @@ const SliceEdit = struct {
 
     fn begin(ctx: *FieldRows, f: *const Field, bytes: []u8) SliceEdit {
         if (f.kind == .array) return .{ .base = bytes };
-        const sl = fields.sliceOf(bytes);
+        const sl = scene.pick.sliceBytes(bytes);
         if (sl.len == 0) return .{ .base = bytes[0..0] };
-        const live = sl.ptr[0 .. sl.len * f.elem.?.size];
+        const live = @constCast(sl.ptr)[0 .. sl.len * f.elem.?.size];
         const copy = ctx.ed.gpa.alignedAlloc(u8, .@"16", live.len) catch return .{ .base = live };
         @memcpy(copy, live);
         return .{ .base = copy, .scratch = copy, .n = sl.len };
@@ -602,8 +600,7 @@ fn pickWidget(ctx: *FieldRows, f: *const Field, bytes: []u8, pick: scene.Pick) b
     const ed = ctx.ed;
     var nb: [24]u8 = undefined;
     const current: []const u8 = if (f.kind == .int) std.mem.print(&nb, "{d}", .{fields.readInt(f, bytes)}) catch "" else blk: {
-        const sl = fields.sliceOf(bytes);
-        break :blk sl.ptr[0..sl.len];
+        break :blk scene.pick.sliceBytes(bytes);
     };
     var pb: [160]u8 = undefined;
     const preview = ig.labelf(&pb, "{s}", .{if (current.len == 0) "(none)" else current});
@@ -615,7 +612,7 @@ fn pickWidget(ctx: *FieldRows, f: *const Field, bytes: []u8, pick: scene.Pick) b
     var p: PickList = .{ .filter = std.mem.sliceTo(&ui.entity_filter, 0), .current = current, .marks = &ui.marks };
     if (!ctx.e.isNull()) {
         const req = ctx.request(f, pick);
-        _ = scene.pick.choices(&req, .{ .ctx = &p, .add = PickList.add });
+        _ = req.choices(.{ .ctx = &p, .add = PickList.add });
     }
     const typed_fits = f.kind != .int or if (std.fmt.parseInt(i64, p.filter, 10)) |_| true else |_| false;
     if (p.filter.len > 0 and !p.exact and typed_fits) {
@@ -708,7 +705,7 @@ pub fn bitsSummary(names: []const []const u8, width: u16, mask: u64, buf: []u8) 
 fn bitsWidget(ctx: *FieldRows, f: *const Field, bytes: []u8, group: []const u8) bool {
     const ui = &ctx.ed.inspector;
     var bn: BitNames = .{};
-    _ = scene.pick.bitNames(ctx.ed.doc.world(), group, .{ .ctx = &bn, .add = BitNames.add });
+    _ = scene.pick.Table.bitNames(ctx.ed.doc.world(), group, .{ .ctx = &bn, .add = BitNames.add });
     var slices: [64][]const u8 = undefined;
     for (0..bn.n) |i| slices[i] = bn.names[i][0..bn.lens[i]];
     const width: u16 = @min(f.bits, 64);
@@ -759,9 +756,9 @@ fn stringWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     const ui = &ctx.ed.inspector;
     if (f.hint.pick) |p| return ctx.pickWidget(f, bytes, p);
     var buf: [256:0]u8 = @splat(0);
-    const sl = fields.sliceOf(bytes);
+    const sl = scene.pick.sliceBytes(bytes);
     const n = @min(sl.len, buf.len - 1);
-    if (n > 0) @memcpy(buf[0..n], sl.ptr[0..n]);
+    if (n > 0) @memcpy(buf[0..n], sl[0..n]);
     if (c.igInputText(ui.lbl("##v"), &buf, buf.len, 0)) {
         const text = std.mem.sliceTo(&buf, 0);
         const dup = ctx.ed.doc.pool.allocator().dupe(u8, text) catch return false;
@@ -783,7 +780,7 @@ fn unionWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
         var filtered = false;
         if (f.hint.pick) |p| if (!ctx.e.isNull()) {
             const req = ctx.request(f, p);
-            filtered = scene.pick.choices(&req, .{ .ctx = &allowed, .add = NameSet.add }) == .listed;
+            filtered = req.choices(.{ .ctx = &allowed, .add = NameSet.add }) == .listed;
         };
         for (f.names, 0..) |n, i| {
             if (filtered and i != idx and !allowed.has(n)) continue;
@@ -851,7 +848,7 @@ fn entityWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
         const filter = std.mem.sliceTo(&ui.entity_filter, 0);
         var shown: usize = 0;
         for (ed.items.items) |it| {
-            if (with) |*req| if (!ent.eql(it.e) and !scene.pick.entityAccepted(req, it.e)) continue;
+            if (with) |*req| if (!ent.eql(it.e) and !req.entityAccepted(it.e)) continue;
             var lb: [96]u8 = undefined;
             const text = doc.labelOf(&lb, it.e);
             if (filter.len > 0 and ig.indexOfIgnoreCase(text, filter) == null) continue;

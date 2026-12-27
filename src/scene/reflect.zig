@@ -27,7 +27,7 @@
 //!         .state = .{ .hidden = true },                // saved, never listed by the editor
 //!         .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } }, // picked from a list (`Pick`)
 //!         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
-//!         .light_mask = .{ .bits = "light2d" },            // a checkbox per named bit (`pick.nameBits`)
+//!         .light_mask = .{ .bits = "light2d" },            // a checkbox per named bit (`pick.Table.nameBits`)
 //!     };
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
@@ -69,7 +69,7 @@ pub const Hint = struct {
     /// no line of its own.
     reported: bool = false,
     /// An integer field that is a set of bits: the name of the group whose names the inspector puts
-    /// on a checkbox per bit (`pick.nameBits`). Bits without a name show their number.
+    /// on a checkbox per bit (`pick.Table.nameBits`). Bits without a name show their number.
     bits: ?[]const u8 = null,
 
     pub fn extFits(h: *const Hint, name: []const u8) bool {
@@ -81,7 +81,7 @@ pub const Hint = struct {
 
 /// What a field with the `pick` hint is picked from. Each variant names the sibling fields (fields of
 /// the same struct) its list is built from; the module that owns the values registers the function
-/// that lists them (`pick.register`).
+/// that lists them (`pick.Table.register`).
 ///
 ///     .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } },
 ///     .clip = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"} } } },

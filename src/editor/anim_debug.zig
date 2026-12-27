@@ -63,6 +63,13 @@ pub const Snapshot = struct {
     pub fn statePath(s: *const Snapshot) []const u8 {
         return s.path[0..s.path_len];
     }
+
+    /// The weights of the clips added up: 1 for a graph that blends whole poses.
+    pub fn weightSum(s: *const Snapshot) f32 {
+        var sum: f32 = 0;
+        for (s.clips[0..s.clip_n]) |cl| sum += cl.weight;
+        return sum;
+    }
 };
 
 fn machineName(cg: *const Compiled, mi: usize) []const u8 {

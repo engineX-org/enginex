@@ -187,8 +187,8 @@ test "render3d: a reloaded or swapped model re-resolves the joint, and the picke
     try std.testing.expectEqual(attach.State.ok, att.rt.state);
     var names: Names = .{};
     const reg = scene.Registry.init(.{JointAttachment});
-    const req = scene.pick.requestFor(&reg, &w, r.sword, "JointAttachment", "joint").?;
-    try std.testing.expectEqual(scene.pick.Answer.listed, scene.pick.choices(&req, .{ .ctx = &names, .add = Names.add }));
+    const req = scene.pick.Request.of(&reg, &w, r.sword, "JointAttachment", "joint").?;
+    try std.testing.expectEqual(scene.pick.Answer.listed, req.choices(.{ .ctx = &names, .add = Names.add }));
     try std.testing.expectEqual(@as(usize, 3), names.n);
     try std.testing.expectEqualStrings("Bone0", names.first[0][0..names.lens[0]]);
 
@@ -306,8 +306,8 @@ test "render3d: a joint of a rig with 163 joints is listed and followed" {
     try std.testing.expect(moved > 1e-3);
     var counter: Counter = .{};
     const reg = scene.Registry.init(.{JointAttachment});
-    const req = scene.pick.requestFor(&reg, &w, r.sword, "JointAttachment", "joint").?;
-    _ = scene.pick.choices(&req, .{ .ctx = &counter, .add = Counter.add });
+    const req = scene.pick.Request.of(&reg, &w, r.sword, "JointAttachment", "joint").?;
+    _ = req.choices(.{ .ctx = &counter, .add = Counter.add });
     try std.testing.expectEqual(@as(usize, 163), counter.n);
     try std.testing.expect(counter.has_wrist);
 }

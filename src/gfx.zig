@@ -2384,6 +2384,29 @@ pub const Rgba = struct {
         }
         return n;
     }
+
+    /// How many texels around `at` have red, green and blue each within `tolerance` of `color`. `at`
+    /// and `radius` are in points and `scale` is texels per point. The texels are those of the square
+    /// that reaches `radius` to each side of `at`, clipped to the image.
+    pub fn texelsLike(img: Rgba, o: struct { at: Vec2, radius: f32, scale: f32, color: Color, tolerance: i32 }) usize {
+        const r: i64 = @intFromFloat(@ceil(o.radius * o.scale));
+        const cx: i64 = @intFromFloat(o.at.x * o.scale);
+        const cy: i64 = @intFromFloat(o.at.y * o.scale);
+        const want = [3]i32{ @intFromFloat(o.color.r * 255), @intFromFloat(o.color.g * 255), @intFromFloat(o.color.b * 255) };
+        var n: usize = 0;
+        var y = cy - r;
+        while (y <= cy + r) : (y += 1) {
+            var x = cx - r;
+            while (x <= cx + r) : (x += 1) {
+                if (x < 0 or y < 0 or x >= img.w or y >= img.h) continue;
+                const i = (@as(usize, @intCast(y)) * img.w + @as(usize, @intCast(x))) * 4;
+                var near = true;
+                for (0..3) |ch| near = near and @abs(@as(i32, img.px[i + ch]) - want[ch]) <= o.tolerance;
+                if (near) n += 1;
+            }
+        }
+        return n;
+    }
 };
 
 /// Reads a PNG back, such as a screenshot a check has taken. Null when it cannot be read.

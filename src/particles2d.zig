@@ -434,7 +434,7 @@ pub fn system(w: *ecs.World) void {
 
 pub fn install(w: *ecs.World) void {
     if (!w.firstInstall(@This())) return;
-    @import("render_picks.zig").register();
+    @import("render_picks.zig").register(w);
     w.addSystem(.update, system);
     w.addRenderHook(.draw, drawHook);
 }
