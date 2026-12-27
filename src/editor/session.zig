@@ -18,7 +18,6 @@ const cam3 = @import("cam3.zig");
 const doc_mod = @import("doc.zig");
 const Editor = @import("Editor.zig");
 const focus = @import("focus.zig");
-const gfx = @import("../gfx.zig");
 const GraphPanel = @import("GraphPanel.zig");
 const ig = @import("ig.zig");
 const m = @import("../math.zig");
@@ -46,8 +45,8 @@ pub const Session = struct {
     }
 
     /// Saves the whole window to `path` (a PNG) at the end of this frame.
-    pub fn screenshot(_: Session, path: []const u8) void {
-        gfx.requestScreenshot(path);
+    pub fn screenshot(s: Session, path: []const u8) void {
+        s.ed.gx.requestScreenshot(path);
     }
 
     /// The scene id of the first entity of the active tab's world called `name`, or null. A script names
@@ -121,8 +120,8 @@ pub const Session = struct {
     }
 
     /// Switches a pass of the render graph on or off, as its checkbox in the panel does.
-    pub fn setGraphPassEnabled(_: Session, o: struct { name: []const u8, on: bool }) void {
-        const h = gfx.graphHost() orelse return;
+    pub fn setGraphPassEnabled(s: Session, o: struct { name: []const u8, on: bool }) void {
+        const h = s.ed.gx.graphHost() orelse return;
         for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, o.name)) {
             _ = GraphPanel.setPassEnabled(.{ .h = h, .pass = i, .on = o.on });
         };
@@ -179,14 +178,14 @@ pub const Session = struct {
     }
 
     /// The Scene and Game views stop asking for a picture, as if they were tabs behind another panel.
-    pub fn hideViews(_: Session, hidden: bool) void {
-        gfx.view_hidden = @splat(hidden);
+    pub fn hideViews(s: Session, hidden: bool) void {
+        s.ed.gx.view_hidden = @splat(hidden);
     }
 
     /// One view stops asking for a picture while its panel stays where it is: the other view is then
     /// the only one the frame draws.
-    pub fn hideView(_: Session, o: struct { view: View, hidden: bool }) void {
-        gfx.view_hidden[@backingInt(o.view)] = o.hidden;
+    pub fn hideView(s: Session, o: struct { view: View, hidden: bool }) void {
+        s.ed.gx.view_hidden[@backingInt(o.view)] = o.hidden;
     }
 
     /// Stops the clock of what moves while the scene is edited (particles, sprite animators), so two
@@ -207,13 +206,13 @@ pub const Session = struct {
     }
 
     pub fn selectGraphPass(s: Session, name: []const u8) void {
-        const h = gfx.graphHost() orelse return;
+        const h = s.ed.gx.graphHost() orelse return;
         s.ed.graph_panel.selectPass(h, name);
     }
 
     /// Sets a parameter of a material of the render graph, as the panel's slider would.
-    pub fn setMaterialParam(_: Session, material: []const u8, param: []const u8, value: []const f32) void {
-        const h = gfx.graphHost() orelse return;
+    pub fn setMaterialParam(s: Session, material: []const u8, param: []const u8, value: []const f32) void {
+        const h = s.ed.gx.graphHost() orelse return;
         _ = rg.host.setMaterialParam(h, material, param, value);
     }
 

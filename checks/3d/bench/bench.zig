@@ -26,8 +26,9 @@ pub fn Staged(comptime stage: e.gfx.Stage, H: type) type {
         }
 
         pub fn step(self: *@This(), world: *ecs.World, frames: u32, _: u32) ?u8 {
+            const gx = e.gfx.Gfx.of(world).?;
             if (frames == 1) {
-                if (std.mem.startsWith(u8, self.run, "off")) e.gfx.setStage(.{ .s = stage, .on = false }) catch |err| {
+                if (std.mem.startsWith(u8, self.run, "off")) gx.setStage(.{ .s = stage, .on = false }) catch |err| {
                     e.log.err("checks3d: {s} cannot be switched off: {s}\n", .{ @tagName(stage), @errorName(err) });
                     return 1;
                 };

@@ -142,13 +142,13 @@ pub fn litEmitter(o: struct { lit: bool }) Emitter {
     return p;
 }
 
-pub fn create(o: struct { gpa: std.mem.Allocator, draw: *ecs.RenderList, bench_amount: u32 = 10_000, bench_additive: bool = false }) !*Scenes {
+pub fn create(o: struct { gpa: std.mem.Allocator, link: *ecs.RunLink, bench_amount: u32 = 10_000, bench_additive: bool = false }) !*Scenes {
     const sc = try o.gpa.create(Scenes);
     errdefer o.gpa.destroy(sc);
     sc.* = .{
         .gpa = o.gpa,
         .tick_dt = 1.0 / 60.0,
-        .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = o.draw }),
+        .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = o.link }),
         .ents = .empty,
         .current = .burst,
         .bench_amount = o.bench_amount,
@@ -201,8 +201,8 @@ pub fn comp(sc: *Scenes, ent: ecs.Entity) *Emitter {
     return sc.world.get(Emitter, ent).?;
 }
 
-fn setAmbient(a: f32) void {
-    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
+fn setAmbient(gx: *gfx.Gfx, a: f32) void {
+    gx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
 }
 
 pub fn emitters(sc: *const Scenes) []const ecs.Entity {
@@ -210,11 +210,11 @@ pub fn emitters(sc: *const Scenes) []const ecs.Entity {
 }
 
 /// Empties the world and builds `s`. Call it between frames.
-pub fn setup(sc: *Scenes, s: Scene) void {
+pub fn setup(sc: *Scenes, gx: *gfx.Gfx, s: Scene) void {
     for (sc.ents.items) |ent| sc.world.destroy(ent);
     sc.ents.clearRetainingCapacity();
     sc.current = s;
-    setAmbient(if (s == .lit) lit_ambient else 1);
+    setAmbient(gx, if (s == .lit) lit_ambient else 1);
     switch (s) {
         .burst => _ = sc.spawn(burst_pos, burstEmitter()),
         .sheet => _ = sc.spawn(v2(0, 0), sheetEmitter()),
@@ -380,9 +380,9 @@ fn spawnBench(sc: *Scenes) void {
     });
 }
 
-pub fn record(sc: *const Scenes, eye: Vec2) void {
-    gfx.setView(eye, 1);
-    const w = gfx.layer("world");
+pub fn record(sc: *const Scenes, gx: *gfx.Gfx, eye: Vec2) void {
+    gx.setView(eye, 1);
+    const w = gx.layer("world");
     w.lit = sc.current == .lit;
     w.light_layers = 0;
     w.z = -100;
@@ -398,7 +398,7 @@ pub fn record(sc: *const Scenes, eye: Vec2) void {
     w.z = 0;
     w.lit = false;
     if (sc.current == .lit) {
-        gfx.lights.append(alloc, .{
+        gx.lights.append(alloc, .{
             .pos = lit_light,
             .color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
             .intensity = 1.2,

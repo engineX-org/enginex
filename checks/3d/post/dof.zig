@@ -178,20 +178,21 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
-                0 => grade(),
-                8 => gfx.requestScreenshot(ref_png),
+                0 => grade(gx),
+                8 => gx.requestScreenshot(ref_png),
                 16 => return 0,
                 else => {},
             }
             return null;
         }
         if (k == 0) {
-            grade();
+            grade(gx);
             setDof(world, null);
         }
         // The static states.
@@ -200,42 +201,42 @@ pub const Check = struct {
             const ph = (k - t_shots) % gap;
             if (ph == 0) {
                 setDof(world, shots[i].dof);
-                _ = gfx.setPassEnabled(.{ .name = "dof", .on = shots[i].stage });
+                _ = gx.setPassEnabled(.{ .name = "dof", .on = shots[i].stage });
             }
-            if (ph == 6) gfx.requestScreenshot(Check.shotPng(i));
+            if (ph == 6) gx.requestScreenshot(Check.shotPng(i));
         }
         if (k == t_prepass) {
-            for (occlusion) |n| common.setPass(.{ .name = n, .on = false });
+            for (occlusion) |n| common.setPass(.{ .gfx = gx, .name = n, .on = false });
             setDof(world, defaults);
             place(world, "focus", Vec3.v(prepass_dx, 0.8, 0));
         }
         if (k == t_prepass + 4) {
-            _ = gfx.setPassEnabled(.{ .name = "ssao_depth", .on = false });
+            _ = gx.setPassEnabled(.{ .name = "ssao_depth", .on = false });
             place(world, "focus", Vec3.v(0, 0.8, 0));
-            if (gfx.passEnabled("ssao_depth") != true) self.fail("the depth prepass stopped while the dof stage reads it", .{});
+            if (gx.passEnabled("ssao_depth") != true) self.fail("the depth prepass stopped while the dof stage reads it", .{});
         }
-        if (k == t_prepass + 4 + 6) gfx.requestScreenshot(Check.shotPng(n_shots + 2));
-        if (k == t_prepass + 4 + gap) _ = gfx.setPassEnabled(.{ .name = "ssao_depth", .on = true });
-        if (k == t_prepass + 4 + gap + 6) gfx.requestScreenshot(Check.shotPng(n_shots + 3));
-        if (k == t_prepass + 4 + gap + 8) for (occlusion) |n| common.setPass(.{ .name = n, .on = true });
+        if (k == t_prepass + 4 + 6) gx.requestScreenshot(Check.shotPng(n_shots + 2));
+        if (k == t_prepass + 4 + gap) _ = gx.setPassEnabled(.{ .name = "ssao_depth", .on = true });
+        if (k == t_prepass + 4 + gap + 6) gx.requestScreenshot(Check.shotPng(n_shots + 3));
+        if (k == t_prepass + 4 + gap + 8) for (occlusion) |n| common.setPass(.{ .gfx = gx, .name = n, .on = true });
         // The series.
         inline for (0..n_series) |s| {
             if (k >= t_ser[s] and k < t_ser[s] + series_len) self.seriesFrame(world, s, k - t_ser[s]);
         }
         if (k == t_ser[0] - 2) {
             setDof(world, defaults);
-            _ = gfx.setPassEnabled(.{ .name = "dof", .on = true });
+            _ = gx.setPassEnabled(.{ .name = "dof", .on = true });
         }
         if (k == t_ser[1] - 2) setDof(world, null);
         if (k == t_ser[2] - 2) setDof(world, defaults);
         if (k == t_taa_order - 2) {
-            gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the dof stage: {s}", .{@errorName(err)});
-            gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
+            gx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the dof stage: {s}", .{@errorName(err)});
+            gx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
             setDof(world, defaults);
             place(world, "focus", Vec3.v(0, 0.8, 0));
         }
         if (k == t_taa_order) {
-            if (orderProblem("taa")) |why| self.fail("{s}", .{why}) else log.debug("checks3d: dof check: order: after addToGraph(.taa) the temporal pass comes before the dof stage, which reads what it wrote\n", .{});
+            if (orderProblem(gx, "taa")) |why| self.fail("{s}", .{why}) else log.debug("checks3d: dof check: order: after addToGraph(.taa) the temporal pass comes before the dof stage, which reads what it wrote\n", .{});
         }
         if (k == t_ser[3] - 2) setDof(world, defaults);
         if (k == t_ser[4] - 2) setDof(world, null);
@@ -243,24 +244,25 @@ pub const Check = struct {
         if (k == t_scale) {
             setDof(world, defaults);
             place(world, "focus", Vec3.v(0, 0.8, 0));
-            gfx.addToGraph(.render_scale) catch |err| self.fail("addToGraph(.render_scale): {s}", .{@errorName(err)});
-            gfx.setUpscaler(.{ .render_scale = 0.5 }) catch |err| self.fail("setUpscaler(render_scale 0.5): {s}", .{@errorName(err)});
+            gx.addToGraph(.render_scale) catch |err| self.fail("addToGraph(.render_scale): {s}", .{@errorName(err)});
+            gx.setUpscaler(.{ .render_scale = 0.5 }) catch |err| self.fail("setUpscaler(render_scale 0.5): {s}", .{@errorName(err)});
         }
-        if (k == t_scale + gap + 6) gfx.requestScreenshot(Check.shotPng(n_shots));
+        if (k == t_scale + gap + 6) gx.requestScreenshot(Check.shotPng(n_shots));
         if (k == t_fsr2) {
-            gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
-            gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
+            gx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
+            gx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
         }
         if (k == t_fsr2 + 40) {
-            if (orderProblem("fsr2")) |why| self.fail("{s}", .{why}) else log.debug("checks3d: dof check: order: after addToGraph(.fsr2) FSR2 comes before the dof stage, which reads what it wrote\n", .{});
+            if (orderProblem(gx, "fsr2")) |why| self.fail("{s}", .{why}) else log.debug("checks3d: dof check: order: after addToGraph(.fsr2) FSR2 comes before the dof stage, which reads what it wrote\n", .{});
         }
-        if (k == t_fsr2 + 42) gfx.requestScreenshot(Check.shotPng(n_shots + 1));
+        if (k == t_fsr2 + 42) gx.requestScreenshot(Check.shotPng(n_shots + 1));
         if (k == t_end) return self.evaluate();
         return null;
     }
 
     /// One frame of a series: set the state of frame `i`, ask for the shot of the state two frames ago.
     fn seriesFrame(self: *Check, world: *ecs.World, s: usize, i: usize) void {
+        const gx = gfx.Gfx.of(world).?;
         _ = self;
         if (i < series_n) {
             const f: f32 = @floatFromInt(i + 1);
@@ -271,7 +273,7 @@ pub const Check = struct {
                 if (s != @backingInt(Series.plain_off) and s != @backingInt(Series.taa_off)) setFar(world, far_start - far_step * f);
             }
         }
-        if (i >= 2 and i - 2 < series_n) gfx.requestScreenshot(Check.seriesPng(s, i - 2));
+        if (i >= 2 and i - 2 < series_n) gx.requestScreenshot(Check.seriesPng(s, i - 2));
         if (i == series_len - 1) {
             place(world, "focus", Vec3.v(0, 0.8, 0));
             place(world, "firefly", fire_at);
@@ -438,14 +440,14 @@ const fire_px: f32 = 0.37;
 /// Where the firefly starts: at 20 m, 1500 px from the left and 450 from the top.
 const fire_at = Vec3.v((1500.0 - 800.0) / 450.0 * 20 * t_tan, 0.8 - 0.0, 7.0 - 20.0 - 0.025);
 
-fn grade() void {
-    setParam("materials/tonemap.material", "exposure", 1);
-    setParam("materials/tonemap.material", "saturation", 1);
-    setParam("materials/tonemap.material", "vignette", 0);
+fn grade(gx: *gfx.Gfx) void {
+    setParam(gx, "materials/tonemap.material", "exposure", 1);
+    setParam(gx, "materials/tonemap.material", "saturation", 1);
+    setParam(gx, "materials/tonemap.material", "vignette", 0);
 }
 
-fn setParam(material: []const u8, field: []const u8, v: f32) void {
-    const h = gfx.graphHost() orelse return;
+fn setParam(gx: *gfx.Gfx, material: []const u8, field: []const u8, v: f32) void {
+    const h = gx.graphHost() orelse return;
     _ = e.rendergraph.host.setMaterialParam(h, material, field, &.{v});
 }
 
@@ -471,8 +473,8 @@ fn place(world: *ecs.World, name: []const u8, p: Vec3) void {
 
 /// Null when the graph has the temporal pass (`taa` or `fsr2`), then the dof stage that reads its target, then something that
 /// reads what the stage wrote.
-fn orderProblem(temporal: []const u8) ?[]const u8 {
-    const h = gfx.graphHost() orelse return "no graph";
+fn orderProblem(gx: *gfx.Gfx, temporal: []const u8) ?[]const u8 {
+    const h = gx.graphHost() orelse return "no graph";
     const passes = h.parsed.graph.passes;
     var t_i: ?usize = null;
     var d_i: ?usize = null;

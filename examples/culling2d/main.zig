@@ -1,4 +1,4 @@
-//! culling2d: a 2D game that shows the culling of the canvas (`gfx.culling`) and checks it. A big world is
+//! culling2d: a 2D game that shows the culling of the canvas (`Gfx.culling`) and checks it. A big world is
 //! drawn through one camera, a zoomed camera and two cameras side by side, with parallax plates, rotated and
 //! scaled sprites, meshes and soft lights at the edge of the view.
 //!
@@ -15,7 +15,6 @@ const e = @import("enginex");
 const Scenes = @import("Scenes.zig");
 const std = @import("std");
 
-const gfx = e.gfx;
 const Scene = Scenes.Scene;
 
 const Game = struct {
@@ -37,10 +36,11 @@ const Game = struct {
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const gx = o.ctx.gfx;
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = o.gpa, .draw = &o.ctx.run.draw }), .gpa = o.gpa };
-        if (o.flags.no_cull) gfx.culling = false;
+        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.create(.{ .gpa = o.gpa, .link = &o.ctx.run.link }), .gpa = o.gpa };
+        if (o.flags.no_cull) gx.culling = false;
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         return g;
     }
@@ -57,11 +57,12 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
         defer g.frame += 1;
-        if (g.frame == 0) g.scenes.setup(g.flags.scene);
-        g.scenes.record(g.frame);
+        if (g.frame == 0) g.scenes.setup(gx, g.flags.scene);
+        g.scenes.record(gx, g.frame);
         if (g.flags.shot) |p| {
-            if (g.frame == g.flags.shot_frame) gfx.requestScreenshot(p);
+            if (g.frame == g.flags.shot_frame) gx.requestScreenshot(p);
             if (g.frame == g.flags.shot_frame + 6) ctx.quit(0);
         }
     }

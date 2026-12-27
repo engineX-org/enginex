@@ -114,8 +114,9 @@ pub const Game = struct {
         g.step(ctx, dt);
     }
 
-    pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
-        g.renderWorld();
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
+        g.renderWorld(gx);
     }
 
     pub fn configureEditor(o: *e.editor.Options, _: Flags) void {
@@ -143,7 +144,7 @@ pub const Game = struct {
     }
 
     fn build(g: *Game, scene_bytes: ?[:0]const u8) !void {
-        g.world = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = g.threads_arg, .draw = &g.run.draw });
+        g.world = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = g.threads_arg, .link = &g.run.link });
         errdefer g.world.deinit();
         steering.install(&g.world, .{ .seed = 1, .debug_draw = g.debug_arg });
         camera2d.install(&g.world, .{});
@@ -225,9 +226,9 @@ pub const Game = struct {
         g.ticks += 1;
     }
 
-    fn renderWorld(g: *Game) void {
+    fn renderWorld(g: *Game, gx: *gfx.Gfx) void {
         g.frames += 1;
-        const zoom = @min(gfx.view_w / arena_w, gfx.view_h / arena_h) * 0.95;
+        const zoom = @min(gx.view_w / arena_w, gx.view_h / arena_h) * 0.95;
         const c2 = g.world.get(camera2d.Camera2D, g.cam).?;
         if (c2.zoom != zoom) {
             c2.zoom = zoom;
@@ -235,7 +236,7 @@ pub const Game = struct {
             camera2d.snap(&g.world);
         }
 
-        const cv = gfx.layer("world");
+        const cv = gx.layer("world");
         cv.rect(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("10172a"));
         cv.rectOutline(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("2a3552"), 2.0 / zoom);
         var it = g.world.query(.{ Transform2D, steering.SteerAgent, Look }).chunks();
@@ -248,7 +249,7 @@ pub const Game = struct {
             }
         }
         if (g.shot_path) |p| {
-            if (g.frames == g.shot_frame) gfx.requestScreenshot(p);
+            if (g.frames == g.shot_frame) gx.requestScreenshot(p);
             if (g.frames == g.shot_frame + 8) g.run.requestQuit(0);
         }
     }

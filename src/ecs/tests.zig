@@ -21,7 +21,7 @@ const Enemy = struct {};
 const Dead = struct {};
 
 fn newWorld(threads: u32) !World {
-    return World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
+    return World.init(.{ .gpa = alloc, .threads = threads, .link = null });
 }
 
 // ---------------------------------------------------------------------------------- entities
@@ -673,7 +673,7 @@ test "ecs: a component with an update method of another signature is not a scrip
     };
     try std.testing.expect(!ecs_script.hasHooks(Ticker));
     try std.testing.expect(ecs_script.hasHooks(Spin));
-    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = null });
     defer w.deinit();
     const a = w.spawn(.{Ticker{}});
     const b = w.spawn(.{Spin{}});
@@ -692,7 +692,7 @@ test "ecs: making a world does not send the clock back" {
 }
 
 test "ecs: a world takes the default worker count unless the game sets one" {
-    var auto = try World.init(.{ .gpa = alloc, .draw = null });
+    var auto = try World.init(.{ .gpa = alloc, .link = null });
     defer auto.deinit();
     const cpus: u32 = @intCast(try std.Thread.getCpuCount());
     try std.testing.expectEqual(ecs.defaultWorkers(), auto.workerCount());
@@ -727,9 +727,9 @@ const HookTap = struct {
 
 test "ecs: render hooks run once each, in registration order, with the alpha, and stop with their world" {
     var hooks: HookLog = .{};
-    var list: ecs.RenderList = .{ .gpa = alloc };
+    var list: ecs.RunLink = .{ .gpa = alloc };
     defer list.deinit();
-    var w = try World.init(.{ .gpa = alloc, .threads = 0, .draw = &list });
+    var w = try World.init(.{ .gpa = alloc, .threads = 0, .link = &list });
     w.insertResource(HookTap{ .log = &hooks });
     list.run(0.25);
     try std.testing.expectEqual(@as(usize, 0), hooks.n);
@@ -746,11 +746,11 @@ test "ecs: render hooks run once each, in registration order, with the alpha, an
 
 test "ecs: a render list draws the worlds that named it, in the order of their first hook, and no others" {
     var hooks: HookLog = .{};
-    var list: ecs.RenderList = .{ .gpa = alloc };
+    var list: ecs.RunLink = .{ .gpa = alloc };
     defer list.deinit();
-    var first = try World.init(.{ .gpa = alloc, .threads = 0, .draw = &list });
+    var first = try World.init(.{ .gpa = alloc, .threads = 0, .link = &list });
     defer first.deinit();
-    var second = try World.init(.{ .gpa = alloc, .threads = 0, .draw = &list });
+    var second = try World.init(.{ .gpa = alloc, .threads = 0, .link = &list });
     defer second.deinit();
     var undrawn = try newWorld(0);
     defer undrawn.deinit();

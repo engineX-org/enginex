@@ -53,10 +53,10 @@ const Depth = struct {
 var depths: [gfx.max_views]Depth = @splat(.{});
 var blank: Depth = .{};
 
-fn pipeline(window: bool) sg.Pipeline {
+fn pipeline(gx: *gfx.Gfx, window: bool) sg.Pipeline {
     const i = @intFromBool(!window);
     if (pipes[i].id != 0) return pipes[i];
-    if (shader.id == 0) shader = gfx.programShader("debugline", shd.debuglineShaderDesc);
+    if (shader.id == 0) shader = gx.programShader("debugline", shd.debuglineShaderDesc);
     var d: sg.PipelineDesc = .{ .shader = shader, .color_count = 1 };
     d.layout.buffers[0] = .{ .stride = @sizeOf(Line), .step_func = .PER_INSTANCE };
     d.layout.attrs[shd.ATTR_debugline_a0] = .{ .format = .FLOAT3, .offset = @offsetOf(Line, "a") };
@@ -112,10 +112,10 @@ pub const Params = struct {
 };
 
 /// Draws segments `first` to `first + count` of the uploaded ones. Inside the present pass.
-pub fn draw(first: u32, count: u32, p: Params) void {
+pub fn draw(gx: *gfx.Gfx, first: u32, count: u32, p: Params) void {
     if (count == 0 or buf.id == 0) return;
-    sg.applyPipeline(pipeline(p.window));
-    const vs = shd.VsParams{ .mvp = p.mvp, .screen = .{ p.width, p.height, p.line_px, if (gfx.originTopLeft()) 1 else 0 } };
+    sg.applyPipeline(pipeline(gx, p.window));
+    const vs = shd.VsParams{ .mvp = p.mvp, .screen = .{ p.width, p.height, p.line_px, if (gx.origin_top_left) 1 else 0 } };
     sg.applyUniforms(shd.UB_vs_params, sg.asRange(&vs));
     var bind = sg.Bindings{};
     bind.vertex_buffers[0] = buf;

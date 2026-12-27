@@ -54,7 +54,7 @@ pub const Check = struct {
     samples: [phases.len]Sample = undefined,
     height_a: f32 = 0,
 
-    pub fn step(self: *Check, g: *Game, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, gx: *gfx.Gfx, g: *Game, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 5 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -66,12 +66,12 @@ pub const Check = struct {
         const mr_a = g.world.get(render3d.Mesh3D, self.a).?;
         const mr_b = g.world.get(render3d.Mesh3D, g.human).?;
         if (mr_a.rt.asset == render3d.assets.invalid or mr_b.rt.asset == render3d.assets.invalid) return if (k > 90) self.bail("a model did not load") else null;
-        if (k == bg_at) gfx.requestScreenshot(png_bg);
+        if (k == bg_at) gx.requestScreenshot(png_bg);
         if (k == place_at) self.place(g);
         for (phases, 0..) |p, i| {
             if (k == place_at + p) {
                 self.samples[i] = self.sample(g);
-                gfx.requestScreenshot(png_phase[i]);
+                gx.requestScreenshot(png_phase[i]);
             }
         }
         if (k == place_at + phases[phases.len - 1] + 12) return self.evaluate();

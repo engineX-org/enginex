@@ -70,18 +70,19 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
                 0 => {
-                    setSsao(.{ .on = false });
-                    setParam("materials/tonemap.material", "exposure", exposure);
-                    setParam("materials/tonemap.material", "saturation", 1);
-                    setParam("materials/tonemap.material", "vignette", 0);
+                    setSsao(.{ .gfx = gx, .on = false });
+                    setParam(gx, "materials/tonemap.material", "exposure", exposure);
+                    setParam(gx, "materials/tonemap.material", "saturation", 1);
+                    setParam(gx, "materials/tonemap.material", "vignette", 0);
                 },
-                8 => gfx.requestScreenshot(ref_png),
+                8 => gx.requestScreenshot(ref_png),
                 16 => return 0,
                 else => {},
             }
@@ -89,27 +90,27 @@ pub const Check = struct {
         }
         switch (k) {
             0 => {
-                setSsao(.{ .on = false });
+                setSsao(.{ .gfx = gx, .on = false });
                 self.vp = render3d.render.frame.vp_still;
-                setParam("materials/tonemap.material", "exposure", exposure);
-                setParam("materials/tonemap.material", "saturation", 1);
-                setParam("materials/tonemap.material", "vignette", 0);
+                setParam(gx, "materials/tonemap.material", "exposure", exposure);
+                setParam(gx, "materials/tonemap.material", "saturation", 1);
+                setParam(gx, "materials/tonemap.material", "vignette", 0);
                 setGlow(.{ .world = world, .on = false, .mode = .screen });
             },
-            t_off => gfx.requestScreenshot(env_off_png),
+            t_off => gx.requestScreenshot(env_off_png),
             t_off + 1 => {
                 setGlow(.{ .world = world, .on = true, .mode = .screen });
-                _ = gfx.setPassEnabled(.{ .name = "glow", .on = false });
+                _ = gx.setPassEnabled(.{ .name = "glow", .on = false });
             },
-            t_off + 9 => gfx.requestScreenshot(stage_off_png),
-            t_off + 10 => _ = gfx.setPassEnabled(.{ .name = "glow", .on = true }),
-            t_off + 18 => gfx.requestScreenshot(on_png),
+            t_off + 9 => gx.requestScreenshot(stage_off_png),
+            t_off + 10 => _ = gx.setPassEnabled(.{ .name = "glow", .on = true }),
+            t_off + 18 => gx.requestScreenshot(on_png),
             t_off + 19 => setGlow(.{ .world = world, .on = true, .mode = .replace }),
-            t_off + 27 => gfx.requestScreenshot(rep_png),
-            t_taa + 2 => if (orderProblem()) |why| self.fail("{s}", .{why}) else log.debug("checks3d: glow check: order: after addToGraph(.taa) the temporal pass comes before the glow stage, which reads what it wrote\n", .{}),
+            t_off + 27 => gx.requestScreenshot(rep_png),
+            t_taa + 2 => if (orderProblem(gx)) |why| self.fail("{s}", .{why}) else log.debug("checks3d: glow check: order: after addToGraph(.taa) the temporal pass comes before the glow stage, which reads what it wrote\n", .{}),
             t_taa => {
-                gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the glow stage: {s}", .{@errorName(err)});
-                gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
+                gx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the glow stage: {s}", .{@errorName(err)});
+                gx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
                 place(world, "dot", dot_at);
             },
             else => {},
@@ -117,19 +118,19 @@ pub const Check = struct {
         if (k >= t_move and k < t_move + move_n + 2) {
             const i = k - t_move;
             if (i < move_n) place(world, "dot", dot_at.add(Vec3.v(px_world * @as(f32, @floatFromInt(i)), 0, 0)));
-            if (i >= 2) gfx.requestScreenshot(Check.seriesPng(.move, i - 2));
+            if (i >= 2) gx.requestScreenshot(Check.seriesPng(.move, i - 2));
         }
         if (k >= t_cam0 and k < t_cam0 + cam_n + 2) {
             const i = k - t_cam0;
             if (i < cam_n) slide(world, cam_dx * @as(f32, @floatFromInt(i + 1)));
-            if (i >= 2) gfx.requestScreenshot(Check.seriesPng(.cam0, i - 2));
+            if (i >= 2) gx.requestScreenshot(Check.seriesPng(.cam0, i - 2));
         }
         if (k == t_cam0 + cam_n + 6) slide(world, 0);
-        if (k >= t_still and k < t_still + still_n) gfx.requestScreenshot(Check.seriesPng(.still, k - t_still));
+        if (k >= t_still and k < t_still + still_n) gx.requestScreenshot(Check.seriesPng(.still, k - t_still));
         if (k >= t_cam and k < t_cam + cam_n + 2) {
             const i = k - t_cam;
             if (i < cam_n) slide(world, cam_dx * @as(f32, @floatFromInt(i + 1)));
-            if (i >= 2) gfx.requestScreenshot(Check.seriesPng(.cam, i - 2));
+            if (i >= 2) gx.requestScreenshot(Check.seriesPng(.cam, i - 2));
         }
         if (k == t_end) return self.evaluate();
         return null;
@@ -390,8 +391,8 @@ fn blockSecond(a: gfx.Rgba, b: gfx.Rgba, c: gfx.Rgba) f32 {
 }
 
 /// Null when the graph has a temporal pass, then the glow stage that reads its target, then the tonemap that reads the glow.
-fn orderProblem() ?[]const u8 {
-    const h = gfx.graphHost() orelse return "no graph";
+fn orderProblem(gx: *gfx.Gfx) ?[]const u8 {
+    const h = gx.graphHost() orelse return "no graph";
     const passes = h.parsed.graph.passes;
     var taa_i: ?usize = null;
     var glow_i: ?usize = null;
@@ -410,17 +411,19 @@ fn orderProblem() ?[]const u8 {
 }
 
 fn setGlow(o: struct { world: *ecs.World, on: bool, mode: render3d.environment.GlowBlend }) void {
+    const gx = gfx.Gfx.of(o.world).?;
     const ent = common.byName(o.world, "environment") orelse return;
     if (o.world.get(render3d.Environment, ent)) |env| env.glow_blend_mode = o.mode;
-    if (gfx.stageEnabled(.glow) != o.on) gfx.setStage(.{ .s = .glow, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+    if (gx.stageEnabled(.glow) != o.on) gx.setStage(.{ .s = .glow, .on = o.on }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
 }
 
-fn setSsao(o: struct { on: bool }) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gfx.setPassEnabled(.{ .name = name, .on = o.on });
+fn setSsao(o: struct { gfx: *gfx.Gfx, on: bool }) void {
+    const gx = o.gfx;
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gx.setPassEnabled(.{ .name = name, .on = o.on });
 }
 
-fn setParam(material: []const u8, field: []const u8, v: f32) void {
-    const h = gfx.graphHost() orelse return;
+fn setParam(gx: *gfx.Gfx, material: []const u8, field: []const u8, v: f32) void {
+    const h = gx.graphHost() orelse return;
     _ = e.rendergraph.host.setMaterialParam(h, material, field, &.{v});
 }
 

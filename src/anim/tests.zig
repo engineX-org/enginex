@@ -269,7 +269,7 @@ const Fx = struct {
         const f = try o.gpa.create(Fx);
         errdefer o.gpa.destroy(f);
         f.reg = registry();
-        f.* = .{ .gpa = o.gpa, .reg = f.reg, .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null }), .prefabs = scene.Prefabs.init(alloc, &f.reg, embedded.source()) };
+        f.* = .{ .gpa = o.gpa, .reg = f.reg, .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null }), .prefabs = scene.Prefabs.init(alloc, &f.reg, embedded.source()) };
         anim.install(&f.world, .{ .registry = &f.reg, .source = embedded.source() });
         for (0..o.pad) |_| _ = f.world.spawn(.{Rig{}});
         if (o.text) |t| {
@@ -1577,7 +1577,7 @@ test "anim: a call made by the game between ticks counts from the next tick, aft
 
 test "anim: a call and a tween made by a system before the step in the same phase also count from that tick" {
     const reg = registry();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     w.insertResource(Maker{});
     w.addSystem(.update, Maker.call);
@@ -1591,7 +1591,7 @@ test "anim: a call and a tween made by a system before the step in the same phas
     }
     try std.testing.expectEqual(@as(u32, 30), fired);
 
-    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
     w2.insertResource(Maker{ .target = w2.spawn(.{Rig{}}) });
     w2.addSystem(.update, Maker.tween);
@@ -1701,7 +1701,7 @@ fn recordSeenEvents(w: *ecs.World) void {
 
 test "anim: a system in the set .react added before anim.install sees the events of the tick they happen in" {
     const reg = registry();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     w.insertResource(SeenEvents{});
     w.addSystemIn(.update, .react, "test.record", recordSeenEvents);

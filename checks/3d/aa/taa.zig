@@ -47,6 +47,7 @@ pub const Check = struct {
 
     /// Call once per rendered frame. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         // The orbit camera eases towards its place for a few seconds.
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
@@ -57,27 +58,27 @@ pub const Check = struct {
         if (k >= walk_at + 8 and k <= walk_at + 8 + walk) place(world, rest.lerp(away, @as(f32, @floatFromInt(k - walk_at - 8)) / walk));
         switch (k) {
             0 => {
-                setPass(.{ .name = "taa", .on = true });
-                setScale(.{ .scale = 1, .resample = false });
+                setPass(.{ .gfx = gx, .name = "taa", .on = true });
+                setScale(.{ .gfx = gx, .scale = 1, .resample = false });
                 place(world, rest);
             },
-            40 => gfx.requestScreenshot(ref_png),
+            40 => gx.requestScreenshot(ref_png),
             44 => place(world, away),
-            84 => gfx.requestScreenshot(away_png),
+            84 => gx.requestScreenshot(away_png),
             88 => place(world, rest),
-            88 + settle => gfx.requestScreenshot(back_png),
-            88 + settle + 6 => setPass(.{ .name = "taa", .on = false }),
-            88 + settle + 12 => gfx.requestScreenshot(off_png),
-            88 + settle + 14 => setScale(.{ .scale = 1.5, .resample = true }),
-            88 + settle + 22 => gfx.requestScreenshot(ss_png),
-            88 + settle + 24 => setScale(.{ .scale = 0.75, .resample = true }),
-            88 + settle + 32 => gfx.requestScreenshot(up_png),
+            88 + settle => gx.requestScreenshot(back_png),
+            88 + settle + 6 => setPass(.{ .gfx = gx, .name = "taa", .on = false }),
+            88 + settle + 12 => gx.requestScreenshot(off_png),
+            88 + settle + 14 => setScale(.{ .gfx = gx, .scale = 1.5, .resample = true }),
+            88 + settle + 22 => gx.requestScreenshot(ss_png),
+            88 + settle + 24 => setScale(.{ .gfx = gx, .scale = 0.75, .resample = true }),
+            88 + settle + 32 => gx.requestScreenshot(up_png),
             88 + settle + 40 => {
-                setScale(.{ .scale = 1, .resample = false });
-                setPass(.{ .name = "taa", .on = true });
-                setPass(.{ .name = "velocity_view", .on = true });
+                setScale(.{ .gfx = gx, .scale = 1, .resample = false });
+                setPass(.{ .gfx = gx, .name = "taa", .on = true });
+                setPass(.{ .gfx = gx, .name = "velocity_view", .on = true });
             },
-            walk_at + 8 + walk / 2 => gfx.requestScreenshot(vel_png),
+            walk_at + 8 + walk / 2 => gx.requestScreenshot(vel_png),
             walk_at + 8 + walk + 6 => return self.evaluate(),
             else => {},
         }
@@ -174,18 +175,20 @@ pub const Check = struct {
     }
 };
 
-pub fn setPass(o: struct { name: []const u8, on: bool }) void {
-    const h = gfx.graphHost() orelse return;
+pub fn setPass(o: struct { gfx: *gfx.Gfx, name: []const u8, on: bool }) void {
+    const gx = o.gfx;
+    const h = gx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, o.name)) _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }
 }
 
 /// The same calls the panel makes: the graph's render scale and the resample pass.
-fn setScale(o: struct { scale: f32, resample: bool }) void {
-    const h = gfx.graphHost() orelse return;
+fn setScale(o: struct { gfx: *gfx.Gfx, scale: f32, resample: bool }) void {
+    const gx = o.gfx;
+    const h = gx.graphHost() orelse return;
     _ = h.setRenderScale(o.scale);
-    setPass(.{ .name = "resample", .on = o.resample });
+    setPass(.{ .gfx = gx, .name = "resample", .on = o.resample });
 }
 
 pub fn place(world: *ecs.World, at: Vec3) void {

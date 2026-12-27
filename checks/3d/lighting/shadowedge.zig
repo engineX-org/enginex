@@ -58,6 +58,7 @@ pub const Check = struct {
     cams: [n_rigs]Cam = @splat(.{}),
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 20 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -70,12 +71,12 @@ pub const Check = struct {
         const rig: Rig = @fromBackingInt(@intCast(rig_i));
         switch (j) {
             0 => {
-                common.setPass(.{ .name = "taa", .on = false });
+                common.setPass(.{ .gfx = gx, .name = "taa", .on = false });
                 setRig(world, rig);
             },
-            6 => shot(rig, "off_a"),
-            8 => shot(rig, "off_b"),
-            9 => common.setPass(.{ .name = "taa", .on = true }),
+            6 => shot(rig, gx, "off_a"),
+            8 => shot(rig, gx, "off_b"),
+            9 => common.setPass(.{ .gfx = gx, .name = "taa", .on = true }),
             9 + settle => {
                 const fr = render3d.render.frame;
                 self.cams[rig_i] = .{ .view = fr.view_m, .vp = fr.vp_still };
@@ -83,7 +84,7 @@ pub const Check = struct {
                     self.cams[rig_i].far = sn.far;
                     self.cams[rig_i].texel = sn.texel;
                 }
-                shot(rig, "taa");
+                shot(rig, gx, "taa");
             },
             else => {},
         }
@@ -173,9 +174,9 @@ pub const Check = struct {
     }
 };
 
-fn shot(rig: Rig, comptime mode: []const u8) void {
+fn shot(rig: Rig, gx: *gfx.Gfx, comptime mode: []const u8) void {
     switch (rig) {
-        inline else => |r| gfx.requestScreenshot(dir ++ "shadowedge_" ++ @tagName(r) ++ "_" ++ mode ++ ".png"),
+        inline else => |r| gx.requestScreenshot(dir ++ "shadowedge_" ++ @tagName(r) ++ "_" ++ mode ++ ".png"),
     }
 }
 

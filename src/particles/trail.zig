@@ -41,11 +41,11 @@ pub fn pointsFor(amount: u32, want: u32) u32 {
 var pipe_record: sg.Pipeline = .{};
 var pipe_clear: sg.Pipeline = .{};
 
-fn pipelines() void {
+fn pipelines(gx: *gfx.Gfx) void {
     simm.prepare();
     if (pipe_record.id != 0) return;
-    pipe_record = sg.makePipeline(.{ .compute = true, .shader = gfx.programShader("particles_trail_record", shd.particlesTrailRecordShaderDesc) });
-    pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gfx.programShader("particles_trail_clear", shd.particlesTrailClearShaderDesc) });
+    pipe_record = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_trail_record", shd.particlesTrailRecordShaderDesc) });
+    pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_trail_clear", shd.particlesTrailClearShaderDesc) });
 }
 
 pub fn invalidatePipelines() void {
@@ -67,10 +67,10 @@ pub const History = struct {
     tex: sg.View,
     store: sg.View,
 
-    pub fn init(amount: u32, points: u32) History {
+    pub fn init(gx: *gfx.Gfx, amount: u32, points: u32) History {
         const texels = @as(u64, amount) * points;
         const height: u32 = @intCast((texels + width - 1) / width);
-        pipelines();
+        pipelines(gx);
         const img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = @intCast(width), .height = @intCast(height), .pixel_format = .RGBA32F });
         var h: History = .{
             .amount = amount,

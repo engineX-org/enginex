@@ -2579,7 +2579,7 @@ pub const Doc = struct {
         defer d.gpa.free(full);
         const full_z = try scene.dupeZ(d.gpa, full);
         defer d.gpa.free(full_z);
-        var scratch = ecs.World.init(.{ .gpa = d.gpa, .threads = 0, .draw = null }) catch return error.SceneError;
+        var scratch = ecs.World.init(.{ .gpa = d.gpa, .threads = 0, .link = null }) catch return error.SceneError;
         defer scratch.deinit();
         var diag: scene.Diag = .{};
         var loaded = scene.loadBytes(&scratch, rf.prefabs, "selection", full_z, .{ .diag = &diag }) catch {

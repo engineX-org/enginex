@@ -1,7 +1,7 @@
 //! Archetype ECS with a multi-threaded scheduler. See `README.md` in the engine directory for the
 //! overview; the pieces are documented in their files.
 //!
-//!     var world = try ecs.World.init(.{ .gpa = alloc, .threads = null, .draw = null });
+//!     var world = try ecs.World.init(.{ .gpa = alloc, .threads = null, .link = null });
 //!     defer world.deinit();
 //!     const e = world.spawn(.{ Position{ ... }, Velocity{ ... } });
 //!     world.addSystem(.update, move);
@@ -19,7 +19,7 @@ const world_mod = @import("world.zig");
 pub const World = world_mod.World;
 pub const defaultWorkers = world_mod.defaultWorkers;
 pub const RenderHook = world_mod.RenderHook;
-pub const RenderList = world_mod.RenderList;
+pub const RunLink = world_mod.RunLink;
 
 const query_mod = @import("query.zig");
 pub const Query = query_mod.Query;

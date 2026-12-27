@@ -307,11 +307,12 @@ pub const Check = struct {
     swim_vp: [2][series_n]Mat4 = undefined,
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (k == 0) {
-            grade();
+            grade(gx);
             setYaw(world, 0);
             sRef(world);
         }
@@ -323,7 +324,7 @@ pub const Check = struct {
             const i = (k - t_shots) / gap;
             const ph = (k - t_shots) % gap;
             if (ph == 0) shots[i].setup(world);
-            if (ph == 5) gfx.requestScreenshot(self.shotPng(i));
+            if (ph == 5) gx.requestScreenshot(self.shotPng(i));
         }
         inline for (0..n_series) |s| {
             if (k >= t_ser[s] and k < t_ser[s] + series_len) self.seriesFrame(world, s, k - t_ser[s]);
@@ -335,8 +336,8 @@ pub const Check = struct {
             }
         }
         if (k == t_taa) {
-            gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
-            gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
+            gx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
+            gx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
             sFine(world);
             setYaw(world, 0);
         }
@@ -513,9 +514,10 @@ pub const Check = struct {
     }
 
     fn seriesFrame(self: *Check, world: *ecs.World, s: usize, i: usize) void {
+        const gx = gfx.Gfx.of(world).?;
         if (i < series_n) setYaw(world, orbit_step * @as(f32, @floatFromInt(i + 1)));
         if (i >= 2 and i - 2 < series_n) {
-            gfx.requestScreenshot(self.seriesPng(s, i - 2));
+            gx.requestScreenshot(self.seriesPng(s, i - 2));
             if (s == swim_plain) self.swim_vp[0][i - 2] = render3d.render.frame.vp_still;
             if (s == swim_taa) self.swim_vp[1][i - 2] = render3d.render.frame.vp_still;
         }
@@ -640,8 +642,8 @@ const max_second4: f32 = 1.5;
 const max_swim: f32 = 0.1;
 const max_swim_taa: f32 = 0.5;
 
-fn grade() void {
-    const h = gfx.graphHost() orelse return;
+fn grade(gx: *gfx.Gfx) void {
+    const h = gx.graphHost() orelse return;
     _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", "exposure", &.{1});
     _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", "vignette", &.{0});
 }

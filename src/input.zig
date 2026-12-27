@@ -104,7 +104,7 @@ pub const State = struct {
     }
 
     /// Mouse movement in pixels during the last tick. Only reported while the pointer is locked
-    /// (`lockMouse(true)`): sokol_app gives raw deltas then.
+    /// (`ctx.run.lockMouse(true)`): sokol_app gives raw deltas then.
     pub fn mouseDelta(s: *const State) m.Vec2 {
         return .{ .x = s.mouse_dx_tick, .y = s.mouse_dy_tick };
     }
@@ -166,12 +166,6 @@ pub const State = struct {
         @memset(&s.key_repeat, false);
     }
 };
-
-/// Hides the pointer and reports raw movement (mouse look). Does nothing in headless and offscreen runs.
-pub fn lockMouse(on: bool) void {
-    const g = @import("gfx.zig");
-    if (!g.headless and !g.offscreen) sapp.lockMouse(on);
-}
 
 // ----------------------------------------------------------------------------- actions
 

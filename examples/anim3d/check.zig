@@ -3,7 +3,6 @@ const game_mod = @import("game.zig");
 const std = @import("std");
 
 const testing = std.testing;
-const gfx = e.gfx;
 const sapp = e.sokol.app;
 const Game = game_mod.Game;
 const StateHash = e.math.det.StateHash;
@@ -12,7 +11,6 @@ const Vec3 = e.math3d.Vec3;
 const dt: f32 = 1.0 / 60.0;
 
 fn setup() !void {
-    gfx.headless = true;
     if (!e.fileio.useDefaultAssetRoot()) return error.SkipZigTest;
 }
 

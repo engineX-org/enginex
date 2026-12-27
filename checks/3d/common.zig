@@ -42,25 +42,28 @@ pub fn byName(world: *ecs.World, name: []const u8) ?ecs.Entity {
     return null;
 }
 
-pub fn setPass(o: struct { name: []const u8, on: bool }) void {
-    const h = gfx.graphHost() orelse return;
+pub fn setPass(o: struct { gfx: *gfx.Gfx, name: []const u8, on: bool }) void {
+    const gx = o.gfx;
+    const h = gx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, o.name)) _ = h.setEnabled(.{ .pass = i, .on = o.on });
     }
 }
 
-pub fn setAntialiasing(o: struct { samples: ?u8, fxaa: ?bool }) void {
-    const h = gfx.graphHost() orelse return;
+pub fn setAntialiasing(o: struct { gfx: *gfx.Gfx, samples: ?u8, fxaa: ?bool }) void {
+    const gx = o.gfx;
+    const h = gx.graphHost() orelse return;
     if (o.samples) |n| for (h.parsed.graph.targets, 0..) |t, i| {
         if (std.mem.eql(u8, t.name, "hdr") or std.mem.eql(u8, t.name, "depth")) {
             if (!h.setSamples(i, n)) log.err("checks3d: {d} samples: {s}", .{ n, h.diag.message() });
         }
     };
-    if (o.fxaa) |on| setPass(.{ .name = "fxaa", .on = on });
+    if (o.fxaa) |on| setPass(.{ .gfx = gx, .name = "fxaa", .on = on });
 }
 
-pub fn setSmaa(o: struct { on: bool, preset: f32, threshold: f32 }) void {
-    const h = gfx.graphHost() orelse return;
+pub fn setSmaa(o: struct { gfx: *gfx.Gfx, on: bool, preset: f32, threshold: f32 }) void {
+    const gx = o.gfx;
+    const h = gx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
         if (!std.mem.eql(u8, p.name, "smaa")) continue;
         _ = h.setConstant(i, "preset", &.{o.preset});

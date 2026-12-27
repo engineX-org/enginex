@@ -77,6 +77,7 @@ pub const Check = struct {
 
 fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
     const self: *Check = @ptrCast(@alignCast(ctx.?));
+    const gx = s.ed.gx;
     switch (frame) {
         // Wait for the models to load and the first frames to settle.
         20 => s.focusWindow(self.focus),
@@ -93,8 +94,8 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         205 => s.screenshot(after_png),
         207 => if (self.shot_dir != null) {
             // The picture of the Quality section shows FSR2.
-            e.gfx.addToGraph(.fsr2) catch |err| @panic(@errorName(err));
-            e.gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| @panic(@errorName(err));
+            gx.addToGraph(.fsr2) catch |err| @panic(@errorName(err));
+            gx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| @panic(@errorName(err));
         },
         210 => {
             s.selectGraphPass("fxaa");

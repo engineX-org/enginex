@@ -93,9 +93,9 @@ fn ensureMap() void {
     for (0..levels) |k| g.map_att[k] = sg.makeView(.{ .color_attachment = .{ .image = g.map, .mip_level = @intCast(k) } });
 }
 
-fn filterPipe() sg.Pipeline {
+fn filterPipe(gx: *gfx.Gfx) sg.Pipeline {
     if (g.filter_pipe.id != 0) return g.filter_pipe;
-    var d: sg.PipelineDesc = .{ .shader = gfx.programShader("env_filter", shd_envfilter.envFilterShaderDesc), .cull_mode = .NONE };
+    var d: sg.PipelineDesc = .{ .shader = gx.programShader("env_filter", shd_envfilter.envFilterShaderDesc), .cull_mode = .NONE };
     d.color_count = 1;
     d.colors[0].pixel_format = .RGBA16F;
     d.depth.pixel_format = .NONE;
@@ -124,9 +124,9 @@ fn uploadSource(src: envm.Source) void {
 
 /// One draw per level of the prefiltered map. Vulkan tracks one access state per image, and a pass
 /// that does not load discards every level, so the later levels load to keep the earlier ones.
-fn prefilter() void {
+fn prefilter(gx: *gfx.Gfx) void {
     ensureMap();
-    const pipe = filterPipe();
+    const pipe = filterPipe(gx);
     for (0..levels) |k| {
         const w: i32 = @max(map_w >> @intCast(k), 1);
         const h: i32 = @max(map_h >> @intCast(k), 1);
@@ -137,7 +137,7 @@ fn prefilter() void {
         at.colors[0] = g.map_att[k];
         sg.beginPass(.{ .action = pa, .attachments = at });
         sg.applyPipeline(pipe);
-        sg.applyViewport(0, 0, w, h, gfx.originTopLeft());
+        sg.applyViewport(0, 0, w, h, sg.queryFeatures().origin_top_left);
         var bind = sg.Bindings{};
         bind.views[shd_envfilter.VIEW_src] = g.src_view;
         bind.samplers[shd_envfilter.SMP_smp] = g.smp_map;
@@ -161,7 +161,7 @@ fn remember(e: *const Environment) void {
 
 /// Makes the baked sky match `e` and sets `active` and `sh`. Call before the frame's passes begin.
 /// A null or disabled environment switches the lighting off but keeps what was baked.
-pub fn sync(e: ?*const Environment) void {
+pub fn sync(gx: *gfx.Gfx, e: ?*const Environment) void {
     active = false;
     const env = e orelse return;
     if (!env.enabled) return;
@@ -170,7 +170,7 @@ pub fn sync(e: ?*const Environment) void {
         const src = envm.bake(alloc, env) orelse envm.bake(alloc, &(Environment{}).toLinear()) orelse return;
         defer src.deinit(alloc);
         uploadSource(src);
-        prefilter();
+        prefilter(gx);
         sh = src.sh;
         g.have_sky = true;
         remember(env);
@@ -215,11 +215,11 @@ const SkyKey = struct { color: sg.PixelFormat, samples: u8 };
 const SkyPipe = struct { key: SkyKey, pipe: sg.Pipeline };
 var sky_pipes: std.ArrayList(SkyPipe) = .empty;
 
-pub fn skyPipeline(color: sg.PixelFormat, samples: u8) sg.Pipeline {
+pub fn skyPipeline(gx: *gfx.Gfx, color: sg.PixelFormat, samples: u8) sg.Pipeline {
     const key = SkyKey{ .color = color, .samples = samples };
     for (sky_pipes.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
     var d: sg.PipelineDesc = .{
-        .shader = gfx.programShader("sky", shd_sky.skyShaderDesc),
+        .shader = gx.programShader("sky", shd_sky.skyShaderDesc),
         .cull_mode = .NONE,
         .sample_count = samples,
     };
@@ -269,7 +269,7 @@ pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun, fog: ?SkyFog, vf: S
     var fs = std.mem.zeroes(shd_sky.SkyFs);
     fs.vf_a = vf.a;
     fs.vf_c = vf.c;
-    fs.vf_b = .{ vf.b[0], if (gfx.originTopLeft()) 1 else 0, v.width, v.height };
+    fs.vf_b = .{ vf.b[0], if (sg.queryFeatures().origin_top_left) 1 else 0, v.width, v.height };
     fs.sun_dir = .{ 0, 1, 0, 2 };
     fs.params = .{ e.energy, g.src_yaw, 0, 1 };
     if (fog) |fg| {

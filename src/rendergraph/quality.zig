@@ -1,6 +1,6 @@
 //! Antialiasing and upscaling as settings. A game or a settings menu picks "SMAA" or "FSR2 Balanced"
 //! in one call; the functions here flip the passes, targets and constants of the running graph so
-//! the caller never edits a pass list. `gfx.setAntialiasing` and `gfx.setUpscaler` call these on
+//! the caller never edits a pass list. `Gfx.setAntialiasing` and `Gfx.setUpscaler` call these on
 //! the running graph, and so does the Quality section of the Render Graph panel.
 //!
 //! A mode the graph lacks the passes for is refused with a reason (`antialiasingAvailability`),
@@ -356,10 +356,6 @@ pub fn has(h: *const Host, f: Feature) bool {
 
 // ------------------------------------------------------------------------------ availability
 
-/// Why the graphics backend cannot run the `sdfgi` stage, set by `gfx` when it starts, or null. While set, the stage is
-/// refused with this reason.
-pub var sdfgi_unsupported: ?[]const u8 = null;
-
 const only_3d = "this project has no 3D renderer (2D profile)";
 const volfog_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the volumetric_fog stage before";
 const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the sdfgi stage before";
@@ -382,7 +378,7 @@ pub fn antialiasingAvailability(h: *const Host, mode: Antialiasing) ?[]const u8 
             if (!profile.has3d) return only_3d;
             if (n != 2 and n != 4 and n != 8) return "MSAA takes 2, 4 or 8 samples";
             if (scene(h) == .no) return no_graph_scene;
-            if (n > plan_mod.max_samples) return switch (n) {
+            if (n > h.caps.max_samples) return switch (n) {
                 8 => "this graphics device does not multisample 8x",
                 else => "this graphics device does not multisample at this count",
             };
@@ -709,7 +705,7 @@ pub fn setSharpness(h: *Host, value: f32) bool {
 /// Null when `setStage(h, s, true)` works now, else why not.
 pub fn stageAvailability(h: *const Host, s: Stage) ?[]const u8 {
     if (!profile.has3d) return only_3d;
-    if (s == .sdfgi) if (sdfgi_unsupported) |why| return why;
+    if (s == .sdfgi) if (h.caps.sdfgi_unsupported) |why| return why;
     if (findStage(h, s) == null) return switch (s) {
         inline else => |t| "this graph has no " ++ @tagName(t) ++ " stage: add it to the graph first",
     };
@@ -957,7 +953,7 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 return null;
             }
             if (f == .sdfgi) {
-                if (sdfgi_unsupported) |why| return why;
+                if (h.caps.sdfgi_unsupported) |why| return why;
                 if (findOpaque(h) == null) return sdfgi_needs_opaque;
                 return null;
             }

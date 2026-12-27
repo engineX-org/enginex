@@ -30,14 +30,14 @@ const Scenes = @This();
 sheet_source: scene.EmbeddedSource,
 reg: scene.Registry,
 current: ?*Loaded,
-draw: *ecs.RenderList,
+link: *ecs.RunLink,
 
-pub fn init(o: struct { draw: *ecs.RenderList }) Scenes {
+pub fn init(o: struct { link: *ecs.RunLink }) Scenes {
     return .{
         .sheet_source = .{ .files = &sheet_files },
         .reg = scene.Registry.init(scene.builtin_components),
         .current = null,
-        .draw = o.draw,
+        .link = o.link,
     };
 }
 
@@ -46,7 +46,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
     sc.teardown();
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
-    l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .draw = sc.draw }) catch @panic("oom");
+    l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
     l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.sheet_source.source());
     e.anim.install(&l.world, .{ .registry = &sc.reg, .source = sc.sheet_source.source() });
     e.sprite2d.install(&l.world);
@@ -83,7 +83,7 @@ pub fn spriteOf(sc: *const Scenes, id: u32) ?e.sprite2d.Sprite2D {
     return sp.*;
 }
 
-pub fn record(sc: *const Scenes) void {
-    gfx.setView(m.v2(0, 0), 1);
-    if (sc.current) |l| e.mesh2d.draw(&l.world, gfx.layer("world"), gfx.tryLayer("normals", 0), gfx.tryLayer("speculars", 0), 1);
+pub fn record(sc: *const Scenes, gx: *gfx.Gfx) void {
+    gx.setView(m.v2(0, 0), 1);
+    if (sc.current) |l| e.mesh2d.draw(&l.world, gx.layer("world"), gx.tryLayer("normals", 0), gx.tryLayer("speculars", 0), 1);
 }

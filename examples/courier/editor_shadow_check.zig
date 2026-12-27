@@ -49,7 +49,7 @@ pub const Check = struct {
     fn take(s: *e.editor.Session, comptime path: [:0]const u8) Shot {
         e.fileio.makeParentDirs(path);
         s.screenshot(path);
-        return .{ .rows = e.lights2d.stats.rows, .segments = e.lights2d.stats.segments, .scene = s.sceneViewRect(), .game = s.gameViewRect() };
+        return .{ .rows = s.ed.gx.lights2d.stats.rows, .segments = s.ed.gx.lights2d.stats.segments, .scene = s.sceneViewRect(), .game = s.gameViewRect() };
     }
 
     fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {

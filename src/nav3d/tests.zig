@@ -184,8 +184,8 @@ const L = p3.Layers(Layer);
 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Collider = L.Collider3D;
 
-fn physicsWorld(draw: ?*ecs.RenderList) !ecs.World {
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = draw });
+fn physicsWorld(link: ?*ecs.RunLink) !ecs.World {
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = link });
     p3.install(&w, .{ .layers = L.Matrix.none() });
     return w;
 }
@@ -258,8 +258,8 @@ test "nav: the polygons of a baked room are outlines on its floor that cover wha
     try std.testing.expectApproxEqRel(reach * reach, area, 0.03);
 }
 
-fn levelWorld(order: [3]u8, wall_x: f32, draw: ?*ecs.RenderList) !ecs.World {
-    var w = try physicsWorld(draw);
+fn levelWorld(order: [3]u8, wall_x: f32, link: ?*ecs.RunLink) !ecs.World {
+    var w = try physicsWorld(link);
     nav3d.install(&w);
     nav3d.bakeFrom(&w, Layer);
     for (order) |which| switch (which) {
@@ -344,7 +344,7 @@ test "nav: the mesh and an agent's path are drawn as debug shapes, the next corn
     if (!debug.compiled) return error.SkipZigTest;
     var shapes: debug.Shapes = .{};
     defer shapes.deinit();
-    var list: ecs.RenderList = .{ .gpa = alloc, .debug = &shapes };
+    var list: ecs.RunLink = .{ .gpa = alloc, .debug = &shapes };
     defer list.deinit();
     var w = try levelWorld(.{ 0, 1, 2 }, 0, &list);
     defer w.deinit();
@@ -400,7 +400,7 @@ fn runAgents(threads: u32, ticks: u32, out: []Sample) !void {
     const baked = try nav3d.bake(alloc, &g, settings);
     defer alloc.free(baked.blob);
 
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .link = null });
     defer w.deinit();
     nav3d.install(&w);
     try nav3d.setBlob(&w, baked.blob);
@@ -445,7 +445,7 @@ test "nav: an agent follows a target entity that moves, and stops when asked" {
     try room(.{ .g = &g, .pillar = true });
     const baked = try nav3d.bake(alloc, &g, settings);
     defer alloc.free(baked.blob);
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     nav3d.install(&w);
     try nav3d.setBlob(&w, baked.blob);

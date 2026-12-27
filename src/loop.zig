@@ -35,11 +35,12 @@ pub const Game = struct {
         var lp: Loop = .{ .game = g, .cfg = o.cfg, .editor = o.editor, .run_start = stm.now() };
         const run = g.run;
         const c = o.cfg;
+        const gx = run.gfx;
         fileio.setAppName(c.app_name);
         if (c.headless) {
-            gfx.headless = true;
-            gfx.setHeadlessSize(1280, 720);
-            if (!gfx.initHeadless(c.render_graph)) return 1;
+            gx.headless = true;
+            gx.setHeadlessSize(1280, 720);
+            if (!gx.setupHeadless(c.render_graph)) return 1;
             g.audio.open(.{ .on = false });
             g.init(g.ctx);
             while (!run.quit_requested) {
@@ -55,8 +56,8 @@ pub const Game = struct {
                 zt.end();
                 const zr = prof.zone("render.record");
                 run.debug.frameDone();
-                gfx.beginFrame();
-                run.draw.run(0);
+                gx.beginFrame();
+                run.link.run(0);
                 g.render(g.ctx, 0, @floatCast(app.tick_seconds));
                 zr.end();
                 run.frame_count += 1;
@@ -104,7 +105,7 @@ pub const EditorHooks = struct {
     event: *const fn (ctx: *anyopaque, ev: *const sapp.Event) bool,
     /// Whether the game runs its ticks this frame. When it does not, the frame draws the state of the last tick.
     ticking: *const fn (ctx: *anyopaque) bool,
-    /// Once per frame after `gfx.beginFrame` and before the game records its frame: builds the interface.
+    /// Once per frame after `Gfx.beginFrame` and before the game records its frame: builds the interface.
     frame: *const fn (ctx: *anyopaque, dt: f64) void,
     /// Once per frame after the game recorded its frame and before it is drawn: the editor adds what only
     /// its views show (the context preview).
@@ -159,13 +160,14 @@ const Loop = struct {
         const buf = fileio.alloc.alloc(u8, 512 * 1024) catch return;
         defer fileio.alloc.free(buf);
         var w = std.Io.Writer.fixed(buf);
-        const fb = gfx.fbSize();
+        const gx = lp.game.run.gfx;
+        const fb = gx.fbSize();
         lp.game.run.profiler.writeReport(&w, .{ .build = switch (builtin.mode) {
             .Debug => "Debug",
             .ReleaseSafe => "ReleaseSafe",
             .ReleaseFast => "ReleaseFast",
             .ReleaseSmall => "ReleaseSmall",
-        }, .backend = gfx.backendName(), .resolution = fb, .truncated = o.truncated }) catch {
+        }, .backend = gx.backendName(), .resolution = fb, .truncated = o.truncated }) catch {
             log.err("bench: report does not fit the buffer\n", .{});
             return;
         };
@@ -202,14 +204,15 @@ const Loop = struct {
         const lp: *Loop = @ptrCast(@alignCast(user_data));
         const game = lp.game;
         const cfg = lp.cfg;
+        const gx = game.run.gfx;
         lp.undoX11Scale();
         if (builtin.os.tag == .macos and !cfg.offscreen and cfg.unthrottled and !cfg.vsync) gpu_frame_driver_start(sapp.macosGetWindow());
-        gfx.hot_reload = gfx.hot_reload and !cfg.lockstep;
+        gx.hot_reload = gx.hot_reload and !cfg.lockstep;
         game.input.live = !cfg.lockstep;
         startup.begin("window to init_cb").endAt(lp.run_start);
         const m_gfx = startup.begin("gfx.init");
-        gfx.init(cfg.render_graph);
-        if (cfg.shot_size) |sz| gfx.setFixedSize(sz);
+        gx.setup(cfg.render_graph);
+        if (cfg.shot_size) |sz| gx.setFixedSize(sz);
         m_gfx.end();
         game.audio.open(.{ .on = cfg.audio and !cfg.offscreen });
         game.input.pads.enabled = !cfg.offscreen;
@@ -226,8 +229,9 @@ const Loop = struct {
         const game = &lp.game;
         const cfg = &lp.cfg;
         const run = game.run;
+        const gx = run.gfx;
         const frame0_start = stm.now();
-        gfx.gpuTimerBegin();
+        gx.gpuTimerBegin();
         run.profiler.frameBegin();
         const zf = prof.zone("frame");
         const now = stm.now();
@@ -235,8 +239,8 @@ const Loop = struct {
         lp.last = now;
         if (dt > 0.25) dt = 0.25;
         if (run.frame_count == 0 and cfg.loading_frame and !cfg.lockstep and cfg.bench == null) {
-            gfx.beginFrame();
-            gfx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug });
+            gx.beginFrame();
+            gx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug });
             run.frame_count += 1;
             lp.last = stm.now();
             if (cfg.report_startup) log.info("startup: loading frame presented {d:.1} ms after run()\n", .{stm.ms(stm.since(lp.run_start))});
@@ -271,16 +275,16 @@ const Loop = struct {
             if (run.quit_requested) break;
         }
         const zr = prof.zone("render.record");
-        gfx.frame_dt = @floatCast(dt);
-        gfx.beginFrame();
+        gx.frame_dt = @floatCast(dt);
+        gx.beginFrame();
         if (lp.editor) |h| h.frame(h.ctx, dt);
         const alpha: f32 = if (cfg.lockstep or !ticking) 1.0 else @floatCast(lp.acc / app.tick_seconds);
-        run.draw.run(alpha);
+        run.link.run(alpha);
         game.render(game.ctx, alpha, @floatCast(dt));
         if (lp.editor) |h| h.afterRender(h.ctx);
         zr.end();
         const zs = prof.zone("render.submit");
-        gfx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug });
+        gx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug });
         zs.end();
         const first_frame = if (cfg.loading_frame and !cfg.lockstep and cfg.bench == null) @as(u64, 1) else 0;
         if (run.frame_count == first_frame and cfg.report_startup) {
@@ -319,7 +323,7 @@ const Loop = struct {
         if (lp.editor) |h| h.shutdown(h.ctx);
         game.shutdown(game.ctx);
         game.audio.close();
-        gfx.shutdownTimer();
+        game.run.gfx.shutdownTimer();
         sokol.gfx.shutdown();
         // sokol_app does not return from `sapp.run` on macOS, so a failing exit code has to leave here.
         if (game.run.exit_code != 0) std.process.exit(game.run.exit_code);
@@ -342,10 +346,11 @@ const Loop = struct {
         cfg.lockstep = true;
         const size = cfg.shot_size orelse math.Size{ .w = cfg.width, .h = cfg.height };
         cfg.shot_size = size;
-        gfx.offscreen = true;
-        gfx.offscreen_scale = @as(f32, @floatFromInt(size.w)) / @as(f32, @floatFromInt(cfg.width));
+        const gx = lp.game.run.gfx;
+        gx.offscreen = true;
+        gx.offscreen_scale = @as(f32, @floatFromInt(size.w)) / @as(f32, @floatFromInt(cfg.width));
         const pool = if (builtin.os.tag == .macos) objc_autoreleasePoolPush() else null;
-        if (!gfx.createOffscreenDevice(size.w, size.h)) return 1;
+        if (!gx.createOffscreenDevice(size.w, size.h)) return 1;
         initCb(lp);
         if (builtin.os.tag == .macos) objc_autoreleasePoolPop(pool);
         while (!lp.game.run.quit_requested) {

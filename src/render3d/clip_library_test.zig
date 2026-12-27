@@ -16,15 +16,11 @@ const dt: f32 = 1.0 / 60.0;
 const Rows = anim.Rows;
 
 const Env = struct {
-    was_headless: bool,
-    was_reload: bool,
     root: [256]u8 = undefined,
     root_len: usize = 0,
 
     fn begin() Env {
-        var e: Env = .{ .was_headless = gfx.headless, .was_reload = gfx.hot_reload };
-        gfx.headless = true;
-        gfx.hot_reload = false;
+        var e: Env = .{};
         const r = fileio.assetRoot();
         @memcpy(e.root[0..r.len], r);
         e.root_len = r.len;
@@ -36,13 +32,11 @@ const Env = struct {
     fn end(e: *Env) void {
         assets.unloadAll();
         fileio.setAssetRoot(e.root[0..e.root_len]);
-        gfx.headless = e.was_headless;
-        gfx.hot_reload = e.was_reload;
     }
 };
 
-fn newWorld(w: *ecs.World) !void {
-    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
+fn newWorld(w: *ecs.World, link: ?*ecs.RunLink) !void {
+    w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = link });
     tr.install3D(w);
     camera3d.install(w);
     render.install(w);
@@ -85,7 +79,7 @@ test "render3d: a clip of a library file gives the palettes of the same clip in 
     defer env.end();
     for ([_][]const u8{ "Walk-loop", "Wave" }) |clip| {
         var w: ecs.World = undefined;
-        try newWorld(&w);
+        try newWorld(&w, null);
         defer w.deinit();
         const shared = spawn(&w, "lib_mesh.glb", &lib, clip);
         const own = spawn(&w, "lib_inline.glb", &.{}, clip);
@@ -112,7 +106,7 @@ test "render3d: a channel of a joint the skeleton lacks is dropped with one warn
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w);
+    try newWorld(&w, null);
     defer w.deinit();
     const prop = spawn(&w, "lib_mesh_b.glb", &.{"lib_clips_prop.glb"}, "Walk-loop");
     const plain = spawn(&w, "lib_mesh_b.glb", &lib, "Walk-loop");
@@ -149,7 +143,7 @@ test "render3d: a library for another rig is refused, says why, and the model ke
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w);
+    try newWorld(&w, null);
     defer w.deinit();
     const other = spawn(&w, "lib_mesh.glb", &.{"lib_other_rig.glb"}, "Walk-loop");
     for (0..3) |_| w.update(dt);
@@ -169,7 +163,7 @@ test "render3d: two meshes with the same rig in different files share one baked 
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w);
+    try newWorld(&w, null);
     defer w.deinit();
     const a = spawn(&w, "lib_mesh.glb", &lib, "Walk-loop");
     const b = spawn(&w, "lib_mesh_b.glb", &lib, "Walk-loop");
@@ -198,7 +192,7 @@ test "render3d: the model's own clips win a name, then the libraries in list ord
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w);
+    try newWorld(&w, null);
     defer w.deinit();
     const own = spawn(&w, "lib_mesh.glb", &lib, "Sway");
     const again = spawn(&w, "lib_mesh.glb", &lib, "Sway");
@@ -225,7 +219,7 @@ test "render3d: a weights channel of a library clip moves the targets of a mesh 
     var env = Env.begin();
     defer env.end();
     var w: ecs.World = undefined;
-    try newWorld(&w);
+    try newWorld(&w, null);
     defer w.deinit();
     const own = spawn(&w, "morph_skinned.glb", &.{}, "Curl");
     const unnamed = spawn(&w, "lib_morph_mesh.glb", &.{"morph_skinned.glb"}, "Curl");
@@ -280,10 +274,14 @@ test "render3d: a library file that changes is baked again for the entities that
     const saved = fileio.asset_io;
     fileio.asset_io = .{ .ctx = &files, .read = Files.read, .size = Files.size };
     defer fileio.asset_io = saved;
-    gfx.hot_reload = true;
+    const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    defer link.deinit();
+    gx.hot_reload = true;
 
     var w: ecs.World = undefined;
-    try newWorld(&w);
+    try newWorld(&w, &link);
     defer w.deinit();
     const e = spawn(&w, "mesh.glb", &.{"lib.glb"}, "Sway");
     const wide = spawn(&w, "lib_mesh_b.glb", &lib, "Sway");
@@ -322,10 +320,14 @@ test "render3d: an untouched library file is not read again, whatever the number
     const saved = fileio.asset_io;
     fileio.asset_io = .{ .ctx = &files, .read = Files.read, .size = Files.size };
     defer fileio.asset_io = saved;
-    gfx.hot_reload = true;
+    const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    defer link.deinit();
+    gx.hot_reload = true;
 
     var w: ecs.World = undefined;
-    try newWorld(&w);
+    try newWorld(&w, &link);
     defer w.deinit();
     const e = spawn(&w, "mesh.glb", &.{"lib.glb"}, "Sway");
     for (0..5) |_| w.update(dt);

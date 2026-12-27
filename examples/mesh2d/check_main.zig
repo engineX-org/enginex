@@ -79,34 +79,35 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        const gx = ctx.gfx;
         defer g.frame += 1;
         switch (g.mode) {
             .bench => {
-                if (g.frame == 0) g.scenes.setup(.bench);
-                g.scenes.record(alpha);
+                if (g.frame == 0) g.scenes.setup(gx, .bench);
+                g.scenes.record(gx, alpha);
             },
             .aa_add_check => {
-                if (g.frame == 0) g.scenes.setup(.aa_add);
-                if (g.aa_add.drive(g.frame)) |code| {
+                if (g.frame == 0) g.scenes.setup(gx, .aa_add);
+                if (g.aa_add.drive(gx, g.frame)) |code| {
                     ctx.quit(code);
                     return;
                 }
-                g.scenes.record(alpha);
+                g.scenes.record(gx, alpha);
             },
             .smaa_check => {
-                if (g.frame == 0) g.scenes.setup(.smaa);
-                if (smaa_check.drive(g.frame)) |code| {
+                if (g.frame == 0) g.scenes.setup(gx, .smaa);
+                if (smaa_check.drive(gx, g.frame)) |code| {
                     ctx.quit(code);
                     return;
                 }
-                g.scenes.record(alpha);
+                g.scenes.record(gx, alpha);
             },
             .check => {
-                if (g.check.drive(g.frame)) |code| {
+                if (g.check.drive(gx, g.frame)) |code| {
                     ctx.quit(code);
                     return;
                 }
-                g.scenes.record(alpha);
+                g.scenes.record(gx, alpha);
             },
         }
     }

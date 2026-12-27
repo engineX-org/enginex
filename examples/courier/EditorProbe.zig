@@ -217,6 +217,7 @@ fn checkRows(p: *Probe, d: *editor.Doc) void {
 }
 
 fn checkSubScenes(p: *Probe, g: *Game, d: *editor.Doc, chapter: []const u8) void {
+    const gx = g.session.ctx.gfx;
     for ([_][]const u8{ "scenes/mine.scene", "scenes/outpost.scene", "scenes/backdrop.scene" }) |path| {
         _ = d.openTab(path) catch {
             p.fail("open a sub-scene in a tab");
@@ -234,7 +235,7 @@ fn checkSubScenes(p: *Probe, g: *Game, d: *editor.Doc, chapter: []const u8) void
         d.play() catch p.fail("play a sub-scene");
         for (0..120) |_| g.physicsTick(1.0 / 60.0);
         for (0..3) |_| {
-            e.gfx.beginFrame();
+            gx.beginFrame();
             g.render(0.5);
         }
         d.stop();
@@ -263,24 +264,25 @@ fn digest(cv: *e.gfx.Canvas) struct { cmds: usize, hash: u64, context: usize } {
 }
 
 fn checkContext(p: *Probe, g: *Game, d: *editor.Doc) void {
+    const gx = g.session.ctx.gfx;
     _ = d.openTab("scenes/mine.scene") catch return p.fail("open mine.scene");
     const cx = d.context orelse return p.fail("a sub-scene tab has a context");
     const host = editor.Host.from(Game, g);
-    const cv = e.gfx.layer("world");
+    const cv = gx.layer("world");
 
-    e.gfx.beginFrame();
+    gx.beginFrame();
     g.render(0.5);
     const off = digest(cv);
-    const lights_off = e.gfx.lights.items.len;
+    const lights_off = gx.lights.items.len;
     p.check(off.context == 0 and off.cmds > 0, "a frame without the editor's context has none of its commands");
 
-    e.gfx.beginFrame();
+    gx.beginFrame();
     g.render(0.5);
     cx.draw(host, cv);
     const on = digest(cv);
     p.check(on.cmds == off.cmds and on.hash == off.hash, "the game's own commands are the same with the context on");
     var own_lights: usize = 0;
-    for (e.gfx.lights.items) |l| own_lights += @intFromBool(!l.context);
+    for (gx.lights.items) |l| own_lights += @intFromBool(!l.context);
     p.check(own_lights == lights_off, "the game's own lights are the same with the context on");
     p.check(on.context > 0, "the context records commands");
     p.check(g.session.scratch.context_drawn.terrain > 0, "the context draws terrain");
@@ -288,7 +290,7 @@ fn checkContext(p: *Probe, g: *Game, d: *editor.Doc) void {
     p.check(g.session.scratch.context_drawn.enemies > 0, "the context draws enemies");
     p.check(g.session.scratch.context_drawn.lights > 0, "the context has lights");
     var context_segments: usize = 0;
-    for (e.gfx.occluder_segments.items) |s| context_segments += @intFromBool(s.context);
+    for (gx.occluder_segments.items) |s| context_segments += @intFromBool(s.context);
     p.check(context_segments > 0, "the context has shadow casters");
     d.switchTab(0) catch p.fail("back to the chapter");
 }

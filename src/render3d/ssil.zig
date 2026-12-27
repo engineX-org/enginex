@@ -136,22 +136,22 @@ var smp_linear: sg.Sampler = .{};
 var smp_fetch: sg.Sampler = .{};
 
 /// Makes the pipelines and samplers; call when the graph is activated.
-pub fn prepare() void {
+pub fn prepare(gx: *gfx.Gfx) void {
     if (smp_linear.id == 0) {
         smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
         smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     }
     if (pipe_geo.id != 0) return;
-    pipe_geo = fullscreen("ssil_geo", shd.ssilGeoShaderDesc);
-    pipe_trace = fullscreen("ssil_trace", shd.ssilTraceShaderDesc);
-    pipe_temporal = fullscreen("ssil_temporal", shd.ssilTemporalShaderDesc);
-    pipe_blur = fullscreen("ssil_blur", shd.ssilBlurShaderDesc);
-    pipe_up = fullscreen("ssil_up", shd.ssilUpShaderDesc);
-    pipe_copy = fullscreen("ssil_copy", shd.ssilCopyShaderDesc);
+    pipe_geo = fullscreen(gx, "ssil_geo", shd.ssilGeoShaderDesc);
+    pipe_trace = fullscreen(gx, "ssil_trace", shd.ssilTraceShaderDesc);
+    pipe_temporal = fullscreen(gx, "ssil_temporal", shd.ssilTemporalShaderDesc);
+    pipe_blur = fullscreen(gx, "ssil_blur", shd.ssilBlurShaderDesc);
+    pipe_up = fullscreen(gx, "ssil_up", shd.ssilUpShaderDesc);
+    pipe_copy = fullscreen(gx, "ssil_copy", shd.ssilCopyShaderDesc);
 }
 
-fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
-    var d: sg.PipelineDesc = .{ .shader = gfx.programShader(name, f), .color_count = 1 };
+fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
+    var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = .RGBA16F;
     d.depth.pixel_format = .NONE;
     return sg.makePipeline(d);
@@ -239,7 +239,7 @@ pub const Run = struct {
         const fww: f32 = @floatFromInt(ww);
         const fwh: f32 = @floatFromInt(wh);
         const ratio: f32 = if (r.half) 2 else 1;
-        const bottom_left: f32 = if (gfx.originTopLeft()) 0 else 1;
+        const bottom_left: f32 = if (sg.queryFeatures().origin_top_left) 0 else 1;
         const proj: [4]f32 = r.proj;
         const cam: [4]f32 = .{ r.near, r.far, bottom_left, @floatFromInt(s.frame_no % 4096) };
         const size: [4]f32 = .{ fw, fh, 1.0 / fw, 1.0 / fh };
@@ -369,7 +369,7 @@ pub const Run = struct {
 };
 
 fn flip() shd.VsParams {
-    return .{ .flip = if (gfx.originTopLeft()) 0 else 1 };
+    return .{ .flip = if (sg.queryFeatures().origin_top_left) 0 else 1 };
 }
 
 fn drawPass(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings) void {

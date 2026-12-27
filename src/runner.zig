@@ -113,6 +113,9 @@ pub const Options = struct {
     scene: ?[]const u8 = null,
     /// The render graph file, found in `files` and, in a build with a project folder, on disk.
     graph: []const u8 = "render.zon",
+    /// The game's own shader effects, which the render graph can name. The slices of each must be comptime
+    /// constants. See README, "Render graph", for the steps that produce `shader` and the slots.
+    effects: []const gfx.EffectDesc = &.{},
     /// The project files compiled in: `@import("game_files").files`, made by `addGame`.
     files: []const scene.EmbeddedFile = &.{},
     /// false: the game has no assets folder, so a run without `--assets` does not look for one.
@@ -146,6 +149,7 @@ pub const Ctx = struct {
     loaded: *scene.LoadResult,
     input: *input.State,
     audio: *audio.Mixer,
+    gfx: *gfx.Gfx,
     run: *app.Run,
     mode: Mode,
     lockstep: bool,
@@ -179,7 +183,7 @@ pub const Ctx = struct {
         const dir = ctx.flags.shots orelse return;
         var buf: [1024]u8 = undefined;
         const path = std.mem.print(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
-        gfx.requestScreenshot(path);
+        ctx.gfx.requestScreenshot(path);
     }
 };
 
@@ -365,6 +369,8 @@ fn Runner(G: type) type {
             errdefer mixer.destroy();
             const stats = try profiler.Stats.create(.{ .gpa = o.gpa });
             errdefer stats.destroy();
+            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .effects = o.config.effects, .headless = o.flags.headless });
+            errdefer gx.destroy();
             const r = try o.gpa.create(R);
             r.* = .{
                 .gpa = o.gpa,
@@ -382,7 +388,7 @@ fn Runner(G: type) type {
                 .loaded = undefined,
                 .input = .{},
                 .audio = mixer,
-                .run = .{ .draw = .{ .gpa = o.gpa }, .profiler = stats },
+                .run = .{ .link = .{ .gpa = o.gpa }, .gfx = gx, .profiler = stats },
                 .diag = .{},
                 .built = false,
                 .echo_reports = true,
@@ -396,7 +402,8 @@ fn Runner(G: type) type {
                 .materials = &.{},
                 .editor = null,
             };
-            r.run.draw.debug = &r.run.debug;
+            r.run.link.debug = &r.run.debug;
+            r.run.link.gfx = gx;
             r.layered = .{ .first = r.disk.source(), .second = r.embedded.source() };
             r.edited = .{ .first = scene.Source.none, .second = r.layered.source() };
             r.ctx = .{
@@ -409,6 +416,7 @@ fn Runner(G: type) type {
                 .loaded = &r.loaded,
                 .input = &r.input,
                 .audio = mixer,
+                .gfx = gx,
                 .run = &r.run,
                 .mode = o.mode,
                 .lockstep = o.flags.lockstep,
@@ -431,8 +439,9 @@ fn Runner(G: type) type {
 
         fn destroy(r: *R) void {
             r.audio.destroy();
-            r.run.draw.deinit();
+            r.run.link.deinit();
             r.run.debug.deinit();
+            r.run.gfx.destroy();
             r.run.profiler.destroy();
             r.gpa.destroy(r);
         }
@@ -465,7 +474,7 @@ fn Runner(G: type) type {
 
         fn buildScene(r: *R, text: ?[:0]const u8) !void {
             r.teardownScene();
-            r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = r.ctx.flags.workers orelse r.opts.workers, .draw = &r.run.draw });
+            r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = r.ctx.flags.workers orelse r.opts.workers, .link = &r.run.link });
             errdefer r.world.deinit();
             r.installReports();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
@@ -489,7 +498,7 @@ fn Runner(G: type) type {
 
         fn buildBare(r: *R, file: ?struct { path: []const u8, bytes: [:0]const u8 }) !void {
             r.teardownScene();
-            r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = 0, .draw = &r.run.draw });
+            r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = 0, .link = &r.run.link });
             errdefer r.world.deinit();
             r.installReports();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
@@ -568,7 +577,7 @@ fn Runner(G: type) type {
 
         fn formatFile(r: *R, path: []const u8, check: bool) u8 {
             const who = r.opts.name;
-            gfx.headless = true;
+            r.run.gfx.headless = true;
             const zpath = scene.dupeZ(r.gpa, path) catch return 1;
             defer r.gpa.free(zpath);
             const raw = fileio.readFile(zpath) orelse {
@@ -657,7 +666,7 @@ fn Runner(G: type) type {
         }
 
         fn shots(r: *R) void {
-            if (r.ctx.flags.shots == null or r.shot_n == 0 or gfx.headless) return;
+            if (r.ctx.flags.shots == null or r.shot_n == 0 or r.run.gfx.headless) return;
             for (r.shot_list[0..r.shot_n]) |f| if (f == r.frames) {
                 var name: [32]u8 = undefined;
                 r.ctx.shot(std.mem.print(&name, "frame_{d:0>5}", .{f}) catch return);
@@ -774,7 +783,6 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
         std.process.exit(2);
     }
     if (flags.shots) |dir| fileio.makeDir(gpa.printSentinel("{s}", .{dir}, 0) catch @panic("oom"));
-    gfx.headless = flags.headless;
     const cfg = r.config(flags);
     const game = r.appGame();
     if (flags.editor) {
@@ -783,7 +791,7 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
             if (@hasDecl(G, "configureEditor")) {
                 if (@hasDecl(G, "Flags")) G.configureEditor(&eo, game_flags) else G.configureEditor(&eo);
             }
-            const ed = Editor.create(.{ .gpa = gpa, .config = eo }) catch @panic("oom");
+            const ed = Editor.create(.{ .gpa = gpa, .config = eo, .gfx = r.run.gfx }) catch @panic("oom");
             r.editor = ed;
             const code = ed.run(game, cfg);
             ed.destroy();
@@ -806,7 +814,6 @@ pub fn Harness(G: type) type {
         r: *R,
         ctx: *Ctx,
         game: *G,
-        was_headless: bool,
 
         /// The world runs its systems on the calling thread.
         pub fn init(gpa: std.mem.Allocator, opts: Options) !Self {
@@ -825,16 +832,12 @@ pub fn Harness(G: type) type {
             const r = try R.create(.{ .gpa = gpa, .config = o, .mode = .headless, .flags = .{ .headless = true }, .game_flags = game_flags, .args = &.{} });
             errdefer r.destroy();
             r.echo_reports = false;
-            const was = gfx.headless;
-            gfx.headless = true;
-            errdefer gfx.headless = was;
             try r.start();
-            return .{ .r = r, .ctx = &r.ctx, .game = r.game, .was_headless = was };
+            return .{ .r = r, .ctx = &r.ctx, .game = r.game };
         }
 
         pub fn deinit(h: *Self) void {
             h.r.stop();
-            gfx.headless = h.was_headless;
             h.r.destroy();
         }
 

@@ -79,10 +79,10 @@ pub const Look = struct {
         fs.shape = .{ if (textured) 1 else 0, look.edge_softness, 0, 0 };
         fs.soft = .{ look.softness, o.view.near, o.view.far, if (o.depth_view != null) 1 else 0 };
         fs.depth_px = .{ o.depth_ratio[0], o.depth_ratio[1], 0, 0 };
-        o.bind.views[shd.VIEW_tex] = if (textured) gfx.texture(look.texture).view else gfx.white_tex.view;
+        o.bind.views[shd.VIEW_tex] = if (textured) gfx.texture(look.texture).view else o.view.gfx.white_tex.view;
         o.bind.samplers[shd.SMP_tex_smp] = smp_tex;
         if (!o.velocity) {
-            o.bind.views[shd.VIEW_scene_depth] = o.depth_view orelse gfx.white_tex.view;
+            o.bind.views[shd.VIEW_scene_depth] = o.depth_view orelse o.view.gfx.white_tex.view;
             o.bind.samplers[shd.SMP_depth_smp] = smp_depth;
         }
         return fs;
@@ -119,6 +119,7 @@ pub const Trail3D = struct {
 };
 
 pub const View = struct {
+    gfx: *gfx.Gfx,
     view_proj: Mat4,
     right: Vec3,
     up: Vec3,
@@ -136,7 +137,7 @@ pub const View = struct {
         if (draws.items.len == 0 or vbuf.id == 0) return;
         for (draws.items) |d| {
             const look = d.hist.comp.look;
-            sg.applyPipeline(pipeline(.{ .color = o.fmt, .samples = o.samples, .additive = look.blend == .additive, .velocity = o.velocity, .kind = .ribbon }));
+            sg.applyPipeline(pipeline(view.gfx, .{ .color = o.fmt, .samples = o.samples, .additive = look.blend == .additive, .velocity = o.velocity, .kind = .ribbon }));
             var vs = std.mem.zeroes(shd.TlVs);
             applyLook(&vs, look, view);
             var bind = sg.Bindings{};
@@ -312,10 +313,10 @@ pub fn system(w: *ecs.World) void {
 
 /// For `render.beginFrame`: a frame draws the trails at `alpha` of the way from the last but one tick to the last. A
 /// world that is not ticking (the editor outside play mode) records in real time.
-pub fn beginFrame(w: *ecs.World, alpha: f32) void {
+pub fn beginFrame(gx: *gfx.Gfx, w: *ecs.World, alpha: f32) void {
     frame_alpha = std.math.clamp(alpha, 0, 1);
     flushed = false;
-    if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gfx.frame_dt, 0, 0.1));
+    if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gx.frame_dt, 0, 0.1));
     ticks_at_frame = ticks;
     // The graph is prepared before the first frame: a few frames with a trail and no stage mean there is none.
     if (hists.count() > 0 and !stage_present) {
@@ -507,12 +508,12 @@ var smp_depth: sg.Sampler = .{};
 /// True while the graph has a particles stage: set by the stage's `prepare`.
 pub var stage_present = false;
 
-fn pipeline(key: PipeKey) sg.Pipeline {
+fn pipeline(gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
     for (pipes.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
     const rib = key.kind == .ribbon;
     const shader = switch (key.kind) {
-        .ribbon => if (key.velocity) gfx.programShader("trail_ribbon_velocity", shd.trailRibbonVelocityShaderDesc) else gfx.programShader("trail_ribbon", shd.trailRibbonShaderDesc),
-        .particles => if (key.velocity) gfx.programShader("trail_particles_velocity", shd.trailParticlesVelocityShaderDesc) else gfx.programShader("trail_particles", shd.trailParticlesShaderDesc),
+        .ribbon => if (key.velocity) gx.programShader("trail_ribbon_velocity", shd.trailRibbonVelocityShaderDesc) else gx.programShader("trail_ribbon", shd.trailRibbonShaderDesc),
+        .particles => if (key.velocity) gx.programShader("trail_particles_velocity", shd.trailParticlesVelocityShaderDesc) else gx.programShader("trail_particles", shd.trailParticlesShaderDesc),
     };
     var d: sg.PipelineDesc = .{
         .shader = shader,
@@ -542,11 +543,11 @@ fn pipeline(key: PipeKey) sg.Pipeline {
 }
 
 /// Makes what the draw needs when the graph is activated on this device.
-pub fn prepare(fmt: sg.PixelFormat, samples: u8) void {
+pub fn prepare(gx: *gfx.Gfx, fmt: sg.PixelFormat, samples: u8) void {
     stage_present = true;
     if (smp_tex.id == 0) smp_tex = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     if (smp_depth.id == 0) smp_depth = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    for ([_]bool{ false, true }) |add| _ = pipeline(.{ .color = fmt, .samples = samples, .additive = add, .velocity = false, .kind = .ribbon });
+    for ([_]bool{ false, true }) |add| _ = pipeline(gx, .{ .color = fmt, .samples = samples, .additive = add, .velocity = false, .kind = .ribbon });
 }
 
 /// For `render.beginPrepare`: the graph is about to be activated again.
@@ -624,7 +625,7 @@ pub const ParticleStrips = struct {
     pub fn drawParticles(p: ParticleStrips, o: struct { view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool }) void {
         const s = p.sim;
         const k = p.hist.points;
-        sg.applyPipeline(pipeline(.{ .color = o.fmt, .samples = o.samples, .additive = p.look.blend == .additive, .velocity = o.velocity, .kind = .particles }));
+        sg.applyPipeline(pipeline(o.view.gfx, .{ .color = o.fmt, .samples = o.samples, .additive = p.look.blend == .additive, .velocity = o.velocity, .kind = .particles }));
         var vs = std.mem.zeroes(shd.TlVs);
         applyLook(&vs, p.look, o.view);
         var tp = std.mem.zeroes(shd.TpVs);
@@ -665,6 +666,6 @@ pub const ParticleStrips = struct {
 };
 
 /// Makes the pipelines of the strips of particles for a colour format, when the graph is activated.
-pub fn preparePipelines(fmt: sg.PixelFormat, samples: u8) void {
-    for ([_]bool{ false, true }) |add| _ = pipeline(.{ .color = fmt, .samples = samples, .additive = add, .velocity = false, .kind = .particles });
+pub fn preparePipelines(gx: *gfx.Gfx, fmt: sg.PixelFormat, samples: u8) void {
+    for ([_]bool{ false, true }) |add| _ = pipeline(gx, .{ .color = fmt, .samples = samples, .additive = add, .velocity = false, .kind = .particles });
 }

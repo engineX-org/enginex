@@ -28,15 +28,16 @@ const thr_png = "zig-out/smaa_threshold.png";
 pub const Reference = struct {
     t0: u32 = 0,
 
-    pub fn step(self: *Reference, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Reference, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         // The orbit camera eases towards its place for a few seconds; the runs must see the same view.
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => common.setAntialiasing(.{ .samples = 1, .fxaa = false }),
-            4 => gfx.requestScreenshot(none_png),
-            10 => common.setAntialiasing(.{ .samples = 1, .fxaa = true }),
-            14 => gfx.requestScreenshot(fxaa_png),
+            0 => common.setAntialiasing(.{ .gfx = gx, .samples = 1, .fxaa = false }),
+            4 => gx.requestScreenshot(none_png),
+            10 => common.setAntialiasing(.{ .gfx = gx, .samples = 1, .fxaa = true }),
+            14 => gx.requestScreenshot(fxaa_png),
             20 => return 0,
             else => {},
         }
@@ -48,20 +49,21 @@ pub const Measure = struct {
     t0: u32 = 0,
     failed: bool = false,
 
-    pub fn step(self: *Measure, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Measure, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => common.setSmaa(.{ .on = false, .preset = 2, .threshold = 0 }),
-            4 => gfx.requestScreenshot(off_png),
-            10 => common.setSmaa(.{ .on = true, .preset = 0, .threshold = 0 }),
-            14 => gfx.requestScreenshot(low_png),
-            20 => common.setSmaa(.{ .on = true, .preset = 2, .threshold = 0 }),
-            24 => gfx.requestScreenshot(high_png),
-            30 => common.setSmaa(.{ .on = true, .preset = 3, .threshold = 0 }),
-            34 => gfx.requestScreenshot(ultra_png),
-            40 => common.setSmaa(.{ .on = true, .preset = 2, .threshold = 0.5 }),
-            44 => gfx.requestScreenshot(thr_png),
+            0 => common.setSmaa(.{ .gfx = gx, .on = false, .preset = 2, .threshold = 0 }),
+            4 => gx.requestScreenshot(off_png),
+            10 => common.setSmaa(.{ .gfx = gx, .on = true, .preset = 0, .threshold = 0 }),
+            14 => gx.requestScreenshot(low_png),
+            20 => common.setSmaa(.{ .gfx = gx, .on = true, .preset = 2, .threshold = 0 }),
+            24 => gx.requestScreenshot(high_png),
+            30 => common.setSmaa(.{ .gfx = gx, .on = true, .preset = 3, .threshold = 0 }),
+            34 => gx.requestScreenshot(ultra_png),
+            40 => common.setSmaa(.{ .gfx = gx, .on = true, .preset = 2, .threshold = 0.5 }),
+            44 => gx.requestScreenshot(thr_png),
             50 => return self.evaluate(),
             else => {},
         }

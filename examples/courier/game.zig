@@ -188,7 +188,7 @@ pub const Game = struct {
 
     pub fn load(g: *Game) void {
         const session = g.session;
-        g.* = .{ .session = session, .controls = controls.init(), .rng = m.Rng.init(session.seed orelse e.fileio.timeSeed()), .world = ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &session.ctx.run.draw }) catch @panic("ecs: cannot start the world") };
+        g.* = .{ .session = session, .controls = controls.init(), .rng = m.Rng.init(session.seed orelse e.fileio.timeSeed()), .world = ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &session.ctx.run.link }) catch @panic("ecs: cannot start the world") };
         // Characters are moved by the physics layer in `.post_update`. Box2D
         // has a few dozen bodies
         // here, so it steps on the calling thread.

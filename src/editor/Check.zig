@@ -170,7 +170,7 @@ const Parsed = struct { entities: usize, has_name: bool };
 fn parse(e: *Editor, bytes: []const u8, sid: u32, name: []const u8) ?Parsed {
     const z = scene.dupeZ(e.gpa, bytes) catch return null;
     defer e.gpa.free(z);
-    var w = ecs.World.init(.{ .gpa = e.gpa, .threads = 0, .draw = null }) catch return null;
+    var w = ecs.World.init(.{ .gpa = e.gpa, .threads = 0, .link = null }) catch return null;
     defer w.deinit();
     var diag: scene.Diag = .{};
     var r = scene.loadBytes(&w, e.doc.refs().prefabs, "editor-check", z, .{ .diag = &diag }) catch |err| {
@@ -263,9 +263,9 @@ fn drawMarker() void {
     ig.c.ImDrawList_AddRectFilled(ig.c.igGetForegroundDrawList(), lo, hi, ig.col32(255, 0, 255, 255));
 }
 
-fn wholeWindow(ck: *Check, img: gfx.Rgba, k: f32) ?void {
-    const ww: u32 = @intCast(gfx.windowSize().w);
-    const wh: u32 = @intCast(gfx.windowSize().h);
+fn wholeWindow(ck: *Check, e: *Editor, img: gfx.Rgba, k: f32) ?void {
+    const ww: u32 = @intCast(e.gx.windowSize().w);
+    const wh: u32 = @intCast(e.gx.windowSize().h);
     if (img.w != ww or img.h != wh) {
         ck.fail("the picture is {d} x {d}, the window is {d} x {d}", .{ img.w, img.h, ww, wh });
         return null;
@@ -293,7 +293,7 @@ fn wholeWindow(ck: *Check, img: gfx.Rgba, k: f32) ?void {
 }
 
 fn ready(ck: *Check, e: *Editor) void {
-    if (!e.viewport.scene.visible or gfx.viewImage(1) == null or e.items.items.len == 0) return;
+    if (!e.viewport.scene.visible or e.gx.viewImage(1) == null or e.items.items.len == 0) return;
     if (profile.has3d and scene3.modelsPending(&e.doc, e.items.items)) return;
     const path = e.doc.sourcePath(&ck.scene_file, e.opts.scene_path) catch return ck.fail("the scene path is too long", .{});
     ck.scene_len = path.len;
@@ -310,7 +310,7 @@ fn ready(ck: *Check, e: *Editor) void {
     fileio.makeParentDirs(ck.shotPath(full_png));
     e.show_grid = false;
     e.show_outlines = false;
-    gfx.requestScreenshot(ck.shotPath(full_png));
+    e.gx.requestScreenshot(ck.shotPath(full_png));
     ck.phase = .picture;
 }
 
@@ -332,7 +332,7 @@ fn projectFiles(ck: *Check, e: *Editor) ?void {
         ck.fail("the Assets panel lists {d} scene files of {s}, and {s} is not one of them", .{ e.assets.scenes.items.len, e.opts.source_dir, e.opts.scene_path });
         return null;
     }
-    const h = gfx.graphHost() orelse {
+    const h = e.gx.graphHost() orelse {
         ck.fail("the game has no render graph", .{});
         return null;
     };
@@ -380,9 +380,9 @@ fn sameAsFile(ck: *Check, e: *Editor, comptime what: []const u8) ?void {
 }
 
 fn picture(ck: *Check, e: *Editor) void {
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     ck.full = gfx.readImageFile(ck.shotPath(full_png)) orelse return ck.fail("the picture {s} was not written", .{full_png});
-    ck.wholeWindow(ck.full.?, e.dpi()) orelse return;
+    ck.wholeWindow(e, ck.full.?, e.dpi()) orelse return;
     ck.phase = .emptied_edit;
 }
 
@@ -396,12 +396,12 @@ fn emptiedEdit(ck: *Check, e: *Editor) void {
     for (sids.items) |sid| d.deleteEntity(sid) catch |err| @panic(@errorName(err));
     d.list(&e.items) catch |err| @panic(@errorName(err));
     if (e.items.items.len != 0) return ck.fail("{d} entities are left after deleting them all", .{e.items.items.len});
-    gfx.requestScreenshot(ck.shotPath(empty_png));
+    e.gx.requestScreenshot(ck.shotPath(empty_png));
     ck.phase = .emptied_picture;
 }
 
 fn emptiedPicture(ck: *Check, e: *Editor) void {
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     const a = ck.full orelse return;
     defer {
         a.deinit();
@@ -806,12 +806,12 @@ fn nodeJump(ck: *Check, e: *Editor) void {
         ck.nmark = e.anim_editor.shown.draws;
         return;
     }
-    gfx.requestScreenshot(ck.shotPath(node_png));
+    e.gx.requestScreenshot(ck.shotPath(node_png));
     ck.phase = .node_picture;
 }
 
 fn nodePicture(ck: *Check, e: *Editor) void {
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     const img = gfx.readImageFile(ck.shotPath(node_png)) orelse return ck.fail("the picture {s} was not written", .{node_png});
     defer img.deinit();
     e.anim_editor.clearPreviewParams();
@@ -910,12 +910,12 @@ fn ikOpen(ck: *Check, e: *Editor) void {
 fn ikOff(ck: *Check, e: *Editor) void {
     if (ck.frames < ck.iwait + ik_settle_frames) return;
     if (!e.viewport.scene.visible) return ck.fail("the Scene view is hidden", .{});
-    gfx.requestScreenshot(ck.shotPath(ik_off_png));
+    e.gx.requestScreenshot(ck.shotPath(ik_off_png));
     ck.phase = .ik_off_picture;
 }
 
 fn ikOffPicture(ck: *Check, e: *Editor) void {
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     ck.ioff = gfx.readImageFile(ck.shotPath(ik_off_png)) orelse return ck.fail("the picture {s} was not written", .{ik_off_png});
     e.doc.select(ck.isid);
     ck.iwait = ck.frames;
@@ -942,12 +942,12 @@ fn ikOn(ck: *Check, e: *Editor) void {
         const s = e.viewport.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return ck.fail("{s} is outside the Scene view", .{mk.name});
     }
-    gfx.requestScreenshot(ck.shotPath(ik_on_png));
+    e.gx.requestScreenshot(ck.shotPath(ik_on_png));
     ck.phase = .ik_on_picture;
 }
 
 fn ikOnPicture(ck: *Check, e: *Editor) void {
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     const off = ck.ioff orelse return;
     defer {
         off.deinit();
@@ -1028,13 +1028,13 @@ fn boneOff(ck: *Check, e: *Editor) void {
     if (!e.viewport.scene.visible) return ck.fail("the Scene view is hidden", .{});
     if (e.bonemap_editor.shown.draws == 0) return ck.fail("the Bone Map panel is not drawn", .{});
     if (e.bonemap_editor.shown.markers != 0) return ck.fail("the bone map overlay drew {d} markers with nothing selected", .{e.bonemap_editor.shown.markers});
-    gfx.requestScreenshot(ck.shotPath(bone_off_png));
+    e.gx.requestScreenshot(ck.shotPath(bone_off_png));
     ck.phase = .bone_off_picture;
 }
 
 fn boneOffPicture(ck: *Check, e: *Editor) void {
     if (comptime !profile.has3d or !debug.compiled) return ck.finish();
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     ck.boff = gfx.readImageFile(ck.shotPath(bone_off_png)) orelse return ck.fail("the picture {s} was not written", .{bone_off_png});
     e.doc.select(ck.bsid);
     e.bonemap_editor.selectRole(ck.bmarks[0].role);
@@ -1067,13 +1067,13 @@ fn boneOn(ck: *Check, e: *Editor) void {
         const s = e.viewport.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return ck.fail("{s} is outside the Scene view", .{mk.name});
     }
-    gfx.requestScreenshot(ck.shotPath(bone_on_png));
+    e.gx.requestScreenshot(ck.shotPath(bone_on_png));
     ck.phase = .bone_on_picture;
 }
 
 fn boneOnPicture(ck: *Check, e: *Editor) void {
     if (comptime !profile.has3d or !debug.compiled) return ck.finish();
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     const off = ck.boff orelse return;
     defer {
         off.deinit();
@@ -1115,12 +1115,12 @@ fn skelOff(ck: *Check, e: *Editor) void {
     if (ck.frames < ck.swait + skel_settle_frames) return;
     if (!e.viewport.scene.visible) return ck.fail("the Scene view is hidden", .{});
     if (e.skel2d_editor.shown.segments != 0) return ck.fail("the skeleton overlay drew {d} segments with nothing selected", .{e.skel2d_editor.shown.segments});
-    gfx.requestScreenshot(ck.shotPath(skel_off_png));
+    e.gx.requestScreenshot(ck.shotPath(skel_off_png));
     ck.phase = .skel_off_picture;
 }
 
 fn skelOffPicture(ck: *Check, e: *Editor) void {
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     ck.soff = gfx.readImageFile(ck.shotPath(skel_off_png)) orelse return ck.fail("the picture {s} was not written", .{skel_off_png});
     e.doc.select(ck.ssid);
     ck.swait = ck.frames;
@@ -1193,12 +1193,12 @@ fn skelOn(ck: *Check, e: *Editor) void {
     for (found, ck.smarks[1..]) |clear, mk| if (clear < skel_clear_points) return ck.fail("no place for {s} is {d} points clear of the bones and of the other dots", .{ mk.name, skel_clear_points });
     for (ck.smarks) |mk| if (!skelInView(e, mk.at)) return ck.fail("{s} is outside the Scene view", .{mk.name});
     if (e.skel2d_editor.shown.segments == 0) return ck.fail("the skeleton overlay drew nothing for the selected entity", .{});
-    gfx.requestScreenshot(ck.shotPath(skel_on_png));
+    e.gx.requestScreenshot(ck.shotPath(skel_on_png));
     ck.phase = .skel_on_picture;
 }
 
 fn skelOnPicture(ck: *Check, e: *Editor) void {
-    if (gfx.screenshotPending()) return;
+    if (e.gx.screenshotPending()) return;
     const off = ck.soff orelse return;
     defer {
         off.deinit();

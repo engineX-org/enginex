@@ -375,7 +375,7 @@ HUD.
 | `layers` | Names the game draws into. List order gives the bit in `Camera2D.mask`. `.per_output = true` gives each output its own canvas. |
 | `targets` | `format` (`rgba8`, `rgba16f`, `rgba32f`, `r8`, `rg8`, `r16f`, `rg16f`), `scale` of the output size (default 1.0) or fixed `size = .{ w, h }`, optional `clear`, `samples` (1, 2, 4 or 8, default 1: see "Antialiasing"), `scaled` (follows the graph's `render_scale`, see "Render scale"). The graph has `render_scale` (default 1). |
 | `canvas` pass | Draws a layer into 1 target, or 2 for the lit world (colour and lit mask). `space` is `.screen` or `.world` (the view of the output). |
-| `lights` pass | Draws `gfx.lights` and `gfx.occluders` additively into a target. `soft = true` draws soft lights instead (see "2D lights and soft shadows"). |
+| `lights` pass | Draws `ctx.gfx.lights` and `ctx.gfx.occluders` additively into a target. `soft = true` draws soft lights instead (see "2D lights and soft shadows"). |
 | `fullscreen` pass | Runs an effect over a target. `inputs` bind targets to the effect's texture slots. `set` gives initial uniform values. `blend` overrides the effect's blend. |
 | `present` pass | The last pass. Runs an effect onto the window, then draws `layers` in screen space. |
 
@@ -385,7 +385,7 @@ written before it is read, and a pass that covers only part of a target
 (canvas, lights, blending) needs a `clear` colour on a target it writes first.
 Parse errors come from `std.zon` with file, line and column.
 
-Games set values by name: `try gfx.setUniform("post.danger", 0.4)`, with
+Games set values by name: `try ctx.gfx.setUniform("post.danger", 0.4)`, with
 `"<pass name>.<field>"`. The value is a float, `Vec2`, `Color` or float array
 and keeps until set again. An unknown name or a wrong size is an error.
 Fields the engine fills (flip, time, texel size, camera) are not settable.
@@ -448,12 +448,12 @@ when the graph is loaded. Each pass has a profiler zone `gfx.<pass name>`.
 1. Write `src/shaders/mine.glsl` with `@vs`, `@fs` and `@program`, and add
    `game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })` to
    `build.zig`.
-2. Register it before `app.runGame`, with the names and slots from the generated
-   module:
+2. Name it in the options of `app.runGame`, with the names and slots from the
+   generated module:
 
 ```zig
 const shd = @import("shd_mine");
-try gfx.registerEffect(.{
+e.app.runGame(Game, init, .{ .name = "mygame", .effects = &.{.{
     .name = "mine",
     .kind = .fullscreen,
     .textures = &.{.{ .name = "src", .view = shd.VIEW_src }},
@@ -461,7 +461,7 @@ try gfx.registerEffect(.{
         .{ .name = "strength", .offset = @offsetOf(shd.FsParams, "strength"), .count = 1, .default = .{ 0.5, 0, 0, 0 } },
     } }},
     .shader = shd.mineShaderDesc,
-});
+}} });
 ```
 
 3. Use `.effect = "mine"` in a pass. A vertex shader with a `flip` block (as in
@@ -517,8 +517,9 @@ and `sys_texel_<texture>` (1 / texture size).
 The material model keeps the vertex layout apart from the shader file. `Layout`
 has `fullscreen`, `quad` and `static_mesh` (skinned meshes use it too). `cull`
 is a field of the file with a default of `.back`. A material becomes
-an effect in the registry under its path, so `gfx.setUniform("post.danger", x)`,
-`set`, targets and inputs work on it. Pipelines are keyed by effect, blend and
+an effect in the registry under its path, so
+`ctx.gfx.setUniform("post.danger", x)`, `set`, targets and inputs work on it.
+Pipelines are keyed by effect, blend and
 destination, built when the graph loads; a material's values are one uniform
 block per draw.
 
@@ -820,7 +821,7 @@ keep their sizes. The 3D init template has no render scale and no TAA, and keeps
 4x MSAA with FXAA off.
 
 `test-checks3d-taa` has both: its graph is `checks/3d/checks3d.zon` plus
-`gfx.addToGraph(.taa)`, `.render_scale` and
+`ctx.gfx.addToGraph(.taa)`, `.render_scale` and
 `.velocity_view`. The velocity pass of `addToGraph(.taa)` takes the place of the
 graph's single-sample depth prepass (the
 one of the ambient occlusion) and draws that depth, so the scene is not drawn a
@@ -897,7 +898,7 @@ the
 runtime has `r16f` or `rg8`, and the atomic counters are storage buffers.
 
 `test-checks3d-fsr2` has it: `checks/3d/checks3d.zon` plus
-`gfx.addToGraph(.fsr2)`, at a render scale of exactly 0.5 (the
+`ctx.gfx.addToGraph(.fsr2)`, at a render scale of exactly 0.5 (the
 check sets it with the graph host; the quality modes of `setUpscaler` are 1.5x
 to 3x). Like TAA, FSR2 shares the
 velocity pass's depth with the ambient occlusion.
@@ -938,7 +939,8 @@ outside both folders.
 
 A build without SMAA still knows the `smaa` effect, as a stand-in that copies
 its `src` input.
-A graph with the pass loads, "Add to graph" and `gfx.setAntialiasing(.{ .smaa =
+A graph with the pass loads, "Add to graph" and `ctx.gfx.setAntialiasing(.{
+.smaa =
 .high })` work, and
 the plan warns "SMAA is not in this build: rebuild to use it" while the pass is
 on (the Render Graph
@@ -995,7 +997,8 @@ programs for Metal, OpenGL, Vulkan and Direct3D 11; the last is checked to
 compile only (`check-cross`).
 
 `test-checks3d-smaa` has it: `checks/3d/checks3d.zon` plus
-`gfx.addToGraph(.smaa)` (no graph file of checks3d names SMAA, so its build sets
+`ctx.gfx.addToGraph(.smaa)` (no graph file of checks3d names SMAA, so its build
+sets
 `.smaa = true`). When the graph's FXAA present pass is off,
 SMAA takes its place: no copy pass and no `ldr_fxaa` target stay. A graph that
 wants both calls `addToGraph(.fxaa)` and `addToGraph(.smaa)` in either order:
@@ -1057,19 +1060,19 @@ calls change the passes, targets and constants of the running graph, so nobody
 edits a pass list.
 
 ```zig
-try gfx.setAntialiasing(.{ .smaa = .high });        // none, fxaa, smaa, msaa (2, 4, 8), taa
-try gfx.setUpscaler(.{ .fsr2 = .balanced });        // off, render_scale (f32), fsr2
-try gfx.setUpscaler(.off);                          // native resolution: render scale 1, FSR2 off
-if (gfx.antialiasingAvailability(.taa)) |why| log(why); // null when the mode can be set now
-const now = gfx.antialiasing();                     // what the graph does
-_ = gfx.setUpscalerSharpness(0.4);                  // FSR2's sharpness, or the render scale's sharpen
-_ = gfx.setPassEnabled("fxaa", true);               // any pass by name; gfx.passEnabled(name) reads it
-try gfx.setStage(.ssr, true);                       // a 3D effect: volumetric_fog, sdfgi, particles, ssr, ssil, glow, dof, exposure
-if (gfx.stageAvailability(.ssr)) |why| log(why);    // null when the stage is in the graph
-const reflects = gfx.stageEnabled(.ssr);
+try ctx.gfx.setAntialiasing(.{ .smaa = .high });        // none, fxaa, smaa, msaa (2, 4, 8), taa
+try ctx.gfx.setUpscaler(.{ .fsr2 = .balanced });        // off, render_scale (f32), fsr2
+try ctx.gfx.setUpscaler(.off);                          // native resolution: render scale 1, FSR2 off
+if (ctx.gfx.antialiasingAvailability(.taa)) |why| log(why); // null when the mode can be set now
+const now = ctx.gfx.antialiasing();                     // what the graph does
+_ = ctx.gfx.setUpscalerSharpness(0.4);                  // FSR2's sharpness, or the render scale's sharpen
+_ = ctx.gfx.setPassEnabled("fxaa", true);               // any pass by name; passEnabled(name) reads it
+try ctx.gfx.setStage(.ssr, true);                       // a 3D effect: volumetric_fog, sdfgi, particles, ssr, ssil, glow, dof, exposure
+if (ctx.gfx.stageAvailability(.ssr)) |why| log(why);    // null when the stage is in the graph
+const reflects = ctx.gfx.stageEnabled(.ssr);
 ```
 
-A 3D effect has one switch, its stage in the graph: `gfx.setStage`, or the
+A 3D effect has one switch, its stage in the graph: `ctx.gfx.setStage`, or the
 effect's checkbox in the Render
 Graph panel's Quality section. The scene's `Environment` and the cameras hold
 the effect's parameters and
@@ -1079,7 +1082,8 @@ with an `Environment`.
 A mode the graph cannot express (the passes are missing) or the device cannot
 run (MSAA above what
 the device multisamples) fails with `error.Unavailable`. The reason is in
-`gfx.antialiasingAvailability(mode)` or `gfx.upscalerAvailability(mode)`, for
+`ctx.gfx.antialiasingAvailability(mode)` or
+`ctx.gfx.upscalerAvailability(mode)`, for
 example "this
 graph has no velocity stage: add TAA/FSR2 to the graph first". Nothing falls
 back to another mode. The last call wins when two modes do not go together:
@@ -1099,12 +1103,15 @@ FSR2 and TAA resolve the image themselves, so a filter or MSAA on top would
 soften or repeat it.
 Whatever switches FSR2 off restores the native resolution: the `.off` upscaler
 is render scale 1 and
-the FSR2 pass off, not a small image stretched. `gfx.antialiasing()` returns the
+the FSR2 pass off, not a small image stretched. `ctx.gfx.antialiasing()` returns
+the
 first of TAA,
-SMAA, FXAA, MSAA that is on; FSR2 shows in `gfx.upscaler()`. `.render_scale` at
+SMAA, FXAA, MSAA that is on; FSR2 shows in `ctx.gfx.upscaler()`. `.render_scale`
+at
 1 reads back as `.off`.
 
-**Add to graph.** `gfx.addToGraph(feature)` (`rendergraph.quality.addToGraph` on
+**Add to graph.** `ctx.gfx.addToGraph(feature)`
+(`rendergraph.quality.addToGraph` on
 a host) puts into a
 graph what a mode needs, plans it and marks the graph unsaved. The new passes
 are off, so the picture
@@ -1150,7 +1157,8 @@ is skipped), and `s.text(gpa)` and
 `.{ .render_scale = 0.75, .targets = .{ .{ .name = "hdr", .samples = 2 } },
 .passes = .{ .{ .name = "ssao", .enabled = false } } }`. The editor's Save graph
 writes these values into the graph file and changes nothing else in it.
-Passes that game code puts in with `gfx.addToGraph` are not edits of the file.
+Passes that game code puts in with `ctx.gfx.addToGraph` are not edits of the
+file.
 The first time game code adds something, the host keeps a
 second copy of the graph, the file's (`host.file_graph`); Add to graph in the
 panel goes into both copies, game code's only into the running one.
@@ -1194,7 +1202,8 @@ polygons that soften with the size of the light, normal mapped sprites and light
 masks. A game
 opts in with `soft = true` on its `lights` pass. Without it the pass draws the
 classic lights
-(a linear falloff, hard shadows from `gfx.occluders` rects) and nothing below
+(a linear falloff, hard shadows from `ctx.gfx.occluders` rects) and nothing
+below
 runs. A 3D-only game has no `lights` pass and pays nothing.
 
 ```zig
@@ -1236,8 +1245,8 @@ transform systems add).
 `lights2d.install(&world)` adds a render hook that turns them into this frame's
 lights and occluders, and
 `sprite2d.install` and `skel2d.install` call it (see "2D sprites"); a game that
-does not use ECS fills `gfx.lights`, `gfx.occluders` and `lights2d.addOccluder`
-itself.
+does not use ECS fills `ctx.gfx.lights` and `ctx.gfx.occluders` and calls
+`ctx.gfx.addOccluder` itself.
 
 | Component | Fields (default) |
 |---|---|
@@ -1558,18 +1567,18 @@ the picture is the same bytes.
 
 | Setting | Meaning |
 |---|---|
-| `gfx.culling` | Switch for all canvases. Default on. Courier and `culling2d` take `--no-cull`. |
+| `ctx.gfx.culling` | Switch for all canvases. Default on. Courier and `culling2d` take `--no-cull`. |
 | `Canvas.cull` | Switch for one canvas. Default on. |
-| `gfx.cull_margin`, `Canvas.cull_margin` | Canvas units added around every view. Default 0. Set it when a custom shader or an inline effect shows a draw beyond its bounds. |
+| `ctx.gfx.cull_margin`, `Canvas.cull_margin` | Canvas units added around every view. Default 0. Set it when a custom shader or an inline effect shows a draw beyond its bounds. |
 | `Canvas.reserveTrisIn(tex, wrap, n, bounds)` | `reserveTris` with the rectangle that holds every vertex written. Bulk draws such as particle batches pass their bounds here. `reserveTris` and `Canvas.effect` are never culled. |
-| `Canvas.custom(.{ .data, .bounds, .prepare, .draw })` | A draw made by other code (the 2D particles). Its `bounds` (after the canvas transform) are its box: it is kept for the views that see it and left out of the others, and `prepare` runs either way. |
+| `Canvas.custom(.{ .data, .bounds, .prepare, .draw })` | A draw made by other code (the 2D particles). Its `bounds` (after the canvas transform) are its box: it is kept for the views that see it and left out of the others, and `prepare` runs either way. `data` points at the caller's own state, which must stay where it is until the frame is drawn; `prepare` and `draw` get it back, with the renderer (`CustomEnv.gfx`). |
 
 Every view also keeps what is within 2 canvas units of its edge, so rounding in
 the GPU transform
 cannot drop the last pixel of a draw.
 
-Lights, occluders and shadow casters (`gfx.lights`, `lights2d.addOccluder`) are
-not canvas draws and
+Lights, occluders and shadow casters (`ctx.gfx.lights`, `ctx.gfx.addOccluder`)
+are not canvas draws and
 are not culled: a light outside the view still lights it, and a wall outside the
 view still casts a
 shadow into it. Glow, blur and the other passes of the graph work on targets
@@ -1579,7 +1588,7 @@ so a draw outside the view has no effect on them with or without culling.
 The profiler has the counters `gfx.cull_items` (draws tested, summed over
 views), `gfx.culled_items`
 and `gfx.culled_vertices`. `gfx.vertices` and `gfx.indices` count what was
-uploaded. `gfx.cull_stats`
+uploaded. `ctx.gfx.cull_stats`
 holds the same numbers for the last frame, with the draws left out of each
 output.
 
@@ -1603,7 +1612,7 @@ Bench:
 `enginex.ecs`.
 
 ```zig
-var world = try ecs.World.init(.{ .gpa = alloc, .threads = null, .draw = null }); // null = ecs.defaultWorkers()
+var world = try ecs.World.init(.{ .gpa = alloc, .threads = null, .link = null }); // null = ecs.defaultWorkers()
 defer world.deinit();
 const e = world.spawn(.{ Position{ ... }, Velocity{ ... } });
 world.addSystem(.update, move); // fn move(q: ecs.Query(.{ *Position, Velocity }), time: ecs.Res(Time)) void
@@ -1666,11 +1675,13 @@ world.update(dt);
   runs the hooks of every world the run draws once per rendered frame, after the
   ticks and the editor's frame and before
   the game's `render`, with the interpolation alpha. The run draws the worlds in
-  its `ecs.RenderList`, `ctx.run.draw`, in the order they got their first hook.
-  `World.init` takes the list as `draw`, with no default: a game that makes its
-  own world passes `&ctx.run.draw`, and a test, a headless tool or a scratch
+  its `ecs.RunLink`, `ctx.run.link`, in the order they got their first hook.
+  The link also carries what the run owns that a world's code reaches through
+  it: the renderer (`gfx.Gfx.of(world)`) and the debug shapes.
+  `World.init` takes it as `link`, with no default: a game that makes its
+  own world passes `&ctx.run.link`, and a test, a headless tool or a scratch
   world passes `null` and is not drawn. The runner passes it for the world of a
-  tier 1 game. The world leaves the list in `deinit`. A test draws a world
+  tier 1 game. The world leaves the link in `deinit`. A test draws a world
   with `world.runRenderHooks(alpha)`. A hook has a
   stage:
   `.views` (the cameras give `gfx` their
@@ -1816,7 +1827,7 @@ start with, every acceleration, and where the emitter stood during the last
 lifetime). `Canvas.custom` records the draw like any
 other, with those bounds (after the canvas transform) as its box, so the canvas
 keeps it for the outputs whose view sees the box and
-leaves it out of the others, with `gfx.cull_stats` counting it
+leaves it out of the others, with `ctx.gfx.cull_stats` counting it
 (`particles2d.drawn` counts the emitters the last frame drew).
 An emitter that is left out still simulates, so panning to it shows the right
 particles. The bound is not tight.
@@ -2000,7 +2011,7 @@ const view = camera2d.viewAt(&world, 0, alpha);     // in render: the view the c
   centre and zoom like `PrevTransform2D`, so the camera is smooth at any refresh
   rate. The shake
   offset is the current tick's.
-- `gfx.setView(center, zoom)` scales only the world canvas. The background,
+- `ctx.gfx.setView(center, zoom)` scales only the world canvas. The background,
   foreground and HUD
   canvases are in screen space; a `Sprite2D` with `Parallax2D` scrolls in the
   world layer, and a game that
@@ -2486,8 +2497,12 @@ editor reload
 `ctx.reloadScene()` makes the world and loads the scene again after the current
 tick, the same way, to restart a level. `ctx.mode` is `.play`, `.headless`,
 `.offscreen` or `.editor` (`--offscreen` on a backend that needs a window is
-`.play`); a game never sets `gfx.headless`. `ctx.world` keeps its address across
-reloads. `ctx.run` is the `app.Run` of this run: `ctx.quit(code)` ends it with
+`.play`); a game reads `ctx.gfx.headless` and never sets it. `ctx.gfx` is the
+renderer of the run: the layers to draw into, the view size, the quality
+settings and screenshots. Code that has only a world reaches it with
+`gfx.Gfx.of(world)`, which is null for a world no run draws. `ctx.world` keeps
+its address across reloads. `ctx.run` is the `app.Run` of this run:
+`ctx.quit(code)` ends it with
 an exit code, `ctx.run.time_scale` scales the tick delta, and
 `ctx.run.profiler` has what the profiler measured. An editor script
 ends its session with `s.quit(code)`.
@@ -3254,8 +3269,9 @@ default `"world"`) marked `gfx.Canvas.context`, behind the tab's own (`z_bias`),
 with their lights and
 shadow casters (`gfx.Light.context`, `gfx.OccluderSegment.context`; a game that
 draws the context world
-adds them with `lights2d.gatherWorld(world, alpha, .{ .context = true, .shift =
-..., .dim = ... })`); the Game view and every frame without an
+adds them with `lights2d.gatherWorld(.{ .gfx = ctx.gfx, .w = world, .alpha =
+alpha, .context = true, .shift = ..., .dim = ... })`); the Game view and every
+frame without an
 editor run the same canvas without them, so the Game view is pixel-identical
 with the switch on and off
 (the shots `editor_game_context_on.png` and `_off.png`, and a probe that
@@ -3417,16 +3433,17 @@ through
   moving a model in the Scene view is reprojected. The models of a tab's context
   are drawn still. FSR2 keeps
   no history in the Scene view and does not jitter it.
-- Rendering. `gfx.requestView` asks for a view; with an editor the graph runs
+- Rendering. `ctx.gfx.requestView` asks for a view; with an editor the graph
+  runs
   once per visible view into
-  its own RGBA8 image (`gfx.viewImage`), and the interface is drawn into the
+  its own RGBA8 image (`ctx.gfx.viewImage`), and the interface is drawn into the
   window afterwards
-  (`gfx.postFrame`). The Scene view has its own camera and draws the world
+  (`ctx.gfx.postFrame`). The Scene view has its own camera and draws the world
   layers only (layers the
   graph draws in screen space, like the background, foreground and HUD, are laid
   out for the game's
   camera). The Game view's size is the size the game records its frame for.
-- Screenshots (`gfx.requestScreenshot`) of an editor frame capture the whole
+- Screenshots (`ctx.gfx.requestScreenshot`) of an editor frame capture the whole
   window (Metal and GL).
   `--editor-shots=<dir>` plays Courier's scripted session
   (`examples/courier/editor_script.zig`) and saves thirteen: two of the Render
@@ -3504,8 +3521,8 @@ drawn in that frame only.
 
 Each world has its own list, a resource that `debug.of` creates on first use.
 The lists belong to the debug shapes of the run, `ctx.run.debug`, which a world
-finds through its draw list (`World.init` with `.draw = &ctx.run.draw`). A world
-with no draw list is drawn by nothing, so its handle does nothing. Call
+finds through its link to the run (`World.init` with `.link = &ctx.run.link`). A
+world with no link is drawn by nothing, so its handle does nothing. Call
 `debug.install(&world)` once when the first shape comes from a system. A
 system that runs beside others takes `ecs.Res(debug.List)` and draws through
 `debug.from(list.get())`. Every thread of the world's pool appends to its own
@@ -4008,7 +4025,8 @@ In a scene file: `.Animator3D = .{ .libraries = .{ "character_clips.glb" },
 - The Inspector lists the clips the entity can play, library clips included, in
   the picker of `clip`. `libraries` is a
   list of `.glb` file names.
-- While `gfx.hot_reload` is on (Debug builds, not lockstep runs) the renderer
+- While `ctx.gfx.hot_reload` is on (Debug builds, not lockstep runs) the
+  renderer
   checks the size and the modification time
   of the library files once a second, reads the ones that differ and bakes those
   whose bytes changed. The entities that
@@ -4101,7 +4119,7 @@ before, and the message says which roles are missing.
   names no joint, names a joint twice, sits on the other side of the model, or
   breaks a limb chain.
 - The bake runs again when the library, the model or either `.bonemap` changes
-  while `gfx.hot_reload` is on. A clip
+  while `ctx.gfx.hot_reload` is on. A clip
   is baked once per library, skeleton and `.bonemap`, and shared by every entity
   of that skeleton.
 - An editor reads and writes the same data: `render3d.retarget.mappingOf(arena,
@@ -5133,7 +5151,8 @@ vertices are drawn once
 more, without pixel work, plus a half size `ssao` and `ssao_blur`. Without MSAA,
 or in a game that has a single-sample depth
 already, the prepass can be left out and `ssao` can read the scene's.
-`gfx.addToGraph(.taa)` and `.fsr2` need a velocity stage with a single-sample
+`ctx.gfx.addToGraph(.taa)` and `.fsr2` need a velocity stage with a
+single-sample
 depth, and make `ssao_depth` that stage (the
 `velocity` pass draws `depth_ao` too), so TAA or FSR2 with the occlusion draw
 the scene's vertices once for both.
@@ -5192,9 +5211,10 @@ distance fog.
 .FogVolume = .{ .shape = .ellipsoid, .size = .{ 6, 4, 6 }, .density = 0.2, .albedo = "ffd9a8" },
 ```
 
-`gfx.addToGraph(.volumetric_fog)` puts the stage in, switched off (see "Quality
+`ctx.gfx.addToGraph(.volumetric_fog)` puts the stage in, switched off (see
+"Quality
 settings"), and
-`gfx.setStage(.volumetric_fog, true)` or the Volumetric fog checkbox of the
+`ctx.gfx.setStage(.volumetric_fog, true)` or the Volumetric fog checkbox of the
 Render Graph panel switches it on.
 
 | `Environment` field | Default | Meaning |
@@ -5269,7 +5289,8 @@ volumetric fog.
 
 **Backends.** Metal and Vulkan run the stage (tested), Direct3D 11 and OpenGL
 4.3 compile it.
-`gfx.stageAvailability(.volumetric_fog)` says why the stage cannot be switched
+`ctx.gfx.stageAvailability(.volumetric_fog)` says why the stage cannot be
+switched
 on, and the panel's checkbox
 is greyed with that reason.
 
@@ -5322,8 +5343,8 @@ the plan warns (`gfx: warning: pass 'ssr': screen space reflections replace the
 environment's specular
 light, and the graph has no sky stage ... the pass copies the scene`) and the
 stage copies its input.
-`gfx.addToGraph(.ssr)` puts the stage in, off (see "Quality settings");
-`gfx.setStage(.ssr, true)`
+`ctx.gfx.addToGraph(.ssr)` puts the stage in, off (see "Quality settings");
+`ctx.gfx.setStage(.ssr, true)`
 or the Screen-space reflections checkbox of the Render Graph panel switches it
 on.
 
@@ -5466,9 +5487,11 @@ occlusion, or a prepass of its own: with MSAA the scene's depth cannot be read).
 `reads[1]` is the lit scene colour,
 the target the opaque and sky passes draw into. `color` is a single-sample
 `rgba16f` target of the same size. The
-graph keeps the lit scene's image for the stage alone. `gfx.addToGraph(.ssil)`
+graph keeps the lit scene's image for the stage alone.
+`ctx.gfx.addToGraph(.ssil)`
 puts all of it in, off (see "Quality
-settings"); `gfx.setStage(.ssil, true)` or the Screen-space indirect lighting
+settings"); `ctx.gfx.setStage(.ssil, true)` or the Screen-space indirect
+lighting
 checkbox of the Render
 Graph panel switches it on.
 
@@ -5596,11 +5619,12 @@ glow.
 .Environment = .{ .glow_intensity = 0.3, .glow_hdr_threshold = 1.0, .glow_blend_mode = .screen },
 ```
 
-`gfx.addToGraph(.glow)` puts the stage in, off, in the right place whatever the
+`ctx.gfx.addToGraph(.glow)` puts the stage in, off, in the right place whatever
+the
 graph has (see "Quality settings");
-`gfx.setStage(.glow, true)` or the Glow checkbox of the Render Graph panel's
+`ctx.gfx.setStage(.glow, true)` or the Glow checkbox of the Render Graph panel's
 Quality section switches it, and
-`gfx.stageAvailability(.glow)` says why it cannot.
+`ctx.gfx.stageAvailability(.glow)` says why it cannot.
 
 The stage filters the HDR image down into up to seven levels, the first half the
 size of the image and each next one half
@@ -5691,11 +5715,13 @@ camera render with no blur.
 .Camera3D = .{ .dof = .{ .far = true, .far_distance = 8, .far_transition = 12, .amount = 0.12 } },
 ```
 
-`gfx.addToGraph(.dof)` puts the stage in, off, in the right place whatever the
+`ctx.gfx.addToGraph(.dof)` puts the stage in, off, in the right place whatever
+the
 graph has (see "Quality settings");
-`gfx.setStage(.dof, true)` or the Depth of field checkbox of the Render Graph
+`ctx.gfx.setStage(.dof, true)` or the Depth of field checkbox of the Render
+Graph
 panel's Quality section switches it, and
-`gfx.stageAvailability(.dof)` says why it cannot.
+`ctx.gfx.stageAvailability(.dof)` says why it cannot.
 
 | `Camera3D.dof` | Default | |
 | --- | --- | --- |
@@ -5777,11 +5803,12 @@ off), render with a multiplier of 1.
 .Camera3D = .{ .exposure = .{ .auto = true, .speed = 0.5, .scale = 0.4, .max_sensitivity = 800 } },
 ```
 
-`gfx.addToGraph(.exposure)` puts the stage in, off, in the right place whatever
+`ctx.gfx.addToGraph(.exposure)` puts the stage in, off, in the right place
+whatever
 the graph has (see "Quality settings");
-`gfx.setStage(.exposure, true)` or the Auto exposure checkbox of the Render
+`ctx.gfx.setStage(.exposure, true)` or the Auto exposure checkbox of the Render
 Graph panel's Quality section switches it, and
-`gfx.stageAvailability(.exposure)` says why it cannot.
+`ctx.gfx.stageAvailability(.exposure)` says why it cannot.
 
 | Field of `Camera3D.exposure` | Default | Meaning |
 |---|---|---|
@@ -6065,7 +6092,7 @@ stage off, and a scene without an `Environment`, keep the sky's ambient light.
 SDFGI needs Metal or Vulkan. Under OpenGL (the Linux default today) the stage
 never runs: a scene that asks for it renders with the sky's ambient light
 and logs one line, `gfx: SDFGI needs Metal or Vulkan: scenes render without it`.
-`gfx.setStage(.sdfgi, true)` and `addToGraph(.sdfgi)` are refused with that
+`ctx.gfx.setStage(.sdfgi, true)` and `addToGraph(.sdfgi)` are refused with that
 reason,
 the editor's SDFGI checkbox is greyed with it, and `checks3d --check=sdfgi
 --run=check` skips with it. Use `-Dbackend=vulkan` on Linux for SDFGI.
@@ -6085,8 +6112,8 @@ the 4 x 4 pattern is blurred away), so it does not show in the light.
 .Mesh3D = .{ .mesh = "room.glb", .gi_mode = .static },
 ```
 
-`gfx.addToGraph(.sdfgi)` puts the stage in, off (see "Quality settings");
-`gfx.setStage(.sdfgi, true)` or the SDFGI
+`ctx.gfx.addToGraph(.sdfgi)` puts the stage in, off (see "Quality settings");
+`ctx.gfx.setStage(.sdfgi, true)` or the SDFGI
 checkbox of the Render Graph panel switches it on.
 
 `Mesh3D.gi_mode`:
@@ -6324,9 +6351,10 @@ the component nor the stage.
     .process = .{ .direction = .{ 0, 1, 0 }, .spread_deg = 20, .initial_velocity_min = 3, .initial_velocity_max = 5 } },
 ```
 
-`gfx.addToGraph(.particles)` puts the stage in, off (see "Quality settings");
-`gfx.setStage(.particles, true)` switches it on and
-`gfx.stageAvailability(.particles)` says why not. `zig build bench-checks3d
+`ctx.gfx.addToGraph(.particles)` puts the stage in, off (see "Quality
+settings");
+`ctx.gfx.setStage(.particles, true)` switches it on and
+`ctx.gfx.stageAvailability(.particles)` says why not. `zig build bench-checks3d
 -Dcheck=particlesbench` times the stage in the graph, off and on.
 
 **The simulation.** Particle `i` of an emitter is born `i / amount` of the way
@@ -6676,7 +6704,7 @@ Screenshots of a lockstep run do not depend on the display. With `--lockstep`
 and `--shots=<dir>` (Courier, hero3d) or the rendered checks
 (`checks3d`), the engine draws every frame into an offscreen image of a fixed
 size
-(`app.Config.shot_size`, `gfx.setFixedSize`) and saves that image, whatever
+(`app.Config.shot_size`, `ctx.gfx.setFixedSize`) and saves that image, whatever
 the window or the monitor. The window shows that image scaled to fit. The size
 is
 `--res` in points times `--scale` in pixels per point: Courier defaults to
@@ -6745,7 +6773,7 @@ Every `test-*` step and every `check-*` step is added in
 | `test-checks3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
 | `test-checks3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut. Needs a window and a GPU. |
 | `test-checks3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Needs a window and a GPU. |
-| `test-checks3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
+| `test-checks3d-quality` | The antialiasing and upscaling settings: `ctx.gfx.setAntialiasing` and `ctx.gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
 | `test-checks3d-ssr` | Screen-space reflections off (the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
 | `test-checks3d-ssrturn` | A mirror wall under a black sky turns from 0 (its plane holds the view direction) to 90 degrees (it faces the camera) with a glowing box at the place its reflection shows at the wall's middle: the light the reflections add at 45 degrees, where the ray leaves sideways across the picture, is 0.5 to 2 times the value at 0, past 45 it only falls, by at most 0.35 of its largest value per degree, and at 90 nothing is left; while the wall turns half a degree a frame the largest 16 x 16 block step between frames stays at or below 0.3008. Offscreen with `-Doffscreen` (the default on Metal and Vulkan), or in a window. |
 | `test-checks3d-ssil` | Screen-space indirect lighting off (the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
@@ -6964,14 +6992,14 @@ sokol_app runs.
 
 | Backend | Device | The final image |
 |---|---|---|
-| Metal | `MTLCreateSystemDefaultDevice` | The fixed-size image of `shot_size` (`gfx.setFixedSize`); the window pass is skipped. |
+| Metal | `MTLCreateSystemDefaultDevice` | The fixed-size image of `shot_size` (`ctx.gfx.setFixedSize`); the window pass is skipped. |
 | Vulkan (Linux) | `platform/offscreen_vk.c`: an instance with no surface extension, a device with the features sokol_gfx needs, no swapchain | A colour and a depth image of `shot_size`, passed to sokol_gfx as the swapchain of its passes. The readback copies the colour image. |
 | OpenGL, Direct3D 11 | none | The run opens a window, with a message. GL needs a context, which needs a window or an EGL setup the engine does not have. |
 
 An offscreen run is lockstep (one tick per frame, no wall clock), takes no
 keyboard, mouse or gamepad input and plays no sound. Frames are
 `shot_size` pixels, `width` x `height` when it is not set. Screenshots
-(`gfx.requestScreenshot`) read that image back, so a check reads the frame
+(`ctx.gfx.requestScreenshot`) read that image back, so a check reads the frame
 where it does in a window and gets the same pixels. Every rendered check
 step that runs lockstep (`test-sprite2d`, `test-lights2d`, `test-mesh2d*`,
 `test-culling2d`, `test-particles2d`, `test-anim3d-face` and the `test-hero3d-*`

@@ -126,9 +126,10 @@ pub const Sky = struct {
     sampler: sg.Sampler = .{},
 };
 
-pub const LookFn = *const fn (effect: u16, prim: *const assets.Prim) Look;
+pub const LookFn = *const fn (gx: *gfx.Gfx, effect: u16, prim: *const assets.Prim) Look;
 
 pub const Run = struct {
+    gfx: *gfx.Gfx,
     set: usize,
     env: *const envm.Environment,
     cam_pos: Vec3,
@@ -196,7 +197,7 @@ pub const Run = struct {
                     .max = Vec3.v(@as(f32, @floatFromInt(hi[0])) * cs, @as(f32, @floatFromInt(hi[1])) * cs, @as(f32, @floatFromInt(hi[2])) * cs),
                 };
                 c.tri_first = @intCast(s.tri_data.items.len);
-                c.tri_count = gatherTriangles(s, r.statics, region[ci], r.look);
+                c.tri_count = gatherTriangles(s, &r, region[ci]);
             }
             c.relit = c.n_boxes > 0;
         }
@@ -760,27 +761,27 @@ var dummy_view: sg.View = .{};
 const clear_texel = [4]u16{ 0, 0, 0, 0 };
 
 /// Makes the pipelines and shared resources; call when the graph is activated.
-pub fn prepare() void {
+pub fn prepare(gx: *gfx.Gfx) void {
     if (pipe_voxel.id == 0) {
-        pipe_voxel_clear = makePipe("sdfgi_voxel_clear", shd.sdfgiVoxelClearShaderDesc);
-        pipe_voxel = makePipe("sdfgi_voxel", shd.sdfgiVoxelShaderDesc);
-        pipe_voxel_emit = makePipe("sdfgi_voxel_emit", shd.sdfgiVoxelEmitShaderDesc);
-        pipe_jfa_init = makePipe("sdfgi_jfa_init", shd.sdfgiJfaInitShaderDesc);
-        pipe_jfa_step = makePipe("sdfgi_jfa_step", shd.sdfgiJfaStepShaderDesc);
-        pipe_jfa_final = makePipe("sdfgi_jfa_final", shd.sdfgiJfaFinalShaderDesc);
-        pipe_place = makePipe("sdfgi_place", shd.sdfgiPlaceShaderDesc);
-        pipe_occlusion = makePipe("sdfgi_occlusion", shd.sdfgiOcclusionShaderDesc);
-        pipe_direct = makePipe("sdfgi_direct", shd.sdfgiDirectShaderDesc);
-        pipe_combine = makePipe("sdfgi_combine", shd.sdfgiCombineShaderDesc);
-        pipe_trace = makePipe("sdfgi_trace", shd.sdfgiTraceShaderDesc);
-        pipe_irradiance = makePipe("sdfgi_irradiance", shd.sdfgiIrradianceShaderDesc);
-        pipe_clear = makePipe("sdfgi_clear", shd.sdfgiClearShaderDesc);
+        pipe_voxel_clear = makePipe(gx, "sdfgi_voxel_clear", shd.sdfgiVoxelClearShaderDesc);
+        pipe_voxel = makePipe(gx, "sdfgi_voxel", shd.sdfgiVoxelShaderDesc);
+        pipe_voxel_emit = makePipe(gx, "sdfgi_voxel_emit", shd.sdfgiVoxelEmitShaderDesc);
+        pipe_jfa_init = makePipe(gx, "sdfgi_jfa_init", shd.sdfgiJfaInitShaderDesc);
+        pipe_jfa_step = makePipe(gx, "sdfgi_jfa_step", shd.sdfgiJfaStepShaderDesc);
+        pipe_jfa_final = makePipe(gx, "sdfgi_jfa_final", shd.sdfgiJfaFinalShaderDesc);
+        pipe_place = makePipe(gx, "sdfgi_place", shd.sdfgiPlaceShaderDesc);
+        pipe_occlusion = makePipe(gx, "sdfgi_occlusion", shd.sdfgiOcclusionShaderDesc);
+        pipe_direct = makePipe(gx, "sdfgi_direct", shd.sdfgiDirectShaderDesc);
+        pipe_combine = makePipe(gx, "sdfgi_combine", shd.sdfgiCombineShaderDesc);
+        pipe_trace = makePipe(gx, "sdfgi_trace", shd.sdfgiTraceShaderDesc);
+        pipe_irradiance = makePipe(gx, "sdfgi_irradiance", shd.sdfgiIrradianceShaderDesc);
+        pipe_clear = makePipe(gx, "sdfgi_clear", shd.sdfgiClearShaderDesc);
     }
     ensureResources();
 }
 
-fn makePipe(name: []const u8, desc: anytype) sg.Pipeline {
-    return sg.makePipeline(.{ .compute = true, .shader = gfx.programShader(name, desc) });
+fn makePipe(gx: *gfx.Gfx, name: []const u8, desc: anytype) sg.Pipeline {
+    return sg.makePipeline(.{ .compute = true, .shader = gx.programShader(name, desc) });
 }
 
 /// The samplers and the 1 x 1 image the lit passes bind whether SDFGI runs or not.
@@ -1036,9 +1037,9 @@ fn boxOf(c: *const Cascade, d: Dims, cs: f32, b: Aabb) ?Box {
 
 /// Appends the world space triangles of the statics that touch `region` to `s.tri_data`, in the layout the
 /// voxeliser reads (see `sdfgi.glsl`). Returns how many.
-fn gatherTriangles(s: *Set, statics: []const Static, region: Aabb, look: LookFn) u32 {
+fn gatherTriangles(s: *Set, r: *const Run, region: Aabb) u32 {
     const first = s.tri_data.items.len;
-    for (statics) |st| {
+    for (r.statics) |st| {
         const a = assets.get(st.asset);
         if (a.skinned()) continue;
         const wb = a.model.bounds.transformed(st.world);
@@ -1054,7 +1055,7 @@ fn gatherTriangles(s: *Set, statics: []const Static, region: Aabb, look: LookFn)
                 if (pi >= gpu_mesh.prims.len) continue;
                 const gp = &gpu_mesh.prims[pi];
                 if (gp.blend) continue;
-                const lk = look(st.effect, gp);
+                const lk = r.look(r.gfx, st.effect, gp);
                 var t: u32 = 0;
                 while (t + 2 < prim.index_count) : (t += 3) {
                     const ia = mesh.indices[prim.first_index + t];

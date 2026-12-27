@@ -25,7 +25,7 @@ pub const Space = enum {
 };
 
 pub const Layer = struct {
-    /// Games draw into it with `gfx.layer(name)`. Its position in the list is its bit in
+    /// Games draw into it with `ctx.gfx.layer(name)`. Its position in the list is its bit in
     /// `View.mask`.
     name: []const u8,
     /// Each output has its own canvas for this layer (a background that follows each camera).
@@ -60,7 +60,7 @@ pub const Target = struct {
 };
 
 /// Initial value of a uniform field of a fullscreen or present pass. The game can change it by
-/// name later (`gfx.setUniform("<pass>.<field>", value)`).
+/// name later (`ctx.gfx.setUniform("<pass>.<field>", value)`).
 pub const Constant = struct {
     name: []const u8,
     value: []const f32,

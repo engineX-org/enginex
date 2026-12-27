@@ -9,8 +9,8 @@
 //!
 //! `.specular = "specular"` adds the target that the specular maps of sprites draw into (`Quad.specular`).
 //!
-//! The game puts its lights and occluders into the frame, either by calling `gfx.lights.append` and
-//! `addOccluder` itself or from components, by installing the module on the world (`sprite2d.install`
+//! The game puts its lights and occluders into the frame, either by calling `ctx.gfx.lights.append` and
+//! `ctx.gfx.addOccluder` itself or from components, by installing the module on the world (`sprite2d.install`
 //! and `skel2d.install` do it):
 //!
 //!     lights2d.install(&world);                  // a render hook gathers the components every frame
@@ -62,9 +62,15 @@ pub const max_segments = 1024;
 /// How far in px a receiver may sit in front of an occluder's depth and still count as lit. It keeps
 /// a surface from shadowing itself where it touches the polygon.
 pub const shadow_bias: f32 = 1.5;
-/// Benchmarks: every shadow pass and every light is drawn this many times, so a frame's cost is the one the
-/// lights make and not the display's pacing.
-pub var bench_repeat: u32 = 1;
+
+pub const Pass = struct {
+    /// Benchmarks: every shadow pass and every light is drawn this many times, so a frame's cost is the one the
+    /// lights make and not the display's pacing.
+    bench_repeat: u32 = 1,
+    soft_used: bool = false,
+    stats: Stats = .{},
+};
+pub const Stats = struct { rows: u32 = 0, segments: u32 = 0, dropped: u32 = 0 };
 
 // ------------------------------------------------------------------------------ components
 
@@ -173,23 +179,12 @@ comptime {
 
 // ------------------------------------------------------------------------------ the frame's input
 
-/// Adds the polygon `points` as occluder segments of this frame. The points are copied.
-pub fn addOccluder(o: struct { points: []const Vec2, closed: bool = true, shadow_layers: u32 }) void {
-    addOccluderIn(.{ .points = o.points, .closed = o.closed, .shadow_layers = o.shadow_layers, .context = false });
-}
-
-fn addOccluderIn(o: struct { points: []const Vec2, closed: bool, shadow_layers: u32, context: bool }) void {
-    if (o.points.len < 2) return;
-    for (o.points[0 .. o.points.len - 1], o.points[1..]) |a, b| gfx.occluder_segments.append(alloc, .{ .a = a, .b = b, .mask = o.shadow_layers, .context = o.context }) catch return;
-    if (o.closed and o.points.len > 2) gfx.occluder_segments.append(alloc, .{ .a = o.points[o.points.len - 1], .b = o.points[0], .mask = o.shadow_layers, .context = o.context }) catch return;
-}
-
 /// Whether the shadow maps of a view take the segment: the segments of the context preview only count in the Scene view.
 pub fn segmentCounts(s: gfx.OccluderSegment, view_is_context: bool) bool {
     return !s.context or view_is_context;
 }
 
-/// Registers the render hook that adds the lights and occluders of the world to the frame's `gfx.lights`
+/// Registers the render hook that adds the lights and occluders of the world to the frame's `Gfx.lights`
 /// and occluder segments and sets the canvas modulate. It runs before the hooks that draw lit things,
 /// whatever order the modules are installed in (`sprite2d.install` and `skel2d.install` call it). Calling it again
 /// does nothing.
@@ -199,29 +194,26 @@ pub fn install(w: *ecs.World) void {
 }
 
 fn gather(w: *ecs.World, alpha: f32) void {
-    gatherWorld(w, alpha, .{});
+    const gx = gfx.Gfx.of(w) orelse return;
+    gatherWorld(.{ .gfx = gx, .w = w, .alpha = alpha });
     var it = w.query(.{CanvasModulate}).chunks();
     while (it.next()) |ch| {
         for (ch.slice(CanvasModulate)) |c| {
             var nm: [96]u8 = undefined;
             const name = std.mem.print(&nm, "{s}.modulate", .{c.pass}) catch continue;
-            gfx.setUniform(name, c.color) catch |err| log.warn("lights2d: cannot set {s}: {s}", .{ name, @errorName(err) });
+            gx.setUniform(name, c.color) catch |err| log.warn("lights2d: cannot set {s}: {s}", .{ name, @errorName(err) });
         }
     }
 }
 
-pub const GatherOptions = struct {
-    /// The lights and occluders belong to the editor's context preview: only the Scene view uses them.
-    context: bool = false,
-    /// Moved by minus this, for a world that is drawn shifted.
-    shift: Vec2 = .{},
-    /// Multiplies the intensity of the lights.
-    dim: f32 = 1,
-};
-
-/// Adds the lights and occluders of `w` to the frame, as the render hook does for the game's own world. A game that draws
-/// a world other than its own (the editor's context preview, `GatherOptions.context`) calls it for that world.
-pub fn gatherWorld(w: *ecs.World, alpha: f32, opts: GatherOptions) void {
+/// Adds the lights and occluders of `w` to the frame of `gfx`, as the render hook does for the game's own world. A game
+/// that draws a world other than its own (the editor's context preview) calls it for that world. With `context` they
+/// belong to the context preview, so only the Scene view uses them. They are moved by minus `shift`, for a world that is
+/// drawn shifted, and `dim` multiplies the intensity of the lights.
+pub fn gatherWorld(o: struct { gfx: *gfx.Gfx, w: *ecs.World, alpha: f32, context: bool = false, shift: Vec2 = .{}, dim: f32 = 1 }) void {
+    const gx = o.gfx;
+    const w = o.w;
+    const alpha = o.alpha;
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     {
@@ -231,11 +223,11 @@ pub fn gatherWorld(w: *ecs.World, alpha: f32, opts: GatherOptions) void {
             for (ch.slice(G), ch.slice(PointLight2D), 0..) |g, l, i| {
                 if (!l.enabled or l.intensity <= 0.001) continue;
                 const t = if (prevs.len > 0) G.interpolate(prevs[i], g, alpha) else g.local();
-                gfx.lights.append(alloc, .{
-                    .pos = t.pos.add(l.offset).sub(opts.shift),
+                gx.lights.append(alloc, .{
+                    .pos = t.pos.add(l.offset).sub(o.shift),
                     .color = .{ .r = l.color.r, .g = l.color.g, .b = l.color.b, .a = 1 },
-                    .intensity = l.intensity * opts.dim,
-                    .context = opts.context,
+                    .intensity = l.intensity * o.dim,
+                    .context = o.context,
                     .radius = l.range,
                     .shadow = if (l.cast_shadows) l.shadow_color.a else 0,
                     .kind = .point,
@@ -256,11 +248,11 @@ pub fn gatherWorld(w: *ecs.World, alpha: f32, opts: GatherOptions) void {
         while (it.next()) |ch| {
             for (ch.slice(G), ch.slice(DirectionalLight2D)) |g, l| {
                 if (!l.enabled or l.intensity <= 0.001) continue;
-                gfx.lights.append(alloc, .{
+                gx.lights.append(alloc, .{
                     .pos = .{},
                     .color = .{ .r = l.color.r, .g = l.color.g, .b = l.color.b, .a = 1 },
-                    .intensity = l.intensity * opts.dim,
-                    .context = opts.context,
+                    .intensity = l.intensity * o.dim,
+                    .context = o.context,
                     .radius = l.max_distance,
                     .shadow = if (l.cast_shadows) l.shadow_color.a else 0,
                     .kind = .directional,
@@ -288,9 +280,9 @@ pub fn gatherWorld(w: *ecs.World, alpha: f32, opts: GatherOptions) void {
                 const sn = @sin(g.rot);
                 for (occ.polygon) |p| {
                     const q = p.mul(g.scale);
-                    pts.append(alloc, v2(g.pos.x + q.x * cs - q.y * sn - opts.shift.x, g.pos.y + q.x * sn + q.y * cs - opts.shift.y)) catch break;
+                    pts.append(alloc, v2(g.pos.x + q.x * cs - q.y * sn - o.shift.x, g.pos.y + q.x * sn + q.y * cs - o.shift.y)) catch break;
                 }
-                addOccluderIn(.{ .points = pts.items, .closed = occ.closed, .shadow_layers = occ.shadow_layers, .context = opts.context });
+                gx.addOccluder(.{ .points = pts.items, .closed = occ.closed, .shadow_layers = occ.shadow_layers, .context = o.context });
             }
         }
     }
@@ -492,15 +484,12 @@ const Gpu = struct {
 };
 var gpu: Gpu = .{};
 
-/// A soft pass is in the graph: `gfx` sets it when it builds the pipelines.
-pub var soft_used = false;
-
 const Seg = gfx.OccluderSegment;
 
 var all_segs: std.ArrayList(Seg) = .empty;
 /// The most views one frame builds shadows for: the outputs of a game, or the views of an editor.
 pub const max_views = @max(@import("rendergraph/plan.zig").max_outputs, gfx.max_views);
-/// The shadow map row of each light of `gfx.lights` for each view, or -1.
+/// The shadow map row of each light of `Gfx.lights` for each view, or -1.
 var row_of: [max_views]std.ArrayList(i8) = @splat(.empty);
 var rows_used: u32 = 0;
 var row_uniform: [max_shadow_lights * 3][4]f32 = undefined;
@@ -508,10 +497,6 @@ var row_uniform: [max_shadow_lights * 3][4]f32 = undefined;
 const SegStore = struct {
     var texels: [max_shadow_lights * max_segments][4]f32 = undefined;
 };
-
-/// What the frame's last shadow build saw, for tests and the profiler.
-pub const Stats = struct { rows: u32 = 0, segments: u32 = 0, dropped: u32 = 0 };
-pub var stats: Stats = .{};
 
 fn ensureGpu() void {
     if (gpu.ready) return;
@@ -609,17 +594,18 @@ fn segDistance(p: Vec2, s: Seg) f32 {
 /// `max_shadow_lights` rows. A point light's map depends on the view only through the context preview, so
 /// views that see the same occluders share its row; a directional light has a row for each view. Does
 /// nothing when no light casts a shadow.
-pub fn buildShadows(views: []const View) void {
+pub fn buildShadows(gx: *gfx.Gfx, views: []const View) void {
     for (&row_of) |*list| list.clearRetainingCapacity();
     rows_used = 0;
-    stats = .{};
+    var stats: Stats = .{};
+    defer gx.lights2d.stats = stats;
     ensureGpu();
-    const lights = gfx.lights.items;
+    const lights = gx.lights.items;
     var row_light: [max_shadow_lights]u32 = undefined;
     var row_view: [max_shadow_lights]u8 = undefined;
     var want: u32 = 0;
     var context_segments = false;
-    for (gfx.occluder_segments.items) |s| context_segments = context_segments or s.context;
+    for (gx.occluder_segments.items) |s| context_segments = context_segments or s.context;
     for (lights, 0..) |l, i| {
         var shared_rows = [2]i8{ -1, -1 };
         for (views, 0..) |vw, o| {
@@ -650,12 +636,12 @@ pub fn buildShadows(views: []const View) void {
     rows_used = @min(want, max_shadow_lights);
 
     all_segs.clearRetainingCapacity();
-    for (gfx.occluders.items) |o| {
+    for (gx.occluders.items) |o| {
         const e = o.end();
         const c = [4]Vec2{ o.pos, v2(e.x, o.pos.y), e, v2(o.pos.x, e.y) };
         for (0..4) |k| all_segs.append(alloc, .{ .a = c[k], .b = c[(k + 1) % 4], .mask = 1 }) catch return;
     }
-    all_segs.appendSlice(alloc, gfx.occluder_segments.items) catch return;
+    all_segs.appendSlice(alloc, gx.occluder_segments.items) catch return;
 
     for (0..rows_used) |r| {
         const l = lights[row_light[r]];
@@ -708,7 +694,7 @@ pub fn buildShadows(views: []const View) void {
     pa.colors[0] = .{ .load_action = .DONTCARE, .store_action = .STORE };
     var at = sg.Attachments{};
     var rep_n: u32 = 0;
-    while (rep_n < bench_repeat) : (rep_n += 1) {
+    while (rep_n < gx.lights2d.bench_repeat) : (rep_n += 1) {
         at.colors[0] = gpu.map_att;
         sg.beginPass(.{ .action = pa, .attachments = at });
         sg.applyPipeline(gpu.pipe);
@@ -742,6 +728,7 @@ pub fn buildShadows(views: []const View) void {
 }
 
 pub const Run = struct {
+    gfx: *gfx.Gfx,
     pipe: sg.Pipeline,
     vbuf: sg.Buffer,
     /// World to clip space.
@@ -765,12 +752,14 @@ pub const Run = struct {
     /// Draws the lights of the frame additively into the pass that is open.
     pub fn run(a: Run) void {
         if (specular_wanted and a.specular == null) warnNoSpecularTarget();
-        if (gfx.lights.items.len == 0) return;
+        const lights = a.gfx.lights.items;
+        if (lights.len == 0) return;
+        const repeat = a.gfx.lights2d.bench_repeat;
         sg.applyPipeline(a.pipe);
         sg.applyUniforms(shd.UB_vs_params, sg.asRange(&shd.VsParams{ .xform = a.xf }));
         var rep_n: u32 = 0;
-        while (rep_n < bench_repeat) : (rep_n += 1) {
-            for (gfx.lights.items, 0..) |l, i| {
+        while (rep_n < repeat) : (rep_n += 1) {
+            for (lights, 0..) |l, i| {
                 if (l.context and !a.ctx) continue;
                 if (l.kind == .point) {
                     const sx = l.pos.x - a.eye.x;
@@ -811,12 +800,12 @@ pub const Run = struct {
 };
 
 test "lights2d: gather turns components into lights, occluder edges and a canvas tint" {
-    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
+    const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    defer link.deinit();
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = &link });
     defer w.deinit();
-    defer {
-        gfx.lights.clearAndFree(alloc);
-        gfx.occluder_segments.clearAndFree(alloc);
-    }
     const G = transform.GlobalTransform2D;
     const poly = [_]Vec2{ v2(0, 0), v2(10, 0), v2(10, 10) };
     _ = w.spawn(.{ G{ .pos = v2(5, 6) }, PointLight2D{ .range = 90, .cast_shadows = true, .size = 3 } });
@@ -824,10 +813,10 @@ test "lights2d: gather turns components into lights, occluder edges and a canvas
     _ = w.spawn(.{ G{ .rot = std.math.pi / 2.0 }, DirectionalLight2D{ .intensity = 0.5 } });
     _ = w.spawn(.{ G{ .pos = v2(100, 0) }, LightOccluder2D{ .polygon = &poly, .shadow_layers = 4 } });
     gather(&w, 1);
-    try std.testing.expectEqual(@as(usize, 2), gfx.lights.items.len);
+    try std.testing.expectEqual(@as(usize, 2), gx.lights.items.len);
     var point: ?gfx.Light = null;
     var dir: ?gfx.Light = null;
-    for (gfx.lights.items) |l| if (l.kind == .point) {
+    for (gx.lights.items) |l| if (l.kind == .point) {
         point = l;
     } else {
         dir = l;
@@ -837,31 +826,31 @@ test "lights2d: gather turns components into lights, occluder edges and a canvas
     try std.testing.expectEqual(@as(f32, 3), point.?.size);
     try std.testing.expectEqual(@as(f32, 5), point.?.pos.x);
     try std.testing.expect(@abs(dir.?.direction.x + 1) < 1e-5 and @abs(dir.?.direction.y) < 1e-5);
-    try std.testing.expectEqual(@as(usize, 3), gfx.occluder_segments.items.len);
-    try std.testing.expectEqual(@as(u32, 4), gfx.occluder_segments.items[0].mask);
-    try std.testing.expectEqual(@as(f32, 100), gfx.occluder_segments.items[0].a.x);
+    try std.testing.expectEqual(@as(usize, 3), gx.occluder_segments.items.len);
+    try std.testing.expectEqual(@as(u32, 4), gx.occluder_segments.items[0].mask);
+    try std.testing.expectEqual(@as(f32, 100), gx.occluder_segments.items[0].a.x);
 }
 
 test "lights2d: a world drawn for the context preview is shifted, dimmed and seen only by the Scene view" {
-    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
+    const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    defer link.deinit();
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = &link });
     defer w.deinit();
-    defer {
-        gfx.lights.clearAndFree(alloc);
-        gfx.occluder_segments.clearAndFree(alloc);
-    }
     const G = transform.GlobalTransform2D;
     const poly = [_]Vec2{ v2(0, 0), v2(10, 0), v2(10, 10) };
     _ = w.spawn(.{ G{ .pos = v2(100, 50) }, PointLight2D{ .intensity = 0.8 } });
     _ = w.spawn(.{ G{ .pos = v2(100, 50) }, LightOccluder2D{ .polygon = &poly } });
-    gatherWorld(&w, 1, .{ .context = true, .shift = v2(40, 20), .dim = 0.5 });
-    try std.testing.expectEqual(@as(usize, 1), gfx.lights.items.len);
-    const l = gfx.lights.items[0];
+    gatherWorld(.{ .gfx = gx, .w = &w, .alpha = 1, .context = true, .shift = v2(40, 20), .dim = 0.5 });
+    try std.testing.expectEqual(@as(usize, 1), gx.lights.items.len);
+    const l = gx.lights.items[0];
     try std.testing.expect(l.context);
     try std.testing.expectEqual(@as(f32, 60), l.pos.x);
     try std.testing.expectEqual(@as(f32, 30), l.pos.y);
     try std.testing.expectApproxEqAbs(@as(f32, 0.4), l.intensity, 1e-6);
-    try std.testing.expectEqual(@as(usize, 3), gfx.occluder_segments.items.len);
-    const sg0 = gfx.occluder_segments.items[0];
+    try std.testing.expectEqual(@as(usize, 3), gx.occluder_segments.items.len);
+    const sg0 = gx.occluder_segments.items[0];
     try std.testing.expect(sg0.context);
     try std.testing.expectEqual(@as(f32, 60), sg0.a.x);
     try std.testing.expect(segmentCounts(sg0, true));

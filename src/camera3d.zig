@@ -127,7 +127,7 @@ pub const Dof = struct {
 };
 
 /// How a camera exposes the picture. It takes effect in a render graph that has the `exposure` stage
-/// (`gfx.setStage(.exposure, true)`, `addToGraph(.exposure)`).
+/// (`Gfx.setStage(.exposure, true)`, `addToGraph(.exposure)`).
 pub const Exposure = struct {
     /// The scene's brightness is multiplied by this. 1 leaves it as it is.
     multiplier: f32 = 1,
@@ -510,7 +510,7 @@ fn resolve(b: *CameraBrain3D, cand: ?Cand, dt: f32, snapping: bool) void {
 const testing = std.testing;
 
 fn testWorld() !ecs.World {
-    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 1, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 1, .link = null });
     tr.install3D(&w);
     install(&w);
     return w;

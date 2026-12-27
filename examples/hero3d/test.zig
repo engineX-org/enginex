@@ -46,8 +46,8 @@ test "autopilot: the same seed and every worker count give one trace" {
     }
 }
 
-fn newSim(o: struct { registry: *e.scene.Registry, scene_text: ?[:0]const u8 = null, editor: bool = false }) !*game.Sim {
-    const sim = try game.Sim.create(e.fileio.alloc, .{ .registry = o.registry, .workers = null, .draw = null, .scene_text = o.scene_text, .editor = o.editor });
+fn newSim(o: struct { registry: *e.scene.Registry, link: *e.ecs.RunLink, scene_text: ?[:0]const u8 = null, editor: bool = false }) !*game.Sim {
+    const sim = try game.Sim.create(e.fileio.alloc, .{ .registry = o.registry, .workers = null, .link = o.link, .scene_text = o.scene_text, .editor = o.editor });
     sim.world.update(0);
     c3.snap(&sim.world);
     return sim;
@@ -57,8 +57,12 @@ test "hero3d: the hero idles, runs, and the first frame shows what a steady one 
     const guard = try test_env.Guard.enter();
     defer guard.leave();
     const alloc = e.fileio.alloc;
+    const gx = try e.gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+    defer gx.destroy();
+    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx };
+    defer link.deinit();
     var registry = game.initRegistry();
-    const sim = try newSim(.{ .registry = &registry });
+    const sim = try newSim(.{ .registry = &registry, .link = &link });
     defer sim.destroy(alloc);
 
     render3d.render.beginFrame(&sim.world, c3.current(&sim.world), 1);
@@ -134,8 +138,12 @@ test "scene: the saved world loads again with its shapes and bodies" {
     defer guard.leave();
     const p3 = e.physics3d;
     const alloc = e.fileio.alloc;
+    const gx = try e.gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+    defer gx.destroy();
+    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx };
+    defer link.deinit();
     var registry = game.initRegistry();
-    const sim = try newSim(.{ .registry = &registry });
+    const sim = try newSim(.{ .registry = &registry, .link = &link });
     defer sim.destroy(alloc);
     for (0..90) |_| sim.tick(1.0 / 60.0);
     try std.testing.expectEqual(@as(u32, 0), p3.unbuiltShapes(&sim.world));
@@ -145,7 +153,7 @@ test "scene: the saved world loads again with its shapes and bodies" {
     try e.scene.save(&sim.world, &sim.prefabs, &out.writer, .{ .diag = &diag });
     const saved = try e.scene.dupeZ(alloc, out.written());
     defer alloc.free(saved);
-    const again = try game.Sim.create(alloc, .{ .registry = &registry, .workers = null, .draw = null, .scene_text = saved });
+    const again = try game.Sim.create(alloc, .{ .registry = &registry, .workers = null, .link = null, .scene_text = saved });
     defer again.destroy(alloc);
     for (0..3) |_| again.tick(1.0 / 60.0);
     try std.testing.expectEqual(@as(u32, 0), p3.unbuiltShapes(&again.world));
@@ -157,8 +165,12 @@ test "hero3d: a tab without the hero is not playable and still draws" {
     defer guard.leave();
     const alloc = e.fileio.alloc;
     const tab_text: [:0]const u8 = ".{\n    .version = 1,\n    .entities = .{\n        .{ .id = 1, .prefab = \"prefabs/crystal.scene\" },\n    },\n}\n";
+    const gx = try e.gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+    defer gx.destroy();
+    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx };
+    defer link.deinit();
     var registry = game.initRegistry();
-    const sim = try newSim(.{ .registry = &registry, .scene_text = tab_text, .editor = true });
+    const sim = try newSim(.{ .registry = &registry, .link = &link, .scene_text = tab_text, .editor = true });
     defer sim.destroy(alloc);
     try std.testing.expect(!sim.playable());
     for (0..3) |_| render3d.render.beginFrame(&sim.world, c3.viewAt(&sim.world, 1), 1);

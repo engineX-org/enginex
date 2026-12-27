@@ -26,13 +26,11 @@ const Layer = enum { world, body };
 const L = p3.Layers(Layer);
 
 const Env = struct {
-    was_headless: bool,
     root: [256]u8 = undefined,
     root_len: usize = 0,
 
     fn begin() Env {
-        var e: Env = .{ .was_headless = gfx.headless };
-        gfx.headless = true;
+        var e: Env = .{};
         const r = fileio.assetRoot();
         @memcpy(e.root[0..r.len], r);
         e.root_len = r.len;
@@ -43,7 +41,6 @@ const Env = struct {
     fn end(e: *Env) void {
         assets.unloadAll();
         fileio.setAssetRoot(e.root[0..e.root_len]);
-        gfx.headless = e.was_headless;
     }
 };
 
@@ -58,8 +55,8 @@ fn walkSystem(w: *ecs.World) void {
     w.query(.{ *tr.Transform3D, *const Walker }).each(walkFn);
 }
 
-fn newWorld(o: struct { w: *ecs.World, workers: u32, physics: bool }) !void {
-    o.w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = o.workers, .draw = null });
+fn newWorld(o: struct { w: *ecs.World, workers: u32, physics: bool, link: ?*ecs.RunLink = null }) !void {
+    o.w.* = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = o.workers, .link = o.link });
     if (o.physics) p3.install(o.w, .{ .layers = L.Matrix.none() });
     tr.install3D(o.w);
     camera3d.install(o.w);
@@ -407,8 +404,12 @@ test "ik: a far entity skips IK at its low level of detail and shows the pose of
 test "ik: an entity that was hidden gets its IK pose in the frame that draws it again" {
     var env = Env.begin();
     defer env.end();
+    const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    defer link.deinit();
     var w: ecs.World = undefined;
-    try newWorld(.{ .w = &w, .workers = 0, .physics = false });
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &link });
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20, .z = -4 }, Quat.identity, "Idle_Loop", null);

@@ -74,7 +74,7 @@ pub const Check = struct {
 };
 
 pub fn bench(count: u32, threads: ?u32, range: f32) !void {
-    var w = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = threads, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = e.fileio.alloc, .threads = threads, .link = null });
     defer w.deinit();
     steering.install(&w, .{ .seed = 1 });
     const side: u32 = @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(count)))));

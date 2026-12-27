@@ -58,9 +58,9 @@ pub const Game = struct {
         push(ctx.world, dt, .{ .x = g.map.axis(.left, .right), .y = g.map.axis(.up, .down) });
     }
 
-    pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         const style: text.Style = .{ .font = &g.font, .size = 24, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-        _ = text.drawLine(e.gfx.layer("hud"), style, m.v2(20, 16), "Arrow keys or WASD move the crate", null);
+        _ = text.drawLine(ctx.gfx.layer("hud"), style, m.v2(20, 16), "Arrow keys or WASD move the crate", null);
     }
 };
 

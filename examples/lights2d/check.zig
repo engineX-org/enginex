@@ -49,23 +49,23 @@ pub const Check = struct {
     scenes: *Scenes,
 
     /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-    pub fn drive(c: *Check, frame: u32) ?u8 {
+    pub fn drive(c: *Check, gx: *gfx.Gfx, frame: u32) ?u8 {
         if (frame < series_start) {
             const k = frame / per_scene;
             const f = frame % per_scene;
-            if (f == 0) c.scenes.setup(order[k], .{});
-            if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
+            if (f == 0) c.scenes.setup(gx, order[k], .{});
+            if (f == shot_at) gx.requestScreenshot(scenePath(order[k]));
             return null;
         }
         const i = frame - series_start;
-        if (i == 0) c.scenes.setup(.series, .{});
+        if (i == 0) c.scenes.setup(gx, .series, .{});
         if (i < series_n) {
             var b: [96]u8 = undefined;
-            gfx.requestScreenshot(seriesPath(&b, i));
+            gx.requestScreenshot(seriesPath(&b, i));
             return null;
         }
         if (i < series_n + 4) return null;
-        return evaluate();
+        return evaluate(gx);
     }
 };
 
@@ -87,7 +87,8 @@ const Shot = struct {
             log.err("lights2d: FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
             return null;
         };
-        return .{ .img = img, .kx = @as(f32, @floatFromInt(img.w)) / gfx.view_w, .ky = @as(f32, @floatFromInt(img.h)) / gfx.view_h };
+        const k = gfx.viewScale(@intCast(img.w), @intCast(img.h));
+        return .{ .img = img, .kx = k, .ky = k };
     }
 
     fn deinit(s: Shot) void {
@@ -213,7 +214,7 @@ const max_block_step: f32 = 16;
 
 // ------------------------------------------------------------------------------ the check
 
-fn evaluate() u8 {
+fn evaluate(gx: *gfx.Gfx) u8 {
     var r = Report{};
     const gray = Scenes.floor_gray;
     // falloff
@@ -340,7 +341,7 @@ fn evaluate() u8 {
 
     // frames of a moving light and occluder
     {
-        const kx = @as(f32, @floatFromInt(prevW())) / gfx.view_w;
+        const kx = @as(f32, @floatFromInt(prevW())) / gx.view_w;
         var worst: f32 = 0;
         var worst_at: usize = 0;
         var moved: f32 = 0;

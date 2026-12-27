@@ -9,7 +9,7 @@
 //!
 //! A game draws the components of a world with one call per canvas:
 //!
-//!     mesh2d.draw(&world, gfx.layer("world"), null, null, alpha);
+//!     mesh2d.draw(&world, ctx.gfx.layer("world"), null, null, alpha);
 //!
 //! and registers `mesh2d.Mesh2D` in its scene registry so scenes and the editor's inspector have it.
 //!
@@ -905,9 +905,6 @@ test "mesh2d: an opaque image is a rectangle and an empty one has no mesh" {
 }
 
 test "mesh2d: a Mesh2D loads from a scene file, saves back the same text and draws its triangles" {
-    const was_headless = gfx.headless;
-    gfx.headless = true;
-    defer gfx.headless = was_headless;
     const scene = @import("scene/scene.zig");
     const text =
         \\.{
@@ -924,7 +921,7 @@ test "mesh2d: a Mesh2D loads from a scene file, saves back the same text and dra
         \\}
         \\
     ;
-    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .link = null });
     defer w.deinit();
     const reg = scene.Registry.init(.{ transform.Transform2D, Mesh2D });
     var prefabs = scene.Prefabs.init(testing.allocator, &reg, scene.Source.none);

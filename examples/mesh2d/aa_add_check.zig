@@ -3,7 +3,7 @@
 //! The graph is `mesh2d.zon`: its `final` pass is the composite of albedo, lit and light images with
 //! the HUD layer, like the last pass of Courier's graph.
 //!
-//! - Adding both effects with `gfx.addToGraph` switches FXAA on; with the antialiasing set to none the
+//! - Adding both effects with `Gfx.addToGraph` switches FXAA on; with the antialiasing set to none the
 //!   picture is the same bytes: the old present pass now draws into an `rgba8` target and the off passes copy it.
 //! - The scene is three turned rectangles with hard edges, drawn into the world layer so the
 //!   composite carries them to the antialiasing pass. With FXAA on and with SMAA on, at least 0.5 of
@@ -79,17 +79,17 @@ pub const Check = struct {
     failed: bool = false,
 
     /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
-    pub fn drive(c: *Check, frame: u32) ?u8 {
+    pub fn drive(c: *Check, gx: *gfx.Gfx, frame: u32) ?u8 {
         switch (frame) {
-            8 => gfx.requestScreenshot(before_png),
-            12 => c.add(),
-            20 => gfx.requestScreenshot(added_png),
-            24 => c.set(.fxaa),
-            32 => gfx.requestScreenshot(fxaa_png),
-            36 => c.set(.{ .smaa = .high }),
-            44 => gfx.requestScreenshot(smaa_png),
-            48 => c.set(.none),
-            56 => gfx.requestScreenshot(off_png),
+            8 => gx.requestScreenshot(before_png),
+            12 => c.add(gx),
+            20 => gx.requestScreenshot(added_png),
+            24 => c.set(gx, .fxaa),
+            32 => gx.requestScreenshot(fxaa_png),
+            36 => c.set(gx, .{ .smaa = .high }),
+            44 => gx.requestScreenshot(smaa_png),
+            48 => c.set(gx, .none),
+            56 => gx.requestScreenshot(off_png),
             62 => return c.evaluate(),
             else => {},
         }
@@ -101,17 +101,17 @@ pub const Check = struct {
         c.failed = true;
     }
 
-    fn add(c: *Check) void {
-        for ([_]gfx.QualityFeature{ .fxaa, .smaa }) |f| gfx.addToGraph(f) catch |err| {
-            const why = if (gfx.graphHost()) |h| h.diag.message() else "";
+    fn add(c: *Check, gx: *gfx.Gfx) void {
+        for ([_]gfx.QualityFeature{ .fxaa, .smaa }) |f| gx.addToGraph(f) catch |err| {
+            const why = if (gx.graphHost()) |h| h.diag.message() else "";
             return c.fail("addToGraph(.{s}): {s}: {s}", .{ @tagName(f), @errorName(err), why });
         };
-        if (gfx.antialiasing() != .fxaa) c.fail("addToGraph(.fxaa) did not switch FXAA on", .{});
-        c.set(.none);
+        if (gx.antialiasing() != .fxaa) c.fail("addToGraph(.fxaa) did not switch FXAA on", .{});
+        c.set(gx, .none);
     }
 
-    fn set(c: *Check, mode: gfx.Antialiasing) void {
-        gfx.setAntialiasing(mode) catch |err| c.fail("setAntialiasing: {s}", .{@errorName(err)});
+    fn set(c: *Check, gx: *gfx.Gfx, mode: gfx.Antialiasing) void {
+        gx.setAntialiasing(mode) catch |err| c.fail("setAntialiasing: {s}", .{@errorName(err)});
     }
 
     fn read(c: *Check, path: [:0]const u8) ?gfx.Rgba {

@@ -72,7 +72,7 @@ fn registry() scene.Registry {
 const Game = struct {
     world: ecs.World,
     shapes: debug.Shapes = .{},
-    draw: ecs.RenderList = .{ .gpa = alloc },
+    link: ecs.RunLink = .{ .gpa = alloc },
     source: scene.EmbeddedSource = .{ .files = &.{} },
     files: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
     reg: scene.Registry,
@@ -80,8 +80,8 @@ const Game = struct {
     loaded: scene.LoadResult,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.draw.debug = &g.shapes;
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &g.draw });
+        g.link.debug = &g.shapes;
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &g.link });
         nav2d.install(&g.world, .{});
         nav2d.bakeFrom(&g.world, Layer);
         const z = try scene.dupeZ(alloc, text);
@@ -116,9 +116,9 @@ const Game = struct {
 const Harness = struct {
     gpa: std.mem.Allocator,
     game: *Game,
+    gx: *gfx.Gfx,
     ed: *Editor,
     ctx: *c.ImGuiContext,
-    was_headless: bool,
     old_root_buf: [512]u8 = undefined,
     old_root_len: usize = 0,
     source_buf: [64]u8 = undefined,
@@ -132,17 +132,16 @@ const Harness = struct {
         @memcpy(h.old_root_buf[0..old_root.len], old_root);
         h.old_root_len = old_root.len;
         fileio.setAssetRoot(o.dir);
-        h.was_headless = gfx.headless;
-        gfx.headless = true;
         h.game = try alloc.create(Game);
         h.game.source = .{ .files = &.{} };
         h.game.reg = registry();
         h.game.shapes = .{};
-        h.game.draw = .{ .gpa = alloc };
+        h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+        h.game.link = .{ .gpa = alloc, .gfx = h.gx };
         h.game.files = .{ .first = scene.Source.none, .second = h.game.source.source() };
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.files.source());
         try h.game.load(o.text);
-        h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} } });
+        h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} }, .gfx = h.gx });
         h.ed.dpi_override = 1;
         h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"}, .console = &h.ed.console });
         h.ctx = c.igCreateContext(null).?;
@@ -161,12 +160,12 @@ const Harness = struct {
         h.ed.items.deinit(alloc);
         h.ed.tabs.cams.deinit(alloc);
         h.game.destroy();
-        h.game.draw.deinit();
+        h.game.link.deinit();
+        h.gx.destroy();
         h.game.shapes.deinit();
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
         h.ed.destroy();
-        gfx.headless = h.was_headless;
         fileio.setAssetRoot(h.old_root_buf[0..h.old_root_len]);
         h.gpa.destroy(h);
     }

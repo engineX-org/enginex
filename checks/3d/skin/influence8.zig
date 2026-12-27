@@ -51,6 +51,7 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 10 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -61,16 +62,16 @@ pub const Check = struct {
         if (k == 0) {
             if (!self.setup(mr0)) return 1;
             if (self.mutation == .four) render3d.render.skin_influence_cap = 4;
-            common.setPass(.{ .name = "taa", .on = false });
-            common.setPass(.{ .name = "velocity_view", .on = false });
+            common.setPass(.{ .gfx = gx, .name = "taa", .on = false });
+            common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false });
             showRibbons(.{ .world = world, .on = false });
         }
         switch (k) {
-            4 => gfx.requestScreenshot(png.bg),
+            4 => gx.requestScreenshot(png.bg),
             8 => showRibbons(.{ .world = world, .on = true }),
             12 => {
                 self.vp = render3d.render.frame.vp;
-                gfx.requestScreenshot(png.rest);
+                gx.requestScreenshot(png.rest);
             },
             16 => for (names) |n| animOf(world, n).playOnce("Spread", 0),
             else => {},
@@ -93,16 +94,16 @@ pub const Check = struct {
             4 => {
                 self.vp = render3d.render.frame.vp;
                 self.palettes(world, &self.pal, null);
-                gfx.requestScreenshot(png.spread);
+                gx.requestScreenshot(png.spread);
             },
             12 => setShadows(.{ .world = world, .on = true }),
-            20 => gfx.requestScreenshot(png.shadow),
+            20 => gx.requestScreenshot(png.shadow),
             22 => {
                 setShadows(.{ .world = world, .on = false });
-                common.setPass(.{ .name = "taa", .on = true });
-                common.setPass(.{ .name = "velocity_view", .on = true });
+                common.setPass(.{ .gfx = gx, .name = "taa", .on = true });
+                common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = true });
             },
-            38 => gfx.requestScreenshot(png.vel_still),
+            38 => gx.requestScreenshot(png.vel_still),
             40 => {
                 const an = animOf(world, names[0]);
                 an.playOnce("Spread", 0);
@@ -114,11 +115,11 @@ pub const Check = struct {
         if (d == 48) {
             self.vp = render3d.render.frame.vp;
             self.palettes(world, &self.pal_move, &self.pal_prev);
-            gfx.requestScreenshot(png.vel_move);
+            gx.requestScreenshot(png.vel_move);
         }
         if (d == 50) {
-            common.setPass(.{ .name = "taa", .on = false });
-            common.setPass(.{ .name = "velocity_view", .on = false });
+            common.setPass(.{ .gfx = gx, .name = "taa", .on = false });
+            common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false });
         }
         if (d == 62) return self.evaluate(world);
         return null;

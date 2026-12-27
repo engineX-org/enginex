@@ -27,9 +27,8 @@
 //! A model's sets go when its asset unloads, and a bake goes with the last set that uses it.
 //!
 //! `reloadChanged` rebakes the library files that changed: it compares the size and the modification time of
-//! each file and reads it only when one differs (a backend without a modification time compares sizes). The
-//! renderer calls it once a second while `gfx.hot_reload` is on. Animators playing a clip of a changed library
-//! keep their place by clip name.
+//! each file and reads it only when one differs (a backend without a modification time compares sizes).
+//! Animators playing a clip of a changed library keep their place by clip name.
 const anim_clip = @import("../anim/clip.zig");
 const anim_pose = @import("../anim/pose.zig");
 const c = @import("cgltf");

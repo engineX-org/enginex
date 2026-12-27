@@ -273,9 +273,7 @@ test "rendergraph: quality: a mode the graph lacks is refused with a reason and 
     try q.setAntialiasing(h, .taa);
 
     // A sample count above what the device does.
-    const had_samples = plan_mod.max_samples;
-    defer plan_mod.max_samples = had_samples;
-    plan_mod.max_samples = 4;
+    h.caps.max_samples = 4;
     try std.testing.expect(q.antialiasingAvailability(h, .{ .msaa = 8 }) != null);
     try std.testing.expectError(error.Unavailable, q.setAntialiasing(h, .{ .msaa = 8 }));
     try q.setAntialiasing(h, .{ .msaa = 4 });
@@ -1720,11 +1718,10 @@ test "rendergraph: quality: FSR2 at the graph's render scale is refused above 1,
 
 test "rendergraph: quality: a backend without SDFGI refuses the stage with its reason and leaves the graph alone" {
     if (!profile.has3d) return error.SkipZigTest;
-    q.sdfgi_unsupported = "SDFGI needs Metal or Vulkan";
-    defer q.sdfgi_unsupported = null;
     const r = try Rig.open(graphs[0]);
     defer r.close();
     const h = r.h();
+    h.caps.sdfgi_unsupported = "SDFGI needs Metal or Vulkan";
     try std.testing.expectEqualStrings("SDFGI needs Metal or Vulkan", q.canAdd(h, .sdfgi).?);
     try std.testing.expectError(error.Refused, q.addToGraph(h, .sdfgi));
     try std.testing.expect(!q.has(h, .sdfgi));

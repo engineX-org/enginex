@@ -75,6 +75,7 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
@@ -82,33 +83,33 @@ pub const Check = struct {
                 setSky(world, sky_a);
                 self.vp_floor = render3d.render.frame.vp;
             },
-            10 => gfx.requestScreenshot(path(.sky_a)),
+            10 => gx.requestScreenshot(path(.sky_a)),
             12 => setSky(world, sky_b),
-            22 => gfx.requestScreenshot(path(.sky_b)),
+            22 => gx.requestScreenshot(path(.sky_b)),
             24 => {
                 setSky(world, Color.black);
                 light(.{ .world = world, .name = "sun", .on = true });
             },
-            34 => gfx.requestScreenshot(path(.sun)),
+            34 => gx.requestScreenshot(path(.sun)),
             36 => {
                 light(.{ .world = world, .name = "sun", .on = false });
                 light(.{ .world = world, .name = "point", .on = true });
             },
-            46 => gfx.requestScreenshot(path(.point)),
+            46 => gx.requestScreenshot(path(.point)),
             48 => {
                 light(.{ .world = world, .name = "point", .on = false });
                 light(.{ .world = world, .name = "spot", .on = true });
             },
-            58 => gfx.requestScreenshot(path(.spot)),
+            58 => gx.requestScreenshot(path(.spot)),
             60 => {
                 light(.{ .world = world, .name = "spot", .on = false });
                 setGradient(world);
             },
-            70 => gfx.requestScreenshot(path(.grad_floor)),
+            70 => gx.requestScreenshot(path(.grad_floor)),
             72 => setWallCamera(world),
             132 => {
                 self.vp_wall = render3d.render.frame.vp;
-                gfx.requestScreenshot(path(.grad_wall));
+                gx.requestScreenshot(path(.grad_wall));
             },
             146 => return self.evaluate(),
             else => {},

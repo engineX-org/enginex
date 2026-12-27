@@ -29,7 +29,7 @@ const Loaded = struct {
     fn open(text: [:0]const u8) !*Loaded {
         const l = try alloc.create(Loaded);
         errdefer alloc.destroy(l);
-        l.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        l.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         errdefer l.world.deinit();
         l.reg = registry();
         l.prefabs = scene.Prefabs.init(alloc, &l.reg, scene.Source.none);
@@ -63,7 +63,7 @@ const Loaded = struct {
 
 fn expectLoadError(text: [:0]const u8, wanted: []const u8) !void {
     const reg = registry();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
@@ -265,7 +265,7 @@ test "scene: a prefab and its instances keep the angles they were written with" 
     const S = struct {
         const src: scene.EmbeddedSource = .{ .files = &files };
     };
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, S.src.source());
     defer prefabs.deinit();
@@ -292,7 +292,7 @@ test "scene: a camera rig written in degrees loads its yaw and pitch in radians 
     if (!profile.has3d) return error.SkipZigTest;
     const camera3d = @import("../camera3d.zig");
     var reg = scene.Registry.init(.{ Transform3D, camera3d.ThirdPersonOrbit, camera3d.FirstPerson });
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();

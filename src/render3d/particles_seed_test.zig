@@ -74,7 +74,7 @@ const Made = struct {
 
 fn load(made: *Made, entities: []const u8) !void {
     const reg = registry();
-    made.w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    made.w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     made.prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     const text = try alloc.printSentinel(".{{\n    .version = 1,\n    .entities = .{{\n{s}    }},\n}}\n", .{entities}, 0);
     defer alloc.free(text);
@@ -125,7 +125,7 @@ test "particles: two emitters with the same seed make different particles" {
 }
 
 test "particles: emitters spawned at run time have streams of their own" {
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     const p: comps.GpuParticles3D = .{ .amount = 64, .lifetime = 3, .one_shot = true, .explosiveness = 1, .seed = 5 };
     const first = w.spawn(.{ tr.Transform3D{}, p });

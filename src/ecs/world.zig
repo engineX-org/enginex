@@ -5,6 +5,7 @@ const clock = @import("../clock.zig");
 const cmds = @import("commands.zig");
 const cpu = @import("../platform/cpu.zig");
 const debug = @import("../debug.zig");
+const gfx = @import("../gfx.zig");
 const jobs = @import("jobs.zig");
 const prof = @import("prof.zig");
 const query_mod = @import("query.zig");
@@ -32,22 +33,25 @@ pub const RenderHook = *const fn (w: *World, alpha: f32) void;
 pub const RenderStage = enum { views, gather, draw };
 const StagedHook = struct { stage: RenderStage, f: RenderHook };
 
-/// The worlds a run draws. The app loop runs the render hooks of each once per frame, in the order the worlds
-/// got their first hook. A world names its list in `World.init` and leaves it in `World.deinit`;
-/// `RenderList.deinit` detaches any worlds still in it.
-pub const RenderList = struct {
+/// What ties a world to the run that draws it, `ctx.run.link`: the worlds the run draws, and what the run owns that
+/// their code reaches through them. The app loop runs the render hooks of each world once per frame, in the order
+/// the worlds got their first hook. A world names its link in `World.init` and leaves it in `World.deinit`;
+/// `RunLink.deinit` detaches any worlds still in it.
+pub const RunLink = struct {
     gpa: std.mem.Allocator,
     worlds: std.ArrayList(*World) = .empty,
-    /// The debug shapes of the run, which `debug.of` gives to the worlds of this list. Null draws none.
+    /// The debug shapes of the run, which `debug.of` gives to the worlds of this link. Null draws none.
     debug: ?*debug.Shapes = null,
+    /// The renderer of the run, which `gfx.Gfx.of` gives to the worlds of this link. Null when nothing draws them.
+    gfx: ?*gfx.Gfx = null,
 
-    pub fn deinit(l: *RenderList) void {
-        for (l.worlds.items) |w| w.draw = null;
+    pub fn deinit(l: *RunLink) void {
+        for (l.worlds.items) |w| w.link = null;
         l.worlds.deinit(l.gpa);
     }
 
     /// `alpha` in [0,1] is how far the frame is between the last two ticks.
-    pub fn run(l: *const RenderList, alpha: f32) void {
+    pub fn run(l: *const RunLink, alpha: f32) void {
         for (l.worlds.items) |w| w.runRenderHooks(alpha);
     }
 };
@@ -110,7 +114,7 @@ pub const World = struct {
 
     render_hooks: std.ArrayList(StagedHook) = .empty,
     render_reg: ?*World = null,
-    draw: ?*RenderList = null,
+    link: ?*RunLink = null,
 
     scripts: std.ArrayList(*script.Entry) = .empty,
     script_of: [cfg.max_components]u16 = @splat(none_col),
@@ -125,9 +129,9 @@ pub const World = struct {
     iter_locks: std.atomic.Value(u32) = .init(0),
 
     /// `threads` is the number of worker threads: null is `defaultWorkers()`, 0 runs everything on the calling
-    /// thread. `draw` is the list of the run that draws this world (`&ctx.run.draw`), or null for a world nothing
-    /// draws: a test, a headless tool, a scratch world. The world joins the list at its first render hook.
-    pub fn init(o: struct { gpa: std.mem.Allocator, threads: ?u32 = null, draw: ?*RenderList }) !World {
+    /// thread. `link` ties the world to the run that draws it (`&ctx.run.link`), or is null for a world nothing
+    /// draws: a test, a headless tool, a scratch world. The world joins the link at its first render hook.
+    pub fn init(o: struct { gpa: std.mem.Allocator, threads: ?u32 = null, link: ?*RunLink }) !World {
         const alloc = o.gpa;
         clock.ensure();
         const n_workers: u32 = o.threads orelse defaultWorkers();
@@ -141,14 +145,14 @@ pub const World = struct {
             .chunk_pool = .{ .alloc = alloc },
             .pool = pool,
             .cmd_bufs = bufs,
-            .draw = o.draw,
+            .link = o.link,
         };
         _ = w.findOrCreateArchetype(.{});
         return w;
     }
 
     pub fn deinit(w: *World) void {
-        if (w.draw) |l| {
+        if (w.link) |l| {
             if (w.render_reg) |at| {
                 if (std.mem.findScalar(*World, l.worlds.items, at)) |i| _ = l.worlds.orderedRemove(i);
             }
@@ -700,10 +704,10 @@ pub const World = struct {
         w.render_hooks.insert(w.alloc, at, .{ .stage = stage, .f = f }) catch @panic("ecs: out of memory (render hooks)");
         if (w.render_reg != null) return;
         w.render_reg = w;
-        if (w.draw) |l| l.worlds.append(l.gpa, w) catch @panic("ecs: out of memory (render list)");
+        if (w.link) |l| l.worlds.append(l.gpa, w) catch @panic("ecs: out of memory (run link)");
     }
 
-    /// Runs this world's render hooks in stage order; `alpha` is as in `RenderList.run`.
+    /// Runs this world's render hooks in stage order; `alpha` is as in `RunLink.run`.
     pub fn runRenderHooks(w: *World, alpha: f32) void {
         if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
         for (w.render_hooks.items) |h| h.f(w, alpha);

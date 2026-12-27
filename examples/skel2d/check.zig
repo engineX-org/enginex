@@ -82,7 +82,8 @@ const Shot = struct {
             log.err("skel2d: FAIL cannot read {s}\n", .{path});
             return null;
         };
-        return .{ .img = img, .kx = @as(f32, @floatFromInt(img.w)) / gfx.view_w, .ky = @as(f32, @floatFromInt(img.h)) / gfx.view_h };
+        const k = gfx.viewScale(@intCast(img.w), @intCast(img.h));
+        return .{ .img = img, .kx = k, .ky = k };
     }
 
     fn deinit(s: Shot) void {
@@ -287,7 +288,7 @@ pub const Check = struct {
     report: Report = .{},
     pending: ?usize = null,
 
-    pub fn drive(c: *Check, frame: u32) ?u8 {
+    pub fn drive(c: *Check, gx: *gfx.Gfx, frame: u32) ?u8 {
         if (c.pending) |k| {
             c.report.snaps[k] = c.scenes.seam_world;
             c.pending = null;
@@ -297,14 +298,14 @@ pub const Check = struct {
                 c.scenes.setup(.hero);
                 c.scenes.setSpeed(1);
             }
-            if (frame == hero_len - 4) gfx.requestScreenshot(dir ++ "skel2d_hero_walk.png");
+            if (frame == hero_len - 4) gx.requestScreenshot(dir ++ "skel2d_hero_walk.png");
             return null;
         }
         if (frame < still_at) {
             const k = (frame - plates_at) / plate_len;
             const f = (frame - plates_at) % plate_len;
             if (f == 0) c.scenes.setup(plate_order[k]);
-            if (f == 6) gfx.requestScreenshot(platePath(plate_order[k]));
+            if (f == 6) gx.requestScreenshot(platePath(plate_order[k]));
             return null;
         }
         if (frame < seam_at) {
@@ -312,7 +313,7 @@ pub const Check = struct {
             if (f == 0) c.scenes.setup(.still);
             if (f >= still_first and f < still_first + still_n) {
                 var b: [96]u8 = undefined;
-                gfx.requestScreenshot(pathOf(&b, "still", f - still_first));
+                gx.requestScreenshot(pathOf(&b, "still", f - still_first));
             }
             return null;
         }
@@ -325,7 +326,7 @@ pub const Check = struct {
             if (f >= seam_first and (f - seam_first) % seam_every == 0 and (f - seam_first) / seam_every < seam_n) {
                 const k = (f - seam_first) / seam_every;
                 var b: [96]u8 = undefined;
-                gfx.requestScreenshot(pathOf(&b, "seam", k));
+                gx.requestScreenshot(pathOf(&b, "seam", k));
                 c.pending = k;
             }
             return null;
@@ -337,14 +338,14 @@ pub const Check = struct {
             if (f == series_stop) c.scenes.setSpeed(0);
             if (f < series_n) {
                 var b: [96]u8 = undefined;
-                gfx.requestScreenshot(pathOf(&b, "series", f));
+                gx.requestScreenshot(pathOf(&b, "series", f));
             }
             return null;
         }
         if (frame < end_at) {
             const f = frame - mixed_at;
             if (f == 0) c.scenes.setup(.mixed);
-            if (f == mixed_shot) gfx.requestScreenshot(dir ++ "skel2d_mixed.png");
+            if (f == mixed_shot) gx.requestScreenshot(dir ++ "skel2d_mixed.png");
             return null;
         }
         return c.evaluate();

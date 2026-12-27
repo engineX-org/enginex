@@ -77,17 +77,18 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
                 0 => {
-                    setSsao(.{ .on = false });
-                    setTonemap(1, 1, 0);
+                    setSsao(.{ .gfx = gx, .on = false });
+                    setTonemap(gx, 1, 1, 0);
                     face(world, 0);
                 },
-                8 => gfx.requestScreenshot(ref_png),
+                8 => gx.requestScreenshot(ref_png),
                 16 => return 0,
                 else => {},
             }
@@ -95,41 +96,41 @@ pub const Check = struct {
         }
         switch (k) {
             0 => {
-                setSsao(.{ .on = false });
-                setTonemap(1, 1, 0);
+                setSsao(.{ .gfx = gx, .on = false });
+                setTonemap(gx, 1, 1, 0);
                 setCurve(world, .aces_fit, 0);
                 face(world, 0);
                 setCamera(world, .{});
             },
-            t_off => gfx.requestScreenshot(env_off_png),
+            t_off => gx.requestScreenshot(env_off_png),
             t_off + 1 => {
                 setCamera(world, .{ .auto = true });
-                _ = gfx.setPassEnabled(.{ .name = "exposure", .on = false });
+                _ = gx.setPassEnabled(.{ .name = "exposure", .on = false });
             },
-            t_off + 9 => gfx.requestScreenshot(stage_off_png),
+            t_off + 9 => gx.requestScreenshot(stage_off_png),
             t_off + 10 => {
-                _ = gfx.setPassEnabled(.{ .name = "exposure", .on = true });
+                _ = gx.setPassEnabled(.{ .name = "exposure", .on = true });
                 setCamera(world, .{ .multiplier = 2 });
             },
-            t_off + 18 => gfx.requestScreenshot(m2_png),
+            t_off + 18 => gx.requestScreenshot(m2_png),
             t_off + 19 => setCamera(world, .{ .multiplier = 0.5 }),
-            t_off + 27 => gfx.requestScreenshot(m05_png),
+            t_off + 27 => gx.requestScreenshot(m05_png),
             t_mult => {
                 setCamera(world, .{});
                 face(world, 90);
             },
             t_auto => {
-                setTonemap(texp, 1, 0);
+                setTonemap(gx, texp, 1, 0);
                 setCurve(world, .linear, 0);
                 face(world, 0);
                 setCamera(world, .{ .auto = true, .speed = speed, .scale = scale });
             },
             t_taa => {
-                gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the exposure stage: {s}", .{@errorName(err)});
-                gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
+                gx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the exposure stage: {s}", .{@errorName(err)});
+                gx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
                 face(world, 0);
             },
-            t_taa + 2 => if (orderProblem()) |why| self.fail("{s}", .{why}) else log.debug("checks3d: exposure check: order: after addToGraph(.taa) the temporal pass comes before the exposure stage, which reads what it wrote\n", .{}),
+            t_taa + 2 => if (orderProblem(gx)) |why| self.fail("{s}", .{why}) else log.debug("checks3d: exposure check: order: after addToGraph(.taa) the temporal pass comes before the exposure stage, which reads what it wrote\n", .{}),
             else => {},
         }
         if (k >= t_curves and k < t_curves + curves.len * inputs.len * 3) {
@@ -138,25 +139,25 @@ pub const Check = struct {
             const c = i / inputs.len;
             const j = i % inputs.len;
             if (phase == 0) {
-                setTonemap(inputs[j] / bright_e, 1, 0);
+                setTonemap(gx, inputs[j] / bright_e, 1, 0);
                 setCurve(world, curves[c].which, curves[c].white);
                 face(world, 90);
             }
-            if (phase == 2) gfx.requestScreenshot(Check.curveName(c, j));
+            if (phase == 2) gx.requestScreenshot(Check.curveName(c, j));
         }
         // The auto exposure series: the turn to the bright wall (kind 1), and back (kind 2).
-        if (k >= t_still and k < t_still + still_n) gfx.requestScreenshot(Check.seriesName(0, k - t_still));
+        if (k >= t_still and k < t_still + still_n) gx.requestScreenshot(Check.seriesName(0, k - t_still));
         if (k >= t_up and k < t_up + series_n) {
             const i = k - t_up;
             if (i <= turn_n) face(world, 90 * @as(f32, @floatFromInt(i)) / turn_n);
-            gfx.requestScreenshot(Check.seriesName(1, i));
+            gx.requestScreenshot(Check.seriesName(1, i));
         }
         if (k >= t_down and k < t_down + series_n) {
             const i = k - t_down;
             if (i <= turn_n) face(world, 90 - 90 * @as(f32, @floatFromInt(i)) / turn_n);
-            gfx.requestScreenshot(Check.seriesName(2, i));
+            gx.requestScreenshot(Check.seriesName(2, i));
         }
-        if (k >= t_taa_still and k < t_taa_still + still_n) gfx.requestScreenshot(Check.seriesName(3, k - t_taa_still));
+        if (k >= t_taa_still and k < t_taa_still + still_n) gx.requestScreenshot(Check.seriesName(3, k - t_taa_still));
         if (k == t_end) return self.evaluate();
         return null;
     }
@@ -489,8 +490,8 @@ fn awp(x: f64, contrast: f64, white: f64) f64 {
 // ------------------------------------------------------------------------------ the scene
 
 /// Null when the graph has a temporal pass, then the exposure stage that reads its target, then the tonemap that reads it.
-fn orderProblem() ?[]const u8 {
-    const h = gfx.graphHost() orelse return "no graph";
+fn orderProblem(gx: *gfx.Gfx) ?[]const u8 {
+    const h = gx.graphHost() orelse return "no graph";
     const passes = h.parsed.graph.passes;
     var taa_i: ?usize = null;
     var ex_i: ?usize = null;
@@ -519,12 +520,13 @@ fn face(world: *ecs.World, deg: f32) void {
     if (world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = std.math.degreesToRadians(deg);
 }
 
-fn setSsao(o: struct { on: bool }) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gfx.setPassEnabled(.{ .name = name, .on = o.on });
+fn setSsao(o: struct { gfx: *gfx.Gfx, on: bool }) void {
+    const gx = o.gfx;
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gx.setPassEnabled(.{ .name = name, .on = o.on });
 }
 
-fn setParam(field: []const u8, v: f32) void {
-    const h = gfx.graphHost() orelse return;
+fn setParam(gx: *gfx.Gfx, field: []const u8, v: f32) void {
+    const h = gx.graphHost() orelse return;
     _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", field, &.{v});
 }
 
@@ -536,8 +538,8 @@ fn setCurve(world: *ecs.World, which: render3d.environment.Tonemap, white: f32) 
     }
 }
 
-fn setTonemap(exposure: f32, saturation: f32, vignette: f32) void {
-    setParam("exposure", exposure);
-    setParam("saturation", saturation);
-    setParam("vignette", vignette);
+fn setTonemap(gx: *gfx.Gfx, exposure: f32, saturation: f32, vignette: f32) void {
+    setParam(gx, "exposure", exposure);
+    setParam(gx, "saturation", saturation);
+    setParam(gx, "vignette", vignette);
 }

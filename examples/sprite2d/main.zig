@@ -13,7 +13,6 @@ const e = @import("enginex");
 const Scenes = @import("Scenes.zig");
 const std = @import("std");
 
-const gfx = e.gfx;
 const Scene = Scenes.Scene;
 
 const Game = struct {
@@ -34,7 +33,7 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = Scenes.init(.{ .draw = &o.ctx.run.draw }), .gpa = o.gpa };
+        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .gpa = o.gpa };
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         g.map.bind(.s1, &.{.{ .key = ._1 }});
         g.map.bind(.s2, &.{.{ .key = ._2 }});
@@ -63,13 +62,14 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
         defer g.frame += 1;
         if (g.frame == 0) g.scenes.setup(g.flags.scene);
         if (g.flags.shot) |p| {
-            if (g.frame == 12) gfx.requestScreenshot(p);
+            if (g.frame == 12) gx.requestScreenshot(p);
             if (g.frame == 18) ctx.quit(0);
         }
-        g.scenes.record();
+        g.scenes.record(gx);
     }
 };
 

@@ -91,7 +91,7 @@ pub const Fresh = struct {
         const f = try o.gpa.create(Fresh);
         errdefer o.gpa.destroy(f);
         f.gpa = o.gpa;
-        f.world = try ecs.World.init(.{ .gpa = o.gpa, .threads = 0, .draw = null });
+        f.world = try ecs.World.init(.{ .gpa = o.gpa, .threads = 0, .link = null });
         errdefer f.world.deinit();
         nav2d.install(&f.world, .{});
         nav2d.bakeFrom(&f.world, Layer);

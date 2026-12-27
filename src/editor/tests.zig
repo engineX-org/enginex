@@ -292,7 +292,7 @@ const Game = struct {
     files: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         anim.install(&g.world, .{ .registry = &g.reg, .source = g.source });
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
@@ -1100,7 +1100,7 @@ test "editor: a hidden field is not listed in the Inspector and still round-trip
         \\}
         \\
     ;
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
     defer prefabs.deinit();
@@ -1789,7 +1789,7 @@ test "editor: the Inspector rows of a TimelinePlayer name the entity of each tra
     const reg = scene.Registry.init(scene.gameComponents(.{Lamp}));
     const files = [_]scene.EmbeddedFile{.{ .path = "anim/door.timeline", .bytes = door_timeline }};
     const source: scene.EmbeddedSource = .{ .files = &files };
-    var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
     anim.install(&world, .{ .registry = &reg, .source = source.source() });
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
@@ -1837,7 +1837,7 @@ test "editor: the Inspector rows of a TimelinePlayer show #Name tracks as found,
     const reg = scene.Registry.init(scene.gameComponents(.{Lamp}));
     const files = [_]scene.EmbeddedFile{.{ .path = "anim/names.timeline", .bytes = names_timeline }};
     const source: scene.EmbeddedSource = .{ .files = &files };
-    var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
     anim.install(&world, .{ .registry = &reg, .source = source.source() });
     var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);

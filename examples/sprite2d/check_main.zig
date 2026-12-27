@@ -23,7 +23,7 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .draw = &o.ctx.run.draw }), .check = .{}, .gpa = o.gpa };
+        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .gpa = o.gpa };
         if (!o.flags.check) {
             log.err("sprite2d-check: needs --check\n", .{});
             std.process.exit(2);
@@ -41,12 +41,13 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
         defer g.frame += 1;
-        if (g.check.drive(&g.scenes, g.frame)) |code| {
+        if (g.check.drive(gx, &g.scenes, g.frame)) |code| {
             ctx.quit(code);
             return;
         }
-        g.scenes.record();
+        g.scenes.record(gx);
     }
 };
 

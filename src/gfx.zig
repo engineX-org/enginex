@@ -7,9 +7,9 @@
 //! game gives to `app.Config.render_graph`). The graph names the layers, the render targets and
 //! the passes; this file records, compiles it to GPU objects and runs it.
 //!
-//!     const world = gfx.layer("world");          // a Canvas, from the graph's layer list
+//!     const world = ctx.gfx.layer("world");          // a Canvas, from the graph's layer list
 //!     world.rect(.{ ... }, Color.white);
-//!     try gfx.setUniform("post.vignette", 0.5);  // "<pass name>.<field>"
+//!     try ctx.gfx.setUniform("post.vignette", 0.5);  // "<pass name>.<field>"
 const log = @import("log.zig");
 const sokol = @import("sokol");
 const std = @import("std");
@@ -28,6 +28,7 @@ const v2 = m.v2;
 
 const debug = @import("debug.zig");
 const debug_pass = @import("debug_pass.zig");
+const ecs = @import("ecs/ecs.zig");
 const lights2d = @import("lights2d.zig");
 const particles2d = @import("particles2d.zig");
 const profile = @import("profile.zig");
@@ -53,8 +54,8 @@ const hot = if (editor_build) @import("material/hot.zig") else struct {
     // zlinter-disable-next-line no_empty_block - without the editor build nothing is watched for hot reload
     pub fn addDir(_: []const u8) void {}
     // zlinter-disable-next-line no_empty_block - without the editor build nothing is watched for hot reload
-    pub fn poll(_: u64) void {}
-    pub fn reloadEngineFile(_: []const u8) bool {
+    pub fn poll(_: *Gfx, _: u64) void {}
+    pub fn reloadEngineFile(_: *Gfx, _: []const u8) bool {
         return false;
     }
 };
@@ -210,22 +211,24 @@ pub const CustomTarget = struct {
 
 /// What a custom draw gets when the pass reaches it.
 pub const CustomEnv = struct {
+    gfx: *Gfx,
     target: CustomTarget,
     /// Canvas coordinates to clip space, as the sprites use it: `x * xform[0] + xform[2]`, `y * xform[1] + xform[3]`.
     xform: [4]f32,
 };
 
 /// A draw of code that is not the canvas (`Canvas.custom`), put in the draw order of the canvas like a sprite: the
-/// particles of `particles2d` are one. `data` is what it needs to find its own state; the canvas keeps no pointers.
+/// particles of `particles2d` are one. `data` points at its own state, which must stay where it is until the frame is drawn.
+/// The canvas keeps the pointer and hands it back to `prepare` and `draw`.
 pub const Custom = struct {
-    data: u64,
+    data: *anyopaque,
     /// The rectangle it covers in the canvas, before the canvas transform. Like the bounds of any draw, it is kept
     /// for the views that see it and left out of the others (`culling`), and `prepare` runs either way.
     bounds: Rect,
     /// Called once per frame before any pass begins, for work that cannot run inside a pass (compute).
-    prepare: ?*const fn (data: u64) void = null,
+    prepare: ?*const fn (data: *anyopaque, gfx: *Gfx) void = null,
     /// Called inside the pass of the canvas, at its place in the draw order.
-    draw: *const fn (data: u64, env: *const CustomEnv) void,
+    draw: *const fn (data: *anyopaque, env: *const CustomEnv) void,
 };
 
 /// One vertex of a mesh drawn with `Canvas.mesh`.
@@ -260,7 +263,7 @@ pub const Canvas = struct {
     /// One entry for each draw call, in the order of the calls (see `Item`).
     items: std.ArrayList(Item) = .empty,
     /// Draws of this canvas that miss the view of an output are not drawn by it. Off: every draw is
-    /// drawn by every output that shows the canvas. See also `gfx.culling`.
+    /// drawn by every output that shows the canvas. See also `Gfx.culling`.
     cull: bool = true,
     /// Extra canvas units around the view that still count as seen, for a game whose own effects
     /// spread what a draw shows beyond its bounds (a custom shader that smears or offsets).
@@ -285,6 +288,19 @@ pub const Canvas = struct {
     context: bool = false,
     /// Added to `z` of every command (the context preview sits behind the scene it surrounds).
     z_bias: i32 = 0,
+    /// The view a draw without a texture samples. `Gfx.beginFrame` puts the white texture of the renderer here.
+    white: sg.View = .{},
+    /// Framebuffer pixels for each canvas unit, which `Gfx.beginFrame` puts here. Text softens its edges by it.
+    pixel_scale: f32 = 1,
+
+    pub fn deinit(cv: *Canvas) void {
+        cv.verts.deinit(alloc);
+        cv.indices.deinit(alloc);
+        cv.cmds.deinit(alloc);
+        cv.items.deinit(alloc);
+        cv.customs.deinit(alloc);
+        cv.fx_params.deinit(alloc);
+    }
 
     pub fn reset(cv: *Canvas) void {
         cv.verts.clearRetainingCapacity();
@@ -303,7 +319,7 @@ pub const Canvas = struct {
     }
 
     fn begin(cv: *Canvas, tex: ?*const Texture, repeat: Wrap) void {
-        const view = if (tex) |t| t.view else white_tex.view;
+        const view = if (tex) |t| t.view else cv.white;
         const first: u32 = @intCast(cv.verts.items.len);
         if (cv.cmds.items.len > 0) {
             const last = &cv.cmds.items[cv.cmds.items.len - 1];
@@ -335,7 +351,7 @@ pub const Canvas = struct {
         var p: [8]f32 = @splat(0);
         @memcpy(p[0..@min(params.len, 8)], params[0..@min(params.len, 8)]);
         cv.fx_params.append(alloc, p) catch @panic("oom");
-        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = white_tex.view, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.fx_params.items.len - 1), .count = 0, .effect = @intCast(id + 1), .context = cv.context }) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = cv.white, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.fx_params.items.len - 1), .count = 0, .effect = @intCast(id + 1), .context = cv.context }) catch @panic("oom");
         cv.seq += 1;
     }
 
@@ -354,7 +370,7 @@ pub const Canvas = struct {
         }
         d.bounds = .{ .pos = lo, .size = hi.sub(lo) };
         cv.customs.append(alloc, d) catch @panic("oom");
-        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = white_tex.view, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.customs.items.len - 1), .count = 0, .context = cv.context, .custom = true }) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = cv.white, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.customs.items.len - 1), .count = 0, .context = cv.context, .custom = true }) catch @panic("oom");
         cv.seq += 1;
     }
 
@@ -365,7 +381,7 @@ pub const Canvas = struct {
     }
 
     fn beginMesh(cv: *Canvas, tex: ?*const Texture, repeat: Wrap) void {
-        const view = if (tex) |t| t.view else white_tex.view;
+        const view = if (tex) |t| t.view else cv.white;
         const vfirst: u32 = @intCast(cv.verts.items.len);
         if (cv.cmds.items.len > 0) {
             const last = &cv.cmds.items[cv.cmds.items.len - 1];
@@ -732,7 +748,12 @@ pub const Canvas = struct {
     /// The batches of `cv` for one view: `out` without the context preview's commands, `all` with them
     /// (only when the canvas has some). A draw that `view` does not see is left out; null `view` keeps
     /// every draw `pack` put in the streams.
-    fn build(cv: *Canvas, view: ?ViewRect, slot: usize, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
+    fn build(cv: *Canvas, o: struct { view: ?ViewRect, slot: usize, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch), stats: *CullStats }) void {
+        const view = o.view;
+        const slot = o.slot;
+        const out = o.out;
+        const all = o.all;
+        var stats: CullStats = .{};
         out.clearRetainingCapacity();
         all.clearRetainingCapacity();
         for (cv.cmds.items) |cmd| {
@@ -740,11 +761,11 @@ pub const Canvas = struct {
                 const cu = cv.customs.items[cmd.first];
                 const box = Item{ .x0 = cu.bounds.pos.x, .y0 = cu.bounds.pos.y, .x1 = cu.bounds.pos.x + cu.bounds.size.x, .y1 = cu.bounds.pos.y + cu.bounds.size.y, .vfirst = 0, .vcount = 0 };
                 if (view) |v| {
-                    if (!cmd.context) cull_stats.items += 1;
+                    if (!cmd.context) stats.items += 1;
                     if (!v.sees(box)) {
                         if (!cmd.context) {
-                            cull_stats.culled += 1;
-                            if (slot < pl.max_outputs) cull_stats.culled_by_output[slot] += 1;
+                            stats.culled += 1;
+                            if (slot < pl.max_outputs) stats.culled_by_output[slot] += 1;
                         }
                         continue;
                     }
@@ -764,12 +785,12 @@ pub const Canvas = struct {
             const bidx = @backingInt(cmd.blend);
             for (cv.items.items[cmd.item_first..][0..cmd.item_count]) |it| {
                 if (view) |v| {
-                    if (!cmd.context) cull_stats.items += 1;
+                    if (!cmd.context) stats.items += 1;
                     if (!v.sees(it)) {
                         if (!cmd.context) {
-                            cull_stats.culled += 1;
-                            cull_stats.culled_vertices += it.vcount;
-                            if (slot < pl.max_outputs) cull_stats.culled_by_output[slot] += 1;
+                            stats.culled += 1;
+                            stats.culled_vertices += it.vcount;
+                            if (slot < pl.max_outputs) stats.culled_by_output[slot] += 1;
                         }
                         continue;
                     }
@@ -781,29 +802,2027 @@ pub const Canvas = struct {
                 if (cv.has_ctx) addBatch(all, bidx, cmd, first, count);
             }
         }
+        o.stats.items += stats.items;
+        o.stats.culled += stats.culled;
+        o.stats.culled_vertices += stats.culled_vertices;
+        for (&o.stats.culled_by_output, stats.culled_by_output) |*to, n| to.* += n;
     }
 };
 
 // ----------------------------------------------------------------------------- resources
 
-pub var white_tex: Texture = .{};
-var smp_clamp: sg.Sampler = .{};
-var smp_nearest: sg.Sampler = .{};
-var smp_nearest_repeat: sg.Sampler = .{};
-var smp_repeat: sg.Sampler = .{};
-var smp_repeat_x: sg.Sampler = .{};
-var smp_repeat_y: sg.Sampler = .{};
-var vbuf: sg.Buffer = .{};
-/// The transient index buffer of the mesh draws, grown like `vbuf`.
-var ibuf: sg.Buffer = .{};
-const first_indices: usize = 1 << 16;
-var ibuf_cap: usize = 0;
-/// The transient vertex buffer starts at 2^20 vertices and doubles when a frame needs more. A frame
-/// above `max_verts` (2^26, 3 GiB of vertices) is cut at that size and reported.
-const first_verts: usize = 1 << 20;
-pub const max_verts: usize = 1 << 26;
-var vbuf_cap: usize = first_verts;
+/// The renderer of a run: the graphics device, the render graph and its targets, and the frame being recorded. The
+/// runner makes one and a game reaches it as `ctx.gfx`. Code that only has a world gets it with `Gfx.of`.
+pub const Gfx = struct {
+    gpa: std.mem.Allocator,
+    white_tex: Texture = .{},
+    smp_clamp: sg.Sampler = .{},
+    smp_nearest: sg.Sampler = .{},
+    smp_nearest_repeat: sg.Sampler = .{},
+    smp_repeat: sg.Sampler = .{},
+    smp_repeat_x: sg.Sampler = .{},
+    smp_repeat_y: sg.Sampler = .{},
+    vbuf: sg.Buffer = .{},
+    ibuf: sg.Buffer = .{},
+    ibuf_cap: usize = 0,
+    vbuf_cap: usize = first_verts,
+    /// The most samples the backend gives a render target, found once after `sg.setup`. Sokol has no
+    /// query for it. Vulkan and D3D11 guarantee 4 samples for the formats the graph uses (D3D11 also 8).
+    max_samples: u8 = 1,
+    rt_shot: Target = .{},
+    hist_sets: [max_views][]HistSet = @splat(&.{}),
+    smaa_sets: [max_views][]SmaaSet = @splat(&.{}),
+    /// The image `drawEffectFullscreen` binds to the `owned` texture slot of the effect it draws.
+    owned_view: sg.View = .{},
+    /// One upscaler per plan step and view.
+    fsr2_sets: [max_views][]fsr2.Context = @splat(&.{}),
+    /// What an FSR2 pass that cannot run draws: its `color` input, bilinear, at the size of the target.
+    fsr2_resample_pipe: sg.Pipeline = .{},
+    /// The images of the target pool the frame is running on. The editor runs the graph once per view
+    /// (game view, scene view), each with its own set, so a resize of one does not rebuild the other.
+    slot_imgs: []Target = &.{},
+    slot_sets: [max_views][]Target = @splat(&.{}),
+    pipe_cache: std.ArrayList(PipeEntry) = .empty,
+    shader_cache: [fxm.max_effects]sg.Shader = @splat(.{}),
+    sh_sprite: sg.Shader = .{},
+    sh_sprite_mrt: sg.Shader = .{},
+    sh_light: sg.Shader = .{},
+    sh_light2d: sg.Shader = .{},
+    /// Programs the editor recompiled; they replace the precompiled shaders of the same name.
+    dyns: if (editor_build) std.ArrayList(*shdc.Dyn) else void = if (editor_build) .empty else no_value,
+    /// The effects a graph can name. Built-ins first.
+    registry: fxm.Registry = fxm.Registry.withBuiltins(),
+    host: ?rg.host.Host = null,
+    /// Generation of the graph the GPU objects were built for.
+    active_gen: u32 = 0,
+    /// A run with no graphics device. Nothing is drawn, and `setup` does nothing.
+    headless: bool = false,
+    /// No window: the engine made the device itself (`createOffscreenDevice`) and the final image is the
+    /// fixed-size image of `setFixedSize`, which a screenshot reads back.
+    offscreen: bool = false,
+    /// Pixels per point of the image an offscreen run draws instead of a window (`windowScale`).
+    offscreen_scale: f32 = 1,
+    /// Check the graph file once a second and reload it when it changes. On by default in Debug
+    /// builds with a `path` in the graph source. The app turns it off in lockstep runs.
+    hot_reload: bool = @import("builtin").mode == .debug,
+    /// Logical canvas size (a 1280x720 base, expanded to the window aspect).
+    view_w: f32 = 1280,
+    view_h: f32 = 720,
+    fb_w: i32 = 1280,
+    fb_h: i32 = 720,
+    canvases: [max_canvases]Canvas = @splat(.{}),
+    batches: [max_canvases]SlotBatches = @splat(@splat(.empty)),
+    /// The same canvases with the context preview's commands in, for the editor's Scene view. Only filled
+    /// in a frame that has some (`ctx_frame`); every other run draws `batches`.
+    batches_all: [max_canvases]SlotBatches = @splat(@splat(.empty)),
+    ctx_frame: bool = false,
+    /// The run being drawn shows the context preview.
+    cur_ctx: bool = false,
+    /// Where draws to an unknown layer go. Never drawn.
+    sink: Canvas = .{},
+    warned_layers: std.ArrayList([]u8) = .empty,
+    /// Scene lights and shadow casters of this frame, drawn by every `lights` pass.
+    lights: std.ArrayList(Light) = .empty,
+    occluders: std.ArrayList(Rect) = .empty,
+    /// Occluder polygon edges of this frame, for the soft lights only (`addOccluder`).
+    occluder_segments: std.ArrayList(OccluderSegment) = .empty,
+    /// Shadow casters of the editor's context preview (see `Canvas.context`).
+    occluders_context: std.ArrayList(Rect) = .empty,
+    /// Value of the `time` fields of effects (the grain of `post`, fog drift). The game sets it per frame.
+    time: f32 = 0,
+    /// Seconds since the last frame, set by the app loop (a fixed step in lockstep runs).
+    frame_dt: f32 = 1.0 / 60.0,
+    /// Frames begun so far (`beginFrame`).
+    frame_count: u64 = 0,
+    out_views: [pl.max_outputs]OutputView = @splat(.{}),
+    /// The device of an offscreen run (`offscreen`): sokol_app makes it for a window, so without one
+    /// the engine makes its own and hands it to sokol_gfx through `sg.Environment`.
+    off_env: sg.Environment = .{},
+    is_metal: bool = false,
+    is_gl_timer: bool = false,
+    /// Vulkan with the native timer and readback code compiled in.
+    is_vk: bool = false,
+    /// Render targets have their origin at the top left (Metal, Vulkan, D3D11); false on OpenGL.
+    origin_top_left: bool = true,
+    last_gpu_seq: u64 = 0,
+    /// The name of the OpenGL renderer when it is a software rasterizer (llvmpipe, softpipe, swrast), else null. Its pictures
+    /// and speed say nothing about the graphics card.
+    software_renderer: ?[]const u8 = null,
+    renderer_buf: [128]u8 = undefined,
+    rt_steps: []RtStep = &.{},
+    view_slots: [max_views]ViewSlot = @splat(.{}),
+    /// A frame hosted by an editor: nothing is drawn to the window by the graph. Each view the editor
+    /// asks for gets its own image, and `postFrame` draws the editor's interface into the window.
+    editor_mode: bool = false,
+    shot_depth: struct { img: sg.Image = .{}, view: sg.View = .{}, w: i32 = 0, h: i32 = 0 } = .{},
+    postFrame: ?*const fn (ctx: ?*anyopaque, shot: ShotTarget) void = null,
+    post_ctx: ?*anyopaque = null,
+    /// Pixel format of the window, for the screenshot image of an editor frame.
+    shot_format: sg.PixelFormat = .BGRA8,
+    /// A test hook: behave as if the panel of a view were not visible, as when another tab is in front of
+    /// it. The panel keeps the picture of the last frame that drew the view.
+    view_hidden: [max_views]bool = @splat(false),
+    /// Framebuffer size the frame is drawn at whatever the window is (`setFixedSize`).
+    fixed_size: ?m.Size = null,
+    shot_paths: [shot_slots][512]u8 = undefined,
+    shot_lens: [shot_slots]u16 = @splat(0),
+    shot_head: usize = 0,
+    shot_count: usize = 0,
+    /// The swapchain of the frame being drawn. sokol_app acquires the next image on every `sglue.swapchain()`
+    /// call and asserts when the previous one was not presented, so a frame asks once and every pass on the
+    /// window (one per output, the editor, the overlays) takes the same image.
+    vk_swapchain: sg.Swapchain = .{},
+    vk_swapchain_taken: bool = false,
+    frame_verts: std.ArrayList(Vertex) = .empty,
+    frame_indices: std.ArrayList(u32) = .empty,
+    /// Whether canvases leave out the draws that miss the view of the output that draws them. On by
+    /// default; `Canvas.cull` switches it off for one canvas. Every output has its own view, so a
+    /// split-screen game or an editor with two views culls each against its own rectangle. The
+    /// picture does not change: a draw that is left out has no pixel in the view.
+    culling: bool = true,
+    /// Extra canvas units around every view that still count as seen, for all canvases (see
+    /// `Canvas.cull_margin`).
+    cull_margin: f32 = 0,
+    cull_stats: CullStats = .{},
+    geos: [max_views][pl.max_outputs]OutGeo = undefined,
+    /// The views that draw each canvas this frame (a slot of `OutGeo`), with the rectangle each sees.
+    canvas_views: [max_canvases][max_slots]?ViewRect = undefined,
+    debug_frame: debug.Frame = .{},
+    debug_scene_view: bool = false,
+    debug_vp: ?[16]f32 = null,
+    debug_depth: ?usize = null,
+    peek_name: [64]u8 = undefined,
+    peek_len: usize = 0,
+    peek_ch: PeekChannel = .rgb,
+    peek_ev: f32 = 0,
+    peek_want: bool = false,
+    peek_img: Target = .{},
+    peek_old: Target = .{},
+    peek_ready: bool = false,
+    peek_shader: sg.Shader = .{},
+    peek_pipe: sg.Pipeline = .{},
+    /// The image and the views of the device an offscreen run on Vulkan draws into.
+    vk_info: offscreen_vk.Info = std.mem.zeroes(offscreen_vk.Info),
+    lights2d: lights2d.Pass = .{},
 
+    /// `effects` are the game's own shader effects, which its render graph can then name (`app.Options.effects`). The
+    /// slices of each must be comptime constants. `headless` makes the renderer of a run with no graphics device.
+    pub fn create(o: struct { gpa: std.mem.Allocator, effects: []const EffectDesc = &.{}, headless: bool = false }) (std.mem.Allocator.Error || fxm.Registry.AddError)!*Gfx {
+        const self = try o.gpa.create(Gfx);
+        errdefer o.gpa.destroy(self);
+        self.* = .{ .gpa = o.gpa, .headless = o.headless };
+        for (o.effects) |desc| try self.registry.add(desc);
+        return self;
+    }
+
+    /// Frees what the renderer holds in memory. The device and its objects end with `sg.shutdown`.
+    pub fn destroy(self: *Gfx) void {
+        if (self.host) |*h| h.deinit();
+        for (&self.canvases) |*cv| cv.deinit();
+        self.sink.deinit();
+        for ([_]*[max_canvases]SlotBatches{ &self.batches, &self.batches_all }) |set| {
+            for (set) |*slots| for (slots) |*list| list.deinit(alloc);
+        }
+        for (self.warned_layers.items) |name| alloc.free(name);
+        self.warned_layers.deinit(alloc);
+        self.lights.deinit(alloc);
+        self.occluders.deinit(alloc);
+        self.occluder_segments.deinit(alloc);
+        self.occluders_context.deinit(alloc);
+        self.frame_verts.deinit(alloc);
+        self.frame_indices.deinit(alloc);
+        self.pipe_cache.deinit(alloc);
+        inline for (.{ &self.slot_sets, &self.hist_sets, &self.smaa_sets, &self.fsr2_sets }) |sets| {
+            for (sets) |set| if (set.len > 0) alloc.free(set);
+        }
+        if (self.rt_steps.len > 0) alloc.free(self.rt_steps);
+        self.gpa.destroy(self);
+    }
+
+    /// The renderer of the run that draws `w`, or null when no run does.
+    pub fn of(w: *const ecs.World) ?*Gfx {
+        return (w.link orelse return null).gfx;
+    }
+
+    /// The sample count a slot really gets: the request lowered to the backend's limit, and 1 for a
+    /// format that cannot be multisampled. The pipelines of the passes that draw into it use the same.
+    pub fn effectiveSamples(self: *Gfx, requested: u8, fmt: rg.schema.Format) u8 {
+        if (requested <= 1 or self.headless) return 1;
+        if (!sg.queryPixelformat(sgFormat(fmt)).msaa) return 1;
+        var n: u8 = 8;
+        while (n > 1 and (n > requested or n > self.max_samples)) n /= 2;
+        return n;
+    }
+
+    pub fn slotSamples(self: *Gfx, plan: *const pl.Plan, slot: u16) u8 {
+        return self.effectiveSamples(plan.slots[slot].samples, plan.slots[slot].format);
+    }
+
+    pub fn slotAttachment(self: *Gfx, slot: u16) sg.View {
+        return self.slot_imgs[slot].att;
+    }
+
+    pub fn slotTexture(self: *Gfx, slot: u16) sg.View {
+        return self.slot_imgs[slot].tex;
+    }
+
+    pub fn slotResolve(self: *Gfx, slot: u16) sg.View {
+        return self.slot_imgs[slot].res_att;
+    }
+
+    pub fn slotSize(self: *Gfx, slot: u16) m.Size {
+        return .{ .w = self.slot_imgs[slot].w, .h = self.slot_imgs[slot].h };
+    }
+
+    pub fn effectDesc(self: *Gfx, idx: u16) *const fxm.EffectDesc {
+        return &self.registry.items[idx];
+    }
+
+    /// Loads (once) a `.material` file the render graph does not name, for a mesh that overrides its
+    /// material. Returns its registry index, or null (the reason is printed).
+    pub fn ensureMaterial(self: *Gfx, name: []const u8) ?u16 {
+        const h = &(self.host orelse return null);
+        if (self.registry.find(name)) |i| return i;
+        var d: rg.schema.Diag = .{};
+        h.ensureMaterial(name, &d) catch {
+            log.err("gfx: material '{s}': {s}", .{ name, d.message() });
+            return null;
+        };
+        return self.registry.find(name);
+    }
+
+    fn dynFor(self: *Gfx, name: []const u8) ?*shdc.Dyn {
+        if (comptime !editor_build) return null;
+        for (self.dyns.items) |d| if (std.mem.eql(u8, d.name, name)) return d;
+        return null;
+    }
+
+    pub fn effectShader(self: *Gfx, e: u16) sg.Shader {
+        const ed = &self.registry.items[e];
+        if (self.dynFor(ed.programName())) |d| return d.shader;
+        if (self.shader_cache[e].id == 0) {
+            const f = ed.shader orelse (self.registry.findProgram(ed.programName()) orelse std.debug.panic("gfx: effect '{s}' has no shader program '{s}'", .{ ed.name, ed.programName() })).shader orelse std.debug.panic("gfx: program '{s}' has no precompiled shader", .{ed.programName()});
+            self.shader_cache[e] = sg.makeShader(f(sg.queryBackend()));
+        }
+        return self.shader_cache[e];
+    }
+
+    pub fn programShader(self: *Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Shader {
+        if (self.dynFor(name)) |d| return d.shader;
+        return sg.makeShader(f(sg.queryBackend()));
+    }
+
+    fn invalidatePipelines(self: *Gfx) void {
+        render3d_render.invalidatePipelines();
+        fsr2.invalidate();
+        smaa.invalidate();
+        lights2d.invalidate();
+        particles2d.invalidate();
+        if (debug.compiled) debug_pass.invalidate();
+        if (self.fsr2_resample_pipe.id != 0) {
+            sg.destroyPipeline(self.fsr2_resample_pipe);
+            self.fsr2_resample_pipe = .{};
+        }
+        for (self.pipe_cache.items) |e| sg.destroyPipeline(e.pipe);
+        self.pipe_cache.clearRetainingCapacity();
+        for (&self.shader_cache) |*sh| {
+            if (sh.id != 0) sg.destroyShader(sh.*);
+            sh.* = .{};
+        }
+        for ([_]*sg.Shader{ &self.sh_sprite, &self.sh_sprite_mrt, &self.sh_light, &self.sh_light2d }) |sh| {
+            if (sh.id != 0 and !self.isDynShader(sh.*)) sg.destroyShader(sh.*);
+            sh.* = .{};
+        }
+    }
+
+    fn isDynShader(self: *Gfx, sh: sg.Shader) bool {
+        if (comptime !editor_build) return false;
+        for (self.dyns.items) |d| if (d.shader.id == sh.id) return true;
+        return false;
+    }
+
+    /// Editor builds: recompiles the engine's shader file `name` (`pbr.glsl`) and swaps its programs in, as the watcher does when
+    /// the file changes (the watcher is off in lockstep runs). True when the programs were swapped in; elsewhere it does nothing.
+    pub fn reloadEngineShader(self: *Gfx, name: []const u8) bool {
+        return hot.reloadEngineFile(self, name);
+    }
+
+    /// Editor builds. Replaces shader programs by freshly compiled ones (`material/hot.zig`) and
+    /// rebuilds the pipelines that use them. All or nothing: when the GPU, a precompiled effect or a
+    /// material refuses one program, the reason is in `diag` and everything keeps running as before.
+    /// On true the renderer owns the programs (they are moved out of `new`).
+    pub fn replacePrograms(self: *Gfx, new: []const *shdc.Dyn, diag: *rg.schema.Diag) bool {
+        if (comptime !editor_build) return false;
+        const h = &(self.host orelse return false);
+        if (self.headless) return false;
+
+        var made: usize = 0;
+        var entries: [fxm.max_programs]fxm.ProgramEntry = undefined;
+        var n_entries: usize = 0;
+        var ok = true;
+        for (new) |d| {
+            d.shader = sg.makeShader(d.desc);
+            made += 1;
+            if (sg.queryShaderState(d.shader) != .VALID) {
+                diag.print("{s}: the GPU did not accept program '{s}' (the driver's message is in the log)\n", .{ d.file, d.name });
+                ok = false;
+                break;
+            }
+            if (fixedProgramFits(d, diag)) |fits| {
+                if (!fits) ok = false;
+            } else {
+                var used = self.registry.findProgram(d.name) != null;
+                for (self.registry.slice()) |e| if (std.mem.eql(u8, e.programName(), d.name)) {
+                    used = true;
+                };
+                if (used and n_entries < entries.len) {
+                    const old = self.registry.findProgram(d.name);
+                    entries[n_entries] = .{ .name = d.name, .info = &d.info, .shader = if (old) |o| o.shader else null, .file = d.file };
+                    n_entries += 1;
+                }
+            }
+        }
+        if (ok) rg.reload.updatePrograms(h, entries[0..n_entries]) catch |err| {
+            if (h.diag.len > 0) diag.print("{s}", .{h.diag.message()}) else diag.print("{s}: {s}\n", .{ new[0].file, @errorName(err) });
+            ok = false;
+        };
+        if (!ok) {
+            for (new[0..made]) |d| {
+                if (d.shader.id != 0) sg.destroyShader(d.shader);
+                d.shader = .{};
+            }
+            return false;
+        }
+
+        self.invalidatePipelines();
+        for (new) |nd| {
+            const own = alloc.create(shdc.Dyn) catch @panic("oom");
+            own.* = nd.*;
+            var replaced = false;
+            for (self.dyns.items) |*slot| {
+                if (!std.mem.eql(u8, slot.*.name, own.name)) continue;
+                sg.destroyShader(slot.*.shader);
+                slot.*.arena.deinit();
+                alloc.destroy(slot.*);
+                slot.* = own;
+                replaced = true;
+            }
+            if (!replaced) self.dyns.append(alloc, own) catch @panic("oom");
+            if (self.registry.findProgram(own.name) != null) {
+                const old = self.registry.findProgram(own.name).?;
+                self.registry.addProgram(.{ .name = own.name, .info = &own.info, .shader = old.shader, .file = own.file }) catch |err| log.err("shader reload: cannot register {s}: {s}", .{ own.name, @errorName(err) });
+            }
+            h.reg.addProgram(.{ .name = own.name, .info = &own.info, .shader = if (h.reg.findProgram(own.name)) |o| o.shader else null, .file = own.file }) catch |err| log.err("shader reload: cannot register {s}: {s}", .{ own.name, @errorName(err) });
+        }
+        return true;
+    }
+
+    /// The loaded render graph, for tools. Null before `setup` and in headless runs that have no graph.
+    pub fn graphHost(self: *Gfx) ?*rg.host.Host {
+        if (self.host) |*h| return h;
+        return null;
+    }
+
+    /// Turns the pass called `name` of the running graph on or off, as the Render Graph panel's switch does.
+    /// False when there is no such pass or it cannot be switched off (a present pass without a bypass). A depth
+    /// prepass or the velocity stage that an enabled pass reads keeps running while it is switched off.
+    pub fn setPassEnabled(self: *Gfx, o: struct { name: []const u8, on: bool }) bool {
+        const h = self.graphHost() orelse return false;
+        for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, o.name)) return h.setEnabled(.{ .pass = i, .on = o.on });
+        return false;
+    }
+
+    /// Whether the pass called `name` runs: it is switched on, or an enabled pass reads what it writes. Null when
+    /// there is no such pass.
+    pub fn passEnabled(self: *Gfx, name: []const u8) ?bool {
+        const h = self.graphHost() orelse return null;
+        for (h.plan.passes) |p| if (std.mem.eql(u8, p.name, name)) return p.on;
+        return null;
+    }
+
+    /// Sets the antialiasing of the running graph and switches off what does not go with it (the table
+    /// in `rendergraph/quality.zig`). `error.Unavailable` carries the reason in `antialiasingAvailability`.
+    pub fn setAntialiasing(self: *Gfx, mode: Antialiasing) QualityError!void {
+        const h = self.graphHost() orelse return error.NoGraph;
+        return rg.quality.setAntialiasing(h, mode);
+    }
+
+    pub fn antialiasing(self: *Gfx) Antialiasing {
+        const h = self.graphHost() orelse return .none;
+        return rg.quality.antialiasing(h);
+    }
+
+    /// Null when `setAntialiasing(mode)` works now, else the reason.
+    pub fn antialiasingAvailability(self: *Gfx, mode: Antialiasing) ?[]const u8 {
+        const h = self.graphHost() orelse return "no render graph is loaded";
+        return rg.quality.antialiasingAvailability(h, mode);
+    }
+
+    pub fn setUpscaler(self: *Gfx, mode: Upscaler) QualityError!void {
+        const h = self.graphHost() orelse return error.NoGraph;
+        return rg.quality.setUpscaler(h, mode);
+    }
+
+    pub fn upscaler(self: *Gfx) Upscaler {
+        const h = self.graphHost() orelse return .off;
+        return rg.quality.upscaler(h);
+    }
+
+    /// Null when `setUpscaler(mode)` works now, else the reason.
+    pub fn upscalerAvailability(self: *Gfx, mode: Upscaler) ?[]const u8 {
+        const h = self.graphHost() orelse return "no render graph is loaded";
+        return rg.quality.upscalerAvailability(h, mode);
+    }
+
+    /// Sharpness (0 to 1) of FSR2 or of the resample pass, whichever upscales. Null when neither is in the graph.
+    pub fn upscalerSharpness(self: *Gfx) ?f32 {
+        const h = self.graphHost() orelse return null;
+        return rg.quality.sharpness(h);
+    }
+
+    pub fn setUpscalerSharpness(self: *Gfx, value: f32) bool {
+        const h = self.graphHost() orelse return false;
+        return rg.quality.setSharpness(h, value);
+    }
+
+    /// Switches the stage of a 3D effect in the running graph. The scene's
+    /// `Environment` and the cameras hold its parameters. `error.Unavailable` (the reason in `stageAvailability`)
+    /// when the graph lacks the stage; `addToGraph` puts it in.
+    pub fn setStage(self: *Gfx, o: struct { s: Stage, on: bool }) QualityError!void {
+        const h = self.graphHost() orelse return error.NoGraph;
+        return rg.quality.setStage(h, .{ .s = o.s, .on = o.on });
+    }
+
+    pub fn stageEnabled(self: *Gfx, s: Stage) bool {
+        const h = self.graphHost() orelse return false;
+        return rg.quality.stageEnabled(h, s);
+    }
+
+    /// Null when `setStage(s, true)` works now, else the reason.
+    pub fn stageAvailability(self: *Gfx, s: Stage) ?[]const u8 {
+        const h = self.graphHost() orelse return "no render graph is loaded";
+        return rg.quality.stageAvailability(h, s);
+    }
+
+    /// Adds the passes `feature` needs to the running graph (see `rendergraph/quality.zig`). Error.Refused
+    /// leaves the graph as it was.
+    pub fn addToGraph(self: *Gfx, feature: QualityFeature) (rg.quality.AddError || error{NoGraph})!void {
+        const h = self.graphHost() orelse return error.NoGraph;
+        h.adding_for_game = true;
+        defer h.adding_for_game = false;
+        return rg.quality.addToGraph(h, feature);
+    }
+
+    fn pipeFor(self: *Gfx, key: PipeKey) sg.Pipeline {
+        for (self.pipe_cache.items) |e| {
+            if (e.key.kind == key.kind and e.key.effect == key.effect and e.key.blend == key.blend and e.key.indexed == key.indexed and e.key.dest.eql(key.dest)) return e.pipe;
+        }
+        if (self.sh_sprite.id == 0) {
+            self.sh_sprite = self.programShader("sprite", shd_sprite.spriteShaderDesc);
+            self.sh_sprite_mrt = self.programShader("sprite_mrt", shd_sprite.spriteMrtShaderDesc);
+            self.sh_light = self.programShader("light", shd_light.lightShaderDesc);
+        }
+        if (key.kind == .light2d and self.sh_light2d.id == 0) self.sh_light2d = self.programShader("light2d", shd_light2d.light2dShaderDesc);
+        const dst = key.dest;
+        var d: sg.PipelineDesc = .{};
+        switch (key.kind) {
+            .sprite => {
+                d = .{ .shader = self.sh_sprite, .layout = spriteLayout(.{ .with_all = true }), .color_count = 1 };
+                d.colors[0] = .{ .blend = blendState(key.blend) };
+            },
+            .sprite_mrt => {
+                d = .{ .shader = self.sh_sprite_mrt, .layout = spriteLayout(.{ .with_all = true }), .color_count = 2 };
+                d.colors[0] = .{ .blend = blendState(key.blend) };
+                d.colors[1] = .{ .blend = blendState(key.blend) };
+            },
+            .light => {
+                var l = sg.VertexLayoutState{};
+                l.buffers[0].stride = @sizeOf(Vertex);
+                l.attrs[0] = .{ .format = .FLOAT2, .offset = 0 };
+                d = .{ .shader = self.sh_light, .layout = l, .color_count = 1 };
+                d.colors[0] = .{ .blend = one_one };
+            },
+            .light2d => {
+                var l = sg.VertexLayoutState{};
+                l.buffers[0].stride = @sizeOf(Vertex);
+                l.attrs[0] = .{ .format = .FLOAT2, .offset = 0 };
+                d = .{ .shader = self.sh_light2d, .layout = l, .color_count = 1 };
+                d.colors[0] = .{ .blend = one_one };
+            },
+            .effect => {
+                const ed = &self.registry.items[key.effect];
+                d = .{ .shader = self.effectShader(key.effect), .color_count = 1 };
+                if (ed.kind == .inline_quad) d.layout = spriteLayout(.{ .with_all = false });
+                d.colors[0] = .{ .blend = blendState(key.blend) };
+            },
+        }
+        if (key.indexed) d.index_type = .UINT32;
+        if (!dst.swapchain) {
+            d.sample_count = dst.samples;
+            d.depth.pixel_format = .NONE;
+            if (key.kind == .effect and dst.n == 2) {
+                d.color_count = 2;
+                d.colors[1] = .{ .blend = blendState(key.blend) };
+            }
+            for (0..dst.n) |i| d.colors[i].pixel_format = dst.fmt[i];
+        }
+        const p = sg.makePipeline(d);
+        self.pipe_cache.append(alloc, .{ .key = key, .pipe = p }) catch @panic("oom");
+        return p;
+    }
+
+    /// The size in pixels of the window, or of the image an offscreen run draws instead of one.
+    pub fn windowSize(self: *Gfx) m.Size {
+        if (self.offscreen) return self.fixed_size orelse .{ .w = self.fb_w, .h = self.fb_h };
+        return .{ .w = sapp.width(), .h = sapp.height() };
+    }
+
+    /// Pixels per point of the window, or of the image an offscreen run draws instead of one.
+    pub fn windowScale(self: *Gfx) f32 {
+        return if (self.offscreen) self.offscreen_scale else sapp.dpiScale();
+    }
+
+    pub fn windowFormat(self: *Gfx) sg.PixelFormat {
+        return self.environment().defaults.color_format;
+    }
+
+    fn loadGraph(self: *Gfx, src: GraphSource) bool {
+        var d: rg.schema.Diag = .{};
+        self.host = rg.host.Host.init(alloc, &self.registry, src, &.{Rect.r(0, 0, 1, 1)}, &d) catch |err| {
+            log.err("gfx: cannot load the render graph ({s}):\n{s}", .{ @errorName(err), d.message() });
+            return false;
+        };
+        return true;
+    }
+
+    /// Loads and checks the graph without a GPU (headless runs). Returns false after printing why not.
+    pub fn setupHeadless(self: *Gfx, src: GraphSource) bool {
+        if (!self.loadGraph(src)) return false;
+        if (self.host) |*h| for (h.plan.warnings) |wmsg| log.warn("gfx: warning: {s}\n", .{wmsg});
+        return true;
+    }
+
+    /// The canvas of a layer of the graph. For a layer with `per_output`, the one of output 0.
+    /// An unknown name logs once and returns a canvas that is never drawn.
+    pub fn layer(self: *Gfx, name: []const u8) *Canvas {
+        return self.layerFor(name, 0);
+    }
+
+    /// The canvas of `name` for `output`. Layers without `per_output` have one canvas for all outputs.
+    pub fn layerFor(self: *Gfx, name: []const u8, output: u8) *Canvas {
+        return self.tryLayer(name, output) orelse {
+            for (self.warned_layers.items) |w| if (std.mem.eql(u8, w, name)) return &self.sink;
+            self.warned_layers.append(alloc, alloc.dupe(u8, name) catch @panic("oom")) catch @panic("oom");
+            log.warn("gfx: the render graph has no layer '{s}'; draws to it are dropped\n", .{name});
+            return &self.sink;
+        };
+    }
+
+    /// The number of outputs the graph draws (1 before a graph is loaded).
+    pub fn outputCount(self: *Gfx) u8 {
+        const h = &(self.host orelse return 1);
+        return h.plan.outputs;
+    }
+
+    pub fn layerIsPerOutput(self: *Gfx, name: []const u8) bool {
+        const h = &(self.host orelse return false);
+        const li = h.plan.layerIndex(name) orelse return false;
+        return h.plan.layers[li].per_output;
+    }
+
+    pub fn tryLayer(self: *Gfx, name: []const u8, output: u8) ?*Canvas {
+        const h = &(self.host orelse return null);
+        const li = h.plan.layerIndex(name) orelse return null;
+        const per = h.plan.layers[li].per_output;
+        return &self.canvases[@as(usize, li) * pl.max_outputs + (if (per) @min(output, pl.max_outputs - 1) else 0)];
+    }
+
+    /// Adds the polygon `points` as occluder segments of this frame, for the soft lights. The points are copied.
+    /// `context` marks a shadow caster of the editor's context preview.
+    pub fn addOccluder(self: *Gfx, o: struct { points: []const Vec2, closed: bool = true, shadow_layers: u32, context: bool = false }) void {
+        if (o.points.len < 2) return;
+        for (o.points[0 .. o.points.len - 1], o.points[1..]) |a, b| self.occluder_segments.append(alloc, .{ .a = a, .b = b, .mask = o.shadow_layers, .context = o.context }) catch return;
+        if (o.closed and o.points.len > 2) self.occluder_segments.append(alloc, .{ .a = o.points[o.points.len - 1], .b = o.points[0], .mask = o.shadow_layers, .context = o.context }) catch return;
+    }
+
+    /// Sets a uniform field of a fullscreen or present pass by "<pass name>.<field>". `value` is a
+    /// float, a `Vec2`, a `Color` or an array of floats; it must have the field's float count. The
+    /// value stays until it is set again. An unknown name is an error.
+    pub fn setUniform(self: *Gfx, name: []const u8, value: anytype) rg.plan.Plan.SetError!void {
+        const h = &(self.host orelse return error.UnknownUniform);
+        var buf: [4]f32 = undefined;
+        const n = floats(value, &buf);
+        return h.plan.setUniform(self.registry.slice(), name, buf[0..n]);
+    }
+
+    /// Value of a uniform field, for tools and tests. Returns the float count, or null for an unknown name.
+    pub fn getUniform(self: *Gfx, name: []const u8, out: *[4]f32) ?u8 {
+        const h = &(self.host orelse return null);
+        return h.plan.getUniform(self.registry.slice(), name, out);
+    }
+
+    fn environment(self: *Gfx) sg.Environment {
+        return if (self.offscreen) self.off_env else sglue.environment();
+    }
+
+    /// Creates the device of an offscreen run for frames of `w` x `h` pixels. Call before `setup`.
+    /// Prints why and returns false when there is none.
+    pub fn createOffscreenDevice(self: *Gfx, w: i32, h: i32) bool {
+        const defaults: sg.EnvironmentDefaults = .{ .color_format = .BGRA8, .depth_format = .DEPTH, .sample_count = 1 };
+        if (comptime build_options.vk_native) {
+            if (offscreen_vk.offscreen_vk_create(w, h, &self.vk_info) != 1) {
+                log.err("gfx: no Vulkan 1.3 device with descriptor buffers for an offscreen run\n", .{});
+                return false;
+            }
+            const i = self.vk_info;
+            self.off_env = .{ .defaults = defaults, .vulkan = .{ .instance = i.instance, .physical_device = i.physical_device, .device = i.device, .queue = i.queue, .queue_family_index = i.queue_family_index } };
+            log.info("gfx: offscreen Vulkan device {s}\n", .{std.mem.sliceTo(&i.device_name, 0)});
+            return true;
+        }
+        if (comptime offscreenSupported()) {
+            const dev = MTLCreateSystemDefaultDevice() orelse {
+                log.err("gfx: no Metal device for an offscreen run\n", .{});
+                return false;
+            };
+            self.off_env = .{ .defaults = defaults, .metal = .{ .device = dev } };
+            return true;
+        }
+        return false;
+    }
+
+    fn shotImage(self: *Gfx) bool {
+        return self.fixed_size != null and !(self.offscreen and self.is_vk);
+    }
+
+    /// Starts the graphics device and loads the render graph. A headless run has neither: `setupHeadless`.
+    pub fn setup(self: *Gfx, src: GraphSource) void {
+        if (self.headless) return;
+        sg.setup(.{ .environment = self.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
+        self.white_tex = textureFromPixels(1, 1, &white_pixel, .RGBA8);
+        self.smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        self.smp_nearest = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        self.smp_nearest_repeat = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
+        self.smp_repeat = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
+        self.smp_repeat_x = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE });
+        self.smp_repeat_y = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .REPEAT });
+        self.vbuf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = first_verts * @sizeOf(Vertex) });
+        self.ibuf = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .write_transient = true }, .size = first_indices * @sizeOf(u32) });
+        self.ibuf_cap = first_indices;
+        self.is_metal = switch (sg.queryBackend()) {
+            .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => true,
+            else => false,
+        };
+        self.is_gl_timer = sg.queryBackend() == .GLCORE and @import("builtin").os.tag == .linux;
+        if (gl_capture and sg.queryBackend() == .GLCORE) self.detectSoftwareRenderer();
+        if (build_options.vk_native and sg.queryBackend() == .VULKAN) {
+            const env = self.environment().vulkan;
+            gpu_vk_init(env.instance, env.physical_device, env.device, env.queue, env.queue_family_index);
+            self.is_vk = true;
+        }
+        self.origin_top_left = sg.queryFeatures().origin_top_left;
+        self.max_samples = queryMaxSamples();
+        if (!sg.queryFeatures().compute or sg.queryLimits().max_storage_image_bindings_per_stage < 4) {
+            log.err("gfx: this graphics device has no compute shaders with four storage images per stage, which the engine needs\n", .{});
+            std.process.exit(1);
+        }
+        if (!self.loadGraph(src)) std.process.exit(1);
+        self.host.?.caps = .{ .max_samples = self.max_samples, .sdfgi_unsupported = if (sg.queryBackend() == .GLCORE) sdfgi_needs else null };
+        for (src.shader_dirs) |dir| hot.addDir(dir);
+        self.activate();
+        if (prof.enabled) {
+            sg.enableStats();
+            prof.Stats.overlayInit();
+        }
+    }
+
+    fn gpuTiming(self: *Gfx) bool {
+        return prof.enabled and (self.is_metal or self.is_gl_timer or self.is_vk);
+    }
+
+    fn timerQueue(self: *Gfx) ?*const anyopaque {
+        return if (self.is_metal) sg.mtlCommandQueue() else null;
+    }
+
+    /// Start of a rendered frame, before any sokol call. Pairs with the commit in `endFrame`.
+    pub fn gpuTimerBegin(self: *Gfx) void {
+        if (!self.headless and self.gpuTiming()) gpu_timer_begin(self.timerQueue());
+    }
+
+    pub fn fbSize(self: *Gfx) m.Size {
+        return .{ .w = self.fb_w, .h = self.fb_h };
+    }
+
+    pub fn featureUnsupported(self: *Gfx, feature: QualityFeature) ?[]const u8 {
+        return if (feature == .sdfgi) self.sdfgiUnsupported() else null;
+    }
+
+    pub fn sdfgiUnsupported(self: *Gfx) ?[]const u8 {
+        const h = self.graphHost() orelse return null;
+        return h.caps.sdfgi_unsupported;
+    }
+
+    fn detectSoftwareRenderer(self: *Gfx) void {
+        const raw = glGetString(0x1F01) orelse return;
+        const name = std.mem.span(raw);
+        const n = @min(name.len, self.renderer_buf.len);
+        @memcpy(self.renderer_buf[0..n], name[0..n]);
+        for ([_][]const u8{ "llvmpipe", "softpipe", "swrast", "software rasterizer" }) |soft| {
+            if (std.ascii.findIgnoreCase(self.renderer_buf[0..n], soft) != null) {
+                self.software_renderer = self.renderer_buf[0..n];
+                log.warn("gfx: warning: OpenGL renders in software ({s}), not on the graphics card\n", .{self.renderer_buf[0..n]});
+                return;
+            }
+        }
+    }
+
+    pub fn backendName(self: *Gfx) []const u8 {
+        if (self.headless) return "headless";
+        return @tagName(sg.queryBackend());
+    }
+
+    fn activate(self: *Gfx) void {
+        const h = &(self.host.?);
+        for (&self.slot_sets) |*set| {
+            for (set.*) |*t| t.destroy();
+            if (set.len > 0) alloc.free(set.*);
+            set.* = alloc.alloc(Target, h.plan.slots.len) catch @panic("oom");
+            @memset(set.*, .{});
+        }
+        self.slot_imgs = self.slot_sets[0];
+        for (&self.hist_sets) |*set| {
+            for (set.*) |*hs| hs.destroy();
+            if (set.len > 0) alloc.free(set.*);
+            set.* = alloc.alloc(HistSet, h.plan.steps.len) catch @panic("oom");
+            @memset(set.*, .{});
+        }
+        for (&self.smaa_sets) |*set| {
+            for (set.*) |*ss| ss.destroy();
+            if (set.len > 0) alloc.free(set.*);
+            set.* = alloc.alloc(SmaaSet, h.plan.steps.len) catch @panic("oom");
+            @memset(set.*, .{});
+        }
+        for (&self.fsr2_sets) |*set| {
+            for (set.*) |*fc| fc.destroy();
+            if (set.len > 0) alloc.free(set.*);
+            set.* = alloc.alloc(fsr2.Context, h.plan.steps.len) catch @panic("oom");
+            @memset(set.*, .{});
+        }
+        if (self.rt_steps.len > 0) alloc.free(self.rt_steps);
+        const plan = &h.plan;
+        for (plan.warnings) |wmsg| log.warn("gfx: warning: {s}\n", .{wmsg});
+        self.rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
+        render3d_render.beginPrepare();
+        self.lights2d.soft_used = false;
+        for (plan.steps, self.rt_steps) |st, *rt| {
+            rt.* = .{};
+            switch (st.data) {
+                .canvas => |cs| {
+                    var fmts: [2]sg.PixelFormat = undefined;
+                    for (cs.targets[0..cs.n_targets], 0..) |t, i| fmts[i] = dest(plan, t);
+                    var d = Dest.of(fmts[0..cs.n_targets]);
+                    d.samples = self.slotSamples(plan, cs.targets[0].slot);
+                    const kind: PipeKind = if (cs.n_targets == 2) .sprite_mrt else .sprite;
+                    rt.sprite = SpritePipes.make(self, kind, d);
+                    for (self.registry.slice(), 0..) |e, ei| {
+                        if (e.kind != .inline_quad or rt.n_fx == max_inline) continue;
+                        rt.fx_id[rt.n_fx] = @intCast(ei);
+                        rt.fx_pipe[rt.n_fx] = self.pipeFor(.{ .kind = .effect, .effect = @intCast(ei), .blend = e.blend, .dest = d });
+                        rt.n_fx += 1;
+                    }
+                },
+                .scene3d => |ss| render3d_render.prepareStep(self, plan, ss, plan.passes[st.pass].on),
+                .lights => |ls| {
+                    rt.pipe = self.pipeFor(.{ .kind = if (ls.soft) .light2d else .light, .dest = Dest.of(&.{dest(plan, ls.target)}) });
+                    if (ls.soft) self.lights2d.soft_used = true;
+                },
+                .fullscreen => |fs| {
+                    const fmt = dest(plan, fs.target);
+                    if (fs.fsr2) {
+                        if (self.fsr2_resample_pipe.id == 0) self.fsr2_resample_pipe = self.makeResamplePipe(fmt);
+                        continue;
+                    }
+                    const d = if (fs.history) Dest.of(&.{ fmt, fmt }) else Dest.of(&.{fmt});
+                    rt.pipe = self.pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = d });
+                },
+                .present => |ps| {
+                    if (ps.smaa) _ = smaa.pipelines();
+                    rt.pipe = self.pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.swap() });
+                    rt.pipe_off = self.pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.of(&.{.RGBA8}) });
+                    rt.sprite_swap = SpritePipes.make(self, .sprite, Dest.swap());
+                    rt.sprite = SpritePipes.make(self, .sprite, Dest.of(&.{.RGBA8}));
+                },
+            }
+        }
+        self.active_gen = h.generation;
+    }
+
+    fn realizeSlots(self: *Gfx) void {
+        const plan = &self.host.?.plan;
+        for (plan.slots, self.slot_imgs) |s, *img| {
+            const px = s.size.pixels(self.fb_w, self.fb_h);
+            img.storage = s.storage and profile.has3d;
+            img.makeMs(px.w, px.h, sgFormat(s.format), self.effectiveSamples(s.samples, s.format));
+        }
+    }
+
+    /// Sets the part of the window each output fills (fractions, 1 to 4 outputs). A change of the output
+    /// count recompiles the graph.
+    pub fn setOutputs(self: *Gfx, viewports: []const Rect) void {
+        const h = &(self.host orelse return);
+        if (viewports.len == 0 or viewports.len > pl.max_outputs) return;
+        var same = h.plan.outputs == viewports.len;
+        if (same) for (viewports, 0..) |v, i| {
+            const o = h.plan.viewports[i];
+            if (v.pos.x != o.pos.x or v.pos.y != o.pos.y or v.size.x != o.size.x or v.size.y != o.size.y) same = false;
+        };
+        if (same) return;
+        if (!h.setOutputs(viewports)) log.err("gfx: cannot compile the render graph for {d} outputs:\n{s}", .{ viewports.len, h.diag.message() });
+    }
+
+    pub fn setOutputView(self: *Gfx, output: u8, v: OutputView) void {
+        if (output < pl.max_outputs) self.out_views[output] = v;
+    }
+
+    pub fn outputView(self: *Gfx, output: u8) OutputView {
+        return self.out_views[@min(output, pl.max_outputs - 1)];
+    }
+
+    /// Sets the view of output 0: `center` is the world point at the middle of the screen, `zoom`
+    /// scales the world (2 shows half as much, twice as large). Screen-space passes ignore it.
+    pub fn setView(self: *Gfx, center: Vec2, zoom: f32) void {
+        self.out_views[0].center = center;
+        self.out_views[0].zoom = zoom;
+    }
+
+    fn ensureShotDepth(self: *Gfx, w: i32, h: i32) sg.View {
+        if (self.shot_depth.img.id != 0 and self.shot_depth.w == w and self.shot_depth.h == h) return self.shot_depth.view;
+        if (self.shot_depth.img.id != 0) {
+            sg.destroyView(self.shot_depth.view);
+            sg.destroyImage(self.shot_depth.img);
+        }
+        self.shot_depth.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = self.environment().defaults.depth_format, .sample_count = 1 });
+        self.shot_depth.view = sg.makeView(.{ .depth_stencil_attachment = .{ .image = self.shot_depth.img } });
+        self.shot_depth.w = w;
+        self.shot_depth.h = h;
+        return self.shot_depth.view;
+    }
+
+    /// Reads the window's pixels into a PNG at `path` (GL). Call inside the pass that drew the window.
+    pub fn captureNow(self: *Gfx, path: []const u8) void {
+        if (self.is_vk) return; // read back after the frame is submitted instead
+        if (gl_capture and sg.queryBackend() == .GLCORE) captureGlSized(path, sapp.width(), sapp.height()) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+    }
+
+    /// Asks for view `slot` in the next frame. Call it while building the interface; a panel that is
+    /// not visible simply does not ask, and the view is not drawn. Slot 0 is the game view: the game
+    /// records its screen-space layers for this size.
+    pub fn requestView(self: *Gfx, slot: u1, r: ViewRequest) void {
+        if (self.view_hidden[slot]) return;
+        const vs = &self.view_slots[slot];
+        vs.req = r;
+        vs.want = true;
+    }
+
+    pub fn viewRequest(self: *Gfx, slot: u1) ViewRequest {
+        return self.view_slots[slot].req;
+    }
+
+    /// The image of a view as drawn by the last frame, for `sokol.imgui.imtextureid`. Null before the first.
+    pub fn viewImage(self: *Gfx, slot: u1) ?sg.View {
+        const t = self.view_slots[slot].target;
+        return if (t.img.id == 0) null else t.tex;
+    }
+
+    /// True when the images of this graph come out upside down in an ImGui image (OpenGL).
+    pub fn viewFlipped(self: *Gfx) bool {
+        return !self.origin_top_left;
+    }
+
+    fn applyViewSizes(self: *Gfx) void {
+        for (&self.view_slots) |*vs| {
+            vs.active = vs.want and vs.req.w > 0 and vs.req.h > 0;
+            vs.want = false;
+            if (vs.active) {
+                vs.run_w = vs.req.w;
+                vs.run_h = vs.req.h;
+                vs.target.make(vs.run_w, vs.run_h, .RGBA8);
+            }
+        }
+        const g = &self.view_slots[0];
+        if (g.run_w > 0 and g.run_h > 0) {
+            self.fb_w = g.run_w;
+            self.fb_h = g.run_h;
+        }
+    }
+
+    /// Draws the whole frame, every frame, into an offscreen image of w x h pixels instead of the
+    /// window, so a screenshot has the same size and the same pixels on every display. The window shows
+    /// that image scaled to fit. Metal only, and not with the editor, which has its own views: on other backends
+    /// the frame is drawn into the window as before and a screenshot is the size of the window.
+    /// In an offscreen run, on Metal and Vulkan, it is the size of the image that stands in for the
+    /// window (`windowSize`), with the editor too.
+    pub fn setFixedSize(self: *Gfx, size: m.Size) void {
+        if (self.headless) return;
+        if (self.offscreen) {
+            self.fixed_size = size;
+            return;
+        }
+        if (self.editor_mode) return;
+        if (!self.is_metal) {
+            log.warn("gfx: a fixed frame size needs Metal, drawing at the size of the window\n", .{});
+            return;
+        }
+        self.fixed_size = size;
+    }
+
+    /// Saves the final image of the next rendered frame, HUD included and profiler overlay excluded,
+    /// at framebuffer resolution, as a PNG at `path`. Up to four requests queue; one is served per frame.
+    /// Works on Metal (offscreen copy and blit readback) and on the GL build (glReadPixels).
+    pub fn requestScreenshot(self: *Gfx, path: []const u8) void {
+        if (self.headless) return;
+        if (path.len == 0 or path.len >= self.shot_paths[0].len) {
+            log.err("gfx: screenshot path is empty or too long\n", .{});
+            return;
+        }
+        if (self.shot_count == shot_slots) {
+            log.warn("gfx: screenshot queue full, dropping {s}\n", .{path});
+            return;
+        }
+        const slot = (self.shot_head + self.shot_count) % shot_slots;
+        @memcpy(self.shot_paths[slot][0..path.len], path);
+        self.shot_lens[slot] = @intCast(path.len);
+        self.shot_count += 1;
+    }
+
+    pub fn screenshotPending(self: *Gfx) bool {
+        return self.shot_count > 0;
+    }
+
+    fn shotPeek(self: *Gfx) ?[]const u8 {
+        if (self.shot_count == 0) return null;
+        return self.shot_paths[self.shot_head][0..self.shot_lens[self.shot_head]];
+    }
+
+    fn shotPop(self: *Gfx) void {
+        self.shot_head = (self.shot_head + 1) % shot_slots;
+        self.shot_count -= 1;
+    }
+
+    fn captureGl(self: *Gfx, path: []const u8) void {
+        captureGlSized(path, self.fb_w, self.fb_h);
+    }
+
+    /// The swapchain of the window for `sg.beginPass`. Every pass on the window takes it from here.
+    pub fn frameSwapchain(self: *Gfx) sg.Swapchain {
+        if (self.is_vk and self.vk_swapchain_taken) return self.vk_swapchain;
+        if (self.offscreen) {
+            offscreen_vk.acquire();
+            self.vk_swapchain = offscreen_vk.swapchain(&self.vk_info, self.fixed_size.?.w, self.fixed_size.?.h);
+            self.vk_swapchain_taken = true;
+            return self.vk_swapchain;
+        }
+        const sc = sglue.swapchain();
+        if (self.is_vk) {
+            self.vk_swapchain = sc;
+            self.vk_swapchain_taken = true;
+        }
+        return sc;
+    }
+
+    fn readbackVulkan(self: *Gfx, path: []const u8) void {
+        if (!build_options.vk_native) return;
+        const sw = self.vk_swapchain;
+        const sc = sw.vulkan;
+        const w = sw.width;
+        const h = sw.height;
+        const n: usize = @intCast(w * h * 4);
+        const px = alloc.alloc(u8, n) catch return;
+        defer alloc.free(px);
+        const bgra: c_int = @intFromBool(sw.color_format == .BGRA8);
+        if (gpu_vk_read_swapchain_rgba8(sc.render_image, sc.render_finished_semaphore, w, h, bgra, px.ptr) != 1) {
+            log.err("gfx: screenshot readback failed\n", .{});
+            return;
+        }
+        writePng(.{ .path = path, .px = px, .w = w, .h = h, .flip = false });
+    }
+
+    /// Frees the Vulkan timer objects. Call before `sg.shutdown`, which destroys the device.
+    pub fn shutdownTimer(self: *Gfx) void {
+        if (build_options.vk_native and self.is_vk) gpu_vk_shutdown();
+    }
+
+    fn readbackMetal(self: *Gfx, path: []const u8, bgra: bool) void {
+        const info = sg.mtlQueryImageInfo(self.rt_shot.img);
+        const tex = info.tex[@intCast(info.active_slot)];
+        const n: usize = @intCast(self.rt_shot.w * self.rt_shot.h * 4);
+        const px = alloc.alloc(u8, n) catch return;
+        defer alloc.free(px);
+        if (gpu_read_texture_rgba8(sg.mtlCommandQueue(), tex, self.rt_shot.w, self.rt_shot.h, px.ptr) != 1) {
+            log.err("gfx: screenshot readback failed\n", .{});
+            return;
+        }
+        if (bgra) {
+            var i: usize = 0;
+            while (i + 3 < px.len) : (i += 4) std.mem.swap(u8, &px[i], &px[i + 2]);
+        }
+        writePng(.{ .path = path, .px = px, .w = self.rt_shot.w, .h = self.rt_shot.h, .flip = false });
+    }
+
+    /// Call at the start of a rendered frame: reloads a changed graph file, resizes and clears all canvases.
+    pub fn beginFrame(self: *Gfx) void {
+        self.frame_count += 1;
+        if (!self.headless) {
+            self.fb_w = if (self.fixed_size) |f| f.w else sapp.width();
+            self.fb_h = if (self.fixed_size) |f| f.h else sapp.height();
+            if (self.editor_mode) self.applyViewSizes();
+        }
+        const scale = @min(@as(f32, @floatFromInt(self.fb_w)) / 1280.0, @as(f32, @floatFromInt(self.fb_h)) / 720.0);
+        self.view_w = @as(f32, @floatFromInt(self.fb_w)) / scale;
+        self.view_h = @as(f32, @floatFromInt(self.fb_h)) / scale;
+        if (self.host) |*h| {
+            if (self.hot_reload and !self.headless) {
+                const now_ms: u64 = @intFromFloat(sokol.time.ms(sokol.time.now()));
+                if (comptime editor_build) hot.poll(self, now_ms);
+                switch (h.poll(now_ms)) {
+                    .unchanged => {},
+                    .reloaded => log.info("gfx: reloaded {s}\n", .{h.source.path orelse h.source.name}),
+                    .rejected => log.err("gfx: render graph reload failed, keeping the old graph:\n{s}\n", .{h.diag.message()}),
+                }
+            }
+            for (self.canvases[0 .. h.plan.layers.len * pl.max_outputs]) |*cv| {
+                cv.reset();
+                cv.white = self.white_tex.view;
+                cv.pixel_scale = @as(f32, @floatFromInt(self.fb_h)) / self.view_h;
+            }
+        }
+        self.sink.reset();
+        self.lights.clearRetainingCapacity();
+        self.occluders.clearRetainingCapacity();
+        self.occluders_context.clearRetainingCapacity();
+        self.occluder_segments.clearRetainingCapacity();
+    }
+
+    fn growIbuf(self: *Gfx, need: usize) void {
+        const want: usize = @min(max_verts, std.math.ceilPowerOfTwo(usize, need) catch max_verts);
+        if (want <= self.ibuf_cap) return;
+        const nb = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .write_transient = true }, .size = want * @sizeOf(u32) });
+        if (sg.queryBufferState(nb) != .VALID) {
+            sg.destroyBuffer(nb);
+            log.err("gfx: cannot grow the index buffer to {d} indices\n", .{want});
+            return;
+        }
+        sg.destroyBuffer(self.ibuf);
+        self.ibuf = nb;
+        self.ibuf_cap = want;
+    }
+
+    fn growVbuf(self: *Gfx, need: usize) void {
+        const want: usize = @min(max_verts, std.math.ceilPowerOfTwo(usize, need) catch max_verts);
+        if (want <= self.vbuf_cap) return;
+        const nb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = want * @sizeOf(Vertex) });
+        if (sg.queryBufferState(nb) != .VALID) {
+            sg.destroyBuffer(nb);
+            log.err("gfx: cannot grow the vertex buffer to {d} vertices\n", .{want});
+            return;
+        }
+        sg.destroyBuffer(self.vbuf);
+        self.vbuf = nb;
+        self.vbuf_cap = want;
+        log.info("gfx: vertex buffer grown to {d} vertices ({d} MiB)\n", .{ want, want * @sizeOf(Vertex) >> 20 });
+    }
+
+    fn pack(self: *Gfx, cv: *Canvas, views: ?[]const ViewRect) void {
+        std.sort.pdq(Cmd, cv.cmds.items, {}, Canvas.lessThan);
+        cv.has_ctx = false;
+        for (cv.cmds.items) |cmd| cv.has_ctx = cv.has_ctx or cmd.context;
+        if (cv.has_ctx) self.ctx_frame = true;
+        for (cv.cmds.items) |cmd| {
+            if (cmd.effect != 0 or cmd.count == 0) continue;
+            for (cv.items.items[cmd.item_first..][0..cmd.item_count]) |*it| {
+                it.fv = unpacked;
+                const seen = if (views) |vs| blk: {
+                    for (vs) |v| if (v.sees(it.*)) break :blk true;
+                    break :blk false;
+                } else true;
+                if (!seen) continue;
+                const vbase: u32 = @intCast(self.frame_verts.items.len);
+                self.frame_verts.appendSlice(alloc, cv.verts.items[it.vfirst..][0..it.vcount]) catch @panic("oom");
+                it.fv = vbase;
+                if (cmd.indexed) {
+                    it.fi = @intCast(self.frame_indices.items.len);
+                    self.frame_indices.ensureUnusedCapacity(alloc, it.icount) catch @panic("oom");
+                    for (cv.indices.items[it.ifirst..][0..it.icount]) |i| self.frame_indices.appendAssumeCapacity(i - it.vfirst + vbase);
+                }
+            }
+        }
+    }
+
+    fn flatten(self: *Gfx, cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
+        self.pack(cv, null);
+        cv.build(.{ .view = null, .slot = 0, .out = out, .all = all, .stats = &self.cull_stats });
+    }
+
+    fn showsContext(self: *Gfx, r: Run) bool {
+        return self.ctx_frame and self.editor_mode and r.set == 1;
+    }
+
+    fn computeGeo(self: *Gfx, plan: *const pl.Plan, dst: *[pl.max_outputs]OutGeo, r: Run) void {
+        for (0..plan.outputs) |o| {
+            const vp = plan.viewports[o];
+            var v = self.out_views[o];
+            if (o == 0) {
+                if (r.look) |l| {
+                    v.center = l.center;
+                    v.zoom = l.zoom;
+                }
+                if (r.mask) |mk| v.mask = mk;
+            }
+            const vw = r.view_w * vp.size.x;
+            const vh = r.view_h * vp.size.y;
+            const z = v.zoom;
+            const x0: i32 = @intFromFloat(@round(vp.pos.x * @as(f32, @floatFromInt(r.fb_w))));
+            const y0: i32 = @intFromFloat(@round(vp.pos.y * @as(f32, @floatFromInt(r.fb_h))));
+            const w = pl.viewportPx(vp.size.x, r.fb_w);
+            const h = pl.viewportPx(vp.size.y, r.fb_h);
+            dst[o] = .{
+                .vw = vw,
+                .vh = vh,
+                .xf_screen = .{ 2.0 / vw, -2.0 / vh, -1.0, 1.0 },
+                .xf_world = .{ 2.0 * z / vw, -2.0 * z / vh, (-v.center.x * z + vw * 0.5) * 2.0 / vw - 1.0, 1.0 - (-v.center.y * z + vh * 0.5) * 2.0 / vh },
+                .eye = v.center,
+                .zoom = z,
+                .mask = v.mask,
+                .px = .{ x0, y0, w, h },
+                .full = x0 == 0 and y0 == 0 and w == r.fb_w and h == r.fb_h,
+            };
+        }
+    }
+
+    fn viewRectOf(self: *Gfx, cv: *const Canvas, g: *const OutGeo, world: bool) ViewRect {
+        if (!self.culling or !cv.cull) return ViewRect.all;
+        const zoom = if (world) g.zoom else 1;
+        const pad = cull_pad / zoom + self.cull_margin + cv.cull_margin;
+        if (!world) return .{ .x0 = -pad, .y0 = -pad, .x1 = g.vw + pad, .y1 = g.vh + pad };
+        const hw = g.vw * 0.5 / zoom;
+        const hh = g.vh * 0.5 / zoom;
+        return .{ .x0 = g.eye.x - hw - pad, .y0 = g.eye.y - hh - pad, .x1 = g.eye.x + hw + pad, .y1 = g.eye.y + hh + pad };
+    }
+
+    fn needView(self: *Gfx, o: struct { cid: u16, g: *const OutGeo, world: bool }) void {
+        const r = self.viewRectOf(&self.canvases[o.cid], o.g, o.world);
+        const cur = &self.canvas_views[o.cid][o.g.slot];
+        cur.* = if (cur.*) |old| (if (old.eql(r)) r else ViewRect.all) else r;
+    }
+
+    fn packCanvases(self: *Gfx, plan: *const pl.Plan, runs: []const Run) void {
+        self.cull_stats = .{};
+        for (&self.canvas_views) |*row| row.* = @splat(null);
+        for (runs, 0..) |r, ri| {
+            for (plan.steps) |st| {
+                if (self.editor_mode and st.output != 0) continue;
+                const g = &self.geos[ri][st.output];
+                switch (st.data) {
+                    .canvas => |cs| if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) self.needView(.{ .cid = cs.canvas, .g = g, .world = cs.space == .world }),
+                    .present => |ps| if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| self.needView(.{ .cid = cid, .g = g, .world = false }),
+                    else => {},
+                }
+            }
+        }
+        for (0..max_canvases) |i| {
+            if (!plan.canvas_used[i]) continue;
+            const cv = &self.canvases[i];
+            var rects: [max_slots]ViewRect = undefined;
+            var n: usize = 0;
+            for (self.canvas_views[i]) |v| if (v) |r| {
+                rects[n] = r;
+                n += 1;
+            };
+            self.pack(cv, rects[0..n]);
+            for (self.canvas_views[i], 0..) |v, slot| if (v) |r| cv.build(.{ .view = r, .slot = slot, .out = &self.batches[i][slot], .all = &self.batches_all[i][slot], .stats = &self.cull_stats });
+        }
+    }
+
+    fn pushQuad(self: *Gfx, p0: Vec2, e: Vec2) u32 {
+        const first: u32 = @intCast(self.frame_verts.items.len);
+        const p = [6]Vec2{ p0, v2(e.x, p0.y), e, p0, e, v2(p0.x, e.y) };
+        const uv = [6]Vec2{ .{}, v2(1, 0), v2(1, 1), .{}, v2(1, 1), v2(0, 1) };
+        for (p, uv) |q, t| self.frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = t.x, .v = t.y, .r = 1, .g = 1, .b = 1, .a = 1 }) catch @panic("oom");
+        return first;
+    }
+
+    fn applyBlocks(self: *Gfx, ed: *const EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
+        var buf: [256]u8 align(16) = undefined;
+        for (ed.blocks, 0..) |b, bi| {
+            const shadow: ?[]const u8 = if (pass) |p| p.blocks[bi].data else null;
+            const out = buf[0..b.size];
+            if (shadow) |s| {
+                @memcpy(out, s[0..b.size]);
+            } else {
+                @memset(out, 0);
+                for (b.fields) |fl| {
+                    if (fl.kind != .user and fl.kind != .per_texel) continue;
+                    for (0..fl.count) |k| putFloats(out, fl.offset + k * 4, &.{fl.default[k] * fl.scale});
+                }
+            }
+            for (b.fields) |fl| switch (fl.kind) {
+                .user => {},
+                .flip => putFloats(out, fl.offset, &.{if (self.origin_top_left) 0 else 1}),
+                .enabled => putFloats(out, fl.offset, &.{if (f.enabled) 1 else 0}),
+                .history_valid => putFloats(out, fl.offset, &.{if (f.history_valid) 1 else 0}),
+                .time => putFloats(out, fl.offset, &.{self.time}),
+                .debug => putFloats(out, fl.offset, &.{render3d_render.debugMode()}),
+                .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
+                .xform => putFloats(out, fl.offset, &f.xform),
+                .camera => putFloats(out, fl.offset, &render3d_render.cameraParams()),
+                .tonemap => putFloats(out, fl.offset, &render3d_render.tonemapParams()),
+                .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
+                .texel => |n| {
+                    const view = ed.textures[n].view;
+                    for (f.inputs) |inp| {
+                        if (inp.view != view) continue;
+                        const img = self.slot_imgs[inp.slot];
+                        putFloats(out, fl.offset, &.{ 1.0 / @as(f32, @floatFromInt(img.w)), 1.0 / @as(f32, @floatFromInt(img.h)) });
+                    }
+                },
+                .per_texel => |n| {
+                    const view = ed.textures[n].view;
+                    for (f.inputs) |inp| {
+                        if (inp.view != view) continue;
+                        const img = self.slot_imgs[inp.slot];
+                        const w: f32 = @floatFromInt(img.w);
+                        const h: f32 = @floatFromInt(img.h);
+                        for (0..fl.count) |k| {
+                            const v = getFloat(out, fl.offset + k * 4);
+                            putFloats(out, fl.offset + k * 4, &.{if (k == 0) v / w else if (k == 1) v / h else v});
+                        }
+                    }
+                },
+            };
+            sg.applyUniforms(b.slot, sg.asRange(out));
+        }
+    }
+
+    fn drawBatches(self: *Gfx, o: struct { list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool }) void {
+        var cur: i32 = -1;
+        for (o.list) |b| {
+            if (b.custom != 0) {
+                cur = -1;
+                const cu = &o.canvas.customs.items[b.custom - 1];
+                const d = o.pipes_for.dest;
+                const env = CustomEnv{
+                    .gfx = self,
+                    .target = .{ .n = d.n, .fmt = d.fmt, .swapchain = d.swapchain, .samples = d.samples },
+                    .xform = o.xf,
+                };
+                cu.draw(cu.data, &env);
+                continue;
+            }
+            if (b.fx != 0) {
+                cur = -1;
+                const r = o.rt orelse continue;
+                const eid: u16 = b.fx - 1;
+                for (r.fx_id[0..r.n_fx], r.fx_pipe[0..r.n_fx]) |id, pipe| {
+                    if (id != eid) continue;
+                    const ed = &self.registry.items[eid];
+                    sg.applyPipeline(pipe);
+                    self.applyBlocks(ed, null, .{ .eye = o.g.eye, .xform = o.xf, .draw = &o.canvas.fx_params.items[b.fx_params] });
+                    var bind = sg.Bindings{};
+                    bind.vertex_buffers[0] = self.vbuf;
+                    sg.applyBindings(bind);
+                    sg.draw(if (o.world) o.g.quad_world else o.g.quad_screen, 6, 1);
+                }
+                continue;
+            }
+            const want: i32 = @as(i32, b.pipe_idx) * 2 + @intFromBool(b.indexed);
+            if (cur != want) {
+                sg.applyPipeline(o.pipes_for.get(self, b.pipe_idx, b.indexed));
+                sg.applyUniforms(shd_sprite.UB_vs_params, sg.asRange(&shd_sprite.VsParams{ .xform = o.xf }));
+                cur = want;
+            }
+            var bind = sg.Bindings{};
+            bind.vertex_buffers[0] = self.vbuf;
+            if (b.indexed) bind.index_buffer = self.ibuf;
+            bind.views[shd_sprite.VIEW_tex] = b.view;
+            bind.samplers[shd_sprite.SMP_smp] = switch (b.repeat) {
+                .clamp => self.smp_clamp,
+                .repeat_xy => self.smp_repeat,
+                .repeat_x => self.smp_repeat_x,
+                .repeat_y => self.smp_repeat_y,
+                .clamp_nearest => self.smp_nearest,
+            };
+            sg.applyBindings(bind);
+            sg.draw(b.first, b.count, 1);
+        }
+    }
+
+    fn beginOffscreen(self: *Gfx, att: []const pl.AttachUse) void {
+        var pa = sg.PassAction{};
+        var at = sg.Attachments{};
+        for (att, 0..) |u, i| {
+            if (u.clear) |cc| {
+                pa.colors[i] = .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } };
+            } else {
+                pa.colors[i] = .{ .load_action = .LOAD };
+            }
+            const img = &self.slot_imgs[u.slot];
+            at.colors[i] = img.att;
+            if (img.samples > 1 and u.resolve) {
+                at.resolves[i] = img.res_att;
+                pa.colors[i].store_action = .DONTCARE;
+            }
+        }
+        sg.beginPass(.{ .action = pa, .attachments = at });
+    }
+
+    fn drawEffectFullscreen(self: *Gfx, o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool }) void {
+        const ed = &self.registry.items[o.effect];
+        sg.applyPipeline(o.pipe);
+        self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled });
+        var bind = sg.Bindings{};
+        for (o.inputs) |inp| bind.views[inp.view] = self.slot_imgs[inp.slot].tex;
+        for (ed.textures) |ts| if (ts.fixed.len > 0) {
+            bind.views[ts.view] = texture(ts.fixed).view;
+        } else if (ts.owned) {
+            bind.views[ts.view] = self.owned_view;
+        };
+        bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
+            .linear => if (ed.sampler.wrap == .repeat) self.smp_repeat else self.smp_clamp,
+            .nearest => if (ed.sampler.wrap == .repeat) self.smp_nearest_repeat else self.smp_nearest,
+        };
+        if (comptime profile.has_smaa) {
+            if (ed.smaa) bind.samplers[shd_smaa.SMP_smp_pt] = self.smp_nearest;
+        }
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+    }
+
+    fn runSmaaPasses(self: *Gfx, ps: pl.PresentStep, set: *SmaaSet, pass: *const pl.PassInfo, g: *const OutGeo) sg.View {
+        if (comptime !profile.has_smaa) return .{};
+        const ed = &self.registry.items[ps.effect];
+        const inputs = ps.inputs[0..ps.n_inputs];
+        var src = self.slot_imgs[ps.inputs[0].slot];
+        for (inputs) |inp| if (inp.view == shd_smaa.VIEW_src) {
+            src = self.slot_imgs[inp.slot];
+        };
+        set.edges.make(src.w, src.h, smaa.edges_format);
+        set.weights.make(src.w, src.h, smaa.weights_format);
+        const pipes = smaa.pipelines();
+        const lookup = smaa.textures();
+        const fill = Fill{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs };
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
+        var at = sg.Attachments{};
+        at.colors[0] = set.edges.att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyPipeline(pipes.edges);
+        self.applyBlocks(ed, pass, fill);
+        var bind = sg.Bindings{};
+        bind.views[shd_smaa.VIEW_color_tex] = src.tex;
+        bind.samplers[shd_smaa.SMP_smp_lin] = self.smp_clamp;
+        bind.samplers[shd_smaa.SMP_smp_pt] = self.smp_nearest;
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+        at.colors[0] = set.weights.att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyPipeline(pipes.weights);
+        self.applyBlocks(ed, pass, fill);
+        bind = .{};
+        bind.views[shd_smaa.VIEW_edges_tex] = set.edges.tex;
+        bind.views[shd_smaa.VIEW_area_tex] = lookup.area;
+        bind.views[shd_smaa.VIEW_search_tex] = lookup.search;
+        bind.samplers[shd_smaa.SMP_smp_lin] = self.smp_clamp;
+        bind.samplers[shd_smaa.SMP_smp_pt] = self.smp_nearest;
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+        return set.weights.tex;
+    }
+
+    fn runHistory(self: *Gfx, o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
+        const ed = &self.registry.items[o.fs.effect];
+        const tgt = &self.slot_imgs[o.fs.target.slot];
+        const fmt = sgFormat(o.plan.slots[o.fs.target.slot].format);
+        for (&o.hs.img) |*img| {
+            const before = img.img.id;
+            img.make(tgt.w, tgt.h, fmt);
+            if (img.img.id != before) o.hs.valid = false;
+        }
+        if (o.reset) o.hs.valid = false;
+        const read = &o.hs.img[o.hs.cur];
+        const write = &o.hs.img[~o.hs.cur];
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = .DONTCARE };
+        pa.colors[1] = .{ .load_action = .DONTCARE };
+        var at = sg.Attachments{};
+        at.colors[0] = tgt.att;
+        at.colors[1] = write.att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyPipeline(o.rt.pipe);
+        self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.fs.inputs[0..o.fs.n_inputs], .enabled = o.on, .history_valid = o.hs.valid });
+        var bind = sg.Bindings{};
+        for (o.fs.inputs[0..o.fs.n_inputs]) |inp| bind.views[inp.view] = self.slot_imgs[inp.slot].tex;
+        for (ed.textures) |ts| if (ts.history) {
+            bind.views[ts.view] = read.tex;
+        };
+        bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
+            .linear => if (ed.sampler.wrap == .repeat) self.smp_repeat else self.smp_clamp,
+            .nearest => if (ed.sampler.wrap == .repeat) self.smp_nearest_repeat else self.smp_nearest,
+        };
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+        o.hs.cur = ~o.hs.cur;
+        o.hs.valid = true;
+    }
+
+    fn makeResamplePipe(self: *Gfx, fmt: sg.PixelFormat) sg.Pipeline {
+        if (comptime !profile.has3d) return .{};
+        var d: sg.PipelineDesc = .{ .shader = self.programShader("resample", shd_resample.resampleShaderDesc), .color_count = 1 };
+        d.depth.pixel_format = .NONE;
+        d.colors[0].pixel_format = fmt;
+        return sg.makePipeline(d);
+    }
+
+    fn runFsr2Resample(self: *Gfx, fs: pl.FullscreenStep, pipe: sg.Pipeline) void {
+        if (comptime !profile.has3d) return;
+        const tgt = &self.slot_imgs[fs.target.slot];
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = .DONTCARE };
+        var at = sg.Attachments{};
+        at.colors[0] = tgt.att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyViewport(0, 0, tgt.w, tgt.h, self.origin_top_left);
+        sg.applyPipeline(pipe);
+        sg.applyUniforms(shd_resample.UB_vs_params, sg.asRange(&shd_resample.VsParams{ .sys_flip = if (self.origin_top_left) 0 else 1 }));
+        var color = self.slot_imgs[fs.inputs[0].slot];
+        for (fs.inputs[0..fs.n_inputs]) |inp| if (inp.view == 0) {
+            color = self.slot_imgs[inp.slot];
+        };
+        var fp = std.mem.zeroes(shd_resample.FsParams);
+        fp.sharpen = 0;
+        fp.sys_texel_src = .{ 1.0 / @as(f32, @floatFromInt(color.w)), 1.0 / @as(f32, @floatFromInt(color.h)) };
+        fp.sys_enabled = 1;
+        sg.applyUniforms(shd_resample.UB_fs_params, sg.asRange(&fp));
+        var bind = sg.Bindings{};
+        bind.views[shd_resample.VIEW_src] = color.tex;
+        bind.samplers[shd_resample.SMP_smp] = self.smp_clamp;
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+    }
+
+    fn runFsr2(self: *Gfx, o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
+        if (comptime !profile.has3d) return;
+        const cam = render3d_render.cameraParams();
+        const tgt = &self.slot_imgs[o.fs.target.slot];
+        var view_color: sg.View = .{};
+        var view_vel: sg.View = .{};
+        var view_depth: sg.View = .{};
+        var render: m.Size = .{ .w = 0, .h = 0 };
+        for (o.fs.inputs[0..o.fs.n_inputs]) |inp| {
+            const img = &self.slot_imgs[inp.slot];
+            switch (inp.view) {
+                0 => {
+                    view_color = img.tex;
+                    render = .{ .w = img.w, .h = img.h };
+                },
+                1 => view_vel = img.tex,
+                else => view_depth = img.tex,
+            }
+        }
+        const display: m.Size = .{ .w = tgt.w, .h = tgt.h };
+        const camera_ok = cam[1] > 0 and cam[2] > 0 and cam[3] > cam[2];
+        const can = o.on and camera_ok and render.w > 0 and render.w <= display.w and render.h <= display.h;
+        if (!can) {
+            self.runFsr2Resample(o.fs, self.fsr2_resample_pipe);
+            return;
+        }
+        const fresh = o.ctx.ensure(render, display);
+        var sharp: [4]f32 = .{ 0, 0, 0, 0 };
+        var nm: [128]u8 = undefined;
+        const name = std.mem.print(&nm, "{s}.sharpness", .{o.pass.name}) catch "";
+        _ = o.plan.getUniform(self.registry.slice(), name, &sharp);
+        const jit = render3d_render.jitterNdc();
+        const ys: f32 = if (self.origin_top_left) -1 else 1;
+        o.ctx.dispatch(.{
+            .color = view_color,
+            .velocity = view_vel,
+            .depth = view_depth,
+            .output = tgt.store,
+            .render = render,
+            .display = display,
+            .jitter = .{ jit[0] * @as(f32, @floatFromInt(render.w)) * 0.5, ys * jit[1] * @as(f32, @floatFromInt(render.h)) * 0.5 },
+            .motion_scale = .{ -1, -ys },
+            .near = cam[2],
+            .far = cam[3],
+            .tan_half_y = cam[1],
+            .dt = self.frame_dt,
+            .sharpness = sharp[0],
+            .reset = o.reset or fresh,
+        });
+    }
+
+    /// The temporal antialiasing of the running graph: null when it has no such pass or the pass is off.
+    pub fn taaConfig(self: *Gfx) ?TaaConfig {
+        const h = &(self.host orelse return null);
+        const plan = &h.plan;
+        const si = plan.history_step orelse return null;
+        const st = plan.steps[si];
+        if (!plan.passes[st.pass].on) return null;
+        if (st.data.fullscreen.fsr2) {
+            var render: m.Size = .{ .w = 1, .h = 1 };
+            for (st.data.fullscreen.inputs[0..st.data.fullscreen.n_inputs]) |inp| if (inp.view == 0) {
+                render = plan.slots[inp.slot].size.pixels(self.fb_w, self.fb_h);
+            };
+            const display = plan.slots[st.data.fullscreen.target.slot].size.pixels(self.fb_w, self.fb_h);
+            return .{ .phases = @intCast(@max(1, fsr2.jitterPhaseCount(render.w, display.w))), .size = render, .fsr2 = true };
+        }
+        var v: [4]f32 = undefined;
+        var nm: [128]u8 = undefined;
+        const name = std.mem.print(&nm, "{s}.phases", .{plan.passes[st.pass].name}) catch return null;
+        const phases: u32 = if (plan.getUniform(self.registry.slice(), name, &v) != null) @intFromFloat(@round(std.math.clamp(v[0], 1, 16))) else 8;
+        const px = plan.slots[st.data.fullscreen.target.slot].size.pixels(self.fb_w, self.fb_h);
+        return .{ .phases = phases, .size = px };
+    }
+
+    fn runLights(self: *Gfx, rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
+        if (self.lights.items.len == 0) return;
+        sg.applyPipeline(rt.pipe);
+        sg.applyUniforms(shd_light.UB_vs_params, sg.asRange(&shd_light.VsParams{ .xform = g.xf_world }));
+        var bind = sg.Bindings{};
+        bind.vertex_buffers[0] = self.vbuf;
+        sg.applyBindings(bind);
+        var fsp: shd_light.FsParams = std.mem.zeroes(shd_light.FsParams);
+        var n: usize = 0;
+        for (self.occluders.items) |o| {
+            if (n == 48) break;
+            fsp.occ[n] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
+            n += 1;
+        }
+        if (self.cur_ctx) for (self.occluders_context.items) |o| {
+            if (n == 48) break;
+            fsp.occ[n] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
+            n += 1;
+        };
+        fsp.count = .{ @floatFromInt(n), 0, 0, 0 };
+        const z = g.zoom;
+        for (self.lights.items, 0..) |l, i| {
+            if (l.context and !self.cur_ctx) continue;
+            const sx = l.pos.x - g.eye.x;
+            const sy = l.pos.y - g.eye.y;
+            if (@abs(sx) - l.radius > g.vw * 0.5 / z or @abs(sy) - l.radius > g.vh * 0.5 / z) continue;
+            fsp.light = .{ l.pos.x, l.pos.y, l.radius, l.shadow };
+            fsp.color = .{ l.color.r * l.intensity, l.color.g * l.intensity, l.color.b * l.intensity, 1 };
+            sg.applyUniforms(shd_light.UB_fs_params, sg.asRange(&fsp));
+            sg.draw(light_first + @as(u32, @intCast(i)) * 6, 6, 1);
+        }
+    }
+
+    fn runSoftLights(self: *Gfx, ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
+        (lights2d.Run{
+            .gfx = self,
+            .pipe = rt.pipe,
+            .vbuf = self.vbuf,
+            .xf = g.xf_world,
+            .eye = g.eye,
+            .zoom = g.zoom,
+            .w = g.vw,
+            .h = g.vh,
+            .light_first = light_first,
+            .view_quad = g.quad_world,
+            .lit = if (ls.lit) |s| self.slot_imgs[s].tex else null,
+            .normal = if (ls.normal) |s| self.slot_imgs[s].tex else null,
+            .specular = if (ls.specular) |s| self.slot_imgs[s].tex else null,
+            .flipped = !self.origin_top_left,
+            .ctx = self.cur_ctx,
+            .view = g.shadow_view,
+        }).run();
+    }
+
+    fn runPresent(self: *Gfx, o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet, profiler: *const prof.Stats }) void {
+        const inputs = o.ps.inputs[0..o.ps.n_inputs];
+        const batches_cur = if (self.cur_ctx) &self.batches_all else &self.batches;
+        self.owned_view = self.white_tex.view;
+        if (o.ps.smaa and o.enabled) self.owned_view = self.runSmaaPasses(o.ps, o.smaa_set, o.pass, o.g);
+        if (o.r.target) |t| {
+            var pa = sg.PassAction{};
+            pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+            var att = sg.Attachments{};
+            att.colors[0] = t.att;
+            sg.beginPass(.{ .action = pa, .attachments = att });
+            (o.g).setViewport();
+            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
+            self.drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
+            if (o.r.overlays) for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false });
+            sg.endPass();
+            if (self.fixed_size != null and o.ps.last and !self.offscreen) {
+                var wa = sg.PassAction{};
+                wa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+                sg.beginPass(.{ .action = wa, .swapchain = self.frameSwapchain() });
+                // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
+                sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
+                self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
+                self.drawDebug(.{ .g = o.g, .window = true, .w = sapp.width(), .h = sapp.height() });
+                for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false });
+                sg.endPass();
+            }
+            return;
+        }
+        if (o.metal_shot) {
+            var pa = sg.PassAction{};
+            pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+            var att = sg.Attachments{};
+            att.colors[0] = self.rt_shot.att;
+            sg.beginPass(.{ .action = pa, .attachments = att });
+            (o.g).setViewport();
+            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
+            self.drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
+            for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false });
+            sg.endPass();
+        }
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+        sg.beginPass(.{ .action = pa, .swapchain = self.frameSwapchain() });
+        (o.g).setViewport();
+        self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
+        self.drawDebug(.{ .g = o.g, .window = true, .w = o.g.px[2], .h = o.g.px[3] });
+        for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false });
+        _ = o.plan;
+        if (o.ps.last) {
+            // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
+            if (!o.g.full) sg.applyViewport(0, 0, self.fb_w, self.fb_h, true);
+            if (o.shot != null and !self.is_metal and !self.is_vk) {
+                if (gl_capture and sg.queryBackend() == .GLCORE) self.captureGl(o.shot.?) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+            }
+            o.profiler.drawOverlay(self.fb_w, self.fb_h);
+        }
+        sg.endPass();
+    }
+
+    fn prepareDebug(self: *Gfx, r: Run, g: *const OutGeo, output: u8) void {
+        self.debug_scene_view = self.editor_mode and r.set == 1;
+        self.debug_vp = null;
+        self.debug_depth = null;
+        if (comptime !profile.has3d) return;
+        if (output != 0 or self.debug_frame.of(.{ .dim = .d3, .scene_view = self.debug_scene_view }).len == 0) return;
+        const depth = self.debug_frame.depth[@intFromBool(self.debug_scene_view)];
+        const att: ?sg.View = if (depth) debug_pass.depthTarget(r.set, g.px[2], g.px[3]) else null;
+        const vp = render3d_render.debugView(self, att, g.px[2], g.px[3]) orelse return;
+        self.debug_vp = vp.m;
+        if (depth) self.debug_depth = r.set;
+    }
+
+    fn drawDebug(self: *Gfx, o: struct { g: *const OutGeo, window: bool, w: i32, h: i32 }) void {
+        if (comptime !debug.compiled) return;
+        if (self.debug_frame.lines.len == 0) return;
+        const fw: f32 = @floatFromInt(o.w);
+        const fh: f32 = @floatFromInt(o.h);
+        const line_px = @max(1, self.debug_frame.line_width * fh / o.g.vh);
+        if (self.debug_vp) |vp| {
+            const n: u32 = @intCast(self.debug_frame.of(.{ .dim = .d3, .scene_view = self.debug_scene_view }).len);
+            debug_pass.draw(self, self.debug_frame.first[0], n, .{ .mvp = vp, .width = fw, .height = fh, .line_px = line_px, .depth_set = self.debug_depth, .window = o.window });
+        }
+        const n2: u32 = @intCast(self.debug_frame.of(.{ .dim = .d2, .scene_view = self.debug_scene_view }).len);
+        const x = o.g.xf_world;
+        debug_pass.draw(self, self.debug_frame.first[1], n2, .{ .mvp = .{ x[0], 0, 0, 0, 0, x[1], 0, 0, 0, 0, 1, 0, x[2], x[3], 0, 1 }, .width = fw, .height = fh, .line_px = line_px, .window = o.window });
+    }
+
+    /// Asks the next frame to also draw the render target `name` of the graph (as the first view's
+    /// run left it, after the last pass that writes it) into an image for the viewer: the channels
+    /// of `ch`, times 2^`exposure_ev`. Call it every frame the viewer is visible; without a call the
+    /// viewer stops. Editor only.
+    pub fn peekTarget(self: *Gfx, name: []const u8, ch: PeekChannel, exposure_ev: f32) void {
+        const n = @min(name.len, self.peek_name.len);
+        @memcpy(self.peek_name[0..n], name[0..n]);
+        self.peek_len = n;
+        self.peek_ch = ch;
+        self.peek_ev = exposure_ev;
+        self.peek_want = true;
+    }
+
+    /// The viewer image of the last frame that had a request, or null.
+    pub fn peekImage(self: *Gfx) ?Peek {
+        if (!self.peek_ready or self.peek_img.img.id == 0) return null;
+        return .{ .view = self.peek_img.tex, .w = self.peek_img.w, .h = self.peek_img.h };
+    }
+
+    fn peekCapture(self: *Gfx, src: Target) void {
+        if (src.img.id == 0 or src.tex.id == 0) return;
+        if (self.peek_img.img.id != 0 and (self.peek_img.w != src.w or self.peek_img.h != src.h)) {
+            self.peek_old.destroy();
+            self.peek_old = self.peek_img;
+            self.peek_img = .{};
+        }
+        self.peek_img.make(src.w, src.h, .RGBA8);
+        if (self.peek_pipe.id == 0) {
+            self.peek_shader = sg.makeShader(shd_debugview.debugviewShaderDesc(sg.queryBackend()));
+            var d: sg.PipelineDesc = .{ .shader = self.peek_shader, .color_count = 1 };
+            d.colors[0].pixel_format = .RGBA8;
+            d.sample_count = 1;
+            d.depth.pixel_format = .NONE;
+            self.peek_pipe = sg.makePipeline(d);
+        }
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+        var at = sg.Attachments{};
+        at.colors[0] = self.peek_img.att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyPipeline(self.peek_pipe);
+        sg.applyUniforms(shd_debugview.UB_vs_params, sg.asRange(&shd_debugview.VsParams{ .flip = .{ if (self.origin_top_left) 0 else 1, 0, 0, 0 } }));
+        sg.applyUniforms(shd_debugview.UB_fs_params, sg.asRange(&shd_debugview.FsParams{ .mode = .{ @floatFromInt(@backingInt(self.peek_ch)), @exp2(self.peek_ev), 0, 0 } }));
+        var bind = sg.Bindings{};
+        bind.views[shd_debugview.VIEW_src] = src.tex;
+        bind.samplers[shd_debugview.SMP_smp] = self.smp_nearest;
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+        self.peek_ready = true;
+    }
+
+    /// Draws the recorded frame and presents it. `profiler` gets the GPU time of a finished frame, and its overlay is drawn
+    /// in the last pass.
+    pub fn endFrame(self: *Gfx, o: struct { profiler: *prof.Stats, debug: *debug.Shapes }) void {
+        if (self.headless) return;
+        const h = &(self.host orelse return);
+        if (h.generation != self.active_gen) self.activate();
+        const plan = &h.plan;
+
+        var runs: [max_views]Run = undefined;
+        var n_runs: usize = 0;
+        if (self.editor_mode) {
+            for (&self.view_slots, 0..) |*vs, i| {
+                if (!vs.active) continue;
+                const w: f32 = @floatFromInt(vs.run_w);
+                const hh: f32 = @floatFromInt(vs.run_h);
+                const k = viewScale(vs.run_w, vs.run_h);
+                runs[n_runs] = .{
+                    .fb_w = vs.run_w,
+                    .fb_h = vs.run_h,
+                    .view_w = w / k,
+                    .view_h = hh / k,
+                    .target = &vs.target,
+                    .set = i,
+                };
+                runs[n_runs].view3d = vs.req.view3d;
+                if (vs.req.zoom_px > 0) {
+                    runs[n_runs].look = .{ .center = vs.req.center, .zoom = vs.req.zoom_px / k };
+                    runs[n_runs].mask = worldOnlyMask(plan);
+                    runs[n_runs].overlays = false;
+                }
+                n_runs += 1;
+            }
+            if (n_runs == 0 and self.peek_want) {
+                const vs = &self.view_slots[0];
+                if (vs.run_w <= 0 or vs.run_h <= 0) {
+                    vs.run_w = 960;
+                    vs.run_h = 540;
+                }
+                vs.target.make(vs.run_w, vs.run_h, .RGBA8);
+                const k = viewScale(vs.run_w, vs.run_h);
+                runs[0] = .{
+                    .fb_w = vs.run_w,
+                    .fb_h = vs.run_h,
+                    .view_w = @as(f32, @floatFromInt(vs.run_w)) / k,
+                    .view_h = @as(f32, @floatFromInt(vs.run_h)) / k,
+                    .target = &vs.target,
+                    .set = 0,
+                };
+                n_runs = 1;
+            }
+        } else {
+            runs[0] = .{ .fb_w = self.fb_w, .fb_h = self.fb_h, .view_w = self.view_w, .view_h = self.view_h };
+            if (self.shotImage()) {
+                self.rt_shot.make(self.fb_w, self.fb_h, .RGBA8);
+                runs[0].target = &self.rt_shot;
+            }
+            n_runs = 1;
+        }
+
+        const zpack = prof.zone("gfx.pack");
+        self.frame_verts.clearRetainingCapacity();
+        self.frame_indices.clearRetainingCapacity();
+        self.ctx_frame = false;
+        for (runs[0..n_runs], 0..) |r, ri| {
+            self.computeGeo(plan, &self.geos[ri], r);
+            for (0..plan.outputs) |out| self.geos[ri][out].slot = @intCast(ri * pl.max_outputs + out);
+        }
+        self.packCanvases(plan, runs[0..n_runs]);
+        const light_first: u32 = @intCast(self.frame_verts.items.len);
+        for (self.lights.items) |l| {
+            const r = l.radius;
+            const p = [6]Vec2{ l.pos.add(v2(-r, -r)), l.pos.add(v2(r, -r)), l.pos.add(v2(r, r)), l.pos.add(v2(-r, -r)), l.pos.add(v2(r, r)), l.pos.add(v2(-r, r)) };
+            for (p) |q| self.frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = 0, .v = 0, .r = 0, .g = 0, .b = 0, .a = 0 }) catch @panic("oom");
+        }
+        for (0..n_runs) |ri| {
+            for (0..plan.outputs) |out| {
+                const g = &self.geos[ri][out];
+                g.quad_screen = self.pushQuad(.{}, v2(g.vw, g.vh));
+                const half = v2(g.vw, g.vh).scale(0.5 / g.zoom);
+                g.quad_world = self.pushQuad(g.eye.sub(half), g.eye.add(half));
+            }
+        }
+        if (self.frame_verts.items.len > self.vbuf_cap) self.growVbuf(self.frame_verts.items.len);
+        if (self.frame_verts.items.len > self.vbuf_cap) {
+            log.err("gfx: vertex overflow ({d} > {d})\n", .{ self.frame_verts.items.len, self.vbuf_cap });
+            self.frame_verts.shrinkRetainingCapacity(self.vbuf_cap);
+        }
+        if (self.frame_indices.items.len > self.ibuf_cap) self.growIbuf(self.frame_indices.items.len);
+        if (self.frame_indices.items.len > self.ibuf_cap) {
+            log.err("gfx: index overflow ({d} > {d})\n", .{ self.frame_indices.items.len, self.ibuf_cap });
+            self.frame_indices.shrinkRetainingCapacity(self.ibuf_cap);
+        }
+        if (self.frame_indices.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = self.frame_indices.items.ptr, .size = self.frame_indices.items.len * @sizeOf(u32) } }, .dst = .{ .buffer = self.ibuf }, .size = self.frame_indices.items.len * @sizeOf(u32) });
+        if (self.frame_verts.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = self.frame_verts.items.ptr, .size = self.frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = self.vbuf }, .size = self.frame_verts.items.len * @sizeOf(Vertex) });
+        zpack.end();
+        for (0..max_canvases) |i| {
+            if (!plan.canvas_used[i]) continue;
+            for (self.canvases[i].customs.items) |cu| if (cu.prepare) |f| f(cu.data, self);
+        }
+
+        if (comptime debug.compiled) {
+            self.debug_frame = o.debug.collect();
+            debug_pass.upload(self.debug_frame.lines);
+        }
+
+        const shot = self.shotPeek();
+        const metal_shot = shot != null and self.is_metal and !self.editor_mode and self.fixed_size == null;
+        if (metal_shot) self.rt_shot.make(self.fb_w, self.fb_h, .RGBA8);
+
+        var peek_step: ?usize = null;
+        var peek_slot: u16 = 0;
+        var peek_out = false;
+        if (self.peek_want and self.editor_mode and std.mem.eql(u8, self.peek_name[0..self.peek_len], output_target)) {
+            for (plan.steps, 0..) |st, i| if (st.data == .present and st.output == 0) {
+                peek_step = i;
+                peek_out = true;
+            };
+        } else if (self.peek_want and self.editor_mode) {
+            for (plan.targets) |t| {
+                if (!std.mem.eql(u8, t.name, self.peek_name[0..self.peek_len])) continue;
+                if (t.slot) |sl| {
+                    peek_step = t.last_write;
+                    peek_slot = sl;
+                }
+            }
+        }
+        if (peek_step == null) self.peek_ready = false;
+        self.peek_want = false;
+
+        var peek_run: usize = 0;
+        for (runs[0..n_runs], 0..) |r, ri| if (r.set == 0) {
+            peek_run = ri;
+        };
+
+        if (self.lights2d.soft_used and n_runs > 0) {
+            var views: [lights2d.max_views]lights2d.View = undefined;
+            var n_views: u8 = 0;
+            const per_run: usize = if (self.editor_mode) 1 else plan.outputs;
+            for (runs[0..n_runs], 0..) |r, ri| {
+                for (self.geos[ri][0..per_run]) |*gv| {
+                    views[n_views] = .{ .eye = gv.eye, .zoom = gv.zoom, .w = gv.vw, .h = gv.vh, .ctx = self.showsContext(r) };
+                    gv.shadow_view = n_views;
+                    n_views += 1;
+                }
+            }
+            lights2d.buildShadows(self, views[0..n_views]);
+        }
+
+        const saved = .{ self.fb_w, self.fb_h, self.view_w, self.view_h };
+        for (runs[0..n_runs], 0..) |r, ri| {
+            const history_reset = render3d_render.takeHistoryReset(r.set);
+            self.cur_ctx = self.showsContext(r);
+            const batches_cur = if (self.cur_ctx) &self.batches_all else &self.batches;
+            self.fb_w = r.fb_w;
+            self.fb_h = r.fb_h;
+            self.view_w = r.view_w;
+            self.view_h = r.view_h;
+            self.slot_imgs = self.slot_sets[r.set];
+            self.realizeSlots();
+            if (self.editor_mode) render3d_render.prepareView(self, r.set, r.view3d) else if (ri == 0) render3d_render.uploadFrame(self);
+            for (plan.steps, self.rt_steps, 0..) |*st, *rt, step_i| {
+                if (self.editor_mode and st.output != 0) continue;
+                const zone = prof.zoneNamed(st.zone);
+                defer zone.end();
+                const g = &self.geos[ri][st.output];
+                switch (st.data) {
+                    .scene3d => |ss| {
+                        const on = plan.passes[st.pass].on;
+                        if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) render3d_render.runStep(.{ .gfx = self, .plan = plan, .ss = ss, .on = on });
+                    },
+                    .canvas => |cs| {
+                        if (st.begin) self.beginOffscreen(cs.targets[0..cs.n_targets]);
+                        if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) {
+                            const world = cs.space == .world;
+                            self.drawBatches(.{ .list = batches_cur[cs.canvas][g.slot].items, .pipes_for = rt.sprite, .xf = if (world) g.xf_world else g.xf_screen, .rt = rt, .g = g, .canvas = &self.canvases[cs.canvas], .world = world });
+                        }
+                        if (st.end) sg.endPass();
+                    },
+                    .lights => |ls| {
+                        if (st.begin) self.beginOffscreen(&.{ls.target});
+                        if (plan.passes[st.pass].on) {
+                            if (ls.soft) self.runSoftLights(ls, rt, g, light_first) else self.runLights(rt, g, light_first);
+                        }
+                        if (st.end) sg.endPass();
+                    },
+                    .fullscreen => |fs| {
+                        const on = plan.passes[st.pass].on;
+                        if (fs.fsr2) {
+                            const live = on and !(self.editor_mode and r.set != 0);
+                            self.runFsr2(.{ .plan = plan, .fs = fs, .ctx = &self.fsr2_sets[r.set][step_i], .pass = &plan.passes[st.pass], .on = live, .reset = history_reset });
+                        } else if (fs.history) {
+                            self.runHistory(.{ .plan = plan, .fs = fs, .hs = &self.hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset });
+                        } else {
+                            if (st.begin) self.beginOffscreen(&.{fs.target});
+                            if (on or self.registry.items[fs.effect].bypass) self.drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on });
+                            if (st.end) sg.endPass();
+                        }
+                    },
+                    .present => |ps| {
+                        // The last frame's picture for the stages that read it: before the window's pass, which
+                        // a screenshot reads back from the bound framebuffer on OpenGL.
+                        render3d_render.endView(self);
+                        if (comptime debug.compiled) if (self.debug_frame.lines.len > 0) self.prepareDebug(r, g, st.output);
+                        self.runPresent(.{ .plan = plan, .ps = ps, .rt = rt, .g = g, .pass = &plan.passes[st.pass], .shot = shot, .metal_shot = metal_shot, .r = r, .enabled = plan.passes[st.pass].on, .smaa_set = &self.smaa_sets[r.set][step_i], .profiler = o.profiler });
+                    },
+                }
+                if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {
+                    if (!peek_out) self.peekCapture(self.slot_imgs[peek_slot]) else if (r.target) |t| self.peekCapture(t.*);
+                };
+            }
+        }
+        self.fb_w = saved[0];
+        self.fb_h = saved[1];
+        self.view_w = saved[2];
+        self.view_h = saved[3];
+        self.slot_imgs = self.slot_sets[0];
+        o.debug.frameDone();
+
+        var editor_shot = false;
+        if (self.editor_mode) {
+            if (self.postFrame) |f| {
+                const ww = self.windowSize().w;
+                const wh = self.windowSize().h;
+                var tgt: ShotTarget = .{ .w = ww, .h = wh, .window = !(self.offscreen and self.is_metal) };
+                if (self.is_metal and (shot != null or self.offscreen)) {
+                    self.rt_shot.make(ww, wh, self.shot_format);
+                    tgt.att = self.rt_shot.att;
+                    tgt.depth = self.ensureShotDepth(ww, wh);
+                    editor_shot = true;
+                } else if (shot) |path| {
+                    if (!self.is_vk) tgt.gl_path = path;
+                }
+                f(self.post_ctx, tgt);
+            }
+        }
+
+        if (prof.enabled) {
+            const st = sg.queryStats().cur_frame;
+            prof.counter("gpu.passes", st.num_passes);
+            prof.counter("gpu.draws", st.num_draw);
+            prof.counter("gpu.apply_pipeline", st.num_apply_pipeline);
+            prof.counter("gpu.apply_bindings", st.num_apply_bindings);
+            prof.counter("gpu.uniform_kb", st.size_apply_uniforms / 1024);
+            prof.counter("gpu.buffer_writes", st.num_write_buffer_transient);
+            prof.counter("gfx.vertices", self.frame_verts.items.len);
+            prof.counter("gfx.indices", self.frame_indices.items.len);
+            prof.counter("gfx.cull_items", self.cull_stats.items);
+            prof.counter("gfx.culled_items", self.cull_stats.culled);
+            prof.counter("gfx.culled_vertices", self.cull_stats.culled_vertices);
+        }
+        const zfinal = prof.zone("gfx.commit");
+        const queue = if (self.gpuTiming()) self.timerQueue() else null;
+        if (self.gpuTiming()) gpu_timer_end();
+        sg.commit();
+        if (self.gpuTiming()) {
+            gpu_timer_after(queue);
+            const v = gpu_timer_poll();
+            if (v != 0 and (v >> 40) != self.last_gpu_seq) {
+                self.last_gpu_seq = v >> 40;
+                o.profiler.gpuSample(v & ((1 << 40) - 1));
+            }
+        }
+        zfinal.end();
+        self.vk_swapchain_taken = false;
+        if (shot) |path| {
+            const zshot = prof.zone("gfx.screenshot");
+            if (self.is_vk) self.readbackVulkan(path) else if (metal_shot or editor_shot or self.fixed_size != null) self.readbackMetal(path, editor_shot and self.shot_format == .BGRA8);
+            self.shotPop();
+            zshot.end();
+        }
+        if (self.offscreen and self.is_vk) offscreen_vk.release();
+    }
+
+    pub fn setHeadlessSize(self: *Gfx, w: i32, h: i32) void {
+        self.fb_w = w;
+        self.fb_h = h;
+    }
+};
+
+const first_indices: usize = 1 << 16;
+const first_verts: usize = 1 << 20;
+/// A frame above `max_verts` (2^26, 3 GiB of vertices) is cut at that size and reported.
+pub const max_verts: usize = 1 << 26;
 var tex_cache: std.StringHashMapUnmanaged(*Texture) = .empty;
 
 pub fn textureFromPixels(w: i32, h: i32, pixels: []const u8, fmt: sg.PixelFormat) Texture {
@@ -817,12 +2836,13 @@ pub fn destroyTexture(t: *Texture) void {
     t.* = .{};
 }
 
-/// Loads a PNG relative to the asset root, cached by path. Missing files return a 1x1 magenta.
+const white_pixel = [4]u8{ 255, 255, 255, 255 };
+
+/// Loads a PNG relative to the asset root, cached by path. A missing file gives a white texel.
 pub fn texture(rel: []const u8) *Texture {
     if (tex_cache.get(rel)) |t| return t;
     const t = alloc.create(Texture) catch @panic("oom");
-    if (headless) {
-        // Headless runs never draw, but game logic still reads texture sizes.
+    if (!sg.isvalid()) {
         var w: c_int = 1;
         var h: c_int = 1;
         var comp: c_int = 0;
@@ -839,7 +2859,7 @@ pub fn texture(rel: []const u8) *Texture {
         const px = c.stbi_load_from_memory(data.ptr, @intCast(data.len), &w, &h, &comp, 4);
         if (px == null) {
             log.err("gfx: cannot decode {s}\n", .{rel});
-            t.* = white_tex;
+            t.* = textureFromPixels(1, 1, &white_pixel, .RGBA8);
         } else {
             defer c.stbi_image_free(px);
             const n: usize = @intCast(w * h * 4);
@@ -847,7 +2867,7 @@ pub fn texture(rel: []const u8) *Texture {
         }
     } else {
         log.err("gfx: missing {s}\n", .{rel});
-        t.* = white_tex;
+        t.* = textureFromPixels(1, 1, &white_pixel, .RGBA8);
     }
     const key = alloc.dupe(u8, rel) catch @panic("oom");
     tex_cache.put(alloc, key, t) catch @panic("oom");
@@ -867,24 +2887,15 @@ pub fn registerTexture(rel: []const u8, tex: Texture) void {
     tex_cache.put(alloc, key, t) catch @panic("oom");
 }
 
-// ----------------------------------------------------------------------------- render targets
-
-/// One image of the target pool. Targets of the graph map to these (see `rendergraph/plan.zig`).
 const Target = struct {
-    /// The image passes draw into. With `samples` > 1 it is multisampled and cannot be sampled.
     img: sg.Image = .{},
     att: sg.View = .{},
-    /// What passes sample: a view of `img`, or of `res` when multisampled. Empty for a
-    /// multisampled depth image.
     tex: sg.View = .{},
     w: i32 = 0,
     h: i32 = 0,
     samples: u8 = 1,
-    /// The single-sample image a multisampled colour image is resolved into, and its attachment.
     res: sg.Image = .{},
     res_att: sg.View = .{},
-    /// The image is also written by compute shaders (the output of FSR2): set before `make`, kept by
-    /// `destroy`. `store` is its storage image view.
     storage: bool = false,
     store: sg.View = .{},
 
@@ -916,7 +2927,7 @@ const Target = struct {
         t.w = w;
         t.h = h;
         t.samples = samples;
-        if (is_vk and !headless) t.clearOnce(fmt);
+        if (build_options.vk_native and sg.queryBackend() == .VULKAN) t.clearOnce(fmt);
     }
 
     /// Vulkan: a new image has no access state until a pass writes it, and sokol asserts when a pass
@@ -949,15 +2960,9 @@ const Target = struct {
     }
 };
 
-// ----------------------------------------------------------------------------- multisampling
-
 extern fn gpu_mtl_supports_samples(device: ?*const anyopaque, n: c_int) c_int;
 extern fn gpu_vk_max_samples() c_int;
 extern "c" fn glGetIntegerv(pname: c_uint, data: *c_int) void;
-
-/// The most samples the backend gives a render target, found once after `sg.setup`. Sokol has no
-/// query for it. Vulkan and D3D11 guarantee 4 samples for the formats the graph uses (D3D11 also 8).
-var max_samples: u8 = 1;
 
 fn queryMaxSamples() u8 {
     const os = @import("builtin").os.tag;
@@ -983,30 +2988,9 @@ fn queryMaxSamples() u8 {
     return n;
 }
 
-/// The sample count a slot really gets: the request lowered to the backend's limit, and 1 for a
-/// format that cannot be multisampled. The pipelines of the passes that draw into it use the same.
-pub fn effectiveSamples(requested: u8, fmt: rg.schema.Format) u8 {
-    if (requested <= 1 or headless) return 1;
-    if (!sg.queryPixelformat(sgFormat(fmt)).msaa) return 1;
-    var n: u8 = 8;
-    while (n > 1 and (n > requested or n > max_samples)) n /= 2;
-    return n;
-}
-
-/// Samples of the image behind plan slot `slot`.
-pub fn slotSamples(plan: *const pl.Plan, slot: u16) u8 {
-    return effectiveSamples(plan.slots[slot].samples, plan.slots[slot].format);
-}
-
-var rt_shot: Target = .{};
-
-/// The two images of a pass that keeps a history (temporal antialiasing): the pass reads the one it
-/// wrote last frame and writes the other, then they swap. One set per plan step and view.
 const HistSet = struct {
     img: [2]Target = .{ .{}, .{} },
-    /// The image to read; the other one is written.
     cur: u1 = 0,
-    /// The read image holds the last frame of this pass.
     valid: bool = false,
 
     fn destroy(h: *HistSet) void {
@@ -1015,10 +2999,6 @@ const HistSet = struct {
         h.* = .{};
     }
 };
-var hist_sets: [max_views][]HistSet = @splat(&.{});
-
-/// The images between the passes of an SMAA present step: its edges and blending weights, at the size of
-/// the pass's input. One set per plan step and view.
 const SmaaSet = struct {
     edges: Target = .{},
     weights: Target = .{},
@@ -1028,20 +3008,6 @@ const SmaaSet = struct {
         s.weights.destroy();
     }
 };
-var smaa_sets: [max_views][]SmaaSet = @splat(&.{});
-/// The image `drawEffectFullscreen` binds to the `owned` texture slot of the effect it draws.
-var owned_view: sg.View = .{};
-
-/// One upscaler per plan step and view.
-var fsr2_sets: [max_views][]fsr2.Context = @splat(&.{});
-/// What an FSR2 pass that cannot run draws: its `color` input, bilinear, at the size of the target.
-var fsr2_resample_pipe: sg.Pipeline = .{};
-
-/// The images of the target pool the frame is running on. The editor runs the graph once per view
-/// (game view, scene view), each with its own set, so a resize of one does not rebuild the other.
-var slot_imgs: []Target = &.{};
-var slot_sets: [max_views][]Target = @splat(&.{});
-
 fn sgFormat(f: rg.schema.Format) sg.PixelFormat {
     return switch (f) {
         .rgba8 => .RGBA8,
@@ -1055,65 +3021,9 @@ fn sgFormat(f: rg.schema.Format) sg.PixelFormat {
     };
 }
 
-// ----------------------------------------------------------------------------- 3D renderer hooks
-
-/// For `render3d`: the colour or depth view the plan's image `slot` is drawn into this frame.
-pub fn slotAttachment(slot: u16) sg.View {
-    return slot_imgs[slot].att;
-}
-
-/// For `render3d`: the image of `slot` as a texture.
-pub fn slotTexture(slot: u16) sg.View {
-    return slot_imgs[slot].tex;
-}
-
-/// For `render3d`: the resolve attachment of a multisampled colour image.
-pub fn slotResolve(slot: u16) sg.View {
-    return slot_imgs[slot].res_att;
-}
-
-pub fn slotSize(slot: u16) m.Size {
-    return .{ .w = slot_imgs[slot].w, .h = slot_imgs[slot].h };
-}
-
 pub fn slotFormat(plan: *const pl.Plan, slot: u16) sg.PixelFormat {
     return sgFormat(plan.slots[slot].format);
 }
-
-/// True when render targets have their origin at the top left (Metal, D3D11); false on OpenGL.
-pub fn originTopLeft() bool {
-    return origin_top_left;
-}
-
-pub fn effectDesc(idx: u16) *const fxm.EffectDesc {
-    return &registry.items[idx];
-}
-
-/// The shader of effect `idx` (the precompiled program, or the recompiled one after a hot reload).
-pub fn effectShaderOf(idx: u16) sg.Shader {
-    return effectShader(idx);
-}
-
-/// A shader of a program that is not an effect (depth, light binning), by its name in the
-/// generated module `f`.
-pub fn programShader(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Shader {
-    return staticShader(name, f);
-}
-
-/// Loads (once) a `.material` file the render graph does not name, for a mesh that overrides its
-/// material. Returns its registry index, or null (the reason is printed).
-pub fn ensureMaterial(name: []const u8) ?u16 {
-    const h = &(host orelse return null);
-    if (registry.find(name)) |i| return i;
-    var d: rg.schema.Diag = .{};
-    h.ensureMaterial(name, &d) catch {
-        log.err("gfx: material '{s}': {s}", .{ name, d.message() });
-        return null;
-    };
-    return registry.find(name);
-}
-
-// ----------------------------------------------------------------------------- pipelines
 
 const alpha_blend = sg.BlendState{
     .enabled = true,
@@ -1191,69 +3101,6 @@ const PipeKind = enum { sprite, sprite_mrt, light, light2d, effect };
 const PipeKey = struct { kind: PipeKind, effect: u16 = 0, blend: fxm.BlendMode = .none, dest: Dest, indexed: bool = false };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 
-var pipe_cache: std.ArrayList(PipeEntry) = .empty;
-var shader_cache: [fxm.max_effects]sg.Shader = @splat(.{});
-var sh_sprite: sg.Shader = .{};
-var sh_sprite_mrt: sg.Shader = .{};
-var sh_light: sg.Shader = .{};
-var sh_light2d: sg.Shader = .{};
-
-/// Programs the editor recompiled; they replace the precompiled shaders of the same name.
-var dyns: if (editor_build) std.ArrayList(*shdc.Dyn) else void = if (editor_build) .empty else no_value;
-
-fn dynFor(name: []const u8) ?*shdc.Dyn {
-    if (comptime !editor_build) return null;
-    for (dyns.items) |d| if (std.mem.eql(u8, d.name, name)) return d;
-    return null;
-}
-
-fn effectShader(e: u16) sg.Shader {
-    const ed = &registry.items[e];
-    if (dynFor(ed.programName())) |d| return d.shader;
-    if (shader_cache[e].id == 0) {
-        const f = ed.shader orelse (registry.findProgram(ed.programName()) orelse std.debug.panic("gfx: effect '{s}' has no shader program '{s}'", .{ ed.name, ed.programName() })).shader orelse std.debug.panic("gfx: program '{s}' has no precompiled shader", .{ed.programName()});
-        shader_cache[e] = sg.makeShader(f(sg.queryBackend()));
-    }
-    return shader_cache[e];
-}
-
-fn staticShader(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Shader {
-    if (dynFor(name)) |d| return d.shader;
-    return sg.makeShader(f(sg.queryBackend()));
-}
-
-/// Destroys every pipeline and every shader the renderer made from a precompiled program, so the
-/// next `activate` builds them again (from the recompiled programs of `dyns`).
-fn invalidatePipelines() void {
-    render3d_render.invalidatePipelines();
-    fsr2.invalidate();
-    smaa.invalidate();
-    lights2d.invalidate();
-    particles2d.invalidate();
-    if (debug.compiled) debug_pass.invalidate();
-    if (fsr2_resample_pipe.id != 0) {
-        sg.destroyPipeline(fsr2_resample_pipe);
-        fsr2_resample_pipe = .{};
-    }
-    for (pipe_cache.items) |e| sg.destroyPipeline(e.pipe);
-    pipe_cache.clearRetainingCapacity();
-    for (&shader_cache) |*sh| {
-        if (sh.id != 0) sg.destroyShader(sh.*);
-        sh.* = .{};
-    }
-    for ([_]*sg.Shader{ &sh_sprite, &sh_sprite_mrt, &sh_light, &sh_light2d }) |sh| {
-        // These are made from `dyns` or from the precompiled program, never shared with a Dyn's own.
-        if (sh.id != 0 and !isDynShader(sh.*)) sg.destroyShader(sh.*);
-        sh.* = .{};
-    }
-}
-
-fn isDynShader(sh: sg.Shader) bool {
-    if (comptime !editor_build) return false;
-    for (dyns.items) |d| if (d.shader.id == sh.id) return true;
-    return false;
-}
-
 /// What the renderer draws with for the programs that are not effects: the uniform blocks it fills.
 fn fixedProgramFits(d: *const shdc.Dyn, diag: *rg.schema.Diag) ?bool {
     if (comptime !editor_build) return null;
@@ -1281,90 +3128,6 @@ fn fixedProgramFits(d: *const shdc.Dyn, diag: *rg.schema.Diag) ?bool {
     return true;
 }
 
-/// Editor builds: recompiles the engine's shader file `name` (`pbr.glsl`) and swaps its programs in, as the watcher does when
-/// the file changes (the watcher is off in lockstep runs). True when the programs were swapped in; elsewhere it does nothing.
-pub fn reloadEngineShader(name: []const u8) bool {
-    return hot.reloadEngineFile(name);
-}
-
-/// Editor builds. Replaces shader programs by freshly compiled ones (`material/hot.zig`) and
-/// rebuilds the pipelines that use them. All or nothing: when the GPU, a precompiled effect or a
-/// material refuses one program, the reason is in `diag` and everything keeps running as before.
-/// On true the renderer owns the programs (they are moved out of `new`).
-pub fn replacePrograms(new: []const *shdc.Dyn, diag: *rg.schema.Diag) bool {
-    if (comptime !editor_build) return false;
-    const h = &(host orelse return false);
-    if (headless) return false;
-
-    var made: usize = 0;
-    var entries: [fxm.max_programs]fxm.ProgramEntry = undefined;
-    var n_entries: usize = 0;
-    var ok = true;
-    for (new) |d| {
-        d.shader = sg.makeShader(d.desc);
-        made += 1;
-        if (sg.queryShaderState(d.shader) != .VALID) {
-            diag.print("{s}: the GPU did not accept program '{s}' (the driver's message is in the log)\n", .{ d.file, d.name });
-            ok = false;
-            break;
-        }
-        if (fixedProgramFits(d, diag)) |fits| {
-            if (!fits) ok = false;
-        } else {
-            var used = registry.findProgram(d.name) != null;
-            for (registry.slice()) |e| if (std.mem.eql(u8, e.programName(), d.name)) {
-                used = true;
-            };
-            if (used and n_entries < entries.len) {
-                const old = registry.findProgram(d.name);
-                entries[n_entries] = .{ .name = d.name, .info = &d.info, .shader = if (old) |o| o.shader else null, .file = d.file };
-                n_entries += 1;
-            }
-        }
-    }
-    if (ok) rg.reload.updatePrograms(h, entries[0..n_entries]) catch |err| {
-        if (h.diag.len > 0) diag.print("{s}", .{h.diag.message()}) else diag.print("{s}: {s}\n", .{ new[0].file, @errorName(err) });
-        ok = false;
-    };
-    if (!ok) {
-        for (new[0..made]) |d| {
-            if (d.shader.id != 0) sg.destroyShader(d.shader);
-            d.shader = .{};
-        }
-        return false;
-    }
-
-    // Commit: the pipelines go first, then the shaders they used.
-    invalidatePipelines();
-    for (new) |nd| {
-        const own = alloc.create(shdc.Dyn) catch @panic("oom");
-        own.* = nd.*;
-        var replaced = false;
-        for (dyns.items) |*slot| {
-            if (!std.mem.eql(u8, slot.*.name, own.name)) continue;
-            sg.destroyShader(slot.*.shader);
-            slot.*.arena.deinit();
-            alloc.destroy(slot.*);
-            slot.* = own;
-            replaced = true;
-        }
-        if (!replaced) dyns.append(alloc, own) catch @panic("oom");
-        // The registry's entries point into the program that was just moved.
-        if (registry.findProgram(own.name) != null) {
-            const old = registry.findProgram(own.name).?;
-            registry.addProgram(.{ .name = own.name, .info = &own.info, .shader = old.shader, .file = own.file }) catch |err| log.err("shader reload: cannot register {s}: {s}", .{ own.name, @errorName(err) });
-        }
-        h.reg.addProgram(.{ .name = own.name, .info = &own.info, .shader = if (h.reg.findProgram(own.name)) |o| o.shader else null, .file = own.file }) catch |err| log.err("shader reload: cannot register {s}: {s}", .{ own.name, @errorName(err) });
-    }
-    return true;
-}
-
-/// The loaded render graph, for tools. Null before `init` and in headless runs that have no graph.
-pub fn graphHost() ?*rg.host.Host {
-    if (host) |*h| return h;
-    return null;
-}
-
 pub const Antialiasing = rg.quality.Antialiasing;
 pub const Upscaler = rg.quality.Upscaler;
 pub const SmaaPreset = rg.quality.SmaaPreset;
@@ -1373,298 +3136,14 @@ pub const QualityFeature = rg.quality.Feature;
 pub const Stage = rg.quality.Stage;
 pub const QualityError = rg.quality.Error || error{NoGraph};
 
-/// Turns the pass called `name` of the running graph on or off, as the Render Graph panel's switch does.
-/// False when there is no such pass or it cannot be switched off (a present pass without a bypass). A depth
-/// prepass or the velocity stage that an enabled pass reads keeps running while it is switched off.
-pub fn setPassEnabled(o: struct { name: []const u8, on: bool }) bool {
-    const h = graphHost() orelse return false;
-    for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, o.name)) return h.setEnabled(.{ .pass = i, .on = o.on });
-    return false;
-}
-
-/// Whether the pass called `name` runs: it is switched on, or an enabled pass reads what it writes. Null when
-/// there is no such pass.
-pub fn passEnabled(name: []const u8) ?bool {
-    const h = graphHost() orelse return null;
-    for (h.plan.passes) |p| if (std.mem.eql(u8, p.name, name)) return p.on;
-    return null;
-}
-
-/// Sets the antialiasing of the running graph and switches off what does not go with it (the table
-/// in `rendergraph/quality.zig`). `error.Unavailable` carries the reason in `antialiasingAvailability`.
-pub fn setAntialiasing(mode: Antialiasing) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setAntialiasing(h, mode);
-}
-
-/// What the running graph does about antialiasing.
-pub fn antialiasing() Antialiasing {
-    const h = graphHost() orelse return .none;
-    return rg.quality.antialiasing(h);
-}
-
-/// Null when `setAntialiasing(mode)` works now, else the reason.
-pub fn antialiasingAvailability(mode: Antialiasing) ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.antialiasingAvailability(h, mode);
-}
-
-/// Sets how the scene is brought to the window's size. `.off` is the native resolution.
-pub fn setUpscaler(mode: Upscaler) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setUpscaler(h, mode);
-}
-
-/// What the running graph does about the resolution.
-pub fn upscaler() Upscaler {
-    const h = graphHost() orelse return .off;
-    return rg.quality.upscaler(h);
-}
-
-/// Null when `setUpscaler(mode)` works now, else the reason.
-pub fn upscalerAvailability(mode: Upscaler) ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.upscalerAvailability(h, mode);
-}
-
-/// Sharpness (0 to 1) of FSR2 or of the resample pass, whichever upscales. Null when neither is in the graph.
-pub fn upscalerSharpness() ?f32 {
-    const h = graphHost() orelse return null;
-    return rg.quality.sharpness(h);
-}
-
-pub fn setUpscalerSharpness(value: f32) bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.setSharpness(h, value);
-}
-
-/// Switches the stage of a 3D effect in the running graph. The scene's
-/// `Environment` and the cameras hold its parameters. `error.Unavailable` (the reason in `stageAvailability`)
-/// when the graph lacks the stage; `addToGraph` puts it in.
-pub fn setStage(o: struct { s: Stage, on: bool }) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setStage(h, .{ .s = o.s, .on = o.on });
-}
-
-pub fn stageEnabled(s: Stage) bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.stageEnabled(h, s);
-}
-
-/// Null when `setStage(s, true)` works now, else the reason.
-pub fn stageAvailability(s: Stage) ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.stageAvailability(h, s);
-}
-
-/// Adds the passes `feature` needs to the running graph (see `rendergraph/quality.zig`). Error.Refused
-/// leaves the graph as it was.
-pub fn addToGraph(feature: QualityFeature) (rg.quality.AddError || error{NoGraph})!void {
-    const h = graphHost() orelse return error.NoGraph;
-    h.adding_for_game = true;
-    defer h.adding_for_game = false;
-    return rg.quality.addToGraph(h, feature);
-}
-
-/// Pipelines are built when a graph is activated, never while drawing.
-fn pipeFor(key: PipeKey) sg.Pipeline {
-    for (pipe_cache.items) |e| {
-        if (e.key.kind == key.kind and e.key.effect == key.effect and e.key.blend == key.blend and e.key.indexed == key.indexed and e.key.dest.eql(key.dest)) return e.pipe;
-    }
-    if (sh_sprite.id == 0) {
-        sh_sprite = staticShader("sprite", shd_sprite.spriteShaderDesc);
-        sh_sprite_mrt = staticShader("sprite_mrt", shd_sprite.spriteMrtShaderDesc);
-        sh_light = staticShader("light", shd_light.lightShaderDesc);
-    }
-    if (key.kind == .light2d and sh_light2d.id == 0) sh_light2d = staticShader("light2d", shd_light2d.light2dShaderDesc);
-    const dst = key.dest;
-    var d: sg.PipelineDesc = .{};
-    switch (key.kind) {
-        .sprite => {
-            d = .{ .shader = sh_sprite, .layout = spriteLayout(.{ .with_all = true }), .color_count = 1 };
-            d.colors[0] = .{ .blend = blendState(key.blend) };
-        },
-        .sprite_mrt => {
-            d = .{ .shader = sh_sprite_mrt, .layout = spriteLayout(.{ .with_all = true }), .color_count = 2 };
-            d.colors[0] = .{ .blend = blendState(key.blend) };
-            d.colors[1] = .{ .blend = blendState(key.blend) };
-        },
-        .light => {
-            var l = sg.VertexLayoutState{};
-            l.buffers[0].stride = @sizeOf(Vertex);
-            l.attrs[0] = .{ .format = .FLOAT2, .offset = 0 };
-            d = .{ .shader = sh_light, .layout = l, .color_count = 1 };
-            d.colors[0] = .{ .blend = one_one };
-        },
-        .light2d => {
-            var l = sg.VertexLayoutState{};
-            l.buffers[0].stride = @sizeOf(Vertex);
-            l.attrs[0] = .{ .format = .FLOAT2, .offset = 0 };
-            d = .{ .shader = sh_light2d, .layout = l, .color_count = 1 };
-            d.colors[0] = .{ .blend = one_one };
-        },
-        .effect => {
-            const ed = &registry.items[key.effect];
-            d = .{ .shader = effectShader(key.effect), .color_count = 1 };
-            if (ed.kind == .inline_quad) d.layout = spriteLayout(.{ .with_all = false });
-            d.colors[0] = .{ .blend = blendState(key.blend) };
-        },
-    }
-    if (key.indexed) d.index_type = .UINT32;
-    if (!dst.swapchain) {
-        d.sample_count = dst.samples;
-        d.depth.pixel_format = .NONE;
-        if (key.kind == .effect and dst.n == 2) {
-            d.color_count = 2;
-            d.colors[1] = .{ .blend = blendState(key.blend) };
-        }
-        for (0..dst.n) |i| d.colors[i].pixel_format = dst.fmt[i];
-    }
-    const p = sg.makePipeline(d);
-    pipe_cache.append(alloc, .{ .key = key, .pipe = p }) catch @panic("oom");
-    return p;
-}
-
-// ----------------------------------------------------------------------------- graph state
-
-/// The effects a graph can name. Built-ins first.
-var registry: fxm.Registry = fxm.Registry.withBuiltins();
-
 pub const GraphSource = rg.host.Source;
 pub const reload_events = if (editor_build) hot else struct {};
 pub const EffectDesc = fxm.EffectDesc;
 
-/// Adds a shader effect to the registry so a graph can name it. Call it before `app.runGame`
-/// (before the graph loads). The slices of `desc` must be comptime constants. See README,
-/// "Render graph", for the steps that produce `shader` and the slots.
-pub fn registerEffect(desc: EffectDesc) fxm.Registry.AddError!void {
-    try registry.add(desc);
-}
-
-var host: ?rg.host.Host = null;
-/// Generation of the graph the GPU objects were built for.
-var active_gen: u32 = 0;
-
-pub var headless = false;
-
-/// No window: the engine made the device itself (`createOffscreenDevice`) and the final image is the
-/// fixed-size image of `setFixedSize`, which a screenshot reads back.
-pub var offscreen = false;
-
-/// Pixels per point of the image an offscreen run draws instead of a window (`windowScale`).
-pub var offscreen_scale: f32 = 1;
-
-/// The size in pixels of the window, or of the image an offscreen run draws instead of one.
-pub fn windowSize() m.Size {
-    if (offscreen) return fixed_size orelse .{ .w = fb_w, .h = fb_h };
-    return .{ .w = sapp.width(), .h = sapp.height() };
-}
-
-/// Pixels per point of the window, or of the image an offscreen run draws instead of one.
-pub fn windowScale() f32 {
-    return if (offscreen) offscreen_scale else sapp.dpiScale();
-}
-
-/// The pixel format of the window, or of the image an offscreen run draws instead of one.
-pub fn windowFormat() sg.PixelFormat {
-    return environment().defaults.color_format;
-}
-
-/// Check the graph file once a second and reload it when it changes. On by default in Debug
-/// builds with a `path` in the graph source. The app turns it off in lockstep runs.
-pub var hot_reload = @import("builtin").mode == .debug;
-
-fn loadGraph(src: GraphSource) bool {
-    var d: rg.schema.Diag = .{};
-    host = rg.host.Host.init(alloc, &registry, src, &.{Rect.r(0, 0, 1, 1)}, &d) catch |err| {
-        log.err("gfx: cannot load the render graph ({s}):\n{s}", .{ @errorName(err), d.message() });
-        return false;
-    };
-    return true;
-}
-
-/// Loads and checks the graph without a GPU (headless runs). Returns false after printing why not.
-pub fn initHeadless(src: GraphSource) bool {
-    if (!loadGraph(src)) return false;
-    if (host) |*h| for (h.plan.warnings) |wmsg| log.warn("gfx: warning: {s}\n", .{wmsg});
-    return true;
-}
-
-pub fn deinitHeadless() void {
-    if (host) |*h| h.deinit();
-    host = null;
-}
-
-// ----------------------------------------------------------------------------- frame state
-
-/// Logical canvas size (a 1280x720 base, expanded to the window aspect).
-pub var view_w: f32 = 1280;
-pub var view_h: f32 = 720;
-var fb_w: i32 = 1280;
-var fb_h: i32 = 720;
-
 const max_canvases = pl.max_layers * pl.max_outputs;
-var canvases: [max_canvases]Canvas = @splat(.{});
 /// One list for each canvas and each view that draws it: `slot = run * max_outputs + output`.
 const max_slots = max_views * pl.max_outputs;
 const SlotBatches = [max_slots]std.ArrayList(Batch);
-var batches: [max_canvases]SlotBatches = @splat(@splat(.empty));
-/// The same canvases with the context preview's commands in, for the editor's Scene view. Only filled
-/// in a frame that has some (`ctx_frame`); every other run draws `batches`.
-var batches_all: [max_canvases]SlotBatches = @splat(@splat(.empty));
-var batches_cur: *[max_canvases]SlotBatches = &batches;
-var ctx_frame = false;
-/// The run being drawn shows the context preview.
-var cur_ctx = false;
-/// Where draws to an unknown layer go. Never drawn.
-var sink: Canvas = .{};
-var warned_layers: std.ArrayList([]u8) = .empty;
-
-/// The canvas of a layer of the graph. For a layer with `per_output`, the one of output 0.
-/// An unknown name logs once and returns a canvas that is never drawn.
-pub fn layer(name: []const u8) *Canvas {
-    return layerFor(name, 0);
-}
-
-/// The canvas of `name` for `output`. Layers without `per_output` have one canvas for all outputs.
-pub fn layerFor(name: []const u8, output: u8) *Canvas {
-    return tryLayer(name, output) orelse {
-        for (warned_layers.items) |w| if (std.mem.eql(u8, w, name)) return &sink;
-        warned_layers.append(alloc, alloc.dupe(u8, name) catch @panic("oom")) catch @panic("oom");
-        log.warn("gfx: the render graph has no layer '{s}'; draws to it are dropped\n", .{name});
-        return &sink;
-    };
-}
-
-/// The number of outputs the graph draws (1 before a graph is loaded).
-pub fn outputCount() u8 {
-    const h = &(host orelse return 1);
-    return h.plan.outputs;
-}
-
-pub fn layerIsPerOutput(name: []const u8) bool {
-    const h = &(host orelse return false);
-    const li = h.plan.layerIndex(name) orelse return false;
-    return h.plan.layers[li].per_output;
-}
-
-pub fn tryLayer(name: []const u8, output: u8) ?*Canvas {
-    const h = &(host orelse return null);
-    const li = h.plan.layerIndex(name) orelse return null;
-    const per = h.plan.layers[li].per_output;
-    return &canvases[@as(usize, li) * pl.max_outputs + (if (per) @min(output, pl.max_outputs - 1) else 0)];
-}
-
-/// Sets a uniform field of a fullscreen or present pass by "<pass name>.<field>". `value` is a
-/// float, a `Vec2`, a `Color` or an array of floats; it must have the field's float count. The
-/// value stays until it is set again. An unknown name is an error.
-pub fn setUniform(name: []const u8, value: anytype) rg.plan.Plan.SetError!void {
-    const h = &(host orelse return error.UnknownUniform);
-    var buf: [4]f32 = undefined;
-    const n = floats(value, &buf);
-    return h.plan.setUniform(registry.slice(), name, buf[0..n]);
-}
-
 fn floats(v: anytype, out: *[4]f32) usize {
     const T = @TypeOf(v);
     switch (@typeInfo(T)) {
@@ -1694,12 +3173,6 @@ fn floats(v: anytype, out: *[4]f32) usize {
         },
         else => @compileError("setUniform: use a float, Vec2, Color or an array of floats"),
     }
-}
-
-/// Value of a uniform field, for tools and tests. Returns the float count, or null for an unknown name.
-pub fn getUniform(name: []const u8, out: *[4]f32) ?u8 {
-    const h = &(host orelse return null);
-    return h.plan.getUniform(registry.slice(), name, out);
 }
 
 pub const LightKind = enum { point, directional };
@@ -1739,21 +3212,6 @@ pub const Light = struct {
 /// One edge of an occluder polygon, for the soft lights.
 /// `context`: a shadow caster of the editor's context preview, which only the Scene view's soft lights see.
 pub const OccluderSegment = struct { a: Vec2, b: Vec2, mask: u32 = 1, context: bool = false };
-/// Scene lights and shadow casters of this frame, drawn by every `lights` pass.
-pub var lights: std.ArrayList(Light) = .empty;
-pub var occluders: std.ArrayList(Rect) = .empty;
-/// Occluder polygon edges of this frame, for the soft lights only (`lights2d.addOccluder`).
-pub var occluder_segments: std.ArrayList(OccluderSegment) = .empty;
-/// Shadow casters of the editor's context preview (see `Canvas.context`).
-pub var occluders_context: std.ArrayList(Rect) = .empty;
-
-/// Value of the `time` fields of effects (the grain of `post`, fog drift). The game sets it per frame.
-pub var time: f32 = 0;
-/// Seconds since the last frame, set by the app loop (a fixed step in lockstep runs).
-pub var frame_dt: f32 = 1.0 / 60.0;
-/// Frames begun so far (`beginFrame`).
-pub var frame_count: u64 = 0;
-
 /// The camera of one output: where it looks and which layers it shows.
 pub const OutputView = struct {
     /// World point at the middle of the output.
@@ -1762,20 +3220,10 @@ pub const OutputView = struct {
     /// Bit `i` shows layer `i` of the graph.
     mask: u32 = 0xffff_ffff,
 };
-var out_views: [pl.max_outputs]OutputView = @splat(.{});
-
 /// Vulkan stages every transient buffer write of a frame in one buffer (16 MB by default; more is
 /// dropped with an error and a partial frame). 100k sprites cost about 19 MB of vertices, so 128 MB
 /// (allocated twice) covers 400k. Ignored by the other backends.
 const vulkan_desc: sg.VulkanDesc = .{ .transient_staging_buffer_size = 128 * 1024 * 1024 };
-
-/// The device of an offscreen run (`offscreen`): sokol_app makes it for a window, so without one
-/// the engine makes its own and hands it to sokol_gfx through `sg.Environment`.
-var off_env: sg.Environment = .{};
-
-fn environment() sg.Environment {
-    return if (offscreen) off_env else sglue.environment();
-}
 
 extern "c" fn MTLCreateSystemDefaultDevice() ?*anyopaque;
 
@@ -1799,8 +3247,6 @@ const offscreen_vk = struct {
     extern fn offscreen_vk_release() void;
     extern fn offscreen_vk_destroy() void;
 
-    var info: Info = undefined;
-
     fn acquire() void {
         if (build_options.vk_native) offscreen_vk_acquire();
     }
@@ -1809,7 +3255,7 @@ const offscreen_vk = struct {
         if (build_options.vk_native) offscreen_vk_release();
     }
 
-    fn swapchain(w: i32, h: i32) sg.Swapchain {
+    fn swapchain(info: *const Info, w: i32, h: i32) sg.Swapchain {
         return .{
             .width = w,
             .height = h,
@@ -1835,92 +3281,10 @@ pub fn offscreenSupported() bool {
     return os == .macos or build_options.vk_native;
 }
 
-/// Creates the device of an offscreen run for frames of `w` x `h` pixels. Call before `init`.
-/// Prints why and returns false when there is none.
-pub fn createOffscreenDevice(w: i32, h: i32) bool {
-    const defaults: sg.EnvironmentDefaults = .{ .color_format = .BGRA8, .depth_format = .DEPTH, .sample_count = 1 };
-    if (comptime build_options.vk_native) {
-        if (offscreen_vk.offscreen_vk_create(w, h, &offscreen_vk.info) != 1) {
-            log.err("gfx: no Vulkan 1.3 device with descriptor buffers for an offscreen run\n", .{});
-            return false;
-        }
-        const i = offscreen_vk.info;
-        off_env = .{ .defaults = defaults, .vulkan = .{ .instance = i.instance, .physical_device = i.physical_device, .device = i.device, .queue = i.queue, .queue_family_index = i.queue_family_index } };
-        log.info("gfx: offscreen Vulkan device {s}\n", .{std.mem.sliceTo(&i.device_name, 0)});
-        return true;
-    }
-    if (comptime offscreenSupported()) {
-        const dev = MTLCreateSystemDefaultDevice() orelse {
-            log.err("gfx: no Metal device for an offscreen run\n", .{});
-            return false;
-        };
-        off_env = .{ .defaults = defaults, .metal = .{ .device = dev } };
-        return true;
-    }
-    return false;
-}
-
 /// Frees the device of an offscreen run. Call after `sg.shutdown`.
 pub fn destroyOffscreenDevice() void {
     if (comptime build_options.vk_native) offscreen_vk.offscreen_vk_destroy();
 }
-
-/// Whether the final image is drawn into `rt_shot`: Metal draws it there (and an offscreen run
-/// stops there); Vulkan uses the image of the offscreen device as its swapchain.
-fn shotImage() bool {
-    return fixed_size != null and !(offscreen and is_vk);
-}
-
-pub fn init(src: GraphSource) void {
-    if (headless) return;
-    sg.setup(.{ .environment = environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
-    const white = [4]u8{ 255, 255, 255, 255 };
-    white_tex = textureFromPixels(1, 1, &white, .RGBA8);
-    smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    smp_nearest = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    smp_nearest_repeat = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
-    smp_repeat = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
-    smp_repeat_x = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE });
-    smp_repeat_y = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .REPEAT });
-    vbuf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = first_verts * @sizeOf(Vertex) });
-    ibuf = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .write_transient = true }, .size = first_indices * @sizeOf(u32) });
-    ibuf_cap = first_indices;
-    is_metal = switch (sg.queryBackend()) {
-        .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => true,
-        else => false,
-    };
-    // GL_TIME_ELAPSED queries (gpu_timer_gl.c) are built for Linux only.
-    is_gl_timer = sg.queryBackend() == .GLCORE and @import("builtin").os.tag == .linux;
-    if (gl_capture and sg.queryBackend() == .GLCORE) detectSoftwareRenderer();
-    if (sg.queryBackend() == .GLCORE) rg.quality.sdfgi_unsupported = sdfgi_needs;
-    // Vulkan timestamps and swapchain readback (gpu_timer_vk.c) need the handles of the device.
-    if (build_options.vk_native and sg.queryBackend() == .VULKAN) {
-        const env = environment().vulkan;
-        gpu_vk_init(env.instance, env.physical_device, env.device, env.queue, env.queue_family_index);
-        is_vk = true;
-    }
-    origin_top_left = sg.queryFeatures().origin_top_left;
-    max_samples = queryMaxSamples();
-    if (!sg.queryFeatures().compute or sg.queryLimits().max_storage_image_bindings_per_stage < 4) {
-        log.err("gfx: this graphics device has no compute shaders with four storage images per stage, which the engine needs\n", .{});
-        std.process.exit(1);
-    }
-    pl.max_samples = max_samples;
-    if (!loadGraph(src)) std.process.exit(1);
-    for (src.shader_dirs) |dir| hot.addDir(dir);
-    activate();
-    if (prof.enabled) {
-        sg.enableStats();
-        prof.Stats.overlayInit();
-    }
-}
-
-var is_metal = false;
-var is_gl_timer = false;
-/// Vulkan with the native timer and readback code compiled in.
-var is_vk = false;
-var origin_top_left = true;
-var last_gpu_seq: u64 = 0;
 
 extern fn gpu_timer_begin(queue: ?*const anyopaque) void;
 extern fn gpu_timer_end() void;
@@ -1931,66 +3295,8 @@ extern fn gpu_vk_init(instance: ?*const anyopaque, phys: ?*const anyopaque, devi
 extern fn gpu_vk_read_swapchain_rgba8(image: ?*const anyopaque, render_finished: ?*const anyopaque, w: c_int, h: c_int, bgra: c_int, out: [*]u8) c_int;
 extern fn gpu_read_texture_rgba8(queue: ?*const anyopaque, tex: ?*const anyopaque, w: c_int, h: c_int, out: [*]u8) c_int;
 
-fn gpuTiming() bool {
-    return prof.enabled and (is_metal or is_gl_timer or is_vk);
-}
-
-/// The command queue Metal's timer brackets; GL's timer needs none.
-fn timerQueue() ?*const anyopaque {
-    return if (is_metal) sg.mtlCommandQueue() else null;
-}
-
-/// Start of a rendered frame, before any sokol call. Pairs with the commit in `endFrame`.
-pub fn gpuTimerBegin() void {
-    if (!headless and gpuTiming()) gpu_timer_begin(timerQueue());
-}
-
-pub fn fbSize() m.Size {
-    return .{ .w = fb_w, .h = fb_h };
-}
-
 /// The reason shown where SDFGI is unavailable: the OpenGL backend does not run it.
 pub const sdfgi_needs = "SDFGI needs Metal or Vulkan";
-
-/// Why the graphics backend cannot run `feature`, or null when it can.
-pub fn featureUnsupported(feature: QualityFeature) ?[]const u8 {
-    return if (feature == .sdfgi) sdfgiUnsupported() else null;
-}
-
-/// Why the backend cannot run the `sdfgi` stage, or null when it can.
-pub fn sdfgiUnsupported() ?[]const u8 {
-    return rg.quality.sdfgi_unsupported;
-}
-
-var software_renderer: ?[]const u8 = null;
-var renderer_buf: [128]u8 = undefined;
-
-/// The name of the OpenGL renderer when it is a software rasterizer (llvmpipe, softpipe, swrast), else null. Its pictures
-/// and speed say nothing about the graphics card.
-pub fn softwareRenderer() ?[]const u8 {
-    return software_renderer;
-}
-
-fn detectSoftwareRenderer() void {
-    const raw = glGetString(0x1F01) orelse return;
-    const name = std.mem.span(raw);
-    const n = @min(name.len, renderer_buf.len);
-    @memcpy(renderer_buf[0..n], name[0..n]);
-    for ([_][]const u8{ "llvmpipe", "softpipe", "swrast", "software rasterizer" }) |soft| {
-        if (std.ascii.findIgnoreCase(renderer_buf[0..n], soft) != null) {
-            software_renderer = renderer_buf[0..n];
-            log.warn("gfx: warning: OpenGL renders in software ({s}), not on the graphics card\n", .{renderer_buf[0..n]});
-            return;
-        }
-    }
-}
-
-pub fn backendName() []const u8 {
-    if (headless) return "headless";
-    return @tagName(sg.queryBackend());
-}
-
-// ----------------------------------------------------------------------------- activation
 
 const max_inline = 4;
 
@@ -2001,13 +3307,13 @@ const SpritePipes = struct {
     kind: PipeKind = .sprite,
     dest: Dest = .{},
 
-    fn make(kind: PipeKind, d: Dest) SpritePipes {
-        return .{ .pipe = .{ pipeFor(.{ .kind = kind, .blend = .alpha, .dest = d }), pipeFor(.{ .kind = kind, .blend = .add, .dest = d }), pipeFor(.{ .kind = kind, .blend = .none, .dest = d }) }, .kind = kind, .dest = d };
+    fn make(gfx: *Gfx, kind: PipeKind, d: Dest) SpritePipes {
+        return .{ .pipe = .{ gfx.pipeFor(.{ .kind = kind, .blend = .alpha, .dest = d }), gfx.pipeFor(.{ .kind = kind, .blend = .add, .dest = d }), gfx.pipeFor(.{ .kind = kind, .blend = .none, .dest = d }) }, .kind = kind, .dest = d };
     }
 
-    fn get(sp: SpritePipes, blend_idx: u2, indexed: bool) sg.Pipeline {
+    fn get(sp: SpritePipes, gfx: *Gfx, blend_idx: u2, indexed: bool) sg.Pipeline {
         if (!indexed) return sp.pipe[blend_idx];
-        return pipeFor(.{ .kind = sp.kind, .blend = switch (blend_idx) {
+        return gfx.pipeFor(.{ .kind = sp.kind, .blend = switch (blend_idx) {
             0 => .alpha,
             1 => .add,
             else => .none,
@@ -2027,130 +3333,9 @@ const RtStep = struct {
     fx_id: [max_inline]u16 = undefined,
     fx_pipe: [max_inline]sg.Pipeline = undefined,
 };
-var rt_steps: []RtStep = &.{};
-
 fn dest(plan: *const pl.Plan, a: pl.AttachUse) sg.PixelFormat {
     return sgFormat(plan.slots[a.slot].format);
 }
-
-/// Builds the pipelines and forgets the images when the plan changed (a new graph, new outputs).
-fn activate() void {
-    const h = &(host.?);
-    for (&slot_sets) |*set| {
-        for (set.*) |*t| t.destroy();
-        if (set.len > 0) alloc.free(set.*);
-        set.* = alloc.alloc(Target, h.plan.slots.len) catch @panic("oom");
-        @memset(set.*, .{});
-    }
-    slot_imgs = slot_sets[0];
-    for (&hist_sets) |*set| {
-        for (set.*) |*hs| hs.destroy();
-        if (set.len > 0) alloc.free(set.*);
-        set.* = alloc.alloc(HistSet, h.plan.steps.len) catch @panic("oom");
-        @memset(set.*, .{});
-    }
-    for (&smaa_sets) |*set| {
-        for (set.*) |*ss| ss.destroy();
-        if (set.len > 0) alloc.free(set.*);
-        set.* = alloc.alloc(SmaaSet, h.plan.steps.len) catch @panic("oom");
-        @memset(set.*, .{});
-    }
-    for (&fsr2_sets) |*set| {
-        for (set.*) |*fc| fc.destroy();
-        if (set.len > 0) alloc.free(set.*);
-        set.* = alloc.alloc(fsr2.Context, h.plan.steps.len) catch @panic("oom");
-        @memset(set.*, .{});
-    }
-    if (rt_steps.len > 0) alloc.free(rt_steps);
-    const plan = &h.plan;
-    for (plan.warnings) |wmsg| log.warn("gfx: warning: {s}\n", .{wmsg});
-    rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
-    render3d_render.beginPrepare();
-    lights2d.soft_used = false;
-    for (plan.steps, rt_steps) |st, *rt| {
-        rt.* = .{};
-        switch (st.data) {
-            .canvas => |cs| {
-                var fmts: [2]sg.PixelFormat = undefined;
-                for (cs.targets[0..cs.n_targets], 0..) |t, i| fmts[i] = dest(plan, t);
-                var d = Dest.of(fmts[0..cs.n_targets]);
-                d.samples = slotSamples(plan, cs.targets[0].slot);
-                const kind: PipeKind = if (cs.n_targets == 2) .sprite_mrt else .sprite;
-                rt.sprite = SpritePipes.make(kind, d);
-                for (registry.slice(), 0..) |e, ei| {
-                    if (e.kind != .inline_quad or rt.n_fx == max_inline) continue;
-                    rt.fx_id[rt.n_fx] = @intCast(ei);
-                    rt.fx_pipe[rt.n_fx] = pipeFor(.{ .kind = .effect, .effect = @intCast(ei), .blend = e.blend, .dest = d });
-                    rt.n_fx += 1;
-                }
-            },
-            .scene3d => |ss| render3d_render.prepareStep(plan, ss, plan.passes[st.pass].on),
-            .lights => |ls| {
-                rt.pipe = pipeFor(.{ .kind = if (ls.soft) .light2d else .light, .dest = Dest.of(&.{dest(plan, ls.target)}) });
-                if (ls.soft) lights2d.soft_used = true;
-            },
-            .fullscreen => |fs| {
-                const fmt = dest(plan, fs.target);
-                if (fs.fsr2) {
-                    if (fsr2_resample_pipe.id == 0) fsr2_resample_pipe = makeResamplePipe(fmt);
-                    continue;
-                }
-                const d = if (fs.history) Dest.of(&.{ fmt, fmt }) else Dest.of(&.{fmt});
-                rt.pipe = pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = d });
-            },
-            .present => |ps| {
-                if (ps.smaa) _ = smaa.pipelines();
-                rt.pipe = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.swap() });
-                rt.pipe_off = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.of(&.{.RGBA8}) });
-                rt.sprite_swap = SpritePipes.make(.sprite, Dest.swap());
-                rt.sprite = SpritePipes.make(.sprite, Dest.of(&.{.RGBA8}));
-            },
-        }
-    }
-    active_gen = h.generation;
-}
-
-fn realizeSlots() void {
-    const plan = &host.?.plan;
-    for (plan.slots, slot_imgs) |s, *img| {
-        const px = s.size.pixels(fb_w, fb_h);
-        img.storage = s.storage and profile.has3d;
-        img.makeMs(px.w, px.h, sgFormat(s.format), effectiveSamples(s.samples, s.format));
-    }
-}
-
-// ----------------------------------------------------------------------------- outputs
-
-/// Sets the part of the window each output fills (fractions, 1 to 4 outputs). A change of the output
-/// count recompiles the graph.
-pub fn setOutputs(viewports: []const Rect) void {
-    const h = &(host orelse return);
-    if (viewports.len == 0 or viewports.len > pl.max_outputs) return;
-    var same = h.plan.outputs == viewports.len;
-    if (same) for (viewports, 0..) |v, i| {
-        const o = h.plan.viewports[i];
-        if (v.pos.x != o.pos.x or v.pos.y != o.pos.y or v.size.x != o.size.x or v.size.y != o.size.y) same = false;
-    };
-    if (same) return;
-    if (!h.setOutputs(viewports)) log.err("gfx: cannot compile the render graph for {d} outputs:\n{s}", .{ viewports.len, h.diag.message() });
-}
-
-pub fn setOutputView(output: u8, v: OutputView) void {
-    if (output < pl.max_outputs) out_views[output] = v;
-}
-
-pub fn outputView(output: u8) OutputView {
-    return out_views[@min(output, pl.max_outputs - 1)];
-}
-
-/// Sets the view of output 0: `center` is the world point at the middle of the screen, `zoom`
-/// scales the world (2 shows half as much, twice as large). Screen-space passes ignore it.
-pub fn setView(center: Vec2, zoom: f32) void {
-    out_views[0].center = center;
-    out_views[0].zoom = zoom;
-}
-
-// ----------------------------------------------------------------------------- editor views
 
 pub const max_views = 2;
 
@@ -2177,12 +3362,6 @@ const ViewSlot = struct {
     run_h: i32 = 0,
     target: Target = .{},
 };
-var view_slots: [max_views]ViewSlot = @splat(.{});
-
-/// A frame hosted by an editor: nothing is drawn to the window by the graph. Each view the editor
-/// asks for gets its own image, and `postFrame` draws the editor's interface into the window.
-pub var editor_mode = false;
-
 /// Where an editor's interface goes besides the window: an image for a screenshot (Metal) or the
 /// path to read back from the window (GL).
 pub const ShotTarget = struct {
@@ -2198,83 +3377,9 @@ pub const ShotTarget = struct {
     gl_path: ?[]const u8 = null,
 };
 
-var shot_depth: struct { img: sg.Image = .{}, view: sg.View = .{}, w: i32 = 0, h: i32 = 0 } = .{};
-
-fn ensureShotDepth(w: i32, h: i32) sg.View {
-    if (shot_depth.img.id != 0 and shot_depth.w == w and shot_depth.h == h) return shot_depth.view;
-    if (shot_depth.img.id != 0) {
-        sg.destroyView(shot_depth.view);
-        sg.destroyImage(shot_depth.img);
-    }
-    shot_depth.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = environment().defaults.depth_format, .sample_count = 1 });
-    shot_depth.view = sg.makeView(.{ .depth_stencil_attachment = .{ .image = shot_depth.img } });
-    shot_depth.w = w;
-    shot_depth.h = h;
-    return shot_depth.view;
-}
-
-/// Reads the window's pixels into a PNG at `path` (GL). Call inside the pass that drew the window.
-pub fn captureNow(path: []const u8) void {
-    if (is_vk) return; // read back after the frame is submitted instead
-    // The editor calls this inside the window's pass: the image is the window, not the game view.
-    if (gl_capture and sg.queryBackend() == .GLCORE) captureGlSized(path, sapp.width(), sapp.height()) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
-}
-pub var postFrame: ?*const fn (ctx: ?*anyopaque, shot: ShotTarget) void = null;
-pub var post_ctx: ?*anyopaque = null;
-/// Pixel format of the window, for the screenshot image of an editor frame.
-pub var shot_format: sg.PixelFormat = .BGRA8;
-
 /// Scale from the 1280x720 base canvas to an image of this size (the rule `beginFrame` uses).
 pub fn viewScale(w: i32, h: i32) f32 {
     return @min(@as(f32, @floatFromInt(w)) / 1280.0, @as(f32, @floatFromInt(h)) / 720.0);
-}
-
-/// Asks for view `slot` in the next frame. Call it while building the interface; a panel that is
-/// not visible simply does not ask, and the view is not drawn. Slot 0 is the game view: the game
-/// records its screen-space layers for this size.
-pub fn requestView(slot: u1, r: ViewRequest) void {
-    if (view_hidden[slot]) return;
-    const vs = &view_slots[slot];
-    vs.req = r;
-    vs.want = true;
-}
-
-/// A test hook: behave as if the panel of a view were not visible, as when another tab is in front of
-/// it. The panel keeps the picture of the last frame that drew the view.
-pub var view_hidden: [max_views]bool = @splat(false);
-
-/// What view `slot` asked for last (the editor tests compare the Game view's requests).
-pub fn viewRequest(slot: u1) ViewRequest {
-    return view_slots[slot].req;
-}
-
-/// The image of a view as drawn by the last frame, for `sokol.imgui.imtextureid`. Null before the first.
-pub fn viewImage(slot: u1) ?sg.View {
-    const t = view_slots[slot].target;
-    return if (t.img.id == 0) null else t.tex;
-}
-
-/// True when the images of this graph come out upside down in an ImGui image (OpenGL).
-pub fn viewFlipped() bool {
-    return !origin_top_left;
-}
-
-fn applyViewSizes() void {
-    for (&view_slots) |*vs| {
-        vs.active = vs.want and vs.req.w > 0 and vs.req.h > 0;
-        vs.want = false;
-        if (vs.active) {
-            vs.run_w = vs.req.w;
-            vs.run_h = vs.req.h;
-            vs.target.make(vs.run_w, vs.run_h, .RGBA8);
-        }
-    }
-    // The game records for the size of its view, also on a frame where the panel is hidden.
-    const g = &view_slots[0];
-    if (g.run_w > 0 and g.run_h > 0) {
-        fb_w = g.run_w;
-        fb_h = g.run_h;
-    }
 }
 
 /// Layers the graph draws in world space only: a camera of the editor's can show them.
@@ -2294,68 +3399,7 @@ fn worldOnlyMask(plan: *const pl.Plan) u32 {
 
 // ----------------------------------------------------------------------------- screenshots
 
-/// Framebuffer size the frame is drawn at whatever the window is (`setFixedSize`).
-var fixed_size: ?m.Size = null;
-
-/// Draws the whole frame, every frame, into an offscreen image of w x h pixels instead of the
-/// window, so a screenshot has the same size and the same pixels on every display. The window shows
-/// that image scaled to fit. Metal only, and not with the editor, which has its own views: on other backends
-/// the frame is drawn into the window as before and a screenshot is the size of the window.
-/// In an offscreen run, on Metal and Vulkan, it is the size of the image that stands in for the
-/// window (`windowSize`), with the editor too.
-pub fn setFixedSize(size: m.Size) void {
-    if (headless) return;
-    if (offscreen) {
-        fixed_size = size;
-        return;
-    }
-    if (editor_mode) return;
-    if (!is_metal) {
-        log.warn("gfx: a fixed frame size needs Metal, drawing at the size of the window\n", .{});
-        return;
-    }
-    fixed_size = size;
-}
-
 const shot_slots = 4;
-var shot_paths: [shot_slots][512]u8 = undefined;
-var shot_lens: [shot_slots]u16 = @splat(0);
-var shot_head: usize = 0;
-var shot_count: usize = 0;
-
-/// Saves the final image of the next rendered frame, HUD included and profiler overlay excluded,
-/// at framebuffer resolution, as a PNG at `path`. Up to four requests queue; one is served per frame.
-/// Works on Metal (offscreen copy and blit readback) and on the GL build (glReadPixels).
-pub fn requestScreenshot(path: []const u8) void {
-    if (headless) return;
-    if (path.len == 0 or path.len >= shot_paths[0].len) {
-        log.err("gfx: screenshot path is empty or too long\n", .{});
-        return;
-    }
-    if (shot_count == shot_slots) {
-        log.warn("gfx: screenshot queue full, dropping {s}\n", .{path});
-        return;
-    }
-    const slot = (shot_head + shot_count) % shot_slots;
-    @memcpy(shot_paths[slot][0..path.len], path);
-    shot_lens[slot] = @intCast(path.len);
-    shot_count += 1;
-}
-
-pub fn screenshotPending() bool {
-    return shot_count > 0;
-}
-
-fn shotPeek() ?[]const u8 {
-    if (shot_count == 0) return null;
-    return shot_paths[shot_head][0..shot_lens[shot_head]];
-}
-
-fn shotPop() void {
-    shot_head = (shot_head + 1) % shot_slots;
-    shot_count -= 1;
-}
-
 /// A decoded image: `px` is `w * h` RGBA8 texels, top row first.
 pub const Rgba = struct {
     w: u32,
@@ -2442,11 +3486,6 @@ const no_value: void = {};
 extern "c" fn glGetString(name: c_uint) ?[*:0]const u8;
 extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
 
-/// GL: read the default framebuffer inside the final pass.
-fn captureGl(path: []const u8) void {
-    captureGlSized(path, fb_w, fb_h);
-}
-
 fn captureGlSized(path: []const u8, w: i32, h: i32) void {
     if (!gl_capture) return;
     const n: usize = @intCast(w * h * 4);
@@ -2455,106 +3494,6 @@ fn captureGlSized(path: []const u8, w: i32, h: i32) void {
     glReadPixels(0, 0, w, h, 0x1908, 0x1401, px.ptr); // GL_RGBA, GL_UNSIGNED_BYTE
     writePng(.{ .path = path, .px = px, .w = w, .h = h, .flip = true });
 }
-
-/// The swapchain of the frame being drawn. sokol_app acquires the next image on every `sglue.swapchain()`
-/// call and asserts when the previous one was not presented, so a frame asks once and every pass on the
-/// window (one per output, the editor, the overlays) takes the same image.
-var vk_swapchain: sg.Swapchain = .{};
-var vk_swapchain_taken = false;
-
-/// The swapchain of the window for `sg.beginPass`. Every pass on the window takes it from here.
-pub fn frameSwapchain() sg.Swapchain {
-    if (is_vk and vk_swapchain_taken) return vk_swapchain;
-    if (offscreen) {
-        offscreen_vk.acquire();
-        vk_swapchain = offscreen_vk.swapchain(fixed_size.?.w, fixed_size.?.h);
-        vk_swapchain_taken = true;
-        return vk_swapchain;
-    }
-    const sc = sglue.swapchain();
-    if (is_vk) {
-        vk_swapchain = sc;
-        vk_swapchain_taken = true;
-    }
-    return sc;
-}
-
-/// Vulkan: copy the swapchain image back after the frame was submitted and before it is presented.
-/// Includes whatever the frame drew on top (the profiler overlay when it is on).
-fn readbackVulkan(path: []const u8) void {
-    if (!build_options.vk_native) return;
-    const sw = vk_swapchain;
-    const sc = sw.vulkan;
-    // The image is the window. fb_w is the size of the Game view while the editor has one.
-    const w = sw.width;
-    const h = sw.height;
-    const n: usize = @intCast(w * h * 4);
-    const px = alloc.alloc(u8, n) catch return;
-    defer alloc.free(px);
-    const bgra: c_int = @intFromBool(sw.color_format == .BGRA8);
-    if (gpu_vk_read_swapchain_rgba8(sc.render_image, sc.render_finished_semaphore, w, h, bgra, px.ptr) != 1) {
-        log.err("gfx: screenshot readback failed\n", .{});
-        return;
-    }
-    writePng(.{ .path = path, .px = px, .w = w, .h = h, .flip = false });
-}
-
-/// Frees the Vulkan timer objects. Call before `sg.shutdown`, which destroys the device.
-pub fn shutdownTimer() void {
-    if (build_options.vk_native and is_vk) gpu_vk_shutdown();
-}
-
-/// Metal: read the offscreen copy back after the frame was submitted.
-fn readbackMetal(path: []const u8, bgra: bool) void {
-    const info = sg.mtlQueryImageInfo(rt_shot.img);
-    const tex = info.tex[@intCast(info.active_slot)];
-    const n: usize = @intCast(rt_shot.w * rt_shot.h * 4);
-    const px = alloc.alloc(u8, n) catch return;
-    defer alloc.free(px);
-    if (gpu_read_texture_rgba8(sg.mtlCommandQueue(), tex, rt_shot.w, rt_shot.h, px.ptr) != 1) {
-        log.err("gfx: screenshot readback failed\n", .{});
-        return;
-    }
-    if (bgra) {
-        var i: usize = 0;
-        while (i + 3 < px.len) : (i += 4) std.mem.swap(u8, &px[i], &px[i + 2]);
-    }
-    writePng(.{ .path = path, .px = px, .w = rt_shot.w, .h = rt_shot.h, .flip = false });
-}
-
-// ----------------------------------------------------------------------------- frame
-
-/// Call at the start of a rendered frame: reloads a changed graph file, resizes and clears all canvases.
-pub fn beginFrame() void {
-    frame_count += 1;
-    if (!headless) {
-        fb_w = if (fixed_size) |f| f.w else sapp.width();
-        fb_h = if (fixed_size) |f| f.h else sapp.height();
-        if (editor_mode) applyViewSizes();
-    }
-    const scale = @min(@as(f32, @floatFromInt(fb_w)) / 1280.0, @as(f32, @floatFromInt(fb_h)) / 720.0);
-    view_w = @as(f32, @floatFromInt(fb_w)) / scale;
-    view_h = @as(f32, @floatFromInt(fb_h)) / scale;
-    if (host) |*h| {
-        if (hot_reload and !headless) {
-            const now_ms: u64 = @intFromFloat(sokol.time.ms(sokol.time.now()));
-            if (comptime editor_build) hot.poll(now_ms);
-            switch (h.poll(now_ms)) {
-                .unchanged => {},
-                .reloaded => log.info("gfx: reloaded {s}\n", .{h.source.path orelse h.source.name}),
-                .rejected => log.err("gfx: render graph reload failed, keeping the old graph:\n{s}\n", .{h.diag.message()}),
-            }
-        }
-        for (canvases[0 .. h.plan.layers.len * pl.max_outputs]) |*cv| cv.reset();
-    }
-    sink.reset();
-    lights.clearRetainingCapacity();
-    occluders.clearRetainingCapacity();
-    occluders_context.clearRetainingCapacity();
-    occluder_segments.clearRetainingCapacity();
-}
-
-// ----------------------------------------------------------------------------- frame execution
 
 const Batch = struct {
     pipe_idx: u2 = 0,
@@ -2571,50 +3510,6 @@ const Batch = struct {
     custom: u32 = 0,
 };
 
-var frame_verts: std.ArrayList(Vertex) = .empty;
-var frame_indices: std.ArrayList(u32) = .empty;
-
-/// The same for the transient index buffer.
-fn growIbuf(need: usize) void {
-    const want: usize = @min(max_verts, std.math.ceilPowerOfTwo(usize, need) catch max_verts);
-    if (want <= ibuf_cap) return;
-    const nb = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .write_transient = true }, .size = want * @sizeOf(u32) });
-    if (sg.queryBufferState(nb) != .VALID) {
-        sg.destroyBuffer(nb);
-        log.err("gfx: cannot grow the index buffer to {d} indices\n", .{want});
-        return;
-    }
-    sg.destroyBuffer(ibuf);
-    ibuf = nb;
-    ibuf_cap = want;
-}
-
-/// Recreates the transient vertex buffer with room for `need` vertices (next power of two, at most
-/// `max_verts`). The old buffer is released by sokol once the frames using it are done. Logged
-/// once per growth. If the device refuses the size the old buffer stays.
-fn growVbuf(need: usize) void {
-    const want: usize = @min(max_verts, std.math.ceilPowerOfTwo(usize, need) catch max_verts);
-    if (want <= vbuf_cap) return;
-    const nb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = want * @sizeOf(Vertex) });
-    if (sg.queryBufferState(nb) != .VALID) {
-        sg.destroyBuffer(nb);
-        log.err("gfx: cannot grow the vertex buffer to {d} vertices\n", .{want});
-        return;
-    }
-    sg.destroyBuffer(vbuf);
-    vbuf = nb;
-    vbuf_cap = want;
-    log.info("gfx: vertex buffer grown to {d} vertices ({d} MiB)\n", .{ want, want * @sizeOf(Vertex) >> 20 });
-}
-
-/// Whether canvases leave out the draws that miss the view of the output that draws them. On by
-/// default; `Canvas.cull` switches it off for one canvas. Every output has its own view, so a
-/// split-screen game or an editor with two views culls each against its own rectangle. The
-/// picture does not change: a draw that is left out has no pixel in the view.
-pub var culling = true;
-/// Extra canvas units around every view that still count as seen, for all canvases (see
-/// `Canvas.cull_margin`).
-pub var cull_margin: f32 = 0;
 /// A draw whose bounds end within this many canvas units outside the view is kept anyway: the
 /// rounding of the transform on the GPU may put its edge into the last pixel.
 const cull_pad: f32 = 2;
@@ -2630,42 +3525,6 @@ pub const CullStats = struct {
     /// Draw calls left out of the view of each output (of the first run).
     culled_by_output: [pl.max_outputs]u32 = @splat(0),
 };
-pub var cull_stats: CullStats = .{};
-
-/// Sorts the commands of `cv` and copies the draws that `views` can see into the frame's vertex
-/// and index streams (all draws for null `views`), noting where each went.
-fn pack(cv: *Canvas, views: ?[]const ViewRect) void {
-    std.sort.pdq(Cmd, cv.cmds.items, {}, Canvas.lessThan);
-    cv.has_ctx = false;
-    for (cv.cmds.items) |cmd| cv.has_ctx = cv.has_ctx or cmd.context;
-    if (cv.has_ctx) ctx_frame = true;
-    for (cv.cmds.items) |cmd| {
-        if (cmd.effect != 0 or cmd.count == 0) continue;
-        for (cv.items.items[cmd.item_first..][0..cmd.item_count]) |*it| {
-            it.fv = unpacked;
-            const seen = if (views) |vs| blk: {
-                for (vs) |v| if (v.sees(it.*)) break :blk true;
-                break :blk false;
-            } else true;
-            if (!seen) continue;
-            const vbase: u32 = @intCast(frame_verts.items.len);
-            frame_verts.appendSlice(alloc, cv.verts.items[it.vfirst..][0..it.vcount]) catch @panic("oom");
-            it.fv = vbase;
-            if (cmd.indexed) {
-                it.fi = @intCast(frame_indices.items.len);
-                frame_indices.ensureUnusedCapacity(alloc, it.icount) catch @panic("oom");
-                for (cv.indices.items[it.ifirst..][0..it.icount]) |i| frame_indices.appendAssumeCapacity(i - it.vfirst + vbase);
-            }
-        }
-    }
-}
-
-/// Packs and builds `cv` for no view in particular: every draw is kept.
-fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
-    pack(cv, null);
-    (cv).build(null, 0, out, all);
-}
-
 fn addBatch(out: *std.ArrayList(Batch), bidx: u2, cmd: Cmd, first: u32, count: u32) void {
     if (out.items.len > 0) {
         const last = &out.items[out.items.len - 1];
@@ -2702,8 +3561,6 @@ const OutGeo = struct {
         if (!g.full) sg.applyViewport(g.px[0], g.px[1], g.px[2], g.px[3], true);
     }
 };
-var geos: [max_views][pl.max_outputs]OutGeo = undefined;
-
 /// One execution of the plan. A normal frame has one, on the window. The editor runs the plan once
 /// for each visible view panel, on its own images and into its own target.
 const Run = struct {
@@ -2721,105 +3578,6 @@ const Run = struct {
     target: ?*Target = null,
     set: usize = 0,
 };
-
-/// Only an editor's Scene view (set 1) shows the context preview.
-fn showsContext(r: Run) bool {
-    return ctx_frame and editor_mode and r.set == 1;
-}
-
-fn computeGeo(plan: *const pl.Plan, dst: *[pl.max_outputs]OutGeo, r: Run) void {
-    for (0..plan.outputs) |o| {
-        const vp = plan.viewports[o];
-        var v = out_views[o];
-        if (o == 0) {
-            if (r.look) |l| {
-                v.center = l.center;
-                v.zoom = l.zoom;
-            }
-            if (r.mask) |mk| v.mask = mk;
-        }
-        const vw = r.view_w * vp.size.x;
-        const vh = r.view_h * vp.size.y;
-        const z = v.zoom;
-        const x0: i32 = @intFromFloat(@round(vp.pos.x * @as(f32, @floatFromInt(r.fb_w))));
-        const y0: i32 = @intFromFloat(@round(vp.pos.y * @as(f32, @floatFromInt(r.fb_h))));
-        const w = pl.viewportPx(vp.size.x, r.fb_w);
-        const h = pl.viewportPx(vp.size.y, r.fb_h);
-        dst[o] = .{
-            .vw = vw,
-            .vh = vh,
-            .xf_screen = .{ 2.0 / vw, -2.0 / vh, -1.0, 1.0 },
-            // World coordinates -> NDC with the camera centred.
-            .xf_world = .{ 2.0 * z / vw, -2.0 * z / vh, (-v.center.x * z + vw * 0.5) * 2.0 / vw - 1.0, 1.0 - (-v.center.y * z + vh * 0.5) * 2.0 / vh },
-            .eye = v.center,
-            .zoom = z,
-            .mask = v.mask,
-            .px = .{ x0, y0, w, h },
-            .full = x0 == 0 and y0 == 0 and w == r.fb_w and h == r.fb_h,
-        };
-    }
-}
-
-/// What a canvas shows of one view: the rectangle of canvas space the view covers, grown by the
-/// margins. Everything for a canvas that does not cull.
-fn viewRectOf(cv: *const Canvas, g: *const OutGeo, world: bool) ViewRect {
-    if (!culling or !cv.cull) return ViewRect.all;
-    const zoom = if (world) g.zoom else 1;
-    const pad = cull_pad / zoom + cull_margin + cv.cull_margin;
-    if (!world) return .{ .x0 = -pad, .y0 = -pad, .x1 = g.vw + pad, .y1 = g.vh + pad };
-    const hw = g.vw * 0.5 / zoom;
-    const hh = g.vh * 0.5 / zoom;
-    return .{ .x0 = g.eye.x - hw - pad, .y0 = g.eye.y - hh - pad, .x1 = g.eye.x + hw + pad, .y1 = g.eye.y + hh + pad };
-}
-
-/// The views that draw each canvas this frame (a slot of `OutGeo`), with the rectangle each sees.
-var canvas_views: [max_canvases][max_slots]?ViewRect = undefined;
-
-fn needView(o: struct { cid: u16, g: *const OutGeo, world: bool }) void {
-    const r = viewRectOf(&canvases[o.cid], o.g, o.world);
-    const cur = &canvas_views[o.cid][o.g.slot];
-    // One canvas drawn in both spaces by one view is not culled there.
-    cur.* = if (cur.*) |old| (if (old.eql(r)) r else ViewRect.all) else r;
-}
-
-/// Packs every canvas that a pass draws into the frame's vertex stream and builds its batches for
-/// each view that draws it, leaving out the draws that view does not see. The conditions are the
-/// ones the passes draw under in `endFrame`.
-fn packCanvases(plan: *const pl.Plan, runs: []const Run) void {
-    cull_stats = .{};
-    for (&canvas_views) |*row| row.* = @splat(null);
-    for (runs, 0..) |r, ri| {
-        for (plan.steps) |st| {
-            if (editor_mode and st.output != 0) continue;
-            const g = &geos[ri][st.output];
-            switch (st.data) {
-                .canvas => |cs| if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) needView(.{ .cid = cs.canvas, .g = g, .world = cs.space == .world }),
-                .present => |ps| if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| needView(.{ .cid = cid, .g = g, .world = false }),
-                else => {},
-            }
-        }
-    }
-    for (0..max_canvases) |i| {
-        if (!plan.canvas_used[i]) continue;
-        const cv = &canvases[i];
-        var rects: [max_slots]ViewRect = undefined;
-        var n: usize = 0;
-        for (canvas_views[i]) |v| if (v) |r| {
-            rects[n] = r;
-            n += 1;
-        };
-        pack(cv, rects[0..n]);
-        for (canvas_views[i], 0..) |v, slot| if (v) |r| (cv).build(r, slot, &batches[i][slot], &batches_all[i][slot]);
-    }
-}
-
-fn pushQuad(p0: Vec2, e: Vec2) u32 {
-    const first: u32 = @intCast(frame_verts.items.len);
-    const p = [6]Vec2{ p0, v2(e.x, p0.y), e, p0, e, v2(p0.x, e.y) };
-    const uv = [6]Vec2{ .{}, v2(1, 0), v2(1, 1), .{}, v2(1, 1), v2(0, 1) };
-    for (p, uv) |q, t| frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = t.x, .v = t.y, .r = 1, .g = 1, .b = 1, .a = 1 }) catch @panic("oom");
-    return first;
-}
 
 /// Values the engine fills into uniform fields.
 const Fill = struct {
@@ -2843,336 +3601,6 @@ fn getFloat(buf: []const u8, offset: usize) f32 {
     return x;
 }
 
-/// Builds the bytes of one uniform block: the values of the pass (or the defaults), then the
-/// fields the engine fills.
-fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shadow: ?[]const u8, f: Fill) []const u8 {
-    const out = buf[0..b.size];
-    if (shadow) |s| {
-        @memcpy(out, s[0..b.size]);
-    } else {
-        @memset(out, 0);
-        for (b.fields) |fl| {
-            if (fl.kind != .user and fl.kind != .per_texel) continue;
-            for (0..fl.count) |k| putFloats(out, fl.offset + k * 4, &.{fl.default[k] * fl.scale});
-        }
-    }
-    for (b.fields) |fl| switch (fl.kind) {
-        .user => {},
-        .flip => putFloats(out, fl.offset, &.{if (origin_top_left) 0 else 1}),
-        .enabled => putFloats(out, fl.offset, &.{if (f.enabled) 1 else 0}),
-        .history_valid => putFloats(out, fl.offset, &.{if (f.history_valid) 1 else 0}),
-        .time => putFloats(out, fl.offset, &.{time}),
-        .debug => putFloats(out, fl.offset, &.{render3d_render.debugMode()}),
-        .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
-        .xform => putFloats(out, fl.offset, &f.xform),
-        .camera => putFloats(out, fl.offset, &render3d_render.cameraParams()),
-        .tonemap => putFloats(out, fl.offset, &render3d_render.tonemapParams()),
-        .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
-        .texel => |n| {
-            const view = ed.textures[n].view;
-            for (f.inputs) |inp| {
-                if (inp.view != view) continue;
-                const img = slot_imgs[inp.slot];
-                putFloats(out, fl.offset, &.{ 1.0 / @as(f32, @floatFromInt(img.w)), 1.0 / @as(f32, @floatFromInt(img.h)) });
-            }
-        },
-        .per_texel => |n| {
-            const view = ed.textures[n].view;
-            for (f.inputs) |inp| {
-                if (inp.view != view) continue;
-                const img = slot_imgs[inp.slot];
-                const w: f32 = @floatFromInt(img.w);
-                const h: f32 = @floatFromInt(img.h);
-                for (0..fl.count) |k| {
-                    const v = getFloat(out, fl.offset + k * 4);
-                    putFloats(out, fl.offset + k * 4, &.{if (k == 0) v / w else if (k == 1) v / h else v});
-                }
-            }
-        },
-    };
-    return out;
-}
-
-fn applyBlocks(ed: *const EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
-    var buf: [256]u8 align(16) = undefined;
-    for (ed.blocks, 0..) |b, bi| {
-        const shadow: ?[]const u8 = if (pass) |p| p.blocks[bi].data else null;
-        const bytes = fillBlock(&buf, ed, b, shadow, f);
-        sg.applyUniforms(b.slot, sg.asRange(bytes));
-    }
-}
-
-fn drawBatches(o: struct { list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool }) void {
-    var cur: i32 = -1;
-    for (o.list) |b| {
-        if (b.custom != 0) {
-            cur = -1;
-            const cu = &o.canvas.customs.items[b.custom - 1];
-            const d = o.pipes_for.dest;
-            const env = CustomEnv{
-                .target = .{ .n = d.n, .fmt = d.fmt, .swapchain = d.swapchain, .samples = d.samples },
-                .xform = o.xf,
-            };
-            cu.draw(cu.data, &env);
-            continue;
-        }
-        if (b.fx != 0) {
-            cur = -1;
-            const r = o.rt orelse continue;
-            const eid: u16 = b.fx - 1;
-            for (r.fx_id[0..r.n_fx], r.fx_pipe[0..r.n_fx]) |id, pipe| {
-                if (id != eid) continue;
-                const ed = &registry.items[eid];
-                sg.applyPipeline(pipe);
-                applyBlocks(ed, null, .{ .eye = o.g.eye, .xform = o.xf, .draw = &o.canvas.fx_params.items[b.fx_params] });
-                var bind = sg.Bindings{};
-                bind.vertex_buffers[0] = vbuf;
-                sg.applyBindings(bind);
-                sg.draw(if (o.world) o.g.quad_world else o.g.quad_screen, 6, 1);
-            }
-            continue;
-        }
-        const want: i32 = @as(i32, b.pipe_idx) * 2 + @intFromBool(b.indexed);
-        if (cur != want) {
-            sg.applyPipeline(o.pipes_for.get(b.pipe_idx, b.indexed));
-            sg.applyUniforms(shd_sprite.UB_vs_params, sg.asRange(&shd_sprite.VsParams{ .xform = o.xf }));
-            cur = want;
-        }
-        var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = vbuf;
-        if (b.indexed) bind.index_buffer = ibuf;
-        bind.views[shd_sprite.VIEW_tex] = b.view;
-        bind.samplers[shd_sprite.SMP_smp] = switch (b.repeat) {
-            .clamp => smp_clamp,
-            .repeat_xy => smp_repeat,
-            .repeat_x => smp_repeat_x,
-            .repeat_y => smp_repeat_y,
-            .clamp_nearest => smp_nearest,
-        };
-        sg.applyBindings(bind);
-        sg.draw(b.first, b.count, 1);
-    }
-}
-
-fn beginOffscreen(att: []const pl.AttachUse) void {
-    var pa = sg.PassAction{};
-    var at = sg.Attachments{};
-    for (att, 0..) |u, i| {
-        if (u.clear) |cc| {
-            pa.colors[i] = .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } };
-        } else {
-            pa.colors[i] = .{ .load_action = .LOAD };
-        }
-        const img = &slot_imgs[u.slot];
-        at.colors[i] = img.att;
-        if (img.samples > 1 and u.resolve) {
-            at.resolves[i] = img.res_att;
-            pa.colors[i].store_action = .DONTCARE;
-        }
-    }
-    sg.beginPass(.{ .action = pa, .attachments = at });
-}
-
-fn drawEffectFullscreen(o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool }) void {
-    const ed = &registry.items[o.effect];
-    sg.applyPipeline(o.pipe);
-    applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled });
-    var bind = sg.Bindings{};
-    for (o.inputs) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
-    for (ed.textures) |ts| if (ts.fixed.len > 0) {
-        bind.views[ts.view] = texture(ts.fixed).view;
-    } else if (ts.owned) {
-        bind.views[ts.view] = owned_view;
-    };
-    bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
-        .linear => if (ed.sampler.wrap == .repeat) smp_repeat else smp_clamp,
-        .nearest => if (ed.sampler.wrap == .repeat) smp_nearest_repeat else smp_nearest,
-    };
-    if (comptime profile.has_smaa) {
-        if (ed.smaa) bind.samplers[shd_smaa.SMP_smp_pt] = smp_nearest;
-    }
-    sg.applyBindings(bind);
-    sg.draw(0, 3, 1);
-}
-
-/// The first two passes of an SMAA step: the edges of its `src` input, then the blending weights from
-/// the edges and the lookup textures, into the images of `set`. Returns the weights for the blend pass.
-fn runSmaaPasses(ps: pl.PresentStep, set: *SmaaSet, pass: *const pl.PassInfo, g: *const OutGeo) sg.View {
-    if (comptime !profile.has_smaa) return .{};
-    const ed = &registry.items[ps.effect];
-    const inputs = ps.inputs[0..ps.n_inputs];
-    var src = slot_imgs[ps.inputs[0].slot];
-    for (inputs) |inp| if (inp.view == shd_smaa.VIEW_src) {
-        src = slot_imgs[inp.slot];
-    };
-    set.edges.make(src.w, src.h, smaa.edges_format);
-    set.weights.make(src.w, src.h, smaa.weights_format);
-    const pipes = smaa.pipelines();
-    const lookup = smaa.textures();
-    const fill = Fill{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs };
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
-    var at = sg.Attachments{};
-    at.colors[0] = set.edges.att;
-    sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyPipeline(pipes.edges);
-    applyBlocks(ed, pass, fill);
-    var bind = sg.Bindings{};
-    bind.views[shd_smaa.VIEW_color_tex] = src.tex;
-    bind.samplers[shd_smaa.SMP_smp_lin] = smp_clamp;
-    bind.samplers[shd_smaa.SMP_smp_pt] = smp_nearest;
-    sg.applyBindings(bind);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-    at.colors[0] = set.weights.att;
-    sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyPipeline(pipes.weights);
-    applyBlocks(ed, pass, fill);
-    bind = .{};
-    bind.views[shd_smaa.VIEW_edges_tex] = set.edges.tex;
-    bind.views[shd_smaa.VIEW_area_tex] = lookup.area;
-    bind.views[shd_smaa.VIEW_search_tex] = lookup.search;
-    bind.samplers[shd_smaa.SMP_smp_lin] = smp_clamp;
-    bind.samplers[shd_smaa.SMP_smp_pt] = smp_nearest;
-    sg.applyBindings(bind);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-    return set.weights.tex;
-}
-
-/// A pass whose effect keeps a history: draws into the target and into the history image that is not
-/// read this frame, with the other one bound as the effect's `history` texture, then swaps. A pass that
-/// is switched off still draws (its shader copies the input), so the history follows the picture and
-/// switching it on starts from the current frame. The history is lost when its images are made again
-/// (the graph or the size changed) and when `reset` says the camera cut.
-fn runHistory(o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
-    const ed = &registry.items[o.fs.effect];
-    const tgt = &slot_imgs[o.fs.target.slot];
-    const fmt = sgFormat(o.plan.slots[o.fs.target.slot].format);
-    for (&o.hs.img) |*img| {
-        const before = img.img.id;
-        img.make(tgt.w, tgt.h, fmt);
-        if (img.img.id != before) o.hs.valid = false;
-    }
-    if (o.reset) o.hs.valid = false;
-    const read = &o.hs.img[o.hs.cur];
-    const write = &o.hs.img[~o.hs.cur];
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = .DONTCARE };
-    pa.colors[1] = .{ .load_action = .DONTCARE };
-    var at = sg.Attachments{};
-    at.colors[0] = tgt.att;
-    at.colors[1] = write.att;
-    sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyPipeline(o.rt.pipe);
-    applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.fs.inputs[0..o.fs.n_inputs], .enabled = o.on, .history_valid = o.hs.valid });
-    var bind = sg.Bindings{};
-    for (o.fs.inputs[0..o.fs.n_inputs]) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
-    for (ed.textures) |ts| if (ts.history) {
-        bind.views[ts.view] = read.tex;
-    };
-    bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
-        .linear => if (ed.sampler.wrap == .repeat) smp_repeat else smp_clamp,
-        .nearest => if (ed.sampler.wrap == .repeat) smp_nearest_repeat else smp_nearest,
-    };
-    sg.applyBindings(bind);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-    o.hs.cur = ~o.hs.cur;
-    o.hs.valid = true;
-}
-
-/// The plain resample an FSR2 pass draws when it is off or cannot run: the pipeline of the `resample`
-/// program into an `rgba16f` target, drawing a triangle.
-fn makeResamplePipe(fmt: sg.PixelFormat) sg.Pipeline {
-    if (comptime !profile.has3d) return .{};
-    var d: sg.PipelineDesc = .{ .shader = staticShader("resample", shd_resample.resampleShaderDesc), .color_count = 1 };
-    d.depth.pixel_format = .NONE;
-    d.colors[0].pixel_format = fmt;
-    return sg.makePipeline(d);
-}
-
-fn runFsr2Resample(fs: pl.FullscreenStep, pipe: sg.Pipeline) void {
-    if (comptime !profile.has3d) return;
-    const tgt = &slot_imgs[fs.target.slot];
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = .DONTCARE };
-    var at = sg.Attachments{};
-    at.colors[0] = tgt.att;
-    sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, tgt.w, tgt.h, origin_top_left);
-    sg.applyPipeline(pipe);
-    sg.applyUniforms(shd_resample.UB_vs_params, sg.asRange(&shd_resample.VsParams{ .sys_flip = if (origin_top_left) 0 else 1 }));
-    var color = slot_imgs[fs.inputs[0].slot];
-    for (fs.inputs[0..fs.n_inputs]) |inp| if (inp.view == 0) {
-        color = slot_imgs[inp.slot];
-    };
-    var fp = std.mem.zeroes(shd_resample.FsParams);
-    fp.sharpen = 0;
-    fp.sys_texel_src = .{ 1.0 / @as(f32, @floatFromInt(color.w)), 1.0 / @as(f32, @floatFromInt(color.h)) };
-    fp.sys_enabled = 1;
-    sg.applyUniforms(shd_resample.UB_fs_params, sg.asRange(&fp));
-    var bind = sg.Bindings{};
-    bind.views[shd_resample.VIEW_src] = color.tex;
-    bind.samplers[shd_resample.SMP_smp] = smp_clamp;
-    sg.applyBindings(bind);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
-
-/// The FSR2 step: the upscaler over the three inputs into the target, or the plain resample when the
-/// pass is off, the context cannot run it or the camera is not a perspective one.
-fn runFsr2(o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
-    if (comptime !profile.has3d) return;
-    const cam = render3d_render.cameraParams();
-    const tgt = &slot_imgs[o.fs.target.slot];
-    var view_color: sg.View = .{};
-    var view_vel: sg.View = .{};
-    var view_depth: sg.View = .{};
-    var render: m.Size = .{ .w = 0, .h = 0 };
-    for (o.fs.inputs[0..o.fs.n_inputs]) |inp| {
-        const img = &slot_imgs[inp.slot];
-        switch (inp.view) {
-            0 => {
-                view_color = img.tex;
-                render = .{ .w = img.w, .h = img.h };
-            },
-            1 => view_vel = img.tex,
-            else => view_depth = img.tex,
-        }
-    }
-    const display: m.Size = .{ .w = tgt.w, .h = tgt.h };
-    const camera_ok = cam[1] > 0 and cam[2] > 0 and cam[3] > cam[2];
-    const can = o.on and camera_ok and render.w > 0 and render.w <= display.w and render.h <= display.h;
-    if (!can) {
-        runFsr2Resample(o.fs, fsr2_resample_pipe);
-        return;
-    }
-    const fresh = o.ctx.ensure(render, display);
-    var sharp: [4]f32 = .{ 0, 0, 0, 0 };
-    var nm: [128]u8 = undefined;
-    const name = std.mem.print(&nm, "{s}.sharpness", .{o.pass.name}) catch "";
-    _ = o.plan.getUniform(registry.slice(), name, &sharp);
-    const jit = render3d_render.jitterNdc();
-    const ys: f32 = if (origin_top_left) -1 else 1;
-    o.ctx.dispatch(.{
-        .color = view_color,
-        .velocity = view_vel,
-        .depth = view_depth,
-        .output = tgt.store,
-        .render = render,
-        .display = display,
-        .jitter = .{ jit[0] * @as(f32, @floatFromInt(render.w)) * 0.5, ys * jit[1] * @as(f32, @floatFromInt(render.h)) * 0.5 },
-        .motion_scale = .{ -1, -ys },
-        .near = cam[2],
-        .far = cam[3],
-        .tan_half_y = cam[1],
-        .dt = frame_dt,
-        .sharpness = sharp[0],
-        .reset = o.reset or fresh,
-    });
-}
-
 /// What the renderer needs to jitter the projection for the temporal pass of the graph.
 pub const TaaConfig = struct {
     /// Jitter positions before the sequence repeats (1: no jitter).
@@ -3181,178 +3609,6 @@ pub const TaaConfig = struct {
     size: m.Size,
     fsr2: bool = false,
 };
-
-/// The temporal antialiasing of the running graph: null when it has no such pass or the pass is off.
-pub fn taaConfig() ?TaaConfig {
-    const h = &(host orelse return null);
-    const plan = &h.plan;
-    const si = plan.history_step orelse return null;
-    const st = plan.steps[si];
-    if (!plan.passes[st.pass].on) return null;
-    if (st.data.fullscreen.fsr2) {
-        var render: m.Size = .{ .w = 1, .h = 1 };
-        for (st.data.fullscreen.inputs[0..st.data.fullscreen.n_inputs]) |inp| if (inp.view == 0) {
-            render = plan.slots[inp.slot].size.pixels(fb_w, fb_h);
-        };
-        const display = plan.slots[st.data.fullscreen.target.slot].size.pixels(fb_w, fb_h);
-        return .{ .phases = @intCast(@max(1, fsr2.jitterPhaseCount(render.w, display.w))), .size = render, .fsr2 = true };
-    }
-    var v: [4]f32 = undefined;
-    var nm: [128]u8 = undefined;
-    const name = std.mem.print(&nm, "{s}.phases", .{plan.passes[st.pass].name}) catch return null;
-    const phases: u32 = if (plan.getUniform(registry.slice(), name, &v) != null) @intFromFloat(@round(std.math.clamp(v[0], 1, 16))) else 8;
-    const px = plan.slots[st.data.fullscreen.target.slot].size.pixels(fb_w, fb_h);
-    return .{ .phases = phases, .size = px };
-}
-
-fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
-    if (lights.items.len == 0) return;
-    sg.applyPipeline(rt.pipe);
-    sg.applyUniforms(shd_light.UB_vs_params, sg.asRange(&shd_light.VsParams{ .xform = g.xf_world }));
-    var bind = sg.Bindings{};
-    bind.vertex_buffers[0] = vbuf;
-    sg.applyBindings(bind);
-    var fsp: shd_light.FsParams = std.mem.zeroes(shd_light.FsParams);
-    var n: usize = 0;
-    for (occluders.items) |o| {
-        if (n == 48) break;
-        fsp.occ[n] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
-        n += 1;
-    }
-    if (cur_ctx) for (occluders_context.items) |o| {
-        if (n == 48) break;
-        fsp.occ[n] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
-        n += 1;
-    };
-    fsp.count = .{ @floatFromInt(n), 0, 0, 0 };
-    const z = g.zoom;
-    for (lights.items, 0..) |l, i| {
-        if (l.context and !cur_ctx) continue;
-        const sx = l.pos.x - g.eye.x;
-        const sy = l.pos.y - g.eye.y;
-        if (@abs(sx) - l.radius > g.vw * 0.5 / z or @abs(sy) - l.radius > g.vh * 0.5 / z) continue;
-        fsp.light = .{ l.pos.x, l.pos.y, l.radius, l.shadow };
-        fsp.color = .{ l.color.r * l.intensity, l.color.g * l.intensity, l.color.b * l.intensity, 1 };
-        sg.applyUniforms(shd_light.UB_fs_params, sg.asRange(&fsp));
-        sg.draw(light_first + @as(u32, @intCast(i)) * 6, 6, 1);
-    }
-}
-
-fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
-    (lights2d.Run{
-        .pipe = rt.pipe,
-        .vbuf = vbuf,
-        .xf = g.xf_world,
-        .eye = g.eye,
-        .zoom = g.zoom,
-        .w = g.vw,
-        .h = g.vh,
-        .light_first = light_first,
-        .view_quad = g.quad_world,
-        .lit = if (ls.lit) |s| slot_imgs[s].tex else null,
-        .normal = if (ls.normal) |s| slot_imgs[s].tex else null,
-        .specular = if (ls.specular) |s| slot_imgs[s].tex else null,
-        .flipped = !origin_top_left,
-        .ctx = cur_ctx,
-        .view = g.shadow_view,
-    }).run();
-}
-
-fn runPresent(o: struct { plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet, profiler: *const prof.Stats }) void {
-    const inputs = o.ps.inputs[0..o.ps.n_inputs];
-    owned_view = white_tex.view;
-    if (o.ps.smaa and o.enabled) owned_view = runSmaaPasses(o.ps, o.smaa_set, o.pass, o.g);
-    if (o.r.target) |t| {
-        // An editor view: the final image goes into the view's own RGBA8 target.
-        var pa = sg.PassAction{};
-        pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
-        var att = sg.Attachments{};
-        att.colors[0] = t.att;
-        sg.beginPass(.{ .action = pa, .attachments = att });
-        (o.g).setViewport();
-        drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
-        drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
-        if (o.r.overlays) for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
-        sg.endPass();
-        if (fixed_size != null and o.ps.last and !offscreen) {
-            // The window shows the fixed size image, scaled to fit.
-            var wa = sg.PassAction{};
-            wa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
-            sg.beginPass(.{ .action = wa, .swapchain = frameSwapchain() });
-            // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
-            sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
-            drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
-            drawDebug(.{ .g = o.g, .window = true, .w = sapp.width(), .h = sapp.height() });
-            for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
-            sg.endPass();
-        }
-        return;
-    }
-    if (o.metal_shot) {
-        var pa = sg.PassAction{};
-        pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
-        var att = sg.Attachments{};
-        att.colors[0] = rt_shot.att;
-        sg.beginPass(.{ .action = pa, .attachments = att });
-        (o.g).setViewport();
-        drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled });
-        drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
-        for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
-        sg.endPass();
-    }
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
-    sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
-    (o.g).setViewport();
-    drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled });
-    drawDebug(.{ .g = o.g, .window = true, .w = o.g.px[2], .h = o.g.px[3] });
-    for (o.ps.overlay[0..o.ps.n_overlay]) |cid| drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &canvases[cid], .world = false });
-    _ = o.plan;
-    if (o.ps.last) {
-        // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
-        if (!o.g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
-        if (o.shot != null and !is_metal and !is_vk) {
-            if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(o.shot.?) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
-        }
-        o.profiler.drawOverlay(fb_w, fb_h);
-    }
-    sg.endPass();
-}
-
-var debug_frame: debug.Frame = .{};
-var debug_scene_view = false;
-var debug_vp: ?[16]f32 = null;
-var debug_depth: ?usize = null;
-
-fn prepareDebug(r: Run, g: *const OutGeo, output: u8) void {
-    debug_scene_view = editor_mode and r.set == 1;
-    debug_vp = null;
-    debug_depth = null;
-    if (comptime !profile.has3d) return;
-    if (output != 0 or debug_frame.of(.{ .dim = .d3, .scene_view = debug_scene_view }).len == 0) return;
-    const depth = debug_frame.depth[@intFromBool(debug_scene_view)];
-    const att: ?sg.View = if (depth) debug_pass.depthTarget(r.set, g.px[2], g.px[3]) else null;
-    const vp = render3d_render.debugView(att, g.px[2], g.px[3]) orelse return;
-    debug_vp = vp.m;
-    if (depth) debug_depth = r.set;
-}
-
-fn drawDebug(o: struct { g: *const OutGeo, window: bool, w: i32, h: i32 }) void {
-    if (comptime !debug.compiled) return;
-    if (debug_frame.lines.len == 0) return;
-    const fw: f32 = @floatFromInt(o.w);
-    const fh: f32 = @floatFromInt(o.h);
-    const line_px = @max(1, debug_frame.line_width * fh / o.g.vh);
-    if (debug_vp) |vp| {
-        const n: u32 = @intCast(debug_frame.of(.{ .dim = .d3, .scene_view = debug_scene_view }).len);
-        debug_pass.draw(debug_frame.first[0], n, .{ .mvp = vp, .width = fw, .height = fh, .line_px = line_px, .depth_set = debug_depth, .window = o.window });
-    }
-    const n2: u32 = @intCast(debug_frame.of(.{ .dim = .d2, .scene_view = debug_scene_view }).len);
-    const x = o.g.xf_world;
-    debug_pass.draw(debug_frame.first[1], n2, .{ .mvp = .{ x[0], 0, 0, 0, 0, x[1], 0, 0, 0, 0, 1, 0, x[2], x[3], 0, 1 }, .width = fw, .height = fh, .line_px = line_px, .window = o.window });
-}
-
-// ----------------------------------------------------------------------------- target viewer
 
 /// Which channels the target viewer shows.
 pub const PeekChannel = enum(u8) { rgb, r, g, b, a };
@@ -3364,375 +3620,12 @@ pub const Peek = struct {
     h: i32,
 };
 
-var peek_name: [64]u8 = undefined;
-var peek_len: usize = 0;
-var peek_ch: PeekChannel = .rgb;
-var peek_ev: f32 = 0;
-var peek_want = false;
-var peek_img: Target = .{};
-var peek_old: Target = .{};
-var peek_ready = false;
-var peek_shader: sg.Shader = .{};
-var peek_pipe: sg.Pipeline = .{};
-
-/// Asks the next frame to also draw the render target `name` of the graph (as the first view's
-/// run left it, after the last pass that writes it) into an image for the viewer: the channels
-/// of `ch`, times 2^`exposure_ev`. Call it every frame the viewer is visible; without a call the
-/// viewer stops. Editor only.
-pub fn peekTarget(name: []const u8, ch: PeekChannel, exposure_ev: f32) void {
-    const n = @min(name.len, peek_name.len);
-    @memcpy(peek_name[0..n], name[0..n]);
-    peek_len = n;
-    peek_ch = ch;
-    peek_ev = exposure_ev;
-    peek_want = true;
-}
-
-/// The viewer image of the last frame that had a request, or null.
-pub fn peekImage() ?Peek {
-    if (!peek_ready or peek_img.img.id == 0) return null;
-    return .{ .view = peek_img.tex, .w = peek_img.w, .h = peek_img.h };
-}
-
 /// The name the viewer asks for to see the final image of the view (what the last pass drew).
 pub const output_target = "(output)";
 
-fn peekCapture(src: Target) void {
-    if (src.img.id == 0 or src.tex.id == 0) return;
-    if (peek_img.img.id != 0 and (peek_img.w != src.w or peek_img.h != src.h)) {
-        // The interface may already point at the old image this frame: it dies one resize later.
-        peek_old.destroy();
-        peek_old = peek_img;
-        peek_img = .{};
-    }
-    peek_img.make(src.w, src.h, .RGBA8);
-    if (peek_pipe.id == 0) {
-        peek_shader = sg.makeShader(shd_debugview.debugviewShaderDesc(sg.queryBackend()));
-        var d: sg.PipelineDesc = .{ .shader = peek_shader, .color_count = 1 };
-        d.colors[0].pixel_format = .RGBA8;
-        d.sample_count = 1;
-        d.depth.pixel_format = .NONE;
-        peek_pipe = sg.makePipeline(d);
-    }
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
-    var at = sg.Attachments{};
-    at.colors[0] = peek_img.att;
-    sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyPipeline(peek_pipe);
-    sg.applyUniforms(shd_debugview.UB_vs_params, sg.asRange(&shd_debugview.VsParams{ .flip = .{ if (origin_top_left) 0 else 1, 0, 0, 0 } }));
-    sg.applyUniforms(shd_debugview.UB_fs_params, sg.asRange(&shd_debugview.FsParams{ .mode = .{ @floatFromInt(@backingInt(peek_ch)), @exp2(peek_ev), 0, 0 } }));
-    var bind = sg.Bindings{};
-    bind.views[shd_debugview.VIEW_src] = src.tex;
-    bind.samplers[shd_debugview.SMP_smp] = smp_nearest;
-    sg.applyBindings(bind);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-    peek_ready = true;
-}
-
-/// Draws the recorded frame and presents it. `profiler` gets the GPU time of a finished frame, and its overlay is drawn
-/// in the last pass.
-pub fn endFrame(o: struct { profiler: *prof.Stats, debug: *debug.Shapes }) void {
-    if (headless) return;
-    const h = &(host orelse return);
-    if (h.generation != active_gen) activate();
-    const plan = &h.plan;
-
-    // What to run: the window, or in the editor each visible view panel.
-    var runs: [max_views]Run = undefined;
-    var n_runs: usize = 0;
-    if (editor_mode) {
-        for (&view_slots, 0..) |*vs, i| {
-            if (!vs.active) continue;
-            const w: f32 = @floatFromInt(vs.run_w);
-            const hh: f32 = @floatFromInt(vs.run_h);
-            const k = viewScale(vs.run_w, vs.run_h);
-            runs[n_runs] = .{
-                .fb_w = vs.run_w,
-                .fb_h = vs.run_h,
-                .view_w = w / k,
-                .view_h = hh / k,
-                .target = &vs.target,
-                .set = i,
-            };
-            runs[n_runs].view3d = vs.req.view3d;
-            if (vs.req.zoom_px > 0) {
-                runs[n_runs].look = .{ .center = vs.req.center, .zoom = vs.req.zoom_px / k };
-                runs[n_runs].mask = worldOnlyMask(plan);
-                runs[n_runs].overlays = false;
-            }
-            n_runs += 1;
-        }
-        // The Render Graph panel shows a target while no view panel is visible (its tab is in
-        // front of them): the frame still runs, as the game view would, so the preview follows
-        // every change at once.
-        if (n_runs == 0 and peek_want) {
-            const vs = &view_slots[0];
-            if (vs.run_w <= 0 or vs.run_h <= 0) {
-                vs.run_w = 960;
-                vs.run_h = 540;
-            }
-            vs.target.make(vs.run_w, vs.run_h, .RGBA8);
-            const k = viewScale(vs.run_w, vs.run_h);
-            runs[0] = .{
-                .fb_w = vs.run_w,
-                .fb_h = vs.run_h,
-                .view_w = @as(f32, @floatFromInt(vs.run_w)) / k,
-                .view_h = @as(f32, @floatFromInt(vs.run_h)) / k,
-                .target = &vs.target,
-                .set = 0,
-            };
-            n_runs = 1;
-        }
-    } else {
-        runs[0] = .{ .fb_w = fb_w, .fb_h = fb_h, .view_w = view_w, .view_h = view_h };
-        if (shotImage()) {
-            rt_shot.make(fb_w, fb_h, .RGBA8);
-            runs[0].target = &rt_shot;
-        }
-        n_runs = 1;
-    }
-
-    // Pack every canvas that a pass draws into one vertex stream.
-    const zpack = prof.zone("gfx.pack");
-    frame_verts.clearRetainingCapacity();
-    frame_indices.clearRetainingCapacity();
-    ctx_frame = false;
-    for (runs[0..n_runs], 0..) |r, ri| {
-        computeGeo(plan, &geos[ri], r);
-        for (0..plan.outputs) |out| geos[ri][out].slot = @intCast(ri * pl.max_outputs + out);
-    }
-    packCanvases(plan, runs[0..n_runs]);
-    const light_first: u32 = @intCast(frame_verts.items.len);
-    for (lights.items) |l| {
-        const r = l.radius;
-        const p = [6]Vec2{ l.pos.add(v2(-r, -r)), l.pos.add(v2(r, -r)), l.pos.add(v2(r, r)), l.pos.add(v2(-r, -r)), l.pos.add(v2(r, r)), l.pos.add(v2(-r, r)) };
-        for (p) |q| frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = 0, .v = 0, .r = 0, .g = 0, .b = 0, .a = 0 }) catch @panic("oom");
-    }
-    for (0..n_runs) |ri| {
-        for (0..plan.outputs) |out| {
-            const g = &geos[ri][out];
-            g.quad_screen = pushQuad(.{}, v2(g.vw, g.vh));
-            const half = v2(g.vw, g.vh).scale(0.5 / g.zoom);
-            g.quad_world = pushQuad(g.eye.sub(half), g.eye.add(half));
-        }
-    }
-    if (frame_verts.items.len > vbuf_cap) growVbuf(frame_verts.items.len);
-    if (frame_verts.items.len > vbuf_cap) {
-        log.err("gfx: vertex overflow ({d} > {d})\n", .{ frame_verts.items.len, vbuf_cap });
-        frame_verts.shrinkRetainingCapacity(vbuf_cap);
-    }
-    if (frame_indices.items.len > ibuf_cap) growIbuf(frame_indices.items.len);
-    if (frame_indices.items.len > ibuf_cap) {
-        log.err("gfx: index overflow ({d} > {d})\n", .{ frame_indices.items.len, ibuf_cap });
-        frame_indices.shrinkRetainingCapacity(ibuf_cap);
-    }
-    if (frame_indices.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_indices.items.ptr, .size = frame_indices.items.len * @sizeOf(u32) } }, .dst = .{ .buffer = ibuf }, .size = frame_indices.items.len * @sizeOf(u32) });
-    if (frame_verts.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_verts.items.ptr, .size = frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = vbuf }, .size = frame_verts.items.len * @sizeOf(Vertex) });
-    zpack.end();
-    for (0..max_canvases) |i| {
-        if (!plan.canvas_used[i]) continue;
-        for (canvases[i].customs.items) |cu| if (cu.prepare) |f| f(cu.data);
-    }
-
-    if (comptime debug.compiled) {
-        debug_frame = o.debug.collect();
-        debug_pass.upload(debug_frame.lines);
-    }
-
-    const shot = shotPeek();
-    const metal_shot = shot != null and is_metal and !editor_mode and fixed_size == null;
-    if (metal_shot) rt_shot.make(fb_w, fb_h, .RGBA8);
-
-    // The target viewer draws after the step that writes the target last.
-    var peek_step: ?usize = null;
-    var peek_slot: u16 = 0;
-    var peek_out = false;
-    if (peek_want and editor_mode and std.mem.eql(u8, peek_name[0..peek_len], output_target)) {
-        for (plan.steps, 0..) |st, i| if (st.data == .present and st.output == 0) {
-            peek_step = i;
-            peek_out = true;
-        };
-    } else if (peek_want and editor_mode) {
-        for (plan.targets) |t| {
-            if (!std.mem.eql(u8, t.name, peek_name[0..peek_len])) continue;
-            if (t.slot) |sl| {
-                peek_step = t.last_write;
-                peek_slot = sl;
-            }
-        }
-    }
-    if (peek_step == null) peek_ready = false;
-    peek_want = false;
-
-    // The game view's run when it is visible, else the first run (the scene view).
-    var peek_run: usize = 0;
-    for (runs[0..n_runs], 0..) |r, ri| if (r.set == 0) {
-        peek_run = ri;
-    };
-
-    if (lights2d.soft_used and n_runs > 0) {
-        var views: [lights2d.max_views]lights2d.View = undefined;
-        var n_views: u8 = 0;
-        const per_run: usize = if (editor_mode) 1 else plan.outputs;
-        for (runs[0..n_runs], 0..) |r, ri| {
-            for (geos[ri][0..per_run]) |*gv| {
-                views[n_views] = .{ .eye = gv.eye, .zoom = gv.zoom, .w = gv.vw, .h = gv.vh, .ctx = showsContext(r) };
-                gv.shadow_view = n_views;
-                n_views += 1;
-            }
-        }
-        lights2d.buildShadows(views[0..n_views]);
-    }
-
-    const saved = .{ fb_w, fb_h, view_w, view_h };
-    for (runs[0..n_runs], 0..) |r, ri| {
-        const history_reset = render3d_render.takeHistoryReset(r.set);
-        cur_ctx = showsContext(r);
-        batches_cur = if (cur_ctx) &batches_all else &batches;
-        // The helpers below read the size of the image they draw into from these.
-        fb_w = r.fb_w;
-        fb_h = r.fb_h;
-        view_w = r.view_w;
-        view_h = r.view_h;
-        slot_imgs = slot_sets[r.set];
-        realizeSlots();
-        if (editor_mode) render3d_render.prepareView(r.set, r.view3d) else if (ri == 0) render3d_render.uploadFrame();
-        for (plan.steps, rt_steps, 0..) |*st, *rt, step_i| {
-            if (editor_mode and st.output != 0) continue;
-            const zone = prof.zoneNamed(st.zone);
-            defer zone.end();
-            const g = &geos[ri][st.output];
-            switch (st.data) {
-                .scene3d => |ss| {
-                    // A stage that writes the picture the next pass reads copies it while it is off.
-                    const on = plan.passes[st.pass].on;
-                    if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) render3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
-                },
-                .canvas => |cs| {
-                    if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
-                    if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) {
-                        const world = cs.space == .world;
-                        drawBatches(.{ .list = batches_cur[cs.canvas][g.slot].items, .pipes_for = rt.sprite, .xf = if (world) g.xf_world else g.xf_screen, .rt = rt, .g = g, .canvas = &canvases[cs.canvas], .world = world });
-                    }
-                    if (st.end) sg.endPass();
-                },
-                .lights => |ls| {
-                    if (st.begin) beginOffscreen(&.{ls.target});
-                    if (plan.passes[st.pass].on) {
-                        if (ls.soft) runSoftLights(ls, rt, g, light_first) else runLights(rt, g, light_first);
-                    }
-                    if (st.end) sg.endPass();
-                },
-                .fullscreen => |fs| {
-                    const on = plan.passes[st.pass].on;
-                    if (fs.fsr2) {
-                        // The editor's scene view has no temporal state: it shows the input.
-                        const live = on and !(editor_mode and r.set != 0);
-                        runFsr2(.{ .plan = plan, .fs = fs, .ctx = &fsr2_sets[r.set][step_i], .pass = &plan.passes[st.pass], .on = live, .reset = history_reset });
-                    } else if (fs.history) {
-                        runHistory(.{ .plan = plan, .fs = fs, .hs = &hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset });
-                    } else {
-                        if (st.begin) beginOffscreen(&.{fs.target});
-                        if (on or registry.items[fs.effect].bypass) drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on });
-                        if (st.end) sg.endPass();
-                    }
-                },
-                .present => |ps| {
-                    // The last frame's picture for the stages that read it: before the window's pass, which
-                    // a screenshot reads back from the bound framebuffer on OpenGL.
-                    render3d_render.endView();
-                    if (comptime debug.compiled) if (debug_frame.lines.len > 0) prepareDebug(r, g, st.output);
-                    runPresent(.{ .plan = plan, .ps = ps, .rt = rt, .g = g, .pass = &plan.passes[st.pass], .shot = shot, .metal_shot = metal_shot, .r = r, .enabled = plan.passes[st.pass].on, .smaa_set = &smaa_sets[r.set][step_i], .profiler = o.profiler });
-                },
-            }
-            if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {
-                if (!peek_out) peekCapture(slot_imgs[peek_slot]) else if (r.target) |t| peekCapture(t.*);
-            };
-        }
-    }
-    fb_w = saved[0];
-    fb_h = saved[1];
-    view_w = saved[2];
-    view_h = saved[3];
-    slot_imgs = slot_sets[0];
-    o.debug.frameDone();
-
-    // The editor draws its interface over the views, into the window.
-    var editor_shot = false;
-    if (editor_mode) {
-        if (postFrame) |f| {
-            const ww = windowSize().w;
-            const wh = windowSize().h;
-            var tgt: ShotTarget = .{ .w = ww, .h = wh, .window = !(offscreen and is_metal) };
-            if (is_metal and (shot != null or offscreen)) {
-                rt_shot.make(ww, wh, shot_format);
-                tgt.att = rt_shot.att;
-                tgt.depth = ensureShotDepth(ww, wh);
-                editor_shot = true;
-            } else if (shot) |path| {
-                if (!is_vk) tgt.gl_path = path;
-            }
-            f(post_ctx, tgt);
-        }
-    }
-
-    if (prof.enabled) {
-        const st = sg.queryStats().cur_frame;
-        prof.counter("gpu.passes", st.num_passes);
-        prof.counter("gpu.draws", st.num_draw);
-        prof.counter("gpu.apply_pipeline", st.num_apply_pipeline);
-        prof.counter("gpu.apply_bindings", st.num_apply_bindings);
-        prof.counter("gpu.uniform_kb", st.size_apply_uniforms / 1024);
-        prof.counter("gpu.buffer_writes", st.num_write_buffer_transient);
-        prof.counter("gfx.vertices", frame_verts.items.len);
-        prof.counter("gfx.indices", frame_indices.items.len);
-        prof.counter("gfx.cull_items", cull_stats.items);
-        prof.counter("gfx.culled_items", cull_stats.culled);
-        prof.counter("gfx.culled_vertices", cull_stats.culled_vertices);
-    }
-    const zfinal = prof.zone("gfx.commit");
-    const queue = if (gpuTiming()) timerQueue() else null;
-    if (gpuTiming()) gpu_timer_end();
-    sg.commit();
-    if (gpuTiming()) {
-        gpu_timer_after(queue);
-        const v = gpu_timer_poll();
-        if (v != 0 and (v >> 40) != last_gpu_seq) {
-            last_gpu_seq = v >> 40;
-            o.profiler.gpuSample(v & ((1 << 40) - 1));
-        }
-    }
-    zfinal.end();
-    vk_swapchain_taken = false;
-    if (shot) |path| {
-        // Its own zone: the blocking readback and PNG encode would otherwise skew gfx.commit.
-        const zshot = prof.zone("gfx.screenshot");
-        if (is_vk) readbackVulkan(path) else if (metal_shot or editor_shot or fixed_size != null) readbackMetal(path, editor_shot and shot_format == .BGRA8);
-        shotPop();
-        zshot.end();
-    }
-    if (offscreen and is_vk) offscreen_vk.release();
-}
-
-/// Logical -> framebuffer pixel scale, for code that needs device pixels (screenshots).
-pub fn pixelScale() f32 {
-    return @as(f32, @floatFromInt(fb_h)) / view_h;
-}
-
-pub fn setHeadlessSize(w: i32, h: i32) void {
-    fb_w = w;
-    fb_h = h;
-}
-
 test "reserveTris opens one command, merges the next and splits on another wrap" {
     var cv: Canvas = .{};
-    defer {
-        cv.verts.deinit(alloc);
-        cv.cmds.deinit(alloc);
-        cv.items.deinit(alloc);
-    }
+    defer cv.deinit();
     const a = cv.reserveTris(null, .clamp, 4);
     try std.testing.expectEqual(@as(usize, 12), a.len);
     for (a, 0..) |*v, i| v.* = .{ .x = @floatFromInt(i), .y = 0, .u = 0, .v = 0, .r = 1, .g = 1, .b = 1, .a = 1 };
@@ -3749,17 +3642,11 @@ test "reserveTris opens one command, merges the next and splits on another wrap"
 }
 
 test "flatten: the batches without context commands are the same with and without a context in the canvas" {
+    const gfx = try Gfx.create(.{ .gpa = std.testing.allocator });
+    defer gfx.destroy();
     var plain: Canvas = .{};
     var mixed: Canvas = .{};
-    defer {
-        for ([_]*Canvas{ &plain, &mixed }) |cv| {
-            cv.verts.deinit(alloc);
-            cv.cmds.deinit(alloc);
-            cv.items.deinit(alloc);
-            cv.fx_params.deinit(alloc);
-        }
-        frame_verts.clearRetainingCapacity();
-    }
+    defer for ([_]*Canvas{ &plain, &mixed }) |cv| cv.deinit();
     const tri = [3]Vec2{ v2(0, 0), v2(4, 0), v2(0, 4) };
     for (0..3) |i| {
         const z: i32 = @intCast(i);
@@ -3780,21 +3667,19 @@ test "flatten: the batches without context commands are the same with and withou
     var out_mixed: std.ArrayList(Batch) = .empty;
     var all_mixed: std.ArrayList(Batch) = .empty;
     defer for ([_]*std.ArrayList(Batch){ &out_plain, &all_plain, &out_mixed, &all_mixed }) |l| l.deinit(alloc);
-    ctx_frame = false;
-    flatten(&plain, &out_plain, &all_plain);
-    try std.testing.expect(!ctx_frame);
+    gfx.flatten(&plain, &out_plain, &all_plain);
+    try std.testing.expect(!gfx.ctx_frame);
     try std.testing.expectEqual(@as(usize, 0), all_plain.items.len);
-    flatten(&mixed, &out_mixed, &all_mixed);
-    try std.testing.expect(ctx_frame);
-    ctx_frame = false;
+    gfx.flatten(&mixed, &out_mixed, &all_mixed);
+    try std.testing.expect(gfx.ctx_frame);
     // Drawing the plain batches in order draws the same triangles with and without the context's
     // commands in the canvas (the batches may split where the context's vertices sit between them).
     var bytes_plain: std.ArrayList(u8) = .empty;
     var bytes_mixed: std.ArrayList(u8) = .empty;
     defer bytes_plain.deinit(alloc);
     defer bytes_mixed.deinit(alloc);
-    for (out_plain.items) |a| try bytes_plain.appendSlice(alloc, std.mem.sliceAsBytes(frame_verts.items[a.first..][0..a.count]));
-    for (out_mixed.items) |b| try bytes_mixed.appendSlice(alloc, std.mem.sliceAsBytes(frame_verts.items[b.first..][0..b.count]));
+    for (out_plain.items) |a| try bytes_plain.appendSlice(alloc, std.mem.sliceAsBytes(gfx.frame_verts.items[a.first..][0..a.count]));
+    for (out_mixed.items) |b| try bytes_mixed.appendSlice(alloc, std.mem.sliceAsBytes(gfx.frame_verts.items[b.first..][0..b.count]));
     try std.testing.expect(std.mem.eql(u8, bytes_plain.items, bytes_mixed.items));
     // The Scene view's batches hold the context's commands too.
     var n_all: u32 = 0;
@@ -3808,17 +3693,10 @@ test "flatten: the batches without context commands are the same with and withou
 }
 
 test "flatten: meshes with the same state share one indexed batch and keep their triangles" {
+    const gfx = try Gfx.create(.{ .gpa = std.testing.allocator });
+    defer gfx.destroy();
     var cv: Canvas = .{};
-    defer {
-        cv.verts.deinit(alloc);
-        cv.indices.deinit(alloc);
-        cv.cmds.deinit(alloc);
-        cv.items.deinit(alloc);
-        frame_verts.clearRetainingCapacity();
-        frame_indices.clearRetainingCapacity();
-    }
-    frame_verts.clearRetainingCapacity();
-    frame_indices.clearRetainingCapacity();
+    defer cv.deinit();
     const tri = [3]MeshVertex{ .{ .pos = v2(0, 0) }, .{ .pos = v2(4, 0) }, .{ .pos = v2(0, 4) } };
     const idx = [3]u32{ 0, 1, 2 };
     // Two meshes, a quad of the same texture between two more meshes, and a mesh with another blend.
@@ -3837,8 +3715,7 @@ test "flatten: meshes with the same state share one indexed batch and keep their
     var all: std.ArrayList(Batch) = .empty;
     defer out.deinit(alloc);
     defer all.deinit(alloc);
-    ctx_frame = false;
-    flatten(&cv, &out, &all);
+    gfx.flatten(&cv, &out, &all);
     try std.testing.expectEqual(@as(usize, 4), out.items.len);
     try std.testing.expect(out.items[0].indexed and out.items[0].count == 6);
     try std.testing.expect(!out.items[1].indexed and out.items[1].count == 6);
@@ -3851,7 +3728,7 @@ test "flatten: meshes with the same state share one indexed batch and keep their
         if (!b.indexed) continue;
         var k: u32 = 0;
         while (k < b.count) : (k += 3) {
-            const v = frame_verts.items[frame_indices.items[b.first + k + 1]];
+            const v = gfx.frame_verts.items[gfx.frame_indices.items[b.first + k + 1]];
             try std.testing.expectEqual(want_x[seen] + 4, v.x);
             seen += 1;
         }
@@ -3860,17 +3737,10 @@ test "flatten: meshes with the same state share one indexed batch and keep their
 }
 
 test "culling: each view of a canvas keeps the draws it sees and the stream holds what some view sees" {
+    const gfx = try Gfx.create(.{ .gpa = std.testing.allocator });
+    defer gfx.destroy();
     var cv: Canvas = .{};
-    defer {
-        cv.verts.deinit(alloc);
-        cv.indices.deinit(alloc);
-        cv.cmds.deinit(alloc);
-        cv.items.deinit(alloc);
-        frame_verts.clearRetainingCapacity();
-        frame_indices.clearRetainingCapacity();
-    }
-    frame_verts.clearRetainingCapacity();
-    frame_indices.clearRetainingCapacity();
+    defer cv.deinit();
     // Quads at x = 0, 100, 200, 300 and one far away, a mesh at 250, and a bulk draw with no bounds.
     for ([_]f32{ 0, 100, 200, 300, 5000 }) |x| cv.rect(Rect.r(x, 0, 10, 10), .white);
     const tri = [3]MeshVertex{ .{ .pos = v2(250, 0) }, .{ .pos = v2(260, 0) }, .{ .pos = v2(250, 10) } };
@@ -3878,14 +3748,13 @@ test "culling: each view of a canvas keeps the draws it sees and the stream hold
     _ = cv.reserveTris(null, .clamp, 1);
     const left = ViewRect{ .x0 = -5, .y0 = -5, .x1 = 150, .y1 = 50 };
     const right = ViewRect{ .x0 = 150, .y0 = -5, .x1 = 400, .y1 = 50 };
-    pack(&cv, &.{ left, right });
+    gfx.pack(&cv, &.{ left, right });
     var out_l: std.ArrayList(Batch) = .empty;
     var out_r: std.ArrayList(Batch) = .empty;
     var all: std.ArrayList(Batch) = .empty;
     defer for ([_]*std.ArrayList(Batch){ &out_l, &out_r, &all }) |l| l.deinit(alloc);
-    cull_stats = .{};
-    cv.build(left, 0, &out_l, &all);
-    cv.build(right, 1, &out_r, &all);
+    cv.build(.{ .view = left, .slot = 0, .out = &out_l, .all = &all, .stats = &gfx.cull_stats });
+    cv.build(.{ .view = right, .slot = 1, .out = &out_r, .all = &all, .stats = &gfx.cull_stats });
     var n_l: u32 = 0;
     var n_r: u32 = 0;
     for (out_l.items) |b| n_l += if (b.indexed) 0 else b.count;
@@ -3894,9 +3763,9 @@ test "culling: each view of a canvas keeps the draws it sees and the stream hold
     // 5000 is in no view, so it is not in the stream: 4 quads, the mesh's 3 vertices and 3 more.
     try std.testing.expectEqual(@as(u32, 2 * 6 + 3), n_l);
     try std.testing.expectEqual(@as(u32, 2 * 6 + 3), n_r);
-    try std.testing.expectEqual(@as(usize, 4 * 6 + 3 + 3), frame_verts.items.len);
-    try std.testing.expectEqual(@as(u32, 4), cull_stats.culled_by_output[0]);
-    try std.testing.expectEqual(@as(u32, 3), cull_stats.culled_by_output[1]);
+    try std.testing.expectEqual(@as(usize, 4 * 6 + 3 + 3), gfx.frame_verts.items.len);
+    try std.testing.expectEqual(@as(u32, 4), gfx.cull_stats.culled_by_output[0]);
+    try std.testing.expectEqual(@as(u32, 3), gfx.cull_stats.culled_by_output[1]);
     // The mesh is in the right view only.
     var mesh_l: usize = 0;
     var mesh_r: usize = 0;

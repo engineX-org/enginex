@@ -3,7 +3,7 @@
 //!
 //!   zig build checks3d -- --check=<name> [--run=<name>] [--lockstep] [--offscreen]
 //!
-//! A manifest entry names the features `gfx.addToGraph` puts into `checks3d.zon` before the check starts; a run can name its own.
+//! A manifest entry names the features `Gfx.addToGraph` puts into `checks3d.zon` before the check starts; a run can name its own.
 //! A check module has a `Check` struct. Optional on it: `start(self, run, shots)` after it is zeroed,
 //! `ready(self, world)` once the scene is loaded, a module-level `prepare(run)` before it loads, `tick(self, world, frames, dt)` before the world updates, `step(self, world, frames, ticks) ?u8` after each
 //! rendered frame (an exit code ends the run), and `hook(self)` for the editor script of an editor entry.
@@ -71,30 +71,30 @@ fn featuresOf(f: Game.Flags) []const []const u8 {
     return c.features;
 }
 
-fn unsupported(f: Game.Flags) ?[]const u8 {
+fn unsupported(gx: *e.gfx.Gfx, f: Game.Flags) ?[]const u8 {
     for (featuresOf(f)) |name| {
         const feature = std.meta.stringToEnum(e.gfx.QualityFeature, name) orelse continue;
-        if (e.gfx.featureUnsupported(feature)) |why| return why;
+        if (gx.featureUnsupported(feature)) |why| return why;
     }
     return null;
 }
 
-fn addFeatures(f: Game.Flags) !void {
+fn addFeatures(gx: *e.gfx.Gfx, f: Game.Flags) !void {
     for (featuresOf(f)) |name| {
         const feature = std.meta.stringToEnum(e.gfx.QualityFeature, name) orelse {
             log.err("checks3d: the manifest names a feature {s} that addToGraph does not know\n", .{name});
             return error.UnknownFeature;
         };
-        e.gfx.addToGraph(feature) catch |err| {
+        gx.addToGraph(feature) catch |err| {
             log.err("checks3d: addToGraph({s}): {s}\n", .{ name, @errorName(err) });
             return err;
         };
-        if (std.meta.stringToEnum(e.gfx.Stage, name)) |stage| e.gfx.setStage(.{ .s = stage, .on = true }) catch |err| {
+        if (std.meta.stringToEnum(e.gfx.Stage, name)) |stage| gx.setStage(.{ .s = stage, .on = true }) catch |err| {
             log.err("checks3d: setStage({s}): {s}\n", .{ name, @errorName(err) });
             return err;
         };
     }
-    if (!msaaOf(f)) e.gfx.setAntialiasing(.none) catch |err| {
+    if (!msaaOf(f)) gx.setAntialiasing(.none) catch |err| {
         log.err("checks3d: setAntialiasing(.none): {s}\n", .{@errorName(err)});
         return err;
     };
@@ -150,20 +150,21 @@ pub const Game = struct {
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
+        const gx = o.ctx.gfx;
         const f = o.flags;
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
         g.gpa = o.gpa;
         g.ticks = 0;
         g.frames = 0;
-        if (unsupported(f)) |why| {
+        if (unsupported(gx, f)) |why| {
             log.info("checks3d: skipped {s}: {s}\n", .{ f.check.?, why });
             g.stepper = null;
             g.check = null;
             o.ctx.quit(0);
             return g;
         }
-        try addFeatures(f);
+        try addFeatures(gx, f);
         g.check = f.check;
         g.stepper = if (f.check) |name| g.begin(name, runOf(f), o.ctx.flags.shots, o.ctx.world) else null;
         return g;
@@ -226,8 +227,9 @@ pub const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
         g.frames += 1;
-        if (g.frames == 1 and g.stepper != null) if (e.gfx.softwareRenderer()) |name| {
+        if (g.frames == 1 and g.stepper != null) if (gx.software_renderer) |name| {
             log.err("checks3d: FAIL OpenGL renders in software ({s}): the pictures say nothing about the graphics card\n", .{name});
             ctx.quit(1);
             return;

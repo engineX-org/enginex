@@ -1104,6 +1104,7 @@ var skin_verts: std.ArrayList(Vertex) = .empty;
 var skin_turn: std.ArrayList([4]f32) = .empty;
 
 fn drawHook(w: *ecs.World, alpha: f32) void {
+    const gx = gfx.Gfx.of(w) orelse return;
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     const as = w.resource(Assets);
@@ -1122,7 +1123,7 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
             skin_verts.resize(gpa, nv) catch return;
             skin_turn.resize(gpa, nv) catch return;
             skin(l.rig, pal, skin_verts.items, skin_turn.items);
-            drawOne(.{ .cv = gfx.layer(s.layer), .normals = gfx.tryLayer(s.normal_layer, 0), .speculars = gfx.tryLayer(s.specular_layer, 0), .s = s, .r = l.rig, .t = t });
+            drawOne(.{ .cv = gx.layer(s.layer), .normals = gx.tryLayer(s.normal_layer, 0), .speculars = gx.tryLayer(s.specular_layer, 0), .s = s, .r = l.rig, .t = t });
         }
     }
 }

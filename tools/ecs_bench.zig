@@ -29,7 +29,7 @@ const transform = e.transform;
 /// `transform.propagate2D` for the first pass (depths are worked out), a steady tick, and a tick where
 /// every root moved. Printed in ms, and written to the report as zones.
 fn benchTransforms(stats: *prof.Stats, alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
-    var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .link = null });
     defer world.deinit();
     const w = &world;
     transform.install2D(w);
@@ -196,7 +196,7 @@ fn nowMs() f64 {
 }
 
 fn benchPile(stats: *prof.Stats, alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32, dt: f32) !void {
-    var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .link = null });
     defer world.deinit();
     const w = &world;
     physics2d.install(w, .{ .layers = benchMatrix() });
@@ -227,7 +227,7 @@ fn benchPile(stats: *prof.Stats, alloc: std.mem.Allocator, comptime name: []cons
 }
 
 fn benchCharacters(stats: *prof.Stats, alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32, dt: f32) !void {
-    var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .link = null });
     defer world.deinit();
     const w = &world;
     physics2d.install(w, .{ .layers = benchMatrix() });
@@ -279,7 +279,7 @@ pub fn main(init: std.process.Init) !void {
     var dt: f32 = 1.0 / 60.0;
     std.mem.doNotOptimizeAway(&dt);
 
-    var world = try ecs.World.init(.{ .gpa = alloc, .threads = null, .draw = null });
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = null, .link = null });
     defer world.deinit();
     const w = &world;
     e.log.out("ecs-bench: {s}, {d} workers, entity {d} bit, chunk {d} KiB\n", .{ build_name, w.workerCount(), @bitSizeOf(ecs.Entity), ecs.config.chunk_size / 1024 });

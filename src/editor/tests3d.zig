@@ -177,7 +177,7 @@ const Game3 = struct {
     nav: bool = false,
     reg: scene.Registry,
     shapes: debug.Shapes = .{},
-    draw: ecs.RenderList = .{ .gpa = alloc },
+    link: ecs.RunLink = .{ .gpa = alloc },
 
     fn registry(nav: bool) scene.Registry {
         if (nav) return scene.Registry.init(scene.gameComponents(.{ Collider, render3d_collider.ModelCollider(Layer) }));
@@ -192,8 +192,8 @@ const Game3 = struct {
     fn load(g: *Game3, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
         errdefer alloc.destroy(w);
-        g.draw.debug = &g.shapes;
-        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &g.draw });
+        g.link.debug = &g.shapes;
+        w.* = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &g.link });
         g.world = w;
         tr.install3D(g.world);
         render3d_render.install(g.world);
@@ -217,7 +217,7 @@ const Game3 = struct {
         g.loaded.deinit();
         g.world.deinit();
         alloc.destroy(g.world);
-        g.draw.deinit();
+        g.link.deinit();
         g.shapes.deinit();
     }
 
@@ -260,9 +260,9 @@ const Harness = struct {
     gpa: std.mem.Allocator,
     scratch: Scratch,
     game: *Game3,
+    gx: *gfx.Gfx,
     ed: *Editor,
     ctx: *c.ImGuiContext,
-    was_headless: bool,
     /// Draw the Hierarchy too, as the editor's frame does.
     hierarchy: bool = false,
     /// Draw the Inspector too.
@@ -290,8 +290,6 @@ const Harness = struct {
             try h.scratch.write("scenes/t3.scene", o.text);
         }
         for (o.files) |f| try h.scratch.write(f.path, f.bytes);
-        h.was_headless = gfx.headless;
-        gfx.headless = true;
         h.game = try alloc.create(Game3);
         h.game.source = .{ .files = &prefab_files };
         h.game.files = .{ .first = scene.Source.none, .second = scene.Source.none };
@@ -300,7 +298,8 @@ const Harness = struct {
         h.game.nav = o.nav;
         h.game.reg = Game3.registry(o.nav);
         h.game.shapes = .{};
-        h.game.draw = .{ .gpa = alloc };
+        h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+        h.game.link = .{ .gpa = alloc, .gfx = h.gx };
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{
@@ -309,7 +308,7 @@ const Harness = struct {
             .source_dir = source_dir,
             .new_entity_components = &.{"Transform3D"},
             .grid = 1,
-        } });
+        }, .gfx = h.gx });
         h.ed.dpi_override = 1;
         h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"}, .console = &h.ed.console });
         h.ctx = c.igCreateContext(null).?;
@@ -332,11 +331,11 @@ const Harness = struct {
         h.ed.tabs.cams.deinit(alloc);
         h.ed.tabs.cams3.deinit(alloc);
         h.game.destroy();
+        h.gx.destroy();
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
         h.ed.destroy();
         render3d_assets.unloadAll();
-        gfx.headless = h.was_headless;
         h.scratch.deinit();
         h.gpa.destroy(h);
     }
@@ -515,7 +514,7 @@ test "editor: a 3D scene opens in the 3D Scene view, framed whole, and the view 
         try std.testing.expect(p.y > h.ed.viewport.scene.pos.y and p.y < h.ed.viewport.scene.pos.y + h.ed.viewport.scene.size.y);
     }
     // The Scene view draws from the editor camera; the camera is no part of the document.
-    const req = gfx.viewRequest(1);
+    const req = h.ed.gx.viewRequest(1);
     try std.testing.expect(req.view3d != null);
     try expectVec(h.ed.view3d.cam.eye, req.view3d.?.pos, 1e-6);
     const before = try h.ed.doc.sceneBytes();
@@ -739,7 +738,7 @@ test "editor: a moved object is saved and comes back from the file" {
     other.nav = false;
     other.reg = Game3.registry(false);
     other.shapes = .{};
-    other.draw = .{ .gpa = alloc };
+    other.link = .{ .gpa = alloc };
     other.prefabs = scene.Prefabs.init(alloc, &other.reg, other.source.source());
     try other.load(bytes);
     defer other.prefabs.deinit();
@@ -877,10 +876,10 @@ test "editor: the Game view asks for the same image whatever the Scene view over
         c.igSetNextWindowSize(ig.v2(600, 400), 0);
         h.ed.viewport.gameView(h.ed);
         c.igEndFrame();
-        const game = gfx.viewRequest(0);
+        const game = h.ed.gx.viewRequest(0);
         try std.testing.expect(game.view3d == null);
         try std.testing.expectEqual(@as(f32, 0), game.zoom_px);
-        try std.testing.expect(gfx.viewRequest(1).view3d != null);
+        try std.testing.expect(h.ed.gx.viewRequest(1).view3d != null);
     }
 }
 
@@ -942,7 +941,7 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     } = undefined;
     stub.source = .{ .files = &.{} };
     stub.files = .{ .first = scene.Source.none, .second = stub.source.source() };
-    stub.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+    stub.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer stub.world.deinit();
     stub.prefabs = scene.Prefabs.init(alloc, &reg2, stub.files.source());
     defer stub.prefabs.deinit();
@@ -951,7 +950,9 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     defer alloc.free(z);
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/t2.scene", z, .{});
     defer stub.loaded.deinit();
-    const ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} } });
+    const gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+    defer gx.destroy();
+    const ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(@TypeOf(stub), &stub), .scene_path = "scenes/t2.scene", .new_entity_components = &.{"Transform2D"} }, .gfx = gx });
     defer ed.destroy();
     var s = try Scratch.init();
     defer s.deinit();
@@ -1014,9 +1015,9 @@ test "editor: Open scene in a row menu opens the tab after the tree is drawn, wi
 /// Builds the frames the Game view (slot 0) and the Scene view (slot 1) would draw, as `gfx` does.
 fn buildViews(h: *Harness) struct { game_camera: usize, game_context: usize, scene_camera: usize, scene_context: usize } {
     render3d_render.beginFrame(h.game.world, .{}, 1);
-    render3d_render.prepareView(0, null);
+    render3d_render.prepareView(h.gx, 0, null);
     const g = .{ render3d_render.cameraDraws(), render3d_render.contextDraws() };
-    render3d_render.prepareView(1, h.ed.view3d.cam.view3d());
+    render3d_render.prepareView(h.gx, 1, h.ed.view3d.cam.view3d());
     return .{ .game_camera = g[0], .game_context = g[1], .scene_camera = render3d_render.cameraDraws(), .scene_context = render3d_render.contextDraws() };
 }
 

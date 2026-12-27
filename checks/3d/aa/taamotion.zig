@@ -101,7 +101,8 @@ pub const Check = struct {
     }
 
     /// Call once per rendered frame. Returns the exit code when done.
-    pub fn step(self: *Check, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames + 1;
@@ -111,27 +112,27 @@ pub const Check = struct {
         const k = frames - self.t0;
         if (k >= walk_at and k < walk_at + frames_total) {
             var buf: [64]u8 = undefined;
-            gfx.requestScreenshot(framePath(&buf, k - walk_at));
+            gx.requestScreenshot(framePath(&buf, k - walk_at));
         }
         switch (k) {
             0 => {
-                common.setPass(.{ .name = "taa", .on = true });
-                common.setPass(.{ .name = "velocity_view", .on = false });
-                setParam("materials/velocity_view.material", "scale", velocity_scale);
+                common.setPass(.{ .gfx = gx, .name = "taa", .on = true });
+                common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false });
+                setParam(gx, "materials/velocity_view.material", "scale", velocity_scale);
             },
-            20 => common.setPass(.{ .name = "velocity_view", .on = true }),
-            21 => gfx.requestScreenshot(vel_leaf_png),
-            22 => common.setPass(.{ .name = "velocity_view", .on = false }),
-            sway_k1 - 2 => setParam("materials/velocity_view.material", "scale", sway_velocity_scale),
-            sway_k1 - 1, sway_k2 - 1 => common.setPass(.{ .name = "velocity_view", .on = true }),
-            sway_k2 + 2 => setParam("materials/velocity_view.material", "scale", velocity_scale),
-            sway_k1 => gfx.requestScreenshot(sway1_png),
-            sway_k2 => gfx.requestScreenshot(sway2_png),
-            sway_k1 + 1, sway_k2 + 1 => common.setPass(.{ .name = "velocity_view", .on = false }),
-            40 => gfx.requestScreenshot(ref_png),
+            20 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = true }),
+            21 => gx.requestScreenshot(vel_leaf_png),
+            22 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false }),
+            sway_k1 - 2 => setParam(gx, "materials/velocity_view.material", "scale", sway_velocity_scale),
+            sway_k1 - 1, sway_k2 - 1 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = true }),
+            sway_k2 + 2 => setParam(gx, "materials/velocity_view.material", "scale", velocity_scale),
+            sway_k1 => gx.requestScreenshot(sway1_png),
+            sway_k2 => gx.requestScreenshot(sway2_png),
+            sway_k1 + 1, sway_k2 + 1 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false }),
+            40 => gx.requestScreenshot(ref_png),
             else => {},
         }
-        if (k >= pose_at) self.poseShots(k - pose_at);
+        if (k >= pose_at) self.poseShots(gx, k - pose_at);
         if (k == pose_at + 80) return self.evaluate();
         return null;
     }
@@ -148,20 +149,20 @@ pub const Check = struct {
         }
     }
 
-    fn poseShots(_: *Check, p: u32) void {
+    fn poseShots(_: *Check, gx: *gfx.Gfx, p: u32) void {
         switch (p) {
-            14 => common.setPass(.{ .name = "velocity_view", .on = true }),
-            15 => gfx.requestScreenshot(vel_sk_png),
-            16 => common.setPass(.{ .name = "velocity_view", .on = false }),
-            24 => gfx.requestScreenshot(col_sk_png),
-            40 => common.setPass(.{ .name = "velocity_view", .on = true }),
-            41 => gfx.requestScreenshot(vel_st_png),
-            42 => common.setPass(.{ .name = "velocity_view", .on = false }),
-            50 => gfx.requestScreenshot(col_st_png),
-            66 => common.setPass(.{ .name = "velocity_view", .on = true }),
-            67 => gfx.requestScreenshot(vel_lf_png),
-            68 => common.setPass(.{ .name = "velocity_view", .on = false }),
-            76 => gfx.requestScreenshot(col_lf_png),
+            14 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = true }),
+            15 => gx.requestScreenshot(vel_sk_png),
+            16 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false }),
+            24 => gx.requestScreenshot(col_sk_png),
+            40 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = true }),
+            41 => gx.requestScreenshot(vel_st_png),
+            42 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false }),
+            50 => gx.requestScreenshot(col_st_png),
+            66 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = true }),
+            67 => gx.requestScreenshot(vel_lf_png),
+            68 => common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false }),
+            76 => gx.requestScreenshot(col_lf_png),
             else => {},
         }
     }
@@ -435,7 +436,7 @@ fn isLeaf(img: gfx.Rgba, x: usize, y: usize) bool {
     return img.px[o + 1] > img.px[o + 2] + 20 and img.px[o + 1] > img.px[o] + 20;
 }
 
-fn setParam(material: []const u8, field: []const u8, v: f32) void {
-    const h = gfx.graphHost() orelse return;
+fn setParam(gx: *gfx.Gfx, material: []const u8, field: []const u8, v: f32) void {
+    const h = gx.graphHost() orelse return;
     _ = e.rendergraph.host.setMaterialParam(h, material, field, &.{v});
 }

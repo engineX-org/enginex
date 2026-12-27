@@ -20,16 +20,17 @@ pub const Check = struct {
     failed: bool = false,
 
     /// Call once per rendered frame. Returns the exit code when done.
-    pub fn step(self: *Check, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => common.setAntialiasing(.{ .samples = 1, .fxaa = false }),
-            4 => gfx.requestScreenshot(off_png),
-            10 => common.setAntialiasing(.{ .samples = 4, .fxaa = false }),
-            14 => gfx.requestScreenshot(msaa_png),
-            20 => common.setAntialiasing(.{ .samples = 1, .fxaa = true }),
-            24 => gfx.requestScreenshot(fxaa_png),
+            0 => common.setAntialiasing(.{ .gfx = gx, .samples = 1, .fxaa = false }),
+            4 => gx.requestScreenshot(off_png),
+            10 => common.setAntialiasing(.{ .gfx = gx, .samples = 4, .fxaa = false }),
+            14 => gx.requestScreenshot(msaa_png),
+            20 => common.setAntialiasing(.{ .gfx = gx, .samples = 1, .fxaa = true }),
+            24 => gx.requestScreenshot(fxaa_png),
             30 => return self.evaluate(),
             else => {},
         }

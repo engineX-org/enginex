@@ -61,39 +61,40 @@ fn keyOf(w: *ecs.World, ch: anytype, i: usize) u64 {
 }
 
 /// A name that is not in render.zon is a bug in the game or the graph, so stop.
-fn set(name: []const u8, value: anytype) void {
-    gfx.setUniform(name, value) catch |err| std.debug.panic("render: cannot set uniform {s}: {s}", .{ name, @errorName(err) });
+fn set(gx: *gfx.Gfx, name: []const u8, value: anytype) void {
+    gx.setUniform(name, value) catch |err| std.debug.panic("render: cannot set uniform {s}: {s}", .{ name, @errorName(err) });
 }
 
 pub fn draw(g: *Game, alpha: f32) void {
+    const gx = g.session.ctx.gfx;
     const cam = e.camera2d.viewAt(&g.world, 0, alpha).eye();
-    gfx.time = g.real_t;
-    const vs = v2(gfx.view_w, gfx.view_h);
+    gx.time = g.real_t;
+    const vs = v2(gx.view_w, gx.view_h);
     const mine_k = m.clamp01((cam.y - level.mine_top_y * tile) / (4.0 * tile) + 0.5);
 
     // ---------------------------------------------------------------- background
-    const bg = gfx.layer("bg");
+    const bg = gx.layer("bg");
     bg.rect(.{ .size = vs }, Color.hex("aeb8c8").lerp(Color.hex("1c2230"), mine_k));
-    background(g, gfx.layer("plates"), mine_k);
+    background(g, gx.layer("plates"), mine_k);
 
     // ---------------------------------------------------------------- world
     const tint = g.worldTint(mine_k);
-    set("composite.modulate", tint);
+    set(gx, "composite.modulate", tint);
     const lift = Game.liftOf(tint);
 
-    const cv = gfx.layer("world");
+    const cv = gx.layer("world");
     cv.lit = true;
     const ppos = drawWorld(.{ .g = g, .w = &g.world, .facts = &g.facts, .cv = cv, .alpha = alpha, .mine_k = mine_k, .lift = lift, .ctx = .{} });
     const hero = g.heroOpt();
 
     // ---------------------------------------------------------------- foreground + post
-    g.fg.draw(gfx.layer("fg"), cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));
+    g.fg.draw(gx.layer("fg"), cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));
     const low: f32 = if (hero != null and hero.?.h.hp == 1) 1.0 else 0.0;
-    set("post.danger", low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0)));
+    set(gx, "post.danger", low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0)));
     const hero_screen = ppos.add(v2(0, -44)).sub(cam).add(vs.scale(0.5));
-    set("post.hero_uv", v2(hero_screen.x / vs.x, hero_screen.y / vs.y));
-    set("post.darkness", m.lerp(0.16, 0.5, mine_k));
-    set("final.intensity", 0.75);
+    set(gx, "post.hero_uv", v2(hero_screen.x / vs.x, hero_screen.y / vs.y));
+    set(gx, "post.darkness", m.lerp(0.16, 0.5, mine_k));
+    set(gx, "final.intensity", 0.75);
 }
 
 /// The world canvas of a frame: terrain, props, the hero, enemies, particles, then the lights and
@@ -311,7 +312,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
     }
     args.cv.z = 0;
 
-    if (args.ctx.on) e.lights2d.gatherWorld(args.w, args.alpha, .{ .context = true, .shift = args.ctx.shift, .dim = args.ctx.dim });
+    if (args.ctx.on) e.lights2d.gatherWorld(.{ .gfx = args.g.session.ctx.gfx, .w = args.w, .alpha = args.alpha, .context = true, .shift = args.ctx.shift, .dim = args.ctx.dim });
     return ppos;
 }
 
@@ -324,7 +325,7 @@ pub fn drawContext(g: *Game, world: *ecs.World, facts: *const scene_load.Facts, 
     sc.context_sprites = 0;
     _ = drawWorld(.{ .g = g, .w = world, .facts = facts, .cv = cv, .alpha = 1, .mine_k = mineK(g), .lift = Color.white, .ctx = .{ .on = true, .shift = style.shift, .dim = style.alpha } });
     sc.context_drawn = .{ .terrain = sc.terrain.list.items.len, .sprites = sc.context_sprites, .enemies = sc.enemy.list.items.len, .lights = 0 };
-    for (gfx.lights.items) |l| sc.context_drawn.lights += @intFromBool(l.context);
+    for (g.session.ctx.gfx.lights.items) |l| sc.context_drawn.lights += @intFromBool(l.context);
 }
 
 /// How deep in the mine the view is (0 outpost, 1 mine), from the game's camera.

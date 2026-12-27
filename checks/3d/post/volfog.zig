@@ -70,15 +70,16 @@ pub const Check = struct {
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
                 0 => setEnv(.{ .world = world, .volumetric = false, .analytic = true, .density = thick }),
-                8 => gfx.requestScreenshot(ref_png),
+                8 => gx.requestScreenshot(ref_png),
                 9 => setEnv(.{ .world = world, .analytic = true, .density = thick }),
-                17 => gfx.requestScreenshot(ref_env_png),
+                17 => gx.requestScreenshot(ref_env_png),
                 24 => return 0,
                 else => {},
             }
@@ -88,28 +89,28 @@ pub const Check = struct {
         // history stays 0.9 of the way into the next, so a change needs about 100 frames to be gone.
         switch (k) {
             0 => setEnv(.{ .world = world, .volumetric = false, .analytic = true, .density = thick }),
-            8 => gfx.requestScreenshot(off_png),
+            8 => gx.requestScreenshot(off_png),
             9 => {
                 setEnv(.{ .world = world, .analytic = true, .density = thick });
-                setPass(.{ .name = "volumetric_fog", .on = false });
+                setPass(.{ .gfx = gx, .name = "volumetric_fog", .on = false });
             },
-            17 => gfx.requestScreenshot(stage_off_png),
+            17 => gx.requestScreenshot(stage_off_png),
             18 => {
-                setPass(.{ .name = "volumetric_fog", .on = true });
+                setPass(.{ .gfx = gx, .name = "volumetric_fog", .on = true });
                 setEnv(.{ .world = world, .analytic = false, .density = thick });
             },
-            t_shafts => gfx.requestScreenshot(on_png),
+            t_shafts => gx.requestScreenshot(on_png),
             t_shafts + 1 => place(world, "wall", Vec3.v(-20, -200, -4)),
-            t_shafts + 100 => gfx.requestScreenshot(nowall_png),
+            t_shafts + 100 => gx.requestScreenshot(nowall_png),
             t_shafts + 101 => place(world, "wall", Vec3.v(-20, -5, -4)),
             t_shafts + 110 => self.turnSun(.{ .world = world, .turned = true }),
             // Noise of a still camera, with the history and without it.
-            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.on, k - t_noise)),
+            t_noise...t_noise + frames_n - 1 => gx.requestScreenshot(Check.framePng(.on, k - t_noise)),
             t_noise + frames_n => setTemporal(.{ .world = world, .on = false }),
-            t_noise + 40...t_noise + 40 + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.off, k - t_noise - 40)),
+            t_noise + 40...t_noise + 40 + frames_n - 1 => gx.requestScreenshot(Check.framePng(.off, k - t_noise - 40)),
             t_noise + 40 + frames_n => setTemporal(.{ .world = world, .on = true }),
             t_pan...t_pan + frames_n - 1 => {
-                gfx.requestScreenshot(Check.framePng(.pan, k - t_pan));
+                gx.requestScreenshot(Check.framePng(.pan, k - t_pan));
                 moveFocus(world, pan_step * @as(f32, @floatFromInt(k - t_pan + 1)));
             },
             t_pan + frames_n => {
@@ -123,31 +124,31 @@ pub const Check = struct {
                 enable(.{ .world = world, .name = "fog volume", .on = true });
                 enable(.{ .world = world, .name = "lamp", .on = true });
             },
-            t_lamp + 60 => gfx.requestScreenshot(lamp_on_png),
+            t_lamp + 60 => gx.requestScreenshot(lamp_on_png),
             t_lamp + 61 => enable(.{ .world = world, .name = "lamp", .on = false }),
-            t_lamp + 160 => gfx.requestScreenshot(lamp_off_png),
+            t_lamp + 160 => gx.requestScreenshot(lamp_off_png),
             // The history: the fog is thick, then thin; the next frame still shows it unless cut.
             t_lamp + 161 => {
                 enable(.{ .world = world, .name = "fog volume", .on = false });
                 sun(.{ .world = world, .on = true });
                 setEnv(.{ .world = world, .analytic = false, .density = thick });
             },
-            t_hist => gfx.requestScreenshot(before_png),
+            t_hist => gx.requestScreenshot(before_png),
             t_hist + 1 => setEnv(.{ .world = world, .analytic = false, .density = thin }),
-            t_hist + 2 => gfx.requestScreenshot(nocut_png),
+            t_hist + 2 => gx.requestScreenshot(nocut_png),
             t_hist + 3 => setEnv(.{ .world = world, .analytic = false, .density = thick }),
             t_hist + 100 => {
                 setEnv(.{ .world = world, .analytic = false, .density = thin });
                 common.setFirstPerson(.{ .world = world, .on = true });
             },
-            t_hist + 101 => gfx.requestScreenshot(cut_png),
+            t_hist + 101 => gx.requestScreenshot(cut_png),
             t_hist + 102 => {
                 common.setFirstPerson(.{ .world = world, .on = false });
                 setEnv(.{ .world = world, .analytic = false, .density = thick });
             },
             t_hist + 200 => setEnv(.{ .world = world, .analytic = false, .density = thin }),
             t_hist + 201 => render3d.render.resetHistory(),
-            t_hist + 202 => gfx.requestScreenshot(reset_png),
+            t_hist + 202 => gx.requestScreenshot(reset_png),
             t_hist + 210 => return self.evaluate(),
             else => {},
         }
@@ -303,8 +304,9 @@ fn envOf(world: *ecs.World) ?*render3d.Environment {
 
 /// `volumetric` and `analytic` switch the two kinds of fog, `density` is the volumetric one's.
 fn setEnv(o: struct { world: *ecs.World, volumetric: bool = true, analytic: bool, density: f32 }) void {
+    const gx = gfx.Gfx.of(o.world).?;
     const env = envOf(o.world) orelse return;
-    if (gfx.stageEnabled(.volumetric_fog) != o.volumetric) gfx.setStage(.{ .s = .volumetric_fog, .on = o.volumetric }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
+    if (gx.stageEnabled(.volumetric_fog) != o.volumetric) gx.setStage(.{ .s = .volumetric_fog, .on = o.volumetric }) catch |err| if (err != error.Unavailable) @panic(@errorName(err));
     env.fog = o.analytic;
     env.volumetric_fog_density = o.density;
 }
@@ -319,8 +321,9 @@ fn setTemporal(o: struct { world: *ecs.World, on: bool }) void {
     env.volumetric_fog_reprojection = o.on;
 }
 
-fn setPass(o: struct { name: []const u8, on: bool }) void {
-    _ = gfx.setPassEnabled(.{ .name = o.name, .on = o.on });
+fn setPass(o: struct { gfx: *gfx.Gfx, name: []const u8, on: bool }) void {
+    const gx = o.gfx;
+    _ = gx.setPassEnabled(.{ .name = o.name, .on = o.on });
 }
 
 fn place(world: *ecs.World, name: []const u8, at: Vec3) void {

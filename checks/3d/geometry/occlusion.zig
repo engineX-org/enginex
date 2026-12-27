@@ -80,6 +80,7 @@ pub const Check = struct {
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 30 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -103,7 +104,7 @@ pub const Check = struct {
             place(world, poseAt(shot));
             if (j >= settle) {
                 var buf: [64]u8 = undefined;
-                gfx.requestScreenshot(shotName(&buf, run, shot));
+                gx.requestScreenshot(shotName(&buf, run, shot));
                 self.pending = .{ .run = run, .shot = shot };
             }
         }

@@ -1,7 +1,7 @@
 //! Rendered check of the antialiasing and upscaling settings (`checks3d --check=quality`, needs a window and a GPU), on
 //! the default graph of `hero3d.zon`. One process switches through none, FXAA, SMAA, MSAA 4x, TAA, FSR2
-//! Balanced, a render scale of 0.6 and back to off with `gfx.setAntialiasing` and `gfx.setUpscaler`, after
-//! `gfx.addToGraph` put in what the graph lacked, and takes a shot of each. `scenes/taa.scene` is the scene.
+//! Balanced, a render scale of 0.6 and back to off with `Gfx.setAntialiasing` and `Gfx.setUpscaler`, after
+//! `Gfx.addToGraph` put in what the graph lacked, and takes a shot of each. `scenes/taa.scene` is the scene.
 //!
 //! Each shot has the window's size and is not black. Each mode but none draws something other than none.
 //! The first shot is the graph as it was loaded with the antialiasing set to none; the last is the graph
@@ -31,33 +31,34 @@ pub const Check = struct {
     failed: bool = false,
     fsr2_ran: bool = false,
 
-    pub fn step(self: *Check, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         // The orbit camera eases towards its place for a few seconds.
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => self.setAa(.none),
-            8 => gfx.requestScreenshot(path(.native0)),
-            12 => self.addAll(),
-            14 => self.setAa(.none),
-            22 => gfx.requestScreenshot(path(.none)),
-            26 => self.setAa(.fxaa),
-            34 => gfx.requestScreenshot(path(.fxaa)),
-            38 => self.setAa(.{ .smaa = .high }),
-            46 => gfx.requestScreenshot(path(.smaa)),
-            50 => self.setAa(.{ .msaa = 4 }),
-            58 => gfx.requestScreenshot(path(.msaa)),
-            62 => self.setAa(.taa),
-            86 => gfx.requestScreenshot(path(.taa)),
-            90 => self.setFsr2(),
-            120 => if (self.fsr2_ran) gfx.requestScreenshot(path(.fsr2)),
-            124 => self.setUp(.{ .render_scale = 0.6 }),
-            136 => gfx.requestScreenshot(path(.scale)),
+            0 => self.setAa(gx, .none),
+            8 => gx.requestScreenshot(path(.native0)),
+            12 => self.addAll(gx),
+            14 => self.setAa(gx, .none),
+            22 => gx.requestScreenshot(path(.none)),
+            26 => self.setAa(gx, .fxaa),
+            34 => gx.requestScreenshot(path(.fxaa)),
+            38 => self.setAa(gx, .{ .smaa = .high }),
+            46 => gx.requestScreenshot(path(.smaa)),
+            50 => self.setAa(gx, .{ .msaa = 4 }),
+            58 => gx.requestScreenshot(path(.msaa)),
+            62 => self.setAa(gx, .taa),
+            86 => gx.requestScreenshot(path(.taa)),
+            90 => self.setFsr2(gx),
+            120 => if (self.fsr2_ran) gx.requestScreenshot(path(.fsr2)),
+            124 => self.setUp(gx, .{ .render_scale = 0.6 }),
+            136 => gx.requestScreenshot(path(.scale)),
             140 => {
-                self.setUp(.off);
-                self.setAa(.none);
+                self.setUp(gx, .off);
+                self.setAa(gx, .none);
             },
-            152 => gfx.requestScreenshot(path(.off)),
+            152 => gx.requestScreenshot(path(.off)),
             156 => return self.evaluate(),
             else => {},
         }
@@ -69,36 +70,36 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn setAa(self: *Check, mode: gfx.Antialiasing) void {
-        gfx.setAntialiasing(mode) catch |err| {
-            self.fail("setAntialiasing({any}): {s}: {s}", .{ mode, @errorName(err), gfx.antialiasingAvailability(mode) orelse "" });
+    fn setAa(self: *Check, gx: *gfx.Gfx, mode: gfx.Antialiasing) void {
+        gx.setAntialiasing(mode) catch |err| {
+            self.fail("setAntialiasing({any}): {s}: {s}", .{ mode, @errorName(err), gx.antialiasingAvailability(mode) orelse "" });
             return;
         };
-        if (!std.meta.eql(gfx.antialiasing(), mode)) self.fail("setAntialiasing({any}) reads back as {any}", .{ mode, gfx.antialiasing() });
+        if (!std.meta.eql(gx.antialiasing(), mode)) self.fail("setAntialiasing({any}) reads back as {any}", .{ mode, gx.antialiasing() });
     }
 
-    fn setUp(self: *Check, mode: gfx.Upscaler) void {
-        gfx.setUpscaler(mode) catch |err| {
-            self.fail("setUpscaler({any}): {s}: {s}", .{ mode, @errorName(err), gfx.upscalerAvailability(mode) orelse "" });
+    fn setUp(self: *Check, gx: *gfx.Gfx, mode: gfx.Upscaler) void {
+        gx.setUpscaler(mode) catch |err| {
+            self.fail("setUpscaler({any}): {s}: {s}", .{ mode, @errorName(err), gx.upscalerAvailability(mode) orelse "" });
             return;
         };
-        if (!std.meta.eql(gfx.upscaler(), mode)) self.fail("setUpscaler({any}) reads back as {any}", .{ mode, gfx.upscaler() });
+        if (!std.meta.eql(gx.upscaler(), mode)) self.fail("setUpscaler({any}) reads back as {any}", .{ mode, gx.upscaler() });
     }
 
-    fn addAll(self: *Check) void {
+    fn addAll(self: *Check, gx: *gfx.Gfx) void {
         const features = [_]gfx.QualityFeature{ .fxaa, .smaa, .taa, .render_scale, .fsr2 };
-        for (features) |f| gfx.addToGraph(f) catch |err| {
+        for (features) |f| gx.addToGraph(f) catch |err| {
             self.fail("addToGraph({s}): {s}", .{ @tagName(f), @errorName(err) });
         };
     }
 
-    fn setFsr2(self: *Check) void {
+    fn setFsr2(self: *Check, gx: *gfx.Gfx) void {
         const mode: gfx.Upscaler = .{ .fsr2 = .balanced };
-        if (gfx.upscalerAvailability(mode)) |why| {
+        if (gx.upscalerAvailability(mode)) |why| {
             self.fail("FSR2 is unavailable: {s}", .{why});
             return;
         }
-        self.setUp(mode);
+        self.setUp(gx, mode);
         self.fsr2_ran = true;
     }
 

@@ -166,17 +166,18 @@ pub fn viewAt(w: *ecs.World, output: u8, alpha: f32) View2D {
 }
 
 fn frameHook(w: *ecs.World, alpha: f32) void {
+    const gx = gfx.Gfx.of(w) orelse return;
     const b = systems.brainOf(w);
     var vps: [max_outputs]m.Rect = undefined;
     const n = b.output_count;
     for (b.outputs[0..n], 0..) |*o, i| {
-        o.view_size = .{ .x = gfx.view_w * o.viewport.size.x, .y = gfx.view_h * o.viewport.size.y };
+        o.view_size = .{ .x = gx.view_w * o.viewport.size.x, .y = gx.view_h * o.viewport.size.y };
         vps[i] = o.viewport;
     }
-    gfx.setOutputs(vps[0..n]);
+    gx.setOutputs(vps[0..n]);
     for (b.outputs[0..n], 0..) |*o, i| {
         const ov = o.interpolated(alpha);
-        gfx.setOutputView(@intCast(i), .{ .center = ov.eye(), .zoom = ov.zoom, .mask = ov.mask });
+        gx.setOutputView(@intCast(i), .{ .center = ov.eye(), .zoom = ov.zoom, .mask = ov.mask });
     }
 }
 

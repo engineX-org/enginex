@@ -26,12 +26,13 @@ pub const Check = struct {
     failed: bool = false,
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        const gx = gfx.Gfx.of(world).?;
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            10 => gfx.requestScreenshot(sun_png),
+            10 => gx.requestScreenshot(sun_png),
             12 => lookUp(world),
-            30 => gfx.requestScreenshot(zenith_png),
+            30 => gx.requestScreenshot(zenith_png),
             40 => return self.evaluate(),
             else => {},
         }

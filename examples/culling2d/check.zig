@@ -107,7 +107,7 @@ pub const Check = struct {
     stats_off: [order.len]gfx.CullStats = @splat(.{}),
 
     /// Called once per frame before the frame is recorded.
-    pub fn drive(c: *Check, scenes: *Scenes, frame: u32) Step {
+    pub fn drive(c: *Check, gx: *gfx.Gfx, scenes: *Scenes, frame: u32) Step {
         const variants = order.len * 2;
         if (frame >= variants * per_variant + 4) return .{ .frame = 0, .done = c.evaluate() };
         if (frame >= variants * per_variant) return .{ .frame = 0 };
@@ -116,11 +116,11 @@ pub const Check = struct {
         const s = order[k / 2];
         const cull = k % 2 == 1;
         if (f == 0) {
-            scenes.setup(s);
-            gfx.culling = cull;
+            scenes.setup(gx, s);
+            gx.culling = cull;
         }
-        if (f == shot_at) gfx.requestScreenshot(variantPath(.{ .s = s, .cull = cull }));
-        if (f == shot_at + 1) (if (cull) &c.stats_on[k / 2] else &c.stats_off[k / 2]).* = gfx.cull_stats;
+        if (f == shot_at) gx.requestScreenshot(variantPath(.{ .s = s, .cull = cull }));
+        if (f == shot_at + 1) (if (cull) &c.stats_on[k / 2] else &c.stats_off[k / 2]).* = gx.cull_stats;
         return .{ .frame = f };
     }
 

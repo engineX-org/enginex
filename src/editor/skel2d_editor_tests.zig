@@ -91,7 +91,7 @@ const hero_scene =
 const Game = struct {
     world: ecs.World,
     shapes: debug.Shapes = .{},
-    draw: ecs.RenderList = .{ .gpa = alloc },
+    link: ecs.RunLink = .{ .gpa = alloc },
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
@@ -100,8 +100,8 @@ const Game = struct {
     root: scene.data.Root,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.draw.debug = &g.shapes;
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &g.draw });
+        g.link.debug = &g.shapes;
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &g.link });
         anim.install(&g.world, .{ .registry = &g.reg, .source = g.disk.source() });
         skel2d.install(&g.world, .{ .source = g.disk.source(), .root = g.root });
         const z = try scene.dupeZ(alloc, text);
@@ -145,7 +145,7 @@ const Fx = struct {
         r.game.root = o.root;
         r.game.reg = registry();
         r.game.shapes = .{};
-        r.game.draw = .{ .gpa = alloc };
+        r.game.link = .{ .gpa = alloc };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(o.scene_text);
@@ -170,7 +170,7 @@ const Fx = struct {
         r.doc.deinit();
         r.game.loaded.deinit();
         r.game.world.deinit();
-        r.game.draw.deinit();
+        r.game.link.deinit();
         r.game.shapes.deinit();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
