@@ -39,6 +39,8 @@ pub const fsr2 = struct {
     }
 };
 pub const smaa = struct {
-    pub fn pipelines() void {}
-    pub fn invalidate() void {}
+    pub const Pass = struct {
+        pub fn pipelines(_: *Pass) void {}
+        pub fn invalidate(_: *Pass) void {}
+    };
 };

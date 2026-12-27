@@ -108,7 +108,7 @@ pub const Check = struct {
 
     /// Asks for a shot of this frame when the first emitter has taken `steps` steps, and keeps what the picture must show.
     fn takeShot(self: *Check, o: struct { gfx: *gfx.Gfx, s: *Shot, ent: e.ecs.Entity, steps: u32, path: []const u8, pos: Vec2 }) void {
-        const info = p2d.info(o.ent) orelse return;
+        const info = p2d.Emitters.of(&self.scenes.world).info(o.ent) orelse return;
         if (info.steps != o.steps or o.s.taken) return;
         o.gfx.requestScreenshot(o.path);
         o.s.taken = true;
@@ -124,7 +124,7 @@ pub const Check = struct {
     /// Call once per rendered frame before it is recorded. Returns the exit code when the check is over.
     pub fn drive(self: *Check, gx: *gfx.Gfx, frame: u32) ?u8 {
         _ = frame;
-        self.last_drawn = p2d.drawn;
+        self.last_drawn = p2d.Emitters.of(&self.scenes.world).drawn;
         self.last_culled = gx.cull_stats.culled;
         if (!self.started) {
             self.started = true;
@@ -235,7 +235,7 @@ pub const Check = struct {
     fn sample(self: *Check, gx: *gfx.Gfx, s: *Series) void {
         const call = s.calls;
         s.calls += 1;
-        const info = p2d.info(self.scenes.emitters()[0]);
+        const info = p2d.Emitters.of(&self.scenes.world).info(self.scenes.emitters()[0]);
         if (call < series_frames) {
             gx.requestScreenshot(series_names[call % 3]);
             self.ser_bounds[call % 3] = if (info) |i| i.bounds else .{};

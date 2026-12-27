@@ -558,7 +558,6 @@ pub fn beginPrepare() void {
 pub fn invalidatePipelines() void {
     for (pipes.items) |p| sg.destroyPipeline(p.pipe);
     pipes.clearRetainingCapacity();
-    ptrail.invalidatePipelines();
 }
 
 pub fn shutdown() void {
@@ -646,7 +645,7 @@ pub const ParticleStrips = struct {
         bind.views[shd.VIEW_st_b] = tx[1];
         bind.views[shd.VIEW_st_c] = tx[2];
         bind.views[shd.VIEW_hist] = p.hist.tex;
-        bind.samplers[shd.SMP_st_smp] = simm.sampler();
+        bind.samplers[shd.SMP_st_smp] = s.pipes.fetch;
         const fs = (p.look).applyFragment(.{ .view = o.view, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity, .bind = &bind });
         sg.applyBindings(bind);
         sg.applyUniforms(shd.UB_tl_vs, sg.asRange(&vs));

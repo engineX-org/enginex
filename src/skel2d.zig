@@ -884,14 +884,11 @@ fn restWorld(r: *const CompiledRig, i: usize) Affine {
     return invertAffine(inv) orelse .{};
 }
 
-var tick_dt: f32 = 1.0 / 60.0;
-
 fn stepSystem(w: *ecs.World) void {
     const as = w.resource(Assets) orelse return;
     if (w.resource(anim.Anim) == null) @panic("skel2d: the world has no anim.install; skeleton animation graphs need it");
-    tick_dt = w.dt;
     resolve(w, as);
-    w.query(.{ *Skeleton2D, ?*graph.AnimGraph }).parEachMin(updateOne, 4);
+    w.query(.{ *Skeleton2D, ?*graph.AnimGraph }).parEachCtxMin(w.dt, updateOne, 4);
     if (w.resource(anim.AnimEvents)) |events| graph.collectEvents(w, events, pushGraphEvent);
 }
 
@@ -949,13 +946,12 @@ fn resolveGraph(an: *anim.Anim, as: *Assets, s: *const Skeleton2D, g: *graph.Ani
     g.rt.binding = as.bindingFor(g.rt.compiled.?, l, an.pose_sources.items);
 }
 
-fn updateOne(s: *Skeleton2D, g: ?*graph.AnimGraph) void {
+fn updateOne(dt: f32, s: *Skeleton2D, g: ?*graph.AnimGraph) void {
     const l = s.rt.loaded orelse return;
     const sk = &l.rig.skeleton;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
     var pose: pose_mod.Pose = undefined;
-    const dt = tick_dt;
     if (g != null and g.?.rt.binding != null and g.?.rt.compiled != null) {
         const gr = g.?;
         (gr).step(gr.rt.compiled.?, gr.rt.binding.?, dt);
@@ -1100,11 +1096,25 @@ pub fn vertexHash(w: *ecs.World) u64 {
     return h.final();
 }
 
-var skin_verts: std.ArrayList(Vertex) = .empty;
-var skin_turn: std.ArrayList([4]f32) = .empty;
+const Scratch = struct {
+    verts: std.ArrayList(Vertex) = .empty,
+    turn: std.ArrayList([4]f32) = .empty,
+
+    fn of(w: *ecs.World) *Scratch {
+        if (w.resource(Scratch)) |s| return s;
+        w.insertResource(Scratch{});
+        return w.resource(Scratch).?;
+    }
+
+    pub fn deinit(self: *Scratch) void {
+        self.verts.deinit(gpa);
+        self.turn.deinit(gpa);
+    }
+};
 
 fn drawHook(w: *ecs.World, alpha: f32) void {
     const gx = gfx.Gfx.of(w) orelse return;
+    const scratch = Scratch.of(w);
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     const as = w.resource(Assets);
@@ -1120,15 +1130,15 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
             var buf: [max_bones]Affine = undefined;
             const pal = paletteAt(w, s, if (i < graphs.len) &graphs[i] else null, alpha, &buf);
             const nv = l.rig.vertices.len;
-            skin_verts.resize(gpa, nv) catch return;
-            skin_turn.resize(gpa, nv) catch return;
-            skin(l.rig, pal, skin_verts.items, skin_turn.items);
-            drawOne(.{ .cv = gx.layer(s.layer), .normals = gx.tryLayer(s.normal_layer, 0), .speculars = gx.tryLayer(s.specular_layer, 0), .s = s, .r = l.rig, .t = t });
+            scratch.verts.resize(gpa, nv) catch return;
+            scratch.turn.resize(gpa, nv) catch return;
+            skin(l.rig, pal, scratch.verts.items, scratch.turn.items);
+            drawOne(.{ .verts = scratch.verts.items, .turns = scratch.turn.items, .cv = gx.layer(s.layer), .normals = gx.tryLayer(s.normal_layer, 0), .speculars = gx.tryLayer(s.specular_layer, 0), .s = s, .r = l.rig, .t = t });
         }
     }
 }
 
-fn drawOne(o: struct { cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig, t: transform.Transform2D }) void {
+fn drawOne(o: struct { verts: []const Vertex, turns: []const [4]f32, cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig, t: transform.Transform2D }) void {
     const was_xf = o.cv.xf;
     const was_z = o.cv.z;
     const was_mod = o.cv.modulate;
@@ -1142,7 +1152,7 @@ fn drawOne(o: struct { cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.
     const lit_maps = o.normals != null and tex != null and (o.s.lit or has_maps);
     o.cv.lit = o.s.lit or (lit_maps and has_maps);
     o.cv.light_layers = o.s.light_layers;
-    o.cv.mesh(tex, o.s.wrap, skin_verts.items, o.r.indices);
+    o.cv.mesh(tex, o.s.wrap, o.verts, o.r.indices);
     if (lit_maps) {
         const maps: lights2d.CanvasTexture = .{
             .diffuse = tex.?,
@@ -1151,7 +1161,7 @@ fn drawOne(o: struct { cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.
             .specular_color = o.s.specular_color,
             .specular_shininess = o.s.specular_shininess,
         };
-        lights2d.drawMaps(.{ .world = o.cv, .normals = o.normals, .speculars = o.speculars, .tex = maps, .wrap = o.s.wrap, .verts = skin_verts.items, .turns = skin_turn.items, .indices = o.r.indices });
+        lights2d.drawMaps(.{ .world = o.cv, .normals = o.normals, .speculars = o.speculars, .tex = maps, .wrap = o.s.wrap, .verts = o.verts, .turns = o.turns, .indices = o.r.indices });
     }
     o.cv.xf = was_xf;
     o.cv.z = was_z;

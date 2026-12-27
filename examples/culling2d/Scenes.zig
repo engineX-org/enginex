@@ -113,7 +113,8 @@ const shot_frame: u32 = 8;
 fn spawnParticles(sc: *Scenes, gx: *gfx.Gfx, scene: Scene) void {
     const s = family(scene);
     if (s == sc.emitters_for and sc.emitters.items.len > 0) {
-        for (sc.emitters.items) |ent| p2d.restart(ent);
+        const emitters = p2d.Emitters.of(&sc.world);
+        for (sc.emitters.items) |ent| emitters.restart(ent);
         return;
     }
     sc.emitters_for = s;

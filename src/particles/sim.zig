@@ -18,41 +18,27 @@ pub const max_amount: u32 = 1 << 22;
 /// Texels across the state images.
 pub const state_width: u32 = 1024;
 
-var pipe_step: sg.Pipeline = .{};
-var pipe_clear: sg.Pipeline = .{};
-var smp_fetch: sg.Sampler = .{};
+pub const Pipes = struct {
+    step: sg.Pipeline = .{},
+    clear: sg.Pipeline = .{},
+    trail_record: sg.Pipeline = .{},
+    trail_clear: sg.Pipeline = .{},
+    fetch: sg.Sampler = .{},
 
-pub fn prepare() void {
-    if (smp_fetch.id == 0) smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-}
-
-fn pipelines(gx: *gfx.Gfx) void {
-    prepare();
-    if (pipe_step.id != 0) return;
-    pipe_step = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_step", shd.particlesStepShaderDesc) });
-    pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_clear", shd.particlesClearShaderDesc) });
-}
-
-/// Pipelines go when shaders reload.
-pub fn invalidatePipelines() void {
-    if (pipe_step.id != 0) {
-        sg.destroyPipeline(pipe_step);
-        sg.destroyPipeline(pipe_clear);
+    fn ensure(self: *Pipes, gx: *gfx.Gfx) void {
+        if (self.fetch.id == 0) self.fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        if (self.step.id != 0) return;
+        self.step = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_step", shd.particlesStepShaderDesc) });
+        self.clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("particles_clear", shd.particlesClearShaderDesc) });
     }
-    pipe_step = .{};
-    pipe_clear = .{};
-}
 
-pub fn shutdown() void {
-    invalidatePipelines();
-    if (smp_fetch.id != 0) sg.destroySampler(smp_fetch);
-    smp_fetch = .{};
-}
-
-pub fn sampler() sg.Sampler {
-    prepare();
-    return smp_fetch;
-}
+    pub fn invalidate(self: *Pipes) void {
+        inline for (.{ &self.step, &self.clear, &self.trail_record, &self.trail_clear }) |p| {
+            if (p.id != 0) sg.destroyPipeline(p.*);
+            p.* = .{};
+        }
+    }
+};
 
 const Gpu = struct {
     img: [2][3]sg.Image,
@@ -66,11 +52,12 @@ pub const Sim = struct {
     amount: u32,
     height: u32,
     gpu: Gpu,
+    pipes: *const Pipes,
 
     pub fn init(gx: *gfx.Gfx, amount_: u32) Sim {
         const amount = @min(@max(amount_, 1), max_amount);
         const h = proc.stateHeight(amount, state_width);
-        pipelines(gx);
+        gx.particle_pipes.ensure(gx);
         var g: Gpu = .{ .img = undefined, .tex = undefined, .store = undefined };
         for (0..2) |set| for (0..3) |k| {
             const img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = @intCast(state_width), .height = @intCast(h), .pixel_format = .RGBA32F });
@@ -78,7 +65,7 @@ pub const Sim = struct {
             g.tex[set][k] = sg.makeView(.{ .texture = .{ .image = img } });
             g.store[set][k] = sg.makeView(.{ .storage_image = .{ .image = img } });
         };
-        var s: Sim = .{ .amount = amount, .height = h, .gpu = g };
+        var s: Sim = .{ .amount = amount, .height = h, .gpu = g, .pipes = &gx.particle_pipes };
         // Vulkan: every image is written before it is sampled.
         s.clearSet(0);
         s.clearSet(1);
@@ -97,7 +84,7 @@ pub const Sim = struct {
     fn clearSet(s: *Sim, set: u1) void {
         const g = &s.gpu;
         sg.beginPass(.{ .compute = true });
-        sg.applyPipeline(pipe_clear);
+        sg.applyPipeline(s.pipes.clear);
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_clear_a] = g.store[set][0];
         bind.views[shd.VIEW_clear_b] = g.store[set][1];
@@ -122,7 +109,7 @@ pub const Sim = struct {
         const src = g.cur;
         const dst = src ^ 1;
         sg.beginPass(.{ .compute = true });
-        sg.applyPipeline(pipe_step);
+        sg.applyPipeline(s.pipes.step);
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_in_a] = g.tex[src][0];
         bind.views[shd.VIEW_in_b] = g.tex[src][1];
@@ -130,7 +117,7 @@ pub const Sim = struct {
         bind.views[shd.VIEW_out_a] = g.store[dst][0];
         bind.views[shd.VIEW_out_b] = g.store[dst][1];
         bind.views[shd.VIEW_out_c] = g.store[dst][2];
-        bind.samplers[shd.SMP_fetch_smp] = smp_fetch;
+        bind.samplers[shd.SMP_fetch_smp] = s.pipes.fetch;
         sg.applyBindings(bind);
         sg.applyUniforms(shd.UB_ps_params, sg.asRange(p.mainBytes()));
         sg.applyUniforms(shd.UB_ps_colliders, sg.asRange(p.colliderBytes()));

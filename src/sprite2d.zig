@@ -226,7 +226,21 @@ pub fn DrawList(P: type) type {
 }
 
 const Item = struct { key: u64, t: transform.Transform2D, sp: *const Sprite2D, plx: ?Parallax2D };
-var ordered: std.ArrayList(Item) = .empty;
+
+const Ordered = struct {
+    gpa: std.mem.Allocator,
+    list: std.ArrayList(Item) = .empty,
+
+    fn of(w: *ecs.World) *Ordered {
+        if (w.resource(Ordered)) |s| return s;
+        w.insertResource(Ordered{ .gpa = w.alloc });
+        return w.resource(Ordered).?;
+    }
+
+    pub fn deinit(self: *Ordered) void {
+        self.list.deinit(self.gpa);
+    }
+};
 
 fn lessItem(_: void, a: Item, b: Item) bool {
     return a.key < b.key;
@@ -236,6 +250,7 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
     const gx = gfx.Gfx.of(w) orelse return;
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
+    const ordered = &Ordered.of(w).list;
     ordered.clearRetainingCapacity();
     var it = w.query(.{ G, ?P, Sprite2D, ?Parallax2D, ?scene_components.SceneId }).chunks();
     while (it.next()) |ch| {
@@ -245,7 +260,7 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
         for (ch.entities(), ch.slice(G), ch.slice(Sprite2D), 0..) |ent, g, *sp, i| {
             const t = if (prevs.len > 0) G.interpolate(prevs[i], g, alpha) else g.local();
             const key = orderKey(w, ent, if (ids.len > 0) ids[i].id else null);
-            ordered.append(std.heap.c_allocator, .{ .key = key, .t = t, .sp = sp, .plx = if (parallax.len > 0) parallax[i] else null }) catch @panic("oom");
+            ordered.append(w.alloc, .{ .key = key, .t = t, .sp = sp, .plx = if (parallax.len > 0) parallax[i] else null }) catch @panic("oom");
         }
     }
     std.mem.sort(Item, ordered.items, {}, lessItem);

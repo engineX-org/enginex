@@ -30,6 +30,7 @@ const debug = @import("debug.zig");
 const debug_pass = @import("debug_pass.zig");
 const ecs = @import("ecs/ecs.zig");
 const lights2d = @import("lights2d.zig");
+const particle_sim = @import("particles/sim.zig");
 const particles2d = @import("particles2d.zig");
 const profile = @import("profile.zig");
 const rg = @import("rendergraph/rendergraph.zig");
@@ -238,14 +239,6 @@ pub const MeshVertex = struct {
     color: Color = .white,
 };
 
-/// A vertex of a normal map mesh (`Canvas.normalMesh`): `turn` is the 2 x 2 matrix, row by row, that
-/// turns the normal read from the map at `uv` before it is written.
-pub const NormalVertex = struct {
-    pos: Vec2,
-    uv: Vec2 = .{},
-    turn: [4]f32 = .{ 1, 0, 0, 1 },
-};
-
 /// The matrix, row by row, that carries a normal map's x and y along with a canvas transform: the inverse
 /// transpose of it, scaled to keep the length, so a sprite drawn big shows the slopes of its map and a turned or
 /// mirrored one is lit from the right side.
@@ -292,6 +285,8 @@ pub const Canvas = struct {
     white: sg.View = .{},
     /// Framebuffer pixels for each canvas unit, which `Gfx.beginFrame` puts here. Text softens its edges by it.
     pixel_scale: f32 = 1,
+    specular_drawn: bool = false,
+    specular_unmet: bool = false,
 
     pub fn deinit(cv: *Canvas) void {
         cv.verts.deinit(alloc);
@@ -316,6 +311,8 @@ pub const Canvas = struct {
         cv.modulate = .white;
         cv.context = false;
         cv.z_bias = 0;
+        cv.specular_drawn = false;
+        cv.specular_unmet = false;
     }
 
     fn begin(cv: *Canvas, tex: ?*const Texture, repeat: Wrap) void {
@@ -414,34 +411,39 @@ pub const Canvas = struct {
         cv.endItem(base, ix0);
     }
 
-    /// A triangle mesh of a normal map, for the normal pass of the soft lights (`lights2d`). Each
-    /// vertex carries the matrix that turns the normal of the map, in the space of the mesh's
-    /// vertices; the canvas transform is applied to the normals as well, as its inverse transpose, so
-    /// a turned or mirrored mesh is lit from the right side. The map's x is +x, its y is up the
-    /// screen, and the result is normalised per pixel. Batches with `mesh` calls of the same texture.
-    pub fn normalMesh(cv: *Canvas, tex: *const Texture, wrap: Wrap, verts: []const NormalVertex, indices: []const u32) void {
-        const n = indices.len / 3 * 3;
-        if (n == 0 or verts.len == 0) return;
-        for (indices[0..n]) |i| if (i >= verts.len) {
-            log.err("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, verts.len });
+    /// A triangle mesh of a normal map, for the normal pass of the soft lights (`lights2d`). `turns` is one 2 x 2
+    /// matrix per vertex, row by row, that turns the normal of the map in the space of the mesh's vertices (null
+    /// leaves it as the map has it); the canvas transform is applied to the normals as well, as its inverse
+    /// transpose, so a turned or mirrored mesh is lit from the right side. The map's x is +x, its y is up the
+    /// screen, and the result is normalised per pixel. The colours of `verts` are not read. Batches with `mesh`
+    /// calls of the same texture.
+    pub fn normalMesh(cv: *Canvas, o: struct { tex: *const Texture, wrap: Wrap, verts: []const MeshVertex, turns: ?[]const [4]f32 = null, indices: []const u32 }) void {
+        const n = o.indices.len / 3 * 3;
+        if (n == 0 or o.verts.len == 0) return;
+        for (o.indices[0..n]) |i| if (i >= o.verts.len) {
+            log.err("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, o.verts.len });
+            return;
+        };
+        if (o.turns) |t| if (t.len != o.verts.len) {
+            log.err("gfx: a normal mesh has {d} turns for its {d} vertices\n", .{ t.len, o.verts.len });
             return;
         };
         const k = normalTurn(cv.xf);
-        cv.beginMesh(tex, wrap);
+        cv.beginMesh(o.tex, o.wrap);
         const base: u32 = @intCast(cv.verts.items.len);
         const ix0 = cv.indices.items.len;
         const was = cv.modulate;
         cv.modulate = .white;
-        for (verts) |v| {
-            const t = v.turn;
+        for (o.verts, 0..) |v, vi| {
+            const t: [4]f32 = if (o.turns) |all| all[vi] else .{ 1, 0, 0, 1 };
             const mt = Color{ .r = k[0] * t[0] + k[1] * t[2], .g = k[0] * t[1] + k[1] * t[3], .b = k[2] * t[0] + k[3] * t[2], .a = k[2] * t[1] + k[3] * t[3] };
             cv.emit(.{ .p = v.pos, .uv = v.uv, .col = mt, .mode = 2, .edge = 0, .soft = 0 });
         }
         cv.modulate = was;
         cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
-        for (indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
+        for (o.indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
         const cmd = &cv.cmds.items[cv.cmds.items.len - 1];
-        cmd.vcount += @intCast(verts.len);
+        cmd.vcount += @intCast(o.verts.len);
         cmd.count += @intCast(n);
         cv.endItem(base, ix0);
     }
@@ -964,6 +966,10 @@ pub const Gfx = struct {
     /// The image and the views of the device an offscreen run on Vulkan draws into.
     vk_info: offscreen_vk.Info = std.mem.zeroes(offscreen_vk.Info),
     lights2d: lights2d.Pass = .{},
+    particles2d: particles2d.Pipes = .{},
+    particle_pipes: particle_sim.Pipes = .{},
+    debug_pass: debug_pass.Pass = .{},
+    smaa: smaa.Pass = .{},
 
     /// `effects` are the game's own shader effects, which its render graph can then name (`app.Options.effects`). The
     /// slices of each must be comptime constants. `headless` makes the renderer of a run with no graphics device.
@@ -986,6 +992,8 @@ pub const Gfx = struct {
         for (self.warned_layers.items) |name| alloc.free(name);
         self.warned_layers.deinit(alloc);
         self.lights.deinit(alloc);
+        self.lights2d.deinit();
+        self.particles2d.deinit();
         self.occluders.deinit(alloc);
         self.occluder_segments.deinit(alloc);
         self.occluders_context.deinit(alloc);
@@ -1075,10 +1083,11 @@ pub const Gfx = struct {
     fn invalidatePipelines(self: *Gfx) void {
         render3d_render.invalidatePipelines();
         fsr2.invalidate();
-        smaa.invalidate();
-        lights2d.invalidate();
-        particles2d.invalidate();
-        if (debug.compiled) debug_pass.invalidate();
+        self.smaa.invalidate();
+        self.lights2d.invalidate();
+        self.particles2d.invalidate();
+        self.particle_pipes.invalidate();
+        if (debug.compiled) self.debug_pass.invalidate();
         if (self.fsr2_resample_pipe.id != 0) {
             sg.destroyPipeline(self.fsr2_resample_pipe);
             self.fsr2_resample_pipe = .{};
@@ -1605,7 +1614,7 @@ pub const Gfx = struct {
                     rt.pipe = self.pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = d });
                 },
                 .present => |ps| {
-                    if (ps.smaa) _ = smaa.pipelines();
+                    if (ps.smaa) _ = self.smaa.pipelines();
                     rt.pipe = self.pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.swap() });
                     rt.pipe_off = self.pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.of(&.{.RGBA8}) });
                     rt.sprite_swap = SpritePipes.make(self, .sprite, Dest.swap());
@@ -2166,8 +2175,8 @@ pub const Gfx = struct {
         };
         set.edges.make(src.w, src.h, smaa.edges_format);
         set.weights.make(src.w, src.h, smaa.weights_format);
-        const pipes = smaa.pipelines();
-        const lookup = smaa.textures();
+        const pipes = self.smaa.pipelines();
+        const lookup = self.smaa.textures();
         const fill = Fill{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs };
         var pa = sg.PassAction{};
         pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
@@ -2467,7 +2476,7 @@ pub const Gfx = struct {
         if (comptime !profile.has3d) return;
         if (output != 0 or self.debug_frame.of(.{ .dim = .d3, .scene_view = self.debug_scene_view }).len == 0) return;
         const depth = self.debug_frame.depth[@intFromBool(self.debug_scene_view)];
-        const att: ?sg.View = if (depth) debug_pass.depthTarget(r.set, g.px[2], g.px[3]) else null;
+        const att: ?sg.View = if (depth) self.debug_pass.depthTarget(r.set, g.px[2], g.px[3]) else null;
         const vp = render3d_render.debugView(self, att, g.px[2], g.px[3]) orelse return;
         self.debug_vp = vp.m;
         if (depth) self.debug_depth = r.set;
@@ -2481,11 +2490,11 @@ pub const Gfx = struct {
         const line_px = @max(1, self.debug_frame.line_width * fh / o.g.vh);
         if (self.debug_vp) |vp| {
             const n: u32 = @intCast(self.debug_frame.of(.{ .dim = .d3, .scene_view = self.debug_scene_view }).len);
-            debug_pass.draw(self, self.debug_frame.first[0], n, .{ .mvp = vp, .width = fw, .height = fh, .line_px = line_px, .depth_set = self.debug_depth, .window = o.window });
+            self.debug_pass.draw(self, self.debug_frame.first[0], n, .{ .mvp = vp, .width = fw, .height = fh, .line_px = line_px, .depth_set = self.debug_depth, .window = o.window });
         }
         const n2: u32 = @intCast(self.debug_frame.of(.{ .dim = .d2, .scene_view = self.debug_scene_view }).len);
         const x = o.g.xf_world;
-        debug_pass.draw(self, self.debug_frame.first[1], n2, .{ .mvp = .{ x[0], 0, 0, 0, 0, x[1], 0, 0, 0, 0, 1, 0, x[2], x[3], 0, 1 }, .width = fw, .height = fh, .line_px = line_px, .window = o.window });
+        self.debug_pass.draw(self, self.debug_frame.first[1], n2, .{ .mvp = .{ x[0], 0, 0, 0, 0, x[1], 0, 0, 0, 0, 1, 0, x[2], x[3], 0, 1 }, .width = fw, .height = fh, .line_px = line_px, .window = o.window });
     }
 
     /// Asks the next frame to also draw the render target `name` of the graph (as the first view's
@@ -2635,14 +2644,16 @@ pub const Gfx = struct {
         if (self.frame_indices.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = self.frame_indices.items.ptr, .size = self.frame_indices.items.len * @sizeOf(u32) } }, .dst = .{ .buffer = self.ibuf }, .size = self.frame_indices.items.len * @sizeOf(u32) });
         if (self.frame_verts.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = self.frame_verts.items.ptr, .size = self.frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = self.vbuf }, .size = self.frame_verts.items.len * @sizeOf(Vertex) });
         zpack.end();
-        for (0..max_canvases) |i| {
+        for (&self.canvases, 0..) |*cv, i| {
+            if (cv.specular_drawn) self.lights2d.specular_wanted = true;
+            if (cv.specular_unmet) self.lights2d.warnNoSpecularTarget();
             if (!plan.canvas_used[i]) continue;
-            for (self.canvases[i].customs.items) |cu| if (cu.prepare) |f| f(cu.data, self);
+            for (cv.customs.items) |cu| if (cu.prepare) |f| f(cu.data, self);
         }
 
         if (comptime debug.compiled) {
             self.debug_frame = o.debug.collect();
-            debug_pass.upload(self.debug_frame.lines);
+            self.debug_pass.upload(self.debug_frame.lines);
         }
 
         const shot = self.shotPeek();

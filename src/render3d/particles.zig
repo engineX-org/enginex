@@ -257,11 +257,11 @@ const Emitter = struct {
         bind.views[shd.VIEW_st_b] = tx[1];
         bind.views[shd.VIEW_st_c] = tx[2];
         bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else o.view.gfx.white_tex.view;
-        bind.samplers[shd.SMP_st_smp] = simm.sampler();
+        bind.samplers[shd.SMP_st_smp] = s.pipes.fetch;
         bind.samplers[shd.SMP_tex_smp] = smp_tex;
         if (!o.velocity) {
             bind.views[shd.VIEW_scene_depth] = o.depth_view orelse o.view.gfx.white_tex.view;
-            bind.samplers[shd.SMP_depth_smp] = simm.sampler();
+            bind.samplers[shd.SMP_depth_smp] = s.pipes.fetch;
         }
         sg.applyBindings(bind);
         sg.applyUniforms(shd.UB_pd_vs, sg.asRange(&vs));
@@ -614,7 +614,6 @@ fn pipeline(gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
 /// Makes what the draw needs when the graph is activated on this device.
 pub fn prepare(gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     stage_present = true;
-    simm.prepare();
     if (smp_tex.id == 0) smp_tex = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     const cu = ss.color.?;
     const fmt = gfx.slotFormat(plan, cu.slot);
@@ -629,7 +628,6 @@ pub fn invalidatePipelines() void {
     trailm.invalidatePipelines();
     for (pipes.items) |p| sg.destroyPipeline(p.pipe);
     pipes.clearRetainingCapacity();
-    simm.invalidatePipelines();
 }
 
 pub fn shutdown() void {
@@ -642,7 +640,6 @@ pub fn shutdown() void {
     emitters.deinit(alloc);
     emitters = .empty;
     trailm.shutdown();
-    simm.shutdown();
 }
 
 /// What the draw needs of the view.
