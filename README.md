@@ -1827,8 +1827,7 @@ of the next frame `gfx` replays those steps
 the ticks and not on the frame rate; a frame
 between two ticks draws the particles moved back along their velocity. The same
 scene and seed give the same particles in every
-run, and under `--lockstep` the same bytes. `particles2d.global_seed` is mixed
-into every seed.
+run, and under `--lockstep` the same bytes.
 
 Courier's bursts, motes and menu embers are `GpuParticles2D` entities. A burst
 sets `despawn_when_done`, so it goes with its last particle.
@@ -3504,7 +3503,10 @@ frame do not draw it twice. A shape appended while the frame is recorded is
 drawn in that frame only.
 
 Each world has its own list, a resource that `debug.of` creates on first use.
-Call `debug.install(&world)` once when the first shape comes from a system. A
+The lists belong to the debug shapes of the run, `ctx.run.debug`, which a world
+finds through its draw list (`World.init` with `.draw = &ctx.run.draw`). A world
+with no draw list is drawn by nothing, so its handle does nothing. Call
+`debug.install(&world)` once when the first shape comes from a system. A
 system that runs beside others takes `ecs.Res(debug.List)` and draws through
 `debug.from(list.get())`. Every thread of the world's pool appends to its own
 buffer. The frame joins the buffers in thread order and, when a parallel job
@@ -3515,7 +3517,8 @@ The engine draws every list inside the present pass, after the last effect of
 the graph and under the screen-space layers of that pass. The colours are the
 ones given: tonemap, glow, depth of field and the temporal passes never see the
 lines, so TAA and FSR2 do not smear them. A line is a quad 1.5 points wide
-(`debug.line_width`) with a soft edge, on every backend. 3D lines use the
+(`ctx.run.debug.line_width`) with a soft edge, on every backend. 3D lines use
+the
 view's projection without the TAA jitter. A view with a depth tested line gets
 one more depth pass of its opaque meshes, at the size of the output, and the
 pixel shader compares against it. That pass works with a multisampled or a
@@ -3525,8 +3528,9 @@ of the output's 2D view.
 
 `-Ddebug-draw=<bool>` compiles it. The default is true for Debug builds and
 false otherwise, and `GameOptions.debug_draw` overrides it. Without it every
-call is an empty function and `debug.compiled` is false. `debug.enabled = false`
-turns it off at run time: nothing is appended and nothing is drawn. The editor
+call is an empty function and `debug.compiled` is false.
+`ctx.run.debug.enabled = false` turns it off at run time: nothing is appended
+and nothing is drawn. The editor
 has a Debug checkbox for it.
 
 In the editor the Scene view and the Game view draw the list of the game's
@@ -6357,7 +6361,7 @@ with a flat emission shape and draws the three textures itself.
 | `speed_scale` | 1 | The emitter's clock, 0 pauses |
 | `explosiveness`, `randomness`, `lifetime_randomness` | 0 | 1 makes every birth at once; scatter of the birth times; shorter lives |
 | `local_coords` | off | The particles move with the emitter; colliders do not apply |
-| `seed` | 0 | Mixed with the entity's index and `render3d.particles.global_seed` |
+| `seed` | 0 | Mixed with the entity's index |
 | `visible` | true | False hides the particles; they go on being simulated |
 | `blend` | alpha | `additive` for fire and sparks |
 | `billboard` | camera | `y_axis`, or `stretched` along the velocity (`stretch` per m/s) |
@@ -6650,6 +6654,7 @@ zig build -Doptimize=ReleaseFast bench                  # Courier, headless: zig
 zig build -Doptimize=ReleaseFast ecs-bench              # ECS and transform benchmark: zig-out/bench/ecs.json
 zig build -Doptimize=ReleaseFast audio-bench            # the audio mixer on Courier's sounds and music, no device
 zig build -Doptimize=ReleaseFast profiler-bench         # ns per profiler zone, counter write and frame
+zig build -Doptimize=ReleaseFast debug-bench            # ns per debug drawing handle, segment and frame merge
 zig build -Doptimize=ReleaseFast boids-bench            # 10k to 200k boids: zig-out/bench/boids_*.json
 zig build -Doptimize=ReleaseFast physics3d-bench        # 10k boxes and 100 characters
 zig build -Doptimize=ReleaseFast det-bench              # deterministic math against the builtins
@@ -6789,6 +6794,7 @@ Every `test-*` step and every `check-*` step is added in
 | `gamepad-probe` | Prints every gamepad button, stick and trigger change as the action map sees it. No window. |
 | `audio-bench` | Mixes 120 s of Courier's sounds and music with no audio device and prints the time. Use `-Doptimize=ReleaseFast`. |
 | `profiler-bench` | Prints the ns of a profiler zone, a counter write and a frame of bookkeeping with 60 zones. Use `-Doptimize=ReleaseFast`. |
+| `debug-bench` | Prints the ns of a debug drawing handle, of a segment and of a frame's merge and drop per segment. Use `-Doptimize=ReleaseFast`. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
 | `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. Links Vulkan, or GL with `-Dbackend=gl`. |

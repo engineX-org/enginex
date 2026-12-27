@@ -174,9 +174,9 @@ fn Impl(B: type) type {
             const w = doc.world();
             B.mod.resolve(w);
             if (!B.mod.ready(w)) return;
-            debug.scene_view_only = true;
-            defer debug.scene_view_only = false;
             const d = debug.of(w);
+            d.beginSceneView();
+            defer d.endSceneView();
             if (o.mesh) _ = B.mod.drawMesh(w, d, .{ .color = B.mod.draw.mesh_color });
             const e = doc.entity(sid orelse return) orelse return;
             _ = B.mod.drawAgentPath(.{ .w = w, .d = d, .e = e, .preview = doc.mode == .edit });

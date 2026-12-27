@@ -114,6 +114,21 @@ pub fn build(b: *std.Build) !void {
     audio_bench_run.has_side_effects = true;
     b.step("audio-bench", "Time the audio mixer on Courier's sounds and music with no audio device").dependOn(&audio_bench_run.step);
 
+    const debug_bench = eng.addGame(.{
+        .name = "debug-bench",
+        .root_source_file = b.path("tools/debug_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .profile = .@"2d",
+        .smaa = false,
+        .debug_draw = true,
+        .standard_steps = false,
+    });
+    const debug_bench_run = b.addRunArtifact(debug_bench.exe);
+    debug_bench_run.setCwd(b.path("."));
+    debug_bench_run.has_side_effects = true;
+    b.step("debug-bench", "Time a debug drawing handle, a segment and a frame's merge").dependOn(&debug_bench_run.step);
+
     const profiler_bench = eng.addGame(.{
         .name = "profiler-bench",
         .root_source_file = b.path("tools/profiler_bench.zig"),

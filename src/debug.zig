@@ -12,7 +12,8 @@
 //! given: no tonemap, no glow, no temporal history.
 //!
 //! `-Ddebug-draw=false` (the default outside Debug builds) compiles every call to nothing.
-//! `enabled = false` turns it off at run time.
+//! `ctx.run.debug.enabled = false` turns it off at run time. A world draws into the shapes of the run that draws it
+//! (`World.init` with `.draw = &ctx.run.draw`); a world with no draw list gets a handle whose calls are empty.
 const build_options = @import("build_options");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
@@ -32,15 +33,87 @@ const gpa = fileio.uncounted;
 /// False in a build without debug drawing: `of` returns a handle whose calls are empty.
 pub const compiled = build_options.debug_draw;
 
-/// The run-time switch. While false nothing is appended and nothing is drawn.
-pub var enabled: bool = true;
+/// The debug shapes of a run, `ctx.run.debug`: the switch, the line width and the lists of the worlds the run
+/// draws. A world finds it through its draw list (`ecs.RenderList.debug`), so a world with no draw list, or
+/// with a list that has no shapes, gets a handle whose calls are empty.
+pub const Shapes = struct {
+    /// The run-time switch. While false nothing is appended and nothing is drawn.
+    enabled: bool = true,
+    /// Width of a line in points of the 1280 x 720 base canvas.
+    line_width: f32 = 1.5,
+    lists: std.ArrayList(*List) = .empty,
+    tick_no: u32 = 0,
+    in_tick: bool = false,
+    warned: bool = false,
+    frame_lines: std.ArrayList(Line) = .empty,
 
-/// Width of a line in points of the 1280 x 720 base canvas.
-pub var line_width: f32 = 1.5;
+    /// The shapes of the run that draws `w`, or null when no run does.
+    pub fn of(w: *const ecs.World) ?*Shapes {
+        return (w.draw orelse return null).debug;
+    }
 
-/// Shapes appended while this is true are drawn by an editor's Scene view only. The editor sets it
-/// around `Host.overlay`.
-pub var scene_view_only: bool = false;
+    /// The lists of worlds that are still alive stop taking shapes.
+    pub fn deinit(s: *Shapes) void {
+        for (s.lists.items) |l| l.owner = null;
+        s.lists.deinit(gpa);
+        s.frame_lines.deinit(gpa);
+        s.* = .{};
+    }
+
+    /// The app loop calls `beginTick` and `endTick` around every tick: lifetimes count them.
+    pub fn beginTick(s: *Shapes) void {
+        s.tick_no +%= 1;
+        s.in_tick = true;
+        for (s.lists.items) |l| {
+            l.tick_no = s.tick_no;
+            l.in_tick = true;
+        }
+    }
+
+    pub fn endTick(s: *Shapes) void {
+        s.in_tick = false;
+        for (s.lists.items) |l| l.in_tick = false;
+    }
+
+    /// Merges every list and lays out what this frame draws. `gfx.endFrame` calls it; the slices are
+    /// valid until the next call.
+    pub fn collect(s: *Shapes) Frame {
+        var f: Frame = .{ .line_width = s.line_width };
+        if (!compiled) return f;
+        s.frame_lines.clearRetainingCapacity();
+        if (!s.enabled) return f;
+        for (s.lists.items) |l| {
+            l.merge();
+            l.prune(.{ .frame_over = false });
+        }
+        for (0..2) |d| {
+            f.first[d] = @intCast(s.frame_lines.items.len);
+            for ([2]u8{ 0, 1 }) |scene| {
+                for (s.lists.items) |l| for (l.kept[d].items) |ln| {
+                    if ((ln.scene_only != 0) != (scene != 0)) continue;
+                    s.frame_lines.append(gpa, ln) catch @panic("debug: out of memory");
+                    if (d == 0 and ln.depth != 0) {
+                        f.depth[1] = true;
+                        if (scene == 0) f.depth[0] = true;
+                    }
+                };
+                const n: u32 = @as(u32, @intCast(s.frame_lines.items.len)) - f.first[d];
+                if (scene == 0) f.game[d] = n else f.all[d] = n;
+            }
+        }
+        f.lines = s.frame_lines.items;
+        return f;
+    }
+
+    /// Ends a frame: drops the shapes that lived for it and the ones whose ticks are over.
+    pub fn frameDone(s: *Shapes) void {
+        if (!compiled) return;
+        for (s.lists.items) |l| {
+            l.merge();
+            l.prune(.{ .frame_over = true });
+        }
+    }
+};
 
 pub const Style = struct {
     color: m.Color = .{ .r = 0.2, .g = 1, .b = 0.3 },
@@ -89,10 +162,16 @@ const Buf = struct {
 pub const List = struct {
     bufs: []Buf = &.{},
     kept: [2]std.ArrayList(Line) = .{ .empty, .empty },
+    owner: ?*Shapes = null,
+    tick_no: u32 = 0,
+    in_tick: bool = false,
+    /// Shapes appended while this is true are drawn by an editor's Scene view only. Set through
+    /// `Draw.beginSceneView` and `endSceneView`.
+    scene_view_only: bool = false,
 
     pub fn deinit(l: *List) void {
-        for (lists.items, 0..) |p, i| if (p == l) {
-            _ = lists.swapRemove(i);
+        if (l.owner) |s| for (s.lists.items, 0..) |p, i| if (p == l) {
+            _ = s.lists.swapRemove(i);
             break;
         };
         for (l.bufs) |*b| for (&b.pending) |*p| p.deinit(gpa);
@@ -119,7 +198,7 @@ pub const List = struct {
         for (&l.kept) |*k| {
             var n: usize = 0;
             for (k.items) |ln| {
-                const alive = if (ln.frame_only != 0) !o.frame_over else tick_no -% ln.born < @max(ln.ticks, 1);
+                const alive = if (ln.frame_only != 0) !o.frame_over else l.tick_no -% ln.born < @max(ln.ticks, 1);
                 if (!alive) continue;
                 k.items[n] = ln;
                 n += 1;
@@ -131,34 +210,35 @@ pub const List = struct {
     /// The handle for a system that takes `ecs.Res(debug.List)`, which lets it run beside other systems.
     pub fn from(l: *const List) Draw {
         if (!compiled) return .{};
-        return .{ .list = if (enabled) @constCast(l) else null, .unordered = true };
+        const s = l.owner orelse return .{ .list = null };
+        return .{ .list = if (s.enabled) @constCast(l) else null, .unordered = true };
     }
 };
 
-var lists: std.ArrayList(*List) = .empty;
-var tick_no: u32 = 0;
-var in_tick = false;
-var warned = false;
-
-/// Gives `w` its list. `of` does this on first use outside systems, so a call is needed only when
-/// the first shape is drawn from a system.
+/// Gives `w` its list in the shapes of the run that draws it. `of` does this on first use outside systems, so
+/// a call is needed only when the first shape is drawn from a system. A world no run draws gets no list.
 pub fn install(w: *ecs.World) void {
     if (!compiled or w.resource(List) != null) return;
+    const s = Shapes.of(w) orelse return;
     const bufs = gpa.alloc(Buf, w.workerCount() + 1) catch @panic("debug: out of memory");
     for (bufs) |*b| b.* = .{};
-    w.insertResource(List{ .bufs = bufs });
-    lists.append(gpa, w.resource(List).?) catch @panic("debug: out of memory");
+    w.insertResource(List{ .bufs = bufs, .owner = s, .tick_no = s.tick_no, .in_tick = s.in_tick });
+    s.lists.append(gpa, w.resource(List).?) catch @panic("debug: out of memory");
 }
 
 /// The handle to draw into the list of `w`. Cheap: make one where you draw.
 pub fn of(w: *ecs.World) Draw {
     if (!compiled) return .{};
-    if (!enabled) return .{ .list = null };
-    const unordered = ecs.jobs.thread_index != 0 or !w.structuralChangeAllowed();
-    if (w.resource(List)) |l| return .{ .list = l, .unordered = unordered };
-    if (unordered) {
-        if (!warned) log.warn("debug: a system drew into a world without a debug list; call debug.install(&world) once before the systems run\n", .{});
-        warned = true;
+    if (w.resource(List)) |l| {
+        const s = l.owner orelse return .{ .list = null };
+        if (!s.enabled) return .{ .list = null };
+        return .{ .list = l, .unordered = ecs.jobs.thread_index != 0 or !w.structuralChangeAllowed() };
+    }
+    const s = Shapes.of(w) orelse return .{ .list = null };
+    if (!s.enabled) return .{ .list = null };
+    if (ecs.jobs.thread_index != 0 or !w.structuralChangeAllowed()) {
+        if (!s.warned) log.warn("debug: a system drew into a world without a debug list; call debug.install(&world) once before the systems run\n", .{});
+        s.warned = true;
         return .{ .list = null };
     }
     install(w);
@@ -181,16 +261,6 @@ pub fn clear(w: *ecs.World) void {
     for (&l.kept) |*k| k.clearRetainingCapacity();
 }
 
-/// The app loop calls these around every tick: lifetimes count them.
-pub fn beginTick() void {
-    tick_no +%= 1;
-    in_tick = true;
-}
-
-pub fn endTick() void {
-    in_tick = false;
-}
-
 /// What a frame draws, for the line pass and for tests. `lines` holds the 3D segments, then the 2D
 /// ones; in each, the segments every view draws come before the ones of the Scene view.
 pub const Frame = struct {
@@ -200,6 +270,8 @@ pub const Frame = struct {
     all: [2]u32 = .{ 0, 0 },
     /// A depth tested 3D segment is among the game's, and among all.
     depth: [2]bool = .{ false, false },
+    /// `Shapes.line_width` when the frame was collected.
+    line_width: f32 = 1.5,
 
     /// The segments of `dim` a view draws. `scene_view` adds the ones only an editor's Scene view shows.
     pub fn of(f: Frame, o: struct { dim: Dim, scene_view: bool }) []const Line {
@@ -207,47 +279,6 @@ pub const Frame = struct {
         return f.lines[f.first[d]..][0..if (o.scene_view) f.all[d] else f.game[d]];
     }
 };
-
-var frame_lines: std.ArrayList(Line) = .empty;
-
-/// Merges every list and lays out what this frame draws. `gfx.endFrame` calls it; the slices are
-/// valid until the next call.
-pub fn collect() Frame {
-    var f: Frame = .{};
-    if (!compiled) return f;
-    frame_lines.clearRetainingCapacity();
-    if (!enabled) return f;
-    for (lists.items) |l| {
-        l.merge();
-        l.prune(.{ .frame_over = false });
-    }
-    for (0..2) |d| {
-        f.first[d] = @intCast(frame_lines.items.len);
-        for ([2]u8{ 0, 1 }) |scene| {
-            for (lists.items) |l| for (l.kept[d].items) |ln| {
-                if ((ln.scene_only != 0) != (scene != 0)) continue;
-                frame_lines.append(gpa, ln) catch @panic("debug: out of memory");
-                if (d == 0 and ln.depth != 0) {
-                    f.depth[1] = true;
-                    if (scene == 0) f.depth[0] = true;
-                }
-            };
-            const n: u32 = @as(u32, @intCast(frame_lines.items.len)) - f.first[d];
-            if (scene == 0) f.game[d] = n else f.all[d] = n;
-        }
-    }
-    f.lines = frame_lines.items;
-    return f;
-}
-
-/// Ends a frame: drops the shapes that lived for it and the ones whose ticks are over.
-pub fn frameDone() void {
-    if (!compiled) return;
-    for (lists.items) |l| {
-        l.merge();
-        l.prune(.{ .frame_over = true });
-    }
-}
 
 fn rgba8(c: m.Color) [4]u8 {
     const v = [4]f32{ c.r, c.g, c.b, c.a };
@@ -270,6 +301,18 @@ pub const Draw = struct {
         return compiled and d.list != null;
     }
 
+    /// From here to `endSceneView`, every shape appended to this world's list, through any handle, is drawn by an
+    /// editor's Scene view only.
+    pub fn beginSceneView(d: Draw) void {
+        if (!compiled) return;
+        if (d.list) |l| l.scene_view_only = true;
+    }
+
+    pub fn endSceneView(d: Draw) void {
+        if (!compiled) return;
+        if (d.list) |l| l.scene_view_only = false;
+    }
+
     fn push(d: Draw, dim: Dim, a: Vec3, b: Vec3, s: Style) void {
         if (!compiled) return;
         const l = d.list orelse return;
@@ -282,9 +325,9 @@ pub const Draw = struct {
             .b = .{ b.x, b.y, b.z },
             .color = rgba8(s.color),
             .depth = if (dim == .d3 and s.depth_test) 255 else 0,
-            .scene_only = @intFromBool(scene_view_only),
-            .frame_only = @intFromBool(!in_tick and s.ticks == 0),
-            .born = tick_no,
+            .scene_only = @intFromBool(l.scene_view_only),
+            .frame_only = @intFromBool(!l.in_tick and s.ticks == 0),
+            .born = l.tick_no,
             .ticks = s.ticks,
         }) catch @panic("debug: out of memory");
     }
@@ -437,7 +480,11 @@ fn testSystem(q: ecs.Query(.{TestPos}), list: ecs.Res(List)) void {
 }
 
 fn testFill(alloc: std.mem.Allocator, threads: u32, out: *[2]std.ArrayList(Line)) !void {
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = null });
+    var shapes: Shapes = .{};
+    defer shapes.deinit();
+    var list: ecs.RenderList = .{ .gpa = alloc, .debug = &shapes };
+    defer list.deinit();
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = threads, .draw = &list });
     defer w.deinit();
     install(&w);
     for (0..6000) |i| {
@@ -469,40 +516,44 @@ test "debug: shapes appended from 0 and from 4 workers give the same list" {
 
 test "debug: a shape lives for a frame or for its ticks, and the Scene view's shapes stay out of the game's" {
     if (!compiled) return error.SkipZigTest;
-    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = null });
+    var shapes: Shapes = .{};
+    defer shapes.deinit();
+    var list: ecs.RenderList = .{ .gpa = std.testing.allocator, .debug = &shapes };
+    defer list.deinit();
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .draw = &list });
     defer w.deinit();
     const d = of(&w);
     d.line(Vec3.v(0, 0, 0), Vec3.v(1, 0, 0), .{});
     d.line(Vec3.v(0, 0, 0), Vec3.v(0, 1, 0), .{ .ticks = 2, .depth_test = false });
-    scene_view_only = true;
+    d.beginSceneView();
     d.line(Vec3.v(0, 0, 0), Vec3.v(0, 0, 1), .{});
     d.line2d(m.v2(0, 0), m.v2(4, 4), .{});
-    scene_view_only = false;
+    d.endSceneView();
 
-    var f = collect();
+    var f = shapes.collect();
     try std.testing.expectEqual(@as(usize, 2), f.of(.{ .dim = .d3, .scene_view = false }).len);
     try std.testing.expectEqual(@as(usize, 3), f.of(.{ .dim = .d3, .scene_view = true }).len);
     try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = false }).len);
     try std.testing.expectEqual(@as(usize, 1), f.of(.{ .dim = .d2, .scene_view = true }).len);
     try std.testing.expectEqual([2]bool{ true, true }, f.depth);
-    frameDone();
+    shapes.frameDone();
     try std.testing.expectEqual(@as(usize, 1), lines(&w, .d3).len);
 
-    beginTick();
+    shapes.beginTick();
     d.line(Vec3.v(0, 0, 0), Vec3.v(2, 0, 0), .{});
-    endTick();
-    frameDone();
+    shapes.endTick();
+    shapes.frameDone();
     try std.testing.expectEqual(@as(usize, 2), lines(&w, .d3).len);
-    frameDone();
+    shapes.frameDone();
     try std.testing.expectEqual(@as(usize, 2), lines(&w, .d3).len);
-    beginTick();
-    endTick();
-    f = collect();
+    shapes.beginTick();
+    shapes.endTick();
+    f = shapes.collect();
     try std.testing.expectEqual(@as(usize, 0), f.of(.{ .dim = .d3, .scene_view = true }).len);
     try std.testing.expectEqual([2]bool{ false, false }, f.depth);
 
-    enabled = false;
+    shapes.enabled = false;
     of(&w).line(Vec3.v(0, 0, 0), Vec3.v(3, 0, 0), .{});
-    enabled = true;
+    shapes.enabled = true;
     try std.testing.expectEqual(@as(usize, 0), lines(&w, .d3).len);
 }

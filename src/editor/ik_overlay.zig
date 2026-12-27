@@ -32,9 +32,9 @@ pub fn overlay(doc: *doc_mod.Doc) void {
     const e = doc.entity(sid) orelse return;
     const w = doc.world();
     const rig = w.get(ik.IkRig, e) orelse return;
-    debug.scene_view_only = true;
-    defer debug.scene_view_only = false;
     const d = debug.of(w);
+    d.beginSceneView();
+    defer d.endSceneView();
     for (0..@min(rig.constraints.len, ik.max_constraints)) |i| {
         if (ik.probe(w, e, i, doc.mode != .edit)) |p| draw(d, &p);
     }

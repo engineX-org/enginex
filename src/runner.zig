@@ -396,6 +396,7 @@ fn Runner(G: type) type {
                 .materials = &.{},
                 .editor = null,
             };
+            r.run.draw.debug = &r.run.debug;
             r.layered = .{ .first = r.disk.source(), .second = r.embedded.source() };
             r.edited = .{ .first = scene.Source.none, .second = r.layered.source() };
             r.ctx = .{
@@ -431,6 +432,7 @@ fn Runner(G: type) type {
         fn destroy(r: *R) void {
             r.audio.destroy();
             r.run.draw.deinit();
+            r.run.debug.deinit();
             r.run.profiler.destroy();
             r.gpa.destroy(r);
         }

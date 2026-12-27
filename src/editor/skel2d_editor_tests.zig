@@ -90,6 +90,8 @@ const hero_scene =
 
 const Game = struct {
     world: ecs.World,
+    shapes: debug.Shapes = .{},
+    draw: ecs.RenderList = .{ .gpa = alloc },
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
@@ -98,7 +100,8 @@ const Game = struct {
     root: scene.data.Root,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+        g.draw.debug = &g.shapes;
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = &g.draw });
         anim.install(&g.world, .{ .registry = &g.reg, .source = g.disk.source() });
         skel2d.install(&g.world, .{ .source = g.disk.source(), .root = g.root });
         const z = try scene.dupeZ(alloc, text);
@@ -141,6 +144,8 @@ const Fx = struct {
         r.game.disk = .{ .root = o.game_dir };
         r.game.root = o.root;
         r.game.reg = registry();
+        r.game.shapes = .{};
+        r.game.draw = .{ .gpa = alloc };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(o.scene_text);
@@ -165,6 +170,8 @@ const Fx = struct {
         r.doc.deinit();
         r.game.loaded.deinit();
         r.game.world.deinit();
+        r.game.draw.deinit();
+        r.game.shapes.deinit();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
         alloc.destroy(r);
@@ -755,9 +762,9 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
     r.settle();
     const w = r.doc.world();
 
-    debug.frameDone();
+    r.game.shapes.frameDone();
     r.panel.overlayFor(&r.doc, 1);
-    var f = debug.collect();
+    var f = r.game.shapes.collect();
     try expectEqual(@as(usize, 0), f.of(.{ .dim = .d2, .scene_view = false }).len);
     var lines = f.of(.{ .dim = .d2, .scene_view = true });
     try expectEqual(r.panel.shown.segments, lines.len);
@@ -767,9 +774,9 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
     try expectEqual(@as(usize, 0), countColor(lines, Skel2dEditor.weightColor(1)));
 
     try r.click("bone:1");
-    debug.frameDone();
+    r.game.shapes.frameDone();
     r.panel.overlayFor(&r.doc, 1);
-    f = debug.collect();
+    f = r.game.shapes.collect();
     lines = f.of(.{ .dim = .d2, .scene_view = true });
     try expectEqual(@as(usize, 12 + 5), countColor(lines, Skel2dEditor.col_selected));
     try expectEqual(@as(usize, 2 * 5), countColor(lines, Skel2dEditor.weightColor(1)));
@@ -782,12 +789,12 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
 
     r.doc.select(2);
     r.settle();
-    debug.frameDone();
+    r.game.shapes.frameDone();
     r.panel.overlayFor(&r.doc, 1);
-    try expectEqual(@as(usize, 0), debug.collect().of(.{ .dim = .d2, .scene_view = true }).len);
+    try expectEqual(@as(usize, 0), r.game.shapes.collect().of(.{ .dim = .d2, .scene_view = true }).len);
     try expectEqual(@as(usize, 0), r.panel.shown.segments);
     debug.clear(w);
-    debug.frameDone();
+    r.game.shapes.frameDone();
 }
 
 fn clickBone(r: *Fx, name: []const u8) !void {

@@ -61,7 +61,7 @@ pub const max_segments = 1024;
 
 /// How far in px a receiver may sit in front of an occluder's depth and still count as lit. It keeps
 /// a surface from shadowing itself where it touches the polygon.
-pub var shadow_bias: f32 = 1.5;
+pub const shadow_bias: f32 = 1.5;
 /// Benchmarks: every shadow pass and every light is drawn this many times, so a frame's cost is the one the
 /// lights make and not the display's pacing.
 pub var bench_repeat: u32 = 1;

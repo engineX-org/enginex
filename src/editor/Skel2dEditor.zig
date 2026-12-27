@@ -854,9 +854,9 @@ pub fn overlayFor(ui: *Ui, doc: *Doc, zoom: f32) void {
     ui.shown.segments = 0;
     const sub = subject(doc) orelse return;
     const w = doc.world();
-    debug.scene_view_only = true;
-    defer debug.scene_view_only = false;
     var p: Painter = .{ .d = debug.of(w) };
+    p.d.beginSceneView();
+    defer p.d.endSceneView();
     defer ui.shown.segments = p.n;
     const px = 1 / @max(zoom, 1e-6);
 

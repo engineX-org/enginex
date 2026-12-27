@@ -164,9 +164,6 @@ pub const ParticleCollider = struct {
 
 // ------------------------------------------------------------------------------ settings
 
-/// Mixed into every emitter's seed. A game sets it from its own seed to make a run repeatable.
-pub var global_seed: u32 = 0;
-
 /// Steps a frame replays at most per emitter: a stall merges the older ones into one.
 const max_pending = 16;
 const pre_hz: f32 = 60;
@@ -361,10 +358,6 @@ fn gatherColliders(w: *ecs.World) void {
     }
 }
 
-fn effectiveSeed(comp_seed: u32, salt: u32) u32 {
-    return process.mixSeed(comp_seed ^ global_seed, salt);
-}
-
 /// The salt of an emitter's random stream (see `process.emitterSalt`): the id the entity has in its scene
 /// file, or its index when it has none.
 pub fn saltOf(w: *ecs.World, ent: ecs.Entity) u32 {
@@ -383,7 +376,7 @@ pub fn configOf(p: GpuParticles3D, salt: u32, amount: u32) process.Config {
         .one_shot = p.one_shot,
         .local_coords = p.local_coords,
         .emitting = p.emitting,
-        .seed = effectiveSeed(p.seed, salt),
+        .seed = process.mixSeed(p.seed, salt),
         .width = simm.state_width,
     };
 }

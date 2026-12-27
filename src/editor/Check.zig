@@ -297,7 +297,7 @@ fn ready(ck: *Check, e: *Editor) void {
     if (profile.has3d and scene3.modelsPending(&e.doc, e.items.items)) return;
     const path = e.doc.sourcePath(&ck.scene_file, e.opts.scene_path) catch return ck.fail("the scene path is too long", .{});
     ck.scene_len = path.len;
-    debug.line_width = overlay_line_width;
+    if (debug.Shapes.of(e.doc.world())) |s| s.line_width = overlay_line_width;
     ck.shot_dir_len = (fileio.pathIn(&ck.shot_dir_buf, e.opts.source_dir, shot_dir) orelse return ck.fail("the source folder path is too long", .{})).len;
     ck.original = fileio.readFile(ck.scenePath()) orelse return ck.fail("cannot read the scene file {s}", .{ck.scenePath()});
     const p = parse(e, ck.original.?, 0, "") orelse return ck.fail("the scene file {s} does not parse", .{ck.scenePath()});

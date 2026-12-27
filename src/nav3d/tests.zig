@@ -184,8 +184,8 @@ const L = p3.Layers(Layer);
 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Collider = L.Collider3D;
 
-fn physicsWorld() !ecs.World {
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = null });
+fn physicsWorld(draw: ?*ecs.RenderList) !ecs.World {
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .draw = draw });
     p3.install(&w, .{ .layers = L.Matrix.none() });
     return w;
 }
@@ -195,7 +195,7 @@ fn staticBox(w: *ecs.World, pos: Vec3, half: Vec3, layer: Layer) ecs.Entity {
 }
 
 test "nav: baking a world takes its static colliders and nothing else" {
-    var w = try physicsWorld();
+    var w = try physicsWorld(null);
     defer w.deinit();
     nav3d.world.insert(&w);
     _ = staticBox(&w, Vec3.v(0, -0.5, 0), Vec3.v(10, 0.5, 10), .world);
@@ -258,8 +258,8 @@ test "nav: the polygons of a baked room are outlines on its floor that cover wha
     try std.testing.expectApproxEqRel(reach * reach, area, 0.03);
 }
 
-fn levelWorld(order: [3]u8, wall_x: f32) !ecs.World {
-    var w = try physicsWorld();
+fn levelWorld(order: [3]u8, wall_x: f32, draw: ?*ecs.RenderList) !ecs.World {
+    var w = try physicsWorld(draw);
     nav3d.install(&w);
     nav3d.bakeFrom(&w, Layer);
     for (order) |which| switch (which) {
@@ -272,14 +272,14 @@ fn levelWorld(order: [3]u8, wall_x: f32) !ecs.World {
 }
 
 test "nav: the source hash follows the static colliders and the bake settings, and nothing else" {
-    var w = try levelWorld(.{ 0, 1, 2 }, 0);
+    var w = try levelWorld(.{ 0, 1, 2 }, 0, null);
     defer w.deinit();
     const h0 = nav3d.sourceHash(&w).?;
 
-    var other_order = try levelWorld(.{ 2, 1, 0 }, 0);
+    var other_order = try levelWorld(.{ 2, 1, 0 }, 0, null);
     defer other_order.deinit();
     try std.testing.expectEqual(h0, nav3d.sourceHash(&other_order).?);
-    var moved_wall = try levelWorld(.{ 0, 1, 2 }, 0.5);
+    var moved_wall = try levelWorld(.{ 0, 1, 2 }, 0.5, null);
     defer moved_wall.deinit();
     try std.testing.expect(nav3d.sourceHash(&moved_wall).? != h0);
 
@@ -310,7 +310,7 @@ test "nav: the source hash follows the static colliders and the bake settings, a
 }
 
 test "nav: the kept level hash is computed once, and again after the level is said to have changed" {
-    var w = try levelWorld(.{ 0, 1, 2 }, 0);
+    var w = try levelWorld(.{ 0, 1, 2 }, 0, null);
     defer w.deinit();
     const wall = staticBox(&w, Vec3.v(-3, 1, 6), Vec3.v(2, 1, 0.3), .world);
     const first = nav3d.levelHash(&w).?;
@@ -325,7 +325,7 @@ test "nav: the kept level hash is computed once, and again after the level is sa
 }
 
 test "nav: a world told its layer type bakes what bakeWorld bakes, and one that was not says so" {
-    var w = try levelWorld(.{ 0, 1, 2 }, 0);
+    var w = try levelWorld(.{ 0, 1, 2 }, 0, null);
     defer w.deinit();
     const by_layer = try nav3d.bakeWorld(&w, Layer, alloc, null);
     defer alloc.free(by_layer.blob);
@@ -333,7 +333,7 @@ test "nav: a world told its layer type bakes what bakeWorld bakes, and one that 
     defer alloc.free(level.blob);
     try std.testing.expectEqualSlices(u8, by_layer.blob, level.blob);
 
-    var plain = try physicsWorld();
+    var plain = try physicsWorld(null);
     defer plain.deinit();
     nav3d.install(&plain);
     try std.testing.expectError(error.NoBakeSource, nav3d.bakeLevel(&plain, alloc));
@@ -342,7 +342,11 @@ test "nav: a world told its layer type bakes what bakeWorld bakes, and one that 
 
 test "nav: the mesh and an agent's path are drawn as debug shapes, the next corner marked" {
     if (!debug.compiled) return error.SkipZigTest;
-    var w = try levelWorld(.{ 0, 1, 2 }, 0);
+    var shapes: debug.Shapes = .{};
+    defer shapes.deinit();
+    var list: ecs.RenderList = .{ .gpa = alloc, .debug = &shapes };
+    defer list.deinit();
+    var w = try levelWorld(.{ 0, 1, 2 }, 0, &list);
     defer w.deinit();
     const baked = try nav3d.bakeLevel(&w, alloc);
     defer alloc.free(baked.blob);

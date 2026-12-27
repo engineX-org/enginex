@@ -4,6 +4,7 @@ const cfg = @import("config.zig");
 const clock = @import("../clock.zig");
 const cmds = @import("commands.zig");
 const cpu = @import("../platform/cpu.zig");
+const debug = @import("../debug.zig");
 const jobs = @import("jobs.zig");
 const prof = @import("prof.zig");
 const query_mod = @import("query.zig");
@@ -37,6 +38,8 @@ const StagedHook = struct { stage: RenderStage, f: RenderHook };
 pub const RenderList = struct {
     gpa: std.mem.Allocator,
     worlds: std.ArrayList(*World) = .empty,
+    /// The debug shapes of the run, which `debug.of` gives to the worlds of this list. Null draws none.
+    debug: ?*debug.Shapes = null,
 
     pub fn deinit(l: *RenderList) void {
         for (l.worlds.items) |w| w.draw = null;
