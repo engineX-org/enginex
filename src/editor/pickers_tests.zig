@@ -6,6 +6,7 @@ const ig = @import("ig.zig");
 const lights2d = @import("../lights2d.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
@@ -82,6 +83,7 @@ const Game = struct {
     loaded: scene.LoadResult,
     files: scene.LayeredSource,
     gx: *gfx.Gfx,
+    run_assets: *RunAssets,
     link: ecs.RunLink,
 
     fn load(g: *Game, text: []const u8) !void {
@@ -129,11 +131,12 @@ const Rig = struct {
         errdefer alloc.destroy(r.game);
         r.game.reg = registry();
         r.game.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
-        r.game.link = .{ .gpa = alloc, .gfx = r.game.gx };
+        r.game.run_assets = try RunAssets.create(.{ .gpa = alloc });
+        r.game.link = .{ .gpa = alloc, .gfx = r.game.gx, .assets = r.game.run_assets };
         r.game.files = .{ .first = scene.Source.none, .second = source.source() };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(scene_text);
-        r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() }, .gfx = r.game.gx });
+        r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() }, .gfx = r.game.gx, .assets = r.game.run_assets });
         r.ed.dpi_override = 1;
         r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path(), .console = &r.ed.console });
         r.ctx = c.igCreateContext(null).?;
@@ -156,6 +159,7 @@ const Rig = struct {
         r.game.loaded.deinit();
         r.game.world.deinit();
         r.game.link.deinit();
+        r.game.run_assets.destroy();
         r.game.gx.destroy();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);

@@ -11,7 +11,8 @@ const Vec3 = e.math3d.Vec3;
 const dt: f32 = 1.0 / 60.0;
 
 fn setup() !void {
-    if (!e.fileio.useDefaultAssetRoot()) return error.SkipZigTest;
+    var files: e.fileio.AssetFiles = .{};
+    if (!files.useDefaultRoot()) return error.SkipZigTest;
 }
 
 fn key(g: *Game, o: struct { k: sapp.Keycode, down: bool }) void {
@@ -213,7 +214,7 @@ test "anim3d: the character has no clips of its own, plays the ten of its librar
     const g = h.game;
     run(g, 5);
     const mr = g.world.get(e.render3d.Mesh3D, g.hero).?;
-    const md = &e.render3d.assets.get(mr.rt.asset).model;
+    const md = &h.ctx.assets.models.get(mr.rt.asset).model;
     try testing.expectEqual(@as(usize, 0), md.clips.len);
     const set = e.render3d.anim.setOf(g.world.get(e.render3d.Animator3D, g.hero).?, md).?;
     try testing.expectEqual(@as(usize, 10), set.clips.len);
@@ -233,7 +234,7 @@ test "anim3d: the human character has 163 joints, 8 influences and 52 face targe
     try testing.expect(!g.human.isNull());
     const mr = g.world.get(e.render3d.Mesh3D, g.human).?;
     try testing.expect(mr.rt.asset != e.render3d.assets.invalid);
-    const md = &e.render3d.assets.get(mr.rt.asset).model;
+    const md = &h.ctx.assets.models.get(mr.rt.asset).model;
 
     const joints = 163;
     const targets = 52;

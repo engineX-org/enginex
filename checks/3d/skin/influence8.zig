@@ -60,7 +60,7 @@ pub const Check = struct {
         if (mr0.rt.asset == render3d.assets.invalid) return if (k > 30) self.bail("the ribbon model did not load") else null;
         placeCamera(world);
         if (k == 0) {
-            if (!self.setup(mr0)) return 1;
+            if (!self.setup(e.Assets.of(world).?, mr0)) return 1;
             if (self.mutation == .four) render3d.render.skin_influence_cap = 4;
             common.setPass(.{ .gfx = gx, .name = "taa", .on = false });
             common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false });
@@ -135,8 +135,8 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn setup(self: *Check, mr: *const render3d.Mesh3D) bool {
-        const md = &render3d.assets.get(mr.rt.asset).model;
+    fn setup(self: *Check, loaded: *e.Assets, mr: *const render3d.Mesh3D) bool {
+        const md = &loaded.models.get(mr.rt.asset).model;
         const sk = if (md.skeleton) |*s| s else {
             self.fail("the model has no skeleton", .{});
             return false;
@@ -164,7 +164,7 @@ pub const Check = struct {
     fn palettes(self: *Check, world: *ecs.World, now: *[n_ent][joints]Rows, before: ?*[n_ent][joints]Rows) void {
         _ = self;
         const mr = world.get(render3d.Mesh3D, common.byName(world, names[0]).?).?;
-        const md = &render3d.assets.get(mr.rt.asset).model;
+        const md = &e.Assets.of(world).?.models.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         const clip = &md.clips[md.clipIndex("Spread").?];
         for (names, 0..) |n, i| {
@@ -240,7 +240,7 @@ pub const Check = struct {
         };
         const bg = imgs[0];
         const mr = world.get(render3d.Mesh3D, common.byName(world, names[0]).?).?;
-        const mesh = &render3d.assets.get(mr.rt.asset).model.meshes[0];
+        const mesh = &e.Assets.of(world).?.models.get(mr.rt.asset).model.meshes[0];
         var px8: [n_ent][max_rings]Px = undefined;
         var px4: [n_ent][max_rings]Px = undefined;
         var rest_px: [max_rings]Px = undefined;

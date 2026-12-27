@@ -85,5 +85,5 @@ pub fn spriteOf(sc: *const Scenes, id: u32) ?e.sprite2d.Sprite2D {
 
 pub fn record(sc: *const Scenes, gx: *gfx.Gfx) void {
     gx.setView(m.v2(0, 0), 1);
-    if (sc.current) |l| e.mesh2d.draw(&l.world, gx.layer("world"), gx.tryLayer("normals", 0), gx.tryLayer("speculars", 0), 1);
+    if (sc.current) |l| e.mesh2d.draw(.{ .world = &l.world, .assets = sc.link.assets.?, .cv = gx.layer("world"), .normals = gx.tryLayer("normals", 0), .speculars = gx.tryLayer("speculars", 0), .alpha = 1 });
 }

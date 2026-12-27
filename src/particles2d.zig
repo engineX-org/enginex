@@ -671,7 +671,7 @@ fn drawEmitter(data: *anyopaque, env: *const gfx.CustomEnv) void {
     bind.views[shd.VIEW_st_a] = tx[0];
     bind.views[shd.VIEW_st_b] = tx[1];
     bind.views[shd.VIEW_st_c] = tx[2];
-    bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else env.gfx.white_tex.view;
+    bind.views[shd.VIEW_tex] = if (textured) env.assets.texture(p.texture).view else env.gfx.white_tex.view;
     bind.samplers[shd.SMP_st_smp] = s.pipes.fetch;
     bind.samplers[shd.SMP_tex_smp] = pipes.smp_tex;
     sg.applyBindings(bind);

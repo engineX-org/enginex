@@ -43,10 +43,11 @@ pub const Props = struct {
 /// Spawns the stations. A prop is a model in a spot; the same model stands in several stations, so the world has
 /// 50 props of 8 models.
 pub fn populate(world: *e.ecs.World, props: *Props) void {
+    const files = &e.Assets.of(world).?.files;
     var radius: [models.len]f32 = undefined;
     for (models, 0..) |path, i| {
         radius[i] = 4;
-        if (render3d.model.Model.load(e.fileio.alloc, path, .{})) |md| {
+        if (render3d.model.Model.load(.{ .gpa = e.fileio.alloc, .files = files, .path = path })) |md| {
             var m = md;
             radius[i] = m.bounds.extents().length();
             m.deinit();

@@ -84,14 +84,16 @@ pub const Loaded = struct {
 /// `nav2d.sourceHash` work on `world`.
 pub const Fresh = struct {
     gpa: std.mem.Allocator,
+    link: ecs.RunLink,
     world: ecs.World,
     loaded: *Loaded,
 
-    pub fn create(o: struct { gpa: std.mem.Allocator, source: scene.Source, text: ?[:0]const u8 = null }) !*Fresh {
+    pub fn create(o: struct { gpa: std.mem.Allocator, source: scene.Source, text: ?[:0]const u8 = null, assets: ?*e.Assets = null }) !*Fresh {
         const f = try o.gpa.create(Fresh);
         errdefer o.gpa.destroy(f);
         f.gpa = o.gpa;
-        f.world = try ecs.World.init(.{ .gpa = o.gpa, .threads = 0, .link = null });
+        f.link = .{ .gpa = o.gpa, .assets = o.assets };
+        f.world = try ecs.World.init(.{ .gpa = o.gpa, .threads = 0, .link = &f.link });
         errdefer f.world.deinit();
         nav2d.install(&f.world, .{});
         nav2d.bakeFrom(&f.world, Layer);
@@ -102,6 +104,7 @@ pub const Fresh = struct {
     pub fn destroy(f: *Fresh) void {
         f.loaded.destroy();
         f.world.deinit();
+        f.link.deinit();
         f.gpa.destroy(f);
     }
 };

@@ -5,6 +5,7 @@ const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const skel2d = @import("../skel2d.zig");
 const std = @import("std");
@@ -131,6 +132,7 @@ const Fx = struct {
     ctx: *c.ImGuiContext,
     con: Console,
     panel: Skel2dEditor,
+    loaded: *RunAssets,
 
     fn open(o: struct { dir: []const u8, scene_text: []const u8, select: u32 }) !*Fx {
         return openIn(.{ .dir = o.dir, .scene_text = o.scene_text, .select = o.select, .game_dir = o.dir, .root = .source });
@@ -145,7 +147,10 @@ const Fx = struct {
         r.game.root = o.root;
         r.game.reg = registry();
         r.game.shapes = .{};
-        r.game.link = .{ .gpa = alloc };
+        r.loaded = try RunAssets.create(.{ .gpa = alloc });
+        errdefer r.loaded.destroy();
+        if (o.root == .assets) r.loaded.files.setRoot(o.game_dir);
+        r.game.link = .{ .gpa = alloc, .assets = r.loaded };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(o.scene_text);
@@ -171,6 +176,7 @@ const Fx = struct {
         r.game.loaded.deinit();
         r.game.world.deinit();
         r.game.link.deinit();
+        r.loaded.destroy();
         r.game.shapes.deinit();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
@@ -714,10 +720,6 @@ test "skel2d editor: a rig of a game that keeps its rigs in the asset folder is 
     try s.write("assets/" ++ path, one_bone);
     var ab: [64]u8 = undefined;
     const assets_dir = try std.mem.print(&ab, "{s}/assets", .{s.path()});
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot(assets_dir);
-    defer fileio.setAssetRoot(old_root);
 
     const r = try Fx.openIn(.{ .dir = s.path(), .scene_text = asset_scene, .select = 1, .game_dir = assets_dir, .root = .assets });
     defer r.close();

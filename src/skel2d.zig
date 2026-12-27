@@ -80,6 +80,7 @@ const log = @import("log.zig");
 const m = @import("math.zig");
 const pose_mod = @import("anim/pose.zig");
 const reflect = @import("scene/reflect.zig");
+const RunAssets = @import("Assets.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
 const transform = @import("transform.zig");
@@ -737,7 +738,7 @@ pub const Config = struct {
     /// Where `.skel2d` and `.clips2d` files come from; the same source as `anim.install`.
     source: scene.Source = scene.Source.none,
     /// Where the files of `source` are on disk, for the editor, which lists them there and saves a rig
-    /// there: below the game's source folder, or below the asset folder (`fileio.assetRoot`).
+    /// there: below the game's source folder, or below the asset folder.
     root: scene.data.Root = .source,
 };
 
@@ -1114,6 +1115,7 @@ const Scratch = struct {
 
 fn drawHook(w: *ecs.World, alpha: f32) void {
     const gx = gfx.Gfx.of(w) orelse return;
+    const loaded = RunAssets.of(w) orelse return;
     const scratch = Scratch.of(w);
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
@@ -1133,12 +1135,12 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
             scratch.verts.resize(gpa, nv) catch return;
             scratch.turn.resize(gpa, nv) catch return;
             skin(l.rig, pal, scratch.verts.items, scratch.turn.items);
-            drawOne(.{ .verts = scratch.verts.items, .turns = scratch.turn.items, .cv = gx.layer(s.layer), .normals = gx.tryLayer(s.normal_layer, 0), .speculars = gx.tryLayer(s.specular_layer, 0), .s = s, .r = l.rig, .t = t });
+            drawOne(.{ .assets = loaded, .verts = scratch.verts.items, .turns = scratch.turn.items, .cv = gx.layer(s.layer), .normals = gx.tryLayer(s.normal_layer, 0), .speculars = gx.tryLayer(s.specular_layer, 0), .s = s, .r = l.rig, .t = t });
         }
     }
 }
 
-fn drawOne(o: struct { verts: []const Vertex, turns: []const [4]f32, cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig, t: transform.Transform2D }) void {
+fn drawOne(o: struct { assets: *RunAssets, verts: []const Vertex, turns: []const [4]f32, cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig, t: transform.Transform2D }) void {
     const was_xf = o.cv.xf;
     const was_z = o.cv.z;
     const was_mod = o.cv.modulate;
@@ -1147,7 +1149,7 @@ fn drawOne(o: struct { verts: []const Vertex, turns: []const [4]f32, cv: *gfx.Ca
     o.cv.xf = was_xf.mul(gfx.Xform.make(o.t.pos, o.t.rot, o.t.scale));
     o.cv.z = o.s.z;
     o.cv.modulate = was_mod.mul(o.s.modulate);
-    const tex: ?*const gfx.Texture = if (o.s.art.len > 0) gfx.texture(o.s.art) else null;
+    const tex: ?*const gfx.Texture = if (o.s.art.len > 0) o.assets.texture(o.s.art) else null;
     const has_maps = o.s.normal_art.len > 0 or o.s.specular_art.len > 0;
     const lit_maps = o.normals != null and tex != null and (o.s.lit or has_maps);
     o.cv.lit = o.s.lit or (lit_maps and has_maps);
@@ -1156,8 +1158,8 @@ fn drawOne(o: struct { verts: []const Vertex, turns: []const [4]f32, cv: *gfx.Ca
     if (lit_maps) {
         const maps: lights2d.CanvasTexture = .{
             .diffuse = tex.?,
-            .normal = if (o.s.normal_art.len > 0) gfx.texture(o.s.normal_art) else null,
-            .specular = if (o.s.specular_art.len > 0) gfx.texture(o.s.specular_art) else null,
+            .normal = if (o.s.normal_art.len > 0) o.assets.texture(o.s.normal_art) else null,
+            .specular = if (o.s.specular_art.len > 0) o.assets.texture(o.s.specular_art) else null,
             .specular_color = o.s.specular_color,
             .specular_shininess = o.s.specular_shininess,
         };

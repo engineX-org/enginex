@@ -12,6 +12,7 @@ const log = @import("log.zig");
 const sokol = @import("sokol");
 const std = @import("std");
 const saudio = sokol.audio;
+const Assets = @import("Assets.zig");
 const c = @import("cdeps");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
@@ -26,10 +27,48 @@ pub const Sound = struct {
     pcm: []i16 = &.{},
     channels: u32 = 1,
     frames: usize = 0,
+
+    /// Reads the 16-bit `.wav` file `rel` of `files`. Null when it cannot be read.
+    pub fn load(files: *const fileio.AssetFiles, rel: []const u8) ?*Sound {
+        const data = files.read(rel) orelse return null;
+        defer alloc.free(data);
+        if (data.len < 12 or !std.mem.eql(u8, data[0..4], "RIFF") or !std.mem.eql(u8, data[8..12], "WAVE")) return null;
+        var i: usize = 12;
+        var channels: u32 = 1;
+        var bits: u32 = 16;
+        while (i + 8 <= data.len) {
+            const id = data[i .. i + 4];
+            const size = std.mem.readInt(u32, data[i + 4 ..][0..4], .little);
+            const body = data[i + 8 .. @min(data.len, i + 8 + size)];
+            if (std.mem.eql(u8, id, "fmt ")) {
+                channels = std.mem.readInt(u16, body[2..4], .little);
+                bits = std.mem.readInt(u16, body[14..16], .little);
+            } else if (std.mem.eql(u8, id, "data")) {
+                if (bits != 16) return null;
+                const n = body.len / 2;
+                const pcm = alloc.alloc(i16, n) catch return null;
+                for (0..n) |k| pcm[k] = std.mem.readInt(i16, body[k * 2 ..][0..2], .little);
+                const s = alloc.create(Sound) catch return null;
+                s.* = .{ .pcm = pcm, .channels = channels, .frames = n / channels };
+                return s;
+            }
+            i += 8 + size + (size & 1);
+        }
+        return null;
+    }
 };
 
 pub const StreamData = struct {
     bytes: []u8 = &.{},
+
+    /// Reads the `.mp3` file `rel` of `files`, which a stream decodes as it plays. Null when it
+    /// cannot be read.
+    pub fn load(files: *const fileio.AssetFiles, rel: []const u8) ?*StreamData {
+        const data = files.read(rel) orelse return null;
+        const s = alloc.create(StreamData) catch return null;
+        s.* = .{ .bytes = data };
+        return s;
+    }
 };
 
 /// A running sound or stream. It is valid until the voice ends or is stopped; after that every call
@@ -93,43 +132,6 @@ const StreamVoice = struct {
 
 pub const max_voices = 12;
 pub const max_streams = 8;
-
-// ----------------------------------------------------------------------------- loading
-
-pub fn loadWav(rel: []const u8) ?*Sound {
-    const data = fileio.readAsset(rel) orelse return null;
-    defer alloc.free(data);
-    if (data.len < 12 or !std.mem.eql(u8, data[0..4], "RIFF") or !std.mem.eql(u8, data[8..12], "WAVE")) return null;
-    var i: usize = 12;
-    var channels: u32 = 1;
-    var bits: u32 = 16;
-    while (i + 8 <= data.len) {
-        const id = data[i .. i + 4];
-        const size = std.mem.readInt(u32, data[i + 4 ..][0..4], .little);
-        const body = data[i + 8 .. @min(data.len, i + 8 + size)];
-        if (std.mem.eql(u8, id, "fmt ")) {
-            channels = std.mem.readInt(u16, body[2..4], .little);
-            bits = std.mem.readInt(u16, body[14..16], .little);
-        } else if (std.mem.eql(u8, id, "data")) {
-            if (bits != 16) return null;
-            const n = body.len / 2;
-            const pcm = alloc.alloc(i16, n) catch return null;
-            for (0..n) |k| pcm[k] = std.mem.readInt(i16, body[k * 2 ..][0..2], .little);
-            const s = alloc.create(Sound) catch return null;
-            s.* = .{ .pcm = pcm, .channels = channels, .frames = n / channels };
-            return s;
-        }
-        i += 8 + size + (size & 1);
-    }
-    return null;
-}
-
-pub fn loadStream(rel: []const u8) ?*StreamData {
-    const data = fileio.readAsset(rel) orelse return null;
-    const s = alloc.create(StreamData) catch return null;
-    s.* = .{ .bytes = data };
-    return s;
-}
 
 fn stepFade(f: *Fade, db: *f32, dt: f32) bool {
     if (f.dur <= 0) return false;
@@ -539,17 +541,17 @@ pub const Mixer = struct {
         }
     }
 
-    fn cachedSound(mx: *Mixer, path: []const u8) ?*Sound {
+    fn cachedSound(mx: *Mixer, files: *const fileio.AssetFiles, path: []const u8) ?*Sound {
         if (mx.sounds.get(path)) |hit| return hit;
-        const found = loadWav(path);
+        const found = Sound.load(files, path);
         if (found == null) log.err("audio: cannot load the sound {s}\n", .{path});
         mx.sounds.put(mx.gpa, mx.gpa.dupe(u8, path) catch return found, found) catch @panic("oom");
         return found;
     }
 
-    fn cachedStream(mx: *Mixer, path: []const u8) ?*StreamData {
+    fn cachedStream(mx: *Mixer, files: *const fileio.AssetFiles, path: []const u8) ?*StreamData {
         if (mx.stream_files.get(path)) |hit| return hit;
-        const found = loadStream(path);
+        const found = StreamData.load(files, path);
         if (found == null) log.err("audio: cannot load the stream {s}\n", .{path});
         mx.stream_files.put(mx.gpa, mx.gpa.dupe(u8, path) catch return found, found) catch @panic("oom");
         return found;
@@ -599,19 +601,19 @@ pub const AudioSource = struct {
         self.voice = .none;
     }
 
-    fn startVoice(self: *AudioSource, mx: *Mixer) ?Handle {
+    fn startVoice(self: *AudioSource, mx: *Mixer, files: *const fileio.AssetFiles) ?Handle {
         if (self.asset.len == 0) return null;
         self.applied_db = self.volume_db;
         self.mixer = mx;
         if (std.mem.endsWith(u8, self.asset, ".mp3")) {
-            const data = mx.cachedStream(self.asset) orelse return null;
+            const data = mx.cachedStream(files, self.asset) orelse return null;
             return mx.stream(data, .{ .volume_db = self.volume_db, .loop = self.loop, .bus = self.bus });
         }
-        const snd = mx.cachedSound(self.asset) orelse return null;
+        const snd = mx.cachedSound(files, self.asset) orelse return null;
         return mx.play(snd, .{ .volume_db = self.volume_db, .loop = self.loop, .bus = self.bus });
     }
 
-    fn tick(self: *AudioSource, mx: *Mixer) void {
+    fn tick(self: *AudioSource, mx: *Mixer, files: *const fileio.AssetFiles) void {
         if (!self.started) {
             self.started = true;
             self.playing = self.play_on_start or self.playing;
@@ -621,7 +623,7 @@ pub const AudioSource = struct {
             self.playing = false;
         }
         if (self.playing and self.voice.isNone()) {
-            self.voice = self.startVoice(mx) orelse blk: {
+            self.voice = self.startVoice(mx, files) orelse blk: {
                 self.playing = false;
                 break :blk .none;
             };
@@ -637,9 +639,10 @@ pub const AudioSource = struct {
 
 fn sourceSystem(w: *ecs.World) void {
     const mx = w.resource(Output).?.mixer;
+    const files = &(Assets.of(w) orelse return).files;
     var it = w.query(.{*AudioSource}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(AudioSource)) |*src| src.tick(mx);
+        for (ch.slice(AudioSource)) |*src| src.tick(mx, files);
     }
 }
 

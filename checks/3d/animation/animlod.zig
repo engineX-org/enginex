@@ -46,9 +46,11 @@ fn failf(f: *Failure, cond: bool, comptime fmt: []const u8, args: anytype) void 
 
 const Failure = struct { ok: bool = true };
 
-fn newSim(gpa: std.mem.Allocator, workers: ?u32) !*Sim {
+fn newSim(o: struct { gpa: std.mem.Allocator, workers: ?u32, mesh_lod: bool }) !*Sim {
     lodm.deinit();
-    return Sim.create(gpa, .{ .workers = workers });
+    const sim = try Sim.create(o.gpa, .{ .workers = o.workers });
+    sim.h.ctx.assets.models.lod.enabled = o.mesh_lod;
+    return sim;
 }
 
 fn spawnCrowd(sim: *Sim, l: Layout) !void {
@@ -128,7 +130,7 @@ fn snapshot(gpa: std.mem.Allocator, sim: *Sim, t: *Trace) !void {
 fn runCrowd(gpa: std.mem.Allocator, workers: ?u32, l: Layout, st: lodm.Settings, ticks: u32) !Trace {
     lodm.defaults = st;
     defer lodm.defaults = lodm.off;
-    const sim = try newSim(gpa, workers);
+    const sim = try newSim(.{ .gpa = gpa, .workers = workers, .mesh_lod = true });
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
@@ -164,7 +166,7 @@ const Pop = struct {
     fn init(sim: *Sim, ent: ecs.Entity) Pop {
         var p: Pop = .{};
         const mr = sim.world.get(render3d.Mesh3D, ent).?;
-        const md = &render3d.assets.get(mr.rt.asset).model;
+        const md = &e.Assets.of(sim.world).?.models.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
         arena.reset();
@@ -217,7 +219,7 @@ fn windowRatio(a: *const Pop, b: *const Pop) f32 {
 fn popSeries(gpa: std.mem.Allocator, st: lodm.Settings, budget_crowd: u32) !Pop {
     lodm.defaults = st;
     defer lodm.defaults = lodm.off;
-    const sim = try newSim(gpa, 0);
+    const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
@@ -261,7 +263,7 @@ fn hiddenRun(o: struct { gpa: std.mem.Allocator, features: bool, wall_at_start: 
     defer lodm.defaults = lodm.off;
     render3d.settings.occlusion_culling = true;
     defer render3d.settings.occlusion_culling = false;
-    const sim = try newSim(o.gpa, 0);
+    const sim = try newSim(.{ .gpa = o.gpa, .workers = 0, .mesh_lod = true });
     defer sim.destroy(o.gpa);
     sim.tick(dt);
     sim.tick(dt);
@@ -313,7 +315,7 @@ fn toggleOff(gpa: std.mem.Allocator, f: *Failure) !void {
     const sets = [_]lodm.Settings{ only(.{ .rate_lod = true }), only(.{ .budget = 20 }), only(.{ .share_poses = true }), only(.{ .skip_hidden = true }) };
     var ref: [30]u64 = undefined;
     {
-        const sim = try newSim(gpa, 0);
+        const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
@@ -327,7 +329,7 @@ fn toggleOff(gpa: std.mem.Allocator, f: *Failure) !void {
     for (sets, names) |st, name| {
         lodm.defaults = st;
         defer lodm.defaults = lodm.off;
-        const sim = try newSim(gpa, 0);
+        const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
@@ -385,7 +387,7 @@ const swap_ticks = 24;
 fn churn(gpa: std.mem.Allocator, st: lodm.Settings, rows_base: *usize, rows_after: *usize, rows_during: *usize) !PalState {
     lodm.defaults = st;
     defer lodm.defaults = lodm.off;
-    const sim = try newSim(gpa, 0);
+    const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
@@ -438,7 +440,7 @@ fn shadowOnly(gpa: std.mem.Allocator, f: *Failure) !void {
     for ([_]bool{ false, true }, 0..) |cast, k| {
         lodm.defaults = only(.{ .skip_hidden = true });
         defer lodm.defaults = lodm.off;
-        const sim = try newSim(gpa, 0);
+        const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
@@ -468,7 +470,7 @@ fn shareMore(gpa: std.mem.Allocator, f: *Failure) !void {
     for ([_]bool{ false, true }, 0..) |share, k| {
         lodm.defaults = only(.{ .share_poses = share });
         defer lodm.defaults = lodm.off;
-        const sim = try newSim(gpa, 0);
+        const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
@@ -501,7 +503,7 @@ fn shareMore(gpa: std.mem.Allocator, f: *Failure) !void {
 fn twoViews(gpa: std.mem.Allocator, f: *Failure) !void {
     lodm.defaults = only(.{ .skip_hidden = true });
     defer lodm.defaults = lodm.off;
-    const sim = try newSim(gpa, 0);
+    const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
@@ -526,7 +528,7 @@ fn twoViews(gpa: std.mem.Allocator, f: *Failure) !void {
 }
 
 fn boundsCheck(gpa: std.mem.Allocator, f: *Failure) !void {
-    const sim = try newSim(gpa, 0);
+    const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
@@ -537,7 +539,7 @@ fn boundsCheck(gpa: std.mem.Allocator, f: *Failure) !void {
     const ent = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(0, 0, 30) }, render3d.Mesh3D{ .mesh = "hero.glb" }, render3d.Animator3D{}, graph.AnimGraph{ .asset = asset } });
     const plain = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(3, 0, 30) }, render3d.Mesh3D{ .mesh = "hero.glb" }, render3d.Animator3D{ .clip = "Idle-loop" } });
     sim.tick(dt);
-    const md = &render3d.assets.get(sim.world.get(render3d.Mesh3D, ent).?.rt.asset).model;
+    const md = &e.Assets.of(sim.world).?.models.get(sim.world.get(render3d.Mesh3D, ent).?.rt.asset).model;
     const ab = render3d.anim_lod.animBox(md);
     const pad = md.bounds.extents().scale(0.3);
     const box = Aabb{ .min = md.bounds.min.sub(pad).min(ab.min), .max = md.bounds.max.add(pad).max(ab.max) };
@@ -597,7 +599,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
 const everything_on = only(.{ .rate_lod = true, .share_poses = true, .budget = 100000, .skip_hidden = true });
 
 fn skinnedLod(gpa: std.mem.Allocator, f: *Failure) !void {
-    const sim = try newSim(gpa, 0);
+    const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
@@ -612,7 +614,7 @@ fn skinnedLod(gpa: std.mem.Allocator, f: *Failure) !void {
     sim.tick(dt);
     render3d.render.beginFrame(sim.world, e.camera3d.current(sim.world), 1);
     const mr = sim.world.get(render3d.Mesh3D, ent).?;
-    const md = &render3d.assets.get(mr.rt.asset).model;
+    const md = &e.Assets.of(sim.world).?.models.get(mr.rt.asset).model;
     failf(f, md.skin != null and md.lod_levels > 1, "the skinned hero has {d} levels of detail", .{md.lod_levels});
     var tris: [2]u64 = undefined;
     for ([_]f32{ 3, 150 }, 0..) |d, k| {
@@ -629,8 +631,6 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     lodm.defaults = lodm.off;
     defer lodm.defaults = .{};
     var f: Failure = .{};
-    render3d.lod.settings.enabled = true;
-    defer render3d.lod.settings.enabled = false;
     try skinnedLod(gpa, &f);
     const n_crowd = 240;
     const lay: Layout = .{ .n = n_crowd };
@@ -694,7 +694,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     {
         lodm.defaults = only(.{ .share_poses = true });
         defer lodm.defaults = lodm.off;
-        const sim = try newSim(gpa, 0);
+        const sim = try newSim(.{ .gpa = gpa, .workers = 0, .mesh_lod = true });
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
@@ -783,7 +783,7 @@ fn benchInner(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_wor
             if (only_config) |oc| if (!std.mem.eql(u8, oc, c.name)) continue;
             lodm.defaults = c.st;
             defer lodm.defaults = lodm.off;
-            const sim = try newSim(gpa, workers);
+            const sim = try newSim(.{ .gpa = gpa, .workers = workers, .mesh_lod = false });
             defer sim.destroy(gpa);
             sim.tick(dt);
             sim.tick(dt);

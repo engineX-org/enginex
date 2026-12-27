@@ -1,5 +1,6 @@
 //! The world: entities, archetypes, resources, systems and the worker pool.
 const arch_mod = @import("archetype.zig");
+const Assets = @import("../Assets.zig");
 const cfg = @import("config.zig");
 const clock = @import("../clock.zig");
 const cmds = @import("commands.zig");
@@ -44,6 +45,7 @@ pub const RunLink = struct {
     debug: ?*debug.Shapes = null,
     /// The renderer of the run, which `gfx.Gfx.of` gives to the worlds of this link. Null when nothing draws them.
     gfx: ?*gfx.Gfx = null,
+    assets: ?*Assets = null,
 
     pub fn deinit(l: *RunLink) void {
         for (l.worlds.items) |w| w.link = null;

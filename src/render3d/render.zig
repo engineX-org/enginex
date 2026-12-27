@@ -20,9 +20,9 @@ const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
 const assets = @import("assets.zig");
+const Assets = @import("../Assets.zig");
 const attach = @import("attach.zig");
 const cam3d = @import("../camera3d.zig");
-const clip_library = @import("clip_library.zig");
 const cluster = @import("cluster.zig");
 const comps = @import("components.zig");
 const decal = @import("decal.zig");
@@ -52,7 +52,6 @@ const sdfgi = @import("sdfgi.zig");
 const shadow = @import("shadow.zig");
 const ssil = @import("ssil.zig");
 const ssr = @import("ssr.zig");
-const streaming = @import("streaming.zig");
 const tr = @import("../transform.zig");
 const trail = @import("trail.zig");
 const volfog = @import("volfog.zig");
@@ -313,6 +312,9 @@ pub const Frame = struct {
     /// Per slot and face: its matrix, and whether the view can see anything the face covers.
     point_vp: [lights_mod.max_point_shadows][shadow.faces_per_light]Mat4 = @splat(@splat(Mat4.identity)),
     point_face_on: [lights_mod.max_point_shadows][shadow.faces_per_light]bool = @splat(@splat(false)),
+    assets: ?*Assets = null,
+    models: []const ?*assets.Asset = &.{},
+    lod: lod.Settings = .{},
 };
 pub var frame: Frame = .{};
 
@@ -359,41 +361,43 @@ pub fn install(w: *ecs.World) void {
 }
 
 fn resolveSystem(w: *ecs.World) void {
-    resolve(w, gfx.Gfx.of(w));
+    resolve(w, gfx.Gfx.of(w), Assets.of(w) orelse return);
 }
 
-/// Loads what the models of `w` need. `gx` is the renderer that draws `w`, which a world held only to be drawn (the
-/// editor's context) does not name itself. With null there is no canvas, so streaming measures against one 720 units high.
-fn resolve(w: *ecs.World, gx: ?*gfx.Gfx) void {
-    streaming.update(w, if (gx) |g| g.view_h else 720);
+/// Loads what the models of `w` need into `loaded`. `gx` is the renderer that draws `w`. A world held only to be
+/// drawn (the editor's context) names neither itself.
+fn resolve(w: *ecs.World, gx: ?*gfx.Gfx, loaded: *Assets) void {
+    const models = &loaded.models;
+    loaded.streaming.update(w, if (gx) |g| g.view_h else null);
     // Models that are new load together, so their images decode in parallel.
     var want: std.ArrayList([]const u8) = .empty;
     defer want.deinit(alloc);
     var scan = w.query(.{Mesh3D}).chunks();
     while (scan.next()) |ch| {
         for (ch.slice(Mesh3D)) |mr| {
-            if (!mr.rt.failed and mr.rt.asset == assets.invalid and mr.mesh.len > 0 and assets.find(mr.mesh) == null and !streaming.holds(mr.mesh)) want.append(alloc, mr.mesh) catch return;
+            if (!mr.rt.failed and mr.rt.asset == assets.invalid and mr.mesh.len > 0 and models.find(mr.mesh) == null and !loaded.streaming.holds(mr.mesh)) want.append(alloc, mr.mesh) catch return;
         }
     }
-    if (want.items.len > 1) assets.loadMany(w.pool, want.items);
+    if (want.items.len > 1) models.loadMany(w.pool, want.items);
     var it = w.query(.{*Mesh3D}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Mesh3D)) |*mr| resolveOne(w.pool, gx, mr);
+        for (ch.slice(Mesh3D)) |*mr| resolveOne(.{ .assets = loaded, .pool = w.pool, .gfx = gx, .mr = mr });
     }
 }
 
 /// Loads the model and the override material of a renderer that has not got them yet. The material needs the graphics
-/// device of `gx`, the renderer that draws the world (`Gfx.of`). Without one it stays unloaded.
-pub fn resolveOne(pool: ?*jobs.Pool, gx: ?*gfx.Gfx, mr: *Mesh3D) void {
+/// device of `gfx`, the renderer that draws the world (`Gfx.of`). Without one it stays unloaded.
+pub fn resolveOne(o: struct { assets: *Assets, pool: ?*jobs.Pool, gfx: ?*gfx.Gfx, mr: *Mesh3D }) void {
+    const mr = o.mr;
     if (mr.rt.failed) return;
-    if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !streaming.holds(mr.mesh)) {
-        mr.rt.asset = assets.load(pool, mr.mesh) catch {
+    if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !o.assets.streaming.holds(mr.mesh)) {
+        mr.rt.asset = o.assets.models.load(o.pool, mr.mesh) catch {
             log.err("render3d: cannot load model '{s}'\n", .{mr.mesh});
             mr.rt.failed = true;
             return;
         };
     }
-    const device = gx orelse return;
+    const device = o.gfx orelse return;
     if (mr.rt.material == no_effect and mr.material.len > 0 and !device.headless) {
         mr.rt.material = device.ensureMaterial(mr.material) orelse blk: {
             mr.rt.failed = true;
@@ -406,10 +410,10 @@ pub fn resolveOne(pool: ?*jobs.Pool, gx: ?*gfx.Gfx, mr: *Mesh3D) void {
 var anim_dt: f32 = 1.0 / 60.0;
 
 // zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
-fn animateFn(a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig) void {
+fn animateFn(models: []const ?*assets.Asset, a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig) void {
     if (mr.rt.asset == assets.invalid) return;
     if (a.pal_tick != anim.palettes.epoch) return;
-    const md = &assets.get(mr.rt.asset).model;
+    const md = &models[mr.rt.asset].?.model;
     const plan = if (rig) |r| ik.planOf(r) else null;
     if (g) |gr| if (anim_graph.update(gr, md, anim_dt, anim.palettes.writable(a), plan)) return;
     (a).updateIk(.{ .md = md, .dt = anim_dt, .xf = xf, .out = anim.palettes.writable(a), .plan = plan });
@@ -419,10 +423,10 @@ fn animateFn(a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*anim_
 var assign_running: u32 = 0;
 var reload_ticks: u32 = 0;
 
-fn assignFn(w: *ecs.World, a: *Animator3D, mr: *const Mesh3D) void {
+fn assignFn(w: *ecs.World, loaded: *Assets, a: *Animator3D, mr: *const Mesh3D) void {
     if (mr.rt.asset == assets.invalid) return;
-    const md = &assets.get(mr.rt.asset).model;
-    anim.resolveClips(w, a, md);
+    const md = &loaded.models.get(mr.rt.asset).model;
+    anim.resolveClips(w, &loaded.clips, a, md);
     if (md.skeleton == null and !md.morph_clips) return;
     const joints: usize = if (md.skeleton) |sk| sk.joints else 0;
     anim.palettes.assign(a, joints, &assign_running);
@@ -432,15 +436,16 @@ fn animateSystem(w: *ecs.World) void {
     const t0 = anim_lod.nowNs();
     defer anim_lod.last_ns = anim_lod.nowNs() - t0;
     anim_dt = w.dt;
+    const loaded = Assets.of(w) orelse return;
     const hot_reload = if (gfx.Gfx.of(w)) |gx| gx.hot_reload else false;
     if (hot_reload) {
         reload_ticks +%= 1;
-        if (reload_ticks % 60 == 0) _ = clip_library.reloadChanged();
+        if (reload_ticks % 60 == 0) _ = loaded.clips.reloadChanged();
     }
     anim.palettes.begin();
     assign_running = 0;
     var assign_it = w.query(.{ *Animator3D, Mesh3D }).chunks();
-    while (assign_it.next()) |ch| for (ch.slice(Animator3D), ch.slice(Mesh3D)) |*a, *mr| assignFn(w, a, mr);
+    while (assign_it.next()) |ch| for (ch.slice(Animator3D), ch.slice(Mesh3D)) |*a, *mr| assignFn(w, loaded, a, mr);
     anim.palettes.reserve(assign_running);
     anim_graph.resolve(w);
     ik.gather(w, w.dt);
@@ -450,7 +455,7 @@ fn animateSystem(w: *ecs.World) void {
     }
     if (anim_lod.live()) anim_lod.release(w);
     anim_lod.stats = .{};
-    w.query(.{ *Animator3D, Mesh3D, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights, ?*const ik.IkRig }).parEachMin(animateFn, 4);
+    w.query(.{ *Animator3D, Mesh3D, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights, ?*const ik.IkRig }).parEachCtxMin(loaded.models.slots.items, animateFn, 4);
 }
 
 // ------------------------------------------------------------------------------ frame build
@@ -477,10 +482,10 @@ const CullCtx = struct {
         const errors = md.lod_error[0..md.lod_levels];
         const size = @max(@abs(o.scale.x), @max(@abs(o.scale.y), @abs(o.scale.z)));
         const px = if (ctx.lod_ortho) ctx.lod_px * size else ctx.lod_px * size / @max(@sqrt(o.dist2) - o.b.extents().length(), 0.1);
-        const limit = lod.settings.threshold_px / @max(lod.settings.bias * o.mr.lod_bias, 0.001);
+        const limit = frame.lod.threshold_px / @max(frame.lod.bias * o.mr.lod_bias, 0.001);
         const top: u8 = md.lod_levels - 1;
-        const cam = @min(@max(lod.choose(errors, px, limit, o.mr.rt.lod), o.asset.finest_lod), top);
-        const sh = @max(lod.choose(errors, px, limit * lod.settings.shadow_scale, o.mr.rt.shadow_lod), cam);
+        const cam = @min(@max(frame.lod.choose(errors, px, limit, o.mr.rt.lod), o.asset.finest_lod), top);
+        const sh = @max(frame.lod.choose(errors, px, limit * frame.lod.shadow_scale, o.mr.rt.shadow_lod), cam);
         o.mr.rt.lod = cam;
         o.mr.rt.shadow_lod = sh;
         return .{ cam, sh };
@@ -503,14 +508,14 @@ fn parentWeight(ctx: CullCtx, parent: ecs.Entity) f32 {
     if (pm.rt.asset == assets.invalid) return 1;
     const g = ctx.world.get(tr.GlobalTransform3D, parent) orelse return 1;
     const t = if (ctx.world.get(tr.PrevTransform3D, parent)) |p| tr.GlobalTransform3D.interpolate(p.*, g.*, ctx.alpha) else g.local();
-    const b = assets.get(pm.rt.asset).model.bounds.transformed(Mat4.compose(t.pos, t.rot, t.scale));
+    const b = frame.models[pm.rt.asset].?.model.bounds.transformed(Mat4.compose(t.pos, t.rot, t.scale));
     return distance.dependentWeight(rangeOf(pm), b.center().sub(ctx.eye).length());
 }
 
 // zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*Animator3D, mw: ?*const morph.MorphWeights) void {
     if (mr.rt.asset == assets.invalid or (!mr.visible and !mr.cast_shadows)) return;
-    const asset = assets.get(mr.rt.asset);
+    const asset = frame.models[mr.rt.asset].?;
     const t = if (prev) |p| tr.GlobalTransform3D.interpolate(p, g, ctx.alpha) else g.local();
     const wm = Mat4.compose(t.pos, t.rot, t.scale);
     var b = asset.model.bounds.transformed(wm);
@@ -556,7 +561,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, pr
     const vis = mr.visible and fade > 0 and ctx.fr.intersectsAabb(b);
     const cast = mr.cast_shadows and shadow_fade > 0;
     if (!vis and !cast) return;
-    const levels: [2]u8 = if (lod.settings.enabled and asset.model.lod_levels > 1) (ctx).pickLods(.{ .mr = mr, .asset = asset, .b = b, .dist2 = dist2, .scale = t.scale }) else .{ 0, 0 };
+    const levels: [2]u8 = if (frame.lod.enabled and asset.model.lod_levels > 1) (ctx).pickLods(.{ .mr = mr, .asset = asset, .b = b, .dist2 = dist2, .scale = t.scale }) else .{ 0, 0 };
     const i = ctx.n.fetchAdd(1, .monotonic);
     if (i >= ctx.cap) return;
     ctx.out[i] = .{
@@ -615,7 +620,7 @@ fn skinJob(e: *const EntityDraw, mesh_i: u16, morph_job: u32, want_prev: bool) u
         if (want_prev) skin_jobs.items[j].want_prev = true;
         return j;
     }
-    const asset = assets.get(e.asset);
+    const asset = frame.models[e.asset].?;
     const mesh = &asset.model.meshes[mesh_i];
     var cur_off: u32 = no_palette;
     var cur_rows: []const anim.Rows = &.{};
@@ -683,7 +688,7 @@ fn skinJob(e: *const EntityDraw, mesh_i: u16, morph_job: u32, want_prev: bool) u
 fn morphJob(e: *const EntityDraw, mesh_i: u16) u32 {
     const key = [2]usize{ @intFromPtr(e), mesh_i };
     if (morph_index.get(key)) |j| return j;
-    const asset = assets.get(e.asset);
+    const asset = frame.models[e.asset].?;
     const mesh = &asset.model.meshes[mesh_i];
     const ms = &morph_sets[morph_set];
     const slot_key = [2]u64{ @as(u64, e.id) | (@as(u64, e.gen) << 32), mesh_i };
@@ -700,7 +705,7 @@ fn morphJob(e: *const EntityDraw, mesh_i: u16) u32 {
 
 /// Expands one entity into the items of `list`: one per primitive of every mesh instance.
 fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list: ?*DrawList) void {
-    const asset = assets.get(e.asset);
+    const asset = frame.models[e.asset].?;
     const fade: f32 = if (pass == .camera) e.fade else e.shadow_fade;
     const level: u8 = if (pass == .camera) e.lod else e.shadow_lod;
     for (asset.model.instances) |inst| {
@@ -794,15 +799,16 @@ fn gatherLights(gx: *gfx.Gfx, worlds: []const *ecs.World, view: cam3d.View3D) vo
 
 /// Collects the decals of the worlds the view shows. Every enabled decal's textures are loaded, in view or not, so that
 /// turning the camera never rebuilds the texture array; only the ones that can reach the view are packed.
-fn gatherDecals(worlds: []const *ecs.World, view: cam3d.View3D) void {
+fn gatherDecals(loaded: *Assets, worlds: []const *ecs.World, view: cam3d.View3D) void {
     frame.n_decals = 0;
-    if (!decal.available()) return;
+    if (!decal.available(loaded.device)) return;
+    const layers = &loaded.decals;
     for (worlds) |w| {
         var it = w.query(.{ decal.Decal, tr.GlobalTransform3D }).chunks();
         while (it.next()) |ch| {
             for (ch.slice(decal.Decal), ch.slice(tr.GlobalTransform3D)) |d, g| {
                 if (!d.enabled) continue;
-                const texs = [4]i32{ decal.layerOf(d.texture_albedo), decal.layerOf(d.texture_normal), decal.layerOf(d.texture_orm), decal.layerOf(d.texture_emission) };
+                const texs = [4]i32{ layers.of(d.texture_albedo), layers.of(d.texture_normal), layers.of(d.texture_orm), layers.of(d.texture_emission) };
                 if (frame.n_decals >= decal.max_decals) continue;
                 const pk = decal.pack(d, Mat4.compose(g.pos, g.rot, g.scale), view.pos, texs) orelse continue;
                 if (!frame.frustum.intersectsSphere(Vec3.v(pk.center[0], pk.center[1], pk.center[2]), pk.center[3])) continue;
@@ -1043,18 +1049,23 @@ pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     game_view = view;
     game_alpha = alpha;
     const gx = gfx.Gfx.of(w) orelse return;
-    assets.syncLod();
-    placeAttachments(gx, w, view, alpha);
+    const loaded = Assets.of(w) orelse return;
+    loaded.models.syncLod();
+    placeAttachments(.{ .gfx = gx, .assets = loaded, .w = w, .view = view, .alpha = alpha });
     particles.beginFrame(gx, w, alpha);
     taa.frame_no +%= 1;
     anim_lod.beginFrame(w);
     buildFrame(w, view, alpha, null, 0);
 }
 
-fn placeAttachments(gx: *gfx.Gfx, w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
+fn placeAttachments(o: struct { gfx: *gfx.Gfx, assets: *Assets, w: *ecs.World, view: cam3d.View3D, alpha: f32 }) void {
+    const gx = o.gfx;
+    const w = o.w;
+    const view = o.view;
+    const alpha = o.alpha;
     if (w.query(.{attach.JointAttachment}).count() == 0) return;
     tr.ensureGlobals3D(w);
-    resolve(w, gx);
+    resolve(w, gx, o.assets);
     const fb = gx.fbSize();
     const aspect = @as(f32, @floatFromInt(@max(fb.w, 1))) / @as(f32, @floatFromInt(@max(fb.h, 1)));
     const fr = Frustum.fromViewProj(view.projection(aspect).mul(view.viewMatrix()));
@@ -1089,8 +1100,9 @@ pub fn cameraDraws() usize {
 /// `beginFrame`, or without a 3D world, it does nothing.
 pub fn prepareView(gx: *gfx.Gfx, set: usize, view: ?cam3d.View3D) void {
     const w = game_world orelse return;
+    const loaded = Assets.of(w) orelse return;
     view_set = set;
-    placeAttachments(gx, w, view orelse game_view, game_alpha);
+    placeAttachments(.{ .gfx = gx, .assets = loaded, .w = w, .view = view orelse game_view, .alpha = game_alpha });
     // Only an editor's Scene view (set 1) shows the context.
     buildFrame(w, view orelse game_view, game_alpha, if (set == 1) context_world else null, set);
     uploadFrame(gx);
@@ -1151,8 +1163,9 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     // render callback can run several times before the first tick (frames faster than ticks, a slow
     // first frame), and entities spawned since the last tick have no world transform or model yet.
     const gx = gfx.Gfx.of(w) orelse return;
+    const loaded = Assets.of(w) orelse return;
     tr.ensureGlobals3D(w);
-    resolve(w, gx);
+    resolve(w, gx, loaded);
     const fb = gx.fbSize();
     frame.aspect = @as(f32, @floatFromInt(@max(fb.w, 1))) / @as(f32, @floatFromInt(@max(fb.h, 1)));
     frame.view = view;
@@ -1173,10 +1186,13 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
 
     if (ctx) |cw| {
         tr.ensureGlobals3D(cw);
-        resolve(cw, gx);
+        resolve(cw, gx, loaded);
         gatherLights(gx, &.{ w, cw }, view);
     } else gatherLights(gx, &.{w}, view);
-    gatherDecals(if (ctx) |cw| &.{ w, cw } else &.{w}, view);
+    frame.assets = loaded;
+    frame.models = loaded.models.slots.items;
+    frame.lod = loaded.models.lod;
+    gatherDecals(loaded, if (ctx) |cw| &.{ w, cw } else &.{w}, view);
     gatherEnvironment(w);
     gatherGi(w, view);
 
@@ -1277,7 +1293,7 @@ fn occluderLess(_: void, a: Occluder, b: Occluder) bool {
 /// The triangles the opaque, one-sided or two-sided surface of an entity gives an occluder, 0 when it is none.
 fn occluderTriangles(e: *const EntityDraw) u32 {
     if (!e.visible or e.fade < 1 or e.material != no_effect) return 0;
-    const asset = assets.get(e.asset);
+    const asset = frame.models[e.asset].?;
     if (asset.skinned()) return 0;
     for (asset.model.meshes) |mesh| if (mesh.morph != null) return 0;
     var n: u32 = 0;
@@ -1292,7 +1308,7 @@ var occ_clip: std.ArrayList(occlusion.Clip) = .empty;
 var occ_list: std.ArrayList(Occluder) = .empty;
 
 fn rasteriseOccluder(e: *const EntityDraw, vp: Mat4) void {
-    const asset = assets.get(e.asset);
+    const asset = frame.models[e.asset].?;
     for (asset.model.instances) |inst| {
         const mesh = &asset.model.meshes[inst.mesh];
         const mvp = vp.mul(e.world.mul(inst.offset));
@@ -1735,7 +1751,7 @@ fn runSkin(gx: *gfx.Gfx) void {
     var at: usize = 0;
     while (at < skin_order.items.len) {
         const head = skin_jobs.items[skin_order.items[at]];
-        const sk = assets.get(head.asset).meshes[head.mesh].skin orelse {
+        const sk = frame.models[head.asset].?.meshes[head.mesh].skin orelse {
             at += 1;
             continue;
         };
@@ -1751,7 +1767,7 @@ fn runSkin(gx: *gfx.Gfx) void {
     }
     for (skin_jobs.items) |*job| {
         if (job.morph == no_morph) continue;
-        const sk = assets.get(job.asset).meshes[job.mesh].skin orelse continue;
+        const sk = frame.models[job.asset].?.meshes[job.mesh].skin orelse continue;
         const mj = &morph_jobs.items[job.morph];
         var src_prev = ms.view[ms.cur];
         var first_prev = mj.first;
@@ -1833,7 +1849,7 @@ fn runMorph(gx: *gfx.Gfx) void {
     sg.beginPass(.{ .compute = true });
     sg.applyPipeline(gpu.morph_pipe);
     for (morph_jobs.items) |job| {
-        const mg = assets.get(job.asset).meshes[job.mesh].morph orelse continue;
+        const mg = frame.models[job.asset].?.meshes[job.mesh].morph orelse continue;
         var bind = sg.Bindings{};
         bind.views[shd_morph.VIEW_mp_base_t] = mg.base_view;
         bind.views[shd_morph.VIEW_mp_offs_t] = mg.offsets_view;
@@ -2231,13 +2247,15 @@ pub fn prepareStep(gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep, on: b
 
 pub fn uploadFrame(gx: *gfx.Gfx) void {
     if (!frame.ready or gx.headless) return;
+    const loaded = frame.assets orelse return;
+    frame.models = loaded.models.slots.items;
     ensureGpu();
     const z = prof.zone("render3d.upload");
     defer z.end();
     volfog.beginView(view_set);
     ssil.beginView(view_set);
     sdfgi.beginView(view_set);
-    ibl.sync(gx, if (sky_stage) (if (frame.env) |*e| e else null) else null);
+    ibl.sync(gx, loaded, if (sky_stage) (if (frame.env) |*e| e else null) else null);
     if (inst_rows.items.len > 0) {
         const bytes = inst_rows.items.len * 48;
         sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.inst_buf[view_set] }, .size = bytes });
@@ -2265,7 +2283,7 @@ pub fn uploadFrame(gx: *gfx.Gfx) void {
         const at = (1 + i / decal.decals_per_row) * light_tex_w + (i % decal.decals_per_row) * decal.texels_per_decal;
         @memcpy(std.mem.sliceAsBytes(texels[at..][0..decal.texels_per_decal]), std.mem.asBytes(&d));
     }
-    decal.sync();
+    loaded.decals.sync();
     sg.writeImageTransient(.{
         .src = .{ .data = .{ .ptr = texels, .size = rows * light_tex_w * 16 }, .bytes_per_row = light_tex_w * 16 },
         .dst = .{ .image = gpu.light_img[view_set] },
@@ -2286,7 +2304,7 @@ fn drawDepthList(o: struct { gfx: *gfx.Gfx, list: *const DrawList, vp: Mat4, cul
     vsf.view_proj = o.vp.m;
     for (o.list.batches.items) |b| {
         const it = &o.list.items.items[b.item];
-        const a = assets.get(it.asset);
+        const a = frame.models[it.asset].?;
         const mesh = &a.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         const fading = it.fade < 1;
@@ -2556,7 +2574,7 @@ fn drawOpaqueDepth(gx: *gfx.Gfx, list: *const DrawList, vp: Mat4) void {
     vsf.view_proj = vp.m;
     for (list.batches.items) |b| {
         const it = &list.items.items[b.item];
-        const a = assets.get(it.asset);
+        const a = frame.models[it.asset].?;
         const mesh = &a.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         if (prim.alpha_cutoff >= 0) continue;
@@ -2625,6 +2643,7 @@ fn runSdfgi(gx: *gfx.Gfx) void {
         .env = &e,
         .cam_pos = frame.view.pos,
         .statics = gi_statics.items,
+        .models = frame.models,
         .lights = gi_lights.items,
         .sun_dir = if (frame.sun) |s| s.to_sun else null,
         .sun_color = if (frame.sun) |s| s.color else .{ 0, 0, 0 },
@@ -2745,7 +2764,7 @@ fn runMeshPass(gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2
         // The second list is the context: the same shaders, dimmed.
         const dim: f32 = if (li == 1) context_dim else 0;
         const it = &list.items.items[b.item];
-        const a = assets.get(it.asset);
+        const a = frame.models[it.asset].?;
         const mesh = &a.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         const effect: u16 = if (it.effect != no_effect) it.effect else ss.material;
@@ -2773,7 +2792,7 @@ fn runMeshPass(gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2
         bind.views[shd_pbr.VIEW_orm_tex] = prim.views[2];
         bind.views[shd_pbr.VIEW_emissive_tex] = if (it.effect == no_effect) prim.bare.emissive_view else prim.views[3];
         for (ed.textures) |ts| if (ts.fixed.len > 0) {
-            bind.views[ts.view] = assets.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex or ts.view == shd_pbr.VIEW_emissive_tex);
+            bind.views[ts.view] = frame.assets.?.models.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex or ts.view == shd_pbr.VIEW_emissive_tex);
         };
         bind.views[shd_pbr.VIEW_sys_light_tex] = gpu.light_view[view_set];
         bind.views[shd_pbr.VIEW_sys_cl_tex] = gpu.gpu_list_tex;
@@ -2830,7 +2849,7 @@ fn drawVelocity(o: struct { gfx: *gfx.Gfx, list: *const DrawList, fmt: sg.PixelF
     var cur_key: ?PipeKey = null;
     for (o.list.batches.items) |b| {
         const it = &o.list.items.items[b.item];
-        const mesh = &assets.get(it.asset).meshes[it.mesh];
+        const mesh = &frame.models[it.asset].?.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         const this: VelocityKind = if (prim.blend) .blended else if (prim.alpha_cutoff >= 0) .masked else .opaque_;
         if (this != o.kind) continue;
@@ -2958,7 +2977,7 @@ fn runSsrPass(gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: b
     var cur_key: ?PipeKey = null;
     for (camera_opaque.batches.items) |b| {
         const it = &camera_opaque.items.items[b.item];
-        const mesh = &assets.get(it.asset).meshes[it.mesh];
+        const mesh = &frame.models[it.asset].?.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         const effect: u16 = if (it.effect != no_effect) it.effect else opaque_material;
         if (effect == pl.none_effect) continue;
@@ -2979,7 +2998,7 @@ fn runSsrPass(gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: b
         bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];
         bind.views[shd_ssr.VIEW_orm_tex] = prim.views[2];
         for (ed.textures) |ts| if (ts.fixed.len > 0 and ts.view <= shd_ssr.VIEW_orm_tex) {
-            bind.views[ts.view] = assets.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex);
+            bind.views[ts.view] = frame.assets.?.models.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex);
         };
         bind.views[shd_ssr.VIEW_g_brdf_tex] = ibl.lutView();
         bind.views[shd_ssr.VIEW_g_ao_tex] = ao_view orelse ibl.dummyView();
@@ -3070,7 +3089,7 @@ fn runGlowPass(gx: *gfx.Gfx, ss: pl.Scene3DStep, enabled: bool) void {
         glow.copy(scene, out, size.w, size.h);
         return;
     }
-    (glow.Run{ .set = view_set, .scene = scene, .out = out, .w = size.w, .h = size.h, .p = glow.Params.of(&e) }).run();
+    (glow.Run{ .set = view_set, .scene = scene, .out = out, .w = size.w, .h = size.h, .p = glow.Params.of(&e, frame.assets.?) }).run();
 }
 
 /// The `exposure` stage (see `exposure.zig`): the HDR scene times the exposure of the camera, into the stage's colour
@@ -3230,6 +3249,7 @@ pub fn debugView(gx: *gfx.Gfx, depth: ?sg.View, w: i32, h: i32) ?Mat4 {
 fn particleView(gx: *gfx.Gfx, cur: [16]f32, prev: [16]f32) particles.View {
     return .{
         .gfx = gx,
+        .assets = frame.assets.?,
         .view_proj = frame.vp,
         .right = Vec3.v(frame.view_m.m[0], frame.view_m.m[4], frame.view_m.m[8]),
         .up = Vec3.v(frame.view_m.m[1], frame.view_m.m[5], frame.view_m.m[9]),
@@ -3242,7 +3262,7 @@ fn particleView(gx: *gfx.Gfx, cur: [16]f32, prev: [16]f32) particles.View {
     };
 }
 
-/// Frees what the renderer allocated (tests, shutdown).
+/// Frees what the renderer allocated (tests, shutdown). What the run loaded stays: its `Assets` owns it.
 pub fn shutdown() void {
     invalidatePipelines();
     ibl.shutdown();
@@ -3253,7 +3273,6 @@ pub fn shutdown() void {
     dof.shutdown();
     exposure.shutdown();
     sdfgi.shutdown();
-    streaming.shutdown();
     particles.shutdown();
     occlusion.shutdown();
     anim_lod.deinit();
@@ -3295,7 +3314,8 @@ pub fn shutdown() void {
     ents = &.{};
     if (context_ents.len > 0) alloc.free(context_ents);
     context_ents = &.{};
-    assets.unloadAll();
+    frame.assets = null;
+    frame.models = &.{};
 }
 
 test "render3d: sort keys group by material, skinning, asset, mesh and primitive" {
@@ -3318,12 +3338,13 @@ fn testWorld(w: *ecs.World, link: *ecs.RunLink) !void {
 test "render3d: extraction culls, sorts front to back and groups equal meshes into one instanced draw" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     // Camera at the origin looking down -z.
     const cam = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 100 } });
     _ = cam;
@@ -3369,12 +3390,13 @@ test "render3d: extraction culls, sorts front to back and groups equal meshes in
 test "render3d: a draw distance leaves far meshes out and fades the ones in the margin, shadows included" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 200 } });
     _ = w.spawn(.{ tr.Transform3D{ .rot = Quat.fromEuler(-1.0, 0.5, 0) }, comps.DirectionalLight3D{ .cascades = 2 } });
     const limit = 40;
@@ -3420,13 +3442,14 @@ test "render3d: a draw distance leaves far meshes out and fades the ones in the 
 test "render3d: occlusion culling leaves out what a wall hides and nothing else, and is off by default" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     defer settings.occlusion_culling = false;
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2, 0) }, comps.Camera3D{ .far = 200 } });
     _ = w.spawn(.{ tr.Transform3D{ .rot = Quat.fromEuler(-1.0, 0.5, 0) }, comps.DirectionalLight3D{ .cascades = 2 } });
     // A wall 8 m wide and 4 m high (its base on the ground), 10 m ahead of a camera at its middle height.
@@ -3462,14 +3485,15 @@ test "render3d: occlusion culling leaves out what a wall hides and nothing else,
 test "render3d: a one-sided surface occludes from its front only" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     defer settings.occlusion_culling = false;
     settings.occlusion_culling = true;
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     // Looking forward from below a ground at a cube above it: the ground is not drawn from there, so it hides nothing.
     _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, -3, 0) }, comps.Camera3D{ .far = 200 } });
     _ = w.spawn(.{ tr.Transform3D{ .scale = Vec3.v(100, 1, 100) }, Mesh3D{ .mesh = "builtin:ground" } });
@@ -3484,14 +3508,15 @@ test "render3d: a one-sided surface occludes from its front only" {
 test "render3d: a one-sided ground hides a cube below it from above" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     defer settings.occlusion_culling = false;
     settings.occlusion_culling = true;
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 3, 0), .rot = Quat.fromEuler(-0.3, 0, 0) }, comps.Camera3D{ .far = 200 } });
     _ = w.spawn(.{ tr.Transform3D{ .scale = Vec3.v(100, 1, 100) }, Mesh3D{ .mesh = "builtin:ground" } });
     _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, -3, -12) }, Mesh3D{ .mesh = "builtin:cube" } });
@@ -3529,7 +3554,9 @@ fn rayHitsBox(o: Vec3, d: Vec3, b: Aabb) ?f32 {
 test "render3d: occlusion culling never leaves out a box that has a point in view, at the edges of the wall and of the screen" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     defer settings.occlusion_culling = false;
     gx.setHeadlessSize(1600, 900);
@@ -3537,7 +3564,6 @@ test "render3d: occlusion culling never leaves out a box that has a point in vie
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     const camera = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2.5, 16) }, comps.Camera3D{ .far = 200 } });
     const wall = w.spawn(.{ tr.Transform3D{ .scale = Vec3.v(24, 8, 1.5) }, Mesh3D{ .mesh = "builtin:cube" } });
     // A wall near the camera that reaches past the edge of the screen, like a slider seen from the side.
@@ -3618,12 +3644,13 @@ test "render3d: occlusion culling never leaves out a box that has a point in vie
 test "render3d: a margin without a fade keeps a mesh from flickering at its limit, and a dependent fades against its parent" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 200 } });
     // Drawn from 20 m, with 4 m of hysteresis: it appears at 24 m and goes at 16 m, whichever way the camera comes.
     const rock = w.spawn(.{
@@ -3667,12 +3694,13 @@ test "render3d: a margin without a fade keeps a mesh from flickering at its limi
 test "render3d: a frame built before the first tick draws everything that exists, from the camera's place" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(0, 0, -20) }});
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{}, cam3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = Vec3.v(0, 1, 0) } });
     // Spawned after install and never ticked: no GlobalTransform3D, no model resolved yet.
@@ -3689,12 +3717,13 @@ test "render3d: a frame built before the first tick draws everything that exists
 test "render3d: point shadows go to the nearest shadowed lights, at most the budget, the same every frame" {
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
-    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx };
+    const loaded = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer loaded.destroy();
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = loaded };
     defer link.deinit();
     var w: ecs.World = undefined;
     try testWorld(&w, &link);
     defer w.deinit();
-    defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 100 } });
     // Six shadowed lights, each farther from the camera than the one before, and a nearer one that
     // does not cast.

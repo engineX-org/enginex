@@ -4,7 +4,7 @@ const Ast = std.zig.Ast;
 
 const R = kit.Rule(.{
     .id = "example_deferred_font",
-    .message = "call text.loadFont in init: the atlas uploads itself before the first draw",
+    .message = "call ctx.assets.fonts.load in init: the atlas uploads itself before the first draw",
     .token = match,
 });
 
@@ -31,7 +31,7 @@ test "a font loaded after the first frame" {
         .{ .source = "fn f() void { e.text.finish(); }", .hits = &.{"text.finish"} },
         .{ .source = "fn f() void { text.finishAll(); }" },
         .{ .source = "fn f() void { mytext.finish(); }" },
-        .{ .source = "fn f() void { text.loadFont(); }" },
+        .{ .source = "fn f() void { fonts.load(); }" },
         .{ .source = "// font_ready text.finish(\nconst s = \"font_ready\";\n" },
     });
 }

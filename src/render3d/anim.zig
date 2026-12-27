@@ -29,6 +29,7 @@
 //! the same skeleton (`clip_library.zig`): `.libraries = &.{"anim/ual.glb"}` and `play("Walk_Loop", 0.2)`. The
 //! model's own clips come first, then the libraries in list order. The names an entity can play show in the
 //! Inspector's list for `clip`.
+const Assets = @import("../Assets.zig");
 const clip_library = @import("clip_library.zig");
 const det = @import("../det.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -159,7 +160,6 @@ pub fn clipIndexOf(a: *const Animator3D, md: *const Model, name: []const u8) ?u3
 }
 
 pub fn setOf(a: *const Animator3D, md: *const Model) ?*const clip_library.Set {
-    if (a.rt.gen != clip_library.generation) return null;
     if (a.rt.set) |set| if (!set.dead and set.serial == a.rt.set_serial and set.model == md) return set;
     return null;
 }
@@ -176,20 +176,11 @@ fn rebase(t: *Track, from: []const Clip, to: []const Clip) void {
     t.* = .{};
 }
 
-/// Finds the clips of `a` on `md`: binds its `libraries` to the model, again when the list, the model or a library
-/// file changed. Serial: call it before the animators are stepped. A clip being played that the new set has under
-/// its name keeps its place; one it lacks stops.
-pub fn resolveClips(w: *ecs.World, a: *Animator3D, md: *const Model) void {
+/// Finds the clips of `a` on `md` in `clips`, the libraries of the run that owns `w`: binds its `libraries` to the
+/// model, again when the list, the model or a library file changed. Serial: call it before the animators are
+/// stepped. A clip being played that the new set has under its name keeps its place; one it lacks stops.
+pub fn resolveClips(w: *ecs.World, clips: *clip_library.Clips, a: *Animator3D, md: *const Model) void {
     const rt = &a.rt;
-    if (rt.gen != clip_library.generation) {
-        const had = rt.set != null;
-        rt.* = .{ .gen = clip_library.generation };
-        if (had) {
-            a.cur = .{};
-            a.prev = .{};
-            a.fade_dur = 0;
-        }
-    }
     if (a.libraries.len == 0) {
         if (rt.set) |old| {
             if (!old.freed and old.serial == rt.set_serial and old.model == md) {
@@ -201,14 +192,14 @@ pub fn resolveClips(w: *ecs.World, a: *Animator3D, md: *const Model) void {
         return;
     }
     const key = clip_library.keyOf(a.libraries);
-    if (rt.tried_model == md and rt.tried_key == key and rt.tried_epoch == clip_library.epoch) return;
+    if (rt.tried_model == md and rt.tried_key == key and rt.tried_epoch == clips.epoch) return;
     const old = rt.set;
     const old_clips: ?[]const Clip = if (old) |o| (if (!o.freed and o.serial == rt.set_serial and o.model == md) o.clips else null) else null;
-    const fresh = clip_library.resolve(md, a.libraries);
-    if (fresh == null) report.add(w, "render3d: no clip library fits {s}: {s}", .{ md.path, clip_library.Library.lastMessage(a.libraries) });
+    const fresh = clips.resolve(md, a.libraries);
+    if (fresh == null) report.add(w, "render3d: no clip library fits {s}: {s}", .{ md.path, clips.lastMessage(a.libraries) });
     rt.tried_model = md;
     rt.tried_key = key;
-    rt.tried_epoch = clip_library.epoch;
+    rt.tried_epoch = clips.epoch;
     rt.set = fresh;
     rt.set_serial = if (fresh) |f| f.serial else 0;
     const to: []const Clip = if (fresh) |f| f.clips else md.clips;
@@ -305,7 +296,6 @@ pub const Animator3D = struct {
         tried_key: u64 = 0,
         tried_epoch: u32 = 0,
         set_serial: u32 = 0,
-        gen: u32 = 0,
     };
 
     pub const scene_hints = .{
@@ -352,12 +342,12 @@ pub const Animator3D = struct {
     pub fn sceneNotes(a: *const Animator3D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
         if (a.libraries.len == 0) return;
         const mr = w.get(@import("components.zig").Mesh3D, e) orelse return;
-        const assets = @import("assets.zig");
-        if (mr.rt.asset == assets.invalid) return;
-        const md = &assets.get(mr.rt.asset).model;
+        const loaded = Assets.of(w) orelse return;
+        if (mr.rt.asset == @import("assets.zig").invalid) return;
+        const md = &loaded.models.get(mr.rt.asset).model;
         if (md.skeleton == null) return;
-        const set = clip_library.resolve(md, a.libraries) orelse {
-            out.problem("no library fits {s}: {s}", .{ mr.mesh, clip_library.Library.lastMessage(a.libraries) });
+        const set = loaded.clips.resolve(md, a.libraries) orelse {
+            out.problem("no library fits {s}: {s}", .{ mr.mesh, loaded.clips.lastMessage(a.libraries) });
             return;
         };
         var infos: [8]*const clip_library.Retargeted = undefined;
@@ -449,10 +439,10 @@ pub const Animator3D = struct {
 fn listModelClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
     const a = req.parentAs(Animator3D) orelse return .unknown;
     const mr = req.world.get(@import("components.zig").Mesh3D, req.entity) orelse return .unknown;
-    const assets = @import("assets.zig");
-    if (mr.rt.asset == assets.invalid) return .unknown;
-    const md = &assets.get(mr.rt.asset).model;
-    const set = if (a.libraries.len > 0) clip_library.resolve(md, a.libraries) else null;
+    const loaded = Assets.of(req.world) orelse return .unknown;
+    if (mr.rt.asset == @import("assets.zig").invalid) return .unknown;
+    const md = &loaded.models.get(mr.rt.asset).model;
+    const set = if (a.libraries.len > 0) loaded.clips.resolve(md, a.libraries) else null;
     const clips = if (set) |s| s.clips else md.clips;
     for (clips) |cl| out.name(cl.name);
     return .listed;
@@ -561,7 +551,7 @@ fn loadAsset(name: []const u8, keep_raw: bool) ?Model {
     var buf: [256]u8 = undefined;
     const p = std.mem.printSentinel(&buf, "assets/3d/{s}", .{name}, 0) catch return null;
     const data = fileio.readFile(p) orelse return null;
-    return Model.loadBytesOpts(testing.allocator, name, data, .{ .keep_raw = keep_raw }) catch null;
+    return Model.loadBytes(.{ .gpa = testing.allocator, .path = name, .data = data, .keep_raw = keep_raw }) catch null;
 }
 
 test "anim: advance loops, holds the last pose of a one-shot and reports it finished" {

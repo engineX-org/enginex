@@ -70,7 +70,7 @@ const Game = struct {
         g.map.bind(.pause, &.{ .{ .key = .SPACE }, .{ .button = .a } });
         g.map.bind(.reset, &.{ .{ .key = .R }, .{ .button = .y } });
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
-        g.font = .{ .font = text.loadFont("fonts/Cormorant.ttf") };
+        g.font = .{ .font = o.ctx.assets.fonts.load("fonts/Cormorant.ttf") };
         return g;
     }
 

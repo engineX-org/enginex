@@ -13,7 +13,7 @@ const Host = struct {
     }
 };
 
-const options: e.app.Options = .{ .name = "anim-test", .scene = "scenes/animtest.scene", .audio = false, .assets = false };
+const options: e.app.Options = .{ .name = "anim-test", .scene = "scenes/animtest.scene", .audio = false };
 
 pub const Options = struct {
     workers: ?u32 = 0,

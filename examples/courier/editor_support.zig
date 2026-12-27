@@ -77,12 +77,11 @@ pub fn shapes(g: *Game, ent: ecs.Entity, out: *editor.ShapeList) void {
 
 /// `shapes` for an entity of `w`, a world other than the game's (the context preview's).
 pub fn shapesIn(g: *Game, w: *ecs.World, ent: ecs.Entity, out: *editor.ShapeList) void {
-    _ = g;
     const at: Vec2 = if (e.transform.computeWorld2D(w, ent)) |t| t.pos else .{};
     var drawn = false;
     if (w.get(e.sprite2d.Sprite2D, ent)) |sp| {
         if (sp.texture.len > 0) {
-            const quad = e.sprite2d.quadOf(sp.*, e.gfx.texture(sp.texture)).rect;
+            const quad = e.sprite2d.quadOf(sp.*, g.session.ctx.assets.texture(sp.texture)).rect;
             const k = if (e.transform.computeWorld2D(w, ent)) |t| t.scale else Vec2.one;
             out.add(.{ .kind = .sprite, .geom = .{ .rect = .{ .pos = at.add(quad.pos.mul(k)), .size = quad.size.mul(k) } }, .z = sp.z });
             drawn = true;

@@ -49,7 +49,7 @@ pub const DataSet = struct {
     /// False for a file the editor accepts and lists as an asset but does not open for editing.
     edit: bool = true,
     /// Where the files are and what their paths are relative to: the game's source folder, or the
-    /// asset folder (`fileio.assetRoot`) for files the game reads with `fileio.readAsset`.
+    /// asset folder for files the game reads as assets.
     root: Root = .source,
     size: u32,
     ctx: ?*anyopaque,

@@ -48,8 +48,8 @@ fn scanPanoramas(a: *Assets, ed: *Editor) void {
     for (a.panoramas.items) |s| ed.gpa.free(s);
     a.panoramas.clearRetainingCapacity();
     for ([_][]const u8{ ".hdr", ".png", ".jpg" }) |ext| {
-        fileio.listFiles(ed.gpa, fileio.assetRoot(), ext, &a.panoramas) catch {
-            ed.console.warn("cannot list {s}", .{fileio.assetRoot()});
+        fileio.listFiles(ed.gpa, ed.run_assets.files.root(), ext, &a.panoramas) catch {
+            ed.console.warn("cannot list {s}", .{ed.run_assets.files.root()});
             return;
         };
     }
@@ -61,8 +61,8 @@ fn scanSounds(a: *Assets, ed: *Editor) void {
     for (a.sounds.items) |s| ed.gpa.free(s);
     a.sounds.clearRetainingCapacity();
     for ([_][]const u8{ ".wav", ".mp3" }) |ext| {
-        fileio.listFiles(ed.gpa, fileio.assetRoot(), ext, &a.sounds) catch {
-            ed.console.warn("cannot list {s}", .{fileio.assetRoot()});
+        fileio.listFiles(ed.gpa, ed.run_assets.files.root(), ext, &a.sounds) catch {
+            ed.console.warn("cannot list {s}", .{ed.run_assets.files.root()});
             return;
         };
     }
@@ -73,8 +73,8 @@ fn scanTextures(a: *Assets, ed: *Editor) void {
     a.textures_scanned = true;
     for (a.textures.items) |s| ed.gpa.free(s);
     a.textures.clearRetainingCapacity();
-    fileio.listFiles(ed.gpa, fileio.assetRoot(), ".png", &a.textures) catch {
-        ed.console.warn("cannot list {s}", .{fileio.assetRoot()});
+    fileio.listFiles(ed.gpa, ed.run_assets.files.root(), ".png", &a.textures) catch {
+        ed.console.warn("cannot list {s}", .{ed.run_assets.files.root()});
     };
 }
 
@@ -251,7 +251,7 @@ pub fn pick(a: *Assets, ed: *Editor, kind: scene.AssetKind, hint: *const scene.H
             if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{p}).ptr, std.mem.eql(u8, p, current), 0, ig.v2(0, 0))) chosen = p;
             if (kind == .texture and c.igIsItemHovered(0)) {
                 if (c.igBeginTooltip()) {
-                    FieldRows.thumbnail(p, 200, 140);
+                    FieldRows.thumbnail(.{ .assets = ed.run_assets, .path = p, .max_w = 200, .max_h = 140 });
                     c.igEndTooltip();
                 }
             }

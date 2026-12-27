@@ -1,4 +1,3 @@
-const clip_library = @import("../render3d/clip_library.zig");
 const debug = @import("../debug.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
@@ -15,6 +14,7 @@ const render3d_attach = @import("../render3d/attach.zig");
 const render3d_comps = @import("../render3d/components.zig");
 const render3d_ik = @import("../render3d/ik.zig");
 const render3d_render = @import("../render3d/render.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
@@ -128,9 +128,7 @@ const Fx = struct {
     ctx: *c.ImGuiContext,
     con: Console,
     panel: BonemapEditor,
-    root: [256]u8 = undefined,
-    root_len: usize = 0,
-    assets_buf: [64]u8 = undefined,
+    loaded: *RunAssets,
 
     fn open(o: struct { scratch: *const Scratch, select: ?u32 }) !*Fx {
         return openScene(.{ .scratch = o.scratch, .select = o.select, .scene_text = human_scene });
@@ -152,17 +150,16 @@ const Fx = struct {
     fn launch(o: struct { scratch: *const Scratch, select: ?u32, scene_text: []const u8 }) !*Fx {
         const r = try alloc.create(Fx);
         errdefer alloc.destroy(r);
-        const old = fileio.assetRoot();
-        @memcpy(r.root[0..old.len], old);
-        r.root_len = old.len;
-        fileio.setAssetRoot(try std.mem.print(&r.assets_buf, "{s}/assets", .{o.scratch.path()}));
-        render3d_assets.unloadAll();
+        r.loaded = try RunAssets.create(.{ .gpa = alloc });
+        errdefer r.loaded.destroy();
+        var assets_buf: [64]u8 = undefined;
+        r.loaded.files.setRoot(try std.mem.print(&assets_buf, "{s}/assets", .{o.scratch.path()}));
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
         r.game.disk = .{ .root = o.scratch.path() };
         r.game.reg = registry();
         r.game.shapes = .{};
-        r.game.link = .{ .gpa = alloc };
+        r.game.link = .{ .gpa = alloc, .assets = r.loaded };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
         try r.game.load(o.scene_text);
@@ -189,8 +186,7 @@ const Fx = struct {
         r.game.destroy();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
-        render3d_assets.unloadAll();
-        fileio.setAssetRoot(r.root[0..r.root_len]);
+        r.loaded.destroy();
         alloc.destroy(r);
     }
 
@@ -285,7 +281,7 @@ const Fx = struct {
     }
 
     fn model(r: *Fx) *const model_mod.Model {
-        return &render3d_assets.get(r.doc.world().get(render3d_comps.Mesh3D, r.human()).?.rt.asset).model;
+        return &r.loaded.models.get(r.doc.world().get(render3d_comps.Mesh3D, r.human()).?.rt.asset).model;
     }
 
     fn clip(r: *Fx, name: []const u8) !*const model_mod.Clip {
@@ -367,7 +363,7 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
         try expect(turned(cl, r.model(), first, walk_time) > 1e-3);
         try expect(turned(cl, r.model(), second, walk_time) < 1e-6);
     }
-    const baked = clip_library.stats.retargets;
+    const baked = r.loaded.clips.stats.retargets;
 
     try r.role(.lower_arm_l);
     try expectEqualStrings("lowerarm01.L", r.panel.jointOf(.lower_arm_l).?);
@@ -391,7 +387,7 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
         try expectEqualStrings(example, disk);
         const cl = try r.clip(walk);
         try expect(turned(cl, r.model(), first, walk_time) > 1e-3);
-        try expectEqual(baked, clip_library.stats.retargets);
+        try expectEqual(baked, r.loaded.clips.stats.retargets);
     }
 
     try r.click("save");
@@ -403,7 +399,7 @@ test "bonemap editor: a role given another joint through the panel is saved, bak
         defer alloc.free(t);
         try expectEqualStrings(t, disk);
     }
-    try expectEqual(baked + 1, clip_library.stats.retargets);
+    try expectEqual(baked + 1, r.loaded.clips.stats.retargets);
     r.tick(walk_ticks);
     const after_wrist = worldRows(r, wrist);
     {
@@ -680,7 +676,7 @@ test "bonemap editor: the preview shows a library's clip on the model with the m
     defer alloc.free(scene_before);
     const rest = try alloc.dupe(Rows, r.palette());
     defer alloc.free(rest);
-    const retargets = clip_library.stats.retargets;
+    const retargets = r.loaded.clips.stats.retargets;
     const first = r.jointNamed("lowerarm01.L");
     const second = r.jointNamed("lowerarm02.L");
 
@@ -709,7 +705,7 @@ test "bonemap editor: the preview shows a library's clip on the model with the m
         defer fileio.alloc.free(example);
         try expectEqualStrings(example, disk);
     }
-    try expectEqual(retargets, clip_library.stats.retargets);
+    try expectEqual(retargets, r.loaded.clips.stats.retargets);
     try expect(turned(try r.clip(walk), r.model(), first, walk_time) > 1e-3);
 
     try r.click("play");

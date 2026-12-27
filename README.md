@@ -126,7 +126,7 @@ overrides its `-D` option),
 compiles a shader of the game with
 sokol-shdc and lets the game import it as `shd_mine`.
 
-In the game, `enginex.fileio.useDefaultAssetRoot()` sets the asset folder: the
+The runner sets the asset folder of a run (`ctx.assets.files`): the
 `assets` folder of the
 source tree when it exists, else `assets` next to the executable. A shipping
 build also tries `assets` in
@@ -1447,12 +1447,12 @@ the same bytes.
 `mesh2d.Mesh2D` is the scene component (`vertices`, `indices`, `art`,
 `normal_art`, `modulate`, `z`,
 `wrap`, `visible`, `lit`, `light_layers`). Add it to the scene registry and call
-`mesh2d.draw(&world, cv, normals, alpha)` once per canvas; `normals` is the
-normals canvas of
+`mesh2d.draw(.{ .world = &world, .assets = ctx.assets, .cv = cv, .normals =
+normals, .alpha = alpha })` once per canvas; `normals` is the normals canvas of
 the soft lights or null. `Mesh2D.bounds(global)` gives the world rectangle for
 the editor's
 outline and picking. `lights2d.drawMesh` is `drawSprite` for a mesh.
-`gfx.registerTexture(name, tex)` names a
+`ctx.assets.registerTexture(name, tex)` names a
 texture made in code so `art` can find it.
 
 `mesh2d.trim(alloc, rgba, w, h, .{})` turns an RGBA8 image into a mesh that
@@ -3347,7 +3347,7 @@ if (comptime e.build_options.editor) {
             .scene_path = "scenes/chapter1.scene",
             .source_dir = e.fileio.project_dir,
             .grid = 48,
-        } });
+        }, .gfx = ctx.gfx, .assets = ctx.assets });
         defer ed.destroy();
         return ed.run(app_game, app_config);
     }
@@ -3580,10 +3580,11 @@ sound has taken the voice since.
 
 ```zig
 const e = @import("enginex");
-const hit = e.audio.loadWav("audio/sfx/hit_0.wav").?;
+const files = &ctx.assets.files;
+const hit = e.audio.Sound.load(files, "audio/sfx/hit_0.wav").?;
 _ = ctx.audio.play(hit, .{ .volume_db = -3, .pitch = 1.05 });
 
-const song = e.audio.loadStream("audio/music/title.mp3").?;
+const song = e.audio.StreamData.load(files, "audio/music/title.mp3").?;
 const music = ctx.audio.stream(song, .{ .bus = .music }) orelse .none;
 ctx.audio.fadeOut(music, 2.0);
 ```
@@ -4126,10 +4127,11 @@ before, and the message says which roles are missing.
 - An editor reads and writes the same data: `render3d.retarget.mappingOf(arena,
   model)` gives the joints, the map in
   use, the guess and the issues, `humanoid.Role.all` lists the roles, and
-  `render3d.retarget.save(path, file)` writes the file.
+  `render3d.retarget.save(files, path, file)` writes the file below the asset
+  folder `files` (`&ctx.assets.files`).
   The Bone Map panel of the engine editor edits the file ([Editor](#editor)).
   Its preview uses
-  `render3d.clip_library.preview`, which retargets one clip with maps given as
+  `ctx.assets.clips.preview`, which retargets one clip with maps given as
   values and touches no clip a game plays.
 - Retargeting at runtime is not done. A baked clip costs nothing per tick,
   shares poses between entities and works with
@@ -4738,7 +4740,7 @@ A model can carry coarser versions of its meshes. The renderer draws the
 coarsest one whose error, projected on the
 screen, stays under a threshold, so a far prop costs a fraction of the
 triangles. Level of detail is off until
-`render3d.lod.settings.enabled` is set: with it off no level is made and every
+`ctx.assets.models.lod.enabled` is set: with it off no level is made and every
 mesh draws level 0.
 Turning it on or off while models are loaded works: at the start of the next
 frame the loaded models get their
@@ -4750,8 +4752,8 @@ hero3d's whole level (ReleaseFast), so change these settings at a load screen,
 not in the middle of play.
 
 ```zig
-render3d.lod.settings.enabled = true;
-render3d.lod.settings.threshold_px = 1;   // the default
+ctx.assets.models.lod.enabled = true;
+ctx.assets.models.lod.threshold_px = 1;   // the default
 // per object: 2 holds a mesh to half the error, 0.5 allows twice as much
 .Mesh3D = .{ .mesh = "props/rock.glb", .lod_bias = 0.5 },
 ```
@@ -4785,7 +4787,7 @@ field of view (or ortho size) and
 the framebuffer height. A level is used while the error is within `threshold_px`
 / (`bias` x `lod_bias`) pixels.
 
-| Setting (`render3d.lod.settings`) | Default | Meaning |
+| Setting (`ctx.assets.models.lod`) | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | false | Make levels for every model and pick them when drawing. |
 | `threshold_px` | 1 | Screen error a level may have, in pixels. |
@@ -5956,7 +5958,7 @@ is 3D only and is not compiled into a 2D game.
   OpenGL and Direct3D 11 all have them, a layer wraps, mips and filters in
   hardware, and a low mip cannot bleed into the next
   picture of an atlas. The cost is that all layers have one size,
-  `render3d.decal.layer_size` (512 by default, `setLayerSize`):
+  the runner option `decal_size` (512 by default):
   a picture is scaled to it, so a small one is stored larger than it is. 256
   layers at most. Albedo and emission are decoded
   from sRGB in the shader, filtered in sRGB space as the mips of the model
@@ -5994,7 +5996,7 @@ Models load when the camera comes near and unload when it leaves, on a worker
   entity first shows up, as they always did.
 
 ```zig
-render3d.streaming.settings = .{ .enabled = true, .memory_budget_mb = 512, .load_radius = 150, .unload_radius = 200 };
+ctx.assets.streaming.settings = .{ .enabled = true, .memory_budget_mb = 512, .load_radius = 150, .unload_radius = 200 };
 ```
 
 Set it before the first update. The streamed things are the `Mesh3D`s
@@ -6046,11 +6048,12 @@ Set it before the first update. The streamed things are the `Mesh3D`s
   is within `load_radius - far` of the range, and frees when the camera goes
   away. Meshes with no range are
   always near. Begin ranges are not used.
-- A model something else loaded (`assets.load`, a `ModelCollider`) stays where
+- A model something else loaded (`ctx.assets.models.load`, a `ModelCollider`)
+  stays where
   it is and is not counted.
-- Models are read through `fileio.asset_io`, an interface of two functions
-  (`read`, `size`) that a platform with its own file system replaces; the
-  default reads files below the asset root. Both are called from worker threads.
+- Models are read through the runner option `asset_io`, an interface of two
+  functions (`read`, `size`) that a platform with its own file system gives;
+  without one the files below the asset root are read. Both are called from worker threads.
   External `.bin` buffers of a `.gltf` are still read by cgltf itself.
 - `streaming.stats` has what is loaded, the bytes, the largest bytes ever held,
   loads, unloads, upgrades, loads that did not fit, the main thread time of the

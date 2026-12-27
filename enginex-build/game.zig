@@ -63,8 +63,7 @@ pub const EngineOptions = struct {
     target: Build.ResolvedTarget,
     optimize: std.lang.Optimize,
     profile: Profile,
-    /// The folder with the game's runtime assets. The engine finds it from the executable
-    /// (`fileio.useDefaultAssetRoot`).
+    /// The folder with the game's runtime assets. The engine finds it from the executable.
     assets: ?Build.LazyPath = null,
     /// The folder the editor reads and writes scenes in. Default: the build root. A shipping
     /// build does not know it (see `isShipping`).

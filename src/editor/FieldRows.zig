@@ -6,6 +6,7 @@ const fixed_text = @import("../fixed_text.zig");
 const ig = @import("ig.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const c = ig.c;
@@ -243,10 +244,10 @@ fn drawLeafRow(ctx: *FieldRows, f: *const Field, bytes: []u8, label: [:0]const u
 
 pub const DataNote = enum { ok, wrong_ext, missing, unowned };
 
-pub fn dataNote(doc: *Doc, hint: *const scene.Hint, current: []const u8, check: *const fn ([]const u8) bool) DataNote {
+pub fn dataNote(doc: *Doc, files: *const fileio.AssetFiles, hint: *const scene.Hint, current: []const u8) DataNote {
     if (!hint.extFits(current)) return .wrong_ext;
     const set = doc.dataSetFor(current) orelse return .unowned;
-    if (doc.dataSets()[set].root == .assets and !check(current)) return .missing;
+    if (doc.dataSets()[set].root == .assets and !files.has(current)) return .missing;
     return .ok;
 }
 
@@ -269,14 +270,14 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
         c.igEndPopup();
     }
     if (current.len == 0) return changed;
-    const check = ed.opts.assetExists orelse defaultAssetExists;
+    const files = &ed.run_assets.files;
     switch (kind) {
         .texture => {
-            if (!check(current)) {
+            if (!files.has(current)) {
                 ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
-            } else thumbnail(current, 120, 56);
+            } else thumbnail(.{ .assets = ed.run_assets, .path = current, .max_w = 120, .max_h = 56 });
         },
-        .data => switch (dataNote(&ed.doc, &f.hint, current, check)) {
+        .data => switch (dataNote(&ed.doc, files, &f.hint, current)) {
             .ok => {},
             .wrong_ext => wrongExt(&f.hint),
             .missing => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{}),
@@ -285,7 +286,7 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
         .sound, .font, .other, .panorama => {
             if (!f.hint.extFits(current)) {
                 wrongExt(&f.hint);
-            } else if (check(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+            } else if (files.has(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
         },
     }
     return changed;
@@ -307,9 +308,10 @@ fn wrongExt(hint: *const scene.Hint) void {
     ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "{s}", .{extNote(hint, &buf)});
 }
 
-/// A picture of a texture in a box of at most `max_w` x `max_h` points; the full size on hover.
-pub fn thumbnail(path: []const u8, max_w: f32, max_h: f32) void {
-    const tex = gfx.texture(path);
+pub fn thumbnail(o: struct { assets: *RunAssets, path: []const u8, max_w: f32, max_h: f32 }) void {
+    const max_w = o.max_w;
+    const max_h = o.max_h;
+    const tex = o.assets.texture(o.path);
     if (tex.view.id == 0 or tex.w < 1 or tex.h < 1) return;
     const k = @min(@min(max_w / tex.w, max_h / tex.h), 1.0);
     const size = ig.v2(tex.w * k, tex.h * k);
@@ -318,7 +320,7 @@ pub fn thumbnail(path: []const u8, max_w: f32, max_h: f32) void {
         if (c.igBeginTooltip()) {
             const kk = @min(@min(360 / tex.w, 360 / tex.h), 2.0);
             c.igImageEx(ig.imageRef(tex.view), ig.v2(tex.w * kk, tex.h * kk), ig.v2(0, 0), ig.v2(1, 1));
-            ig.textColoredf(dim, "{s}   {d:.0} x {d:.0}", .{ path, tex.w, tex.h });
+            ig.textColoredf(dim, "{s}   {d:.0} x {d:.0}", .{ o.path, tex.w, tex.h });
             c.igEndTooltip();
         }
     }
@@ -366,10 +368,6 @@ pub fn drawStyleRows(ed: *Editor, set: usize, path: []const u8, readonly: bool) 
     if (sctx.changed) {
         doc.commitData(.{ .set = set, .path = path, .before = before, .merge = c.igIsAnyItemActive(), .label = "Edit style" }) catch |err| doc.opts.console.err("edit style: {s}", .{@errorName(err)});
     }
-}
-
-fn defaultAssetExists(path: []const u8) bool {
-    return fileio.assetExists(path);
 }
 
 fn widget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {

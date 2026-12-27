@@ -5,6 +5,7 @@ const sapp = sokol.app;
 const stm = sokol.time;
 const app = @import("app.zig");
 const audio = @import("audio.zig");
+const build_options = @import("build_options");
 const builtin = @import("builtin");
 const clock = @import("clock.zig");
 const ecs = @import("ecs/ecs.zig");
@@ -36,7 +37,7 @@ pub const Game = struct {
         const run = g.run;
         const c = o.cfg;
         const gx = run.gfx;
-        fileio.setAppName(c.app_name);
+        run.app_name = c.app_name;
         if (c.headless) {
             gx.headless = true;
             gx.setHeadlessSize(1280, 720);
@@ -209,14 +210,20 @@ const Loop = struct {
         if (builtin.os.tag == .macos and !cfg.offscreen and cfg.unthrottled and !cfg.vsync) gpu_frame_driver_start(sapp.macosGetWindow());
         gx.hot_reload = gx.hot_reload and !cfg.lockstep;
         game.input.live = !cfg.lockstep;
-        startup.begin("window to init_cb").endAt(lp.run_start);
-        const m_gfx = startup.begin("gfx.init");
+        const times = &game.run.startup;
+        startup.Mark.begin(times, "window to init_cb").endAt(lp.run_start);
+        const m_gfx = startup.Mark.begin(times, "gfx.init");
         gx.setup(cfg.render_graph);
+        game.run.assets.device = true;
+        if (comptime build_options.editor) {
+            game.run.assets.hot.app = game.run.app_name;
+            for (cfg.render_graph.shader_dirs) |dir| game.run.assets.hot.addDir(dir);
+        }
         if (cfg.shot_size) |sz| gx.setFixedSize(sz);
         m_gfx.end();
         game.audio.open(.{ .on = cfg.audio and !cfg.offscreen });
         game.input.pads.enabled = !cfg.offscreen;
-        const m_game = startup.begin("game.init");
+        const m_game = startup.Mark.begin(times, "game.init");
         game.init(game.ctx);
         m_game.end();
         if (lp.editor) |h| h.init(h.ctx);
@@ -240,7 +247,7 @@ const Loop = struct {
         if (dt > 0.25) dt = 0.25;
         if (run.frame_count == 0 and cfg.loading_frame and !cfg.lockstep and cfg.bench == null) {
             gx.beginFrame();
-            gx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug });
+            gx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug, .assets = run.assets });
             run.frame_count += 1;
             lp.last = stm.now();
             if (cfg.report_startup) log.info("startup: loading frame presented {d:.1} ms after run()\n", .{stm.ms(stm.since(lp.run_start))});
@@ -276,6 +283,7 @@ const Loop = struct {
         }
         const zr = prof.zone("render.record");
         gx.frame_dt = @floatCast(dt);
+        if (comptime build_options.editor) if (gx.hot_reload) run.assets.hot.poll(gx, @intFromFloat(stm.ms(now)));
         gx.beginFrame();
         if (lp.editor) |h| h.frame(h.ctx, dt);
         const alpha: f32 = if (cfg.lockstep or !ticking) 1.0 else @floatCast(lp.acc / app.tick_seconds);
@@ -284,13 +292,13 @@ const Loop = struct {
         if (lp.editor) |h| h.afterRender(h.ctx);
         zr.end();
         const zs = prof.zone("render.submit");
-        gx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug });
+        gx.endFrame(.{ .profiler = run.profiler, .debug = &run.debug, .assets = run.assets });
         zs.end();
         const first_frame = if (cfg.loading_frame and !cfg.lockstep and cfg.bench == null) @as(u64, 1) else 0;
         if (run.frame_count == first_frame and cfg.report_startup) {
-            startup.begin("first frame").endAt(frame0_start);
+            startup.Mark.begin(&run.startup, "first frame").endAt(frame0_start);
             log.info("startup: first presented frame {d:.1} ms after run()\n", .{stm.ms(stm.since(lp.run_start))});
-            startup.report();
+            run.startup.report();
         }
         run.frame_count += 1;
         zf.end();
@@ -323,6 +331,8 @@ const Loop = struct {
         if (lp.editor) |h| h.shutdown(h.ctx);
         game.shutdown(game.ctx);
         game.audio.close();
+        game.run.assets.unload();
+        game.run.assets.device = false;
         game.run.gfx.shutdownTimer();
         sokol.gfx.shutdown();
         // sokol_app does not return from `sapp.run` on macOS, so a failing exit code has to leave here.

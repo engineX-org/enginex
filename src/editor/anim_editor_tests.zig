@@ -5,6 +5,7 @@ const graph = @import("../anim/graph.zig");
 const graph_text = @import("../anim/graph_text.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const skel2d = @import("../skel2d.zig");
 const std = @import("std");
@@ -58,9 +59,10 @@ const Game = struct {
     files: scene.LayeredSource,
     with_rig: bool,
     root: scene.data.Root = .source,
+    link: ecs.RunLink,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &g.link });
         anim.install(&g.world, .{ .registry = &g.reg, .source = g.disk.source(), .root = g.root });
         if (g.with_rig) skel2d.install(&g.world, .{ .source = g.disk.source() });
         const z = try scene.dupeZ(alloc, text);
@@ -90,6 +92,7 @@ const Rig = struct {
     ctx: *c.ImGuiContext,
     con: Console,
     panel: AnimEditor,
+    loaded: *RunAssets,
 
     fn open(o: struct { dir: []const u8, rig_root: ?[]const u8 = null }) !*Rig {
         return openIn(.{ .dir = o.dir, .game_dir = o.rig_root orelse o.dir, .with_rig = o.rig_root != null, .root = .source });
@@ -103,6 +106,10 @@ const Rig = struct {
         r.game.disk = .{ .root = o.game_dir };
         r.game.with_rig = o.with_rig;
         r.game.root = o.root;
+        r.loaded = try RunAssets.create(.{ .gpa = alloc });
+        errdefer r.loaded.destroy();
+        if (o.root == .assets) r.loaded.files.setRoot(o.game_dir);
+        r.game.link = .{ .gpa = alloc, .assets = r.loaded };
         r.game.reg = registry();
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
@@ -128,6 +135,8 @@ const Rig = struct {
         r.doc.deinit();
         r.game.loaded.deinit();
         r.game.world.deinit();
+        r.game.link.deinit();
+        r.loaded.destroy();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
         alloc.destroy(r);
@@ -891,10 +900,6 @@ test "editor: the graph editor saves a graph of a game that keeps its graphs in 
     const start = try canonical(built_by_hand);
     defer alloc.free(start);
     try s.write("assets/" ++ path, start);
-    var rb: [512]u8 = undefined;
-    const old_root = try std.mem.print(&rb, "{s}", .{fileio.assetRoot()});
-    fileio.setAssetRoot(assets_dir);
-    defer fileio.setAssetRoot(old_root);
 
     const r = try Rig.openIn(.{ .dir = s.path(), .game_dir = assets_dir, .with_rig = false, .root = .assets });
     defer r.close();
@@ -915,10 +920,6 @@ test "editor: the graph editor saves a graph of a game that keeps its graphs in 
     try std.testing.expectError(error.TestUnexpectedResult, s.read(path));
     const cg = try r.game.world.resource(anim.Anim).?.loadGraph(path);
     try expect(cg.param("extra") != null);
-}
-
-fn assetsExist(_: []const u8) bool {
-    return true;
 }
 
 const ClipList = struct {
@@ -960,10 +961,10 @@ test "editor: the Inspector knows the rig and clip files of a Skeleton2D and the
     r.doc.opts.source_dir = skel2d_assets;
     const rig_ext: scene.Hint = .{ .exts = &.{".skel2d"} };
     const clips_ext: scene.Hint = .{ .exts = &.{".clips2d"} };
-    try expectEqual(FieldRows.DataNote.ok, FieldRows.dataNote(&r.doc, &rig_ext, "rig/hero.skel2d", assetsExist));
-    try expectEqual(FieldRows.DataNote.ok, FieldRows.dataNote(&r.doc, &clips_ext, "rig/hero.clips2d", assetsExist));
-    try expectEqual(FieldRows.DataNote.wrong_ext, FieldRows.dataNote(&r.doc, &rig_ext, "rig/hero.clips2d", assetsExist));
-    try expectEqual(FieldRows.DataNote.wrong_ext, FieldRows.dataNote(&r.doc, &clips_ext, "rig/hero.png", assetsExist));
+    try expectEqual(FieldRows.DataNote.ok, FieldRows.dataNote(&r.doc, &r.loaded.files, &rig_ext, "rig/hero.skel2d"));
+    try expectEqual(FieldRows.DataNote.ok, FieldRows.dataNote(&r.doc, &r.loaded.files, &clips_ext, "rig/hero.clips2d"));
+    try expectEqual(FieldRows.DataNote.wrong_ext, FieldRows.dataNote(&r.doc, &r.loaded.files, &rig_ext, "rig/hero.clips2d"));
+    try expectEqual(FieldRows.DataNote.wrong_ext, FieldRows.dataNote(&r.doc, &r.loaded.files, &clips_ext, "rig/hero.png"));
 
     var listed: std.ArrayList([]u8) = .empty;
     defer {

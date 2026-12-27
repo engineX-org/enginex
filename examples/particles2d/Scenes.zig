@@ -155,7 +155,7 @@ pub fn create(o: struct { gpa: std.mem.Allocator, link: *ecs.RunLink, bench_amou
         .bench_additive = o.bench_additive,
     };
     p2d.install(&sc.world);
-    makeSheet();
+    makeSheet(o.link.assets.?);
     return sc;
 }
 
@@ -164,7 +164,7 @@ pub fn deinit(sc: *Scenes) void {
     sc.gpa.destroy(sc);
 }
 
-fn makeSheet() void {
+fn makeSheet(assets: *e.Assets) void {
     const w = frame_px * sheet_cols;
     const h = frame_px * sheet_rows;
     const px = alloc.alloc(u8, w * h * 4) catch @panic("oom");
@@ -173,7 +173,7 @@ fn makeSheet() void {
         const c = sheet_colors[f];
         px[(y * w + x) * 4 ..][0..4].* = .{ c[0], c[1], c[2], 255 };
     };
-    gfx.registerTexture(sheet_art, gfx.textureFromPixels(w, h, px, .RGBA8));
+    assets.registerTexture(sheet_art, gfx.textureFromPixels(w, h, px, .RGBA8));
     alloc.free(px);
 }
 

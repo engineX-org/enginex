@@ -31,7 +31,6 @@ const m3 = e.math3d;
 const stm = e.sokol.time;
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
-const streaming = render3d.streaming;
 
 const dir = "zig-out/";
 const ref_txt = dir ++ "streaming_ref.txt";
@@ -136,13 +135,15 @@ pub const Check = struct {
     freed_bytes: usize = 1,
     freed_after: u32 = 0,
     preroll_frames: u32 = 0,
+    loaded: ?*e.Assets = null,
 
     pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
         self.ref = std.mem.eql(u8, run, "ref");
     }
 
     pub fn ready(self: *Check, world: *ecs.World) void {
-        if (!self.ref) render3d.streaming.settings = sw.settings(sw.default_budget_mb);
+        self.loaded = e.Assets.of(world);
+        if (!self.ref) self.loaded.?.streaming.settings = sw.settings(sw.default_budget_mb);
         sw.populate(world, &self.props);
     }
 
@@ -159,7 +160,7 @@ pub const Check = struct {
         switch (self.phase) {
             .warm => {
                 // Wait until the models near the start are there and nothing more is in flight.
-                const st = streaming.stats;
+                const st = self.loaded.?.streaming.stats;
                 if (self.ref) {
                     self.quiet += 1;
                 } else if (st.in_flight == 0 and st.loaded >= 1) self.quiet += 1 else self.quiet = 0;
@@ -178,18 +179,18 @@ pub const Check = struct {
             },
             .free => {
                 if (k == 0 and !self.ref) {
-                    streaming.setFocus(Vec3.v(5000, 0, 5000));
+                    self.loaded.?.streaming.setFocus(Vec3.v(5000, 0, 5000));
                     self.quiet = 0;
                 }
                 // A model that a job still reads cannot go: wait for the jobs.
-                self.quiet = if (streaming.stats.in_flight == 0) self.quiet + 1 else 0;
+                self.quiet = if (self.loaded.?.streaming.stats.in_flight == 0) self.quiet + 1 else 0;
                 const idle = self.ref or (k >= free_frames and self.quiet >= 3);
                 if (!idle) self.expire(now, "the jobs to end");
                 if (idle or self.failed) {
                     self.freed_after = k;
-                    self.freed_loaded = streaming.stats.loaded;
-                    self.freed_bytes = streaming.stats.resident_bytes;
-                    streaming.setFocus(null);
+                    self.freed_loaded = self.loaded.?.streaming.stats.loaded;
+                    self.freed_bytes = self.loaded.?.streaming.stats.resident_bytes;
+                    self.loaded.?.streaming.setFocus(null);
                     if (self.ref) self.writeRef();
                     self.begin(.preroll, frames);
                     setFocus(world, -step_m * @as(f32, @floatFromInt(walk_frames)), 1.6);
@@ -198,8 +199,8 @@ pub const Check = struct {
             },
             .preroll => {
                 self.preroll_frames = k;
-                const st = streaming.stats;
-                const settled = if (self.ref) k >= preroll_min else (k >= preroll_min and st.in_flight == 0 and st.loaded >= 1 and !streaming.pending(far + hold_margin_m));
+                const st = self.loaded.?.streaming.stats;
+                const settled = if (self.ref) k >= preroll_min else (k >= preroll_min and st.in_flight == 0 and st.loaded >= 1 and !self.loaded.?.streaming.pending(far + hold_margin_m));
                 if (!settled) self.expire(now, "the models at the end of the road");
                 if (settled or self.failed) self.begin(.back, frames);
             },
@@ -228,9 +229,9 @@ pub const Check = struct {
         self.hold_since = 0;
         self.phase_ns = nowNs();
         if (p == .forward) {
-            streaming.stats.update_ms_max = 0;
-            streaming.stats.update_cpu_ms_max = 0;
-            streaming.stats.peak_bytes = 0;
+            self.loaded.?.streaming.stats.update_ms_max = 0;
+            self.loaded.?.streaming.stats.update_cpu_ms_max = 0;
+            self.loaded.?.streaming.stats.peak_bytes = 0;
         }
     }
 
@@ -239,7 +240,7 @@ pub const Check = struct {
     /// seen to pop in. The reference run, which has everything, never holds. A hold that lasts over a minute fails
     /// the check: the streamer is broken or starved.
     fn mayAdvance(self: *Check, now: u64) bool {
-        if (self.ref or !streaming.pending(far + hold_margin_m)) {
+        if (self.ref or !self.loaded.?.streaming.pending(far + hold_margin_m)) {
             if (self.hold_since != 0) self.hold_max_ms = @max(self.hold_max_ms, ms(now -| self.hold_since));
             self.hold_since = 0;
             return true;
@@ -270,9 +271,9 @@ pub const Check = struct {
         self.frame_n += 1;
         if (self.frame_n <= self.frame_ms.len) self.frame_ms[self.frame_n - 1] = dt_ms;
         if (self.ref) return;
-        self.stream_ms_max = streaming.stats.update_cpu_ms_max;
-        self.stream_wall_max = streaming.stats.update_ms_max;
-        self.peak_resident = streaming.stats.peak_bytes;
+        self.stream_ms_max = self.loaded.?.streaming.stats.update_cpu_ms_max;
+        self.stream_wall_max = self.loaded.?.streaming.stats.update_ms_max;
+        self.peak_resident = self.loaded.?.streaming.stats.peak_bytes;
         const cam = e.camera3d.current(world).pos;
         for (self.props.items[0..self.props.n]) |*p| {
             const mr = world.get(render3d.Mesh3D, p.ent) orelse continue;
@@ -281,11 +282,11 @@ pub const Check = struct {
             if (surf <= far and !there) self.late += 1;
             if (self.frame_n == 1) {
                 p.was_there = there;
-                p.was_wanted = streaming.wanted(p.path);
+                p.was_wanted = self.loaded.?.streaming.wanted(p.path);
             }
             if (there and !p.was_there) self.min_lead = @min(self.min_lead, surf - far);
             p.was_there = there;
-            if (!p.was_wanted and streaming.wanted(p.path)) {
+            if (!p.was_wanted and self.loaded.?.streaming.wanted(p.path)) {
                 p.was_wanted = true;
                 self.min_wanted = @min(self.min_wanted, surf - far + p.radius);
             }
@@ -300,7 +301,7 @@ pub const Check = struct {
     fn writeRef(self: *Check) void {
         var total: usize = 0;
         for (models) |path| {
-            if (render3d.assets.find(path)) |h| total += render3d.assets.get(h).bytes;
+            if (self.loaded.?.models.find(path)) |h| total += self.loaded.?.models.get(h).bytes;
         }
         var buf: [256]u8 = undefined;
         const txt = std.mem.printSentinel(&buf, "world_bytes={d}\nframe_max={d:.3}\nframe_p99={d:.3}\n", .{ total, self.frame_max, self.p99() }, 0) catch return;
@@ -318,9 +319,9 @@ pub const Check = struct {
     }
 
     fn evaluate(self: *Check) u8 {
-        const st = streaming.stats;
+        const st = self.loaded.?.streaming.stats;
         const mb = 1.0 / 1048576.0;
-        const budget: f64 = @as(f64, streaming.settings.memory_budget_mb) * 1048576.0;
+        const budget: f64 = @as(f64, self.loaded.?.streaming.settings.memory_budget_mb) * 1048576.0;
         var world_bytes: f64 = 0;
         var ref_max: f32 = 0;
         var ref_p99: f32 = 0;

@@ -256,7 +256,7 @@ const Emitter = struct {
         bind.views[shd.VIEW_st_a] = tx[0];
         bind.views[shd.VIEW_st_b] = tx[1];
         bind.views[shd.VIEW_st_c] = tx[2];
-        bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else o.view.gfx.white_tex.view;
+        bind.views[shd.VIEW_tex] = if (textured) o.view.assets.texture(p.texture).view else o.view.gfx.white_tex.view;
         bind.samplers[shd.SMP_st_smp] = s.pipes.fetch;
         bind.samplers[shd.SMP_tex_smp] = smp_tex;
         if (!o.velocity) {

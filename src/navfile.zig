@@ -22,10 +22,10 @@ pub fn saveStamp(path: []const u8, hash: u64) error{WriteFailed}!void {
     if (!fileio.writeFile(full, text)) return error.WriteFailed;
 }
 
-pub fn readStamp(asset: []const u8) ?u64 {
+pub fn readStamp(files: *const fileio.AssetFiles, asset: []const u8) ?u64 {
     var pb: [600]u8 = undefined;
     const name = std.mem.print(&pb, "{s}{s}", .{ asset, stamp_ext }) catch return null;
-    const text = fileio.readAsset(name) orelse return null;
+    const text = files.read(name) orelse return null;
     defer fileio.alloc.free(text);
     const line = std.mem.trim(u8, text, " \r\n");
     if (!std.mem.startsWith(u8, line, stamp_prefix)) return null;

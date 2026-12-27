@@ -100,10 +100,10 @@ fn addFeatures(gx: *e.gfx.Gfx, f: Game.Flags) !void {
     };
 }
 
-fn prepare(name: []const u8, run: []const u8) void {
+fn prepare(ctx: *e.app.Ctx, name: []const u8, run: []const u8) void {
     inline for (0..checks.len) |i| {
         if (std.mem.eql(u8, checks[i].name, name)) {
-            if (@hasDecl(Module(i), "prepare")) Module(i).prepare(run);
+            if (@hasDecl(Module(i), "prepare")) Module(i).prepare(ctx, run);
         }
     }
 }
@@ -141,7 +141,7 @@ pub const Game = struct {
 
     pub fn install(ctx: *e.app.Ctx, f: Flags) !void {
         if (expectsFail(f)) log.expectErr(.{});
-        if (f.check) |name| prepare(name, runOf(f));
+        if (f.check) |name| prepare(ctx, name, runOf(f));
         const w = ctx.world;
         e.transform.install3D(w);
         e.camera3d.install(w);

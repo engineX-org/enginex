@@ -1,3 +1,4 @@
+const Assets = @import("../Assets.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const geometry = @import("geometry.zig");
@@ -125,10 +126,11 @@ pub fn setBlob(w: *ecs.World, blob: []const u8) mesh.Error!void {
 }
 
 pub fn load(w: *ecs.World, asset: []const u8) Error!void {
-    const bytes = fileio.readAsset(asset) orelse return error.FileNotFound;
+    const files = &(Assets.of(w) orelse return error.FileNotFound).files;
+    const bytes = files.read(asset) orelse return error.FileNotFound;
     defer fileio.alloc.free(bytes);
     try setBlob(w, bytes);
-    navOf(w).stamp = readStamp(asset);
+    navOf(w).stamp = readStamp(files, asset);
 }
 
 pub const saveStamp = navfile.saveStamp;

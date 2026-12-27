@@ -1,15 +1,5 @@
-//! The scene editor. A game opts in from its `main`:
-//!
-//!     if (comptime e.build_options.editor) {
-//!         if (hasFlag(args, "editor")) {
-//!             const ed = try e.editor.Editor.create(.{ .gpa = gpa, .gfx = ctx.gfx, .config = .{
-//!                 .host = e.editor.Host.from(Game, &game),
-//!                 .scene_path = "scenes/chapter1.scene",
-//!             } });
-//!             defer ed.destroy();
-//!             return ed.run(app_game, app_config);
-//!         }
-//!     }
+//! The scene editor. A game opts in from its `main` in a build with `build_options.editor`: it makes the editor
+//! with `create` and hands it the app loop with `run`.
 //!
 //! `run` hosts the app loop: the window shows the editor's panels (Hierarchy, Scene, Game, Inspector,
 //! Assets, Console, Profiler) in a docking layout, the game's frame is drawn through its render graph
@@ -26,6 +16,7 @@ const ig = @import("ig.zig");
 const loop = @import("../loop.zig");
 const m = @import("../math.zig");
 const profile = @import("../profile.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const c = ig.c;
 const debug = @import("../debug.zig");
@@ -111,6 +102,7 @@ bonemap_editor: BonemapEditor,
 /// Points per pixel of the window, for a test without a window.
 dpi_override: ?f32 = null,
 gx: *gfx.Gfx,
+run_assets: *RunAssets,
 /// The run this editor hosts, from `run` on. A script or the editor check ends the run through it.
 app_run: ?*app.Run = null,
 /// The editor check of this session, from the first frame to shutdown; null when `Check.enabled` is false.
@@ -118,12 +110,12 @@ check: ?*Check = null,
 
 /// The editor of one session. `run` hosts the app loop with it, and `destroy` frees it. The
 /// document is not open yet: `run` opens it, and a caller without the app loop sets `doc` itself. `gfx` is the
-/// renderer of the run the editor will host (`ctx.gfx`).
-pub fn create(o: struct { gpa: Allocator, config: Options, gfx: *gfx.Gfx }) !*Editor {
+pub fn create(o: struct { gpa: Allocator, config: Options, gfx: *gfx.Gfx, assets: *RunAssets }) !*Editor {
     const ed = try o.gpa.create(Editor);
     ed.* = .{
         .gpa = o.gpa,
         .gx = o.gfx,
+        .run_assets = o.assets,
         .doc = undefined,
         .opts = o.config,
         .grid = o.config.grid,
@@ -269,7 +261,7 @@ fn hookInit(ctx: *anyopaque) void {
     // The 3D Scene view has no widget to hold a drag, so a window moves by its title bar only.
     io.*.ConfigWindowsMoveFromTitleBarOnly = true;
     var pb: [512]u8 = undefined;
-    const path = fileio.userPath(&pb, "imgui.ini");
+    const path = fileio.userPath(.{ .buf = &pb, .app = e.app_run.?.app_name, .name = "imgui.ini" });
     const n = @min(path.len, e.ini_path.len - 1);
     @memcpy(e.ini_path[0..n], path[0..n]);
     e.ini_path[n] = 0;
@@ -284,7 +276,7 @@ fn hookInit(ctx: *anyopaque) void {
     });
     e.assets.scan(e);
     e.console.info("editor: {s}/{s}, layout in {s}", .{ e.opts.source_dir, e.opts.scene_path, path });
-    if (Check.enabled()) e.check = Check.create(.{ .gpa = e.gpa }) catch |err| @panic(@errorName(err));
+    if (Check.enabled()) e.check = Check.create(.{ .gpa = e.gpa, .app_name = e.app_run.?.app_name }) catch |err| @panic(@errorName(err));
 }
 
 fn hookShutdown(ctx: *anyopaque) void {
@@ -348,7 +340,7 @@ fn hookAfterRender(ctx: *anyopaque) void {
     e.doc.previewAnimatorsEnd();
     if (comptime profile.has3d) context.attach3D(e.doc.context);
     const cx = e.doc.context orelse return;
-    cx.draw(e.opts.boundHost(), e.gx.layer(e.opts.world_layer));
+    cx.draw(e.run_assets, e.opts.boundHost(), e.gx.layer(e.opts.world_layer));
 }
 
 fn hookFrame(ctx: *anyopaque, dt: f64) void {

@@ -198,7 +198,7 @@ pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
     l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
-    sc.disk = .{ .root = e.fileio.assetRoot() };
+    sc.disk = .{ .root = sc.link.assets.?.files.root() };
     sc.disk_first = .{ .first = sc.disk.source(), .second = sc.source.source() };
     const edited = sc.disk_first.source();
     sc.project_first = .{ .first = sc.project.source(), .second = sc.source.source() };

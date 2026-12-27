@@ -28,12 +28,12 @@ pub const Loaded = struct {
     }
 };
 
-/// Reads the bone map beside `asset_path`. Strings of the result belong to `a`.
-pub fn load(a: std.mem.Allocator, asset_path: []const u8) Loaded {
+/// Reads the bone map beside `asset_path` in `files`. Strings of the result belong to `a`.
+pub fn load(a: std.mem.Allocator, files: *const fileio.AssetFiles, asset_path: []const u8) Loaded {
     var out: Loaded = .{};
     var pb: [1024]u8 = undefined;
     const p = pathOf(&pb, asset_path);
-    const data = fileio.readAsset(p) orelse return out;
+    const data = files.read(p) orelse return out;
     defer fileio.alloc.free(data);
     const src = a.allocSentinel(u8, data.len, 0) catch return out;
     @memcpy(src, data);
@@ -50,15 +50,15 @@ pub fn load(a: std.mem.Allocator, asset_path: []const u8) Loaded {
     return out;
 }
 
-/// Writes `file` as the bone map beside `asset_path`. False when it cannot write.
-pub fn save(asset_path: []const u8, file: File) bool {
+/// Writes `file` as the bone map beside `asset_path` in `files`. False when it cannot write.
+pub fn save(files: *const fileio.AssetFiles, asset_path: []const u8, file: File) bool {
     var pb: [1024]u8 = undefined;
     const p = pathOf(&pb, asset_path);
     var buf: [16 * 1024]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
     hum.write(&w, file) catch return false;
     var fb: [1024]u8 = undefined;
-    const full = fileio.assetPath(&fb, p);
+    const full = files.path(&fb, p);
     return fileio.writeFile(full, w.buffered());
 }
 
@@ -88,12 +88,12 @@ pub const Mapping = struct {
     broken: bool,
 };
 
-pub fn mappingOf(a: std.mem.Allocator, md: *const Model) ?Mapping {
+pub fn mappingOf(a: std.mem.Allocator, files: *const fileio.AssetFiles, md: *const Model) ?Mapping {
     const sk = &(md.skeleton orelse return null);
     const skin = md.skin.?;
     const names = a.alloc([]const u8, skin.joints.len) catch return null;
     for (names, skin.joints) |*o, nd| o.* = md.nodes[nd].name;
-    const loaded = load(a, md.path);
+    const loaded = load(a, files, md.path);
     var cur = hum.resolve(names, sk.parent, loaded.file);
     if (cur.n_issues < hum.max_issues) {
         if (rigOfModel(a, md)) |rig| sideIssues(&rig, &cur) else |err| log.warn("retarget: cannot read the rig of {s}: {s}", .{ md.path, @errorName(err) });

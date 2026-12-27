@@ -1,3 +1,4 @@
+const Assets = @import("Assets.zig");
 const camera2d = @import("camera2d/camera2d.zig");
 const ecs = @import("ecs/ecs.zig");
 const gfx = @import("gfx.zig");
@@ -22,6 +23,7 @@ const Fx = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     gx: *gfx.Gfx,
+    run_assets: *Assets,
     link: ecs.RunLink,
     gpa: std.mem.Allocator,
 
@@ -31,7 +33,9 @@ const Fx = struct {
         f.gpa = o.gpa;
         f.gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .headless = true });
         errdefer f.gx.destroy();
-        f.link = .{ .gpa = o.gpa, .gfx = f.gx };
+        f.run_assets = try Assets.create(.{ .gpa = o.gpa });
+        errdefer f.run_assets.destroy();
+        f.link = .{ .gpa = o.gpa, .gfx = f.gx, .assets = f.run_assets };
         errdefer f.link.deinit();
         f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &f.link });
         errdefer f.world.deinit();
@@ -54,6 +58,7 @@ const Fx = struct {
         f.prefabs.deinit();
         f.world.deinit();
         f.link.deinit();
+        f.run_assets.destroy();
         f.gx.destroy();
         f.gpa.destroy(f);
     }

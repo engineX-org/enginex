@@ -517,7 +517,9 @@ pub const Hero = struct {
         return .{ .pos = at.add(v2(-16, -72)), .size = v2(32, 72) };
     }
 
-    pub fn draw(p: *const Hero, scarf: *const Scarf, cv: *gfx.Canvas, at: Vec2, lift: Color) void {
+    pub fn draw(p: *const Hero, o: struct { assets: *e.Assets, scarf: *const Scarf, cv: *gfx.Canvas, at: Vec2, lift: Color }) void {
+        const cv = o.cv;
+        const at = o.at;
         const z = cv.z;
         const lit = cv.lit;
         defer {
@@ -527,7 +529,7 @@ pub const Hero = struct {
         cv.z = z - 1;
         drawShadow(cv, at, 46.0, p.shadow_h);
         cv.lit = false;
-        scarf.draw(cv, at, lift);
+        o.scarf.draw(o.assets, cv, at, o.lift);
         cv.lit = lit;
         cv.z = z + 2;
         drawSlash(p, cv, at);

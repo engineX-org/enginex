@@ -24,6 +24,7 @@ const host_mod = @import("host.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const profile = @import("../profile.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sokol_time = @import("sokol").time;
 const sprite_anim = @import("../anim/sprite_anim.zig");
@@ -34,7 +35,7 @@ const nav2d = @import("../nav2d/nav2d.zig");
 const skel2d = @import("../skel2d.zig");
 const bonemap_store = if (profile.has3d) @import("bonemap_store.zig") else struct {
     pub const Store = struct {
-        pub fn init(_: Allocator) Store {
+        pub fn init(_: Allocator, _: ?*const fileio.AssetFiles) Store {
             return .{};
         }
         // zlinter-disable-next-line no_empty_block - the stub Store owns nothing
@@ -42,7 +43,6 @@ const bonemap_store = if (profile.has3d) @import("bonemap_store.zig") else struc
     };
 };
 const render3d_comps = if (profile.has3d) @import("../render3d/components.zig") else struct {};
-const clip_library = if (profile.has3d) @import("../render3d/clip_library.zig") else struct {};
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -284,14 +284,21 @@ pub const Doc = struct {
     /// source so the next rebuild sees them whether or not the source is the disk.
     written: std.ArrayList(scene.EmbeddedFile) = .empty,
     written_source: scene.EmbeddedSource = .{ .files = &.{} },
+    run_assets: ?*RunAssets,
+
+    pub fn assetRoot(d: *const Doc) []const u8 {
+        return if (d.run_assets) |a| a.files.root() else "";
+    }
 
     pub fn init(gpa: Allocator, host: Host, opts: Options) Doc {
+        const run_assets = RunAssets.of(host.world(host.ctx));
         return .{
             .gpa = gpa,
             .pool = .init(gpa),
             .graphs = .init(gpa, scene.Source.none),
             .rigs = .init(gpa, scene.Source.none),
-            .bonemaps = .init(gpa),
+            .bonemaps = .init(gpa, if (run_assets) |a| &a.files else null),
+            .run_assets = run_assets,
             .host = host,
             .reg = host.scene(host.ctx).prefabs.reg,
             .opts = opts,
@@ -1310,7 +1317,9 @@ pub const Doc = struct {
             }
         }
         if (comptime profile.has3d) {
-            if (maps_changed) _ = clip_library.reloadChanged();
+            if (maps_changed) if (d.run_assets) |a| {
+                _ = a.clips.reloadChanged();
+            };
         }
         var active: ?[]const u8 = null;
         for (o.x.tabs) |t| {
@@ -1455,7 +1464,7 @@ pub const Doc = struct {
         }
         const runtime = d.host.world(d.host.ctx).resource(anim.Anim);
         const graph_root: scene.data.Root = if (runtime) |an| an.root else .source;
-        d.graph_disk = .{ .root = if (graph_root == .assets) fileio.assetRoot() else d.opts.source_dir };
+        d.graph_disk = .{ .root = if (graph_root == .assets) d.assetRoot() else d.opts.source_dir };
         d.graph_layers = .{ .first = d.graph_disk.source(), .second = if (runtime) |an| an.graph_store.source else scene.Source.none };
         d.graphs.source = d.graph_layers.source();
         if (n < d.data_buf.len) {
@@ -1492,7 +1501,7 @@ pub const Doc = struct {
         }
         d.rig_set = null;
         if (d.host.world(d.host.ctx).resource(skel2d.Assets)) |assets| {
-            d.rig_disk = .{ .root = if (assets.root == .assets) fileio.assetRoot() else d.opts.source_dir };
+            d.rig_disk = .{ .root = if (assets.root == .assets) d.assetRoot() else d.opts.source_dir };
             d.rig_layers = .{ .first = d.rig_disk.source(), .second = assets.rig_store.source };
             d.rigs.source = d.rig_layers.source();
             for (assets.dataSets()) |s| {
@@ -1651,7 +1660,7 @@ pub const Doc = struct {
     }
 
     pub fn dataRoot(d: *const Doc, ds: scene.DataSet) []const u8 {
-        return if (ds.root == .assets) fileio.assetRoot() else d.opts.source_dir;
+        return if (ds.root == .assets) d.assetRoot() else d.opts.source_dir;
     }
 
     /// The path on disk of the file `rel` of the game's source folder (a scene, a prefab). The editor reads
@@ -1691,7 +1700,9 @@ pub const Doc = struct {
         d.dataSets()[set].setDirty(.{ .path = path, .dirty = false });
         d.opts.console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
         if (comptime profile.has3d) {
-            if (set == d.bonemap_set) _ = clip_library.reloadChanged();
+            if (set == d.bonemap_set) if (d.run_assets) |a| {
+                _ = a.clips.reloadChanged();
+            };
         }
         if ((set == d.graph_set or set == d.rig_set or set == d.bonemap_set) and d.mode == .edit) {
             d.files_changed = true;

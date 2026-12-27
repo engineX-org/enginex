@@ -12,6 +12,7 @@
 const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
+const Assets = @import("../Assets.zig");
 const envm = @import("environment.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
@@ -58,8 +59,23 @@ const Gpu = struct {
 var g: Gpu = .{};
 
 /// The settings the baked sky comes from, with an owned copy of the panorama path.
-var last: ?Environment = null;
-var last_path: []u8 = &.{};
+pub const Baked = struct {
+    env: ?Environment = null,
+    path: []u8 = &.{},
+
+    pub fn deinit(b: *Baked) void {
+        if (b.path.len > 0) alloc.free(b.path);
+        b.* = .{};
+    }
+
+    fn remember(b: *Baked, e: *const Environment) void {
+        const path = alloc.dupe(u8, e.panorama) catch return;
+        if (b.path.len > 0) alloc.free(b.path);
+        b.path = path;
+        b.env = e.*;
+        b.env.?.panorama = path;
+    }
+};
 
 fn ensureBase() void {
     if (g.base_ready) return;
@@ -151,29 +167,23 @@ fn prefilter(gx: *gfx.Gfx) void {
     }
 }
 
-fn remember(e: *const Environment) void {
-    const path = alloc.dupe(u8, e.panorama) catch return;
-    if (last_path.len > 0) alloc.free(last_path);
-    last_path = path;
-    last = e.*;
-    last.?.panorama = path;
-}
-
-/// Makes the baked sky match `e` and sets `active` and `sh`. Call before the frame's passes begin.
-/// A null or disabled environment switches the lighting off but keeps what was baked.
-pub fn sync(gx: *gfx.Gfx, e: ?*const Environment) void {
+/// Makes the baked sky match `e` and sets `active` and `sh`. Call before the frame's passes begin. A null or
+/// disabled environment switches the lighting off but keeps what was baked. `loaded` reads the panorama and keeps
+/// the settings of the bake.
+pub fn sync(gx: *gfx.Gfx, loaded: *Assets, e: ?*const Environment) void {
     active = false;
     const env = e orelse return;
     if (!env.enabled) return;
     ensureBase();
-    if (last == null or !envm.sameBake(&last.?, env)) {
-        const src = envm.bake(alloc, env) orelse envm.bake(alloc, &(Environment{}).toLinear()) orelse return;
+    const baked = &loaded.sky;
+    if (!g.have_sky or baked.env == null or !envm.sameBake(&baked.env.?, env)) {
+        const src = envm.bake(alloc, &loaded.files, env) orelse envm.bake(alloc, &loaded.files, &(Environment{}).toLinear()) orelse return;
         defer src.deinit(alloc);
         uploadSource(src);
         prefilter(gx);
         sh = src.sh;
         g.have_sky = true;
-        remember(env);
+        baked.remember(env);
     }
     if (!g.have_sky) return;
     ensureLut();
@@ -310,9 +320,6 @@ pub fn shutdown() void {
     invalidatePipelines();
     sky_pipes.deinit(alloc);
     sky_pipes = .empty;
-    if (last_path.len > 0) alloc.free(last_path);
-    last_path = &.{};
-    last = null;
     active = false;
     g.have_sky = false;
 }

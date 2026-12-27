@@ -3,10 +3,6 @@
 //! pixels stay encoded until the renderer uploads them, so loading a file costs milliseconds and
 //! tests need no GPU.
 //!
-//!     var model = try Model.load(alloc, "art/hero.glb", .{});   // path relative to the asset root
-//!     defer model.deinit();
-//!     model.meshes.len, model.skin.?.joints.len, model.clips[0].duration
-//!
 //! Limits, all checked at load with an error that names the file: triangle lists only, one skin
 //! per file, at most `max_joints` joints (a vertex names its joints with one byte), at most
 //! `max_nodes` nodes in a skinned file. A vertex has up to `max_influences` joint weights: `JOINTS_0` and `JOINTS_1`; a file
@@ -222,12 +218,6 @@ pub const Clip = struct {
 
 pub const Diag = @import("../scene/reflect.zig").Diag;
 
-pub const LoadOptions = struct {
-    keep_raw: bool = false,
-    /// Where the reason of a failed load goes. Null: the reason is printed.
-    diag: ?*Diag = null,
-};
-
 fn problem(diag: ?*Diag, comptime fmt: []const u8, args: anytype) void {
     if (diag) |d| return d.print(fmt, args);
     log.err(fmt, args);
@@ -293,14 +283,14 @@ pub const Model = struct {
         }
     }
 
-    pub fn syncLods(md: *Model) !bool {
-        const want = lod.wanted();
-        if (lod.sameBuild(md.lod_built, want)) return false;
+    pub fn syncLods(md: *Model, settings: lod.Settings) !bool {
+        const want = settings.wanted();
+        if (lod.Build.same(md.lod_built, want)) return false;
         const gpa = md.arena.child_allocator;
         for (md.meshes) |*mesh| lod.drop(gpa, mesh);
         md.lod_built = null;
         for (md.meshes) |*mesh| {
-            if (mesh.lod_levels == 1 and mesh.morph == null) try lod.generate(gpa, mesh);
+            if (mesh.lod_levels == 1 and mesh.morph == null) try settings.generate(gpa, mesh);
         }
         md.lod_built = want;
         md.sumLods();
@@ -312,38 +302,40 @@ pub const Model = struct {
         return null;
     }
 
-    pub fn load(gpa: std.mem.Allocator, rel_path: []const u8, opts: LoadOptions) LoadError!Model {
-        if (std.mem.startsWith(u8, rel_path, "builtin:")) return builtin(gpa, rel_path, opts.diag);
-        const data = fileio.readAsset(rel_path) orelse {
-            problem(opts.diag, "model: cannot read {s}\n", .{rel_path});
+    /// Reads the model at `path` below the asset root of `files`, or makes the `builtin:` mesh of that name.
+    /// `lod` generates levels of detail at import. `diag` takes the reason of a failed load; null prints it.
+    pub fn load(o: struct { gpa: std.mem.Allocator, files: *const fileio.AssetFiles, path: []const u8, lod: lod.Settings = .{}, keep_raw: bool = false, diag: ?*Diag = null }) LoadError!Model {
+        if (std.mem.startsWith(u8, o.path, "builtin:")) return builtin(o.gpa, o.path, o.diag);
+        const data = o.files.read(o.path) orelse {
+            problem(o.diag, "model: cannot read {s}\n", .{o.path});
             return error.NotFound;
         };
-        return loadBytesOpts(gpa, rel_path, data, opts);
+        return loadBytes(.{ .gpa = o.gpa, .files = o.files, .path = o.path, .data = data, .lod = o.lod, .keep_raw = o.keep_raw, .diag = o.diag });
     }
 
-    /// Takes ownership of `data` (allocated with `fileio.alloc`).
-    pub fn loadBytes(gpa: std.mem.Allocator, rel_path: []const u8, data: []u8) LoadError!Model {
-        return loadBytesOpts(gpa, rel_path, data, .{});
-    }
-
-    pub fn loadBytesOpts(gpa: std.mem.Allocator, rel_path: []const u8, data: []u8, opts_in: LoadOptions) LoadError!Model {
+    /// `load` from the bytes of the file. Takes ownership of `data` (allocated with `fileio.alloc`). `files` is
+    /// where a `.gltf` finds its buffer files; null for bytes that hold their buffers.
+    pub fn loadBytes(o: struct { gpa: std.mem.Allocator, files: ?*const fileio.AssetFiles = null, path: []const u8, data: []u8, lod: lod.Settings = .{}, keep_raw: bool = false, diag: ?*Diag = null }) LoadError!Model {
+        const gpa = o.gpa;
+        const rel_path = o.path;
+        const data = o.data;
         errdefer fileio.alloc.free(data);
         var opts = std.mem.zeroes(c.cgltf_options);
         var gl: ?*c.cgltf_data = null;
         if (c.cgltf_parse(&opts, data.ptr, data.len, &gl) != c.cgltf_result_success) {
-            problem(opts_in.diag, "model: {s}: not a valid glTF file\n", .{rel_path});
+            problem(o.diag, "model: {s}: not a valid glTF file\n", .{rel_path});
             return error.Invalid;
         }
         defer c.cgltf_free(gl.?);
         const g = gl.?;
         var path_buf: [1024]u8 = undefined;
-        const full = fileio.assetPath(&path_buf, rel_path);
+        const full = if (o.files) |f| f.path(&path_buf, rel_path) else fileio.pathIn(&path_buf, "", rel_path).?;
         if (c.cgltf_load_buffers(&opts, g, full.ptr) != c.cgltf_result_success) {
-            problem(opts_in.diag, "model: {s}: cannot load its buffers\n", .{rel_path});
+            problem(o.diag, "model: {s}: cannot load its buffers\n", .{rel_path});
             return error.Invalid;
         }
         if (c.cgltf_validate(g) != c.cgltf_result_success) {
-            problem(opts_in.diag, "model: {s}: glTF validation failed\n", .{rel_path});
+            problem(o.diag, "model: {s}: glTF validation failed\n", .{rel_path});
             return error.Invalid;
         }
         var arena = std.heap.ArenaAllocator.init(gpa);
@@ -363,12 +355,12 @@ pub const Model = struct {
             .clips = &.{},
             .bounds = .{},
         };
-        try md.build(.{ .a = a, .gpa = gpa, .g = g, .rel = rel_path, .load_opts = opts_in });
+        try md.build(.{ .a = a, .gpa = gpa, .g = g, .rel = rel_path, .lod = o.lod, .keep_raw = o.keep_raw, .diag = o.diag });
         md.arena = arena;
         return md;
     }
 
-    fn build(md: *Model, args: struct { a: std.mem.Allocator, gpa: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, load_opts: LoadOptions }) LoadError!void {
+    fn build(md: *Model, args: struct { a: std.mem.Allocator, gpa: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, lod: lod.Settings, keep_raw: bool, diag: ?*Diag }) LoadError!void {
         // Images.
         md.images = try args.a.alloc(Image, args.g.images_count);
         for (md.images, 0..) |*im, i| {
@@ -381,7 +373,7 @@ pub const Model = struct {
             } else if (src.uri != null) {
                 const uri = std.mem.span(src.uri);
                 if (std.mem.startsWith(u8, uri, "data:")) {
-                    problem(args.load_opts.diag, "model: {s}: data: URIs for images are not supported\n", .{args.rel});
+                    problem(args.diag, "model: {s}: data: URIs for images are not supported\n", .{args.rel});
                     return error.Unsupported;
                 }
                 const dir = if (std.mem.findScalarLast(u8, args.rel, '/')) |s| args.rel[0 .. s + 1] else "";
@@ -420,7 +412,7 @@ pub const Model = struct {
 
         // Nodes, parents first.
         if (args.g.nodes_count > max_nodes and args.g.skins_count > 0) {
-            problem(args.load_opts.diag, "model: {s}: {d} nodes, a skinned file may have at most {d}\n", .{ args.rel, args.g.nodes_count, max_nodes });
+            problem(args.diag, "model: {s}: {d} nodes, a skinned file may have at most {d}\n", .{ args.rel, args.g.nodes_count, max_nodes });
             return error.Unsupported;
         }
         md.nodes = try args.a.alloc(Node, args.g.nodes_count);
@@ -469,13 +461,13 @@ pub const Model = struct {
 
         // Skin.
         if (args.g.skins_count > 1) {
-            problem(args.load_opts.diag, "model: {s}: {d} skins, the engine reads one per file\n", .{ args.rel, args.g.skins_count });
+            problem(args.diag, "model: {s}: {d} skins, the engine reads one per file\n", .{ args.rel, args.g.skins_count });
             return error.Unsupported;
         }
         if (args.g.skins_count == 1) {
             const src = &args.g.skins[0];
             if (src.joints_count > max_joints) {
-                problem(args.load_opts.diag, "model: {s}: {d} joints, at most {d}\n", .{ args.rel, src.joints_count, max_joints });
+                problem(args.diag, "model: {s}: {d} joints, at most {d}\n", .{ args.rel, src.joints_count, max_joints });
                 return error.Unsupported;
             }
             const joints = try args.a.alloc(u32, src.joints_count);
@@ -503,7 +495,7 @@ pub const Model = struct {
         // Meshes.
         md.meshes = try args.a.alloc(Mesh, args.g.meshes_count);
         var warned_influences = false;
-        for (md.meshes, 0..) |*mesh, i| try buildMesh(.{ .a = args.a, .src = &args.g.meshes[i], .g = args.g, .rel = args.rel, .out = mesh, .warned_influences = &warned_influences, .diag = args.load_opts.diag });
+        for (md.meshes, 0..) |*mesh, i| try buildMesh(.{ .a = args.a, .src = &args.g.meshes[i], .g = args.g, .rel = args.rel, .out = mesh, .warned_influences = &warned_influences, .diag = args.diag });
 
         // Rest-pose world matrices, then the instances of the scene.
         const world = try args.a.alloc(Mat4, md.nodes.len);
@@ -522,7 +514,7 @@ pub const Model = struct {
             const mesh = &md.meshes[@intCast(nd.mesh)];
             const skinned = mesh.skinned();
             if (skinned and md.skin == null) {
-                problem(args.load_opts.diag, "model: {s}: mesh '{s}' has joints but the file has no skin\n", .{ args.rel, mesh.name });
+                problem(args.diag, "model: {s}: mesh '{s}' has joints but the file has no skin\n", .{ args.rel, mesh.name });
                 return error.Invalid;
             }
             const off = if (skinned) Mat4.identity else world[ni];
@@ -535,14 +527,14 @@ pub const Model = struct {
 
         errdefer for (md.meshes) |*mesh| lod.drop(args.gpa, mesh);
         for (md.meshes) |*mesh| {
-            if (mesh.lod_levels == 1 and mesh.morph == null) try lod.generate(args.gpa, mesh);
+            if (mesh.lod_levels == 1 and mesh.morph == null) try args.lod.generate(args.gpa, mesh);
         }
-        md.lod_built = lod.wanted();
+        md.lod_built = args.lod.wanted();
         md.sumLods();
 
         for (md.meshes) |mesh| if (mesh.morph) |m| {
             if (md.morph_reach.len != 0 and md.morph_reach.len != m.targets) {
-                problem(args.load_opts.diag, "model: {s}: its meshes have {d} and {d} morph targets, and an entity has one set of weights\n", .{ args.rel, md.morph_reach.len, m.targets });
+                problem(args.diag, "model: {s}: its meshes have {d} and {d} morph targets, and an entity has one set of weights\n", .{ args.rel, md.morph_reach.len, m.targets });
                 return error.Unsupported;
             }
             if (md.morph_reach.len == 0) md.morph_reach = try args.a.alloc(f32, m.targets);
@@ -565,7 +557,7 @@ pub const Model = struct {
 
         // Animations.
         md.clips = try args.a.alloc(Clip, args.g.animations_count);
-        for (md.clips, 0..) |*clip, i| try buildClip(.{ .a = args.a, .md = md, .src = &args.g.animations[i], .g = args.g, .out = clip, .keep_raw = args.load_opts.keep_raw });
+        for (md.clips, 0..) |*clip, i| try buildClip(.{ .a = args.a, .md = md, .src = &args.g.animations[i], .g = args.g, .out = clip, .keep_raw = args.keep_raw });
         for (md.clips) |clip| md.morph_clips = md.morph_clips or clip.morph != null;
         try md.buildAnimBounds();
     }
@@ -1408,7 +1400,7 @@ pub fn loadTestFile(name: []const u8) ?Model {
     var buf: [512]u8 = undefined;
     const p = std.mem.printSentinel(&buf, "{s}{s}", .{ test_art, name }, 0) catch return null;
     const data = fileio.readFile(p) orelse return null;
-    return Model.loadBytes(testing.allocator, name, data) catch |e| {
+    return Model.loadBytes(.{ .gpa = testing.allocator, .path = name, .data = data }) catch |e| {
         log.err("gltf: {s}: {s}\n", .{ name, @errorName(e) });
         return null;
     };
@@ -1419,7 +1411,7 @@ test "gltf: a vertex weighted to a joint the skin does not have is refused (malf
     const p = std.mem.printSentinel(&buf, "{s}bad_joint_index.glb", .{test_art}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
     var d: Diag = .{};
-    try testing.expectError(error.Invalid, Model.loadBytesOpts(testing.allocator, "bad_joint_index.glb", data, .{ .diag = &d }));
+    try testing.expectError(error.Invalid, Model.loadBytes(.{ .gpa = testing.allocator, .path = "bad_joint_index.glb", .data = data, .diag = &d }));
     try testing.expect(std.mem.find(u8, d.message(), "is weighted to joint") != null);
 }
 
@@ -1428,7 +1420,7 @@ test "gltf: a vertex weighted to a joint that only JOINTS_1 names is refused whe
     const p = std.mem.printSentinel(&buf, "{s}bad_joint_index1.glb", .{test_art}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
     var d: Diag = .{};
-    try testing.expectError(error.Invalid, Model.loadBytesOpts(testing.allocator, "bad_joint_index1.glb", data, .{ .diag = &d }));
+    try testing.expectError(error.Invalid, Model.loadBytes(.{ .gpa = testing.allocator, .path = "bad_joint_index1.glb", .data = data, .diag = &d }));
     try testing.expect(std.mem.find(u8, d.message(), "is weighted to joint") != null);
 }
 
@@ -1436,7 +1428,7 @@ fn loadCheckModel(name: []const u8) !Model {
     var buf: [512]u8 = undefined;
     const p = std.mem.printSentinel(&buf, "assets/3d/checks/{s}", .{name}, 0) catch @panic("print buffer too small");
     const data = fileio.readFile(p) orelse return error.SkipZigTest;
-    return Model.loadBytes(testing.allocator, name, data);
+    return Model.loadBytes(.{ .gpa = testing.allocator, .path = name, .data = data });
 }
 
 test "gltf: a file with JOINTS_1 loads with 8 influences per vertex, weights summing to 255, and the animation bounds follow all 8" {
@@ -1521,7 +1513,7 @@ test "gltf: a sparse morph target with an index past the vertices, and meshes wi
         const p = std.mem.printSentinel(&buf, "{s}{s}", .{ test_art, case.file }, 0) catch unreachable;
         const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
         var d: Diag = .{};
-        try testing.expectError(case.err, Model.loadBytesOpts(testing.allocator, case.file, data, .{ .diag = &d }));
+        try testing.expectError(case.err, Model.loadBytes(.{ .gpa = testing.allocator, .path = case.file, .data = data, .diag = &d }));
         try testing.expect(std.mem.find(u8, d.message(), case.why) != null);
     }
 }
@@ -1568,13 +1560,13 @@ test "gltf: rig.glb has a three joint skin, three clips and a normal-mapped mate
 test "gltf: invalid bytes are refused" {
     const data = try fileio.alloc.dupe(u8, "not a gltf file at all");
     var d: Diag = .{};
-    try testing.expectError(error.Invalid, Model.loadBytesOpts(testing.allocator, "x.glb", data, .{ .diag = &d }));
+    try testing.expectError(error.Invalid, Model.loadBytes(.{ .gpa = testing.allocator, .path = "x.glb", .data = data, .diag = &d }));
     try testing.expectEqualStrings("model: x.glb: not a valid glTF file\n", d.message());
 }
 
 test "gltf: the builtin ground and cube are valid meshes" {
     for ([_][]const u8{ "builtin:ground", "builtin:cube" }) |name| {
-        var md = try Model.load(testing.allocator, name, .{});
+        var md = try Model.load(.{ .gpa = testing.allocator, .files = &.{}, .path = name });
         defer md.deinit();
         try testing.expectEqual(@as(usize, 1), md.meshes.len);
         try testing.expectEqual(@as(usize, 1), md.instances.len);
@@ -1582,7 +1574,7 @@ test "gltf: the builtin ground and cube are valid meshes" {
         try testing.expect(!md.bounds.isEmpty());
     }
     var d: Diag = .{};
-    try testing.expectError(error.NotFound, Model.load(testing.allocator, "builtin:nothing", .{ .diag = &d }));
+    try testing.expectError(error.NotFound, Model.load(.{ .gpa = testing.allocator, .files = &.{}, .path = "builtin:nothing", .diag = &d }));
     try testing.expectEqualStrings("model: unknown builtin 'builtin:nothing'\n", d.message());
 }
 
@@ -1639,7 +1631,7 @@ fn gridGltf(alloc: std.mem.Allocator, cells: []const u32, msft: bool) ![]u8 {
 
 test "lod: the MSFT_lod nodes of a file become the levels of the first node's mesh" {
     const data = try gridGltf(fileio.alloc, &.{ 8, 4, 2 }, true);
-    var md = try Model.loadBytes(testing.allocator, "lod.gltf", data);
+    var md = try Model.loadBytes(.{ .gpa = testing.allocator, .path = "lod.gltf", .data = data });
     defer md.deinit();
     try testing.expectEqual(@as(usize, 1), md.instances.len);
     try testing.expectEqual(@as(u8, 3), md.lod_levels);
@@ -1653,18 +1645,14 @@ test "lod: the MSFT_lod nodes of a file become the levels of the first node's me
 }
 
 test "lod: a file without levels is generated at import when asked, and left alone when not" {
-    const was = lod.settings;
-    defer lod.settings = was;
-    lod.settings.enabled = false;
     {
         const data = try gridGltf(fileio.alloc, &.{24}, false);
-        var md = try Model.loadBytes(testing.allocator, "grid.gltf", data);
+        var md = try Model.loadBytes(.{ .gpa = testing.allocator, .path = "grid.gltf", .data = data });
         defer md.deinit();
         try testing.expectEqual(@as(u8, 1), md.lod_levels);
     }
-    lod.settings.enabled = true;
     const data = try gridGltf(fileio.alloc, &.{24}, false);
-    var md = try Model.loadBytes(testing.allocator, "grid.gltf", data);
+    var md = try Model.loadBytes(.{ .gpa = testing.allocator, .path = "grid.gltf", .data = data, .lod = .{ .enabled = true } });
     defer md.deinit();
     try testing.expect(md.lod_levels > 1);
     const p = &md.meshes[0].primitives[0];
@@ -1680,25 +1668,23 @@ test "lod: a file without levels is generated at import when asked, and left alo
 }
 
 test "lod: turning levels on and off ten times on a loaded model leaves no memory behind (the allocator cannot be reached from the public API)" {
-    const was = lod.settings;
-    defer lod.settings = was;
-    lod.settings.enabled = false;
+    var settings: lod.Settings = .{};
     const data = try gridGltf(fileio.alloc, &.{24}, false);
-    var md = try Model.loadBytes(testing.allocator, "grid.gltf", data);
+    var md = try Model.loadBytes(.{ .gpa = testing.allocator, .path = "grid.gltf", .data = data });
     defer md.deinit();
     for (0..10) |_| {
-        lod.settings.enabled = true;
-        try testing.expect(try md.syncLods());
+        settings.enabled = true;
+        try testing.expect(try md.syncLods(settings));
         try testing.expect(md.lod_levels > 1);
-        try testing.expect(!try md.syncLods());
-        lod.settings.enabled = false;
-        try testing.expect(try md.syncLods());
+        try testing.expect(!try md.syncLods(settings));
+        settings.enabled = false;
+        try testing.expect(try md.syncLods(settings));
         try testing.expectEqual(@as(u8, 1), md.lod_levels);
         try testing.expectEqual(@as(usize, 24 * 24 * 6), md.meshes[0].indices.len);
     }
-    lod.settings.enabled = true;
-    lod.settings.levels = 2;
-    try testing.expect(try md.syncLods());
-    lod.settings.levels = 3;
-    try testing.expect(try md.syncLods());
+    settings.enabled = true;
+    settings.levels = 2;
+    try testing.expect(try md.syncLods(settings));
+    settings.levels = 3;
+    try testing.expect(try md.syncLods(settings));
 }

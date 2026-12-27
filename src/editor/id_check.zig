@@ -11,6 +11,7 @@
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
+const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const c = ig.c;
@@ -62,11 +63,6 @@ const Stub = struct {
     }
 };
 
-fn neverExists(path: []const u8) bool {
-    _ = path;
-    return false;
-}
-
 /// Draws every component of `reg` in the Inspector's widgets and counts duplicate widget IDs.
 pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     var stub: Stub = undefined;
@@ -83,7 +79,9 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
 
     const gx = try gfx.Gfx.create(.{ .gpa = gpa, .headless = true });
     defer gx.destroy();
-    const ed = try Editor.create(.{ .gpa = gpa, .config = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene", .assetExists = neverExists }, .gfx = gx });
+    const loaded = try RunAssets.create(.{ .gpa = gpa });
+    defer loaded.destroy();
+    const ed = try Editor.create(.{ .gpa = gpa, .config = .{ .host = host_mod.Host.from(Stub, &stub), .scene_path = "scenes/probe.scene" }, .gfx = gx, .assets = loaded });
     defer ed.destroy();
     ed.doc = doc_mod.Doc.init(gpa, ed.opts.boundHost(), .{ .scene_path = ed.opts.scene_path, .source_dir = ".zig-cache/id_check", .console = &ed.console });
     defer ed.doc.deinit();

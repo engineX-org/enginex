@@ -36,9 +36,10 @@ pub const Check = struct {
 
     fn bake(self: *Check, s: *e.editor.Session) void {
         const w = s.doc().world();
-        const committed = e.fileio.readAsset(asset) orelse return self.fail("{s} is missing", .{asset});
+        const files = &(e.Assets.of(w) orelse return self.fail("the editor's world names no run", .{})).files;
+        const committed = files.read(asset) orelse return self.fail("{s} is missing", .{asset});
         defer e.fileio.alloc.free(committed);
-        const stamp = nav3d.readStamp(asset);
+        const stamp = nav3d.readStamp(files, asset);
         const text_before = s.doc().sceneBytes() catch return self.fail("no scene text", .{});
         defer e.fileio.alloc.free(text_before);
         if (nav3d.sourceHash(w) != stamp) self.fail("the editor's level hashes to {?x}, the committed stamp is {?x}", .{ nav3d.sourceHash(w), stamp });
@@ -56,7 +57,7 @@ pub const Check = struct {
         const out_stamp = std.mem.printSentinel(&sb, "{s}/{s}{s}", .{ out_dir, asset, nav3d.stamp_ext }, 0) catch return;
         const stamp_text = e.fileio.readFile(out_stamp) orelse return self.fail("the bake left no {s}", .{out_stamp});
         defer e.fileio.alloc.free(stamp_text);
-        const committed_stamp = e.fileio.readAsset(asset ++ nav3d.stamp_ext) orelse return self.fail("{s}{s} is missing", .{ asset, nav3d.stamp_ext });
+        const committed_stamp = files.read(asset ++ nav3d.stamp_ext) orelse return self.fail("{s}{s} is missing", .{ asset, nav3d.stamp_ext });
         defer e.fileio.alloc.free(committed_stamp);
         if (!std.mem.eql(u8, committed_stamp, stamp_text)) self.fail("the editor's stamp is not the committed one: {s}", .{stamp_text});
         const now = s.doc().world();

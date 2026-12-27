@@ -25,7 +25,7 @@ test "editor: no two widgets of the example's components share an ID" {
 test "nav: the committed mesh is a fresh bake and the wolf reaches the hero around walls" {
     const guard = try test_env.Guard.enter();
     defer guard.leave();
-    try std.testing.expectEqual(@as(u8, 0), nav_check.run(e.fileio.alloc));
+    try std.testing.expectEqual(@as(u8, 0), nav_check.run(e.fileio.alloc, guard.loaded));
 }
 
 test "autopilot: the same seed and every worker count give one trace" {
@@ -33,11 +33,11 @@ test "autopilot: the same seed and every worker count give one trace" {
     defer guard.leave();
     for ([_]struct { seed: u32, ticks: u32 }{ .{ .seed = 1, .ticks = 1500 }, .{ .seed = 7, .ticks = 900 } }) |c| {
         const gpa = e.fileio.alloc;
-        const first = try autopilot.run(.{ .gpa = gpa, .seed = c.seed, .ticks = c.ticks, .workers = 0, .scene_text = null, .tick_log = null });
+        const first = try autopilot.run(.{ .gpa = gpa, .assets = guard.loaded, .seed = c.seed, .ticks = c.ticks, .workers = 0, .scene_text = null, .tick_log = null });
         defer gpa.free(first.trace);
         try std.testing.expect(first.crystals >= 3);
         for ([_]?u32{ 0, null }) |workers| {
-            const again = try autopilot.run(.{ .gpa = gpa, .seed = c.seed, .ticks = c.ticks, .workers = workers, .scene_text = null, .tick_log = null });
+            const again = try autopilot.run(.{ .gpa = gpa, .assets = guard.loaded, .seed = c.seed, .ticks = c.ticks, .workers = workers, .scene_text = null, .tick_log = null });
             defer gpa.free(again.trace);
             try std.testing.expectEqual(first.hash, again.hash);
             try std.testing.expectEqual(first.state, again.state);
@@ -59,7 +59,7 @@ test "hero3d: the hero idles, runs, and the first frame shows what a steady one 
     const alloc = e.fileio.alloc;
     const gx = try e.gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
     defer gx.destroy();
-    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx };
+    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx, .assets = guard.loaded };
     defer link.deinit();
     var registry = game.initRegistry();
     const sim = try newSim(.{ .registry = &registry, .link = &link });
@@ -72,7 +72,7 @@ test "hero3d: the hero idles, runs, and the first frame shows what a steady one 
     const mr = sim.world.get(render3d.Mesh3D, sim.hero).?;
     for (0..90) |_| sim.tick(1.0 / 60.0);
     try std.testing.expect(mr.rt.asset != render3d.assets.invalid);
-    const a = render3d.assets.get(mr.rt.asset);
+    const a = guard.loaded.models.get(mr.rt.asset);
     try std.testing.expect(a.model.meshes.len == 3 and a.model.skin != null and a.model.skin.?.joints.len == 45);
     try std.testing.expectEqualStrings("Idle-loop", hero_anim.currentName(&a.model));
     const hero_rows = render3d.anim.palettes.current(hero_anim);
@@ -115,7 +115,7 @@ test "hero3d: the wolf and the props are what the art folder promises" {
     defer guard.leave();
     const gpa = e.fileio.alloc;
     const Model = render3d.model.Model;
-    var wolf = try Model.load(gpa, "wolf.glb", .{});
+    var wolf = try Model.load(.{ .gpa = gpa, .files = &guard.loaded.files, .path = "wolf.glb" });
     defer wolf.deinit();
     try std.testing.expect(wolf.meshes.len == 1 and wolf.skin != null and wolf.skin.?.joints.len == 36 and wolf.images.len == 3);
     for ([_][]const u8{ "Idle-loop", "Run-loop", "Leap", "Bite", "Emerge" }) |clip| {
@@ -124,7 +124,7 @@ test "hero3d: the wolf and the props are what the art folder promises" {
     for ([_][]const u8{ "arch", "boulder_moss", "crystal_cluster", "lantern_shrine", "pillar_broken", "root_tree", "training_dummy" }) |prop| {
         var nb: [64]u8 = undefined;
         const name = try std.mem.print(&nb, "props/{s}.glb", .{prop});
-        var md = try Model.load(gpa, name, .{});
+        var md = try Model.load(.{ .gpa = gpa, .files = &guard.loaded.files, .path = name });
         defer md.deinit();
         const mt = md.materials[md.meshes[0].primitives[0].material];
         const none = render3d.model.none;
@@ -140,7 +140,7 @@ test "scene: the saved world loads again with its shapes and bodies" {
     const alloc = e.fileio.alloc;
     const gx = try e.gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
     defer gx.destroy();
-    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx };
+    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx, .assets = guard.loaded };
     defer link.deinit();
     var registry = game.initRegistry();
     const sim = try newSim(.{ .registry = &registry, .link = &link });
@@ -153,7 +153,9 @@ test "scene: the saved world loads again with its shapes and bodies" {
     try e.scene.save(&sim.world, &sim.prefabs, &out.writer, .{ .diag = &diag });
     const saved = try e.scene.dupeZ(alloc, out.written());
     defer alloc.free(saved);
-    const again = try game.Sim.create(alloc, .{ .registry = &registry, .workers = null, .link = null, .scene_text = saved });
+    var again_link: e.ecs.RunLink = .{ .gpa = alloc, .assets = guard.loaded };
+    defer again_link.deinit();
+    const again = try game.Sim.create(alloc, .{ .registry = &registry, .workers = null, .link = &again_link, .scene_text = saved });
     defer again.destroy(alloc);
     for (0..3) |_| again.tick(1.0 / 60.0);
     try std.testing.expectEqual(@as(u32, 0), p3.unbuiltShapes(&again.world));
@@ -167,7 +169,7 @@ test "hero3d: a tab without the hero is not playable and still draws" {
     const tab_text: [:0]const u8 = ".{\n    .version = 1,\n    .entities = .{\n        .{ .id = 1, .prefab = \"prefabs/crystal.scene\" },\n    },\n}\n";
     const gx = try e.gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
     defer gx.destroy();
-    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx };
+    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx, .assets = guard.loaded };
     defer link.deinit();
     var registry = game.initRegistry();
     const sim = try newSim(.{ .registry = &registry, .link = &link, .scene_text = tab_text, .editor = true });

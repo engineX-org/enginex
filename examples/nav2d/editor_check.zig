@@ -70,7 +70,7 @@ pub const Check = struct {
             60 => {
                 self.expectInspectorNote(s, up_to_date);
                 self.first_bake = self.bakeAndCompare(s);
-                if (self.first_bake) |first| self.sameAsCommitted(first);
+                if (self.first_bake) |first| self.sameAsCommitted(s, first);
             },
             80 => {
                 self.expectInspectorNote(s, up_to_date);
@@ -195,20 +195,21 @@ pub const Check = struct {
         for (notes.all()) |*row| log.debug("    {s}\n", .{row.message()});
     }
 
-    fn sameAsCommitted(self: *Check, baked: []const u8) void {
-        const committed = e.fileio.readAsset(asset) orelse return self.fail("{s} is missing", .{asset});
+    fn sameAsCommitted(self: *Check, s: *e.editor.Session, baked: []const u8) void {
+        const files = &(e.Assets.of(s.doc().world()) orelse return self.fail("the editor's world names no run", .{})).files;
+        const committed = files.read(asset) orelse return self.fail("{s} is missing", .{asset});
         defer alloc.free(committed);
         if (!std.mem.eql(u8, committed, baked)) self.fail("the editor baked {d} bytes that are not the committed {d} bytes of {s}", .{ baked.len, committed.len, asset });
         var sb: [700]u8 = undefined;
         const out_stamp = e.fileio.readFile(self.file(&sb, "nav_bake/" ++ asset ++ nav2d.stamp_ext)) orelse return self.fail("the bake left no stamp", .{});
         defer alloc.free(out_stamp);
-        const committed_stamp = e.fileio.readAsset(asset ++ nav2d.stamp_ext) orelse return self.fail("{s}{s} is missing", .{ asset, nav2d.stamp_ext });
+        const committed_stamp = files.read(asset ++ nav2d.stamp_ext) orelse return self.fail("{s}{s} is missing", .{ asset, nav2d.stamp_ext });
         defer alloc.free(committed_stamp);
         if (!std.mem.eql(u8, committed_stamp, out_stamp)) self.fail("the editor's stamp is not the committed one: {s}", .{out_stamp});
     }
 
-    fn freshBake(self: *Check, text: [:0]const u8) ?[]u8 {
-        const fresh = level.Fresh.create(.{ .gpa = e.fileio.alloc, .source = self.source.*, .text = text }) catch return null;
+    fn freshBake(self: *Check, s: *e.editor.Session, text: [:0]const u8) ?[]u8 {
+        const fresh = level.Fresh.create(.{ .gpa = e.fileio.alloc, .source = self.source.*, .text = text, .assets = e.Assets.of(s.doc().world()) }) catch return null;
         defer fresh.destroy();
         var mesh = nav2d.bakeLevel(&fresh.world, alloc) catch |err| {
             self.fail("a fresh bake of the scene fails with {s}", .{@errorName(err)});
@@ -224,7 +225,7 @@ pub const Check = struct {
         const dirty_before = s.doc().dirty;
         const text_z = alloc.dupeSentinel(u8, text_before, 0) catch return null;
         defer alloc.free(text_z);
-        const want = self.freshBake(text_z) orelse {
+        const want = self.freshBake(s, text_z) orelse {
             self.fail("no fresh bake of the scene", .{});
             return null;
         };

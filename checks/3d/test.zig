@@ -4,11 +4,8 @@ const manifest = @import("manifest.zig");
 const std = @import("std");
 
 test "scene: every checks3d scene loads and saving it gives the same bytes" {
-    var was: [1024]u8 = undefined;
-    const was_len = e.fileio.assetRoot().len;
-    @memcpy(was[0..was_len], e.fileio.assetRoot());
-    defer e.fileio.setAssetRoot(was[0..was_len]);
-    if (!e.fileio.useDefaultAssetRoot()) return error.NoAssets;
+    var files: e.fileio.AssetFiles = .{};
+    if (!files.useDefaultRoot()) return error.NoAssets;
     inline for (manifest.checks) |c| {
         var opts = main.options;
         opts.scene = c.scene;

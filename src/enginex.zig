@@ -12,6 +12,7 @@ pub const c = @import("cdeps");
 pub const profile = @import("profile.zig");
 pub const sokol = @import("sokol");
 
+pub const Assets = @import("Assets.zig");
 pub const audio = @import("audio.zig");
 pub const clock = @import("clock.zig");
 pub const debug = @import("debug.zig");

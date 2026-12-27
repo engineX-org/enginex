@@ -66,7 +66,7 @@ pub const Check = struct {
         if (mr0.rt.asset == render3d.assets.invalid) return if (k > 30) self.bail("the chain model did not load") else null;
         placeCamera(world);
         if (k == 0) {
-            if (!self.setup(mr0)) return 1;
+            if (!self.setup(e.Assets.of(world).?, mr0)) return 1;
             self.can_reload = @import("builtin").mode == .debug;
             common.setPass(.{ .gfx = gx, .name = "taa", .on = false });
             common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false });
@@ -104,7 +104,7 @@ pub const Check = struct {
                 gx.requestScreenshot(png.curl);
             },
             10 => if (self.can_reload) {
-                self.reloaded = gx.reloadEngineShader("pbr.glsl");
+                self.reloaded = e.Assets.of(world).?.hot.reloadEngineFile(gx, "pbr.glsl");
             },
             18 => gx.requestScreenshot(png.reload),
             20 => setShadows(.{ .world = world, .on = true }),
@@ -150,8 +150,8 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn setup(self: *Check, mr: *const render3d.Mesh3D) bool {
-        const md = &render3d.assets.get(mr.rt.asset).model;
+    fn setup(self: *Check, loaded: *e.Assets, mr: *const render3d.Mesh3D) bool {
+        const md = &loaded.models.get(mr.rt.asset).model;
         const sk = if (md.skeleton) |*s| s else {
             self.fail("the model has no skeleton", .{});
             return false;
@@ -179,7 +179,7 @@ pub const Check = struct {
     fn palettes(self: *Check, world: *ecs.World, now: *[n_ent][joints]Rows, before: ?*[n_ent][joints]Rows) void {
         _ = self;
         const mr = world.get(render3d.Mesh3D, common.byName(world, names[0]).?).?;
-        const md = &render3d.assets.get(mr.rt.asset).model;
+        const md = &e.Assets.of(world).?.models.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         const clip = &md.clips[md.clipIndex("Curl").?];
         for (names, 0..) |n, i| {

@@ -1099,7 +1099,7 @@ pub const Game = struct {
             while (i < 16) : (i += 1) {
                 var buf: [96]u8 = undefined;
                 const rel = std.mem.print(&buf, "audio/sfx/{s}_{d}.wav", .{ n, i }) catch @panic("print buffer too small");
-                if (e.audio.loadWav(rel)) |s| list.append(alloc, s) catch @panic("oom") else if (i > 0) break;
+                if (e.audio.Sound.load(&g.session.ctx.assets.files, rel)) |s| list.append(alloc, s) catch @panic("oom") else if (i > 0) break;
             }
             if (list.items.len > 0) g.sounds.put(alloc, n, list) catch @panic("oom");
         }
@@ -1116,14 +1116,14 @@ pub const Game = struct {
         _ = g.session.ctx.audio.play(s, .{ .volume_db = vol_db, .pitch = g.rng.range(0.95, 1.05) });
     }
 
-    fn streamFor(which: []const u8) ?*audio.StreamData {
+    fn streamFor(files: *const e.fileio.AssetFiles, which: []const u8) ?*audio.StreamData {
         const S = struct {
             var cache: std.StringHashMapUnmanaged(*audio.StreamData) = .empty;
         };
         if (S.cache.get(which)) |s| return s;
         var buf: [96]u8 = undefined;
         const rel = std.mem.print(&buf, "audio/music/{s}.mp3", .{which}) catch return null;
-        const s = audio.loadStream(rel) orelse return null;
+        const s = audio.StreamData.load(files, rel) orelse return null;
         S.cache.put(alloc, alloc.dupe(u8, which) catch return null, s) catch @panic("oom");
         return s;
     }
@@ -1133,7 +1133,7 @@ pub const Game = struct {
         if (std.mem.eql(u8, which, "calm")) which = "title";
         if (std.mem.eql(u8, which, "alarm")) which = "escape";
         if (std.mem.eql(u8, which, g.music_now)) return;
-        const st = streamFor(which) orelse return;
+        const st = streamFor(&g.session.ctx.assets.files, which) orelse return;
         g.music_now = which;
         const old = g.music_cur;
         const new = 1 - old;

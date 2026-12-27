@@ -23,9 +23,10 @@ pub const Ui = struct {
     menu: Menu,
 
     pub fn init(g: *Game) Ui {
-        const cinzel = text.loadFont("fonts/Cinzel.ttf");
-        const cormorant = text.loadFont("fonts/Cormorant.ttf");
-        const italic = text.loadFont("fonts/Cormorant-Italic.ttf");
+        const fonts = &g.session.ctx.assets.fonts;
+        const cinzel = fonts.load("fonts/Cinzel.ttf");
+        const cormorant = fonts.load("fonts/Cormorant.ttf");
+        const italic = fonts.load("fonts/Cormorant-Italic.ttf");
         return .{
             // SDF emboldening gives the title and text weights.
             .font_title = .{ .font = cinzel, .embolden = 0.01, .spacing = 2 },
@@ -58,10 +59,10 @@ fn fadeStyle(st: text.Style, a: f32) text.Style {
 }
 
 /// TextureRect with keep-aspect-centred stretch, as used for the ornamental dividers.
-fn divider(cv: *gfx.Canvas, center_x: f32, y: f32, width: f32, a: f32) f32 {
-    const tex = gfx.texture("art/ui/divider.png");
-    const h = width * 40.0 / 348.0;
-    cv.texRect(.{ .tex = tex, .r = .{ .pos = v2(center_x - width * 0.5, y), .size = v2(width, h) }, .tile = false, .col = Color.white.withAlpha(a), .flip_h = false });
+fn divider(o: struct { assets: *e.Assets, cv: *gfx.Canvas, center_x: f32, y: f32, width: f32, a: f32 }) f32 {
+    const tex = o.assets.texture("art/ui/divider.png");
+    const h = o.width * 40.0 / 348.0;
+    o.cv.texRect(.{ .tex = tex, .r = .{ .pos = v2(o.center_x - o.width * 0.5, o.y), .size = v2(o.width, h) }, .tile = false, .col = Color.white.withAlpha(o.a), .flip_h = false });
     return h;
 }
 
@@ -71,6 +72,7 @@ fn plate(cv: *gfx.Canvas, r: Rect, a: f32) void {
 
 pub fn draw(g: *Game) void {
     const gx = g.session.ctx.gfx;
+    const assets = g.session.ctx.assets;
     const u = &g.ui;
     const cv = gx.layer("hud");
     const view_w = gx.view_w;
@@ -83,17 +85,17 @@ pub fn draw(g: *Game) void {
         const o = v2(26, 18);
         const vsz = v2(78, 79);
         const vp = o.add(v2(0, 2));
-        cv.texRect(.{ .tex = gfx.texture("art/ui/vessel_empty.png"), .r = .{ .pos = vp, .size = vsz }, .tile = false, .col = Color.white.withAlpha(a), .flip_h = false });
+        cv.texRect(.{ .tex = assets.texture("art/ui/vessel_empty.png"), .r = .{ .pos = vp, .size = vsz }, .tile = false, .col = Color.white.withAlpha(a), .flip_h = false });
         const k = m.clamp01(p.ember);
         if (k > 0) {
-            const full = gfx.texture("art/ui/vessel_full.png");
+            const full = assets.texture("art/ui/vessel_full.png");
             const src_h = full.h * k;
             const glow: f32 = 1.0 + (if (k >= player_mod.heal_cost) @as(f32, 0.25) else 0);
             cv.texRegion(full, .{ .pos = v2(vp.x, vp.y + vsz.y * (1.0 - k)), .size = v2(vsz.x, vsz.y * k) }, .{ .pos = v2(0, full.h - src_h), .size = v2(full.w, src_h) }, Color.rgba(glow, glow, glow, a));
         }
         var i: i32 = 0;
         while (i < p.max_hp) : (i += 1) {
-            const tex = gfx.texture(if (i < p.hp) "art/ui/hp_full.png" else "art/ui/hp_empty.png");
+            const tex = assets.texture(if (i < p.hp) "art/ui/hp_full.png" else "art/ui/hp_empty.png");
             cv.texRect(.{ .tex = tex, .r = .{ .pos = o.add(v2(90 + @as(f32, @floatFromInt(i)) * 46, 12)), .size = v2(44, 40) }, .tile = false, .col = Color.white.withAlpha(a), .flip_h = false });
         }
         if (g.objective.len > 0) {
@@ -128,10 +130,10 @@ pub fn draw(g: *Game) void {
         const total = div_h * 2 + text.lineHeight(st_t.font, 54) + text.lineHeight(st_s.font, 24) + 12;
         const x0 = view_w * 0.5 - 320;
         var y = 150 + @max(0, (160 - total) * 0.5);
-        y += divider(cv, view_w * 0.5, y, 420, a) + 4;
+        y += divider(.{ .assets = assets, .cv = cv, .center_x = view_w * 0.5, .y = y, .width = 420, .a = a }) + 4;
         y += text.label(.{ .cv = cv, .st = st_t, .pos = v2(x0, y), .width = 640, .al = .center, .s = g.area_title }) + 4;
         y += text.label(.{ .cv = cv, .st = st_s, .pos = v2(x0, y), .width = 640, .al = .center, .s = g.area_sub }) + 4;
-        _ = divider(cv, view_w * 0.5, y, 420, a);
+        _ = divider(.{ .assets = assets, .cv = cv, .center_x = view_w * 0.5, .y = y, .width = 420, .a = a });
     }
 
     if (g.currentLine()) |line| drawDialog(g, cv, line);
@@ -149,7 +151,7 @@ pub fn draw(g: *Game) void {
         const total = text.labelHeight(big, "x") + 520.0 * 40.0 / 348.0 + text.labelHeight(small, small_s) + 70 + text.labelHeight(hint, hint_s) + 6 * 4;
         var y = (view_h - total) * 0.5;
         y += text.label(.{ .cv = cv, .st = big, .pos = v2(0, y), .width = view_w, .al = .center, .s = "Chapter I" }) + 6;
-        y += divider(cv, view_w * 0.5, y, 520, a) + 6;
+        y += divider(.{ .assets = assets, .cv = cv, .center_x = view_w * 0.5, .y = y, .width = 520, .a = a }) + 6;
         y += text.label(.{ .cv = cv, .st = small, .pos = v2(0, y), .width = view_w, .al = .center, .s = small_s }) + 6;
         y += 70 + 6;
         _ = text.label(.{ .cv = cv, .st = hint, .pos = v2(0, y), .width = view_w, .al = .center, .s = hint_s });
@@ -163,6 +165,7 @@ pub fn draw(g: *Game) void {
 
 fn drawDialog(g: *Game, cv: *gfx.Canvas, line: game_mod.Line) void {
     const gx = g.session.ctx.gfx;
+    const assets = g.session.ctx.assets;
     const u = &g.ui;
     const view_w = gx.view_w;
     const view_h = gx.view_h;
@@ -187,7 +190,7 @@ fn drawDialog(g: *Game, cv: *gfx.Canvas, line: game_mod.Line) void {
     cv.rect(.{ .pos = v2(panel.pos.x, panel.end().y - 1), .size = v2(panel.size.x, 1) }, border);
     const x0 = panel.pos.x + 40;
     var y = panel.pos.y + 10;
-    y += divider(cv, panel.center().x, y, 300, 1) + 4;
+    y += divider(.{ .assets = assets, .cv = cv, .center_x = panel.center().x, .y = y, .width = 300, .a = 1 }) + 4;
     if (line.name.len > 0) y += text.label(.{ .cv = cv, .st = name_st, .pos = v2(x0, y), .width = inner_w, .al = .center, .s = line.name }) + 4;
     const vis: ?usize = if (g.dlg_visible < 0) null else @intCast(g.dlg_visible);
     _ = text.rich(.{ .cv = cv, .rs = &rs, .pos = v2(x0, y), .width = inner_w, .s = line.text, .visible = vis });
@@ -375,7 +378,7 @@ pub const Menu = struct {
     fn loadSettings(mn: *Menu, g: *Game) void {
         if (g.session.ctx.gfx.headless) return;
         var buf: [600]u8 = undefined;
-        const data = e.fileio.readFile(e.fileio.userPath(&buf, "settings.cfg")) orelse return;
+        const data = e.fileio.readFile(e.fileio.userPath(.{ .buf = &buf, .app = g.session.ctx.run.app_name, .name = "settings.cfg" })) orelse return;
         defer alloc.free(data);
         var lines = std.mem.splitScalar(u8, data, '\n');
         while (lines.next()) |ln| {
@@ -395,7 +398,7 @@ pub const Menu = struct {
         var out: [200]u8 = undefined;
         const s = mn.settings;
         const txt = std.mem.print(&out, "music={d}\nsfx={d}\nfullscreen={d}\nshake={d}\n", .{ s.music, s.sfx, @intFromBool(s.fullscreen), @intFromBool(s.shake) }) catch return;
-        _ = e.fileio.writeFile(e.fileio.userPath(&buf, "settings.cfg"), txt);
+        _ = e.fileio.writeFile(e.fileio.userPath(.{ .buf = &buf, .app = g.session.ctx.run.app_name, .name = "settings.cfg" }), txt);
     }
 
     fn valueText(mn: *const Menu, id: ItemId, buf: []u8) []const u8 {
@@ -411,6 +414,7 @@ pub const Menu = struct {
 
     pub fn draw(mn: *Menu, g: *Game, cv: *gfx.Canvas) void {
         const gx = g.session.ctx.gfx;
+        const assets = g.session.ctx.assets;
         if (mn.mode == .hidden) return;
         const u = &g.ui;
         const view_w = gx.view_w;
@@ -430,7 +434,7 @@ pub const Menu = struct {
             var y = 90 + @max(0, (280 - total) * 0.5);
             const x0 = view_w * 0.5 - 450;
             y += text.label(.{ .cv = cv, .st = big, .pos = v2(x0, y), .width = 900, .al = .center, .s = "COURIER" }) + 4;
-            y += divider(cv, view_w * 0.5, y, 560, 1) + 4;
+            y += divider(.{ .assets = assets, .cv = cv, .center_x = view_w * 0.5, .y = y, .width = 560, .a = 1 }) + 4;
             _ = text.label(.{ .cv = cv, .st = sub, .pos = v2(x0, y), .width = 900, .al = .center, .s = "Chapter I  —  The Seal of Veyra" });
         }
         // Radial shade behind the items.
@@ -456,7 +460,7 @@ pub const Menu = struct {
         if (mn.heading.len > 0) {
             const h = u.style(44, Color.hex("efe3cb"), &u.font_title);
             y += text.label(.{ .cv = cv, .st = h, .pos = v2(box.pos.x, y), .width = box.size.x, .al = .center, .s = mn.heading }) + 10;
-            y += divider(cv, box.center().x, y, 320, 1) + 10;
+            y += divider(.{ .assets = assets, .cv = cv, .center_x = box.center().x, .y = y, .width = 320, .a = 1 }) + 10;
         }
         for (mn.items[0..mn.n], 0..) |it, i| {
             const on = i == mn.sel;

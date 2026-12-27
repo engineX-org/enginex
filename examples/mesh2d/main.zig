@@ -46,7 +46,7 @@ const Game = struct {
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
-        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.init(.{ .want_real = true }), .gpa = o.gpa };
+        g.* = .{ .flags = o.flags, .frame = 0, .map = .{}, .scenes = try Scenes.init(.{ .assets = o.ctx.assets, .want_real = true }), .gpa = o.gpa };
         if (o.flags.smaa) g.flags.scene = .smaa;
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         return g;

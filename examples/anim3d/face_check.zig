@@ -102,8 +102,9 @@ pub const Check = struct {
     }
 
     fn setup(self: *Check, g: *Game, mr: *const render3d.Mesh3D) bool {
-        const md = &render3d.assets.get(mr.rt.asset).model;
-        const names = targetNames(mr.mesh) orelse {
+        const loaded = e.Assets.of(g.world).?;
+        const md = &loaded.models.get(mr.rt.asset).model;
+        const names = targetNames(&loaded.files, mr.mesh) orelse {
             self.fail("cannot read the target names of the model", .{});
             return false;
         };
@@ -251,9 +252,9 @@ const Names = struct {
     }
 };
 
-fn targetNames(model_file: []const u8) ?Names {
+fn targetNames(files: *const e.fileio.AssetFiles, model_file: []const u8) ?Names {
     var buf: [256]u8 = undefined;
-    const p = e.fileio.assetPath(&buf, model_file);
+    const p = files.path(&buf, model_file);
     const data = e.fileio.readFile(p) orelse return null;
     defer e.fileio.alloc.free(data);
     if (data.len < 20) return null;

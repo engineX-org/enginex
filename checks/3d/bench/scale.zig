@@ -41,10 +41,10 @@ pub const lod = struct {
 
         pub fn start(self: *Check, run: []const u8, shots: ?[]const u8) void {
             self.base.start(run, shots);
-            render3d.lod.settings.enabled = bench.is(run, "on");
         }
 
-        pub fn ready(_: *Check, world: *ecs.World) void {
+        pub fn ready(self: *Check, world: *ecs.World) void {
+            e.Assets.of(world).?.models.lod.enabled = bench.is(self.base.run, "on");
             field.spawnField(world, .{ .n = 60 });
         }
     };
@@ -117,7 +117,7 @@ pub const streaming = struct {
         }
 
         pub fn ready(self: *Check, world: *ecs.World) void {
-            if (bench.is(self.base.run, "streaming")) render3d.streaming.settings = sw.settings(sw.default_budget_mb);
+            if (bench.is(self.base.run, "streaming")) e.Assets.of(world).?.streaming.settings = sw.settings(sw.default_budget_mb);
             var props: sw.Props = .{};
             sw.populate(world, &props);
         }
@@ -127,9 +127,9 @@ pub const streaming = struct {
             if (common.byName(world, "focus")) |ent| world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, sw.demoFocusZ(self.ticks));
         }
 
-        pub fn step(_: *Check, _: *ecs.World, frames: u32, _: u32) ?u8 {
+        pub fn step(_: *Check, world: *ecs.World, frames: u32, _: u32) ?u8 {
             if (frames % 120 != 0) return null;
-            const st = render3d.streaming.stats;
+            const st = e.Assets.of(world).?.streaming.stats;
             e.log.debug("checks3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
             return null;
         }

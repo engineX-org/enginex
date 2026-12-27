@@ -55,32 +55,6 @@ pub const Event = struct {
 };
 
 const ring_len = 16;
-var ring: [ring_len]Event = undefined;
-var ring_head: usize = 0;
-var ring_count: usize = 0;
-
-fn emit(o: struct { ok: bool, text: []const u8 }) void {
-    var e = Event{ .ok = o.ok, .len = 0, .text = undefined };
-    const n = @min(o.text.len, e.text.len);
-    @memcpy(e.text[0..n], o.text[0..n]);
-    e.len = @intCast(n);
-    if (ring_count == ring_len) {
-        ring_head = (ring_head + 1) % ring_len;
-        ring_count -= 1;
-    }
-    ring[(ring_head + ring_count) % ring_len] = e;
-    ring_count += 1;
-    verbosity.info("shaders: {s}\n", .{o.text});
-}
-
-/// The oldest message not taken yet. The editor shows them in its Console and as a toast.
-pub fn nextEvent(out: *Event) bool {
-    if (ring_count == 0) return false;
-    out.* = ring[ring_head];
-    ring_head = (ring_head + 1) % ring_len;
-    ring_count -= 1;
-    return true;
-}
 
 // ------------------------------------------------------------------------------ compiling
 
@@ -185,115 +159,147 @@ const File = struct {
     hash: u64,
 };
 
-var files: std.ArrayList(File) = .empty;
-var dirs: std.ArrayList([]u8) = .empty;
-var started = false;
-var last_poll_ms: u64 = 0;
-var last_scan_ms: u64 = 0;
-var out_dir_buf: [512]u8 = undefined;
-var out_dir_len: usize = 0;
+pub const Watch = struct {
+    ring: [ring_len]Event = undefined,
+    ring_head: usize = 0,
+    ring_count: usize = 0,
+    files: std.ArrayList(File) = .empty,
+    dirs: std.ArrayList([]u8) = .empty,
+    started: bool = false,
+    last_poll_ms: u64 = 0,
+    last_scan_ms: u64 = 0,
+    out_dir_buf: [512]u8 = undefined,
+    out_dir_len: usize = 0,
+    app: []const u8 = "Game",
 
-/// Folders whose `.glsl` files are watched. The engine's own is always one.
-pub fn addDir(path: []const u8) void {
-    for (dirs.items) |d| if (std.mem.eql(u8, d, path)) return;
-    const copy = alloc.dupe(u8, path) catch return;
-    dirs.append(alloc, copy) catch alloc.free(copy);
-}
+    pub fn deinit(w: *Watch) void {
+        for (w.files.items) |f| alloc.free(f.path);
+        w.files.deinit(alloc);
+        for (w.dirs.items) |d| alloc.free(d);
+        w.dirs.deinit(alloc);
+        w.* = .{ .app = w.app };
+    }
 
-fn scan() void {
-    const io = std.Io.Threaded.global_single_threaded.io();
-    for (dirs.items) |dpath| {
-        var dir = std.Io.Dir.cwd().openDir(io, dpath, .{ .iterate = true }) catch continue;
-        defer dir.close(io);
-        var it = dir.iterate();
-        while (it.next(io) catch null) |entry| {
-            if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".glsl")) continue;
-            const full = alloc.printSentinel("{s}/{s}", .{ dpath, entry.name }, 0) catch continue;
-            var known = false;
-            for (files.items) |f| if (std.mem.eql(u8, f.path, full)) {
-                known = true;
-            };
-            if (known) {
-                alloc.free(full);
-                continue;
-            }
-            // The first look sets the baseline: what the binary was built from.
-            const data = fileio.readFile(full) orelse {
-                alloc.free(full);
-                continue;
-            };
-            defer alloc.free(data);
-            files.append(alloc, .{ .path = full, .hash = std.hash.Wyhash.hash(0, data) }) catch alloc.free(full);
+    fn emit(w: *Watch, o: struct { ok: bool, text: []const u8 }) void {
+        var e = Event{ .ok = o.ok, .len = 0, .text = undefined };
+        const n = @min(o.text.len, e.text.len);
+        @memcpy(e.text[0..n], o.text[0..n]);
+        e.len = @intCast(n);
+        if (w.ring_count == ring_len) {
+            w.ring_head = (w.ring_head + 1) % ring_len;
+            w.ring_count -= 1;
         }
+        w.ring[(w.ring_head + w.ring_count) % ring_len] = e;
+        w.ring_count += 1;
+        verbosity.info("shaders: {s}\n", .{o.text});
     }
-}
 
-fn start() void {
-    started = true;
-    addDir(build_options.shader_dir);
-    var pb: [512]u8 = undefined;
-    const p = fileio.userPath(&pb, "shader_cache/x");
-    const dir = std.Io.Dir.path.dirname(p) orelse ".";
-    @memcpy(out_dir_buf[0..dir.len], dir);
-    out_dir_len = dir.len;
-    scan();
-}
-
-pub fn reloadEngineFile(gx: *gfx.Gfx, name: []const u8) bool {
-    if (!started) start();
-    var pb: [1024]u8 = undefined;
-    return reload(gx, std.mem.print(&pb, "{s}/{s}", .{ build_options.shader_dir, name }) catch return false);
-}
-
-/// Call once per frame from `Gfx.beginFrame` with a millisecond clock. Compiles a watched file
-/// that changed and hands the result to the renderer.
-pub fn poll(gx: *gfx.Gfx, now_ms: u64) void {
-    if (!started) {
-        start();
-        last_scan_ms = now_ms;
-        last_poll_ms = now_ms;
-        return;
-    }
-    if (now_ms -% last_poll_ms < 500) return;
-    last_poll_ms = now_ms;
-    if (now_ms -% last_scan_ms > 5000) {
-        last_scan_ms = now_ms;
-        scan();
-    }
-    for (files.items) |*f| {
-        const data = fileio.readFile(f.path) orelse continue;
-        defer alloc.free(data);
-        const hash = std.hash.Wyhash.hash(0, data);
-        if (hash == f.hash) continue;
-        f.hash = hash;
-        _ = reload(gx, f.path);
-    }
-}
-
-/// Compiles `path` and swaps the programs in. Used by the watcher and by tests.
-pub fn reload(gx: *gfx.Gfx, path: []const u8) bool {
-    var d: shdc.Diag = .{};
-    var progs = compileFile(alloc, sg.queryBackend(), path, out_dir_buf[0..out_dir_len], &d) catch {
-        emit(.{ .ok = false, .text = std.mem.trim(u8, d.message(), "\n") });
-        return false;
-    };
-    defer {
-        for (progs.items) |*p| p.deinit();
-        progs.deinit(alloc);
-    }
-    var d2: shdc.Diag = .{};
-    var ptrs: [reflect.max_programs]*shdc.Dyn = undefined;
-    for (progs.items, 0..) |*p, i| ptrs[i] = p;
-    if (gx.replacePrograms(ptrs[0..progs.items.len], &d2)) {
-        // The renderer keeps the programs it took; the rest is freed here.
-        progs.clearRetainingCapacity();
-        var buf: [256]u8 = undefined;
-        emit(.{ .ok = true, .text = std.mem.print(&buf, "reloaded {s}", .{std.Io.Dir.path.basename(path)}) catch "reloaded" });
+    pub fn nextEvent(w: *Watch, out: *Event) bool {
+        if (w.ring_count == 0) return false;
+        out.* = w.ring[w.ring_head];
+        w.ring_head = (w.ring_head + 1) % ring_len;
+        w.ring_count -= 1;
         return true;
     }
-    emit(.{ .ok = false, .text = std.mem.trim(u8, d2.message(), "\n") });
-    return false;
-}
+
+    pub fn addDir(w: *Watch, path: []const u8) void {
+        for (w.dirs.items) |d| if (std.mem.eql(u8, d, path)) return;
+        const copy = alloc.dupe(u8, path) catch return;
+        w.dirs.append(alloc, copy) catch alloc.free(copy);
+    }
+
+    fn scan(w: *Watch) void {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        for (w.dirs.items) |dpath| {
+            var dir = std.Io.Dir.cwd().openDir(io, dpath, .{ .iterate = true }) catch continue;
+            defer dir.close(io);
+            var it = dir.iterate();
+            while (it.next(io) catch null) |entry| {
+                if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".glsl")) continue;
+                const full = alloc.printSentinel("{s}/{s}", .{ dpath, entry.name }, 0) catch continue;
+                var known = false;
+                for (w.files.items) |f| if (std.mem.eql(u8, f.path, full)) {
+                    known = true;
+                };
+                if (known) {
+                    alloc.free(full);
+                    continue;
+                }
+                const data = fileio.readFile(full) orelse {
+                    alloc.free(full);
+                    continue;
+                };
+                defer alloc.free(data);
+                w.files.append(alloc, .{ .path = full, .hash = std.hash.Wyhash.hash(0, data) }) catch alloc.free(full);
+            }
+        }
+    }
+
+    fn start(w: *Watch) void {
+        w.started = true;
+        w.addDir(build_options.shader_dir);
+        var pb: [512]u8 = undefined;
+        const p = fileio.userPath(.{ .buf = &pb, .app = w.app, .name = "shader_cache/x" });
+        const dir = std.Io.Dir.path.dirname(p) orelse ".";
+        @memcpy(w.out_dir_buf[0..dir.len], dir);
+        w.out_dir_len = dir.len;
+        w.scan();
+    }
+
+    /// Recompiles the engine's shader file `name` (`pbr.glsl`) and swaps its programs into `gx`. True when they were
+    /// swapped in.
+    pub fn reloadEngineFile(w: *Watch, gx: *gfx.Gfx, name: []const u8) bool {
+        if (!w.started) w.start();
+        var pb: [1024]u8 = undefined;
+        return w.reload(gx, std.mem.print(&pb, "{s}/{s}", .{ build_options.shader_dir, name }) catch return false);
+    }
+
+    pub fn poll(w: *Watch, gx: *gfx.Gfx, now_ms: u64) void {
+        if (!w.started) {
+            w.start();
+            w.last_scan_ms = now_ms;
+            w.last_poll_ms = now_ms;
+            return;
+        }
+        if (now_ms -% w.last_poll_ms < 500) return;
+        w.last_poll_ms = now_ms;
+        if (now_ms -% w.last_scan_ms > 5000) {
+            w.last_scan_ms = now_ms;
+            w.scan();
+        }
+        for (w.files.items) |*f| {
+            const data = fileio.readFile(f.path) orelse continue;
+            defer alloc.free(data);
+            const hash = std.hash.Wyhash.hash(0, data);
+            if (hash == f.hash) continue;
+            f.hash = hash;
+            _ = w.reload(gx, f.path);
+        }
+    }
+
+    pub fn reload(w: *Watch, gx: *gfx.Gfx, path: []const u8) bool {
+        var d: shdc.Diag = .{};
+        var progs = compileFile(alloc, sg.queryBackend(), path, w.out_dir_buf[0..w.out_dir_len], &d) catch {
+            w.emit(.{ .ok = false, .text = std.mem.trim(u8, d.message(), "\n") });
+            return false;
+        };
+        defer {
+            for (progs.items) |*p| p.deinit();
+            progs.deinit(alloc);
+        }
+        var d2: shdc.Diag = .{};
+        var ptrs: [reflect.max_programs]*shdc.Dyn = undefined;
+        for (progs.items, 0..) |*p, i| ptrs[i] = p;
+        if (gx.replacePrograms(ptrs[0..progs.items.len], &d2)) {
+            progs.clearRetainingCapacity();
+            var buf: [256]u8 = undefined;
+            w.emit(.{ .ok = true, .text = std.mem.print(&buf, "reloaded {s}", .{std.Io.Dir.path.basename(path)}) catch "reloaded" });
+            return true;
+        }
+        w.emit(.{ .ok = false, .text = std.mem.trim(u8, d2.message(), "\n") });
+        return false;
+    }
+};
 
 // ------------------------------------------------------------------------------ tests
 

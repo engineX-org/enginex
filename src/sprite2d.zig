@@ -21,6 +21,7 @@
 //!
 //! A `Parallax2D` on a sprite makes it scroll at a factor of the camera's motion. It reads the views that `gfx`
 //! holds, which the camera system sets in its render hook (the hook of `camera2d` runs first, whatever the install order).
+const Assets = @import("Assets.zig");
 const ecs = @import("ecs/ecs.zig");
 const gfx = @import("gfx.zig");
 const lights2d = @import("lights2d.zig");
@@ -156,19 +157,20 @@ pub fn quadOf(sp: Sprite2D, tex: *const gfx.Texture) lights2d.Quad {
     };
 }
 
-/// Records one sprite at `t` into `cv`. `normals` is the canvas that draws the normal map of a lit sprite and
-/// `speculars` the one that draws its specular map.
-pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, speculars: ?*gfx.Canvas, t: transform.Transform2D, sp: Sprite2D) void {
+pub fn drawIn(o: struct { assets: *Assets, cv: *gfx.Canvas, normals: ?*gfx.Canvas = null, speculars: ?*gfx.Canvas = null, t: transform.Transform2D, sp: Sprite2D }) void {
+    const cv = o.cv;
+    const t = o.t;
+    const sp = o.sp;
     if (!sp.visible or sp.texture.len == 0) return;
-    const tex = gfx.texture(sp.texture);
+    const tex = o.assets.texture(sp.texture);
     const q = quadOf(sp, tex);
     const was = .{ cv.xf, cv.z, cv.lit };
     cv.xf = was[0].mul(gfx.Xform.make(t.pos, t.rot, t.scale));
     cv.z = sp.z;
     if (sp.lit) {
-        const n: ?*const gfx.Texture = if (normals != null and sp.normal_texture.len > 0) gfx.texture(sp.normal_texture) else null;
-        const spec: ?*const gfx.Texture = if (sp.specular_texture.len > 0) gfx.texture(sp.specular_texture) else null;
-        lights2d.drawQuad(cv, normals, speculars, .{ .diffuse = tex, .normal = n, .specular = spec, .specular_color = sp.specular_color, .specular_shininess = sp.specular_shininess }, q);
+        const n: ?*const gfx.Texture = if (o.normals != null and sp.normal_texture.len > 0) o.assets.texture(sp.normal_texture) else null;
+        const spec: ?*const gfx.Texture = if (sp.specular_texture.len > 0) o.assets.texture(sp.specular_texture) else null;
+        lights2d.drawQuad(cv, o.normals, o.speculars, .{ .diffuse = tex, .normal = n, .specular = spec, .specular_color = sp.specular_color, .specular_shininess = sp.specular_shininess }, q);
     } else {
         cv.lit = false;
         cv.quadWrap(.{ .tex = tex, .repeat = q.wrap, .p = .{ q.rect.pos, v2(q.rect.end().x, q.rect.pos.y), q.rect.end(), v2(q.rect.pos.x, q.rect.end().y) }, .uv = .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, .col = @splat(q.tint) });
@@ -248,6 +250,7 @@ fn lessItem(_: void, a: Item, b: Item) bool {
 
 fn drawHook(w: *ecs.World, alpha: f32) void {
     const gx = gfx.Gfx.of(w) orelse return;
+    const loaded = Assets.of(w) orelse return;
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     const ordered = &Ordered.of(w).list;
@@ -266,21 +269,21 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
     std.mem.sort(Item, ordered.items, {}, lessItem);
     for (ordered.items) |item| {
         if (item.plx) |px| {
-            drawParallax(gx, item, px);
+            drawParallax(gx, loaded, item, px);
             continue;
         }
         const sp = item.sp.*;
         const normals: ?*gfx.Canvas = if (sp.lit and gx.lights2d.soft_used) gx.tryLayer(sp.normal_layer, 0) else null;
         const speculars: ?*gfx.Canvas = if (sp.lit and gx.lights2d.soft_used) gx.tryLayer(sp.specular_layer, 0) else null;
-        drawIn(gx.layer(sp.layer), normals, speculars, item.t, sp);
+        drawIn(.{ .assets = loaded, .cv = gx.layer(sp.layer), .normals = normals, .speculars = speculars, .t = item.t, .sp = sp });
     }
 }
 
-fn drawParallax(gx: *gfx.Gfx, item: Item, px: Parallax2D) void {
+fn drawParallax(gx: *gfx.Gfx, loaded: *Assets, item: Item, px: Parallax2D) void {
     const sp = item.sp.*;
     if (!sp.visible or sp.texture.len == 0) return;
     const outputs: u8 = if (gx.layerIsPerOutput(sp.layer)) gx.outputCount() else 1;
-    const quad = quadOf(sp, gfx.texture(sp.texture)).rect;
+    const quad = quadOf(sp, loaded.texture(sp.texture)).rect;
     const size = quad.size.mul(.{ .x = @abs(item.t.scale.x), .y = @abs(item.t.scale.y) });
     const reach = size.scale(0.5).length();
     for (0..outputs) |o| {
@@ -302,7 +305,7 @@ fn drawParallax(gx: *gfx.Gfx, item: Item, px: Parallax2D) void {
             while (iy < tiles_y.count) : (iy += 1) {
                 var t = item.t;
                 t.pos = m.v2(base.x + (tiles_x.first + @as(f32, @floatFromInt(ix))) * px.repeat.x, base.y + (tiles_y.first + @as(f32, @floatFromInt(iy))) * px.repeat.y);
-                drawIn(cv, normals, speculars, t, sp);
+                drawIn(.{ .assets = loaded, .cv = cv, .normals = normals, .speculars = speculars, .t = t, .sp = sp });
             }
         }
     }

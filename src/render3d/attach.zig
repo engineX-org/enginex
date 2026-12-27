@@ -23,6 +23,7 @@ const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
 const assets = @import("assets.zig");
+const Assets = @import("../Assets.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const m3 = @import("../math3d.zig");
@@ -106,7 +107,7 @@ fn modelOf(w: *ecs.World, target: Entity) ?*const Model {
     if (target.isNull() or !w.isAlive(target)) return null;
     const mr = w.get(Mesh3D, target) orelse return null;
     if (mr.rt.asset == assets.invalid) return null;
-    return &assets.get(mr.rt.asset).model;
+    return &(Assets.of(w) orelse return null).models.get(mr.rt.asset).model;
 }
 
 pub fn jointIndex(md: *const Model, name: []const u8) ?usize {
@@ -159,14 +160,14 @@ pub fn transformOf(m: Rows) Transform3D {
     return .{ .pos = Vec3.v(m[3], m[7], m[11]), .rot = rot };
 }
 
-fn resolve(w: *ecs.World, e: Entity, att: *JointAttachment, mr: *const Mesh3D) void {
+fn resolve(w: *ecs.World, models: *const assets.Models, e: Entity, att: *JointAttachment, mr: *const Mesh3D) void {
     const rt = &att.rt;
     if (mr.rt.asset == assets.invalid) {
         rt.state = .pending;
         rt.key = 0;
         return;
     }
-    const md = &assets.get(mr.rt.asset).model;
+    const md = &models.get(mr.rt.asset).model;
     var h = std.hash.Wyhash.init(mr.rt.asset);
     h.update(md.path);
     h.update(att.joint);
@@ -237,7 +238,12 @@ fn blocked(w: *ecs.World, e: Entity, target: Entity, pass: u32) bool {
     return false;
 }
 
-fn place(w: *ecs.World, e: Entity, att: *JointAttachment, alpha: f32, fr: ?*const m3.Frustum) bool {
+fn place(o: struct { w: *ecs.World, models: *const assets.Models, e: Entity, att: *JointAttachment, alpha: f32, fr: ?*const m3.Frustum }) bool {
+    const w = o.w;
+    const e = o.e;
+    const att = o.att;
+    const alpha = o.alpha;
+    const fr = o.fr;
     const target = att.target;
     if (target.isNull() or target.eql(e) or !w.isAlive(target)) {
         att.rt.state = .no_target;
@@ -248,12 +254,12 @@ fn place(w: *ecs.World, e: Entity, att: *JointAttachment, alpha: f32, fr: ?*cons
         att.rt.state = .no_mesh;
         return false;
     };
-    resolve(w, e, att, mr);
+    resolve(w, o.models, e, att, mr);
     if (att.rt.state == .pending or att.rt.state == .not_skinned) return false;
     const tw = displayed(w, target, alpha);
     var joint: Transform3D = .{};
     if (att.rt.state == .ok) {
-        const md = &assets.get(mr.rt.asset).model;
+        const md = &o.models.get(mr.rt.asset).model;
         joint = transformOf(jointFrame(.{ .w = w, .att = att, .target = target, .md = md, .tw = tw, .fr = fr }));
     }
     const jw = joint.under(GlobalTransform3D.of(tw));
@@ -303,6 +309,7 @@ fn propagateSubtrees(w: *ecs.World) void {
 /// skipped as hidden and reaches it get its pose first. Safe to call any number of times.
 pub fn apply(w: *ecs.World, alpha: f32, view: ?*const m3.Frustum) void {
     if (w.query(.{JointAttachment}).count() == 0) return;
+    const models = &(Assets.of(w) orelse return).models;
     list.clearRetainingCapacity();
     placed.clearRetainingCapacity();
     var it = w.query(.{JointAttachment}).chunks();
@@ -319,7 +326,7 @@ pub fn apply(w: *ecs.World, alpha: f32, view: ?*const m3.Frustum) void {
             att.rt.pass = pass_no;
             left -= 1;
             progressed = true;
-            if (place(w, e, att, alpha, view)) placed.put(fileio.alloc, entityKey(e), {}) catch @panic("oom (attach)");
+            if (place(.{ .w = w, .models = models, .e = e, .att = att, .alpha = alpha, .fr = view })) placed.put(fileio.alloc, entityKey(e), {}) catch @panic("oom (attach)");
         }
         if (placed.count() > 0) propagateSubtrees(w);
         if (!progressed) break;
@@ -368,9 +375,10 @@ pub fn jointWorld(w: *ecs.World, e: Entity) ?GlobalTransform3D {
     const target = att.target;
     if (target.isNull() or !w.isAlive(target)) return null;
     const mr = w.get(Mesh3D, target) orelse return null;
-    resolve(w, e, att, mr);
+    const models = &(Assets.of(w) orelse return null).models;
+    resolve(w, models, e, att, mr);
     if (att.rt.state != .ok) return null;
     const tw = displayed(w, target, 1);
-    const md = &assets.get(mr.rt.asset).model;
+    const md = &models.get(mr.rt.asset).model;
     return transformOf(jointFrame(.{ .w = w, .att = att, .target = target, .md = md, .tw = tw, .fr = null })).under(GlobalTransform3D.of(tw));
 }

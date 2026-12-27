@@ -57,8 +57,8 @@ const Check = struct {
             return 0;
         }
         if (flags.nav_check or flags.nav_bake) {
-            if (ctx.flags.assets) |a| e.fileio.setAssetRoot(a) else _ = e.fileio.useDefaultAssetRoot();
-            return bakedFile(ctx.source, flags.nav_bake);
+            if (ctx.flags.assets) |a| ctx.assets.files.setRoot(a) else _ = ctx.assets.files.useDefaultRoot();
+            return bakedFile(ctx, flags.nav_bake);
         }
         return null;
     }
@@ -113,9 +113,10 @@ const Check = struct {
     }
 };
 
-fn bakedFile(source: e.scene.Source, write: bool) u8 {
+fn bakedFile(ctx: *e.app.Ctx, write: bool) u8 {
     const gpa = e.fileio.alloc;
-    const fresh = level.Fresh.create(.{ .gpa = gpa, .source = source }) catch return 1;
+    const files = &ctx.assets.files;
+    const fresh = level.Fresh.create(.{ .gpa = gpa, .source = ctx.source, .assets = ctx.assets }) catch return 1;
     defer fresh.destroy();
     var mesh = nav2d.bakeLevel(&fresh.world, gpa) catch |err| {
         log.err("nav2d: the scene does not bake: {s}\n", .{@errorName(err)});
@@ -127,19 +128,19 @@ fn bakedFile(source: e.scene.Source, write: bool) u8 {
     const stamp = nav2d.sourceHash(&fresh.world).?;
     if (write) {
         var pb: [1024]u8 = undefined;
-        const path = e.fileio.assetPath(&pb, level.mesh_asset);
+        const path = files.path(&pb, level.mesh_asset);
         nav2d.save(path, blob) catch return 1;
         nav2d.saveStamp(path, stamp) catch return 1;
         log.debug("nav2d: baked {d} triangles, {d} bytes to {s}\n", .{ mesh.tris.len, blob.len, path });
         return 0;
     }
-    const committed = e.fileio.readAsset(level.mesh_asset) orelse {
+    const committed = files.read(level.mesh_asset) orelse {
         log.err("nav2d: nav check FAILED: {s} is missing (zig build nav2d-nav-bake)\n", .{level.mesh_asset});
         return 1;
     };
     defer gpa.free(committed);
     const same = std.mem.eql(u8, committed, blob);
-    const stamped = nav2d.readStamp(level.mesh_asset);
+    const stamped = nav2d.readStamp(files, level.mesh_asset);
     const ok = same and stamped != null and stamped.? == stamp;
     log.result(ok, "nav2d: nav check: {s} has {d} bytes, a fresh bake of the scene {d} ({s}); its stamp is {?x}, the scene hashes to {x} {s}\n", .{ level.mesh_asset, committed.len, blob.len, if (same) "the same bytes" else "other bytes", stamped, stamp, if (ok) "ok" else "FAILED (zig build nav2d-nav-bake)" });
     return if (ok) 0 else 1;

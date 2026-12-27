@@ -31,6 +31,7 @@
 //! Animators playing a clip of a changed library keep their place by clip name.
 const anim_clip = @import("../anim/clip.zig");
 const anim_pose = @import("../anim/pose.zig");
+const Assets = @import("../Assets.zig");
 const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
 const glue = @import("retarget.zig");
@@ -56,8 +57,6 @@ pub const Stats = struct {
     retargeted_clips: u32 = 0,
 };
 
-pub var stats: Stats = .{};
-
 const Message = struct {
     buf: [400]u8 = undefined,
     len: usize = 0,
@@ -71,12 +70,6 @@ const Message = struct {
         return std.mem.trimEnd(u8, m.buf[0..m.len], "\n");
     }
 };
-
-/// Counts the changes that make an animator look for its clips again: a model or a library went away or changed.
-pub var epoch: u32 = 1;
-
-/// Counts `deinit`s, which free every set: an animator whose set belongs to an earlier one has none.
-pub var generation: u32 = 1;
 
 pub const Retargeted = struct {
     library: []const u8,
@@ -115,6 +108,7 @@ const max_listed = 8;
 const Stamp = struct { size: u64 = 0, mtime: i96 = 0 };
 
 pub const Library = struct {
+    owner: *Clips,
     path: []u8,
     hash: u64,
     stamp: Stamp = .{},
@@ -132,17 +126,6 @@ pub const Library = struct {
     map_stamp: Stamp = .{},
     message: Message = .{},
 
-    /// The message of the last library in `list` that has one, or empty. Borrowed from the library.
-    pub fn lastMessage(list: []const []const u8) []const u8 {
-        var i = list.len;
-        while (i > 0) {
-            i -= 1;
-            const l = find(list[i]) orelse continue;
-            if (l.message.len > 0) return l.message.trimmed();
-        }
-        return "";
-    }
-
     fn note(l: *Library, comptime fmt: []const u8, args: anytype) void {
         l.record(fmt, args);
     }
@@ -159,7 +142,7 @@ pub const Library = struct {
 
     fn record(l: *Library, comptime fmt: []const u8, args: anytype) void {
         l.message.set(fmt, args);
-        stats.notes += 1;
+        l.owner.stats.notes += 1;
     }
 
     fn sourceBytes(l: *const Library) usize {
@@ -172,23 +155,23 @@ pub const Library = struct {
     }
 
     fn fill(l: *Library) void {
-        const data = fileio.readAsset(l.path) orelse {
+        const data = l.owner.files().read(l.path) orelse {
             l.note("cannot read {s}\n", .{l.path});
             l.failed = true;
             return;
         };
         l.hash = hashBytes(data);
-        l.stamp = stampOf(l.path);
+        l.stamp = l.owner.stampOf(l.path);
         var mp: [1024]u8 = undefined;
         const map_path = glue.pathOf(&mp, l.path);
-        l.map_stamp = stampOf(map_path);
-        const loaded = glue.load(l.arena.allocator(), l.path);
+        l.map_stamp = l.owner.stampOf(map_path);
+        const loaded = glue.load(l.arena.allocator(), l.owner.files(), l.path);
         l.map_file = loaded.file;
         if (loaded.broken) l.note("{s}: {s}\n", .{ map_path, loaded.text() });
-        l.failed = !parseLibrary(l.path, data, l);
+        l.failed = !l.parse(data);
         if (!l.failed) {
-            stats.parsed += 1;
-            stats.source_bytes += l.sourceBytes();
+            l.owner.stats.parsed += 1;
+            l.owner.stats.source_bytes += l.sourceBytes();
         }
     }
 
@@ -257,10 +240,10 @@ pub const Library = struct {
         for (l.sources, out) |src, *o| {
             const baked = try model_mod.bakeClip(a, sk, joint_of, src);
             o.* = .{ .name = src.name, .duration = src.duration, .baked = baked, .morph = null };
-            stats.baked_clips += 1;
-            stats.baked_bytes += bakedBytes(&baked);
+            l.owner.stats.baked_clips += 1;
+            l.owner.stats.baked_bytes += bakedBytes(&baked);
         }
-        stats.bakes += 1;
+        l.owner.stats.bakes += 1;
         b.clips = out;
         b.failed = false;
     }
@@ -269,11 +252,11 @@ pub const Library = struct {
         var tmp = std.heap.ArenaAllocator.init(gpa);
         defer tmp.deinit();
         const a = b.arena.allocator();
-        const tgt_loaded = glue.load(a, md.path);
+        const tgt_loaded = glue.load(a, l.owner.files(), md.path);
         var pb: [1024]u8 = undefined;
         const tgt_map_path = glue.pathOf(&pb, md.path);
         const deps = try a.alloc(Dep, 1);
-        deps[0] = .{ .path = try a.dupe(u8, tgt_map_path), .stamp = stampOf(tgt_map_path) };
+        deps[0] = .{ .path = try a.dupe(u8, tgt_map_path), .stamp = l.owner.stampOf(tgt_map_path) };
         b.deps = deps;
         if (tgt_loaded.broken) l.note("{s}: {s}\n", .{ tgt_map_path, tgt_loaded.text() });
         const done = switch (try carry(tmp.allocator(), a, l, md, .{ .library_map = l.map_file, .model_map = tgt_loaded.file, .forced = forced })) {
@@ -281,15 +264,15 @@ pub const Library = struct {
             .done => |d| d,
         };
         for (done.clips) |cl| {
-            stats.baked_clips += 1;
-            stats.retargeted_clips += 1;
-            stats.baked_bytes += bakedBytes(&cl.baked);
+            l.owner.stats.baked_clips += 1;
+            l.owner.stats.retargeted_clips += 1;
+            l.owner.stats.baked_bytes += bakedBytes(&cl.baked);
         }
         const info = done.info;
         b.info = info;
         b.dropped_total = 0;
-        stats.bakes += 1;
-        stats.retargets += 1;
+        l.owner.stats.bakes += 1;
+        l.owner.stats.retargets += 1;
         b.clips = done.clips;
         b.failed = false;
         log.info("clip library: {s} retargeted for {s}: {d} bone roles shared ({s} to {s}), hips scale {d:.3}\n", .{ l.path, md.path, info.shared, @tagName(info.src_scheme), @tagName(info.tgt_scheme), info.ratio });
@@ -315,8 +298,8 @@ pub const Library = struct {
 
     fn maybeFreeRetired(l: *Library) void {
         if (!l.retired or l.bakes.items.len != 0) return;
-        for (retired.items, 0..) |x, i| if (x == l) {
-            _ = retired.swapRemove(i);
+        for (l.owner.retired.items, 0..) |x, i| if (x == l) {
+            _ = l.owner.retired.swapRemove(i);
             break;
         };
         l.bakes.deinit(gpa);
@@ -326,26 +309,26 @@ pub const Library = struct {
 
     fn mapsChanged(l: *const Library) bool {
         var pb: [1024]u8 = undefined;
-        if (!std.meta.eql(stampOf(glue.pathOf(&pb, l.path)), l.map_stamp)) return true;
-        for (l.bakes.items) |b| for (b.deps) |d| if (!std.meta.eql(stampOf(d.path), d.stamp)) return true;
+        if (!std.meta.eql(l.owner.stampOf(glue.pathOf(&pb, l.path)), l.map_stamp)) return true;
+        for (l.bakes.items) |b| for (b.deps) |d| if (!std.meta.eql(l.owner.stampOf(d.path), d.stamp)) return true;
         return false;
     }
 
     fn reloadOne(l: *Library) void {
-        while (stale_sets.pop()) |old_set| freeSet(old_set);
+        while (l.owner.stale_sets.pop()) |old_set| l.owner.freeSet(old_set);
         const old = gpa.create(Library) catch @panic("oom");
         old.* = l.*;
         old.retired = true;
         for (old.bakes.items) |b| b.lib = old;
-        retired.append(gpa, old) catch @panic("oom");
-        var i = sets.items.len;
+        l.owner.retired.append(gpa, old) catch @panic("oom");
+        var i = l.owner.sets.items.len;
         while (i > 0) {
             i -= 1;
-            const set = sets.items[i];
+            const set = l.owner.sets.items[i];
             for (set.bakes) |b| if (b.lib == old) {
                 set.dead = true;
-                stale_sets.append(gpa, set) catch @panic("oom");
-                _ = sets.swapRemove(i);
+                l.owner.stale_sets.append(gpa, set) catch @panic("oom");
+                _ = l.owner.sets.swapRemove(i);
                 break;
             };
         }
@@ -355,9 +338,9 @@ pub const Library = struct {
             if (old.bakes.items[k].uses == 0) freeBake(old.bakes.items[k]);
         }
         old.maybeFreeRetired();
-        l.* = .{ .path = l.path, .hash = 0, .failed = true, .arena = .init(gpa), .node_names = &.{}, .node_bone = &.{}, .sources = &.{}, .morph_names = &.{}, .bakes = .empty };
+        l.* = .{ .owner = l.owner, .path = l.path, .hash = 0, .failed = true, .arena = .init(gpa), .node_names = &.{}, .node_bone = &.{}, .sources = &.{}, .morph_names = &.{}, .bakes = .empty };
         l.fill();
-        epoch +%= 1;
+        l.owner.epoch +%= 1;
     }
 
     fn freeLibrary(l: *Library) void {
@@ -368,22 +351,343 @@ pub const Library = struct {
         l.bakes.deinit(gpa);
         l.arena.deinit();
     }
+
+    fn parse(into: *Library, data: []u8) bool {
+        const path = into.path;
+        defer fileio.alloc.free(data);
+        var opts = std.mem.zeroes(c.cgltf_options);
+        var gl: ?*c.cgltf_data = null;
+        if (c.cgltf_parse(&opts, data.ptr, data.len, &gl) != c.cgltf_result_success) {
+            into.note("{s}: not a valid glTF file\n", .{path});
+            return false;
+        }
+        defer c.cgltf_free(gl.?);
+        const g = gl.?;
+        var path_buf: [1024]u8 = undefined;
+        const full = into.owner.files().path(&path_buf, path);
+        if (c.cgltf_load_buffers(&opts, g, full.ptr) != c.cgltf_result_success) {
+            into.note("{s}: cannot read its buffers\n", .{path});
+            return false;
+        }
+        const a = into.arena.allocator();
+        build(a, g, into) catch {
+            into.note("{s}: out of memory\n", .{path});
+            return false;
+        };
+        if (into.sources.len == 0) {
+            into.note("{s}: the file has no animations\n", .{path});
+            return false;
+        }
+        return true;
+    }
 };
 
-var libraries: std.ArrayList(*Library) = .empty;
-var retired: std.ArrayList(*Library) = .empty;
-var sets: std.ArrayList(*Set) = .empty;
-var stale_sets: std.ArrayList(*Set) = .empty;
-var pool: std.ArrayList(*Set) = .empty;
-var next_serial: u32 = 1;
+pub const Clips = struct {
+    owner: *Assets,
+    stats: Stats = .{},
+    epoch: u32 = 1,
+    libraries: std.ArrayList(*Library) = .empty,
+    retired: std.ArrayList(*Library) = .empty,
+    sets: std.ArrayList(*Set) = .empty,
+    stale_sets: std.ArrayList(*Set) = .empty,
+    /// The sets that are free. A set is given back only by `deinit`, so an animator may keep a pointer to one and tell
+    /// by `Set.serial` that it went.
+    pool: std.ArrayList(*Set) = .empty,
+    next_serial: u32 = 1,
 
-/// Counts of what is still allocated; all zero once every model that used a library has unloaded.
-pub fn live() struct { sets: usize, bakes: usize, retired: usize } {
-    var bakes: usize = 0;
-    for (libraries.items) |l| bakes += l.bakes.items.len;
-    for (retired.items) |l| bakes += l.bakes.items.len;
-    return .{ .sets = sets.items.len + stale_sets.items.len, .bakes = bakes, .retired = retired.items.len };
-}
+    fn files(cs: *const Clips) *const fileio.AssetFiles {
+        return &cs.owner.files;
+    }
+
+    /// Frees everything. No animator may read a set of these libraries after it.
+    pub fn deinit(cs: *Clips) void {
+        cs.clear();
+        for (cs.pool.items) |set| gpa.destroy(set);
+        cs.pool.clearAndFree(gpa);
+    }
+
+    /// The message of the last library in `list` that has one, or empty. Borrowed from the library.
+    pub fn lastMessage(cs: *const Clips, list: []const []const u8) []const u8 {
+        var i = list.len;
+        while (i > 0) {
+            i -= 1;
+            const l = cs.find(list[i]) orelse continue;
+            if (l.message.len > 0) return l.message.trimmed();
+        }
+        return "";
+    }
+
+    /// Counts of what is still allocated; all zero once every model that used a library has unloaded.
+    pub fn live(cs: *const Clips) struct { sets: usize, bakes: usize, retired: usize } {
+        var bakes: usize = 0;
+        for (cs.libraries.items) |l| bakes += l.bakes.items.len;
+        for (cs.retired.items) |l| bakes += l.bakes.items.len;
+        return .{ .sets = cs.sets.items.len + cs.stale_sets.items.len, .bakes = bakes, .retired = cs.retired.items.len };
+    }
+
+    fn skeletonKey(cs: *const Clips, md: *const Model) u64 {
+        const sk = &md.skeleton.?;
+        const skin = md.skin.?;
+        var h = std.hash.Wyhash.init(0x736b);
+        for (skin.joints) |nd| {
+            h.update(md.nodes[nd].name);
+            h.update(&.{0});
+        }
+        h.update(std.mem.sliceAsBytes(sk.parent));
+        h.update(std.mem.asBytes(&sk.root_joint));
+        h.update(std.mem.sliceAsBytes(sk.rest));
+        var pb: [1024]u8 = undefined;
+        if (cs.files().read(glue.pathOf(&pb, md.path))) |map| {
+            defer fileio.alloc.free(map);
+            h.update(map);
+        }
+        return h.final();
+    }
+
+    fn find(cs: *const Clips, path: []const u8) ?*Library {
+        for (cs.libraries.items) |l| if (std.mem.eql(u8, l.path, path)) return l;
+        return null;
+    }
+
+    fn stampOf(cs: *const Clips, rel: []const u8) Stamp {
+        return .{ .size = cs.files().size(rel) orelse 0, .mtime = cs.files().modified(rel) };
+    }
+
+    fn load(cs: *Clips, path: []const u8) *Library {
+        if (cs.find(path)) |l| return l;
+        const l = gpa.create(Library) catch @panic("oom");
+        l.* = .{ .owner = cs, .path = gpa.dupe(u8, path) catch @panic("oom"), .hash = 0, .failed = true, .arena = .init(gpa), .node_names = &.{}, .node_bone = &.{}, .sources = &.{}, .morph_names = &.{}, .bakes = .empty };
+        cs.libraries.append(gpa, l) catch @panic("oom");
+        l.fill();
+        return l;
+    }
+
+    /// Clip `clip` of the library `path` retargeted to `md` with the given bone maps, whether or not a game would
+    /// retarget the library. The result stands alone: no set, no bake that an `Animator3D` plays and no counter of
+    /// `stats` changes, so a game keeps running the maps on disk. Free it with `deinit`.
+    pub fn preview(cs: *Clips, o: struct { path: []const u8, clip: []const u8, md: *const Model, library_map: MapSource, model_map: MapSource }) Preview {
+        const md = o.md;
+        var out: Preview = .{ .arena = .init(gpa) };
+        const a = out.arena.allocator();
+        if (md.skeleton == null) {
+            out.reason = "the model has no skeleton";
+            return out;
+        }
+        const l = cs.load(o.path);
+        if (l.failed) {
+            out.reason = "the library does not load";
+            return out;
+        }
+        var tmp = std.heap.ArenaAllocator.init(gpa);
+        defer tmp.deinit();
+        const lib_file: ?hum.File = switch (o.library_map) {
+            .disk => l.map_file,
+            .file => |f| f,
+        };
+        const model_file: ?hum.File = switch (o.model_map) {
+            .disk => glue.load(a, cs.files(), md.path).file,
+            .file => |f| f,
+        };
+        const res = carry(tmp.allocator(), a, l, md, .{ .library_map = lib_file, .model_map = model_file, .forced = true, .only = o.clip }) catch {
+            out.reason = "out of memory";
+            return out;
+        };
+        switch (res) {
+            .refused => |why| out.reason = a.dupe(u8, why) catch "",
+            .done => |d| {
+                out.info = d.info;
+                if (d.clips.len == 0) {
+                    out.reason = "the library has no clip of that name";
+                    return out;
+                }
+                out.clip = d.clips[0];
+                out.clip.?.name = a.dupe(u8, d.clips[0].name) catch "";
+            },
+        }
+        return out;
+    }
+
+    /// The names of the clips of the library `path`, in file order. `a` owns the result. Empty when it does not load.
+    pub fn clipNames(cs: *Clips, a: std.mem.Allocator, path: []const u8) []const []const u8 {
+        const l = cs.load(path);
+        if (l.failed) return &.{};
+        const out = a.alloc([]const u8, l.sources.len) catch return &.{};
+        for (out, l.sources) |*o, src| o.* = a.dupe(u8, src.name) catch "";
+        return out;
+    }
+
+    /// The skeleton retargeting reads from the library `path`: its bones, their parents and their rest pose. `a` owns
+    /// the result. Null when the library does not load or has fewer than two bones.
+    pub fn rigOf(cs: *Clips, a: std.mem.Allocator, path: []const u8) ?rt.Rig {
+        const l = cs.load(path);
+        if (l.failed) return null;
+        const lib = (libraryRig(a, l) catch return null) orelse return null;
+        for (@constCast(lib.rig.names)) |*n| n.* = a.dupe(u8, n.*) catch return null;
+        return lib.rig;
+    }
+
+    /// The clips `md` plays with `list` as its libraries: its own, then the clips of each library. Null when the
+    /// list is empty, the model has no skeleton, or no library could be bound (each says why, once).
+    pub fn resolve(cs: *Clips, md: *const Model, list: []const []const u8) ?*const Set {
+        if (list.len == 0 or md.skeleton == null) return null;
+        const key = keyOf(list);
+        for (cs.sets.items) |s| if (!s.dead and s.model == md and s.key == key) return s;
+        const sk_key = cs.skeletonKey(md);
+        var clips: std.ArrayList(Clip) = .empty;
+        var origin: std.ArrayList([]const u8) = .empty;
+        var used: std.ArrayList(*Bake) = .empty;
+        var failed_all = true;
+        clips.appendSlice(gpa, md.clips) catch @panic("oom");
+        origin.appendNTimes(gpa, "", md.clips.len) catch @panic("oom");
+        for (list) |path| {
+            const l = cs.load(path);
+            const b = l.bakeFor(md, sk_key);
+            if (b.failed) continue;
+            failed_all = false;
+            b.uses += 1;
+            used.append(gpa, b) catch @panic("oom");
+            if (b.dropped_total > 0) warnDropped(l.path, md.path, b);
+            for (b.clips, l.sources) |bc, src| {
+                var holder: ?[]const u8 = null;
+                for (clips.items, origin.items) |have, from| if (std.mem.eql(u8, have.name, bc.name)) {
+                    holder = if (from.len == 0) md.path else from;
+                    break;
+                };
+                if (holder) |h| {
+                    l.information("clip '{s}' of {s} is hidden by the one of {s}, which comes first\n", .{ bc.name, path, h });
+                    continue;
+                }
+                var cl = bc;
+                if (src.morph) |t| {
+                    if (l.morphFits(md, t)) {
+                        cl.morph = t;
+                    } else {
+                        l.warning("clip '{s}' of {s}: its weights channel has {d} targets and does not fit the morph targets of {s}, so it is dropped\n", .{ bc.name, path, t.targets, md.path });
+                    }
+                }
+                clips.append(gpa, cl) catch @panic("oom");
+                origin.append(gpa, l.path) catch @panic("oom");
+            }
+        }
+        if (failed_all) {
+            clips.deinit(gpa);
+            origin.deinit(gpa);
+            used.deinit(gpa);
+            return null;
+        }
+        const s = cs.pool.pop() orelse gpa.create(Set) catch @panic("oom");
+        s.* = .{
+            .model = md,
+            .key = key,
+            .clips = clips.toOwnedSlice(gpa) catch @panic("oom"),
+            .own = @intCast(md.clips.len),
+            .origin = origin.toOwnedSlice(gpa) catch @panic("oom"),
+            .bakes = used.toOwnedSlice(gpa) catch @panic("oom"),
+            .serial = cs.next_serial,
+        };
+        cs.next_serial +%= 1;
+        if (cs.next_serial == 0) cs.next_serial = 1;
+        cs.sets.append(gpa, s) catch @panic("oom");
+        cs.stats.sets += 1;
+        return s;
+    }
+
+    /// Frees the sets of a model that is about to be freed, and the bakes no set uses any more. Call it before the
+    /// model goes.
+    pub fn forgetModel(cs: *Clips, md: *const Model) void {
+        for ([_]*std.ArrayList(*Set){ &cs.sets, &cs.stale_sets }) |list| {
+            var i = list.items.len;
+            while (i > 0) {
+                i -= 1;
+                if (list.items[i].model != md) continue;
+                cs.freeSet(list.swapRemove(i));
+                cs.epoch +%= 1;
+            }
+        }
+    }
+
+    fn freeSet(cs: *Clips, set: *Set) void {
+        for (set.bakes) |b| {
+            const l = b.lib;
+            b.uses -= 1;
+            if (b.uses == 0) freeBake(b);
+            l.maybeFreeRetired();
+        }
+        gpa.free(set.bakes);
+        gpa.free(set.clips);
+        gpa.free(set.origin);
+        set.bakes = &.{};
+        set.clips = &.{};
+        set.origin = &.{};
+        set.dead = true;
+        set.freed = true;
+        cs.pool.append(gpa, set) catch gpa.destroy(set);
+    }
+
+    /// Rebakes the library files that changed. A file is read and hashed only when its size or modification time
+    /// differs from what the last read saw. True when any was rebaked.
+    pub fn reloadChanged(cs: *Clips) bool {
+        var any = false;
+        var i: usize = 0;
+        while (i < cs.libraries.items.len) : (i += 1) {
+            const l = cs.libraries.items[i];
+            if (cs.files().size(l.path) == null) continue;
+            if (l.mapsChanged()) {
+                l.reloadOne();
+                any = true;
+                continue;
+            }
+            const stamp = cs.stampOf(l.path);
+            if (std.meta.eql(stamp, l.stamp)) continue;
+            const data = cs.files().read(l.path) orelse continue;
+            const h = hashBytes(data);
+            fileio.alloc.free(data);
+            if (h == l.hash) {
+                l.stamp = stamp;
+                continue;
+            }
+            l.reloadOne();
+            any = true;
+        }
+        return any;
+    }
+
+    pub fn reload(cs: *Clips, path: []const u8) bool {
+        const l = cs.find(path) orelse return false;
+        l.reloadOne();
+        return true;
+    }
+
+    pub fn clear(cs: *Clips) void {
+        for ([_]*std.ArrayList(*Set){ &cs.sets, &cs.stale_sets }) |list| {
+            for (list.items) |set| {
+                gpa.free(set.bakes);
+                gpa.free(set.clips);
+                gpa.free(set.origin);
+                set.bakes = &.{};
+                set.clips = &.{};
+                set.origin = &.{};
+                set.dead = true;
+                set.freed = true;
+                cs.pool.append(gpa, set) catch @panic("oom");
+            }
+            list.clearAndFree(gpa);
+        }
+        for (cs.libraries.items) |l| {
+            l.freeLibrary();
+            gpa.free(l.path);
+            gpa.destroy(l);
+        }
+        cs.libraries.clearAndFree(gpa);
+        for (cs.retired.items) |l| {
+            l.freeLibrary();
+            gpa.destroy(l);
+        }
+        cs.retired.clearAndFree(gpa);
+        cs.stats = .{};
+        cs.epoch +%= 1;
+    }
+};
 
 /// The clips an `Animator3D` with a `libraries` list sees on one model: the model's own clips, at their own
 /// indices, then the clips of the libraries.
@@ -423,58 +727,6 @@ pub fn keyOf(list: []const []const u8) u64 {
         h.update(&.{0});
     }
     return h.final();
-}
-
-fn skeletonKey(md: *const Model) u64 {
-    const sk = &md.skeleton.?;
-    const skin = md.skin.?;
-    var h = std.hash.Wyhash.init(0x736b);
-    for (skin.joints) |nd| {
-        h.update(md.nodes[nd].name);
-        h.update(&.{0});
-    }
-    h.update(std.mem.sliceAsBytes(sk.parent));
-    h.update(std.mem.asBytes(&sk.root_joint));
-    h.update(std.mem.sliceAsBytes(sk.rest));
-    var pb: [1024]u8 = undefined;
-    if (fileio.readAsset(glue.pathOf(&pb, md.path))) |map| {
-        defer fileio.alloc.free(map);
-        h.update(map);
-    }
-    return h.final();
-}
-
-fn find(path: []const u8) ?*Library {
-    for (libraries.items) |l| if (std.mem.eql(u8, l.path, path)) return l;
-    return null;
-}
-
-fn parseLibrary(path: []const u8, data: []u8, into: *Library) bool {
-    defer fileio.alloc.free(data);
-    var opts = std.mem.zeroes(c.cgltf_options);
-    var gl: ?*c.cgltf_data = null;
-    if (c.cgltf_parse(&opts, data.ptr, data.len, &gl) != c.cgltf_result_success) {
-        into.note("{s}: not a valid glTF file\n", .{path});
-        return false;
-    }
-    defer c.cgltf_free(gl.?);
-    const g = gl.?;
-    var path_buf: [1024]u8 = undefined;
-    const full = fileio.assetPath(&path_buf, path);
-    if (c.cgltf_load_buffers(&opts, g, full.ptr) != c.cgltf_result_success) {
-        into.note("{s}: cannot read its buffers\n", .{path});
-        return false;
-    }
-    const a = into.arena.allocator();
-    build(a, g, into) catch {
-        into.note("{s}: out of memory\n", .{path});
-        return false;
-    };
-    if (into.sources.len == 0) {
-        into.note("{s}: the file has no animations\n", .{path});
-        return false;
-    }
-    return true;
 }
 
 fn build(a: std.mem.Allocator, g: *c.cgltf_data, into: *Library) !void {
@@ -520,21 +772,8 @@ fn build(a: std.mem.Allocator, g: *c.cgltf_data, into: *Library) !void {
     into.morph_names = morph_names;
 }
 
-fn stampOf(rel: []const u8) Stamp {
-    return .{ .size = fileio.assetSize(rel) orelse 0, .mtime = fileio.assetModified(rel) };
-}
-
 fn hashBytes(data: []const u8) u64 {
     return std.hash.Wyhash.hash(0, data);
-}
-
-fn load(path: []const u8) *Library {
-    if (find(path)) |l| return l;
-    const l = gpa.create(Library) catch @panic("oom");
-    l.* = .{ .path = gpa.dupe(u8, path) catch @panic("oom"), .hash = 0, .failed = true, .arena = .init(gpa), .node_names = &.{}, .node_bone = &.{}, .sources = &.{}, .morph_names = &.{}, .bakes = .empty };
-    libraries.append(gpa, l) catch @panic("oom");
-    l.fill();
-    return l;
 }
 
 const LibRig = struct { rig: rt.Rig, joint_of: []i16 };
@@ -679,69 +918,6 @@ pub const Preview = struct {
     }
 };
 
-/// Clip `clip` of the library `path` retargeted to `md` with the given bone maps, whether or not a game would
-/// retarget the library. The result stands alone: no set, no bake that an `Animator3D` plays and no counter of
-/// `stats` changes, so a game keeps running the maps on disk. Free it with `deinit`.
-pub fn preview(path: []const u8, clip: []const u8, md: *const Model, library_map: MapSource, model_map: MapSource) Preview {
-    var out: Preview = .{ .arena = .init(gpa) };
-    const a = out.arena.allocator();
-    if (md.skeleton == null) {
-        out.reason = "the model has no skeleton";
-        return out;
-    }
-    const l = load(path);
-    if (l.failed) {
-        out.reason = "the library does not load";
-        return out;
-    }
-    var tmp = std.heap.ArenaAllocator.init(gpa);
-    defer tmp.deinit();
-    const lib_file: ?hum.File = switch (library_map) {
-        .disk => l.map_file,
-        .file => |f| f,
-    };
-    const model_file: ?hum.File = switch (model_map) {
-        .disk => glue.load(a, md.path).file,
-        .file => |f| f,
-    };
-    const res = carry(tmp.allocator(), a, l, md, .{ .library_map = lib_file, .model_map = model_file, .forced = true, .only = clip }) catch {
-        out.reason = "out of memory";
-        return out;
-    };
-    switch (res) {
-        .refused => |why| out.reason = a.dupe(u8, why) catch "",
-        .done => |d| {
-            out.info = d.info;
-            if (d.clips.len == 0) {
-                out.reason = "the library has no clip of that name";
-                return out;
-            }
-            out.clip = d.clips[0];
-            out.clip.?.name = a.dupe(u8, d.clips[0].name) catch "";
-        },
-    }
-    return out;
-}
-
-/// The names of the clips of the library `path`, in file order. `a` owns the result. Empty when it does not load.
-pub fn clipNames(a: std.mem.Allocator, path: []const u8) []const []const u8 {
-    const l = load(path);
-    if (l.failed) return &.{};
-    const out = a.alloc([]const u8, l.sources.len) catch return &.{};
-    for (out, l.sources) |*o, src| o.* = a.dupe(u8, src.name) catch "";
-    return out;
-}
-
-/// The skeleton retargeting reads from the library `path`: its bones, their parents and their rest pose. `a` owns
-/// the result. Null when the library does not load or has fewer than two bones.
-pub fn rigOf(a: std.mem.Allocator, path: []const u8) ?rt.Rig {
-    const l = load(path);
-    if (l.failed) return null;
-    const lib = (libraryRig(a, l) catch return null) orelse return null;
-    for (@constCast(lib.rig.names)) |*n| n.* = a.dupe(u8, n.*) catch return null;
-    return lib.rig;
-}
-
 fn bakedBytes(cl: *const anim_clip.Clip) usize {
     return cl.samples.len * @sizeOf(anim_pose.Group) + cl.tangents.len * @sizeOf(anim_pose.Group) + cl.meta.len * @sizeOf(@TypeOf(cl.meta[0])) + cl.slerp.len;
 }
@@ -761,104 +937,6 @@ fn warnDropped(lib: []const u8, model: []const u8, b: *const Bake) void {
     b.lib.warning("{s}: the channels of the joints {s} are dropped, {s} has no joint of that name\n", .{ lib, buf[0..len], model });
 }
 
-/// The clips `md` plays with `list` as its libraries: its own, then the clips of each library. Null when the
-/// list is empty, the model has no skeleton, or no library could be bound (each says why, once).
-pub fn resolve(md: *const Model, list: []const []const u8) ?*const Set {
-    if (list.len == 0 or md.skeleton == null) return null;
-    const key = keyOf(list);
-    for (sets.items) |s| if (!s.dead and s.model == md and s.key == key) return s;
-    const sk_key = skeletonKey(md);
-    var clips: std.ArrayList(Clip) = .empty;
-    var origin: std.ArrayList([]const u8) = .empty;
-    var used: std.ArrayList(*Bake) = .empty;
-    var failed_all = true;
-    clips.appendSlice(gpa, md.clips) catch @panic("oom");
-    origin.appendNTimes(gpa, "", md.clips.len) catch @panic("oom");
-    for (list) |path| {
-        const l = load(path);
-        const b = l.bakeFor(md, sk_key);
-        if (b.failed) continue;
-        failed_all = false;
-        b.uses += 1;
-        used.append(gpa, b) catch @panic("oom");
-        if (b.dropped_total > 0) warnDropped(l.path, md.path, b);
-        for (b.clips, l.sources) |bc, src| {
-            var holder: ?[]const u8 = null;
-            for (clips.items, origin.items) |have, from| if (std.mem.eql(u8, have.name, bc.name)) {
-                holder = if (from.len == 0) md.path else from;
-                break;
-            };
-            if (holder) |h| {
-                l.information("clip '{s}' of {s} is hidden by the one of {s}, which comes first\n", .{ bc.name, path, h });
-                continue;
-            }
-            var cl = bc;
-            if (src.morph) |t| {
-                if (l.morphFits(md, t)) {
-                    cl.morph = t;
-                } else {
-                    l.warning("clip '{s}' of {s}: its weights channel has {d} targets and does not fit the morph targets of {s}, so it is dropped\n", .{ bc.name, path, t.targets, md.path });
-                }
-            }
-            clips.append(gpa, cl) catch @panic("oom");
-            origin.append(gpa, l.path) catch @panic("oom");
-        }
-    }
-    if (failed_all) {
-        clips.deinit(gpa);
-        origin.deinit(gpa);
-        used.deinit(gpa);
-        return null;
-    }
-    const s = pool.pop() orelse gpa.create(Set) catch @panic("oom");
-    s.* = .{
-        .model = md,
-        .key = key,
-        .clips = clips.toOwnedSlice(gpa) catch @panic("oom"),
-        .own = @intCast(md.clips.len),
-        .origin = origin.toOwnedSlice(gpa) catch @panic("oom"),
-        .bakes = used.toOwnedSlice(gpa) catch @panic("oom"),
-        .serial = next_serial,
-    };
-    next_serial +%= 1;
-    if (next_serial == 0) next_serial = 1;
-    sets.append(gpa, s) catch @panic("oom");
-    stats.sets += 1;
-    return s;
-}
-
-/// Frees the sets of a model that is about to be freed, and the bakes no set uses any more. Call it before the
-/// model goes.
-pub fn forgetModel(md: *const Model) void {
-    for ([_]*std.ArrayList(*Set){ &sets, &stale_sets }) |list| {
-        var i = list.items.len;
-        while (i > 0) {
-            i -= 1;
-            if (list.items[i].model != md) continue;
-            freeSet(list.swapRemove(i));
-            epoch +%= 1;
-        }
-    }
-}
-
-fn freeSet(set: *Set) void {
-    for (set.bakes) |b| {
-        const l = b.lib;
-        b.uses -= 1;
-        if (b.uses == 0) freeBake(b);
-        l.maybeFreeRetired();
-    }
-    gpa.free(set.bakes);
-    gpa.free(set.clips);
-    gpa.free(set.origin);
-    set.bakes = &.{};
-    set.clips = &.{};
-    set.origin = &.{};
-    set.dead = true;
-    set.freed = true;
-    pool.append(gpa, set) catch gpa.destroy(set);
-}
-
 fn freeBake(b: *Bake) void {
     const l = b.lib;
     for (l.bakes.items, 0..) |x, i| if (x == b) {
@@ -867,66 +945,4 @@ fn freeBake(b: *Bake) void {
     };
     b.arena.deinit();
     gpa.destroy(b);
-}
-
-/// Rebakes the library files that changed. A file is read and hashed only when its size or modification time
-/// differs from what the last read saw. True when any was rebaked.
-pub fn reloadChanged() bool {
-    var any = false;
-    var i: usize = 0;
-    while (i < libraries.items.len) : (i += 1) {
-        const l = libraries.items[i];
-        if (fileio.assetSize(l.path) == null) continue;
-        if (l.mapsChanged()) {
-            l.reloadOne();
-            any = true;
-            continue;
-        }
-        const stamp = stampOf(l.path);
-        if (std.meta.eql(stamp, l.stamp)) continue;
-        const data = fileio.readAsset(l.path) orelse continue;
-        const h = hashBytes(data);
-        fileio.alloc.free(data);
-        if (h == l.hash) {
-            l.stamp = stamp;
-            continue;
-        }
-        l.reloadOne();
-        any = true;
-    }
-    return any;
-}
-
-pub fn reload(path: []const u8) bool {
-    const l = find(path) orelse return false;
-    l.reloadOne();
-    return true;
-}
-
-pub fn deinit() void {
-    for ([_]*std.ArrayList(*Set){ &sets, &stale_sets }) |list| {
-        for (list.items) |set| {
-            gpa.free(set.bakes);
-            gpa.free(set.clips);
-            gpa.free(set.origin);
-            gpa.destroy(set);
-        }
-        list.clearAndFree(gpa);
-    }
-    for (pool.items) |set| gpa.destroy(set);
-    pool.clearAndFree(gpa);
-    for (libraries.items) |l| {
-        l.freeLibrary();
-        gpa.free(l.path);
-        gpa.destroy(l);
-    }
-    libraries.clearAndFree(gpa);
-    for (retired.items) |l| {
-        l.freeLibrary();
-        gpa.destroy(l);
-    }
-    retired.clearAndFree(gpa);
-    stats = .{};
-    epoch +%= 1;
-    generation +%= 1;
 }

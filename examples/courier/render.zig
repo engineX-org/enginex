@@ -105,6 +105,7 @@ const Ctx = struct { on: bool = false, shift: Vec2 = .{}, dim: f32 = 1 };
 
 fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.Canvas, alpha: f32, mine_k: f32, lift: Color, ctx: Ctx }) Vec2 {
     const sc = &args.g.session.scratch;
+    const assets = args.g.session.ctx.assets;
     const hero = if (args.ctx.on) null else args.g.heroOpt();
     const ppos = if (hero) |hr| placed(hr.k.g.*, args.w.get(PrevTransform2D, args.g.hero_e).?.*, args.alpha) else Vec2{};
 
@@ -133,7 +134,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
     while (tit.next()) |ch| {
         for (ch.slice(comps.TerrainArt), 0..) |*art, i| sc.terrain.add(keyOf(args.w, ch, i), art);
     }
-    for (sc.terrain.sorted()) |it| Terrain.drawShape(args.cv, it.p);
+    for (sc.terrain.sorted()) |it| Terrain.drawShape(args.cv, assets, it.p);
     sc.hazard.clear();
     var hit = args.w.query(.{ comps.Hazard, ?SceneId }).chunks();
     while (hit.next()) |ch| {
@@ -222,7 +223,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         var spit = args.w.query(.{ Global, e.sprite2d.Sprite2D }).chunks();
         while (spit.next()) |ch| {
             for (ch.slice(Global), ch.slice(e.sprite2d.Sprite2D)) |st, sp| {
-                e.sprite2d.drawIn(args.cv, null, null, st.local(), sp);
+                e.sprite2d.drawIn(.{ .assets = assets, .cv = args.cv, .t = st.local(), .sp = sp });
                 sc.context_sprites += 1;
             }
         }
@@ -233,7 +234,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         args.cv.z = 3;
         const r = args.facts.hollow;
         const pts = [_]Vec2{ r.pos, v2(r.end().x, r.pos.y), r.end(), v2(r.pos.x, r.end().y) };
-        args.cv.polygon(&pts, Color.rgb(0.78, 0.82, 0.9).withAlpha(args.g.screen().veil_a), gfx.texture("art/rock_mine.png"), 1.0 / 512.0);
+        args.cv.polygon(&pts, Color.rgb(0.78, 0.82, 0.9).withAlpha(args.g.screen().veil_a), assets.texture("art/rock_mine.png"), 1.0 / 512.0);
         args.cv.rect(r, Color.rgba(0.035, 0.04, 0.055, 0.55 * args.g.screen().veil_a));
     }
 
@@ -244,7 +245,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         args.cv.line(o, a, ink, 9);
         args.cv.line(o, a, Color.hex("e2672b"), 5);
     };
-    const ring_tex = gfx.texture("art/props/ring.png");
+    const ring_tex = assets.texture("art/props/ring.png");
     sc.ring.clear();
     var rit = args.w.query(.{ Global, comps.Ring, ?SceneId }).chunks();
     while (rit.next()) |ch| {
@@ -260,7 +261,7 @@ fn drawWorld(args: struct { g: *Game, w: *ecs.World, facts: *const scene_load.Fa
         for (ch.slice(Global), 0..) |rt, i| sc.bridge_ring.add(keyOf(args.w, ch, i), rt.pos);
     }
     for (sc.bridge_ring.sorted()) |it| args.cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), ink, 4);
-    if (hero) |hr| hr.h.draw(args.w.get(Scarf, args.g.hero_e).?, args.cv, ppos, args.lift);
+    if (hero) |hr| hr.h.draw(.{ .assets = assets, .scarf = args.w.get(Scarf, args.g.hero_e).?, .cv = args.cv, .at = ppos, .lift = args.lift });
     sc.enemy.clear();
     var eit = args.w.query(.{ Global, PrevTransform2D, Enemy, ?SceneId }).chunks();
     while (eit.next()) |ch| {
