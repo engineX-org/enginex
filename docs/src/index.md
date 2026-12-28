@@ -8,8 +8,8 @@ built on Dear ImGui.
 
 The engine has no release yet. Its version in `build.zig.zon` is 0.0.0, so a
 game depends on a local clone of the repository for now. The public API still
-changes from one pull request to the next, and `CHANGELOG.md` lists the steps
-that move a game once releases start.
+changes from one pull request to the next. Once releases start, each release's
+notes list the steps that move a game to it.
 
 ## Where to start
 
