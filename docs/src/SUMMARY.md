@@ -16,7 +16,7 @@
 - [A 2D platformer](tutorials/2d-platformer.md)
 - [A 3D character](tutorials/3d-character.md)
 - [A post effect]()
-- [Ship a game]()
+- [Ship a game](tutorials/ship-a-game.md)
 
 # Manual: core
 
@@ -111,7 +111,7 @@
 
 - [Add a game to a build](build/add-game.md)
 - [Build options](build/options.md)
-- [Shipping builds]()
+- [Shipping builds](build/shipping.md)
 - [Testing your game](build/testing-your-game.md)
 
 # Reference

@@ -103,29 +103,6 @@ folder and the asset folder. The game and the editor then run the same from
 
 ## Shipping builds
 
-A build with `-Doptimize=ReleaseSafe`, `ReleaseFast` or `ReleaseSmall` and no
-editor is a shipping build. It carries no path of the build machine:
-
-- `project_dir` is empty, so `enginex.fileio.projectPath` returns null and the
-  game reads the files compiled into it, such as its render graph.
-- The asset folder is `assets` next to the executable.
-- The debug information is stripped, so a panic prints addresses without file
-  names.
-
-Ship the executable with its `assets` folder. Debug builds, and release builds
-with `-Deditor=true`, keep the paths for hot reload and the editor.
-`.shipping = false` keeps them in an optimized build too. The examples of the
-engine repository do this, so that benchmarks run from the source tree find
-their assets.
-
-On Linux a shipping build made with `-Dlinux-sysroot=<dir>` targets glibc 2.31,
-the version of Debian 11 and Ubuntu 20.04. It gets the standard dynamic linker
-and no RUNPATH, so it runs on a distribution without Nix. Without the option a
-release build is native, and inside a Nix shell it gets the Nix loader and
-RUNPATH. Build the sysroot with `nix build .#linux-sysroot-x86_64`, then limit
-pkg-config to it the way `nix run .#check-linux` does:
-
-```sh
-PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<sysroot>/lib/pkgconfig:<sysroot>/share/pkgconfig \
-  zig build -Doptimize=ReleaseSafe -Dlinux-sysroot=<sysroot>
-```
+An optimized build without the editor is a shipping build, which carries no
+path of the build machine. [Shipping builds](shipping.md) explains what
+changes and what to ship.
