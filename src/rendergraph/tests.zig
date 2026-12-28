@@ -1635,3 +1635,23 @@ test "rendergraph: a 2D graph with an SMAA present pass loads in a build without
     defer b2.deinit();
     try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
 }
+
+test "rendergraph: settings applied over a graph keep their constants after the settings are freed" {
+    var reg = fx.Registry.withBuiltins();
+    var d = schema.Diag{};
+    var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = good }, &one_output, &d);
+    defer h.deinit();
+    {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const s = try host_mod.Settings.parse(gpa, arena.allocator(), ".{ .passes = .{ .{ .name = \"g1_down\", .set = .{ .{ .name = \"bright_pass\", .value = .{0.25} } } } } }");
+        try std.testing.expect(h.applySettings(s));
+    }
+    const text = try h.graphText(gpa);
+    defer gpa.free(text);
+    try std.testing.expect(std.mem.find(u8, text, ".{ .name = \"bright_pass\", .value = .{0.25} }") != null);
+    try std.testing.expect(h.recompile(&.{}));
+    var v: [4]f32 = undefined;
+    _ = h.plan.getUniform(reg.slice(), "g1_down.bright_pass", &v);
+    try std.testing.expectEqual(@as(f32, 0.25), v[0]);
+}
