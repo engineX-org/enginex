@@ -3,7 +3,11 @@
 //!
 //! Supported field types: bool, ints, floats, enums, `Vec2`, `Vec3`, `Quat`, `Color`, `Rect`, `Entity` (stored as the
 //! stable scene id), strings (`[]const u8`, owned by the scene's arena), fixed arrays, slices
-//! (`[]const T`, arena), optionals, nested structs, tagged unions and `void` payloads.
+//! (`[]const T`, arena), optionals, nested structs, tagged unions, `void` payloads and dynamic values.
+//!
+//! A struct with `pub const scene_dynamic: DynamicOps` is a dynamic value: it points at a value of a type
+//! picked at run time from a list that can grow, such as the audio effects a game registered. A file
+//! writes it as `.{ .TypeName = value }`, or `null` when it holds none; its value lives in the scene's arena.
 //!
 //! A struct lists the fields that are runtime state with `pub const scene_skip = .{ "rt", "cache" };`.
 //! Skipped fields are never written or read and keep their default (or zero). Any other field of an
@@ -47,7 +51,7 @@ pub const Entity = ecs.Entity;
 pub const AssetKind = enum { texture, sound, font, data, other, panorama };
 
 /// How a field is shown and edited.
-pub const Kind = enum { bool, int, float, @"enum", vec2, vec3, quat, color, rect, entity, string, array, slice, optional, @"struct", @"union", void };
+pub const Kind = enum { bool, int, float, @"enum", vec2, vec3, quat, color, rect, entity, string, array, slice, optional, @"struct", @"union", void, dynamic };
 
 pub const Hint = struct {
     min: ?f32 = null,
@@ -178,6 +182,7 @@ pub const Field = struct {
     opt: ?*const OptionalOps = null,
     /// Tagged unions: the same for the active variant.
     un: ?*const UnionOps = null,
+    dyn: ?*const DynamicOps = null,
 };
 
 /// Accessors for an optional value. `bytes` is the memory of the whole optional (`Field.size`).
@@ -196,6 +201,35 @@ pub const UnionOps = struct {
     setTag: *const fn (bytes: []u8, index: usize) void,
     /// The memory of the active variant's payload (empty for a `void` payload).
     payload: *const fn (bytes: []u8) []u8,
+};
+
+/// Accessors for a dynamic value. `bytes` is the memory of the whole value; types are numbered in the
+/// order of the list, which only grows.
+pub const DynamicOps = struct {
+    /// What a type of the list is, for messages: "effect type".
+    what: []const u8,
+    /// How a type gets into the list, for the message about a name a file gives that it lacks.
+    missing: []const u8,
+    count: *const fn () usize,
+    name: *const fn (index: usize) []const u8,
+    /// The description of type `index`, a struct; its `size` is the size of the value.
+    field: *const fn (index: usize) *const Field,
+    alignment: *const fn (index: usize) std.mem.Alignment,
+    initDefault: *const fn (index: usize, payload: []u8) void,
+    read: *const fn (index: usize, ctx: *ReadCtx, node: Zoir.Node.Index, payload: []u8) ReadError!void,
+    write: *const fn (index: usize, w: *Writer, names: EntityNames, payload: []const u8) WriteError!void,
+    eql: *const fn (index: usize, a: []const u8, b: []const u8) bool,
+    /// The type of the value held, or null when it holds none.
+    index: *const fn (bytes: []const u8) ?usize,
+    /// The memory of the value held; empty when it holds none.
+    payload: *const fn (bytes: []const u8) []const u8,
+    /// Makes it hold `payload`, memory of type `index` that outlives it, or nothing when `index` is null.
+    set: *const fn (bytes: []u8, index: ?usize, payload: []u8) void,
+
+    pub fn find(ops: *const DynamicOps, name_: []const u8) ?usize {
+        for (0..ops.count()) |i| if (std.mem.eql(u8, ops.name(i), name_)) return i;
+        return null;
+    }
 };
 
 pub const Located = struct { field: *const Field, offset: usize };
@@ -339,6 +373,7 @@ pub fn kindOf(T: type) Kind {
     if (T == m.Color) return .color;
     if (T == m.Rect) return .rect;
     if (T == Entity) return .entity;
+    if (@typeInfo(T) == .@"struct" and @hasDecl(T, "scene_dynamic")) return .dynamic;
     return switch (@typeInfo(T)) {
         .bool => .bool,
         .int => .int,
@@ -455,6 +490,7 @@ pub fn validate(T: type, comptime path: []const u8) void {
     comptime {
         @setEvalBranchQuota(100_000);
         if (T == m.Vec2 or T == m3.Vec3 or T == m3.Quat or T == m.Color or T == m.Rect or T == Entity) return;
+        if (kindOf(T) == .dynamic) return;
         switch (@typeInfo(T)) {
             .bool, .int, .float, .void => {},
             .@"enum" => {},
@@ -693,6 +729,32 @@ pub fn readValue(T: type, o: struct { ctx: *ReadCtx, node: Zoir.Node.Index, out:
         },
         .@"struct" => try readStruct(T, o.ctx, o.node, o.out, o.into),
         .@"union" => try readUnion(T, o.ctx, o.node, o.out),
+        .dynamic => try readDynamic(&T.scene_dynamic, o.ctx, o.node, std.mem.asBytes(o.out)),
+    }
+}
+
+fn readDynamic(ops: *const DynamicOps, ctx: *ReadCtx, node: Zoir.Node.Index, bytes: []u8) ReadError!void {
+    switch (node.get(ctx.doc.zoir)) {
+        .null => ops.set(bytes, null, &.{}),
+        .struct_literal => |s| {
+            if (s.names.len != 1) return ctx.failAt(node, "write one {s} as .{{ .Name = .{{ ... }} }}", .{ops.what});
+            const name = s.names[0].get(ctx.doc.zoir);
+            const i = ops.find(name) orelse {
+                var list: [512]u8 = undefined;
+                var n: usize = 0;
+                for (0..ops.count()) |k| {
+                    const piece = std.mem.print(list[n..], "{s}.{s}", .{ if (k > 0) ", " else "", ops.name(k) }) catch break;
+                    n += piece.len;
+                }
+                return ctx.fail(ctx.doc.nameLoc(s.vals.at(0)), "no {s} .{s} (known: {s}); {s}", .{ ops.what, name, if (n == 0) "none" else list[0..n], ops.missing });
+            };
+            const f = ops.field(i);
+            const mem = (ctx.arena.rawAlloc(f.size, ops.alignment(i), @returnAddress()) orelse return error.OutOfMemory)[0..f.size];
+            ops.initDefault(i, mem);
+            try ops.read(i, ctx, s.vals.at(0), mem);
+            ops.set(bytes, i, mem);
+        },
+        else => return ctx.failAt(node, "expected .{{ .Name = .{{ ... }} }} or null for a {s}", .{ops.what}),
     }
 }
 
@@ -864,6 +926,14 @@ fn eqlFields(T: type, a: *const T, b: *const T) bool {
             }
             return true;
         },
+        .dynamic => {
+            const ops = &T.scene_dynamic;
+            const ia = ops.index(std.mem.asBytes(a));
+            const ib = ops.index(std.mem.asBytes(b));
+            if (ia != ib) return false;
+            const i = ia orelse return true;
+            return ops.eql(i, ops.payload(std.mem.asBytes(a)), ops.payload(std.mem.asBytes(b)));
+        },
         .@"union" => {
             const info = @typeInfo(T).@"union";
             // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
@@ -1019,6 +1089,13 @@ pub fn writeValue(T: type, w: *Writer, names: EntityNames, v: *const T) WriteErr
             try w.writeAll(" }");
         },
         .optional => if (v.*) |*p| try writeValue(@typeInfo(T).optional.child, w, names, p) else try w.writeAll("null"),
+        .dynamic => {
+            const ops = &T.scene_dynamic;
+            const i = ops.index(std.mem.asBytes(v)) orelse return w.writeAll("null");
+            try w.print(".{{ .{f} = ", .{std.zig.fmtId(ops.name(i))});
+            try ops.write(i, w, names, ops.payload(std.mem.asBytes(v)));
+            try w.writeAll(" }");
+        },
         .@"struct" => try writeStruct(T, .{ .w = w, .names = names, .v = v, .base = null, .meaningful = true }),
         .@"union" => {
             const info = @typeInfo(T).@"union";
@@ -1323,6 +1400,7 @@ pub fn describe(T: type, comptime name: []const u8, comptime hint: Hint) Field {
                 f.fields = &fin_f;
                 f.un = unionOps(T);
             },
+            .dynamic => f.dyn = &T.scene_dynamic,
             else => {},
         }
         return f;

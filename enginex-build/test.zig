@@ -417,6 +417,8 @@ pub fn add(b: *std.Build, o: Options) void {
     test_step.dependOn(&b.addRunArtifact(unit_smaa_scan).step);
     const test_ecs = b.step("test-ecs", "Only the ECS tests");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ecs:"} })).step);
+    const test_audio = b.step("test-audio", "Only the audio tests (voices, effect chains on voices and buses, AudioSource in scenes)");
+    test_audio.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"audio:"} })).step);
 
     // The 2D profile leaves out the 3D renderer, 3D physics, Jolt and cgltf; its tests must pass without them.
     var two_d_opts = engine_opts;

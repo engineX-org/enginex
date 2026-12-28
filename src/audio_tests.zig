@@ -185,3 +185,273 @@ test "audio: AudioSource is saved with the scene and the voice state is not" {
     try std.testing.expect(std.mem.find(u8, text, "playing") == null);
     try std.testing.expect(std.mem.find(u8, text, ".play_on_start = false") != null);
 }
+
+fn toneBytes(comptime frames: usize) [44 + frames * 2]u8 {
+    @setEvalBranchQuota(100_000);
+    var b = wavBytes(frames);
+    for (0..frames) |i| {
+        const v: i16 = @intFromFloat(@sin(@as(f32, @floatFromInt(i)) * 0.05) * 12000);
+        std.mem.writeInt(i16, b[44 + i * 2 ..][0..2], v, .little);
+    }
+    return b;
+}
+
+const tone_wav = toneBytes(2048);
+
+fn loadTone() !*audio.Sound {
+    const files: fileio.AssetFiles = .{ .io = .{ .read = struct {
+        fn read(_: ?*anyopaque, _: []const u8) ?[]u8 {
+            return fileio.alloc.dupe(u8, &tone_wav) catch null;
+        }
+    }.read, .size = sizeFake } };
+    return audio.Sound.load(&files, "sfx/tone.wav") orelse error.NoSound;
+}
+
+fn freeSound(s: *audio.Sound) void {
+    fileio.alloc.free(s.pcm);
+    fileio.alloc.destroy(s);
+}
+
+const Gain = struct {
+    gain: f32 = 1,
+    blocks: u32 = 0,
+
+    pub const scene_skip = .{"blocks"};
+
+    pub fn process(g: *Gain, block: []f32, channels: u32) void {
+        std.debug.assert(channels == 2);
+        for (block) |*x| x.* *= g.gain;
+        g.blocks += 1;
+    }
+};
+
+fn mixAll(mx: *audio.Mixer, out: []f32) void {
+    @memset(out, 0);
+    var at: usize = 0;
+    while (at < out.len) : (at += 1024) mx.mix(out[at..@min(out.len, at + 1024)], 2);
+}
+
+test "audio: a one-shot takes its bus and its chain and rings out its reverb; the mixer allocates nothing while it mixes, and frees the chain on the game thread once the voice ends" {
+    var counting = std.testing.FailingAllocator.init(alloc, .{});
+    const mx = try audio.Mixer.create(.{ .gpa = counting.allocator() });
+    defer mx.destroy();
+    mx.open(.{ .on = true, .device = false });
+    const snd = try loadTone();
+    defer freeSound(snd);
+
+    var plain: [4096 * 2]f32 = undefined;
+    _ = mx.play(snd, .{ .bus = .ambience }).?;
+    mixAll(mx, &plain);
+    mx.advance(0);
+
+    const made = counting.allocations;
+    const live = counting.allocated_bytes - counting.freed_bytes;
+    const h = mx.play(snd, .{ .bus = .ambience, .effects = &.{ audio.Effect.of(Gain, &.{ .gain = 0.5 }), .{ .reverb = .{ .wet = 0.5 } } } }).?;
+    try std.testing.expect(counting.allocations > made);
+    const before_mix = .{ counting.allocations, counting.deallocations };
+    var wet: [4096 * 2]f32 = undefined;
+    mixAll(mx, &wet);
+    try std.testing.expect(mx.isPlaying(h));
+    var tail: [1024 * 2]f32 = undefined;
+    var blocks: usize = 0;
+    while (mx.isPlaying(h) and blocks < 50 * audio.rate / 1024) : (blocks += 1) mx.mix(&tail, 2);
+    try std.testing.expect(!mx.isPlaying(h));
+    try std.testing.expectEqual(before_mix, .{ counting.allocations, counting.deallocations });
+    mx.advance(0);
+    try std.testing.expect(counting.deallocations > before_mix[1]);
+    try std.testing.expectEqual(live, counting.allocated_bytes - counting.freed_bytes);
+
+    var differs = false;
+    for (plain[0..4000], wet[0..4000]) |a, b| differs = differs or a != b;
+    try std.testing.expect(differs);
+    var rings = false;
+    for (wet[2048 * 2 ..]) |x| rings = rings or x != 0;
+    try std.testing.expect(rings);
+}
+
+test "audio: a custom effect runs once per block on its voice, and a bus chain runs on the sum of the bus" {
+    const mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer mx.destroy();
+    mx.open(.{ .on = true, .device = false });
+    const snd = try loadTone();
+    defer freeSound(snd);
+
+    var plain: [2048 * 2]f32 = undefined;
+    _ = mx.play(snd, .{ .bus = .music }).?;
+    mixAll(mx, &plain);
+    mx.advance(0);
+
+    var halved: [2048 * 2]f32 = undefined;
+    _ = mx.play(snd, .{ .bus = .music, .effects = &.{audio.Effect.of(Gain, &.{ .gain = 0.5 })} }).?;
+    mixAll(mx, &halved);
+    mx.advance(0);
+    for (plain, halved) |a, b| try std.testing.expectEqual(a * 0.5, b);
+
+    var bus: [2048 * 2]f32 = undefined;
+    mx.setBusEffects(.music, &.{ .none, audio.Effect.of(Gain, &.{ .gain = 0.25 }) });
+    _ = mx.play(snd, .{ .bus = .music }).?;
+    _ = mx.play(snd, .{ .bus = .sfx }).?;
+    mixAll(mx, &bus);
+    for (plain, bus) |a, b| try std.testing.expectEqual(a * 0.25 + a, b);
+}
+
+test "audio: changing the parameters of a bus chain allocates nothing; changing an effect's kind makes its state" {
+    var counting = std.testing.FailingAllocator.init(alloc, .{});
+    const mx = try audio.Mixer.create(.{ .gpa = counting.allocator() });
+    defer mx.destroy();
+    mx.setBusEffects(.sfx, &.{ .{ .reverb = .{} }, .{ .compressor = .{} } });
+    const made = counting.allocations;
+    for (0..10) |i| {
+        const k: f32 = @floatFromInt(i);
+        mx.setBusEffects(.sfx, &.{ .{ .reverb = .{ .wet = k * 0.01 } }, .{ .compressor = .{ .ratio = 2 + k } } });
+    }
+    try std.testing.expectEqual(made, counting.allocations);
+    mx.setBusEffects(.sfx, &.{ .{ .compressor = .{} }, .{ .reverb = .{} } });
+    try std.testing.expect(counting.allocations > made);
+}
+
+const chain_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "drone",
+    \\            .components = .{
+    \\                .AudioSource = .{ .asset = "sfx/a.wav", .loop = true, .mixer = .{ .effects = .{ .{ .reverb = .{ .on = true, .room = 0.8, .damping = 0.6, .wet = 0.3, .dry = 1 } }, .{ .custom = .{ .on = true, .effect = .{ .Gain = .{ .gain = 0.5 } } } }, .none, .none } } },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+test "audio: an AudioSource chain with a custom effect loads from a scene, saves as it was written, and plays through its own state" {
+    audio.registerEffect(Gain);
+    var h = try app.Harness(Game).init(alloc, .{
+        .name = "audio-test",
+        .assets = false,
+        .asset_io = fake_files.io,
+        .audio = false,
+        .scene = "main.scene",
+        .files = &.{.{ .path = "main.scene", .bytes = chain_scene }},
+    });
+    defer h.deinit();
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 1), h.ctx.audio.activeVoices());
+    const src = h.ctx.world.get(audio.AudioSource, find(&h, "drone")).?;
+    try std.testing.expectEqual(@as(f32, 0.3), src.mixer.effects[0].reverb.wet);
+    const params: *const Gain = @ptrCast(@alignCast(src.mixer.effects[1].custom.effect.params.?));
+    try std.testing.expectEqual(@as(f32, 0.5), params.gain);
+    const text = try h.saveScene(alloc);
+    defer alloc.free(text);
+    try std.testing.expectEqualStrings(chain_scene, text);
+}
+
+test "audio: a scene that names an effect type nobody registered fails and says how to register it" {
+    const text: [:0]const u8 =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "x", .components = .{ .AudioSource = .{ .mixer = .{ .effects = .{ .{ .custom = .{ .effect = .{ .Nobody = .{} } } }, .none, .none, .none } } } } },
+        \\} }
+    ;
+    const reg = scene.Registry.init(scene.builtin_components);
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer world.deinit();
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&world, &prefabs, "x.scene", text, .{ .diag = &diag }));
+    try std.testing.expect(std.mem.find(u8, diag.message(), "no effect type .Nobody") != null);
+    try std.testing.expect(std.mem.find(u8, diag.message(), "audio.registerEffect") != null);
+}
+
+fn setGainFromStack(src: *audio.AudioSource, gain: f32) void {
+    const params: Gain = .{ .gain = gain };
+    src.setEffect(.{ .slot = 0, .effect = audio.Effect.of(Gain, &params) });
+}
+
+fn playGainFromStack(mx: *audio.Mixer, snd: *const audio.Sound, gain: f32) ?audio.Handle {
+    const params: Gain = .{ .gain = gain };
+    return mx.play(snd, .{ .bus = .music, .effects = &.{audio.Effect.of(Gain, &params)} });
+}
+
+fn clobberStack() u64 {
+    var junk: [4096]u64 = undefined;
+    for (&junk, 0..) |*x, i| x.* = 0xdead_beef ^ i;
+    std.mem.doNotOptimizeAway(&junk);
+    return junk[17];
+}
+
+test "audio: custom effect parameters set from a stack value that is gone are the chain's own: a source and a one-shot keep them" {
+    const mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer mx.destroy();
+    mx.open(.{ .on = true, .device = false });
+    const snd = try loadTone();
+    defer freeSound(snd);
+
+    var plain: [2048 * 2]f32 = undefined;
+    _ = mx.play(snd, .{ .bus = .music }).?;
+    mixAll(mx, &plain);
+    mx.advance(0);
+
+    _ = playGainFromStack(mx, snd, 0.5).?;
+    _ = clobberStack();
+    var halved: [2048 * 2]f32 = undefined;
+    mixAll(mx, &halved);
+    mx.advance(0);
+    for (plain, halved) |a, b| try std.testing.expectEqual(a * 0.5, b);
+
+    var src: audio.AudioSource = .{};
+    defer src.deinit();
+    setGainFromStack(&src, 0.25);
+    _ = clobberStack();
+    const own: *const Gain = @ptrCast(@alignCast(src.mixer.effects[0].custom.effect.params.?));
+    try std.testing.expectEqual(@as(f32, 0.25), own.gain);
+    setGainFromStack(&src, 0.75);
+    _ = clobberStack();
+    try std.testing.expectEqual(own, @as(*const Gain, @ptrCast(@alignCast(src.mixer.effects[0].custom.effect.params.?))));
+    try std.testing.expectEqual(@as(f32, 0.75), own.gain);
+}
+
+const stack_scene: [:0]const u8 =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .name = "hum", .components = .{ .AudioSource = .{ .asset = "sfx/tone.wav", .loop = true, .bus = .music } } },
+    \\} }
+;
+
+fn toneFiles(_: ?*anyopaque, rel: []const u8) ?[]u8 {
+    if (!std.mem.endsWith(u8, rel, ".wav")) return null;
+    return fileio.alloc.dupe(u8, &tone_wav) catch null;
+}
+
+test "audio: an AudioSource plays a custom effect a game set from a stack value that went out of scope" {
+    var h = try app.Harness(Game).init(alloc, .{
+        .name = "audio-test",
+        .assets = false,
+        .asset_io = .{ .read = toneFiles, .size = sizeFake },
+        .audio = false,
+        .scene = "main.scene",
+        .files = &.{.{ .path = "main.scene", .bytes = stack_scene }},
+    });
+    defer h.deinit();
+    const src = h.ctx.world.get(audio.AudioSource, find(&h, "hum")).?;
+    setGainFromStack(src, 0.5);
+    _ = clobberStack();
+    h.ctx.audio.open(.{ .on = true, .device = false });
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 1), h.ctx.audio.activeVoices());
+    var out: [1024 * 2]f32 = undefined;
+    h.ctx.audio.mix(&out, 2);
+    const own: *const Gain = @ptrCast(@alignCast(src.mixer.effects[0].custom.effect.params.?));
+    try std.testing.expectEqual(@as(f32, 0.5), own.gain);
+
+    const plain_mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer plain_mx.destroy();
+    plain_mx.open(.{ .on = true, .device = false });
+    const snd = try loadTone();
+    defer freeSound(snd);
+    _ = plain_mx.play(snd, .{ .bus = .music, .loop = true }).?;
+    var plain: [1024 * 2]f32 = undefined;
+    plain_mx.mix(&plain, 2);
+    for (plain, out) |a, b| try std.testing.expectEqual(a * 0.5, b);
+}

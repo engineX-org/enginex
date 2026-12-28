@@ -1098,6 +1098,7 @@ pub const Game = struct {
         g.session.ctx.audio.setBusDb(.music, -5.0);
         g.session.ctx.audio.setBusDb(.ambience, -9.0);
         g.session.ctx.audio.setBusDb(.sfx, -3.0);
+        g.session.ctx.audio.setBusEffects(.sfx, &.{ .{ .reverb = .{} }, .{ .compressor = .{} } });
         // Sound names are the file names minus the trailing _N variant index.
         const names = [_][]const u8{ "blip", "checkpoint", "clang", "cloth", "collapse", "death", "ember", "enemy_swing", "grapple", "heal", "hit", "hurt", "jump", "kill", "land", "relic", "rock", "slash", "step" };
         for (names) |n| {
@@ -1169,8 +1170,7 @@ pub const Game = struct {
         for (g.amb_e, level_db) |ent, db| if (g.world.get(audio.AudioSource, ent)) |src| {
             src.volume_db = db;
         };
-        g.session.ctx.audio.reverb.wet = m.lerp(0.06, 0.24, mine_k);
-        g.session.ctx.audio.reverb.room = m.lerp(0.4, 0.8, mine_k);
+        g.session.ctx.audio.setBusEffects(.sfx, &.{ .{ .reverb = .{ .wet = m.lerp(0.06, 0.24, mine_k), .room = m.lerp(0.4, 0.8, mine_k) } }, .{ .compressor = .{} } });
         if (!g.alarm and !g.flags.finale) g.musicPlay(if (mine_k > 0.6) "mine" else "outpost");
     }
 

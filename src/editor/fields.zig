@@ -31,7 +31,7 @@ fn valueName(f: *const Field, bytes: []const u8) ?[]const u8 {
             while (i < n) : (i += 1) v |= @as(i64, bytes[i]) << @intCast(8 * i);
             return f.names[enumIndex(f, v) orelse return null];
         },
-        .int, .float, .vec2, .vec3, .quat, .color, .rect, .entity, .string, .array, .slice, .optional, .@"struct", .@"union", .void => return null,
+        .int, .float, .vec2, .vec3, .quat, .color, .rect, .entity, .string, .array, .slice, .optional, .@"struct", .@"union", .void, .dynamic => return null,
     }
 }
 
@@ -123,7 +123,7 @@ const NoteWalk = struct {
                     s.out.problem("{s}: {s} has no {s}", .{ s.where(), name, s.reg.entries[ci].name });
                 } else s.out.problem("{s}: {s} has no component", .{ s.where(), name });
             },
-            .bool, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .void => {},
+            .bool, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .void, .dynamic => {},
         }
     }
 
@@ -199,7 +199,7 @@ pub fn enumIndex(f: *const Field, value: i64) ?usize {
 /// a value described by `f`. A slice is visited before its elements, which the visitor walks itself.
 pub fn walk(f: *const Field, bytes: []u8, v: anytype) void {
     switch (f.kind) {
-        .entity, .string, .slice => v.visit(f, bytes[0..f.size]),
+        .entity, .string, .slice, .dynamic => v.visit(f, bytes[0..f.size]),
         .@"struct" => for (f.fields) |*sf| walk(sf, bytes[sf.offset..][0..sf.size], v),
         .array => {
             const e = f.elem.?;
@@ -240,6 +240,18 @@ const PoolCopy = struct {
                 @memcpy(mem, sl.ptr[0 .. sl.len * e.size]);
                 setSlice(bytes, mem.ptr, sl.len);
                 for (0..sl.len) |i| walk(e, mem[i * e.size ..][0..e.size], s);
+            },
+            .dynamic => {
+                const ops = f.dyn.?;
+                const i = ops.index(bytes) orelse return;
+                const held = ops.payload(bytes);
+                const mem = (s.pool.rawAlloc(held.len, ops.alignment(i), @returnAddress()) orelse {
+                    s.failed = true;
+                    return;
+                })[0..held.len];
+                @memcpy(mem, held);
+                ops.set(bytes, i, mem);
+                walk(ops.field(i), mem, s);
             },
             .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .array, .optional, .@"struct", .@"union", .void => {},
         }
