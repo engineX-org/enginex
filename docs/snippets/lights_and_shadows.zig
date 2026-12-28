@@ -37,7 +37,6 @@ fn lampsWithoutShadows(ctx: *e.app.Ctx) void {
 test "lights and shadows: the point and spot lights of the scene light the frame, the sun apart" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
-    h.tick(1);
     h.ctx.world.runRenderHooks(1);
     try std.testing.expectEqual(@as(u32, 2), h.ctx.gfx.r3d.stats.lights);
     try std.testing.expectEqual(@as(u32, 0), h.ctx.gfx.r3d.stats.point_lights);

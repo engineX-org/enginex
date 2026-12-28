@@ -14,8 +14,8 @@
 //! Propagation (`propagate2D`, an exclusive system; `install2D` or `physics2d.install` register it):
 //!
 //!   1. Every entity with `Transform2D` gets a `GlobalTransform2D` (added here when missing; the scene
-//!      loader adds it at load) and every global starts as a copy of its local transform. That is the
-//!      whole story for roots.
+//!      loader adds it at load, already holding the world transform) and every global starts as a copy
+//!      of its local transform. That is the whole story for roots.
 //!   2. Each `ChildOf` caches the parent it last saw and its depth in the tree (`ChildOf.rt`). When any
 //!      parent link changed, depths are recomputed in one parallel pass; otherwise this costs one scan
 //!      of the `ChildOf` column.
@@ -91,11 +91,19 @@ pub const Transform2D = struct {
 
     /// Runtime-only derives of the scene loader: every entity with a transform has a world transform.
     pub const scene_derives = .{GlobalTransform2D};
+
+    pub fn sceneDerive(w: *ecs.World, ents: []const Entity) void {
+        for (ents) |e| {
+            const g = w.get(GlobalTransform2D, e) orelse continue;
+            g.* = computeWorld2D(w, e) orelse continue;
+        }
+    }
 };
 
 /// The world transform, computed by `propagate2D`: the same as `Transform2D` for a root, the composition
 /// with the ancestors for a child. Read-only for game code; it is not saved in scene files and it is
-/// as old as the last `propagate2D` (the end of the previous tick, or the start of this one for physics).
+/// as old as the last `propagate2D` (the end of the previous tick, or the start of this one for physics),
+/// or as the scene load that made the entity.
 pub const GlobalTransform2D = struct {
     pos: Vec2 = .{},
     rot: f32 = 0,
@@ -381,6 +389,13 @@ pub const Transform3D = struct {
     }
 
     pub const scene_derives = .{GlobalTransform3D};
+
+    pub fn sceneDerive(w: *ecs.World, ents: []const Entity) void {
+        for (ents) |e| {
+            const g = w.get(GlobalTransform3D, e) orelse continue;
+            g.* = computeWorld3D(w, e) orelse continue;
+        }
+    }
 };
 
 /// The world transform of a 3D entity, computed by `propagate3D`. Read-only for game code.
@@ -589,6 +604,16 @@ pub fn setParent3D(w: *ecs.World, e: Entity, parent: ?Entity, keep: Keep) Parent
 }
 
 // ---------------------------------------------------------------------------------- helpers
+
+/// Brings every world transform up to date outside a tick: adds the missing globals and propagates the 2D
+/// tree, and the 3D tree when `install3D` ran.
+pub fn propagateAll(w: *ecs.World) void {
+    ensureGlobals2D(w);
+    propagate2D(w);
+    if (w.resource(Installed3D) == null) return;
+    ensureGlobals3D(w);
+    propagate3D(w);
+}
 
 /// The world transform of `e` computed from the local transforms up the chain, so it is right even
 /// before `propagate2D` ran for a new or edited entity. Null when `e` has no `Transform2D`. A parent

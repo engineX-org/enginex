@@ -25,7 +25,6 @@ test "sprites: the scene's sprite is drawn at its place and its lamp lights the 
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = @embedFile("lights_2d.zon") }));
-    h.tick(1);
     const cv = h.ctx.gfx.layer("world");
     cv.reset();
     h.ctx.world.runRenderHooks(1);

@@ -17,8 +17,10 @@ work the same way: `Transform2D`, `GlobalTransform2D`, `PrevTransform2D`,
 - `GlobalTransform2D` is the world transform. `propagate2D` computes it, and
   everything that cares where an entity is in the world reads it: drawing,
   camera follow, picking and physics bodies. It is read-only for game code.
-  The scene loader adds it next to `Transform2D`, and `ensureGlobals2D`, a
-  `.pre_update` system, adds it to anything else.
+  The scene loader adds it next to `Transform2D` and fills it with the world
+  transform of each entity it loads or instances, so the globals are right
+  from the first frame, before any tick. `ensureGlobals2D`, a `.pre_update`
+  system, adds it to anything else.
 - `transform.world2D(w, e)` reads the world transform, and falls back to the
   local transform for an entity without a global.
   `transform.computeWorld2D(w, e)` walks the local transforms up the tree, so

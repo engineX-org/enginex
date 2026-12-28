@@ -56,7 +56,7 @@ It differs from the 2D game in a few places:
   colours before the first tick.
 - `.editor` makes a new entity in the editor start with a `Transform3D` and
   sets the grid to 1 metre.
-- In a headless run `sceneLoaded` updates the world once and snaps the
-  cameras into place, so the first tick starts from a settled view.
+- In a headless run `sceneLoaded` snaps the cameras into place, so the first
+  tick starts from a settled view.
 
 [Project layout](project-layout.md) explains each file `init` wrote.

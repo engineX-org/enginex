@@ -370,13 +370,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.viewport.cam.step(&e.viewport.cam_move, @floatCast(dt));
     e.view3d.cam_move.step(&e.view3d.cam, @floatCast(dt));
     if (e.doc.mode == .edit) {
-        const w = e.doc.world();
-        transform.ensureGlobals2D(w);
-        transform.propagate2D(w);
-        if (w.resource(transform.Installed3D) != null) {
-            transform.ensureGlobals3D(w);
-            transform.propagate3D(w);
-        }
+        transform.propagateAll(e.doc.world());
     }
     e.tabs.applyRequests(e);
     e.navigation.applyRequests(e);

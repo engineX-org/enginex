@@ -442,6 +442,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
         } else return ctx.fail(ctx.doc.loc(fx.node), "entity reference {d} does not name any entity of this scene", .{fx.id});
     }
 
+    reg.derive(world, entities.items);
     result.entities = try arena.dupe(Entity, entities.items);
     result.ids = try arena.dupe(u32, ids.items);
     if (warnings.items.len > 0) result.warnings = try arena.dupe([]const u8, warnings.items);
@@ -610,6 +611,7 @@ pub fn instantiate(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts:
         const nm: ?[]const u8 = if (j == 0) (opts.name orelse n.name) else n.name;
         if (nm) |s| world.get(Name, e).?.* = .{ .str = s };
     }
+    reg.derive(world, ents);
     return ents[0];
 }
 

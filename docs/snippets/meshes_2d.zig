@@ -62,7 +62,6 @@ test "2d meshes: a Mesh2D of a scene is drawn at its entity by one draw call per
     var h = try e.app.Harness(Game).init(gpa, .{ .name = "meshes-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = scene }}, .assets = false, .audio = false });
     defer h.deinit();
     try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = @embedFile("lights_2d.zon") }));
-    h.tick(1);
     const cv = h.ctx.gfx.layer("world");
     cv.reset();
     drawMeshes(h.ctx, 1);

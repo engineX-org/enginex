@@ -213,7 +213,6 @@ pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
     };
     sc.current = l;
     sc.hero = l.result.find(3) orelse ecs.Entity.null_entity;
-    tr.settle2D(&l.world);
     sc.seams_found = false;
     if (sc.heroSkeleton()) |sk| {
         if (l.world.resource(skel2d.Assets).?.load(sk.rig, sk.clips)) |loaded| {
