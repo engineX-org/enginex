@@ -1,0 +1,42 @@
+# Input and gamepads
+
+`enginex.input` has an action map. A game declares its own action enum and
+binds keys, gamepad buttons and stick or trigger directions to each action:
+
+```zig
+{{#include ../../snippets/input.zig:bind}}
+```
+
+The runner owns the keyboard, mouse and pad state of the run as an
+`input.State`, and a game gets it as `ctx.input`. Call `map.update(ctx.input)`
+at the start of each physics tick. Then `pressed`, `justPressed`,
+`justReleased`, `strength` and `axis(neg, pos)` read the state. Actions listen
+to every connected pad. Courier's bindings are in
+`examples/courier/controls.zig`.
+
+`ctx.input` also answers direct questions: `keyDown`, `keyJustPressed`,
+`mouseDelta`, `mouseScroll`, `mousePos`, `mouseDown`, and `look(dt)`, which
+turns the mouse and the right stick into radians for a 3D camera rig. A test
+makes its own `input.State` and feeds it events with `onEvent`:
+
+```zig
+{{#include ../../snippets/input.zig:event}}
+```
+
+## Gamepads
+
+`ctx.input.pads` is a `gamepad.Pads` and gives direct access to up to four
+pads with an Xbox layout. The engine polls them once per tick and logs
+connects and disconnects at the `info` level.
+
+| Platform | Backend                  | Pads                                                                                                           |
+| -------- | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| macOS    | GameController framework | Xbox, PlayStation and Switch Pro controllers over USB or Bluetooth                                             |
+| Windows  | XInput                   | Xbox pads                                                                                                      |
+| Linux    | evdev                    | Xbox pads and pads with the same layout, read from `/dev/input`. The user needs read access to the event nodes. |
+
+On another platform the build compiles `src/gamepad/gamepad_none.c`, which
+reports no pads. Pad support there needs one C function, `gp_native_poll` in
+`src/gamepad/gamepad_native.h`, and a line in `enginex-build/game.zig` that
+compiles it. `zig build gamepad-probe` prints what the action map sees from
+each connected pad.

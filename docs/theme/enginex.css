@@ -1,0 +1,110 @@
+/* mdBook sets the root font size to 10px; the brand grid is 4px. */
+:root {
+    --ex-space: 4px;
+    --mono-font: var(--ex-mono);
+    --code-font-size: 0.875em;
+    --menu-bar-height: calc(var(--ex-space) * 14);
+    --page-padding: calc(var(--ex-space) * 4);
+}
+
+.light,
+.rust,
+html:not(.js) {
+    --bg: var(--ex-ivory);
+    --fg: var(--ex-carbon);
+    --sidebar-bg: #f6ece0;
+    --sidebar-fg: var(--ex-carbon);
+    --sidebar-non-existant: #8a8178;
+    --sidebar-active: #c00d16;
+    --sidebar-spacer: #e8dccd;
+    --scrollbar: #8a8178;
+    --icons: #5c554e;
+    --icons-hover: var(--ex-carbon);
+    --links: #c00d16;
+    --inline-code-color: var(--ex-carbon);
+    --theme-popup-bg: var(--ex-ivory);
+    --theme-popup-border: #d9cbb9;
+    --theme-hover: #f0e4d4;
+    --quote-bg: #f6ece0;
+    --quote-border: #e8dccd;
+    --table-border-color: #e8dccd;
+    --table-header-bg: #e8dccd;
+    --table-alternate-bg: #f9f0e5;
+    --searchbar-border-color: #d9cbb9;
+    --searchbar-bg: #fffaf4;
+    --searchbar-fg: var(--ex-carbon);
+    --searchbar-shadow-color: #d9cbb9;
+    --searchresults-li-bg: #f6ece0;
+    --search-mark-bg: #fbb3b6;
+    --sidebar-header-border-color: var(--ex-red);
+    --ex-wordmark: url("../brand/engineX-Light-v0.2.svg");
+    --color-scheme: light;
+}
+
+.coal,
+.navy,
+.ayu {
+    --bg: var(--ex-carbon);
+    --fg: var(--ex-ivory);
+    --sidebar-bg: #141312;
+    --sidebar-fg: var(--ex-ivory);
+    --sidebar-non-existant: #7d766f;
+    --sidebar-active: #ff5a61;
+    --sidebar-spacer: #262422;
+    --scrollbar: #7d766f;
+    --icons: #a49b91;
+    --icons-hover: var(--ex-ivory);
+    --links: #ff5a61;
+    --inline-code-color: var(--ex-ivory);
+    --theme-popup-bg: #141312;
+    --theme-popup-border: #3a3633;
+    --theme-hover: #262422;
+    --quote-bg: #141312;
+    --quote-border: #262422;
+    --table-border-color: #262422;
+    --table-header-bg: #262422;
+    --table-alternate-bg: #100f0e;
+    --searchbar-border-color: #3a3633;
+    --searchbar-bg: #141312;
+    --searchbar-fg: var(--ex-ivory);
+    --searchbar-shadow-color: #3a3633;
+    --searchresults-li-bg: #1c1a19;
+    --search-mark-bg: #8c0a10;
+    --sidebar-header-border-color: var(--ex-red);
+    --ex-wordmark: url("../brand/engineX-Master-v0.2.svg");
+    --color-scheme: dark;
+}
+
+html {
+    font-family: var(--ex-sans);
+}
+
+body {
+    line-height: 1.5;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+    font-family: var(--ex-sans);
+    font-weight: 700;
+    line-height: 1.15;
+}
+
+.menu-title {
+    flex: 1;
+    height: var(--menu-bar-height);
+    margin: 0;
+    background: var(--ex-wordmark) center / auto calc(var(--ex-space) * 8) no-repeat;
+    color: transparent;
+    font-size: 0;
+}
+
+#mdbook-theme-rust,
+#mdbook-theme-navy,
+#mdbook-theme-ayu {
+    display: none;
+}

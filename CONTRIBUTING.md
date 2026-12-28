@@ -6,6 +6,27 @@ Enter the dev shell with `nix develop`, then run `just hooks`. It installs a
 `pre-commit` hook that runs the linters on staged files. Run `just lint` before
 you push.
 
+## The guide
+
+The user guide is an mdBook book in `docs/`. Its pages are in `docs/src/` and
+`docs/src/SUMMARY.md` is the table of contents. A chapter written as
+`- [Title]()` is a draft. Run `just docs` to build it and open it in a browser.
+The recipe runs three steps:
+
+- `zig build docs` writes the API reference of the `enginex` module to
+  `zig-out/docs/api`.
+- `zig build docs-test` compiles and runs every file in `docs/snippets/` as
+  `test` blocks against the engine.
+- `mdbook build docs` writes the guide to `zig-out/docs/guide`.
+
+Zig code on a page comes from a snippet file, `docs/snippets/<page>.zig`. Put
+it between `// ANCHOR: name` and `// ANCHOR_END: name` at the top level of the
+file, since mdBook keeps the indentation of included lines, and cover it with a
+`test` block in the same file. Include it with a path relative to the page:
+`docs/src/manual/input.md` has `{{#include ../../snippets/input.zig:bind}}`.
+The `Docs` workflow runs the three steps on every pull request and publishes
+the site from `main`.
+
 ## One pull request per change
 
 Pull requests land on `main` by squash merge. Each pull request becomes one
@@ -216,6 +237,7 @@ person who runs it, and that person answers for the change.
 | Changes come with tests                                           | Review; test steps go in `enginex-build/test.zig`                            |
 | Rendered checks pass                                              | `Rendered (Linux)` in CI, on a GPU machine                           |
 | Docs updated with the change                                      | Review                                                               |
+| The guide's Zig snippets compile and pass                         | `zig build docs-test` in the `Docs` workflow                         |
 | A public interface change adds a changelog entry with migration steps | Review                                                           |
 | Examples and templates use the engine's current way               | `example_*` rules in `zig build lint`                                |
 | The Zig source passes the lint rules                              | `zig build lint` in `just lint` and the pre-commit hook              |

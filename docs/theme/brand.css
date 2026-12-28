@@ -1,0 +1,14 @@
+/* Requires separately installed or self-hosted fonts. */
+:root {
+  --ex-red: #F6111C;
+  --ex-ivory: #FEF6EC;
+  --ex-carbon: #080808;
+  --ex-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --ex-mono: "DM Mono", ui-monospace, monospace;
+  --ex-display: 3rem;
+  --ex-heading: 2rem;
+  --ex-lead: 1.25rem;
+  --ex-body: 1rem;
+  --ex-code: .875rem;
+  --ex-space: .25rem;
+}
