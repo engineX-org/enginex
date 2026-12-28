@@ -1,0 +1,118 @@
+# Materials and shaders
+
+A pass of the [render graph](render-graph.md) draws with an effect: a shader
+and the description of its textures and uniforms. A game gets effects in two
+ways. A material file names a shader program the engine knows and gives the
+values of its parameters. A shader of the game's own is compiled by the build
+and registered by name.
+
+## Materials
+
+A material is a `.material` file in ZON. A pass names it with `.material`
+instead of `.effect`, with a path relative to the folder of the graph file:
+
+```zig
+{{#include ../../snippets/materials_and_shaders.zon:pass}}
+```
+
+This material is Courier's `post` effect with all its parameters:
+
+```zig
+{{#include ../../snippets/materials/post.material}}
+```
+
+The engine reads the uniform blocks of the shader from its GLSL source and
+checks the file against them. Every parameter is a `float`, `vec2`, `vec3` or
+`vec4` member of a block. The file gives all of them, with the right number of
+values, and no unknown names. A mistake comes with `file:line:col`, for
+example
+`post.material:2:15: error: parameter 'grain' of shader 'post' is missing`.
+The [material format](../reference/material-format.md) page lists every field.
+
+A material becomes an effect under its path. A pass that draws with it has the
+material's parameters as uniforms, so
+`ctx.gfx.setUniform("post.danger", x)`, the pass's `set` list and its inputs
+work as they do for a built-in effect.
+
+Materials load with the graph and reload with it. A material that fails its
+check is rejected, and the old one keeps running. A shipping build uses the
+copies `addGame` compiled into the game.
+
+### Mesh materials
+
+A 3D mesh takes its material from `Mesh3D.material`, a `.material` file of the
+`pbr` program with the `static_mesh` layout. Without one, the mesh uses the
+material of the graph's `opaque_pass` or `transparent_pass`:
+
+```zig
+{{#include ../../snippets/materials/brass.material}}
+```
+
+`base_color`, `metallic`, `roughness` and `normal_scale` multiply the factors
+of the mesh's own glTF material. `emissive` is added to the file's. The glTF
+file's textures stay. The engine's meshes `builtin:cube` and `builtin:ground`
+have the neutral factors of glTF, so a material on one of them means what it
+says: `metallic` 1 is metal, and `emissive` glows without a texture. Without a
+material, `builtin:cube` draws as a grey cube and `builtin:ground` as a stone
+floor.
+
+## Your own shader
+
+A shader is a sokol-shdc GLSL file with `@vs`, `@fs` and `@program`. This one
+greys the image by `strength`:
+
+```glsl
+{{#include ../../snippets/mine.glsl}}
+```
+
+Put it in the project, for example `src/shaders/mine.glsl`, and compile it in
+`build.zig` with
+`game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })`. The
+game imports the generated module as `const shd = @import("shd_mine");`.
+Describe the effect with the slots and sizes of that module:
+
+```zig
+{{#include ../../snippets/materials_and_shaders.zig:effect}}
+```
+
+Pass the list to the runner as `.effects = &effects` in `app.Options`. A pass
+then names the effect:
+
+```zig
+{{#include ../../snippets/materials_and_shaders_mine.zon:pass}}
+```
+
+A field of kind `.user`, the default, is set by the graph and the game. The
+other kinds ask the engine to fill the value, for example `flip`, `time`,
+`camera` and `enabled`. A vertex shader with a flip uniform, as above,
+has the `.flip` block so that the engine tells it when a sampled target is
+stored bottom-up. An effect with `.bypass = true` and a field of kind
+`enabled` copies its input when its pass is switched off.
+
+A vertex shader that draws a mesh with the engine's `view_proj` writes depth
+in the range 0 to 1. Add `@glsl_options fixup_clipspace` to it, so that OpenGL,
+whose clip space is -1 to 1, stores the same depth as Metal and Vulkan. The
+shadow maps, the ambient occlusion and the screen space effects read that
+depth.
+
+## Shader hot reload
+
+An editor build, `-Deditor=true` and the Debug default, compiles a changed
+shader while the game runs. It watches the engine's shader folder and the
+folders in `render_graph.shader_dirs` of `app.Config`, which a game sets in
+its `configure` function. It compares the content of each `.glsl` file twice a
+second, and `--lockstep` turns the watching off.
+
+A changed file goes through sokol-shdc for the language of the running backend
+only. The materials are checked again against the new shader, and the
+pipelines are rebuilt. On any error nothing changes: the message
+`file:line:col: error: ...` goes to the Console and a toast, and the old
+shader keeps running. A compile blocks the frame for about 0.2 s. A program
+that is new in the file is registered, so a material can name it.
+
+`ENGINEX_SHDC=<path>` picks the sokol-shdc binary. Without it, the engine uses
+the one the build fetched for the machine that built the game. A shipping
+build compiles none of this and keeps the shaders compiled by the build.
+
+A `.glsl` file has at most 8 programs. A program has at most 3 uniform blocks
+of at most 16 members each, and at most 8 textures.

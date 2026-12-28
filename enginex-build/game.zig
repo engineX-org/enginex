@@ -158,8 +158,7 @@ pub const Game = struct {
     test_step: *Build.Step,
     /// The `sheetpack` runs of `GameOptions.sheets`. The game's compile depends on them through `game_files`.
     sheet_runs: []const *Build.Step,
-    b: *Build,
-    shdc: *Build.Dependency,
+    eng: *Enginex,
 
     pub const ShaderOptions = struct {
         /// The game imports the result as `shd_<name>`.
@@ -171,18 +170,7 @@ pub const Game = struct {
     /// Compiles a shader of the game with sokol-shdc for every backend, into the build cache, and
     /// makes it importable by the game as `shd_<name>`.
     pub fn addShader(g: Game, o: ShaderOptions) void {
-        const out = sokol.shdc.compile(g.b, .{
-            .shdc_dep = g.shdc,
-            .input = o.source,
-            .output = g.b.fmt("{s}.glsl.zig", .{o.name}),
-            .slang = .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true },
-            .reflection = true,
-        }) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
-        const mod = g.b.createModule(.{
-            .root_source_file = out,
-            .imports = &.{.{ .name = "sokol", .module = g.engine.import_table.get("sokol").? }},
-        });
-        g.module.addImport(g.b.fmt("shd_{s}", .{o.name}), mod);
+        g.module.addImport(g.eng.b.fmt("shd_{s}", .{o.name}), g.eng.shaderModule(.{ .engine = g.engine, .name = o.name, .source = o.source }));
     }
 };
 
@@ -288,7 +276,24 @@ pub const Enginex = struct {
             b.step("run", "Run the game; arguments after -- go to it").dependOn(&run.step);
             b.step("test", "Run the game's tests").dependOn(&test_run.step);
         }
-        return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .sheet_runs = if (sheets) |s| s.run_steps else &.{}, .b = b, .shdc = eng.shdc.? };
+        return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .sheet_runs = if (sheets) |s| s.run_steps else &.{}, .eng = eng };
+    }
+
+    /// The module sokol-shdc makes of a GLSL file (`@vs`, `@fs`, `@program`, `source` relative to the build root),
+    /// compiled for every backend into the build cache, as `Game.addShader` gives it to a game. `engine` is a module
+    /// from `addEngine`; the shader module imports its `sokol`.
+    pub fn shaderModule(eng: *Enginex, o: struct { engine: *Build.Module, name: []const u8, source: []const u8 }) *Build.Module {
+        const out = sokol.shdc.compile(eng.b, .{
+            .shdc_dep = eng.shdc.?,
+            .input = o.source,
+            .output = eng.b.fmt("{s}.glsl.zig", .{o.name}),
+            .slang = .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true },
+            .reflection = true,
+        }) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
+        return eng.b.createModule(.{
+            .root_source_file = out,
+            .imports = &.{.{ .name = "sokol", .module = o.engine.import_table.get("sokol").? }},
+        });
     }
 
     fn addSheets(eng: *Enginex, o: GameOptions) ?Sheets {

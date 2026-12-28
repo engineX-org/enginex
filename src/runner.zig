@@ -115,7 +115,7 @@ pub const Options = struct {
     /// The render graph file, found in `files` and, in a build with a project folder, on disk.
     graph: []const u8 = "render.zon",
     /// The game's own shader effects, which the render graph can name. The slices of each must be comptime
-    /// constants. See README, "Render graph", for the steps that produce `shader` and the slots.
+    /// constants. The guide's "Materials and shaders" page has the steps that produce `shader` and the slots.
     effects: []const gfx.EffectDesc = &.{},
     /// The project files compiled in: `@import("game_files").files`, made by `addGame`.
     files: []const scene.EmbeddedFile = &.{},

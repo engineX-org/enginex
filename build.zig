@@ -348,20 +348,30 @@ pub fn build(b: *std.Build) !void {
     docs.dependOn(&b.addInstallDirectory(.{ .source_dir = docs_lib.getEmittedDocs(), .install_dir = .prefix, .install_subdir = "docs/api" }).step);
     docs.dependOn(&b.addInstallFile(b.path("docs/index.html"), "docs/index.html").step);
 
-    const docs_test = b.step("docs-test", "Compile and run the guide's snippets in docs/snippets against the engine (headless)");
+    const docs_test = b.step("docs-test", "Compile and run the guide's snippets in docs/snippets against the engine (headless); each .glsl there is a module shd_<name>");
     b.dependOnDirectoryContents(b.path("docs/snippets"));
     var snippets = b.root.openDir(b.graph.io, "docs/snippets", .{ .iterate = true }) catch |err| std.debug.panic("docs/snippets: {t}", .{err});
     defer snippets.close(b.graph.io);
+    var shader_imports: std.ArrayList(std.Build.Module.Import) = .empty;
+    var shader_it = snippets.iterate();
+    while (shader_it.next(b.graph.io) catch |err| std.debug.panic("docs/snippets: {t}", .{err})) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".glsl")) continue;
+        const name = entry.name[0 .. entry.name.len - ".glsl".len];
+        const shader = eng.shaderModule(.{ .engine = engine_mod, .name = b.graph.dupeString(name), .source = b.fmt("docs/snippets/{s}", .{entry.name}) });
+        shader_imports.append(b.allocator, .{ .name = b.fmt("shd_{s}", .{name}), .module = shader }) catch @panic("oom");
+    }
     var snippet_it = snippets.iterate();
     while (snippet_it.next(b.graph.io) catch |err| std.debug.panic("docs/snippets: {t}", .{err})) |entry| {
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".zig")) continue;
-        const snippet = b.addTest(.{ .name = b.fmt("docs-{s}", .{entry.name[0 .. entry.name.len - ".zig".len]}), .root_module = b.createModule(.{
+        const snippet_mod = b.createModule(.{
             .root_source_file = b.path(b.fmt("docs/snippets/{s}", .{entry.name})),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
             .imports = &.{.{ .name = "enginex", .module = engine_mod }},
-        }) });
+        });
+        for (shader_imports.items) |imp| snippet_mod.addImport(imp.name, imp.module);
+        const snippet = b.addTest(.{ .name = b.fmt("docs-{s}", .{entry.name[0 .. entry.name.len - ".zig".len]}), .root_module = snippet_mod });
         docs_test.dependOn(&b.addRunArtifact(snippet).step);
     }
 
