@@ -27,6 +27,20 @@ file, since mdBook keeps the indentation of included lines, and cover it with a
 The `Docs` workflow runs the three steps on every pull request and publishes
 the site from `main`.
 
+The maintainer makes a docs version by pushing a tag. Each push to `main` and
+each pushed tag rebuilds the whole site. `main` stays at `/enginex/guide/` and
+`/enginex/api/`. `tools/docs-versions.sh` builds every tag that has
+`docs/book.toml` into `/enginex/<tag>/guide/` and `/enginex/<tag>/api/`, each
+from the tag's own tree with its own `nix develop` toolchain. It skips tags
+without `docs/book.toml`. It sets the guide's `site-url` through the
+`MDBOOK_OUTPUT__HTML__SITE_URL` variable, so the tagged tree stays as it is.
+It writes `/enginex/versions.json`, which lists `main` and the built tags,
+newest first. `docs/theme/versions.js` reads that file and adds a version
+picker to the menu bar of the guide. The picker hides itself while no tag has
+docs. Switching versions keeps the page when the other version has it and
+opens that version's guide home otherwise. A tag made before the picker
+existed has no picker on its pages.
+
 ## One pull request per change
 
 Pull requests land on `main` by squash merge. Each pull request becomes one
