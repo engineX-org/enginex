@@ -14,7 +14,7 @@
 # Tutorials
 
 - [A 2D platformer](tutorials/2d-platformer.md)
-- [A 3D character]()
+- [A 3D character](tutorials/3d-character.md)
 - [A post effect]()
 - [Ship a game]()
 

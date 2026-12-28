@@ -1,0 +1,17 @@
+.{
+    .version = 1,
+    .params = .{
+        .{ .name = "speed" },
+    },
+    .nodes = .{
+        .{ .id = 1, .pos = .{ 0, 0 }, .kind = .{ .clip = .{ .clip = "Idle-loop" } } },
+        .{ .id = 2, .pos = .{ 0, 70 }, .kind = .{ .clip = .{ .clip = "Run-loop" } } },
+        .{ .id = 3, .pos = .{ 200, 35 }, .kind = .{ .blend1d = .{ .param = "speed", .entries = .{
+            .{ .node = 1, .at = 0 },
+            .{ .node = 2, .at = 2.6 },
+        } } } },
+        .{ .id = 4, .pos = .{ 400, 35 }, .kind = .{ .layer = .{ .input = 3 } } },
+        .{ .id = 5, .pos = .{ 600, 35 }, .kind = .{ .output = .{ .layers = .{4} } } },
+    },
+    .output = 5,
+}
