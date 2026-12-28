@@ -1,0 +1,126 @@
+# Render graph
+
+A game describes its frame in a render graph, a `.zon` file. The file lists
+the layers the game draws into, the render targets and the passes that fill
+them. The engine compiles the file into a list of steps and runs it every
+frame. The full schema is on the
+[render graph format](../reference/render-graph-format.md) page.
+
+This graph draws a background and the world into one target, runs the `post`
+effect over it, adds a half size glow and puts the result on the window with
+the HUD on top:
+
+```zig
+{{#include ../../snippets/render_graph.zon:graph}}
+```
+
+Courier's graph, `examples/courier/render.zon`, has the background, the lit
+world in two targets, the lights, the composite, the foreground, the post
+effect, a four level glow chain, and then the window and the HUD. A game made
+by `enginex init` starts with the graph of its template.
+
+## Layers, targets and passes
+
+A layer is a name the game draws into: `ctx.gfx.layer("world")` returns its
+canvas. The position of a layer in the list is its bit in `Camera2D.mask`.
+
+A target is an image. It has a format, a size relative to the output or a
+fixed size, and an optional clear colour.
+
+A pass draws into targets. There are five kinds:
+
+| Kind         | What it does                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| `canvas`     | Draws one layer into one target, or into two for the lit 2D world (colour and lit mask).        |
+| `lights`     | Draws the 2D lights and occluders into a target.                                                 |
+| `scene3d`    | Draws the meshes of the 3D scene in one stage: shadows, a depth prepass, opaque meshes and more. |
+| `fullscreen` | Runs an effect or a material over a target, reading other targets as textures.                 |
+| `present`    | The last pass. Runs an effect onto the window, then draws its layers in screen space.            |
+
+## Mistakes in the file
+
+The engine checks the file when it loads it. A parse error names the file,
+the line and the column. The compiler then checks the rest and names the pass
+and the field in its message:
+
+- every name a pass uses exists: layers, targets, effects, texture slots and
+  uniform fields;
+- every texture slot of an effect is bound;
+- a pass does not read the target it draws into;
+- a target is written before a pass reads it;
+- the first pass that writes a target and does not cover every pixel (a
+  canvas, a lights pass or a blending pass) has a `clear` colour on that
+  target.
+
+## Loading and hot reload
+
+The runner loads the graph named by `app.Options.graph`, which is
+`render.zon` by default. The file is one of the project files that `addGame`
+compiles into the game, so a game needs no code to load it. A game picks
+another graph at start with a `graphName` function, and `--graph=<file>`
+loads a file from the command line.
+
+A build that is not a shipping build reads the file from the project folder
+first and falls back to the compiled copy. A shipping build uses only the
+compiled copy. A Debug build also looks at the file once a second and loads it
+again when its content changed. A file that fails to parse or to check is
+logged, and the old graph keeps running. `--lockstep` turns the reload off.
+
+A headless run loads and checks the graph too, so a game's headless test fails
+on a broken `render.zon`.
+
+## Setting uniforms
+
+A game sets the uniform fields of fullscreen and present passes by name, as
+`"<pass name>.<field>"`:
+
+```zig
+{{#include ../../snippets/render_graph.zig:uniform}}
+```
+
+The value is a float, a `Vec2`, a `Color` or an array of floats with the
+field's size. It keeps until the game sets it again. An unknown name is
+`error.UnknownUniform` and a wrong size is `error.WrongSize`. The engine fills
+some fields itself, such as the time, the texel size and the camera, and a
+game cannot set those. A pass's `set` list in the file gives the first values.
+
+The built-in effects and the fields a game can set:
+
+| Effect        | Fields                                                                     |
+| ------------- | -------------------------------------------------------------------------- |
+| `composite`   | `modulate`, the tint of the lit canvas                                     |
+| `post`        | `vignette`, `grain`, `danger`, `darkness`, `hero_uv`, `fringe`             |
+| `bloom_down`  | `texel`, `bright_pass`                                                     |
+| `bloom_blur`  | `dir`, a direction divided by the input size                               |
+| `bloom_final` | `intensity`, the glow strength                                             |
+| `fxaa`        | `subpix`, `edge_threshold`, `edge_threshold_min`, `search_steps`           |
+| `smaa`        | `preset`, `edge_threshold`                                                 |
+| `fsr2`        | `quality`, `sharpness` (3D projects)                                       |
+| `fog`         | none: it runs inside a canvas, see below                                   |
+
+The 3D renderer's programs, such as `tonemap`, `taa`, `resample` and `ssao`,
+are used through [materials](materials-and-shaders.md). The
+[antialiasing](antialiasing.md) and
+[resolution and upscaling](resolution-and-upscaling.md) pages describe the
+fields of `fxaa`, `smaa` and `fsr2`.
+
+`Canvas.effect(id, params)` runs an inline effect over the canvas at that
+point of its draw order, so the effect can sit between two sprites.
+`Canvas.fog(.{...})` does this for fog bands between background plates.
+
+## Outputs
+
+The passes run once for each output of the camera brain (`CameraBrain2D`),
+with that output's view and viewport. The targets are sized from the output's
+pixels. A layer with `per_output = true` has a canvas for each output. Any
+other layer is recorded once and every output draws it. `View2D.mask` hides
+the canvas passes of the layers whose bit is off. `zig build split-demo` opens
+a window with two outputs.
+
+## Cost
+
+The graph compiles when it loads and again when the outputs change. Nothing is
+allocated per frame. Targets with the same size and format share an image when
+their lifetimes do not overlap. Steps that draw into the same targets without
+clearing share one GPU pass. Each pass has a profiler zone named
+`gfx.<pass name>`.

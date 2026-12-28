@@ -1,0 +1,6 @@
+.{
+    .shader = "resample",
+    .params = .{
+        .{ .name = "sharpen", .value = .{0.5} },
+    },
+}

@@ -1,0 +1,10 @@
+.{
+    .shader = "taa",
+    .sampler = .{ .filter = .nearest },
+    .params = .{
+        .{ .name = "blend", .value = .{0.1} },
+        .{ .name = "variance_clip", .value = .{1.0} },
+        .{ .name = "sharpen", .value = .{0.25} },
+        .{ .name = "phases", .value = .{8} },
+    },
+}

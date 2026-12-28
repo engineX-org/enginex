@@ -211,15 +211,18 @@ pub const Stage3D = enum {
 
 pub const Scene3DPass = struct {
     stage: Stage3D,
-    /// The colour target of `opaque_pass`, `transparent_pass`, `sky`, `particles`, `velocity`, `ssr` and `ssil`.
+    /// The colour target of `opaque_pass`, `transparent_pass`, `sky`, `particles`, `velocity`, `ssr`, `ssil`, `glow`,
+    /// `dof` and `exposure`.
     color: []const u8 = "",
-    /// The depth target every stage but `light_binning` draws into or tests against.
+    /// The depth target the stage draws into or tests against. `light_binning`, `volumetric_fog`, `ssr`, `ssil`,
+    /// `sdfgi`, `glow`, `dof` and `exposure` take none.
     depth: []const u8 = "",
     /// Targets the pass samples: the shadow maps and, for a mesh pass, one `r8` target that is its
     /// ambient occlusion map, multiplied into the ambient light, and one `rgba16f` target that an `ssil`
     /// stage wrote (its indirect light). The pass runs after the passes that write them.
     reads: []const []const u8 = &.{},
-    /// Material (`layout = .static_mesh`) for meshes without a material of their own.
+    /// Material (`layout = .static_mesh`) for meshes without a material of their own. Required by `opaque_pass` and
+    /// `transparent_pass`.
     material: []const u8 = "",
 };
 

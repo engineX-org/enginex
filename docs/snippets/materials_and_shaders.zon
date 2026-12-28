@@ -1,0 +1,10 @@
+.{
+    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+    .targets = .{.{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }},
+    .passes = .{
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        // ANCHOR: pass
+        .{ .name = "post", .kind = .{ .present = .{ .material = "materials/post.material", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+        // ANCHOR_END: pass
+    },
+}
