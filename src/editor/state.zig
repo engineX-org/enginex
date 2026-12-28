@@ -23,6 +23,8 @@ pub const Options = struct {
     grid: f32 = 16,
     /// The render graph layer the game's world is drawn into: the context preview joins it.
     world_layer: []const u8 = "world",
+    /// The name of the entity the session opens with selected (`--select=<name>`). Empty selects none.
+    select: []const u8 = "",
     /// A scripted session (`--editor-shots=<dir>` in the examples): the editor calls the hook once per frame
     /// with a `Session` (see `session.zig`), so a game takes the pictures of its own scenes.
     script: Script = .none,

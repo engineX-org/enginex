@@ -51,6 +51,8 @@ pub const ease = @import("ease.zig");
 
 pub const brain = @import("brain.zig");
 
+pub const draw = @import("draw.zig");
+
 const comps = @import("components.zig");
 const systems = @import("systems.zig");
 
@@ -138,6 +140,9 @@ pub fn addTraumaTo(w: *ecs.World, e: ecs.Entity, amount: f32) void {
 pub fn setShakeScale(w: *ecs.World, scale: f32) void {
     systems.brainOf(w).shake_scale = scale;
 }
+
+pub const drawRig = draw.drawRig;
+pub const rigBounds = draw.rigBounds;
 
 /// The brain's state for one output (live camera, blend, views).
 pub fn brainOutput(w: *ecs.World, output: u8) *const Output {

@@ -46,14 +46,22 @@ fn viewForRender(world: *e.ecs.World, alpha: f32) camera2d.View2D {
 }
 // ANCHOR_END: calls
 
+// ANCHOR: draw_rig
+fn showRig(world: *e.ecs.World, camera: e.ecs.Entity) bool {
+    return camera2d.drawRig(.{ .w = world, .d = e.debug.of(world), .e = camera });
+}
+// ANCHOR_END: draw_rig
+
 const empty_scene = ".{ .version = 1, .entities = .{} }";
 
-test "2d cameras: a follow camera snaps to its target plus offset, follows it, and shakes on a hit" {
+test "2d cameras: a follow camera draws its rig, snaps to its target plus offset, follows it, and shakes on a hit" {
     var h = try e.app.Harness(Game).init(gpa, .{ .name = "cameras-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
     defer h.deinit();
     const w = h.ctx.world;
     const hero = w.spawn(.{Transform2D{ .pos = .{ .x = 1000, .y = 0 } }});
-    _ = spawnCamera(w, hero, .{});
+    const camera = spawnCamera(w, hero, .{});
+    try std.testing.expect(showRig(w, camera));
+    try std.testing.expect(!showRig(w, hero));
     h.tick(1);
     afterTeleport(w);
     h.tick(1);

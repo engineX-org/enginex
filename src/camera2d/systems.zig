@@ -63,9 +63,21 @@ pub fn snap(w: *ecs.World, only: ?Entity) void {
     run(.{ .w = w, .brain = brainOf(w), .dt = 0, .snapping = true, .only = only });
 }
 
-fn targetPos(w: *ecs.World, e: Entity) ?Vec2 {
+/// The world position of `e`, or null for no entity, a destroyed one or one without `Transform2D`.
+pub fn posOf(w: *ecs.World, e: Entity) ?Vec2 {
     if (e.isNull() or !w.isAlive(e)) return null;
     return (tf.world2D(w, e) orelse return null).pos;
+}
+
+/// The region of `c` its probe point is in now, or null. `target` is the `CameraFollow2D` target, which
+/// stands in for a null `probe`.
+pub fn regionOf(w: *ecs.World, c: *const CameraConfiner2D, target: Entity) ?*const comps.Region {
+    if (c.regions.len == 0) return null;
+    const probe = (posOf(w, if (!c.probe.isNull()) c.probe else target) orelse return null).add(c.probe_offset);
+    for (c.regions) |*r| {
+        if (r.rect.hasPoint(probe)) return r;
+    }
+    return null;
 }
 
 fn run(o: struct { w: *ecs.World, brain: *CameraBrain2D, dt: f32, snapping: bool, only: ?Entity }) void {
@@ -89,7 +101,7 @@ fn run(o: struct { w: *ecs.World, brain: *CameraBrain2D, dt: f32, snapping: bool
                 cam.rt.was_enabled = true;
                 cam.rt.enabled_tick = o.brain.tick;
             }
-            const oi = @min(cam.output, o.brain.output_count - 1);
+            const oi = o.brain.outputIndex(cam.*);
             const out = &o.brain.outputs[oi];
             // A camera under a parent keeps its Transform2D local to it; it is steered in world space.
             const pg: ?tf.GlobalTransform2D = if (o.w.get(tf.ChildOf, ents[i])) |co| (if (co.parent.isNull()) null else tf.computeWorld2D(o.w, co.parent)) else null;
@@ -147,32 +159,17 @@ fn stepCamera(o: struct { w: *ecs.World, view_size: Vec2, cam: *const Camera2D, 
         }
     }
 
-    const half = o.view_size.scale(0.5 / o.cam.zoom);
+    const half = o.cam.viewHalf(o.view_size);
     const target: Entity = if (o.p.follow) |f| f.target else Entity.null_entity;
 
     // 3. The region the probe is in.
-    var region: ?*const comps.Region = null;
-    if (o.p.conf) |c| {
-        if (c.regions.len > 0) {
-            const probe_e = if (!c.probe.isNull()) c.probe else target;
-            if (targetPos(o.w, probe_e)) |pp| {
-                const probe = pp.add(c.probe_offset);
-                for (c.regions) |*r| {
-                    if (r.rect.hasPoint(probe)) {
-                        region = r;
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    const region: ?*const comps.Region = if (o.p.conf) |c| regionOf(o.w, c, target) else null;
 
     // 4 and 5. CameraFollow2D and look-ahead.
     var want = o.tr.pos;
     if (o.p.follow) |f| {
-        if (targetPos(o.w, f.target)) |tp| {
-            const scale: Vec2 = if (region) |r| r.offset_scale else .one;
-            want = tp.add(f.offset.mul(scale));
+        if (posOf(o.w, f.target)) |tp| {
+            want = f.aim(tp, if (region) |r| r.offset_scale else .one);
             if (o.p.look) |l| {
                 stepLookAhead(.{ .w = o.w, .l = l, .target = f.target, .tp = tp, .dt = if (o.snapping) 0 else o.dt, .snapping = o.snapping });
                 want.x += l.value;
@@ -180,10 +177,7 @@ fn stepCamera(o: struct { w: *ecs.World, view_size: Vec2, cam: *const Camera2D, 
         }
         // 6. Dead zone.
         if (o.p.dead) |d| {
-            if (!o.snapping) {
-                const delta = want.sub(o.tr.pos);
-                want = o.tr.pos.add(.{ .x = outside(delta.x, d.half_size.x), .y = outside(delta.y, d.half_size.y) });
-            }
+            if (!o.snapping) want = d.hold(o.tr.pos, want);
         }
     }
 
@@ -212,12 +206,6 @@ fn clampRegion(r: *const comps.Region, p: Vec2, half: Vec2) Vec2 {
         .x = if (r.free_x) p.x else CameraConfiner2D.clampAxis(p.x, r.rect.pos.x, end.x, half.x),
         .y = if (r.free_y) p.y else CameraConfiner2D.clampAxis(p.y, r.rect.pos.y, end.y, half.y),
     };
-}
-
-/// How far `delta` is beyond `half`, with its sign; 0 inside.
-fn outside(delta: f32, half: f32) f32 {
-    if (@abs(delta) <= half) return 0;
-    return delta - m.sign(delta) * half;
 }
 
 fn stepLookAhead(o: struct { w: *ecs.World, l: *CameraLookAhead2D, target: Entity, tp: Vec2, dt: f32, snapping: bool }) void {

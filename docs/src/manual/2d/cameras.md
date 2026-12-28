@@ -66,6 +66,35 @@ pan it by writing the transform.
   `camera2d.setShakeScale(world, 0)` turns shake off, for an accessibility
   option.
 
+## In the editor
+
+Select a camera in [the editor](../editor.md) and the Scene view draws its rig
+from the values the camera system uses:
+
+| Shape | Colour | What it is |
+| --- | --- | --- |
+| View rectangle | White | The part of the world the camera's output shows from where the camera is, at its `zoom`. |
+| Dead zone | Yellow | The `CameraDeadZone2D` zone of `half_size` around the camera. The camera stays still while the aim point is inside. |
+| Limits | Red | `CameraConfiner2D.limits`. |
+| Regions | Orange | Each `Region` of the `CameraConfiner2D`. |
+| Follow line and cross | Cyan | A line to the `CameraFollow2D` target, and a cross on the aim point: the target's position plus `offset`, scaled by the region's `offset_scale`. |
+
+- The shapes are in world pixels. The dead zone does not shrink with `zoom`,
+  since the system compares it with world distances.
+- The view rectangle has the size of the camera's brain output. In the editor
+  that is the size of the Game panel.
+- An unselected camera draws nothing. A scene can hold many cameras, and their
+  view rectangles would cover each other.
+- While the game runs the shapes follow the camera as the system moves it.
+- Frame selection, F, fits the rig in the Scene view: every shape but the line
+  to the target.
+- The shapes are debug shapes, so a build without debug drawing does not show
+  them. `camera2d.drawRig` draws the same rig from game code:
+
+```zig
+{{#include ../../../snippets/cameras_2d.zig:draw_rig}}
+```
+
 ## Blends and priority
 
 `Blend.cut` jumps, and `Blend.over(seconds)` eases over that time, with an

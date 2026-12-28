@@ -34,6 +34,9 @@ pub extern fn igDockBuilderSplitNode(node_id: c.ImGuiID, split_dir: c.ImGuiDir, 
 pub extern fn igDockBuilderDockWindow(window_name: [*:0]const u8, node_id: c.ImGuiID) void;
 pub extern fn igDockBuilderFinish(node_id: c.ImGuiID) void;
 
+/// The window of this title, once a frame has begun it (imgui_internal.h).
+pub extern fn igFindWindowByName(name: [*:0]const u8) ?*anyopaque;
+
 /// Text with Zig formatting. Long text is cut.
 pub fn textf(comptime fmt: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;

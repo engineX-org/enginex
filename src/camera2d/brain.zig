@@ -87,6 +87,11 @@ pub const CameraBrain2D = struct {
     /// Ticks run so far; stamps `Camera2D.rt.enabled_tick`.
     tick: u32 = 0,
 
+    /// The index of the output that shows `cam`: `Camera2D.output`, or the last output when the brain has fewer.
+    pub fn outputIndex(b: *const CameraBrain2D, cam: comps.Camera2D) u8 {
+        return @min(cam.output, b.output_count - 1);
+    }
+
     /// Returns the index of the new output, or null when all `max_outputs` are in use.
     pub fn addOutput(b: *CameraBrain2D, viewport: Rect) ?u8 {
         if (b.output_count >= max_outputs) return null;

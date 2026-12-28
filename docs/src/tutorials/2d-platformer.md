@@ -112,6 +112,13 @@ In the editor, `zig build run -- --editor`:
 4. Add `CameraConfiner2D` and set `limits` to -880, -700, 2960, 1100.
 5. Press Ctrl+S to save the scene.
 
+With the camera selected, the Scene view draws the rig: the white rectangle is
+the view, the yellow one the dead zone, the red one the limits, and the cyan
+line runs to the player.
+
+![Step 2: the editor with the camera selected, its view, dead zone and limits
+drawn over the level](2d-platformer/step2.jpg)
+
 The camera entity in the scene file is then:
 
 ```zig

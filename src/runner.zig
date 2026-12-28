@@ -82,6 +82,8 @@ pub const StdFlags = struct {
     offscreen: bool = false,
     /// Opens the scene editor on the game. The build needs the editor (`-Deditor`, on in Debug builds).
     editor: bool = false,
+    /// With `--editor`: the editor opens with the first entity of this name selected and framed in the Scene view.
+    select: ?[:0]const u8 = null,
     /// The render graph file to load from disk instead of the one the game names.
     graph: ?[:0]const u8 = null,
     /// The folder screenshots go into. It is made when it does not exist. Without it `ctx.shot` does nothing.
@@ -120,7 +122,7 @@ pub const StdFlags = struct {
     pub fn mode(f: StdFlags, o: struct { backend_can_offscreen: bool }) Mode {
         if (f.editor) return .editor;
         if (f.headless) return .headless;
-        if (f.offscreen and loop.offscreenBlocker(.{ .backend_can = o.backend_can_offscreen, .editor_without_script = false }) == null) return .offscreen;
+        if (f.offscreen and loop.offscreenBlocker(.{ .backend_can = o.backend_can_offscreen }) == null) return .offscreen;
         return .play;
     }
 };
@@ -769,6 +771,7 @@ fn Runner(G: type) type {
                 .high_dpi = o.high_dpi and flags.res == null and !flags.lowdpi,
                 .headless = headless,
                 .offscreen = flags.offscreen,
+                .ends_itself = flags.shots != null and r.shot_n > 0,
                 .audio = o.audio and !headless,
                 .bench = bench,
                 .lockstep = flags.lockstep,

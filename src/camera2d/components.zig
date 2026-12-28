@@ -59,6 +59,17 @@ pub const Camera2D = struct {
         was_enabled: bool = false,
         enabled_tick: u32 = 0,
     };
+
+    /// Half the width and height of the world this camera shows in an output of `view_size` pixels.
+    pub fn viewHalf(cam: Camera2D, view_size: Vec2) Vec2 {
+        return view_size.scale(0.5 / cam.zoom);
+    }
+
+    /// The world rectangle this camera shows from `center` in an output of `view_size` pixels.
+    pub fn viewRect(cam: Camera2D, center: Vec2, view_size: Vec2) Rect {
+        const half = cam.viewHalf(view_size);
+        return .{ .pos = center.sub(half), .size = half.scale(2) };
+    }
 };
 
 /// How fast a camera closes the gap to where it wants to be. `dt` is the tick length.
@@ -90,6 +101,12 @@ pub const CameraFollow2D = struct {
     /// Added to the target's position, in world pixels, y down.
     offset: Vec2 = .{},
     damping: Damping = .{ .exp_per_second = 6 },
+
+    /// Where the camera wants to be for a target at `target_pos`. `offset_scale` is the
+    /// `Region.offset_scale` of the region the probe is in, or one outside every region.
+    pub fn aim(f: CameraFollow2D, target_pos: Vec2, offset_scale: Vec2) Vec2 {
+        return target_pos.add(f.offset.mul(offset_scale));
+    }
 };
 
 /// Leads the view in the direction the target moves. Needs `CameraFollow2D`; it uses the target of `CameraFollow2D`.
@@ -127,6 +144,23 @@ pub const CameraDeadZone2D = struct {
     /// Half the width and half the height of the zone, in pixels. 0 on an axis means no dead zone
     /// on that axis.
     half_size: Vec2 = .{},
+
+    /// The zone of a camera at `center`, in world pixels.
+    pub fn zone(d: CameraDeadZone2D, center: Vec2) Rect {
+        return .{ .pos = center.sub(d.half_size), .size = d.half_size.scale(2) };
+    }
+
+    /// Where a camera at `center` goes when it aims at `want`: `center` while `want` is in the zone,
+    /// else just far enough to bring `want` back to the zone's edge.
+    pub fn hold(d: CameraDeadZone2D, center: Vec2, want: Vec2) Vec2 {
+        const delta = want.sub(center);
+        return center.add(.{ .x = outside(delta.x, d.half_size.x), .y = outside(delta.y, d.half_size.y) });
+    }
+
+    fn outside(delta: f32, half: f32) f32 {
+        if (@abs(delta) <= half) return 0;
+        return delta - m.sign(delta) * half;
+    }
 };
 
 /// A part of the world the view stays inside while the probe point is in it.

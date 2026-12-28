@@ -20,6 +20,7 @@ pub fn options(R: type, G: type, r: *R) editor.Options {
         .new_entity_components = r.opts.editor.new_entity_components,
         .grid = r.opts.editor.grid,
         .world_layer = r.opts.editor.world_layer,
+        .select = r.ctx.flags.select orelse "",
     };
     return o;
 }
