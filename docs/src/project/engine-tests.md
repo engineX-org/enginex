@@ -169,7 +169,7 @@ request.
 | `docs` | Build the API reference of the enginex module into zig-out/docs/api |
 | `docs-coverage` | Fail, naming each item and where it goes, when no guide page in docs/src names a declaration of the enginex module, an example or a GameOptions field |
 | `docs-gen` | Write the generated guide pages (build options, engine tests, components, command line) into docs/src |
-| `docs-test` | Compile and run the guide's snippets in docs/snippets against the engine (headless); each .glsl there is a module shd_&lt;name&gt; |
+| `docs-test` | Compile and run the guide's snippets in docs/snippets against the engine (headless), each .glsl there a module shd_&lt;name&gt;, and test the tutorial games in docs/tutorials and run them headless |
 | `lint` | Lint the Zig source with zlinter: zig build lint -- [zlinter flags] |
 
 ## Run, install and tools
@@ -200,4 +200,5 @@ request.
 | `split-demo` | Open a window with two render graph outputs |
 | `sprite2d` | Run the built-in sprite and light example (window) |
 | `steering2d` | Run the steering example (window) |
+| `tutorial-2d-platformer` | Run the game of the 2D platformer tutorial (docs/tutorials/2d-platformer); arguments after -- go to it |
 | `uninstall` | Remove build artifacts from prefix path |

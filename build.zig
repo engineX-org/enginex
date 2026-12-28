@@ -350,7 +350,7 @@ pub fn build(b: *std.Build) !void {
     docs.dependOn(&b.addInstallDirectory(.{ .source_dir = docs_lib.getEmittedDocs(), .install_dir = .prefix, .install_subdir = "docs/api" }).step);
     docs.dependOn(&b.addInstallFile(b.path("docs/index.html"), "docs/index.html").step);
 
-    const docs_test = b.step("docs-test", "Compile and run the guide's snippets in docs/snippets against the engine (headless); each .glsl there is a module shd_<name>");
+    const docs_test = b.step("docs-test", "Compile and run the guide's snippets in docs/snippets against the engine (headless), each .glsl there a module shd_<name>, and test the tutorial games in docs/tutorials and run them headless");
     b.dependOnDirectoryContents(b.path("docs/snippets"));
     var snippets = b.root.openDir(b.graph.io, "docs/snippets", .{ .iterate = true }) catch |err| std.debug.panic("docs/snippets: {t}", .{err});
     defer snippets.close(b.graph.io);
@@ -376,6 +376,34 @@ pub fn build(b: *std.Build) !void {
         const snippet = b.addTest(.{ .name = b.fmt("docs-{s}", .{entry.name[0 .. entry.name.len - ".zig".len]}), .root_module = snippet_mod });
         docs_test.dependOn(&b.addRunArtifact(snippet).step);
     }
+    const platformer = eng.addGame(.{
+        .name = "platformer",
+        .root_source_file = b.path("docs/tutorials/2d-platformer/src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .profile = .@"2d",
+        .assets = b.path("docs/tutorials/2d-platformer/assets"),
+        .project_dir = b.path("docs/tutorials/2d-platformer/src"),
+        .standard_steps = false,
+    });
+    const platformer_headless = b.addRunArtifact(platformer.exe);
+    platformer_headless.setCwd(b.path("."));
+    platformer_headless.addArgs(&.{ "--headless", "--frames=600" });
+    platformer_headless.expectExitCode(0);
+    const platformer_step1 = eng.addGame(.{
+        .name = "platformer-step1",
+        .root_source_file = b.path("docs/tutorials/2d-platformer/step1.zig"),
+        .target = target,
+        .optimize = optimize,
+        .profile = .@"2d",
+        .assets = b.path("docs/tutorials/2d-platformer/assets"),
+        .project_dir = b.path("docs/tutorials/2d-platformer/src"),
+        .standard_steps = false,
+    });
+    docs_test.dependOn(platformer.test_step);
+    docs_test.dependOn(&platformer_headless.step);
+    docs_test.dependOn(platformer_step1.test_step);
+    b.step("tutorial-2d-platformer", "Run the game of the 2D platformer tutorial (docs/tutorials/2d-platformer); arguments after -- go to it").dependOn(platformer.run_step);
 
     build_test.add(b, .{
         .target = target,
