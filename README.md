@@ -28,8 +28,9 @@ cd ../my_game && zig build run
 ```
 
 The game opens a window with a crate under a light, which the arrow keys move.
-Use `--3d` in place of `--2d` for a 3D game. engineX has no release yet, so
-`--engine-path` makes the game depend on the clone.
+Use `--3d` in place of `--2d` for a 3D game. `--engine-path` makes the game
+depend on the clone; without it, `init` pins the release archive of its own
+version.
 [Your first 2D
 game](https://enginex-org.github.io/enginex/guide/start/first-2d-game.html)
 explains each file, the editor and the tests.
