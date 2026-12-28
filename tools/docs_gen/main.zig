@@ -469,17 +469,11 @@ fn coverage(gpa: std.mem.Allocator, io: std.Io, src_path: []const u8) !u8 {
         if (!std.mem.startsWith(u8, t, "- [") or !std.mem.endsWith(u8, t, "]()")) continue;
         const title = t["- [".len .. t.len - "]()".len];
         if (std.mem.eql(u8, part, "Tutorials")) continue;
-        for (allowed_drafts) |a| {
-            if (std.mem.eql(u8, a, title)) break;
-        } else {
-            missing += 1;
-            log.err("{s}/SUMMARY.md: the draft chapter \"{s}\" of \"{s}\" has no page: write it and link it in place of the draft line\n", .{ src_path, title, part });
-        }
+        missing += 1;
+        log.err("{s}/SUMMARY.md: the draft chapter \"{s}\" of \"{s}\" has no page: write it and link it in place of the draft line\n", .{ src_path, title, part });
     }
     return if (missing > 0) 1 else 0;
 }
-
-const allowed_drafts = [_][]const u8{"Shipping builds"};
 
 pub fn main(init: std.process.Init) !u8 {
     const gpa = init.arena.allocator();

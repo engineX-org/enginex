@@ -64,9 +64,7 @@ in `docs/src/` and checks four things:
   them.
 - Each field of `GameOptions` is named in backticks on the page that names
   `GameOptions`, `build/add-game.md`.
-- `SUMMARY.md` has no draft chapter outside the Tutorials part, except
-  "Shipping builds". The exceptions are `allowed_drafts` in
-  `tools/docs_gen/main.zig`.
+- `SUMMARY.md` has no draft chapter outside the Tutorials part.
 
 The link check runs lychee over the built site, offline. It fails on a
 relative link to a page that does not exist, a link to a heading that does not
