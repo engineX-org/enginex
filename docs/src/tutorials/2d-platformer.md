@@ -3,7 +3,8 @@
 This tutorial turns the game that `enginex init --2d` writes into a small
 platformer. A crate runs and jumps on rock ledges in a dark cave. A lantern
 lights the way, a camera follows the crate, and touching the crystal at the far
-end lifts it away with tweens. Each step adds one thing and ends with a run.
+end lifts it away with tweens and opens a second scene. Each step adds one
+thing and ends with a run.
 
 ![The finished game: the crate touches the crystal, which rises and
 shrinks](2d-platformer/step5.jpg)
@@ -207,7 +208,7 @@ Add the `Crystal` component to `src/main.zig`:
 changes the line of the HUD once the crystal is taken:
 
 ```zig
-{{#include ../../tutorials/2d-platformer/src/main.zig:game}}
+{{#include ../../tutorials/2d-platformer/step5.zig:game}}
 ```
 
 Add the crystal to the end of the scene. Its collider is a trigger on the
@@ -224,6 +225,60 @@ it.
 ![Step 5: the crystal rises and shrinks above the
 crate](2d-platformer/step5.jpg)
 
+## Step 6: a second scene
+
+When the crystal has risen, the game changes to a second scene: a small room
+where the crystal rests on a pedestal. Enter changes back to the level.
+[Scenes](../manual/scenes.md#changing-scenes-while-the-game-runs) explains
+how a game changes scene files.
+
+Write the room as `src/scenes/end.scene`. It reuses the rock, the lantern and
+the crystal, with no player and no bodies:
+
+```zig
+{{#include ../../tutorials/2d-platformer/src/scenes/end.scene}}
+```
+
+In the editor, File > Save as writes the open scene under a new name, so you
+can also start the room from a copy of the level and delete what it does not
+need.
+
+The tweens of step 5 are one group, and the animation module reports
+`group_done` with the crystal as the target on the tick the last of them
+ends. Add the names of the two scenes and the function that finds the event to
+`src/main.zig`:
+
+```zig
+{{#include ../../tutorials/2d-platformer/src/main.zig:scenes}}
+```
+
+`tick` runs before the world updates, so it reads the events of the last
+step. This is the finished `Game`:
+
+```zig
+{{#include ../../tutorials/2d-platformer/src/main.zig:game}}
+```
+
+- `ctx.scenes` holds the scene files of the run. Its first file is
+  `Options.scene`, which is now `level_scene`.
+- `ctx.scenes.change(path, .{})` loads the new file, then unloads the others.
+  The level's entities, the crate and the crystal among them, go away, and
+  the room's come in their place in the same world.
+- A file that does not load leaves the level running, and `ctx.report` puts
+  the error on stderr and in the editor's Console.
+- The runner calls [`sceneLoaded`](../manual/app-loop.md#the-callbacks) after
+  a tick that changed the scenes, so the camera of the new scene is placed
+  before it draws.
+- `ctx.scenes.find(end_scene)` tells which scene is running, for the key and
+  for the line of the HUD. Enter, or Start on a gamepad, changes back to the
+  level, which starts again from its file.
+
+Run the game and run to the crystal. Once it has risen, the room appears.
+Press Enter to play the level again.
+
+![Step 6: the crystal on its pedestal between two lanterns, and the HUD line
+"The crystal is yours. Enter plays again"](2d-platformer/step6.jpg)
+
 ## Test it
 
 The game's tests drive `run` and the world the way the game does, through
@@ -231,6 +286,16 @@ The game's tests drive `run` and the world the way the game does, through
 
 ```zig
 {{#include ../../tutorials/2d-platformer/src/main.zig:crystal_test}}
+```
+
+This one checks the change of scene. `h.tick` runs the game's own `tick` and
+the world, so the game sees the event and changes the scene as it does when
+you play. Then it sends Enter through `ctx.input` and checks that the level
+is back, with its camera already where it follows the crate, since
+`sceneLoaded` snapped it:
+
+```zig
+{{#include ../../tutorials/2d-platformer/src/main.zig:end_test}}
 ```
 
 `play` calls `run` and `world.update` once per tick, as `tick` and the runner

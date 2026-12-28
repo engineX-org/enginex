@@ -403,6 +403,17 @@ pub fn build(b: *std.Build) !void {
     docs_test.dependOn(platformer.test_step);
     docs_test.dependOn(&platformer_headless.step);
     docs_test.dependOn(platformer_step1.test_step);
+    const platformer_step5 = eng.addGame(.{
+        .name = "platformer-step5",
+        .root_source_file = b.path("docs/tutorials/2d-platformer/step5.zig"),
+        .target = target,
+        .optimize = optimize,
+        .profile = .@"2d",
+        .assets = b.path("docs/tutorials/2d-platformer/assets"),
+        .project_dir = b.path("docs/tutorials/2d-platformer/src"),
+        .standard_steps = false,
+    });
+    docs_test.dependOn(platformer_step5.test_step);
     b.step("tutorial-2d-platformer", "Run the game of the 2D platformer tutorial (docs/tutorials/2d-platformer); arguments after -- go to it").dependOn(platformer.run_step);
     var chase: ?game_build.Game = null;
     for ([_][2][]const u8{ .{ "chase", "src/main.zig" }, .{ "chase-step1", "step1.zig" }, .{ "chase-step2", "step2.zig" } }) |game| {
