@@ -1,0 +1,154 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: camera
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{},
+                .Camera2D = .{},
+                .CameraFollow2D = .{ .target = 2, .offset = .{ 0, -120 } },
+                .CameraDeadZone2D = .{ .half_size = .{ 120, 80 } },
+                .CameraConfiner2D = .{ .limits = .{ -880, -700, 2960, 1100 } },
+            },
+        },
+        // ANCHOR_END: camera
+        // ANCHOR: player
+        .{
+            .id = 2,
+            .name = "player",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -560, 200 }, .scale = .{ 2, 2 } },
+                .Body2D = .{ .kind = .character },
+                .CharacterState2D = .{},
+                .Sprite2D = .{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png" },
+                .Player = .{},
+                .Collider2D = .{ .shape = .{ .box = .{ 32, 32 } }, .layer = .player },
+            },
+        },
+        // ANCHOR_END: player
+        // ANCHOR: level
+        .{
+            .id = 10,
+            .name = "floor",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 600, 300 }, .scale = .{ 5.5, 1 } },
+                .Body2D = .{ .kind = .static },
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .region = .{ 0, 0, 512, 80 } },
+                .Collider2D = .{ .shape = .{ .box = .{ 1408, 40 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "low ledge",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 100, 140 } },
+                .Body2D = .{ .kind = .static },
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .region = .{ 0, 80, 320, 32 } },
+                .Collider2D = .{ .shape = .{ .box = .{ 160, 16 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "high ledge",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 480, 0 } },
+                .Body2D = .{ .kind = .static },
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .region = .{ 0, 112, 320, 32 } },
+                .Collider2D = .{ .shape = .{ .box = .{ 160, 16 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "far ledge",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1060, 100 } },
+                .Body2D = .{ .kind = .static },
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .region = .{ 0, 144, 400, 32 } },
+                .Collider2D = .{ .shape = .{ .box = .{ 200, 16 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "left wall",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -840, -100 }, .scale = .{ 1, 1.6 } },
+                .Body2D = .{ .kind = .static },
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .region = .{ 0, 0, 80, 500 } },
+                .Collider2D = .{ .shape = .{ .box = .{ 40, 400 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "right wall",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2040, -100 }, .scale = .{ 1, 1.6 } },
+                .Body2D = .{ .kind = .static },
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .region = .{ 80, 0, 80, 500 } },
+                .Collider2D = .{ .shape = .{ .box = .{ 40, 400 } }, .layer = .world },
+            },
+        },
+        // ANCHOR_END: level
+        // ANCHOR: dressing
+        .{
+            .id = 20,
+            .name = "backdrop",
+            .components = .{
+                .Transform2D = .{},
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .modulate = "8a93b0", .z = -10 },
+                .Parallax2D = .{ .factor = .{ 0.4, 0.4 }, .repeat = .{ 512, 512 } },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "lantern",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -250, 260 }, .scale = .{ 1.5, 1.5 } },
+                .Sprite2D = .{ .texture = "art/lantern.png", .pivot = .{ 0, 43.5 }, .z = -1 },
+            },
+        },
+        // ANCHOR_END: dressing
+        // ANCHOR: lights
+        .{
+            .id = 30,
+            .name = "lantern light",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 21, -37 } },
+                .ChildOf = .{ .parent = 21 },
+                .PointLight2D = .{ .color = "ffc27a", .intensity = 2.2, .range = 520, .height = 90 },
+            },
+        },
+        .{
+            .id = 31,
+            .name = "player light",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 2 },
+                .PointLight2D = .{ .color = "b8d4ff", .intensity = 1.2, .range = 320, .height = 80 },
+            },
+        },
+        .{
+            .id = 32,
+            .name = "darkness",
+            .components = .{
+                .CanvasModulate = .{ .color = "424a66" },
+            },
+        },
+        // ANCHOR_END: lights
+        // ANCHOR: crystal
+        .{
+            .id = 40,
+            .name = "crystal",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1700, 260 } },
+                .Body2D = .{ .kind = .static },
+                .Sprite2D = .{ .texture = "art/crystal.png", .pivot = .{ 0, 43.5 } },
+                .PointLight2D = .{ .color = "8fe3ff", .intensity = 1.6, .range = 300, .height = 70, .offset = .{ 0, -40 } },
+                .Collider2D = .{ .shape = .{ .circle = 40 }, .offset = .{ 0, -40 }, .layer = .pickup, .is_trigger = true },
+                .Crystal = .{},
+            },
+        },
+        // ANCHOR_END: crystal
+    },
+}

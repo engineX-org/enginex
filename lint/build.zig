@@ -19,7 +19,7 @@ const example_rules = [_][]const u8{
     "example_manual_draw",
 };
 
-const linted_dirs = [_][]const u8{ "src", "examples", "checks", "tools", "enginex-build", "lint" };
+const linted_dirs = [_][]const u8{ "src", "examples", "checks", "tools", "enginex-build", "lint", "docs/tutorials" };
 const disable_paths = linted_dirs ++ [_][]const u8{"build.zig"};
 
 pub fn build(b: *std.Build) void {
