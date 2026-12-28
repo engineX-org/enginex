@@ -5,331 +5,68 @@
   </picture>
 </h1>
 
-engineX is a game engine in Zig 0.17.1 for 2D and 3D games. It uses sokol for
-the window, graphics and audio, Box2D for 2D physics and Jolt for 3D physics. On
-top of those it has an ECS, a render graph, a scene format and a scene editor
-built on Dear ImGui.
+engineX is a game engine in Zig 0.17.1 for 2D and 3D games. A game is a Zig
+program that imports the `enginex` module. The engine has an ECS, a render
+graph in a data file, scenes and prefabs in text files, and a scene editor.
 
-A game is a Zig program that imports the `enginex` module. This repository
-holds the engine in `src/` and example games in `examples/`. Every example runs
-from a fresh clone: its assets are in the repository.
+The [user guide](https://enginex-org.github.io/enginex/guide/index.html) covers
+every system, and the [API
+reference](https://enginex-org.github.io/enginex/api/index.html) documents
+every public declaration.
 
-The repository is at github.com/engineX-org/enginex.
+## Start a game
 
-## Start a new game
+You need Zig 0.17.1. On macOS you also need the Xcode command line tools, and
+on Linux the development packages that
+[Install](https://enginex-org.github.io/enginex/guide/start/install.html)
+lists.
 
-See [Your first 2D
-game](https://enginex-org.github.io/enginex/guide/start/first-2d-game.html),
-[Your first 3D
-game](https://enginex-org.github.io/enginex/guide/start/first-3d-game.html),
-[Project
-layout](https://enginex-org.github.io/enginex/guide/start/project-layout.html)
-and [Add a game to a
-build](https://enginex-org.github.io/enginex/guide/build/add-game.html) in the
-guide.
+```sh
+git clone https://github.com/engineX-org/enginex && cd enginex
+zig build init -- --2d --engine-path . ../my_game
+cd ../my_game && zig build run
+```
 
-## Use engineX in an existing game
-
-See [Add engineX to an existing
-project](https://enginex-org.github.io/enginex/guide/start/existing-project.html)
-in the guide.
-
-## Features
-
-See [the guide's home
-page](https://enginex-org.github.io/enginex/guide/index.html).
+The game opens a window with a crate under a light, which the arrow keys move.
+Use `--3d` in place of `--2d` for a 3D game. engineX has no release yet, so
+`--engine-path` makes the game depend on the clone.
+[Your first 2D
+game](https://enginex-org.github.io/enginex/guide/start/first-2d-game.html)
+explains each file, the editor and the tests.
 
 ## Platforms and backends
 
-See [Platform
-matrix](https://enginex-org.github.io/enginex/guide/platforms/index.html) in the
-guide.
-
-## Requirements
-
-See [Install](https://enginex-org.github.io/enginex/guide/start/install.html) in
-the guide.
-
-## Layout
-
-See [Examples](https://enginex-org.github.io/enginex/guide/start/examples.html)
-and
-[Contributing](https://enginex-org.github.io/enginex/guide/project/contributing.html)
-in the guide.
-
-## Quick start
-
-See [Examples](https://enginex-org.github.io/enginex/guide/start/examples.html)
-in the guide.
-
-### Build options
-
-See [Build options](https://enginex-org.github.io/enginex/guide/build/options.html)
-in the guide.
-
-## Render graph
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/render-graph.html
-
-## 2D lights and soft shadows
-
-See [2D lights](https://enginex-org.github.io/enginex/guide/manual/2d/lights.html) in the guide.
-
-## 2D sprites
-
-See [Sprites](https://enginex-org.github.io/enginex/guide/manual/2d/sprites.html) in the guide.
-
-## 2D meshes
-
-See [2D meshes](https://enginex-org.github.io/enginex/guide/manual/2d/meshes.html) in the guide.
-
-## 2D skeletal animation
-
-See [2D skeletal animation](https://enginex-org.github.io/enginex/guide/manual/2d/skeletal.html) in the guide.
-
-## 2D culling
-
-See [2D culling](https://enginex-org.github.io/enginex/guide/manual/2d/culling.html) in the guide.
-
-## ECS
-
-See [ECS](https://enginex-org.github.io/enginex/guide/manual/ecs.html) in the
-guide.
-
-## Transform hierarchy
-
-See
-[Transforms](https://enginex-org.github.io/enginex/guide/manual/transforms.html)
-in the guide.
-
-## 2D GPU particles
-
-See [2D particles](https://enginex-org.github.io/enginex/guide/manual/2d/particles.html) in the guide.
-
-## 2D physics on the ECS
-
-See [2D physics](https://enginex-org.github.io/enginex/guide/manual/physics-2d.html) in the guide.
-
-## Cameras on the ECS
-
-See [2D cameras](https://enginex-org.github.io/enginex/guide/manual/2d/cameras.html) in the guide.
-
-## Tweens and timelines
-
-See [Tweens and timelines](https://enginex-org.github.io/enginex/guide/manual/animation/tweens-and-timelines.html), [Sprite animation](https://enginex-org.github.io/enginex/guide/manual/animation/sprite-animation.html) and [Timeline format](https://enginex-org.github.io/enginex/guide/reference/timeline-format.html) in the guide.
-
-## The game runner
-
-See [The app
-loop](https://enginex-org.github.io/enginex/guide/manual/app-loop.html) in the
-guide.
-
-## Scenes
-
-See [Scenes](https://enginex-org.github.io/enginex/guide/manual/scenes.html), [Prefabs](https://enginex-org.github.io/enginex/guide/manual/prefabs.html),
-[Data files](https://enginex-org.github.io/enginex/guide/manual/data-files.html) and
-[Scene format](https://enginex-org.github.io/enginex/guide/reference/scene-format.html) in the guide.
-
-## Editor
-
-See [The editor](https://enginex-org.github.io/enginex/guide/manual/editor.html),
-[The 3D editor](https://enginex-org.github.io/enginex/guide/manual/editor-3d.html) and
-[Editor hooks](https://enginex-org.github.io/enginex/guide/manual/editor-hooks.html) in the guide.
-
-## Debug drawing
-
-See [Debug
-drawing](https://enginex-org.github.io/enginex/guide/manual/debug-drawing.html)
-in the guide.
-
-## Audio
-
-See [Audio](https://enginex-org.github.io/enginex/guide/manual/audio.html) in the guide.
-
-## Input and gamepads
-
-See [Input and gamepads](https://enginex-org.github.io/enginex/guide/manual/input.html)
-in the guide.
-
-## 3D
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/overview.html
-
-### Draw distance
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/performance.html
-
-### Skeletal animation
-
-See [Skeletal animation](https://enginex-org.github.io/enginex/guide/manual/animation/skeletal.html)
-in the guide.
-
-### Clips from other files
-
-See [Clip libraries](https://enginex-org.github.io/enginex/guide/manual/animation/clip-libraries.html)
-in the guide.
-
-### Retargeting
-
-See [Retargeting](https://enginex-org.github.io/enginex/guide/manual/animation/retargeting.html)
-in the guide.
-
-### Joint attachments
-
-See [Joint attachments](https://enginex-org.github.io/enginex/guide/manual/animation/attachments.html)
-in the guide.
-
-### Morph targets
-
-See [Morph targets](https://enginex-org.github.io/enginex/guide/manual/animation/morph-targets.html)
-in the guide.
-
-### Animation graph
-
-See [Animation graph](https://enginex-org.github.io/enginex/guide/manual/animation/graph.html)
-in the guide.
-
-### Animation level of detail
-
-See [Animation level of detail](https://enginex-org.github.io/enginex/guide/manual/animation/lod.html)
-in the guide.
-
-### Inverse kinematics and constraints
-
-See [Inverse kinematics and constraints](https://enginex-org.github.io/enginex/guide/manual/animation/ik.html)
-in the guide.
-
-### Mesh level of detail
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/performance.html
-
-### Occlusion culling
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/performance.html
-
-### Colours
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/environment.html
-
-### Sky, ambient light and reflections
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/environment.html
-
-### Ambient occlusion and fog
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/environment.html
-
-### Volumetric fog
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/volumetric-fog.html
-
-### Screen-space reflections
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/screen-space-reflections.html
-
-### Screen-space indirect lighting
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/indirect-light.html
-
-### Glow
-
-See [Post effects](https://enginex-org.github.io/enginex/guide/manual/3d/post.html)
-in the guide.
-
-### Depth of field
-
-See [Post effects](https://enginex-org.github.io/enginex/guide/manual/3d/post.html)
-in the guide.
-
-### Exposure and auto exposure
-
-See [Post effects](https://enginex-org.github.io/enginex/guide/manual/3d/post.html)
-in the guide.
-
-### Tonemap curves
-
-See [Post effects](https://enginex-org.github.io/enginex/guide/manual/3d/post.html)
-in the guide.
-
-### Decals
-
-See [Decals](https://enginex-org.github.io/enginex/guide/manual/3d/decals.html)
-in the guide.
-
-### Asset streaming
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/performance.html
-
-### SDFGI
-
-See the guide: https://enginex-org.github.io/enginex/guide/manual/3d/indirect-light.html
-
-### GPU particles
-
-See [3D particles and trails](https://enginex-org.github.io/enginex/guide/manual/3d/particles-and-trails.html)
-in the guide.
-
-### Trails
-
-See [3D particles and trails](https://enginex-org.github.io/enginex/guide/manual/3d/particles-and-trails.html)
-in the guide.
-
-## Deterministic math
-
-See
-[Determinism](https://enginex-org.github.io/enginex/guide/manual/determinism.html)
-in the guide.
-
-## Profiling
-
-See
-[Profiling](https://enginex-org.github.io/enginex/guide/manual/profiling.html)
-and [Headless runs and
-CI](https://enginex-org.github.io/enginex/guide/platforms/headless-and-ci.html)
-in the guide.
-
-## Testing
-
-See [Testing your
-game](https://enginex-org.github.io/enginex/guide/build/testing-your-game.html)
-and
-[Contributing](https://enginex-org.github.io/enginex/guide/project/contributing.html)
-in the guide.
-
-## Platforms
-
-See the [platform
-matrix](https://enginex-org.github.io/enginex/guide/platforms/index.html),
-[Cross-compiling](https://enginex-org.github.io/enginex/guide/platforms/cross-compiling.html)
-and [Headless runs and
-CI](https://enginex-org.github.io/enginex/guide/platforms/headless-and-ci.html)
-in the guide.
-
-## 3D physics (Jolt)
-
-See [3D
-physics](https://enginex-org.github.io/enginex/guide/manual/physics-3d.html)
-in the guide.
-
-## Navigation
-
-See [Navigation](https://enginex-org.github.io/enginex/guide/manual/navigation.html)
-in the guide.
-
-## 2D navigation
-
-See [2D
-navigation](https://enginex-org.github.io/enginex/guide/manual/navigation-2d.html)
-in the guide.
-
-## Steering
-
-See [Steering](https://enginex-org.github.io/enginex/guide/manual/steering.html)
-in the guide.
+| Platform | Default backend | Other backends |
+| --- | --- | --- |
+| macOS | Metal | none |
+| Windows | Direct3D 11 | none |
+| Linux | Vulkan | OpenGL 4.3 with `-Dbackend=gl` |
+
+Gamepads work on all three. The [platform
+matrix](https://enginex-org.github.io/enginex/guide/platforms/index.html) lists
+what else each platform supports.
+
+## What it has
+
+2D sprites, lights and particles, 3D models with PBR materials and post
+effects, skeletal animation and animation graphs, Box2D and Jolt physics,
+navigation, audio and deterministic math. The [guide's home
+page](https://enginex-org.github.io/enginex/guide/index.html) lists every
+feature, and the manual has a page for each one.
+
+## Learn more
+
+- [Your first 3D
+  game](https://enginex-org.github.io/enginex/guide/start/first-3d-game.html)
+- [Add engineX to an existing
+  project](https://enginex-org.github.io/enginex/guide/start/existing-project.html)
+- [Examples](https://enginex-org.github.io/enginex/guide/start/examples.html):
+  `zig build courier` runs a 2D game and `zig build hero3d` a 3D one.
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
-engineX is licensed under the Apache License 2.0; see `LICENSE`. The
-third-party licences are in
+engineX is licensed under the Apache License 2.0; see [LICENSE](LICENSE).
+Third-party code has its own licences, listed in
 [Licenses](https://enginex-org.github.io/enginex/guide/project/licenses.html)
-and `THIRD_PARTY_NOTICES`.
+and in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
