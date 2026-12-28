@@ -56,19 +56,28 @@ pub const Mesh2D = struct {
         .specular_art = .{ .asset = .texture },
         .light_layers = .{ .bits = lights2d.light_bits },
     };
+    /// The corners of the triangles: a position local to the entity, a UV into `art` from 0 to 1, and a
+    /// colour that tints the texel.
     vertices: []const Vertex = &.{},
     /// Three indices into `vertices` per triangle.
     indices: []const u32 = &.{},
+    /// The path of the texture the UVs address. Empty draws the vertex colours flat.
     art: []const u8 = "",
     /// The normal map for soft lights (`lights2d`), drawn with the same UVs.
     normal_art: []const u8 = "",
     /// The specular map for soft lights, drawn with the same UVs: its rgb times `specular_color` is the colour
     /// of the highlight, `specular_shininess` (1 to 255) the exponent. Empty is no highlight.
     specular_art: []const u8 = "",
+    /// Multiplies the rgb of `specular_art` to give the colour of the highlight.
     specular_color: Color = .white,
+    /// The exponent of the highlight, 1 to 255. Higher is a smaller, sharper highlight.
     specular_shininess: f32 = 32,
+    /// Multiplies the colour of every vertex.
     modulate: Color = .white,
+    /// Draw order in the canvas: a higher z draws on top, and equal z keeps the order of the draws.
     z: i32 = 0,
+    /// How UVs outside 0 to 1 read `art`: `clamp`, `repeat_xy`, `repeat_x`, `repeat_y`, or `clamp_nearest`
+    /// that clamps and reads the nearest texel.
     wrap: gfx.Wrap = .clamp,
     visible: bool = true,
     /// Lights touch it while the canvas is lit. Off, it is drawn flat in a lit canvas.

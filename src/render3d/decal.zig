@@ -56,6 +56,7 @@ pub const Decal = struct {
     texture_orm: []const u8 = "",
     /// Light the decal gives off whatever lights it: an sRGB picture, added times `emission_energy`.
     texture_emission: []const u8 = "",
+    /// Multiplies `texture_emission`. 0 turns the emission off.
     emission_energy: f32 = 1,
     /// Multiplies the albedo (its alpha, the decal's opacity).
     modulate: m.Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
@@ -64,12 +65,16 @@ pub const Decal = struct {
     /// 0 projects onto every surface; towards 1 only surfaces that face +y of the box (0.5: not walls that are at a right
     /// angle to it).
     normal_fade: f32 = 0,
-    /// The exponent of the fade towards the upper and the lower face (0: none, a hard edge).
+    /// The exponent of the fade towards the upper face (+y). 0 is a hard edge.
     upper_fade: f32 = 0.3,
+    /// The exponent of the fade towards the lower face (-y). 0 is a hard edge.
     lower_fade: f32 = 0.3,
+    /// Fades the decal out with its distance from the camera, from `distance_fade_begin`. False keeps it at full
+    /// opacity.
     distance_fade: bool = false,
     /// From this distance of the camera to the decal's centre it fades out over `distance_fade_length` metres.
     distance_fade_begin: f32 = 40,
+    /// Metres past `distance_fade_begin` over which the decal fades to nothing.
     distance_fade_length: f32 = 10,
     /// A decal marks a mesh when the two share a bit of this and the mesh's `layers`. Twenty bits.
     mask: u32 = 0xfffff,

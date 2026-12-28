@@ -69,19 +69,8 @@ and `depth`, and an `Environment` to the scene:
 Without the stage, or without the component, the meshes get a fixed sky and
 ground ambient light and no sky is drawn.
 
-| Field                                                     | Default                   | Meaning                                                                                                            |
-| --------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `sky`                                                     | `.procedural`             | `.procedural` or `.panorama`.                                                                                      |
-| `energy`                                                  | 1                         | Multiplies the sky seen directly, its ambient light and its reflections.                                         |
-| `zenith`, `horizon`, `ground`                             | blue, pale blue, brown    | The procedural sky's three sRGB colours.                                                                           |
-| `curve`                                                   | 0.3                       | How the horizon colour spreads towards the zenith, see below.                                                     |
-| `ground_follow_horizon`, `ground_horizon`, `ground_curve` | on, `horizon`'s, 0        | The ground half of the gradient, see below.                                                                       |
-| `sun_size_deg`                                            | 1.2                       | Angular radius of the sun's disc. 0 draws none.                                                                    |
-| `sun_energy`                                              | 0.2                       | The disc's mean radiance, as a share of the sun's colour times its intensity.                                     |
-| `panorama`, `rotation_deg`                                | none, 0                   | An equirectangular `.hdr`, `.png` or `.jpg` from the asset folder, turned about +y.                               |
-| `ambient`, `ambient_energy`                               | `.sky`, 1                 | `.sky` (the sky's light), `.color` (`ambient_color`) or `.off`, and its scale.                                    |
-| `ambient_color`                                           | linear 0.2 grey           | The flat ambient colour.                                                                                           |
-| `reflections`, `reflection_energy`                        | on, 1                     | Specular light from the sky. The material's metallic, roughness and occlusion apply.                              |
+The sky fields of the `Environment` are in the [components
+reference](../../reference/components.md#environment), with their defaults.
 
 The first `DirectionalLight3D` of the scene places and colours the sun's
 disc. The disc is darker towards its edge and fades over the outer third of
@@ -195,16 +184,8 @@ not even `sky`:
 {{#include ../../../snippets/environment_fog.scene:fog}}
 ```
 
-| Field                              | Default         | Meaning                                                                                                    |
-| ---------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------- |
-| `fog`                              | off             | Switches it on.                                                                                            |
-| `fog_color`                        | pale blue       | The colour of the fog.                                                                                     |
-| `fog_follow_sky`                   | off             | Takes the sky's horizon colour times `energy` instead. A panorama gives the mean of its light around the horizon. |
-| `fog_density`                      | 0.02            | Per metre, at `fog_height`.                                                                                |
-| `fog_start`                        | 0               | Metres from the camera before the fog begins.                                                              |
-| `fog_height`, `fog_height_falloff` | 0, 0            | The density is `fog_density * exp(-falloff * (height - fog_height))`: fog hangs low and thins going up. 0 falloff is even fog. |
-| `fog_sun_scatter`                  | 0               | 0 to 1: tints the fog with the sun's colour when looking towards the sun.                                 |
-| `fog_sky_affect`                   | 1               | 0 to 1: how much of the fog the sky takes.                                                                 |
+The fields whose names start with `fog_` set it, as the [components
+reference](../../reference/components.md#environment) lists them.
 
 A surface's colour is mixed towards the fog colour by
 `1 - exp(-density * length)`, the length of the ray from the camera through

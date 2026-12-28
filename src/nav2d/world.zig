@@ -31,6 +31,8 @@ pub const stamp_ext = navfile.stamp_ext;
 ///   A 2D level bakes in milliseconds, so this is the easy path and the one for levels that change.
 pub const NavMesh2D = struct {
     pub const scene_dims = .@"2d";
+    /// A baked `.navmesh2d` file in the asset folder, loaded as it is. Empty means the mesh is baked from
+    /// the static colliders at run time, once the game called `bakeFrom`.
     asset: []const u8 = "",
     /// The agent is a disc of this radius, in pixels.
     agent_radius: f32 = 8,

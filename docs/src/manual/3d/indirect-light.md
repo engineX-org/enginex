@@ -48,13 +48,9 @@ stage that is off and a scene without an `Environment` draw without it.
 {{#include ../../../snippets/indirect_light.scene:ssil}}
 ```
 
-| `Environment` field     | Default | Meaning                                                                                                                       |
-| ----------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `ssil_radius`           | 5.0     | Metres around a pixel that bounce light reaches it from, and that occlude it.                                                |
-| `ssil_intensity`        | 1.0     | Scales the bounced light, not the occlusion. Above `1 / albedo` an enclosed room could feed on itself; a cap bounds it.     |
-| `ssil_sharpness`        | 0.98    | 0 to 1: how little the filter takes across a change of depth.                                                                |
-| `ssil_normal_rejection` | 1.0     | 0 to 8: how much the filter rejects neighbours that face another way. 0 ignores normals.                                    |
-| `ssil_half_resolution`  | off     | Computes the light at half the size of the picture and upsamples it.                                                         |
+The `ssil_*` fields of the
+[`Environment`](../../reference/components.md#environment) set the stage. The
+components reference lists them with their defaults.
 
 The opaque pass adds `albedo * light * intensity * (1 - metallic)` to its
 ambient diffuse light. It multiplies the diffuse part of the environment's
@@ -156,18 +152,9 @@ bakes its cells and resets its volumes every frame; make it `.dynamic`.
 
 ### Settings
 
-| `Environment` field     | Default | Meaning                                                                                                    |
-| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
-| `sdfgi_cascades`        | 4       | Nested volumes around the camera, 1 to 8. Each has cells twice as large as the one before.                |
-| `sdfgi_min_cell_size`   | 0.2     | Metres per cell of the finest volume, which is 96 cells across: 19 m at the default.                      |
-| `sdfgi_y_scale`         | 0.75    | Height of a volume relative to its width, 0.5 to 1.                                                        |
-| `sdfgi_use_occlusion`   | on      | Weighs a probe by whether it sees the point it lights. Off, light leaks through walls.                    |
-| `sdfgi_read_sky_light`  | on      | The sky lights the probes where their rays leave the volumes. Off for an interior.                        |
-| `sdfgi_bounce_feedback` | 0.5     | 0 to 4: how much of the light that reaches a surface bounces on. 1 is the physical value.                 |
-| `sdfgi_energy`          | 1       | Scales the light the probes give.                                                                          |
-| `sdfgi_normal_bias`     | 2.5     | Cells a lit point moves along its normal before the probes are read. Under 2 lets light in from behind a wall. |
-| `sdfgi_probe_ray_count` | 16      | Rays per probe and frame of the finest volume, 1 to 64, rounded down to a power of two. See the cost below. |
-| `sdfgi_warmup_sweeps`   | 48      | Rounds of work a volume runs in its first frame, so the light is settled when it first shows.             |
+The `sdfgi_*` fields of the
+[`Environment`](../../reference/components.md#environment) set SDFGI. The
+components reference lists them with their defaults.
 
 A probe shows the average of its last 24 frames of rays. Fewer rays are
 noisier; they do not make the light follow a change more slowly.

@@ -132,17 +132,21 @@ pub const Constraint = struct {
     };
 };
 
+/// The inverse kinematics constraints that adjust the pose of the entity's `Animator3D` before the skin is drawn.
 pub const IkRig = struct {
     pub const scene_dims = .@"3d";
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{ .weight = .{ .min = 0, .max = 1, .step = 0.05 }, .hips = .{ .pick = .{ .joint = .{} }, .reported = true } };
 
+    /// Scales the effect of every constraint, 0 to 1. 0 leaves the animated pose unchanged.
     weight: f32 = 1,
     /// The joint that drops so the feet reach the ground (`foot` constraints).
     hips: []const u8 = "",
-    /// The most the hips drop, in metres, and the seconds the ground height takes to settle.
+    /// The most the hips drop, in metres.
     max_drop: f32 = 0.4,
+    /// Seconds the ground height and slope under a foot take to settle after they change. 0 follows the ground at once.
     ground_smooth: f32 = 0.06,
+    /// The constraints, run in order. Only the first 8 run.
     constraints: []const Constraint = &.{},
 
     rt: Rt = .{},

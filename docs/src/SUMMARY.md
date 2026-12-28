@@ -110,25 +110,25 @@
 # Build and ship
 
 - [Add a game to a build](build/add-game.md)
-- [Build options]()
+- [Build options](build/options.md)
 - [Shipping builds]()
 - [Testing your game](build/testing-your-game.md)
 
 # Reference
 
-- [Components]()
+- [Components](reference/components.md)
 - [Scene format](reference/scene-format.md)
 - [Render graph format](reference/render-graph-format.md)
 - [Material format](reference/material-format.md)
 - [Animation graph format](reference/animgraph-format.md)
 - [Timeline format](reference/timeline-format.md)
-- [Command line]()
+- [Command line](reference/command-line.md)
 - [Glossary]()
 
 # Project
 
 - [Changelog]()
-- [Engine tests]()
+- [Engine tests](project/engine-tests.md)
 - [Contributing](project/contributing.md)
 - [Licenses](project/licenses.md)
 - [Roadmap]()

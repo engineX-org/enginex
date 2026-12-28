@@ -40,14 +40,8 @@ The `Environment` holds the settings:
 {{#include ../../../snippets/screen_space_reflections.scene:fields}}
 ```
 
-| `Environment` field    | Default | Meaning                                                                                                                    |
-| ---------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `ssr_max_steps`        | 64      | Steps of the march, 8 to 256. The stride is the ray's length on the screen over this, at least one pixel.                 |
-| `ssr_fade_in`          | 0.15    | Metres of ray from the surface over which the reflection fades in, which hides the contact line.                          |
-| `ssr_fade_out`         | 2.0     | Exponent of the fade towards the end of the ray: the reflection is `1 - (distance / length)^fade_out` strong. 0 does not fade. |
-| `ssr_depth_tolerance`  | 0.2     | Metres behind a surface within which a ray counts as hitting it. A ray that goes farther behind goes on.                  |
-| `ssr_roughness_cutoff` | 0.5     | Surfaces rougher than this get no reflection. It fades out over the last 30 %.                                            |
-| `ssr_half_resolution`  | off     | Traces at half the size of the picture and upsamples the result.                                                          |
+The [components reference](../../reference/components.md#environment) lists the
+`ssr_*` fields with their defaults.
 
 ## How it looks
 

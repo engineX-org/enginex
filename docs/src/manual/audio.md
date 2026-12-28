@@ -41,13 +41,8 @@ has no position, so the sound is heard the same everywhere.
 {{#include ../../snippets/project/scenes/cave.scene}}
 ```
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `asset` | `""` | A `.wav` or `.mp3` file below the asset root. The editor lists such files. |
-| `volume_db` | 0 | The voice's volume. A change applies on the next tick while it plays. |
-| `loop` | `false` | Repeat until stopped. A sound that does not loop ends and sets `playing` to false. |
-| `play_on_start` | `true` | Whether the entity starts playing on its first tick. |
-| `bus` | `.sfx` | `music`, `ambience` or `sfx`. |
+The [components reference](../reference/components.md#audiosource) lists its
+fields with their types and defaults.
 
 `asset`, `loop` and `bus` apply when the voice starts.
 

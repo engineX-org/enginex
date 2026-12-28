@@ -35,6 +35,8 @@ jobs:
         run: nix develop -c zig build docs
       - name: Snippets
         run: nix develop -c zig build docs-test
+      - name: Generated pages
+        run: nix develop -c zig build docs-check
       - name: Guide
         run: nix develop -c mdbook build docs
       - name: Tagged versions

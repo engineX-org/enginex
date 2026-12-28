@@ -87,6 +87,7 @@ pub const GpuParticles3D = struct {
     seed: u32 = 0,
     /// False hides the particles but they go on being simulated.
     visible: bool = true,
+    /// Where the particles start, how they move and how their colour and size change over their life.
     process: Process = .{},
     blend: Blend = .alpha,
     billboard: Billboard = .camera,
@@ -105,6 +106,7 @@ pub const GpuParticles3D = struct {
     texture: []const u8 = "",
     /// The texture is a sheet this many frames across and down: a particle plays it over its life.
     h_frames: u8 = 1,
+    /// Rows of frames down the sheet. 0 counts as 1.
     v_frames: u8 = 1,
     /// Plays through the sheet this many times over a life.
     anim_speed: f32 = 1,

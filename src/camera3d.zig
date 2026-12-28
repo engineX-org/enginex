@@ -151,17 +151,23 @@ pub const Exposure = struct {
     }
 };
 
+/// A 3D virtual camera. Its `Transform3D` places it. The brain shows the enabled camera with the
+/// highest `priority`.
 pub const Camera3D = struct {
     pub const scene_dims = .@"3d";
+    /// `perspective` uses `fov_deg`. `orthographic` uses `ortho_size`.
     projection: Projection = .perspective,
     /// Vertical field of view in degrees (perspective).
     fov_deg: f32 = 60,
     /// Half the height of the view in metres (orthographic).
     ortho_size: f32 = 10,
+    /// Distance to the near clip plane in metres. Nothing nearer is drawn.
     near: f32 = 0.1,
+    /// Distance to the far clip plane in metres. Nothing farther is drawn.
     far: f32 = 200,
     /// Higher wins. Equal priorities: the camera enabled last wins.
     priority: i32 = 0,
+    /// A disabled camera is not updated and never chosen.
     enabled: bool = true,
     /// How the view arrives here when this camera becomes the live one.
     blend_in: Blend = .cut,
@@ -184,19 +190,28 @@ pub const Camera3D = struct {
 pub const ThirdPersonOrbit = struct {
     pub const scene_dims = .@"3d";
     pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
+    /// The entity to circle. With null, or a destroyed entity, the pivot stays where it last was; while there
+    /// never was a target the camera is not placed at all.
     target: Entity = Entity.null_entity,
     /// Added to the target's world position: the point the camera orbits (head height).
     pivot_offset: Vec3 = .{ .y = 1.4 },
     /// Shifts the camera sideways in its own frame (over the shoulder).
     shoulder: f32 = 0,
     yaw: f32 = 0,
+    /// The yaw in degrees, the file's twin of `yaw`: about +y, 0 looks along -z and positive turns left.
     yaw_deg: f32 = 0,
     pitch: f32 = 0.35,
+    /// The pitch in degrees, the file's twin of `pitch`. Positive looks down on the target.
     pitch_deg: f32 = std.math.radiansToDegrees(@as(f32, 0.35)),
+    /// How far the camera sits from the pivot, in metres. A collision can pull it closer.
     distance: f32 = 4,
+    /// The smallest `distance` that `zoom` allows, in metres.
     min_distance: f32 = 1,
+    /// The largest `distance` that `zoom` allows, in metres.
     max_distance: f32 = 12,
+    /// The lowest pitch that `look` allows, in degrees.
     min_pitch_deg: f32 = -20,
+    /// The highest pitch that `look` allows, in degrees.
     max_pitch_deg: f32 = 80,
     /// How the pivot follows a moving target.
     damping: Damping = .{ .exp_per_second = 12 },
@@ -236,15 +251,21 @@ pub const ThirdPersonOrbit = struct {
 pub const FirstPerson = struct {
     pub const scene_dims = .@"3d";
     pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
+    /// The entity whose eye the camera sits at. With null, or a destroyed entity, the camera keeps its
+    /// position and only turns.
     target: Entity = Entity.null_entity,
     /// Added to the target's world position: the eye.
     eye_offset: Vec3 = .{ .y = 1.6 },
     yaw: f32 = 0,
+    /// The yaw in degrees, the file's twin of `yaw`: about +y, 0 looks along -z and positive turns left.
     yaw_deg: f32 = 0,
     /// Positive looks up.
     pitch: f32 = 0,
+    /// The pitch in degrees, the file's twin of `pitch`. Positive looks up.
     pitch_deg: f32 = 0,
+    /// The lowest pitch that `look` allows, in degrees.
     min_pitch_deg: f32 = -88,
+    /// The highest pitch that `look` allows, in degrees.
     max_pitch_deg: f32 = 88,
 
     pub const scene_runtime = .{ "yaw", "pitch" };

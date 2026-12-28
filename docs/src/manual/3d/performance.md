@@ -15,16 +15,9 @@ and casts shadows at every distance.
 {{#include ../../../snippets/performance_3d.scene:range}}
 ```
 
-| Field                           | Default     | Meaning                                                                            |
-| ------------------------------- | ----------- | ---------------------------------------------------------------------------------- |
-| `visibility_range_begin`        | 0           | Metres from the camera to the centre of the mesh's bounds from which it is drawn. |
-| `visibility_range_end`          | 0           | Metres past which it is not drawn. 0 is no limit.                                  |
-| `visibility_range_begin_margin` | 0           | Fades in over this many metres past the begin.                                     |
-| `visibility_range_end_margin`   | 0           | Fades out over this many metres before the end.                                    |
-| `visibility_range_fade_mode`    | `.disabled` | `.disabled`, `.self` or `.dependencies`.                                           |
-| `visibility_parent`             | none        | An entity with `.dependencies` whose fade this mesh follows.                       |
-| `shadow_distance`               | 0           | Metres past which it casts no shadow. 0 is no limit.                               |
-| `shadow_distance_margin`        | 2           | The shadow fades out over this many metres before `shadow_distance`.               |
+The [components reference](../../reference/components.md#mesh3d) lists the
+`visibility_range_*`, `visibility_parent` and `shadow_distance*` fields with
+their defaults.
 
 The fade modes:
 

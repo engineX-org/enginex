@@ -43,14 +43,19 @@ pub const Body2D = struct {
     velocity: Vec2 = .{},
     /// Radians per second. Kinematic and dynamic bodies. Files hold `angular_velocity_deg`, degrees per second.
     angular_velocity: f32 = 0,
+    /// The angular velocity in degrees per second, the file's twin of `angular_velocity`.
     angular_velocity_deg: f32 = 0,
     /// Dynamic bodies only. Characters and kinematic bodies are not affected by gravity.
     gravity_scale: f32 = 1,
+    /// Dynamic bodies only. Slows the body's movement over time, at this rate per second. 0 does not slow it.
     linear_damping: f32 = 0,
+    /// Dynamic bodies only. Slows the body's spin over time, at this rate per second. 0 does not slow it.
     angular_damping: f32 = 0,
+    /// Dynamic bodies only: the body never rotates.
     lock_rotation: bool = false,
     /// Continuous collision against dynamic and kinematic bodies, for fast small bodies.
     bullet: bool = false,
+    /// A body at rest may sleep: it is not simulated until something wakes it. False keeps it awake.
     can_sleep: bool = true,
     /// Set to recreate the Box2D body from the components on the next tick. Cleared by the layer.
     rebuild: bool = false,

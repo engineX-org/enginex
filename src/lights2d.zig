@@ -179,7 +179,9 @@ pub const PointLight2D = struct {
         .light_mask = .{ .bits = light_bits },
         .shadow_mask = .{ .bits = shadow_bits },
     };
+    /// The colour of the light. Its alpha is ignored.
     color: Color = .white,
+    /// Multiplies the colour. At 0.001 or less the light is off.
     intensity: f32 = 1,
     /// Distance in px where the light has faded out.
     range: f32 = 128,
@@ -195,7 +197,8 @@ pub const PointLight2D = struct {
     /// What the shadow multiplies the light by; its alpha is how dark the shadow is.
     shadow_color: Color = .black,
     shadow_filter: ShadowFilter = .pcf13,
-    /// Penumbra width in px that every shadow gets on top of the one `size` gives.
+    /// Half width in px of the penumbra every shadow gets, added to the one `size` gives. Ignored with
+    /// `shadow_filter = .none`.
     shadow_filter_smooth: f32 = 0,
     /// Radius of the light in px. 0 is a point: the shadow edge is as wide as the filter.
     size: f32 = 0,
@@ -218,25 +221,35 @@ pub const DirectionalLight2D = struct {
         .light_mask = .{ .bits = light_bits },
         .shadow_mask = .{ .bits = shadow_bits },
     };
+    /// The colour of the light. Its alpha is ignored.
     color: Color = .white,
+    /// Multiplies the colour. At 0.001 or less the light is off.
     intensity: f32 = 1,
+    /// How steeply the light falls on normal mapped sprites: the rise of its direction for a run of 1 along the
+    /// canvas. 0 grazes the canvas and lights a flat normal not at all; 1 is 45 degrees.
     height: f32 = 0,
     enabled: bool = true,
     /// How far from the view a blocker may be and still cast a shadow into it.
     max_distance: f32 = 2000,
     cast_shadows: bool = false,
+    /// What the shadow multiplies the light by; its alpha is how dark the shadow is.
     shadow_color: Color = .black,
     shadow_filter: ShadowFilter = .pcf13,
+    /// Half width in px of the penumbra every shadow gets, added to the one `size_deg` gives. Ignored with
+    /// `shadow_filter = .none`.
     shadow_filter_smooth: f32 = 0,
     /// Angular radius of the light in degrees; the penumbra is `tan(size_deg) * (receiver - blocker)`.
     size_deg: f32 = 0,
+    /// Which bits (0 to 7) of a sprite's light layers the light touches (`Canvas.light_layers`).
     light_mask: u8 = 255,
+    /// Occluders whose `shadow_layers` shares a bit with this cast a shadow.
     shadow_mask: u32 = 1,
 };
 
 /// A polygon that blocks light. The points are local to the entity.
 pub const LightOccluder2D = struct {
     pub const scene_dims = .@"2d";
+    /// The points in px, moved, rotated and scaled by the entity's transform. Fewer than 2 points block nothing.
     polygon: []const Vec2 = &.{},
     /// Joins the last point to the first. Off, the polygon is a polyline (a wall).
     closed: bool = true,
@@ -250,6 +263,8 @@ pub const LightOccluder2D = struct {
 /// `gather` writes it into the `modulate` field of the graph's composite pass.
 pub const CanvasModulate = struct {
     pub const scene_dims = .@"2d";
+    /// The light every pixel of the lit world gets before the lights add theirs. White shows the canvas as
+    /// drawn, black leaves it dark where no light reaches. Its alpha is ignored.
     color: Color = .white,
     /// The name of the pass with the `composite` effect.
     pass: []const u8 = "composite",

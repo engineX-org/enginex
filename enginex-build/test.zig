@@ -840,7 +840,7 @@ pub fn add(b: *std.Build, o: Options) void {
         }
         test_determinism.dependOn(&same_shots.step);
     }
-    const opt_check = b.option([]const u8, "check", "The checks3d entry that bench-checks3d runs");
+    const opt_check = b.option([]const u8, "check", "The checks3d entry that bench-checks3d runs. Default: none, bench-checks3d fails without it");
     const bench_checks3d = b.step("bench-checks3d", "Benchmark one checks3d entry: -Dcheck=<name>, an entry of checks/3d/manifest.zig with a .bench kind");
     var bench_found = false;
     for (checks3d_manifest.checks) |c| {
@@ -916,7 +916,7 @@ pub fn add(b: *std.Build, o: Options) void {
         test_anim3d_face.dependOn(&r.step);
     }
 
-    const test_anim3d_retarget = b.step("test-anim3d-retarget", "Rendered check of a walk retargeted from the UE character to the MakeHuman character (offscreen or window)");
+    const test_anim3d_retarget = b.step("test-anim3d-retarget", "Rendered check of a walk retargeted from the mannequin character to the MakeHuman character (offscreen or window)");
     {
         const r = b.addRunArtifact(anim3d.exe);
         r.setCwd(b.path("."));

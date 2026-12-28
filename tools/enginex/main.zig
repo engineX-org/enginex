@@ -39,7 +39,7 @@ const files_3d = [_]File{
     .{ .path = "src/materials/ssao_blur.material", .text = @embedFile("templates/3d/src/materials/ssao_blur.material") },
 };
 
-const usage =
+pub const usage =
     \\Usage:
     \\  enginex init (--2d | --3d) [--engine-path <dir> | --release-base <url-or-dir>] [--force] <dir>
     \\

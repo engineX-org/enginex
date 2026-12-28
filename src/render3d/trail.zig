@@ -111,6 +111,7 @@ pub const Trail3D = struct {
     /// A jump of the entity longer than this, in metres, starts a new path (a teleport leaves no ribbon across the
     /// level). 0 joins everything.
     break_distance: f32 = 0,
+    /// The width, colour, texture and blending of the ribbon.
     look: Look = .{},
 
     pub const scene_hints = .{

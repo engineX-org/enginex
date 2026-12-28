@@ -16,7 +16,9 @@ pub const auto_range_radii: f32 = 12;
 /// Where the preferred velocity comes from, first match: the `NavAgent3D` (3D) or `NavAgent2D` of the
 /// entity while it is active, a `SteerGoal` that is not `.idle`, else `desired`.
 pub const SteerAgent = struct {
+    /// Radius of the agent's disc on the ground plane. Avoidance keeps the discs of agents apart.
     radius: f32 = 0.5,
+    /// Fastest speed of the agent. Goals and avoidance never ask for more.
     max_speed: f32 = 3,
     /// Largest change of velocity per second. 0 means no limit.
     max_acceleration: f32 = 20,
@@ -29,6 +31,7 @@ pub const SteerAgent = struct {
     mask: u32 = 0xFFFF_FFFF,
     /// False: the agent steers and moves but never gives way.
     avoid: bool = true,
+    /// Seconds ahead the agent checks for collisions with its neighbours. A larger value gives way earlier.
     time_horizon: f32 = 2,
     /// Neighbours farther than this are ignored, and the neighbour grid has cells of the largest value
     /// among the agents. 0 picks `2 * radius + 2 * max_speed * time_horizon`, at most `auto_range_radii`
@@ -118,7 +121,11 @@ pub const GoalKind = enum {
 /// What an `SteerAgent` wants: go to, run from or wander. The target is `target` while that entity is
 /// alive and has a transform, else `point`.
 pub const SteerGoal = struct {
+    /// The behaviour. With `.idle` the agent takes its velocity from `SteerAgent.desired`. An active
+    /// `NavAgent2D` or `NavAgent3D` on the entity overrides the goal, whatever its kind.
     kind: GoalKind = .idle,
+    /// `seek`, `arrive` and `flee`: an entity to go to or run from. It wins over `point` while it is alive
+    /// and has a `Transform2D` or `Transform3D`.
     target: ecs.Entity = ecs.Entity.null_entity,
     /// The point to go to, on the ground plane: x, y in 2D; x, z in 3D.
     point: Vec2 = .{},
@@ -130,6 +137,8 @@ pub const SteerGoal = struct {
     flee_distance: f32 = 0,
     /// `wander`: the fastest turn, radians per second. Files hold `wander_turn_deg`, degrees per second.
     wander_turn: f32 = 2,
+    /// `wander`: the fastest turn, degrees per second. Scene files hold this; the game reads and sets
+    /// `wander_turn` in radians.
     wander_turn_deg: f32 = std.math.radiansToDegrees(@as(f32, 2)),
     /// `wander`: the speed as a fraction of the agent's maximum.
     wander_speed: f32 = 0.5,

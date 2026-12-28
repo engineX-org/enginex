@@ -14,6 +14,7 @@ pub fn create(b: *std.Build) *Enginex {
     return game_build.Enginex.create(.{ .b = b, .engine_build = engine.builder });
 }
 
+const build_docs = @import("enginex-build/docs.zig");
 const build_examples = @import("enginex-build/examples.zig");
 const build_test = @import("enginex-build/test.zig");
 const examples = build_examples.examples;
@@ -45,12 +46,13 @@ pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const eng = game_build.Enginex.create(.{ .b = b, .engine_build = b });
+    const game_options = b.available_options_map.count();
     const opt_editor = eng.editor orelse (optimize == .debug);
     const host_backend = eng.backend orelse game_build.Backend.platformDefault(target.result.os.tag);
     const offscreen_backend = host_backend == .metal or (host_backend == .vulkan and target.result.os.tag == .linux);
-    const opt_offscreen = b.option(bool, "offscreen", "Run the lockstep rendered checks with no window or display (default: on with Metal and Vulkan, off with OpenGL and Direct3D 11)") orelse offscreen_backend;
+    const opt_offscreen = b.option(bool, "offscreen", "Run the lockstep rendered checks with no window or display. Default: true with Metal and Vulkan on Linux, false with OpenGL and Direct3D 11") orelse offscreen_backend;
 
-    const opt_verbosity = b.option(log.Level, "verbosity", "What the runs print: error (failures and anything broken, the default), warn, info or debug (plus every value a check measures)") orelse .@"error";
+    const opt_verbosity = b.option(log.Level, "verbosity", "What the runs print: error (failures and anything broken), warn, info or debug (plus every value a check measures). Default: error") orelse .@"error";
 
     // The engine with everything in it: its unit tests run here.
     const engine_opts: game_build.EngineOptions = .{ .target = target, .optimize = optimize, .profile = .@"3d", .smaa = true };
@@ -411,4 +413,5 @@ pub fn build(b: *std.Build) !void {
         .bench_compare = compare,
         .cli = cli,
     });
+    build_docs.add(.{ .b = b, .target = target, .optimize = optimize, .engine = engine_mod, .cli = cli.root_module, .game_options = game_options });
 }

@@ -37,15 +37,19 @@ pub const Body3D = struct {
     /// Radians per second around each world axis. Kinematic and dynamic bodies. Files hold
     /// `angular_velocity_deg`, degrees per second.
     angular_velocity: Vec3 = .{},
+    /// The angular velocity in degrees per second, the file's twin of `angular_velocity`.
     angular_velocity_deg: Vec3 = .{},
     /// Dynamic bodies only. Characters and kinematic bodies are not affected by gravity.
     gravity_scale: f32 = 1,
+    /// Dynamic bodies only. Slows the body's movement over time, at this rate per second. 0 does not slow it.
     linear_damping: f32 = 0,
+    /// Dynamic bodies only. Slows the body's spin over time, at this rate per second. 0 does not slow it.
     angular_damping: f32 = 0.05,
     /// Dynamic bodies: the body never rotates (a pushable crate that must not tip over).
     lock_rotation: bool = false,
     /// Continuous collision for fast small bodies (Jolt's linear cast motion quality).
     bullet: bool = false,
+    /// A body at rest may sleep: it is not simulated until something wakes it. False keeps it awake.
     can_sleep: bool = true,
     /// Set to recreate the Jolt body from the components on the next tick. Cleared by the layer.
     rebuild: bool = false,

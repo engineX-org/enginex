@@ -41,6 +41,17 @@ docs. Switching versions keeps the page when the other version has it and
 opens that version's guide home otherwise. A tag made before the picker
 existed has no picker on its pages.
 
+Four pages are generated from the code: `build/options.md` (the `-D` options),
+`project/engine-tests.md` (the build steps), `reference/components.md` (the
+built-in scene components) and `reference/command-line.md` (the flags every
+game takes and the `enginex` tool's usage). Do not edit them by hand.
+`tools/docs_gen/main.zig` writes them, and the intro of each page is a file
+next to it. A description comes from the code: an option's or a step's help
+string, a field's `///` doc comment. Fix it there, then run
+`zig build docs-gen` and commit the pages. `zig build docs-check` fails, naming
+the page, when a committed page differs from what the code gives. The `Docs`
+workflow runs it on every pull request.
+
 ## One pull request per change
 
 Pull requests land on `main` by squash merge. Each pull request becomes one
@@ -139,8 +150,8 @@ A rule is one file, `lint/rules/<rule_id>.zig`. Copy a small one such as
    add a `builder.addRule` line) in `lint/build.zig`, and run
    `zig build test-lint-rules`.
 4. A rule that applies to one directory starts `.off` in `lint/build.zig` and is
-   turned on by a `zlinter.zon` in that directory. The `example_*` rules do so in
-   `examples/zlinter.zon` and `tools/enginex/templates/zlinter.zon`.
+   turned on by a `zlinter.zon` in that directory. The `example_*` rules do so
+   in `examples/zlinter.zon` and `tools/enginex/templates/zlinter.zon`.
 
 To allow a violation, put `// zlinter-disable-next-line <rule> - <reason>` above
 it, or `// zlinter-disable <rule> - <reason>` at the top of a file for the whole
