@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A satin floor: rough enough that only probe reflections blur it, smooth enough to show them.",
     .layout = .static_mesh,
     .params = .{

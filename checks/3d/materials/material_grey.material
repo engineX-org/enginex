@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "The look of a builtin cube without a material, as a material, for --material-check.",
     .layout = .static_mesh,
     .params = .{

@@ -241,7 +241,7 @@ const split_graph =
     \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
     \\    .passes = .{
     \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
     \\    },
     \\}
 ;

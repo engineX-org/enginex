@@ -711,7 +711,7 @@ The editor offers it only in 2D games.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `color` | Color | `.{ 1, 1, 1 }` | The light every pixel of the lit world gets before the lights add theirs. White shows the canvas as drawn, black leaves it dark where no light reaches. Its alpha is ignored. |
-| `pass` | string | `"composite"` | The name of the pass with the `composite` effect. |
+| `pass` | string | `"composite"` | The name of the pass with the `builtin:composite` effect. |
 
 ## Mesh2D
 

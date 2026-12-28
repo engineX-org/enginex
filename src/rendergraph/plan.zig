@@ -1199,7 +1199,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             for (args.graph.passes) |p| {
                 if (p.kind != .present or !p.enabled) continue;
                 const ref = schema.effectRef(p.kind.present.effect, p.kind.present.material);
-                if (std.mem.eql(u8, ref, "fxaa")) try warns.append(a, try a.print("pass '{s}': FXAA after {s} softens what the pass resolved; use one of them", .{ p.name, what }));
+                if (std.mem.eql(u8, ref, "builtin:fxaa")) try warns.append(a, try a.print("pass '{s}': FXAA after {s} softens what the pass resolved; use one of them", .{ p.name, what }));
             }
         }
     }
@@ -1226,7 +1226,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             if (fs.fsr2 or fs.history) {
                 const what: []const u8 = if (fs.fsr2) "FSR2" else "temporal antialiasing";
                 try warns.append(a, try a.print("pass '{s}': SMAA after {s} (pass '{s}') softens what the pass resolved; use one of them", .{ p.name, what, other.name }));
-            } else if (std.mem.eql(u8, schema.effectRef(other.kind.fullscreen.effect, other.kind.fullscreen.material), "fxaa")) {
+            } else if (std.mem.eql(u8, schema.effectRef(other.kind.fullscreen.effect, other.kind.fullscreen.material), "builtin:fxaa")) {
                 try warns.append(a, try a.print("pass '{s}': SMAA and FXAA (pass '{s}') both blur edges; use one of them", .{ p.name, other.name }));
             }
         }

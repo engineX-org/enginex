@@ -77,8 +77,8 @@ test "materials and shaders: a mesh material of the pbr program loads, and mista
     defer gpa.free(no_grain);
     const no_grain_z = try gpa.dupeSentinel(u8, no_grain, 0);
     defer gpa.free(no_grain_z);
-    try loadError("post.material", no_grain_z, "post.material:2:15: error: parameter 'grain' of shader 'post' is missing");
-    try loadError("post.material", ".{ .shader = \"post\", .params = .{ .{ .name = \"sys_time\", .value = .{1} } } }", "filled by the engine");
-    try loadError("post.material", ".{ .shader = \"post\", .textures = .{ .{ .slot = \"noise\", .path = \"art/noise.png\" } } }", "has no texture 'noise' (textures: screen)");
-    try loadError("post.material", ".{ .shader = \"post\", .layout = .quad }", "layout .quad needs the vertex inputs");
+    try loadError("post.material", no_grain_z, "post.material:2:15: error: parameter 'grain' of shader 'builtin:post' is missing");
+    try loadError("post.material", ".{ .shader = \"builtin:post\", .params = .{ .{ .name = \"sys_time\", .value = .{1} } } }", "filled by the engine");
+    try loadError("post.material", ".{ .shader = \"builtin:post\", .textures = .{ .{ .slot = \"noise\", .path = \"art/noise.png\" } } }", "has no texture 'noise' (textures: screen)");
+    try loadError("post.material", ".{ .shader = \"builtin:post\", .layout = .quad }", "layout .quad needs the vertex inputs");
 }

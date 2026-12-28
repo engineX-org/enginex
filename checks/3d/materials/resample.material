@@ -1,5 +1,5 @@
 .{
-    .shader = "resample",
+    .shader = "builtin:resample",
     .note = "Scene size to window size. sharpen applies when the scene is not larger than the window.",
     .params = .{
         .{ .name = "sharpen", .value = .{0.5} },

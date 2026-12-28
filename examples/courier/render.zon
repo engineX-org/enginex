@@ -64,7 +64,7 @@
             .name = "composite",
             .note = "albedo * (modulate + lit * lights). \"composite.modulate\" is the canvas tint.",
             .kind = .{ .fullscreen = .{
-                .effect = "composite",
+                .effect = "builtin:composite",
                 .inputs = .{
                     .{ .slot = "albedo_tex", .target = "albedo" },
                     .{ .slot = "lit_tex", .target = "lit" },
@@ -89,7 +89,7 @@
         .{
             .name = "glow1_down",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_down",
+                .effect = "builtin:bloom_down",
                 .inputs = .{.{ .slot = "src", .target = "post" }},
                 .target = "glow1",
                 .set = .{.{ .name = "bright_pass", .value = .{1} }},
@@ -98,7 +98,7 @@
         .{
             .name = "glow1_h",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow1" }},
                 .target = "glow1_tmp",
                 .set = .{.{ .name = "dir", .value = .{ 1, 0 } }},
@@ -107,7 +107,7 @@
         .{
             .name = "glow1_v",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow1_tmp" }},
                 .target = "glow1",
                 .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
@@ -116,7 +116,7 @@
         .{
             .name = "glow2_down",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_down",
+                .effect = "builtin:bloom_down",
                 .inputs = .{.{ .slot = "src", .target = "glow1" }},
                 .target = "glow2",
             } },
@@ -124,7 +124,7 @@
         .{
             .name = "glow2_h",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow2" }},
                 .target = "glow2_tmp",
                 .set = .{.{ .name = "dir", .value = .{ 1, 0 } }},
@@ -133,7 +133,7 @@
         .{
             .name = "glow2_v",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow2_tmp" }},
                 .target = "glow2",
                 .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
@@ -142,7 +142,7 @@
         .{
             .name = "glow3_down",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_down",
+                .effect = "builtin:bloom_down",
                 .inputs = .{.{ .slot = "src", .target = "glow2" }},
                 .target = "glow3",
             } },
@@ -150,7 +150,7 @@
         .{
             .name = "glow3_h",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow3" }},
                 .target = "glow3_tmp",
                 .set = .{.{ .name = "dir", .value = .{ 1, 0 } }},
@@ -159,7 +159,7 @@
         .{
             .name = "glow3_v",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow3_tmp" }},
                 .target = "glow3",
                 .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
@@ -168,7 +168,7 @@
         .{
             .name = "glow4_down",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_down",
+                .effect = "builtin:bloom_down",
                 .inputs = .{.{ .slot = "src", .target = "glow3" }},
                 .target = "glow4",
             } },
@@ -176,7 +176,7 @@
         .{
             .name = "glow4_h",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow4" }},
                 .target = "glow4_tmp",
                 .set = .{.{ .name = "dir", .value = .{ 1, 0 } }},
@@ -185,7 +185,7 @@
         .{
             .name = "glow4_v",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow4_tmp" }},
                 .target = "glow4",
                 .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
@@ -195,7 +195,7 @@
             .name = "final",
             .note = "Image plus glow on the window, then the HUD. \"final.intensity\" is the glow strength.",
             .kind = .{ .present = .{
-                .effect = "bloom_final",
+                .effect = "builtin:bloom_final",
                 .inputs = .{
                     .{ .slot = "base_tex", .target = "post" },
                     .{ .slot = "g1", .target = "glow1" },

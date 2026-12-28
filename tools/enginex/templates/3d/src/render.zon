@@ -145,7 +145,7 @@
             .note = "Off: the pass copies ldr to the window. FXAA works on the tonemapped image, so it sits after the tonemap.",
             .enabled = false,
             .kind = .{ .present = .{
-                .effect = "fxaa",
+                .effect = "builtin:fxaa",
                 .inputs = .{.{ .slot = "src", .target = "ldr" }},
                 .layers = .{"hud"},
             } },

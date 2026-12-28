@@ -6,7 +6,7 @@ them. The engine compiles the file into a list of steps and runs it every
 frame. The full schema is on the
 [render graph format](../reference/render-graph-format.md) page.
 
-This graph draws a background and the world into one target, runs the `post`
+This graph draws a background and the world into one target, runs the `builtin:post`
 effect over it, adds a half size glow and puts the result on the window with
 the HUD on top:
 
@@ -94,25 +94,28 @@ field's size. It keeps until the game sets it again. An unknown name is
 some fields itself, such as the time, the texel size and the camera, and a
 game cannot set those. A pass's `set` list in the file gives the first values.
 
-The built-in effects and the fields a game can set:
+The engine's effects and programs have names that start with `builtin:`. Any
+other name is the game's: a material's path, or a program of
+`app.Options.shaders`. The built-in effects and the fields a game can set:
 
-| Effect        | Fields                                                                     |
-| ------------- | -------------------------------------------------------------------------- |
-| `composite`   | `modulate`, the tint of the lit canvas                                     |
-| `post`        | `vignette`, `grain`, `danger`, `darkness`, `hero_uv`, `fringe`             |
-| `bloom_down`  | `texel`, `bright_pass`                                                     |
-| `bloom_blur`  | `dir`, a direction divided by the input size                               |
-| `bloom_final` | `intensity`, the glow strength                                             |
-| `fxaa`        | `subpix`, `edge_threshold`, `edge_threshold_min`, `search_steps`           |
-| `smaa`        | `preset`, `edge_threshold`                                                 |
-| `fsr2`        | `quality`, `sharpness` (3D projects)                                       |
-| `fog`         | none: it runs inside a canvas, see below                                   |
+| Effect                | Fields                                                           |
+| --------------------- | ---------------------------------------------------------------- |
+| `builtin:composite`   | `modulate`, the tint of the lit canvas                           |
+| `builtin:post`        | `vignette`, `grain`, `danger`, `darkness`, `hero_uv`, `fringe`   |
+| `builtin:bloom_down`  | `texel`, `bright_pass`                                           |
+| `builtin:bloom_blur`  | `dir`, a direction divided by the input size                     |
+| `builtin:bloom_final` | `intensity`, the glow strength                                   |
+| `builtin:fxaa`        | `subpix`, `edge_threshold`, `edge_threshold_min`, `search_steps` |
+| `builtin:smaa`        | `preset`, `edge_threshold`                                       |
+| `builtin:fsr2`        | `quality`, `sharpness` (3D projects)                             |
+| `builtin:fog`         | none: it runs inside a canvas, see below                         |
 
-The 3D renderer's programs, such as `tonemap`, `taa`, `resample` and `ssao`,
-are used through [materials](materials-and-shaders.md). The
+The 3D renderer's programs, such as `builtin:tonemap`, `builtin:taa`,
+`builtin:resample` and `builtin:ssao`, are used through
+[materials](materials-and-shaders.md). The
 [antialiasing](antialiasing.md) and
 [resolution and upscaling](resolution-and-upscaling.md) pages describe the
-fields of `fxaa`, `smaa` and `fsr2`.
+fields of `builtin:fxaa`, `builtin:smaa` and `builtin:fsr2`.
 
 `Canvas.effect(id, params)` runs an inline effect over the canvas at that
 point of its draw order, so the effect can sit between two sprites.

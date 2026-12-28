@@ -153,8 +153,8 @@ Open the editor with `zig build run -- --editor`:
 The switch beside the pass turns it off, which shows the picture without the
 effect. [The editor](../manual/editor.md#render-graph) describes the panel.
 
-An editor build can also compile a changed shader while the game runs, for
-the folders the game lists in `render_graph.shader_dirs`, as
+An editor build also compiles a changed shader while the game runs: it
+watches the game's `src/shaders` folder with no setting, as
 [shader hot reload](../manual/materials-and-shaders.md#shader-hot-reload)
 explains.
 

@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "Black, emitting 300, for --glow-check.",
     .layout = .static_mesh,
     .params = .{

@@ -43,9 +43,9 @@ shows both numbers when they differ.
 
 ## FXAA
 
-The `fxaa` effect is FXAA 3.11, quality variant. It works on the final LDR
+The `builtin:fxaa` effect is FXAA 3.11, quality variant. It works on the final LDR
 image, so it comes after the tonemap and before the HUD. The tonemap is a
-`fullscreen` pass into an LDR target, and `fxaa` is the `present` pass that
+`fullscreen` pass into an LDR target, and `builtin:fxaa` is the effect of the `present` pass that
 reads it and draws the HUD on top, which stays sharp:
 
 ```zig
@@ -66,7 +66,7 @@ it.
 ## SMAA
 
 SMAA 1x finds the edges from the shape of the aliased edges in the final
-`rgba8` image, the same image FXAA reads. A game opts in with the `smaa`
+`rgba8` image, the same image FXAA reads. A game opts in with the `builtin:smaa`
 effect as its `present` pass:
 
 ```zig
@@ -94,13 +94,13 @@ SMAA costs a package fetch of 1.4 MB and a 179 KB table in the binary, so a
 game that does not use it builds none of it. With `GameOptions.smaa` left at
 null, `addGame` reads the `.zon` files under the game's `project_dir` and
 `assets` folders. It compiles SMAA when a render graph has a present pass of
-the `smaa` effect. It skips folders that start with a dot, `zig-pkg`,
-`zig-out` and `node_modules`. The files are parsed, so `smaa` in a comment or
+the `builtin:smaa` effect. It skips folders that start with a dot, `zig-pkg`,
+`zig-out` and `node_modules`. The files are parsed, so `builtin:smaa` in a comment or
 a name does not count. The next `zig build` sees a pass that was added or
 removed. `.smaa = true` and `.smaa = false` override the scan, for a graph
 kept elsewhere.
 
-A build without SMAA still knows the `smaa` effect, as a stand-in that copies
+A build without SMAA still knows the `builtin:smaa` effect, as a stand-in that copies
 `src`. A graph with the pass loads, and the plan warns
 "SMAA is not in this build: rebuild to use it" while the pass is on. Saving
 the graph keeps the pass, so the next build compiles SMAA.

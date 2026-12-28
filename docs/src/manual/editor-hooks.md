@@ -141,7 +141,7 @@ fields it reads:
 | Pick | Lists |
 | --- | --- |
 | `.layer` | A layer of the render graph. |
-| `.{ .render_pass = .{ .effect = "composite" } }` | A pass that runs the effect. |
+| `.{ .render_pass = .{ .effect = "builtin:composite" } }` | A pass that runs the effect. |
 | `.{ .joint = .{ .model_of = "target" } }` | A joint of the model of the entity in the sibling `target`. `.{ .joint = .{} }` is the entity's own model. |
 | `.{ .clip = .{ .set = "sheet", .from = .{"sheet"} } }` | A clip of a clip set, which reads the siblings in `from`. With `.variant_of = "clip"`, the variants of the clip that sibling names. |
 | `.{ .entity_with = .{ .component = Transform2D } }` | An entity with that component. `.named_by = "path"` takes the component from the start of a sibling string. |

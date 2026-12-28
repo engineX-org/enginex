@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "The cube of --taa-sharpen-check: black, emitting 5.0.",
     .layout = .static_mesh,
     .params = .{

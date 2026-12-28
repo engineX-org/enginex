@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A box that glows white for the --ssr-turn-check: lit by nothing, it shows in a mirror only through the reflection of the picture.",
     .layout = .static_mesh,
     .params = .{

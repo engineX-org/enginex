@@ -51,7 +51,7 @@ const scene3d_graph =
     \\    .targets = .{ .{ .name = "scene" }, .{ .name = "shadow", .format = .depth } },
     \\    .passes = .{
     \\        .{ .name = "sun", .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "shadow" } } },
-    \\        .{ .name = "present", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
+    \\        .{ .name = "present", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
     \\    },
     \\}
 ;
@@ -80,8 +80,8 @@ test "profile: the loader of this build applies its own profile to a graph file"
 test "profile: a 2D build has no 3D shader programs and a 3D build has them" {
     var reg = try effects.Registry.withBuiltins(gpa);
     defer reg.deinit();
-    try std.testing.expectEqual(profile.has3d, reg.findProgram("pbr") != null);
-    try std.testing.expect(reg.findProgram("post") != null);
+    try std.testing.expectEqual(profile.has3d, reg.findProgram("builtin:pbr") != null);
+    try std.testing.expect(reg.findProgram("builtin:post") != null);
 }
 
 test "profile: a 2D build refuses a mesh material layout and names the layout" {
@@ -89,6 +89,6 @@ test "profile: a 2D build refuses a mesh material layout and names the layout" {
     var reg = try effects.Registry.withBuiltins(gpa);
     defer reg.deinit();
     var d = schema.Diag{};
-    try std.testing.expectError(error.InvalidMaterial, material.load(gpa, "m.material", ".{ .shader = \"post\", .layout = .static_mesh }", &reg, &d));
+    try std.testing.expectError(error.InvalidMaterial, material.load(gpa, "m.material", ".{ .shader = \"builtin:post\", .layout = .static_mesh }", &reg, &d));
     try std.testing.expect(std.mem.find(u8, d.message(), "layout .static_mesh is a 3D layout") != null);
 }

@@ -42,7 +42,7 @@
         .{
             .name = "composite",
             .kind = .{ .present = .{
-                .effect = "composite",
+                .effect = "builtin:composite",
                 .inputs = .{
                     .{ .slot = "albedo_tex", .target = "albedo" },
                     .{ .slot = "lit_tex", .target = "lit" },

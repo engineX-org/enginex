@@ -129,5 +129,5 @@ The limiter leaves a mirror-smooth flat surface alone and softens the sparkle
 of a rippled shiny floor. It also makes a rippled surface look glossier, since
 the wider highlight covers more pixels, so a floor made to sparkle looks
 different with it on. It costs a few instructions per pixel in the mesh passes
-that draw with the built-in `pbr` program. A shader of the game's own does not
+that draw with the built-in `builtin:pbr` program. A shader of the game's own does not
 get it, and neither do the screen space reflections.

@@ -152,7 +152,8 @@ pub const Options = struct {
     /// The render graph file, found in `files` and, in a build with a project folder, on disk.
     graph: []const u8 = "render.zon",
     /// The game's own shader programs, `gfx.Program.of` of a module of `Game.addShader`. A material names one by its
-    /// `@program` name. A name the engine already has fails init with `DuplicateName`.
+    /// `@program` name. A name that starts with `builtin:`, which the engine's names do, fails init with `ReservedName`,
+    /// and two programs of one name with `DuplicateName`.
     shaders: []const gfx.Program = &.{},
     /// The project files compiled in: `@import("game_files").files`, made by `addGame`.
     files: []const scene.EmbeddedFile = &.{},

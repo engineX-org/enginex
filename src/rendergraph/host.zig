@@ -45,7 +45,8 @@ pub const Source = struct {
     write: *const fn (ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool = writeDisk,
     /// Check the file at most this often.
     poll_ms: u64 = 1000,
-    /// Folders with the game's `.glsl` files that shader hot reload watches (editor builds).
+    /// Folders with the game's `.glsl` files that shader hot reload watches (editor builds), besides `shaders` in the
+    /// project folder, which it always watches.
     shader_dirs: []const []const u8 = &.{},
 };
 

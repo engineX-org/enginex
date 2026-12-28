@@ -12,7 +12,7 @@ const graph: [:0]const u8 =
     \\    .passes = .{
     \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
     \\        .{ .name = "grade", .kind = .{ .fullscreen = .{ .material = "materials/tinted.material", .inputs = .{.{ .slot = "src", .target = "scene" }}, .target = "graded" } } },
-    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "graded" }} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "graded" }} } } },
     \\    },
     \\}
 ;
@@ -58,14 +58,36 @@ test "game shader: a material on an unknown shader lists the game's programs wit
         m.deinit();
         return error.TestExpectedError;
     } else |err| try std.testing.expectEqual(error.InvalidMaterial, err);
-    std.testing.expect(std.mem.find(u8, d.message(), "unknown shader 'nope' (known: composite post") != null and std.mem.find(u8, d.message(), " tinted)") != null) catch |err| {
+    std.testing.expect(std.mem.find(u8, d.message(), "unknown shader 'nope' (engine: builtin:composite builtin:post") != null and std.mem.find(u8, d.message(), "; game: tinted)") != null) catch |err| {
         e.log.err("message was: {s}", .{d.message()});
         return err;
     };
 }
 
-test "game shader: a program whose name the engine has is refused" {
-    try std.testing.expectError(error.DuplicateName, e.app.Harness(Bare).init(gpa, .{ .name = "game-shader-test", .assets = false, .audio = false, .shaders = &.{.{ .name = "post", .info = tinted.info, .shader = tinted.shader, .file = tinted.file }} }));
+const game_post: e.gfx.Program = .{ .name = "post", .info = tinted.info, .shader = tinted.shader, .file = tinted.file };
+
+test "game shader: a game program named like an engine one loads beside it, and a material picks each by name" {
+    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "game-shader-test", .assets = false, .audio = false, .shaders = &.{game_post} });
+    defer h.deinit();
+    var d: e.rendergraph.schema.Diag = .{};
+    var game = try e.rendergraph.material.load(gpa, "game.material", ".{ .shader = \"post\", .params = .{ .{ .name = \"tint\", .value = .{ 1, 1, 1 } }, .{ .name = \"amount\", .value = .{0.5} } } }", &h.ctx.gfx.registry, &d);
+    defer game.deinit();
+    var engine = try e.rendergraph.material.load(gpa, "engine.material",
+        \\.{ .shader = "builtin:post", .params = .{
+        \\    .{ .name = "vignette", .value = .{0.5} }, .{ .name = "grain", .value = .{0.03} }, .{ .name = "danger", .value = .{0} },
+        \\    .{ .name = "darkness", .value = .{0.2} }, .{ .name = "hero_uv", .value = .{ 0.5, 0.6 } }, .{ .name = "fringe", .value = .{0.0018} },
+        \\} }
+    , &h.ctx.gfx.registry, &d);
+    defer engine.deinit();
+    try std.testing.expectEqualStrings("post", game.desc.program);
+    try std.testing.expectEqualStrings("tint", game.params[0].name);
+    try std.testing.expectEqualStrings("builtin:post", engine.desc.program);
+    try std.testing.expectEqualStrings("vignette", engine.params[0].name);
+}
+
+test "game shader: a game program named with the engine's prefix is refused, and so are two of one name" {
+    try std.testing.expectError(error.ReservedName, e.app.Harness(Bare).init(gpa, .{ .name = "game-shader-test", .assets = false, .audio = false, .shaders = &.{.{ .name = "builtin:post", .info = tinted.info, .shader = tinted.shader, .file = tinted.file }} }));
+    try std.testing.expectError(error.DuplicateName, e.app.Harness(Bare).init(gpa, .{ .name = "game-shader-test", .assets = false, .audio = false, .shaders = &.{ game_post, game_post } }));
 }
 
 test "game shader: the editor's Render Graph panel gets the parameters and hints of the game's program" {
@@ -85,19 +107,34 @@ test "game shader: the editor's Render Graph panel gets the parameters and hints
     try std.testing.expectEqual(@as(f32, 1.5), v[0]);
 }
 
-test "game shader: a reload of the game's program checks its material again and keeps its values" {
+test "game shader: shader hot reload watches the game's shaders folder with no setting, and a change there reloads the program and its material" {
+    if (comptime !@hasField(e.Assets.Hot, "files")) return error.SkipZigTest;
     var h = try start();
     defer h.deinit();
+    const watch = &h.ctx.assets.hot;
+    watch.poll(h.ctx.gfx, 0);
+    var path: ?[:0]const u8 = null;
+    for (watch.files.items) |f| if (std.mem.endsWith(u8, f.path, "checks/game_shader/shaders/tinted.glsl")) {
+        path = f.path;
+    };
+    try std.testing.expect(path != null);
+    try std.testing.expectEqual(@as(usize, 0), watch.ring_count);
+
+    const src = e.fileio.readFile(path.?).?;
+    defer e.fileio.alloc.free(src);
+    const common_path = try std.mem.concatWithSentinel(gpa, u8, &.{ std.Io.Dir.path.dirname(path.?).?, "/tinted_common.glsl" }, 0);
+    defer gpa.free(common_path);
+    const common = e.fileio.readFile(common_path).?;
+    defer e.fileio.alloc.free(common);
+    const edited = try std.mem.replaceOwned(u8, gpa, common, "@range 0 2", "@range 0 4");
+    defer gpa.free(edited);
+    const file = try gpa.create(e.rendergraph.reflect.File);
+    defer gpa.destroy(file);
+    var d: e.rendergraph.schema.Diag = .{};
+    try e.rendergraph.reflect.parseWith(file, "tinted.glsl", edited, src, &d);
+
     const host = h.ctx.gfx.graphHost().?;
-    const wider = comptime e.rendergraph.reflect.comptimeFileWith("tinted.glsl",
-        \\@block tint_params
-        \\layout(binding=1) uniform fs_params {
-        \\    vec3 tint;      // @color
-        \\    float amount;   // @range 0 4
-        \\};
-        \\@end
-    , shd.glsl);
-    try e.rendergraph.reload.updatePrograms(host, &.{.{ .name = "tinted", .info = wider.find("tinted").?, .shader = null, .file = "tinted.glsl" }});
+    try e.rendergraph.reload.updatePrograms(host, &.{.{ .name = "tinted", .info = file.find("tinted").?, .shader = null, .file = "tinted.glsl" }});
     try std.testing.expectEqual(@as(f32, 4), host.findMaterial(material_name).?.params[1].hint.max);
     var v: [4]f32 = undefined;
     try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.amount", &v));

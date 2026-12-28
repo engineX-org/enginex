@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "White matte for --material-check: diffuse light only.",
     .layout = .static_mesh,
     .params = .{

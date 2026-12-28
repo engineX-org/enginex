@@ -966,14 +966,16 @@ pub const Gfx = struct {
     r3d: Render3d = .{},
 
     /// `shaders` are the game's own shader programs (`app.Options.shaders`), which its materials can then name. A name
-    /// the engine already has is `DuplicateName`. `headless` makes the renderer of a run with no graphics device.
-    pub fn create(o: struct { gpa: std.mem.Allocator, shaders: []const Program = &.{}, headless: bool = false }) error{ OutOfMemory, DuplicateName }!*Gfx {
+    /// that starts with `builtin:` is `ReservedName`, and two programs of one name are `DuplicateName`. `headless` makes
+    /// the renderer of a run with no graphics device.
+    pub fn create(o: struct { gpa: std.mem.Allocator, shaders: []const Program = &.{}, headless: bool = false }) error{ OutOfMemory, DuplicateName, ReservedName }!*Gfx {
         const self = try o.gpa.create(Gfx);
         errdefer o.gpa.destroy(self);
         self.* = .{ .gpa = o.gpa, .headless = o.headless, .registry = try fxm.Registry.withBuiltins(o.gpa) };
         errdefer self.registry.deinit();
-        for (o.shaders) |p| {
-            if (self.registry.findProgram(p.name) != null) return error.DuplicateName;
+        for (o.shaders, 0..) |p, i| {
+            if (std.mem.startsWith(u8, p.name, fxm.builtin_prefix)) return error.ReservedName;
+            for (o.shaders[0..i]) |q| if (std.mem.eql(u8, q.name, p.name)) return error.DuplicateName;
             try self.registry.addProgram(p);
         }
         return self;
@@ -1077,8 +1079,12 @@ pub const Gfx = struct {
         return self.shader_cache.items[e];
     }
 
+    /// The shader of the engine program `name` (its `@program` name, without `builtin:`): the one shader hot reload
+    /// compiled, or a new one made with `f`.
     pub fn programShader(self: *Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Shader {
-        if (self.dynFor(name)) |d| return d.shader;
+        if (comptime editor_build) for (self.dyns.items) |d| {
+            if (std.mem.startsWith(u8, d.name, fxm.builtin_prefix) and std.mem.eql(u8, d.name[fxm.builtin_prefix.len..], name)) return d.shader;
+        };
         return sg.makeShader(f(sg.queryBackend()));
     }
 
@@ -3061,10 +3067,10 @@ fn fixedProgramFits(d: *const shdc.Dyn, diag: *rg.schema.Diag) ?bool {
     const Need = struct { slot: u8, size: usize };
     var need: [2]Need = undefined;
     var n: usize = 0;
-    if (std.mem.eql(u8, d.name, "sprite") or std.mem.eql(u8, d.name, "sprite_mrt")) {
+    if (std.mem.eql(u8, d.name, fxm.builtin_prefix ++ "sprite") or std.mem.eql(u8, d.name, fxm.builtin_prefix ++ "sprite_mrt")) {
         need[0] = .{ .slot = shd_sprite.UB_vs_params, .size = @sizeOf(shd_sprite.VsParams) };
         n = 1;
-    } else if (std.mem.eql(u8, d.name, "light")) {
+    } else if (std.mem.eql(u8, d.name, fxm.builtin_prefix ++ "light")) {
         need[0] = .{ .slot = shd_light.UB_vs_params, .size = @sizeOf(shd_light.VsParams) };
         need[1] = .{ .slot = shd_light.UB_fs_params, .size = @sizeOf(shd_light.FsParams) };
         n = 2;

@@ -35,7 +35,7 @@
         .{
             .name = "fsr2",
             .kind = .{ .fullscreen = .{
-                .effect = "fsr2",
+                .effect = "builtin:fsr2",
                 .inputs = .{
                     .{ .slot = "color", .target = "hdr" },
                     .{ .slot = "velocity", .target = "velocity" },
@@ -60,7 +60,7 @@
             .name = "fxaa",
             .enabled = false,
             .kind = .{ .present = .{
-                .effect = "fxaa",
+                .effect = "builtin:fxaa",
                 .inputs = .{.{ .slot = "src", .target = "ldr" }},
                 .layers = .{"hud"},
             } },

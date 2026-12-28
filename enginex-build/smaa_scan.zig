@@ -1,6 +1,6 @@
 //! Decides at configure time whether a game uses SMAA, so a game that does not never fetches or
 //! builds it. A render graph file is a `.zon` file whose root has a `passes` list; it uses SMAA when
-//! one pass is `.kind = .{ .present = .{ .effect = "smaa", ... } }`. The files are parsed with the
+//! one pass is `.kind = .{ .present = .{ .effect = "builtin:smaa", ... } }`. The files are parsed with the
 //! Zig ZON parser, so comments, strings and other fields that mention "smaa" do not count.
 const std = @import("std");
 const Zoir = std.zig.Zoir;
@@ -29,7 +29,7 @@ pub fn sourceUsesSmaa(gpa: std.mem.Allocator, source: [:0]const u8) bool {
         const present = field(&zoir, kind, "present") orelse continue;
         const effect = field(&zoir, present, "effect") orelse continue;
         switch (effect.get(&zoir)) {
-            .string_literal => |s| if (std.mem.eql(u8, s, "smaa")) return true,
+            .string_literal => |s| if (std.mem.eql(u8, s, "builtin:smaa")) return true,
             else => {},
         }
     }
@@ -86,13 +86,13 @@ fn expectUses(expected: bool, source: [:0]const u8) !void {
 }
 
 test "smaa scan: only an smaa present pass of a graph counts" {
-    const pass = "\n        .{ .name = \"aa\", .kind = .{ .present = .{ .effect = \"smaa\", .inputs = .{.{ .slot = \"src\", .target = \"scene\" }} } } },";
+    const pass = "\n        .{ .name = \"aa\", .kind = .{ .present = .{ .effect = \"builtin:smaa\", .inputs = .{.{ .slot = \"src\", .target = \"scene\" }} } } },";
     try expectUses(true, ".{ .targets = .{}, .passes = .{" ++ pass ++ "} }");
     try expectUses(true, ".{ .passes = .{ .{ .name = \"w\", .kind = .{ .canvas = .{ .layer = \"world\" } } }," ++ pass ++ "} }");
-    try expectUses(false, ".{ .passes = .{\n // .effect = \"smaa\"\n .{ .name = \"smaa\", .note = \".effect = \\\"smaa\\\"\", .kind = .{ .present = .{ .effect = \"fxaa\" } } } } }");
-    try expectUses(false, ".{ .passes = .{ .{ .name = \"x\", .kind = .{ .present = .{ .effect = \"post\", .set = .{.{ .name = \"smaa\", .value = .{1} }} } } } } }");
-    try expectUses(false, ".{ .passes = .{ .{ .name = \"x\", .kind = .{ .fullscreen = .{ .effect = \"smaa\" } } } } }");
-    try expectUses(false, ".{ .effect = \"smaa\", .kind = .{ .present = .{ .effect = \"smaa\" } } }");
+    try expectUses(false, ".{ .passes = .{\n // .effect = \"builtin:smaa\"\n .{ .name = \"smaa\", .note = \".effect = \\\"smaa\\\"\", .kind = .{ .present = .{ .effect = \"builtin:fxaa\" } } } } }");
+    try expectUses(false, ".{ .passes = .{ .{ .name = \"x\", .kind = .{ .present = .{ .effect = \"builtin:post\", .set = .{.{ .name = \"smaa\", .value = .{1} }} } } } } }");
+    try expectUses(false, ".{ .passes = .{ .{ .name = \"x\", .kind = .{ .fullscreen = .{ .effect = \"builtin:smaa\" } } } } }");
+    try expectUses(false, ".{ .effect = \"builtin:smaa\", .kind = .{ .present = .{ .effect = \"builtin:smaa\" } } }");
     try expectUses(false, ".{ .name = \"game\", .dependencies = .{ .smaa = .{} } }");
     try expectUses(false, ".{ .passes = .{" ++ pass ++ " ");
     try expectUses(false, ".{ .passes = .{} }");

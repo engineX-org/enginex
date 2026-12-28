@@ -20,7 +20,7 @@
         .{
             .name = "post",
             .kind = .{ .fullscreen = .{
-                .effect = "post",
+                .effect = "builtin:post",
                 .inputs = .{.{ .slot = "screen", .target = "scene" }},
                 .target = "look",
             } },
@@ -28,7 +28,7 @@
         .{
             .name = "glow_down",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_down",
+                .effect = "builtin:bloom_down",
                 .inputs = .{.{ .slot = "src", .target = "look" }},
                 .target = "glow",
                 .set = .{.{ .name = "bright_pass", .value = .{1} }},
@@ -37,7 +37,7 @@
         .{
             .name = "glow_h",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow" }},
                 .target = "glow_tmp",
             } },
@@ -45,7 +45,7 @@
         .{
             .name = "glow_v",
             .kind = .{ .fullscreen = .{
-                .effect = "bloom_blur",
+                .effect = "builtin:bloom_blur",
                 .inputs = .{.{ .slot = "src", .target = "glow_tmp" }},
                 .target = "glow",
                 .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
@@ -54,7 +54,7 @@
         .{
             .name = "final",
             .kind = .{ .present = .{
-                .effect = "bloom_final",
+                .effect = "builtin:bloom_final",
                 .inputs = .{
                     .{ .slot = "base_tex", .target = "look" },
                     .{ .slot = "g1", .target = "glow" },

@@ -1,5 +1,5 @@
 .{
-    .shader = "post",
+    .shader = "builtin:post",
     .layout = .fullscreen,
     .blend = .none,
     .sampler = .{ .filter = .linear, .wrap = .clamp },

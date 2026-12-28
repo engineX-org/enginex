@@ -41,7 +41,7 @@
             .name = "composite",
             .note = "albedo * (modulate + lit * lights): the modulate is the ambient light.",
             .kind = .{ .fullscreen = .{
-                .effect = "composite",
+                .effect = "builtin:composite",
                 .inputs = .{
                     .{ .slot = "albedo_tex", .target = "albedo" },
                     .{ .slot = "lit_tex", .target = "lit" },
@@ -64,7 +64,7 @@
         .{
             .name = "look",
             .kind = .{ .fullscreen = .{
-                .effect = "post",
+                .effect = "builtin:post",
                 .inputs = .{.{ .slot = "screen", .target = "pixels" }},
                 .target = "look",
                 .set = .{
@@ -79,7 +79,7 @@
             .name = "fxaa",
             .note = "Anti-aliasing on the finished image. Switch it off here or in the Render Graph panel.",
             .kind = .{ .present = .{
-                .effect = "fxaa",
+                .effect = "builtin:fxaa",
                 .inputs = .{.{ .slot = "src", .target = "look" }},
                 .layers = .{"hud"},
             } },

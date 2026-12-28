@@ -39,7 +39,7 @@
             .name = "final",
             .note = "albedo * (modulate + lit * lights). \"final.modulate\" is the ambient light.",
             .kind = .{ .present = .{
-                .effect = "composite",
+                .effect = "builtin:composite",
                 .inputs = .{
                     .{ .slot = "albedo_tex", .target = "albedo" },
                     .{ .slot = "lit_tex", .target = "lit" },

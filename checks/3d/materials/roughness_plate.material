@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A flat plate of smooth metal for the --roughness-check: the limiter must leave its roughness alone.",
     .layout = .static_mesh,
     .params = .{
