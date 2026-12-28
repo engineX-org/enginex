@@ -11,7 +11,7 @@
 //!
 //! Main thread only. Nothing here allocates or hashes in a hot path: a zone call site
 //! registers its name once into a fixed table and then keeps a plain index in a per-site static.
-//! Build with `-Dprofile=false` and every call compiles to nothing.
+//! Build with `-Dprofiler=false` and every call compiles to nothing.
 //!
 //! The zones and counters of the frame in progress and the table of names are process-wide, because a
 //! zone is opened from code that has no run to ask. What a run measured is its `Stats`, which a game

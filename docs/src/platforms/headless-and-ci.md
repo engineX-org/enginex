@@ -1,0 +1,50 @@
+# Headless runs and CI
+
+Every game takes the flags of the game runner, so a check of a game is a run
+of the game with flags. [The app loop](../manual/app-loop.md) lists them all.
+
+## Headless runs
+
+`--headless` runs the same ticks with no window, audio or GPU, as fast as the
+CPU allows. `--frames=<n>` quits after `n` ticks with exit code 0:
+
+```sh
+zig build run -- --headless --frames=600
+```
+
+A headless run still records every frame, so the game's `render` and the
+render hooks of the world run once per tick. Nothing is drawn.
+
+## Lockstep runs
+
+`--lockstep` runs exactly one tick per rendered frame and ignores the wall
+clock, so screenshot runs repeat byte for byte. The render alpha is 1, and the
+profiler clock advances by one tick per frame. A lockstep run ignores the
+keyboard, the mouse and the gamepads, so touching them does not change the
+frames. Courier, hero3d and boids also take `--seed=<n>`, which fixes their
+random seed.
+
+## Screenshots
+
+`--shots=<dir>` with `--shot-frames=1,30,60` saves those rendered frames, the
+first frame being 1, as `<dir>/frame_00001.png` and so on. The run quits a few
+frames after the last one. A game saves a frame of its own choice with
+`ctx.shot("name")`, which does nothing without `--shots`.
+
+With `--lockstep` the engine draws every frame into an offscreen image of a
+fixed size and saves that image, whatever the window or the monitor. The window
+shows that image scaled to fit. The size is `--res=WxH` in points times
+`--scale=<n>` in pixels per point. `Options.shot_scale` sets the default scale,
+2, and `--lowdpi` makes it 1. A game that sizes the image itself calls
+`ctx.gfx.setFixedSize`. Only Metal does this in a window today. On the other
+backends the frame is drawn into the window and a shot has the size of the
+window, and the run prints a message that says so.
+
+## Offscreen runs
+
+`--offscreen` renders on the GPU with no window and no display server. The
+engine makes the device itself, draws every frame into an image of the shot
+size and takes screenshots from that image. The run is lockstep, takes no
+input and plays no sound. It works on macOS with Metal and on Linux with
+Vulkan. On OpenGL and Direct3D 11 the run prints why and opens a window
+instead, and `ctx.mode` is then `.play`.

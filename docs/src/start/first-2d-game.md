@@ -1,0 +1,101 @@
+# Your first 2D game
+
+`enginex init --2d` writes a game that builds against engineX: a normal mapped
+crate sprite under a point light, which the arrow keys or WASD move. This page
+writes it, runs it, opens it in the editor and runs its tests.
+
+## Get the `enginex` tool
+
+In a clone of the engine, build and install the tool:
+
+```sh
+zig build install --prefix ~/.local
+```
+
+`zig build install` builds only `enginex` and puts it in `~/.local/bin`.
+`zig build install-examples` builds and installs the examples too, which takes
+much longer. Without installing, run the same tool through the build of the
+clone, from its root: `zig build init -- --2d --engine-path . ../my_game`.
+
+## Write the game
+
+```sh
+enginex init --2d --engine-path ~/src/enginex my_game
+```
+
+`--engine-path <dir>` writes a path dependency on that clone of engineX, and
+nothing is fetched. Use it until the first release is tagged.
+
+Without `--engine-path`, `init` pins a release. It runs
+`zig fetch --save=enginex` on the release archive of its own version,
+`https://github.com/engineX-org/enginex/archive/refs/tags/v<version>.tar.gz`,
+where `<version>` is `.version` in the engine's `build.zig.zon`. The fetch
+writes the URL and the hash of that archive to the game's `build.zig.zon`. No
+release exists yet, so today `init` writes the game, reports the failed fetch
+and exits with code 1. `--release-base <url-or-dir>` takes the archive
+`v<version>.tar.gz` from another URL or folder.
+
+`init` refuses a folder that is not empty unless you pass `--force`, which
+replaces files of the same name. When it is done, it prints the next commands:
+
+```text
+Wrote a 2d game to my_game.
+
+Next:
+  cd my_game
+  zig build run
+  zig build run -- --editor
+```
+
+## Run it
+
+```sh
+cd my_game
+zig build run                              # play
+zig build run -- --editor                  # the scene editor (Debug builds)
+zig build run -- --headless --frames=60    # 60 ticks without a window
+zig build test                             # the tests in src/main.zig
+```
+
+The first Debug build compiles the editor, Dear ImGui and its bindings, which
+is about a third of a 2D first build. `zig build run -Deditor=false` skips
+them, and `--editor` then needs a build with the editor. Esc quits the game.
+
+## Change the scene
+
+`src/scenes/main.scene` holds three entities: a camera, the crate and the
+lamp. The engine draws the `Sprite2D` and the `PointLight2D` from the scene
+file, and the game's code only moves the crate:
+
+```zig
+{{#include ../../../tools/enginex/templates/2d/src/scenes/main.scene}}
+```
+
+Open it in the editor with `zig build run -- --editor`, move the lamp and save.
+The editor writes the scene back to `src/scenes/main.scene`. You can also edit
+the file by hand: a Debug build reads the scene and the render graph from disk,
+so a restart shows the change. A release build uses the copies compiled into
+the executable.
+
+## The code
+
+`src/main.zig` is the whole game. `init` writes the folder name where the
+template has `{{name}}`, and the file name of the render graph where it has
+`{{graph}}`:
+
+```zig
+{{#include ../../../tools/enginex/templates/2d/src/main.zig}}
+```
+
+- `Mover` is a component of the game. `Game.components` lists it, so the scene
+  file can name it.
+- `install` calls `e.installDefaults`, which adds the transforms, the 2D
+  camera, the sprites and the 2D lights to the world before the scene loads.
+- `create` loads the font and binds the controls. `tick` reads them and moves
+  every entity with a `Mover`.
+- `render` draws the text of the HUD. The engine draws the sprite and the
+  light itself.
+- The two tests run the game headless through `e.app.Harness`.
+
+[The app loop](../manual/app-loop.md) explains each callback, and
+[Project layout](project-layout.md) explains each file `init` wrote.

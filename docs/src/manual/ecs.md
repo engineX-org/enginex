@@ -1,0 +1,129 @@
+# ECS
+
+`enginex.ecs` is an archetype ECS with a worker pool. A world holds entities,
+their components, resources and the systems that run on them:
+
+```zig
+{{#include ../../snippets/ecs.zig:world}}
+```
+
+`world.spawn(.{ Position{}, Velocity{ .x = 1 } })` makes an entity and returns
+its handle. `world.update(dt)` runs the phases `.pre_update`, `.update`,
+`.post_update` and `.render_extract` in that order. A game run by the runner
+does not call it: the
+runner updates the world after each `tick`.
+
+## Components
+
+Components are plain structs. A struct with no fields is a tag and takes no
+storage. Rows live in chunks of 256 KiB, one column per component. Each
+archetype, a set of component types, has its own chunks.
+
+An entity handle is 20 bits of index and 12 bits of generation in a `u32`, so
+a world holds 1048574 entities at once. The generation tells a stale handle
+from the entity that reuses its slot: `world.isAlive(e)` is false for the
+stale one.
+
+## Systems and queries
+
+A system is a function whose parameters say what it reads and writes:
+
+- `ecs.Query(.{ *Position, Velocity })` matches the entities that have both.
+  A pointer term is written and a value term is read. `ecs.With(T)` and
+  `ecs.Without(T)` filter on a component without reading it.
+- `ecs.Res(T)` reads the resource `T`, and `ecs.ResMut(T)` writes it.
+  `world.insertResource(value)` adds one.
+- `ecs.Lookup(.{ *Health, Transform2D })` reads and writes those components
+  of any entity by handle.
+- A system that takes `*ecs.World` is exclusive and runs alone.
+
+`q.each(f)` calls `f` for every match on the calling thread. `q.eachCtx(ctx, f)`
+passes a value of the caller first. `q.parEach(f)` splits the rows across the
+workers in pieces of 16 KiB of rows, and a piece never spans two chunks.
+`q.chunks()` iterates the chunks, and `ch.slice(T)` is one column of a chunk.
+`world.query(terms)` makes the same queries outside a system.
+
+Systems that touch the same component or resource in conflicting ways run in
+the order they were added. The others run in parallel.
+
+## Commands
+
+A system and a `parEach` callback must not change the structure of the world
+directly. They record spawns, destroys, adds and removes through
+`*ecs.Commands`, as a parameter of the callback:
+
+```zig
+{{#include ../../snippets/ecs.zig:commands}}
+```
+
+The world applies the records after each phase, in system order and then in
+chunk order. A run does not depend on thread timing.
+
+## System sets
+
+A set is a named group of systems in one phase, one of `ecs.Set`:
+`.transform`, `.assets`, `.nav`, `.steering`, `.anim`, `.skeleton`, `.game`,
+`.physics`, `.react`, `.camera` and `.view`. Sets order whole groups of
+systems, so the order a game installs its modules in does not matter.
+`world.addSystem(phase, f)` puts a system in `.game`.
+`world.addSystemIn(phase, set, "name", f)` puts it in another set, and
+`world.configureSet` declares the order:
+
+```zig
+{{#include ../../snippets/ecs.zig:sets}}
+```
+
+The engine's modules declare their order in their `install`:
+
+- `physics2d` and `physics3d` run after `.transform` and `.assets`.
+- The cameras run after `.transform`, `.physics`, `.game` and `.react`, and
+  before `.view`.
+- `nav2d` and `nav3d` run before `.steering` and `.game`.
+
+A system that reads this tick's collision or animation events joins `.react`,
+which runs after `.physics`, `.anim` and `.skeleton`. A system that reads the
+view the cameras settled on joins `.view`. Systems of one set, and of sets with
+no declared order, keep the order they were added in. An order that
+contradicts itself panics at the call that closes the cycle and names both
+systems and their sets. Every `install` of the engine is idempotent: a second
+call on the same world does nothing.
+
+## Scripts
+
+A script is a component with `start`, `update` or `onDestroy` hooks. The hooks
+run on the calling thread after the `.update` systems.
+
+## Worker threads
+
+`World.init(.{ .gpa, .threads, .link })` takes the number of worker threads.
+With `.threads = null` the world uses `ecs.defaultWorkers()`. On a CPU with
+performance and efficiency cores that is the performance cores minus one, read
+from `hw.perflevel0` on macOS, `cpu_capacity` on Linux and `EfficiencyClass` on
+Windows, because a parallel job waits for its slowest piece. Elsewhere it is
+the logical CPUs minus one. Every game takes `--workers=N`, and the runner logs
+`ecs: N worker threads (reason)` at the `info` level.
+
+## Render hooks
+
+Render hooks draw a world. `world.addRenderHook(stage, f)` adds a
+`fn (w: *World, alpha: f32) void`. The app loop runs the hooks of every world
+the run draws once per rendered frame, after the ticks and before the game's
+`render`, with the interpolation alpha. Each hook has a stage: `.views`, where
+the cameras give the renderer their views, then `.gather` for the 2D lights,
+then `.draw`. Hooks of one stage run in the order they were added.
+
+A module registers its hook in its `install`, so a game that installs
+`camera2d`, `sprite2d`, `lights2d`, `skel2d`, `particles2d` or `render3d`
+needs no draw call of its own. A hook records what the world shows and writes
+nothing a tick reads, so a run with every frame drawn has the same state as a
+headless run.
+
+The run draws the worlds in its `ecs.RunLink`, `ctx.run.link`, in the order
+they got their first hook. The link also carries what the run owns that a
+world's code reaches through it: the renderer, through `gfx.Gfx.of(world)`,
+and the debug shapes. `World.init` takes the link with no default. A game that
+makes its own world passes `&ctx.run.link`. A test, a headless tool or a
+scratch world passes `null` and is not drawn. The world leaves the link in
+`deinit`. A test draws a world with `world.runRenderHooks(alpha)`.
+
+The ECS zones, named `ecs.*`, appear in profiler reports.

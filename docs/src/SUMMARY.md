@@ -1,15 +1,15 @@
 # Summary
 
-- [engineX]()
+- [engineX](index.md)
 
 # Getting started
 
 - [Install](start/install.md)
-- [Your first 2D game]()
-- [Your first 3D game]()
-- [Project layout]()
-- [Add engineX to an existing project]()
-- [Examples]()
+- [Your first 2D game](start/first-2d-game.md)
+- [Your first 3D game](start/first-3d-game.md)
+- [Project layout](start/project-layout.md)
+- [Add engineX to an existing project](start/existing-project.md)
+- [Examples](start/examples.md)
 
 # Tutorials
 
@@ -20,14 +20,14 @@
 
 # Manual: core
 
-- [The app loop]()
-- [ECS]()
-- [Transforms]()
+- [The app loop](manual/app-loop.md)
+- [ECS](manual/ecs.md)
+- [Transforms](manual/transforms.md)
 - [Input and gamepads](manual/input.md)
 - [Assets and files]()
-- [Determinism]()
-- [Debug drawing]()
-- [Profiling]()
+- [Determinism](manual/determinism.md)
+- [Debug drawing](manual/debug-drawing.md)
+- [Profiling](manual/profiling.md)
 - [Math]()
 
 # Manual: scenes and editor
@@ -93,19 +93,19 @@
 
 # Platforms
 
-- [Platform matrix]()
+- [Platform matrix](platforms/index.md)
   - [macOS]()
   - [Windows]()
   - [Linux]()
 - [Cross-compiling]()
-- [Headless runs and CI]()
+- [Headless runs and CI](platforms/headless-and-ci.md)
 
 # Build and ship
 
-- [Add a game to a build]()
+- [Add a game to a build](build/add-game.md)
 - [Build options]()
 - [Shipping builds]()
-- [Testing your game]()
+- [Testing your game](build/testing-your-game.md)
 
 # Reference
 
@@ -122,6 +122,6 @@
 
 - [Changelog]()
 - [Engine tests]()
-- [Contributing]()
+- [Contributing](project/contributing.md)
 - [Licenses]()
 - [Roadmap]()
