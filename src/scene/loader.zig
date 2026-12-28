@@ -554,6 +554,8 @@ pub const InstanceOptions = struct {
     /// For a prefab with children and an `.id`: where the children's scene ids come from. Each child
     /// takes `next_id.*` and advances it.
     next_id: ?*u32 = null,
+    /// The `SceneId.scope` of the entities that get an id: that of the scene they join (`LoadResult.scope`).
+    scope: u32 = 0,
     diag: ?*Diag = null,
 };
 
@@ -596,11 +598,11 @@ pub fn instantiate(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts:
         const e = ents[j];
         if (opts.id != null) {
             if (j == 0) {
-                world.get(SceneId, e).?.* = .{ .id = opts.id.? };
+                world.get(SceneId, e).?.* = .{ .id = opts.id.?, .scope = opts.scope };
                 world.get(PrefabLink, e).?.* = .{ .path = t.path };
             } else {
                 const nid = opts.next_id.?;
-                world.get(SceneId, e).?.* = .{ .id = nid.* };
+                world.get(SceneId, e).?.* = .{ .id = nid.*, .scope = opts.scope };
                 nid.* += 1;
                 world.get(PrefabChild, e).?.* = .{ .root = ents[0], .node = @intCast(j) };
             }

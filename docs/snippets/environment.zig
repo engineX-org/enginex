@@ -45,7 +45,7 @@ fn showOcclusion(ctx: *e.app.Ctx, on: bool) void {
 // ANCHOR_END: ao_view
 
 fn environment(h: *e.app.Harness(Game), id: u32) *e.render3d.Environment {
-    return h.ctx.world.get(e.render3d.Environment, h.ctx.loaded.find(id).?).?;
+    return h.ctx.world.get(e.render3d.Environment, h.ctx.scenes.first().?.find(id).?).?;
 }
 
 test "environment: a colour is stored as written and lights with its linear value" {

@@ -19,7 +19,7 @@ Every callback is optional.
 | `install(ctx[, flags])` | The world exists and the scene is not loaded yet. Add systems and install modules here. |
 | `create(.{ .gpa, .ctx[, .flags] })` | The scene is loaded. Allocate the game with `o.gpa` and return it. |
 | `destroy(g)` | The run ends. Free what `create` made, the game too. A game with `create` must have `destroy`. |
-| `sceneLoaded(g, ctx)` | After the first load and after each reload of the scene. Entity handles do not survive a reload, so refresh them here. |
+| `sceneLoaded(g, ctx)` | After the first load and after each reload of the scenes. Entity handles do not survive a reload, so refresh them here. |
 | `tick(g, ctx, dt)` | Once per fixed tick. The world updates after it. |
 | `render(g, ctx, alpha)` | Once per rendered frame, after the render hooks of the world ran. Draw the HUD and overlays here. |
 
@@ -77,9 +77,10 @@ components already do this through `PrevTransform2D`, which
 | `effects` | none | The game's own shader effects, which the render graph can name. |
 | `editor` | | What a new entity in the editor starts with, the grid size and the world layer. |
 
-A game that sets `scene` lets the runner own the world. `ctx.world` keeps its
-address when the scene reloads. A game that sets `scene = null` makes and owns
-its own world and does its own loading.
+A game that sets `scene` lets the runner own the world and its scenes.
+`ctx.world` keeps its address when the scenes reload. A game that sets
+`scene = null` makes and owns its own world and does its own loading, with its
+own `scene.Scenes` when it changes scenes.
 
 ## The context
 
@@ -96,8 +97,13 @@ its own world and does its own loading.
   on a backend that needs a window gives `.play`.
 - `ctx.flags` holds the parsed standard flags.
 - `ctx.quit(code)` ends the run after this tick with an exit code.
-- `ctx.reloadScene()` makes the world again and loads the scene again after
-  the current tick, as the editor's reload does. Use it to restart a level.
+- `ctx.scenes` is the `scene.Scenes` of the world: the scene files loaded
+  into it. `ctx.scenes.change(path, .{})` changes to another scene file, and
+  `load` and `unload` add and remove files beside it. See
+  [Changing scenes while the game runs](scenes.md#changing-scenes-while-the-game-runs).
+- `ctx.reloadScene()` makes the world again after the current tick and loads
+  again every file `ctx.scenes` holds, as the editor's rebuild does. Use it to
+  restart a level.
 - `ctx.report(fmt, args)` records an error line, as [reports](#reports)
   describes.
 - `ctx.run` is the `app.Run` of this run: `time_scale`, the profiler's

@@ -141,7 +141,7 @@ test "3d character, step 1: the hero lands on the ground, runs up onto the step 
     var h = try e.app.Harness(Game).init(gpa, optionsWith(&files));
     defer h.deinit();
     const w = h.ctx.world;
-    const hero = h.ctx.loaded.find(2).?;
+    const hero = h.ctx.scenes.first().?.find(2).?;
     play(w, 30, .{});
     try std.testing.expect(w.get(CharacterState3D, hero).?.on_floor);
     play(w, 60, .{ .x = 1 });

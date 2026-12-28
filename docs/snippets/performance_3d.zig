@@ -56,7 +56,7 @@ test "3D performance: level of detail is off until a game turns it on" {
     levelsOfDetail(h.ctx);
     h.ctx.world.runRenderHooks(1);
     try std.testing.expect(h.ctx.assets.models.lod.enabled);
-    try std.testing.expectEqual(@as(f32, 0.5), h.ctx.world.get(e.render3d.Mesh3D, h.ctx.loaded.find(5).?).?.lod_bias);
+    try std.testing.expectEqual(@as(f32, 0.5), h.ctx.world.get(e.render3d.Mesh3D, h.ctx.scenes.first().?.find(5).?).?.lod_bias);
 }
 
 test "3D performance: occlusion culling leaves out what a wall hides, and only once it is on" {

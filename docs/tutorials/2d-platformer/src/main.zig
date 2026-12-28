@@ -155,7 +155,7 @@ test "the player lands on the floor, jumps and lands again" {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const player = h.ctx.loaded.find(2).?;
+    const player = h.ctx.scenes.first().?.find(2).?;
     play(w, 60, .{});
     try std.testing.expect(w.get(CharacterState2D, player).?.on_floor);
     const ground = w.get(Transform2D, player).?.pos.y;
@@ -173,8 +173,8 @@ test "the camera follows the player to the right and stops within its dead zone"
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const camera = h.ctx.loaded.find(1).?;
-    const player = h.ctx.loaded.find(2).?;
+    const camera = h.ctx.scenes.first().?.find(1).?;
+    const player = h.ctx.scenes.first().?.find(2).?;
     play(w, 30, .{});
     const start = w.get(Transform2D, camera).?.pos.x;
     play(w, 120, .{ .x = 1 });
@@ -189,8 +189,8 @@ test "touching the crystal takes it, and the tweens lift it, shrink it and put o
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const crystal = h.ctx.loaded.find(40).?;
-    physics2d.teleport(w, h.ctx.loaded.find(2).?, m.v2(1560, 228));
+    const crystal = h.ctx.scenes.first().?.find(40).?;
+    physics2d.teleport(w, h.ctx.scenes.first().?.find(2).?, m.v2(1560, 228));
     play(w, 30, .{ .x = 1 });
     try std.testing.expect(w.get(Crystal, crystal).?.taken);
     play(w, 72, .{});

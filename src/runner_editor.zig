@@ -45,10 +45,10 @@ fn host(R: type, G: type, r: *R) host_mod.Host {
         }
         fn sceneRefs(ctx: *anyopaque) host_mod.SceneRefs {
             const s = cast(ctx);
-            return .{ .prefabs = &s.prefabs, .loaded = &s.loaded };
+            return .{ .prefabs = &s.prefabs, .loaded = s.tabSceneOrFirst() };
         }
-        fn reload(ctx: *anyopaque, bytes: []const u8) void {
-            cast(ctx).reload(bytes);
+        fn reload(ctx: *anyopaque, o: host_mod.Reload) void {
+            cast(ctx).reload(.{ .bytes = o.bytes, .path = o.path, .prefab = o.prefab, .restore = o.restore, .starts_play = o.starts_play });
         }
         fn files(ctx: *anyopaque) *scene.Source {
             return &cast(ctx).edited.first;

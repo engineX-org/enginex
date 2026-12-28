@@ -255,7 +255,7 @@ test "the hero stands on the ground, runs, faces the way it runs and jumps" {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const hero = h.ctx.loaded.find(2).?;
+    const hero = h.ctx.scenes.first().?.find(2).?;
     play(w, 30, .{});
     try std.testing.expect(w.get(CharacterState3D, hero).?.on_floor);
     try std.testing.expectApproxEqAbs(@as(f32, 0), w.get(Transform3D, hero).?.pos.y, 0.05);
@@ -291,8 +291,8 @@ test "the wolves go round the wall to the hero and keep apart from each other" {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const hero = h.ctx.loaded.find(2).?;
-    const wolves = [_]e.ecs.Entity{ h.ctx.loaded.find(21).?, h.ctx.loaded.find(22).? };
+    const hero = h.ctx.scenes.first().?.find(2).?;
+    const wolves = [_]e.ecs.Entity{ h.ctx.scenes.first().?.find(21).?, h.ctx.scenes.first().?.find(22).? };
     var closest: f32 = std.math.inf(f32);
     for (0..600) |_| {
         play(w, 1, .{});

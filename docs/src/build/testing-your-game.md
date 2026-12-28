@@ -41,8 +41,9 @@ to find the first tick where two runs differ.
 
 ## Scenes
 
-`h.reload(bytes)` loads a scene from text, as an edit in the editor does. A
-scene that does not load is reported, and the open scene stays:
+`h.reload(bytes)` loads the scene the run started on from text, as an edit in
+the editor does. The other files `h.ctx.scenes` holds load again from their
+files. A scene that does not load is reported, and the open scene stays:
 
 ```zig
 {{#include ../../snippets/testing-your-game.zig:reload}}

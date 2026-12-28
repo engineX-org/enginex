@@ -54,9 +54,9 @@ test "volumetric fog: the stage added to a graph is off until it is switched on"
 test "volumetric fog: the scene's fog and volume load, and the grid is 160 x 90 x 64 cells" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
-    const env = h.ctx.world.get(e.render3d.Environment, h.ctx.loaded.find(3).?).?;
+    const env = h.ctx.world.get(e.render3d.Environment, h.ctx.scenes.first().?.find(3).?).?;
     try std.testing.expectEqual(@as(f32, 0.03), env.volumetric_fog_density);
-    const vol = h.ctx.world.get(e.render3d.FogVolume, h.ctx.loaded.find(4).?).?;
+    const vol = h.ctx.world.get(e.render3d.FogVolume, h.ctx.scenes.first().?.find(4).?).?;
     try std.testing.expectEqual(e.render3d.FogVolume.Shape.ellipsoid, vol.shape);
     try std.testing.expectEqual(@as(f32, 0.2), vol.edge_fade);
     const grid = h.ctx.gfx.r3d.settings.volfog_grid;

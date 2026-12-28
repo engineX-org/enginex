@@ -97,7 +97,15 @@ without a rebuild.
 
 ## Changing scenes while the game runs
 
-`scene.Scenes` loads and unloads whole scene files:
+`scene.Scenes` loads and unloads whole scene files. A game whose scene the
+runner owns gets one as `ctx.scenes`: its first `change` is `Options.scene`.
+The game changes, loads and unloads files with it:
+
+```zig
+{{#include ../../snippets/scenes.zig:runner}}
+```
+
+A game that owns its world makes its own `Scenes` over that world:
 
 ```zig
 {{#include ../../snippets/scenes.zig:scenes}}
@@ -108,17 +116,34 @@ without a rebuild.
 ```
 
 - `load` adds the entities of a file beside the scenes already loaded. A file
-  that is loaded already is `error.AlreadyLoaded`.
+  that is loaded already is not loaded again: `load` returns its `LoadResult`.
 - `unload` destroys what that load made, prefab trees and nested scenes
   included.
 - `change` loads the new scene first and unloads every other one only when
   the load worked. A file that does not load leaves the running scenes alone.
   Changing to a scene that is loaded reloads it.
+- `find(path)` returns the `LoadResult` of a loaded file, `first()` that of the
+  file loaded first, and `pathAt(i)` the path of each file in load order.
 
 Each load has its own `SceneId.scope`, so two loaded scenes may use the same
 ids and names. A `#Name` in a tween or a timeline finds the entity of its own
 load.
 
 Call these between ticks, not from a system, since they spawn and destroy
-entities at once. Entity handles of an unloaded scene are dead. Find entities
-again with `find` on the `LoadResult` the call returned.
+entities at once. A game's `tick`, `create` and `sceneLoaded` run between
+ticks. Entity handles of an unloaded scene are dead. Find entities again with
+`find` on the `LoadResult` the call returned.
+
+`ctx.reloadScene()` and the editor's rebuild make the world again and load
+again every file `ctx.scenes` holds, in order. The `LoadResult` pointers do not
+survive, so find entities again in `sceneLoaded`. A `sceneLoaded` that calls
+`ctx.scenes.load` for a file beside the scene gets the file the rebuild loaded.
+
+In the editor, the active tab edits one file: at the start the file of
+`Options.scene`. The Hierarchy lists the entities of that file, and Save
+writes only that file. Files loaded beside it stay in the world. Opening a
+tab for another scene file puts that file in place of the edited one and
+keeps the others. A prefab tab shows its instance alone. Stop brings back the
+files that were loaded when Play was pressed, so a scene change made during
+Play is undone. While the game plays after it changed away from the edited
+file, the Hierarchy shows the first file `ctx.scenes` holds.

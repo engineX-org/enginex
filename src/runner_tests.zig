@@ -64,3 +64,113 @@ test "runner: ctx.reloadScene after a tick builds the world again from the scene
     try std.testing.expectEqual(@as(f32, 12), startX(&h));
     try std.testing.expectEqual(@as(u32, 2), h.game.loads);
 }
+
+const one_text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"one\", .components = .{ .Transform2D = .{ .pos = .{ 1, 0 } } } } } }";
+const two_text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"two\", .components = .{ .Transform2D = .{ .pos = .{ 2, 0 } } } } } }";
+const hud_text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"hud\", .components = .{ .Transform2D = .{ .pos = .{ 3, 0 } } } } } }";
+
+const ChangeGame = struct {
+    loads: u32 = 0,
+    change_to: ?[]const u8 = null,
+    load_beside: ?[]const u8 = null,
+    hud_on_load: bool = false,
+
+    pub fn sceneLoaded(g: *ChangeGame, ctx: *app.Ctx) void {
+        g.loads += 1;
+        if (g.hud_on_load) _ = ctx.scenes.load("scenes/hud.scene", .{}) catch |err| std.debug.panic("load hud: {s}", .{@errorName(err)});
+    }
+
+    pub fn tick(g: *ChangeGame, ctx: *app.Ctx, _: f32) void {
+        if (g.change_to) |p| _ = ctx.scenes.change(p, .{}) catch |err| std.debug.panic("change {s}: {s}", .{ p, @errorName(err) });
+        if (g.load_beside) |p| _ = ctx.scenes.load(p, .{}) catch |err| std.debug.panic("load {s}: {s}", .{ p, @errorName(err) });
+        g.change_to = null;
+        g.load_beside = null;
+    }
+};
+
+const change_options: app.Options = .{
+    .name = "change-test",
+    .scene = "scenes/one.scene",
+    .files = &.{
+        .{ .path = "scenes/one.scene", .bytes = one_text },
+        .{ .path = "scenes/two.scene", .bytes = two_text },
+        .{ .path = "scenes/hud.scene", .bytes = hud_text },
+    },
+    .assets = false,
+    .audio = false,
+};
+
+fn xs(h: *app.Harness(ChangeGame), out: []f32) []f32 {
+    var n: usize = 0;
+    var it = h.ctx.world.query(.{transform.Transform2D}).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(transform.Transform2D)) |t| {
+            out[n] = t.pos.x;
+            n += 1;
+        }
+    }
+    std.mem.sort(f32, out[0..n], {}, std.sort.asc(f32));
+    return out[0..n];
+}
+
+fn expectPaths(h: *app.Harness(ChangeGame), want: []const []const u8) !void {
+    try std.testing.expectEqual(want.len, h.ctx.scenes.count());
+    for (want, 0..) |p, i| try std.testing.expectEqualStrings(p, h.ctx.scenes.pathAt(i));
+}
+
+test "scene: a runner game changes to a second scene file through ctx.scenes; the world holds only its entities, and ctx.reloadScene keeps it" {
+    var h = try app.Harness(ChangeGame).init(std.testing.allocator, change_options);
+    defer h.deinit();
+    var buf: [8]f32 = undefined;
+    try expectPaths(&h, &.{"scenes/one.scene"});
+    try std.testing.expectEqualSlices(f32, &.{1}, xs(&h, &buf));
+
+    h.game.change_to = "scenes/two.scene";
+    h.tick(1);
+    try std.testing.expectEqualSlices(f32, &.{2}, xs(&h, &buf));
+    try expectPaths(&h, &.{"scenes/two.scene"});
+    try std.testing.expectEqual(@as(u32, 1), h.game.loads);
+    const saved = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, "\"two\"") != null);
+
+    h.ctx.reloadScene();
+    h.tick(1);
+    try std.testing.expectEqualSlices(f32, &.{2}, xs(&h, &buf));
+    try expectPaths(&h, &.{"scenes/two.scene"});
+    try std.testing.expectEqual(@as(u32, 2), h.game.loads);
+    try std.testing.expectEqual(@as(u32, 1), h.ctx.world.alive);
+}
+
+test "scene: a file loaded beside the runner's scene through ctx.scenes survives ctx.reloadScene, in order" {
+    var h = try app.Harness(ChangeGame).init(std.testing.allocator, change_options);
+    defer h.deinit();
+    var buf: [8]f32 = undefined;
+    h.game.load_beside = "scenes/hud.scene";
+    h.tick(1);
+    try expectPaths(&h, &.{ "scenes/one.scene", "scenes/hud.scene" });
+
+    h.ctx.reloadScene();
+    h.tick(1);
+    try std.testing.expectEqualSlices(f32, &.{ 1, 3 }, xs(&h, &buf));
+    try expectPaths(&h, &.{ "scenes/one.scene", "scenes/hud.scene" });
+    try std.testing.expect(h.ctx.scenes.find("scenes/hud.scene").?.find(1) != null);
+
+    try std.testing.expect(h.ctx.scenes.unload("scenes/hud.scene"));
+    try std.testing.expectEqualSlices(f32, &.{1}, xs(&h, &buf));
+}
+
+test "scene: a sceneLoaded that loads a file beside the scene gets the one ctx.reloadScene loaded again, once" {
+    var h = try app.Harness(ChangeGame).init(std.testing.allocator, change_options);
+    defer h.deinit();
+    var buf: [8]f32 = undefined;
+    h.game.hud_on_load = true;
+    h.ctx.reloadScene();
+    h.tick(1);
+    try expectPaths(&h, &.{ "scenes/one.scene", "scenes/hud.scene" });
+    h.ctx.reloadScene();
+    h.tick(1);
+    try expectPaths(&h, &.{ "scenes/one.scene", "scenes/hud.scene" });
+    try std.testing.expectEqualSlices(f32, &.{ 1, 3 }, xs(&h, &buf));
+    try std.testing.expectEqual(@as(u32, 3), h.game.loads);
+}

@@ -105,7 +105,7 @@ test "tweens: a tween of 0.5 s ends on tick 30 exactly on its value and raises t
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const door = h.ctx.loaded.find(1).?;
+    const door = h.ctx.scenes.first().?.find(1).?;
     try raise(w, door);
     var seen: Seen = .{};
     for (0..29) |_| {
@@ -124,7 +124,7 @@ test "tweens: a sequence ends with one group_done after the sum of its steps" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const door = h.ctx.loaded.find(1).?;
+    const door = h.ctx.scenes.first().?.find(1).?;
     _ = try raiseAndTurn(w, door, e.math3d.Quat.axisAngle(.{ .x = 0, .y = 1, .z = 0 }, 1));
     var seen: Seen = .{};
     for (0..59) |_| {
@@ -141,7 +141,7 @@ test "tweens: a named entity's field is reached from any entity, and a delayed c
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const door = h.ctx.loaded.find(1).?;
+    const door = h.ctx.scenes.first().?.find(1).?;
     try fadeOut(w, door);
     const first = respawnLater(w);
     const second = respawnLater(w);
@@ -152,7 +152,7 @@ test "tweens: a named entity's field is reached from any entity, and a delayed c
         h.tick(1);
         react(w, &seen);
     }
-    try std.testing.expectEqual(@as(f32, 1), w.get(Fade, h.ctx.loaded.find(2).?).?.alpha);
+    try std.testing.expectEqual(@as(f32, 1), w.get(Fade, h.ctx.scenes.first().?.find(2).?).?.alpha);
     try std.testing.expectEqual(@as(u32, 1), seen.respawns);
 }
 
@@ -173,7 +173,7 @@ test "tweens: a path that names nothing, or a value of the wrong kind, is an err
     const w = h.ctx.world;
     const an = w.resource(anim.Anim).?;
     var cmd = w.commands();
-    const door = h.ctx.loaded.find(1).?;
+    const door = h.ctx.scenes.first().?.find(1).?;
     try std.testing.expectError(error.UnknownField, an.tween(.{ .cmd = &cmd, .target = door, .path = "Door.speed", .to = .of(1.0), .seconds = 1 }));
     try std.testing.expectEqualStrings("anim: 'Door.speed': Door has no field 'speed' (fields: open, height)", an.message());
     try std.testing.expectError(error.KindMismatch, an.tween(.{ .cmd = &cmd, .target = door, .path = "Door.open", .to = .of(1.0), .seconds = 1 }));

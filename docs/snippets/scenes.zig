@@ -89,7 +89,8 @@ test "scenes: change, load beside and unload" {
     try std.testing.expectEqual(@as(usize, 2), scenes.count());
     try std.testing.expect(scenes.find("scenes/title.scene") == null);
     try std.testing.expectEqual(@as(f32, 20), world.get(Transform2D, bar).?.pos.x);
-    try std.testing.expectError(error.AlreadyLoaded, scenes.load("scenes/hud.scene", .{}));
+    try std.testing.expectEqual(hud, try scenes.load("scenes/hud.scene", .{}));
+    try std.testing.expectEqual(@as(usize, 2), scenes.count());
 
     // ANCHOR: unload
     _ = scenes.unload("scenes/hud.scene");
@@ -99,4 +100,33 @@ test "scenes: change, load beside and unload" {
     try std.testing.expectEqual(@as(usize, 1), scenes.count());
     try std.testing.expectError(error.FileNotFound, scenes.change("scenes/missing.scene", .{ .quiet = true }));
     try std.testing.expect(scenes.find("scenes/level.scene") != null);
+}
+
+// ANCHOR: runner
+const Levels = struct {
+    pub const components = .{Enemy};
+    door_reached: bool = false,
+
+    pub fn tick(g: *Levels, ctx: *e.app.Ctx, _: f32) void {
+        if (!g.door_reached) return;
+        g.door_reached = false;
+        _ = ctx.scenes.change("scenes/level.scene", .{}) catch |err| ctx.report("cannot change the scene: {s}", .{@errorName(err)});
+    }
+};
+
+const options: e.app.Options = .{ .name = "levels", .scene = "scenes/title.scene", .files = &files, .assets = false, .audio = false };
+// ANCHOR_END: runner
+
+test "scenes: a runner game changes its scene through ctx.scenes, and a reload keeps it" {
+    var h = try e.app.Harness(Levels).init(gpa, options);
+    defer h.deinit();
+    try std.testing.expect(h.ctx.scenes.find("scenes/title.scene") != null);
+    h.game.door_reached = true;
+    h.tick(1);
+    try std.testing.expect(h.ctx.scenes.find("scenes/title.scene") == null);
+    try std.testing.expect(h.ctx.scenes.find("scenes/level.scene").?.find(12) != null);
+    h.ctx.reloadScene();
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 1), h.ctx.scenes.count());
+    try std.testing.expectEqualStrings("scenes/level.scene", h.ctx.scenes.pathAt(0));
 }

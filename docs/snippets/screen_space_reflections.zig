@@ -36,7 +36,7 @@ test "screen-space reflections: the graph with the stage checks clean and the sc
     try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = graph, .materials = &materials }));
     try std.testing.expectEqual(@as(usize, 0), warnings(&h).len);
     try std.testing.expect(h.ctx.gfx.stageEnabled(.ssr));
-    const env = h.ctx.world.get(e.render3d.Environment, h.ctx.loaded.find(2).?).?;
+    const env = h.ctx.world.get(e.render3d.Environment, h.ctx.scenes.first().?.find(2).?).?;
     try std.testing.expectEqual(@as(u32, 64), env.ssr_max_steps);
     try std.testing.expectEqual(@as(f32, 0.5), env.ssr_roughness_cutoff);
 }

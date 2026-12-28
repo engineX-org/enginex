@@ -1989,7 +1989,8 @@ test "scene: Scenes loads scenes beside each other, unloads one, and changes to 
     const b = try scenes.load("scenes/b.scene", .{});
     try std.testing.expectEqual(@as(usize, 5), w.entityCount());
     try std.testing.expectEqual(@as(usize, 2), scenes.count());
-    try std.testing.expectError(error.AlreadyLoaded, scenes.load("scenes/b.scene", .{}));
+    try std.testing.expectEqual(b, try scenes.load("scenes/b.scene", .{}));
+    try std.testing.expectEqual(@as(usize, 5), w.entityCount());
 
     // Unloading one scene takes exactly its entities, trees included.
     try std.testing.expect(scenes.unload("scenes/a.scene"));
@@ -2020,4 +2021,43 @@ test "scene: Scenes loads scenes beside each other, unloads one, and changes to 
     try std.testing.expect(scenes.find("scenes/a.scene") == null);
     scenes.unloadAll();
     try std.testing.expectEqual(@as(usize, 0), w.entityCount());
+}
+
+test "scene: Scenes.replaceFirst loads a file in the place of the first scene and keeps the others; a file that does not load changes nothing" {
+    const reg = registry();
+    const files = embedded(&.{
+        .{ .path = "scenes/a.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"a1\", .components = .{ .Transform2D = .{} } } } }" },
+        .{ .path = "scenes/b.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"b1\", .components = .{ .Transform2D = .{} } } } }" },
+        .{ .path = "scenes/c.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"c1\", .components = .{ .Transform2D = .{} } } } }" },
+        .{ .path = "scenes/broken.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Nope = .{} } } } }" },
+    });
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, &reg, files.source());
+    defer prefabs.deinit();
+    var scenes = scene.Scenes.init(alloc, &w, &prefabs);
+    defer scenes.deinit();
+
+    const c_text = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"c from text\", .components = .{ .Transform2D = .{} } } } }";
+    try std.testing.expectEqualStrings("c from text", w.get(scene.Name, (try scenes.replaceFirst("scenes/c.scene", c_text, .{})).find(1).?).?.str);
+    try std.testing.expectEqual(@as(usize, 1), scenes.count());
+    try std.testing.expect(scenes.unload("scenes/c.scene"));
+
+    const a = try scenes.load("scenes/a.scene", .{});
+    const a1 = a.find(1).?;
+    const b = try scenes.load("scenes/b.scene", .{});
+    const c = try scenes.replaceFirst("scenes/c.scene", null, .{});
+    try std.testing.expectEqual(@as(usize, 2), scenes.count());
+    try std.testing.expectEqualStrings("scenes/c.scene", scenes.pathAt(0));
+    try std.testing.expectEqualStrings("scenes/b.scene", scenes.pathAt(1));
+    try std.testing.expect(!w.isAlive(a1));
+    try std.testing.expect(w.isAlive(b.find(1).?));
+    try std.testing.expectEqual(@as(usize, 2), w.entityCount());
+
+    try std.testing.expectEqual(c, try scenes.replaceFirst("scenes/c.scene", null, .{}));
+    try std.testing.expectEqual(@as(usize, 2), scenes.count());
+
+    try std.testing.expectError(error.InvalidScene, scenes.replaceFirst("scenes/broken.scene", null, .{ .quiet = true }));
+    try std.testing.expectEqualStrings("scenes/c.scene", scenes.pathAt(0));
+    try std.testing.expectEqual(@as(usize, 2), w.entityCount());
 }
