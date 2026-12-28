@@ -1,0 +1,11 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, 8 } }, .Camera3D = .{} } },
+        .{ .id = 2, .name = "environment", .components = .{
+            // ANCHOR: fog
+            .Environment = .{ .fog = true, .fog_follow_sky = true, .fog_density = 0.012, .fog_start = 8, .fog_height_falloff = 0.08, .fog_sun_scatter = 0.5, .fog_sky_affect = 0.7 },
+            // ANCHOR_END: fog
+        } },
+    },
+}

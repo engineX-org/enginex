@@ -1,0 +1,32 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform3D = .{}, .Camera3D = .{ .far = 200 } } },
+        // ANCHOR: range
+        .{ .id = 2, .name = "near tree", .components = .{
+            .Transform3D = .{ .pos = .{ 0, 0, -50 } },
+            .Mesh3D = .{
+                .mesh = "builtin:cube",
+                .visibility_range_end = 80,
+                .visibility_range_end_margin = 10,
+                .visibility_range_fade_mode = .self,
+                .shadow_distance = 30,
+            },
+        } },
+        // ANCHOR_END: range
+        .{ .id = 3, .name = "fading tree", .components = .{
+            .Transform3D = .{ .pos = .{ 2, 0, -75 } },
+            .Mesh3D = .{ .mesh = "builtin:cube", .visibility_range_end = 80, .visibility_range_end_margin = 10, .visibility_range_fade_mode = .self, .shadow_distance = 30 },
+        } },
+        .{ .id = 4, .name = "far tree", .components = .{
+            .Transform3D = .{ .pos = .{ -2, 0, -120 } },
+            .Mesh3D = .{ .mesh = "builtin:cube", .visibility_range_end = 80, .visibility_range_end_margin = 10, .visibility_range_fade_mode = .self, .shadow_distance = 30 },
+        } },
+        // ANCHOR: lod_bias
+        .{ .id = 5, .name = "rock", .components = .{
+            .Transform3D = .{ .pos = .{ 3, 0, -10 } },
+            .Mesh3D = .{ .mesh = "builtin:cube", .lod_bias = 0.5 },
+        } },
+        // ANCHOR_END: lod_bias
+    },
+}

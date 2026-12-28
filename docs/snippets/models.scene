@@ -1,0 +1,18 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, 8 } }, .Camera3D = .{} } },
+        // ANCHOR: entities
+        .{ .id = 2, .name = "floor", .components = .{
+            .Transform3D = .{ .scale = .{ 10, 1, 10 } },
+            .Mesh3D = .{ .mesh = "builtin:ground" },
+            .ModelCollider = .{ .mode = .box, .layer = .world },
+        } },
+        .{ .id = 3, .name = "crate", .components = .{
+            .Transform3D = .{ .pos = .{ 1, 0, -2 }, .scale = .{ 2, 1, 2 } },
+            .Mesh3D = .{ .mesh = "builtin:cube" },
+            .ModelCollider = .{ .mode = .hull, .layer = .world },
+        } },
+        // ANCHOR_END: entities
+    },
+}

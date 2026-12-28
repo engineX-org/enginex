@@ -1,0 +1,11 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, 8 } }, .Camera3D = .{} } },
+        .{ .id = 2, .name = "environment", .components = .{
+            // ANCHOR: fields
+            .Environment = .{ .ssr_max_steps = 64, .ssr_fade_in = 0.15, .ssr_fade_out = 2.0, .ssr_depth_tolerance = 0.2 },
+            // ANCHOR_END: fields
+        } },
+    },
+}

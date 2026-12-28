@@ -1,0 +1,20 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, 8 } }, .Camera3D = .{} } },
+        // ANCHOR: lights
+        .{ .id = 2, .name = "sun", .components = .{
+            .Transform3D = .{ .rot_deg = .{ -55, 40, 0 } },
+            .DirectionalLight3D = .{ .color = "fff2e0", .intensity = 3, .cascades = 4, .shadow_distance = 60, .angular_size_deg = 0.5 },
+        } },
+        .{ .id = 3, .name = "lantern", .components = .{
+            .Transform3D = .{ .pos = .{ -2, 3, 0 }, .rot_deg = .{ -90, 0, 0 } },
+            .SpotLight3D = .{ .intensity = 40, .range = 14, .inner_deg = 20, .outer_deg = 32, .radius = 0.05 },
+        } },
+        .{ .id = 4, .name = "candle", .components = .{
+            .Transform3D = .{ .pos = .{ 2, 1, 0 } },
+            .PointLight3D = .{ .color = "ffb070", .intensity = 4, .range = 5, .cast_shadows = false },
+        } },
+        // ANCHOR_END: lights
+    },
+}
