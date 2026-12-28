@@ -45,7 +45,7 @@ const marker_at = [2]f32{ 0.8, 0.7 };
 const marker_half: f32 = 4;
 const marker_tolerance: f32 = 1.5;
 
-const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture, done };
+const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, ik_undone, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture, done };
 
 const IkMark = struct { name: []const u8, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } };
 
@@ -237,6 +237,7 @@ pub fn step(ck: *Check, e: *Editor) void {
         .ik_off_picture => ck.ikOffPicture(e),
         .ik_on => ck.ikOn(e),
         .ik_on_picture => ck.ikOnPicture(e),
+        .ik_undone => ck.ikUndone(e),
         .bone_open => ck.boneOpen(e),
         .bone_off => ck.boneOff(e),
         .bone_off_picture => ck.boneOffPicture(e),
@@ -473,7 +474,7 @@ fn reloaded(ck: *Check, e: *Editor) void {
 }
 
 fn finish(ck: *Check) void {
-    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ ck.app_name, ck.file_entities, ck.changed_percent, min_changed_percent, if (ck.graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ck.node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ck.ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (ck.bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (ck.skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
+    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ ck.app_name, ck.file_entities, ck.changed_percent, min_changed_percent, if (ck.graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ck.node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ck.ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only, the scene unchanged a frame after its undo" else "", if (ck.bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (ck.skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
     ck.phase = .done;
 }
 
@@ -965,6 +966,11 @@ fn ikOnPicture(ck: *Check, e: *Editor) void {
     while (e.doc.undo_stack.items.len > ck.iundo_base) e.doc.undo() catch return ck.fail("cannot undo the IkRig", .{});
     e.doc.list(&e.items) catch |err| @panic(@errorName(err));
     ck.sameAsFile(e, "the scene after undoing the IkRig") orelse return;
+    ck.phase = .ik_undone;
+}
+
+fn ikUndone(ck: *Check, e: *Editor) void {
+    ck.sameAsFile(e, "the scene a rendered frame after undoing the IkRig") orelse return;
     ck.ik_checked = true;
     ck.afterModels(afterIk);
 }

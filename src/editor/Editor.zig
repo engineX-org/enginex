@@ -369,9 +369,6 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.frame_no += 1;
     e.viewport.cam.step(&e.viewport.cam_move, @floatCast(dt));
     e.view3d.cam_move.step(&e.view3d.cam, @floatCast(dt));
-    if (e.doc.mode == .edit) {
-        transform.propagateAll(e.doc.world());
-    }
     e.tabs.applyRequests(e);
     e.navigation.applyRequests(e);
     if (e.check) |ck| ck.step(e);
@@ -401,6 +398,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.skel2d_editor.draw(e);
     if (comptime profile.has3d) e.bonemap_editor.draw(e);
     e.doc.previewAnimators(if (e.freeze_preview) 0 else dt);
+    if (e.doc.mode == .edit) transform.propagateAll(e.doc.world());
 }
 
 const script_start: u32 = 130;

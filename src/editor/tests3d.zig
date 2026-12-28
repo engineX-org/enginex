@@ -349,11 +349,6 @@ const Harness = struct {
         const ed = h.ed;
         c.igNewFrame();
         View3d.beginFrame();
-        const w = ed.doc.world();
-        if (ed.doc.mode == .edit) {
-            tr.ensureGlobals3D(w);
-            tr.propagate3D(w);
-        }
         ed.view3d.cam_move.step(&ed.view3d.cam, 1.0 / 60.0);
         if (!c.igIsAnyItemActive() and ed.viewport.drag == null and !ed.view3d.gz.active) ed.report("edit", ed.doc.closeEdit());
         ed.tabs.applyRequests(ed);
@@ -373,6 +368,7 @@ const Harness = struct {
             c.igSetNextWindowSize(ig.v2(400, 700), 0);
             ed.inspector.draw(ed);
         }
+        if (ed.doc.mode == .edit) tr.propagateAll(ed.doc.world());
         c.igEndFrame();
     }
 
