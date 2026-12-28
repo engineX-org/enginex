@@ -1,5 +1,6 @@
 //! Tests of the 2D physics layer, through the public API only: components in, `world.update`, components
 //! and events out. Names start with "ecs:" so `zig build test-ecs` runs them too.
+const b2 = @import("box2d");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const physics2d = @import("physics2d.zig");
@@ -145,6 +146,40 @@ test "ecs: physics a dynamic box falls onto a static floor and rests on it" {
     try std.testing.expectApproxEqAbs(@as(f32, 80), p.y, 1.5);
     try std.testing.expectApproxEqAbs(@as(f32, 0), p.x, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 0), w.get(Body2D, box).?.velocity.y, 1);
+}
+
+fn rawDynamicBox(w: *World, x: f32, user_data: ?*anyopaque) b2.b2BodyId {
+    var bd = b2.b2DefaultBodyDef();
+    bd.type = b2.b2_dynamicBody;
+    bd.position = .{ .x = x, .y = 0 };
+    bd.userData = user_data;
+    const body = b2.b2CreateBody(phys(w).id, &bd);
+    const sd = b2.b2DefaultShapeDef();
+    const poly = b2.b2MakeBox(10, 10);
+    _ = b2.b2CreatePolygonShape(body, &sd, &poly);
+    return body;
+}
+
+test "ecs: physics raw Box2D bodies fall beside entity bodies whatever their user data" {
+    var w = try newWorld(0, matrix(.{ .player_enemy = false }));
+    defer w.deinit();
+    b2.b2World_SetGravity(phys(&w).id, .{ .x = 0, .y = gravity });
+    const box = spawnBox(&w, 0, 0, 10, .player);
+    const gone = spawnBox(&w, 300, 0, 10, .player);
+    tick(&w, 1);
+    w.destroy(gone);
+    var mine: u32 = 7;
+    const raw_null = rawDynamicBox(&w, 100, null);
+    const raw_own = rawDynamicBox(&w, 200, &mine);
+    const raw_like_entity = rawDynamicBox(&w, 300, @ptrFromInt(@as(usize, @intCast(box.toBits())) + 1));
+    tick(&w, 30);
+    try std.testing.expect(pos(&w, box).y > 10);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), pos(&w, box).x, 1);
+    for ([_]b2.b2BodyId{ raw_null, raw_own, raw_like_entity }) |raw| {
+        try std.testing.expect(b2.b2Body_GetPosition(raw).y > 10);
+    }
+    try std.testing.expectEqual(@as(?*anyopaque, &mine), b2.b2Body_GetUserData(raw_own));
+    try std.testing.expectEqual(@as(?*anyopaque, null), b2.b2Body_GetUserData(raw_null));
 }
 
 test "ecs: physics a dynamic body keeps the rotation it is given and angles stay continuous" {

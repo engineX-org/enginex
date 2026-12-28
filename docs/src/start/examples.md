@@ -32,6 +32,7 @@ zig build anim3d                    # a rigged character driven by an animation 
 | `split-demo` | `examples/split_demo/` | One world drawn through two render graph outputs. |
 | `sprite2d` | `examples/sprite2d/` | The built-in sprites and lights. |
 | `steering2d` | `examples/steering2d/` | Steering agents with avoidance. |
+| `checks3d` | `checks/3d/` | One program that runs each 3D check of the engine by name: `zig build checks3d -- --check=<name>`. [Engine tests](../project/engine-tests.md) lists a `test-checks3d-<name>` step for each check. |
 
 Most examples also have a `<name>-check` step that runs their checks, benches
 and probes, such as `zig build courier-check -- --headless --autopilot=full`.
@@ -52,7 +53,8 @@ own arguments.
 ## Assets
 
 An example finds its assets in the folder the build gave it, wherever you run
-it from: `examples/<name>/assets`, or `assets/3d` for hero3d. `--assets=<dir>`
+it from: `examples/<name>/assets`, or `assets/3d` for hero3d and checks3d.
+`--assets=<dir>`
 overrides this. culling2d, lights2d, mesh2d, particles2d, physics3d,
 split-demo and steering2d draw without asset files and have no `assets/`
 folder.

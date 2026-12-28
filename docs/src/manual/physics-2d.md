@@ -91,6 +91,23 @@ an entity a child, and the engine computes its world transform, as
 parent's world transform. Dynamic and character bodies are simulated in world
 space, and their local transform is derived from the result.
 
+## Box2D directly
+
+`enginex.b2` is the Box2D 3.2 C API that `physics2d` is built on. The
+`physics2d.Physics2D` resource of the world holds the Box2D world as `id`, for
+a world setting or a query that the components do not offer:
+
+```zig
+{{#include ../../snippets/physics_2d.zig:box2d}}
+```
+
+The engine steps that world every tick. A body made with `b2CreateBody` takes
+part in the simulation, but it has no entity: no hook, query or component of
+`physics2d` reports it. The engine keeps its own table of the bodies it made,
+so the user data of a body made this way is the caller's. Box2D lengths are in
+pixels, the units of `Transform2D`, and `units_per_meter` pixels make a metre,
+48 by default.
+
 ## Limits
 
 - One collider per entity, and no joints.

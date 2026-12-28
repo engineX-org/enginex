@@ -65,6 +65,17 @@ fn touching(world: *e.ecs.World, at: e.math.Vec2, out: []e.ecs.Entity) usize {
 }
 // ANCHOR_END: queries
 
+// ANCHOR: box2d
+fn keepAwake(world: *e.ecs.World) void {
+    const phys = world.resource(physics2d.Physics2D).?;
+    e.b2.b2World_EnableSleeping(phys.id, false);
+}
+
+fn boxCount(world: *e.ecs.World) i32 {
+    return e.b2.b2World_GetCounters(world.resource(physics2d.Physics2D).?.id).bodyCount;
+}
+// ANCHOR_END: box2d
+
 const Game = struct {
     pub fn install(ctx: *e.app.Ctx) void {
         installPhysics(ctx.world);
@@ -96,4 +107,15 @@ test "2d physics: a character lands on the floor, walks into a trigger and the q
     try std.testing.expectEqual(@as(u32, 1), w.get(Hero, hero).?.coins);
     var out: [4]e.ecs.Entity = undefined;
     try std.testing.expectEqual(@as(usize, 1), touching(w, .{ .x = 60, .y = 70 }, &out));
+}
+
+test "2d physics: the Box2D world of the resource takes calls of the C API and holds a body for each Body2D" {
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "physics-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    defer h.deinit();
+    const w = h.ctx.world;
+    keepAwake(w);
+    try std.testing.expect(!e.b2.b2World_IsSleepingEnabled(w.resource(physics2d.Physics2D).?.id));
+    _ = spawnLevel(w);
+    h.tick(1);
+    try std.testing.expectEqual(@as(i32, 3), boxCount(w));
 }

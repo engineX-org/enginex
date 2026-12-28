@@ -71,6 +71,23 @@ dims tag: a component sets `pub const scene_dims = .@"2d"` or `.@"3d"`, and a
 component without a tag is offered in both profiles. The editor's Add component
 list, Render Graph panel and toolbar follow the profile.
 
+## Options in the code
+
+`enginex.profile` and `enginex.build_options` hold the build's choices as
+compile-time constants. `e.profile.has3d` is true in a `3d` build, and
+`e.build_options` has `editor`, `profiler` and `debug_draw`. Each is the value
+of the `GameOptions` field of that name, or of its option, `-Deditor`,
+`-Dprofiler` or `-Ddebug-draw`, when the field is null. Game code that names
+a 3D module, or a declaration of `e.editor`, which is an empty struct without
+the editor, puts it behind a `comptime` check:
+
+```zig
+{{#include ../../snippets/add_game.zig:profile}}
+```
+
+The branch that is not taken is not compiled, so a 2D build of this game never
+names `e.physics3d`.
+
 ## The asset and project folders
 
 The runner sets the asset folder of a run, `ctx.assets.files`. It is the

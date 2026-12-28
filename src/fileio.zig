@@ -240,7 +240,9 @@ pub const AssetFiles = struct {
         return full;
     }
 
+    /// Whether the asset `rel` exists: through `io` when it is set, as `size` does.
     pub fn has(f: *const AssetFiles, rel: []const u8) bool {
+        if (f.io != null) return f.size(rel) != null;
         var buf: [1024]u8 = undefined;
         return exists(f.path(&buf, rel));
     }
@@ -262,8 +264,9 @@ pub const AssetFiles = struct {
     }
 
     /// The modification time of an asset file in nanoseconds since the epoch, or 0 when the file is not on the
-    /// file system (another back end, a packaged asset) or the platform does not say.
+    /// file system (`io` is set) or the platform does not say.
     pub fn modified(f: *const AssetFiles, rel: []const u8) i96 {
+        if (f.io != null) return 0;
         var buf: [1024]u8 = undefined;
         const full = f.path(&buf, rel);
         const io = std.Io.Threaded.global_single_threaded.io();
@@ -347,4 +350,29 @@ extern "c" fn time(t: ?*c_long) c_long;
 /// Seed for the global random source.
 pub fn timeSeed() u64 {
     return @intCast(time(null));
+}
+
+test "fileio: with an AssetIo, has, read and size agree on packed files that are not on disk, and modified is 0" {
+    const Pack = struct {
+        fn find(rel: []const u8) ?[]const u8 {
+            return if (std.mem.eql(u8, rel, "packed/level.txt")) "#..#" else null;
+        }
+        fn read(_: ?*anyopaque, rel: []const u8) ?[]u8 {
+            return alloc.dupe(u8, find(rel) orelse return null) catch null;
+        }
+        fn size(_: ?*anyopaque, rel: []const u8) ?u64 {
+            return (find(rel) orelse return null).len;
+        }
+    };
+    var files: AssetFiles = .{ .io = .{ .read = Pack.read, .size = Pack.size } };
+    files.setRoot("/nonexistent-enginex-root");
+    try std.testing.expect(files.has("packed/level.txt"));
+    try std.testing.expect(!files.has("packed/missing.txt"));
+    const bytes = files.read("packed/level.txt").?;
+    defer alloc.free(bytes);
+    try std.testing.expectEqualStrings("#..#", bytes);
+    try std.testing.expectEqual(@as(?u64, 4), files.size("packed/level.txt"));
+    try std.testing.expectEqual(@as(?[]u8, null), files.read("packed/missing.txt"));
+    try std.testing.expectEqual(@as(?u64, null), files.size("packed/missing.txt"));
+    try std.testing.expectEqual(@as(i96, 0), files.modified("packed/level.txt"));
 }

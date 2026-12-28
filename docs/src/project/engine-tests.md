@@ -167,6 +167,7 @@ request.
 | Step | What it does |
 | --- | --- |
 | `docs` | Build the API reference of the enginex module into zig-out/docs/api |
+| `docs-coverage` | Fail, naming each item and where it goes, when no guide page in docs/src names a declaration of the enginex module, an example or a GameOptions field |
 | `docs-gen` | Write the generated guide pages (build options, engine tests, components, command line) into docs/src |
 | `docs-test` | Compile and run the guide's snippets in docs/snippets against the engine (headless); each .glsl there is a module shd_&lt;name&gt; |
 | `lint` | Lint the Zig source with zlinter: zig build lint -- [zlinter flags] |

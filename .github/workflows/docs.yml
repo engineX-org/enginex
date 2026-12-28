@@ -37,8 +37,12 @@ jobs:
         run: nix develop -c zig build docs-test
       - name: Generated pages
         run: nix develop -c zig build docs-check
+      - name: Coverage
+        run: nix develop -c zig build docs-coverage
       - name: Guide
         run: nix develop -c mdbook build docs
+      - name: Links
+        run: nix develop -c lychee --offline --include-fragments --no-progress --root-dir "$PWD/zig-out/docs" --remap "file://$PWD/zig-out/docs/enginex/ file://$PWD/zig-out/docs/" zig-out/docs
       - name: Tagged versions
         if: github.event_name == 'push'
         run: |

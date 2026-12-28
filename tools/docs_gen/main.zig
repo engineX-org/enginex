@@ -398,14 +398,98 @@ fn writeFlags(w: *Writer, src: *Sources) !void {
     try w.print("\n## The enginex tool\n\n```text\n{s}```\n", .{cli.usage});
 }
 
+fn namesDecl(text: []const u8, name: []const u8) bool {
+    var at: usize = 0;
+    while (std.mem.findPos(u8, text, at, name)) |i| : (at = i + 1) {
+        const end = i + name.len;
+        if (end < text.len and isIdent(text[end])) continue;
+        for ([_][]const u8{ "enginex.", "e." }) |prefix| {
+            if (i < prefix.len or !std.mem.eql(u8, text[i - prefix.len .. i], prefix)) continue;
+            const before = i - prefix.len;
+            if (before == 0 or !(isIdent(text[before - 1]) or text[before - 1] == '.')) return true;
+        }
+    }
+    return false;
+}
+
+fn isIdent(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_';
+}
+
+fn coverage(gpa: std.mem.Allocator, io: std.Io, src_path: []const u8) !u8 {
+    var dir = try std.Io.Dir.cwd().openDir(io, src_path, .{ .iterate = true });
+    defer dir.close(io);
+    var pages: std.ArrayList([]const u8) = .empty;
+    var walker = try dir.walk(gpa);
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".md") or std.mem.eql(u8, entry.path, "SUMMARY.md")) continue;
+        try pages.append(gpa, try dir.readFileAlloc(io, entry.path, gpa, .limited(1 << 24)));
+    }
+    const summary = try dir.readFileAlloc(io, "SUMMARY.md", gpa, .limited(1 << 20));
+
+    var missing: usize = 0;
+    inline for (comptime std.meta.declarations(enginex)) |name| {
+        for (pages.items) |text| {
+            if (namesDecl(text, name)) break;
+        } else {
+            missing += 1;
+            log.err("{s}: no page names `enginex.{s}`. Write its page or a section on the page of its topic, and name it there as `enginex.{s}`", .{ src_path, name, name });
+            var lines = std.mem.splitScalar(u8, summary, '\n');
+            const draft = while (lines.next()) |line| {
+                const t = std.mem.trim(u8, line, " -");
+                if (std.mem.endsWith(u8, t, "]()") and std.ascii.startsWithIgnoreCase(t[1..], name)) break t[1 .. t.len - "]()".len];
+            } else null;
+            if (draft) |title| log.err(": the draft page \"{s}\" of SUMMARY.md is its place", .{title});
+            log.err("\n", .{});
+        }
+    }
+    for (build_info.example_names, build_info.example_dirs) |name, ex_dir| {
+        const folder = try gpa.print("`{s}/`", .{ex_dir});
+        for (pages.items) |text| {
+            if (std.mem.find(u8, text, folder) != null) break;
+        } else {
+            missing += 1;
+            log.err("{s}: no page names the folder {s} of the example `{s}`: add the example to the table in start/examples.md\n", .{ src_path, folder, name });
+        }
+    }
+    for (build_info.game_option_fields) |name| {
+        const quoted = try gpa.print("`{s}`", .{name});
+        for (pages.items) |text| {
+            if (std.mem.find(u8, text, "`GameOptions`") != null and std.mem.find(u8, text, quoted) != null) break;
+        } else {
+            missing += 1;
+            log.err("{s}: no page that names `GameOptions` names its field {s}: add it to the table in build/add-game.md\n", .{ src_path, quoted });
+        }
+    }
+    var part: []const u8 = "";
+    var lines = std.mem.splitScalar(u8, summary, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, line, "# ")) part = line[2..];
+        const t = std.mem.trim(u8, line, " ");
+        if (!std.mem.startsWith(u8, t, "- [") or !std.mem.endsWith(u8, t, "]()")) continue;
+        const title = t["- [".len .. t.len - "]()".len];
+        if (std.mem.eql(u8, part, "Tutorials")) continue;
+        for (allowed_drafts) |a| {
+            if (std.mem.eql(u8, a, title)) break;
+        } else {
+            missing += 1;
+            log.err("{s}/SUMMARY.md: the draft chapter \"{s}\" of \"{s}\" has no page: write it and link it in place of the draft line\n", .{ src_path, title, part });
+        }
+    }
+    return if (missing > 0) 1 else 0;
+}
+
+const allowed_drafts = [_][]const u8{"Shipping builds"};
+
 pub fn main(init: std.process.Init) !u8 {
     const gpa = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(gpa);
-    if (args.len != 3 or !(std.mem.eql(u8, args[1], "write") or std.mem.eql(u8, args[1], "check"))) {
-        log.err("usage: docs-gen <write|check> <docs/src>\n", .{});
+    if (args.len != 3 or !(std.mem.eql(u8, args[1], "write") or std.mem.eql(u8, args[1], "check") or std.mem.eql(u8, args[1], "coverage"))) {
+        log.err("usage: docs-gen <write|check|coverage> <docs/src>\n", .{});
         return 2;
     }
+    if (std.mem.eql(u8, args[1], "coverage")) return coverage(gpa, io, args[2]);
     const check = std.mem.eql(u8, args[1], "check");
     var src: Sources = .{ .gpa = gpa, .io = io };
     const dir = try std.Io.Dir.cwd().openDir(io, args[2], .{});
@@ -434,4 +518,17 @@ test "docs-gen: a built-in component and its field resolve to their doc comments
     const name = @typeName(enginex.audio.AudioSource);
     try std.testing.expect((try src.doc(.{ .type_name = name })).len > 0);
     try std.testing.expect((try src.doc(.{ .type_name = name, .field = "volume_db" })).len > 0);
+}
+
+test "docs-gen: a page names a declaration as enginex.name or e.name, and never through a longer name" {
+    const cases = [_]struct { text: []const u8, name: []const u8, names: bool }{
+        .{ .text = "`enginex.math` has vectors", .name = "math", .names = true },
+        .{ .text = "`e.math.det.sin`", .name = "math", .names = true },
+        .{ .text = "`enginex.math3d.Vec3`", .name = "math", .names = false },
+        .{ .text = "`enginex.math3d.Vec3`", .name = "math3d", .names = true },
+        .{ .text = "`ctx.e.text`, `game.text`", .name = "text", .names = false },
+        .{ .text = "`e.installDefaults(w)`", .name = "installDefaults", .names = true },
+        .{ .text = "the math of the engine", .name = "math", .names = false },
+    };
+    for (cases) |c| try std.testing.expectEqual(c.names, namesDecl(c.text, c.name));
 }

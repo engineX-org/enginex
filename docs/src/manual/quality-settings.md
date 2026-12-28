@@ -10,8 +10,9 @@ running [render graph](render-graph.md), so the game never edits a pass list.
 {{#include ../../snippets/quality_settings.zig:modes}}
 ```
 
-`setAntialiasing` takes `.none`, `.fxaa`, `.{ .smaa = .low }` to `.ultra`,
-`.{ .msaa = 2 }`, 4 or 8, and `.taa`. `setUpscaler` takes `.off`,
+`setAntialiasing` takes an `enginex.gfx.Antialiasing`: `.none`, `.fxaa`,
+`.{ .smaa = .low }` to `.ultra`, `.{ .msaa = 2 }`, 4 or 8, and `.taa`.
+`setUpscaler` takes an `enginex.gfx.Upscaler`: `.off`,
 `.{ .render_scale = 1.5 }` and `.{ .fsr2 = .quality }`, `.balanced`,
 `.performance`, `.ultra_performance` or `.custom`, which keeps the graph's
 render scale. MSAA, TAA, the render scale and FSR2 need a 3D project.
@@ -110,7 +111,8 @@ switches any pass by name, and `passEnabled(name)` reads it.
 ## Saving the settings
 
 Everything the calls above change is one value,
-`rendergraph.settings.Settings`: the sample counts of the targets, the render
+`enginex.rendergraph.settings.Settings`: the sample counts of the targets, the
+render
 scale, whether each pass is on, and the constants set on the passes. A game
 keeps it in a file of its own and applies it over the graph at the next start:
 

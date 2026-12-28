@@ -7,8 +7,9 @@ profiler out, and every call then does nothing.
 
 ## Zones and counters
 
-`profiler.zone("name")` times a block of code. `profiler.counter` sets a value
-for the frame, and the last write wins. `profiler.add` sums into a value that
+`enginex.profiler.zone("name")` times a block of code. `profiler.counter`
+sets a value for the frame, and the last write wins. `profiler.add` sums into a
+value that
 starts at zero every frame. Engine and game code call them on the main thread.
 A zone's name must be known at compile time:
 

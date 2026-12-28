@@ -87,17 +87,19 @@ its own world and does its own loading.
 
 - `ctx.world` is the world, and `ctx.input` the keyboard, mouse and gamepad
   state. `ctx.audio` is the mixer and `ctx.assets` the asset store.
-- `ctx.gfx` is the renderer of the run: the layers to draw into, the view size,
-  the quality settings and screenshots. Code that has only a world reaches it
-  with `gfx.Gfx.of(world)`, which is null for a world no run draws.
+- `ctx.gfx` is the renderer of the run, an `enginex.gfx.Gfx`: the layers to
+  draw into, the view size, the quality settings and screenshots. Code that has
+  only a world reaches it with `e.gfx.Gfx.of(world)`, which is null for a world
+  no run draws. A layer is an `e.gfx.Canvas`, as the
+  [render graph](render-graph.md#layers-targets-and-passes) shows.
 - `ctx.mode` is `.play`, `.headless`, `.offscreen` or `.editor`. `--offscreen`
   on a backend that needs a window gives `.play`.
 - `ctx.flags` holds the parsed standard flags.
 - `ctx.quit(code)` ends the run after this tick with an exit code.
 - `ctx.reloadScene()` makes the world again and loads the scene again after
   the current tick, as the editor's reload does. Use it to restart a level.
-- `ctx.report(fmt, args)` records an error line. A run prints it to stderr,
-  and the editor shows it in its console.
+- `ctx.report(fmt, args)` records an error line, as [reports](#reports)
+  describes.
 - `ctx.run` is the `app.Run` of this run: `time_scale`, the profiler's
   measurements in `ctx.run.profiler`, and `requestQuit`, `lockMouse` and
   `setFullscreen`.
@@ -105,6 +107,22 @@ its own world and does its own loading.
 A scene that does not load prints `file:line:column: error: ...` and exits
 with code 1. In the editor the error goes to the console and the scene that
 was open comes back.
+
+## Reports
+
+`enginex.report` records the problems that a loader, a system or the game
+finds in the world it runs in: a scene that does not reload, a joint name a
+model lacks, a door without a key. `e.report.add(world, fmt, args)` adds a line,
+and `ctx.report` does the same for the world of the run:
+
+```zig
+{{#include ../../snippets/app-loop.zig:report}}
+```
+
+In a game the runner prints each line to stderr, and the editor shows it in
+its console. The run of an `e.app.Harness` and a world that no run owns only
+record. A test reads the newest line with `e.report.last(world)`, and
+`e.report.of(world)` holds the last 32 lines, each cut at 512 bytes.
 
 ## Flags
 
@@ -120,3 +138,24 @@ A game adds its own flags with a `Flags` struct, such as
 
 [Testing your game](../build/testing-your-game.md) runs the same world and
 callbacks headless with `e.app.Harness`.
+
+## Below the runner
+
+The runner sets up sokol for the window, the graphics, the audio and the
+clock. `enginex.sokol` is that sokol binding, for code that needs it
+directly: a game that feeds its own `input.State` gets `e.sokol.app.Event`
+values, as [input](input.md) shows. `sokol.time` can time work outside a run,
+in a tool or a benchmark. `enginex.clock.ensure()` sets it up once per
+process, which the runner also does, and is safe to call from any thread:
+
+```zig
+{{#include ../../snippets/app-loop.zig:time}}
+```
+
+`enginex.c` is four C headers of the engine: stb_image, stb_image_write,
+stb_truetype and dr_mp3. A tool that writes images calls them
+directly:
+
+```zig
+{{#include ../../snippets/app-loop.zig:png}}
+```
