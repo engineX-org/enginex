@@ -96,5 +96,6 @@
         "third_party",
         "README.md",
         "LICENSE",
+        "THIRD_PARTY_NOTICES",
     },
 }

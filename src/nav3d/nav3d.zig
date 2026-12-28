@@ -1,5 +1,7 @@
+//! Paths over a baked navigation mesh for 3D games, built on Recast and Detour: `enginex.nav3d`.
+//!
 //!     // once: bake the level and keep the file
-//!     try world.update(0); // the model colliders exist after one update
+//!     world.update(0); // the model colliders exist after one update
 //!     const baked = try nav3d.bakeWorld(&world, Layer, gpa, null);
 //!     try nav3d.save("level.navmesh", baked.blob);
 //!
@@ -61,7 +63,6 @@ pub const findPath = world.findPath;
 pub const nearestPoint = world.nearestPoint;
 pub const raycast = world.raycast;
 
-/// The components a scene file can hold; add them to the game's scene registry.
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ NavMesh3D, NavAgent3D };
 
