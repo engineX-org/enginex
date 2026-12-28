@@ -18,236 +18,32 @@ The repository is at github.com/engineX-org/enginex.
 
 ## Start a new game
 
-Three commands take a clean machine to a running game, and build nothing but the
-tool and the game:
-
-```sh
-zig build install --prefix ~/.local     # in a clone of this repository: puts only `enginex` in ~/.local/bin
-enginex init --2d my_game               # a normal mapped crate sprite under a point light (--3d: a cube with shadows)
-cd my_game && zig build run
-```
-
-`zig build install` builds and installs only `enginex`. `zig build
-install-examples` installs the
-examples too. A tagged release has the `enginex` binary for macOS, Linux and
-Windows on its GitHub
-release page, which replaces the first command.
-
-`init` pins the engine: it runs `zig fetch --save=enginex` on the release
-archive of its own version,
-`https://github.com/engineX-org/enginex/archive/refs/tags/v<version>.tar.gz`,
-where `<version>` is `.version`
-in `build.zig.zon`, and writes the URL and hash to the game's `build.zig.zon`.
-No release is tagged yet,
-so that archive does not exist: `init` writes the game, reports the failed fetch
-and exits 1. Use
-`--engine-path <dir>` until the first release.
-
-Without installing, run it through the build: `zig build init -- --2d my_game`.
-
-The folder it writes:
-
-```
-my_game/
-  build.zig            calls enginex.create and addGame
-  build.zig.zon        depends on engineX
-  src/main.zig         components, the world, input, the frame, one test
-  src/scenes/main.scene
-  src/my_game.zon      the render graph, named after the folder (3D also has src/materials/)
-  assets/fonts/        a font and its OFL license
-  assets/art/          the 2D crate and its normal map (CC0)
-  README.md
-  .gitignore
-```
-
-`init` refuses a folder that is not empty unless you pass `--force`. It prints
-the next commands:
-
-```sh
-cd my_game
-zig build run                # play
-zig build run -- --editor    # the scene editor (Debug builds)
-```
-
-`zig build test` runs the game's own test.
-
-A first Debug build compiles the editor, Dear ImGui and its bindings, which is
-about a third of a 2D
-first build. `zig build run -Deditor=false` skips them. `--editor` needs a build
-with the editor.
-
-To work on a local copy of engineX instead, pass `--engine-path <dir>` to
-`init`. It writes a
-path dependency on that copy, and nothing is fetched. `--release-base
-<url-or-dir>` takes the release
-archive `v<version>.tar.gz` from another place.
-
-### The build helper
-
-`build.zig` of a game:
-
-```zig
-const std = @import("std");
-const enginex = @import("enginex");
-
-pub fn build(b: *std.Build) void {
-    const eng = enginex.create(b);
-    const game = eng.addGame(.{
-        .name = "my_game",
-        .root_source_file = b.path("src/main.zig"),
-        .profile = .@"2d",                 // required: .@"2d" or .@"3d"
-        .assets = b.path("assets"),
-        .project_dir = b.path("src"),      // where the editor reads and writes scenes
-        // .smaa = true,                   // force SMAA on or off; null (default) scans the graphs, see "SMAA"
-        .target = b.standardTargetOptions(.{}),
-        .optimize = b.standardOptimizeOption(.{}),
-    });
-    _ = game;
-}
-```
-
-`enginex.create(b)` reads the command line options once and returns the handle;
-call it once per `build.zig`. A
-`build.zig` with several games calls `eng.addGame` for each. `addGame` adds the
-executable, installs it with a copy of the assets in `zig-out/bin/assets`, and
-adds the
-steps `run` and `test`. It returns `exe`, `module`, `engine` (the engine module
-built for this game),
-`run`, `run_step`, `test_step` and `sheet_runs`. The command line options are
-the ones in "Build options".
-The other `GameOptions` fields are `assets` (the asset folder; none by default),
-`project_dir` (the build root
-by default), `standard_steps` (false leaves out `run` and `test` and the
-install, for a `build.zig` with several
-games), `profiler`, `editor`, `debug_draw`, `shipping` and `backend` (each
-overrides its `-D` option),
-`smaa` and `sheets`.
-`game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })`
-compiles a shader of the game with
-sokol-shdc and lets the game import it as `shd_mine`.
-
-The runner sets the asset folder of a run (`ctx.assets.files`): the
-`assets` folder of the
-source tree when it exists, else `assets` next to the executable. A shipping
-build also tries `assets` in
-the working directory. `enginex.fileio.project_dir` is the folder the editor
-reads and writes, as an
-absolute path, and `enginex.fileio.projectPath(&buf, "scenes/main.scene")` is
-the path of a file in it.
-A build that knows its project folder reads, lists and saves below that folder
-and the asset folder, so
-the game and the editor run the same from `zig-out/bin`, from an IDE or from any
-other folder.
-
-A build with `-Doptimize=ReleaseSafe`, `ReleaseFast` or `ReleaseSmall` and no
-editor is a shipping build.
-It has no path of the build machine: `project_dir` is empty
-(`enginex.fileio.projectPath(&buf, "my_game.zon")`
-is null, so the game reads the render graph it embeds), the asset folder is
-`assets` next to the
-executable, and the debug information is stripped, so a panic prints addresses
-without file names. Ship
-the executable with its `assets` folder. Debug builds, and release builds with
-`-Deditor=true`, keep the
-paths for hot reload and the editor. `.shipping = false` in `GameOptions` keeps
-them in an optimized build too
-(the examples of this repository do, so that benchmarks run from the source tree
-find their assets).
-`zig build check-release-paths` builds shipping games and fails on
-a path of the machine in them.
-
-On Linux a shipping build made with `-Dlinux-sysroot` is not native: it targets
-glibc 2.31 (Debian 11,
-Ubuntu 20.04), so it has the standard dynamic linker and no RUNPATH, and runs on
-a distribution without
-Nix. Without the option a release build is native, and inside a Nix shell it
-gets the Nix
-loader and RUNPATH. Link the libraries of a sysroot the way `nix run
-.#check-linux` does: build the sysroot with `nix build .#linux-sysroot-x86_64`,
-then `PKG_CONFIG_PATH=
-PKG_CONFIG_LIBDIR=<sysroot>/lib/pkgconfig:<sysroot>/share/pkgconfig zig build
--Doptimize=ReleaseSafe -Dlinux-sysroot=<sysroot>`.
-
-### Profiles
-
-`.profile` is decided at build time. It has no default: a build without it stops
-and names both choices,
-and a game's build prints the profile it uses. `.@"3d"` fetches and compiles
-Jolt, Recast, meshoptimizer,
-cgltf and FSR2, which makes the first build slower; `.@"2d"` builds none of
-them.
-
-| Profile | What is built |
-|---|---|
-| `.@"2d"` | The 2D canvas, Box2D, the editor's 2D Scene view. No `render3d`, `physics3d`, `nav3d`, Jolt, Recast or glTF reader. |
-| `.@"3d"` | Everything, the 2D half included: a 3D world, a 3D world with a 2D HUD, or a mix. |
-
-A 2D project that names `enginex.render3d` or `enginex.physics3d` gets a compile
-error that says so. Its
-render graph loader refuses a `scene3d` pass and names the pass and the file.
-Components, pass kinds and
-material layouts carry a dims tag: a component sets `pub const scene_dims =
-.@"2d"` or `.@"3d"`, and one
-without a tag is offered in every profile. The editor's Add component list,
-Render Graph panel and toolbar follow the profile.
+See [Your first 2D
+game](https://enginex-org.github.io/enginex/guide/start/first-2d-game.html),
+[Your first 3D
+game](https://enginex-org.github.io/enginex/guide/start/first-3d-game.html),
+[Project
+layout](https://enginex-org.github.io/enginex/guide/start/project-layout.html)
+and [Add a game to a
+build](https://enginex-org.github.io/enginex/guide/build/add-game.html) in the
+guide.
 
 ## Use engineX in an existing game
 
-1. In the game folder, run `zig fetch --save=enginex <release archive>` (the URL
-form is under "Start a
-   new game"), or add a `.path` dependency named `enginex` to `build.zig.zon`.
-2. Call `enginex.create(b)` and its `addGame` in `build.zig`, as above.
-3. In `main.zig`, `const e = @import("enginex");` and start the game with
-`e.app.runGame` (see "The game
-   runner"). The generated game in `enginex init` is the shortest working
-   example.
-
-The editor needs a few methods on the game type. See "Editor".
+See [Add engineX to an existing
+project](https://enginex-org.github.io/enginex/guide/start/existing-project.html)
+in the guide.
 
 ## Features
 
-- 2D rendering: a recorded frame drawn by a render graph that is a data file,
-  with SDF text, lights, shadows and post effects.
-- 3D rendering: glTF models, skinning, PBR materials, clustered forward lights
-  and shadows for the sun, spot lights and point lights.
-- An archetype ECS with a worker pool and deterministic command order.
-- Box2D and Jolt behind ECS components, with character movers.
-- Scenes and prefabs as text files, with variants and nesting.
-- Tweens and timelines that animate any component field by path, with
-  deterministic easing and events.
-- An animation graph for skinned models: state machines, blend spaces, masked
-  and additive layers, sync groups and events, with a live debugger in the
-  editor.
-- A scene editor for 2D and 3D scenes with undo, prefab editing and a render
-  graph panel.
-- A software audio mixer with buses, reverb and a compressor.
-- Cameras with follow, look-ahead, confinement, shake and blends.
-- Portable deterministic math, so a simulation gives the same bits on every
-  machine.
-- A profiler with a CPU and GPU overlay and JSON benchmark reports.
-- 2D lights with soft shadows and normal maps, sprites, meshes, skeletal
-  animation and GPU particles.
-- A 3D post stack: temporal antialiasing, FSR2, SMAA, ambient occlusion,
-  screen-space reflections and indirect light, SDFGI, volumetric fog, glow,
-  depth of field, exposure and decals.
-- Skinning with morph targets, joint attachments, IK, retargeting, clip
-  libraries, and levels of detail for meshes and animation.
-- GPU particles and trails in 3D, and asset streaming.
-- Navigation meshes in 3D (Recast and Detour) and 2D, and steering agents with
-  avoidance.
-- Debug drawing, gamepads on macOS, Windows and Linux, and the `enginex init`
-  command that writes a new game.
+See [the guide's home
+page](https://enginex-org.github.io/enginex/guide/index.html).
 
 ## Platforms and backends
 
-| Platform | Default backend | Notes |
-|---|---|---|
-| macOS | Metal | Full support. |
-| Windows | Direct3D 11 | XInput pads. No GPU timer or screenshots yet. |
-| Linux | Vulkan | OpenGL 4.3 with `-Dbackend=gl`, for GPUs without Vulkan. Gamepads through evdev. |
-
-See "Platforms" and "Graphics backends" for details. Consoles need sokol
-backends that are under NDA.
+See [Platform
+matrix](https://enginex-org.github.io/enginex/guide/platforms/index.html) in the
+guide.
 
 ## Requirements
 
@@ -256,76 +52,15 @@ the guide.
 
 ## Layout
 
-```
-build.zig           the build helper `addGame`, the examples, the tools and the benchmarks of this repository
-enginex-build/      the build code: game.zig is the helper, test.zig adds every `test-*` and `check-*` step, examples.zig lists the examples, and the tools only the build runs
-src/                the engine, root file src/enginex.zig
-examples/           example games, each with its own assets/ folder (hero3d's is assets/3d)
-  courier/          a 2D metroidvania
-  hero3d/           a 3D action game
-  anim3d/           a rigged character walking, running and jumping through an animation graph, and a second one with 163 joints and 52 face targets
-  boids/            a flocking simulation on the ECS
-  culling2d/        a big 2D world drawn through one, a zoomed and two cameras, with its rendered check and stress bench
-  lights2d/         soft 2D lights, shadows, normal maps and masks, with their rendered check
-  mesh2d/           2D meshes and the sprite trim, with their rendered check and fill bench
-  nav2d/            2D navigation on a top down map with a door, its headless check, editor check, bench and fuzz
-  particles2d/      2D GPU particles with their rendered check and fill bench
-  physics3d/        a headless trace of Jolt bodies and characters
-  skel2d/           a jointed 2D character played by an animation graph under a normal mapped light, with its rendered check
-  split_demo/       one world drawn through two render graph outputs
-  sprite2d/         the built-in sprites and lights, with their rendered check
-  steering2d/       steering agents with avoidance, with its headless check and bench
-assets/3d/          the art of hero3d, checks3d and the engine's 3D tests: models, props, decals, the font, the navmesh
-checks/3d/          checks3d: the rendered 3D checks and benches, one program (`zig build checks3d -- --check=<name>`)
-tools/              the `enginex` command line with its templates, the ECS benchmark, the
-                    benchmark report comparer, the gamepad probe and the scripts the test steps run
-third_party/        single-header C libraries
-lint/, prek.toml    the lint scripts and the hooks that `just lint` runs
-Justfile            `just lint` and `just test`
-flake.nix           the Nix dev shell and the Linux sysroots
-```
-
-The engine folders under `src/` are `anim`, `camera2d`, `det`, `ecs`, `editor`,
-`gamepad`, `material`, `nav2d`, `nav3d`, `particles`, `physics2d`, `physics3d`,
-`platform`, `profiler`, `render3d`, `rendergraph`, `scene`, `shaders`,
-`steering` and `testdata`. The files directly under `src/` are the app loop
-(`app.zig`, `runner.zig`, `loop.zig`, `startup.zig`), the 2D layer (`gfx.zig`,
-`sprite2d.zig`, `mesh2d.zig`, `lights2d.zig`, `particles2d.zig`, `skel2d.zig`,
-`text.zig`, `debug.zig`), `audio.zig`, `input.zig`, `gamepad.zig`, `fileio.zig`,
-`transform.zig`, `camera3d.zig`, the math (`math.zig`, `math3d.zig`,
-`clock.zig`) and
-`profile.zig`.
+See [Examples](https://enginex-org.github.io/enginex/guide/start/examples.html)
+and
+[Contributing](https://enginex-org.github.io/enginex/guide/project/contributing.html)
+in the guide.
 
 ## Quick start
 
-Run these from the repository root.
-
-```sh
-zig build courier                   # 2D metroidvania
-zig build hero3d                    # 3D action game
-zig build boids -- --count=50000    # flocking simulation
-zig build physics3d                 # headless 3D physics trace
-zig build split-demo                # two render graph outputs in one window
-zig build sprite2d                  # built-in sprites and lights
-zig build steering2d                # steering agents with avoidance
-zig build nav2d                     # 2D navigation
-zig build anim3d                    # a rigged character driven by an animation graph
-zig build test                      # unit tests, example checks and autopilot runs
-```
-
-Arguments after `--` go to the example. `--help` lists the arguments of an
-example, and an example with a README lists them there too. Debug is the default
-build mode. Add `-Doptimize=ReleaseFast` for a
-release build.
-
-`zig build install-examples` installs every example to `zig-out/bin/`; `zig
-build install` installs only
-`enginex`. An example finds its
-assets in `examples/<name>/assets`, the folder the build gave it, wherever you
-run it from. `--assets=<dir>` overrides this.
-
-Scenes, prefabs and the render graph are read from disk in Debug builds, so you
-can edit them and restart. Release builds use copies embedded in the binary.
+See [Examples](https://enginex-org.github.io/enginex/guide/start/examples.html)
+in the guide.
 
 ### Build options
 
@@ -1605,172 +1340,14 @@ Bench:
 
 ## ECS
 
-`src/ecs/` is an archetype ECS with a worker pool, exported as
-`enginex.ecs`.
-
-```zig
-var world = try ecs.World.init(.{ .gpa = alloc, .threads = null, .link = null }); // null = ecs.defaultWorkers()
-defer world.deinit();
-const e = world.spawn(.{ Position{ ... }, Velocity{ ... } });
-world.addSystem(.update, move); // fn move(q: ecs.Query(.{ *Position, Velocity }), time: ecs.Res(Time)) void
-world.update(dt);
-```
-
-- With `.threads = null` the world uses `ecs.defaultWorkers()`. The game runner
-  prints `ecs: N worker threads (reason)` once per run for the world it makes.
-  On a CPU with performance and efficiency cores that is the performance
-  cores minus one
-  (macOS `hw.perflevel0`, Linux `cpu_capacity`, Windows `EfficiencyClass`),
-  because a parallel job
-  waits for its slowest piece. Elsewhere it is the logical cpus minus one. A
-  game sets `.threads`
-  to override it, and every game takes `--workers=N`.
-- Components are plain structs. Zero-sized structs are tags and take no storage.
-- Rows live in chunks of 256 KiB (`-Dchunk-kib`) with one column per
-  component. `parEach` splits a chunk into pieces of 16 KiB of rows, and a piece
-  never spans two chunks.
-- `world.query(.{ *Position, Velocity })` makes a query. In a system the query
-  is a parameter. `q.each(f)`,
-  `q.chunks()` and `q.parEach(f)` iterate it. `parEach` splits chunks across
-  workers.
-- `ecs.Lookup(.{ *Health, Transform })` is a system parameter for access by
-  entity. A system that
-  takes `*World` is exclusive and runs alone.
-- Systems and `parEach` callbacks change structure through `*ecs.Commands`. The
-  world applies the
-  records after each phase in system and chunk order, so a run does not depend
-  on thread timing.
-- Systems that touch the same component or resource in conflicting ways run in
-  registration order.
-  The others run in parallel.
-- Named system sets order whole groups of systems, so the order a game installs
-  its modules in does not
-  matter. A set is one of `ecs.Set` (`.transform`, `.assets`, `.nav`,
-  `.steering`, `.anim`, `.skeleton`, `.game`,
-  `.physics`, `.react`, `.camera`, `.view`). `world.addSystem` puts a system in
-  `.game`; `world.addSystemIn(phase, set,
-  "name", f)` puts it in another. `world.configureSet(phase, .camera, .{ .after
-  = &.{ .physics, .game }, .before =
-  &.{.view} })` declares the order. The modules declare theirs in `install`:
-  `physics2d` and `physics3d` run after
-  `.transform`, the cameras after `.physics`, `.game` and `.react`, `nav2d` and
-  `nav3d` before `.steering` and `.game`.
-  A system that reads this tick's collision or animation events joins `.react`,
-  which runs after `.physics`,
-  `.anim` and `.skeleton`. A system that reads the view of this tick joins
-  `.view`. Systems of one set, and of sets with no declared
-  order, keep the order they were added in. A declared order that contradicts
-  itself stops at the call that
-  closes the cycle and names both systems and their sets. Every `install` is
-  idempotent: a second call on the
-  same world does nothing.
-- Script components with `start`, `update` or `onDestroy` hooks run on the
-  calling thread after
-  the `.update` systems.
-- Render hooks draw a world. `world.addRenderHook(stage, f)` adds `fn (w:
-  *World, alpha: f32) void`, and the app loop
-  runs the hooks of every world the run draws once per rendered frame, after the
-  ticks and the editor's frame and before
-  the game's `render`, with the interpolation alpha. The run draws the worlds in
-  its `ecs.RunLink`, `ctx.run.link`, in the order they got their first hook.
-  The link also carries what the run owns that a world's code reaches through
-  it: the renderer (`gfx.Gfx.of(world)`) and the debug shapes.
-  `World.init` takes it as `link`, with no default: a game that makes its
-  own world passes `&ctx.run.link`, and a test, a headless tool or a scratch
-  world passes `null` and is not drawn. The runner passes it for the world of a
-  tier 1 game. The world leaves the link in `deinit`. A test draws a world
-  with `world.runRenderHooks(alpha)`. A hook has a
-  stage:
-  `.views` (the cameras give `gfx` their
-  views), then `.gather` (2D lights), then `.draw`; hooks of one stage run in
-  registration order. A module registers its hook in its
-  `install` (`camera2d`, `sprite2d`, `lights2d`, `skel2d`, `particles2d`,
-  `render3d`), so a game that installs a module
-  needs no per-frame draw call and `render` keeps its HUD. A hook records what
-  the world shows and writes
-  nothing a tick reads: a run with every frame drawn has the same hashes as a
-  headless one.
-- An entity handle is 20 bits of index and 12 of generation in a u32, so a world
-  holds
-  1048574 entities at once.
-- Zones `ecs.*` appear in profiler reports.
+See [ECS](https://enginex-org.github.io/enginex/guide/manual/ecs.html) in the
+guide.
 
 ## Transform hierarchy
 
-`src/transform.zig` (exported as `enginex.transform`) gives every entity a
-position in a tree.
-
-- `Transform2D` is **local**: relative to the parent, or to the world when the
-  entity has none.
-- `ChildOf{ .parent }` names the parent. The local numbers are the entity's own
-  `Transform2D`. Scene files
-  store local transforms.
-- `GlobalTransform2D` is the **world** transform, computed by
-  `transform.propagate2D` and read by
-  everything that cares where an entity is in the world: drawing, camera follow,
-  picking, physics
-  bodies. The scene loader adds it next to `Transform2D`; `ensureGlobals2D` (a
-  `.pre_update` system) adds it
-  to anything else. Read it with `transform.world2D(w, e)`, which falls back to
-  the local transform for an
-  entity without one. `transform.computeWorld2D(w, e)` walks the local
-  transforms and is right even
-  before a propagation (loaders and the editor use it).
-- `PrevTransform2D` is the world transform at the start of the tick, for render
-  interpolation:
-  `GlobalTransform2D.interpolate(prev, global, alpha)`. After a teleport call
-  `physics2d.teleport` (world
-  position) and, for an entity with children, `transform.settle2D(w)`.
-- `transform.setParent2D(w, e, parent, .world | .local)` reparents outside a
-  system: `.world` keeps the
-  entity where it is (the local transform is recomputed; this is the default),
-  `.local` keeps the
-  numbers so it moves with its new parent. A cycle is `error.Cycle`.
-- A destroyed parent destroys its children, and theirs, in the tick that finds
-  it dead.
-
-`propagate2D` runs at the start of the tick (`.pre_update`, after `savePrev2D`),
-before the bodies are
-synced and again after the step in `.post_update`, so cameras and drawing see
-where the bodies ended up.
-It is one exclusive system, with no allocation per tick:
-
-1. every global is a copy of its local transform (that is the whole story for
-roots);
-2. each `ChildOf` caches its parent and depth. When a parent link changed,
-depths are worked out again in
-   one parallel pass; otherwise this is one scan of the `ChildOf` column;
-3. depth 1, 2, ... are resolved one after the other, each level in parallel on
-the ECS workers. A child
-   reads its parent's global (written by the level above) and writes only its
-   own row.
-
-A cycle, or a chain deeper than `transform.max_depth` (32), stays a root.
-Measured with `zig build
--Doptimize=ReleaseFast ecs-bench` (Apple M-series, 100,002 entities in 4,762
-trees of root, 4 children
-and 16 grandchildren, per call of `propagate2D`): no workers 0.81 ms steady
-(1.25 ms for the first pass,
-which works out the depths), 0.82 ms when every root moved; with workers 0.18 ms
-steady, 0.21 ms when
-every root moved.
-
-Physics rules: a **static** body follows its entity's world transform (the
-physics layer reads
-`GlobalTransform2D`); a **kinematic** body integrates its velocity in the
-parent's space and Box2D gets
-the world place; **dynamic** and **character** bodies are simulated in world
-space: Box2D and
-`move_and_slide` work on the world position, and the local transform is derived
-from the result and
-the parent's world transform at the start of the step. A parent that moves in
-the same step carries
-such a body along. A simulated body under another simulated body is detached
-when its body is made (it
-becomes a root where it stands, and the log says so), because the two would
-fight over the same
-motion. Cameras may be children too: a camera is steered in world space and
-keeps its local transform.
+See
+[Transforms](https://enginex-org.github.io/enginex/guide/manual/transforms.html)
+in the guide.
 
 ## 2D GPU particles
 
@@ -2457,91 +2034,9 @@ on every frame with no extra code. Call `anim.install` once:
 
 ## The game runner
 
-`e.app.runGame(Game, init, options)` runs a game: it parses the flags, finds the
-assets, makes the world,
-the scene registry and the scene sources, loads the scene, hosts the editor and
-runs the app loop. It is the
-only way to run a game: the loop itself is not public, and `app.Config` is what
-`configure` edits.
-
-```zig
-pub const Game = struct {
-    pub const components = .{Mover};                           // the game's own; the engine's are built in
-    pub fn install(ctx: *e.app.Ctx) void { ... }               // systems, before the scene loads
-    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game { ... } // allocates the game; the scene is loaded
-    pub fn destroy(g: *Game) void { ... }                      // frees what `create` made, `g` too
-    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void { ... } // the world updates after it
-    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void { ... }
-};
-
-pub fn main(init: std.process.Init) !void {
-    e.app.runGame(Game, init, .{ .name = "mygame", .scene = "scenes/main.scene", .graph = "mygame.zon", .files = @import("game_files").files });
-}
-```
-
-Every callback is optional, and `install` takes the game's `Flags` as a last
-parameter; `create` takes them as a `flags` field of its argument struct.
-`create` and `destroy` come as a pair. `o.gpa` is the allocator of the run
-(`ctx.gpa`): the game keeps it and frees itself with it in `destroy`. A game
-without `create` is made as `.{}` and freed by the runner. The game is a
-pointer, and its address never changes, so it may hand out pointers into itself.
-`configureEditor(o[, flags])` runs before the game exists; a game that is its
-own editor host (`editorWorld`, or `editorHost(g)`) is bound once `create` ran,
-and `editorScript(g)` supplies the hook of a session that set `o.script =
-.from_game`.
-`sceneLoaded(g, ctx)` runs after the first load and after each
-editor reload
-(entity handles do not survive a reload, so refresh them there).
-`ctx.reloadScene()` makes the world and loads the scene again after the current
-tick, the same way, to restart a level. `ctx.mode` is `.play`, `.headless`,
-`.offscreen` or `.editor` (`--offscreen` on a backend that needs a window is
-`.play`); a game reads `ctx.gfx.headless` and never sets it. `ctx.gfx` is the
-renderer of the run: the layers to draw into, the view size, the quality
-settings and screenshots. Code that has only a world reaches it with
-`gfx.Gfx.of(world)`, which is null for a world no run draws. `ctx.world` keeps
-its address across reloads. `ctx.run` is the `app.Run` of this run:
-`ctx.quit(code)` ends it with
-an exit code, `ctx.run.time_scale` scales the tick delta, and
-`ctx.run.profiler` has what the profiler measured. An editor script
-ends its session with `s.quit(code)`.
-A scene that does not load prints `file:line:column: error: ...` and exits 1; in
-the editor it goes to the
-console and the scene that was open comes back.
-A game whose own flag picks the scene declares `pub fn sceneName(ctx:
-*e.app.Ctx, flags: Flags) ?[]const u8`: the runner calls it
-after parsing the flags and loads that scene in place of `Options.scene`; null
-keeps `Options.scene`. `graphName` does the same for
-the render graph.
-
-`addGame` compiles every `.scene`, `.material`, `.zon` and `.animgraph` file
-under `project_dir` into the
-module `game_files`, so a new material ships with no `@embedFile` line.
-A game that owns its world sets `scene = null` and keeps its own loading. A game
-with no assets folder
-sets `assets = false`.
-
-Every game takes `--assets=<dir>`, `--headless`, `--frames=<n>`, `--lockstep`,
-`--offscreen`, `--editor`,
-`--graph=<file>`, `--shots=<dir>` with `--shot-frames=1,30`, `--res=WxH`,
-`--scale=<n>`, `--lowdpi`,
-`--bench=<out>` with `--warmup=<n>`, `--no-vsync`, `--unthrottled`,
-`--report-startup`,
-`--workers=<n>` (the world's worker threads, 0 for the calling thread only;
-`Options.workers` is the default; a
-tier 1 game prints `ecs: <n> worker threads (--workers)`, a tier 2 game reads
-`ctx.flags.workers` when it makes its world),
-`--scene-fmt=<file>`, `--scene-check=<file>`, `--graph-fmt=<file>`,
-`--graph-check=<file>` and `--help`.
-`--scene-check` writes nothing and exits 1 with the file's name when
-`--scene-fmt` would change the file;
-`zig build check-scenes` runs it on every scene under `examples/` and `checks/`.
-A flag it does not know
-exits 2 and lists the known ones. A game adds its own with `pub const Flags =
-struct { demo: bool = false,
-shot_tick: u32 = 200 };` (`--demo`, `--shot-tick=7`) and receives the struct in
-`create`.
-`e.app.Harness(Game).init(gpa, options)` runs the same world and callbacks
-headless for a test.
+See [The app
+loop](https://enginex-org.github.io/enginex/guide/manual/app-loop.html) in the
+guide.
 
 ## Scenes
 
@@ -3488,83 +2983,9 @@ through
 
 ## Debug drawing
 
-`enginex.debug` draws lines, arrows, boxes, spheres, circles and crosses over
-the game. A game or an engine module appends shapes during a tick or while it
-records a frame. It writes no render code and the render graph needs no pass.
-
-```zig
-const dbg = e.debug.of(&world);
-dbg.line(a, b, .{ .color = .rgb(1, 0, 0) });
-dbg.arrow(pos, pos.add(velocity), .{});
-dbg.box(bounds, .{ .depth_test = false });          // drawn on top of the scene
-dbg.orientedBox(center, half, rot, .{ .ticks = 60 }); // stays for 60 ticks
-dbg.sphere(center, radius, .{});
-dbg.circle2d(pos, 24, .{});                           // 2D world coordinates
-```
-
-| Call | Shape |
-|---|---|
-| `line`, `polyline` | Segments between 3D points. `polyline` takes `closed`. |
-| `arrow` | A line with a head at its end. |
-| `box`, `orientedBox` | The edges of an `Aabb`, or of a box with half sizes and a rotation. |
-| `sphere`, `circle` | Three circles about the axes, or one circle in the plane of a normal. |
-| `cross` | Three axis lines through a point. |
-| `line2d`, `arrow2d`, `rect2d`, `orientedRect2d`, `circle2d`, `cross2d`, `polyline2d` | The same in 2D world coordinates. |
-
-`Style` has `color` (sRGB as written), `depth_test` (3D only, default true) and
-`ticks`. With `ticks = 0` a shape appended during a tick stays until the next
-tick starts, so a frame between two ticks still shows it and two ticks in one
-frame do not draw it twice. A shape appended while the frame is recorded is
-drawn in that frame only.
-
-Each world has its own list, a resource that `debug.of` creates on first use.
-The lists belong to the debug shapes of the run, `ctx.run.debug`, which a world
-finds through its link to the run (`World.init` with `.link = &ctx.run.link`). A
-world with no link is drawn by nothing, so its handle does nothing. Call
-`debug.install(&world)` once when the first shape comes from a system. A
-system that runs beside others takes `ecs.Res(debug.List)` and draws through
-`debug.from(list.get())`. Every thread of the world's pool appends to its own
-buffer. The frame joins the buffers in thread order and, when a parallel job
-appended, sorts the joined segments by their bytes, so the list is the same for
-0 and for N workers.
-
-The engine draws every list inside the present pass, after the last effect of
-the graph and under the screen-space layers of that pass. The colours are the
-ones given: tonemap, glow, depth of field and the temporal passes never see the
-lines, so TAA and FSR2 do not smear them. A line is a quad 1.5 points wide
-(`ctx.run.debug.line_width`) with a soft edge, on every backend. 3D lines use
-the
-view's projection without the TAA jitter. A view with a depth tested line gets
-one more depth pass of its opaque meshes, at the size of the output, and the
-pixel shader compares against it. That pass works with a multisampled or a
-scaled scene depth, and it is skipped in a frame without depth tested lines.
-Masked and blended meshes do not hide a line. 2D lines use the world transform
-of the output's 2D view.
-
-`-Ddebug-draw=<bool>` compiles it. The default is true for Debug builds and
-false otherwise, and `GameOptions.debug_draw` overrides it. Without it every
-call is an empty function and `debug.compiled` is false.
-`ctx.run.debug.enabled = false` turns it off at run time: nothing is appended
-and nothing is drawn. The editor
-has a Debug checkbox for it.
-
-In the editor the Scene view and the Game view draw the list of the game's
-world. A game can also draw for the edited world, where no system runs:
-
-```zig
-pub fn editorOverlay(g: *Game, world: *ecs.World) void {
-    const d = e.debug.of(world);
-    _ = nav3d.drawMesh(world, d, .{}); // any code that draws into `d`
-}
-```
-
-The editor calls it once per frame while the Scene view is visible. Its shapes
-show in the Scene view only, 2D or 3D, depth tested against the scene.
-`zig build hero3d -- --editor --debug-draw` shows the wolf's route and ranges.
-
-`zig build test-checks3d-debugdraw` checks a line in front of a wall, a depth
-tested box behind it, the same box with the depth test off and a 2D circle in
-screenshots.
+See [Debug
+drawing](https://enginex-org.github.io/enginex/guide/manual/debug-drawing.html)
+in the guide.
 
 ## Audio
 
@@ -6494,291 +5915,25 @@ by depth against each other.
 
 ## Deterministic math
 
-Simulation uses `enginex.math.det`. Rendering may use the builtins.
-
-Two machines that run the same simulation from the same inputs must end in the
-same state. Replays, lockstep netplay,
-a trace compared across a Mac and a Linux box and a bug report that says "seed
-7, tick 993" all need it. Jolt and
-Box2D already give the same bits everywhere. Game code does not when it calls
-`@sin`, `@cos`, `@exp`, `@log`, `@tan`,
-`std.math.atan2` or `@mod` on floats:
-
-- In ReleaseFast on macOS, LLVM merges `@sin(x)` and `@cos(x)` into libSystem's
-  `__sincosf_stret`, and `@exp`,
-  `@log` and `@tan` call libSystem. On Linux and in Debug they run Zig's
-  compiler_rt or glibc. These differ in the
-  last bit for 1% (sin) to 20% (tan) of inputs.
-- `@mod` on floats is lowered by the backend. LLVM computes `fmod(fmod(x, y) +
-  y, y)` for a negative `x`. Zig's own
-  x86_64 backend, the Debug default on x86_64 Linux, gives `y` where LLVM gives
-  `0` for a tiny negative `x`. A heading
-  difference of one ulp then turned the hero by a full circle on Linux and not
-  on macOS (hero3d, seed 1, tick 993).
-- `std.math.pow` for f32 is an approximation that differs from libm in 45% of
-  inputs. It is the same everywhere.
-
-`enginex.math.det` has these functions in plain Zig. It uses add, subtract,
-multiply, divide, square root,
-comparisons and bit operations. Zig's float mode is strict on every target, so
-there is no fused multiply-add and no
-reordering. The same operations give the same bits on x86_64 and arm64.
-
-```zig
-const det = e.math.det;
-const s = det.sin(angle);               // f32 or f64, same type out
-const a = det.atan2(dir.x, dir.z);      // y first, like std.math.atan2
-const k = 1 - det.exp(-rate * dt);
-const r = det.mod(x, tau);              // [0, tau), the bits LLVM's @mod gives, on every backend
-```
-
-The functions are `sin cos tan sincos atan atan2 asin acos exp log pow sqrt fmod
-mod fposmod angleDifference
-lerpAngle`. Each is within 1 ulp of the correctly rounded result. `pow` is
-within 0.54 ulp in f64, and the f32 `pow` is
-the f64 result rounded once. `sqrt` is the hardware instruction, which IEEE-754
-requires to be exact. The code is
-musl and FreeBSD msun, taken from Zig's `compiler_rt` and `std.math` and copied
-into `src/det/`, so a Zig
-upgrade cannot change the bits.
-
-The engine calls `det` wherever a value feeds the simulation: `Vec2.angle` and
-`fromAngle`, `lerpAngle`,
-`angleDifference`, `fposmod`, `Quat.axisAngle`, `fromEuler`, `slerp` and
-`toEuler`, 2D transform propagation, camera
-damping, shake, look-ahead and paths, the Box2D rotation helpers, the Jolt slope
-angle and the animation clock.
-Projections, light clusters, shadow splits, the audio mixer and the editor keep
-the builtins, because the last bit
-does not matter there. Games follow the same split. Steering, AI, timers, camera
-rigs and procedural spawns call
-`det`. A pulse in a shader uniform may call `@sin`.
-
-Do not compute one quantity with `det` on one machine and a builtin on another.
-
-`det.impl` has the portable code by width (`sin32`, `sin64`).
-
-`zig build det-bench` (use `-Doptimize=ReleaseFast`) prints ns per call against
-the builtins. On an Apple M-series
-laptop, f32: `sin` 2.2 (builtin 2.2), `cos` 2.4 (2.4), `tan` 2.0 (2.4), `exp`
-1.9 (1.2), `log` 1.7 (1.5),
-`atan2` 3.3 (3.2), `pow` 6.9 (`std.math.pow` 8.4), `mod` 3.4 (`@mod` 5.6). On an
-x86_64 Linux laptop, `sin` 1.6
-(2.6), `exp` 3.0 (4.0), `pow` 8.9 (18.8). hero3d runs 100000 ticks in 1.67 s
-before and after the change.
-
-### Finding where two runs differ
-
-`det.StateHash` hashes components, structs and floats by bit pattern. Hash each
-subsystem into its own hash, print one
-line per tick and diff two files:
-
-```sh
-zig build hero3d -- --headless --autopilot --seed=1 --ticks=1500 --tick-hash=mac.txt
-zig build courier-check -- --headless --autopilot=full --seed=1 --tick-hash=mac.txt
-# run the same on the other machine into linux.txt, then
-diff mac.txt linux.txt | head -1       # the first line is the first differing tick
-```
-
-hero3d writes `tick controls hero wolf camera animation crystals`. Courier
-writes `tick hero world bodies camera rng`.
-Compare the columns of the first differing line to see which subsystem went
-first, then print its fields at that tick.
-
-`examples/hero3d/golden_test.zig` prints `hash=` (hero and wolf positions) and
-`state=` (every subsystem on every tick). It
-checks that two runs and every worker count agree, and that this machine gives
-the values in `examples/hero3d/pins.zig`
-for the assets in `assets/3d`. The animation column of the state hash covers the
-playback state of each animator and
-leaves out its palette and root delta. `zig build hero3d-hash` prints both
-lines. Run it on each machine and compare.
-`zig build test-hero3d-golden` checks the pinned values. Debug and ReleaseFast
-builds give the same values.
-
-### Determinism tests
-
-`zig build test-det` runs `src/det/tests.zig` through the public functions.
-`golden.zig` holds 128 random inputs
-per function and width. Each has the bits the code gave when the table was made,
-and the correctly rounded result
-computed with 140-digit decimal arithmetic. The test fails when a bit differs,
-so the same file passing on x86_64 and
-arm64 is the cross-machine check. It also fails when a result is more than 1 ulp
-from the correct one. To add a
-function, add its inputs to the table generator, regenerate the table and run
-the test on both machines.
+See
+[Determinism](https://enginex-org.github.io/enginex/guide/manual/determinism.html)
+in the guide.
 
 ## Profiling
 
-F3 toggles the profiler overlay. `-Dprofiler=false` compiles the profiler out.
-`--bench=<out.json>` with `--frames=N` and `--warmup=N` runs an example for a
-fixed number of frames and writes a report. The format is in `src/profiler.zig`.
-
-`profiler.zone("name")`, `profiler.counter` and `profiler.add` record into the
-frame in progress from any engine or game code on the main thread. What a run
-measured is its `profiler.Stats`, which a game reads as `ctx.run.profiler`:
-`recentFrame()`, `recentZone("tick")`, `recentZones(rows)`, `frameTimes(out)`,
-`counterLast("gpu.ms")` and `writeReport(writer, info)`. A tool with no app loop
-makes its own with `profiler.Stats.create(.{ .gpa = gpa })` and calls
-`frameBegin()` and `frameEnd()` around each frame, as `tools/ecs_bench.zig`
-does.
-
-```sh
-zig build -Doptimize=ReleaseFast bench                  # Courier, headless: zig-out/bench/headless.json
-zig build -Doptimize=ReleaseFast ecs-bench              # ECS and transform benchmark: zig-out/bench/ecs.json
-zig build -Doptimize=ReleaseFast audio-bench            # the audio mixer on Courier's sounds and music, no device
-zig build -Doptimize=ReleaseFast profiler-bench         # ns per profiler zone, counter write and frame
-zig build -Doptimize=ReleaseFast debug-bench            # ns per debug drawing handle, segment and frame merge
-zig build -Doptimize=ReleaseFast boids-bench            # 10k to 200k boids: zig-out/bench/boids_*.json
-zig build -Doptimize=ReleaseFast physics3d-bench        # 10k boxes and 100 characters
-zig build -Doptimize=ReleaseFast det-bench              # deterministic math against the builtins
-zig build install-examples; zig-out/bin/bench-compare a.json b.json                 # compare two reports, exit 1 on regression
-```
-
-Courier takes the timing options `--lowdpi` (one pixel per point), `--res=WxH`
-(a window of exactly that many pixels), `--pass-off=a,b` (switch render graph
-passes off), `--no-vsync` and, on macOS, `--unthrottled` (render as fast as the
-GPU allows). hero3d takes `--res`, `--no-vsync` and `--unthrottled`, boids takes
-`--no-vsync`.
-
-`--lockstep` runs exactly one tick per rendered frame and ignores the wall
-clock, so screenshot runs repeat byte for byte. `--seed=N` fixes the random
-seed. Courier, hero3d and boids take both. A lockstep run ignores the keyboard,
-mouse and gamepads, so touching them does not change the frames.
-
-Screenshots of a lockstep run do not depend on the display. With `--lockstep`
-and `--shots=<dir>` (Courier, hero3d) or the rendered checks
-(`checks3d`), the engine draws every frame into an offscreen image of a fixed
-size
-(`app.Config.shot_size`, `ctx.gfx.setFixedSize`) and saves that image, whatever
-the window or the monitor. The window shows that image scaled to fit. The size
-is
-`--res` in points times `--scale` in pixels per point: Courier defaults to
-1600x900 at scale 2 (3200x1800, `--lowdpi` is scale 1), hero3d to 1600x900 at
-scale 1. It is the image a window of that size would give, byte for byte. Only
-Metal does this in a window today. Elsewhere the frame is drawn into the window
-and a shot
-has the size of the window (a message says so), unless the run is offscreen (see
-"Offscreen rendering"), whose frames have this size on Metal and Vulkan. The
-editor ignores it in a
-window; offscreen, it is the size of the image that stands in for the window.
+See
+[Profiling](https://enginex-org.github.io/enginex/guide/manual/profiling.html)
+and [Headless runs and
+CI](https://enginex-org.github.io/enginex/guide/platforms/headless-and-ci.html)
+in the guide.
 
 ## Testing
 
-`zig build test` runs the engine unit tests, the unit tests of the 2D profile,
-the tests of the sheet packer and of the SMAA scan, the scene tests of Courier,
-the headless autopilot, mechanics and jump probes of Courier, the render graph
-file check and the benchmark report check. It also runs the boids grid tests,
-the headless checks of nav2d and steering2d, the physics3d trace, the hero3d
-self checks and autopilot determinism, the headless checks of checks3d and
-anim3d, the check that every example rejects an unknown flag, the compile with
-`-Dprofiler=false` and the check that a game with no `.profile` stops.
-
-Every `test-*` step and every `check-*` step is added in
-`enginex-build/test.zig`; add a new test step there.
-
-| Step | What it runs |
-|---|---|
-| `test` | Everything above. |
-| `test-ecs` | The ECS tests alone. |
-| `test-scene` | Scene tests and Courier's scene file. |
-| `test-render` | Render graph, material and shader reflection tests. |
-| `test-3d` | Math, transforms, glTF, animation, lighting and 3D cameras. |
-| `test-physics3d` | The Jolt tests. |
-| `test-nav` | The navigation tests: a baked room, a path around a pillar, a place no path leads to, the agent radius, the same bytes from two bakes, a damaged file, agents with 0 and 4 workers. |
-| `test-nav2d-editor` | 2D navigation in nav2d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `nav2d.navmesh2d` and of its stamp, which are the bytes of a fresh bake of the scene. The Inspector says the mesh is up to date. A moved wall makes it say stale, a second bake clears that, and a bake after Undo writes the first bytes again. The Scene view draws the mesh and the selected agent's path, and the Game view draws neither. |
-| `test-det` | Golden tables of `math.det`. Run it on each machine. |
-| `test-sprite2d` | The built-in sprites and lights, measured in screenshots. Needs a window and a GPU. |
-| `test-editor` | The editor document and its commands, without a window. Courier's `--editor-probe` runs in an empty temporary folder (`tools/editor-cwd-test.sh`): the scene, a prefab, the render graph and an asset load from the project, the save lands in `.enginex/editor-probe/` of the project and the working directory stays empty. |
-| `test-anim-editor` | The Animation Graph Editor, drawn without a window and driven through its widgets: a graph built from nothing (parameters, states, a 1D blend, transitions with conditions) saves to the bytes of a hand-written file and steps like it tick for tick; a state and a 2D blend sample move by dragging; every kind of edit undoes and redoes to the same file bytes, also after Play and Stop; a crafted file shows each kind of problem; the example graphs have none and save to their own bytes; the graph of a 2D rig previews with the rig's clip lengths and its mask picks from the rig's bones. |
-| `test-skel2d-panel` | The Skeleton 2D panel, drawn without a window and driven through its widgets and the Scene view's tools: a two-bone rig built from nothing on a new mesh (bones, binding, automatic weights, a weight typed in) saves, loads again and bends as the engine's arm test expects; a brush stroke changes the weights inside the brush only and leaves every vertex normalised; every kind of edit is one undo step and undoes and redoes to the same file bytes; a bone that changes its parent or is deleted leaves the mesh bound and the other bones in place; the rigs of the example save to their own bytes; the overlay draws the bones, the picked bone and its weight colours for the selected entity only. |
-| `test-skel2d-editor` | Opens skel2d in the editor with `ENGINEX_EDITOR_CHECK=1`: the hero scene loads, saves and loads again, and the Animation Graph Editor previews the hero's graph: its active state and transition equal the entity's own graph stepped the same ticks with the rig's clip lengths, at rest and three ticks after the speed is set, and the canvas is live in Play. It then selects the hero: the Skeleton 2D panel opens the rig to the bytes of its file, and a screenshot shows the picked bone and the weight colours of two vertices where the overlay draws them, and none of them with nothing selected. A run with `ENGINEX_EDITOR_CHECK` reads the saved panel layout and never writes it. Needs a window and a GPU. |
-| `test-bonemap-editor` | The Bone Map panel, drawn without a window and driven through its widgets, on the MakeHuman character of anim3d with the clip library of `character.glb`: a role given another joint in the joint list saves, the walk is baked again and turns that joint and no longer the old one, also after a fresh load; the example's map opens and saves to its own bytes; every kind of edit is one undo step and undoes and redoes to the same file bytes; a crafted map shows each kind of issue, a click on an issue picks its role and the guess clears it; the overlay marks the picked role's joint where the model has it and every mapped joint by side, for the selected entity only; the preview poses the model with the map as edited before a save, changes no baked clip and gives the pose back; the map of a library is made by the first save and the clips are baked with it. |
-| `test-boids` | The boids grid. |
-| `test-hero3d` | hero3d self check, scene check, editor ids, the tween and timeline check and autopilot determinism. |
-| `bench-checks3d` | `zig build -Doptimize=ReleaseFast bench-checks3d -Dcheck=<name>` times one bench entry of `checks/3d/manifest.zig` and writes `zig-out/bench/<name>-<run>.json` for each of its runs (window and GPU). The effect benches (`ssrbench`, `ssilbench`, `glowbench`, `dofbench`, `exposurebench`, `volfogbench`, `sdfgibench`, `particlesbench`, `trailsbench`) run the graph without the stage, the stage off and on; the scale benches are `distancebench`, `lodbench`, `occlusionbench`, `skinbench`, `streamingbench` and `decalbench`; `animlodbench` is CPU only. |
-| `test-checks3d-anim` | Tweens and timelines, an animation graph, the animation level of detail and joint attachments on a plain world, headless: events on their ticks, states and blend weights, the same hashes with 0 and all workers and across a scene reload, palettes unchanged while nothing throttles, and a prop on a joint within 1e-4 m of the skin. |
-| `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks; the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold its posed vertices. No window or GPU. |
-| `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |
-| `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, a screenshot has the size of the window and shows a marker where the editor drew it, the Scene view draws the character (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. It then gives the character an `IkRig` and finds the overlay's colours in a screenshot at the projected targets, the pole and the start of each foot ray, and none of them with nothing selected. It then selects the human character: the Bone Map panel opens `human.bonemap` to the bytes of its file, and a screenshot shows the marker of the picked role's joint and the markers of a left, a right and a centre role where the overlay draws them, and none of them with nothing selected. Needs a window and a GPU. The Animation Graph Editor then previews the character's graph: its active state and transition equal the entity's own graph stepped the same ticks, at rest and three ticks after a jump, and the canvas is live in Play. |
-| `test-retarget` | The retargeting tests: the name guess for each rig and for Mixamo, Rigify, MakeHuman and mannequin names, bone map files, end effectors of a walk and arm clips between the two example rigs, arms out of the body, a round trip, hips scaling, a swapped map, level of detail with IK and attachments for 0 and 4 workers, and the Inspector notes with a hot reload. |
-| `test-anim3d-retarget` | Rendered check of a walk retargeted from `character.glb` to the MakeHuman character, side by side: end effectors in pixels, coverage and silhouettes against a shot of the empty ground (`--retarget-mutation=own` must fail it). Runs offscreen. |
-| `test-hero3d-editor-nav` | Navigation in hero3d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the wolf's path, and the Game view draws neither. |
-| `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
-| `test-checks3d-pointshadow` | Point light shadows in screenshots. Needs a window and a GPU. |
-| `test-hero3d-render` | hero3d drawn offscreen gives the autopilot hashes of `test-hero3d-golden`, and a real-time run loads. Needs a window and a GPU. |
-| `test-checks3d-debugdraw` | Debug drawing in screenshots: a line in front of a wall shows, a depth tested box behind the wall does not, the same box with the depth test off does, a 2D circle is where the 2D view puts it, and with `debug.enabled` false the picture is the one without shapes, byte for byte. Needs a window and a GPU. |
-| `test-checks3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
-| `test-hero3d-shadow-bias` | Shadow bias in metres in screenshots, offscreen by default: the lit gap at the foot of a 0.3 m cube 10 m below a spot light, of a 0.5 m cube and of a 0.1 m slab under the sun at 45 degrees is under 3 cm, a grazing floor and the back of a double-sided quad have no acne, and the cascades match the sun atlas of two graphs (4096 and 2048 texels). |
-| `test-checks3d-sky` | Colours are sRGB as written: a white floor under a uniform sky, a sun, a point light and a spot light has the radiance of the colour converted to linear, read from the HDR target (the graph copies it to the window with no tonemap). Needs a window and a GPU. |
-| `test-checks3d` | Every rendered check of `checks/3d` (`checks3d --check=<name>`; the list is `checks/3d/manifest.zig`): sky, skyshape and fogstart so far. `test-checks3d-<name>` runs one. Needs a window and a GPU. |
-| `test-checks3d-material` | Materials on `builtin:cube` mean what they say: a smooth metal cube takes the colour of the sky and none of the sun, a matte cube shows the sun, a rough metal cube is blurred, an emissive colour glows, and a cube without a material looks as it always did. Needs a window and a GPU. |
-| `test-checks3d-roughness` | The roughness limiter, on a rippled shiny metal floor seen from above with a camera that moves a millimetre a frame and no TAA: with it on, the share of floor pixels that jump 24 levels between two frames (sparkles) falls at least 10 times and the largest change of a 16 x 16 block between two frames at least 1.3 times; a flat plate of the same metal is not changed by it while the floor is; amount 0 draws what it draws off. Needs a window and a GPU. |
-| `test-checks3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
-| `test-checks3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
-| `test-checks3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
-| `test-checks3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut. Needs a window and a GPU. |
-| `test-checks3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Needs a window and a GPU. |
-| `test-checks3d-quality` | The antialiasing and upscaling settings: `ctx.gfx.setAntialiasing` and `ctx.gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
-| `test-checks3d-ssr` | Screen-space reflections off (the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
-| `test-checks3d-ssrturn` | A mirror wall under a black sky turns from 0 (its plane holds the view direction) to 90 degrees (it faces the camera) with a glowing box at the place its reflection shows at the wall's middle: the light the reflections add at 45 degrees, where the ray leaves sideways across the picture, is 0.5 to 2 times the value at 0, past 45 it only falls, by at most 0.35 of its largest value per degree, and at 90 nothing is left; while the wall turns half a degree a frame the largest 16 x 16 block step between frames stays at or below 0.3008. Offscreen with `-Doffscreen` (the default on Metal and Vulkan), or in a window. |
-| `test-checks3d-ssil` | Screen-space indirect lighting off (the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
-| `test-checks3d-dof` | Depth of field off (the camera's, or the stage) draws what the graph without the stage draws, byte for byte; a slab beyond the far distance has a blurred edge, one in focus is as sharp as without the stage, one in the transition is in between; a slab at 1 m has a smooth edge with no ring over a sharp wall; a sharp slab and a blurred wall do not bleed over each other either way; the shapes and qualities blur alike; the blur holds with TAA, with a render scale of 0.5 and with FSR2; a camera that slides while the focus distance falls, without and with TAA, and a point that moves a pixel a frame, do not flicker. Needs a window and a GPU. |
-| `test-checks3d-decal` | No decal in view, an inert decal, a cull mask that shares no layer and a decal past its distance fade all draw the scene without decals, byte for byte, and giving the meshes the layer brings the decal back to the byte; a decal changes its box and not one pixel outside it; the albedo mix, the upper and lower fades give their numbers; a normal fade of 0.5 keeps a wall at a right angle free of paint while the floor keeps it; a normal map tilted towards the sun, a metal ORM texture and an emission texture change what they should; a one texel checker on a floor and a wall does not flicker in any 16 x 16 or 4 x 4 block as the camera orbits, and a target does not swim on its surface, without and with TAA. Needs a window and a GPU. |
-| `test-checks3d-glow` | Glow off (the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
-| `test-checks3d-exposure` | A camera with the default exposure, and the stage off, draw what the graph without the stage draws, byte for byte; a camera multiplier of 2 and 0.5 scales a wall by 2 and 0.5; each tonemap curve (and white point) reads within 2 levels of a reference at greys of 0.05 to 4; auto exposure starts settled, settles a 0.05 wall and a 0.8 wall to the same display value, falls back smoothly in about 90 frames after a turn from the dark wall to the bright one and rises smoothly on the way back (no reversal, no step beyond a bound, no 16 x 16 block that steps more than 14 levels), and a still camera, without and with TAA, changes no block; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Writes `zig-out/exposure_curve.csv`, the mean level and the largest block step of every frame. Needs a window and a GPU. |
-| `test-checks3d-streaming` | Asset streaming over a road of props that holds 2.6 times the memory budget: the streamed models stay under the budget, every prop within the far plane has its model, no update takes more than 20 ms of CPU time of the main thread (wall times are printed, not asserted), everything is freed with the camera far from the road, and a walk back shows no 16 x 16 block that differs from the run with everything loaded (the first run is that reference). Needs a window and a GPU. |
-| `test-checks3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
-| `test-mesh2d-aa-add` | Add to graph for FXAA and SMAA on a graph that ends in a present pass with three inputs (mesh2d's lit graph, with turned rectangles that have hard edges): adding both leaves the picture the same bytes, FXAA on and SMAA on each change at least half of the hard-edge pixels, and both off give the first bytes again. Needs a window and a GPU. |
-| `test-mesh2d-smaa` | SMAA in a 2D game (mesh2d, whose `smaa.zon` puts SMAA in its build): turned rectangles drawn with hard edges, with SMAA off and at each preset. At least 0.35 of the edge pixels take a value in between, flat areas stay within 1 level, and an edge threshold of 0.4 leaves a weak edge alone. Needs a window and a GPU. |
-| `check-cross` | Compile the engine and the examples for Windows (Direct3D 11) and Linux, on x86_64 and aarch64, each with Vulkan and with GL. It ignores `-Dbackend`. With `-Doptimize=ReleaseSafe` it also scans the outputs for paths of the build machine. |
-| `check-release-paths` | Build shipping games (Courier, hero3d, the 2D and 3D `enginex init` games, and Courier for Windows and Linux), scan them for `/Users/`, `/home/`, `/nix/store/`, `.zig-cache`, the home folder and the checkout path, and run Courier and the `init` games from a copy of their folder in another working directory. |
-| `check-cross-c` | Compile sokol's C sources for Linux, for Vulkan and for GL. Needs a Linux sysroot. |
-| `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. The build also fails when that engine, or Courier's, reaches Jolt, Recast, meshoptimizer, cgltf or an FSR2 shader. |
-| `test-profile-required` | Generate a 2D game, remove its `.profile` line and build it: the build must fail with the message that names `.@"2d"` and `.@"3d"`. Part of `test`. |
-| `test-smaa-detect` | Generate a 2D game, check its build leaves SMAA out and fetches no `smaa` package, add an smaa present pass to its graph, check the next build takes SMAA in. Needs the network. |
-| `test-package` | A game generated by `init` builds and runs against the release archive of only the files that `.paths` in `build.zig.zon` lists, as a consumer of the package gets them. Needs the network. |
-| `test-install` | The path from a clean machine: `zig build install` installs only `enginex`, `enginex init` pins the release archive (a local archive, not the network), and the game builds and runs without building Jolt, Recast, FSR2 or meshoptimizer. Needs the network for the other dependencies. |
-| `test-init` | Generate a 2D and a 3D game with `enginex init` from a local release archive, check `build.zig.zon` pins that archive by URL and hash, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./<game> --editor` run in `zig-out/bin`, which must hold the same files afterwards. The editor lists the project's scene files, reads the render graph from the project and an asset from the asset folder, loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
-| `test-ik` | The IK tests: solvers on a skeleton, constraints on animated entities, foot placement on physics ground. |
-| `test-steering` | The steering tests: neighbour grid, ORCA avoidance, goals, a door with nav paths. |
-| `test-steering2d` | The steering2d example headless with 0 and 4 workers: both end in the pinned state. Part of `test`. |
-| `test-nav2d` | nav2d headless: every agent reaches the target around the walls with the door open, closed and cycling, 0 and 4 workers give one state, and the committed mesh is a fresh bake of the scene. |
-| `test-flags` | Every example rejects an unknown flag with exit code 2. Part of `test`. |
-| `test-no-comments-gate` | The self-test of `lint/scripts/no-comments-gate.sh`. Needs bash and git. |
-| `test-lights2d` | Soft 2D lights in screenshots: point and directional lights, soft shadows, normal maps and light masks. Needs a window and a GPU. |
-| `test-mesh2d` | 2D meshes in screenshots. Needs a window and a GPU. |
-| `test-culling2d` | 2D culling in screenshots. Needs a window and a GPU. |
-| `test-particles2d` | 2D GPU particles in screenshots. Needs a window and a GPU. |
-| `test-skel2d` | The 2D skeletal animation tests: skinning, weights, normals, graph, replay. |
-| `test-skel2d-render` | 2D skeletal animation in screenshots: a golden frame, seams, flicker and normals under bones. Runs offscreen. |
-| `test-courier-editor` | Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone, and the scripted session (`--editor-shots`) makes its edits and takes its pictures to the end. Needs a window and a GPU. |
-| `test-courier-render` | Courier's per-tick state hashes with every frame drawn offscreen equal the headless ones. Needs a window and a GPU. |
-| `test-checks3d-scenes` | Every checks3d scene loads and is in canonical form. Part of `test`. |
-| `test-checks3d-env` | The sky, ambient light and reflections in screenshots. Needs a window and a GPU. |
-| `test-checks3d-ssao` | Ambient occlusion in screenshots. Needs a window and a GPU. |
-| `test-checks3d-shadowedge` | The edges of sun and spot shadows: no texel steps, no flicker, one width across a cascade seam. Needs a window and a GPU. |
-| `test-checks3d-taasharpen` | The sharpening of the temporal pass cannot push a bright rim past its bound. Needs a window and a GPU. |
-| `test-checks3d-taamotion` | The velocity of moving, skinned and blended meshes under temporal antialiasing. Needs a window and a GPU. |
-| `test-checks3d-editoraa` | The Render Graph panel preview follows the FXAA switch. Needs a window and a GPU. |
-| `test-checks3d-editortaa` | Temporal antialiasing in the editor's Scene view. Needs a window and a GPU. |
-| `test-checks3d-trails` | Trails in screenshots. Needs a window and a GPU. |
-| `det-bench` | ns per call of `enginex.math.det` against the builtins. Use `-Doptimize=ReleaseFast`. |
-| `hero3d-hash` | Prints the hero3d autopilot hash and state hash for seeds 1 and 7, to compare machines. |
-| `gamepad-probe` | Prints every gamepad button, stick and trigger change as the action map sees it. No window. |
-| `audio-bench` | Mixes 120 s of Courier's sounds and music with no audio device and prints the time. Use `-Doptimize=ReleaseFast`. |
-| `profiler-bench` | Prints the ns of a profiler zone, a counter write and a frame of bookkeeping with 60 zones. Use `-Doptimize=ReleaseFast`. |
-| `debug-bench` | Prints the ns of a debug drawing handle, of a segment and of a frame's merge and drop per segment. Use `-Doptimize=ReleaseFast`. |
-| `init` | `zig build init -- --2d <dir>`: write a new game. |
-| `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
-| `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. Links Vulkan, or GL with `-Dbackend=gl`. |
-| `check-backend` | Fail when a Linux build does not link `libvulkan` without `-Dbackend` (or with `-Dbackend=vulkan`), or does not link `libGL` with `-Dbackend=gl`. Part of `check-cross`. |
-
-Tests describe what the engine does through its public interface. The engine
-tests read two fixtures in `src/testdata`: a font and a small skinned model,
-`models/rig.glb`, made by `tools/make_rig.py`. The checks on the real hero3d
-models are in `zig build test-hero3d`.
+See [Testing your
+game](https://enginex-org.github.io/enginex/guide/build/testing-your-game.html)
+and
+[Contributing](https://enginex-org.github.io/enginex/guide/project/contributing.html)
+in the guide.
 
 ## Platforms
 

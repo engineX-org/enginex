@@ -1,0 +1,83 @@
+const e = @import("enginex");
+const std = @import("std");
+
+const Transform2D = e.transform.Transform2D;
+
+// ANCHOR: game
+pub const Mover = struct { speed: f32 = 60 };
+
+pub const Game = struct {
+    pub const components = .{Mover};
+
+    pub fn tick(_: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        var it = ctx.world.query(.{ *Transform2D, Mover }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(Mover)) |*t, mv| t.pos.x += mv.speed * dt;
+        }
+    }
+};
+
+const files = [_]e.scene.EmbeddedFile{.{
+    .path = "scenes/main.scene",
+    .bytes =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .name = "crate", .components = .{ .Transform2D = .{}, .Mover = .{} } },
+    \\} }
+    ,
+}};
+
+const options: e.app.Options = .{ .name = "my_game", .scene = "scenes/main.scene", .files = &files, .assets = false, .audio = false };
+// ANCHOR_END: game
+
+fn crateX(h: *e.app.Harness(Game)) f32 {
+    var q = h.ctx.world.query(.{ Transform2D, Mover }).chunks();
+    return q.next().?.slice(Transform2D)[0].pos.x;
+}
+
+// ANCHOR: harness
+test "the crate moves one speed per second" {
+    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
+    defer h.deinit();
+    h.tick(60);
+    try std.testing.expectApproxEqAbs(@as(f32, 60), crateX(&h), 0.01);
+}
+// ANCHOR_END: harness
+
+// ANCHOR: workers
+test "the same ticks give the same state with 0 and 4 workers" {
+    var one = try e.app.Harness(Game).initWorkers(std.testing.allocator, options, 0);
+    defer one.deinit();
+    var four = try e.app.Harness(Game).initWorkers(std.testing.allocator, options, 4);
+    defer four.deinit();
+    one.tick(120);
+    four.tick(120);
+    var a: e.math.det.StateHash = .{};
+    a.update(crateX(&one));
+    var b: e.math.det.StateHash = .{};
+    b.update(crateX(&four));
+    try std.testing.expectEqual(a.final(), b.final());
+}
+// ANCHOR_END: workers
+
+// ANCHOR: reload
+test "a scene that does not load is reported and the open scene stays" {
+    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
+    defer h.deinit();
+    h.reload("not a scene");
+    try std.testing.expect(std.mem.find(u8, h.ctx.lastReport().?, "scenes/main.scene") != null);
+    try std.testing.expectEqual(@as(usize, 1), h.ctx.world.query(.{Mover}).count());
+}
+// ANCHOR_END: reload
+
+// ANCHOR: save
+test "a saved scene loads back to the same text" {
+    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
+    defer h.deinit();
+    const first = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(first);
+    h.reload(first);
+    const second = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(second);
+    try std.testing.expectEqualStrings(first, second);
+}
+// ANCHOR_END: save

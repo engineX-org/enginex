@@ -29,9 +29,9 @@
 //! Draw `GlobalTransform2D.interpolate(prev, global, alpha)`.
 //!
 //! Physics rules (see `physics2d.zig`): static and kinematic bodies follow their parent's world
-//! transform. Dynamic and character bodies are simulated in world space, so they must be roots: the
-//! physics layer detaches one that has a parent when its body is created, keeping its world
-//! transform, and logs it.
+//! transform. Dynamic and character bodies are simulated in world space, and their local transform is
+//! derived from the world result and the parent's world transform. One under another simulated body
+//! is detached when its body is created, keeping its world transform, and the log says so.
 const ecs = @import("ecs/ecs.zig");
 const m = @import("math.zig");
 const m3 = @import("math3d.zig");
@@ -46,9 +46,9 @@ pub const max_depth = 32;
 
 /// Where an entity is, relative to its parent (`ChildOf`), or to the world when it has no parent. In
 /// pixels, y grows down, angles in radians. `scale` is visual only: collider sizes do not follow it.
-/// The physics systems write it for dynamic and character bodies (which are roots), and read it for
-/// static bodies, so game code moves a kinematic body by writing `Body2D.velocity` and a teleport goes
-/// through `physics2d.teleport`.
+/// The physics systems write it for dynamic, kinematic and character bodies, and read it for static
+/// bodies. Game code moves a kinematic body by writing `Body2D.velocity`, and a teleport goes through
+/// `physics2d.teleport`.
 ///
 /// Files write the angle in degrees as `rot_deg` and keep the number as written: `rot_deg` holds what the
 /// file said (450 stays 450) while it agrees with `rot`, and a save derives it from `rot` once code changed `rot`.
