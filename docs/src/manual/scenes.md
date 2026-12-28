@@ -1,0 +1,124 @@
+# Scenes
+
+`enginex.scene` loads and saves entities from `.scene` files. A scene file is
+ZON text: one block per entity, with the entity's components and their fields.
+The editor edits the same files, with the game's own component types.
+
+```zig
+{{#include ../../snippets/project/scenes/level.scene}}
+```
+
+[Scene format](../reference/scene-format.md) lists every key and field kind
+the loader accepts. [Prefabs](prefabs.md) covers `.prefab` and the files it
+names.
+
+## Components a scene can hold
+
+A scene registry lists the component types a file may name. The engine
+registers its own for every game: `scene.builtin_components` holds the
+`components` of each module the build has. In a `.@"2d"` build those are the
+2D modules: `transform`, `camera2d`, `physics2d`, `sprite2d`, `lights2d`,
+`mesh2d`, `particles2d`, `skel2d`, `anim`, `nav2d`, `steering` and `audio`. A
+`.@"3d"` build adds `render3d`, `physics3d` and `nav3d`.
+
+A game lists only its own types in `Game.components`, and the runner adds the
+built-ins. Listing a built-in there is a compile error. The registry is
+generated at compile time from the types, so the editor lists, inspects, edits
+and saves the game's types without plugins.
+
+A component type is a struct. A few optional declarations change how files and
+the Inspector see it:
+
+```zig
+{{#include ../../snippets/scenes.zig:components}}
+```
+
+| Declaration | What it does |
+| --- | --- |
+| `scene_name = "Enemy"` | The name in files. The default is the short type name. |
+| `scene_skip = .{ "seen_hero" }` | Fields that are runtime state. They are never read or written and keep their default. |
+| `scene_runtime = .{ "rot" }` | Angles the code keeps in radians, or as a `Quat`. The file holds the twin field `rot_deg`. |
+| `scene_derives = .{ A, B }` | Components the loader adds next to this one and never saves. The game fills them in after a load. |
+| `scene_hints = .{ ... }` | How the Inspector shows each field. [Editor hooks](editor-hooks.md) lists the hints. |
+| `scene_dims = .@"2d"` | The profiles whose editor offers the component in Add component. |
+| `sceneNotes(self, world, e, out)` | Lines the Inspector shows under the fields, from state the fields do not hold. |
+
+A field of a type the scene format cannot hold, such as a pointer, is a compile
+error that names the field. Add it to `scene_skip` or change its type.
+`scene.Entry.fields` of a registry entry is the description the Inspector
+draws.
+
+## Loading and saving
+
+`scene.Prefabs` reads scene and prefab files through a `scene.Source` and keeps
+each prefab it has read. `scene.load` spawns the entities of a file into a
+world:
+
+```zig
+{{#include ../../snippets/scenes.zig:load}}
+```
+
+- `load` returns a `LoadResult`. It owns the strings and slices of the loaded
+  components, so keep it for as long as the entities live.
+- `loaded.find(id)` turns the scene id of the file into an entity.
+- Entities spawn in file order. A prefab tree spawns its root, then its other
+  nodes.
+- `instantiate` makes an entity from a prefab file at run time. Without an
+  `.id` it has no scene id, and `save` skips it.
+- `save` writes every entity that has a scene id. Saving an unchanged scene
+  gives the bytes it was loaded from.
+
+A file that does not load is an error. The message in the `scene.Diag` names
+the file, the line and the column:
+
+```text
+scenes/bad.scene:2:47: error: unknown field .range of Enemy (fields: .patrol_range)
+```
+
+Without a `diag`, a failed load prints the message to stderr.
+`LoadResult.warnings` holds `file:line:col: warning: ...` lines for what a load
+fixed up, such as an override of a node a prefab no longer has.
+
+The runner does all of this for a game that sets `Options.scene`, as
+[The app loop](app-loop.md) describes.
+
+## Where the files come from
+
+A `scene.Source` reads a file by its path:
+
+- `DiskSource` reads below a folder on disk.
+- `EmbeddedSource` serves copies compiled into the binary with `@embedFile`.
+- `LayeredSource` tries one source, then another.
+
+The runner reads from the project folder first and falls back to the copies
+`addGame` compiled in. A shipping build has no project folder, so it reads the
+compiled copies only. An edit to a scene file then shows on the next load,
+without a rebuild.
+
+## Changing scenes while the game runs
+
+`scene.Scenes` loads and unloads whole scene files:
+
+```zig
+{{#include ../../snippets/scenes.zig:scenes}}
+```
+
+```zig
+{{#include ../../snippets/scenes.zig:unload}}
+```
+
+- `load` adds the entities of a file beside the scenes already loaded. A file
+  that is loaded already is `error.AlreadyLoaded`.
+- `unload` destroys what that load made, prefab trees and nested scenes
+  included.
+- `change` loads the new scene first and unloads every other one only when
+  the load worked. A file that does not load leaves the running scenes alone.
+  Changing to a scene that is loaded reloads it.
+
+Each load has its own `SceneId.scope`, so two loaded scenes may use the same
+ids and names. A `#Name` in a tween or a timeline finds the entity of its own
+load.
+
+Call these between ticks, not from a system, since they spawn and destroy
+entities at once. Entity handles of an unloaded scene are dead. Find entities
+again with `find` on the `LoadResult` the call returned.

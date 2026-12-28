@@ -1,0 +1,30 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .local = 1,
+            .components = .{
+                .Transform2D = .{},
+                .Checkpoint = .{ .light = 2 },
+            },
+        },
+        .{
+            .local = 2,
+            .name = "flame",
+            .prefab = "prefabs/lamp_flame.scene",
+            .remove = .{ .Flicker },
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, -24 } },
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .local = 3,
+            .name = "hook",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, -40 } },
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+    },
+}

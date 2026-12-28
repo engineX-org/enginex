@@ -1,0 +1,35 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 31,
+            .prefab = "prefabs/lantern.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 96, 480 } },
+            },
+            .children = .{
+                .{
+                    .local = 2,
+                    .id = 32,
+                    .name = "yard flame",
+                    .components = .{
+                        .Glow = .{ .energy = 1.1 },
+                    },
+                },
+                .{ .local = 3, .id = 33 },
+            },
+        },
+        .{
+            .id = 40,
+            .prefab = "prefabs/lantern_big.scene",
+            .remove = .{ .Checkpoint },
+            .components = .{
+                .Transform2D = .{ .pos = .{ 400, 480 } },
+            },
+            .removed_children = .{ 3 },
+            .children = .{
+                .{ .local = 2, .id = 41 },
+            },
+        },
+    },
+}

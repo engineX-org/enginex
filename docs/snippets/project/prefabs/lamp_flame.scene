@@ -1,0 +1,5 @@
+.{ .version = 1, .components = .{
+    .Transform2D = .{},
+    .Glow = .{ .energy = 1.5 },
+    .Flicker = .{},
+} }

@@ -1,0 +1,28 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "lamp post",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 240, 96 } },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "bulb",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, -64 } },
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "crate",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 300, 96 } },
+                .Wall = .{},
+            },
+        },
+    },
+}

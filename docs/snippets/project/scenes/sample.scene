@@ -1,0 +1,18 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "guard",
+            .components = .{
+                .Sample = .{ .on = true, .count = 200, .ratio = 0.25, .mode = .alert, .at = .{ 2, 3 }, .tint = "6e8bb3", .shade = .{ 1, 0.8, 0.6, 0.5 }, .area = .{ 0, 0, 64, 32 }, .steps = .{ 9, 8, 7 }, .tags = .{ "night", "east" }, .limit = 1.5, .label = "north gate", .shape = .{ .circle = 12 }, .patrol = .{ .to = .{ 96, 0 } }, .target = 2 },
+            },
+        },
+        .{
+            .id = 2,
+            .components = .{
+                .Sample = .{},
+            },
+        },
+    },
+}

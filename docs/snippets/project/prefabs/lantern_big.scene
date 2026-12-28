@@ -1,0 +1,15 @@
+.{
+    .version = 1,
+    .prefab = "prefabs/lantern.scene",
+    .components = .{
+        .Transform2D = .{ .scale = .{ 1.6, 1.6 } },
+    },
+    .children = .{
+        .{
+            .local = 2,
+            .components = .{
+                .Glow = .{ .energy = 3 },
+            },
+        },
+    },
+}

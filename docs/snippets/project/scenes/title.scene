@@ -1,0 +1,6 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "logo", .components = .{ .Transform2D = .{} } },
+    },
+}

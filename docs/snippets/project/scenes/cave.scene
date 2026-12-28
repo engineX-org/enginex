@@ -1,0 +1,12 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "drips",
+            .components = .{
+                .AudioSource = .{ .asset = "audio/music/amb_mine.mp3", .loop = true, .play_on_start = false, .bus = .ambience },
+            },
+        },
+    },
+}

@@ -1,0 +1,8 @@
+.{
+    .version = 1,
+    .fill = "2e333f",
+    .rock = "art/rock_mine.png",
+    .rock_tint = .{ 0.78, 0.82, 0.9 },
+    .roughness = 5,
+    .tufts = true,
+}
