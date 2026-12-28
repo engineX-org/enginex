@@ -7,7 +7,14 @@
     .passes = .{
         .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
         // ANCHOR: pass
-        .{ .name = "post", .kind = .{ .present = .{ .material = "materials/post.material", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+        .{
+            .name = "post",
+            .kind = .{ .present = .{
+                .material = "materials/post.material",
+                .inputs = .{.{ .slot = "screen", .target = "scene" }},
+                .layers = .{"hud"},
+            } },
+        },
         // ANCHOR_END: pass
     },
 }

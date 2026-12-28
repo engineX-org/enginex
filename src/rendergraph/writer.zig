@@ -2,9 +2,13 @@
 //! that a file the editor saved parses and writes back to the same bytes.
 //!
 //! Layout rules: the top struct has one field per line. A field whose value is a list of structs
-//! (`layers`, `targets`, `passes`, `params`) has one element per line. Everything deeper is on one
-//! line. A field equal to its default is left out; fields without a default are always written.
-//! A string with a newline in it becomes a multi-line string literal.
+//! (`layers`, `targets`, `passes`, `params`) has one element per line when it has more than one
+//! element or holds a comment; otherwise it follows the rule below. Any other struct, union or
+//! list stays on one line when that line, with its trailing comma, fits in `line_limit` columns.
+//! When it does not, a struct has one field per line and a list one element per line, each indented
+//! by 4 with a trailing comma, and a union keeps its tag on the line it opens: `.{ .tag = .{`. A
+//! field equal to its default is left out; fields without a default are always written. A string
+//! with a newline in it, in a top field, becomes a multi-line string literal.
 //!
 //! The `//` comments of the file come back on lines of their own next to what they were written
 //! with (`Comments`): above the top field or the list element they are in or before, or above the
@@ -13,6 +17,8 @@
 const std = @import("std");
 
 pub const Error = std.Io.Writer.Error;
+
+pub const line_limit = 100;
 
 pub const Comments = struct {
     lines: []const Line = &.{},
@@ -175,7 +181,7 @@ fn topValue(w: *std.Io.Writer, v: anytype, comments: Comments, field: []const u8
     }
     try w.writeAll(" ");
     if (comptime listOfStructs(T)) return listLines(w, v, comments, field);
-    return inlineValue(w, v);
+    return writeValue(w, v, .{ .wrap = true, .line_indent = 4, .start_column = field.len + 8 });
 }
 
 /// The text of `value` in a fresh buffer owned by the caller.
@@ -225,17 +231,7 @@ fn eqlValue(T: type, a: T, b: T) bool {
 const spaces: [64]u8 = @splat(' ');
 
 fn listLines(w: *std.Io.Writer, items: anytype, comments: Comments, field: []const u8) Error!void {
-    const commented = comments.inList(field);
-    if (items.len == 0 and !commented) {
-        try w.writeAll(".{}");
-        return;
-    }
-    if (items.len == 1 and !commented) {
-        try w.writeAll(".{");
-        try inlineValue(w, items[0]);
-        try w.writeAll("}");
-        return;
-    }
+    if (items.len <= 1 and !comments.inList(field)) return writeValue(w, items, .{ .wrap = true, .line_indent = 4, .start_column = field.len + 8 });
     const Item = @typeInfo(@TypeOf(items)).pointer.child;
     try w.writeAll(".{\n");
     for (items, 0..) |it, i| {
@@ -247,7 +243,7 @@ fn listLines(w: *std.Io.Writer, items: anytype, comments: Comments, field: []con
             try w.writeAll("\n");
         }
         try w.writeAll(spaces[0..8]);
-        try inlineValue(w, it);
+        try writeValue(w, it, .{ .wrap = true, .line_indent = 8, .start_column = 8 });
         try w.writeAll(",\n");
     }
     for (comments.lines) |l| {
@@ -277,74 +273,84 @@ fn multiline(w: *std.Io.Writer, s: []const u8) Error!void {
     try w.writeAll(spaces[0..4]);
 }
 
-fn inlineValue(w: *std.Io.Writer, v: anytype) Error!void {
+fn writeValue(w: *std.Io.Writer, v: anytype, o: struct { wrap: bool = false, line_indent: usize = 0, start_column: usize = 0, after: usize = 0 }) Error!void {
     const T = @TypeOf(v);
+    if (@typeInfo(T) == .array) return writeValue(w, @as([]const @typeInfo(T).array.child, &v), o);
+    if (o.wrap) {
+        var count = std.Io.Writer.Discarding.init(&.{});
+        try writeValue(&count.writer, v, .{});
+        if (o.start_column + count.fullCount() + o.after + 1 <= line_limit) return writeValue(w, v, .{});
+    }
     switch (@typeInfo(T)) {
         .bool => try w.writeAll(if (v) "true" else "false"),
         .int, .comptime_int => try w.print("{d}", .{v}),
         .float => try float(w, v),
         .@"enum" => try w.print(".{s}", .{@tagName(v)}),
-        .optional => if (v) |x| try inlineValue(w, x) else try w.writeAll("null"),
+        .optional => if (v) |x| try writeValue(w, x, o) else try w.writeAll("null"),
         .pointer => |p| {
             if (p.size != .slice) @compileError("writer: cannot write " ++ @typeName(T));
-            if (p.child == u8) {
-                try w.print("\"{f}\"", .{std.zig.fmtString(v)});
-            } else {
-                try list(w, v);
+            if (p.child == u8) return w.print("\"{f}\"", .{std.zig.fmtString(v)});
+            if (v.len == 0) return w.writeAll(".{}");
+            if (o.wrap) {
+                try w.writeAll(".{\n");
+                for (v) |it| {
+                    try w.splatByteAll(' ', o.line_indent + 4);
+                    try writeValue(w, it, .{ .wrap = true, .line_indent = o.line_indent + 4, .start_column = o.line_indent + 4 });
+                    try w.writeAll(",\n");
+                }
+                try w.splatByteAll(' ', o.line_indent);
+                return w.writeAll("}");
             }
-        },
-        .array => |a| {
-            if (a.child == u8) {
-                try w.print("\"{f}\"", .{std.zig.fmtString(&v)});
-            } else {
-                try list(w, &v);
+            if (v.len == 1) {
+                try w.writeAll(".{");
+                try writeValue(w, v[0], .{});
+                return w.writeAll("}");
             }
+            try w.writeAll(".{ ");
+            for (v, 0..) |it, i| {
+                if (i > 0) try w.writeAll(", ");
+                try writeValue(w, it, .{});
+            }
+            try w.writeAll(" }");
         },
         .@"struct" => |s| {
-            try w.writeAll(".{");
+            try w.writeAll(if (o.wrap) ".{\n" else ".{");
             var first = true;
             inline for (s.field_names, s.field_types, s.field_attrs) |name, ft, attrs| {
                 const fv = @field(v, name);
                 if (!isDefault(ft, attrs, fv)) {
-                    try w.writeAll(if (first) " ." else ", .");
+                    if (o.wrap) {
+                        try w.splatByteAll(' ', o.line_indent + 4);
+                        try w.writeAll("." ++ name ++ " = ");
+                        try writeValue(w, fv, .{ .wrap = true, .line_indent = o.line_indent + 4, .start_column = o.line_indent + name.len + 8 });
+                        try w.writeAll(",\n");
+                    } else {
+                        try w.writeAll(if (first) " ." else ", .");
+                        try w.writeAll(name ++ " = ");
+                        try writeValue(w, fv, .{});
+                    }
                     first = false;
-                    try w.writeAll(name ++ " = ");
-                    try inlineValue(w, fv);
                 }
             }
-            try w.writeAll(if (first) "}" else " }");
+            if (o.wrap) {
+                try w.splatByteAll(' ', o.line_indent);
+                try w.writeAll("}");
+            } else {
+                try w.writeAll(if (first) "}" else " }");
+            }
         },
         .@"union" => |u| {
             const tag = std.meta.activeTag(v);
             inline for (u.field_names) |name| {
                 if (tag == @field(std.meta.Tag(T), name)) {
                     try w.writeAll(".{ ." ++ name ++ " = ");
-                    try inlineValue(w, @field(v, name));
+                    try writeValue(w, @field(v, name), .{ .wrap = o.wrap, .line_indent = o.line_indent, .start_column = o.start_column + name.len + 7, .after = o.after + 2 });
                     try w.writeAll(" }");
                 }
             }
         },
         else => @compileError("writer: cannot write " ++ @typeName(T)),
     }
-}
-
-fn list(w: *std.Io.Writer, items: anytype) Error!void {
-    if (items.len == 0) {
-        try w.writeAll(".{}");
-        return;
-    }
-    if (items.len == 1) {
-        try w.writeAll(".{");
-        try inlineValue(w, items[0]);
-        try w.writeAll("}");
-        return;
-    }
-    try w.writeAll(".{ ");
-    for (items, 0..) |it, i| {
-        if (i > 0) try w.writeAll(", ");
-        try inlineValue(w, it);
-    }
-    try w.writeAll(" }");
 }
 
 fn float(w: *std.Io.Writer, v: anytype) Error!void {
@@ -355,7 +361,7 @@ fn float(w: *std.Io.Writer, v: anytype) Error!void {
     }
 }
 
-test "writer: layout, defaults, round trip of the schema" {
+test "writer: layout, wrapping, defaults, round trip of the schema" {
     const schema = @import("schema.zig");
     const src: [:0]const u8 =
         \\.{
@@ -372,9 +378,21 @@ test "writer: layout, defaults, round trip of the schema" {
         \\        .{ .name = "glow", .format = .rgba16f, .scale = 0.5, .samples = 4 },
         \\    },
         \\    .passes = .{
-        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
-        \\        .{ .name = "down", .enabled = false, .kind = .{ .fullscreen = .{ .effect = "bloom_down", .inputs = .{.{ .slot = "src", .target = "scene" }}, .target = "glow", .set = .{.{ .name = "bright_pass", .value = .{1} }} } } },
-        \\        .{ .name = "final", .kind = .{ .present = .{ .material = "m.material", .layers = .{"hud"} } } },
+        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .targets = .{"scene"} } } },
+        \\        .{
+        \\            .name = "down",
+        \\            .enabled = false,
+        \\            .kind = .{ .fullscreen = .{
+        \\                .effect = "bloom_down",
+        \\                .inputs = .{.{ .slot = "src", .target = "scene" }},
+        \\                .target = "glow",
+        \\                .set = .{.{ .name = "bright_pass", .value = .{1} }},
+        \\            } },
+        \\        },
+        \\        .{
+        \\            .name = "final",
+        \\            .kind = .{ .present = .{ .material = "m.material", .layers = .{"hud"} } },
+        \\        },
         \\    },
         \\}
         \\

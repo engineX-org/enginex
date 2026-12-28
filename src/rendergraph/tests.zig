@@ -1670,7 +1670,15 @@ const commented =
     \\    .passes = .{
     \\        // ANCHOR: passes
     \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-    \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+    \\        // Onto the window.
+    \\        .{
+    \\            .name = "post",
+    \\            .kind = .{ .present = .{
+    \\                .effect = "post",
+    \\                .inputs = .{.{ .slot = "screen", .target = "scene" }},
+    \\                .layers = .{"hud"},
+    \\            } },
+    \\        },
     \\        // ANCHOR_END: passes
     \\    },
     \\    // Nothing else.
@@ -1712,7 +1720,14 @@ test "rendergraph: --graph-fmt keeps every comment next to what it was written w
             \\        // the whole world
             \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
             \\        // last
-            \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+            \\        .{
+            \\            .name = "post",
+            \\            .kind = .{ .present = .{
+            \\                .effect = "post",
+            \\                .inputs = .{.{ .slot = "screen", .target = "scene" }},
+            \\                .layers = .{"hud"},
+            \\            } },
+            \\        },
             \\        // after the passes
             \\    },
             \\}
@@ -1742,6 +1757,52 @@ test "rendergraph: --graph-fmt keeps every comment next to what it was written w
             \\    },
             \\    // the passes
             \\    .passes = .{.{ .name = "post", .kind = .{ .present = .{ .effect = "post" } } }},
+            \\}
+            \\
+            ,
+        },
+        .{
+            .in =
+            \\.{
+            \\    .targets = .{.{ .name = "scene", .note = "The picture the passes draw into and the window shows." }},
+            \\    .passes = .{
+            \\        .{
+            \\            // the world, wrapped by hand
+            \\            .name = "world",
+            \\            .kind = .{ .canvas = .{
+            \\                .layer = "world", // its layer
+            \\                .targets = .{"scene"},
+            \\            } },
+            \\        },
+            \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "post", .inputs = .{
+            \\            // one input
+            \\            .{ .slot = "screen", .target = "scene" },
+            \\        } } } }, // the window
+            \\        // after the passes
+            \\    },
+            \\}
+            \\
+            ,
+            .out =
+            \\.{
+            \\    .targets = .{
+            \\        .{ .name = "scene", .note = "The picture the passes draw into and the window shows." },
+            \\    },
+            \\    .passes = .{
+            \\        // the world, wrapped by hand
+            \\        // its layer
+            \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+            \\        // one input
+            \\        // the window
+            \\        .{
+            \\            .name = "post",
+            \\            .kind = .{ .present = .{
+            \\                .effect = "post",
+            \\                .inputs = .{.{ .slot = "screen", .target = "scene" }},
+            \\            } },
+            \\        },
+            \\        // after the passes
+            \\    },
             \\}
             \\
             ,
@@ -1787,7 +1848,13 @@ test "rendergraph: a Save of the render graph panel keeps the comments of the fi
     defer h.deinit();
     try std.testing.expect(h.setEnabled(.{ .pass = 0, .on = false }));
     try h.save();
-    const want = try replaced(commented, ".{ .name = \"world\", .kind", ".{ .name = \"world\", .enabled = false, .kind");
+    const want = try replaced(commented, ".{ .name = \"world\", .kind = .{ .canvas = .{ .layer = \"world\", .targets = .{\"scene\"} } } },",
+        \\.{
+        \\            .name = "world",
+        \\            .enabled = false,
+        \\            .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } },
+        \\        },
+    );
     defer gpa.free(want);
     try std.testing.expectEqualStrings(want, file.saved.?);
 

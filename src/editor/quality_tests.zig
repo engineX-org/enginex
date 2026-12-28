@@ -465,9 +465,23 @@ const File = struct {
     }
 };
 
-fn expectOnlyLinesOf(before: []const u8, after: []const u8, names: []const []const u8) !void {
-    var a = std.mem.splitScalar(u8, before, '\n');
-    var b = std.mem.splitScalar(u8, after, '\n');
+const Elements = struct {
+    text: []const u8,
+    pos: usize = 0,
+
+    fn next(e: *Elements) ?[]const u8 {
+        if (e.pos >= e.text.len) return null;
+        const rest = e.text[e.pos..];
+        const end_mark: []const u8 = if (std.mem.startsWith(u8, rest, "        .{\n")) "\n        },\n" else "\n";
+        const end = if (std.mem.find(u8, rest, end_mark)) |i| i + end_mark.len else rest.len;
+        e.pos += end;
+        return rest[0..end];
+    }
+};
+
+fn expectOnlyElementsOf(before: []const u8, after: []const u8, names: []const []const u8) !void {
+    var a: Elements = .{ .text = before };
+    var b: Elements = .{ .text = after };
     var changed: usize = 0;
     while (true) {
         const x = a.next();
@@ -482,7 +496,7 @@ fn expectOnlyLinesOf(before: []const u8, after: []const u8, names: []const []con
         for (names) |n| {
             if (std.mem.find(u8, x.?, n) != null) named = true;
         }
-        if (!named) log.err("changed line: {s}\n", .{x.?});
+        if (!named) log.err("changed element: {s}\n", .{x.?});
         try std.testing.expect(named);
     }
     try std.testing.expect(changed > 0);
@@ -519,5 +533,5 @@ test "editor: Save graph writes the sample count and the switches changed at run
     }
     const saved = try again.host.graphText(alloc);
     defer alloc.free(saved);
-    try expectOnlyLinesOf(canonical, saved, &.{ ".name = \"hdr\"", ".name = \"depth\"", ".name = \"ssao\"", ".name = \"ssao_blur\"" });
+    try expectOnlyElementsOf(canonical, saved, &.{ ".name = \"hdr\"", ".name = \"depth\"", ".name = \"ssao\"", ".name = \"ssao_blur\"" });
 }

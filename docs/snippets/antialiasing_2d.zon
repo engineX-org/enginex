@@ -7,7 +7,14 @@
     .passes = .{
         .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
         // ANCHOR: smaa
-        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+        .{
+            .name = "smaa",
+            .kind = .{ .present = .{
+                .effect = "smaa",
+                .inputs = .{.{ .slot = "src", .target = "scene" }},
+                .layers = .{"hud"},
+            } },
+        },
         // ANCHOR_END: smaa
     },
 }

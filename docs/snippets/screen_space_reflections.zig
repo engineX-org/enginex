@@ -44,7 +44,13 @@ test "screen-space reflections: the graph with the stage checks clean and the sc
 test "screen-space reflections: without a sky stage the plan warns and the stage copies the scene" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
-    const sky = "        .{ .name = \"sky\", .kind = .{ .scene3d = .{ .stage = .sky, .color = \"hdr\", .depth = \"depth\" } } },\n";
+    const sky =
+        \\        .{
+        \\            .name = "sky",
+        \\            .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } },
+        \\        },
+        \\
+    ;
     const no_sky = try std.mem.replaceOwned(u8, gpa, graph, sky, "");
     defer gpa.free(no_sky);
     try std.testing.expect(no_sky.len < graph.len);
