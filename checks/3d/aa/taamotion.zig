@@ -106,7 +106,7 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames + 1;
-            self.vp0 = render3d.render.frame.vp_still;
+            self.vp0 = gx.r3d.frame.vp_still;
             return null;
         }
         const k = frames - self.t0;
@@ -133,7 +133,7 @@ pub const Check = struct {
             else => {},
         }
         if (k >= pose_at) self.poseShots(gx, k - pose_at);
-        if (k == pose_at + 80) return self.evaluate();
+        if (k == pose_at + 80) return self.evaluate(gx);
         return null;
     }
 
@@ -199,14 +199,14 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
-        if (!render3d.render.frame.vp_still.approx(self.vp0, 1e-4)) {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
+        if (!gx.r3d.frame.vp_still.approx(self.vp0, 1e-4)) {
             self.fail("the camera moved during the check", .{});
             return 1;
         }
         const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
         defer ref.deinit();
-        const vp = render3d.render.frame.vp_still;
+        const vp = gx.r3d.frame.vp_still;
 
         const a = taa.pixelOf(vp, start.add(Vec3.v(-1.8, 1.8, 0)), ref);
         const b = taa.pixelOf(vp, home.add(Vec3.v(1.8, -1.8, 0)), ref);

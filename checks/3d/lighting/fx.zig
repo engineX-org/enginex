@@ -41,7 +41,7 @@ pub const Check = struct {
                 setFog(.{ .world = world, .on = true });
             },
             32 => gx.requestScreenshot(fog_png),
-            40 => return self.evaluate(),
+            40 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -52,7 +52,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         const base = gfx.readImageFile(base_png) orelse return self.unreadable();
         defer base.deinit();
         const ao = gfx.readImageFile(ao_png) orelse return self.unreadable();
@@ -63,7 +63,7 @@ pub const Check = struct {
             self.fail("the shots differ in size", .{});
             return 1;
         }
-        const vp = render3d.render.frame.vp;
+        const vp = gx.r3d.frame.vp;
         // Floor with nothing near it; the foot of the wall is sampled below.
         const open_at = pixelOf(vp, Vec3.v(1.5, 0, 9.5), base);
         const near_at = pixelOf(vp, Vec3.v(4.5, 0.6, 9.2), base);

@@ -102,7 +102,7 @@ fn modelOf(w: *ecs.World, e: Entity) *const @import("model.zig").Model {
 fn jointModel(w: *ecs.World, e: Entity, name: []const u8) Vec3 {
     const md = modelOf(w, e);
     const j = attach.jointIndex(md, name).?;
-    const rows = anim.palettes.current(w.get(anim.Animator3D, e).?).?;
+    const rows = anim.FramePalettes.of(w).current(w.get(anim.Animator3D, e).?).?;
     const bind = attach.invertRows(md.skeleton.?.inverse_bind[j]);
     const m = pose_mod.mulRows(f32, rows[j], bind);
     return Vec3.v(m[3], m[7], m[11]);
@@ -114,7 +114,7 @@ fn jointWorld(w: *ecs.World, e: Entity, name: []const u8) Vec3 {
 }
 
 fn paletteBytes(w: *ecs.World, e: Entity) []const u8 {
-    const rows = anim.palettes.current(w.get(anim.Animator3D, e).?).?;
+    const rows = anim.FramePalettes.of(w).current(w.get(anim.Animator3D, e).?).?;
     return std.mem.sliceAsBytes(rows);
 }
 
@@ -145,7 +145,6 @@ test "ik: an arm reaches an entity that moves, an attachment on its hand follows
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 5 }, Quat.identity, "Idle_Loop", null);
     const p0 = reachTarget(&w, probe, "hand_r").sub(Vec3.v(5, 0, 0));
     const target = w.spawn(.{ tr.Transform3D{ .pos = p0.add(Vec3.v(0.1, 0.05, 0.12)) }, tr.PrevTransform3D{} });
@@ -178,7 +177,6 @@ test "ik: a target out of reach leaves the arm at full extension and the Inspect
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     const far = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 0.3, .y = 1.2, .z = 5 } }, tr.PrevTransform3D{} });
     var arm: [1]ik.Constraint = undefined;
     const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(&arm, far));
@@ -226,12 +224,10 @@ test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight
     var env = try Env.begin();
     defer env.end();
     for ([_]bool{ true, false }) |lod| {
-        anim_lod.defaults = if (lod) .{} else anim_lod.off;
-        defer anim_lod.defaults = .{};
         var w: ecs.World = undefined;
         try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
         defer w.deinit();
-        defer anim_lod.deinit();
+        anim_lod.Settings.of(&w).* = if (lod) .{} else anim_lod.off;
         const reach_probe = spawnChar(&w, .{ .x = 9 }, Quat.identity, "Walk_Loop", null);
         const p0 = reachTarget(&w, reach_probe, "hand_r").sub(Vec3.v(9, 0, 0));
         const target = w.spawn(.{ tr.Transform3D{ .pos = p0.add(Vec3.v(0.2, 0.35, 0.3)) }, tr.PrevTransform3D{} });
@@ -289,7 +285,6 @@ fn slopeRun(env: *Env, o: struct { workers: u32, deg: f32, with_ik: bool }) !Run
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = workers, .physics = true, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     floor(&w);
     ramp(&w, 0, deg, 8);
     const rig = ik.IkRig{ .hips = "pelvis", .constraints = &legs };
@@ -336,7 +331,6 @@ test "ik: the hips drop by what the lower foot needs on a ledge and both feet st
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = 0, .physics = true, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     ground(.{ .w = &w, .x = -3, .y = -0.5, .z = 0, .hx = 3, .hy = 0.5, .hz = 20, .rot = Quat.identity });
     ground(.{ .w = &w, .x = 3, .y = -0.7, .z = 0, .hx = 3, .hy = 0.5, .hz = 20, .rot = Quat.identity });
     const rig = ik.IkRig{ .hips = "pelvis", .constraints = &legs };
@@ -362,7 +356,6 @@ test "ik: an entity with IK never shares a pose with one without, and two with t
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20 }, Quat.identity, "Idle_Loop", null);
     const p0 = reachTarget(&w, probe, "hand_r").sub(Vec3.v(20, 0, 0));
     const point = [_]ik.Constraint{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target_pos = p0.add(Vec3.v(0.1, 0.15, 0.15)) }};
@@ -372,7 +365,7 @@ test "ik: an entity with IK never shares a pose with one without, and two with t
     const with_ik = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", rig);
     const twin = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", rig);
     run(&w, 8);
-    try std.testing.expectEqual(@as(u32, 2), anim_lod.stats.shared);
+    try std.testing.expectEqual(@as(u32, 2), anim_lod.State.of(&w).stats.shared);
     try std.testing.expectEqualSlices(u8, paletteBytes(&w, plain), paletteBytes(&w, plain2));
     try std.testing.expectEqualSlices(u8, paletteBytes(&w, with_ik), paletteBytes(&w, twin));
     try std.testing.expect(!std.mem.eql(u8, paletteBytes(&w, plain), paletteBytes(&w, with_ik)));
@@ -384,7 +377,6 @@ test "ik: a far entity skips IK at its low level of detail and shows the pose of
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .fov_deg = 55, .far = 200 } });
     const point = [_]ik.Constraint{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target_pos = .{ .x = 0.4, .y = 1.3, .z = -59.4 } }};
     const rig: ik.IkRig = .{ .constraints = &point };
@@ -409,7 +401,6 @@ test "ik: an entity that was hidden gets its IK pose in the frame that draws it 
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20, .z = -4 }, Quat.identity, "Idle_Loop", null);
     const p0 = reachTarget(&w, probe, "hand_r").sub(Vec3.v(20, 0, -4));
     const goal = p0.add(Vec3.v(0.12, 0.2, 0.18)).add(Vec3.v(0, 0, -4));
@@ -419,7 +410,7 @@ test "ik: an entity that was hidden gets its IK pose in the frame that draws it 
     const view = camera3d.current(&w);
     for (0..20) |_| {
         w.update(dt);
-        render.beginFrame(&w, view, 1);
+        render.Render3d.beginFrame(&w, view, 1);
     }
     try std.testing.expect(!w.get(anim.Animator3D, hero).?.lod.stale);
     try std.testing.expect(jointWorld(&w, hero, "hand_r").sub(goal).length() < 0.01);
@@ -427,20 +418,20 @@ test "ik: an entity that was hidden gets its IK pose in the frame that draws it 
     w.get(tr.Transform3D, target).?.pos = goal.add(Vec3.v(0, 0, 34));
     for (0..30) |_| {
         w.update(dt);
-        render.beginFrame(&w, view, 1);
+        render.Render3d.beginFrame(&w, view, 1);
     }
     try std.testing.expect(w.get(anim.Animator3D, hero).?.lod.stale);
     w.get(tr.Transform3D, hero).?.pos = .{ .z = -4 };
     w.get(tr.Transform3D, target).?.pos = goal;
     w.update(dt);
-    render.beginFrame(&w, view, 1);
+    render.Render3d.beginFrame(&w, view, 1);
     try std.testing.expect(!w.get(anim.Animator3D, hero).?.lod.stale);
     try std.testing.expect(jointWorld(&w, hero, "hand_r").sub(goal).length() < 0.02);
 }
 
 fn worldRot(w: *ecs.World, e: Entity, j: usize) Quat {
     const md = modelOf(w, e);
-    const rows = anim.palettes.current(w.get(anim.Animator3D, e).?).?;
+    const rows = anim.FramePalettes.of(w).current(w.get(anim.Animator3D, e).?).?;
     return @import("../anim/ik.zig").rotationOf(pose_mod.mulRows(f32, rows[j], attach.invertRows(md.skeleton.?.inverse_bind[j])));
 }
 
@@ -459,7 +450,6 @@ test "ik: look-at and chain constraints on a character keep every joint inside i
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     const gaze = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 1.5, .y = 1.7, .z = 2 } }, tr.PrevTransform3D{} });
     const cs = [_]ik.Constraint{
         .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = gaze, .max_angle_deg = 40, .limit_deg = 25 },
@@ -491,7 +481,6 @@ test "ik: probe gives a constraint's chain, target, pole and foot ray in world s
     var w: ecs.World = undefined;
     try newWorld(.{ .w = &w, .workers = 0, .physics = true, .link = &env.link });
     defer w.deinit();
-    defer anim_lod.deinit();
     floor(&w);
     const at = Vec3.v(3, 0.1, -2);
     const plain = spawnChar(&w, at.add(Vec3.v(8, 0, 0)), facing_x, "Idle_Loop", null);

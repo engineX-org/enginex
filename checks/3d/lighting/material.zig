@@ -60,7 +60,7 @@ pub const Check = struct {
             8 => gx.requestScreenshot(red_png),
             12 => setSky(world, .{ 0, 1, 0 }),
             20 => gx.requestScreenshot(green_png),
-            30 => return self.evaluate(),
+            30 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -71,7 +71,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         const red = gfx.readImageFile(red_png) orelse return self.unreadable();
         defer red.deinit();
         const green = gfx.readImageFile(green_png) orelse return self.unreadable();
@@ -80,7 +80,7 @@ pub const Check = struct {
             self.fail("the two shots differ in size", .{});
             return 1;
         }
-        const vp = render3d.render.frame.vp;
+        const vp = gx.r3d.frame.vp;
         var px: [6][2][2][3]f32 = undefined;
         for (std.enums.values(Cube)) |c| {
             for (std.enums.values(Face)) |f| {

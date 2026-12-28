@@ -51,22 +51,25 @@ pub const lod = struct {
 };
 
 pub const occlusion = struct {
+    pub fn prepare(ctx: *e.app.Ctx, run: []const u8) void {
+        ctx.gfx.r3d.settings.occlusion_culling = std.mem.startsWith(u8, run, "culled");
+        ctx.gfx.r3d.settings.shadows = !std.mem.endsWith(u8, run, "noshadows");
+    }
+
     pub const Check = struct {
         base: Runs = .{},
 
         pub fn start(self: *Check, run: []const u8, shots: ?[]const u8) void {
             self.base.start(run, shots);
-            render3d.settings.occlusion_culling = std.mem.startsWith(u8, run, "culled");
-            render3d.settings.shadows = !std.mem.endsWith(u8, run, "noshadows");
         }
 
         pub fn ready(_: *Check, world: *ecs.World) void {
             field.spawnWall(world, 40);
         }
 
-        pub fn step(_: *Check, _: *ecs.World, frames: u32, _: u32) ?u8 {
+        pub fn step(_: *Check, world: *ecs.World, frames: u32, _: u32) ?u8 {
             if (frames != 300) return null;
-            const st = render3d.render.stats;
+            const st = e.gfx.Gfx.of(world).?.r3d.stats;
             e.log.debug("checks3d: occlusion: {d} meshes in view, {d} kept out by occlusion culling, {d} draws\n", .{ st.visible, st.occlusion_culled, st.draws });
             return null;
         }

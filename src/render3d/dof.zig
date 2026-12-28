@@ -82,29 +82,6 @@ const Set = struct {
     }
 };
 
-var sets: [gfx.max_views]Set = @splat(.{});
-var pipe_copy: sg.Pipeline = .{};
-var pipe_coc: sg.Pipeline = .{};
-var pipe_line: sg.Pipeline = .{};
-var pipe_circle: sg.Pipeline = .{};
-var pipe_out: sg.Pipeline = .{};
-var smp_linear: sg.Sampler = .{};
-var smp_fetch: sg.Sampler = .{};
-
-/// Makes the pipelines and the samplers; call when the graph is activated.
-pub fn prepare(gx: *gfx.Gfx) void {
-    if (smp_linear.id == 0) {
-        smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-        smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    }
-    if (pipe_copy.id != 0) return;
-    pipe_copy = fullscreen(gx, "dof_copy", shd.dofCopyShaderDesc);
-    pipe_coc = fullscreen(gx, "dof_coc", shd.dofCocShaderDesc);
-    pipe_line = fullscreen(gx, "dof_line", shd.dofLineShaderDesc);
-    pipe_circle = fullscreen(gx, "dof_circle", shd.dofCircleShaderDesc);
-    pipe_out = fullscreen(gx, "dof_out", shd.dofOutShaderDesc);
-}
-
 fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
     var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = .RGBA16F;
@@ -134,6 +111,7 @@ pub const Params = struct {
 };
 
 pub const Run = struct {
+    pass: *Pass,
     set: usize,
     /// The HDR scene (a texture), the single-sample depth of the render size, and the attachment of the image the
     /// stage writes.
@@ -148,7 +126,7 @@ pub const Run = struct {
 
     pub fn run(r: Run) void {
         const d = r.p.dof;
-        const s = &sets[r.set];
+        const s = &r.pass.sets[r.set];
         s.base.want(r.w, r.h);
 
         var cp = std.mem.zeroes(shd.DofCocParams);
@@ -159,8 +137,8 @@ pub const Run = struct {
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_co_scene] = r.scene;
         bind.views[shd.VIEW_co_depth] = r.depth;
-        bind.samplers[shd.SMP_co_fetch] = smp_fetch;
-        begin(s.base.att, pipe_coc, bind, r.w, r.h);
+        bind.samplers[shd.SMP_co_fetch] = r.pass.smp_fetch;
+        begin(s.base.att, r.pass.pipe_coc, bind, r.w, r.h);
         sg.applyUniforms(shd.UB_dof_coc_params, sg.asRange(&cp));
         sg.draw(0, 3, 1);
         sg.endPass();
@@ -173,13 +151,13 @@ pub const Run = struct {
             s.full.want(r.w, r.h);
             const steps = line_steps[q];
             const dirs = if (d.shape == .box) [4]f32{ 1, 0, 0, 0 } else [4]f32{ 0, 1, 0, 0 };
-            linePass(.{ .src = s.base.tex, .dst = s.full, .w = r.w, .h = r.h, .steps = steps, .blur = blur, .dirs = dirs, .ratio = 1, .last = false, .first = true });
+            r.pass.linePass(.{ .src = s.base.tex, .dst = s.full, .w = r.w, .h = r.h, .steps = steps, .blur = blur, .dirs = dirs, .ratio = 1, .last = false, .first = true });
             const dir2 = if (d.shape == .box) [4]f32{ 0, 1, 0, 0 } else blk: {
                 const a = dirOf(1, 0.577350269189626);
                 const b = dirOf(-1, 0.577350269189626);
                 break :blk [4]f32{ a[0], a[1], b[0], b[1] };
             };
-            linePass(.{ .src = s.full.tex, .dst = .{ .att = r.out, .w = r.w, .h = r.h }, .w = r.w, .h = r.h, .steps = steps, .blur = blur, .dirs = dir2, .ratio = 1, .last = true, .first = false });
+            r.pass.linePass(.{ .src = s.full.tex, .dst = .{ .att = r.out, .w = r.w, .h = r.h }, .w = r.w, .h = r.h, .steps = steps, .blur = blur, .dirs = dir2, .ratio = 1, .last = true, .first = false });
             return;
         }
         const hw = halfOf(r.w);
@@ -188,8 +166,8 @@ pub const Run = struct {
         if (circle) {
             var bc = sg.Bindings{};
             bc.views[shd.VIEW_ci_src] = s.base.tex;
-            bc.samplers[shd.SMP_ci_smp] = smp_linear;
-            begin(s.half_a.att, pipe_circle, bc, hw, hh);
+            bc.samplers[shd.SMP_ci_smp] = r.pass.smp_linear;
+            begin(s.half_a.att, r.pass.pipe_circle, bc, hw, hh);
             const cc = shd.DofCircleParams{
                 .texel = .{ 1.0 / @as(f32, @floatFromInt(hw)), 1.0 / @as(f32, @floatFromInt(hh)), blur, circle_scale[q] },
                 .mode = .{ 0, luminance_cap, 0, 0 },
@@ -197,20 +175,35 @@ pub const Run = struct {
             sg.applyUniforms(shd.UB_dof_circle_params, sg.asRange(&cc));
             sg.draw(0, 3, 1);
             sg.endPass();
-            mixOut(r, s.base.tex, s.half_a.tex, hw, hh);
+            r.mixOut(s.base.tex, s.half_a.tex, hw, hh);
             return;
         }
         s.half_b.want(hw, hh);
         const steps = line_steps[q];
         const dirs = if (d.shape == .box) [4]f32{ 1, 0, 0, 0 } else [4]f32{ 0, 1, 0, 0 };
-        linePass(.{ .src = s.base.tex, .dst = s.half_a, .w = hw, .h = hh, .steps = steps, .blur = blur * 0.5, .dirs = dirs, .ratio = 0.5, .last = false, .first = true });
+        r.pass.linePass(.{ .src = s.base.tex, .dst = s.half_a, .w = hw, .h = hh, .steps = steps, .blur = blur * 0.5, .dirs = dirs, .ratio = 0.5, .last = false, .first = true });
         const dir2 = if (d.shape == .box) [4]f32{ 0, 1, 0, 0 } else blk: {
             const a = dirOf(1, 0.577350269189626);
             const b = dirOf(-1, 0.577350269189626);
             break :blk [4]f32{ a[0], a[1], b[0], b[1] };
         };
-        linePass(.{ .src = s.half_a.tex, .dst = s.half_b, .w = hw, .h = hh, .steps = steps, .blur = blur * 0.5, .dirs = dir2, .ratio = 0.5, .last = false, .first = false });
-        mixOut(r, s.base.tex, s.half_b.tex, hw, hh);
+        r.pass.linePass(.{ .src = s.half_a.tex, .dst = s.half_b, .w = hw, .h = hh, .steps = steps, .blur = blur * 0.5, .dirs = dir2, .ratio = 0.5, .last = false, .first = false });
+        r.mixOut(s.base.tex, s.half_b.tex, hw, hh);
+    }
+
+    fn mixOut(r: Run, base: sg.View, bokeh: sg.View, hw: i32, hh: i32) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_ou_base] = base;
+        bind.views[shd.VIEW_ou_bokeh] = bokeh;
+        bind.samplers[shd.SMP_ou_fetch] = r.pass.smp_fetch;
+        begin(r.out, r.pass.pipe_out, bind, r.w, r.h);
+        const op = shd.DofOutParams{
+            .size = .{ @floatFromInt(r.w), @floatFromInt(r.h), @floatFromInt(hw), @floatFromInt(hh) },
+            .misc = .{ luminance_cap, 0, 0, 0 },
+        };
+        sg.applyUniforms(shd.UB_dof_out_params, sg.asRange(&op));
+        sg.draw(0, 3, 1);
+        sg.endPass();
     }
 };
 
@@ -248,62 +241,59 @@ fn dirOf(x: f32, y: f32) [2]f32 {
     return .{ x / l, y / l };
 }
 
-/// One pass of the box or the hexagon from `src` into `dst`.
-fn linePass(o: struct { src: sg.View, dst: Img, w: i32, h: i32, steps: f32, blur: f32, dirs: [4]f32, ratio: f32, last: bool, first: bool }) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_ln_src] = o.src;
-    bind.samplers[shd.SMP_ln_smp] = smp_linear;
-    begin(o.dst.att, pipe_line, bind, o.w, o.h);
-    const lp = shd.DofLineParams{
-        .texel = .{ 1.0 / @as(f32, @floatFromInt(o.w)), 1.0 / @as(f32, @floatFromInt(o.h)), o.steps, o.blur },
-        .dir = o.dirs,
-        .mode = .{ o.ratio, if (o.last) 1 else 0, luminance_cap, if (o.first) 1 else 0 },
-    };
-    sg.applyUniforms(shd.UB_dof_line_params, sg.asRange(&lp));
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
+pub const Pass = struct {
+    sets: [gfx.max_views]Set = @splat(.{}),
+    pipe_copy: sg.Pipeline = .{},
+    pipe_coc: sg.Pipeline = .{},
+    pipe_line: sg.Pipeline = .{},
+    pipe_circle: sg.Pipeline = .{},
+    pipe_out: sg.Pipeline = .{},
+    smp_linear: sg.Sampler = .{},
+    smp_fetch: sg.Sampler = .{},
 
-/// The half size blur mixed with the sharp picture, into `r.out`.
-fn mixOut(r: Run, base: sg.View, bokeh: sg.View, hw: i32, hh: i32) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_ou_base] = base;
-    bind.views[shd.VIEW_ou_bokeh] = bokeh;
-    bind.samplers[shd.SMP_ou_fetch] = smp_fetch;
-    begin(r.out, pipe_out, bind, r.w, r.h);
-    const op = shd.DofOutParams{
-        .size = .{ @floatFromInt(r.w), @floatFromInt(r.h), @floatFromInt(hw), @floatFromInt(hh) },
-        .misc = .{ luminance_cap, 0, 0, 0 },
-    };
-    sg.applyUniforms(shd.UB_dof_out_params, sg.asRange(&op));
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
-
-/// The scene as it is: what the stage writes while it is off.
-pub fn copy(scene: sg.View, out: sg.View, w: i32, h: i32) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_cp_scene] = scene;
-    bind.samplers[shd.SMP_cp_fetch] = smp_fetch;
-    begin(out, pipe_copy, bind, w, h);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
-
-pub fn invalidatePipelines() void {
-    for ([_]*sg.Pipeline{ &pipe_copy, &pipe_coc, &pipe_line, &pipe_circle, &pipe_out }) |p| {
-        if (p.id != 0) sg.destroyPipeline(p.*);
-        p.* = .{};
+    /// Makes the pipelines and the samplers; call when the graph is activated.
+    pub fn prepare(self: *Pass, gx: *gfx.Gfx) void {
+        if (self.smp_linear.id == 0) {
+            self.smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+            self.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        }
+        if (self.pipe_copy.id != 0) return;
+        self.pipe_copy = fullscreen(gx, "dof_copy", shd.dofCopyShaderDesc);
+        self.pipe_coc = fullscreen(gx, "dof_coc", shd.dofCocShaderDesc);
+        self.pipe_line = fullscreen(gx, "dof_line", shd.dofLineShaderDesc);
+        self.pipe_circle = fullscreen(gx, "dof_circle", shd.dofCircleShaderDesc);
+        self.pipe_out = fullscreen(gx, "dof_out", shd.dofOutShaderDesc);
     }
-}
 
-pub fn shutdown() void {
-    invalidatePipelines();
-    for (&sets) |*s| s.destroy();
-    if (smp_linear.id != 0) {
-        sg.destroySampler(smp_linear);
-        sg.destroySampler(smp_fetch);
+    fn linePass(self: *Pass, o: struct { src: sg.View, dst: Img, w: i32, h: i32, steps: f32, blur: f32, dirs: [4]f32, ratio: f32, last: bool, first: bool }) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_ln_src] = o.src;
+        bind.samplers[shd.SMP_ln_smp] = self.smp_linear;
+        begin(o.dst.att, self.pipe_line, bind, o.w, o.h);
+        const lp = shd.DofLineParams{
+            .texel = .{ 1.0 / @as(f32, @floatFromInt(o.w)), 1.0 / @as(f32, @floatFromInt(o.h)), o.steps, o.blur },
+            .dir = o.dirs,
+            .mode = .{ o.ratio, if (o.last) 1 else 0, luminance_cap, if (o.first) 1 else 0 },
+        };
+        sg.applyUniforms(shd.UB_dof_line_params, sg.asRange(&lp));
+        sg.draw(0, 3, 1);
+        sg.endPass();
     }
-    smp_linear = .{};
-    smp_fetch = .{};
-}
+
+    /// The scene as it is: what the stage writes while it is off.
+    pub fn copy(self: *Pass, scene: sg.View, out: sg.View, w: i32, h: i32) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_cp_scene] = scene;
+        bind.samplers[shd.SMP_cp_fetch] = self.smp_fetch;
+        begin(out, self.pipe_copy, bind, w, h);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+    }
+
+    pub fn invalidatePipelines(self: *Pass) void {
+        for ([_]*sg.Pipeline{ &self.pipe_copy, &self.pipe_coc, &self.pipe_line, &self.pipe_circle, &self.pipe_out }) |p| {
+            if (p.id != 0) sg.destroyPipeline(p.*);
+            p.* = .{};
+        }
+    }
+};

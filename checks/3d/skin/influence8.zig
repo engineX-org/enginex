@@ -61,7 +61,7 @@ pub const Check = struct {
         placeCamera(world);
         if (k == 0) {
             if (!self.setup(e.Assets.of(world).?, mr0)) return 1;
-            if (self.mutation == .four) render3d.render.skin_influence_cap = 4;
+            if (self.mutation == .four) gx.r3d.skin_influence_cap = 4;
             common.setPass(.{ .gfx = gx, .name = "taa", .on = false });
             common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false });
             showRibbons(.{ .world = world, .on = false });
@@ -70,7 +70,7 @@ pub const Check = struct {
             4 => gx.requestScreenshot(png.bg),
             8 => showRibbons(.{ .world = world, .on = true }),
             12 => {
-                self.vp = render3d.render.frame.vp;
+                self.vp = gx.r3d.frame.vp;
                 gx.requestScreenshot(png.rest);
             },
             16 => for (names) |n| animOf(world, n).playOnce("Spread", 0),
@@ -92,7 +92,7 @@ pub const Check = struct {
         const d = k - self.done_at;
         switch (d) {
             4 => {
-                self.vp = render3d.render.frame.vp;
+                self.vp = gx.r3d.frame.vp;
                 self.palettes(world, &self.pal, null);
                 gx.requestScreenshot(png.spread);
             },
@@ -113,7 +113,7 @@ pub const Check = struct {
             else => {},
         }
         if (d == 48) {
-            self.vp = render3d.render.frame.vp;
+            self.vp = gx.r3d.frame.vp;
             self.palettes(world, &self.pal_move, &self.pal_prev);
             gx.requestScreenshot(png.vel_move);
         }

@@ -88,30 +88,29 @@ pub const Settings = struct {
     fn needsCache(s: Settings) bool {
         return s.rate_lod or s.budget > 0;
     }
+
+    /// The settings of `w`. Each world has its own, and starts with these defaults.
+    pub fn of(w: *ecs.World) *Settings {
+        if (w.resource(Settings)) |s| return s;
+        w.insertResource(Settings{});
+        return w.resource(Settings).?;
+    }
 };
 
 /// Every switch off: `render.animateSystem` evaluates every animator in full.
 pub const off: Settings = .{ .rate_lod = false, .share_poses = false, .skip_hidden = false, .budget = 0 };
 
-/// What a world gets as its `Settings` the first time `of` looks: set it before the world runs to start with the
-/// switches on. Each world then has its own.
-pub var defaults: Settings = .{};
-
-pub fn of(w: *ecs.World) *Settings {
-    if (w.resource(Settings)) |s| return s;
-    w.insertResource(defaults);
-    return w.resource(Settings).?;
-}
-
-/// The frames the renderer has built for a world. It counts `render.beginFrame` calls, so all the views of an
+/// The frames the renderer has built for a world. It counts `Render3d.beginFrame` calls, so all the views of an
 /// editor frame share one number.
-pub const Frames = struct { n: u32 = 0 };
+pub const Frames = struct {
+    n: u32 = 0,
 
-pub fn frameOf(w: *ecs.World) *Frames {
-    if (w.resource(Frames)) |f| return f;
-    w.insertResource(Frames{});
-    return w.resource(Frames).?;
-}
+    pub fn of(w: *ecs.World) *Frames {
+        if (w.resource(Frames)) |f| return f;
+        w.insertResource(Frames{});
+        return w.resource(Frames).?;
+    }
+};
 
 pub const Stats = struct {
     animated: u32 = 0,
@@ -124,103 +123,20 @@ pub const Stats = struct {
     caught_up: u32 = 0,
 };
 
-pub var stats: Stats = .{};
-
-pub var last_ns: u64 = 0;
-
 pub fn nowNs() u64 {
     clock.ensure();
     return @intFromFloat(stm.ns(stm.now()));
 }
 
-var tick_stats: Stats = .{};
-
 pub fn beginFrame(w: *ecs.World) void {
-    frameOf(w).n +%= 1;
+    Frames.of(w).n +%= 1;
 }
 
 pub fn markDrawn(w: *ecs.World, a: *Animator3D) void {
-    a.lod.drawn = frameOf(w).n;
+    a.lod.drawn = Frames.of(w).n;
 }
 
 const Slot = struct { rows: []Rows = &.{}, seen: u32 = 0, owner: u32 = 0, used: bool = false };
-
-var slots: std.ArrayList(Slot) = .empty;
-var free_slots: std.ArrayList(u32) = .empty;
-var stamp: u32 = 0;
-var used_slots: u32 = 0;
-
-pub fn cacheRows() usize {
-    var n: usize = 0;
-    for (slots.items) |s| n += s.rows.len;
-    return n;
-}
-
-fn allocSlot(n: usize) u32 {
-    const gpa = fileio.alloc;
-    const rows = gpa.alloc(Rows, 2 * n) catch @panic("oom (pose cache)");
-    used_slots += 1;
-    if (free_slots.pop()) |i| {
-        slots.items[i] = .{ .rows = rows, .used = true };
-        return i;
-    }
-    slots.append(gpa, .{ .rows = rows, .used = true }) catch @panic("oom (pose cache)");
-    return @intCast(slots.items.len - 1);
-}
-
-fn releaseSlot(i: u32) void {
-    const s = &slots.items[i];
-    if (!s.used) return;
-    fileio.alloc.free(s.rows);
-    s.* = .{};
-    used_slots -= 1;
-    free_slots.append(fileio.alloc, i) catch @panic("oom (pose cache)");
-}
-
-fn trimSlots() void {
-    while (slots.items.len > 0 and !slots.items[slots.items.len - 1].used) _ = slots.pop();
-    var k: usize = 0;
-    while (k < free_slots.items.len) {
-        if (free_slots.items[k] >= slots.items.len) _ = free_slots.swapRemove(k) else k += 1;
-    }
-    if (slots.items.len == 0) {
-        slots.clearAndFree(fileio.alloc);
-        free_slots.clearAndFree(fileio.alloc);
-    }
-}
-
-pub fn deinit() void {
-    const gpa = fileio.alloc;
-    for (slots.items) |s| if (s.rows.len > 0) gpa.free(s.rows);
-    slots.deinit(gpa);
-    free_slots.deinit(gpa);
-    cands.deinit(gpa);
-    order.deinit(gpa);
-    table.deinit(gpa);
-    jobs.deinit(gpa);
-    outs.deinit(gpa);
-    slots = .empty;
-    free_slots = .empty;
-    used_slots = 0;
-    cands = .empty;
-    order = .empty;
-    table = .empty;
-    jobs = .empty;
-    outs = .empty;
-}
-
-fn fromRows(a: *const Animator3D, n: usize) []Rows {
-    return slots.items[a.lod.slot].rows[0..n];
-}
-
-fn toRows(a: *const Animator3D, n: usize) []Rows {
-    return slots.items[a.lod.slot].rows[n .. 2 * n];
-}
-
-fn target(a: *const Animator3D, n: usize) []Rows {
-    if (a.lod.slot != anim.FramePalettes.none) return toRows(a, n);
-    return anim.palettes.writable(a);
-}
 
 const Cand = struct {
     a: *Animator3D,
@@ -253,24 +169,25 @@ const JobOut = struct {
     seen: u32 = 0,
     need: u128 = 0,
     pad: [32]u8 = undefined,
-    fn planRow(acc: *JobOut, o: struct { base: u32, row: u32, e: ecs.Entity, a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig }) void {
+    fn planRow(acc: *JobOut, o: struct { state: *State, base: u32, row: u32, e: ecs.Entity, a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig }) void {
         o.a.lod.plan = .none;
+        const tc = &o.state.tc;
         if (o.mr.rt.asset == assets.invalid) return;
         const md = &tc.models[o.mr.rt.asset].?.model;
         const sk = if (md.skeleton) |*s| s else {
-            if (!md.morph_clips or o.a.pal_tick != anim.palettes.epoch) return;
+            if (!md.morph_clips or o.a.pal_tick != tc.palettes.?.epoch) return;
             (o.a).step(md, tc.dt, o.xf);
             if (o.mw) |wts| anim.updateMorph(o.a, md, wts);
             return;
         };
         const st = tc.st;
         if (st.needsCache()) {
-            slotCheck(acc, o.row, o.e, o.a, sk.joints);
+            o.state.slotCheck(.{ .acc = acc, .row = o.row, .e = o.e, .a = o.a, .n = sk.joints });
         } else if (o.a.lod.slot != anim.FramePalettes.none) {
             o.a.lod.slot = anim.FramePalettes.none;
             o.a.lod.has = false;
         }
-        if (o.a.pal_tick != anim.palettes.epoch) return;
+        if (o.a.pal_tick != tc.palettes.?.epoch) return;
         const use_graph = useGraph(o.g);
         if (use_graph) {
             (o.g.?).step(o.g.?.rt.compiled.?, o.g.?.rt.binding.?, tc.dt);
@@ -322,7 +239,7 @@ const JobOut = struct {
         acc.n += 1;
         o.a.lod.cand = pos;
         const plan_ik = ikPlan(o.a, o.rig);
-        cands.items[pos] = .{
+        o.state.cands.items[pos] = .{
             .a = o.a,
             .g = if (use_graph) o.g else null,
             .asset = o.mr.rt.asset,
@@ -337,13 +254,7 @@ const JobOut = struct {
     }
 };
 
-var cands: std.ArrayList(Cand) = .empty;
-var order: std.ArrayList(u32) = .empty;
-var table: std.ArrayList(TableEntry) = .empty;
-var jobs: std.ArrayList(Job) = .empty;
-var outs: std.ArrayList(JobOut) = .empty;
-
-var tc: struct {
+const TickCtx = struct {
     dt: f32 = 0,
     st: Settings = .{},
     have_cam: bool = false,
@@ -353,51 +264,12 @@ var tc: struct {
     ortho_half: f32 = 1,
     frame: u32 = 0,
     models: []const ?*assets.Asset = &.{},
-} = .{};
+    palettes: ?*anim.FramePalettes = null,
+};
 
 fn useGraph(g: ?*graph.AnimGraph) bool {
     const gr = g orelse return false;
     return gr.rt.binding != null and gr.rt.compiled != null;
-}
-
-fn slotCheck(acc: *JobOut, row: u32, e: ecs.Entity, a: *Animator3D, n: usize) void {
-    if (a.lod.slot != anim.FramePalettes.none and a.lod.slot < slots.items.len) {
-        const sl = &slots.items[a.lod.slot];
-        if (sl.used and sl.owner == e.index and sl.rows.len == 2 * n) {
-            sl.seen = stamp;
-            acc.seen += 1;
-            return;
-        }
-    }
-    acc.need |= @as(u128, 1) << @intCast(row);
-    a.lod.has = false;
-}
-
-fn assignSlots() u32 {
-    var seen: u32 = 0;
-    for (jobs.items, 0..) |j, ji| {
-        const o = outs.items[ji];
-        seen += o.seen;
-        var bits_left = o.need;
-        while (bits_left != 0) {
-            const row = j.lo + @ctz(bits_left);
-            bits_left &= bits_left - 1;
-            const a = &j.ch.slice(Animator3D)[row];
-            const e = j.ch.entities()[row];
-            const n: usize = tc.models[j.ch.slice(Mesh3D)[row].rt.asset].?.model.skeleton.?.joints;
-            if (a.lod.slot != anim.FramePalettes.none and a.lod.slot < slots.items.len) {
-                const sl = &slots.items[a.lod.slot];
-                if (sl.used and sl.owner == e.index) releaseSlot(a.lod.slot);
-            }
-            a.lod.slot = allocSlot(n);
-            a.lod.has = false;
-            const sl = &slots.items[a.lod.slot];
-            sl.seen = stamp;
-            sl.owner = e.index;
-            seen += 1;
-        }
-    }
-    return seen;
 }
 
 fn levelOf(rate: u8) u2 {
@@ -485,79 +357,6 @@ fn higher(cs: []const Cand, xp: u32, yp: u32) bool {
     return x.id < y.id;
 }
 
-fn select(n: usize) void {
-    const st = tc.st;
-    const list = order.items[0..n];
-    const cs = cands.items;
-    const limited = st.budget > 0 and n > st.budget;
-    if (limited) std.sort.pdq(u32, list, @as([]const Cand, cs), higher);
-    var mask: usize = 0;
-    if (st.share_poses) {
-        const size = std.math.ceilPowerOfTwo(usize, @max(2 * n, 16)) catch @panic("anim lod: pose table size overflows");
-        if (table.items.len < size) table.resize(fileio.alloc, size) catch @panic("oom (anim lod)");
-        @memset(table.items[0..size], .{});
-        mask = size - 1;
-    }
-    var used: u32 = 0;
-    for (list) |pos| {
-        const c = &cs[pos];
-        var slot: usize = 0;
-        if (st.share_poses) {
-            slot = @as(usize, @truncate(c.key)) & mask;
-            while (table.items[slot].pos1 != 0 and table.items[slot].key != c.key) slot = (slot + 1) & mask;
-            const hit = table.items[slot].pos1;
-            if (hit != 0) {
-                c.plan = .member;
-                c.leader = hit - 1;
-                tick_stats.shared += 1;
-                continue;
-            }
-        }
-        if (limited and used >= st.budget) {
-            if (c.forced) {
-                tick_stats.forced += 1;
-            } else {
-                c.plan = .deferred;
-                tick_stats.deferred += 1;
-                continue;
-            }
-        }
-        used += 1;
-        c.plan = .leader;
-        tick_stats.evaluated += 1;
-        if (c.base_only) tick_stats.base_only += 1;
-        if (st.share_poses) table.items[slot] = .{ .key = c.key, .pos1 = pos + 1 };
-    }
-}
-
-fn beginEval(a: *Animator3D, n: usize) bool {
-    const st = tc.st;
-    var first = !a.lod.has;
-    if (a.lod.slot == anim.FramePalettes.none) {
-        a.lod.has = true;
-        a.lod.age = 0;
-        return first;
-    }
-    if (first) {
-        a.lod.gap = 0;
-        a.lod.lag = 0;
-        a.lod.span = 1;
-    } else if (st.interpolate) {
-        const f = @min(1.0, @as(f32, @floatFromInt(a.lod.age)) / @as(f32, @floatFromInt(a.lod.span)));
-        lerpRows(fromRows(a, n), toRows(a, n), f);
-        a.lod.gap = 1 + a.lod.lag;
-        const need = @ceil(a.lod.gap / @max(st.catch_up, 1));
-        a.lod.span = @intFromFloat(@min(@max(@as(f32, @floatFromInt(a.lod.rate)), need), 255));
-    } else {
-        a.lod.gap = 1 + a.lod.lag;
-        a.lod.span = 1;
-    }
-    a.lod.has = true;
-    a.lod.age = 0;
-    first = first and true;
-    return first;
-}
-
 fn lerpRows(dst: []Rows, to: []const Rows, f: f32) void {
     const V = @Vector(12, f32);
     const k: V = @splat(f);
@@ -578,298 +377,6 @@ fn mixRows(dst: []Rows, from: []const Rows, to: []const Rows, f: f32) void {
     }
 }
 
-fn leadFn(a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
-    if (a.lod.plan != .leader) return;
-    const md = &tc.models[mr.rt.asset].?.model;
-    const sk = &md.skeleton.?;
-    const n: usize = sk.joints;
-    const first = beginEval(a, n);
-    const out = target(a, n);
-    const detail: Detail = if (a.lod.base_only) .base else .full;
-    const plan = ikPlan(a, rig);
-    if (useGraph(g)) {
-        anim_graph.evaluateIk(.{ .g = g.?, .c = g.?.rt.compiled.?, .b = g.?.rt.binding.?, .sk = sk, .dt = a.lod.acc_dt, .out = out, .detail = detail, .plan = plan });
-    } else {
-        (a).evaluateIk(md, out, plan);
-    }
-    a.lod.acc_dt = 0;
-    if (first and a.lod.slot != anim.FramePalettes.none) @memcpy(fromRows(a, n), toRows(a, n));
-}
-
-fn showFn(a: *Animator3D, mr: *const Mesh3D) void {
-    switch (a.lod.plan) {
-        .none, .hidden, .pending => return,
-        .hold, .leader, .member, .deferred => {},
-    }
-    const sk = &tc.models[mr.rt.asset].?.model.skeleton.?;
-    const n: usize = sk.joints;
-    if (a.lod.plan == .member) {
-        a.lod.acc_dt = 0;
-        const first = beginEval(a, n);
-        const from_leader = target(a.lod.leader.?, n);
-        @memcpy(target(a, n), from_leader);
-        if (first and a.lod.slot != anim.FramePalettes.none) @memcpy(fromRows(a, n), toRows(a, n));
-        if (a.lod.leader.?.lod.base_only) a.lod.base_only = true;
-    }
-    if (a.lod.slot == anim.FramePalettes.none) return;
-    const out = anim.palettes.writable(a);
-    const to = toRows(a, n);
-    const age: f32 = @floatFromInt(a.lod.age);
-    const span: f32 = @floatFromInt(a.lod.span);
-    const f = @min(1.0, (age + 1) / span);
-    if (!tc.st.interpolate or f >= 1) {
-        @memcpy(out, to);
-    } else {
-        mixRows(out, fromRows(a, n), to, f);
-    }
-    a.lod.lag = if (tc.st.interpolate) age + a.lod.gap * (1 - f) else age;
-}
-
-fn buildJobs(w: *ecs.World, q: PlanQuery) usize {
-    jobs.clearRetainingCapacity();
-    const threads: usize = w.pool.n_workers + 1;
-    const job_rows: u32 = @intCast(std.math.clamp(q.count() / (threads * 6), 16, max_job_rows));
-    var rows: u32 = 0;
-    var it = q.chunks();
-    while (it.next()) |ch| {
-        var lo: u32 = 0;
-        while (lo < ch.n) : (lo += job_rows) {
-            const hi = @min(ch.n, lo + job_rows);
-            jobs.append(fileio.alloc, .{ .ch = ch, .lo = lo, .hi = hi, .base = rows + lo }) catch @panic("oom (anim lod)");
-        }
-        rows += ch.n;
-    }
-    return rows;
-}
-
-fn runJobs(w: *ecs.World, comptime f: fn (j: *const Job, ji: usize) void) void {
-    const Thunk = struct {
-        fn run(_: *anyopaque, i: u32, _: u32) void {
-            f(&jobs.items[i], i);
-        }
-    };
-    if (jobs.items.len == 0) return;
-    var unused: u8 = 0;
-    w.lockIteration();
-    defer w.unlockIteration();
-    w.pool.run(@intCast(jobs.items.len), &unused, Thunk.run);
-}
-
-fn planJob(j: *const Job, ji: usize) void {
-    const ch = j.ch;
-    const ents = ch.entities();
-    const as = ch.slice(Animator3D);
-    const mrs = ch.slice(Mesh3D);
-    const xfs = ch.slice(tr.Transform3D);
-    const gs = ch.slice(graph.AnimGraph);
-    const gts = ch.slice(tr.GlobalTransform3D);
-    const mws = ch.slice(morph.MorphWeights);
-    const rgs = ch.slice(ik.IkRig);
-    var acc: JobOut = .{};
-    var i: usize = j.lo;
-    while (i < j.hi) : (i += 1) {
-        acc.planRow(.{ .base = j.base, .row = @intCast(i - j.lo), .e = ents[i], .a = &as[i], .mr = &mrs[i], .xf = if (xfs.len > 0) &xfs[i] else null, .g = if (gs.len > 0) &gs[i] else null, .gt = if (gts.len > 0) &gts[i] else null, .mw = if (mws.len > 0) &mws[i] else null, .rig = if (rgs.len > 0) &rgs[i] else null });
-    }
-    outs.items[ji] = acc;
-}
-
-fn resolve(a: *Animator3D) void {
-    if (a.lod.plan != .pending) return;
-    const c = &cands.items[a.lod.cand];
-    a.lod.plan = c.plan;
-    if (c.plan == .member) a.lod.leader = cands.items[c.leader].a;
-}
-
-fn evalJob(j: *const Job, _: usize) void {
-    const ch = j.ch;
-    const as = ch.slice(Animator3D);
-    const mrs = ch.slice(Mesh3D);
-    const gs = ch.slice(graph.AnimGraph);
-    const rgs = ch.slice(ik.IkRig);
-    var i: usize = j.lo;
-    while (i < j.hi) : (i += 1) {
-        const a = &as[i];
-        resolve(a);
-        if (a.lod.plan == .member) continue;
-        leadFn(a, &mrs[i], if (gs.len > 0) &gs[i] else null, if (rgs.len > 0) &rgs[i] else null);
-        showFn(a, &mrs[i]);
-    }
-}
-
-fn memberJob(j: *const Job, _: usize) void {
-    const as = j.ch.slice(Animator3D);
-    const mrs = j.ch.slice(Mesh3D);
-    var i: usize = j.lo;
-    const gs = j.ch.slice(graph.AnimGraph);
-    const rgs = j.ch.slice(ik.IkRig);
-    while (i < j.hi) : (i += 1) {
-        const a = &as[i];
-        if (a.lod.plan != .member) continue;
-        const c = &cands.items[a.lod.cand];
-        if (!sameKey(&cands.items[c.leader], c)) {
-            a.lod.plan = .leader;
-            leadFn(a, &mrs[i], if (gs.len > 0) &gs[i] else null, if (rgs.len > 0) &rgs[i] else null);
-        }
-        showFn(a, &mrs[i]);
-    }
-}
-
-/// The serial part of the tick must have run (`anim.palettes.assign`, `anim_graph.resolve`). Steps every animated
-/// entity's logic and evaluates the poses the settings call for. The result does not depend on the worker count.
-pub fn tick(w: *ecs.World, dt: f32) void {
-    tc.models = (Assets.of(w) orelse return).models.slots.items;
-    dirty = true;
-    const st = of(w).*;
-    tc.frame = frameOf(w).n;
-    tc.dt = dt;
-    tc.st = st;
-    tc.have_cam = false;
-    if (w.resource(camera3d.CameraBrain3D)) |b| if (b.valid) {
-        const v = b.cur;
-        tc.have_cam = true;
-        tc.eye = v.pos;
-        tc.ortho = v.ortho;
-        tc.ortho_half = @max(v.ortho_half_h, 0.001);
-        tc.tan_half = @max(@tan(v.fov * 0.5), 0.001);
-    };
-    stamp +%= 1;
-    const total = blk: {
-        const z = prof.zone("anim_lod.jobs");
-        defer z.end();
-        break :blk buildJobs(w, w.query(plan_terms));
-    };
-    if (cands.items.len < total) cands.resize(fileio.alloc, total + total / 4 + 16) catch @panic("oom (anim lod)");
-    if (order.items.len < total) order.resize(fileio.alloc, total + total / 4 + 16) catch @panic("oom (anim lod)");
-    if (outs.items.len < jobs.items.len) outs.resize(fileio.alloc, jobs.items.len + jobs.items.len / 4 + 16) catch @panic("oom (anim lod)");
-    tick_stats = .{};
-    {
-        const z = prof.zone("anim_lod.plan");
-        defer z.end();
-        runJobs(w, planJob);
-    }
-    {
-        const z = prof.zone("anim_lod.slots");
-        defer z.end();
-        const seen = assignSlots();
-        if (seen != used_slots) {
-            var i: usize = 0;
-            while (i < slots.items.len) : (i += 1) {
-                const sl = &slots.items[i];
-                if (sl.used and sl.seen != stamp) releaseSlot(@intCast(i));
-            }
-        }
-        if (free_slots.items.len > 0) trimSlots();
-    }
-    var n: usize = 0;
-    {
-        const z = prof.zone("anim_lod.select");
-        defer z.end();
-        for (jobs.items, 0..) |j, ji| {
-            const o = outs.items[ji];
-            var k: u32 = 0;
-            while (k < o.n) : (k += 1) {
-                order.items[n] = j.base + k;
-                n += 1;
-            }
-            tick_stats.animated += o.animated;
-            tick_stats.hidden += o.hidden;
-        }
-        select(n);
-    }
-    {
-        const z = prof.zone("anim_lod.evaluate");
-        defer z.end();
-        runJobs(w, evalJob);
-    }
-    if (tick_stats.shared > 0) {
-        const z = prof.zone("anim_lod.members");
-        defer z.end();
-        runJobs(w, memberJob);
-    }
-    tick_stats.caught_up = 0;
-    stats = tick_stats;
-}
-
-var caught = std.atomic.Value(u32).init(0);
-
-fn catchFn(a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
-    if (!a.lod.stale or a.lod.drawn != tc.frame) return;
-    if (mr.rt.asset == assets.invalid or a.pal_tick != anim.palettes.epoch) return;
-    const md = &tc.models[mr.rt.asset].?.model;
-    const sk = if (md.skeleton) |*s| s else return;
-    const n: usize = sk.joints;
-    const out = target(a, n);
-    const plan = if (rig) |r| ik.planOf(r) else null;
-    if (useGraph(g)) {
-        anim_graph.evaluateIk(.{ .g = g.?, .c = g.?.rt.compiled.?, .b = g.?.rt.binding.?, .sk = sk, .dt = a.lod.acc_dt, .out = out, .detail = .full, .plan = plan });
-    } else {
-        (a).evaluateIk(md, out, plan);
-    }
-    if (a.lod.slot != anim.FramePalettes.none) {
-        @memcpy(fromRows(a, n), out);
-        @memcpy(anim.palettes.writable(a), out);
-    }
-    a.lod.acc_dt = 0;
-    a.lod.stale = false;
-    a.lod.has = true;
-    a.lod.age = 0;
-    a.lod.span = 1;
-    a.lod.gap = 0;
-    a.lod.lag = 0;
-    a.lod.base_only = false;
-    a.pal_prev = anim.FramePalettes.none;
-    _ = caught.fetchAdd(1, .monotonic);
-}
-
-/// Called by the renderer after it stamped the entities its lists hold: evaluates the pose of every entity that
-/// was hidden and is drawn now, so a frame never draws a stale pose.
-pub fn catchUp(w: *ecs.World) void {
-    if (!of(w).skip_hidden) return;
-    if (stats.hidden == 0) {
-        stats.caught_up = 0;
-        return;
-    }
-    tc.models = (Assets.of(w) orelse return).models.slots.items;
-    tc.frame = frameOf(w).n;
-    caught.store(0, .monotonic);
-    ik.gatherDrawn(w, tc.frame);
-    w.query(.{ *Animator3D, Mesh3D, ?*graph.AnimGraph, ?*const ik.IkRig }).parEachMin(catchFn, 4);
-    stats.caught_up = caught.load(.monotonic);
-}
-
-/// Gives the entity the pose a draw would give it if it was skipped as hidden, now: for code that needs the displayed pose of
-/// an entity before the frame's draw lists are known (a `JointAttachment` whose target comes back into view). Nothing
-/// happens for an entity that is not skipped.
-pub fn wake(w: *ecs.World, e: ecs.Entity) void {
-    const a = w.get(Animator3D, e) orelse return;
-    if (!a.lod.stale) return;
-    const mr = w.get(Mesh3D, e) orelse return;
-    tc.models = (Assets.of(w) orelse return).models.slots.items;
-    tc.frame = frameOf(w).n;
-    markDrawn(w, a);
-    ik.gatherEntity(w, e);
-    catchFn(a, mr, w.get(graph.AnimGraph, e), w.get(ik.IkRig, e));
-}
-
-fn releaseFn(a: *Animator3D) void {
-    if (a.lod.slot != anim.FramePalettes.none and a.lod.slot < slots.items.len) releaseSlot(a.lod.slot);
-    a.lod = .{ .drawn = a.lod.drawn };
-}
-
-pub fn live() bool {
-    return dirty;
-}
-
-var dirty = false;
-
-/// Called by the renderer on a tick where `w` has every switch off but its animators still hold state: frees the
-/// pose cache rows of `w`'s animators and clears their state, so the tick evaluates in full with nothing left over.
-pub fn release(w: *ecs.World) void {
-    dirty = false;
-    w.query(.{*Animator3D}).each(releaseFn);
-    trimSlots();
-}
-
 /// The box of the skinned model's poses that the clips make, with `model.anim_margin` on every side, in model space.
 pub fn animBox(md: *const model_mod.Model) m3.Aabb {
     const ab = md.anim_bounds;
@@ -877,3 +384,498 @@ pub fn animBox(md: *const model_mod.Model) m3.Aabb {
     const ex = ab.extents().scale(model_mod.anim_margin);
     return .{ .min = ab.min.sub(ex), .max = ab.max.add(ex) };
 }
+
+/// What the animation level of detail of one world keeps between ticks: the pose cache, the scratch lists of a tick and the counts of the last one.
+pub const State = struct {
+    stats: Stats = .{},
+    last_ns: u64 = 0,
+    tick_stats: Stats = .{},
+    slots: std.ArrayList(Slot) = .empty,
+    free_slots: std.ArrayList(u32) = .empty,
+    stamp: u32 = 0,
+    used_slots: u32 = 0,
+    cands: std.ArrayList(Cand) = .empty,
+    order: std.ArrayList(u32) = .empty,
+    table: std.ArrayList(TableEntry) = .empty,
+    jobs: std.ArrayList(Job) = .empty,
+    outs: std.ArrayList(JobOut) = .empty,
+    tc: TickCtx = .{},
+    caught: Caught = .{},
+    dirty: bool = false,
+
+    const Caught = struct { n: std.atomic.Value(u32) align(std.atomic.cache_line) = .init(0) };
+
+    pub fn of(w: *ecs.World) *State {
+        if (w.resource(State)) |s| return s;
+        w.insertResource(State{});
+        return w.resource(State).?;
+    }
+
+    pub fn cacheRows(self: *State) usize {
+        var n: usize = 0;
+        for (self.slots.items) |s| n += s.rows.len;
+        return n;
+    }
+
+    fn allocSlot(self: *State, n: usize) u32 {
+        const gpa = fileio.alloc;
+        const rows = gpa.alloc(Rows, 2 * n) catch @panic("oom (pose cache)");
+        self.used_slots += 1;
+        if (self.free_slots.pop()) |i| {
+            self.slots.items[i] = .{ .rows = rows, .used = true };
+            return i;
+        }
+        self.slots.append(gpa, .{ .rows = rows, .used = true }) catch @panic("oom (pose cache)");
+        return @intCast(self.slots.items.len - 1);
+    }
+
+    fn releaseSlot(self: *State, i: u32) void {
+        const s = &self.slots.items[i];
+        if (!s.used) return;
+        fileio.alloc.free(s.rows);
+        s.* = .{};
+        self.used_slots -= 1;
+        self.free_slots.append(fileio.alloc, i) catch @panic("oom (pose cache)");
+    }
+
+    fn trimSlots(self: *State) void {
+        while (self.slots.items.len > 0 and !self.slots.items[self.slots.items.len - 1].used) _ = self.slots.pop();
+        var k: usize = 0;
+        while (k < self.free_slots.items.len) {
+            if (self.free_slots.items[k] >= self.slots.items.len) _ = self.free_slots.swapRemove(k) else k += 1;
+        }
+        if (self.slots.items.len == 0) {
+            self.slots.clearAndFree(fileio.alloc);
+            self.free_slots.clearAndFree(fileio.alloc);
+        }
+    }
+
+    pub fn deinit(self: *State) void {
+        const gpa = fileio.alloc;
+        for (self.slots.items) |s| if (s.rows.len > 0) gpa.free(s.rows);
+        self.slots.deinit(gpa);
+        self.free_slots.deinit(gpa);
+        self.cands.deinit(gpa);
+        self.order.deinit(gpa);
+        self.table.deinit(gpa);
+        self.jobs.deinit(gpa);
+        self.outs.deinit(gpa);
+    }
+
+    fn fromRows(self: *State, a: *const Animator3D, n: usize) []Rows {
+        return self.slots.items[a.lod.slot].rows[0..n];
+    }
+
+    fn toRows(self: *State, a: *const Animator3D, n: usize) []Rows {
+        return self.slots.items[a.lod.slot].rows[n .. 2 * n];
+    }
+
+    fn target(self: *State, a: *const Animator3D, n: usize) []Rows {
+        if (a.lod.slot != anim.FramePalettes.none) return self.toRows(a, n);
+        return self.tc.palettes.?.writable(a);
+    }
+
+    fn slotCheck(self: *State, o: struct { acc: *JobOut, row: u32, e: ecs.Entity, a: *Animator3D, n: usize }) void {
+        if (o.a.lod.slot != anim.FramePalettes.none and o.a.lod.slot < self.slots.items.len) {
+            const sl = &self.slots.items[o.a.lod.slot];
+            if (sl.used and sl.owner == o.e.index and sl.rows.len == 2 * o.n) {
+                sl.seen = self.stamp;
+                o.acc.seen += 1;
+                return;
+            }
+        }
+        o.acc.need |= @as(u128, 1) << @intCast(o.row);
+        o.a.lod.has = false;
+    }
+
+    fn assignSlots(self: *State) u32 {
+        var seen: u32 = 0;
+        for (self.jobs.items, 0..) |j, ji| {
+            const o = self.outs.items[ji];
+            seen += o.seen;
+            var bits_left = o.need;
+            while (bits_left != 0) {
+                const row = j.lo + @ctz(bits_left);
+                bits_left &= bits_left - 1;
+                const a = &j.ch.slice(Animator3D)[row];
+                const e = j.ch.entities()[row];
+                const n: usize = self.tc.models[j.ch.slice(Mesh3D)[row].rt.asset].?.model.skeleton.?.joints;
+                if (a.lod.slot != anim.FramePalettes.none and a.lod.slot < self.slots.items.len) {
+                    const sl = &self.slots.items[a.lod.slot];
+                    if (sl.used and sl.owner == e.index) self.releaseSlot(a.lod.slot);
+                }
+                a.lod.slot = self.allocSlot(n);
+                a.lod.has = false;
+                const sl = &self.slots.items[a.lod.slot];
+                sl.seen = self.stamp;
+                sl.owner = e.index;
+                seen += 1;
+            }
+        }
+        return seen;
+    }
+
+    fn select(self: *State, n: usize) void {
+        const st = self.tc.st;
+        const list = self.order.items[0..n];
+        const cs = self.cands.items;
+        const limited = st.budget > 0 and n > st.budget;
+        if (limited) std.sort.pdq(u32, list, @as([]const Cand, cs), higher);
+        var mask: usize = 0;
+        if (st.share_poses) {
+            const size = std.math.ceilPowerOfTwo(usize, @max(2 * n, 16)) catch @panic("anim lod: pose table size overflows");
+            if (self.table.items.len < size) self.table.resize(fileio.alloc, size) catch @panic("oom (anim lod)");
+            @memset(self.table.items[0..size], .{});
+            mask = size - 1;
+        }
+        var used: u32 = 0;
+        for (list) |pos| {
+            const c = &cs[pos];
+            var slot: usize = 0;
+            if (st.share_poses) {
+                slot = @as(usize, @truncate(c.key)) & mask;
+                while (self.table.items[slot].pos1 != 0 and self.table.items[slot].key != c.key) slot = (slot + 1) & mask;
+                const hit = self.table.items[slot].pos1;
+                if (hit != 0) {
+                    c.plan = .member;
+                    c.leader = hit - 1;
+                    self.tick_stats.shared += 1;
+                    continue;
+                }
+            }
+            if (limited and used >= st.budget) {
+                if (c.forced) {
+                    self.tick_stats.forced += 1;
+                } else {
+                    c.plan = .deferred;
+                    self.tick_stats.deferred += 1;
+                    continue;
+                }
+            }
+            used += 1;
+            c.plan = .leader;
+            self.tick_stats.evaluated += 1;
+            if (c.base_only) self.tick_stats.base_only += 1;
+            if (st.share_poses) self.table.items[slot] = .{ .key = c.key, .pos1 = pos + 1 };
+        }
+    }
+
+    fn beginEval(self: *State, a: *Animator3D, n: usize) bool {
+        const st = self.tc.st;
+        var first = !a.lod.has;
+        if (a.lod.slot == anim.FramePalettes.none) {
+            a.lod.has = true;
+            a.lod.age = 0;
+            return first;
+        }
+        if (first) {
+            a.lod.gap = 0;
+            a.lod.lag = 0;
+            a.lod.span = 1;
+        } else if (st.interpolate) {
+            const f = @min(1.0, @as(f32, @floatFromInt(a.lod.age)) / @as(f32, @floatFromInt(a.lod.span)));
+            lerpRows(self.fromRows(a, n), self.toRows(a, n), f);
+            a.lod.gap = 1 + a.lod.lag;
+            const need = @ceil(a.lod.gap / @max(st.catch_up, 1));
+            a.lod.span = @intFromFloat(@min(@max(@as(f32, @floatFromInt(a.lod.rate)), need), 255));
+        } else {
+            a.lod.gap = 1 + a.lod.lag;
+            a.lod.span = 1;
+        }
+        a.lod.has = true;
+        a.lod.age = 0;
+        first = first and true;
+        return first;
+    }
+
+    fn leadFn(self: *State, a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
+        if (a.lod.plan != .leader) return;
+        const md = &self.tc.models[mr.rt.asset].?.model;
+        const sk = &md.skeleton.?;
+        const n: usize = sk.joints;
+        const first = self.beginEval(a, n);
+        const out = self.target(a, n);
+        const detail: Detail = if (a.lod.base_only) .base else .full;
+        const plan = ikPlan(a, rig);
+        if (useGraph(g)) {
+            anim_graph.evaluateIk(.{ .g = g.?, .c = g.?.rt.compiled.?, .b = g.?.rt.binding.?, .sk = sk, .dt = a.lod.acc_dt, .out = out, .detail = detail, .plan = plan });
+        } else {
+            (a).evaluateIk(md, out, plan);
+        }
+        a.lod.acc_dt = 0;
+        if (first and a.lod.slot != anim.FramePalettes.none) @memcpy(self.fromRows(a, n), self.toRows(a, n));
+    }
+
+    fn showFn(self: *State, a: *Animator3D, mr: *const Mesh3D) void {
+        switch (a.lod.plan) {
+            .none, .hidden, .pending => return,
+            .hold, .leader, .member, .deferred => {},
+        }
+        const sk = &self.tc.models[mr.rt.asset].?.model.skeleton.?;
+        const n: usize = sk.joints;
+        if (a.lod.plan == .member) {
+            a.lod.acc_dt = 0;
+            const first = self.beginEval(a, n);
+            const from_leader = self.target(a.lod.leader.?, n);
+            @memcpy(self.target(a, n), from_leader);
+            if (first and a.lod.slot != anim.FramePalettes.none) @memcpy(self.fromRows(a, n), self.toRows(a, n));
+            if (a.lod.leader.?.lod.base_only) a.lod.base_only = true;
+        }
+        if (a.lod.slot == anim.FramePalettes.none) return;
+        const out = self.tc.palettes.?.writable(a);
+        const to = self.toRows(a, n);
+        const age: f32 = @floatFromInt(a.lod.age);
+        const span: f32 = @floatFromInt(a.lod.span);
+        const f = @min(1.0, (age + 1) / span);
+        if (!self.tc.st.interpolate or f >= 1) {
+            @memcpy(out, to);
+        } else {
+            mixRows(out, self.fromRows(a, n), to, f);
+        }
+        a.lod.lag = if (self.tc.st.interpolate) age + a.lod.gap * (1 - f) else age;
+    }
+
+    fn buildJobs(self: *State, w: *ecs.World, q: PlanQuery) usize {
+        self.jobs.clearRetainingCapacity();
+        const threads: usize = w.pool.n_workers + 1;
+        const job_rows: u32 = @intCast(std.math.clamp(q.count() / (threads * 6), 16, max_job_rows));
+        var rows: u32 = 0;
+        var it = q.chunks();
+        while (it.next()) |ch| {
+            var lo: u32 = 0;
+            while (lo < ch.n) : (lo += job_rows) {
+                const hi = @min(ch.n, lo + job_rows);
+                self.jobs.append(fileio.alloc, .{ .ch = ch, .lo = lo, .hi = hi, .base = rows + lo }) catch @panic("oom (anim lod)");
+            }
+            rows += ch.n;
+        }
+        return rows;
+    }
+
+    fn runJobs(self: *State, w: *ecs.World, comptime f: fn (self: *State, j: *const Job, ji: usize) void) void {
+        const Thunk = struct {
+            fn run(ctx: *anyopaque, i: u32, _: u32) void {
+                const state: *State = @ptrCast(@alignCast(ctx));
+                f(state, &state.jobs.items[i], i);
+            }
+        };
+        if (self.jobs.items.len == 0) return;
+        w.lockIteration();
+        defer w.unlockIteration();
+        w.pool.run(@intCast(self.jobs.items.len), self, Thunk.run);
+    }
+
+    fn planJob(self: *State, j: *const Job, ji: usize) void {
+        const ch = j.ch;
+        const ents = ch.entities();
+        const as = ch.slice(Animator3D);
+        const mrs = ch.slice(Mesh3D);
+        const xfs = ch.slice(tr.Transform3D);
+        const gs = ch.slice(graph.AnimGraph);
+        const gts = ch.slice(tr.GlobalTransform3D);
+        const mws = ch.slice(morph.MorphWeights);
+        const rgs = ch.slice(ik.IkRig);
+        var acc: JobOut = .{};
+        var i: usize = j.lo;
+        while (i < j.hi) : (i += 1) {
+            acc.planRow(.{ .state = self, .base = j.base, .row = @intCast(i - j.lo), .e = ents[i], .a = &as[i], .mr = &mrs[i], .xf = if (xfs.len > 0) &xfs[i] else null, .g = if (gs.len > 0) &gs[i] else null, .gt = if (gts.len > 0) &gts[i] else null, .mw = if (mws.len > 0) &mws[i] else null, .rig = if (rgs.len > 0) &rgs[i] else null });
+        }
+        self.outs.items[ji] = acc;
+    }
+
+    fn resolve(self: *State, a: *Animator3D) void {
+        if (a.lod.plan != .pending) return;
+        const c = &self.cands.items[a.lod.cand];
+        a.lod.plan = c.plan;
+        if (c.plan == .member) a.lod.leader = self.cands.items[c.leader].a;
+    }
+
+    fn evalJob(self: *State, j: *const Job, _: usize) void {
+        const ch = j.ch;
+        const as = ch.slice(Animator3D);
+        const mrs = ch.slice(Mesh3D);
+        const gs = ch.slice(graph.AnimGraph);
+        const rgs = ch.slice(ik.IkRig);
+        var i: usize = j.lo;
+        while (i < j.hi) : (i += 1) {
+            const a = &as[i];
+            self.resolve(a);
+            if (a.lod.plan == .member) continue;
+            self.leadFn(a, &mrs[i], if (gs.len > 0) &gs[i] else null, if (rgs.len > 0) &rgs[i] else null);
+            self.showFn(a, &mrs[i]);
+        }
+    }
+
+    fn memberJob(self: *State, j: *const Job, _: usize) void {
+        const as = j.ch.slice(Animator3D);
+        const mrs = j.ch.slice(Mesh3D);
+        var i: usize = j.lo;
+        const gs = j.ch.slice(graph.AnimGraph);
+        const rgs = j.ch.slice(ik.IkRig);
+        while (i < j.hi) : (i += 1) {
+            const a = &as[i];
+            if (a.lod.plan != .member) continue;
+            const c = &self.cands.items[a.lod.cand];
+            if (!sameKey(&self.cands.items[c.leader], c)) {
+                a.lod.plan = .leader;
+                self.leadFn(a, &mrs[i], if (gs.len > 0) &gs[i] else null, if (rgs.len > 0) &rgs[i] else null);
+            }
+            self.showFn(a, &mrs[i]);
+        }
+    }
+
+    /// The serial part of the tick must have run (`FramePalettes.assign`, `anim_graph.resolve`). Steps every animated
+    /// entity's logic and evaluates the poses the settings call for. The result does not depend on the worker count.
+    pub fn tick(self: *State, w: *ecs.World, dt: f32) void {
+        self.tc.models = (Assets.of(w) orelse return).models.slots.items;
+        self.tc.palettes = anim.FramePalettes.of(w);
+        self.dirty = true;
+        const st = Settings.of(w).*;
+        self.tc.frame = Frames.of(w).n;
+        self.tc.dt = dt;
+        self.tc.st = st;
+        self.tc.have_cam = false;
+        if (w.resource(camera3d.CameraBrain3D)) |b| if (b.valid) {
+            const v = b.cur;
+            self.tc.have_cam = true;
+            self.tc.eye = v.pos;
+            self.tc.ortho = v.ortho;
+            self.tc.ortho_half = @max(v.ortho_half_h, 0.001);
+            self.tc.tan_half = @max(@tan(v.fov * 0.5), 0.001);
+        };
+        self.stamp +%= 1;
+        const total = blk: {
+            const z = prof.zone("anim_lod.jobs");
+            defer z.end();
+            break :blk self.buildJobs(w, w.query(plan_terms));
+        };
+        if (self.cands.items.len < total) self.cands.resize(fileio.alloc, total + total / 4 + 16) catch @panic("oom (anim lod)");
+        if (self.order.items.len < total) self.order.resize(fileio.alloc, total + total / 4 + 16) catch @panic("oom (anim lod)");
+        if (self.outs.items.len < self.jobs.items.len) self.outs.resize(fileio.alloc, self.jobs.items.len + self.jobs.items.len / 4 + 16) catch @panic("oom (anim lod)");
+        self.tick_stats = .{};
+        {
+            const z = prof.zone("anim_lod.plan");
+            defer z.end();
+            self.runJobs(w, planJob);
+        }
+        {
+            const z = prof.zone("anim_lod.slots");
+            defer z.end();
+            const seen = self.assignSlots();
+            if (seen != self.used_slots) {
+                var i: usize = 0;
+                while (i < self.slots.items.len) : (i += 1) {
+                    const sl = &self.slots.items[i];
+                    if (sl.used and sl.seen != self.stamp) self.releaseSlot(@intCast(i));
+                }
+            }
+            if (self.free_slots.items.len > 0) self.trimSlots();
+        }
+        var n: usize = 0;
+        {
+            const z = prof.zone("anim_lod.select");
+            defer z.end();
+            for (self.jobs.items, 0..) |j, ji| {
+                const o = self.outs.items[ji];
+                var k: u32 = 0;
+                while (k < o.n) : (k += 1) {
+                    self.order.items[n] = j.base + k;
+                    n += 1;
+                }
+                self.tick_stats.animated += o.animated;
+                self.tick_stats.hidden += o.hidden;
+            }
+            self.select(n);
+        }
+        {
+            const z = prof.zone("anim_lod.evaluate");
+            defer z.end();
+            self.runJobs(w, evalJob);
+        }
+        if (self.tick_stats.shared > 0) {
+            const z = prof.zone("anim_lod.members");
+            defer z.end();
+            self.runJobs(w, memberJob);
+        }
+        self.tick_stats.caught_up = 0;
+        self.stats = self.tick_stats;
+    }
+
+    fn catchFn(self: *State, a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
+        if (!a.lod.stale or a.lod.drawn != self.tc.frame) return;
+        if (mr.rt.asset == assets.invalid or a.pal_tick != self.tc.palettes.?.epoch) return;
+        const md = &self.tc.models[mr.rt.asset].?.model;
+        const sk = if (md.skeleton) |*s| s else return;
+        const n: usize = sk.joints;
+        const out = self.target(a, n);
+        const plan = if (rig) |r| ik.planOf(r) else null;
+        if (useGraph(g)) {
+            anim_graph.evaluateIk(.{ .g = g.?, .c = g.?.rt.compiled.?, .b = g.?.rt.binding.?, .sk = sk, .dt = a.lod.acc_dt, .out = out, .detail = .full, .plan = plan });
+        } else {
+            (a).evaluateIk(md, out, plan);
+        }
+        if (a.lod.slot != anim.FramePalettes.none) {
+            @memcpy(self.fromRows(a, n), out);
+            @memcpy(self.tc.palettes.?.writable(a), out);
+        }
+        a.lod.acc_dt = 0;
+        a.lod.stale = false;
+        a.lod.has = true;
+        a.lod.age = 0;
+        a.lod.span = 1;
+        a.lod.gap = 0;
+        a.lod.lag = 0;
+        a.lod.base_only = false;
+        a.pal_prev = anim.FramePalettes.none;
+        _ = self.caught.n.fetchAdd(1, .monotonic);
+    }
+
+    /// Called by the renderer after it stamped the entities its lists hold: evaluates the pose of every entity that
+    /// was hidden and is drawn now, so a frame never draws a stale pose.
+    pub fn catchUp(self: *State, w: *ecs.World) void {
+        if (!Settings.of(w).skip_hidden) return;
+        if (self.stats.hidden == 0) {
+            self.stats.caught_up = 0;
+            return;
+        }
+        self.tc.models = (Assets.of(w) orelse return).models.slots.items;
+        self.tc.palettes = anim.FramePalettes.of(w);
+        self.tc.frame = Frames.of(w).n;
+        self.caught.n.store(0, .monotonic);
+        ik.gatherDrawn(w, self.tc.frame);
+        w.query(.{ *Animator3D, Mesh3D, ?*graph.AnimGraph, ?*const ik.IkRig }).parEachCtxMin(self, catchFn, 4);
+        self.stats.caught_up = self.caught.n.load(.monotonic);
+    }
+
+    /// Gives the entity the pose a draw would give it if it was skipped as hidden, now: for code that needs the displayed pose of
+    /// an entity before the frame's draw lists are known (a `JointAttachment` whose target comes back into view). Nothing
+    /// happens for an entity that is not skipped.
+    pub fn wake(self: *State, w: *ecs.World, e: ecs.Entity) void {
+        const a = w.get(Animator3D, e) orelse return;
+        if (!a.lod.stale) return;
+        const mr = w.get(Mesh3D, e) orelse return;
+        self.tc.models = (Assets.of(w) orelse return).models.slots.items;
+        self.tc.palettes = anim.FramePalettes.of(w);
+        self.tc.frame = Frames.of(w).n;
+        markDrawn(w, a);
+        ik.gatherEntity(w, e);
+        self.catchFn(a, mr, w.get(graph.AnimGraph, e), w.get(ik.IkRig, e));
+    }
+
+    fn releaseFn(self: *State, a: *Animator3D) void {
+        if (a.lod.slot != anim.FramePalettes.none and a.lod.slot < self.slots.items.len) self.releaseSlot(a.lod.slot);
+        a.lod = .{ .drawn = a.lod.drawn };
+    }
+
+    pub fn live(self: *State) bool {
+        return self.dirty;
+    }
+
+    /// Called by the renderer on a tick where `w` has every switch off but its animators still hold state: frees the
+    /// pose cache rows of `w`'s animators and clears their state, so the tick evaluates in full with nothing left over.
+    pub fn release(self: *State, w: *ecs.World) void {
+        self.dirty = false;
+        w.query(.{*Animator3D}).eachCtx(self, releaseFn);
+        self.trimSlots();
+    }
+};

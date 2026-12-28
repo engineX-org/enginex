@@ -49,23 +49,25 @@ fn matrix() L.Matrix {
 
 // ---------------------------------------------------------------------------------- output
 
-var out: std.ArrayList(u8) = .empty;
 const gpa = e.fileio.uncounted;
 
-fn say(comptime f: []const u8, args: anytype) void {
-    var buf: [512]u8 = undefined;
-    const s = std.mem.print(&buf, f, args) catch return;
-    out.appendSlice(gpa, s) catch @panic("oom");
-    out.append(gpa, '\n') catch @panic("oom");
-    if (out.items.len > 64 * 1024) flush();
-}
+const Out = struct {
+    buf: std.ArrayList(u8) = .empty,
+    io: std.Io,
 
-var io_: std.Io = undefined;
+    fn say(self: *Out, comptime f: []const u8, args: anytype) void {
+        var line: [512]u8 = undefined;
+        const s = std.mem.print(&line, f, args) catch return;
+        self.buf.appendSlice(gpa, s) catch @panic("oom");
+        self.buf.append(gpa, '\n') catch @panic("oom");
+        if (self.buf.items.len > 64 * 1024) self.flush();
+    }
 
-fn flush() void {
-    std.Io.File.stdout().writeStreamingAll(io_, out.items) catch |err| @panic(@errorName(err));
-    out.clearRetainingCapacity();
-}
+    fn flush(self: *Out) void {
+        std.Io.File.stdout().writeStreamingAll(self.io, self.buf.items) catch |err| @panic(@errorName(err));
+        self.buf.clearRetainingCapacity();
+    }
+};
 
 // ---------------------------------------------------------------------------------- scene
 
@@ -191,10 +193,10 @@ fn hashPositions(w: *ecs.World, s: *const Scene, h: *std.hash.Wyhash) void {
     }
 }
 
-fn traceLine(w: *ecs.World, s: *const Scene, tick_n: u32) void {
+fn traceLine(out: *Out, w: *ecs.World, s: *const Scene, tick_n: u32) void {
     const h = posOf(w, s.hero);
     const hs = w.get(CharacterState3D, s.hero).?;
-    say("t={d:0>5} hero ({d:.3}, {d:.3}, {d:.3}) ground={s} air={d:.2} wall={}", .{ tick_n, h.x, h.y, h.z, @tagName(hs.ground), hs.air_time, hs.on_wall });
+    out.say("t={d:0>5} hero ({d:.3}, {d:.3}, {d:.3}) ground={s} air={d:.2} wall={}", .{ tick_n, h.x, h.y, h.z, @tagName(hs.ground), hs.air_time, hs.on_wall });
     var buf: [200]u8 = undefined;
     var n: usize = 0;
     for (s.walkers, 0..) |wk, i| {
@@ -202,10 +204,10 @@ fn traceLine(w: *ecs.World, s: *const Scene, tick_n: u32) void {
         const part = std.mem.print(buf[n..], " {d:.0}deg=({d:.2},{d:.2})", .{ s.walker_deg[i], p.x, p.y }) catch break;
         n += part.len;
     }
-    say("        walkers{s}", .{buf[0..n]});
+    out.say("        walkers{s}", .{buf[0..n]});
     const top = posOf(w, s.stack[s.stack.len - 1]);
     const p = w.resource(p3.Physics3D).?;
-    say("        stack top y={d:.3}  awake bodies={d}/{d}", .{ top.y, p.awakeBodyCount(), p.bodyCount() });
+    out.say("        stack top y={d:.3}  awake bodies={d}/{d}", .{ top.y, p.awakeBodyCount(), p.bodyCount() });
 }
 
 fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
@@ -225,7 +227,7 @@ fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
     return false;
 }
 
-fn runDemo(args: []const [:0]const u8) !void {
+fn runDemo(out: *Out, args: []const [:0]const u8) !void {
     const ticks = argInt(args, "ticks", 1500);
     const every = @max(1, argInt(args, "every", 60));
     const threads: ?u32 = if (argValue(args, "workers")) |v| (std.fmt.parseInt(u32, v, 10) catch null) else null;
@@ -235,7 +237,7 @@ fn runDemo(args: []const [:0]const u8) !void {
     var s: Scene = .{};
     build(&w, &s);
 
-    say("physics3d demo: {d} ticks of 1/60 s", .{ticks});
+    out.say("physics3d demo: {d} ticks of 1/60 s", .{ticks});
     log.info("physics3d demo: {d} Jolt thread(s)\n", .{w.resource(p3.Physics3D).?.workers});
     var hash = std.hash.Wyhash.init(0);
     var i: u32 = 0;
@@ -255,19 +257,19 @@ fn runDemo(args: []const [:0]const u8) !void {
         } else stopped_since = null;
 
         for (w.resource(p3.CollisionEvents).?.all()) |ev| {
-            say("t={d:0>5} {s} {s} {s}", .{ i, @tagName(ev.kind), s.name(ev.a), s.name(ev.b) });
+            out.say("t={d:0>5} {s} {s} {s}", .{ i, @tagName(ev.kind), s.name(ev.a), s.name(ev.b) });
         }
-        if (i % every == 0) traceLine(&w, &s, i);
+        if (i % every == 0) traceLine(out, &w, &s, i);
         if (i % 10 == 0) hashPositions(&w, &s, &hash);
     }
-    traceLine(&w, &s, ticks);
+    traceLine(out, &w, &s, ticks);
     const hp = posOf(&w, s.hero);
-    say("hero stopped at x={d:.3} y={d:.3} since t={d}", .{ hp.x, hp.y, stopped_since orelse ticks });
+    out.say("hero stopped at x={d:.3} y={d:.3} since t={d}", .{ hp.x, hp.y, stopped_since orelse ticks });
     for (s.walkers, 0..) |wk, k| {
         const p = posOf(&w, wk);
-        say("walker {d:.0} deg: highest y={d:.3} final x={d:.3} {s}", .{ s.walker_deg[k], peak[k], p.x, if (peak[k] > 0.3) "climbed the ramp" else "stopped at the foot" });
+        out.say("walker {d:.0} deg: highest y={d:.3} final x={d:.3} {s}", .{ s.walker_deg[k], peak[k], p.x, if (peak[k] > 0.3) "climbed the ramp" else "stopped at the foot" });
     }
-    say("done ticks={d} hash=0x{x:0>16}", .{ ticks, hash.final() });
+    out.say("done ticks={d} hash=0x{x:0>16}", .{ ticks, hash.final() });
 }
 
 // ---------------------------------------------------------------------------------- bench
@@ -329,26 +331,26 @@ fn benchOnce(boxes: u32, characters: u32, workers: u32, ticks: u32) !BenchResult
     };
 }
 
-fn runBench(args: []const [:0]const u8) !void {
+fn runBench(out: *Out, args: []const [:0]const u8) !void {
     const boxes = argInt(args, "boxes", 10_000);
     const characters = argInt(args, "characters", 100);
     const ticks = argInt(args, "ticks", 300);
     const list = argValue(args, "workers-list") orelse "0,3";
-    say("physics3d bench: {d} dynamic boxes (towers of 25), {d} characters, {d} ticks after a 30 tick warmup", .{ boxes, characters, ticks });
-    say("{s:>8} {s:>8} {s:>9} {s:>9} {s:>9} {s:>9} {s:>8}", .{ "workers", "threads", "avg ms", "p50 ms", "p95 ms", "max ms", "bodies" });
+    out.say("physics3d bench: {d} dynamic boxes (towers of 25), {d} characters, {d} ticks after a 30 tick warmup", .{ boxes, characters, ticks });
+    out.say("{s:>8} {s:>8} {s:>9} {s:>9} {s:>9} {s:>9} {s:>8}", .{ "workers", "threads", "avg ms", "p50 ms", "p95 ms", "max ms", "bodies" });
     var it = std.mem.splitScalar(u8, list, ',');
     while (it.next()) |tok| {
         const wk = std.fmt.parseInt(u32, tok, 10) catch continue;
         const res = try benchOnce(boxes, characters, wk, ticks);
-        say("{d:>8} {d:>8} {d:>9.3} {d:>9.3} {d:>9.3} {d:>9.3} {d:>8}", .{ wk, wk + 1, res.avg, res.p50, res.p95, res.max, res.bodies });
-        flush();
+        out.say("{d:>8} {d:>8} {d:>9.3} {d:>9.3} {d:>9.3} {d:>9.3} {d:>8}", .{ wk, wk + 1, res.avg, res.p50, res.p95, res.max, res.bodies });
+        out.flush();
     }
 }
 
 pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    io_ = init_.io;
+    var out: Out = .{ .io = init_.io };
     e.clock.ensure();
-    if (hasFlag(args, "bench")) try runBench(args) else try runDemo(args);
-    flush();
+    if (hasFlag(args, "bench")) try runBench(&out, args) else try runDemo(&out, args);
+    out.flush();
 }

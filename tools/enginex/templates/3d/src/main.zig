@@ -45,7 +45,6 @@ pub const Game = struct {
     }
 
     pub fn destroy(g: *Game) void {
-        render3d.render.shutdown();
         g.gpa.destroy(g);
     }
 

@@ -68,7 +68,7 @@ pub const Check = struct {
             const at = first_case_at + c * case_len;
             if (k >= at and k < at + case_len) active = c;
             if (k == at + case_len / 2) {
-                self.vp = render3d.render.frame.vp;
+                self.vp = gx.r3d.frame.vp;
                 gx.requestScreenshot(png_cases[c]);
             }
         }

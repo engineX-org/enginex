@@ -37,15 +37,15 @@ pub const Check = struct {
         switch (frames - self.t0) {
             0 => setShadows(.{ .world = world, .on = true }),
             3 => {
-                self.on_lights = render3d.render.stats.point_lights;
+                self.on_lights = gx.r3d.stats.point_lights;
                 gx.requestScreenshot(on_png);
             },
             12 => setShadows(.{ .world = world, .on = false }),
             15 => {
-                self.off_lights = render3d.render.stats.point_lights;
+                self.off_lights = gx.r3d.stats.point_lights;
                 gx.requestScreenshot(off_png);
             },
-            24 => return self.evaluate(),
+            24 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -56,7 +56,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         if (self.on_lights != 2) self.fail("{d} point shadow slots with shadows on, wanted 2", .{self.on_lights});
         if (self.off_lights != 0) self.fail("{d} point shadow slots with shadows off, wanted 0", .{self.off_lights});
         const on = gfx.readImageFile(on_png) orelse return self.unreadable();
@@ -64,7 +64,7 @@ pub const Check = struct {
         const off = gfx.readImageFile(off_png) orelse return self.unreadable();
         defer off.deinit();
         if (on.w != off.w or on.h != off.h) self.fail("the two shots differ in size", .{});
-        const vp = render3d.render.frame.vp;
+        const vp = gx.r3d.frame.vp;
         for (spots) |s| {
             const clip = vp.transform4(s.at);
             const px: i32 = @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(on.w)));

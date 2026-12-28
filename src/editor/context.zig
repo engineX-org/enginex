@@ -19,13 +19,12 @@
 //!
 //! A 3D context (its entities carry `Transform3D`) needs no hooks: the world is placed so the edited
 //! file sits where the instance did (`Placement`), and `attach3D` hands it to the 3D renderer
-//! (`render3d.render.setContext`), which draws its models dimmed and lets its lights light the view.
+//! (`Render3d.setContext`), which draws its models dimmed and lets its lights light the view.
 const console = @import("console.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
 const host_mod = @import("host.zig");
 const m = @import("../math.zig");
-const render3d_render = @import("../render3d/render.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
@@ -136,9 +135,9 @@ pub const Context = struct {
 };
 
 /// Hands the 3D context of the open tab to the renderer for the frame, or takes the last one away.
-/// Call it once a frame, with the document's context or null.
-pub fn attach3D(cx: ?*Context) void {
-    render3d_render.setContext(if (cx) |c| (if (c.is3d) &c.world else null) else null);
+/// Call it once a frame, with the document's context or null, and the renderer of the run.
+pub fn attach3D(cx: ?*Context, gx: *gfx.Gfx) void {
+    gx.r3d.setContext(if (cx) |c| (if (c.is3d) &c.world else null) else null);
 }
 
 const ink = m.Color.rgba(0.85, 0.87, 0.95, 1);

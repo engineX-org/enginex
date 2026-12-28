@@ -116,7 +116,7 @@ pub const Check = struct {
             0 => {
                 setAmbientOcclusion(.{ .gfx = gx, .on = false });
                 setSsr(.{ .world = world, .on = false });
-                self.vp = render3d.render.frame.vp_still;
+                self.vp = gx.r3d.frame.vp_still;
                 const a = self.vp.transform4(cube_at);
                 const b = self.vp.transform4(cube_at.add(Vec3.v(1, 0, 0)));
                 self.edge_x = cube_at.x + (edge_ndc - a.x / a.w) / (b.x / b.w - a.x / a.w);

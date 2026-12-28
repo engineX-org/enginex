@@ -330,8 +330,8 @@ pub const Check = struct {
     mover: ?e.ecs.Entity = null,
 
     fn shot(self: *Check, gx: *gfx.Gfx, comptime s: Shot) void {
-        self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
-        self.cams[@backingInt(s)] = render3d.render.frame.view.pos;
+        self.vps[@backingInt(s)] = gx.r3d.frame.vp_still;
+        self.cams[@backingInt(s)] = gx.r3d.frame.view.pos;
         gx.requestScreenshot(path(s));
     }
 
@@ -443,7 +443,7 @@ pub const Check = struct {
             T.scroll_first...T.scroll_last => {
                 const i = k - T.scroll_first;
                 place(world, "focus", Vec3.v(scroll_x0 + scroll_dx * @as(f32, @floatFromInt(i)), 1.6, -5.4));
-                self.scroll_vps[i] = render3d.render.frame.vp_still;
+                self.scroll_vps[i] = gx.r3d.frame.vp_still;
                 gx.requestScreenshot(Check.scrollPng(i));
             },
             // A crate as a dynamic mesh, as a static one, and moved.
@@ -480,7 +480,7 @@ pub const Check = struct {
             },
             T.g_settled => self.shot(gx, .g_settled),
             T.g_reset => {
-                render3d.render.resetHistory();
+                gx.r3d.resetHistory();
                 self.shot(gx, .g_reset);
             },
             T.g_next => self.shot(gx, .g_next),
@@ -588,7 +588,7 @@ pub const Check = struct {
             T.warm_first...T.warm_last => {
                 const i = k - T.warm_first;
                 if (i == 0) setSdfgi(.{ .world = world, .on = true });
-                self.warm_vps[i] = render3d.render.frame.vp_still;
+                self.warm_vps[i] = gx.r3d.frame.vp_still;
                 gx.requestScreenshot(Check.warmPng("warm", i));
             },
             T.warm_ref => self.shot(gx, .warm_ref),
@@ -671,7 +671,7 @@ pub const Check = struct {
                 setSsil(.{ .world = world, .on = true });
             },
             T.j_on => self.shot(gx, .j_on),
-            T.end => return self.evaluate(),
+            T.end => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -682,7 +682,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         var imgs: [n_shots]?gfx.Rgba = @splat(null);
         defer for (imgs) |maybe| if (maybe) |img| img.deinit();
         inline for (comptime std.enums.values(Shot)) |s| {
@@ -1071,7 +1071,7 @@ pub const Check = struct {
             if (dj > max_ssil_change) self.fail("the ssil stage on top changes the picture by {d:.2} levels, wanted at most {d:.1}", .{ dj, max_ssil_change });
         }
 
-        log.debug("checks3d: sdfgi check: memory: SDFGI keeps {d:.1} MB of images\n", .{@as(f64, @floatFromInt(render3d.render.sdfgiMemoryBytes())) / 1.0e6});
+        log.debug("checks3d: sdfgi check: memory: SDFGI keeps {d:.1} MB of images\n", .{@as(f64, @floatFromInt(gx.r3d.sdfgiMemoryBytes())) / 1.0e6});
         if (!self.failed) log.debug("checks3d: sdfgi check ok\n", .{});
         return if (self.failed) 1 else 0;
     }

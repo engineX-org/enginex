@@ -220,12 +220,13 @@ pub const Result = struct {
     trace: []u8,
 };
 
-pub fn run(o: struct { gpa: std.mem.Allocator, assets: *e.Assets, seed: u64, ticks: u32, workers: ?u32, scene_text: ?[:0]const u8, tick_log: ?*std.Io.Writer }) !Result {
+pub fn run(o: struct { gpa: std.mem.Allocator, assets: *e.Assets, seed: u64, ticks: u32, workers: ?u32, scene_text: ?[:0]const u8, tick_log: ?*std.Io.Writer, lod: e.render3d.anim_lod.Settings = .{} }) !Result {
     var registry = game.initRegistry();
     var link: e.ecs.RunLink = .{ .gpa = o.gpa, .assets = o.assets };
     defer link.deinit();
     const sim = try game.Sim.create(o.gpa, .{ .registry = &registry, .workers = o.workers, .link = &link, .scene_text = o.scene_text });
     defer sim.destroy(o.gpa);
+    e.render3d.anim_lod.Settings.of(&sim.world).* = o.lod;
     var out: std.Io.Writer.Allocating = .init(o.gpa);
     errdefer out.deinit();
     var ap = Autopilot.init(o.seed);

@@ -106,6 +106,7 @@ fn lintStep(b: *std.Build, mirror: ?std.Build.LazyPath) *std.Build.Step {
     builder.addRule(.{ .builtin = .no_redundant_comptime }, .{ .severity = .@"error" });
     builder.addRule(.{ .builtin = .no_empty_block }, .{});
     builder.addRule(.{ .builtin = .no_deprecated }, .{ .severity = .@"error" });
+    builder.addRule(.{ .builtin = .no_global_vars }, .{ .severity = .@"error" });
     builder.addRule(.{ .builtin = .max_positional_args }, .{ .severity = .@"error" });
     builder.addRule(.{ .builtin = .import_ordering }, .{ .severity = .@"error", .group_by_visibility = true });
     builder.addRule(.{ .builtin = .function_naming }, .{});

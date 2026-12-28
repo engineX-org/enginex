@@ -78,7 +78,7 @@ pub const Check = struct {
             8 => shot(rig, gx, "off_b"),
             9 => common.setPass(.{ .gfx = gx, .name = "taa", .on = true }),
             9 + settle => {
-                const fr = render3d.render.frame;
+                const fr = gx.r3d.frame;
                 self.cams[rig_i] = .{ .view = fr.view_m, .vp = fr.vp_still };
                 if (fr.sun) |sn| {
                     self.cams[rig_i].far = sn.far;

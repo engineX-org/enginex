@@ -44,7 +44,7 @@ pub const DirectionalLight3D = lights.DirectionalLight3D;
 pub const PointLight3D = lights.PointLight3D;
 pub const SpotLight3D = lights.SpotLight3D;
 pub const install = render.install;
-pub const settings = &render.settings;
+pub const Render3d = render.Render3d;
 
 test {
     std.testing.refAllDecls(@This());

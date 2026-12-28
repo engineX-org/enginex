@@ -147,9 +147,9 @@ pub const Check = struct {
                 setEnv(.{ .world = world, .analytic = false, .density = thick });
             },
             t_hist + 200 => setEnv(.{ .world = world, .analytic = false, .density = thin }),
-            t_hist + 201 => render3d.render.resetHistory(),
+            t_hist + 201 => gx.r3d.resetHistory(),
             t_hist + 202 => gx.requestScreenshot(reset_png),
-            t_hist + 210 => return self.evaluate(),
+            t_hist + 210 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -168,7 +168,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
         defer ref.deinit();
         const ref_env = gfx.readImageFile(ref_env_png) orelse return self.unreadable();
@@ -222,7 +222,7 @@ pub const Check = struct {
         if (l_free < 0.7 * r_free or l_free > 1.3 * r_free) self.fail("without the wall the two sides differ: {d:.1} and {d:.1}", .{ l_free, r_free });
 
         // A lamp in a fog volume.
-        const lamp_at = pixelOf(render3d.render.frame.vp_still, Vec3.v(0, 2, 0), on);
+        const lamp_at = pixelOf(gx.r3d.frame.vp_still, Vec3.v(0, 2, 0), on);
         const near_lamp = luma(lamp_on, lamp_at);
         const dark_lamp = luma(lamp_off, lamp_at);
         log.debug("checks3d: volfog check: lamp in a fog volume: air around the lamp {d:.1} with it, {d:.1} without\n", .{ near_lamp, dark_lamp });

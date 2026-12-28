@@ -43,8 +43,11 @@ pub fn Registry(Kind: type, comptime cap: usize) type {
         const Atom = std.atomic.Value(u16);
         const unused = Kind;
 
+        // zlinter-disable-next-line no_global_vars - type ids belong to the types of the program, not to a run or a world
         var infos: [cap]Info = undefined;
+        // zlinter-disable-next-line no_global_vars - type ids belong to the types of the program, not to a run or a world
         var count: u32 = 0;
+        // zlinter-disable-next-line no_global_vars - type ids belong to the types of the program, not to a run or a world
         var lock: sync.Mutex = .{};
 
         pub fn of(T: type) u16 {
@@ -57,6 +60,7 @@ pub fn Registry(Kind: type, comptime cap: usize) type {
         pub fn tryOf(T: type) u16 {
             const S = struct {
                 const key = T; // captures the type so every type gets its own static
+                // zlinter-disable-next-line no_global_vars - type ids belong to the types of the program, not to a run or a world
                 var id: Atom = .init(invalid);
             };
             const cur = S.id.load(.acquire);

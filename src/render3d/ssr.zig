@@ -80,63 +80,11 @@ const Set = struct {
     }
 };
 
-var sets: [gfx.max_views]Set = @splat(.{});
-var pipe_down: sg.Pipeline = .{};
-var pipe_trace: sg.Pipeline = .{};
-var pipe_resolve: sg.Pipeline = .{};
-var pipe_comp: sg.Pipeline = .{};
-var pipe_copy: sg.Pipeline = .{};
-var smp_linear: sg.Sampler = .{};
-var smp_fetch: sg.Sampler = .{};
-
-/// Makes the pipelines and samplers; call when the graph is activated.
-pub fn prepare(gx: *gfx.Gfx) void {
-    if (smp_linear.id == 0) {
-        smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-        smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    }
-    if (pipe_down.id != 0) return;
-    pipe_down = fullscreen(gx, "ssr_down", shd.ssrDownShaderDesc);
-    pipe_trace = fullscreen(gx, "ssr_trace", shd.ssrTraceShaderDesc);
-    pipe_resolve = fullscreen(gx, "ssr_resolve", shd.ssrResolveShaderDesc);
-    pipe_comp = fullscreen(gx, "ssr_comp", shd.ssrCompShaderDesc);
-    pipe_copy = fullscreen(gx, "ssr_copy", shd.ssrCopyShaderDesc);
-}
-
 fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
     var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = .RGBA16F;
     d.depth.pixel_format = .NONE;
     return sg.makePipeline(d);
-}
-
-/// The two images the mesh pass of the stage draws into, and its depth. Makes (or remakes) the images
-/// of view `set` for a scene of `w` x `h`.
-pub fn beginGbuffer(set: usize, w: i32, h: i32, half: bool) void {
-    const s = &sets[set];
-    if (s.w != w or s.h != h or s.half != half or s.nr.img.id == 0) {
-        s.destroy();
-        s.w = w;
-        s.h = h;
-        s.half = half;
-        s.nr = Img.color(w, h, .RGBA16F);
-        s.wt = Img.color(w, h, .RGBA16F);
-        s.depth = Img.depth(w, h);
-        for (&s.blur, 1..) |*b, i| b.* = Img.color(@max(w >> @intCast(i), 1), @max(h >> @intCast(i), 1), .RGBA16F);
-        s.trace = if (half) Img.color(@max((w + 1) >> 1, 1), @max((h + 1) >> 1, 1), .RGBA16F) else Img.color(w, h, .RGBA16F);
-        s.resolved = Img.color(w, h, .RGBA16F);
-        s.resolved2 = Img.color(w, h, .RGBA16F);
-    }
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
-    pa.colors[1] = pa.colors[0];
-    pa.depth = .{ .load_action = .CLEAR, .store_action = .STORE, .clear_value = 1 };
-    var at = sg.Attachments{};
-    at.colors[0] = s.nr.att;
-    at.colors[1] = s.wt.att;
-    at.depth_stencil = s.depth.att;
-    sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyViewport(0, 0, w, h, sg.queryFeatures().origin_top_left);
 }
 
 /// The radius in pixels of the filter over the trace at roughness 0, and what each unit of roughness squared adds.
@@ -184,135 +132,178 @@ fn drawPass(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings) void {
     sg.applyUniforms(shd.UB_vs_params, sg.asRange(&v));
 }
 
-/// After the mesh pass: the blurred copies of the scene, the trace and the composite into `r.out`.
-pub fn finish(r: Run) void {
-    const s = &sets[r.set];
-    sg.endPass();
-    const w: f32 = @floatFromInt(s.w);
-    const h: f32 = @floatFromInt(s.h);
+pub const Pass = struct {
+    sets: [gfx.max_views]Set = @splat(.{}),
+    pipe_down: sg.Pipeline = .{},
+    pipe_trace: sg.Pipeline = .{},
+    pipe_resolve: sg.Pipeline = .{},
+    pipe_comp: sg.Pipeline = .{},
+    pipe_copy: sg.Pipeline = .{},
+    smp_linear: sg.Sampler = .{},
+    smp_fetch: sg.Sampler = .{},
 
-    var src = r.scene;
-    var src_w = w;
-    var src_h = h;
-    for (&s.blur) |*b| {
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_dn_src] = src;
-        bind.samplers[shd.SMP_dn_smp] = smp_linear;
-        drawPass(b.att, pipe_down, bind);
-        const dp = shd.SsrDownParams{ .texel = .{ 1.0 / src_w, 1.0 / src_h, 0, 0 } };
-        sg.applyUniforms(shd.UB_ssr_down_params, sg.asRange(&dp));
-        sg.draw(0, 3, 1);
-        sg.endPass();
-        src = b.tex;
-        src_w = @max(@floor(src_w / 2), 1);
-        src_h = @max(@floor(src_h / 2), 1);
+    /// Makes the pipelines and samplers; call when the graph is activated.
+    pub fn prepare(self: *Pass, gx: *gfx.Gfx) void {
+        if (self.smp_linear.id == 0) {
+            self.smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+            self.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        }
+        if (self.pipe_down.id != 0) return;
+        self.pipe_down = fullscreen(gx, "ssr_down", shd.ssrDownShaderDesc);
+        self.pipe_trace = fullscreen(gx, "ssr_trace", shd.ssrTraceShaderDesc);
+        self.pipe_resolve = fullscreen(gx, "ssr_resolve", shd.ssrResolveShaderDesc);
+        self.pipe_comp = fullscreen(gx, "ssr_comp", shd.ssrCompShaderDesc);
+        self.pipe_copy = fullscreen(gx, "ssr_copy", shd.ssrCopyShaderDesc);
     }
 
-    var tp = std.mem.zeroes(shd.SsrTraceParams);
-    tp.proj = r.proj;
-    tp.cam = .{ r.near, r.far, if (sg.queryFeatures().origin_top_left) 0 else 1, r.noise_phase };
-    tp.rot0 = r.rot[0];
-    tp.rot1 = r.rot[1];
-    tp.rot2 = r.rot[2];
-    tp.size = .{ w, h, 1.0 / w, 1.0 / h };
-    tp.p0 = .{ r.steps, r.tolerance, r.fade_in, r.fade_out };
-    tp.p1 = .{ r.roughness_cutoff, 0, 0, 0 };
-    {
-        var bind = sg.Bindings{};
-        bind.views[shd.VIEW_tr_nr] = s.nr.tex;
-        bind.views[shd.VIEW_tr_w] = s.wt.tex;
-        bind.views[shd.VIEW_tr_depth] = s.depth.tex;
-        bind.views[shd.VIEW_tr_c0] = r.scene;
-        bind.views[shd.VIEW_tr_c1] = s.blur[0].tex;
-        bind.views[shd.VIEW_tr_c2] = s.blur[1].tex;
-        bind.views[shd.VIEW_tr_c3] = s.blur[2].tex;
-        bind.views[shd.VIEW_tr_c4] = s.blur[3].tex;
-        bind.samplers[shd.SMP_tr_fetch] = smp_fetch;
-        bind.samplers[shd.SMP_tr_lin] = smp_linear;
-        drawPass(s.trace.att, pipe_trace, bind);
-        sg.applyUniforms(shd.UB_ssr_trace_params, sg.asRange(&tp));
-        sg.draw(0, 3, 1);
-        sg.endPass();
+    /// The two images the mesh pass of the stage draws into, and its depth. Makes (or remakes) the images
+    /// of view `set` for a scene of `w` x `h`.
+    pub fn beginGbuffer(self: *Pass, set: usize, w: i32, h: i32, half: bool) void {
+        const s = &self.sets[set];
+        if (s.w != w or s.h != h or s.half != half or s.nr.img.id == 0) {
+            s.destroy();
+            s.w = w;
+            s.h = h;
+            s.half = half;
+            s.nr = Img.color(w, h, .RGBA16F);
+            s.wt = Img.color(w, h, .RGBA16F);
+            s.depth = Img.depth(w, h);
+            for (&s.blur, 1..) |*b, i| b.* = Img.color(@max(w >> @intCast(i), 1), @max(h >> @intCast(i), 1), .RGBA16F);
+            s.trace = if (half) Img.color(@max((w + 1) >> 1, 1), @max((h + 1) >> 1, 1), .RGBA16F) else Img.color(w, h, .RGBA16F);
+            s.resolved = Img.color(w, h, .RGBA16F);
+            s.resolved2 = Img.color(w, h, .RGBA16F);
+        }
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
+        pa.colors[1] = pa.colors[0];
+        pa.depth = .{ .load_action = .CLEAR, .store_action = .STORE, .clear_value = 1 };
+        var at = sg.Attachments{};
+        at.colors[0] = s.nr.att;
+        at.colors[1] = s.wt.att;
+        at.depth_stencil = s.depth.att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyViewport(0, 0, w, h, sg.queryFeatures().origin_top_left);
     }
 
-    {
-        var rp = std.mem.zeroes(shd.SsrResolveParams);
-        rp.proj = r.proj;
-        rp.cam = tp.cam;
-        rp.rot0 = r.rot[0];
-        rp.rot1 = r.rot[1];
-        rp.rot2 = r.rot[2];
-        rp.size = tp.size;
-        rp.k = .{ r.roughness_cutoff, filter_radius, filter_radius_rough, 0 };
-        const passes = [2]struct { src: sg.View, dst: Img, dir: [4]f32 }{
-            .{ .src = s.trace.tex, .dst = s.resolved, .dir = .{ 1, 0, 0, 0 } },
-            .{ .src = s.resolved.tex, .dst = s.resolved2, .dir = .{ 0, 1, 0, 0 } },
-        };
-        for (passes) |p| {
+    /// After the mesh pass: the blurred copies of the scene, the trace and the composite into `r.out`.
+    pub fn finish(self: *Pass, r: Run) void {
+        const s = &self.sets[r.set];
+        sg.endPass();
+        const w: f32 = @floatFromInt(s.w);
+        const h: f32 = @floatFromInt(s.h);
+
+        var src = r.scene;
+        var src_w = w;
+        var src_h = h;
+        for (&s.blur) |*b| {
             var bind = sg.Bindings{};
-            bind.views[shd.VIEW_rs_trace] = p.src;
-            bind.views[shd.VIEW_rs_nr] = s.nr.tex;
-            bind.views[shd.VIEW_rs_depth] = s.depth.tex;
-            bind.samplers[shd.SMP_rs_fetch] = smp_fetch;
-            bind.samplers[shd.SMP_rs_lin] = smp_linear;
-            rp.dir = p.dir;
-            drawPass(p.dst.att, pipe_resolve, bind);
-            sg.applyUniforms(shd.UB_ssr_resolve_params, sg.asRange(&rp));
+            bind.views[shd.VIEW_dn_src] = src;
+            bind.samplers[shd.SMP_dn_smp] = self.smp_linear;
+            drawPass(b.att, self.pipe_down, bind);
+            const dp = shd.SsrDownParams{ .texel = .{ 1.0 / src_w, 1.0 / src_h, 0, 0 } };
+            sg.applyUniforms(shd.UB_ssr_down_params, sg.asRange(&dp));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+            src = b.tex;
+            src_w = @max(@floor(src_w / 2), 1);
+            src_h = @max(@floor(src_h / 2), 1);
+        }
+
+        var tp = std.mem.zeroes(shd.SsrTraceParams);
+        tp.proj = r.proj;
+        tp.cam = .{ r.near, r.far, if (sg.queryFeatures().origin_top_left) 0 else 1, r.noise_phase };
+        tp.rot0 = r.rot[0];
+        tp.rot1 = r.rot[1];
+        tp.rot2 = r.rot[2];
+        tp.size = .{ w, h, 1.0 / w, 1.0 / h };
+        tp.p0 = .{ r.steps, r.tolerance, r.fade_in, r.fade_out };
+        tp.p1 = .{ r.roughness_cutoff, 0, 0, 0 };
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_tr_nr] = s.nr.tex;
+            bind.views[shd.VIEW_tr_w] = s.wt.tex;
+            bind.views[shd.VIEW_tr_depth] = s.depth.tex;
+            bind.views[shd.VIEW_tr_c0] = r.scene;
+            bind.views[shd.VIEW_tr_c1] = s.blur[0].tex;
+            bind.views[shd.VIEW_tr_c2] = s.blur[1].tex;
+            bind.views[shd.VIEW_tr_c3] = s.blur[2].tex;
+            bind.views[shd.VIEW_tr_c4] = s.blur[3].tex;
+            bind.samplers[shd.SMP_tr_fetch] = self.smp_fetch;
+            bind.samplers[shd.SMP_tr_lin] = self.smp_linear;
+            drawPass(s.trace.att, self.pipe_trace, bind);
+            sg.applyUniforms(shd.UB_ssr_trace_params, sg.asRange(&tp));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+        }
+
+        {
+            var rp = std.mem.zeroes(shd.SsrResolveParams);
+            rp.proj = r.proj;
+            rp.cam = tp.cam;
+            rp.rot0 = r.rot[0];
+            rp.rot1 = r.rot[1];
+            rp.rot2 = r.rot[2];
+            rp.size = tp.size;
+            rp.k = .{ r.roughness_cutoff, filter_radius, filter_radius_rough, 0 };
+            const passes = [2]struct { src: sg.View, dst: Img, dir: [4]f32 }{
+                .{ .src = s.trace.tex, .dst = s.resolved, .dir = .{ 1, 0, 0, 0 } },
+                .{ .src = s.resolved.tex, .dst = s.resolved2, .dir = .{ 0, 1, 0, 0 } },
+            };
+            for (passes) |p| {
+                var bind = sg.Bindings{};
+                bind.views[shd.VIEW_rs_trace] = p.src;
+                bind.views[shd.VIEW_rs_nr] = s.nr.tex;
+                bind.views[shd.VIEW_rs_depth] = s.depth.tex;
+                bind.samplers[shd.SMP_rs_fetch] = self.smp_fetch;
+                bind.samplers[shd.SMP_rs_lin] = self.smp_linear;
+                rp.dir = p.dir;
+                drawPass(p.dst.att, self.pipe_resolve, bind);
+                sg.applyUniforms(shd.UB_ssr_resolve_params, sg.asRange(&rp));
+                sg.draw(0, 3, 1);
+                sg.endPass();
+            }
+        }
+
+        {
+            var cp = std.mem.zeroes(shd.SsrCompParams);
+            cp.rot0 = r.rot[0];
+            cp.rot1 = r.rot[1];
+            cp.rot2 = r.rot[2];
+            cp.proj = r.proj;
+            cp.cam = tp.cam;
+            cp.size = tp.size;
+            cp.env = .{ r.env_scale, r.env_top_mip, 0, 0 };
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_cm_scene] = r.scene;
+            bind.views[shd.VIEW_cm_nr] = s.nr.tex;
+            bind.views[shd.VIEW_cm_w] = s.wt.tex;
+            bind.views[shd.VIEW_cm_depth] = s.depth.tex;
+            bind.views[shd.VIEW_cm_trace] = s.resolved2.tex;
+            bind.views[shd.VIEW_cm_env] = r.env_view;
+            bind.samplers[shd.SMP_cm_fetch] = self.smp_fetch;
+            bind.samplers[shd.SMP_cm_lin] = self.smp_linear;
+            bind.samplers[shd.SMP_cm_env_smp] = r.env_smp;
+            drawPass(r.out, self.pipe_comp, bind);
+            sg.applyUniforms(shd.UB_ssr_comp_params, sg.asRange(&cp));
             sg.draw(0, 3, 1);
             sg.endPass();
         }
     }
 
-    {
-        var cp = std.mem.zeroes(shd.SsrCompParams);
-        cp.rot0 = r.rot[0];
-        cp.rot1 = r.rot[1];
-        cp.rot2 = r.rot[2];
-        cp.proj = r.proj;
-        cp.cam = tp.cam;
-        cp.size = tp.size;
-        cp.env = .{ r.env_scale, r.env_top_mip, 0, 0 };
+    /// The scene as it is: what the stage writes while it is off.
+    pub fn copy(self: *Pass, scene: sg.View, out: sg.View) void {
         var bind = sg.Bindings{};
-        bind.views[shd.VIEW_cm_scene] = r.scene;
-        bind.views[shd.VIEW_cm_nr] = s.nr.tex;
-        bind.views[shd.VIEW_cm_w] = s.wt.tex;
-        bind.views[shd.VIEW_cm_depth] = s.depth.tex;
-        bind.views[shd.VIEW_cm_trace] = s.resolved2.tex;
-        bind.views[shd.VIEW_cm_env] = r.env_view;
-        bind.samplers[shd.SMP_cm_fetch] = smp_fetch;
-        bind.samplers[shd.SMP_cm_lin] = smp_linear;
-        bind.samplers[shd.SMP_cm_env_smp] = r.env_smp;
-        drawPass(r.out, pipe_comp, bind);
-        sg.applyUniforms(shd.UB_ssr_comp_params, sg.asRange(&cp));
+        bind.views[shd.VIEW_cp_src] = scene;
+        bind.samplers[shd.SMP_cp_smp] = self.smp_fetch;
+        drawPass(out, self.pipe_copy, bind);
         sg.draw(0, 3, 1);
         sg.endPass();
     }
-}
 
-/// The scene as it is: what the stage writes while it is off.
-pub fn copy(scene: sg.View, out: sg.View) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_cp_src] = scene;
-    bind.samplers[shd.SMP_cp_smp] = smp_fetch;
-    drawPass(out, pipe_copy, bind);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
-
-pub fn invalidatePipelines() void {
-    for ([_]*sg.Pipeline{ &pipe_down, &pipe_trace, &pipe_resolve, &pipe_comp, &pipe_copy }) |p| {
-        if (p.id != 0) sg.destroyPipeline(p.*);
-        p.* = .{};
+    pub fn invalidatePipelines(self: *Pass) void {
+        for ([_]*sg.Pipeline{ &self.pipe_down, &self.pipe_trace, &self.pipe_resolve, &self.pipe_comp, &self.pipe_copy }) |p| {
+            if (p.id != 0) sg.destroyPipeline(p.*);
+            p.* = .{};
+        }
     }
-}
-
-pub fn shutdown() void {
-    invalidatePipelines();
-    for (&sets) |*s| s.destroy();
-    if (smp_linear.id != 0) {
-        sg.destroySampler(smp_linear);
-        sg.destroySampler(smp_fetch);
-    }
-    smp_linear = .{};
-    smp_fetch = .{};
-}
+};

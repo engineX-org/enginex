@@ -5,6 +5,7 @@ const idle = 0;
 const starting = 1;
 const running = 2;
 
+// zlinter-disable-next-line no_global_vars - sokol_time keeps one start time per process, set up once
 var state = std.atomic.Value(u8).init(idle);
 
 /// Sets sokol_time up once per process: its `stm_setup` takes a new start time on every call.

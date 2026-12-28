@@ -27,6 +27,7 @@ const Counters = struct {
     bytes: std.atomic.Value(u64) = .init(0),
     live: std.atomic.Value(u64) = .init(0),
 };
+// zlinter-disable-next-line no_global_vars - the counting allocator is one per process: `alloc` is a constant that code with no run in reach allocates from
 var counters: Counters = .{};
 
 /// What the counting allocator has counted so far. The counters are atomic, so threads may allocate and free while it reads;

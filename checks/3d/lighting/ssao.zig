@@ -118,7 +118,7 @@ pub const Check = struct {
     vps: [n_shots]m3.Mat4 = @splat(m3.Mat4.identity),
 
     fn shot(self: *Check, gx: *gfx.Gfx, comptime s: Shot) void {
-        self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
+        self.vps[@backingInt(s)] = gx.r3d.frame.vp_still;
         gx.requestScreenshot(path(s));
     }
 
@@ -131,20 +131,20 @@ pub const Check = struct {
         switch (k) {
             0 => {
                 setPitch(world, pitches[0]);
-                render3d.settings.debug = .ao;
+                gx.r3d.settings.debug = .ao;
             },
             T.a_ao => self.shot(gx, .a_ao),
-            T.a_on_set => render3d.settings.debug = .none,
+            T.a_on_set => gx.r3d.settings.debug = .none,
             T.a_on => self.shot(gx, .a_on),
             T.a_off_set => setPasses(.{ .gfx = gx, .on = false }),
             T.a_off => self.shot(gx, .a_off),
             T.b_set => {
                 setPasses(.{ .gfx = gx, .on = true });
                 setPitch(world, pitches[1]);
-                render3d.settings.debug = .ao;
+                gx.r3d.settings.debug = .ao;
             },
             T.b_ao => self.shot(gx, .b_ao),
-            T.b_on_set => render3d.settings.debug = .none,
+            T.b_on_set => gx.r3d.settings.debug = .none,
             T.b_on => self.shot(gx, .b_on),
             T.b_off_set => setPasses(.{ .gfx = gx, .on = false }),
             T.b_off => self.shot(gx, .b_off),

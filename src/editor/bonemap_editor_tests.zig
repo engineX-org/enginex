@@ -294,7 +294,7 @@ const Fx = struct {
     }
 
     fn palette(r: *Fx) []const Rows {
-        return render3d_anim.palettes.current(r.animator()).?;
+        return render3d_anim.FramePalettes.of(r.doc.world()).current(r.animator()).?;
     }
 
     fn tick(r: *Fx, n: usize) void {

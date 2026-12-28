@@ -21,10 +21,14 @@ pub const env_name = "ENGINEX_VERBOSITY";
 
 extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 
+// zlinter-disable-next-line no_global_vars - the level is the process's: it comes from its environment and command line, and code with no run in reach logs too
 var current: Level = .@"error";
+// zlinter-disable-next-line no_global_vars - says the process has read its environment once
 var loaded: bool = false;
 
+// zlinter-disable-next-line no_global_vars - filters the one stderr of the process: `err` is called from code with no run in reach
 var expected: ?[]const u8 = null;
+// zlinter-disable-next-line no_global_vars - belongs to `expected`
 var expected_seen: bool = false;
 
 /// From now until `endExpectedErr`, `err` prints a line that contains `contains` as XFAIL, at `debug`

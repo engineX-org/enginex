@@ -12,7 +12,7 @@
 //! shared poses and the catch-up of a mesh that was hidden are all in it. A target that is skipped as hidden keeps its last
 //! joint matrix and gets its pose first when its bounds reach the view. The transform is written three times:
 //! after every `transform.propagate3D` (and in `.pre_update`, to undo the next point) from the tick's palette and
-//! world transform, which gameplay and physics read; and by `render.beginFrame` and `render.prepareView` from the
+//! world transform, which gameplay and physics read; and by `Render3d.beginFrame` and `Render3d.prepareView` from the
 //! interpolated world transform of the target and the palette the draw uses, so the entity is in the frame's draw
 //! lists at the place the skin is, in the same frame. The last also writes `PrevTransform3D` to the same value,
 //! so the entity is not interpolated a second time.
@@ -218,9 +218,9 @@ fn jointFrame(o: struct { w: *ecs.World, att: *JointAttachment, target: Entity, 
     const rt = &o.att.rt;
     const an = o.w.get(anim.Animator3D, o.target);
     if (an) |a| if (a.lod.stale) if (o.fr) |f| {
-        if (boundsReach(o.w, o.target, o.md, o.tw, f.*)) anim_lod.wake(o.w, o.target);
+        if (boundsReach(o.w, o.target, o.md, o.tw, f.*)) anim_lod.State.of(o.w).wake(o.w, o.target);
     };
-    if (an) |a| if (anim.palettes.current(a)) |rows| if (rt.joint < rows.len) {
+    if (an) |a| if (anim.FramePalettes.of(o.w).current(a)) |rows| if (rt.joint < rows.len) {
         rt.last = pose_mod.mulRows(f32, rows[rt.joint], rt.bind);
         rt.has_last = true;
         return rt.last;
@@ -272,33 +272,47 @@ fn entityKey(e: Entity) u64 {
     return (@as(u64, e.generation) << 32) | e.index;
 }
 
-var list: std.ArrayList(Entity) = .empty;
-var placed: std.AutoHashMapUnmanaged(u64, void) = .empty;
-var pass_no: u32 = 0;
+const Placed = struct {
+    list: std.ArrayList(Entity) = .empty,
+    set: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    pass_no: u32 = 0,
+
+    fn of(w: *ecs.World) *Placed {
+        if (w.resource(Placed)) |p| return p;
+        w.insertResource(Placed{});
+        return w.resource(Placed).?;
+    }
+
+    pub fn deinit(self: *Placed) void {
+        self.list.deinit(fileio.alloc);
+        self.set.deinit(fileio.alloc);
+    }
+};
 
 const Sub = struct {
     level: u32,
     grew: bool = false,
     w: *ecs.World,
+    placed: *std.AutoHashMapUnmanaged(u64, void),
 };
 
 // zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn subtreeFn(s: *Sub, e: Entity, c: tr.ChildOf, t: Transform3D, g: *GlobalTransform3D, p: ?*PrevTransform3D) void {
     if (c.rt.depth != s.level) return;
-    if (!placed.contains(entityKey(c.parent)) or placed.contains(entityKey(e))) return;
+    if (!s.placed.contains(entityKey(c.parent)) or s.placed.contains(entityKey(e))) return;
     const pg = s.w.get(GlobalTransform3D, c.parent) orelse return;
     g.* = t.under(pg.*);
     if (p) |pp| pp.* = PrevTransform3D.ofGlobal(g.*);
-    placed.put(fileio.alloc, entityKey(e), {}) catch @panic("oom (attach)");
+    s.placed.put(fileio.alloc, entityKey(e), {}) catch @panic("oom (attach)");
     s.grew = true;
 }
 
-fn propagateSubtrees(w: *ecs.World) void {
+fn propagateSubtrees(w: *ecs.World, placed: *std.AutoHashMapUnmanaged(u64, void)) void {
     if (w.query(.{tr.ChildOf}).count() == 0) return;
     const q = w.query(.{ tr.ChildOf, Transform3D, *GlobalTransform3D, ?*PrevTransform3D });
     var level: u32 = 1;
     while (level <= tr.max_depth) : (level += 1) {
-        var s: Sub = .{ .level = level, .w = w };
+        var s: Sub = .{ .level = level, .w = w, .placed = placed };
         q.eachCtx(&s, subtreeFn);
         if (!s.grew) break;
     }
@@ -310,11 +324,15 @@ fn propagateSubtrees(w: *ecs.World) void {
 pub fn apply(w: *ecs.World, alpha: f32, view: ?*const m3.Frustum) void {
     if (w.query(.{JointAttachment}).count() == 0) return;
     const models = &(Assets.of(w) orelse return).models;
+    const st = Placed.of(w);
+    const list = &st.list;
+    const placed = &st.set;
     list.clearRetainingCapacity();
     placed.clearRetainingCapacity();
     var it = w.query(.{JointAttachment}).chunks();
     while (it.next()) |ch| for (ch.entities()) |e| list.append(fileio.alloc, e) catch @panic("oom (attach)");
-    pass_no +%= 1;
+    st.pass_no +%= 1;
+    const pass_no = st.pass_no;
     var left = list.items.len;
     var round: u32 = 0;
     while (left > 0 and round < 4) : (round += 1) {
@@ -328,7 +346,7 @@ pub fn apply(w: *ecs.World, alpha: f32, view: ?*const m3.Frustum) void {
             progressed = true;
             if (place(.{ .w = w, .models = models, .e = e, .att = att, .alpha = alpha, .fr = view })) placed.put(fileio.alloc, entityKey(e), {}) catch @panic("oom (attach)");
         }
-        if (placed.count() > 0) propagateSubtrees(w);
+        if (placed.count() > 0) propagateSubtrees(w, placed);
         if (!progressed) break;
     }
 }

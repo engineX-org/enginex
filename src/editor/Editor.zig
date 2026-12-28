@@ -338,7 +338,7 @@ fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
 fn hookAfterRender(ctx: *anyopaque) void {
     const e = self(ctx);
     e.doc.previewAnimatorsEnd();
-    if (comptime profile.has3d) context.attach3D(e.doc.context);
+    if (comptime profile.has3d) context.attach3D(e.doc.context, e.gx);
     const cx = e.doc.context orelse return;
     cx.draw(e.run_assets, e.opts.boundHost(), e.gx.layer(e.opts.world_layer));
 }

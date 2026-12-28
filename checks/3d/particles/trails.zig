@@ -210,7 +210,7 @@ pub const Check = struct {
                 if (self.pk <= 80) place(world, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0));
                 if (self.pk == 70) {
                     self.line_head = line_from + line_speed * 69;
-                    self.line_vp = render3d.render.frame.vp_still;
+                    self.line_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(line_png);
                 }
                 if (self.pk == 76) {
@@ -223,7 +223,7 @@ pub const Check = struct {
                 place(world, "taper", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 0.5, 0));
                 if (self.pk == 100) {
                     self.taper_head = line_from + line_speed * 99;
-                    self.taper_vp = render3d.render.frame.vp_still;
+                    self.taper_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(taper_png);
                 }
                 if (self.pk == 106) {
@@ -236,7 +236,7 @@ pub const Check = struct {
                 if (self.pk <= 100) place(world, "circle", circlePos(@floatFromInt(self.pk)));
                 if (self.pk == 60) {
                     self.circle_j = 59;
-                    self.circle_vp = render3d.render.frame.vp_still;
+                    self.circle_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(if (self.repeat) circle_repeat_png else circle_png);
                 }
                 if (self.pk == 66) {
@@ -256,8 +256,8 @@ pub const Check = struct {
                 }
                 if (self.pk <= swing_n + 1) place(world, "swing", swingPos(@floatFromInt(self.pk)));
                 if (self.pk == swing_n + 1) {
-                    self.swing_vp = render3d.render.frame.vp_still;
-                    if (trail.info(entity(world, "swing").?)) |i| log.debug("checks3d: trails check: swing A: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
+                    self.swing_vp = gx.r3d.frame.vp_still;
+                    if (trail.Trails.of(world).info(entity(world, "swing").?)) |i| log.debug("checks3d: trails check: swing A: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
                     gx.requestScreenshot(swing_a_png);
                 }
                 if (self.pk == swing_n + 8) {
@@ -279,12 +279,12 @@ pub const Check = struct {
                         const at = swingPos(base + @as(f32, @floatFromInt(s)));
                         place(world, "swing", at);
                         setGlobal(world, "swing", at);
-                        trail.advance(world, world.dt);
+                        trail.Trails.of(world).advance(world, world.dt);
                     }
                     place(world, "swing", swingPos(base + 4));
                 }
                 if (self.pk == 3) {
-                    if (trail.info(entity(world, "swing").?)) |i| log.debug("checks3d: trails check: swing B: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
+                    if (trail.Trails.of(world).info(entity(world, "swing").?)) |i| log.debug("checks3d: trails check: swing B: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
                     gx.requestScreenshot(swing_b_png);
                 }
                 if (self.pk == 12) {
@@ -305,7 +305,7 @@ pub const Check = struct {
                     if (k == 29) emit(.{ .world = world, .name = "swing", .on = true });
                     place(world, "swing", Vec3.v(line_from + 0.08 * @as(f32, @floatFromInt(k)), 3, 0));
                     if (k == 40) {
-                        self.gap_vp = render3d.render.frame.vp_still;
+                        self.gap_vp = gx.r3d.frame.vp_still;
                         self.gap_mid = line_from + 0.08 * 24.5;
                         gx.requestScreenshot(gap_png);
                     }
@@ -325,7 +325,7 @@ pub const Check = struct {
                 }
                 place(world, "soft", Vec3.v(2.5 + 0.06 * @as(f32, @floatFromInt(self.pk)), 0.2, 0));
                 if (self.pk == 60) {
-                    self.soft_vp = render3d.render.frame.vp_still;
+                    self.soft_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(if (on) soft_on_png else soft_off_png);
                 }
                 if (self.pk == 66) {
@@ -339,11 +339,11 @@ pub const Check = struct {
                 }
             },
             .probe => {
-                const info = particles.info(entity(world, "probe") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "probe") orelse return null) orelse return null;
                 if (info.steps == probe_steps and self.probe_n == 0) {
                     self.probe_n = info.steps;
                     self.probe_dt = info.time / @as(f32, @floatFromInt(info.steps));
-                    self.probe_vp = render3d.render.frame.vp_still;
+                    self.probe_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(probe_png);
                 }
                 if (self.probe_n != 0 and self.pk > 8 + probe_steps) {
@@ -353,7 +353,7 @@ pub const Check = struct {
                 }
             },
             .cloud_gpu => {
-                const info = particles.info(entity(world, "cloud") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "cloud") orelse return null) orelse return null;
                 if (info.steps == cloud_steps and self.cloud_n == 0) {
                     self.cloud_n = info.steps;
                     gx.requestScreenshot(if (self.repeat) cloud_repeat_png else cloud_gpu_png);
@@ -426,8 +426,8 @@ pub const Check = struct {
                     self.ghost_x = -3;
                 }
                 if (self.pk > 66) {
-                    self.vel_draws[self.aa] = @max(self.vel_draws[self.aa], particles.velocity_draws);
-                    self.vel_ribbons[self.aa] = @max(self.vel_ribbons[self.aa], trail.velocity_ribbons);
+                    self.vel_draws[self.aa] = @max(self.vel_draws[self.aa], gx.r3d.particles.velocity_draws);
+                    self.vel_ribbons[self.aa] = @max(self.vel_ribbons[self.aa], gx.r3d.trails.velocity_ribbons);
                 }
                 if (self.ghost_n < 3) {
                     self.ghost_x += ghost_speed;
@@ -436,7 +436,7 @@ pub const Check = struct {
                 _ = ent;
                 if (self.pk == 60 + 24 and self.ghost_n == 0) {
                     self.ghost_n = 1;
-                    self.ghost_vp = render3d.render.frame.vp_still;
+                    self.ghost_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(ghost_pngs[self.aa][0]);
                 }
                 if (self.pk == 60 + 34 and self.ghost_n == 1) {
@@ -952,7 +952,7 @@ fn emit(o: struct { world: *ecs.World, name: []const u8, on: bool }) void {
 /// Forgets what a trail recorded.
 fn reset(world: *ecs.World, name: []const u8) void {
     const ent = entity(world, name) orelse return;
-    trail.reset(ent);
+    trail.Trails.of(world).reset(ent);
 }
 
 fn enableParticles(o: struct { world: *ecs.World, name: []const u8, on: bool = false }) void {
@@ -966,7 +966,7 @@ fn enableParticles(o: struct { world: *ecs.World, name: []const u8, on: bool = f
 /// Starts the emitter from nothing, visible.
 fn startEmitter(world: *ecs.World, name: []const u8) void {
     const ent = entity(world, name) orelse return;
-    particles.restart(ent);
+    particles.Emitters.of(world).restart(ent);
     if (world.get(render3d.GpuParticles3D, ent)) |p| {
         p.emitting = true;
         p.visible = true;

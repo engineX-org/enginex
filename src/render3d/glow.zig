@@ -62,25 +62,6 @@ const Set = struct {
     }
 };
 
-var sets: [gfx.max_views]Set = @splat(.{});
-var pipe_down: sg.Pipeline = .{};
-var pipe_blur: sg.Pipeline = .{};
-var pipe_apply: sg.Pipeline = .{};
-var smp_linear: sg.Sampler = .{};
-var smp_fetch: sg.Sampler = .{};
-
-/// Makes the pipelines and the sampler; call when the graph is activated.
-pub fn prepare(gx: *gfx.Gfx) void {
-    if (smp_linear.id == 0) {
-        smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-        smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    }
-    if (pipe_down.id != 0) return;
-    pipe_down = fullscreen(gx, "glow_down", shd.glowDownShaderDesc);
-    pipe_blur = fullscreen(gx, "glow_blur", shd.glowBlurShaderDesc);
-    pipe_apply = fullscreen(gx, "glow_apply", shd.glowApplyShaderDesc);
-}
-
 fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
     var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = .RGBA16F;
@@ -91,21 +72,6 @@ fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.Sha
 fn levelSize(w: i32, h: i32, i: usize) m.Size {
     const sh: u5 = @intCast(i + 1);
     return .{ .w = @max(w >> sh, 1), .h = @max(h >> sh, 1) };
-}
-
-fn ensure(set: usize, w: i32, h: i32) *Set {
-    const s = &sets[set];
-    if (s.w != w or s.h != h or s.level[0].img.id == 0) {
-        s.destroy();
-        s.w = w;
-        s.h = h;
-        for (0..levels) |i| {
-            const sz = levelSize(w, h, i);
-            s.level[i] = Img.make(sz.w, sz.h);
-            s.tmp[i] = Img.make(sz.w, sz.h);
-        }
-    }
-    return s;
 }
 
 fn drawPass(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings, w: i32, h: i32) void {
@@ -172,6 +138,7 @@ pub const Params = struct {
 };
 
 pub const Run = struct {
+    pass: *Pass,
     set: usize,
     /// The HDR scene (a texture), and the attachment of the image the stage writes.
     scene: sg.View,
@@ -182,10 +149,10 @@ pub const Run = struct {
 
     pub fn run(r: Run) void {
         const last = r.p.lastLevel() orelse {
-            copy(r.scene, r.out, r.w, r.h);
+            r.pass.copy(r.scene, r.out, r.w, r.h);
             return;
         };
-        const s = ensure(r.set, r.w, r.h);
+        const s = r.pass.ensure(r.set, r.w, r.h);
         var src = r.scene;
         var src_w: f32 = @floatFromInt(r.w);
         var src_h: f32 = @floatFromInt(r.h);
@@ -193,63 +160,21 @@ pub const Run = struct {
             const sz = levelSize(r.w, r.h, i);
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_dn_src] = src;
-            bind.samplers[shd.SMP_dn_smp] = smp_linear;
-            drawPass(s.level[i].att, pipe_down, bind, sz.w, sz.h);
+            bind.samplers[shd.SMP_dn_smp] = r.pass.smp_linear;
+            drawPass(s.level[i].att, r.pass.pipe_down, bind, sz.w, sz.h);
             const dp = shd.GlowDownParams{ .texel = .{ 1.0 / src_w, 1.0 / src_h, if (i == 0) 1 else 0, r.p.cap }, .knee = .{ r.p.threshold, @max(r.p.scale, 1e-4), r.p.bloom, 0 } };
             sg.applyUniforms(shd.UB_glow_down_params, sg.asRange(&dp));
             sg.draw(0, 3, 1);
             sg.endPass();
-            blur(.{ .from = s.level[i].tex, .to = s.tmp[i], .sz = sz, .axis = .{ 1, 0 }, .first_v = false, .p = r.p });
-            blur(.{ .from = s.tmp[i].tex, .to = s.level[i], .sz = sz, .axis = .{ 0, 1 }, .first_v = i == 0, .p = r.p });
+            r.pass.blur(.{ .from = s.level[i].tex, .to = s.tmp[i], .sz = sz, .axis = .{ 1, 0 }, .first_v = false, .p = r.p });
+            r.pass.blur(.{ .from = s.tmp[i].tex, .to = s.level[i], .sz = sz, .axis = .{ 0, 1 }, .first_v = i == 0, .p = r.p });
             src = s.level[i].tex;
             src_w = @floatFromInt(sz.w);
             src_h = @floatFromInt(sz.h);
         }
-        apply(r, s, @floatFromInt(@backingInt(r.p.blend)));
+        r.pass.apply(r, s, @floatFromInt(@backingInt(r.p.blend)));
     }
 };
-
-/// Blurs `from` along `axis` into `to`, which is `sz` big.
-fn blur(o: struct { from: sg.View, to: Img, sz: m.Size, axis: [2]f32, first_v: bool, p: Params }) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_bl_src] = o.from;
-    bind.samplers[shd.SMP_bl_smp] = smp_linear;
-    drawPass(o.to.att, pipe_blur, bind, o.sz.w, o.sz.h);
-    const bp = shd.GlowBlurParams{
-        .dir = .{ o.axis[0] / @as(f32, @floatFromInt(o.sz.w)), o.axis[1] / @as(f32, @floatFromInt(o.sz.h)), if (o.first_v) 1 else 0, o.p.strength },
-        .first = .{ 0, 0, 0, o.p.cap },
-    };
-    sg.applyUniforms(shd.UB_glow_blur_params, sg.asRange(&bp));
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
-
-fn apply(r: Run, s: ?*const Set, mode: f32) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_ap_scene] = r.scene;
-    const fallback: sg.View = if (s) |ss| ss.level[0].tex else r.scene;
-    const names = [levels]usize{ shd.VIEW_ap_g1, shd.VIEW_ap_g2, shd.VIEW_ap_g3, shd.VIEW_ap_g4, shd.VIEW_ap_g5, shd.VIEW_ap_g6, shd.VIEW_ap_g7 };
-    const last = r.p.lastLevel() orelse 0;
-    for (names, 0..) |slot, i| bind.views[slot] = if (s != null and i <= last) s.?.level[i].tex else fallback;
-    bind.views[shd.VIEW_ap_map] = r.p.map orelse fallback;
-    bind.samplers[shd.SMP_ap_smp] = smp_linear;
-    bind.samplers[shd.SMP_ap_fetch] = smp_fetch;
-    drawPass(r.out, pipe_apply, bind, r.w, r.h);
-    const k: f32 = if (r.p.blend == .mix) r.p.mix else r.p.intensity;
-    var ap = std.mem.zeroes(shd.GlowApplyParams);
-    for (0..4) |i| ap.w0[i] = if (i <= last) r.p.weights[i] * k else 0;
-    for (0..3) |i| ap.w1[i] = if (i + 4 <= last) r.p.weights[i + 4] * k else 0;
-    ap.w1[3] = mode;
-    ap.misc = .{ if (r.p.map != null) r.p.map_strength else 0, if (sg.queryFeatures().origin_top_left) 0 else 1, r.p.mix, 0 };
-    sg.applyUniforms(shd.UB_glow_apply_params, sg.asRange(&ap));
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
-
-/// The scene as it is: what the stage writes while it is off.
-pub fn copy(scene: sg.View, out: sg.View, w: i32, h: i32) void {
-    apply(.{ .set = 0, .scene = scene, .out = out, .w = w, .h = h, .p = undefined_params }, null, -1);
-}
 
 const undefined_params: Params = .{
     .weights = @splat(0),
@@ -265,20 +190,86 @@ const undefined_params: Params = .{
     .map_strength = 0,
 };
 
-pub fn invalidatePipelines() void {
-    for ([_]*sg.Pipeline{ &pipe_down, &pipe_blur, &pipe_apply }) |p| {
-        if (p.id != 0) sg.destroyPipeline(p.*);
-        p.* = .{};
-    }
-}
+pub const Pass = struct {
+    sets: [gfx.max_views]Set = @splat(.{}),
+    pipe_down: sg.Pipeline = .{},
+    pipe_blur: sg.Pipeline = .{},
+    pipe_apply: sg.Pipeline = .{},
+    smp_linear: sg.Sampler = .{},
+    smp_fetch: sg.Sampler = .{},
 
-pub fn shutdown() void {
-    invalidatePipelines();
-    for (&sets) |*s| s.destroy();
-    if (smp_linear.id != 0) {
-        sg.destroySampler(smp_linear);
-        sg.destroySampler(smp_fetch);
+    /// Makes the pipelines and the sampler; call when the graph is activated.
+    pub fn prepare(self: *Pass, gx: *gfx.Gfx) void {
+        if (self.smp_linear.id == 0) {
+            self.smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+            self.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        }
+        if (self.pipe_down.id != 0) return;
+        self.pipe_down = fullscreen(gx, "glow_down", shd.glowDownShaderDesc);
+        self.pipe_blur = fullscreen(gx, "glow_blur", shd.glowBlurShaderDesc);
+        self.pipe_apply = fullscreen(gx, "glow_apply", shd.glowApplyShaderDesc);
     }
-    smp_linear = .{};
-    smp_fetch = .{};
-}
+
+    fn ensure(self: *Pass, set: usize, w: i32, h: i32) *Set {
+        const s = &self.sets[set];
+        if (s.w != w or s.h != h or s.level[0].img.id == 0) {
+            s.destroy();
+            s.w = w;
+            s.h = h;
+            for (0..levels) |i| {
+                const sz = levelSize(w, h, i);
+                s.level[i] = Img.make(sz.w, sz.h);
+                s.tmp[i] = Img.make(sz.w, sz.h);
+            }
+        }
+        return s;
+    }
+
+    fn blur(self: *Pass, o: struct { from: sg.View, to: Img, sz: m.Size, axis: [2]f32, first_v: bool, p: Params }) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_bl_src] = o.from;
+        bind.samplers[shd.SMP_bl_smp] = self.smp_linear;
+        drawPass(o.to.att, self.pipe_blur, bind, o.sz.w, o.sz.h);
+        const bp = shd.GlowBlurParams{
+            .dir = .{ o.axis[0] / @as(f32, @floatFromInt(o.sz.w)), o.axis[1] / @as(f32, @floatFromInt(o.sz.h)), if (o.first_v) 1 else 0, o.p.strength },
+            .first = .{ 0, 0, 0, o.p.cap },
+        };
+        sg.applyUniforms(shd.UB_glow_blur_params, sg.asRange(&bp));
+        sg.draw(0, 3, 1);
+        sg.endPass();
+    }
+
+    fn apply(self: *Pass, r: Run, s: ?*const Set, mode: f32) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_ap_scene] = r.scene;
+        const fallback: sg.View = if (s) |ss| ss.level[0].tex else r.scene;
+        const names = [levels]usize{ shd.VIEW_ap_g1, shd.VIEW_ap_g2, shd.VIEW_ap_g3, shd.VIEW_ap_g4, shd.VIEW_ap_g5, shd.VIEW_ap_g6, shd.VIEW_ap_g7 };
+        const last = r.p.lastLevel() orelse 0;
+        for (names, 0..) |slot, i| bind.views[slot] = if (s != null and i <= last) s.?.level[i].tex else fallback;
+        bind.views[shd.VIEW_ap_map] = r.p.map orelse fallback;
+        bind.samplers[shd.SMP_ap_smp] = self.smp_linear;
+        bind.samplers[shd.SMP_ap_fetch] = self.smp_fetch;
+        drawPass(r.out, self.pipe_apply, bind, r.w, r.h);
+        const k: f32 = if (r.p.blend == .mix) r.p.mix else r.p.intensity;
+        var ap = std.mem.zeroes(shd.GlowApplyParams);
+        for (0..4) |i| ap.w0[i] = if (i <= last) r.p.weights[i] * k else 0;
+        for (0..3) |i| ap.w1[i] = if (i + 4 <= last) r.p.weights[i + 4] * k else 0;
+        ap.w1[3] = mode;
+        ap.misc = .{ if (r.p.map != null) r.p.map_strength else 0, if (sg.queryFeatures().origin_top_left) 0 else 1, r.p.mix, 0 };
+        sg.applyUniforms(shd.UB_glow_apply_params, sg.asRange(&ap));
+        sg.draw(0, 3, 1);
+        sg.endPass();
+    }
+
+    /// The scene as it is: what the stage writes while it is off.
+    pub fn copy(self: *Pass, scene: sg.View, out: sg.View, w: i32, h: i32) void {
+        self.apply(.{ .pass = self, .set = 0, .scene = scene, .out = out, .w = w, .h = h, .p = undefined_params }, null, -1);
+    }
+
+    pub fn invalidatePipelines(self: *Pass) void {
+        for ([_]*sg.Pipeline{ &self.pipe_down, &self.pipe_blur, &self.pipe_apply }) |p| {
+            if (p.id != 0) sg.destroyPipeline(p.*);
+            p.* = .{};
+        }
+    }
+};

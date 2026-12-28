@@ -80,28 +80,6 @@ const Set = struct {
     }
 };
 
-var sets: [gfx.max_views]Set = @splat(.{});
-var pipe_reduce: sg.Pipeline = .{};
-var pipe_adapt: sg.Pipeline = .{};
-var pipe_apply: sg.Pipeline = .{};
-var smp_fetch: sg.Sampler = .{};
-/// The device can render to `rgba32f`, which the measure needs; without it auto exposure is off (the camera's
-/// multiplier still works) and the first frame that asks says so.
-var measure_ok: bool = true;
-var warned: bool = false;
-
-/// Makes the pipelines and the sampler; call when the graph is activated.
-pub fn prepare(gx: *gfx.Gfx) void {
-    if (smp_fetch.id == 0) {
-        smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    }
-    if (pipe_reduce.id != 0) return;
-    measure_ok = sg.queryPixelformat(.RGBA32F).render;
-    pipe_reduce = fullscreen(gx, "exp_reduce", shd.expReduceShaderDesc, .RGBA32F);
-    pipe_adapt = fullscreen(gx, "exp_adapt", shd.expAdaptShaderDesc, .RGBA32F);
-    pipe_apply = fullscreen(gx, "exp_apply", shd.expApplyShaderDesc, .RGBA16F);
-}
-
 fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc, format: sg.PixelFormat) sg.Pipeline {
     var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = format;
@@ -111,32 +89,6 @@ fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.Sha
 
 fn levelSize(size: m.Size) m.Size {
     return .{ .w = @divTrunc(size.w + 3, 4), .h = @divTrunc(size.h + 3, 4) };
-}
-
-fn ensure(set: usize, w: i32, h: i32) *Set {
-    const s = &sets[set];
-    if (s.w == w and s.h == h and s.state[0].img.id != 0) return s;
-    s.destroy();
-    s.w = w;
-    s.h = h;
-    var size: m.Size = .{ .w = w, .h = h };
-    while (s.n_levels < max_levels) {
-        size = levelSize(size);
-        s.level[s.n_levels] = Img.make(size.w, size.h);
-        s.n_levels += 1;
-        if (size.w == 1 and size.h == 1) break;
-    }
-    // The state is read before it is written in the first frame (the shader ignores it then): give it a value.
-    for (&s.state) |*st| {
-        st.* = Img.make(1, 1);
-        var pa = sg.PassAction{};
-        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 1, .g = 0, .b = 0, .a = 1 } };
-        var at = sg.Attachments{};
-        at.colors[0] = st.att;
-        sg.beginPass(.{ .action = pa, .attachments = at });
-        sg.endPass();
-    }
-    return s;
 }
 
 fn drawPass(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings, w: i32, h: i32) void {
@@ -181,6 +133,7 @@ pub const Params = struct {
 };
 
 pub const Run = struct {
+    pass: *Pass,
     set: usize,
     /// The HDR scene (a texture), and the attachment of the image the stage writes.
     scene: sg.View,
@@ -197,16 +150,16 @@ pub const Run = struct {
     rot: [4]f32,
 
     pub fn run(r: Run) void {
-        if (r.p.auto and !measure_ok and !warned) {
-            warned = true;
+        if (r.p.auto and !r.pass.measure_ok and !r.pass.warned) {
+            r.pass.warned = true;
             log.warn("gfx: warning: auto exposure needs rgba32f render targets, which this device does not have: only the camera's exposure multiplier applies\n", .{});
         }
-        if (!r.p.auto or !measure_ok) {
-            idle(r.set);
-            apply(r, r.scene, r.p.multiplier, 0);
+        if (!r.p.auto or !r.pass.measure_ok) {
+            r.pass.idle(r.set);
+            r.pass.apply(r, r.scene, r.p.multiplier, 0);
             return;
         }
-        const s = ensure(r.set, r.w, r.h);
+        const s = r.pass.ensure(r.set, r.w, r.h);
 
         var reset = !s.have or s.cuts != r.cuts or s.epoch != r.epoch;
         if (!reset) {
@@ -226,7 +179,7 @@ pub const Run = struct {
         var src_size: m.Size = .{ .w = r.w, .h = r.h };
         for (0..s.n_levels) |i| {
             const sz = levelSize(src_size);
-            reduce(src, s.level[i], sz, src_size, i == 0);
+            r.pass.reduce(.{ .from = src, .to = s.level[i], .size = sz, .src_size = src_size, .scene = i == 0 });
             src = s.level[i].tex;
             src_size = sz;
         }
@@ -235,8 +188,8 @@ pub const Run = struct {
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_ad_target] = src;
         bind.views[shd.VIEW_ad_prev] = s.state[s.cur].tex;
-        bind.samplers[shd.SMP_ad_fetch] = smp_fetch;
-        drawPass(s.state[next].att, pipe_adapt, bind, 1, 1);
+        bind.samplers[shd.SMP_ad_fetch] = r.pass.smp_fetch;
+        drawPass(s.state[next].att, r.pass.pipe_adapt, bind, 1, 1);
         const share = 1 - @exp(-r.p.speed * std.math.clamp(r.dt, 0, 1));
         const ap = shd.ExpAdaptParams{ .limits = .{ r.p.min_luminance, r.p.max_luminance, share, if (reset) 1 else 0 } };
         sg.applyUniforms(shd.UB_exp_adapt_params, sg.asRange(&ap));
@@ -245,54 +198,96 @@ pub const Run = struct {
         s.cur = next;
         s.have = true;
 
-        apply(r, s.state[s.cur].tex, r.p.multiplier, r.p.scale);
+        r.pass.apply(r, s.state[s.cur].tex, r.p.multiplier, r.p.scale);
     }
 };
 
-fn reduce(from: sg.View, to: Img, size: m.Size, src_size: m.Size, scene: bool) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_rd_src] = from;
-    bind.samplers[shd.SMP_rd_fetch] = smp_fetch;
-    drawPass(to.att, pipe_reduce, bind, size.w, size.h);
-    const rp = shd.ExpReduceParams{ .src = .{ @floatFromInt(src_size.w), @floatFromInt(src_size.h), if (scene) 1 else 0, 0 } };
-    sg.applyUniforms(shd.UB_exp_reduce_params, sg.asRange(&rp));
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
+pub const Pass = struct {
+    sets: [gfx.max_views]Set = @splat(.{}),
+    pipe_reduce: sg.Pipeline = .{},
+    pipe_adapt: sg.Pipeline = .{},
+    pipe_apply: sg.Pipeline = .{},
+    smp_fetch: sg.Sampler = .{},
+    /// The device can render to `rgba32f`, which the measure needs; without it auto exposure is off (the camera's
+    /// multiplier still works) and the first frame that asks says so.
+    measure_ok: bool = true,
+    warned: bool = false,
 
-fn apply(r: Run, state: sg.View, mult: f32, scale: f32) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_ap_scene] = r.scene;
-    bind.views[shd.VIEW_ap_state] = state;
-    bind.samplers[shd.SMP_ap_fetch] = smp_fetch;
-    drawPass(r.out, pipe_apply, bind, r.w, r.h);
-    const ap = shd.ExpApplyParams{ .k = .{ mult, scale, 0, 0 } };
-    sg.applyUniforms(shd.UB_exp_apply_params, sg.asRange(&ap));
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
-
-/// The stage is not measuring: the next measure starts from the target again.
-pub fn idle(set: usize) void {
-    sets[set].have = false;
-}
-
-/// The scene as it is: what the stage writes while it is off.
-pub fn copy(set: usize, scene: sg.View, out: sg.View, w: i32, h: i32) void {
-    idle(set);
-    apply(.{ .set = set, .scene = scene, .out = out, .w = w, .h = h, .p = undefined, .dt = 0, .cuts = 0, .epoch = 0, .pos = undefined, .rot = undefined }, scene, 1, 0);
-}
-
-pub fn invalidatePipelines() void {
-    for ([_]*sg.Pipeline{ &pipe_reduce, &pipe_adapt, &pipe_apply }) |p| {
-        if (p.id != 0) sg.destroyPipeline(p.*);
-        p.* = .{};
+    /// Makes the pipelines and the sampler; call when the graph is activated.
+    pub fn prepare(self: *Pass, gx: *gfx.Gfx) void {
+        if (self.smp_fetch.id == 0) {
+            self.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        }
+        if (self.pipe_reduce.id != 0) return;
+        self.measure_ok = sg.queryPixelformat(.RGBA32F).render;
+        self.pipe_reduce = fullscreen(gx, "exp_reduce", shd.expReduceShaderDesc, .RGBA32F);
+        self.pipe_adapt = fullscreen(gx, "exp_adapt", shd.expAdaptShaderDesc, .RGBA32F);
+        self.pipe_apply = fullscreen(gx, "exp_apply", shd.expApplyShaderDesc, .RGBA16F);
     }
-}
 
-pub fn shutdown() void {
-    invalidatePipelines();
-    for (&sets) |*s| s.destroy();
-    if (smp_fetch.id != 0) sg.destroySampler(smp_fetch);
-    smp_fetch = .{};
-}
+    fn ensure(self: *Pass, set: usize, w: i32, h: i32) *Set {
+        const s = &self.sets[set];
+        if (s.w == w and s.h == h and s.state[0].img.id != 0) return s;
+        s.destroy();
+        s.w = w;
+        s.h = h;
+        var size: m.Size = .{ .w = w, .h = h };
+        while (s.n_levels < max_levels) {
+            size = levelSize(size);
+            s.level[s.n_levels] = Img.make(size.w, size.h);
+            s.n_levels += 1;
+            if (size.w == 1 and size.h == 1) break;
+        }
+        for (&s.state) |*st| {
+            st.* = Img.make(1, 1);
+            var pa = sg.PassAction{};
+            pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 1, .g = 0, .b = 0, .a = 1 } };
+            var at = sg.Attachments{};
+            at.colors[0] = st.att;
+            sg.beginPass(.{ .action = pa, .attachments = at });
+            sg.endPass();
+        }
+        return s;
+    }
+
+    fn reduce(self: *Pass, o: struct { from: sg.View, to: Img, size: m.Size, src_size: m.Size, scene: bool }) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_rd_src] = o.from;
+        bind.samplers[shd.SMP_rd_fetch] = self.smp_fetch;
+        drawPass(o.to.att, self.pipe_reduce, bind, o.size.w, o.size.h);
+        const rp = shd.ExpReduceParams{ .src = .{ @floatFromInt(o.src_size.w), @floatFromInt(o.src_size.h), if (o.scene) 1 else 0, 0 } };
+        sg.applyUniforms(shd.UB_exp_reduce_params, sg.asRange(&rp));
+        sg.draw(0, 3, 1);
+        sg.endPass();
+    }
+
+    fn apply(self: *Pass, r: Run, state: sg.View, mult: f32, scale: f32) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_ap_scene] = r.scene;
+        bind.views[shd.VIEW_ap_state] = state;
+        bind.samplers[shd.SMP_ap_fetch] = self.smp_fetch;
+        drawPass(r.out, self.pipe_apply, bind, r.w, r.h);
+        const ap = shd.ExpApplyParams{ .k = .{ mult, scale, 0, 0 } };
+        sg.applyUniforms(shd.UB_exp_apply_params, sg.asRange(&ap));
+        sg.draw(0, 3, 1);
+        sg.endPass();
+    }
+
+    /// The stage is not measuring: the next measure starts from the target again.
+    pub fn idle(self: *Pass, set: usize) void {
+        self.sets[set].have = false;
+    }
+
+    /// The scene as it is: what the stage writes while it is off.
+    pub fn copy(self: *Pass, o: struct { set: usize, scene: sg.View, out: sg.View, w: i32, h: i32 }) void {
+        self.idle(o.set);
+        self.apply(.{ .pass = self, .set = o.set, .scene = o.scene, .out = o.out, .w = o.w, .h = o.h, .p = undefined, .dt = 0, .cuts = 0, .epoch = 0, .pos = undefined, .rot = undefined }, o.scene, 1, 0);
+    }
+
+    pub fn invalidatePipelines(self: *Pass) void {
+        for ([_]*sg.Pipeline{ &self.pipe_reduce, &self.pipe_adapt, &self.pipe_apply }) |p| {
+            if (p.id != 0) sg.destroyPipeline(p.*);
+            p.* = .{};
+        }
+    }
+};

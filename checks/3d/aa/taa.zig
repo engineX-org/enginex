@@ -52,7 +52,7 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
-            self.vp0 = render3d.render.frame.vp_still;
+            self.vp0 = gx.r3d.frame.vp_still;
         }
         const k = frames - self.t0;
         if (k >= walk_at + 8 and k <= walk_at + 8 + walk) place(world, rest.lerp(away, @as(f32, @floatFromInt(k - walk_at - 8)) / walk));
@@ -79,7 +79,7 @@ pub const Check = struct {
                 setPass(.{ .gfx = gx, .name = "velocity_view", .on = true });
             },
             walk_at + 8 + walk / 2 => gx.requestScreenshot(vel_png),
-            walk_at + 8 + walk + 6 => return self.evaluate(),
+            walk_at + 8 + walk + 6 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -90,7 +90,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
         defer ref.deinit();
         const gone = gfx.readImageFile(away_png) orelse return self.unreadable();
@@ -112,7 +112,7 @@ pub const Check = struct {
             }
         }
 
-        const vp = render3d.render.frame.vp_still;
+        const vp = gx.r3d.frame.vp_still;
         if (!vp.approx(self.vp0, 1e-4)) {
             self.fail("the camera moved during the check", .{});
             return 1;

@@ -3,37 +3,44 @@
 //! graph with a `scene3d` pass never gets this far: the render graph loader refuses it.
 const Gfx = @import("gfx.zig").Gfx;
 
-pub fn invalidatePipelines() void {}
-pub fn beginPrepare() void {}
-pub fn prepareStep(_: *Gfx, _: anytype, _: anytype, _: bool) void {}
-pub fn prepareView(_: *Gfx, _: usize, _: anytype) void {}
-pub fn uploadFrame(_: *Gfx) void {}
-pub fn endView(_: *Gfx) void {}
-pub fn runStep(_: anytype) void {}
-pub fn cameraParams() [4]f32 {
-    return .{ 0, 0, 0, 0 };
-}
-pub fn tonemapParams() [4]f32 {
-    return .{ 0, 0, 0, 0 };
-}
-pub fn debugMode() f32 {
-    return 0;
-}
-pub fn takeHistoryReset(_: usize) bool {
-    return false;
-}
-pub fn debugView(_: *Gfx, _: anytype, _: i32, _: i32) ?@import("math3d.zig").Mat4 {
-    return null;
-}
-pub fn jitterNdc() [2]f32 {
-    return .{ 0, 0 };
-}
+pub const Render3d = struct {
+    fsr2: fsr2.Shared = .{},
+
+    pub fn deinit(_: *Render3d) void {}
+    pub fn invalidatePipelines(_: *Render3d) void {}
+    pub fn beginPrepare(_: *Render3d) void {}
+    pub fn prepareStep(_: *Render3d, _: *Gfx, _: anytype, _: anytype, _: bool) void {}
+    pub fn prepareView(_: *Render3d, _: *Gfx, _: usize, _: anytype) void {}
+    pub fn uploadFrame(_: *Render3d, _: *Gfx) void {}
+    pub fn endView(_: *Render3d, _: *Gfx) void {}
+    pub fn runStep(_: *Render3d, _: anytype) void {}
+    pub fn cameraParams(_: *Render3d) [4]f32 {
+        return .{ 0, 0, 0, 0 };
+    }
+    pub fn tonemapParams(_: *Render3d) [4]f32 {
+        return .{ 0, 0, 0, 0 };
+    }
+    pub fn debugMode(_: *Render3d) f32 {
+        return 0;
+    }
+    pub fn takeHistoryReset(_: *Render3d, _: usize) bool {
+        return false;
+    }
+    pub fn debugView(_: *Render3d, _: *Gfx, _: anytype, _: i32, _: i32) ?@import("math3d.zig").Mat4 {
+        return null;
+    }
+    pub fn jitterNdc(_: *Render3d) [2]f32 {
+        return .{ 0, 0 };
+    }
+};
 /// FSR2 does not exist without the 3D renderer; `gfx` never runs it.
 pub const fsr2 = struct {
     pub const Context = struct {
         pub fn destroy(_: *Context) void {}
     };
-    pub fn invalidate() void {}
+    pub const Shared = struct {
+        pub fn invalidate(_: *Shared) void {}
+    };
     pub fn jitterPhaseCount(_: i32, _: i32) i32 {
         return 1;
     }

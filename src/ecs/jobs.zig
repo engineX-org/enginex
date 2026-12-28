@@ -16,6 +16,7 @@ pub const RunFn = *const fn (ctx: *anyopaque, index: u32, thread: u32) void;
 
 /// Index of the current thread inside its world: 0 for the thread that owns the world, 1..n for
 /// pool workers. Also selects the command buffer.
+// zlinter-disable-next-line no_global_vars - per thread by definition: which worker of its pool the thread is
 pub threadlocal var thread_index: u32 = 0;
 
 const max_slots = 16;

@@ -148,7 +148,7 @@ const Pass = struct {
 };
 
 /// The pipelines and samplers every context shares.
-const Shared = struct {
+pub const Shared = struct {
     ready: bool = false,
     luminance: Pass = .{},
     reconstruct: Pass = .{},
@@ -161,41 +161,42 @@ const Shared = struct {
     /// A single zero texel the reactive and transparency masks read.
     zero: sg.Image = .{},
     zero_tex: sg.View = .{},
+
+    fn ensure(shared: *Shared) void {
+        if (shared.ready) return;
+        const be = sg.queryBackend();
+        shared.* = .{
+            .ready = true,
+            .luminance = Pass.make(shd_luminance.fsr2LuminanceShaderDesc(be)),
+            .reconstruct = Pass.make(shd_reconstruct.fsr2ReconstructShaderDesc(be)),
+            .depth_clip = Pass.make(shd_depth_clip.fsr2DepthClipShaderDesc(be)),
+            .lock = Pass.make(shd_lock.fsr2LockShaderDesc(be)),
+            .accumulate = Pass.make(shd_accumulate.fsr2AccumulateShaderDesc(be)),
+            .rcas = Pass.make(shd_rcas.fsr2RcasShaderDesc(be)),
+            .point = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE }),
+            .linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE }),
+        };
+        const zero = [_]u8{0};
+        shared.zero = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .R8, .data = sg.asRange(&zero) });
+        shared.zero_tex = sg.makeView(.{ .texture = .{ .image = shared.zero } });
+    }
+
+    /// Frees what the contexts share (the backend is going away, or the shaders changed).
+    pub fn invalidate(shared: *Shared) void {
+        if (!shared.ready) return;
+        for ([_]Pass{ shared.luminance, shared.reconstruct, shared.depth_clip, shared.lock, shared.accumulate, shared.rcas }) |p| p.destroy();
+        sg.destroySampler(shared.point);
+        sg.destroySampler(shared.linear);
+        sg.destroyView(shared.zero_tex);
+        sg.destroyImage(shared.zero);
+        shared.* = .{};
+    }
 };
-var shared: Shared = .{};
-
-fn ensureShared() void {
-    if (shared.ready) return;
-    const be = sg.queryBackend();
-    shared = .{
-        .ready = true,
-        .luminance = Pass.make(shd_luminance.fsr2LuminanceShaderDesc(be)),
-        .reconstruct = Pass.make(shd_reconstruct.fsr2ReconstructShaderDesc(be)),
-        .depth_clip = Pass.make(shd_depth_clip.fsr2DepthClipShaderDesc(be)),
-        .lock = Pass.make(shd_lock.fsr2LockShaderDesc(be)),
-        .accumulate = Pass.make(shd_accumulate.fsr2AccumulateShaderDesc(be)),
-        .rcas = Pass.make(shd_rcas.fsr2RcasShaderDesc(be)),
-        .point = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE }),
-        .linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE }),
-    };
-    const zero = [_]u8{0};
-    shared.zero = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .R8, .data = sg.asRange(&zero) });
-    shared.zero_tex = sg.makeView(.{ .texture = .{ .image = shared.zero } });
-}
-
-/// Frees what the contexts share (the backend is going away, or the shaders changed).
-pub fn invalidate() void {
-    if (!shared.ready) return;
-    for ([_]Pass{ shared.luminance, shared.reconstruct, shared.depth_clip, shared.lock, shared.accumulate, shared.rcas }) |p| p.destroy();
-    sg.destroySampler(shared.point);
-    sg.destroySampler(shared.linear);
-    sg.destroyView(shared.zero_tex);
-    sg.destroyImage(shared.zero);
-    shared = .{};
-}
 
 /// What one frame of FSR2 reads and writes.
 pub const Params = struct {
+    /// The pipelines and samplers of the renderer that owns the context.
+    shared: *const Shared,
     /// The jittered HDR scene, the velocity (rg16f, half clip space) and the depth of the velocity
     /// stage, all at `render` size, as texture views.
     color: sg.View,
@@ -245,8 +246,8 @@ pub const Context = struct {
 
     /// Makes the images again when the sizes changed. Returns true when it did, which means the
     /// history is empty.
-    pub fn ensure(c: *Context, render: math.Size, display: math.Size) bool {
-        ensureShared();
+    pub fn ensure(c: *Context, shared: *Shared, render: math.Size, display: math.Size) bool {
+        shared.ensure();
         if (c.dil_depth.img.id != 0 and std.meta.eql(c.render, render) and std.meta.eql(c.display, display)) return false;
         c.destroy();
         c.render = render;
@@ -324,6 +325,7 @@ pub const Context = struct {
     /// lock, accumulation, and the sharpening that writes `p.output`. `ensure` has been called with the
     /// sizes of `p`.
     pub fn dispatch(c: *Context, p: Params) void {
+        const shared = p.shared;
         const reset = p.reset or c.first;
         c.first = false;
         if (reset) c.clearHistory();

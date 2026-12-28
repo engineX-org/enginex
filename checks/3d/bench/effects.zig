@@ -49,9 +49,9 @@ pub const fsr2 = struct {
 pub const volfog = struct {
     pub const Check = bench.Staged(.volumetric_fog, struct {});
 
-    pub fn prepare(_: *e.app.Ctx, run: []const u8) void {
-        if (bench.is(run, "grid96")) render3d.settings.volfog_grid = .{ .w = 96, .h = 54, .d = 48 };
-        if (bench.is(run, "grid240")) render3d.settings.volfog_grid = .{ .w = 240, .h = 135, .d = 96 };
+    pub fn prepare(ctx: *e.app.Ctx, run: []const u8) void {
+        if (bench.is(run, "grid96")) ctx.gfx.r3d.settings.volfog_grid = .{ .w = 96, .h = 54, .d = 48 };
+        if (bench.is(run, "grid240")) ctx.gfx.r3d.settings.volfog_grid = .{ .w = 240, .h = 135, .d = 96 };
     }
 };
 

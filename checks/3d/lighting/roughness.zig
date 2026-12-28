@@ -64,29 +64,30 @@ pub const Check = struct {
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
+        const gx = gfx.Gfx.of(world).?;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
-        if (k == 0) setLimiter(.{ .on = false, .amount = default_amount });
+        if (k == 0) setLimiter(.{ .gfx = gx, .on = false, .amount = default_amount });
         if (k < T.off0) {
             place(world, 0);
         } else if (k < T.on_set) {
             self.series(world, .off, k - T.off0);
         } else if (k == T.on_set) {
-            setLimiter(.{ .on = true, .amount = default_amount });
+            setLimiter(.{ .gfx = gx, .on = true, .amount = default_amount });
             place(world, 0);
         } else if (k < T.on0) {
             place(world, 0);
         } else if (k < T.zero_set) {
             self.series(world, .on, k - T.on0);
         } else if (k == T.zero_set) {
-            setLimiter(.{ .on = true, .amount = 0 });
+            setLimiter(.{ .gfx = gx, .on = true, .amount = 0 });
             place(world, 0);
         } else if (k < T.zero0) {
             place(world, 0);
         } else if (k < T.zero0 + n_frames) {
             self.series(world, .zero, k - T.zero0);
         } else if (k >= T.end) {
-            setLimiter(.{ .on = false, .amount = default_amount });
+            setLimiter(.{ .gfx = gx, .on = false, .amount = default_amount });
             return self.evaluate();
         }
         return null;
@@ -94,7 +95,7 @@ pub const Check = struct {
 
     fn series(self: *Check, world: *ecs.World, s: Series, i: u32) void {
         const gx = gfx.Gfx.of(world).?;
-        if (s == .off and i == 0) self.vp = render3d.render.frame.vp_still;
+        if (s == .off and i == 0) self.vp = gx.r3d.frame.vp_still;
         place(world, step_x * @as(f32, @floatFromInt(i)));
         gx.requestScreenshot(Check.seriesPng(s, i));
     }
@@ -268,9 +269,9 @@ fn blockStep(a: gfx.Rgba, b: gfx.Rgba, r: Roi) f32 {
 
 const default_amount = (render3d.render.Settings{}).roughness_limiter_amount;
 
-fn setLimiter(o: struct { on: bool, amount: f32 }) void {
-    render3d.settings.roughness_limiter = o.on;
-    render3d.settings.roughness_limiter_amount = o.amount;
+fn setLimiter(o: struct { gfx: *gfx.Gfx, on: bool, amount: f32 }) void {
+    o.gfx.r3d.settings.roughness_limiter = o.on;
+    o.gfx.r3d.settings.roughness_limiter_amount = o.amount;
 }
 
 /// The camera follows the focus entity: `dx` is how far the focus is from where the series start.
