@@ -1,0 +1,140 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: ground
+        .{
+            .id = 1,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 24, 1, 24 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 12, 0.5, 12 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
+            },
+        },
+        // ANCHOR_END: ground
+        // ANCHOR: player
+        .{
+            .id = 2,
+            .name = "player",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, 4 } },
+                .Mesh3D = .{ .mesh = "hero.glb" },
+                .Animator3D = .{},
+                .Body3D = .{ .kind = .character },
+                .CharacterState3D = .{ .step_height = 0.3, .push_strength = 0 },
+                .AnimGraph = .{ .asset = "anim/character.animgraph" },
+                .Player = .{},
+                .Collider3D = .{ .shape = .{ .capsule = .{ .half_height = 0.28, .radius = 0.22 } }, .offset = .{ 0, 0.5, 0 }, .layer = .player },
+            },
+        },
+        // ANCHOR_END: player
+        // ANCHOR: camera
+        .{
+            .id = 3,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 5, 9 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160 },
+                .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.9, 0 }, .pitch_deg = 20, .distance = 5, .collision_radius = 0.2 },
+            },
+        },
+        // ANCHOR_END: camera
+        .{
+            .id = 4,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -38.911, -47.725, 0 } },
+                .DirectionalLight3D = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "lamp",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.5, 2.2, 1.5 } },
+                .PointLight3D = .{ .color = .{ 1, 0.8658766, 0.66518503 }, .intensity = 120, .range = 10 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{},
+            },
+        },
+        // ANCHOR: blocks
+        .{
+            .id = 10,
+            .name = "wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1, -2 }, .scale = .{ 7, 2, 0.6 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 3.5, 1, 0.3 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "block",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -5, 0.75, 2 }, .scale = .{ 1.5, 1.5, 1.5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 0.75, 0.75, 0.75 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "step",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 4, 0.125, 4 }, .scale = .{ 2, 0.25, 2 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 1, 0.125, 1 } }, .layer = .world },
+            },
+        },
+        // ANCHOR_END: blocks
+        // ANCHOR: navmesh
+        .{
+            .id = 20,
+            .name = "navigation",
+            .components = .{
+                .NavMesh3D = .{ .asset = "chase.navmesh", .agent_radius = 0.35, .agent_height = 1.2, .max_climb = 0.3, .cell_size = 0.15 },
+            },
+        },
+        // ANCHOR_END: navmesh
+        // ANCHOR: wolves
+        .{
+            .id = 21,
+            .name = "wolf",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -1.5, 0, -7 } },
+                .Mesh3D = .{ .mesh = "wolf.glb" },
+                .Animator3D = .{},
+                .Body3D = .{ .kind = .character },
+                .CharacterState3D = .{ .step_height = 0.3, .push_strength = 0 },
+                .NavAgent3D = .{ .speed = 2.6, .stopping_distance = 1.1, .goal = .{ .entity = 2 } },
+                .AnimGraph = .{ .asset = "anim/wolf.animgraph" },
+                .SteerAgent = .{ .radius = 0.45, .max_speed = 2.6 },
+                .Collider3D = .{ .shape = .{ .capsule = .{ .half_height = 0.25, .radius = 0.3 } }, .offset = .{ 0, 0.5, 0 }, .layer = .enemy },
+            },
+        },
+        .{
+            .id = 22,
+            .name = "second wolf",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.5, 0, -7 } },
+                .Mesh3D = .{ .mesh = "wolf.glb" },
+                .Animator3D = .{},
+                .Body3D = .{ .kind = .character },
+                .CharacterState3D = .{ .step_height = 0.3, .push_strength = 0 },
+                .NavAgent3D = .{ .speed = 2.6, .stopping_distance = 1.1, .goal = .{ .entity = 2 } },
+                .AnimGraph = .{ .asset = "anim/wolf.animgraph" },
+                .SteerAgent = .{ .radius = 0.45, .max_speed = 2.6 },
+                .Collider3D = .{ .shape = .{ .capsule = .{ .half_height = 0.25, .radius = 0.3 } }, .offset = .{ 0, 0.5, 0 }, .layer = .enemy },
+            },
+        },
+        // ANCHOR_END: wolves
+    },
+}

@@ -1,0 +1,154 @@
+// The 3D frame of chase: the shadow atlases of the sun, the spot lights and the point lights, a
+// depth prepass, ambient occlusion, light binning, lit opaque and blended meshes into a 4x
+// multisampled HDR target, then the tonemap into an LDR target and FXAA (off) onto the window with
+// the HUD on top. Set the `samples` of hdr and depth to 1 to turn MSAA off, and remove
+// `.enabled = false` for FXAA. Ambient occlusion costs a second depth prepass and two half size
+// passes: switch off ssao_depth, ssao and ssao_blur, or delete them and "ao" from the reads of
+// opaque, to go without. Fog is in the scene's Environment (`.fog = true`).
+.{
+    .layers = .{.{ .name = "hud" }},
+    .targets = .{
+        .{
+            .name = "sun_shadow",
+            .note = "Four cascades of the sun, a 2 x 2 atlas.",
+            .format = .depth,
+            .size = .{ .w = 4096, .h = 4096 },
+            .clear = .{ 1, 0, 0, 0 },
+        },
+        .{
+            .name = "spot_shadow",
+            .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas.",
+            .format = .depth,
+            .size = .{ .w = 2048, .h = 2048 },
+            .clear = .{ 1, 0, 0, 0 },
+        },
+        .{
+            .name = "point_shadow",
+            .note = "Six faces of up to four point lights, a 6 x 4 grid of 512 texel tiles.",
+            .format = .depth,
+            .size = .{ .w = 3072, .h = 2048 },
+            .clear = .{ 1, 0, 0, 0 },
+        },
+        .{
+            .name = "depth",
+            .note = "Multisampled like hdr. A depth buffer is not resolved: nothing reads it.",
+            .format = .depth,
+            .clear = .{ 1, 0, 0, 0 },
+            .samples = 4,
+        },
+        .{
+            .name = "depth_ao",
+            .note = "A single-sample copy of the scene depth for ambient occlusion: the multisampled one cannot be read.",
+            .format = .depth,
+            .clear = .{ 1, 0, 0, 0 },
+        },
+        .{
+            .name = "ao_raw",
+            .note = "Occlusion before the blur, at half size.",
+            .format = .r8,
+            .scale = 0.5,
+            .clear = .{ 1, 1, 1, 1 },
+        },
+        .{
+            .name = "ao",
+            .note = "Ambient occlusion, 1 where nothing is occluded. The opaque pass multiplies it into the ambient light.",
+            .format = .r8,
+            .scale = 0.5,
+            .clear = .{ 1, 1, 1, 1 },
+        },
+        .{
+            .name = "hdr",
+            .note = "4x multisampled. The tonemap reads the resolved image.",
+            .format = .rgba16f,
+            .clear = .{ 0.05, 0.07, 0.11, 1 },
+            .samples = 4,
+        },
+        .{ .name = "ldr", .note = "The tonemapped, sRGB encoded image that FXAA reads." },
+    },
+    .passes = .{
+        .{
+            .name = "sun_shadow",
+            .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "sun_shadow" } },
+        },
+        .{
+            .name = "spot_shadows",
+            .kind = .{ .scene3d = .{ .stage = .spot_shadows, .depth = "spot_shadow" } },
+        },
+        .{
+            .name = "point_shadows",
+            .kind = .{ .scene3d = .{ .stage = .point_shadows, .depth = "point_shadow" } },
+        },
+        .{
+            .name = "depth_prepass",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } },
+        },
+        .{
+            .name = "ssao_depth",
+            .note = "Depth again into the single-sample target: this prepass is the price of ambient occlusion with MSAA.",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } },
+        },
+        .{
+            .name = "ssao",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/ssao.material",
+                .inputs = .{.{ .slot = "depth", .target = "depth_ao" }},
+                .target = "ao_raw",
+            } },
+        },
+        .{
+            .name = "ssao_blur",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/ssao_blur.material",
+                .inputs = .{
+                    .{ .slot = "ao", .target = "ao_raw" },
+                    .{ .slot = "scene_depth", .target = "depth_ao" },
+                },
+                .target = "ao",
+            } },
+        },
+        .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
+        .{
+            .name = "opaque",
+            .kind = .{ .scene3d = .{
+                .stage = .opaque_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao" },
+                .material = "materials/pbr.material",
+            } },
+        },
+        .{
+            .name = "sky",
+            .note = "The Environment's sky where no mesh is, and its ambient light and reflections for the meshes. Nothing without an Environment.",
+            .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } },
+        },
+        .{
+            .name = "transparent",
+            .kind = .{ .scene3d = .{
+                .stage = .transparent_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" },
+                .material = "materials/pbr.material",
+            } },
+        },
+        .{
+            .name = "tonemap",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/tonemap.material",
+                .inputs = .{.{ .slot = "hdr", .target = "hdr" }},
+                .target = "ldr",
+            } },
+        },
+        .{
+            .name = "fxaa",
+            .note = "Off: the pass copies ldr to the window. FXAA works on the tonemapped image, so it sits after the tonemap.",
+            .enabled = false,
+            .kind = .{ .present = .{
+                .effect = "fxaa",
+                .inputs = .{.{ .slot = "src", .target = "ldr" }},
+                .layers = .{"hud"},
+            } },
+        },
+    },
+}

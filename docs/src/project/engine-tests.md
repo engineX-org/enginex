@@ -201,4 +201,5 @@ request.
 | `sprite2d` | Run the built-in sprite and light example (window) |
 | `steering2d` | Run the steering example (window) |
 | `tutorial-2d-platformer` | Run the game of the 2D platformer tutorial (docs/tutorials/2d-platformer); arguments after -- go to it |
+| `tutorial-3d-character` | Run the game of the 3D character tutorial (docs/tutorials/3d-character); arguments after -- go to it |
 | `uninstall` | Remove build artifacts from prefix path |

@@ -3,6 +3,7 @@
 | Files | License |
 |---|---|
 | `fonts/Cormorant.ttf` | SIL Open Font License 1.1, copyright 2015 The Cormorant Project Authors. The license text in `fonts/OFL.txt` applies. |
+| `fonts/Cinzel.ttf` | SIL Open Font License 1.1, copyright 2020 The Cinzel Project Authors. The license text in `fonts/OFL.txt` applies. A copy of the font of `tools/enginex/templates/common/assets/fonts`, for the game of the 3D character tutorial. |
 | `hero.glb`, `wolf.glb`, `props/` | CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/ |
 | `hero3d.navmesh` | Apache-2.0 with the code: a navigation mesh baked from the level by `zig build hero3d-nav-bake` |
 | `white.png` | CC0 1.0 (public domain dedication), a 4 x 4 white image made for the SDFGI lamps |

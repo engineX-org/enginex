@@ -404,6 +404,27 @@ pub fn build(b: *std.Build) !void {
     docs_test.dependOn(&platformer_headless.step);
     docs_test.dependOn(platformer_step1.test_step);
     b.step("tutorial-2d-platformer", "Run the game of the 2D platformer tutorial (docs/tutorials/2d-platformer); arguments after -- go to it").dependOn(platformer.run_step);
+    var chase: ?game_build.Game = null;
+    for ([_][2][]const u8{ .{ "chase", "src/main.zig" }, .{ "chase-step1", "step1.zig" }, .{ "chase-step2", "step2.zig" } }) |game| {
+        const made = eng.addGame(.{
+            .name = game[0],
+            .root_source_file = b.path(b.fmt("docs/tutorials/3d-character/{s}", .{game[1]})),
+            .target = target,
+            .optimize = optimize,
+            .profile = .@"3d",
+            .assets = b.path("assets/3d"),
+            .project_dir = b.path("docs/tutorials/3d-character/src"),
+            .standard_steps = false,
+        });
+        docs_test.dependOn(made.test_step);
+        if (chase == null) chase = made;
+    }
+    const chase_headless = b.addRunArtifact(chase.?.exe);
+    chase_headless.setCwd(b.path("."));
+    chase_headless.addArgs(&.{ "--headless", "--frames=600" });
+    chase_headless.expectExitCode(0);
+    docs_test.dependOn(&chase_headless.step);
+    b.step("tutorial-3d-character", "Run the game of the 3D character tutorial (docs/tutorials/3d-character); arguments after -- go to it").dependOn(chase.?.run_step);
 
     build_test.add(b, .{
         .target = target,
