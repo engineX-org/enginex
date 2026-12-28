@@ -56,8 +56,7 @@ which `e.gfx.Program.of` reflects its programs for materials.
 ## Profiles
 
 `.profile` is decided at build time and has no default. A build without it
-stops with a message that names both choices. The build of a game prints
-the profile it uses.
+stops with a message that names both choices.
 
 | Profile | What is built |
 | --- | --- |

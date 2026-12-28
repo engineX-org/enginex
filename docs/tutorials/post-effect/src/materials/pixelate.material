@@ -1,0 +1,7 @@
+.{
+    .shader = "pixelate",
+    .sampler = .{ .filter = .nearest },
+    .params = .{
+        .{ .name = "pixel_size", .value = .{12} },
+    },
+}

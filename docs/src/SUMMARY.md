@@ -15,7 +15,7 @@
 
 - [A 2D platformer](tutorials/2d-platformer.md)
 - [A 3D character](tutorials/3d-character.md)
-- [A post effect]()
+- [A post effect](tutorials/post-effect.md)
 - [Ship a game](tutorials/ship-a-game.md)
 
 # Manual: core

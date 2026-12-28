@@ -252,8 +252,6 @@ pub const Enginex = struct {
     pub fn addGame(eng: *Enginex, o: GameOptions) Game {
         const b = eng.b;
         const eo = o.engineOptions();
-        // zlinter-disable-next-line no_debug_print
-        if (eng.engine_build != b) std.debug.print("enginex: {s} profile ({s})\n", .{ @tagName(eo.profile), if (eo.profile.has3d()) "3D renderer, Jolt, Recast, meshoptimizer, FSR2" else "no 3D code" });
         const engine = eng.addEngine(eo);
         const mod = eng.gameModule(engine, o);
         const exe = b.addExecutable(.{ .name = o.name, .root_module = mod });

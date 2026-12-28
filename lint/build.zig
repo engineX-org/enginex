@@ -136,6 +136,7 @@ fn lintStep(b: *std.Build, mirror: ?std.Build.LazyPath) *std.Build.Step {
         .include_files = &.{ b.path("../build.zig"), b.path("../build.zig.zon") },
         .exclude_files = &.{
             b.path("../tools/enginex/templates/common/build.zig.zon"),
+            b.path("../docs/tutorials/post-effect/build.zig.zon"),
             b.path("build.zig.zon"),
         },
     });
