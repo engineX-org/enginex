@@ -1,6 +1,9 @@
 .{
     .layers = .{.{ .name = "world" }},
-    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }, .{ .name = "graded" } },
+    .targets = .{
+        .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } },
+        .{ .name = "graded" },
+    },
     .passes = .{
         .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
         // ANCHOR: pass

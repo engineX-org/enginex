@@ -306,12 +306,12 @@ pub const Graph = struct {
     /// Documentation of the file, written at its top by the editor's Save.
     note: []const u8 = "",
     layers: []const Layer = &.{},
-    targets: []const Target = &.{},
-    passes: []const Pass,
     /// Resolution of the targets that have `scaled`, as a factor of the output: above 1 renders the scene
     /// larger and a later pass filters it down (supersampling), below 1 renders it smaller and a later
     /// pass scales it up. 0.25 to 4. A graph that leaves it at 1 is unchanged.
     render_scale: f32 = 1.0,
+    targets: []const Target = &.{},
+    passes: []const Pass,
 };
 
 /// A parsed graph. Owns the strings and slices of `graph`.

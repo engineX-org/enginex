@@ -1,6 +1,7 @@
 // The frame of {{name}}: the world is drawn into colour and a lit mask, the normal maps of its sprites
-// into theirs, the soft lights into their own target, and the composite puts them together. A light vignette follows, then FXAA smooths the
-// edges and the window gets the HUD on top. Add `.enabled = false` to the fxaa pass to turn FXAA off.
+// into theirs, the soft lights into their own target, and the composite puts them together. A light
+// vignette follows, then FXAA smooths the edges and the window gets the HUD on top. Add
+// `.enabled = false` to the fxaa pass to turn FXAA off.
 .{
     .layers = .{
         .{ .name = "world" },
@@ -19,18 +20,8 @@
         .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
         .{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .targets = .{"normal"} } } },
         .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal" } } },
-        .{ .name = "composite", .note = "albedo * (modulate + lit * lights): the modulate is the ambient light.", .kind = .{ .fullscreen = .{
-            .effect = "composite",
-            .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } },
-            .target = "scene",
-            .set = .{.{ .name = "modulate", .value = .{ 0.22, 0.24, 0.32, 1 } }},
-        } } },
-        .{ .name = "look", .kind = .{ .fullscreen = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .target = "look", .set = .{
-            .{ .name = "vignette", .value = .{0.25} },
-            .{ .name = "grain", .value = .{0} },
-            .{ .name = "darkness", .value = .{0} },
-            .{ .name = "fringe", .value = .{0} },
-        } } } },
+        .{ .name = "composite", .note = "albedo * (modulate + lit * lights): the modulate is the ambient light.", .kind = .{ .fullscreen = .{ .effect = "composite", .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } }, .target = "scene", .set = .{.{ .name = "modulate", .value = .{ 0.22, 0.24, 0.32, 1 } }} } } },
+        .{ .name = "look", .kind = .{ .fullscreen = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .target = "look", .set = .{ .{ .name = "vignette", .value = .{0.25} }, .{ .name = "grain", .value = .{0} }, .{ .name = "darkness", .value = .{0} }, .{ .name = "fringe", .value = .{0} } } } } },
         .{ .name = "fxaa", .note = "Anti-aliasing on the finished image. Switch it off here or in the Render Graph panel.", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "look" }}, .layers = .{"hud"} } } },
     },
 }

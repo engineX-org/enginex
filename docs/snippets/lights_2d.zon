@@ -16,10 +16,6 @@
         .{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .targets = .{"normal"} } } },
         .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal" } } },
         // ANCHOR_END: passes
-        .{ .name = "composite", .kind = .{ .present = .{ .effect = "composite", .layers = .{"hud"}, .inputs = .{
-            .{ .slot = "albedo_tex", .target = "albedo" },
-            .{ .slot = "lit_tex", .target = "lit" },
-            .{ .slot = "light_tex", .target = "light" },
-        }, .set = .{.{ .name = "modulate", .value = .{ 0.2, 0.2, 0.3, 1 } }} } } },
+        .{ .name = "composite", .kind = .{ .present = .{ .effect = "composite", .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } }, .set = .{.{ .name = "modulate", .value = .{ 0.2, 0.2, 0.3, 1 } }}, .layers = .{"hud"} } } },
     },
 }

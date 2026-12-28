@@ -155,7 +155,7 @@ pub const Material = struct {
     pub fn text(m: *const Material, gpa: std.mem.Allocator) std.mem.Allocator.Error![]u8 {
         var f = m.file;
         f.params = m.values;
-        return writer.toOwned(gpa, f);
+        return writer.toOwned(gpa, f, .{});
     }
 };
 

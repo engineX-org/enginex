@@ -14,7 +14,7 @@ without a default below is required.
 | `layers`       | list of layers   | empty   | The layers the game draws into.                                                                                                         |
 | `targets`      | list of targets  | empty   | The render targets.                                                                                                                     |
 | `render_scale` | float            | `1.0`   | The size of the `scaled` targets as a factor of the output, 0.25 to 4. See [resolution and upscaling](../manual/resolution-and-upscaling.md). |
-| `note`         | string           | `""`    | Documentation, written at the top of the file by the editor's Save.                                                                    |
+| `note`         | string           | `""`    | Documentation of the file. Save writes it as the first field.                                                                           |
 
 ## Layers
 
@@ -34,7 +34,7 @@ without a default below is required.
 | `clear`   | 4 floats      | null     | The colour the target is cleared to when the first pass of a frame writes it. Without it the first pass loads the old content.                    |
 | `samples` | integer       | `1`      | 1, 2, 4 or 8. Above 1 the target is multisampled. See [antialiasing](../manual/antialiasing.md).                                                   |
 | `scaled`  | bool          | `false`  | The size also follows the graph's `render_scale`. Not with `size`.                                                                                  |
-| `note`    | string        | `""`     | Documentation, written above the target by the editor's Save.                                                                                      |
+| `note`    | string        | `""`     | Documentation. The Render Graph panel shows it as a tooltip.                                                                                        |
 
 ## Passes
 
@@ -43,7 +43,7 @@ without a default below is required.
 | `name`    | string |         | The name of the pass: the prefix of its uniforms and its profiler zone, `gfx.<name>`.                                                         |
 | `kind`    | union  |         | One of `.canvas`, `.lights`, `.scene3d`, `.fullscreen` and `.present`, with the fields below.                                               |
 | `enabled` | bool   | `true`  | `false` skips the pass's drawing. Its target is still cleared. A present pass can be switched off only when its effect copies its input then. |
-| `note`    | string | `""`    | Documentation.                                                                                                                                |
+| `note`    | string | `""`    | Documentation. The Render Graph panel shows it as a tooltip.                                                                                   |
 
 ### `canvas`
 
@@ -113,9 +113,26 @@ targets.
 ## The canonical layout
 
 The editor's Save writes the file in one canonical layout, and a saved file
-reads back to the same bytes. Comments do not survive a Save, so the `note`
-fields hold the documentation. Fields equal to their default are left out.
+reads back to the same bytes. It writes the top fields one per line, in this
+order: `note`, `layers`, `render_scale`, `targets` and `passes`.
+Each layer, target and pass is on one line of its own. Fields equal to their
+default are left out.
+
+Save keeps the `//` comments of the file. Each comment goes on a line of its
+own next to the field or the list element it was written with:
+
+- A comment before a top field, a layer, a target or a pass stays above it,
+  and moves with it when the field moves to its place in the order.
+- A comment inside an element, or at the end of its line, goes above the
+  element.
+- A comment before a closing brace stays before that brace.
+
+A comment is for someone who reads the file. A `note` is for someone who uses
+the Render Graph panel. The panel shows the note of a pass or a target as a
+tooltip.
 
 Every game takes two flags for this. `--graph-fmt=<file>` rewrites a file in
-the canonical layout. `--graph-check=<file>` exits with 1 when the file is not
-in it. `zig build test` runs the check on `examples/courier/render.zon`.
+the canonical layout and keeps its comments. `--graph-check=<file>` exits with
+1 when the file is not in it. `zig build test` runs the check on every render
+graph of the repository: the examples, the checks, the `enginex init`
+templates and the guide's snippets.

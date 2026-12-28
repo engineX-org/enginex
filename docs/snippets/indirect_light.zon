@@ -4,11 +4,11 @@
         .{ .name = "sun_shadow", .format = .depth, .size = .{ .w = 4096, .h = 4096 }, .clear = .{ 1, 0, 0, 0 } },
         .{ .name = "spot_shadow", .format = .depth, .size = .{ .w = 2048, .h = 2048 }, .clear = .{ 1, 0, 0, 0 } },
         .{ .name = "point_shadow", .format = .depth, .size = .{ .w = 3072, .h = 2048 }, .clear = .{ 1, 0, 0, 0 } },
-        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .samples = 4 },
         .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
         .{ .name = "ao_raw", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
         .{ .name = "ao", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
-        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+        .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0.05, 0.07, 0.11, 1 }, .samples = 4 },
         // ANCHOR: ssil_target
         .{ .name = "ssil", .format = .rgba16f },
         // ANCHOR_END: ssil_target

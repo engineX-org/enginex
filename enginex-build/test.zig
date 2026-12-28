@@ -527,13 +527,6 @@ pub fn add(b: *std.Build, o: Options) void {
     flag_check.expectStdErrMatch("unknown flag --no-such-flag");
     test_step.dependOn(&flag_check.step);
 
-    // The render graph file is in canonical form: a Save of the render graph panel reads back to the same bytes.
-    const graph_check = b.addRunArtifact(courier.exe);
-    graph_check.setCwd(b.path("."));
-    graph_check.addArgs(&.{"--graph-check=examples/courier/render.zon"});
-    graph_check.expectExitCode(0);
-    test_step.dependOn(&graph_check.step);
-
     // The editor's document on Courier's real scene: saving reproduces the file, edits undo, Play and Stop.
     if (opt_editor) {
         const probe = b.addSystemCommand(&.{"sh"});
@@ -716,6 +709,19 @@ pub fn add(b: *std.Build, o: Options) void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         check_scenes.dependOn(&r.step);
+        test_step.dependOn(&r.step);
+    }
+
+    const check_graphs = b.step("check-graphs", "Every render graph under examples/, checks/, docs/ and tools/ is what --graph-fmt writes; lists the ones that are not");
+    {
+        const r = b.addSystemCommand(&.{"sh"});
+        r.addFileArg(b.path("tools/graph-check.sh"));
+        r.setCwd(b.path("."));
+        r.addArtifactArg(courier.exe);
+        r.addArtifactArg(hero3d.exe);
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        check_graphs.dependOn(&r.step);
         test_step.dependOn(&r.step);
     }
 
@@ -1071,6 +1077,12 @@ pub fn add(b: *std.Build, o: Options) void {
         file_check.has_side_effects = true;
         file_check.step.dependOn(last);
         last = &file_check.step;
+        const canonical_check = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), b.fmt("--graph-check=src/{s}.zon", .{c.graph}) });
+        canonical_check.setCwd(dir);
+        canonical_check.has_side_effects = true;
+        canonical_check.expectExitCode(0);
+        canonical_check.step.dependOn(last);
+        last = &canonical_check.step;
         const runner_check = b.addSystemCommand(&.{"sh"});
         runner_check.addFileArg(b.path("tools/runner-test.sh"));
         runner_check.addArg(b.fmt("./zig-out/bin/{s}", .{name}));

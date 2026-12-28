@@ -361,7 +361,7 @@ fn expectRoundTrip(h: *host_mod.Host) !void {
         return err;
     };
     defer parsed.deinit();
-    const out = try writer_mod.toOwned(gpa, parsed.graph);
+    const out = try writer_mod.toOwned(gpa, parsed.graph, .{});
     defer gpa.free(out);
     try std.testing.expectEqualStrings(text, out);
     var plan = plan_mod.compile(.{ .gpa = gpa, .file = "again.zon", .graph = &parsed.graph, .reg = h.reg.slice(), .viewports = &one_output, .diag = &d }) catch |err| {

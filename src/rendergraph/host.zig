@@ -5,7 +5,7 @@
 //! The graph's materials (`.material` files its passes name) are loaded with it, checked against
 //! the shaders in the registry, and added to the registry as effects. They are watched like the
 //! graph. The host also holds the edits of the render graph panel (pass switches, values) in the
-//! parsed graph, and writes the graph back canonically (`graphText`, `save`).
+//! parsed graph, and writes the graph back canonically with the comments of its file (`save`).
 const fx = @import("effects.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
@@ -578,9 +578,9 @@ pub const Host = struct {
         return true;
     }
 
-    /// The graph as the editor saves it.
+    /// The running graph in the canonical layout, without the comments of its file.
     pub fn graphText(h: *const Host, gpa: std.mem.Allocator) std.mem.Allocator.Error![]u8 {
-        return writer.toOwned(gpa, h.parsed.graph);
+        return writer.toOwned(gpa, h.parsed.graph, .{});
     }
 
     pub const SaveError = error{ NoFile, WriteFailed, OutOfMemory };
@@ -639,12 +639,16 @@ pub const Host = struct {
     }
 
     fn savedText(h: *Host) SaveError![]u8 {
-        if (h.file_graph == null) return h.graphText(h.gpa);
         var tmp = std.heap.ArenaAllocator.init(h.gpa);
         defer tmp.deinit();
-        const now = try Settings.capture(tmp.allocator(), &h.parsed.graph);
+        const a = tmp.allocator();
+        const disk: ?[]u8 = if (h.source.path) |p| h.source.read(h.source.ctx, p, a) else null;
+        const text: [:0]const u8 = if (disk) |d| try a.dupeSentinel(u8, d, 0) else h.source.embedded;
+        const comments = try writer.Comments.collect(a, text);
+        if (h.file_graph == null) return writer.toOwned(h.gpa, h.parsed.graph, comments);
+        const now = try Settings.capture(a, &h.parsed.graph);
         try now.apply(h.parsed.arena.allocator(), &h.file_graph.?);
-        return writer.toOwned(h.gpa, h.file_graph.?);
+        return writer.toOwned(h.gpa, h.file_graph.?, comments);
     }
 
     /// Writes the graph to the file it was loaded from.
@@ -683,9 +687,18 @@ pub const Host = struct {
     }
 };
 
+/// The graph text `source` in the canonical layout, with its comments. `diag` receives the reason
+/// when it does not parse. The result is owned by the caller.
+pub fn formatText(o: struct { gpa: std.mem.Allocator, file: []const u8, source: [:0]const u8, diag: *schema.Diag }) schema.ParseError![]u8 {
+    var parsed = try schema.parse(o.gpa, o.file, o.source, o.diag);
+    defer parsed.deinit();
+    const comments = try writer.Comments.collect(parsed.arena.allocator(), o.source);
+    return writer.toOwned(o.gpa, parsed.graph, comments);
+}
+
 /// `--graph-fmt` and `--graph-check`: parses the graph file at `path` and writes it back in the
-/// canonical layout (`check` only compares). Returns the exit code: 0, or 1 for a file that does
-/// not parse, cannot be written, or (with `check`) is not canonical.
+/// canonical layout, with its comments (`check` only compares). Returns the exit code: 0, or 1 for a
+/// file that does not parse, cannot be written, or (with `check`) is not canonical.
 pub fn formatFile(path: []const u8, check: bool) u8 {
     const fileio = @import("../fileio.zig");
     const gpa = fileio.alloc;
@@ -699,12 +712,10 @@ pub fn formatFile(path: []const u8, check: bool) u8 {
     const src = gpa.dupeSentinel(u8, raw, 0) catch return 1;
     defer gpa.free(src);
     var d: schema.Diag = .{};
-    var parsed = schema.parse(gpa, path, src, &d) catch {
+    const out = formatText(.{ .gpa = gpa, .file = path, .source = src, .diag = &d }) catch {
         log.err("{s}\n", .{d.message()});
         return 1;
     };
-    defer parsed.deinit();
-    const out = writer.toOwned(gpa, parsed.graph) catch return 1;
     defer gpa.free(out);
     if (std.mem.eql(u8, out, raw)) return 0;
     if (check) {

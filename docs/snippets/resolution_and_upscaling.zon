@@ -3,8 +3,8 @@
     // ANCHOR: targets
     .render_scale = 1.5,
     .targets = .{
-        .{ .name = "depth", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 } },
-        .{ .name = "hdr", .format = .rgba16f, .scaled = true, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .scaled = true },
+        .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0.05, 0.07, 0.11, 1 }, .scaled = true },
         .{ .name = "ldr_scene", .scaled = true },
         .{ .name = "ldr" },
     },

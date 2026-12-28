@@ -61,9 +61,13 @@ A test can also run the built game with flags, as a check script or CI does:
 ```sh
 zig build run -- --headless --frames=600    # 600 ticks, exit code 0
 zig build run -- --scene-check=src/scenes/main.scene    # exit code 1 when not canonical
+zig build run -- --graph-check=src/my_game.zon    # exit code 1 when not canonical
 ```
 
 `--scene-check` exits with code 1 when `--scene-fmt` would change the file.
-`--graph-check` does the same for a render graph file. For screenshots that
-repeat byte for byte, see
+`--graph-check` does the same for the render graph, the `.zon` file that
+`enginex init` names after the game: `src/my_game.zon` for a game in the folder
+`my_game`. The graph `enginex init` writes passes the check, and a Save of the
+Render Graph panel keeps it passing. `--graph-fmt` rewrites the file and keeps
+its comments. For screenshots that repeat byte for byte, see
 [Headless runs and CI](../platforms/headless-and-ci.md).

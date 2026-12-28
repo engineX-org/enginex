@@ -125,6 +125,7 @@ request.
 | `check-backend` | Check that a Linux build links Vulkan by default and GL with -Dbackend=gl |
 | `check-cross` | Compile engine, games and tests for Windows and Linux targets, Linux with Vulkan and with GL |
 | `check-cross-c` | Compile sokol's C sources for Linux (needs X11, GL, PulseAudio headers) |
+| `check-graphs` | Every render graph under examples/, checks/, docs/ and tools/ is what --graph-fmt writes; lists the ones that are not |
 | `check-noprofile` | Compile the game with -Dprofiler=false |
 | `check-release-paths` | Build shipping games, scan them for paths of this machine and run copies of them from another folder |
 | `check-scenes` | Every .scene file under examples/ and checks/ is what --scene-fmt writes; lists the ones that are not |
