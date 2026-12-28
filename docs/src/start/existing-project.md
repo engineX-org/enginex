@@ -5,8 +5,7 @@ A Zig project that already has a `build.zig` takes engineX in three steps.
 1. Add the dependency. In the project folder, either run
    `zig fetch --save=enginex <release archive>`, with the archive URL that
    [Your first 2D game](first-2d-game.md) gives, or add a `.path` dependency
-   named `enginex` to `build.zig.zon` that points at a clone of engineX. No
-   release exists yet, so use the path for now.
+   named `enginex` to `build.zig.zon` that points at a clone of engineX.
 2. In `build.zig`, call `enginex.create(b)` once and its `addGame` for the
    game, as [Add a game to a build](../build/add-game.md) shows. `addGame`
    needs a `.profile`.

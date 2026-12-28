@@ -6,10 +6,9 @@ window, graphics and audio, Box2D for 2D physics and Jolt for 3D physics. On
 top of those it has an ECS, a render graph, a scene format and a scene editor
 built on Dear ImGui.
 
-The engine has no release yet. Its version in `build.zig.zon` is 0.0.0, so a
-game depends on a local clone of the repository for now. The public API still
-changes from one pull request to the next. Once releases start, each release's
-notes list the steps that move a game to it.
+A game depends on engineX in its `build.zig.zon`: on a release archive, or on
+a local clone of the repository. The public API can change from one release to
+the next, and each release's notes list the steps that move a game to it.
 
 ## Where to start
 

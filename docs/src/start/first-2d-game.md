@@ -24,7 +24,7 @@ enginex init --2d --engine-path ~/src/enginex my_game
 ```
 
 `--engine-path <dir>` writes a path dependency on that clone of engineX, and
-nothing is fetched. Use it until the first release is tagged.
+nothing is fetched. Use it to build against a clone you work on.
 
 Without `--engine-path`, `init` pins a release. It runs
 `zig fetch --save=enginex` on the release archive of its own version,
