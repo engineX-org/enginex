@@ -5,8 +5,8 @@
 // across the view. A texel holds the distance from the ray's origin to the first occluder segment.
 //
 // light2d draws one light as an additive quad: falloff, normal map, light mask and a shadow term that
-// widens with the size of the light (a blocker search finds the distance of the blocker, then a
-// percentage-closer filter averages taps across the penumbra that distance gives).
+// widens with the size of the light (a blocker search finds the distance of the blocker, then the
+// lit fraction of the map columns across the penumbra that distance gives).
 
 @vs vs_shadow
 void main() {
@@ -112,7 +112,7 @@ void main() {
 layout(binding=1) uniform fs_params {
     vec4 light;    // xy = position (centre of the view for a directional light), z = range, w = kind (0 point, 1 directional)
     vec4 color;    // rgb = colour * energy, a = height
-    vec4 shape;    // x = falloff exponent, y = size, z = smoothing in px, w = filter taps (0, 5 or 13)
+    vec4 shape;    // x = falloff exponent, y = size, z = smoothing in px, w = filter (0 hard, 1 soft)
     vec4 shadow;   // rgb = shadow colour, a = how dark the shadow is (0 = no shadows)
     vec4 dirx;     // xy = unit vector to the light (directional), z = extent of the map in px, w = shadow row (-1 = none)
     vec4 misc;     // x = light mask, y = 1 when the target is stored bottom up, z = map columns, w = bias in px
@@ -278,7 +278,6 @@ float visibility() {
         cols_per_px = wf / (2.0 * dirx.z);
     }
     float limit = dr - misc.w;
-    int taps = int(shape.w);
     float size = shape.y;
     float smooth_px = shape.z;
     float ang = tan(radians(size));
@@ -287,7 +286,7 @@ float visibility() {
     float reach = size > 0.0 ? (light.w < 0.5 ? 3.0 * size : ang * dr) : max(smooth_px, 0.75 / cols_per_px);
     vec2 mm = range_minmax(int(floor(c - reach * cols_per_px)), int(floor(c + reach * cols_per_px)));
     if (mm.x >= limit) return 1.0;
-    if (taps < 2) return map_depth(c) < limit ? 0.0 : 1.0;
+    if (shape.w < 0.5) return map_depth(c) < limit ? 0.0 : 1.0;
     // The penumbra half width at this pixel, from the nearest blocker in the window.
     float half_px = smooth_px;
     if (size > 0.0) half_px += light.w < 0.5 ? size * (dr - mm.x) / max(mm.x, 1.0) : ang * (dr - mm.x);

@@ -68,8 +68,8 @@ falloff is `(1 - distance / range) ^ falloff`.
 pixel is `size * (receiver - blocker) / blocker`, or
 `tan(size_deg) * (receiver - blocker)` for a directional light, plus
 `shadow_filter_smooth`. A shadow is sharp at the foot of its occluder and widens
-away from it. `.pcf5` and `.pcf13` give the same filter and `.none` gives a hard
-edge.
+away from it. `shadow_filter = .hard` ignores the penumbra and cuts the edge on
+one shadow map ray.
 
 The limits:
 
