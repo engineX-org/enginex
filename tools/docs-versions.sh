@@ -15,7 +15,7 @@ base=$(sed -n 's|^site-url = "\(.*\)guide/"$|\1|p' docs/book.toml)
 }
 
 trees=$(mktemp -d)
-trap 'git worktree remove --force "$trees/tree" 2>/dev/null; rm -rf "$trees"' EXIT
+trap 'if [ -d "$trees/tree" ]; then git worktree remove --force "$trees/tree"; fi; rm -rf "$trees"' EXIT
 
 list='"main"'
 for tag in $(git tag --list --sort=-v:refname); do
