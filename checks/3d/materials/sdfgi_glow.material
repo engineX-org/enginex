@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A lamp that gives off light of its own.",
     .layout = .static_mesh,
     .textures = .{ .{ .slot = "emissive_tex", .path = "white.png" } },

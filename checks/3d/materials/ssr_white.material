@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A white matte cube for the --ssr-check: under a sky of one colour it has that colour, so its reflection and the sky's are the same.",
     .layout = .static_mesh,
     .params = .{

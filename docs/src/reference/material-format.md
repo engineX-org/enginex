@@ -14,7 +14,7 @@ reflection, and every mistake comes with `file:line:col`.
 
 | Field      | Type                | Default        | Meaning                                                                                                    |
 | ---------- | ------------------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `shader`   | string              |                | An `@program` of the engine's shaders, of a game shader in `app.Options.shaders`, or one shader hot reload registered. |
+| `shader`   | string              |                | The name of a program. A name that starts with `builtin:` is the engine's, such as `builtin:post`. Any other is the game's: an `@program` of a shader in `app.Options.shaders`, or one shader hot reload registered. |
 | `layout`   | enum                | `.fullscreen`  | The vertex layout, see below.                                                                              |
 | `blend`    | enum                | `.none`        | `none`, `alpha`, `add` or `premul`.                                                                        |
 | `cull`     | enum                | `.back`        | Mesh layouts: `back`, `front` or `none`, the faces that are not drawn. A double sided glTF material turns it off. |
@@ -65,4 +65,4 @@ A member whose name starts with `sys_` is not a parameter. The engine fills it:
 
 A texture called `sys_history`, in a `fullscreen` material, holds what the pass
 wrote last frame. The pass then draws into its target and into a second image
-the engine owns. The `taa` program uses it.
+the engine owns. The `builtin:taa` program uses it.

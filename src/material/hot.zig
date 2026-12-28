@@ -1,8 +1,8 @@
 //! Shader hot reload. Editor builds only (`-Deditor=true`); a shipping build has no shdc and no
 //! reflection parser at runtime, only the shaders compiled when it was built.
 //!
-//! The watcher lists the `.glsl` files of the engine's shader folder and of the folders a game
-//! gives (`Source.shader_dirs`), and compares their content once every half second (no file
+//! The watcher lists the `.glsl` files of the engine's shader folder, of `shaders` in the game's project folder
+//! and of the folders a game gives (`Source.shader_dirs`), and compares their content once every half second (no file
 //! stat: the engine's file layer reads files and `std.hash` tells whether they changed). A changed
 //! file goes through the same tool the build uses:
 //!
@@ -27,6 +27,7 @@ const verbosity = @import("../log.zig");
 const sg = sokol.gfx;
 const build_options = @import("build_options");
 const fileio = @import("../fileio.zig");
+const fx = @import("../rendergraph/effects.zig");
 const gfx = @import("../gfx.zig");
 const paths = @import("../platform/paths.zig");
 const reflect = @import("reflect.zig");
@@ -238,6 +239,7 @@ pub const Watch = struct {
     fn start(w: *Watch) void {
         w.started = true;
         w.addDir(build_options.shader_dir);
+        if (fileio.project_dir.len > 0) w.addDir(fileio.project_dir ++ "/shaders");
         var pb: [512]u8 = undefined;
         const p = fileio.userPath(.{ .buf = &pb, .app = w.app, .name = "shader_cache/x" });
         const dir = std.Io.Dir.path.dirname(p) orelse ".";
@@ -282,6 +284,10 @@ pub const Watch = struct {
         var progs = compileFile(alloc, sg.queryBackend(), path, w.out_dir_buf[0..w.out_dir_len], &d) catch {
             w.emit(.{ .ok = false, .text = std.mem.trim(u8, d.message(), "\n") });
             return false;
+        };
+        if (std.mem.startsWith(u8, path, build_options.shader_dir ++ "/")) for (progs.items) |*p| {
+            p.name = p.arena.allocator().print("{s}{s}", .{ fx.builtin_prefix, p.name }) catch @panic("oom");
+            p.info.name = p.name;
         };
         defer {
             for (progs.items) |*p| p.deinit();
@@ -346,7 +352,6 @@ test "hot: shdc compiles a shader into a runtime program that a material can use
     try std.testing.expectEqual(@as(u16, 12), blk.members[1].offset);
 
     // The editor reads the new program as a material parameter set.
-    const fx = @import("../rendergraph/effects.zig");
     const material = @import("material.zig");
     var reg = try fx.Registry.withBuiltins(gpa);
     defer reg.deinit();

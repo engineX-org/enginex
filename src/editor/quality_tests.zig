@@ -354,7 +354,7 @@ test "editor: a 2D game's Quality section adds SMAA and sets a preset, and there
         \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
         \\    .passes = .{
         \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "builtin:fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
         \\    },
         \\}
     ;

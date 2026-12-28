@@ -1,5 +1,5 @@
 .{
-    .shader = "tonemap",
+    .shader = "builtin:tonemap",
     .params = .{
         .{ .name = "exposure", .value = .{1.1} },
         .{ .name = "saturation", .value = .{1.05} },

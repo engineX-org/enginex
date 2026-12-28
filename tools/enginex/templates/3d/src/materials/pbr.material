@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "Static meshes: glTF metal-roughness. The values multiply what the glTF file gives.",
     .layout = .static_mesh,
     .params = .{

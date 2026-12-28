@@ -289,7 +289,7 @@ test "rendergraph: quality: a graph with no 3D scene refuses what needs one" {
         \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
         \\    .passes = .{
         \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
         \\    },
         \\}
     ;
@@ -963,7 +963,7 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
         \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
         \\    .passes = .{
         \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
         \\    },
         \\}
     ;
@@ -1199,7 +1199,7 @@ const graph_2d_fxaa: [:0]const u8 =
     \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
     \\    .passes = .{
     \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-    \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+    \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "builtin:fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
     \\    },
     \\}
 ;
@@ -1249,12 +1249,12 @@ test "rendergraph: quality: FXAA and SMAA go into Courier's graph, whose last pa
     try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(h));
     try expectNoWarnings(h);
     const last = g.passes[g.passes.len - 1];
-    try std.testing.expectEqualStrings("fxaa", last.kind.present.effect);
+    try std.testing.expectEqualStrings("builtin:fxaa", last.kind.present.effect);
     try std.testing.expect(last.enabled);
     try std.testing.expectEqualSlices(u8, "hud", last.kind.present.layers[0]);
     const fin = g.passes[g.passes.len - 2];
     try std.testing.expectEqualStrings("final", fin.name);
-    try std.testing.expectEqualStrings("bloom_final", fin.kind.fullscreen.effect);
+    try std.testing.expectEqualStrings("builtin:bloom_final", fin.kind.fullscreen.effect);
     try std.testing.expectEqual(@as(usize, 5), fin.kind.fullscreen.inputs.len);
     try std.testing.expectEqualStrings(fin.kind.fullscreen.target, last.kind.present.inputs[0].target);
     const mid = g.targets[targetIndex(h, fin.kind.fullscreen.target).?];

@@ -57,7 +57,7 @@
             .name = "fxaa",
             .enabled = false,
             .kind = .{ .present = .{
-                .effect = "fxaa",
+                .effect = "builtin:fxaa",
                 .inputs = .{.{ .slot = "src", .target = "ldr" }},
                 .layers = .{"hud"},
             } },

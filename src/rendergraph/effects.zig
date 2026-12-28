@@ -204,6 +204,15 @@ pub const Program = struct {
     }
 };
 
+/// The start of the name of every program and effect of the engine (`builtin:post`). Any other name is the game's.
+pub const builtin_prefix = "builtin:";
+
+fn engine(Shd: type, comptime name: []const u8) Program {
+    var p = Program.of(Shd, name);
+    p.name = builtin_prefix ++ name;
+    return p;
+}
+
 fn Reflected(Shd: type) type {
     return struct {
         const file = reflect.comptimeFileWith(Shd.glsl_file, Shd.glsl_included, Shd.glsl);
@@ -211,24 +220,24 @@ fn Reflected(Shd: type) type {
 }
 
 const programs_2d = [_]Program{
-    .of(shd_composite, "composite"),
-    .of(shd_post, "post"),
-    .of(shd_bloom, "bloom_down"),
-    .of(shd_bloom, "bloom_blur"),
-    .of(shd_bloom, "bloom_final"),
-    .of(shd_fog, "fog"),
-    .of(shd_fxaa, "fxaa"),
+    engine(shd_composite, "composite"),
+    engine(shd_post, "post"),
+    engine(shd_bloom, "bloom_down"),
+    engine(shd_bloom, "bloom_blur"),
+    engine(shd_bloom, "bloom_final"),
+    engine(shd_fog, "fog"),
+    engine(shd_fxaa, "fxaa"),
 };
 
 /// The programs of the 3D renderer; a 2D project has no such shaders.
 const programs_3d: []const Program = if (profile.has3d) &.{
-    .of(shd_tonemap, "tonemap"),
-    .of(shd_ssao, "ssao"),
-    .of(shd_ssao, "ssao_blur"),
-    .of(shd_taa, "taa"),
-    .of(shd_taa, "velocity_view"),
-    .of(shd_resample, "resample"),
-    .of(shd_pbr, "pbr"),
+    engine(shd_tonemap, "tonemap"),
+    engine(shd_ssao, "ssao"),
+    engine(shd_ssao, "ssao_blur"),
+    engine(shd_taa, "taa"),
+    engine(shd_taa, "velocity_view"),
+    engine(shd_resample, "resample"),
+    engine(shd_pbr, "pbr"),
 } else &.{};
 
 pub const builtin_programs = programs_2d ++ programs_3d;
@@ -244,7 +253,7 @@ const flip_vs = Block{ .stage = .vs, .slot = 0, .size = 16, .fields = &.{.{ .nam
 
 pub const builtin = [_]EffectDesc{
     .{
-        .name = "composite",
+        .name = builtin_prefix ++ "composite",
         .kind = .fullscreen,
         .blend = .premul,
         .textures = &.{
@@ -262,7 +271,7 @@ pub const builtin = [_]EffectDesc{
         .shader = shd_composite.compositeShaderDesc,
     },
     .{
-        .name = "post",
+        .name = builtin_prefix ++ "post",
         .kind = .fullscreen,
         .textures = &.{.{ .name = "screen", .view = shd_post.VIEW_screen }},
         .sampler_slot = shd_post.SMP_smp,
@@ -282,7 +291,7 @@ pub const builtin = [_]EffectDesc{
         .shader = shd_post.postShaderDesc,
     },
     .{
-        .name = "bloom_down",
+        .name = builtin_prefix ++ "bloom_down",
         .kind = .fullscreen,
         .textures = &.{.{ .name = "src", .view = shd_bloom.VIEW_src }},
         .sampler_slot = shd_bloom.SMP_smp,
@@ -296,7 +305,7 @@ pub const builtin = [_]EffectDesc{
         .shader = shd_bloom.bloomDownShaderDesc,
     },
     .{
-        .name = "bloom_blur",
+        .name = builtin_prefix ++ "bloom_blur",
         .kind = .fullscreen,
         .textures = &.{.{ .name = "src", .view = shd_bloom.VIEW_src }},
         .sampler_slot = shd_bloom.SMP_smp,
@@ -309,7 +318,7 @@ pub const builtin = [_]EffectDesc{
         .shader = shd_bloom.bloomBlurShaderDesc,
     },
     .{
-        .name = "bloom_final",
+        .name = builtin_prefix ++ "bloom_final",
         .kind = .fullscreen,
         .textures = &.{
             .{ .name = "base_tex", .view = shd_bloom.VIEW_base_tex },
@@ -334,7 +343,7 @@ pub const builtin = [_]EffectDesc{
         .shader = shd_bloom.bloomFinalShaderDesc,
     },
     .{
-        .name = "fog",
+        .name = builtin_prefix ++ "fog",
         .kind = .inline_quad,
         .blend = .alpha,
         .draw_floats = 7,
@@ -353,7 +362,7 @@ pub const builtin = [_]EffectDesc{
         .shader = shd_fog.fogShaderDesc,
     },
     .{
-        .name = "fxaa",
+        .name = builtin_prefix ++ "fxaa",
         .kind = .fullscreen,
         .bypass = true,
         .textures = &.{.{ .name = "src", .view = shd_fxaa.VIEW_src }},
@@ -399,7 +408,7 @@ pub fn fsr2QualityOf(v: f32) Fsr2Quality {
 /// `velocity` (an `rg16f` target of a `velocity` stage) and `depth` (the single-sample depth of that
 /// stage), all at the size of the scene. The target is an `rgba16f` image at the size of the output.
 pub const fsr2_effect = EffectDesc{
-    .name = "fsr2",
+    .name = builtin_prefix ++ "fsr2",
     .kind = .fullscreen,
     .fsr2 = true,
     .textures = &.{
@@ -417,7 +426,7 @@ pub const fsr2_effect = EffectDesc{
 /// the output's size that is already tonemapped; `weights` is the engine's. `preset` is 0 low, 1 medium,
 /// 2 high, 3 ultra; `edge_threshold` 0 takes the preset's (0.15, 0.1, 0.1, 0.05).
 pub const smaa_effect = if (profile.has_smaa) EffectDesc{
-    .name = "smaa",
+    .name = builtin_prefix ++ "smaa",
     .kind = .fullscreen,
     .smaa = true,
     .bypass = true,
@@ -437,11 +446,11 @@ pub const smaa_effect = if (profile.has_smaa) EffectDesc{
     },
     .shader = shd_smaa.smaaBlendShaderDesc,
 } else EffectDesc{
-    .name = "smaa",
+    .name = builtin_prefix ++ "smaa",
     .kind = .fullscreen,
     .bypass = true,
     .stand_in = profile.no_smaa,
-    .program = "fxaa",
+    .program = builtin_prefix ++ "fxaa",
     .textures = &.{.{ .name = "src", .view = shd_fxaa.VIEW_src }},
     .sampler_slot = shd_fxaa.SMP_smp,
     .blocks = &.{

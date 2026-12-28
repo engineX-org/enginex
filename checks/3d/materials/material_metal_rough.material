@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "Rough white metal for --material-check.",
     .layout = .static_mesh,
     .params = .{

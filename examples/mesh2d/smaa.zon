@@ -12,7 +12,7 @@
         .{
             .name = "smaa",
             .kind = .{ .present = .{
-                .effect = "smaa",
+                .effect = "builtin:smaa",
                 .inputs = .{.{ .slot = "src", .target = "scene" }},
                 .layers = .{"hud"},
             } },

@@ -30,14 +30,14 @@ const good =
     \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
     \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
     \\        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light" } } },
-    \\        .{ .name = "composite", .kind = .{ .fullscreen = .{ .effect = "composite", .target = "scene", .inputs = .{
+    \\        .{ .name = "composite", .kind = .{ .fullscreen = .{ .effect = "builtin:composite", .target = "scene", .inputs = .{
     \\            .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } } } } },
     \\        .{ .name = "fg", .kind = .{ .canvas = .{ .layer = "fg", .space = .screen, .targets = .{"scene"} } } },
-    \\        .{ .name = "post", .kind = .{ .fullscreen = .{ .effect = "post", .target = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
-    \\        .{ .name = "g1_down", .kind = .{ .fullscreen = .{ .effect = "bloom_down", .target = "g1", .inputs = .{.{ .slot = "src", .target = "post" }}, .set = .{.{ .name = "bright_pass", .value = .{1} }} } } },
-    \\        .{ .name = "g1_h", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .target = "g1_tmp", .inputs = .{.{ .slot = "src", .target = "g1" }} } } },
-    \\        .{ .name = "g1_v", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .target = "g1", .inputs = .{.{ .slot = "src", .target = "g1_tmp" }}, .set = .{.{ .name = "dir", .value = .{ 0, 1 } }} } } },
-    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "bloom_final", .layers = .{"hud"}, .inputs = .{
+    \\        .{ .name = "post", .kind = .{ .fullscreen = .{ .effect = "builtin:post", .target = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
+    \\        .{ .name = "g1_down", .kind = .{ .fullscreen = .{ .effect = "builtin:bloom_down", .target = "g1", .inputs = .{.{ .slot = "src", .target = "post" }}, .set = .{.{ .name = "bright_pass", .value = .{1} }} } } },
+    \\        .{ .name = "g1_h", .kind = .{ .fullscreen = .{ .effect = "builtin:bloom_blur", .target = "g1_tmp", .inputs = .{.{ .slot = "src", .target = "g1" }} } } },
+    \\        .{ .name = "g1_v", .kind = .{ .fullscreen = .{ .effect = "builtin:bloom_blur", .target = "g1", .inputs = .{.{ .slot = "src", .target = "g1_tmp" }}, .set = .{.{ .name = "dir", .value = .{ 0, 1 } }} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:bloom_final", .layers = .{"hud"}, .inputs = .{
     \\            .{ .slot = "base_tex", .target = "post" }, .{ .slot = "g1", .target = "g1" }, .{ .slot = "g2", .target = "g1" },
     \\            .{ .slot = "g3", .target = "g1" }, .{ .slot = "g4", .target = "g1" } } } } },
     \\    },
@@ -298,7 +298,7 @@ test "rendergraph: parse errors name the file, line and field" {
 
 test "rendergraph: validation reports the pass, the field and what is known" {
     try expectRejected(mutate(".target = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"scene\" }}", ".target = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"scenee\" }}"), "passes[5] 'post': input 'scenee': unknown target");
-    try expectRejected(mutate("\"post\", .target = \"post\"", "\"posst\", .target = \"post\""), "unknown effect 'posst'");
+    try expectRejected(mutate("\"builtin:post\", .target = \"post\"", "\"posst\", .target = \"post\""), "unknown effect 'posst'");
     try expectRejected(mutate("\"bright_pass\"", "\"bright\""), "no field 'bright'");
     try expectRejected(mutate(".value = .{ 0, 1 }", ".value = .{ 0, 1, 2 }"), "takes 2 numbers, got 3");
     try expectRejected(mutate(".slot = \"screen\"", ".slot = \"scren\""), "no texture slot 'scren'");
@@ -315,9 +315,9 @@ test "rendergraph: order and clear rules are enforced" {
     // A pass that samples the target it draws into.
     try expectRejected(mutate(".target = \"g1_tmp\", .inputs = .{.{ .slot = \"src\", .target = \"g1\" }}", ".target = \"g1\", .inputs = .{.{ .slot = \"src\", .target = \"g1\" }}"), "also draws into");
     // Present must come last.
-    try expectRejected(mutate(".{ .name = \"fg\", .kind = .{ .canvas = .{ .layer = \"fg\", .space = .screen, .targets = .{\"scene\"} } } },", ".{ .name = \"fg\", .kind = .{ .present = .{ .effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"scene\" }} } } },"), "only the last pass can be 'present'");
+    try expectRejected(mutate(".{ .name = \"fg\", .kind = .{ .canvas = .{ .layer = \"fg\", .space = .screen, .targets = .{\"scene\"} } } },", ".{ .name = \"fg\", .kind = .{ .present = .{ .effect = \"builtin:post\", .inputs = .{.{ .slot = \"screen\", .target = \"scene\" }} } } },"), "only the last pass can be 'present'");
     // Inline effects are not passes.
-    try expectRejected(mutate("\"bloom_final\"", "\"fog\""), "draws inside a canvas");
+    try expectRejected(mutate("\"builtin:bloom_final\"", "\"builtin:fog\""), "draws inside a canvas");
 }
 
 test "rendergraph: a custom effect is registered by name and usable in a graph" {
@@ -335,7 +335,7 @@ test "rendergraph: a custom effect is registered by name and usable in a graph" 
     try std.testing.expectError(error.BadDescription, reg.add(.{ .name = "bad", .kind = .fullscreen, .blocks = &.{.{ .stage = .fs, .slot = 1, .size = 8, .fields = &.{.{ .name = "x", .offset = 4, .count = 4 }} }}, .shader = custom.shader }));
     const ok =
         \\.{ .targets = .{ .{ .name = "a" }, .{ .name = "b" } }, .passes = .{
-        \\  .{ .name = "t", .kind = .{ .fullscreen = .{ .effect = "post", .target = "a" ,.inputs = .{.{ .slot = "screen", .target = "b" }} } } },
+        \\  .{ .name = "t", .kind = .{ .fullscreen = .{ .effect = "builtin:post", .target = "a" ,.inputs = .{.{ .slot = "screen", .target = "b" }} } } },
         \\  .{ .name = "end", .kind = .{ .present = .{ .effect = "tint2", .inputs = .{.{ .slot = "screen", .target = "a" }}, .set = .{.{ .name = "amount", .value = .{0.9} }} } } },
         \\} }
     ;
@@ -448,7 +448,7 @@ test "rendergraph: changing the outputs recompiles and keeps uniform values" {
 
 const post_mat_text: [:0]const u8 =
     \\.{
-    \\    .shader = "post",
+    \\    .shader = "builtin:post",
     \\    .params = .{
     \\        .{ .name = "vignette", .value = .{0.5} },
     \\        .{ .name = "grain", .value = .{0.03} },
@@ -462,7 +462,7 @@ const post_mat_text: [:0]const u8 =
 ;
 
 fn materialGraph() ![:0]u8 {
-    const a = try std.mem.replaceOwned(u8, gpa, good, ".effect = \"post\"", ".material = \"m.material\"");
+    const a = try std.mem.replaceOwned(u8, gpa, good, ".effect = \"builtin:post\"", ".material = \"m.material\"");
     defer gpa.free(a);
     return gpa.dupeSentinel(u8, a, 0);
 }
@@ -512,7 +512,7 @@ test "rendergraph: a missing or wrong material is refused with its file and line
     try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text }, &one_output, &d));
     try std.testing.expect(std.mem.find(u8, d.message(), "material 'm.material': no such file") != null);
     d.reset();
-    const bad: [:0]const u8 = ".{ .shader = \"post\", .params = .{ .{ .name = \"vignette\", .value = .{ 1, 2 } } } }";
+    const bad: [:0]const u8 = ".{ .shader = \"builtin:post\", .params = .{ .{ .name = \"vignette\", .value = .{ 1, 2 } } } }";
     try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = bad }} }, &one_output, &d));
     try std.testing.expect(std.mem.find(u8, d.message(), "m.material:1:") != null);
 }
@@ -566,10 +566,10 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     var f_extra: reflect.File = undefined;
     try reflect.parse(&f_extra, "post.glsl", extra, &d);
     const gen = h.generation;
-    try std.testing.expectError(error.InvalidMaterial, reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_extra.find("post").?, .shader = null, .file = "post.glsl" }}));
-    try std.testing.expect(std.mem.find(u8, h.diag.message(), "parameter 'extra' of shader 'post' is missing") != null);
+    try std.testing.expectError(error.InvalidMaterial, reload.updatePrograms(&h, &.{.{ .name = "builtin:post", .info = f_extra.find("post").?, .shader = null, .file = "post.glsl" }}));
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "parameter 'extra' of shader 'builtin:post' is missing") != null);
     try std.testing.expectEqual(gen, h.generation);
-    try std.testing.expect(h.reg.findProgram("post").?.info.blockNamed("fs_params").?.members[0].has_range);
+    try std.testing.expect(h.reg.findProgram("builtin:post").?.info.blockNamed("fs_params").?.members[0].has_range);
     try std.testing.expectEqual(@as(f32, 1), h.findMaterial("m.material").?.params[1].hint.max * 5);
 
     // A layout the code of a built-in effect cannot follow.
@@ -577,7 +577,7 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     defer gpa.free(big);
     var f_big: reflect.File = undefined;
     try reflect.parse(&f_big, "post.glsl", big, &d);
-    try std.testing.expectError(error.Incompatible, reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_big.find("post").?, .shader = null, .file = "post.glsl" }}));
+    try std.testing.expectError(error.Incompatible, reload.updatePrograms(&h, &.{.{ .name = "builtin:post", .info = f_big.find("post").?, .shader = null, .file = "post.glsl" }}));
     try std.testing.expect(std.mem.find(u8, h.diag.message(), "needs a rebuild") != null);
 
     // A change that keeps the interface (a new slider range) goes through; the material follows.
@@ -586,7 +586,7 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     defer gpa.free(ok);
     var f_ok: reflect.File = undefined;
     try reflect.parse(&f_ok, "post.glsl", ok, &d);
-    try reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_ok.find("post").?, .shader = null, .file = "post.glsl" }});
+    try reload.updatePrograms(&h, &.{.{ .name = "builtin:post", .info = f_ok.find("post").?, .shader = null, .file = "post.glsl" }});
     try std.testing.expect(h.generation > gen);
     try std.testing.expectEqual(@as(f32, 0.5), h.findMaterial("m.material").?.params[1].hint.max);
     try std.testing.expectEqual(len_before, h.reg.slice().len);
@@ -605,7 +605,7 @@ const msaa_2d =
     \\    .passes = .{
     \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
     \\        .{ .name = "fg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
     \\    },
     \\}
 ;
@@ -638,9 +638,9 @@ test "rendergraph: a multisampled target is not drawn into again after a pass re
         \\    .targets = .{ .{ .name = "scene", .samples = 4, .clear = .{ 0, 0, 0, 1 } }, .{ .name = "copy" } },
         \\    .passes = .{
         \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "tap", .kind = .{ .fullscreen = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .target = "copy" } } },
+        \\        .{ .name = "tap", .kind = .{ .fullscreen = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .target = "copy" } } },
         \\        .{ .name = "fg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
+        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
         \\    },
         \\}
     , "passes[2] 'fg': target 'scene' is multisampled and an earlier pass already read it");
@@ -680,7 +680,7 @@ const graph_3d =
     \\        .{ .name = "prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } } },
     \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{"shadow"}, .material = "mesh" } } },
     \\        .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{"shadow"}, .material = "mesh" } } },
-    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr" }} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "hdr" }} } } },
     \\    },
     \\}
 ;
@@ -1019,7 +1019,7 @@ test "rendergraph: the panel changes samples and bypasses FXAA, and a bad count 
         \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
         \\    .passes = .{
         \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "builtin:fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
         \\    },
         \\}
     ;
@@ -1051,7 +1051,7 @@ test "rendergraph: the panel changes samples and bypasses FXAA, and a bad count 
     try std.testing.expect(h.setEnabled(.{ .pass = 1, .on = false }));
     try std.testing.expect(!h.isEnabled(1));
     try std.testing.expect(h.setEnabled(.{ .pass = 1, .on = true }));
-    try std.testing.expect(!h.canBypass(.{ .name = "x", .kind = .{ .present = .{ .effect = "post" } } }));
+    try std.testing.expect(!h.canBypass(.{ .name = "x", .kind = .{ .present = .{ .effect = "builtin:post" } } }));
 }
 
 test "rendergraph: FXAA has quality settings that a game or the panel can set" {
@@ -1061,7 +1061,7 @@ test "rendergraph: FXAA has quality settings that a game or the panel can set" {
         \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
         \\    .passes = .{
         \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "aa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .set = .{.{ .name = "subpix", .value = .{0.25} }} } } },
+        \\        .{ .name = "aa", .kind = .{ .present = .{ .effect = "builtin:fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .set = .{.{ .name = "subpix", .value = .{0.25} }} } } },
         \\    },
         \\}
     ;
@@ -1096,7 +1096,7 @@ const graph_ao =
     \\        .{ .name = "ao_depth", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth1" } } },
     \\        .{ .name = "ssao", .kind = .{ .fullscreen = .{ .effect = "occlusion", .inputs = .{.{ .slot = "depth", .target = "depth1" }}, .target = "ao" } } },
     \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{"ao"}, .material = "mesh" } } },
-    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr" }} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "hdr" }} } } },
     \\    },
     \\}
 ;
@@ -1173,7 +1173,7 @@ const graph_taa =
     \\        .{ .name = "velocity", .kind = .{ .scene3d = .{ .stage = .velocity, .color = "velocity", .depth = "depth_vel" } } },
     \\        .{ .name = "taa", .kind = .{ .fullscreen = .{ .effect = "taa", .target = "hdr_taa", .inputs = .{
     \\            .{ .slot = "color", .target = "hdr" }, .{ .slot = "velocity", .target = "velocity" }, .{ .slot = "depth", .target = "depth_vel" } } } } },
-    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr_taa" }} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "hdr_taa" }} } } },
     \\    },
     \\}
 ;
@@ -1275,7 +1275,7 @@ test "rendergraph: temporal antialiasing on multisampled colour, or with FXAA, i
     try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
     try std.testing.expect(std.mem.find(u8, b.plan.warnings[0], "4x multisampled colour target") != null);
 
-    const fxaa = try withTaa(".effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }}", ".effect = \"fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"hdr_taa\" }}");
+    const fxaa = try withTaa(".effect = \"builtin:post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }}", ".effect = \"builtin:fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"hdr_taa\" }}");
     defer gpa.free(fxaa);
     var b2 = try build3d(fxaa, &d);
     defer b2.deinit();
@@ -1298,7 +1298,7 @@ test "rendergraph: the panel changes the render scale, and a bad value changes n
         \\    .targets = .{ .{ .name = "scene", .scaled = true, .clear = .{ 0, 0, 0, 1 } } },
         \\    .passes = .{
         \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "builtin:fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
         \\    },
         \\}
     ;
@@ -1342,9 +1342,9 @@ const graph_fsr2 =
     \\    .passes = .{
     \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "mesh" } } },
     \\        .{ .name = "velocity", .kind = .{ .scene3d = .{ .stage = .velocity, .color = "velocity", .depth = "depth_vel" } } },
-    \\        .{ .name = "fsr2", .kind = .{ .fullscreen = .{ .effect = "fsr2", .target = "hdr_up", .inputs = .{
+    \\        .{ .name = "fsr2", .kind = .{ .fullscreen = .{ .effect = "builtin:fsr2", .target = "hdr_up", .inputs = .{
     \\            .{ .slot = "color", .target = "hdr" }, .{ .slot = "velocity", .target = "velocity" }, .{ .slot = "depth", .target = "depth_vel" } } } } },
-    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr_up" }} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "hdr_up" }} } } },
     \\    },
     \\}
 ;
@@ -1409,7 +1409,7 @@ test "rendergraph: the quality of an FSR2 pass sets the render scale, and 0 leav
         try std.testing.expectEqual(want, b.plan.slots[hdr].size.pixels(1000, 600).w);
     }
     // A pass that is switched off does not decide.
-    const off = try withFsr2(".{ .name = \"fsr2\", .kind = .{ .fullscreen = .{ .effect = \"fsr2\", .target = \"hdr_up\", .inputs", ".{ .name = \"fsr2\", .enabled = false, .kind = .{ .fullscreen = .{ .effect = \"fsr2\", .target = \"hdr_up\", .set = .{.{ .name = \"quality\", .value = .{3} }}, .inputs");
+    const off = try withFsr2(".{ .name = \"fsr2\", .kind = .{ .fullscreen = .{ .effect = \"builtin:fsr2\", .target = \"hdr_up\", .inputs", ".{ .name = \"fsr2\", .enabled = false, .kind = .{ .fullscreen = .{ .effect = \"builtin:fsr2\", .target = \"hdr_up\", .set = .{.{ .name = \"quality\", .value = .{3} }}, .inputs");
     defer gpa.free(off);
     var b = try build3d(off, &d);
     defer b.deinit();
@@ -1433,12 +1433,12 @@ test "rendergraph: an FSR2 pass needs float colour, a velocity stage, single-sam
     try expectRejectedFsr2(".{ .name = \"hdr_up\", .format = .rgba16f }", ".{ .name = \"hdr_up\", .format = .rgba16f, .samples = 4 }", "target 'hdr_up' is written by FSR2 and cannot be multisampled");
     try expectRejectedFsr2(".render_scale = 0.5,", ".render_scale = 2,", "the scene (target 'hdr') is larger than the target 'hdr_up': FSR2 only upscales");
     // An effect that is not there.
-    try expectRejectedFsr2(".effect = \"fsr2\"", ".effect = \"fsr3\"", "unknown effect 'fsr3'");
+    try expectRejectedFsr2(".effect = \"builtin:fsr2\"", ".effect = \"fsr3\"", "unknown effect 'fsr3'");
 }
 
 test "rendergraph: FSR2 with FXAA after it is allowed and warned about" {
     var d: schema.Diag = .{};
-    const fxaa = try withFsr2(".effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_up\" }}", ".effect = \"fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"hdr_up\" }}");
+    const fxaa = try withFsr2(".effect = \"builtin:post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_up\" }}", ".effect = \"builtin:fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"hdr_up\" }}");
     defer gpa.free(fxaa);
     var b = try build3d(fxaa, &d);
     defer b.deinit();
@@ -1456,8 +1456,8 @@ const graph_smaa =
     \\    },
     \\    .passes = .{
     \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "mesh" } } },
-    \\        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr" }}, .target = "ldr" } } },
-    \\        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+    \\        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "hdr" }}, .target = "ldr" } } },
+    \\        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "builtin:smaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
     \\    },
     \\}
 ;
@@ -1525,8 +1525,8 @@ test "rendergraph: an SMAA pass needs a single-sample rgba8 image of the output'
     try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .samples = 4 }", "input 'src' (target 'ldr') is multisampled (4 samples): SMAA needs a single-sample image");
     try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .scale = 0.5 }", "input 'src' (target 'ldr') is not the size of the output");
     try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .size = .{ .w = 640, .h = 360 } }", "input 'src' (target 'ldr') is not the size of the output");
-    try expectRejectedSmaa(".inputs = .{.{ .slot = \"src\", .target = \"ldr\" }}", ".inputs = .{ .{ .slot = \"src\", .target = \"ldr\" }, .{ .slot = \"weights\", .target = \"ldr\" } }", "texture slot 'weights' of 'smaa' is an image the engine makes, not an input");
-    try expectRejectedSmaa(".effect = \"post\"", ".effect = \"smaa\"", "effect 'smaa' only runs as the 'present' pass");
+    try expectRejectedSmaa(".inputs = .{.{ .slot = \"src\", .target = \"ldr\" }}", ".inputs = .{ .{ .slot = \"src\", .target = \"ldr\" }, .{ .slot = \"weights\", .target = \"ldr\" } }", "texture slot 'weights' of 'builtin:smaa' is an image the engine makes, not an input");
+    try expectRejectedSmaa(".effect = \"builtin:post\"", ".effect = \"builtin:smaa\"", "effect 'builtin:smaa' only runs as the 'present' pass");
     // A scaled target at a render scale other than 1 is another size.
     const scaled = try withSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .scaled = true }");
     defer gpa.free(scaled);
@@ -1538,7 +1538,7 @@ test "rendergraph: an SMAA pass needs a single-sample rgba8 image of the output'
 test "rendergraph: SMAA with FXAA or with a temporal pass is allowed and warned about" {
     if (!profile.has3d) return error.SkipZigTest;
     var d: schema.Diag = .{};
-    const fxaa_pass = ".{ .name = \"fxaa\", .kind = .{ .fullscreen = .{ .effect = \"fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"ldr\" }}, .target = \"ldr2\" } } },\n        .{ .name = \"smaa\",";
+    const fxaa_pass = ".{ .name = \"fxaa\", .kind = .{ .fullscreen = .{ .effect = \"builtin:fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"ldr\" }}, .target = \"ldr2\" } } },\n        .{ .name = \"smaa\",";
     const a = try withSmaa(".{ .name = \"smaa\",", fxaa_pass);
     defer gpa.free(a);
     const a2 = try replaced(a, ".{ .name = \"ldr\" },", ".{ .name = \"ldr\" },\n        .{ .name = \"ldr2\" },");
@@ -1557,8 +1557,8 @@ test "rendergraph: SMAA with FXAA or with a temporal pass is allowed and warned 
     try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
 
     // A temporal pass before the tonemap.
-    const final_pass = ".{ .name = \"final\", .kind = .{ .present = .{ .effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }} } } },";
-    const tm = ".{ .name = \"tonemap\", .kind = .{ .fullscreen = .{ .effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }}, .target = \"ldr\" } } },\n        .{ .name = \"smaa\", .kind = .{ .present = .{ .effect = \"smaa\", .inputs = .{.{ .slot = \"src\", .target = \"ldr\" }} } } },";
+    const final_pass = ".{ .name = \"final\", .kind = .{ .present = .{ .effect = \"builtin:post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }} } } },";
+    const tm = ".{ .name = \"tonemap\", .kind = .{ .fullscreen = .{ .effect = \"builtin:post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }}, .target = \"ldr\" } } },\n        .{ .name = \"smaa\", .kind = .{ .present = .{ .effect = \"builtin:smaa\", .inputs = .{.{ .slot = \"src\", .target = \"ldr\" }} } } },";
     const t1 = try replaced(graph_taa, final_pass, tm);
     defer gpa.free(t1);
     const taa_text = try replaced(t1, ".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },", ".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },\n        .{ .name = \"ldr\" },");
@@ -1611,7 +1611,7 @@ const graph_2d_smaa =
     \\    .targets = .{.{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }},
     \\    .passes = .{
     \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-    \\        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"}, .set = .{ .{ .name = "preset", .value = .{3} }, .{ .name = "edge_threshold", .value = .{0.2} } } } } },
+    \\        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "builtin:smaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"}, .set = .{ .{ .name = "preset", .value = .{3} }, .{ .name = "edge_threshold", .value = .{0.2} } } } } },
     \\    },
     \\}
 ;
@@ -1687,7 +1687,7 @@ const commented =
     \\        .{
     \\            .name = "post",
     \\            .kind = .{ .present = .{
-    \\                .effect = "post",
+    \\                .effect = "builtin:post",
     \\                .inputs = .{.{ .slot = "screen", .target = "scene" }},
     \\                .layers = .{"hud"},
     \\            } },
@@ -1715,7 +1715,7 @@ test "rendergraph: --graph-fmt keeps every comment next to what it was written w
             \\            .layer = "world",
             \\            .targets = .{"scene"},
             \\        } } },
-            \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } }, // last
+            \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } }, // last
             \\        // after the passes
             \\    },
             \\}
@@ -1736,7 +1736,7 @@ test "rendergraph: --graph-fmt keeps every comment next to what it was written w
             \\        .{
             \\            .name = "post",
             \\            .kind = .{ .present = .{
-            \\                .effect = "post",
+            \\                .effect = "builtin:post",
             \\                .inputs = .{.{ .slot = "screen", .target = "scene" }},
             \\                .layers = .{"hud"},
             \\            } },
@@ -1751,7 +1751,7 @@ test "rendergraph: --graph-fmt keeps every comment next to what it was written w
             .in =
             \\.{
             \\    // the passes
-            \\    .passes = .{.{ .name = "post", .kind = .{ .present = .{ .effect = "post" } } }},
+            \\    .passes = .{.{ .name = "post", .kind = .{ .present = .{ .effect = "builtin:post" } } }},
             \\    // full size
             \\    .render_scale = 1.0,
             \\    .targets = .{
@@ -1769,7 +1769,7 @@ test "rendergraph: --graph-fmt keeps every comment next to what it was written w
             \\        .{ .name = "scene" },
             \\    },
             \\    // the passes
-            \\    .passes = .{.{ .name = "post", .kind = .{ .present = .{ .effect = "post" } } }},
+            \\    .passes = .{.{ .name = "post", .kind = .{ .present = .{ .effect = "builtin:post" } } }},
             \\}
             \\
             ,
@@ -1787,7 +1787,7 @@ test "rendergraph: --graph-fmt keeps every comment next to what it was written w
             \\                .targets = .{"scene"},
             \\            } },
             \\        },
-            \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "post", .inputs = .{
+            \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{
             \\            // one input
             \\            .{ .slot = "screen", .target = "scene" },
             \\        } } } }, // the window
@@ -1810,7 +1810,7 @@ test "rendergraph: --graph-fmt keeps every comment next to what it was written w
             \\        .{
             \\            .name = "post",
             \\            .kind = .{ .present = .{
-            \\                .effect = "post",
+            \\                .effect = "builtin:post",
             \\                .inputs = .{.{ .slot = "screen", .target = "scene" }},
             \\            } },
             \\        },

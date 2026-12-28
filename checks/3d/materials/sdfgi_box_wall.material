@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "The walls of the closed box of the SDFGI energy check.",
     .layout = .static_mesh,
     .params = .{

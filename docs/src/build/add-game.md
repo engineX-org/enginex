@@ -34,7 +34,7 @@ with several games calls `eng.addGame` once for each.
 | `debug_draw` | `-Ddebug-draw` | Compile `enginex.debug` drawing. |
 | `backend` | `-Dbackend` | The graphics backend. |
 | `shipping` | `null` | `null` makes an optimized build without the editor a shipping build. `false` keeps the paths of the build machine in an optimized build. `true` leaves them out of any build. |
-| `smaa` | `null` | `null` compiles SMAA when a render graph under `project_dir` or `assets` has a present pass of the `smaa` effect. `true` and `false` override the scan, for a graph kept elsewhere. |
+| `smaa` | `null` | `null` compiles SMAA when a render graph under `project_dir` or `assets` has a present pass of the `builtin:smaa` effect. `true` and `false` override the scan, for a graph kept elsewhere. |
 | `sheets` | none | Folders of frame images that the build packs into sprite sheet atlases. |
 
 `addGame` returns a `Game`:

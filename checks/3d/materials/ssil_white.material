@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A pale matte surface for --ssil and --ssil-check: it shows the light that falls on it, bounced light included.",
     .layout = .static_mesh,
     .params = .{

@@ -468,13 +468,18 @@ pub fn add(b: *std.Build, o: Options) void {
     const test_gfx = b.step("test-render", "Only the render graph, material and shader reflection tests");
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
+    var game_shader_opts = engine_opts;
+    game_shader_opts.profile = .@"2d";
+    game_shader_opts.smaa = false;
+    game_shader_opts.project_dir = b.path("checks/game_shader");
+    const game_shader_engine = eng.addEngine(game_shader_opts);
     const game_shader = b.addRunArtifact(b.addTest(.{ .name = "game_shader_tests", .root_module = b.createModule(.{
         .root_source_file = b.path("checks/game_shader/test.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "enginex", .module = engine_mod },
-            .{ .name = "shd_tinted", .module = eng.shaderModule(.{ .engine = engine_mod, .name = "tinted", .source = "checks/game_shader/tinted.glsl" }) },
+            .{ .name = "enginex", .module = game_shader_engine },
+            .{ .name = "shd_tinted", .module = eng.shaderModule(.{ .engine = game_shader_engine, .name = "tinted", .source = "checks/game_shader/shaders/tinted.glsl" }) },
         },
     }) }));
     test_gfx.dependOn(&game_shader.step);

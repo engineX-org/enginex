@@ -2165,7 +2165,7 @@ pub const Render3d = struct {
     fn pbrShader(self: *Render3d, gx: *gfx.Gfx, key: PipeKey) sg.Shader {
         if (key.limiter) {
             const program = gx.effectDesc(key.effect).programName();
-            if (std.mem.eql(u8, program, "pbr")) {
+            if (std.mem.eql(u8, program, "builtin:pbr")) {
                 if (self.shader_pbr_limiter.id == 0) self.shader_pbr_limiter = gx.programShader("pbr_limiter", shd_pbr.pbrLimiterShaderDesc);
                 return self.shader_pbr_limiter;
             }

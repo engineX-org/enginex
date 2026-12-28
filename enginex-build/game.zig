@@ -116,9 +116,9 @@ pub const GameOptions = struct {
     /// Overrides of `-Dprofiler` and `-Deditor`.
     profiler: ?bool = null,
     editor: ?bool = null,
-    /// Compile SMAA (the `smaa` present effect, presets 0 to 3). null scans the `.zon` files under
+    /// Compile SMAA (the `builtin:smaa` present effect, presets 0 to 3). null scans the `.zon` files under
     /// `project_dir` and `assets` and compiles it when a render graph has a present pass of the
-    /// `smaa` effect; a game with none never fetches the `smaa` package or builds its shaders and
+    /// `builtin:smaa` effect; a game with none never fetches the `smaa` package or builds its shaders and
     /// lookup textures. true and false override the scan, for a graph kept elsewhere.
     smaa: ?bool = null,
     /// Compile `enginex.debug` drawing. null follows `-Ddebug-draw`, which is on for Debug builds.

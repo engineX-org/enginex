@@ -4,7 +4,7 @@
 //! `.material = "materials/post.material"` instead of an effect.
 //!
 //!     .{
-//!         .shader = "post",                       // an @program of a .glsl file
+//!         .shader = "builtin:post",                       // an @program of a .glsl file
 //!         .layout = .fullscreen,                  // the vertex layout the shader draws with
 //!         .blend = .none,                         // none, alpha, add, premul
 //!         .sampler = .{ .filter = .linear, .wrap = .clamp },
@@ -235,8 +235,15 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
     const entry = reg.findProgram(parsed.shader) orelse {
         ctx.at(parsed.shader, "unknown shader '{s}'", .{parsed.shader});
         diag.len -= 1; // the newline; the list follows
-        diag.print(" (known:", .{});
-        for (reg.programSlice()) |p| diag.print(" {s}", .{p.name});
+        for ([_]bool{ true, false }) |engine| {
+            diag.print("{s}", .{if (engine) " (engine:" else "; game:"});
+            var none = true;
+            for (reg.programSlice()) |p| if (std.mem.startsWith(u8, p.name, fx.builtin_prefix) == engine) {
+                diag.print(" {s}", .{p.name});
+                none = false;
+            };
+            if (none) diag.print(" none", .{});
+        }
         diag.print(")\n", .{});
         return error.InvalidMaterial;
     };
@@ -407,7 +414,7 @@ fn expectError(src: [:0]const u8, needle: []const u8) !void {
 
 const post_material: [:0]const u8 =
     \\.{
-    \\    .shader = "post",
+    \\    .shader = "builtin:post",
     \\    .params = .{
     \\        .{ .name = "vignette", .value = .{0.5} },
     \\        .{ .name = "grain", .value = .{0.03} },
@@ -461,7 +468,7 @@ test "material: errors say file, line and column" {
     try expectError(".{ .shader = \"nope\" }", "unknown shader 'nope'");
     try expectError(
         \\.{
-        \\    .shader = "post",
+        \\    .shader = "builtin:post",
         \\    .params = .{
         \\        .{ .name = "vignette", .value = .{ 0.5, 1 } },
         \\    },
@@ -469,15 +476,15 @@ test "material: errors say file, line and column" {
     , "t.material:4:20: error: parameter 'vignette' takes 1 numbers, got 2");
     try expectError(
         \\.{
-        \\    .shader = "post",
+        \\    .shader = "builtin:post",
         \\    .params = .{ .{ .name = "sys_time", .value = .{1} } },
         \\}
     , "filled by the engine");
     try expectError(
-        \\.{ .shader = "post", .params = .{ .{ .name = "bogus", .value = .{1} } } }
+        \\.{ .shader = "builtin:post", .params = .{ .{ .name = "bogus", .value = .{1} } } }
     , "has no parameter 'bogus' (parameters: vignette grain");
-    try expectError(".{ .shader = \"post\" }", "parameter 'vignette' of shader 'post' is missing");
-    try expectError(".{ .shader = \"post\", .layout = .quad }", "layout .quad needs the vertex inputs");
+    try expectError(".{ .shader = \"builtin:post\" }", "parameter 'vignette' of shader 'builtin:post' is missing");
+    try expectError(".{ .shader = \"builtin:post\", .layout = .quad }", "layout .quad needs the vertex inputs");
     // A syntax error comes from the ZON parser, also with a position.
-    try expectError(".{ .shader = \"post\", .nope = 1 }", "t.material:1:");
+    try expectError(".{ .shader = \"builtin:post\", .nope = 1 }", "t.material:1:");
 }

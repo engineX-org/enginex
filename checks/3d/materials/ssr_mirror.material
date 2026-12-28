@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A smooth floor for the --ssr-check: roughness 0, which the shader takes as its lowest, 0.04.",
     .layout = .static_mesh,
     .params = .{

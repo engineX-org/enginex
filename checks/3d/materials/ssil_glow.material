@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A very bright red for --ssil-check: a narrow pillar of it bounces enough red light to measure.",
     .layout = .static_mesh,
     .params = .{

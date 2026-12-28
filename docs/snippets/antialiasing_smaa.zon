@@ -27,7 +27,7 @@
         .{
             .name = "smaa",
             .kind = .{ .present = .{
-                .effect = "smaa",
+                .effect = "builtin:smaa",
                 .inputs = .{.{ .slot = "src", .target = "ldr" }},
                 .set = .{.{ .name = "preset", .value = .{3} }},
                 .layers = .{"hud"},

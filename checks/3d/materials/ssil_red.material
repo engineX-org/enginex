@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "A saturated red wall for --ssil and --ssil-check. Its red is a strong one, so that in sun it bounces a good deal of red light.",
     .layout = .static_mesh,
     .params = .{

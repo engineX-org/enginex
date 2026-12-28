@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .layout = .static_mesh,
     .params = .{
         .{ .name = "base_color", .value = .{ 1, 1, 1, 1 } },

@@ -131,7 +131,7 @@ rule at their own indentation:
 .{
     .name = "post",
     .kind = .{ .present = .{
-        .effect = "post",
+        .effect = "builtin:post",
         .inputs = .{.{ .slot = "screen", .target = "scene" }},
         .layers = .{"hud"},
     } },

@@ -124,11 +124,11 @@ fn effectOf(h: *const Host, p: schema.Pass) ?*const fx.EffectDesc {
 }
 
 fn isFxaa(h: *const Host, p: schema.Pass) bool {
-    return std.mem.eql(u8, refName(p), "fxaa") and effectOf(h, p) != null;
+    return std.mem.eql(u8, refName(p), "builtin:fxaa") and effectOf(h, p) != null;
 }
 
 fn isSmaa(h: *const Host, p: schema.Pass) bool {
-    return p.kind == .present and std.mem.eql(u8, refName(p), "smaa") and effectOf(h, p) != null;
+    return p.kind == .present and std.mem.eql(u8, refName(p), "builtin:smaa") and effectOf(h, p) != null;
 }
 
 fn isFsr2(h: *const Host, p: schema.Pass) bool {
@@ -144,13 +144,13 @@ fn isTaa(h: *const Host, p: schema.Pass) bool {
 fn isResample(h: *const Host, p: schema.Pass) bool {
     if (p.kind != .fullscreen) return false;
     const mat = h.findMaterial(p.kind.fullscreen.material) orelse return false;
-    return std.mem.eql(u8, mat.file.shader, "resample");
+    return std.mem.eql(u8, mat.file.shader, "builtin:resample");
 }
 
 fn isVelocityView(h: *const Host, p: schema.Pass) bool {
     if (p.kind != .fullscreen) return false;
     const mat = h.findMaterial(p.kind.fullscreen.material) orelse return false;
-    return std.mem.eql(u8, mat.file.shader, "velocity_view");
+    return std.mem.eql(u8, mat.file.shader, "builtin:velocity_view");
 }
 
 fn targetIdx(g: *const schema.Graph, name: []const u8) ?usize {
@@ -731,7 +731,7 @@ pub fn setStage(h: *Host, o: struct { s: Stage, on: bool }) Error!void {
 const taa_material_name = "materials/taa.material";
 const taa_material =
     \\.{
-    \\    .shader = "taa",
+    \\    .shader = "builtin:taa",
     \\    .sampler = .{ .filter = .nearest },
     \\    .note = "Temporal antialiasing: reprojects last frame's result with the velocity, clips it to the colours around the pixel and blends. blend is the share of the new frame, variance_clip the width of the clip box in standard deviations, sharpen undoes some of the softness, phases the length of the jitter sequence (1 turns the jitter off).",
     \\    .params = .{
@@ -747,7 +747,7 @@ const taa_material =
 const velocity_view_material_name = "materials/velocity_view.material";
 const velocity_view_material =
     \\.{
-    \\    .shader = "velocity_view",
+    \\    .shader = "builtin:velocity_view",
     \\    .sampler = .{ .filter = .nearest },
     \\    .note = "The velocity target as colour: grey is still, red right, green up. scale is how many times a screen height per frame a full colour is.",
     \\    .params = .{
@@ -760,7 +760,7 @@ const velocity_view_material =
 const resample_material_name = "materials/resample.material";
 const resample_material =
     \\.{
-    \\    .shader = "resample",
+    \\    .shader = "builtin:resample",
     \\    .note = "Scene size to window size. sharpen applies when the scene is not larger than the window.",
     \\    .params = .{
     \\        .{ .name = "sharpen", .value = .{0.5} },
@@ -1101,7 +1101,7 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
             .name = try b.unique("smaa", .passes),
             .enabled = false,
             .note = "Off: the pass copies its input to the window. SMAA works on the final image and draws the HUD layers on top.",
-            .kind = .{ .present = .{ .effect = "smaa", .inputs = pres.inputs, .layers = pres.layers } },
+            .kind = .{ .present = .{ .effect = "builtin:smaa", .inputs = pres.inputs, .layers = pres.layers } },
         };
     } else if (!ap.replaces_other_aa or f == .smaa) {
         const mid = if (ap.replaces_other_aa)
@@ -1126,7 +1126,7 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
                 "Off: the pass copies its input to the window. SMAA works on the final image and draws the HUD layers on top."
             else
                 "Off: the pass copies its input to the window. FXAA works on the final image and draws the HUD layers on top.",
-            .kind = .{ .present = .{ .effect = name, .inputs = inputs, .layers = pres.layers } },
+            .kind = .{ .present = .{ .effect = if (f == .smaa) "builtin:smaa" else "builtin:fxaa", .inputs = inputs, .layers = pres.layers } },
         });
     } else {
         const x = pres.inputs[ap.src].target;
@@ -1136,7 +1136,7 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
         try b.insertPass(i, .{
             .name = "fxaa",
             .note = "Off: the pass copies its input. FXAA works on the tonemapped image.",
-            .kind = .{ .fullscreen = .{ .effect = "fxaa", .inputs = inputs, .target = mid } },
+            .kind = .{ .fullscreen = .{ .effect = "builtin:fxaa", .inputs = inputs, .target = mid } },
         });
     }
 }
@@ -1180,7 +1180,7 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
             .name = "fsr2",
             .enabled = false,
             .note = "FSR2: upscales the scene to the window's size with the velocity and depth, then sharpens. Off: a bilinear copy.",
-            .kind = .{ .fullscreen = .{ .effect = "fsr2", .inputs = inputs, .target = out, .set = set } },
+            .kind = .{ .fullscreen = .{ .effect = "builtin:fsr2", .inputs = inputs, .target = out, .set = set } },
         });
         // The tonemap now reads a window sized image, so it writes one, and so does the glow stage in between.
         b.targets.items[s.tone_out].scaled = false;

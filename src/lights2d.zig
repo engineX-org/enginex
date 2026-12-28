@@ -270,10 +270,10 @@ pub const CanvasModulate = struct {
     /// The light every pixel of the lit world gets before the lights add theirs. White shows the canvas as
     /// drawn, black leaves it dark where no light reaches. Its alpha is ignored.
     color: Color = .white,
-    /// The name of the pass with the `composite` effect.
+    /// The name of the pass with the `builtin:composite` effect.
     pass: []const u8 = "composite",
 
-    pub const scene_hints = .{ .pass = .{ .pick = .{ .render_pass = .{ .effect = "composite" } } } };
+    pub const scene_hints = .{ .pass = .{ .pick = .{ .render_pass = .{ .effect = "builtin:composite" } } } };
 };
 
 comptime {

@@ -644,7 +644,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
     try doc.setField(7, "CanvasModulate", "pass", "look");
     {
         const n = r.notes(7, "CanvasModulate");
-        try expect(problem(&n, "pass: the render graph has no 'composite' pass called 'look'"));
+        try expect(problem(&n, "pass: the render graph has no 'builtin:composite' pass called 'look'"));
     }
 
     var bits: Names = .{};

@@ -7,7 +7,7 @@
 //!         .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
 //!         .passes = .{
 //!             .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
-//!             .{ .name = "present", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
+//!             .{ .name = "present", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
 //!         },
 //!     }
 const math = @import("../math.zig");

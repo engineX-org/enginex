@@ -11,7 +11,7 @@
         .{
             .name = "final",
             .kind = .{ .present = .{
-                .effect = "post",
+                .effect = "builtin:post",
                 .inputs = .{.{ .slot = "screen", .target = "scene" }},
                 .set = .{
                     .{ .name = "vignette", .value = .{0} },

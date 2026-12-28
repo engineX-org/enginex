@@ -383,7 +383,7 @@ test "writer: layout, wrapping, defaults, round trip of the schema" {
         \\            .name = "down",
         \\            .enabled = false,
         \\            .kind = .{ .fullscreen = .{
-        \\                .effect = "bloom_down",
+        \\                .effect = "builtin:bloom_down",
         \\                .inputs = .{.{ .slot = "src", .target = "scene" }},
         \\                .target = "glow",
         \\                .set = .{.{ .name = "bright_pass", .value = .{1} }},

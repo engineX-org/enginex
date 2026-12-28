@@ -21,7 +21,7 @@
         .{
             .name = "grade",
             .kind = .{ .fullscreen = .{
-                .effect = "post",
+                .effect = "builtin:post",
                 .inputs = .{.{ .slot = "screen", .target = "scene" }},
                 .target = "out",
                 .set = .{
@@ -33,7 +33,7 @@
         .{
             .name = "final",
             .kind = .{ .present = .{
-                .effect = "post",
+                .effect = "builtin:post",
                 .inputs = .{.{ .slot = "screen", .target = "out" }},
                 .set = .{
                     .{ .name = "vignette", .value = .{0} },

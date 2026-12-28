@@ -3,7 +3,10 @@
 A pass of the [render graph](render-graph.md) draws with an effect: a shader
 and the description of its textures and uniforms. A material file is the
 effect a game writes. It names a shader program and gives the values of its
-parameters. The program is one of the engine's or one the game compiled.
+parameters. The program is one of the engine's or one the game compiled. The
+engine's programs and effects have names that start with `builtin:`, such as
+`builtin:post` and `builtin:pbr`. Any other name is the game's, so a game can
+call its own program `post` too.
 
 ## Materials
 
@@ -14,7 +17,7 @@ instead of `.effect`, with a path relative to the folder of the graph file:
 {{#include ../../snippets/materials_and_shaders.zon:pass}}
 ```
 
-This material is Courier's `post` effect with all its parameters:
+This material draws with the engine's `builtin:post` program and gives all its parameters:
 
 ```zig
 {{#include ../../snippets/materials/post.material}}
@@ -25,7 +28,7 @@ checks the file against them. Every parameter is a `float`, `vec2`, `vec3` or
 `vec4` member of a block. The file gives all of them, with the right number of
 values, and no unknown names. A mistake comes with `file:line:col`, for
 example
-`post.material:2:15: error: parameter 'grain' of shader 'post' is missing`.
+`post.material:2:15: error: parameter 'grain' of shader 'builtin:post' is missing`.
 The [material format](../reference/material-format.md) page lists every field.
 
 A material becomes an effect under its path. A pass that draws with it has the
@@ -40,7 +43,7 @@ copies `addGame` compiled into the game.
 ### Mesh materials
 
 A 3D mesh takes its material from `Mesh3D.material`, a `.material` file of the
-`pbr` program with the `static_mesh` layout. Without one, the mesh uses the
+`builtin:pbr` program with the `static_mesh` layout. Without one, the mesh uses the
 material of the graph's `opaque_pass` or `transparent_pass`:
 
 ```zig
@@ -93,7 +96,8 @@ A pass draws with the material:
 members named `sys_*`, such as `sys_flip` in the vertex shader above, which
 tells the shader that a sampled target is stored bottom-up. The
 [material format](../reference/material-format.md) page lists them. A program
-whose name the engine already has is refused at start with `DuplicateName`.
+of the game whose name starts with `builtin:` is refused at start with
+`ReservedName`, and two programs of one name with `DuplicateName`.
 
 A vertex shader that draws a mesh with the engine's `view_proj` writes depth
 in the range 0 to 1. Add `@glsl_options fixup_clipspace` to it, so that OpenGL,
@@ -105,9 +109,12 @@ depth.
 
 An editor build, `-Deditor=true` and the Debug default, compiles a changed
 shader while the game runs. It watches the engine's shader folder and the
-folders in `render_graph.shader_dirs` of `app.Config`, which a game sets in
-its `configure` function. It compares the content of each `.glsl` file twice a
-second, and `--lockstep` turns the watching off.
+`shaders` folder of the game's `project_dir`, such as `src/shaders` in a
+project made by `enginex init`, with no setting. A game without that folder
+gets no message. It also watches the folders in `render_graph.shader_dirs` of
+`app.Config`, which a game sets in its `configure` function for shaders kept
+elsewhere. It compares the content of each `.glsl` file twice a second, and
+`--lockstep` turns the watching off.
 
 A changed file goes through sokol-shdc for the language of the running backend
 only. The materials are checked again against the new shader, and the

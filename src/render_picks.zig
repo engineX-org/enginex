@@ -1,5 +1,5 @@
 //! The names of the render graph the Inspector picks from: the layers a 2D component draws into
-//! (`.pick = .layer`), the passes that run an effect (`.pick = .{ .render_pass = .{ .effect = "composite" } }`)
+//! (`.pick = .layer`), the passes that run an effect (`.pick = .{ .render_pass = .{ .effect = "builtin:composite" } }`)
 //! and the layers as the bits of a camera's mask (`.bits = render_picks.layer_bits`). The 2D modules
 //! call `register` in their `install`.
 const ecs = @import("ecs/ecs.zig");

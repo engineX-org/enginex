@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "The green wall of the --sdfgi room.",
     .layout = .static_mesh,
     .params = .{

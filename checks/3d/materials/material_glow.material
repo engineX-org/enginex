@@ -1,5 +1,5 @@
 .{
-    .shader = "pbr",
+    .shader = "builtin:pbr",
     .note = "The matte of --material-check with an orange emission on top.",
     .layout = .static_mesh,
     .params = .{
