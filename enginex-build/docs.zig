@@ -1,3 +1,5 @@
+const examples = @import("examples.zig");
+const game = @import("game.zig");
 const std = @import("std");
 
 /// Adds the steps. Call it last: the pages list every option and top-level step the build has declared.
@@ -6,6 +8,7 @@ pub fn add(o: struct { b: *std.Build, target: std.Build.ResolvedTarget, optimize
     const b = o.b;
     const gen = b.step("docs-gen", "Write the generated guide pages (build options, engine tests, components, command line) into docs/src");
     const check = b.step("docs-check", "Fail, naming the page, when a generated guide page in docs/src differs from what docs-gen writes");
+    const coverage = b.step("docs-coverage", "Fail, naming each item and where it goes, when no guide page in docs/src names a declaration of the enginex module, an example or a GameOptions field");
 
     const options = b.addOptions();
     const opts = b.available_options_map;
@@ -22,6 +25,18 @@ pub fn add(o: struct { b: *std.Build, target: std.Build.ResolvedTarget, optimize
     options.addOption([]const []const u8, "option_values", values.items);
     options.addOption([]const []const u8, "option_descriptions", descriptions.items);
     options.addOption(usize, "game_options", o.game_options);
+    var example_names: std.ArrayList([]const u8) = .empty;
+    var example_dirs: std.ArrayList([]const u8) = .empty;
+    inline for (comptime std.meta.declarations(examples.examples)) |name| {
+        const ex = @field(examples.examples, name);
+        example_names.append(b.allocator, ex.name) catch @panic("oom");
+        example_dirs.append(b.allocator, ex.root orelse b.fmt("examples/{s}", .{ex.dir})) catch @panic("oom");
+    }
+    options.addOption([]const []const u8, "example_names", example_names.items);
+    options.addOption([]const []const u8, "example_dirs", example_dirs.items);
+    var option_fields: std.ArrayList([]const u8) = .empty;
+    inline for (@typeInfo(game.GameOptions).@"struct".field_names) |name| option_fields.append(b.allocator, name) catch @panic("oom");
+    options.addOption([]const []const u8, "game_option_fields", option_fields.items);
     var step_descriptions: std.ArrayList([]const u8) = .empty;
     for (b.top_level_steps.values()) |s| step_descriptions.append(b.allocator, s.description) catch @panic("oom");
     options.addOption([]const []const u8, "step_names", b.top_level_steps.keys());
@@ -43,7 +58,7 @@ pub fn add(o: struct { b: *std.Build, target: std.Build.ResolvedTarget, optimize
     tests.setCwd(b.path("."));
     tests.has_side_effects = true;
     check.dependOn(&tests.step);
-    for ([_]struct { *std.Build.Step, []const u8 }{ .{ gen, "write" }, .{ check, "check" } }) |s| {
+    for ([_]struct { *std.Build.Step, []const u8 }{ .{ gen, "write" }, .{ check, "check" }, .{ coverage, "coverage" } }) |s| {
         const run = b.addRunArtifact(exe);
         run.setCwd(b.path("."));
         run.addArgs(&.{ s[1], "docs/src" });

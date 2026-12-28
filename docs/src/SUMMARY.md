@@ -24,11 +24,11 @@
 - [ECS](manual/ecs.md)
 - [Transforms](manual/transforms.md)
 - [Input and gamepads](manual/input.md)
-- [Assets and files]()
+- [Assets and files](manual/assets-and-files.md)
 - [Determinism](manual/determinism.md)
 - [Debug drawing](manual/debug-drawing.md)
 - [Profiling](manual/profiling.md)
-- [Math]()
+- [Math](manual/math.md)
 
 # Manual: scenes and editor
 
@@ -56,7 +56,7 @@
 - [2D culling](manual/2d/culling.md)
 - [2D particles](manual/2d/particles.md)
 - [2D cameras](manual/2d/cameras.md)
-- [Text]()
+- [Text](manual/text.md)
 
 # Manual: 3D
 
@@ -71,7 +71,7 @@
 - [Decals](manual/3d/decals.md)
 - [3D particles and trails](manual/3d/particles-and-trails.md)
 - [3D performance](manual/3d/performance.md)
-- [3D cameras]()
+- [3D cameras](manual/3d/cameras.md)
 
 # Manual: animation
 
@@ -123,11 +123,9 @@
 - [Animation graph format](reference/animgraph-format.md)
 - [Timeline format](reference/timeline-format.md)
 - [Command line](reference/command-line.md)
-- [Glossary]()
 
 # Project
 
 - [Engine tests](project/engine-tests.md)
 - [Contributing](project/contributing.md)
 - [Licenses](project/licenses.md)
-- [Roadmap]()

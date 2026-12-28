@@ -41,13 +41,26 @@ test "render graph: an unknown name, a wrong size and an engine field are errors
     try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.setUniform("post.time", 1));
 }
 
-fn compileError(source: [:0]const u8, diag: *e.rendergraph.schema.Diag) !void {
-    var parsed = e.rendergraph.schema.parse(gpa, "render.zon", source, diag) catch return;
+// ANCHOR: check
+const rendergraph = e.rendergraph;
+
+fn checkGraph(alloc: std.mem.Allocator, source: [:0]const u8, diag: *rendergraph.schema.Diag) !void {
+    var parsed = try rendergraph.schema.parse(alloc, "render.zon", source, diag);
     defer parsed.deinit();
-    const reg = e.rendergraph.effects.Registry.withBuiltins();
-    var plan = e.rendergraph.plan.compile(.{ .gpa = gpa, .file = "render.zon", .graph = &parsed.graph, .reg = reg.slice(), .viewports = &.{e.math.Rect.r(0, 0, 1, 1)}, .diag = diag }) catch return;
+    const reg = rendergraph.effects.Registry.withBuiltins();
+    var plan = try rendergraph.plan.compile(.{ .gpa = alloc, .file = "render.zon", .graph = &parsed.graph, .reg = reg.slice(), .viewports = &.{e.math.Rect.r(0, 0, 1, 1)}, .diag = diag });
     plan.deinit();
+}
+// ANCHOR_END: check
+
+fn compileError(source: [:0]const u8, diag: *e.rendergraph.schema.Diag) !void {
+    checkGraph(gpa, source, diag) catch return;
     return error.TestExpectedRejection;
+}
+
+test "render graph: the page's graph passes the check a game's test runs" {
+    var diag: rendergraph.schema.Diag = .{};
+    try checkGraph(gpa, graph_text, &diag);
 }
 
 fn broken(old: []const u8, new: []const u8) ![:0]u8 {

@@ -25,8 +25,8 @@ makes its own `input.State` and feeds it events with `onEvent`:
 
 ## Gamepads
 
-`ctx.input.pads` is a `gamepad.Pads` and gives direct access to up to four
-pads with an Xbox layout. The engine polls them once per tick and logs
+`ctx.input.pads` is an `enginex.gamepad.Pads` and gives direct access to up
+to four pads with an Xbox layout. The engine polls them once per tick and logs
 connects and disconnects at the `info` level.
 
 | Platform | Backend                  | Pads                                                                                                           |

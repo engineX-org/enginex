@@ -24,8 +24,8 @@ it between `// ANCHOR: name` and `// ANCHOR_END: name` at the top level of the
 file, since mdBook keeps the indentation of included lines, and cover it with a
 `test` block in the same file. Include it with a path relative to the page:
 `docs/src/manual/input.md` has `{{#include ../../snippets/input.zig:bind}}`.
-The `Docs` workflow runs the three steps on every pull request and publishes
-the site from `main`.
+The `Docs` workflow runs the three steps and the checks below on every pull
+request and publishes the site from `main`.
 
 The maintainer makes a docs version by pushing a tag. Each push to `main` and
 each pushed tag rebuilds the whole site. `main` stays at `/enginex/guide/` and
@@ -51,6 +51,37 @@ string, a field's `///` doc comment. Fix it there, then run
 `zig build docs-gen` and commit the pages. `zig build docs-check` fails, naming
 the page, when a committed page differs from what the code gives. The `Docs`
 workflow runs it on every pull request.
+
+`zig build docs-coverage` fails when the guide misses part of the public
+interface, and names each missing item and where it goes. It reads the pages
+in `docs/src/` and checks four things:
+
+- Each public declaration of `src/enginex.zig` is named on a page as
+  `enginex.<name>` or `e.<name>`. A new module gets its page, or a section on
+  the page of its topic, with compiled snippets.
+- Each example in `enginex-build/examples.zig` has its folder, such as
+  `` `examples/boids/` ``, on a page. The table in `start/examples.md` lists
+  them.
+- Each field of `GameOptions` is named in backticks on the page that names
+  `GameOptions`, `build/add-game.md`.
+- `SUMMARY.md` has no draft chapter outside the Tutorials part, except
+  "Shipping builds". The exceptions are `allowed_drafts` in
+  `tools/docs_gen/main.zig`.
+
+The link check runs lychee over the built site, offline. It fails on a
+relative link to a page that does not exist, a link to a heading that does not
+exist, and a link into the API reference that does not resolve. It does not
+fetch external links, so an outage of another site cannot fail a docs build.
+Run it after `zig build docs` and `mdbook build docs`:
+
+```sh
+lychee --offline --include-fragments --no-progress --root-dir "$PWD/zig-out/docs" \
+  --remap "file://$PWD/zig-out/docs/enginex/ file://$PWD/zig-out/docs/" zig-out/docs
+```
+
+`--root-dir` and `--remap` resolve the `/enginex/guide/` links of the guide's
+404 page, which the site serves below `/enginex/`. The `Docs` workflow runs
+both checks on every pull request.
 
 ## One pull request per change
 

@@ -52,6 +52,16 @@ and the field in its message:
   canvas, a lights pass or a blending pass) has a `clear` colour on that
   target.
 
+`enginex.rendergraph` is the parser and the compiler the runner uses. A test
+of the game runs them on its graph without a window, and the message of a
+mistake is in the `Diag`:
+
+```zig
+{{#include ../../snippets/render_graph.zig:check}}
+```
+
+`.viewports` lists one rect per output, in fractions of the window.
+
 ## Loading and hot reload
 
 The runner loads the graph named by `app.Options.graph`, which is

@@ -78,3 +78,80 @@ test "app loop: a game flag reaches create" {
     defer h.deinit();
     try std.testing.expectEqual(@as(f32, 2), h.game.speed_scale);
 }
+
+// ANCHOR: report
+const Door = struct { key: ?[]const u8 = null };
+
+fn checkDoors(world: *e.ecs.World) void {
+    var it = world.query(.{Door}).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(Door)) |ent, d| {
+            if (d.key == null) e.report.add(world, "level: door {d} has no key", .{ent.index});
+        }
+    }
+}
+// ANCHOR_END: report
+
+test "app loop: a report is a line in the world's reports, and a test reads the last one" {
+    var world = try e.ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = null });
+    defer world.deinit();
+    const door = world.spawn(.{Door{}});
+    _ = world.spawn(.{Door{ .key = "red" }});
+    checkDoors(&world);
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&buf, "level: door {d} has no key", .{door.index}), e.report.last(&world).?);
+    try std.testing.expectEqual(@as(usize, 1), e.report.of(&world).len());
+}
+
+// ANCHOR: time
+fn timeMs(work: *const fn () void) f64 {
+    e.clock.ensure();
+    const t0 = e.sokol.time.now();
+    work();
+    return e.sokol.time.ms(e.sokol.time.since(t0));
+}
+// ANCHOR_END: time
+
+// ANCHOR: png
+fn writePng(out: *std.ArrayList(u8), gpa: std.mem.Allocator, w: c_int, h: c_int, rgba: []const u8) bool {
+    const Sink = struct {
+        list: *std.ArrayList(u8),
+        gpa: std.mem.Allocator,
+        failed: bool = false,
+
+        fn write(ctx: ?*anyopaque, data: ?*anyopaque, size: c_int) callconv(.c) void {
+            const s: *@This() = @ptrCast(@alignCast(ctx.?));
+            const bytes: [*]const u8 = @ptrCast(data.?);
+            s.list.appendSlice(s.gpa, bytes[0..@intCast(size)]) catch {
+                s.failed = true;
+            };
+        }
+    };
+    var sink: Sink = .{ .list = out, .gpa = gpa };
+    const ok = e.c.stbi_write_png_to_func(Sink.write, &sink, w, h, 4, rgba.ptr, w * 4);
+    return ok != 0 and !sink.failed;
+}
+// ANCHOR_END: png
+
+fn spin() void {
+    var x: u64 = 0;
+    for (0..1000) |i| x +%= i;
+    std.mem.doNotOptimizeAway(x);
+}
+
+test "app loop: sokol_time measures outside a run once the clock is ensured" {
+    try std.testing.expect(timeMs(spin) >= 0);
+}
+
+test "app loop: the C libraries write a PNG that stb_image reads back" {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(std.testing.allocator);
+    const px: [24]u8 = @splat(255);
+    try std.testing.expect(writePng(&out, std.testing.allocator, 2, 3, &px));
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var comp: c_int = 0;
+    try std.testing.expect(e.c.stbi_info_from_memory(out.items.ptr, @intCast(out.items.len), &w, &h, &comp) != 0);
+    try std.testing.expectEqual(@as(c_int, 2), w);
+    try std.testing.expectEqual(@as(c_int, 3), h);
+}

@@ -100,6 +100,7 @@ pub const Physics2D = struct {
     /// Collision mask of every layer, from the matrix. Box2D mask bits of a shape.
     masks: [layers.max_layers]u64,
     shapes: std.ArrayList(ShapeInfo) = .empty,
+    bodies: std.ArrayList(Entity) = .empty,
     /// Number of one-way shapes alive; movers skip the one-way scan when it is 0.
     one_way_count: u32 = 0,
     ring: ?*TaskRing = null,
@@ -143,6 +144,7 @@ pub const Physics2D = struct {
     pub fn deinit(p: *Physics2D) void {
         b2.b2DestroyWorld(p.id);
         p.shapes.deinit(gpa);
+        p.bodies.deinit(gpa);
         for (p.thread_events) |*l| l.deinit(gpa);
         gpa.free(p.thread_events);
         if (p.ring) |r| gpa.destroy(r);
@@ -162,6 +164,29 @@ pub const Physics2D = struct {
         v.flags |= ShapeInfo.used;
         p.shapes.items[i] = v;
         if (info.flags & ShapeInfo.one_way != 0) p.one_way_count += 1;
+    }
+
+    pub fn setBody(p: *Physics2D, id: b2.b2BodyId, e: Entity) void {
+        const i: usize = @intCast(id.index1 - 1);
+        if (i >= p.bodies.items.len) {
+            const old = p.bodies.items.len;
+            p.bodies.resize(gpa, i + 1) catch @panic("physics2d: out of memory");
+            @memset(p.bodies.items[old..], Entity.null_entity);
+        }
+        p.bodies.items[i] = e;
+    }
+
+    pub fn clearBody(p: *Physics2D, id: b2.b2BodyId) void {
+        const i: usize = @intCast(id.index1 - 1);
+        if (i < p.bodies.items.len) p.bodies.items[i] = Entity.null_entity;
+    }
+
+    /// The entity whose `Body2D` made the body `id`, or null for a body the engine did not make.
+    pub fn entityOfBody(p: *const Physics2D, id: b2.b2BodyId) ?Entity {
+        if (id.index1 <= 0) return null;
+        const i: usize = @intCast(id.index1 - 1);
+        if (i >= p.bodies.items.len or p.bodies.items[i].isNull()) return null;
+        return p.bodies.items[i];
     }
 
     pub fn clearShape(p: *Physics2D, id: b2.b2ShapeId) void {

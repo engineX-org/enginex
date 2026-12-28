@@ -39,16 +39,6 @@ const ShapeInfo = world_mod.ShapeInfo;
 const Class = layers.Class;
 const gpa = std.heap.c_allocator;
 
-/// Entity bits stored in the `void*` user data of Box2D bodies and shapes. Offset by one so that the
-/// entity with bits 0 is not a null pointer.
-inline fn userData(e: Entity) ?*anyopaque {
-    return @ptrFromInt(@as(usize, @intCast(e.toBits())) + 1);
-}
-
-inline fn entityFromUserData(ud: ?*anyopaque) Entity {
-    return Entity.fromBits(@intCast(@intFromPtr(ud) - 1));
-}
-
 inline fn rotOf(angle: f32) b2.b2Rot {
     return .{ .c = m.det.cos(angle), .s = m.det.sin(angle) };
 }
@@ -118,6 +108,7 @@ fn moverCapsule(c: anytype) struct { c1: Vec2, c2: Vec2, radius: f32 } {
 fn destroyBody(p: *Physics2D, b: *Body2D) void {
     if (!b.rt.alive) return;
     p.clearShape(b.rt.shape);
+    p.clearBody(b.rt.body);
     b2.b2DestroyBody(b.rt.body);
     b.rt.alive = false;
     b.rt.phys = null;
@@ -134,7 +125,6 @@ fn createBody(p: *Physics2D, e: Entity, t: Transform2D, b: *Body2D, c: anytype) 
     bd.position = .{ .x = t.pos.x, .y = t.pos.y };
     bd.rotation = rotOf(t.rot);
     bd.enableSleep = b.can_sleep;
-    bd.userData = userData(e);
     if (kind == .dynamic) {
         bd.linearVelocity = .{ .x = b.velocity.x, .y = b.velocity.y };
         bd.angularVelocity = b.angular_velocity;
@@ -145,11 +135,11 @@ fn createBody(p: *Physics2D, e: Entity, t: Transform2D, b: *Body2D, c: anytype) 
         bd.isBullet = b.bullet;
     }
     const body = b2.b2CreateBody(p.id, &bd);
+    p.setBody(body, e);
 
     const layer: u8 = @intCast(@backingInt(c.layer));
     const class: u64 = if (c.is_trigger) Class.all else if (c.one_way) Class.all | Class.solid else Class.all | Class.solid | Class.no_one_way;
     var sd = b2.b2DefaultShapeDef();
-    sd.userData = userData(e);
     sd.density = c.density;
     sd.material.friction = c.friction;
     sd.material.restitution = c.restitution;
@@ -486,7 +476,7 @@ pub fn writeBack(w: *ecs.World) void {
     while (i < @as(usize, @intCast(ev.moveCount))) : (i += 1) {
         const me = ev.moveEvents[i];
         if (b2.b2Body_GetType(me.bodyId) != b2.b2_dynamicBody) continue;
-        const e = entityFromUserData(me.userData);
+        const e = p.entityOfBody(me.bodyId) orelse continue;
         const b = w.get(Body2D, e) orelse continue;
         const t = w.get(Transform2D, e) orelse continue;
         if (!b.rt.alive) continue;

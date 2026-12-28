@@ -84,7 +84,8 @@ pub fn unload(self: *Assets) void {
     self.textures.clearAndFree(self.gpa);
 }
 
-/// Loads a PNG relative to the asset root, cached by path. A missing file gives a white texel.
+/// Loads a PNG or JPEG image relative to the asset root, cached by path. A missing file, or one that does not
+/// decode, gives a white texel.
 pub fn texture(self: *Assets, rel: []const u8) *gfx.Texture {
     if (self.textures.get(rel)) |t| return t;
     const t = self.gpa.create(gfx.Texture) catch @panic("oom");
