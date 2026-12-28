@@ -4,14 +4,14 @@
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{
-        .{ .name = "sun_shadow", .format = .depth, .size = .{ .w = 4096, .h = 4096 }, .clear = .{ 1, 0, 0, 0 }, .note = "Four cascades of the sun, a 2 x 2 atlas." },
-        .{ .name = "spot_shadow", .format = .depth, .size = .{ .w = 2048, .h = 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas." },
-        .{ .name = "point_shadow", .format = .depth, .size = .{ .w = 3072, .h = 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Six faces of up to four point lights, a 6 x 4 grid of 512 texel tiles." },
-        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 }, .note = "Multisampled like hdr. A depth buffer is not resolved: nothing reads it." },
-        .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .note = "A single-sample copy of the scene depth for ambient occlusion: the multisampled one cannot be read." },
-        .{ .name = "ao_raw", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 }, .note = "Occlusion before the blur, at half size." },
-        .{ .name = "ao", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 }, .note = "Ambient occlusion, 1 where nothing is occluded. The opaque pass multiplies it into the ambient light." },
-        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0.05, 0.07, 0.11, 1 }, .note = "4x multisampled. The tonemap reads the resolved image." },
+        .{ .name = "sun_shadow", .note = "Four cascades of the sun, a 2 x 2 atlas.", .format = .depth, .size = .{ .w = 4096, .h = 4096 }, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "spot_shadow", .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas.", .format = .depth, .size = .{ .w = 2048, .h = 2048 }, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "point_shadow", .note = "Six faces of up to four point lights, a 6 x 4 grid of 512 texel tiles.", .format = .depth, .size = .{ .w = 3072, .h = 2048 }, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "depth", .note = "Multisampled like hdr. A depth buffer is not resolved: nothing reads it.", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .samples = 4 },
+        .{ .name = "depth_ao", .note = "A single-sample copy of the scene depth for ambient occlusion: the multisampled one cannot be read.", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "ao_raw", .note = "Occlusion before the blur, at half size.", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
+        .{ .name = "ao", .note = "Ambient occlusion, 1 where nothing is occluded. The opaque pass multiplies it into the ambient light.", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
+        .{ .name = "hdr", .note = "4x multisampled. The tonemap reads the resolved image.", .format = .rgba16f, .clear = .{ 0.05, 0.07, 0.11, 1 }, .samples = 4 },
         .{ .name = "ldr", .note = "The tonemapped, sRGB encoded image that FXAA reads." },
     },
     .passes = .{
@@ -27,6 +27,6 @@
         .{ .name = "sky", .note = "The Environment's sky where no mesh is, and its ambient light and reflections for the meshes. Nothing without an Environment.", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
         .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material" } } },
         .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
-        .{ .name = "fxaa", .enabled = false, .note = "Off: the pass copies ldr to the window. FXAA works on the tonemapped image, so it sits after the tonemap.", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+        .{ .name = "fxaa", .note = "Off: the pass copies ldr to the window. FXAA works on the tonemapped image, so it sits after the tonemap.", .enabled = false, .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
     },
 }

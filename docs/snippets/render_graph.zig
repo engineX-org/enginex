@@ -72,7 +72,7 @@ fn expectRejected(old: []const u8, new: []const u8, needle: []const u8) !void {
 test "render graph: the compiler names the pass and the field of a mistake" {
     try expectRejected(".target = \"glow_tmp\" } } },", ".target = \"glow_tmp\", .typo = 1 } } },", "render.zon:");
     try expectRejected(".{ .slot = \"screen\", .target = \"scene\" }", ".{ .slot = \"screen\", .target = \"scen\" }", "'post': input 'scen': unknown target");
-    try expectRejected(".{ .slot = \"g4\", .target = \"glow\" },", "", "g4");
+    try expectRejected(", .{ .slot = \"g4\", .target = \"glow\" }", "", "g4");
     try expectRejected(".inputs = .{.{ .slot = \"src\", .target = \"glow\" }}, .target = \"glow_tmp\"", ".inputs = .{.{ .slot = \"src\", .target = \"glow\" }}, .target = \"glow\"", "also draws into");
     try expectRejected(".inputs = .{.{ .slot = \"src\", .target = \"look\" }}, .target = \"glow\"", ".inputs = .{.{ .slot = \"src\", .target = \"glow_tmp\" }}, .target = \"glow\"", "before any pass writes it");
     try expectRejected(".{ .name = \"scene\", .clear = .{ 0, 0, 0, 1 } },", ".{ .name = \"scene\" },", "needs a 'clear' colour");

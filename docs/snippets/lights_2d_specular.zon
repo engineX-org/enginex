@@ -21,10 +21,6 @@
         .{ .name = "speculars", .kind = .{ .canvas = .{ .layer = "speculars", .targets = .{"specular"} } } },
         .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal", .specular = "specular" } } },
         // ANCHOR_END: passes
-        .{ .name = "composite", .kind = .{ .present = .{ .effect = "composite", .layers = .{"hud"}, .inputs = .{
-            .{ .slot = "albedo_tex", .target = "albedo" },
-            .{ .slot = "lit_tex", .target = "lit" },
-            .{ .slot = "light_tex", .target = "light" },
-        } } } },
+        .{ .name = "composite", .kind = .{ .present = .{ .effect = "composite", .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } }, .layers = .{"hud"} } } },
     },
 }

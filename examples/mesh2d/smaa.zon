@@ -5,11 +5,9 @@
         .{ .name = "world" },
         .{ .name = "hud" },
     },
-    .targets = .{
-        .{ .name = "scene", .clear = .{ 0.02, 0.03, 0.05, 1 } },
-    },
+    .targets = .{.{ .name = "scene", .clear = .{ 0.02, 0.03, 0.05, 1 } }},
     .passes = .{
-        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{"scene"} } } },
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
         .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
     },
 }

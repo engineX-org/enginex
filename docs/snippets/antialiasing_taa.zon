@@ -15,11 +15,7 @@
         .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "materials/pbr.material" } } },
         .{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
         .{ .name = "velocity", .kind = .{ .scene3d = .{ .stage = .velocity, .color = "velocity", .depth = "depth_vel" } } },
-        .{ .name = "taa", .kind = .{ .fullscreen = .{ .material = "materials/taa.material", .inputs = .{
-            .{ .slot = "color", .target = "hdr" },
-            .{ .slot = "velocity", .target = "velocity" },
-            .{ .slot = "depth", .target = "depth_vel" },
-        }, .target = "hdr_taa" } } },
+        .{ .name = "taa", .kind = .{ .fullscreen = .{ .material = "materials/taa.material", .inputs = .{ .{ .slot = "color", .target = "hdr" }, .{ .slot = "velocity", .target = "velocity" }, .{ .slot = "depth", .target = "depth_vel" } }, .target = "hdr_taa" } } },
         .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr_taa" }}, .target = "ldr" } } },
         .{ .name = "fxaa", .enabled = false, .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
     },

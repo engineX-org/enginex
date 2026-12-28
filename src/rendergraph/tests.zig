@@ -491,7 +491,7 @@ test "rendergraph: a pass draws with a material, its parameters change live and 
     var d2 = schema.Diag{};
     var again = try schema.parse(gpa, "again.zon", t1z, &d2);
     defer again.deinit();
-    const t2 = try writer_mod.toOwned(gpa, again.graph);
+    const t2 = try writer_mod.toOwned(gpa, again.graph, .{});
     defer gpa.free(t2);
     try std.testing.expectEqualStrings(t1, t2);
 }
@@ -1654,4 +1654,146 @@ test "rendergraph: settings applied over a graph keep their constants after the 
     var v: [4]f32 = undefined;
     _ = h.plan.getUniform(reg.slice(), "g1_down.bright_pass", &v);
     try std.testing.expectEqual(@as(f32, 0.25), v[0]);
+}
+
+const commented =
+    \\// The frame: the world, then the HUD on top.
+    \\.{
+    \\    .layers = .{
+    \\        .{ .name = "world" },
+    \\        // Drawn last.
+    \\        .{ .name = "hud" },
+    \\    },
+    \\    // ANCHOR: targets
+    \\    .targets = .{.{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }},
+    \\    // ANCHOR_END: targets
+    \\    .passes = .{
+    \\        // ANCHOR: passes
+    \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+    \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+    \\        // ANCHOR_END: passes
+    \\    },
+    \\    // Nothing else.
+    \\}
+    \\// End of the file.
+    \\
+;
+
+test "rendergraph: --graph-fmt keeps every comment next to what it was written with (a ZON codec: too many places for the command line)" {
+    const Case = struct { in: [:0]const u8, out: []const u8 };
+    const cases = [_]Case{
+        .{ .in = commented, .out = commented },
+        .{
+            .in =
+            \\.{
+            \\    .layers = .{.{ .name = "world" }, .{ .name = "hud" }}, // two layers
+            \\    .targets = .{.{ .name = "scene" }},
+            \\    .passes = .{
+            \\        .{ .name = "world", .kind = .{ .canvas = .{
+            \\            // the whole world
+            \\            .layer = "world",
+            \\            .targets = .{"scene"},
+            \\        } } },
+            \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } }, // last
+            \\        // after the passes
+            \\    },
+            \\}
+            \\
+            ,
+            .out =
+            \\.{
+            \\    // two layers
+            \\    .layers = .{
+            \\        .{ .name = "world" },
+            \\        .{ .name = "hud" },
+            \\    },
+            \\    .targets = .{.{ .name = "scene" }},
+            \\    .passes = .{
+            \\        // the whole world
+            \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+            \\        // last
+            \\        .{ .name = "post", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+            \\        // after the passes
+            \\    },
+            \\}
+            \\
+            ,
+        },
+        .{
+            .in =
+            \\.{
+            \\    // the passes
+            \\    .passes = .{.{ .name = "post", .kind = .{ .present = .{ .effect = "post" } } }},
+            \\    // full size
+            \\    .render_scale = 1.0,
+            \\    .targets = .{
+            \\        // only one
+            \\        .{ .name = "scene" },
+            \\    },
+            \\}
+            \\
+            ,
+            .out =
+            \\.{
+            \\    // full size
+            \\    .targets = .{
+            \\        // only one
+            \\        .{ .name = "scene" },
+            \\    },
+            \\    // the passes
+            \\    .passes = .{.{ .name = "post", .kind = .{ .present = .{ .effect = "post" } } }},
+            \\}
+            \\
+            ,
+        },
+    };
+    for (cases) |c| {
+        var d: schema.Diag = .{};
+        const out = try host_mod.formatText(.{ .gpa = gpa, .file = "t.zon", .source = c.in, .diag = &d });
+        defer gpa.free(out);
+        try std.testing.expectEqualStrings(c.out, out);
+        const outz = try gpa.dupeSentinel(u8, out, 0);
+        defer gpa.free(outz);
+        const again = try host_mod.formatText(.{ .gpa = gpa, .file = "t.zon", .source = outz, .diag = &d });
+        defer gpa.free(again);
+        try std.testing.expectEqualStrings(out, again);
+    }
+}
+
+const SavedFile = struct {
+    text: []const u8,
+    saved: ?[]u8 = null,
+
+    fn read(ctx: ?*anyopaque, _: [:0]const u8, a: std.mem.Allocator) ?[]u8 {
+        const file: *const SavedFile = @ptrCast(@alignCast(ctx.?));
+        return a.dupe(u8, file.saved orelse file.text) catch null;
+    }
+
+    fn write(ctx: ?*anyopaque, _: [:0]const u8, data: []const u8) bool {
+        const file: *SavedFile = @ptrCast(@alignCast(ctx.?));
+        if (file.saved) |s| gpa.free(s);
+        file.saved = gpa.dupe(u8, data) catch return false;
+        return true;
+    }
+};
+
+test "rendergraph: a Save of the render graph panel keeps the comments of the file" {
+    var d: schema.Diag = .{};
+    var reg = fx.Registry.withBuiltins();
+    var file: SavedFile = .{ .text = commented };
+    defer if (file.saved) |s| gpa.free(s);
+    const source: host_mod.Source = .{ .name = "render.zon", .path = "render.zon", .ctx = &file, .read = SavedFile.read, .write = SavedFile.write };
+    var h = try host_mod.Host.init(gpa, &reg, source, &one_output, &d);
+    defer h.deinit();
+    try std.testing.expect(h.setEnabled(.{ .pass = 0, .on = false }));
+    try h.save();
+    const want = try replaced(commented, ".{ .name = \"world\", .kind", ".{ .name = \"world\", .enabled = false, .kind");
+    defer gpa.free(want);
+    try std.testing.expectEqualStrings(want, file.saved.?);
+
+    var again = try host_mod.Host.init(gpa, &reg, source, &one_output, &d);
+    defer again.deinit();
+    try std.testing.expect(again.setEnabled(.{ .pass = 0, .on = true }));
+    try again.save();
+    try std.testing.expectEqualStrings(commented, file.saved.?);
 }

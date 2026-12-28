@@ -69,7 +69,7 @@ pub const Settings = struct {
     }
 
     pub fn text(s: Settings, gpa: std.mem.Allocator) std.mem.Allocator.Error![]u8 {
-        return writer.toOwned(gpa, s);
+        return writer.toOwned(gpa, s, .{});
     }
 
     pub const ParseError = error{ InvalidSettings, OutOfMemory };

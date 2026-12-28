@@ -58,7 +58,7 @@ test "antialiasing: MSAA and FXAA together, FXAA reads as the mode, MSAA without
 test "antialiasing: only canvas and scene3d passes draw into a multisampled target, and multisampled depth is not read" {
     try expectRefused(msaa_graph, ".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .samples = 4 }", "only canvas and scene3d passes can");
     try expectRefused(msaa_graph, ".inputs = .{.{ .slot = \"hdr\", .target = \"hdr\" }}", ".inputs = .{.{ .slot = \"hdr\", .target = \"depth\" }}", "multisampled depth target");
-    try expectRefused(msaa_graph, ".samples = 4, .clear = .{ 1, 0, 0, 0 }", ".samples = 3, .clear = .{ 1, 0, 0, 0 }", "samples must be 1, 2, 4 or 8");
+    try expectRefused(msaa_graph, ".clear = .{ 1, 0, 0, 0 }, .samples = 4", ".clear = .{ 1, 0, 0, 0 }, .samples = 3", "samples must be 1, 2, 4 or 8");
 }
 
 test "antialiasing: TAA alone plans without a warning, and FXAA after it is warned about" {

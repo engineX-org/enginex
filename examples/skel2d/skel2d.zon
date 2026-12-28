@@ -15,13 +15,9 @@
         .{ .name = "light", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
     },
     .passes = .{
-        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{ "albedo", "lit" } } } },
-        .{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .space = .world, .targets = .{"normal"} } } },
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
+        .{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .targets = .{"normal"} } } },
         .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal" } } },
-        .{ .name = "composite", .note = "albedo * (modulate + lit * lights).", .kind = .{ .present = .{ .effect = "composite", .layers = .{"hud"}, .inputs = .{
-            .{ .slot = "albedo_tex", .target = "albedo" },
-            .{ .slot = "lit_tex", .target = "lit" },
-            .{ .slot = "light_tex", .target = "light" },
-        }, .set = .{.{ .name = "modulate", .value = .{ 1, 1, 1, 1 } }} } } },
+        .{ .name = "composite", .note = "albedo * (modulate + lit * lights).", .kind = .{ .present = .{ .effect = "composite", .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } }, .set = .{.{ .name = "modulate", .value = .{ 1, 1, 1, 1 } }}, .layers = .{"hud"} } } },
     },
 }

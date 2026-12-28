@@ -9,7 +9,7 @@
         .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "materials/pbr.material" } } },
         // ANCHOR: passes
         .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
-        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"}, .set = .{.{ .name = "preset", .value = .{3} }} } } },
+        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .set = .{.{ .name = "preset", .value = .{3} }}, .layers = .{"hud"} } } },
         // ANCHOR_END: passes
     },
 }

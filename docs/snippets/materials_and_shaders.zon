@@ -1,5 +1,8 @@
 .{
-    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+    .layers = .{
+        .{ .name = "world" },
+        .{ .name = "hud" },
+    },
     .targets = .{.{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }},
     .passes = .{
         .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },

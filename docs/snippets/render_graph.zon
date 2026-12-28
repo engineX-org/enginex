@@ -1,6 +1,10 @@
 // ANCHOR: graph
 .{
-    .layers = .{ .{ .name = "bg" }, .{ .name = "world" }, .{ .name = "hud" } },
+    .layers = .{
+        .{ .name = "bg" },
+        .{ .name = "world" },
+        .{ .name = "hud" },
+    },
     .targets = .{
         .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } },
         .{ .name = "look" },
@@ -14,13 +18,7 @@
         .{ .name = "glow_down", .kind = .{ .fullscreen = .{ .effect = "bloom_down", .inputs = .{.{ .slot = "src", .target = "look" }}, .target = "glow", .set = .{.{ .name = "bright_pass", .value = .{1} }} } } },
         .{ .name = "glow_h", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow" }}, .target = "glow_tmp" } } },
         .{ .name = "glow_v", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow_tmp" }}, .target = "glow", .set = .{.{ .name = "dir", .value = .{ 0, 1 } }} } } },
-        .{ .name = "final", .kind = .{ .present = .{ .effect = "bloom_final", .inputs = .{
-            .{ .slot = "base_tex", .target = "look" },
-            .{ .slot = "g1", .target = "glow" },
-            .{ .slot = "g2", .target = "glow" },
-            .{ .slot = "g3", .target = "glow" },
-            .{ .slot = "g4", .target = "glow" },
-        }, .layers = .{"hud"} } } },
+        .{ .name = "final", .kind = .{ .present = .{ .effect = "bloom_final", .inputs = .{ .{ .slot = "base_tex", .target = "look" }, .{ .slot = "g1", .target = "glow" }, .{ .slot = "g2", .target = "glow" }, .{ .slot = "g3", .target = "glow" }, .{ .slot = "g4", .target = "glow" } }, .layers = .{"hud"} } } },
     },
 }
 // ANCHOR_END: graph

@@ -5,40 +5,184 @@
 //! (`layers`, `targets`, `passes`, `params`) has one element per line. Everything deeper is on one
 //! line. A field equal to its default is left out; fields without a default are always written.
 //! A string with a newline in it becomes a multi-line string literal.
+//!
+//! The `//` comments of the file come back on lines of their own next to what they were written
+//! with (`Comments`): above the top field or the list element they are in or before, or above the
+//! closing brace they come before. A comment inside an element, or at the end of its line, goes
+//! above the element.
 const std = @import("std");
 
 pub const Error = std.Io.Writer.Error;
 
-pub fn write(w: *std.Io.Writer, value: anytype) Error!void {
+pub const Comments = struct {
+    lines: []const Line = &.{},
+
+    pub const Place = enum { head, field, item, list_end, top_end, tail };
+
+    pub const Line = struct {
+        place: Place,
+        /// The top field the comment is in or before. Empty for `head`, `top_end` and `tail`.
+        field: []const u8 = "",
+        /// For `item`: the `name` of the list element, or empty when it has none.
+        item: []const u8 = "",
+        /// For `item`: the position of the element in its list.
+        index: usize = 0,
+        /// The comment from `//` to the end of its line.
+        text: []const u8,
+
+        fn isAt(l: Line, name: []const u8, index: usize) bool {
+            if (l.item.len > 0) return std.mem.eql(u8, l.item, name);
+            return l.index == index;
+        }
+    };
+
+    /// Finds the comments of `source`. The lines point into `source`, the list is allocated with
+    /// `arena`. A source that is not valid ZON still gives every comment a place.
+    pub fn collect(arena: std.mem.Allocator, source: [:0]const u8) std.mem.Allocator.Error!Comments {
+        const Name = struct { field: []const u8, index: usize, name: []const u8 };
+        var lines: std.ArrayList(Line) = .empty;
+        var names: std.ArrayList(Name) = .empty;
+        var tok = std.zig.Tokenizer.init(source);
+        var prev: [3]std.zig.Token = @splat(.{ .tag = .eof, .loc = .{ .start = 0, .end = 0 } });
+        var seen_token = false;
+        var depth: usize = 0;
+        var closed = false;
+        var field: []const u8 = "";
+        var index: usize = 0;
+        var waiting: usize = 0;
+        while (true) {
+            const t = tok.next();
+            var gap = std.mem.splitScalar(u8, source[prev[0].loc.end..t.loc.start], '\n');
+            var first = true;
+            while (gap.next()) |raw| : (first = false) {
+                const text = std.mem.trim(u8, raw, " \t\r");
+                if (!std.mem.startsWith(u8, text, "//")) continue;
+                const trailing = first and seen_token;
+                const line: Line = switch (depth) {
+                    0 => .{ .place = if (closed) .tail else .head, .text = text },
+                    1 => if (trailing and field.len > 0)
+                        .{ .place = .field, .field = field, .text = text }
+                    else if (t.tag == .r_brace)
+                        .{ .place = .top_end, .text = text }
+                    else
+                        .{ .place = .field, .text = text },
+                    2 => if (trailing and index > 0)
+                        .{ .place = .item, .field = field, .index = index - 1, .text = text }
+                    else if (t.tag == .r_brace)
+                        .{ .place = .list_end, .field = field, .text = text }
+                    else
+                        .{ .place = .item, .field = field, .index = index, .text = text },
+                    else => .{ .place = .item, .field = field, .index = index -| 1, .text = text },
+                };
+                try lines.append(arena, line);
+            }
+            if (t.tag == .eof) break;
+            switch (t.tag) {
+                .l_brace => {
+                    depth += 1;
+                    if (depth == 3) index += 1;
+                },
+                .r_brace => {
+                    depth -|= 1;
+                    if (depth == 0) closed = true;
+                },
+                .identifier => if (depth == 1 and prev[0].tag == .period) {
+                    field = source[t.loc.start..t.loc.end];
+                    index = 0;
+                    for (lines.items[waiting..]) |*l| {
+                        if (l.place == .field and l.field.len == 0) l.field = field;
+                    }
+                    waiting = lines.items.len;
+                },
+                .string_literal => if (depth == 3 and prev[0].tag == .equal and prev[1].tag == .identifier and prev[2].tag == .period and
+                    std.mem.eql(u8, source[prev[1].loc.start..prev[1].loc.end], "name"))
+                {
+                    const name = std.zig.string_literal.parseAlloc(arena, source[t.loc.start..t.loc.end]) catch |err| switch (err) {
+                        error.OutOfMemory => return error.OutOfMemory,
+                        error.InvalidLiteral => "",
+                    };
+                    try names.append(arena, .{ .field = field, .index = index - 1, .name = name });
+                },
+                else => {},
+            }
+            prev = .{ t, prev[0], prev[1] };
+            seen_token = true;
+        }
+        for (lines.items) |*l| {
+            if (l.place != .item) continue;
+            for (names.items) |n| {
+                if (n.index == l.index and std.mem.eql(u8, n.field, l.field)) l.item = n.name;
+            }
+        }
+        return .{ .lines = lines.items };
+    }
+
+    fn print(c: Comments, o: struct { w: *std.Io.Writer, place: Place, field: []const u8 = "", indent: usize }) Error!void {
+        for (c.lines) |l| {
+            if (l.place != o.place or !std.mem.eql(u8, l.field, o.field)) continue;
+            try o.w.writeAll(spaces[0..o.indent]);
+            try o.w.writeAll(l.text);
+            try o.w.writeAll("\n");
+        }
+    }
+
+    fn inList(c: Comments, field: []const u8) bool {
+        for (c.lines) |l| {
+            if ((l.place == .item or l.place == .list_end) and std.mem.eql(u8, l.field, field)) return true;
+        }
+        return false;
+    }
+};
+
+pub fn write(w: *std.Io.Writer, value: anytype, comments: Comments) Error!void {
+    try comments.print(.{ .w = w, .place = .head, .indent = 0 });
     try w.writeAll(".{\n");
     const T = @TypeOf(value);
     const info = @typeInfo(T).@"struct";
     inline for (info.field_names, info.field_types, info.field_attrs) |name, ft, attrs| {
         const v = @field(value, name);
-        if (!isDefault(ft, attrs, v)) {
+        const written = !isDefault(ft, attrs, v);
+        try comments.print(.{ .w = w, .place = .field, .field = name, .indent = 4 });
+        if (!written or !comptime listOfStructs(ft)) {
+            try comments.print(.{ .w = w, .place = .item, .field = name, .indent = 4 });
+            try comments.print(.{ .w = w, .place = .list_end, .field = name, .indent = 4 });
+        }
+        if (written) {
             try w.writeAll("    ." ++ name ++ " =");
-            try topValue(w, v);
+            try topValue(w, v, comments, name);
             try w.writeAll(",\n");
         }
     }
+    for (comments.lines) |l| {
+        if (l.place == .head or l.place == .top_end or l.place == .tail) continue;
+        const known = inline for (info.field_names) |name| {
+            if (std.mem.eql(u8, l.field, name)) break true;
+        } else false;
+        if (known) continue;
+        try w.writeAll(spaces[0..4]);
+        try w.writeAll(l.text);
+        try w.writeAll("\n");
+    }
+    try comments.print(.{ .w = w, .place = .top_end, .indent = 4 });
     try w.writeAll("}\n");
+    try comments.print(.{ .w = w, .place = .tail, .indent = 0 });
 }
 
-fn topValue(w: *std.Io.Writer, v: anytype) Error!void {
+fn topValue(w: *std.Io.Writer, v: anytype, comments: Comments, field: []const u8) Error!void {
     const T = @TypeOf(v);
     if (comptime T == []const u8) {
         if (std.mem.findScalar(u8, v, '\n') != null) return multiline(w, v);
     }
     try w.writeAll(" ");
-    if (comptime listOfStructs(T)) return listLines(w, v);
+    if (comptime listOfStructs(T)) return listLines(w, v, comments, field);
     return inlineValue(w, v);
 }
 
 /// The text of `value` in a fresh buffer owned by the caller.
-pub fn toOwned(gpa: std.mem.Allocator, value: anytype) std.mem.Allocator.Error![]u8 {
+pub fn toOwned(gpa: std.mem.Allocator, value: anytype, comments: Comments) std.mem.Allocator.Error![]u8 {
     var aw = std.Io.Writer.Allocating.init(gpa);
     errdefer aw.deinit();
-    write(&aw.writer, value) catch return error.OutOfMemory;
+    write(&aw.writer, value, comments) catch return error.OutOfMemory;
     return aw.toOwnedSlice();
 }
 
@@ -80,23 +224,44 @@ fn eqlValue(T: type, a: T, b: T) bool {
 
 const spaces: [64]u8 = @splat(' ');
 
-fn listLines(w: *std.Io.Writer, items: anytype) Error!void {
-    if (items.len == 0) {
+fn listLines(w: *std.Io.Writer, items: anytype, comments: Comments, field: []const u8) Error!void {
+    const commented = comments.inList(field);
+    if (items.len == 0 and !commented) {
         try w.writeAll(".{}");
         return;
     }
-    if (items.len == 1) {
+    if (items.len == 1 and !commented) {
         try w.writeAll(".{");
         try inlineValue(w, items[0]);
         try w.writeAll("}");
         return;
     }
+    const Item = @typeInfo(@TypeOf(items)).pointer.child;
     try w.writeAll(".{\n");
-    for (items) |it| {
+    for (items, 0..) |it, i| {
+        const name: []const u8 = if (@hasField(Item, "name")) it.name else "";
+        for (comments.lines) |l| {
+            if (l.place != .item or !std.mem.eql(u8, l.field, field) or !l.isAt(name, i)) continue;
+            try w.writeAll(spaces[0..8]);
+            try w.writeAll(l.text);
+            try w.writeAll("\n");
+        }
         try w.writeAll(spaces[0..8]);
         try inlineValue(w, it);
         try w.writeAll(",\n");
     }
+    for (comments.lines) |l| {
+        if (l.place != .item or !std.mem.eql(u8, l.field, field)) continue;
+        const placed = for (items, 0..) |it, i| {
+            const name: []const u8 = if (@hasField(Item, "name")) it.name else "";
+            if (l.isAt(name, i)) break true;
+        } else false;
+        if (placed) continue;
+        try w.writeAll(spaces[0..8]);
+        try w.writeAll(l.text);
+        try w.writeAll("\n");
+    }
+    try comments.print(.{ .w = w, .place = .list_end, .field = field, .indent = 8 });
     try w.writeAll(spaces[0..4] ++ "}");
 }
 
@@ -217,7 +382,7 @@ test "writer: layout, defaults, round trip of the schema" {
     var d = schema.Diag{};
     var parsed = try schema.parse(std.testing.allocator, "t.zon", src, &d);
     defer parsed.deinit();
-    const out = try toOwned(std.testing.allocator, parsed.graph);
+    const out = try toOwned(std.testing.allocator, parsed.graph, .{});
     defer std.testing.allocator.free(out);
     try std.testing.expectEqualStrings(src, out);
 }

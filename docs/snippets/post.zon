@@ -4,9 +4,9 @@
     .layers = .{.{ .name = "hud" }},
     // ANCHOR: targets
     .targets = .{
-        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .samples = 4 },
         .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
-        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+        .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0.05, 0.07, 0.11, 1 }, .samples = 4 },
         .{ .name = "hdr_dof", .format = .rgba16f },
         .{ .name = "hdr_exposed", .format = .rgba16f },
         .{ .name = "hdr_glow", .format = .rgba16f },
