@@ -95,6 +95,56 @@ game that writes no file there creates no folder.
 | --- | --- | --- | --- |
 | macOS | the host, `aarch64-macos` on Apple silicon | Metal | The linker signs the executable ad hoc. |
 | Windows | `x86_64-windows-gnu` | Direct3D 11 | Cross-compiles from any host. The executable uses the console subsystem. |
+| Linux | `x86_64-linux-gnu` or `aarch64-linux-gnu` | Vulkan, or OpenGL with `-Dbackend=gl` | Links the libraries of a Linux sysroot, from any host with Nix. See [Linux](#linux). |
+
+### Linux
+
+A Linux shipping build links the X11, PulseAudio and Vulkan or GL libraries of
+a Linux sysroot. The executable then names the standard dynamic linker, such as
+`/lib64/ld-linux-x86-64.so.2`, and no library folder of the build machine. The
+flake of engineX builds the sysroot from the packages on cache.nixos.org, on
+macOS or Linux. Without `-Dlinux-sysroot`, a build on Linux links the libraries
+of the build machine, and one made in a Nix shell starts only where that Nix
+store is.
+
+```sh
+nix build github:engineX-org/enginex#linux-sysroot-x86_64 -o linux-sysroot-x86_64
+ROOT=$PWD/linux-sysroot-x86_64
+PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$ROOT/lib/pkgconfig:$ROOT/share/pkgconfig" \
+  zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu -Dlinux-sysroot="$ROOT" \
+  --prefix zig-out/linux-x86_64
+```
+
+`linux-sysroot-aarch64` with `-Dtarget=aarch64-linux-gnu` builds for 64-bit
+ARM, and `-Dbackend=gl` builds the OpenGL variant. A game that depends on a
+clone of engineX can name the clone in place of
+`github:engineX-org/enginex`. Set `PKG_CONFIG_LIBDIR` as shown: Zig runs the
+host's pkg-config, and without the restriction it finds the host's libraries.
+
+The build targets the newest glibc that a library of the sysroot needs, so the
+player's machine needs:
+
+| What | Debian and Ubuntu package |
+| --- | --- |
+| glibc 2.38 or newer | `libc6` |
+| The X11 client libraries | `libx11-6`, `libxi6`, `libxcursor1` |
+| The PulseAudio client library, which PipeWire desktops also have | `libpulse0` |
+| Vulkan build: the Vulkan loader and a driver for Vulkan 1.3 | `libvulkan1` and the Mesa or GPU vendor driver |
+| OpenGL build: libGL and a driver for OpenGL 4.3 | `libgl1` and the Mesa or GPU vendor driver |
+
+Debian 13, Ubuntu 24.04, Fedora 39 and RHEL 10 or newer have glibc 2.38, as do
+rolling distributions such as Arch Linux. Debian 12 (2.36), Ubuntu 22.04
+(2.35) and RHEL 9 (2.34) have an older one, and the game does not start there.
+Desktop distributions install the other libraries. Every distribution with glibc
+2.38 also ships a Vulkan 1.3 loader, which the Vulkan build needs because it
+calls Vulkan 1.3 functions.
+
+The floor follows the nixpkgs that the flake of engineX pins, so a newer
+engineX can raise it, as
+[Cross-compiling](../platforms/cross-compiling.md#the-glibc-floor) explains.
+
+The folder is the same as on other platforms: the executable and `assets`.
+Pack it with `tar`, which keeps the executable bit.
 
 [Cross-compiling](../platforms/cross-compiling.md) covers the compile checks
 of the engine repository, and the [platform matrix](../platforms/index.md)

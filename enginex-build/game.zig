@@ -9,6 +9,7 @@ const game_files = @import("files.zig");
 const smaa_scan = @import("smaa_scan.zig");
 const sokol = @import("sokol");
 const std = @import("std");
+const sysroot_glibc_scan = @import("sysroot_glibc.zig");
 
 const Build = std.Build;
 
@@ -352,7 +353,7 @@ pub const Enginex = struct {
         const editor = o.editor orelse eng.editor orelse (o.optimize == .debug);
         return b.createModule(.{
             .root_source_file = o.root_source_file,
-            .target = shippingTarget(eng, o.target, o.optimize, editor, o.shipping),
+            .target = sysrootTarget(eng, o.target, o.optimize, editor, o.shipping),
             .optimize = o.optimize,
             .link_libc = true,
             .strip = if (isShipping(o.optimize, editor, o.shipping)) true else null,
@@ -389,6 +390,11 @@ pub const Enginex = struct {
         if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL, Vulkan and PulseAudio libraries, for cross-linking. Default: the host's libraries")) |root| {
             b.addSearchPrefix(root);
             s.sysroot = true;
+            if (sysroot_glibc_scan.newestNeed(b, root)) |need| {
+                if (need.version.order(sysroot_glibc) == .gt) {
+                    std.process.fatal("-Dlinux-sysroot: {s} needs glibc {d}.{d}, newer than sysroot_glibc ({d}.{d}) in enginex-build/game.zig. Raise sysroot_glibc to the newest glibc the sysroot needs, as docs/src/platforms/cross-compiling.md says", .{ need.library, need.version.major, need.version.minor, sysroot_glibc.major, sysroot_glibc.minor });
+                }
+            }
         }
         return s;
     }
@@ -419,24 +425,25 @@ fn isShipping(optimize: std.lang.Optimize, editor: bool, over: ?bool) bool {
     return over orelse (optimize != .debug and !editor);
 }
 
-/// The oldest glibc a shipping Linux build runs on: 2.31 is Debian 11 and Ubuntu 20.04.
-const shipping_glibc: std.SemanticVersion = .{ .major = 2, .minor = 31, .patch = 0 };
+const sysroot_glibc: std.SemanticVersion = .{ .major = 2, .minor = 38, .patch = 0 };
 
-/// The target of a shipping build. A native Linux target takes its dynamic linker from the host and
-/// the library folders of a Nix shell (`NIX_LDFLAGS`) as RUNPATH, and a binary with those does not
-/// start on another machine. With a `-Dlinux-sysroot` the target is the same CPU architecture written
-/// out with a pinned glibc, which gets the standard dynamic linker (`/lib64/ld-linux-x86-64.so.2`) and
-/// no RUNPATH; the X11, GL, Vulkan and PulseAudio libraries come from the sysroot, with a pkg-config limited
-/// to it (`nix run .#check-linux` does both). Without a sysroot the build stays native, so that a
-/// plain release build in a Nix shell links as before.
-fn shippingTarget(eng: *Enginex, t: Build.ResolvedTarget, optimize: std.lang.Optimize, editor: bool, over: ?bool) Build.ResolvedTarget {
-    if (!eng.sysroot or !isShipping(optimize, editor, over) or !t.query.isNative() or t.result.os.tag != .linux or !t.result.abi.isGnu()) return t;
-    return eng.b.resolveTargetQuery(.{
-        .cpu_arch = t.result.cpu.arch,
-        .os_tag = .linux,
-        .abi = .gnu,
-        .glibc_version = shipping_glibc,
-    });
+fn sysrootTarget(eng: *Enginex, t: Build.ResolvedTarget, optimize: std.lang.Optimize, editor: bool, over: ?bool) Build.ResolvedTarget {
+    if (!eng.sysroot or t.result.os.tag != .linux or !t.result.abi.isGnu()) return t;
+    if (t.query.isNative()) {
+        if (!isShipping(optimize, editor, over)) return t;
+        // For a native query Zig takes the dynamic linker from the host, and NativePaths adds
+        // NIX_LDFLAGS as RUNPATH, so such a binary does not start on another machine.
+        return eng.b.resolveTargetQuery(.{
+            .cpu_arch = t.result.cpu.arch,
+            .os_tag = .linux,
+            .abi = .gnu,
+            .glibc_version = sysroot_glibc,
+        });
+    }
+    if (t.query.glibc_version != null) return t;
+    var q = t.query;
+    q.glibc_version = sysroot_glibc;
+    return eng.b.resolveTargetQuery(q);
 }
 
 fn configure(b: *Build, sh: *Enginex, o: EngineOptions) Config {
@@ -447,7 +454,7 @@ fn configure(b: *Build, sh: *Enginex, o: EngineOptions) Config {
     }
     const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
     return .{
-        .target = shippingTarget(sh, o.target, o.optimize, editor, o.shipping),
+        .target = sysrootTarget(sh, o.target, o.optimize, editor, o.shipping),
         .optimize = o.optimize,
         .profile = o.profile,
         .backend = backend,
