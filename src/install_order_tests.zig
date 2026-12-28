@@ -108,7 +108,7 @@ fn runInstalled(order: [4]Module, game_first: bool, times: usize) !u64 {
     const marker = w.spawn(.{ Transform2D{ .pos = .{ .x = 60, .y = 200 } }, Marker{} });
     _ = w.spawn(.{ Transform2D{}, camera2d.Camera2D{}, camera2d.CameraFollow2D{ .target = marker } });
     var na: nav2d.NavAgent2D = .{ .speed = 100, .stopping_distance = 20 };
-    na.setTarget(.{ .x = 350, .y = 150 });
+    na.setGoal(.{ .point = .{ .x = 350, .y = 150 } });
     const agent = w.spawn(.{ Transform2D{ .pos = .{ .x = 40, .y = 150 } }, na, steering.SteerAgent{ .radius = 9, .max_speed = 100, .max_acceleration = 600 } });
 
     var h: det.StateHash = .{};

@@ -6,7 +6,7 @@ on Recast and Detour, which only 3D projects fetch and build. In a 2D project
 the module to use.
 
 A game does four things: it names the mesh in the scene, bakes the level once,
-installs the module and gives its agents targets.
+installs the module and gives its agents goals.
 
 ## The mesh component
 
@@ -52,9 +52,15 @@ bake from the editor.
 `.nav`, before `.steering` and `.game`. The first agent update loads the file
 the `NavMesh3D` names. `nav3d.load` and `nav3d.setBlob` load one by hand.
 
-Give an entity a `NavAgent3D` and call `setTarget(point)` or
-`setTargetEntity(entity)`. The system writes `desired_velocity`, horizontal and
-`speed` long, and `next_corner`. The game turns the velocity into
+Give an entity a `NavAgent3D` with a `goal`: `.{ .point = p }` to walk to a
+point, `.{ .entity = e }` to follow the world position of an entity's
+`Transform3D`, or `.none` to stand still. When the goal entity is destroyed or
+loses its `Transform3D`, the agent stops where it is and its goal becomes
+`.none`. A goal set in the scene file or in the Inspector starts the
+agent on its first tick, with no game call. At run time `setGoal` changes the
+goal and `stop()` sets it to `.none`. Each tick the system copies where the
+goal is into `target` and writes `desired_velocity`, horizontal and `speed`
+long, and `next_corner`. The game turns the velocity into
 `Body3D.velocity` in its own system, or hands it to
 [steering](steering.md):
 
@@ -68,7 +74,7 @@ An agent finds a new path when it has none, when its target moved more than
 
 | State     | Meaning                                                                                                    |
 | --------- | ---------------------------------------------------------------------------------------------------------- |
-| `idle`    | No target. `agent.stop()` clears the target and returns here.                                              |
+| `idle`    | The goal is `.none`. `agent.stop()` and a goal entity that is gone set it.                                 |
 | `moving`  | Walking the path.                                                                                          |
 | `arrived` | Within `stopping_distance` of the target. `desired_velocity` is zero.                                      |
 | `blocked` | No mesh, a point off the mesh, or the agent stands at the nearest point it can reach to an unreachable target. |
@@ -110,8 +116,8 @@ The editor needs one call from the game: `nav3d.bakeFrom(&world, Layer)` after
 - The Nav mesh checkbox of the toolbar, also in the View menu, draws the
   outline of every polygon in the Scene view. Selecting an entity with a
   `NavAgent3D` draws its path with the next corner marked. In edit mode that is
-  the path to `target_entity`, or to `target` when the scene sets one. While
-  the game runs it is the path the agent follows. The Game view never shows
+  the path to its `goal`. While the game runs it is the path the agent
+  follows. The Game view never shows
   these shapes.
 
 The stale check compares `nav3d.sourceHash(&world)` with a stamp. The hash

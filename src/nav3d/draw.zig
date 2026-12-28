@@ -28,26 +28,18 @@ pub fn drawMesh(w: *ecs.World, d: debug.Draw, style: debug.Style) u32 {
     return count;
 }
 
-/// The agent's fields name where it goes before the game ran: a `target_entity` that is alive, or a
-/// `target` other than the default. An agent the game aims at run time has neither.
-pub fn hasAuthoredTarget(w: *ecs.World, a: *const NavAgent3D) bool {
-    if (!a.target_entity.isNull() and w.isAlive(a.target_entity)) return true;
-    const none = (NavAgent3D{}).target;
-    return a.target.x != none.x or a.target.y != none.y or a.target.z != none.z;
-}
-
-/// The path a `NavAgent3D` on `e` would take now from where it stands to its target (the position of
-/// `target_entity` when that is alive, else `target`), without changing the agent. False when the
-/// entity has no agent or no `Transform3D`, the agent has no authored target (`hasAuthoredTarget`),
-/// or the world has no mesh.
+/// The path a `NavAgent3D` on `e` would take now from where it stands to its `goal` (the point, or
+/// the position of the entity), without changing the agent. False when the entity has no agent or no
+/// `Transform3D`, the goal is `.none` or names an entity without a `Transform3D`, or the world has no
+/// mesh.
 pub fn previewPath(w: *ecs.World, e: ecs.Entity, out: *mesh.Path) bool {
     const a = w.get(NavAgent3D, e) orelse return false;
-    if (!hasAuthoredTarget(w, a)) return false;
+    const to = switch (a.goal) {
+        .none => return false,
+        .point => |p| p,
+        .entity => |t| (tr.computeWorld3D(w, t) orelse return false).pos,
+    };
     const from = (tr.computeWorld3D(w, e) orelse return false).pos;
-    var to = a.target;
-    if (!a.target_entity.isNull() and w.isAlive(a.target_entity)) {
-        if (tr.computeWorld3D(w, a.target_entity)) |g| to = g.pos;
-    }
     return world.findPath(w, from, to, out);
 }
 

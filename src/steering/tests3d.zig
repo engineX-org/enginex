@@ -62,13 +62,13 @@ fn runDoorInstalled(workers: u32, door: f32, ticks: u32, order: InstallOrder) !R
     for (0..6) |i| {
         const f: f32 = @floatFromInt(i);
         var n: nav3d.NavAgent3D = .{ .speed = 3, .stopping_distance = 0.4 };
-        n.setTarget(Vec3.v((f - 2.5) * 1.6, 0, 7.5));
+        n.setGoal(.{ .point = Vec3.v((f - 2.5) * 1.6, 0, 7.5) });
         ents[i] = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v((f - 2.5) * 1.3, 0, -8 - (f * 0.3)) }, n, steering.SteerAgent{ .radius = agent_radius, .max_speed = 3.2 } });
     }
     for (0..3) |i| {
         const f: f32 = @floatFromInt(i);
         var n: nav3d.NavAgent3D = .{ .speed = 3, .stopping_distance = 0.4 };
-        n.setTarget(Vec3.v((f - 1) * 1.8, 0, -7.5));
+        n.setGoal(.{ .point = Vec3.v((f - 1) * 1.8, 0, -7.5) });
         ents[6 + i] = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v((f - 1) * 1.8, 0, 8) }, n, steering.SteerAgent{ .radius = agent_radius, .max_speed = 3.2 } });
     }
 

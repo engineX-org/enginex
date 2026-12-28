@@ -42,8 +42,7 @@ fn installNav(world: *e.ecs.World) void {
 }
 
 fn spawnWalker(world: *e.ecs.World, start: Vec2, target: Vec2) e.ecs.Entity {
-    var agent: nav2d.NavAgent2D = .{ .speed = 110, .stopping_distance = 12 };
-    agent.setTarget(target);
+    const agent: nav2d.NavAgent2D = .{ .speed = 110, .stopping_distance = 12, .goal = .{ .point = target } };
     return world.spawn(.{ Transform2D{ .pos = start }, agent, steering.SteerAgent{ .radius = 9, .max_speed = 110, .max_acceleration = 600 } });
 }
 // ANCHOR_END: setup

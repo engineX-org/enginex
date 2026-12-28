@@ -6,6 +6,7 @@ const ig = @import("ig.zig");
 const lights2d = @import("../lights2d.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
+const nav2d = @import("../nav2d/nav2d.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
@@ -42,7 +43,7 @@ const Lamp = struct {
 };
 
 fn registry() scene.Registry {
-    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D } ++ sprite2d.components ++ lights2d.components ++ anim.components);
+    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D } ++ sprite2d.components ++ lights2d.components ++ anim.components);
 }
 
 const hero_sheet: [:0]const u8 =
@@ -71,6 +72,7 @@ const scene_text =
     \\        } },
     \\        .{ .id = 6, .name = "cam", .components = .{ .Camera2D = .{}, .CameraFollow2D = .{ .target = 1 } } },
     \\        .{ .id = 7, .name = "dusk", .components = .{ .CanvasModulate = .{} } },
+    \\        .{ .id = 8, .name = "walker", .components = .{ .Transform2D = .{ .pos = .{ 40, 40 } }, .NavAgent2D = .{} } },
     \\    },
     \\}
     \\
@@ -687,6 +689,31 @@ test "editor: a camera's output is one of the brain's, and its CameraFollow2D ta
     {
         const n = r.notes(6, "CameraFollow2D");
         try expect(problem(&n, "target: dusk has no Transform2D"));
+    }
+}
+
+test "editor: a NavAgent2D's goal is picked in the Inspector: a variant, then an entity with a Transform2D, and an entity without one is noted" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    r.select(8);
+    try r.click("variant:NavAgent2D.goal");
+    try expect(r.has("opt:none") and r.has("opt:point") and r.has("opt:entity"));
+    try r.click("opt:entity");
+    try expectEqual(nav2d.NavAgent2D.Goal{ .entity = Entity.null_entity }, r.world().get(nav2d.NavAgent2D, r.entity(8)).?.goal);
+    try r.click("entity:NavAgent2D.goal");
+    try expect(r.has("opt:hub  #1") and r.has("opt:lamp  #2") and r.has("opt:hero  #5"));
+    try expect(!r.has("opt:bare  #4") and !r.has("opt:cam  #6") and !r.has("opt:dusk  #7"));
+    try r.click("opt:lamp  #2");
+    try expectEqual(nav2d.NavAgent2D.Goal{ .entity = r.entity(2) }, r.world().get(nav2d.NavAgent2D, r.entity(8)).?.goal);
+    {
+        const n = r.notes(8, "NavAgent2D");
+        try expectEqual(@as(usize, 0), problems(&n));
+    }
+    try doc.setField(8, "NavAgent2D", "goal", nav2d.NavAgent2D.Goal{ .entity = r.entity(7) });
+    {
+        const n = r.notes(8, "NavAgent2D");
+        try expect(problem(&n, "goal: dusk has no Transform2D"));
     }
 }
 

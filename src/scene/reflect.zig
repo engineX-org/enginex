@@ -29,6 +29,8 @@
 //!         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
 //!         .light_mask = .{ .bits = "light2d" },            // a checkbox per named bit (`pick.Table.nameBits`)
 //!     };
+//!
+//! A tagged union declares `scene_hints` the same way, by variant, for the values its variants carry.
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
@@ -1192,6 +1194,7 @@ fn nameOfType(C: type) []const u8 {
 
 /// A value of `T` with every field at its declared default, and zero for the rest.
 fn defaultValue(T: type) T {
+    if (T == Entity) return Entity.null_entity;
     var v = zeroed(T);
     if (@typeInfo(T) == .@"struct") applyDefaults(T, &v);
     return v;
@@ -1312,7 +1315,7 @@ pub fn describe(T: type, comptime name: []const u8, comptime hint: Hint) Field {
                 var fs: [info.field_names.len]Field = undefined;
                 for (info.field_names, info.field_types, 0..) |n, ft, i| {
                     ns[i] = n;
-                    fs[i] = describe(ft, n, .{});
+                    fs[i] = describe(ft, n, hintOf(T, n));
                 }
                 const fin_n = ns;
                 const fin_f = fs;

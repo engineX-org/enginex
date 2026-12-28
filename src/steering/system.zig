@@ -24,7 +24,7 @@ const Body3D = if (profile.has3d) @import("../physics3d/physics3d.zig").Body3D e
     velocity: Vec3 = .{},
 };
 const NavAgent3D = if (profile.has3d) @import("../nav3d/nav3d.zig").NavAgent3D else struct {
-    active: bool = false,
+    goal: union(enum) { none } = .none,
     desired_velocity: Vec3 = .{},
     state: enum { arrived } = .arrived,
 };
@@ -156,14 +156,14 @@ fn prepareOne(c: *const Prepare, e: ecs.Entity, a: *SteerAgent, goal: ?*SteerGoa
     var navigated = false;
     r.arriving = true;
     if (nav) |n| {
-        if (n.active) {
+        if (n.goal != .none) {
             pref = .{ .x = n.desired_velocity.x, .y = n.desired_velocity.z };
             navigated = true;
             if (r.queued) n.state = .arrived;
         }
     }
     if (nav2) |n| {
-        if (n.active) {
+        if (n.goal != .none) {
             pref = n.desired_velocity;
             navigated = true;
             if (r.queued) n.state = .arrived;

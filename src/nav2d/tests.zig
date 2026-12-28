@@ -3,6 +3,7 @@ const log = @import("../log.zig");
 const m = @import("../math.zig");
 const nav2d = @import("nav2d.zig");
 const phys = @import("../physics2d/components.zig");
+const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const steering = @import("../steering/steering.zig");
 
@@ -64,7 +65,7 @@ test "nav2d: an agent walks through the door around a pillar and keeps its radiu
     buildRoom(&w, 40);
     setup(&w);
     var na: nav2d.NavAgent2D = .{ .speed = 120, .stopping_distance = 6, .corner_reach = 1 };
-    na.setTarget(.{ .x = 350, .y = 150 });
+    na.setGoal(.{ .point = .{ .x = 350, .y = 150 } });
     const agent = w.spawn(.{ Transform2D{ .pos = .{ .x = 40, .y = 150 } }, na });
 
     var obstacles: std.ArrayList(nav2d.Obstacle) = .empty;
@@ -93,11 +94,81 @@ test "nav2d: a gap narrower than the agent blocks it and a gap just wide enough 
         buildRoom(&w, c.gap);
         setup(&w);
         var na: nav2d.NavAgent2D = .{ .speed = 120, .stopping_distance = 6 };
-        na.setTarget(.{ .x = 350, .y = 60 });
+        na.setGoal(.{ .point = .{ .x = 350, .y = 60 } });
         const agent = w.spawn(.{ Transform2D{ .pos = .{ .x = 40, .y = 60 } }, na });
         walkTo(&w, agent, 1200);
         const state = w.get(nav2d.NavAgent2D, agent).?.state;
         try std.testing.expectEqual(if (c.passes) nav2d.AgentState.arrived else nav2d.AgentState.blocked, state);
+    }
+}
+
+fn agentRegistry() scene.Registry {
+    return scene.Registry.init(.{ Transform2D, nav2d.NavMesh2D, nav2d.NavAgent2D });
+}
+
+fn sceneWithAgent(comptime agent: []const u8) [:0]const u8 {
+    return
+    \\.{ .version = 1, .entities = .{
+    \\  .{ .id = 1, .components = .{ .NavMesh2D = .{ .agent_radius = 9 } } },
+    \\  .{ .id = 2, .components = .{ .Transform2D = .{ .pos = .{ .x = 350, .y = 150 } } } },
+    \\  .{ .id = 3, .components = .{
+    \\    .Transform2D = .{ .pos = .{ .x = 40, .y = 150 } },
+    \\    .NavAgent2D = .{ .speed = 120, .stopping_distance = 6, .corner_reach = 1
+    ++ agent ++
+        \\ },
+        \\  } },
+        \\} }
+    ;
+}
+
+const Walked = struct { agent: nav2d.NavAgent2D, pos: Vec2 };
+
+fn walkFromScene(comptime agent: []const u8) !Walked {
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w.deinit();
+    buildRoom(&w, 40);
+    nav2d.install(&w, .{});
+    nav2d.bakeFrom(&w, Layer);
+    const reg = agentRegistry();
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    var loaded = try scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(agent), .{});
+    defer loaded.deinit();
+    const e = loaded.find(3).?;
+    walkTo(&w, e, 900);
+    return .{ .agent = w.get(nav2d.NavAgent2D, e).?.*, .pos = w.get(Transform2D, e).?.pos };
+}
+
+test "nav2d: an agent loaded from a scene walks to the entity its goal names, with no game call" {
+    const end = try walkFromScene(", .goal = .{ .entity = 2 }");
+    try std.testing.expectEqual(nav2d.AgentState.arrived, end.agent.state);
+    try std.testing.expect(end.pos.dist(.{ .x = 350, .y = 150 }) < 10);
+}
+
+test "nav2d: an agent loaded from a scene walks to the point its goal names, with no game call" {
+    const end = try walkFromScene(", .goal = .{ .point = .{ .x = 350, .y = 60 } }");
+    try std.testing.expectEqual(nav2d.AgentState.arrived, end.agent.state);
+    try std.testing.expect(end.pos.dist(.{ .x = 350, .y = 60 }) < 10);
+}
+
+test "nav2d: an agent loaded from a scene without a goal stays idle where it stands" {
+    const end = try walkFromScene("");
+    try std.testing.expectEqual(nav2d.NavAgent2D.Goal.none, end.agent.goal);
+    try std.testing.expectEqual(nav2d.AgentState.idle, end.agent.state);
+    try std.testing.expectEqual(Vec2{ .x = 40, .y = 150 }, end.pos);
+}
+
+test "nav2d: a scene file with the old target or target_entity fields is refused and names goal" {
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w.deinit();
+    const reg = agentRegistry();
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    inline for (.{ ", .target_entity = 2", ", .target = .{ .x = 350, .y = 60 }" }) |old| {
+        var diag: scene.Diag = .{};
+        try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(old), .{ .diag = &diag }));
+        try std.testing.expect(std.mem.find(u8, diag.message(), "unknown field .target") != null);
+        try std.testing.expect(std.mem.find(u8, diag.message(), ".goal") != null);
     }
 }
 
@@ -107,7 +178,7 @@ test "nav2d: a door that closes and opens again bakes the mesh again and changes
     buildRoom(&w, 40);
     setup(&w);
     var na: nav2d.NavAgent2D = .{ .speed = 120, .stopping_distance = 6 };
-    na.setTarget(.{ .x = 350, .y = 150 });
+    na.setGoal(.{ .point = .{ .x = 350, .y = 150 } });
     const agent = w.spawn(.{ Transform2D{ .pos = .{ .x = 40, .y = 60 } }, na });
     w.update(dt);
     const baked = nav2d.rebakeCount(&w);
@@ -138,7 +209,7 @@ fn walkHash(workers: u32) !u64 {
     var list: [8]ecs.Entity = undefined;
     for (&list, 0..) |*e, i| {
         var na: nav2d.NavAgent2D = .{ .speed = 90 + @as(f32, @floatFromInt(i)) * 7, .stopping_distance = 6 };
-        na.setTarget(.{ .x = 350, .y = 40 + @as(f32, @floatFromInt(i)) * 30 });
+        na.setGoal(.{ .point = .{ .x = 350, .y = 40 + @as(f32, @floatFromInt(i)) * 30 } });
         e.* = w.spawn(.{ Transform2D{ .pos = .{ .x = 40, .y = 40 + @as(f32, @floatFromInt(i)) * 30 } }, na });
     }
     var h = std.hash.Wyhash.init(0);
@@ -206,6 +277,48 @@ test "nav2d: nearestPoint pulls a point out of a wall and a raycast stops at the
     try std.testing.expect(nav2d.raycast(&w, .{ .x = 40, .y = 250 }, .{ .x = 150, .y = 250 }) == null);
 }
 
+test "nav2d: an agent whose goal entity is destroyed mid-walk stops where it is and its goal becomes none" {
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w.deinit();
+    buildRoom(&w, 40);
+    setup(&w);
+    const target = w.spawn(.{Transform2D{ .pos = .{ .x = 350, .y = 150 } }});
+    var na: nav2d.NavAgent2D = .{ .speed = 120, .stopping_distance = 6, .corner_reach = 1 };
+    na.setGoal(.{ .entity = target });
+    const agent = w.spawn(.{ Transform2D{ .pos = .{ .x = 40, .y = 150 } }, na });
+    walkTo(&w, agent, 60);
+    try std.testing.expectEqual(nav2d.AgentState.moving, w.get(nav2d.NavAgent2D, agent).?.state);
+    const here = w.get(Transform2D, agent).?.pos;
+    try std.testing.expect(here.x > 60);
+
+    w.destroy(target);
+    walkTo(&w, agent, 60);
+    const a = w.get(nav2d.NavAgent2D, agent).?;
+    try std.testing.expectEqual(nav2d.NavAgent2D.Goal.none, a.goal);
+    try std.testing.expectEqual(nav2d.AgentState.idle, a.state);
+    try std.testing.expectEqual(Vec2{}, a.desired_velocity);
+    try std.testing.expectEqual(here, w.get(Transform2D, agent).?.pos);
+}
+
+test "nav2d: an agent walks to the world position of a goal entity that is the child of a moved entity" {
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w.deinit();
+    buildRoom(&w, 40);
+    setup(&w);
+    const parent = w.spawn(.{Transform2D{ .pos = .{ .x = 300, .y = 100 } }});
+    const target = w.spawn(.{ Transform2D{ .pos = .{ .x = 50, .y = 50 } }, phys.ChildOf{ .parent = parent } });
+    var na: nav2d.NavAgent2D = .{ .speed = 120, .stopping_distance = 6, .corner_reach = 1 };
+    na.setGoal(.{ .entity = target });
+    const agent = w.spawn(.{ Transform2D{ .pos = .{ .x = 40, .y = 150 } }, na });
+    nav2d.resolve(&w);
+    var preview: nav2d.Path = .{};
+    try std.testing.expect(nav2d.previewPath(&w, agent, &preview));
+    try std.testing.expectEqual(Vec2{ .x = 350, .y = 150 }, preview.slice()[preview.len - 1]);
+    walkTo(&w, agent, 900);
+    try std.testing.expectEqual(nav2d.AgentState.arrived, w.get(nav2d.NavAgent2D, agent).?.state);
+    try std.testing.expect(w.get(Transform2D, agent).?.pos.dist(.{ .x = 350, .y = 150 }) < 10);
+}
+
 test "nav2d: steering takes the desired velocity of the agent and every agent reaches the target through the door" {
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
@@ -215,7 +328,7 @@ test "nav2d: steering takes the desired velocity of the agent and every agent re
     var list: [6]ecs.Entity = undefined;
     for (&list, 0..) |*e, i| {
         var na: nav2d.NavAgent2D = .{ .speed = 100, .stopping_distance = 30 };
-        na.setTarget(.{ .x = 350, .y = 150 });
+        na.setGoal(.{ .point = .{ .x = 350, .y = 150 } });
         e.* = w.spawn(.{
             Transform2D{ .pos = .{ .x = 40, .y = 50 + @as(f32, @floatFromInt(i)) * 40 } },
             steering.SteerAgent{ .radius = radius, .max_speed = 100, .max_acceleration = 600 },

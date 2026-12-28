@@ -2,7 +2,7 @@
 
 `enginex.nav2d` gives top down 2D games paths around the static colliders of a
 level. It has no C++ and no 3D import, so it works in every profile. It has
-the API of [3D navigation](navigation.md): a target goes in and a desired
+the API of [3D navigation](navigation.md): a goal goes in and a desired
 velocity comes out. Lengths are in pixels.
 
 ## Setup
@@ -61,7 +61,11 @@ colliders. A door that opens is a collider that goes away and a rebake:
 
 `NavAgent2D` has the fields and calls of `NavAgent3D`, in pixels: `speed`,
 `stopping_distance`, `corner_reach`, `repath_distance`, `repath_ticks`,
-`setTarget`, `setTargetEntity`, `stop` and `path`. The system runs in
+`goal`, `setGoal`, `stop` and `path`. A `goal` of `.{ .point = p }` or
+`.{ .entity = e }` set in the scene file or the Inspector starts the agent on
+its first tick, with no game call, and `.none` keeps it idle. An agent follows
+the world position of its goal entity. When that entity is destroyed, the
+agent stops and its goal becomes `.none`. The system runs in
 `.update`, in the set `.nav`, and finds paths in parallel with one query object
 per worker thread. It writes `desired_velocity`, `next_corner` and `state`,
 which is `idle`, `moving`, `arrived` or `blocked`.
@@ -108,9 +112,8 @@ game: `nav2d.bakeFrom(&world, Layer)` after `nav2d.install`.
   the colliders at run time, in the editor too, and the Inspector says so.
 - The Nav mesh checkbox of the toolbar, also in the View menu, draws the
   triangles in the Scene view. Selecting an entity with a `NavAgent2D` draws
-  its path with the next corner marked: in edit mode the path to
-  `target_entity` or `target` (`nav2d.previewPath`), and while the game runs
-  the path the agent follows. The Game view never shows these shapes.
+  its path with the next corner marked: in edit mode the path to its `goal`
+  (`nav2d.previewPath`), and while the game runs the path the agent follows. The Game view never shows these shapes.
 
 The nav2d example keeps its level in `examples/nav2d/scenes/nav2d.scene`, and
 `zig build nav2d -- --editor` opens it. Its `NavMesh2D` names

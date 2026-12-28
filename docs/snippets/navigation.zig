@@ -45,8 +45,7 @@ fn bakeLevel(world: *e.ecs.World, path: [:0]const u8) !void {
 
 // ANCHOR: agent
 fn spawnWalker(world: *e.ecs.World, from: Vec3, to: Vec3) e.ecs.Entity {
-    var agent: nav3d.NavAgent3D = .{ .speed = 3, .stopping_distance = 0.5 };
-    agent.setTarget(to);
+    const agent: nav3d.NavAgent3D = .{ .speed = 3, .stopping_distance = 0.5, .goal = .{ .point = to } };
     return world.spawn(.{
         Transform3D{ .pos = from },
         physics3d.PrevTransform3D{},
