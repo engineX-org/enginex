@@ -95,7 +95,7 @@ const Run = struct {
 
     fn capture(r: *Run) void {
         const a = r.sim.world.get(render3d.Animator3D, r.ent).?;
-        const rows = render3d.anim.palettes.current(a) orelse return;
+        const rows = render3d.anim.FramePalettes.of(r.sim.world).current(a) orelse return;
         r.palette_n = rows.len;
         @memcpy(r.palette[0..rows.len], rows);
     }
@@ -125,7 +125,7 @@ fn spawnHero(sim: *world_mod.Sim) ecs.Entity {
 fn start(o: struct { gpa: std.mem.Allocator, workers: ?u32, text: ?[:0]const u8, use_upper: bool = true }) !*Run {
     const sim = try world_mod.Sim.create(o.gpa, .{ .workers = o.workers, .scene_text = o.text });
     errdefer sim.destroy(o.gpa);
-    render3d.anim_lod.of(sim.world).* = render3d.anim_lod.off;
+    render3d.anim_lod.Settings.of(sim.world).* = render3d.anim_lod.off;
     const r = try o.gpa.create(Run);
     r.* = .{ .sim = sim, .ent = if (o.text == null) spawnHero(sim) else common.byName(sim.world, entity_name) orelse return error.NoHero, .h = undefined, .use_upper = o.use_upper };
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);

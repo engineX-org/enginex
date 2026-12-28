@@ -81,8 +81,8 @@ pub const Check = struct {
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.pending) |p| {
-            const st = render3d.render.stats;
-            self.samples[p.run][p.shot] = .{ .cam = render3d.render.frame.view.pos, .visible = st.visible, .range_culled = st.range_culled, .faded = st.faded, .shadow_culled = st.shadow_culled };
+            const st = gx.r3d.stats;
+            self.samples[p.run][p.shot] = .{ .cam = gx.r3d.frame.view.pos, .visible = st.visible, .range_culled = st.range_culled, .faded = st.faded, .shadow_culled = st.shadow_culled };
             self.pending = null;
         }
         if (k + 1 < total) {

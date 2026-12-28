@@ -23,7 +23,7 @@
 //! The sampler runs in optimized float mode: the palette, `root_delta` and sockets are deterministic
 //! on one machine and binary, and not bit-identical across CPUs.
 //!
-//!     const rows = render3d.anim.palettes.current(animator);   // ?[]const [12]f32, one per joint
+//!     const rows = render3d.anim.FramePalettes.of(world).current(animator);   // ?[]const [12]f32, one per joint
 //!
 //! Clips of other files. `Animator3D.libraries` names `.glb` files whose clips play on this model when it has
 //! the same skeleton (`clip_library.zig`): `.libraries = &.{"anim/ual.glb"}` and `play("Walk_Loop", 0.2)`. The
@@ -71,6 +71,13 @@ pub const FramePalettes = struct {
     consumed: bool = false,
 
     pub const none = std.math.maxInt(u32);
+
+    /// The palettes of `w`: each world has its own.
+    pub fn of(w: *ecs.World) *FramePalettes {
+        if (w.resource(FramePalettes)) |fp| return fp;
+        w.insertResource(FramePalettes{});
+        return w.resource(FramePalettes).?;
+    }
 
     /// Starts a tick; the halves swap when a frame was drawn since the last one.
     pub fn begin(fp: *FramePalettes) void {
@@ -134,8 +141,6 @@ pub const FramePalettes = struct {
         return fp.bufs[fp.cur ^ 1][a.pal_prev..][0..a.pal_n];
     }
 };
-
-pub var palettes: FramePalettes = .{};
 
 fn laneRest(sk: *const pose_mod.Skeleton, j: usize) Vec3 {
     const g = &sk.rest[j / 4];

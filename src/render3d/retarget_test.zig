@@ -71,7 +71,7 @@ fn modelOf(w: *ecs.World, e: Entity) *const Model {
 }
 
 fn palette(w: *ecs.World, e: Entity) []const Rows {
-    return anim.palettes.current(w.get(anim.Animator3D, e).?).?;
+    return anim.FramePalettes.of(w).current(w.get(anim.Animator3D, e).?).?;
 }
 
 fn paletteBytes(w: *ecs.World, e: Entity) []const u8 {
@@ -358,7 +358,6 @@ test "retarget: a walk and clips with large arm motion play on the MakeHuman rig
         var w: ecs.World = undefined;
         try newWorld(&w, &env.link, 0);
         defer w.deinit();
-        defer anim_lod.deinit();
         const ea = spawn(&w, "character.glb", &ual, clip, .{});
         const eb = spawn(&w, "human.glb", &ual, clip, .{ .x = 2 });
         var err: Errors = .{};
@@ -387,7 +386,6 @@ test "retarget: the arms of the A-pose rig stay out of the body when the clip co
     var w: ecs.World = undefined;
     try newWorld(&w, &env.link, 0);
     defer w.deinit();
-    defer anim_lod.deinit();
     const ea = spawn(&w, "character.glb", &ual, "Walk_Loop", .{});
     const eb = spawn(&w, "human.glb", &ual, "Walk_Loop", .{ .x = 2 });
     var err: Errors = .{};
@@ -589,7 +587,6 @@ fn runCrowd(env: *Env, workers: u32, reach: ?Vec3) !Crowd {
     var w: ecs.World = undefined;
     try newWorld(&w, &env.link, workers);
     defer w.deinit();
-    defer anim_lod.deinit();
     _ = w.spawn(.{ tr.Transform3D{ .pos = .{ .z = -0.5 } }, comps.Camera3D{ .fov_deg = 55, .far = 200 } });
     const walkers = [_]Entity{
         spawn(&w, "human.glb", &ual, "Walk_Loop", .{ .z = -3 }),
@@ -603,7 +600,7 @@ fn runCrowd(env: *Env, workers: u32, reach: ?Vec3) !Crowd {
     }
     const sword = w.spawn(.{ tr.Transform3D{}, tr.PrevTransform3D{}, attach.JointAttachment{ .target = walkers[1], .joint = "wrist.L" } });
     for (0..90) |_| w.update(dt);
-    var out: Crowd = .{ .pals = undefined, .shared = anim_lod.stats.shared, .hand = .{}, .attached = w.get(tr.GlobalTransform3D, sword).?.pos };
+    var out: Crowd = .{ .pals = undefined, .shared = anim_lod.State.of(&w).stats.shared, .hand = .{}, .attached = w.get(tr.GlobalTransform3D, sword).?.pos };
     for (walkers, &out.pals) |e, *p| p.* = try std.testing.allocator.dupe(u8, paletteBytes(&w, e));
     const md = modelOf(&w, walkers[0]);
     const j = attach.jointIndex(md, "lowerarm02.R").?;
@@ -651,7 +648,6 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
     var w: ecs.World = undefined;
     try newWorld(&w, &env.link, 0);
     defer w.deinit();
-    defer anim_lod.deinit();
     const e = spawn(&w, "human.glb", &ual, "Walk_Loop", .{});
     for (0..5) |_| w.update(dt);
     var notes: scene.Notes = .{};

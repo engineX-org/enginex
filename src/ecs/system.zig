@@ -23,6 +23,7 @@ const Mask = cfg.Mask;
 
 /// Key of the system running on this thread (0 outside systems). Commands recorded under it are
 /// applied in this order.
+// zlinter-disable-next-line no_global_vars - per thread by definition: the system the thread is running
 pub threadlocal var current_sys: u32 = 0;
 
 /// Phases run in this order. Add new ones anywhere; the scheduler reads the enum.

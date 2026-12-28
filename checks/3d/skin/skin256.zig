@@ -72,12 +72,12 @@ pub const Check = struct {
             common.setPass(.{ .gfx = gx, .name = "velocity_view", .on = false });
             showChains(.{ .world = world, .on = false });
         }
-        if (self.mutation == .clamp and self.done_at != 0) for (names) |n| clampPalette(animOf(world, n));
+        if (self.mutation == .clamp and self.done_at != 0) for (names) |n| clampPalette(world, animOf(world, n));
         switch (k) {
             4 => gx.requestScreenshot(png.bg),
             8 => showChains(.{ .world = world, .on = true }),
             12 => {
-                self.vp = render3d.render.frame.vp;
+                self.vp = gx.r3d.frame.vp;
                 gx.requestScreenshot(png.rest);
             },
             16 => for (names) |n| animOf(world, n).playOnce("Curl", 0),
@@ -99,7 +99,7 @@ pub const Check = struct {
         const d = k - self.done_at;
         switch (d) {
             4 => {
-                self.vp = render3d.render.frame.vp;
+                self.vp = gx.r3d.frame.vp;
                 self.palettes(world, &self.pal, null);
                 gx.requestScreenshot(png.curl);
             },
@@ -122,13 +122,13 @@ pub const Check = struct {
             else => {},
         }
         if (d == 8 or d == 60 or d == 72) {
-            const fp = &render3d.anim.palettes;
+            const fp = render3d.anim.FramePalettes.of(world);
             const want: u32 = if (d != 60) 256 + fp.used[fp.cur] else 256 + fp.used[fp.cur] + fp.used[fp.cur ^ 1];
-            const got = render3d.render.last_stats.palette_slots;
+            const got = gx.r3d.last_stats.palette_slots;
             if (got != want) self.fail("{d} palette slots were written, wanted {d} (temporal antialiasing {s})", .{ got, want, if (d != 60) "off" else "on" });
         }
         if (d == 62) {
-            self.vp = render3d.render.frame.vp;
+            self.vp = gx.r3d.frame.vp;
             self.palettes(world, &self.pal_move, &self.pal_prev);
             gx.requestScreenshot(png.vel_move);
         }
@@ -468,8 +468,8 @@ fn maskCount(img: gfx.Rgba, bg: gfx.Rgba) u32 {
     return n;
 }
 
-fn clampPalette(an: *const render3d.Animator3D) void {
-    const fp = &render3d.anim.palettes;
+fn clampPalette(world: *ecs.World, an: *const render3d.Animator3D) void {
+    const fp = render3d.anim.FramePalettes.of(world);
     if (an.pal_n <= old_limit or an.pal_tick != fp.epoch) return;
     const rows = fp.bufs[fp.cur][an.pal_off..][0..an.pal_n];
     for (old_limit..rows.len) |j| rows[j] = rows[old_limit - 1];

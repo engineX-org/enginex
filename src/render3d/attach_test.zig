@@ -94,12 +94,10 @@ fn expectSame(want: tr.GlobalTransform3D, got: tr.GlobalTransform3D, eps: f32) !
 fn runFollow(workers: u32, lod: anim_lod.Settings) !void {
     var env = try Env.begin();
     defer env.end();
-    anim_lod.defaults = lod;
-    defer anim_lod.defaults = .{};
     var w: ecs.World = undefined;
     try newWorld(&w, workers, &env.link);
     defer w.deinit();
-    defer anim_lod.deinit();
+    anim_lod.Settings.of(&w).* = lod;
     const r = spawnRig(&w, "Bone2", "Run-loop");
     var worst: f32 = 0;
     var moved: f32 = 0;
@@ -225,11 +223,10 @@ test "render3d: the children of an attached entity follow it through the hierarc
 test "render3d: a frame places the attachment where the skin is at that alpha, and the next tick does not see it" {
     var env = try Env.begin();
     defer env.end();
-    anim_lod.defaults = anim_lod.off;
-    defer anim_lod.defaults = .{};
     var a: ecs.World = undefined;
     try newWorld(&a, 0, &env.link);
     defer a.deinit();
+    anim_lod.Settings.of(&a).* = anim_lod.off;
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
     var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .gfx = gx, .assets = env.loaded };
@@ -237,7 +234,7 @@ test "render3d: a frame places the attachment where the skin is at that alpha, a
     var b: ecs.World = undefined;
     try newWorld(&b, 0, &link);
     defer b.deinit();
-    defer anim_lod.deinit();
+    anim_lod.Settings.of(&b).* = anim_lod.off;
     const ra = spawnRig(&a, "Bone2", "Run-loop");
     const rb = spawnRig(&b, "Bone2", "Run-loop");
     for (&[2]*JointAttachment{ a.get(JointAttachment, ra.sword).?, b.get(JointAttachment, rb.sword).? }) |att| att.offset = .{};
@@ -245,8 +242,8 @@ test "render3d: a frame places the attachment where the skin is at that alpha, a
         a.update(dt);
         b.update(dt);
         if (i < 3) continue;
-        render.beginFrame(&b, camera3d.current(&b), 0.4);
-        const rows = anim.palettes.current(b.get(anim.Animator3D, rb.target).?).?;
+        render.Render3d.beginFrame(&b, camera3d.current(&b), 0.4);
+        const rows = anim.FramePalettes.of(&b).current(b.get(anim.Animator3D, rb.target).?).?;
         const md = &env.loaded.models.get(b.get(comps.Mesh3D, rb.target).?.rt.asset).model;
         const j = attach.jointIndex(md, "Bone2").?;
         const tw = tr.GlobalTransform3D.interpolate(b.get(tr.PrevTransform3D, rb.target).?.*, b.get(tr.GlobalTransform3D, rb.target).?.*, 0.4);

@@ -203,7 +203,7 @@ const Emitter = struct {
         const p = &e.comp;
         if (!p.trail_enabled) return;
         const h = &(e.hist orelse return);
-        const back = e.last_dt * (1 - frame_alpha);
+        const back = e.last_dt * (1 - o.view.emitters.frame_alpha);
         const pr = &p.process;
         (trailm.ParticleStrips{
             .sim = &e.sim.?,
@@ -214,7 +214,7 @@ const Emitter = struct {
             .lifetime = @max(p.trail_lifetime, 0.01),
             .back = back,
             .move_dt = @max(o.view.gfx.frame_dt, 0) * @max(p.speed_scale, 0),
-            .xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, frame_alpha) else process.xf_identity,
+            .xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, o.view.emitters.frame_alpha) else process.xf_identity,
             .scale_min = pr.scale_min,
             .scale_max = pr.scale_max,
             .scale_curve = pr.scale_curve,
@@ -226,13 +226,13 @@ const Emitter = struct {
         const p = &e.comp;
         const s = &e.sim.?;
         (e).drawTrails(.{ .view = o.view, .fmt = o.fmt, .samples = o.samples, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity });
-        sg.applyPipeline(pipeline(o.view.gfx, .{ .color = o.fmt, .samples = o.samples, .additive = p.blend == .additive, .velocity = o.velocity }));
+        sg.applyPipeline(o.view.particle_pipes.pipeline(o.view.gfx, .{ .color = o.fmt, .samples = o.samples, .additive = p.blend == .additive, .velocity = o.velocity }));
         var vs = std.mem.zeroes(shd.PdVs);
         vs.view_proj = o.view.view_proj.m;
         vs.cam_right = .{ o.view.right.x, o.view.right.y, o.view.right.z, @floatFromInt(simm.state_width) };
         vs.cam_up = .{ o.view.up.x, o.view.up.y, o.view.up.z, @floatFromInt(s.amount) };
-        vs.cam_pos = .{ o.view.pos.x, o.view.pos.y, o.view.pos.z, e.last_dt * (1 - frame_alpha) };
-        const xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, frame_alpha) else process.xf_identity;
+        vs.cam_pos = .{ o.view.pos.x, o.view.pos.y, o.view.pos.z, e.last_dt * (1 - o.view.emitters.frame_alpha) };
+        const xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, o.view.emitters.frame_alpha) else process.xf_identity;
         vs.xf0 = xf[0];
         vs.xf1 = xf[1];
         vs.xf2 = xf[2];
@@ -258,7 +258,7 @@ const Emitter = struct {
         bind.views[shd.VIEW_st_c] = tx[2];
         bind.views[shd.VIEW_tex] = if (textured) o.view.assets.texture(p.texture).view else o.view.gfx.white_tex.view;
         bind.samplers[shd.SMP_st_smp] = s.pipes.fetch;
-        bind.samplers[shd.SMP_tex_smp] = smp_tex;
+        bind.samplers[shd.SMP_tex_smp] = o.view.particle_pipes.smp_tex;
         if (!o.velocity) {
             bind.views[shd.VIEW_scene_depth] = o.depth_view orelse o.view.gfx.white_tex.view;
             bind.samplers[shd.SMP_depth_smp] = s.pipes.fetch;
@@ -286,26 +286,6 @@ const Emitter = struct {
     }
 };
 
-var emitters: std.array_hash_map.Auto(u64, *Emitter) = .empty;
-var colliders: [max_colliders]process.Collider = undefined;
-var n_colliders: u32 = 0;
-
-/// Ticks `advance` has seen, and the count at the last frame.
-var ticks: u64 = 0;
-var ticks_at_frame: u64 = 0;
-var frame_alpha: f32 = 1;
-var flushed = true;
-
-fn getEmitter(key: u64) *Emitter {
-    const gop = emitters.getOrPut(alloc, key) catch @panic("oom");
-    if (!gop.found_existing) {
-        const e = alloc.create(Emitter) catch @panic("oom");
-        e.* = .{ .key = key };
-        gop.value_ptr.* = e;
-    }
-    return gop.value_ptr.*;
-}
-
 fn destroyEmitter(e: *Emitter) void {
     if (e.hist) |*h| h.destroy();
     if (e.sim) |*s| s.destroy();
@@ -314,48 +294,6 @@ fn destroyEmitter(e: *Emitter) void {
 
 fn colliderLess(_: void, a: u64, b: u64) bool {
     return a < b;
-}
-
-fn gatherColliders(w: *ecs.World) void {
-    n_colliders = 0;
-    var keys: [max_colliders * 4]u64 = undefined;
-    var datas: [max_colliders * 4]process.Collider = undefined;
-    var n: usize = 0;
-    var it = w.query(.{ ParticleCollider, tr.GlobalTransform3D }).chunks();
-    while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(ParticleCollider), ch.slice(tr.GlobalTransform3D)) |ent, c, g| {
-            if (!c.enabled or n >= keys.len) continue;
-            const inv = Mat4.compose(g.pos, g.rot, Vec3.one).inverseAffine();
-            const half: [3]f32 = switch (c.shape) {
-                .plane => .{ 0, 0, 0 },
-                .box => .{ @abs(c.size.x * g.scale.x) * 0.5, @abs(c.size.y * g.scale.y) * 0.5, @abs(c.size.z * g.scale.z) * 0.5 },
-                .sphere => .{ @abs(c.size.x * g.scale.x) * 0.5, 0, 0 },
-            };
-            keys[n] = ent.toBits();
-            datas[n] = .{
-                .kind = switch (c.shape) {
-                    .plane => .plane,
-                    .box => .box,
-                    .sphere => .sphere,
-                },
-                .to_local = process.xfOf(inv),
-                .half = half,
-            };
-            n += 1;
-        }
-    }
-    // The first eight by entity, so which ones count does not depend on where the archetypes lie.
-    var order: [max_colliders * 4]usize = undefined;
-    for (0..n) |i| order[i] = i;
-    std.mem.sort(usize, order[0..n], &keys, struct {
-        fn less(k: *const [max_colliders * 4]u64, a: usize, b: usize) bool {
-            return k[a] < k[b];
-        }
-    }.less);
-    for (order[0..@min(n, max_colliders)]) |i| {
-        colliders[n_colliders] = datas[i];
-        n_colliders += 1;
-    }
 }
 
 /// The salt of an emitter's random stream (see `process.emitterSalt`): the id the entity has in its scene
@@ -404,78 +342,9 @@ fn pushStep(e: *Emitter, s: process.Step) void {
     e.n_pending += 1;
 }
 
-/// Moves every emitter of `w` on by `dt` seconds: its clock, its place, and a step for the render to replay.
-/// No device calls here, so a headless run does it too.
-pub fn advance(w: *ecs.World, dt: f32) void {
-    ticks += 1;
-    for (emitters.values()) |e| e.seen = false;
-    gatherColliders(w);
-    var it = w.query(.{ GpuParticles3D, tr.GlobalTransform3D }).chunks();
-    while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(GpuParticles3D), ch.slice(tr.GlobalTransform3D)) |ent, *p, g| {
-            const e = getEmitter(ent.toBits());
-            e.seen = true;
-            const cap = simm.max_amount;
-            if (p.amount > cap and !e.warned) {
-                e.warned = true;
-                log.warn("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
-            }
-            const amount = std.math.clamp(p.amount, 1, cap);
-            e.comp = p.*;
-            e.cfg = configOf(p.*, saltOf(w, ent), amount);
-            if (!e.created or e.amount != amount or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
-                if (e.amount != amount) e.n_pending = 0;
-                e.amount = amount;
-                e.local = p.local_coords;
-                e.created = true;
-                restartEmitter(e, p);
-            }
-            e.was_emitting = p.emitting;
-            const cur = process.xfOf(Mat4.compose(g.pos, g.rot, g.scale));
-            const prev = if (e.have_xf) e.xf_cur else cur;
-            e.have_xf = true;
-            e.xf_prev = prev;
-            e.xf_cur = cur;
-            const h = @max(dt, 0) * @max(p.speed_scale, 0);
-            pushStep(e, .{ .t0 = e.t, .t1 = e.t + h, .dt = h, .prev = prev, .cur = cur });
-            e.t += h;
-            e.last_dt = h;
-            e.steps_total += 1;
-        }
-    }
-    var i: usize = 0;
-    while (i < emitters.count()) {
-        const e = emitters.values()[i];
-        if (e.seen) {
-            i += 1;
-            continue;
-        }
-        destroyEmitter(e);
-        emitters.swapRemoveAt(i);
-    }
-}
-
 /// The system of the `.update` phase.
 pub fn system(w: *ecs.World) void {
-    advance(w, w.dt);
-}
-
-/// For `render.beginFrame`: a frame draws the emitters at `alpha` of the way from the last but one tick to
-/// the last. A world that is not ticking (the editor outside play mode) shows its particles moving anyway,
-/// in real time.
-pub fn beginFrame(gx: *gfx.Gfx, w: *ecs.World, alpha: f32) void {
-    trailm.beginFrame(gx, w, alpha);
-    frame_alpha = std.math.clamp(alpha, 0, 1);
-    flushed = false;
-    if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gx.frame_dt, 0, 0.1));
-    ticks_at_frame = ticks;
-}
-
-/// Starts the emitter of `entity` again: its particles go and the cycle begins.
-pub fn restart(entity: ecs.Entity) void {
-    if (emitters.get(entity.toBits())) |e| {
-        e.was_emitting = false;
-    }
+    Emitters.of(w).advance(w, w.dt);
 }
 
 pub const Info = struct {
@@ -486,11 +355,6 @@ pub const Info = struct {
     /// Particles the simulation holds (the amount, cut to what the device takes).
     amount: u32,
 };
-
-pub fn info(entity: ecs.Entity) ?Info {
-    const e = emitters.get(entity.toBits()) orelse return null;
-    return .{ .time = e.t, .steps = e.steps_total, .amount = e.amount };
-}
 
 /// The state the CPU reference makes of `p` after the preprocess steps and `steps` steps of `dt` with the emitter
 /// standing at `xf` all the time, as the render would after that many ticks of an emitter that does not move.
@@ -514,49 +378,6 @@ pub fn replay(o: struct { a: std.mem.Allocator, p: GpuParticles3D, salt: u32, xf
         t += h;
     }
     return st;
-}
-
-// ------------------------------------------------------------------------------ the device side
-
-fn flush(gx: *gfx.Gfx) void {
-    if (flushed) return;
-    flushed = true;
-    for (emitters.values()) |e| {
-        if (e.sim) |*s| {
-            if (s.amount != e.amount) {
-                s.destroy();
-                e.sim = null;
-                e.restart = true;
-            }
-        }
-        var fresh = false;
-        if (e.sim == null) {
-            e.sim = simm.Sim.init(gx, e.amount);
-            e.restart = false;
-            fresh = true;
-        } else if (e.restart) {
-            e.sim.?.clear();
-            e.restart = false;
-            fresh = true;
-        }
-        const s = &e.sim.?;
-        syncHistory(gx, e, fresh);
-        const xf = e.xf_cur;
-        var k: u32 = 0;
-        while (k < e.pre_steps) : (k += 1) {
-            const t0 = @as(f32, @floatFromInt(k)) / pre_hz;
-            var sp = process.pack(&e.comp.process, e.cfg, .{ .t0 = t0, .t1 = t0 + 1.0 / pre_hz, .dt = 1.0 / pre_hz, .prev = xf, .cur = xf }, colliders[0..n_colliders]);
-            s.step(&sp);
-            (e).record(s, t0 + 1.0 / pre_hz);
-        }
-        e.pre_steps = 0;
-        for (e.pending[0..e.n_pending]) |st| {
-            var sp = process.pack(&e.comp.process, e.cfg, st, colliders[0..n_colliders]);
-            s.step(&sp);
-            (e).record(s, st.t1);
-        }
-        e.n_pending = 0;
-    }
 }
 
 /// Makes, resizes or drops the position history of the trails of `e` to what its component asks for.
@@ -586,85 +407,9 @@ fn syncHistory(gx: *gfx.Gfx, e: *Emitter, fresh: bool) void {
 
 const PipeKey = struct { color: sg.PixelFormat, samples: u8, additive: bool, velocity: bool = false };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
-var pipes: std.ArrayList(PipeEntry) = .empty;
-var smp_tex: sg.Sampler = .{};
-
-fn pipeline(gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
-    for (pipes.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
-    var d: sg.PipelineDesc = .{
-        .shader = if (key.velocity) gx.programShader("particles_velocity", shd.particlesVelocityShaderDesc) else gx.programShader("particles_draw", shd.particlesDrawShaderDesc),
-        .cull_mode = .NONE,
-        .sample_count = key.samples,
-    };
-    d.color_count = 1;
-    d.colors[0].pixel_format = key.color;
-    d.colors[0].blend = .{
-        .enabled = true,
-        .src_factor_rgb = .SRC_ALPHA,
-        .dst_factor_rgb = if (key.additive and !key.velocity) .ONE else .ONE_MINUS_SRC_ALPHA,
-        .src_factor_alpha = .ZERO,
-        .dst_factor_alpha = .ONE,
-    };
-    d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = false };
-    const pipe = sg.makePipeline(d);
-    pipes.append(alloc, .{ .key = key, .pipe = pipe }) catch @panic("oom");
-    return pipe;
-}
-
-/// Makes what the draw needs when the graph is activated on this device.
-pub fn prepare(gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep) void {
-    stage_present = true;
-    if (smp_tex.id == 0) smp_tex = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    const cu = ss.color.?;
-    const fmt = gfx.slotFormat(plan, cu.slot);
-    const samples = gx.slotSamples(plan, cu.slot);
-    _ = pipeline(gx, .{ .color = fmt, .samples = samples, .additive = false });
-    _ = pipeline(gx, .{ .color = fmt, .samples = samples, .additive = true });
-    trailm.prepare(gx, fmt, samples);
-    trailm.preparePipelines(gx, fmt, samples);
-}
-
-pub fn invalidatePipelines() void {
-    trailm.invalidatePipelines();
-    for (pipes.items) |p| sg.destroyPipeline(p.pipe);
-    pipes.clearRetainingCapacity();
-}
-
-pub fn shutdown() void {
-    invalidatePipelines();
-    pipes.deinit(alloc);
-    pipes = .empty;
-    if (smp_tex.id != 0) sg.destroySampler(smp_tex);
-    smp_tex = .{};
-    for (emitters.values()) |e| destroyEmitter(e);
-    emitters.deinit(alloc);
-    emitters = .empty;
-    trailm.shutdown();
-}
 
 /// What the draw needs of the view.
 pub const View = trailm.View;
-
-/// True while the graph has a particles stage: only then do the emitters simulate on the device.
-var stage_present = false;
-
-/// Emitters drawn into the velocity target by the last velocity pass that ran (for checks).
-pub var velocity_draws: u32 = 0;
-
-/// For `render.beginPrepare`: the graph is about to be activated again.
-pub fn beginPrepare() void {
-    stage_present = false;
-    trailm.beginPrepare();
-}
-
-/// Replays the steps of the ticks since the last frame on the device, before a pass that draws the particles (the
-/// velocity stage may come before the particles stage). Not inside a pass.
-pub fn flushFrame(gx: *gfx.Gfx) void {
-    if (stage_present) {
-        flush(gx);
-        trailm.flushFrame();
-    }
-}
 
 fn lerpXf(a: process.Xf, b: process.Xf, s: f32) process.Xf {
     var o: process.Xf = undefined;
@@ -687,8 +432,8 @@ fn lessKey(_: void, a: *Emitter, b: *Emitter) bool {
 /// that resolves the multisampled colour.
 pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
     const gx = view.gfx;
-    flush(gx);
-    trailm.flushFrame();
+    view.emitters.flush(gx);
+    view.trails.flushFrame(view.pipes);
     var depth_view: ?sg.View = null;
     var depth_ratio = [2]f32{ 1, 1 };
     if (ss.n_reads > 0 and !view.ortho) {
@@ -719,7 +464,7 @@ pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
 
     var order: std.ArrayList(*Emitter) = .empty;
     defer order.deinit(alloc);
-    for (emitters.values()) |e| {
+    for (view.emitters.table.values()) |e| {
         if (e.sim != null and e.comp.visible and e.n_pending == 0) order.append(alloc, e) catch @panic("oom");
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
@@ -732,14 +477,271 @@ pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
 /// Draws the particles into the velocity target of the pass that is open, with their own motion, weighted by their alpha. The
 /// target is single-sample and its depth holds the opaque meshes, which the particles are tested against.
 pub fn drawVelocity(view: View, fmt: sg.PixelFormat) void {
-    if (!stage_present) return;
+    if (!view.particle_pipes.stage_present) return;
     var order: std.ArrayList(*Emitter) = .empty;
     defer order.deinit(alloc);
-    for (emitters.values()) |e| {
+    for (view.emitters.table.values()) |e| {
         if (e.sim != null and e.comp.visible) order.append(alloc, e) catch @panic("oom");
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
     (view).drawRibbons(.{ .fmt = fmt, .samples = 1, .depth_view = null, .depth_ratio = .{ 1, 1 }, .velocity = true });
     for (order.items) |e| (e).drawEmitter(.{ .view = view, .fmt = fmt, .samples = 1, .depth_view = null, .depth_ratio = .{ 1, 1 }, .velocity = true });
-    velocity_draws = @intCast(order.items.len);
+    view.particle_pipes.velocity_draws = @intCast(order.items.len);
 }
+
+/// The particle emitters of one world: the clock and the pending steps of every `GpuParticles3D`, and its simulation on the device.
+pub const Emitters = struct {
+    table: std.array_hash_map.Auto(u64, *Emitter) = .empty,
+    colliders: [max_colliders]process.Collider = undefined,
+    n_colliders: u32 = 0,
+    ticks: u64 = 0,
+    ticks_at_frame: u64 = 0,
+    frame_alpha: f32 = 1,
+    flushed: bool = true,
+
+    pub fn of(w: *ecs.World) *Emitters {
+        if (w.resource(Emitters)) |s| return s;
+        w.insertResource(Emitters{});
+        return w.resource(Emitters).?;
+    }
+
+    pub fn deinit(self: *Emitters) void {
+        for (self.table.values()) |e| destroyEmitter(e);
+        self.table.deinit(alloc);
+    }
+
+    fn getEmitter(self: *Emitters, key: u64) *Emitter {
+        const gop = self.table.getOrPut(alloc, key) catch @panic("oom");
+        if (!gop.found_existing) {
+            const e = alloc.create(Emitter) catch @panic("oom");
+            e.* = .{ .key = key };
+            gop.value_ptr.* = e;
+        }
+        return gop.value_ptr.*;
+    }
+
+    fn gatherColliders(self: *Emitters, w: *ecs.World) void {
+        self.n_colliders = 0;
+        var keys: [max_colliders * 4]u64 = undefined;
+        var datas: [max_colliders * 4]process.Collider = undefined;
+        var n: usize = 0;
+        var it = w.query(.{ ParticleCollider, tr.GlobalTransform3D }).chunks();
+        while (it.next()) |ch| {
+            for (ch.entities(), ch.slice(ParticleCollider), ch.slice(tr.GlobalTransform3D)) |ent, c, g| {
+                if (!c.enabled or n >= keys.len) continue;
+                const inv = Mat4.compose(g.pos, g.rot, Vec3.one).inverseAffine();
+                const half: [3]f32 = switch (c.shape) {
+                    .plane => .{ 0, 0, 0 },
+                    .box => .{ @abs(c.size.x * g.scale.x) * 0.5, @abs(c.size.y * g.scale.y) * 0.5, @abs(c.size.z * g.scale.z) * 0.5 },
+                    .sphere => .{ @abs(c.size.x * g.scale.x) * 0.5, 0, 0 },
+                };
+                keys[n] = ent.toBits();
+                datas[n] = .{
+                    .kind = switch (c.shape) {
+                        .plane => .plane,
+                        .box => .box,
+                        .sphere => .sphere,
+                    },
+                    .to_local = process.xfOf(inv),
+                    .half = half,
+                };
+                n += 1;
+            }
+        }
+        var order: [max_colliders * 4]usize = undefined;
+        for (0..n) |i| order[i] = i;
+        std.mem.sort(usize, order[0..n], &keys, struct {
+            fn less(k: *const [max_colliders * 4]u64, a: usize, b: usize) bool {
+                return k[a] < k[b];
+            }
+        }.less);
+        for (order[0..@min(n, max_colliders)]) |i| {
+            self.colliders[self.n_colliders] = datas[i];
+            self.n_colliders += 1;
+        }
+    }
+
+    /// Moves every emitter of `w` on by `dt` seconds: its clock, its place, and a step for the render to replay.
+    /// No device calls here, so a headless run does it too.
+    pub fn advance(self: *Emitters, w: *ecs.World, dt: f32) void {
+        self.ticks += 1;
+        for (self.table.values()) |e| e.seen = false;
+        self.gatherColliders(w);
+        var it = w.query(.{ GpuParticles3D, tr.GlobalTransform3D }).chunks();
+        while (it.next()) |ch| {
+            for (ch.entities(), ch.slice(GpuParticles3D), ch.slice(tr.GlobalTransform3D)) |ent, *p, g| {
+                const e = self.getEmitter(ent.toBits());
+                e.seen = true;
+                const cap = simm.max_amount;
+                if (p.amount > cap and !e.warned) {
+                    e.warned = true;
+                    log.warn("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
+                }
+                const amount = std.math.clamp(p.amount, 1, cap);
+                e.comp = p.*;
+                e.cfg = configOf(p.*, saltOf(w, ent), amount);
+                if (!e.created or e.amount != amount or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
+                    if (e.amount != amount) e.n_pending = 0;
+                    e.amount = amount;
+                    e.local = p.local_coords;
+                    e.created = true;
+                    restartEmitter(e, p);
+                }
+                e.was_emitting = p.emitting;
+                const cur = process.xfOf(Mat4.compose(g.pos, g.rot, g.scale));
+                const prev = if (e.have_xf) e.xf_cur else cur;
+                e.have_xf = true;
+                e.xf_prev = prev;
+                e.xf_cur = cur;
+                const h = @max(dt, 0) * @max(p.speed_scale, 0);
+                pushStep(e, .{ .t0 = e.t, .t1 = e.t + h, .dt = h, .prev = prev, .cur = cur });
+                e.t += h;
+                e.last_dt = h;
+                e.steps_total += 1;
+            }
+        }
+        var i: usize = 0;
+        while (i < self.table.count()) {
+            const e = self.table.values()[i];
+            if (e.seen) {
+                i += 1;
+                continue;
+            }
+            destroyEmitter(e);
+            self.table.swapRemoveAt(i);
+        }
+    }
+
+    /// For `Render3d.beginFrame`: a frame draws the emitters at `alpha` of the way from the last but one tick to
+    /// the last. A world that is not ticking (the editor outside play mode) shows its particles moving anyway,
+    /// in real time.
+    pub fn beginFrame(self: *Emitters, gx: *gfx.Gfx, w: *ecs.World, alpha: f32) void {
+        trailm.Trails.of(w).beginFrame(gx, w, alpha);
+        self.frame_alpha = std.math.clamp(alpha, 0, 1);
+        self.flushed = false;
+        if (alpha >= 1 and self.ticks == self.ticks_at_frame) self.advance(w, std.math.clamp(gx.frame_dt, 0, 0.1));
+        self.ticks_at_frame = self.ticks;
+    }
+
+    /// Starts the emitter of `entity` again: its particles go and the cycle begins.
+    pub fn restart(self: *Emitters, entity: ecs.Entity) void {
+        if (self.table.get(entity.toBits())) |e| {
+            e.was_emitting = false;
+        }
+    }
+
+    pub fn info(self: *Emitters, entity: ecs.Entity) ?Info {
+        const e = self.table.get(entity.toBits()) orelse return null;
+        return .{ .time = e.t, .steps = e.steps_total, .amount = e.amount };
+    }
+
+    fn flush(self: *Emitters, gx: *gfx.Gfx) void {
+        if (self.flushed) return;
+        self.flushed = true;
+        for (self.table.values()) |e| {
+            if (e.sim) |*s| {
+                if (s.amount != e.amount) {
+                    s.destroy();
+                    e.sim = null;
+                    e.restart = true;
+                }
+            }
+            var fresh = false;
+            if (e.sim == null) {
+                e.sim = simm.Sim.init(gx, e.amount);
+                e.restart = false;
+                fresh = true;
+            } else if (e.restart) {
+                e.sim.?.clear();
+                e.restart = false;
+                fresh = true;
+            }
+            const s = &e.sim.?;
+            syncHistory(gx, e, fresh);
+            const xf = e.xf_cur;
+            var k: u32 = 0;
+            while (k < e.pre_steps) : (k += 1) {
+                const t0 = @as(f32, @floatFromInt(k)) / pre_hz;
+                var sp = process.pack(&e.comp.process, e.cfg, .{ .t0 = t0, .t1 = t0 + 1.0 / pre_hz, .dt = 1.0 / pre_hz, .prev = xf, .cur = xf }, self.colliders[0..self.n_colliders]);
+                s.step(&sp);
+                (e).record(s, t0 + 1.0 / pre_hz);
+            }
+            e.pre_steps = 0;
+            for (e.pending[0..e.n_pending]) |st| {
+                var sp = process.pack(&e.comp.process, e.cfg, st, self.colliders[0..self.n_colliders]);
+                s.step(&sp);
+                (e).record(s, st.t1);
+            }
+            e.n_pending = 0;
+        }
+    }
+};
+
+/// What a renderer keeps to draw particles: the pipelines and the sampler of their textures.
+pub const Pipes = struct {
+    list: std.ArrayList(PipeEntry) = .empty,
+    smp_tex: sg.Sampler = .{},
+    /// True while the graph has a particles stage: only then do the emitters simulate on the device.
+    stage_present: bool = false,
+    /// Emitters drawn into the velocity target by the last velocity pass that ran (for checks).
+    velocity_draws: u32 = 0,
+
+    /// Frees the memory of the pipeline list. The device objects end with the device.
+    pub fn deinit(self: *Pipes) void {
+        self.list.deinit(alloc);
+    }
+
+    fn pipeline(self: *Pipes, gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
+        for (self.list.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
+        var d: sg.PipelineDesc = .{
+            .shader = if (key.velocity) gx.programShader("particles_velocity", shd.particlesVelocityShaderDesc) else gx.programShader("particles_draw", shd.particlesDrawShaderDesc),
+            .cull_mode = .NONE,
+            .sample_count = key.samples,
+        };
+        d.color_count = 1;
+        d.colors[0].pixel_format = key.color;
+        d.colors[0].blend = .{
+            .enabled = true,
+            .src_factor_rgb = .SRC_ALPHA,
+            .dst_factor_rgb = if (key.additive and !key.velocity) .ONE else .ONE_MINUS_SRC_ALPHA,
+            .src_factor_alpha = .ZERO,
+            .dst_factor_alpha = .ONE,
+        };
+        d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = false };
+        const pipe = sg.makePipeline(d);
+        self.list.append(alloc, .{ .key = key, .pipe = pipe }) catch @panic("oom");
+        return pipe;
+    }
+
+    /// Makes what the draw needs when the graph is activated on this device.
+    pub fn prepare(self: *Pipes, gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep) void {
+        self.stage_present = true;
+        if (self.smp_tex.id == 0) self.smp_tex = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        const cu = ss.color.?;
+        const fmt = gfx.slotFormat(plan, cu.slot);
+        const samples = gx.slotSamples(plan, cu.slot);
+        _ = self.pipeline(gx, .{ .color = fmt, .samples = samples, .additive = false });
+        _ = self.pipeline(gx, .{ .color = fmt, .samples = samples, .additive = true });
+        gx.r3d.trails.prepare(gx, fmt, samples);
+        gx.r3d.trails.preparePipelines(gx, fmt, samples);
+    }
+
+    pub fn invalidatePipelines(self: *Pipes) void {
+        for (self.list.items) |p| sg.destroyPipeline(p.pipe);
+        self.list.clearRetainingCapacity();
+    }
+
+    /// For `Render3d.beginPrepare`: the graph is about to be activated again.
+    pub fn beginPrepare(self: *Pipes) void {
+        self.stage_present = false;
+    }
+
+    /// Replays the steps of the ticks since the last frame on the device, before a pass that draws the particles (the
+    /// velocity stage may come before the particles stage). Not inside a pass.
+    pub fn flushFrame(self: *Pipes, gx: *gfx.Gfx, emitters: *Emitters, trails: *trailm.Trails) void {
+        if (self.stage_present) {
+            emitters.flush(gx);
+            trails.flushFrame(&gx.r3d.trails);
+        }
+    }
+};

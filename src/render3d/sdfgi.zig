@@ -129,6 +129,7 @@ pub const Sky = struct {
 pub const LookFn = *const fn (gx: *gfx.Gfx, effect: u16, prim: *const assets.Prim) Look;
 
 pub const Run = struct {
+    pass: *Pass,
     gfx: *gfx.Gfx,
     set: usize,
     env: *const envm.Environment,
@@ -147,12 +148,12 @@ pub const Run = struct {
     /// grids cannot follow.
     pub fn run(r: Run) bool {
         const e = r.env;
-        const s = &sets[r.set];
+        const s = &r.pass.sets[r.set];
         const ncas: u32 = std.math.clamp(e.sdfgi_cascades, 1, max_cascades);
         const cell0 = std.math.clamp(e.sdfgi_min_cell_size, 0.02, 8);
         const d = Dims.of(e.sdfgi_y_scale);
         const key = Key{ .cascades = ncas, .dims = d, .cell_bits = @bitCast(cell0) };
-        if (!s.allocated or !std.meta.eql(s.key, key)) allocate(s, key);
+        if (!s.allocated or !std.meta.eql(s.key, key)) r.pass.allocate(s, key);
         const nc: i32 = @intCast(ncas);
 
         const fresh_start = !s.have_history;
@@ -235,10 +236,10 @@ pub const Run = struct {
         }
 
         if (reset) {
-            clearImg(s.ring, .{ 0, 0, 0, 0 });
-            clearImg(s.shown[0], .{ 0, 0, 0, 0 });
-            clearImg(s.shown[1], .{ 0, 0, 0, 0 });
-            clearRows(s.probe, .{ 0, 0, 0, 0 }, pg.total());
+            r.pass.clearImg(s.ring, .{ 0, 0, 0, 0 });
+            r.pass.clearImg(s.shown[0], .{ 0, 0, 0, 0 });
+            r.pass.clearImg(s.shown[1], .{ 0, 0, 0, 0 });
+            r.pass.clearRows(s.probe, .{ 0, 0, 0, 0 }, pg.total());
         }
 
         if (any_job) for (0..ncas) |ci| {
@@ -252,7 +253,7 @@ pub const Run = struct {
                 bind.views[shd.VIEW_vc_normal] = s.vox_normal.store;
                 bind.views[shd.VIEW_vc_emit] = s.vox_emit.store;
                 bind.views[shd.VIEW_vc_acc_t] = s.vox_acc_view;
-                passFor(.{ .pipe = pipe_voxel_clear, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
+                passFor(.{ .pipe = r.pass.pipe_voxel_clear, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
             }
             if (c.tri_count > 0) {
                 p.job[1] = @floatFromInt(c.tri_count);
@@ -263,10 +264,10 @@ pub const Run = struct {
                 bind.views[shd.VIEW_vx_albedo] = s.vox_albedo.store;
                 bind.views[shd.VIEW_vx_normal] = s.vox_normal.store;
                 bind.views[shd.VIEW_vx_acc_t] = s.vox_acc_view;
-                bind.samplers[shd.SMP_vx_fetch] = smp_fetch;
-                passFor(.{ .pipe = pipe_voxel, .bind = bind, .p = &p, .gx = @intCast(@min(g, 4096)), .gy = @intCast((g + 4095) / 4096), .gz = 1 });
+                bind.samplers[shd.SMP_vx_fetch] = r.pass.smp_fetch;
+                passFor(.{ .pipe = r.pass.pipe_voxel, .bind = bind, .p = &p, .gx = @intCast(@min(g, 4096)), .gy = @intCast((g + 4095) / 4096), .gz = 1 });
                 p.step_a[1] = 1;
-                passFor(.{ .pipe = pipe_voxel, .bind = bind, .p = &p, .gx = @intCast(@min(g, 4096)), .gy = @intCast((g + 4095) / 4096), .gz = 1 });
+                passFor(.{ .pipe = r.pass.pipe_voxel, .bind = bind, .p = &p, .gx = @intCast(@min(g, 4096)), .gy = @intCast((g + 4095) / 4096), .gz = 1 });
                 p.step_a[1] = 0;
             }
             {
@@ -274,14 +275,14 @@ pub const Run = struct {
                 bind.views[shd.VIEW_ve_faces] = s.vox_faces.store;
                 bind.views[shd.VIEW_ve_emit] = s.vox_emit.store;
                 bind.views[shd.VIEW_ve_acc_t] = s.vox_acc_view;
-                passFor(.{ .pipe = pipe_voxel_emit, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
+                passFor(.{ .pipe = r.pass.pipe_voxel_emit, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
             }
             {
                 var bind = sg.Bindings{};
                 bind.views[shd.VIEW_ji_vox] = s.vox_albedo.tex;
                 bind.views[shd.VIEW_ji_seed] = s.jfa[0].store;
-                bind.samplers[shd.SMP_ji_fetch] = smp_fetch;
-                passFor(.{ .pipe = pipe_jfa_init, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
+                bind.samplers[shd.SMP_ji_fetch] = r.pass.smp_fetch;
+                passFor(.{ .pipe = r.pass.pipe_jfa_init, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
             }
             var cur: u1 = 0;
             var step: i32 = 1;
@@ -292,8 +293,8 @@ pub const Run = struct {
                 var bind = sg.Bindings{};
                 bind.views[shd.VIEW_js_in] = s.jfa[cur].tex;
                 bind.views[shd.VIEW_js_out] = s.jfa[cur ^ 1].store;
-                bind.samplers[shd.SMP_js_fetch] = smp_fetch;
-                passFor(.{ .pipe = pipe_jfa_step, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
+                bind.samplers[shd.SMP_js_fetch] = r.pass.smp_fetch;
+                passFor(.{ .pipe = r.pass.pipe_jfa_step, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
                 cur ^= 1;
                 if (step == 1 and extra) {
                     extra = false;
@@ -305,15 +306,15 @@ pub const Run = struct {
                 var bind = sg.Bindings{};
                 bind.views[shd.VIEW_jf_in] = s.jfa[cur].tex;
                 bind.views[shd.VIEW_jf_sdf] = s.sdf.store;
-                bind.samplers[shd.SMP_jf_fetch] = smp_fetch;
-                passFor(.{ .pipe = pipe_jfa_final, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
+                bind.samplers[shd.SMP_jf_fetch] = r.pass.smp_fetch;
+                passFor(.{ .pipe = r.pass.pipe_jfa_final, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
             }
             {
                 var bind = sg.Bindings{};
                 bind.views[shd.VIEW_pl_sdf] = s.sdf.tex;
                 bind.views[shd.VIEW_pl_out] = s.place.store;
-                bind.samplers[shd.SMP_pl_fetch] = smp_fetch;
-                passFor(.{ .pipe = pipe_place, .bind = bind, .p = &p, .gx = groups(tiles_per_row), .gy = groups(pg.rows), .gz = 1 });
+                bind.samplers[shd.SMP_pl_fetch] = r.pass.smp_fetch;
+                passFor(.{ .pipe = r.pass.pipe_place, .bind = bind, .p = &p, .gx = groups(tiles_per_row), .gy = groups(pg.rows), .gz = 1 });
             }
             {
                 var bind = sg.Bindings{};
@@ -321,8 +322,8 @@ pub const Run = struct {
                 bind.views[shd.VIEW_o_place] = s.place.tex;
                 bind.views[shd.VIEW_o_emit] = s.vox_emit.tex;
                 bind.views[shd.VIEW_o_out] = s.probe.store;
-                bind.samplers[shd.SMP_o_fetch] = smp_fetch;
-                passFor(.{ .pipe = pipe_occlusion, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
+                bind.samplers[shd.SMP_o_fetch] = r.pass.smp_fetch;
+                passFor(.{ .pipe = r.pass.pipe_occlusion, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = d.z });
             }
         };
         p.job = @splat(0);
@@ -391,10 +392,10 @@ pub const Run = struct {
             bind.views[shd.VIEW_d_sdf] = s.sdf.tex;
             bind.views[shd.VIEW_d_lights] = s.lights_view;
             bind.views[shd.VIEW_d_out] = s.direct.store;
-            bind.samplers[shd.SMP_d_fetch] = smp_fetch;
-            passFor(.{ .pipe = pipe_direct, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = slabs * nc });
+            bind.samplers[shd.SMP_d_fetch] = r.pass.smp_fetch;
+            passFor(.{ .pipe = r.pass.pipe_direct, .bind = bind, .p = &p, .gx = groups(d.x), .gy = groups(d.y), .gz = slabs * nc });
         }
-        passCombine(s, &p, d, slabs * nc);
+        r.pass.passCombine(s, &p, d, slabs * nc);
 
         const count: u32 = @intCast(pg.count);
         for (0..ncas) |ci| {
@@ -462,9 +463,9 @@ pub const Run = struct {
             }
             p.ring = .{ @floatFromInt(rays), 1, @floatFromInt(@max(it, lead) - lead), history_slots };
             p.cfg[1] = @floatFromInt(d.z);
-            if (it > 0 and feedback > 0 and bounce) passCombine(s, &p, d, d.z * nc);
-            (s).passTrace(.{ .p = &p, .pg = pg, .sky = r.sky, .ncas = ncas, .count = rays });
-            passIrradiance(s, &p, pg, ncas);
+            if (it > 0 and feedback > 0 and bounce) r.pass.passCombine(s, &p, d, d.z * nc);
+            (s).passTrace(.{ .pass = r.pass, .p = &p, .pg = pg, .sky = r.sky, .ncas = ncas, .count = rays });
+            r.pass.passIrradiance(s, &p, pg, ncas);
         }
         for (0..ncas) |ci| {
             const c = &s.casc[ci];
@@ -477,8 +478,8 @@ pub const Run = struct {
         for (0..ncas) |ci| p.casq[ci] = .{ 1, 1, 0, 0 };
         p.cfg[1] = @floatFromInt(slabs);
         p.ring = .{ @floatFromInt(rays), 0, @floatFromInt(s.frame_no % history_slots), history_slots };
-        (s).passTrace(.{ .p = &p, .pg = pg, .sky = r.sky, .ncas = ncas, .count = rays });
-        passIrradiance(s, &p, pg, ncas);
+        (s).passTrace(.{ .pass = r.pass, .p = &p, .pg = pg, .sky = r.sky, .ncas = ncas, .count = rays });
+        r.pass.passIrradiance(s, &p, pg, ncas);
         s.shown_idx ^= 1;
 
         s.look = .{
@@ -659,19 +660,19 @@ const Set = struct {
         return n + s.vox_acc_bytes;
     }
 
-    fn passTrace(s: *Set, o: struct { p: *GiParams, pg: ProbeGeo, sky: Sky, ncas: u32, count: u32 }) void {
+    fn passTrace(s: *Set, o: struct { pass: *const Pass, p: *GiParams, pg: ProbeGeo, sky: Sky, ncas: u32, count: u32 }) void {
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_t_sdf] = s.sdf.tex;
         bind.views[shd.VIEW_t_light] = s.light.tex;
         bind.views[shd.VIEW_t_ctl] = s.ctl_view;
-        bind.views[shd.VIEW_t_env] = if (o.sky.view.id != 0) o.sky.view else dummy_view;
+        bind.views[shd.VIEW_t_env] = if (o.sky.view.id != 0) o.sky.view else o.pass.dummy_view;
         bind.views[shd.VIEW_t_normal] = s.vox_normal.tex;
         bind.views[shd.VIEW_t_place] = s.place.tex;
         bind.views[shd.VIEW_t_emit] = s.vox_emit.tex;
         bind.views[shd.VIEW_t_faces] = s.vox_faces.tex;
         bind.views[shd.VIEW_t_out] = s.ring.store;
-        bind.samplers[shd.SMP_t_fetch] = smp_fetch;
-        bind.samplers[shd.SMP_t_env_smp] = if (o.sky.sampler.id != 0) o.sky.sampler else smp_linear;
+        bind.samplers[shd.SMP_t_fetch] = o.pass.smp_fetch;
+        bind.samplers[shd.SMP_t_env_smp] = if (o.sky.sampler.id != 0) o.sky.sampler else o.pass.smp_linear;
         const slot = o.p.ring[2];
         for (0..o.ncas) |ci| {
             if (o.p.casq[ci][0] < 0.5) continue;
@@ -679,7 +680,7 @@ const Set = struct {
             o.p.ring[0] = @floatFromInt(rays);
             o.p.lights_n[1] = @floatFromInt(ci);
             const threads: i32 = @as(i32, @intCast(rays)) * tiles_per_row * o.pg.rows;
-            passFor(.{ .pipe = pipe_trace, .bind = bind, .p = o.p, .gx = @divTrunc(threads + 63, 64), .gy = 1, .gz = 1 });
+            passFor(.{ .pipe = o.pass.pipe_trace, .bind = bind, .p = o.p, .gx = @divTrunc(threads + 63, 64), .gy = 1, .gz = 1 });
         }
         o.p.lights_n[1] = 0;
         o.p.ring[2] = slot;
@@ -740,69 +741,10 @@ const Set = struct {
     }
 };
 
-var sets: [gfx.max_views]Set = @splat(.{});
-var pipe_voxel_clear: sg.Pipeline = .{};
-var pipe_voxel: sg.Pipeline = .{};
-var pipe_voxel_emit: sg.Pipeline = .{};
-var pipe_jfa_init: sg.Pipeline = .{};
-var pipe_jfa_step: sg.Pipeline = .{};
-var pipe_jfa_final: sg.Pipeline = .{};
-var pipe_place: sg.Pipeline = .{};
-var pipe_occlusion: sg.Pipeline = .{};
-var pipe_direct: sg.Pipeline = .{};
-var pipe_combine: sg.Pipeline = .{};
-var pipe_trace: sg.Pipeline = .{};
-var pipe_irradiance: sg.Pipeline = .{};
-var pipe_clear: sg.Pipeline = .{};
-var smp_fetch: sg.Sampler = .{};
-var smp_linear: sg.Sampler = .{};
-var dummy: sg.Image = .{};
-var dummy_view: sg.View = .{};
-
 const clear_texel = [4]u16{ 0, 0, 0, 0 };
-
-/// Makes the pipelines and shared resources; call when the graph is activated.
-pub fn prepare(gx: *gfx.Gfx) void {
-    if (pipe_voxel.id == 0) {
-        pipe_voxel_clear = makePipe(gx, "sdfgi_voxel_clear", shd.sdfgiVoxelClearShaderDesc);
-        pipe_voxel = makePipe(gx, "sdfgi_voxel", shd.sdfgiVoxelShaderDesc);
-        pipe_voxel_emit = makePipe(gx, "sdfgi_voxel_emit", shd.sdfgiVoxelEmitShaderDesc);
-        pipe_jfa_init = makePipe(gx, "sdfgi_jfa_init", shd.sdfgiJfaInitShaderDesc);
-        pipe_jfa_step = makePipe(gx, "sdfgi_jfa_step", shd.sdfgiJfaStepShaderDesc);
-        pipe_jfa_final = makePipe(gx, "sdfgi_jfa_final", shd.sdfgiJfaFinalShaderDesc);
-        pipe_place = makePipe(gx, "sdfgi_place", shd.sdfgiPlaceShaderDesc);
-        pipe_occlusion = makePipe(gx, "sdfgi_occlusion", shd.sdfgiOcclusionShaderDesc);
-        pipe_direct = makePipe(gx, "sdfgi_direct", shd.sdfgiDirectShaderDesc);
-        pipe_combine = makePipe(gx, "sdfgi_combine", shd.sdfgiCombineShaderDesc);
-        pipe_trace = makePipe(gx, "sdfgi_trace", shd.sdfgiTraceShaderDesc);
-        pipe_irradiance = makePipe(gx, "sdfgi_irradiance", shd.sdfgiIrradianceShaderDesc);
-        pipe_clear = makePipe(gx, "sdfgi_clear", shd.sdfgiClearShaderDesc);
-    }
-    ensureResources();
-}
 
 fn makePipe(gx: *gfx.Gfx, name: []const u8, desc: anytype) sg.Pipeline {
     return sg.makePipeline(.{ .compute = true, .shader = gx.programShader(name, desc) });
-}
-
-/// The samplers and the 1 x 1 image the lit passes bind whether SDFGI runs or not.
-pub fn ensureResources() void {
-    if (smp_fetch.id != 0) return;
-    smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    dummy = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA16F, .data = sg.asRange(&clear_texel) });
-    dummy_view = sg.makeView(.{ .texture = .{ .image = dummy } });
-}
-
-/// A 1 x 1 image for passes that bind the probe image without having one.
-pub fn dummyView() sg.View {
-    ensureResources();
-    return dummy_view;
-}
-
-pub fn lookupSampler() sg.Sampler {
-    ensureResources();
-    return smp_linear;
 }
 
 /// What the lit passes need to read the probes of view `set`: the probe image and the numbers `pbr.glsl`
@@ -822,52 +764,6 @@ pub const Lookup = struct {
     e: [4]f32,
     cas: [max_cascades][4]f32,
 };
-
-/// Null when the stage did not run for this view this frame.
-pub fn lookup(set: usize) ?Lookup {
-    const s = &sets[set];
-    if (!s.ready) return null;
-    return s.look;
-}
-
-/// Called when a view starts a frame: the probes of the last frame are not what the passes read, and a frame in
-/// which the stage did not run leaves no history for the next.
-pub fn beginView(set: usize) void {
-    const s = &sets[set];
-    if (!s.ready) s.have_history = false;
-    s.ready = false;
-}
-
-/// Bytes of the images of view `set`, for reports.
-pub fn memoryBytes(set: usize) usize {
-    return sets[set].bytes();
-}
-
-fn clearImg(i: Img, value: [4]f32) void {
-    clearRows(i, value, i.h);
-}
-
-/// Writes `value` into the first `rows` rows of an image.
-fn clearRows(i: Img, value: [4]f32, rows: i32) void {
-    sg.beginPass(.{ .compute = true });
-    sg.applyPipeline(pipe_clear);
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_out_clear] = i.store;
-    sg.applyBindings(bind);
-    var p = std.mem.zeroes(shd.GiClearParams);
-    p.size = .{ @floatFromInt(i.w), @floatFromInt(rows), 0, 0 };
-    p.value = value;
-    sg.applyUniforms(shd.UB_gi_clear_params, sg.asRange(&p));
-    sg.dispatch(@intCast(@divTrunc(i.w + 7, 8)), @intCast(@divTrunc(rows + 7, 8)), 1);
-    sg.endPass();
-}
-
-fn makeCleared(w: i32, h: i32) Img {
-    const i = Img.make(w, h, .RGBA16F);
-    // A volume is sampled after it is written, in every backend: write them all once now.
-    clearImg(i, .{ 0, 0, 0, 0 });
-    return i;
-}
 
 fn destroyAll(s: *Set) void {
     for ([_]*Img{ &s.vox_albedo, &s.vox_normal, &s.vox_emit, &s.vox_faces, &s.sdf, &s.place, &s.direct, &s.light, &s.jfa[0], &s.jfa[1], &s.ring, &s.shown[0], &s.shown[1], &s.probe }) |i| i.destroy();
@@ -913,48 +809,6 @@ const ProbeGeo = struct {
         return .{ .n = n, .count = count, .rows = rows, .w = @max(tiles_per_row * tile_rad, d.width()), .rad_h = nc * rows * tile_rad, .irr_h = nc * rows * tile_irr, .occ_h = nc * d.height() };
     }
 };
-
-fn allocate(s: *Set, key: Key) void {
-    destroyAll(s);
-    s.key = key;
-    const d = key.dims;
-    const nc: i32 = @intCast(key.cascades);
-    const w = d.width();
-    const h = d.height();
-    s.vox_albedo = makeCleared(w, h * nc);
-    s.vox_normal = makeCleared(w, h * nc);
-    s.vox_emit = makeCleared(w, h * nc);
-    s.vox_faces = Img.make(w, h * nc, .R32UI);
-    s.vox_acc_bytes = @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 20;
-    s.vox_acc = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true }, .size = s.vox_acc_bytes });
-    s.vox_acc_view = sg.makeView(.{ .storage_buffer = .{ .buffer = s.vox_acc } });
-    s.sdf = makeCleared(w, h * nc);
-    s.direct = makeCleared(w, h * nc);
-    s.light = makeCleared(w, h * nc);
-    s.jfa[0] = makeCleared(w, h);
-    s.jfa[1] = makeCleared(w, h);
-    const pg = ProbeGeo.of(d, key.cascades);
-    s.ring = makeCleared(tiles_per_row * 9, nc * pg.rows * @as(i32, history_slots));
-    s.shown[0] = makeCleared(tiles_per_row * 9, nc * pg.rows);
-    s.shown[1] = makeCleared(tiles_per_row * 9, nc * pg.rows);
-    s.place = makeCleared(tiles_per_row, nc * pg.rows);
-    s.probe = makeCleared(pg.w, pg.full());
-    s.ctl_stride = pg.rows * tiles_per_row;
-    s.ctl_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = tiles_per_row, .height = nc * pg.rows, .pixel_format = .RGBA8 });
-    s.ctl_view = sg.makeView(.{ .texture = .{ .image = s.ctl_img } });
-    s.ctl.resize(alloc, @intCast(s.ctl_stride * nc)) catch @panic("oom");
-    @memset(s.ctl.items, .{ 0, 0, 0, 0 });
-    if (s.lights_img.id == 0) {
-        s.lights_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = max_lights * 4, .height = 1, .pixel_format = .RGBA32F });
-        s.lights_view = sg.makeView(.{ .texture = .{ .image = s.lights_img } });
-    }
-    s.casc = @splat(.{});
-    s.table.clearRetainingCapacity();
-    s.dirty.clearRetainingCapacity();
-    s.light_hash = 0;
-    s.have_history = false;
-    s.allocated = true;
-}
 
 fn floorDiv(a: i32, b: i32) i32 {
     return @divFloor(a, b);
@@ -1143,63 +997,190 @@ fn groups(n: i32) i32 {
     return @divTrunc(n + 7, 8);
 }
 
-fn passCombine(s: *Set, p: *const GiParams, d: Dims, depth: i32) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_c_albedo] = s.vox_albedo.tex;
-    bind.views[shd.VIEW_c_normal] = s.vox_normal.tex;
-    bind.views[shd.VIEW_c_direct] = s.direct.tex;
-    bind.views[shd.VIEW_c_probe] = s.probe.tex;
-    bind.views[shd.VIEW_c_out] = s.light.store;
-    bind.samplers[shd.SMP_c_fetch] = smp_fetch;
-    bind.samplers[shd.SMP_c_lin] = smp_linear;
-    passFor(.{ .pipe = pipe_combine, .bind = bind, .p = p, .gx = groups(d.x), .gy = groups(d.y), .gz = depth });
-}
+pub const Pass = struct {
+    sets: [gfx.max_views]Set = @splat(.{}),
+    pipe_voxel_clear: sg.Pipeline = .{},
+    pipe_voxel: sg.Pipeline = .{},
+    pipe_voxel_emit: sg.Pipeline = .{},
+    pipe_jfa_init: sg.Pipeline = .{},
+    pipe_jfa_step: sg.Pipeline = .{},
+    pipe_jfa_final: sg.Pipeline = .{},
+    pipe_place: sg.Pipeline = .{},
+    pipe_occlusion: sg.Pipeline = .{},
+    pipe_direct: sg.Pipeline = .{},
+    pipe_combine: sg.Pipeline = .{},
+    pipe_trace: sg.Pipeline = .{},
+    pipe_irradiance: sg.Pipeline = .{},
+    pipe_clear: sg.Pipeline = .{},
+    smp_fetch: sg.Sampler = .{},
+    smp_linear: sg.Sampler = .{},
+    dummy: sg.Image = .{},
+    dummy_view: sg.View = .{},
 
-fn passIrradiance(s: *Set, p: *const GiParams, pg: ProbeGeo, ncas: u32) void {
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_r_ring] = s.ring.tex;
-    bind.views[shd.VIEW_r_prev] = s.shown[s.shown_idx].tex;
-    bind.views[shd.VIEW_r_ctl] = s.ctl_view;
-    bind.views[shd.VIEW_r_out] = s.probe.store;
-    bind.views[shd.VIEW_r_shown] = s.shown[s.shown_idx ^ 1].store;
-    bind.samplers[shd.SMP_r_fetch] = smp_fetch;
-    passFor(.{ .pipe = pipe_irradiance, .bind = bind, .p = p, .gx = tiles_per_row, .gy = pg.rows * @as(i32, @intCast(ncas)), .gz = 1 });
-}
-
-/// Frees the pipelines (shutdown, tests). Pipelines also go when shaders reload.
-pub fn invalidatePipelines() void {
-    for ([_]*sg.Pipeline{ &pipe_voxel_clear, &pipe_voxel, &pipe_jfa_init, &pipe_jfa_step, &pipe_jfa_final, &pipe_place, &pipe_occlusion, &pipe_direct, &pipe_combine, &pipe_trace, &pipe_irradiance, &pipe_clear }) |p| {
-        if (p.id != 0) sg.destroyPipeline(p.*);
-        p.* = .{};
+    /// Makes the pipelines and shared resources; call when the graph is activated.
+    pub fn prepare(self: *Pass, gx: *gfx.Gfx) void {
+        if (self.pipe_voxel.id == 0) {
+            self.pipe_voxel_clear = makePipe(gx, "sdfgi_voxel_clear", shd.sdfgiVoxelClearShaderDesc);
+            self.pipe_voxel = makePipe(gx, "sdfgi_voxel", shd.sdfgiVoxelShaderDesc);
+            self.pipe_voxel_emit = makePipe(gx, "sdfgi_voxel_emit", shd.sdfgiVoxelEmitShaderDesc);
+            self.pipe_jfa_init = makePipe(gx, "sdfgi_jfa_init", shd.sdfgiJfaInitShaderDesc);
+            self.pipe_jfa_step = makePipe(gx, "sdfgi_jfa_step", shd.sdfgiJfaStepShaderDesc);
+            self.pipe_jfa_final = makePipe(gx, "sdfgi_jfa_final", shd.sdfgiJfaFinalShaderDesc);
+            self.pipe_place = makePipe(gx, "sdfgi_place", shd.sdfgiPlaceShaderDesc);
+            self.pipe_occlusion = makePipe(gx, "sdfgi_occlusion", shd.sdfgiOcclusionShaderDesc);
+            self.pipe_direct = makePipe(gx, "sdfgi_direct", shd.sdfgiDirectShaderDesc);
+            self.pipe_combine = makePipe(gx, "sdfgi_combine", shd.sdfgiCombineShaderDesc);
+            self.pipe_trace = makePipe(gx, "sdfgi_trace", shd.sdfgiTraceShaderDesc);
+            self.pipe_irradiance = makePipe(gx, "sdfgi_irradiance", shd.sdfgiIrradianceShaderDesc);
+            self.pipe_clear = makePipe(gx, "sdfgi_clear", shd.sdfgiClearShaderDesc);
+        }
+        self.ensureResources();
     }
-}
 
-pub fn shutdown() void {
-    invalidatePipelines();
-    for (&sets) |*s| {
+    /// The samplers and the 1 x 1 image the lit passes bind whether SDFGI runs or not.
+    pub fn ensureResources(self: *Pass) void {
+        if (self.smp_fetch.id != 0) return;
+        self.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        self.smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        self.dummy = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA16F, .data = sg.asRange(&clear_texel) });
+        self.dummy_view = sg.makeView(.{ .texture = .{ .image = self.dummy } });
+    }
+
+    /// A 1 x 1 image for passes that bind the probe image without having one.
+    pub fn dummyView(self: *Pass) sg.View {
+        self.ensureResources();
+        return self.dummy_view;
+    }
+
+    pub fn lookupSampler(self: *Pass) sg.Sampler {
+        self.ensureResources();
+        return self.smp_linear;
+    }
+
+    /// Null when the stage did not run for this view this frame.
+    pub fn lookup(self: *Pass, set: usize) ?Lookup {
+        const s = &self.sets[set];
+        if (!s.ready) return null;
+        return s.look;
+    }
+
+    /// Called when a view starts a frame: the probes of the last frame are not what the passes read, and a frame in
+    /// which the stage did not run leaves no history for the next.
+    pub fn beginView(self: *Pass, set: usize) void {
+        const s = &self.sets[set];
+        if (!s.ready) s.have_history = false;
+        s.ready = false;
+    }
+
+    /// Bytes of the images of view `set`, for reports.
+    pub fn memoryBytes(self: *Pass, set: usize) usize {
+        return self.sets[set].bytes();
+    }
+
+    fn clearImg(self: *Pass, i: Img, value: [4]f32) void {
+        self.clearRows(i, value, i.h);
+    }
+
+    fn clearRows(self: *Pass, i: Img, value: [4]f32, rows: i32) void {
+        sg.beginPass(.{ .compute = true });
+        sg.applyPipeline(self.pipe_clear);
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_out_clear] = i.store;
+        sg.applyBindings(bind);
+        var p = std.mem.zeroes(shd.GiClearParams);
+        p.size = .{ @floatFromInt(i.w), @floatFromInt(rows), 0, 0 };
+        p.value = value;
+        sg.applyUniforms(shd.UB_gi_clear_params, sg.asRange(&p));
+        sg.dispatch(@intCast(@divTrunc(i.w + 7, 8)), @intCast(@divTrunc(rows + 7, 8)), 1);
+        sg.endPass();
+    }
+
+    fn makeCleared(self: *Pass, w: i32, h: i32) Img {
+        const i = Img.make(w, h, .RGBA16F);
+        self.clearImg(i, .{ 0, 0, 0, 0 });
+        return i;
+    }
+
+    fn allocate(self: *Pass, s: *Set, key: Key) void {
         destroyAll(s);
-        if (s.tri_img.id != 0) {
-            sg.destroyView(s.tri_view);
-            sg.destroyImage(s.tri_img);
+        s.key = key;
+        const d = key.dims;
+        const nc: i32 = @intCast(key.cascades);
+        const w = d.width();
+        const h = d.height();
+        s.vox_albedo = self.makeCleared(w, h * nc);
+        s.vox_normal = self.makeCleared(w, h * nc);
+        s.vox_emit = self.makeCleared(w, h * nc);
+        s.vox_faces = Img.make(w, h * nc, .R32UI);
+        s.vox_acc_bytes = @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 20;
+        s.vox_acc = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true }, .size = s.vox_acc_bytes });
+        s.vox_acc_view = sg.makeView(.{ .storage_buffer = .{ .buffer = s.vox_acc } });
+        s.sdf = self.makeCleared(w, h * nc);
+        s.direct = self.makeCleared(w, h * nc);
+        s.light = self.makeCleared(w, h * nc);
+        s.jfa[0] = self.makeCleared(w, h);
+        s.jfa[1] = self.makeCleared(w, h);
+        const pg = ProbeGeo.of(d, key.cascades);
+        s.ring = self.makeCleared(tiles_per_row * 9, nc * pg.rows * @as(i32, history_slots));
+        s.shown[0] = self.makeCleared(tiles_per_row * 9, nc * pg.rows);
+        s.shown[1] = self.makeCleared(tiles_per_row * 9, nc * pg.rows);
+        s.place = self.makeCleared(tiles_per_row, nc * pg.rows);
+        s.probe = self.makeCleared(pg.w, pg.full());
+        s.ctl_stride = pg.rows * tiles_per_row;
+        s.ctl_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = tiles_per_row, .height = nc * pg.rows, .pixel_format = .RGBA8 });
+        s.ctl_view = sg.makeView(.{ .texture = .{ .image = s.ctl_img } });
+        s.ctl.resize(alloc, @intCast(s.ctl_stride * nc)) catch @panic("oom");
+        @memset(s.ctl.items, .{ 0, 0, 0, 0 });
+        if (s.lights_img.id == 0) {
+            s.lights_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = max_lights * 4, .height = 1, .pixel_format = .RGBA32F });
+            s.lights_view = sg.makeView(.{ .texture = .{ .image = s.lights_img } });
         }
-        if (s.lights_img.id != 0) {
-            sg.destroyView(s.lights_view);
-            sg.destroyImage(s.lights_img);
+        s.casc = @splat(.{});
+        s.table.clearRetainingCapacity();
+        s.dirty.clearRetainingCapacity();
+        s.light_hash = 0;
+        s.have_history = false;
+        s.allocated = true;
+    }
+
+    fn passCombine(self: *Pass, s: *Set, p: *const GiParams, d: Dims, depth: i32) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_c_albedo] = s.vox_albedo.tex;
+        bind.views[shd.VIEW_c_normal] = s.vox_normal.tex;
+        bind.views[shd.VIEW_c_direct] = s.direct.tex;
+        bind.views[shd.VIEW_c_probe] = s.probe.tex;
+        bind.views[shd.VIEW_c_out] = s.light.store;
+        bind.samplers[shd.SMP_c_fetch] = self.smp_fetch;
+        bind.samplers[shd.SMP_c_lin] = self.smp_linear;
+        passFor(.{ .pipe = self.pipe_combine, .bind = bind, .p = p, .gx = groups(d.x), .gy = groups(d.y), .gz = depth });
+    }
+
+    fn passIrradiance(self: *Pass, s: *Set, p: *const GiParams, pg: ProbeGeo, ncas: u32) void {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_r_ring] = s.ring.tex;
+        bind.views[shd.VIEW_r_prev] = s.shown[s.shown_idx].tex;
+        bind.views[shd.VIEW_r_ctl] = s.ctl_view;
+        bind.views[shd.VIEW_r_out] = s.probe.store;
+        bind.views[shd.VIEW_r_shown] = s.shown[s.shown_idx ^ 1].store;
+        bind.samplers[shd.SMP_r_fetch] = self.smp_fetch;
+        passFor(.{ .pipe = self.pipe_irradiance, .bind = bind, .p = p, .gx = tiles_per_row, .gy = pg.rows * @as(i32, @intCast(ncas)), .gz = 1 });
+    }
+
+    /// Frees the pipelines (shutdown, tests). Pipelines also go when shaders reload.
+    pub fn invalidatePipelines(self: *Pass) void {
+        for ([_]*sg.Pipeline{ &self.pipe_voxel_clear, &self.pipe_voxel, &self.pipe_jfa_init, &self.pipe_jfa_step, &self.pipe_jfa_final, &self.pipe_place, &self.pipe_occlusion, &self.pipe_direct, &self.pipe_combine, &self.pipe_trace, &self.pipe_irradiance, &self.pipe_clear }) |p| {
+            if (p.id != 0) sg.destroyPipeline(p.*);
+            p.* = .{};
         }
-        s.ctl.deinit(alloc);
-        s.table.deinit(alloc);
-        s.dirty.deinit(alloc);
-        s.tri_data.deinit(alloc);
-        s.* = .{};
     }
-    if (smp_fetch.id != 0) {
-        sg.destroySampler(smp_fetch);
-        sg.destroySampler(smp_linear);
-        sg.destroyView(dummy_view);
-        sg.destroyImage(dummy);
+
+    /// Frees the memory the stage holds. Its device objects end with the device.
+    pub fn deinit(self: *Pass) void {
+        for (&self.sets) |*s| {
+            s.ctl.deinit(alloc);
+            s.table.deinit(alloc);
+            s.dirty.deinit(alloc);
+            s.tri_data.deinit(alloc);
+        }
     }
-    smp_fetch = .{};
-    smp_linear = .{};
-    dummy = .{};
-    dummy_view = .{};
-}
+};

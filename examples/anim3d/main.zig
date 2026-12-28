@@ -78,7 +78,6 @@ const App = struct {
     }
 
     pub fn destroy(a: *App) void {
-        render3d.render.shutdown();
         a.game.destroy();
         a.gpa.destroy(a);
     }

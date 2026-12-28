@@ -138,8 +138,8 @@ pub const Check = struct {
             };
         }
         placeCamera(world);
-        render3d.render.morph_prev_enabled = self.mutation != .noprev;
-        render3d.render.morph_normals_enabled = self.mutation != .nonormals;
+        gx.r3d.morph_prev_enabled = self.mutation != .noprev;
+        gx.r3d.morph_normals_enabled = self.mutation != .nonormals;
         const k = frames - self.t0;
         switch (self.phase) {
             .bg => {
@@ -174,7 +174,7 @@ pub const Check = struct {
         const k = self.lod_tick;
         if (s == 0 and k == 0 and self.lod_run == 0) log.debug("checks3d: morph check anim_lod: defaults, then off\n", .{});
         if (k == 0) {
-            render3d.anim_lod.of(world).* = if (self.lod_run == 0) .{} else render3d.anim_lod.off;
+            render3d.anim_lod.Settings.of(world).* = if (self.lod_run == 0) .{} else render3d.anim_lod.off;
             showOnly(world, null);
             rib2.mr.visible = false;
             for ([_]LodEnt{ rib, rib2, cube }) |en| {
@@ -218,12 +218,12 @@ pub const Check = struct {
                 2 => {
                     @memcpy(rec[0..nt], &rib.mw.weights[0..nt].*);
                     @memcpy(rec[nt..], &rib2.mw.weights[0..nt].*);
-                    if (self.lod_run == 0 and k > 8) self.lod_shared += render3d.anim_lod.stats.shared;
+                    if (self.lod_run == 0 and k > 8) self.lod_shared += render3d.anim_lod.State.of(world).stats.shared;
                 },
                 else => {
                     @memcpy(rec[0..nt], &rib2.mw.weights[0..nt].*);
                     self.refError(3, rib2.an.cur.time, rib2.mw.weights[0..nt]);
-                    if (self.lod_run == 0 and k > 4 and k <= 24) self.lod_hidden += render3d.anim_lod.stats.hidden;
+                    if (self.lod_run == 0 and k > 4 and k <= 24) self.lod_hidden += render3d.anim_lod.State.of(world).stats.hidden;
                 },
             }
             if (s == 2 and k == 6) {
@@ -254,7 +254,7 @@ pub const Check = struct {
     }
 
     fn finishLod(self: *Check, world: *ecs.World) void {
-        render3d.anim_lod.of(world).* = .{};
+        render3d.anim_lod.Settings.of(world).* = .{};
         showOnly(world, null);
         moveEntity(world, "ribbon", Vec3.v(0, 0, 0));
         world.get(render3d.Mesh3D, common.byName(world, "ribbon2").?).?.visible = false;
@@ -398,7 +398,7 @@ pub const Check = struct {
             w[0] = o.world.get(render3d.MorphWeights, ent).?.weights[0];
             self.ribbonPalette(o.world);
         }
-        const vp = render3d.render.frame.vp;
+        const vp = gx.r3d.frame.vp;
         self.vp = vp;
         o.s.* = .{ .w = w, .n = ref.pos.len };
         for (ref.pos, 0..) |base, i| {
@@ -635,7 +635,7 @@ pub const Check = struct {
             return 1;
         };
         defer bg.deinit();
-        log.debug("checks3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ render3d.render.morph_last.meshes, render3d.render.morph_last.vertices });
+        log.debug("checks3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ gx.r3d.morph_last.meshes, gx.r3d.morph_last.vertices });
 
         var boxes: [cases.len]Box = undefined;
         for (cases, 0..) |c, i| {

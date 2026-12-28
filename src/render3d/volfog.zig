@@ -158,109 +158,14 @@ const Set = struct {
     sky_affect: f32 = 1,
 };
 
-var sets: [gfx.max_views]Set = @splat(.{});
-var pipe_inject: sg.Pipeline = .{};
-var pipe_integrate: sg.Pipeline = .{};
-var pipe_clear: sg.Pipeline = .{};
-var smp_lookup: sg.Sampler = .{};
-var smp_fetch: sg.Sampler = .{};
-var dummy: sg.Image = .{};
-var dummy_view: sg.View = .{};
-
 /// The bytes of one RGBA16F texel (0, 0, 0, 1): no light, full transmittance.
 const clear_texel = [4]u16{ 0, 0, 0, 0x3c00 };
-
-/// Makes the pipelines and shared resources; call when the graph is activated.
-pub fn prepare(gx: *gfx.Gfx) void {
-    if (pipe_inject.id == 0) {
-        pipe_inject = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_inject", shd.volfogInjectShaderDesc) });
-        pipe_integrate = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_integrate", shd.volfogIntegrateShaderDesc) });
-        pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_clear", shd.volfogClearShaderDesc) });
-    }
-    ensureResources();
-}
-
-/// The sampler and the dummy volume the lit passes bind whether the fog runs or not.
-pub fn ensureResources() void {
-    if (smp_lookup.id != 0) return;
-    smp_lookup = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    dummy = sg.makeImage(.{
-        .width = 1,
-        .height = 1,
-        .pixel_format = .RGBA16F,
-        .data = sg.asRange(&clear_texel),
-    });
-    dummy_view = sg.makeView(.{ .texture = .{ .image = dummy } });
-}
-
-/// A 1 x 1 image for passes that bind the fog without having any.
-pub fn dummyView() sg.View {
-    ensureResources();
-    return dummy_view;
-}
-
-pub fn lookupSampler() sg.Sampler {
-    ensureResources();
-    return smp_lookup;
-}
 
 /// What the lit passes and the sky need to apply the fog of view `set`: the volume and the uniform
 /// vectors `vf_a` (1, length, 1 / spread, number of slices), `vf_b` (how much of the fog the sky takes)
 /// and `vf_c` (width and height of a slice, slices across and down the image). Null when the stage did
 /// not run for this view this frame.
 pub const Lookup = struct { view: sg.View, a: [4]f32, b: [4]f32, c: [4]f32 };
-
-pub fn lookup(set: usize) ?Lookup {
-    const s = &sets[set];
-    if (!s.ready) return null;
-    return .{
-        .view = s.integrated.tex,
-        .a = .{ 1, s.length, 1.0 / s.spread, @floatFromInt(s.grid.d) },
-        .b = .{ s.sky_affect, 0, 0, 0 },
-        .c = .{ @floatFromInt(s.grid.w), @floatFromInt(s.grid.h), @floatFromInt(s.grid.columns()), @floatFromInt(s.grid.rows()) },
-    };
-}
-
-/// Called when a view starts a frame: the fog of the last frame is not the one the passes read, and a
-/// frame in which the stage did not run leaves no history for the next.
-pub fn beginView(set: usize) void {
-    const s = &sets[set];
-    if (!s.ready) s.have_history = false;
-    s.ready = false;
-}
-
-fn clearVolume(v: Vol, g: Grid, value: [4]f32) void {
-    const w = g.w * g.columns();
-    const h = g.h * g.rows();
-    sg.beginPass(.{ .compute = true });
-    sg.applyPipeline(pipe_clear);
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_out_clear] = v.store;
-    sg.applyBindings(bind);
-    var p = std.mem.zeroes(shd.VfClearParams);
-    p.size = .{ @floatFromInt(w), @floatFromInt(h), 0, 0 };
-    p.value = value;
-    sg.applyUniforms(shd.UB_vf_clear_params, sg.asRange(&p));
-    sg.dispatch(@intCast((w + 7) / 8), @intCast((h + 7) / 8), 1);
-    sg.endPass();
-}
-
-fn allocate(s: *Set, g: Grid) void {
-    s.scatter[0].destroy();
-    s.scatter[1].destroy();
-    s.integrated.destroy();
-    s.grid = g;
-    s.scatter[0] = Vol.make(g);
-    s.scatter[1] = Vol.make(g);
-    s.integrated = Vol.make(g);
-    // A volume is sampled after it is written, in every backend: write them all once now.
-    clearVolume(s.scatter[0], g, .{ 0, 0, 0, 0 });
-    clearVolume(s.scatter[1], g, .{ 0, 0, 0, 0 });
-    clearVolume(s.integrated, g, .{ 0, 0, 0, 1 });
-    s.cur = 0;
-    s.have_history = false;
-}
 
 /// The textures and samplers `inject` reads, which the renderer owns.
 pub const Bindings = struct {
@@ -275,6 +180,7 @@ pub const Bindings = struct {
 };
 
 pub const Run = struct {
+    pass: *Pass,
     set: usize,
     env: *const envm.Environment,
     view: cam3d.View3D,
@@ -294,10 +200,10 @@ pub const Run = struct {
     /// camera the grid cannot follow.
     pub fn run(r: Run) bool {
         if (r.view.ortho) return false;
-        const s = &sets[r.set];
+        const s = &r.pass.sets[r.set];
         const e = r.env;
         const g = r.grid.clamped();
-        if (!s.grid.eql(g)) allocate(s, g);
+        if (!s.grid.eql(g)) r.pass.allocate(s, g);
 
         const length = @max(e.volumetric_fog_length, 1);
         const spread = std.math.clamp(e.volumetric_fog_detail_spread, 0.25, 8);
@@ -338,7 +244,7 @@ pub const Run = struct {
         const out = s.scatter[s.cur];
         {
             sg.beginPass(.{ .compute = true });
-            sg.applyPipeline(pipe_inject);
+            sg.applyPipeline(r.pass.pipe_inject);
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_light_tex] = r.bindings.light;
             bind.views[shd.VIEW_cl_tex] = r.bindings.clusters;
@@ -349,7 +255,7 @@ pub const Run = struct {
             bind.views[shd.VIEW_out_scatter] = out.store;
             bind.samplers[shd.SMP_fetch_smp] = r.bindings.fetch;
             bind.samplers[shd.SMP_shadow_smp] = r.bindings.shadow;
-            bind.samplers[shd.SMP_history_smp] = smp_lookup;
+            bind.samplers[shd.SMP_history_smp] = r.pass.smp_lookup;
             sg.applyBindings(bind);
             sg.applyUniforms(shd.UB_vf_params, sg.asRange(p));
             sg.dispatch(@intCast((g.w + 7) / 8), @intCast((g.h + 7) / 8), @intCast(g.d));
@@ -357,11 +263,11 @@ pub const Run = struct {
         }
         {
             sg.beginPass(.{ .compute = true });
-            sg.applyPipeline(pipe_integrate);
+            sg.applyPipeline(r.pass.pipe_integrate);
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_scatter_tex] = out.tex;
             bind.views[shd.VIEW_out_volume] = s.integrated.store;
-            bind.samplers[shd.SMP_int_fetch_smp] = smp_fetch;
+            bind.samplers[shd.SMP_int_fetch_smp] = r.pass.smp_fetch;
             sg.applyBindings(bind);
             var ip = std.mem.zeroes(shd.VfIntParams);
             ip.grid = p.grid;
@@ -386,34 +292,109 @@ pub const Run = struct {
     }
 };
 
-/// Frees the images and pipelines (shutdown, tests). Pipelines also go when shaders reload.
-pub fn invalidatePipelines() void {
-    if (pipe_inject.id != 0) {
-        sg.destroyPipeline(pipe_inject);
-        sg.destroyPipeline(pipe_integrate);
-        sg.destroyPipeline(pipe_clear);
-    }
-    pipe_inject = .{};
-    pipe_integrate = .{};
-    pipe_clear = .{};
-}
+pub const Pass = struct {
+    sets: [gfx.max_views]Set = @splat(.{}),
+    pipe_inject: sg.Pipeline = .{},
+    pipe_integrate: sg.Pipeline = .{},
+    pipe_clear: sg.Pipeline = .{},
+    smp_lookup: sg.Sampler = .{},
+    smp_fetch: sg.Sampler = .{},
+    dummy: sg.Image = .{},
+    dummy_view: sg.View = .{},
 
-pub fn shutdown() void {
-    invalidatePipelines();
-    for (&sets) |*s| {
+    /// Makes the pipelines and shared resources; call when the graph is activated.
+    pub fn prepare(self: *Pass, gx: *gfx.Gfx) void {
+        if (self.pipe_inject.id == 0) {
+            self.pipe_inject = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_inject", shd.volfogInjectShaderDesc) });
+            self.pipe_integrate = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_integrate", shd.volfogIntegrateShaderDesc) });
+            self.pipe_clear = sg.makePipeline(.{ .compute = true, .shader = gx.programShader("volfog_clear", shd.volfogClearShaderDesc) });
+        }
+        self.ensureResources();
+    }
+
+    /// The sampler and the dummy volume the lit passes bind whether the fog runs or not.
+    pub fn ensureResources(self: *Pass) void {
+        if (self.smp_lookup.id != 0) return;
+        self.smp_lookup = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        self.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        self.dummy = sg.makeImage(.{
+            .width = 1,
+            .height = 1,
+            .pixel_format = .RGBA16F,
+            .data = sg.asRange(&clear_texel),
+        });
+        self.dummy_view = sg.makeView(.{ .texture = .{ .image = self.dummy } });
+    }
+
+    /// A 1 x 1 image for passes that bind the fog without having any.
+    pub fn dummyView(self: *Pass) sg.View {
+        self.ensureResources();
+        return self.dummy_view;
+    }
+
+    pub fn lookupSampler(self: *Pass) sg.Sampler {
+        self.ensureResources();
+        return self.smp_lookup;
+    }
+
+    pub fn lookup(self: *Pass, set: usize) ?Lookup {
+        const s = &self.sets[set];
+        if (!s.ready) return null;
+        return .{
+            .view = s.integrated.tex,
+            .a = .{ 1, s.length, 1.0 / s.spread, @floatFromInt(s.grid.d) },
+            .b = .{ s.sky_affect, 0, 0, 0 },
+            .c = .{ @floatFromInt(s.grid.w), @floatFromInt(s.grid.h), @floatFromInt(s.grid.columns()), @floatFromInt(s.grid.rows()) },
+        };
+    }
+
+    /// Called when a view starts a frame: the fog of the last frame is not the one the passes read, and a
+    /// frame in which the stage did not run leaves no history for the next.
+    pub fn beginView(self: *Pass, set: usize) void {
+        const s = &self.sets[set];
+        if (!s.ready) s.have_history = false;
+        s.ready = false;
+    }
+
+    fn clearVolume(self: *Pass, v: Vol, g: Grid, value: [4]f32) void {
+        const w = g.w * g.columns();
+        const h = g.h * g.rows();
+        sg.beginPass(.{ .compute = true });
+        sg.applyPipeline(self.pipe_clear);
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_out_clear] = v.store;
+        sg.applyBindings(bind);
+        var p = std.mem.zeroes(shd.VfClearParams);
+        p.size = .{ @floatFromInt(w), @floatFromInt(h), 0, 0 };
+        p.value = value;
+        sg.applyUniforms(shd.UB_vf_clear_params, sg.asRange(&p));
+        sg.dispatch(@intCast((w + 7) / 8), @intCast((h + 7) / 8), 1);
+        sg.endPass();
+    }
+
+    fn allocate(self: *Pass, s: *Set, g: Grid) void {
         s.scatter[0].destroy();
         s.scatter[1].destroy();
         s.integrated.destroy();
-        s.* = .{};
+        s.grid = g;
+        s.scatter[0] = Vol.make(g);
+        s.scatter[1] = Vol.make(g);
+        s.integrated = Vol.make(g);
+        self.clearVolume(s.scatter[0], g, .{ 0, 0, 0, 0 });
+        self.clearVolume(s.scatter[1], g, .{ 0, 0, 0, 0 });
+        self.clearVolume(s.integrated, g, .{ 0, 0, 0, 1 });
+        s.cur = 0;
+        s.have_history = false;
     }
-    if (smp_lookup.id != 0) {
-        sg.destroySampler(smp_lookup);
-        sg.destroySampler(smp_fetch);
-        sg.destroyView(dummy_view);
-        sg.destroyImage(dummy);
+
+    pub fn invalidatePipelines(self: *Pass) void {
+        if (self.pipe_inject.id != 0) {
+            sg.destroyPipeline(self.pipe_inject);
+            sg.destroyPipeline(self.pipe_integrate);
+            sg.destroyPipeline(self.pipe_clear);
+        }
+        self.pipe_inject = .{};
+        self.pipe_integrate = .{};
+        self.pipe_clear = .{};
     }
-    smp_lookup = .{};
-    smp_fetch = .{};
-    dummy = .{};
-    dummy_view = .{};
-}
+};

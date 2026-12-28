@@ -98,8 +98,8 @@ pub const Check = struct {
         switch (f % phase_frames) {
             0 => apply(sim, phases[i]),
             shot_frame => {
-                self.vps[i] = render3d.render.frame.vp;
-                if (i == 2) self.sun = render3d.render.frame.sun;
+                self.vps[i] = gx.r3d.frame.vp;
+                if (i == 2) self.sun = gx.r3d.frame.sun;
                 gx.requestScreenshot(png_names[i]);
             },
             else => {},

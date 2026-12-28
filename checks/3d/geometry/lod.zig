@@ -105,10 +105,10 @@ pub const Check = struct {
         }
         const k = frames - self.t0;
         if (self.pending) |p| {
-            const st = render3d.render.stats;
+            const st = gx.r3d.stats;
             const mr = prop(world);
             self.samples[p.run][p.shot] = .{
-                .cam = render3d.render.frame.view.pos,
+                .cam = gx.r3d.frame.view.pos,
                 .level = if (mr) |m| m.rt.lod else 0,
                 .shadow_level = if (mr) |m| m.rt.shadow_lod else 0,
                 .triangles = st.triangles,

@@ -664,19 +664,21 @@ extern "c" fn usleep(us: c_uint) c_int;
 
 /// A file system that has a slow copy of one model under every name `m<n>.glb`.
 const FakeIo = struct {
-    var rig: []u8 = &.{};
-    var reads: std.atomic.Value(u32) = .init(0);
+    rig: []u8,
+    reads: std.atomic.Value(u32) = .init(0),
 
-    fn read(_: ?*anyopaque, rel: []const u8) ?[]u8 {
+    fn read(ctx: ?*anyopaque, rel: []const u8) ?[]u8 {
+        const self: *FakeIo = @ptrCast(@alignCast(ctx.?));
         if (!std.mem.startsWith(u8, rel, "m")) return null;
-        _ = reads.fetchAdd(1, .monotonic);
+        _ = self.reads.fetchAdd(1, .monotonic);
         _ = usleep(4000);
-        return alloc.dupe(u8, rig) catch null;
+        return alloc.dupe(u8, self.rig) catch null;
     }
 
-    fn size(_: ?*anyopaque, rel: []const u8) ?u64 {
+    fn size(ctx: ?*anyopaque, rel: []const u8) ?u64 {
+        const self: *FakeIo = @ptrCast(@alignCast(ctx.?));
         if (!std.mem.startsWith(u8, rel, "m")) return null;
-        return rig.len;
+        return self.rig.len;
     }
 };
 
@@ -693,10 +695,9 @@ fn expectNear(w: *ecs.World, ents: []const ecs.Entity, x: f32, radius_in: f32, r
 
 test "streaming: models load in the background, unload behind the camera and stay under the budget" {
     clock.ensure();
-    FakeIo.rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest;
-    defer alloc.free(FakeIo.rig);
-    FakeIo.reads.store(0, .monotonic);
-    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .read = FakeIo.read, .size = FakeIo.size } });
+    var io: FakeIo = .{ .rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest };
+    defer alloc.free(io.rig);
+    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .ctx = &io, .read = FakeIo.read, .size = FakeIo.size } });
     defer loaded.destroy();
     var link: ecs.RunLink = .{ .gpa = testing.allocator, .assets = loaded };
     defer link.deinit();
@@ -737,7 +738,7 @@ test "streaming: models load in the background, unload behind the camera and sta
     try testing.expect(stats.unloads >= 6);
     try testing.expect(stats.loads >= 10);
     try testing.expect(most >= 3 and most <= 4);
-    try testing.expectEqual(stats.loads, FakeIo.reads.load(.monotonic));
+    try testing.expectEqual(stats.loads, io.reads.load(.monotonic));
 
     // Far from everything, everything is freed.
     st.setFocus(Vec3.v(5000, 0, 0));
@@ -749,9 +750,9 @@ test "streaming: models load in the background, unload behind the camera and sta
 
 test "streaming: a mesh that distance culling keeps out of the picture is not loaded until the camera is near its range" {
     clock.ensure();
-    FakeIo.rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest;
-    defer alloc.free(FakeIo.rig);
-    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .read = FakeIo.read, .size = FakeIo.size } });
+    var io: FakeIo = .{ .rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest };
+    defer alloc.free(io.rig);
+    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .ctx = &io, .read = FakeIo.read, .size = FakeIo.size } });
     defer loaded.destroy();
     var link: ecs.RunLink = .{ .gpa = testing.allocator, .assets = loaded };
     defer link.deinit();

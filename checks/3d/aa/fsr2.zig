@@ -54,7 +54,7 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
-            self.vp0 = render3d.render.frame.vp_still;
+            self.vp0 = gx.r3d.frame.vp_still;
         }
         const k = frames - self.t0;
         // The plan of the check, in frames: scale 0.5 with FSR2, bilinear, native, scale 0.5 again, the mover

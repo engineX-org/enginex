@@ -171,7 +171,6 @@ pub const Game = struct {
     }
 
     pub fn destroy(g: *Game) void {
-        if (g.frames > 0) render3d.render.shutdown();
         g.gpa.destroy(g);
     }
 

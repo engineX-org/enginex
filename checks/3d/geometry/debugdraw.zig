@@ -98,12 +98,12 @@ pub const Check = struct {
 
         var line_hits: u32 = 0;
         for ([_]f32{ 0.1, 0.3, 0.5, 0.7, 0.9 }) |t| {
-            const at = project(on, line_a.lerp(line_b, t));
+            const at = project(gx.r3d.frame.vp, on, line_a.lerp(line_b, t));
             if (near(on, at, red)) line_hits += 1;
             if (near(ref, at, red)) self.fail("the reference is red where the line goes", .{});
         }
-        const hidden = boxHits(on, hidden_box, cyan);
-        const shown = boxHits(on, shown_box, yellow);
+        const hidden = boxHits(gx.r3d.frame.vp, on, hidden_box, cyan);
+        const shown = boxHits(gx.r3d.frame.vp, on, shown_box, yellow);
         var circle_hits: u32 = 0;
         for (0..8) |i| {
             const a = std.math.tau * (@as(f32, @floatFromInt(i)) + 0.5) / 8;
@@ -128,8 +128,8 @@ pub const Check = struct {
 
 const Px = struct { x: i32, y: i32 };
 
-fn project(img: gfx.Rgba, p: Vec3) Px {
-    const clip = render3d.render.frame.vp.transform4(p);
+fn project(vp: e.math3d.Mat4, img: gfx.Rgba, p: Vec3) Px {
+    const clip = vp.transform4(p);
     return .{
         .x = @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(img.w))),
         .y = @intFromFloat((1 - (clip.y / clip.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(img.h))),
@@ -145,13 +145,13 @@ fn project2d(gx: *gfx.Gfx, img: gfx.Rgba, p: m.Vec2) Px {
     };
 }
 
-fn boxHits(img: gfx.Rgba, center: Vec3, want: [3]u8) u32 {
+fn boxHits(vp: e.math3d.Mat4, img: gfx.Rgba, center: Vec3, want: [3]u8) u32 {
     var n: u32 = 0;
     for (0..3) |axis| for (0..4) |k| {
         var o = [3]f32{ 0, 0, 0 };
         o[(axis + 1) % 3] = if (k & 1 == 0) -box_half else box_half;
         o[(axis + 2) % 3] = if (k & 2 == 0) -box_half else box_half;
-        if (near(img, project(img, center.add(Vec3.v(o[0], o[1], o[2]))), want)) n += 1;
+        if (near(img, project(vp, img, center.add(Vec3.v(o[0], o[1], o[2]))), want)) n += 1;
     };
     return n;
 }

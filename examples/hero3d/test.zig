@@ -65,8 +65,8 @@ test "hero3d: the hero idles, runs, and the first frame shows what a steady one 
     const sim = try newSim(.{ .registry = &registry, .link = &link });
     defer sim.destroy(alloc);
 
-    render3d.render.beginFrame(&sim.world, c3.current(&sim.world), 1);
-    const first = render3d.render.stats;
+    render3d.Render3d.beginFrame(&sim.world, c3.current(&sim.world), 1);
+    const first = gx.r3d.stats;
 
     const hero_anim = sim.world.get(render3d.Animator3D, sim.hero).?;
     const mr = sim.world.get(render3d.Mesh3D, sim.hero).?;
@@ -75,7 +75,7 @@ test "hero3d: the hero idles, runs, and the first frame shows what a steady one 
     const a = guard.loaded.models.get(mr.rt.asset);
     try std.testing.expect(a.model.meshes.len == 3 and a.model.skin != null and a.model.skin.?.joints.len == 45);
     try std.testing.expectEqualStrings("Idle-loop", hero_anim.currentName(&a.model));
-    const hero_rows = render3d.anim.palettes.current(hero_anim);
+    const hero_rows = render3d.anim.FramePalettes.of(&sim.world).current(hero_anim);
     try std.testing.expect(hero_rows != null);
     try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&hero_rows.?[3]), std.mem.asBytes(&render3d.anim.identity_rows)));
     try std.testing.expect(sim.world.get(e.physics3d.CharacterState3D, sim.hero).?.on_floor);
@@ -84,8 +84,8 @@ test "hero3d: the hero idles, runs, and the first frame shows what a steady one 
     sim.controls().move = Vec3.v(0, 0, -1);
     for (0..30) |_| sim.tick(1.0 / 60.0);
     try std.testing.expectEqualStrings("Run-loop", hero_anim.currentName(&a.model));
-    render3d.render.beginFrame(&sim.world, c3.current(&sim.world), 1);
-    const s = render3d.render.stats;
+    render3d.Render3d.beginFrame(&sim.world, c3.current(&sim.world), 1);
+    const s = gx.r3d.stats;
     try std.testing.expect(s.visible >= 10);
     try std.testing.expect(s.lights >= 15);
     var shadowed_points: u32 = 0;
@@ -94,8 +94,8 @@ test "hero3d: the hero idles, runs, and the first frame shows what a steady one 
         if (pl.cast_shadows) shadowed_points += 1;
     };
     try std.testing.expect(shadowed_points >= 1);
-    try std.testing.expect(render3d.render.frame.n_point_shadows <= render3d.lights.max_point_shadows);
-    const sun = render3d.render.frame.sun orelse return error.NoSun;
+    try std.testing.expect(gx.r3d.frame.n_point_shadows <= render3d.lights.max_point_shadows);
+    const sun = gx.r3d.frame.sun orelse return error.NoSun;
     try std.testing.expectEqual(@as(u32, 4), sun.cascades);
 
     try std.testing.expectEqual(s.entities, first.entities);
@@ -175,6 +175,6 @@ test "hero3d: a tab without the hero is not playable and still draws" {
     const sim = try newSim(.{ .registry = &registry, .link = &link, .scene_text = tab_text, .editor = true });
     defer sim.destroy(alloc);
     try std.testing.expect(!sim.playable());
-    for (0..3) |_| render3d.render.beginFrame(&sim.world, c3.viewAt(&sim.world, 1), 1);
-    try std.testing.expect(render3d.render.stats.entities != 0);
+    for (0..3) |_| render3d.Render3d.beginFrame(&sim.world, c3.viewAt(&sim.world, 1), 1);
+    try std.testing.expect(gx.r3d.stats.entities != 0);
 }

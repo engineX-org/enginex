@@ -30,8 +30,8 @@ fn trianglesAt(sim: *world_mod.Sim, ent: e.ecs.Entity, view: e.camera3d.View3D, 
     const fwd = view.rot.rotate(Vec3.forward);
     sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(view.pos.x + fwd.x * dist, 0, view.pos.z + fwd.z * dist);
     sim.tick(dt);
-    for (0..3) |_| render3d.render.beginFrame(sim.world, view, 1);
-    return render3d.render.stats.triangles;
+    for (0..3) |_| render3d.Render3d.beginFrame(sim.world, view, 1);
+    return sim.h.ctx.gfx.r3d.stats.triangles;
 }
 
 fn runInner(gpa: std.mem.Allocator) !u8 {
@@ -59,7 +59,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
 
     settings.enabled = true;
     const t0 = stm.now();
-    render3d.render.beginFrame(sim.world, view, 1);
+    render3d.Render3d.beginFrame(sim.world, view, 1);
     const ms = stm.ms(stm.since(t0));
     const on_levels = md.lod_levels;
     failf(&f, on_levels > 1, "the loaded hero has {d} levels after LOD is turned on", .{on_levels});
@@ -69,12 +69,12 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     failf(&f, on_near >= on_far, "the hero draws {d} triangles at 3 m and {d} at 150 m", .{ on_near, on_far });
 
     settings.levels = 1;
-    render3d.render.beginFrame(sim.world, view, 1);
+    render3d.Render3d.beginFrame(sim.world, view, 1);
     failf(&f, md.lod_levels == 2, "the hero has {d} levels after the setting asks for 1 coarser level", .{md.lod_levels});
     settings.levels = (lod.Settings{}).levels;
 
     settings.enabled = false;
-    render3d.render.beginFrame(sim.world, view, 1);
+    render3d.Render3d.beginFrame(sim.world, view, 1);
     failf(&f, md.lod_levels == 1, "the hero keeps {d} levels after LOD is turned off", .{md.lod_levels});
     const again_far = trianglesAt(sim, ent, view, 150);
     failf(&f, again_far == off_far, "the hero at 150 m draws {d} triangles with LOD turned off again, {d} the first time", .{ again_far, off_far });
@@ -84,9 +84,9 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     const bytes_before = models.get(handle).bytes;
     for (0..10) |_| {
         settings.enabled = true;
-        render3d.render.beginFrame(sim.world, view, 1);
+        render3d.Render3d.beginFrame(sim.world, view, 1);
         settings.enabled = false;
-        render3d.render.beginFrame(sim.world, view, 1);
+        render3d.Render3d.beginFrame(sim.world, view, 1);
     }
     failf(&f, md.lod_levels == 1, "the hero has {d} levels after ten on and off turns", .{md.lod_levels});
     failf(&f, e.fileio.memStats().live == live_before, "ten on and off turns changed the live memory from {d} to {d} bytes", .{ live_before, e.fileio.memStats().live });

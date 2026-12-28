@@ -262,6 +262,7 @@ const Subject = struct {
     entity: ecs.Entity,
     md: *const Model,
     animator: ?*render3d_anim.Animator3D,
+    palettes: *render3d_anim.FramePalettes,
     xf: transform.GlobalTransform3D,
     targets: [max_targets][]const u8 = undefined,
     target_n: usize = 0,
@@ -290,6 +291,7 @@ fn subject(ui: *Ui, doc: *Doc) ?Subject {
         .entity = ent,
         .md = md,
         .animator = w.get(render3d_anim.Animator3D, ent),
+        .palettes = render3d_anim.FramePalettes.of(w),
         .xf = transform.computeWorld3D(w, ent) orelse .{},
     };
     s.targets[0] = md.path;
@@ -797,8 +799,8 @@ fn preview(ui: *Ui, doc: *Doc, sub: *const Subject) ?*const clip_library.Preview
 fn paletteOf(sub: *const Subject) ?[]Rows {
     const a = sub.animator orelse return null;
     const sk = &sub.md.skeleton.?;
-    if (render3d_anim.palettes.current(a) == null or a.pal_n != sk.joints) return null;
-    return render3d_anim.palettes.writable(a);
+    if (sub.palettes.current(a) == null or a.pal_n != sk.joints) return null;
+    return sub.palettes.writable(a);
 }
 
 fn posePreview(ui: *Ui, doc: *Doc, sub: *const Subject, clip: *const model_mod.Clip) void {
@@ -827,8 +829,9 @@ fn restorePose(ui: *Ui, doc: *Doc) void {
     const w = doc.world();
     if (!w.isAlive(b.entity)) return;
     const a = w.get(render3d_anim.Animator3D, b.entity) orelse return;
-    if (render3d_anim.palettes.current(a) == null or a.pal_n != b.rows.len) return;
-    @memcpy(render3d_anim.palettes.writable(a), b.rows);
+    const palettes = render3d_anim.FramePalettes.of(w);
+    if (palettes.current(a) == null or a.pal_n != b.rows.len) return;
+    @memcpy(palettes.writable(a), b.rows);
 }
 
 fn jointModel(sub: *const Subject, v: *const View, j: usize) Vec3 {

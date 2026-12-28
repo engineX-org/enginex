@@ -60,7 +60,7 @@ fn modelOf(w: *ecs.World, e: ecs.Entity) *const assets.Model {
 }
 
 fn palette(w: *ecs.World, e: ecs.Entity) []const Rows {
-    return anim.palettes.current(animator(w, e)).?;
+    return anim.FramePalettes.of(w).current(animator(w, e)).?;
 }
 
 fn contains(hay: []const u8, needle: []const u8) bool {

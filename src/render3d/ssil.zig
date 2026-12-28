@@ -125,31 +125,6 @@ const Set = struct {
     }
 };
 
-var sets: [gfx.max_views]Set = @splat(.{});
-var pipe_geo: sg.Pipeline = .{};
-var pipe_trace: sg.Pipeline = .{};
-var pipe_temporal: sg.Pipeline = .{};
-var pipe_blur: sg.Pipeline = .{};
-var pipe_up: sg.Pipeline = .{};
-var pipe_copy: sg.Pipeline = .{};
-var smp_linear: sg.Sampler = .{};
-var smp_fetch: sg.Sampler = .{};
-
-/// Makes the pipelines and samplers; call when the graph is activated.
-pub fn prepare(gx: *gfx.Gfx) void {
-    if (smp_linear.id == 0) {
-        smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-        smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-    }
-    if (pipe_geo.id != 0) return;
-    pipe_geo = fullscreen(gx, "ssil_geo", shd.ssilGeoShaderDesc);
-    pipe_trace = fullscreen(gx, "ssil_trace", shd.ssilTraceShaderDesc);
-    pipe_temporal = fullscreen(gx, "ssil_temporal", shd.ssilTemporalShaderDesc);
-    pipe_blur = fullscreen(gx, "ssil_blur", shd.ssilBlurShaderDesc);
-    pipe_up = fullscreen(gx, "ssil_up", shd.ssilUpShaderDesc);
-    pipe_copy = fullscreen(gx, "ssil_copy", shd.ssilCopyShaderDesc);
-}
-
 fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
     var d: sg.PipelineDesc = .{ .shader = gx.programShader(name, f), .color_count = 1 };
     d.colors[0].pixel_format = .RGBA16F;
@@ -157,22 +132,8 @@ fn fullscreen(gx: *gfx.Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.Sha
     return sg.makePipeline(d);
 }
 
-/// Called when a view starts a frame: a frame in which the stage did not run leaves no history for the next.
-pub fn beginView(set: usize) void {
-    const s = &sets[set];
-    if (!s.ready) s.have_history = false;
-    s.absent = !s.ready;
-    s.ready = false;
-}
-
-/// What the opaque pass of view `set` needs this frame: the intensity to scale the light with, or null
-/// when the stage did not run for this view.
-pub fn intensity(set: usize) ?f32 {
-    const s = &sets[set];
-    return if (s.ready) s.intensity else null;
-}
-
 pub const Run = struct {
+    pass: *Pass,
     set: usize,
     /// The single-sample depth of the scene, the lit scene (only its identity is used: another image has
     /// no history; the picture is the one `capture` kept) and the attachment of the image the stage writes.
@@ -200,7 +161,7 @@ pub const Run = struct {
     /// Computes the light of view `r.set` for this frame into `r.out` (`rgb` light, `a` openness), and keeps
     /// the history for the next.
     pub fn run(r: Run) void {
-        const s = &sets[r.set];
+        const s = &r.pass.sets[r.set];
         const w = r.w;
         const h = r.h;
         const ww: i32 = if (r.half) (w + 1) >> 1 else w;
@@ -257,8 +218,8 @@ pub const Run = struct {
         {
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_geo_depth] = r.depth;
-            bind.samplers[shd.SMP_geo_smp] = smp_fetch;
-            drawPass(geo.att, pipe_geo, bind);
+            bind.samplers[shd.SMP_geo_smp] = r.pass.smp_fetch;
+            drawPass(geo.att, r.pass.pipe_geo, bind);
             var p = std.mem.zeroes(shd.SsilGeoParams);
             p.proj = proj;
             p.cam = cam;
@@ -273,9 +234,9 @@ pub const Run = struct {
             bind.views[shd.VIEW_tr_geo] = geo.tex;
             bind.views[shd.VIEW_tr_pgeo] = pgeo.tex;
             bind.views[shd.VIEW_tr_scene] = s.scene.tex;
-            bind.samplers[shd.SMP_tr_fetch] = smp_fetch;
-            bind.samplers[shd.SMP_tr_lin] = smp_linear;
-            drawPass(s.raw.att, pipe_trace, bind);
+            bind.samplers[shd.SMP_tr_fetch] = r.pass.smp_fetch;
+            bind.samplers[shd.SMP_tr_lin] = r.pass.smp_linear;
+            drawPass(s.raw.att, r.pass.pipe_trace, bind);
             var p = std.mem.zeroes(shd.SsilTraceParams);
             p.proj = proj;
             p.cam = cam;
@@ -296,9 +257,9 @@ pub const Run = struct {
             bind.views[shd.VIEW_tp_geo] = geo.tex;
             bind.views[shd.VIEW_tp_pgeo] = pgeo.tex;
             bind.views[shd.VIEW_tp_hist] = paccum.tex;
-            bind.samplers[shd.SMP_tp_fetch] = smp_fetch;
-            bind.samplers[shd.SMP_tp_lin] = smp_linear;
-            drawPass(accum.att, pipe_temporal, bind);
+            bind.samplers[shd.SMP_tp_fetch] = r.pass.smp_fetch;
+            bind.samplers[shd.SMP_tp_lin] = r.pass.smp_linear;
+            drawPass(accum.att, r.pass.pipe_temporal, bind);
             var p = std.mem.zeroes(shd.SsilTemporalParams);
             p.proj = proj;
             p.cam = cam;
@@ -325,8 +286,8 @@ pub const Run = struct {
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_bl_src] = b.src.tex;
             bind.views[shd.VIEW_bl_geo] = geo.tex;
-            bind.samplers[shd.SMP_bl_fetch] = smp_fetch;
-            drawPass(b.dst, pipe_blur, bind);
+            bind.samplers[shd.SMP_bl_fetch] = r.pass.smp_fetch;
+            drawPass(b.dst, r.pass.pipe_blur, bind);
             var p = std.mem.zeroes(shd.SsilBlurParams);
             p.proj = proj;
             p.cam = cam;
@@ -342,8 +303,8 @@ pub const Run = struct {
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_up_src] = s.tmp.tex;
             bind.views[shd.VIEW_up_geo] = geo.tex;
-            bind.samplers[shd.SMP_up_fetch] = smp_fetch;
-            drawPass(r.out, pipe_up, bind);
+            bind.samplers[shd.SMP_up_fetch] = r.pass.smp_fetch;
+            drawPass(r.out, r.pass.pipe_up, bind);
             var p = std.mem.zeroes(shd.SsilUpParams);
             p.proj = proj;
             p.cam = cam;
@@ -402,34 +363,65 @@ fn fadeIn(age: u32) f32 {
     return @as(f32, @floatFromInt(age)) / @as(f32, @floatFromInt(fade_frames));
 }
 
-/// Keeps the lit scene (the stage's `reads[1]`) at the end of the frame, for the next frame's trace. Call after the
-/// passes of view `set` ran, when the stage ran in it.
-pub fn capture(set: usize, scene: sg.View) void {
-    const s = &sets[set];
-    if (!s.ready or s.scene.img.id == 0) return;
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_cp_src] = scene;
-    bind.samplers[shd.SMP_cp_smp] = smp_fetch;
-    drawPass(s.scene.att, pipe_copy, bind);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-    s.scene_valid = true;
-}
+pub const Pass = struct {
+    sets: [gfx.max_views]Set = @splat(.{}),
+    pipe_geo: sg.Pipeline = .{},
+    pipe_trace: sg.Pipeline = .{},
+    pipe_temporal: sg.Pipeline = .{},
+    pipe_blur: sg.Pipeline = .{},
+    pipe_up: sg.Pipeline = .{},
+    pipe_copy: sg.Pipeline = .{},
+    smp_linear: sg.Sampler = .{},
+    smp_fetch: sg.Sampler = .{},
 
-pub fn invalidatePipelines() void {
-    for ([_]*sg.Pipeline{ &pipe_geo, &pipe_trace, &pipe_temporal, &pipe_blur, &pipe_up, &pipe_copy }) |p| {
-        if (p.id != 0) sg.destroyPipeline(p.*);
-        p.* = .{};
+    /// Makes the pipelines and samplers; call when the graph is activated.
+    pub fn prepare(self: *Pass, gx: *gfx.Gfx) void {
+        if (self.smp_linear.id == 0) {
+            self.smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+            self.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        }
+        if (self.pipe_geo.id != 0) return;
+        self.pipe_geo = fullscreen(gx, "ssil_geo", shd.ssilGeoShaderDesc);
+        self.pipe_trace = fullscreen(gx, "ssil_trace", shd.ssilTraceShaderDesc);
+        self.pipe_temporal = fullscreen(gx, "ssil_temporal", shd.ssilTemporalShaderDesc);
+        self.pipe_blur = fullscreen(gx, "ssil_blur", shd.ssilBlurShaderDesc);
+        self.pipe_up = fullscreen(gx, "ssil_up", shd.ssilUpShaderDesc);
+        self.pipe_copy = fullscreen(gx, "ssil_copy", shd.ssilCopyShaderDesc);
     }
-}
 
-pub fn shutdown() void {
-    invalidatePipelines();
-    for (&sets) |*s| s.destroy();
-    if (smp_linear.id != 0) {
-        sg.destroySampler(smp_linear);
-        sg.destroySampler(smp_fetch);
+    /// Called when a view starts a frame: a frame in which the stage did not run leaves no history for the next.
+    pub fn beginView(self: *Pass, set: usize) void {
+        const s = &self.sets[set];
+        if (!s.ready) s.have_history = false;
+        s.absent = !s.ready;
+        s.ready = false;
     }
-    smp_linear = .{};
-    smp_fetch = .{};
-}
+
+    /// What the opaque pass of view `set` needs this frame: the intensity to scale the light with, or null
+    /// when the stage did not run for this view.
+    pub fn intensity(self: *Pass, set: usize) ?f32 {
+        const s = &self.sets[set];
+        return if (s.ready) s.intensity else null;
+    }
+
+    /// Keeps the lit scene (the stage's `reads[1]`) at the end of the frame, for the next frame's trace. Call after the
+    /// passes of view `set` ran, when the stage ran in it.
+    pub fn capture(self: *Pass, set: usize, scene: sg.View) void {
+        const s = &self.sets[set];
+        if (!s.ready or s.scene.img.id == 0) return;
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_cp_src] = scene;
+        bind.samplers[shd.SMP_cp_smp] = self.smp_fetch;
+        drawPass(s.scene.att, self.pipe_copy, bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+        s.scene_valid = true;
+    }
+
+    pub fn invalidatePipelines(self: *Pass) void {
+        for ([_]*sg.Pipeline{ &self.pipe_geo, &self.pipe_trace, &self.pipe_temporal, &self.pipe_blur, &self.pipe_up, &self.pipe_copy }) |p| {
+            if (p.id != 0) sg.destroyPipeline(p.*);
+            p.* = .{};
+        }
+    }
+};

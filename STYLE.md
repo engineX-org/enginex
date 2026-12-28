@@ -182,6 +182,16 @@ types. Prefer encapsulation.
   ones first.
 - `build_zig_zon`: a `build.zig.zon` lists the `LICENSE` file in its `.paths`.
 
+### State
+
+- `no_global_vars`: no `var` at the top of a file or inside a struct. State
+  belongs to what owns it. What a run owns is a field of `Gfx`, `Assets` or the
+  run, which a game reaches through `ctx` and a system through `Gfx.of(w)` and
+  `Assets.of(w)`. What a world owns is a world resource with an `of(w)`
+  function. A `var` stays only when the state is the process's, such as the
+  setup of a C library that has one per process, and then it carries a
+  `zlinter-disable-next-line` with that reason.
+
 ### Leftovers
 
 - `no_todo`: no `TODO` comments. Open an issue.
@@ -216,8 +226,6 @@ types. Prefer encapsulation.
 
 ## Not enforced yet
 
-- `no_global_vars`: module-level `var` is global state. It is switched on in a
-  later pull request, with the state moved into worlds.
 - `require_fmt`: `zig fmt` already checks layout.
 
 ## Adding a rule

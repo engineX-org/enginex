@@ -47,7 +47,7 @@ pub const Check = struct {
             19 => gx.requestScreenshot(png_names[shotIndex(.{ .light = .spot, .on = true })]),
             24 => setLights(.{ .world = world, .light = .spot, .shadows = false }),
             27 => gx.requestScreenshot(png_names[shotIndex(.{ .light = .spot, .on = false })]),
-            36 => return self.evaluate(),
+            36 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -58,7 +58,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         var imgs: [png_names.len]gfx.Rgba = undefined;
         var have: usize = 0;
         defer for (imgs[0..have]) |img| img.deinit();
@@ -66,7 +66,7 @@ pub const Check = struct {
             imgs[have] = gfx.readImageFile(name) orelse return self.unreadable();
             have += 1;
         }
-        const vp = render3d.render.frame.vp;
+        const vp = gx.r3d.frame.vp;
         for (spots) |s| {
             const on = imgs[shotIndex(.{ .light = s.light, .on = true })];
             const off = imgs[shotIndex(.{ .light = s.light, .on = false })];

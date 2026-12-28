@@ -85,13 +85,13 @@ pub const Check = struct {
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.counting) |p| {
-            self.samples[p.run][p.shot].draws = render3d.render.last_stats.draws;
-            self.samples[p.run][p.shot].instances = render3d.render.last_stats.instances;
+            self.samples[p.run][p.shot].draws = gx.r3d.last_stats.draws;
+            self.samples[p.run][p.shot].instances = gx.r3d.last_stats.instances;
             self.counting = null;
         }
         if (self.pending) |p| {
             self.counting = .{ .run = p.run, .shot = p.shot };
-            const st = render3d.render.stats;
+            const st = gx.r3d.stats;
             self.samples[p.run][p.shot] = .{ .visible = st.visible, .culled = st.occlusion_culled, .occluders = st.occluders, .tris = st.occluder_triangles };
             self.pending = null;
         }
@@ -99,7 +99,7 @@ pub const Check = struct {
             const next = k + 1;
             const run = next / per_run;
             const j = next % per_run;
-            if (j == 0) render3d.settings.occlusion_culling = runs[run] == .on;
+            if (j == 0) gx.r3d.settings.occlusion_culling = runs[run] == .on;
             const shot: usize = if (j < settle) 0 else j - settle;
             place(world, poseAt(shot));
             if (j >= settle) {
@@ -108,7 +108,7 @@ pub const Check = struct {
                 self.pending = .{ .run = run, .shot = shot };
             }
         }
-        if (k == total + 6) return self.evaluate();
+        if (k == total + 6) return self.evaluate(gx);
         return null;
     }
 
@@ -117,8 +117,8 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
-        render3d.settings.occlusion_culling = false;
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
+        gx.r3d.settings.occlusion_culling = false;
         const alloc = e.fileio.alloc;
         var lum: [runs.len][n_shots][]f32 = undefined;
         var have: usize = 0;

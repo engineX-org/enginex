@@ -39,7 +39,7 @@ const shd_debugview = @import("shd_debugview");
 const shd_light = @import("shd_light");
 const shd_light2d = @import("shd_light2d");
 const shd_sprite = @import("shd_sprite");
-const render3d_render = if (profile.has3d) @import("render3d/render.zig") else @import("no3d.zig");
+const Render3d = if (profile.has3d) @import("render3d/render.zig").Render3d else @import("no3d.zig").Render3d;
 const fsr2 = if (profile.has3d) @import("render3d/fsr2.zig") else @import("no3d.zig").fsr2;
 const shd_resample = if (profile.has3d) @import("shd_resample") else struct {};
 const shd_smaa = if (profile.has_smaa) @import("shd_smaa") else struct {};
@@ -962,6 +962,8 @@ pub const Gfx = struct {
     particle_pipes: particle_sim.Pipes = .{},
     debug_pass: debug_pass.Pass = .{},
     smaa: smaa.Pass = .{},
+    /// The 3D renderer: its settings, the counters of its frames and what it draws from. Empty in a 2D project.
+    r3d: Render3d = .{},
 
     /// `effects` are the game's own shader effects, which its render graph can then name (`app.Options.effects`). The
     /// slices of each must be comptime constants. `headless` makes the renderer of a run with no graphics device.
@@ -985,6 +987,7 @@ pub const Gfx = struct {
         self.warned_layers.deinit(alloc);
         self.lights.deinit(alloc);
         self.lights2d.deinit();
+        self.r3d.deinit();
         self.particles2d.deinit();
         self.occluders.deinit(alloc);
         self.occluder_segments.deinit(alloc);
@@ -1073,8 +1076,8 @@ pub const Gfx = struct {
     }
 
     fn invalidatePipelines(self: *Gfx) void {
-        render3d_render.invalidatePipelines();
-        fsr2.invalidate();
+        self.r3d.invalidatePipelines();
+        self.r3d.fsr2.invalidate();
         self.smaa.invalidate();
         self.lights2d.invalidate();
         self.particles2d.invalidate();
@@ -1565,7 +1568,7 @@ pub const Gfx = struct {
         const plan = &h.plan;
         for (plan.warnings) |wmsg| log.warn("gfx: warning: {s}\n", .{wmsg});
         self.rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
-        render3d_render.beginPrepare();
+        self.r3d.beginPrepare();
         self.lights2d.soft_used = false;
         for (plan.steps, self.rt_steps) |st, *rt| {
             rt.* = .{};
@@ -1584,7 +1587,7 @@ pub const Gfx = struct {
                         rt.n_fx += 1;
                     }
                 },
-                .scene3d => |ss| render3d_render.prepareStep(self, plan, ss, plan.passes[st.pass].on),
+                .scene3d => |ss| self.r3d.prepareStep(self, plan, ss, plan.passes[st.pass].on),
                 .lights => |ls| {
                     rt.pipe = self.pipeFor(.{ .kind = if (ls.soft) .light2d else .light, .dest = Dest.of(&.{dest(plan, ls.target)}) });
                     if (ls.soft) self.lights2d.soft_used = true;
@@ -1916,7 +1919,7 @@ pub const Gfx = struct {
     }
 
     fn showsContext(self: *Gfx, r: Run) bool {
-        return self.ctx_frame and self.editor_mode and r.set == 1;
+        return self.ctx_frame and self.editor_mode and r.set == scene_view_set;
     }
 
     fn computeGeo(self: *Gfx, plan: *const pl.Plan, dst: *[pl.max_outputs]OutGeo, r: Run) void {
@@ -2023,11 +2026,11 @@ pub const Gfx = struct {
                 .enabled => putFloats(out, fl.offset, &.{if (f.enabled) 1 else 0}),
                 .history_valid => putFloats(out, fl.offset, &.{if (f.history_valid) 1 else 0}),
                 .time => putFloats(out, fl.offset, &.{self.time}),
-                .debug => putFloats(out, fl.offset, &.{render3d_render.debugMode()}),
+                .debug => putFloats(out, fl.offset, &.{self.r3d.debugMode()}),
                 .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
                 .xform => putFloats(out, fl.offset, &f.xform),
-                .camera => putFloats(out, fl.offset, &render3d_render.cameraParams()),
-                .tonemap => putFloats(out, fl.offset, &render3d_render.tonemapParams()),
+                .camera => putFloats(out, fl.offset, &self.r3d.cameraParams()),
+                .tonemap => putFloats(out, fl.offset, &self.r3d.tonemapParams()),
                 .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
                 .texel => |n| {
                     const view = ed.textures[n].view;
@@ -2268,7 +2271,7 @@ pub const Gfx = struct {
 
     fn runFsr2(self: *Gfx, o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
         if (comptime !profile.has3d) return;
-        const cam = render3d_render.cameraParams();
+        const cam = self.r3d.cameraParams();
         const tgt = &self.slot_imgs[o.fs.target.slot];
         var view_color: sg.View = .{};
         var view_vel: sg.View = .{};
@@ -2292,14 +2295,15 @@ pub const Gfx = struct {
             self.runFsr2Resample(o.fs, self.fsr2_resample_pipe);
             return;
         }
-        const fresh = o.ctx.ensure(render, display);
+        const fresh = o.ctx.ensure(&self.r3d.fsr2, render, display);
         var sharp: [4]f32 = .{ 0, 0, 0, 0 };
         var nm: [128]u8 = undefined;
         const name = std.mem.print(&nm, "{s}.sharpness", .{o.pass.name}) catch "";
         _ = o.plan.getUniform(self.registry.slice(), name, &sharp);
-        const jit = render3d_render.jitterNdc();
+        const jit = self.r3d.jitterNdc();
         const ys: f32 = if (self.origin_top_left) -1 else 1;
         o.ctx.dispatch(.{
+            .shared = &self.r3d.fsr2,
             .color = view_color,
             .velocity = view_vel,
             .depth = view_depth,
@@ -2455,14 +2459,14 @@ pub const Gfx = struct {
     }
 
     fn prepareDebug(self: *Gfx, r: Run, g: *const OutGeo, output: u8) void {
-        self.debug_scene_view = self.editor_mode and r.set == 1;
+        self.debug_scene_view = self.editor_mode and r.set == scene_view_set;
         self.debug_vp = null;
         self.debug_depth = null;
         if (comptime !profile.has3d) return;
         if (output != 0 or self.debug_frame.of(.{ .dim = .d3, .scene_view = self.debug_scene_view }).len == 0) return;
         const depth = self.debug_frame.depth[@intFromBool(self.debug_scene_view)];
         const att: ?sg.View = if (depth) self.debug_pass.depthTarget(r.set, g.px[2], g.px[3]) else null;
-        const vp = render3d_render.debugView(self, att, g.px[2], g.px[3]) orelse return;
+        const vp = self.r3d.debugView(self, att, g.px[2], g.px[3]) orelse return;
         self.debug_vp = vp.m;
         if (depth) self.debug_depth = r.set;
     }
@@ -2580,7 +2584,7 @@ pub const Gfx = struct {
                     .view_w = @as(f32, @floatFromInt(vs.run_w)) / k,
                     .view_h = @as(f32, @floatFromInt(vs.run_h)) / k,
                     .target = &vs.target,
-                    .set = 0,
+                    .set = game_view_set,
                 };
                 n_runs = 1;
             }
@@ -2666,7 +2670,7 @@ pub const Gfx = struct {
         self.peek_want = false;
 
         var peek_run: usize = 0;
-        for (runs[0..n_runs], 0..) |r, ri| if (r.set == 0) {
+        for (runs[0..n_runs], 0..) |r, ri| if (r.set == game_view_set) {
             peek_run = ri;
         };
 
@@ -2686,7 +2690,7 @@ pub const Gfx = struct {
 
         const saved = .{ self.fb_w, self.fb_h, self.view_w, self.view_h };
         for (runs[0..n_runs], 0..) |r, ri| {
-            const history_reset = render3d_render.takeHistoryReset(r.set);
+            const history_reset = self.r3d.takeHistoryReset(r.set);
             self.cur_ctx = self.showsContext(r);
             const batches_cur = if (self.cur_ctx) &self.batches_all else &self.batches;
             self.fb_w = r.fb_w;
@@ -2695,7 +2699,7 @@ pub const Gfx = struct {
             self.view_h = r.view_h;
             self.slot_imgs = self.slot_sets[r.set];
             self.realizeSlots();
-            if (self.editor_mode) render3d_render.prepareView(self, r.set, r.view3d) else if (ri == 0) render3d_render.uploadFrame(self);
+            if (self.editor_mode) self.r3d.prepareView(self, r.set, r.view3d) else if (ri == 0) self.r3d.uploadFrame(self);
             for (plan.steps, self.rt_steps, 0..) |*st, *rt, step_i| {
                 if (self.editor_mode and st.output != 0) continue;
                 const zone = prof.zoneNamed(st.zone);
@@ -2704,7 +2708,7 @@ pub const Gfx = struct {
                 switch (st.data) {
                     .scene3d => |ss| {
                         const on = plan.passes[st.pass].on;
-                        if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) render3d_render.runStep(.{ .gfx = self, .plan = plan, .ss = ss, .on = on });
+                        if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) self.r3d.runStep(.{ .gfx = self, .plan = plan, .ss = ss, .on = on });
                     },
                     .canvas => |cs| {
                         if (st.begin) self.beginOffscreen(cs.targets[0..cs.n_targets]);
@@ -2724,7 +2728,7 @@ pub const Gfx = struct {
                     .fullscreen => |fs| {
                         const on = plan.passes[st.pass].on;
                         if (fs.fsr2) {
-                            const live = on and !(self.editor_mode and r.set != 0);
+                            const live = on and !(self.editor_mode and r.set != game_view_set);
                             self.runFsr2(.{ .plan = plan, .fs = fs, .ctx = &self.fsr2_sets[r.set][step_i], .pass = &plan.passes[st.pass], .on = live, .reset = history_reset });
                         } else if (fs.history) {
                             self.runHistory(.{ .plan = plan, .fs = fs, .hs = &self.hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset });
@@ -2737,7 +2741,7 @@ pub const Gfx = struct {
                     .present => |ps| {
                         // The last frame's picture for the stages that read it: before the window's pass, which
                         // a screenshot reads back from the bound framebuffer on OpenGL.
-                        render3d_render.endView(self);
+                        self.r3d.endView(self);
                         if (comptime debug.compiled) if (self.debug_frame.lines.len > 0) self.prepareDebug(r, g, st.output);
                         self.runPresent(.{ .plan = plan, .ps = ps, .rt = rt, .g = g, .pass = &plan.passes[st.pass], .shot = shot, .metal_shot = metal_shot, .r = r, .enabled = plan.passes[st.pass].on, .smaa_set = &self.smaa_sets[r.set][step_i], .profiler = o.profiler, .assets = o.assets });
                     },
@@ -3283,6 +3287,8 @@ fn dest(plan: *const pl.Plan, a: pl.AttachUse) sg.PixelFormat {
 }
 
 pub const max_views = 2;
+pub const game_view_set = 0;
+pub const scene_view_set = 1;
 
 /// What an editor panel asks for: the frame drawn into an image of its own, shown in an ImGui panel.
 pub const ViewRequest = struct {

@@ -175,6 +175,7 @@ fn fromQ(q: jc.JPH_Quat) Quat {
 
 // ------------------------------------------------------------------ process-wide Jolt state
 
+// zlinter-disable-next-line no_global_vars - Jolt registers its allocator, factory and types once per process: this counts the worlds that need them
 var jolt_users: std.atomic.Value(u32) = .init(0);
 
 fn acquireJolt() void {

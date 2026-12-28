@@ -169,9 +169,10 @@ fn hashOf(g: *Game) u64 {
     return h.final();
 }
 
-fn once(workers: ?u32, hashes: *std.ArrayList(u64)) !void {
+fn once(workers: ?u32, lod: e.render3d.anim_lod.Settings, hashes: *std.ArrayList(u64)) !void {
     var h = try e.app.Harness(Game).initWorkers(e.fileio.alloc, game_mod.options, workers);
     defer h.deinit();
+    e.render3d.anim_lod.Settings.of(h.ctx.world).* = lod;
     const g = h.game;
     try script(g, hashes);
 }
@@ -180,17 +181,15 @@ test "anim3d: scripted keyboard and gamepad input gives the states and blend wei
     try setup();
     var a: std.ArrayList(u64) = .empty;
     defer a.deinit(testing.allocator);
-    try once(0, &a);
+    try once(0, .{}, &a);
     var b: std.ArrayList(u64) = .empty;
     defer b.deinit(testing.allocator);
-    try once(null, &b);
+    try once(null, .{}, &b);
     try testing.expectEqualSlices(u64, a.items, b.items);
-    e.render3d.anim_lod.defaults = .{ .rate_lod = true, .budget = 1, .share_poses = true, .skip_hidden = true };
-    defer e.render3d.anim_lod.defaults = .{};
     for ([_]?u32{ 0, null }) |workers| {
         var c: std.ArrayList(u64) = .empty;
         defer c.deinit(testing.allocator);
-        try once(workers, &c);
+        try once(workers, .{ .rate_lod = true, .budget = 1, .share_poses = true, .skip_hidden = true }, &c);
         try testing.expectEqualSlices(u64, a.items, c.items);
     }
 }

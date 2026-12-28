@@ -317,7 +317,7 @@ pub const Check = struct {
             sRef(world);
         }
         if (k == t_shots - 1) {
-            self.vp = render3d.render.frame.vp_still;
+            self.vp = gx.r3d.frame.vp_still;
             self.region = self.regions();
         }
         if (k >= t_shots and k < t_shots + gap * n_shots) {
@@ -518,8 +518,8 @@ pub const Check = struct {
         if (i < series_n) setYaw(world, orbit_step * @as(f32, @floatFromInt(i + 1)));
         if (i >= 2 and i - 2 < series_n) {
             gx.requestScreenshot(self.seriesPng(s, i - 2));
-            if (s == swim_plain) self.swim_vp[0][i - 2] = render3d.render.frame.vp_still;
-            if (s == swim_taa) self.swim_vp[1][i - 2] = render3d.render.frame.vp_still;
+            if (s == swim_plain) self.swim_vp[0][i - 2] = gx.r3d.frame.vp_still;
+            if (s == swim_taa) self.swim_vp[1][i - 2] = gx.r3d.frame.vp_still;
         }
         if (i == series_len - 1) setYaw(world, 0);
     }

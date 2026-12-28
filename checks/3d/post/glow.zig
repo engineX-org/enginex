@@ -91,7 +91,7 @@ pub const Check = struct {
         switch (k) {
             0 => {
                 setSsao(.{ .gfx = gx, .on = false });
-                self.vp = render3d.render.frame.vp_still;
+                self.vp = gx.r3d.frame.vp_still;
                 setParam(gx, "materials/tonemap.material", "exposure", exposure);
                 setParam(gx, "materials/tonemap.material", "saturation", 1);
                 setParam(gx, "materials/tonemap.material", "vignette", 0);

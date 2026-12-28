@@ -749,7 +749,7 @@ the render scale or the target size
 changes, when the pass is switched on, when the camera brain cuts
 (`CameraBrain3D.cuts`), when the view moves more than
 5 m or turns more than about 50 degrees in one frame, and when the game calls
-`render3d.render.resetHistory()`. Lockstep
+`ctx.gfx.r3d.resetHistory()`. Lockstep
 runs draw the same pictures every time: the jitter is the rendered frame count
 modulo `phases`, and the history
 follows from the frames before it.
@@ -876,7 +876,7 @@ velocity stage like TAA, and a perspective camera.
   with a message naming the pass and the target.
 - The projection is jittered with FSR2's sequence (Halton 2, 3 in render pixels,
   `8 * ratio^2` phases). History starts again like TAA's: a new size, a camera
-  cut, `render3d.render.resetHistory()`. Exposure is FSR2's automatic one.
+  cut, `ctx.gfx.r3d.resetHistory()`. Exposure is FSR2's automatic one.
 - Switched off, or in the editor's Scene view, the pass copies `color`
   bilinearly
   to the size of the target. Not done: reactive and transparency masks (a
@@ -1033,9 +1033,10 @@ not get it, and neither does the G-buffer that reflections read the roughness
 cutoff from.
 
 It is a setting of the renderer and not of a scene, so it is in
-`render3d.settings` (the same struct as
-`volfog_grid`), not in the `Environment` component, and a scene without an
-`Environment` has it too:
+`ctx.gfx.r3d.settings` (the same struct as `volfog_grid`), not in the
+`Environment` component, and a scene without an `Environment` has it too. Each
+run has its own `ctx.gfx.r3d`, with the settings and the counters of its frames
+(`stats`).
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -1044,13 +1045,12 @@ It is a setting of the renderer and not of a scene, so it is in
 | `roughness_limiter_limit` | `0.18` | 0 to 1. The most the squared roughness grows by (a roughness of 0.04 rises to 0.43 at most). |
 
 It is on by default. Switch it off at start up
-(`render3d.settings.roughness_limiter = false;`). It leaves a mirror-smooth flat
-surface alone, softens the
-sparkle of a rippled shiny floor, and also makes a rippled surface glossier (the
-widened highlight covers
-more pixels), so a floor made for sparkle looks different with it on.
-`render3d.settings.roughness_limiter_amount` (0.25)
-and `roughness_limiter_limit` (0.18) tune it.
+(`ctx.gfx.r3d.settings.roughness_limiter = false;`). It leaves a mirror-smooth
+flat surface alone, softens the sparkle of a rippled shiny floor, and also makes
+a rippled surface glossier (the widened highlight covers more pixels), so a
+floor made for sparkle looks different with it on.
+`ctx.gfx.r3d.settings.roughness_limiter_amount` (0.25) and
+`roughness_limiter_limit` (0.18) tune it.
 
 ### Quality settings
 
@@ -3282,7 +3282,7 @@ In a 3D tab the context is drawn by the renderer, with no game hooks. The
 context scene's models are
 placed so the file's root sits where the instance did (rotation and scale
 included), the instances of
-the file are left out, and `render3d.render.setContext`
+the file are left out, and `Render3d.setContext`
 (`editor.context.attach3D`, once a frame) hands the
 world to the renderer. Its models are drawn after the tab's own, in the Scene
 view's frame only
@@ -3429,7 +3429,7 @@ through
   camera (more than 5 m or about 50
   degrees in a frame), when the view was not drawn the frame before (a hidden
   tab), and at
-  `render3d.render.resetHistory()`. A model's own motion comes from the poses
+  `ctx.gfx.r3d.resetHistory()`. A model's own motion comes from the poses
   the game view already recorded, so
   moving a model in the Scene view is reprojected. The models of a tab's context
   are drawn still. FSR2 keeps
@@ -3686,28 +3686,22 @@ point shadows.
 - Lighting: clustered forward, 16x9x24 clusters, up to 64 lights per cluster and
   1024 lights. A compute shader bins the lights.
 - Shadows: sun cascades, spot lights and point lights. Every light casts shadows
-  by default
-  (`cast_shadows = true`); set it to false for small fill lights so they leave
-  the budget to the lights
-  that matter. A shadowed point light gets six
-  90 degree depth faces, packed as tiles in one 2D target (6 across, 4 down:
-  face = column, shadow slot =
-  row; the tile is the smaller of width / 6 and height / 4, so a 3072 x 2048
-  target gives 512 texel tiles).
-  The `point_shadows` stage of the render graph (a `depth` target, read by the
-  lit passes) turns them on; a
-  graph without it has none and the lights stay unshadowed. At most 4 lights per
-  frame get faces: the
-  lowest distance to the camera over range, ties by entity. A face with no
-  casters, or that the view cannot
-  reach, is not drawn. `PointLight3D.depth_bias` is in metres along the face
-  axis; the normal offset follows
-  the texel size at the fragment's distance. `render3d.settings.point_shadows =
-  false` turns them off
-  to compare. Counters: `render3d.point_lights`, `render3d.point_faces`,
-  `render3d.point_draws`. Not done: caching the
-  faces of lights that do not move, soft edges beyond the 3 x 3 PCF (the sun and
-  spot lights have the rotated disk above).
+  by default (`cast_shadows = true`); set it to false for small fill lights so
+  they leave the budget to the lights that matter. A shadowed point light gets
+  six 90 degree depth faces, packed as tiles in one 2D target (6 across, 4 down:
+  face = column, shadow slot = row; the tile is the smaller of width / 6 and
+  height / 4, so a 3072 x 2048 target gives 512 texel tiles). The
+  `point_shadows` stage of the render graph (a `depth` target, read by the lit
+  passes) turns them on; a graph without it has none and the lights stay
+  unshadowed. At most 4 lights per frame get faces: the lowest distance to the
+  camera over range, ties by entity. A face with no casters, or that the view
+  cannot reach, is not drawn. `PointLight3D.depth_bias` is in metres along the
+  face axis; the normal offset follows the texel size at the fragment's
+  distance. `ctx.gfx.r3d.settings.point_shadows = false` turns them off to
+  compare. Counters: `render3d.point_lights`, `render3d.point_faces`,
+  `render3d.point_draws`. Not done: caching the faces of lights that do not
+  move, soft edges beyond the 3 x 3 PCF (the sun and spot lights have the
+  rotated disk above).
 - Sun and spot shadows are filtered with 8 hardware-compared taps on a Vogel
   disk, rotated per pixel by interleaved gradient
   noise. The radius is 2 texels of the cascade, and it follows the view depth
@@ -3900,15 +3894,14 @@ palettes on hero and wolf.
   the same arithmetic as the palette).
   The animation graph, IK and motion matching are meant to read and write these
   poses.
-- `Animator3D` does not hold a palette. `render3d.anim.palettes` holds the
-  palette of the frame being built and the
-  one the last drawn frame had, one buffer each, `joints * 48` bytes per entity.
-  `palettes.current(animator)` is
-  the palette of the last update and `palettes.previous(animator)` the one of
-  the last drawn frame, which the
+- `Animator3D` does not hold a palette. `render3d.anim.FramePalettes.of(&world)`
+  holds the palette of the frame being built and the one the last drawn frame
+  had, one buffer each, `joints * 48` bytes per entity.
+  `palettes.current(animator)` is the palette of the last update and
+  `palettes.previous(animator)` the one of the last drawn frame, which the
   velocity pass uses for temporal antialiasing however many ticks ran between
-  two frames. Entities are laid out
-  in query order, so the buffer does not depend on the number of workers.
+  two frames. Entities are laid out in query order, so the buffer does not
+  depend on the number of workers.
 - Models with more than one root joint, or non-joint nodes between joints, are
   supported (the transform between a
   joint and its parent joint is kept at rest). Channels that target a node that
@@ -3930,32 +3923,27 @@ palettes on hero and wolf.
   palette cut at 64 joints would put the rings of the joints above somewhere
   else.
 - The skin cache skins a mesh once a frame, not once in every pass. After the
-  palettes are uploaded and the morph blend
-  has run, the compute shader `skin.glsl` writes every skinned mesh the frame
-  draws into a per-view buffer: position,
-  normal and tangent in the mesh's space, 40 bytes a vertex. The texture
-  coordinates stay in the mesh's own vertex buffer,
-  which the draws bind as a second stream. When the render graph has a
-  `velocity` stage, a second buffer holds the position
-  of the vertex in the frame before, 12 bytes, from last frame's palette and
-  morph blend; without that stage nothing is
-  allocated or written for it. The depth prepass, the shadow maps, the colour
-  passes, the velocity pass and the SSR pass
-  draw skinned meshes from these buffers as plain vertex buffers, with the
-  shaders of static meshes and the entity's matrix.
-  A skinned mesh draws with the `.static_mesh` layout, so a custom material has
-  no skinned variant. A morphed and skinned mesh is blended first and skinned
-  from the morph buffer. Entities with the same mesh and the
-  same palette, this frame and the frame before, share one skinned output. That
-  covers poses the animation level of detail
-  shares and paused clones. The cache holds 40 bytes for each distinct skinned
-  vertex a frame draws, in each view, and 52
-  with a velocity stage. Hero has 17,884 vertices, so 200 characters in 200
-  poses take 143 MB, or 186 MB with velocity.
-  `render.stats.skin_vertices` counts the vertices. There is no budget and no
-  second path. One dispatch skins the draws of a
-  mesh, up to 128 poses. `zig build bench-checks3d -Dcheck=skinbench` times 200
-  animated characters with shadows.
+  palettes are uploaded and the morph blend has run, the compute shader
+  `skin.glsl` writes every skinned mesh the frame draws into a per-view buffer:
+  position, normal and tangent in the mesh's space, 40 bytes a vertex. The
+  texture coordinates stay in the mesh's own vertex buffer, which the draws bind
+  as a second stream. When the render graph has a `velocity` stage, a second
+  buffer holds the position of the vertex in the frame before, 12 bytes, from
+  last frame's palette and morph blend; without that stage nothing is allocated
+  or written for it. The depth prepass, the shadow maps, the colour passes, the
+  velocity pass and the SSR pass draw skinned meshes from these buffers as plain
+  vertex buffers, with the shaders of static meshes and the entity's matrix. A
+  skinned mesh draws with the `.static_mesh` layout, so a custom material has no
+  skinned variant. A morphed and skinned mesh is blended first and skinned from
+  the morph buffer. Entities with the same mesh and the same palette, this frame
+  and the frame before, share one skinned output. That covers poses the
+  animation level of detail shares and paused clones. The cache holds 40 bytes
+  for each distinct skinned vertex a frame draws, in each view, and 52 with a
+  velocity stage. Hero has 17,884 vertices, so 200 characters in 200 poses take
+  143 MB, or 186 MB with velocity. `ctx.gfx.r3d.stats.skin_vertices` counts the
+  vertices. There is no budget and no second path. One dispatch skins the draws
+  of a mesh, up to 128 poses. `zig build bench-checks3d -Dcheck=skinbench` times
+  200 animated characters with shadows.
 - A vertex has up to 8 joint influences. The loader reads `JOINTS_0`/`WEIGHTS_0`
   and, when present, `JOINTS_1`/`WEIGHTS_1`,
   and rescales the weights of all of them to sum to 255. A file with more sets
@@ -4186,17 +4174,14 @@ const hand = render3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gamep
   skin is in that frame. An `Animator3D` with
   `lod_pin` is never hidden or slowed.
 - Order. The tick's pose is written by `animateSystem` (`.update`). The
-  attachment is placed after every
-  `transform.propagate3D` (a hook at its end, so the physics pipeline's two
-  propagations are covered), from the tick's
+  attachment is placed after every `transform.propagate3D` (a hook at its end,
+  so the physics pipeline's two propagations are covered), from the tick's
   palette and world transform: gameplay, cameras, trails and physics read it in
-  the same tick. A frame
-  (`render.beginFrame`, and `render.prepareView` for an editor view) places it
-  again before anything is extracted, from the
+  the same tick. A frame (`Render3d.beginFrame`, and `Render3d.prepareView` for
+  an editor view) places it again before anything is extracted, from the
   target's world transform at the frame's `alpha` and the palette the draw uses,
-  and sets `PrevTransform3D` to the same
-  value so it is not interpolated a second time. The frame's values are taken
-  back at the start of the next tick
+  and sets `PrevTransform3D` to the same value so it is not interpolated a
+  second time. The frame's values are taken back at the start of the next tick
   (`.pre_update`), so a render never changes what the simulation reads.
 - The Inspector lists the target's joints in a searchable combo (a name that is
   not in the list can be typed too) and the
@@ -4413,14 +4398,13 @@ hashes
 are the same either way, because the logic does not depend on the pose.
 
 ```zig
-render3d.anim_lod.of(&world).* = .{ .budget = 400 };       // the defaults and a cap of 400 evaluations a tick
-render3d.anim_lod.of(&world).* = render3d.anim_lod.off;         // full evaluation
-// render3d.anim_lod.defaults is what a world starts with, for a game that sets it before the world runs
+render3d.anim_lod.Settings.of(&world).* = .{ .budget = 400 };       // the defaults and a cap of 400 evaluations a tick
+render3d.anim_lod.Settings.of(&world).* = render3d.anim_lod.off;         // full evaluation
 world.get(render3d.Animator3D, player).?.lod_pin = true;   // always full rate, never deferred or skipped
 world.get(render3d.Animator3D, boss).?.lod_bias = 2;        // keeps its full rate twice as long as the others
 ```
 
-| Setting (`render3d.anim_lod.of(&world)`) | Default | Meaning |
+| Setting (`render3d.anim_lod.Settings.of(&world)`) | Default | Meaning |
 | --- | --- | --- |
 | `rate_lod` | true | Evaluate small entities every 2nd, 4th or 8th tick. |
 | `half_below`, `quarter_below`, `eighth_below` | 0.30, 0.12, 0.05 | Size on the screen (share of the screen height) below which the rate is 2, 4, 8. |
@@ -4485,19 +4469,16 @@ The pose cache of an entity is freed when it despawns or changes model.
   entities stand in the same state at the same
   phase, which a crowd that starts together does.
 - Hidden. The renderer stamps an entity when one of its draw lists holds it (the
-  camera's after occlusion, a sun
-  cascade, a spot or point shadow face). A skinned mesh that the frustum, the
-  draw distance or occlusion keeps out, and
+  camera's after occlusion, a sun cascade, a spot or point shadow face). A
+  skinned mesh that the frustum, the draw distance or occlusion keeps out, and
   that casts into no shadow map that reaches it, is not evaluated, and its logic
-  ticks as always. A mesh that the
-  next frame draws gets its pose first (`anim_lod.catchUp`, `Stats.caught_up`),
-  and its motion vectors start fresh.
-  A frame is one `render.beginFrame`, however many views the editor builds from
-  it, so an entity that only a second
-  view shows is not skipped. A pose source gets the time since its entity's last
-  evaluation as its `dt`.
-  An entity spawned after the first frame is not drawn until a frame holds it,
-  so its first pose comes with that frame.
+  ticks as always. A mesh that the next frame draws gets its pose first
+  (`anim_lod.State.catchUp`, `Stats.caught_up`), and its motion vectors start
+  fresh. A frame is one `Render3d.beginFrame`, however many views the editor
+  builds from it, so an entity that only a second view shows is not skipped. A
+  pose source gets the time since its entity's last evaluation as its `dt`. An
+  entity spawned after the first frame is not drawn until a frame holds it, so
+  its first pose comes with that frame.
 - Bounds. A skinned model's frustum box is the box around the skinned vertices
   in every pose its clips make, with the
   root locked and free, sampled 30 times a second at load (`Model.anim_bounds`:
@@ -4517,7 +4498,8 @@ The pose cache of an entity is freed when it despawns or changes model.
   are the same for every level. The
   `MSFT_lod` nodes of a file are still read for static meshes only.
 
-`render3d.anim_lod.stats` has the counts of the last tick: `animated`,
+`render3d.anim_lod.State.of(&world).stats` has the counts of the last tick:
+`animated`,
 `evaluated`, `shared`, `deferred`, `forced`,
 `hidden`, `base_only` and `caught_up`.
 
@@ -4583,31 +4565,29 @@ are hidden.
   slerp from the animation's to the solved one, so ramping a weight moves joints
   smoothly.
 - Where it runs. `animateSystem` calls `render3d.ik.gather` first, in one serial
-  pass
-  in query order: it resolves names, reads
-  target entities, casts the foot rays, smooths and writes the plan
-  (`IkRig.rt.plan`, steps in model space) of every rig. The
-  evaluation (`anim_lod.tick`, or the plain path with every switch off) then
-  applies each entity's own plan to its pose in
-  parallel, so nothing about a result depends on a thread. The foot rays start
-  from the pose the animation made in the tick before
-  (the logic state of the last tick), because the pose of this tick is made in
-  parallel. The pose a foot ray reads and the plan are the same for 0 and N
-  workers.
+  pass in query order: it resolves names, reads target entities, casts the foot
+  rays, smooths and writes the plan (`IkRig.rt.plan`, steps in model space) of
+  every rig. The evaluation (`anim_lod.State.tick`, or the plain path with every
+  switch off) then applies each entity's own plan to its pose in parallel, so
+  nothing about a result depends on a thread. The foot rays start from the pose
+  the animation made in the tick before (the logic state of the last tick),
+  because the pose of this tick is made in parallel. The pose a foot ray reads
+  and the plan are the same for 0 and N workers.
 - Level of detail. An entity whose rate level of detail reaches `base_rate`
   skips IK like a graph skips its layers
   (`Detail.base`). The plan is part of the key that shared poses use, in hash
   and in the full comparison, so an entity with IK never
   shares a pose with one without, or with a different plan; two entities with
   equal plans do share. A hidden entity is not gathered; the
-  frame that draws it again gathers it (`anim_lod.catchUp`, `anim_lod.wake`) and
+  frame that draws it again gathers it (`anim_lod.State.catchUp`,
+  `anim_lod.State.wake`) and
   evaluates its pose with IK, with smoothed
   values starting from the target.
 - Logic side. `jointWorldLogic` (`attach` and `anim`) stays the pose of the clip
   or graph without IK. It is what gameplay reads, the same
   for 0 and N workers and every level of detail, and IK depends on the physics
   world and the tick history. A game that needs the
-  displayed joint reads the palette (`render3d.anim.palettes.current`) or
+  displayed joint reads the palette (`render3d.anim.FramePalettes.current`) or
   attaches an
   entity to it.
 - In the editor the Scene view draws the rig of the selected entity with
@@ -4838,10 +4818,10 @@ A mesh that the meshes in front of it hide completely is left out of the draw
 lists. It is off by default.
 
 ```zig
-render3d.settings.occlusion_culling = true;
+ctx.gfx.r3d.settings.occlusion_culling = true;
 ```
 
-| Setting (`render3d.settings`) | Default | Meaning |
+| Setting (`ctx.gfx.r3d.settings`) | Default | Meaning |
 | --- | --- | --- |
 | `occlusion_culling` | `false` | Turns it on. |
 | `occlusion_width` | 256 | Texels across the depth buffer; the height follows the aspect. Fewer is faster and culls less. |
@@ -4887,8 +4867,8 @@ out by less than a texel
 
 Cost and gain, `zig build bench-checks3d -Dcheck=occlusionbench` times 1600
 props behind one wall with culling off (`plain`) and on (`culled`), and with
-`render3d.settings.shadows = false` (`plain_noshadows`, `culled_noshadows`). The
-shadow maps still draw every prop.
+`ctx.gfx.r3d.settings.shadows = false` (`plain_noshadows`, `culled_noshadows`).
+The shadow maps still draw every prop.
 
 Counters: `Stats.occlusion_culled` (meshes it kept out of the view),
 `Stats.occluders` and
@@ -4898,7 +4878,7 @@ Counters: `Stats.occlusion_culled` (meshes it kept out of the view),
 
 `zig build bench-checks3d -Dcheck=occlusionbench` puts a wall in front of a 40 x
 40 field of props and times it with culling off and on, with
-shadows and without (`render3d.settings.occlusion_width` and
+shadows and without (`ctx.gfx.r3d.settings.occlusion_width` and
 `occlusion_triangles` set the depth buffer). `test-checks3d-occlusion` shoots a
 camera path past a wall (a walk along it, a fast turn, cuts to places behind the
 wall,
@@ -5244,7 +5224,7 @@ away), `albedo`, `emission` and `edge_fade` (the share of the half extent over
 which the density
 falls to zero). Up to 32 volumes per frame. The editor draws a volume as its box
 or ellipses.
-`render3d.settings.volfog_grid` is the grid, 160 x 90 x 64 cells by default
+`ctx.gfx.r3d.settings.volfog_grid` is the grid, 160 x 90 x 64 cells by default
 (`volfogbench` runs three grids).
 
 **How it works.** The grid is aligned to the camera frustum: x and y across the
@@ -5283,7 +5263,7 @@ The volume is engine owned, so the stage names no targets, only the shadow maps
 it reads (`reads`,
 at most one of each kind). Put it after `light_binning` and the shadow stages
 and before
-`opaque_pass`. A camera cut, `render3d.render.resetHistory()` (the call the
+`opaque_pass`. A camera cut, `ctx.gfx.r3d.resetHistory()` (the call the
 temporal antialiasing and
 FSR2 take too), a change of the grid and a frame without the stage drop the
 history. Each view
@@ -5433,7 +5413,7 @@ offset changes every frame and
 their history averages it; the stage goes in front of them, so they take the
 reflections as part of the
 scene, and they drop their history at a camera cut or
-`render3d.render.resetHistory()` as they always do. Rays
+`ctx.gfx.r3d.resetHistory()` as they always do. Rays
 use the jittered projection the scene was drawn with, and `render_scale` below 1
 shrinks the stage's
 images with the scene's.
@@ -5555,7 +5535,7 @@ gets from a surface that moves lags by a frame (a moving surface gives none, as
 its depth does not match), light that
 the pixel receives is in the next frame's source and bounces again, and the
 first frame after a camera cut or
-`render3d.render.resetHistory()` has the occlusion but no bounce, and the next
+`ctx.gfx.r3d.resetHistory()` has the occlusion but no bounce, and the next
 has about half of it. When the stage appears (it is
 switched on or added to the graph) the light fades in over 8 frames
 instead of popping in: the first frame shows nothing, then each frame shows an
@@ -5837,7 +5817,7 @@ Graph panel's Quality section switches it, and
   start of a fall in brightness. A frame
   step is `dt`, the time of the frame, so the pace is the same at any frame
   rate.
-- A camera cut, `render3d.render.resetHistory()`, a resize, a view that jumps
+- A camera cut, `ctx.gfx.r3d.resetHistory()`, a resize, a view that jumps
   more than 5 m or turns more than 0.9 radians in a
   frame, and the stage coming back after it was off take the target at once:
   they start settled, with no fade.
@@ -6053,8 +6033,9 @@ Set it before the first update. The streamed things are the `Mesh3D`s
   it is and is not counted.
 - Models are read through the runner option `asset_io`, an interface of two
   functions (`read`, `size`) that a platform with its own file system gives;
-  without one the files below the asset root are read. Both are called from worker threads.
-  External `.bin` buffers of a `.gltf` are still read by cgltf itself.
+  without one the files below the asset root are read. Both are called from
+  worker threads. External `.bin` buffers of a `.gltf` are still read by cgltf
+  itself.
 - `streaming.stats` has what is loaded, the bytes, the largest bytes ever held,
   loads, unloads, upgrades, loads that did not fit, the main thread time of the
   last and of the longest update, and the longest a worker spent on a model. The
@@ -6328,7 +6309,7 @@ covered shares of the faces of the emissive
 cells (an R32UI volume, 2.7 MB per cascade, 10.6 MB) and the 20 bytes a cell of
 one cascade that the voxeliser sums them
 in, with the triangle that a cell takes its look from, 13 MB: 238 MB in all
-(`render3d.render.sdfgiMemoryBytes()`).
+(`ctx.gfx.r3d.sdfgiMemoryBytes()`).
 `sdfgi_cascades` and the cell count (`cells` in `render3d/sdfgi.zig`) set it.
 
 A graph that does not add the stage pays nothing; the stage off in the graph, or
@@ -6385,7 +6366,7 @@ with a flat emission shape and draws the three textures itself.
 
 | Field | Default | |
 |---|---|---|
-| `emitting` | true | A change from false to true starts the emitter again (`render3d.particles.restart(entity)` too) |
+| `emitting` | true | A change from false to true starts the emitter again (`render3d.particles.Emitters.of(&world).restart(entity)` too) |
 | `amount`, `lifetime` | 8, 1 s | |
 | `one_shot` | off | One cycle, then nothing |
 | `despawn_when_done` | off | With `one_shot`: the entity is removed when the last particle is dead, `lifetime * (2 - explosiveness)` seconds in |

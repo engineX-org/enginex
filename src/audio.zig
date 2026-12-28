@@ -69,6 +69,12 @@ pub const StreamData = struct {
         s.* = .{ .bytes = data };
         return s;
     }
+
+    /// Frees the file. No voice may still be playing it: stop its streams first.
+    pub fn destroy(s: *StreamData) void {
+        alloc.free(s.bytes);
+        alloc.destroy(s);
+    }
 };
 
 /// A running sound or stream. It is valid until the voice ends or is stopped; after that every call
@@ -253,8 +259,7 @@ pub const Mixer = struct {
         while (files.next()) |entry| {
             mx.gpa.free(entry.key_ptr.*);
             const data = entry.value_ptr.* orelse continue;
-            alloc.free(data.bytes);
-            alloc.destroy(data);
+            data.destroy();
         }
         mx.stream_files.deinit(mx.gpa);
         mx.reverb.deinit(mx.gpa);

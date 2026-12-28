@@ -81,7 +81,7 @@ pub const Check = struct {
         switch (frames - self.t0) {
             0 => {
                 setSky(world, sky_a);
-                self.vp_floor = render3d.render.frame.vp;
+                self.vp_floor = gx.r3d.frame.vp;
             },
             10 => gx.requestScreenshot(path(.sky_a)),
             12 => setSky(world, sky_b),
@@ -108,7 +108,7 @@ pub const Check = struct {
             70 => gx.requestScreenshot(path(.grad_floor)),
             72 => setWallCamera(world),
             132 => {
-                self.vp_wall = render3d.render.frame.vp;
+                self.vp_wall = gx.r3d.frame.vp;
                 gx.requestScreenshot(path(.grad_wall));
             },
             146 => return self.evaluate(),

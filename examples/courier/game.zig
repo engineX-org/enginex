@@ -159,6 +159,7 @@ pub const Game = struct {
     // audio
     sounds: std.StringHashMapUnmanaged(std.ArrayList(*audio.Sound)) = .empty,
     sfx_cooldown: std.StringHashMapUnmanaged(f64) = .empty,
+    music_streams: std.StringHashMapUnmanaged(*audio.StreamData) = .empty,
     music_cur: usize = 0,
     music_now: []const u8 = "",
     music: [2]audio.Handle = .{ .none, .none },
@@ -208,6 +209,12 @@ pub const Game = struct {
 
     pub fn destroy(g: *Game) void {
         for (g.music) |h| g.session.ctx.audio.stop(h);
+        var streams = g.music_streams.iterator();
+        while (streams.next()) |entry| {
+            alloc.free(entry.key_ptr.*);
+            entry.value_ptr.*.destroy();
+        }
+        g.music_streams.deinit(alloc);
         g.world.deinit();
         scene_load.unload(g);
     }
@@ -1116,15 +1123,16 @@ pub const Game = struct {
         _ = g.session.ctx.audio.play(s, .{ .volume_db = vol_db, .pitch = g.rng.range(0.95, 1.05) });
     }
 
-    fn streamFor(files: *const e.fileio.AssetFiles, which: []const u8) ?*audio.StreamData {
-        const S = struct {
-            var cache: std.StringHashMapUnmanaged(*audio.StreamData) = .empty;
-        };
-        if (S.cache.get(which)) |s| return s;
+    fn streamFor(g: *Game, which: []const u8) ?*audio.StreamData {
+        if (g.music_streams.get(which)) |s| return s;
         var buf: [96]u8 = undefined;
         const rel = std.mem.print(&buf, "audio/music/{s}.mp3", .{which}) catch return null;
-        const s = audio.StreamData.load(files, rel) orelse return null;
-        S.cache.put(alloc, alloc.dupe(u8, which) catch return null, s) catch @panic("oom");
+        const s = audio.StreamData.load(&g.session.ctx.assets.files, rel) orelse return null;
+        const name = alloc.dupe(u8, which) catch {
+            s.destroy();
+            return null;
+        };
+        g.music_streams.put(alloc, name, s) catch @panic("oom");
         return s;
     }
 
@@ -1133,7 +1141,7 @@ pub const Game = struct {
         if (std.mem.eql(u8, which, "calm")) which = "title";
         if (std.mem.eql(u8, which, "alarm")) which = "escape";
         if (std.mem.eql(u8, which, g.music_now)) return;
-        const st = streamFor(&g.session.ctx.assets.files, which) orelse return;
+        const st = g.streamFor(which) orelse return;
         g.music_now = which;
         const old = g.music_cur;
         const new = 1 - old;

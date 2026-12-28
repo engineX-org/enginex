@@ -505,7 +505,7 @@ pub fn gather(w: *ecs.World, dt: f32) void {
         const ans = ch.slice(Animator3D);
         for (ch.entities(), 0..) |e, i| {
             const rig = &rigs[i];
-            if (ans[i].lod.stale and ans[i].lod.drawn != anim_lod.frameOf(w).n) {
+            if (ans[i].lod.stale and ans[i].lod.drawn != anim_lod.Frames.of(w).n) {
                 rig.rt.stale = true;
                 rig.rt.active = false;
                 continue;
@@ -745,7 +745,7 @@ pub fn probe(w: *ecs.World, e: Entity, index: usize, smoothed: bool) ?Probe {
         local[i] = parentRot(sk, pose, chain[i]).conjugate().rotate(d);
     }
     if (planOf(rig)) |plan| ikm.apply(sk, pose, plan);
-    const palette = anim.palettes.current(an);
+    const palette = anim.FramePalettes.of(w).current(an);
     for (chain, 0..) |j, i| {
         const bind = attach.invertRows(sk.inverse_bind[j]);
         const shown = if (palette) |rows| (if (j < rows.len) pose_mod.mulRows(f32, rows[j], bind) else bind) else bind;

@@ -202,11 +202,11 @@ pub const Check = struct {
                 }
             },
             .probe => {
-                const info = particles.info(entity(world, "probe") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "probe") orelse return null) orelse return null;
                 if (info.steps == probe_steps and self.probe_n == 0) {
                     self.probe_n = info.steps;
                     self.probe_dt = info.time / @as(f32, @floatFromInt(info.steps));
-                    self.probe_vp = render3d.render.frame.vp_still;
+                    self.probe_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(probe_png);
                 }
                 if (self.probe_n != 0 and self.pk > 8 + probe_steps) {
@@ -217,10 +217,10 @@ pub const Check = struct {
                 }
             },
             .cloud_gpu => {
-                const info = particles.info(entity(world, "cloud") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "cloud") orelse return null) orelse return null;
                 if (info.steps == cloud_steps and self.cloud_n == 0) {
                     self.cloud_n = info.steps;
-                    self.cloud_vp = render3d.render.frame.vp_still;
+                    self.cloud_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(if (self.repeat) cloud_repeat_png else cloud_gpu_png);
                 }
                 if (self.cloud_n != 0 and self.pk > 10 + cloud_steps) {
@@ -229,7 +229,7 @@ pub const Check = struct {
                 }
             },
             .floor_off => {
-                const info = particles.info(entity(world, "dropper") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "dropper") orelse return null) orelse return null;
                 if (info.steps == floor_steps and self.floor_n == 0) {
                     self.floor_n = info.steps;
                     gx.requestScreenshot(floor_off_png);
@@ -243,10 +243,10 @@ pub const Check = struct {
                 }
             },
             .floor_on => {
-                const info = particles.info(entity(world, "dropper") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "dropper") orelse return null) orelse return null;
                 if (info.steps == floor_steps and self.floor_n == 0) {
                     self.floor_n = info.steps;
-                    self.floor_vp = render3d.render.frame.vp_still;
+                    self.floor_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(floor_on_png);
                 }
                 if (self.floor_n != 0 and self.pk > 10 + floor_steps) {
@@ -261,9 +261,9 @@ pub const Check = struct {
                 }
             },
             .local_a => {
-                const info = particles.info(entity(world, "world dot") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "world dot") orelse return null) orelse return null;
                 if (info.steps >= 10) {
-                    self.local_vp = render3d.render.frame.vp_still;
+                    self.local_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(local_a_png);
                     self.go(.local_b);
                 }
@@ -281,10 +281,10 @@ pub const Check = struct {
                 }
             },
             .soft_on => {
-                const info = particles.info(entity(world, "soft") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "soft") orelse return null) orelse return null;
                 if (info.steps == 5 and self.soft_n == 0) {
                     self.soft_n = info.steps;
-                    self.soft_vp = render3d.render.frame.vp_still;
+                    self.soft_vp = gx.r3d.frame.vp_still;
                     gx.requestScreenshot(soft_on_png);
                 }
                 if (self.soft_n != 0 and self.pk > 20) {
@@ -296,7 +296,7 @@ pub const Check = struct {
                 }
             },
             .soft_off => {
-                const info = particles.info(entity(world, "soft") orelse return null) orelse return null;
+                const info = particles.Emitters.of(world).info(entity(world, "soft") orelse return null) orelse return null;
                 if (info.steps == 5 and self.soft_n == 0) {
                     self.soft_n = info.steps;
                     gx.requestScreenshot(soft_off_png);
@@ -392,24 +392,24 @@ pub const Check = struct {
                     self.ghost_n = 0;
                     return null;
                 }
-                if (self.pk > 100) self.vel_draws[self.aa] = @max(self.vel_draws[self.aa], particles.velocity_draws);
+                if (self.pk > 100) self.vel_draws[self.aa] = @max(self.vel_draws[self.aa], gx.r3d.particles.velocity_draws);
                 if (self.pk < 100) return null;
                 if (self.pk == 100) {
                     hide(.{ .world = world, .name = "mover", .on = false });
                     startEmitter(world, "mover");
                     return null;
                 }
-                const info = particles.info(ent) orelse return null;
+                const info = particles.Emitters.of(world).info(ent) orelse return null;
                 if (info.steps == ghost_a_steps and self.ghost_n == 0) {
                     self.ghost_n = 1;
-                    self.ghost_vp = render3d.render.frame.vp_still;
-                    self.ghost_ja = render3d.render.jitterNdc();
+                    self.ghost_vp = gx.r3d.frame.vp_still;
+                    self.ghost_ja = gx.r3d.jitterNdc();
                     gx.requestScreenshot(ghost_pngs[self.aa][0]);
                 }
                 const ghost_steps: u32 = if (self.stay) ghost_a_steps + 1 else ghost_b_steps;
                 if (info.steps == @as(u32, ghost_steps) and self.ghost_n == 1) {
                     self.ghost_n = 2;
-                    self.ghost_jb = render3d.render.jitterNdc();
+                    self.ghost_jb = gx.r3d.jitterNdc();
                     gx.requestScreenshot(ghost_pngs[self.aa][1]);
                 }
                 if (self.ghost_n == 2 and info.steps > ghost_b_steps + 6) {
@@ -419,12 +419,12 @@ pub const Check = struct {
                     self.ghost_pk = self.pk;
                 }
                 // The field alone, with the jitter of the second shot and then with the jitter of the first.
-                if (self.ghost_n == 3 and self.pk >= self.ghost_pk + 40 and std.meta.eql(render3d.render.jitterNdc(), self.ghost_jb)) {
+                if (self.ghost_n == 3 and self.pk >= self.ghost_pk + 40 and std.meta.eql(gx.r3d.jitterNdc(), self.ghost_jb)) {
                     self.ghost_n = 4;
                     self.ghost_c_pk = self.pk;
                     gx.requestScreenshot(ghost_pngs[self.aa][2]);
                 }
-                if (self.ghost_n == 4 and self.pk > self.ghost_c_pk and std.meta.eql(render3d.render.jitterNdc(), self.ghost_ja)) {
+                if (self.ghost_n == 4 and self.pk > self.ghost_c_pk and std.meta.eql(gx.r3d.jitterNdc(), self.ghost_ja)) {
                     self.ghost_n = 5;
                     self.ghost_c_pk = self.pk;
                     gx.requestScreenshot(ghost_pngs[self.aa][3]);
@@ -846,7 +846,7 @@ fn hide(o: struct { world: *ecs.World, name: []const u8, on: bool }) void {
 /// Starts the emitter from nothing, visible.
 fn startEmitter(world: *ecs.World, name: []const u8) void {
     const ent = entity(world, name) orelse return;
-    particles.restart(ent);
+    particles.Emitters.of(world).restart(ent);
     if (world.get(render3d.GpuParticles3D, ent)) |p| {
         p.emitting = true;
         p.visible = true;

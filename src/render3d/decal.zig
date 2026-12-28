@@ -204,22 +204,22 @@ pub const Layers = struct {
         return if (mips.len > 0) @intCast(ls.list.items.len - 1) else -1;
     }
 
-    /// Makes the texture array when the set of textures has changed. Call before the passes use `view`.
-    pub fn sync(ls: *Layers) void {
-        if (!available(ls.owner.device)) return;
-        if (dummy_img.id == 0) {
+    /// Makes the texture array of `atlas` when the set of textures has changed. Call before the passes use `Atlas.view`.
+    pub fn sync(ls: *Layers, atlas: *Atlas) void {
+        if (!atlas.available(ls.owner.device)) return;
+        if (atlas.dummy_img.id == 0) {
             const white = [4]u8{ 255, 255, 255, 255 };
-            dummy_img = sg.makeImage(.{ .type = .ARRAY, .width = 1, .height = 1, .num_slices = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &white, .size = 4 } });
-            dummy_view = sg.makeView(.{ .texture = .{ .image = dummy_img } });
-            smp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE, .max_anisotropy = 8 });
+            atlas.dummy_img = sg.makeImage(.{ .type = .ARRAY, .width = 1, .height = 1, .num_slices = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &white, .size = 4 } });
+            atlas.dummy_view = sg.makeView(.{ .texture = .{ .image = atlas.dummy_img } });
+            atlas.smp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE, .max_anisotropy = 8 });
         }
         if (!ls.dirty) return;
         ls.dirty = false;
-        if (img.id != 0) {
-            sg.destroyView(tex);
-            sg.destroyImage(img);
-            img = .{};
-            tex = .{};
+        if (atlas.img.id != 0) {
+            sg.destroyView(atlas.tex);
+            sg.destroyImage(atlas.img);
+            atlas.img = .{};
+            atlas.tex = .{};
         }
         var n = ls.list.items.len;
         const lim = sg.queryLimits();
@@ -242,7 +242,7 @@ pub const Layers = struct {
             }
             mip_off += bytes;
         }
-        img = sg.makeImage(.{
+        atlas.img = sg.makeImage(.{
             .type = .ARRAY,
             .width = @intCast(s),
             .height = @intCast(s),
@@ -251,7 +251,7 @@ pub const Layers = struct {
             .pixel_format = .RGBA8,
             .data = .{ .ptr = data.ptr, .size = data.len },
         });
-        tex = sg.makeView(.{ .texture = .{ .image = img } });
+        atlas.tex = sg.makeView(.{ .texture = .{ .image = atlas.img } });
     }
 
     fn decodeFile(ls: *const Layers, path: []const u8) ?[]u8 {
@@ -266,31 +266,6 @@ pub const Layers = struct {
         return buildLayer(px[0..@intCast(w * h * 4)], @intCast(w), @intCast(h), ls.size);
     }
 };
-
-var img: sg.Image = .{};
-var tex: sg.View = .{};
-var smp: sg.Sampler = .{};
-var dummy_img: sg.Image = .{};
-var dummy_view: sg.View = .{};
-var supported: ?bool = null;
-
-pub fn available(device: bool) bool {
-    if (supported) |s| return s;
-    if (!device) return false;
-    const lim = sg.queryLimits();
-    supported = lim.max_image_array_layers >= 1 and lim.max_image_size_array >= 16;
-    if (!supported.?) log.warn("gfx: warning: this device has no texture arrays, decals are not drawn\n", .{});
-    return supported.?;
-}
-
-/// The array (one white layer when no decal has a texture).
-pub fn view() sg.View {
-    return if (tex.id != 0) tex else dummy_view;
-}
-
-pub fn sampler() sg.Sampler {
-    return smp;
-}
 
 fn mipCount(s: usize) usize {
     return std.math.log2_int(usize, s) + 1;
@@ -377,6 +352,33 @@ fn resample(src: []const u8, sw: usize, sh: usize, dst: []u8, s: usize) void {
         }
     };
 }
+
+pub const Atlas = struct {
+    img: sg.Image = .{},
+    tex: sg.View = .{},
+    smp: sg.Sampler = .{},
+    dummy_img: sg.Image = .{},
+    dummy_view: sg.View = .{},
+    supported: ?bool = null,
+
+    pub fn available(self: *Atlas, device: bool) bool {
+        if (self.supported) |s| return s;
+        if (!device) return false;
+        const lim = sg.queryLimits();
+        self.supported = lim.max_image_array_layers >= 1 and lim.max_image_size_array >= 16;
+        if (!self.supported.?) log.warn("gfx: warning: this device has no texture arrays, decals are not drawn\n", .{});
+        return self.supported.?;
+    }
+
+    /// The array (one white layer when no decal has a texture).
+    pub fn view(self: *Atlas) sg.View {
+        return if (self.tex.id != 0) self.tex else self.dummy_view;
+    }
+
+    pub fn sampler(self: *Atlas) sg.Sampler {
+        return self.smp;
+    }
+};
 
 // ------------------------------------------------------------------------------ tests
 

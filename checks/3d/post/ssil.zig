@@ -162,7 +162,7 @@ pub const Check = struct {
     can_taa: bool = true,
 
     fn shot(self: *Check, gx: *gfx.Gfx, comptime s: Shot) void {
-        self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
+        self.vps[@backingInt(s)] = gx.r3d.frame.vp_still;
         gx.requestScreenshot(path(s));
     }
 
@@ -198,7 +198,7 @@ pub const Check = struct {
             T.fade_env => setSsil(.{ .world = world, .on = true }),
             T.fade_stage_off => setPass(.{ .gfx = gx, .name = "ssil", .on = false }),
             T.fade_stage => setPass(.{ .gfx = gx, .name = "ssil", .on = true }),
-            T.fade_reset => render3d.render.resetHistory(),
+            T.fade_reset => gx.r3d.resetHistory(),
             T.fade_ref => self.shot(gx, .fade_ref),
             T.fade_half => setHalf(.{ .world = world, .on = true }),
             T.fade_half_end => setHalf(.{ .world = world, .on = false }),
@@ -255,7 +255,7 @@ pub const Check = struct {
             },
             T.h_settled => self.shot(gx, .h_settled),
             T.h_settled + 1 => {
-                render3d.render.resetHistory();
+                gx.r3d.resetHistory();
                 self.shot(gx, .h_reset);
             },
             T.h_next + 1 => self.shot(gx, .h_next),

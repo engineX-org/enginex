@@ -1,4 +1,5 @@
 // zlinter-disable no_empty_block - with the profiler compiled out every probe is a function that does nothing
+// zlinter-disable no_global_vars - there is one profiler per process: a zone or a counter is a static of its call site, which has no run in reach, and they all read one clock
 //! Built-in profiler: named CPU zones, per-frame counters, GPU time, an F3 overlay and a JSON
 //! bench report.
 //!

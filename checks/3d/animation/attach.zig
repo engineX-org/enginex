@@ -54,7 +54,7 @@ fn spawnActor(o: struct { sim: *Sim, pos: Vec3, pin: bool }) Actor {
 }
 
 fn frame(sim: *Sim, alpha: f32) void {
-    render3d.render.beginFrame(sim.world, e.camera3d.current(sim.world), alpha);
+    render3d.Render3d.beginFrame(sim.world, e.camera3d.current(sim.world), alpha);
 }
 
 fn skinPoint(sim: *Sim, a: Actor, alpha: f32) Vec3 {
@@ -67,7 +67,7 @@ fn skinPoint(sim: *Sim, a: Actor, alpha: f32) Vec3 {
     const rest = sk.jointWorld(arena.pose(sk), j);
     const rp = Vec3.v(rest[3], rest[7], rest[11]);
     const an = w.get(render3d.Animator3D, a.body).?;
-    const m = if (render3d.anim.palettes.current(an)) |rows| rows[j] else render3d.anim.identity_rows;
+    const m = if (render3d.anim.FramePalettes.of(w).current(an)) |rows| rows[j] else render3d.anim.identity_rows;
     const skinned = Vec3.v(
         m[0] * rp.x + m[1] * rp.y + m[2] * rp.z + m[3],
         m[4] * rp.x + m[5] * rp.y + m[6] * rp.z + m[7],
@@ -110,12 +110,9 @@ fn walkSystem(w: *ecs.World) void {
 }
 
 fn runScenario(o: struct { gpa: std.mem.Allocator, workers: ?u32, lod: lodm.Settings, dist: f32, pin: bool, f: *Failure, label: []const u8 }) !Run {
-    lodm.defaults = o.lod;
-    defer lodm.defaults = lodm.off;
-    lodm.deinit();
     const sim = try Sim.create(o.gpa, .{ .workers = o.workers });
     defer sim.destroy(o.gpa);
-    defer lodm.deinit();
+    lodm.Settings.of(sim.world).* = o.lod;
     sim.world.addSystem(.update, walkSystem);
     sim.tick(dt);
     sim.tick(dt);
@@ -159,12 +156,8 @@ fn runScenario(o: struct { gpa: std.mem.Allocator, workers: ?u32, lod: lodm.Sett
 }
 
 fn hiddenScenario(gpa: std.mem.Allocator, f: *Failure) !Run {
-    lodm.defaults = .{};
-    defer lodm.defaults = lodm.off;
-    lodm.deinit();
     const sim = try Sim.create(gpa, .{ .workers = 0 });
     defer sim.destroy(gpa);
-    defer lodm.deinit();
     sim.tick(dt);
     sim.tick(dt);
     const view = e.camera3d.current(sim.world);
@@ -187,7 +180,7 @@ fn hiddenScenario(gpa: std.mem.Allocator, f: *Failure) !Run {
         frame(sim, 1);
     }
     const an = sim.world.get(render3d.Animator3D, a.body).?;
-    f.expect(an.lod.stale and render3d.anim.palettes.current(an) == null, "the actor behind the camera is not skipped as hidden", .{});
+    f.expect(an.lod.stale and render3d.anim.FramePalettes.of(sim.world).current(an) == null, "the actor behind the camera is not skipped as hidden", .{});
     const body_pos = sim.world.get(tr.GlobalTransform3D, a.body).?.pos;
     kept = propPos(sim, a).sub(body_pos);
     for (0..30) |_| {
@@ -217,9 +210,9 @@ fn hiddenScenario(gpa: std.mem.Allocator, f: *Failure) !Run {
 }
 
 fn unknownJoint(gpa: std.mem.Allocator, f: *Failure) !void {
-    lodm.defaults = lodm.off;
     const sim = try Sim.create(gpa, .{ .workers = 0 });
     defer sim.destroy(gpa);
+    lodm.Settings.of(sim.world).* = lodm.off;
     sim.tick(dt);
     const pos = Vec3.v(3, 0, 3);
     const a = spawnActor(.{ .sim = sim, .pos = pos, .pin = false });

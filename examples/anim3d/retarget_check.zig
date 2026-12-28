@@ -70,7 +70,7 @@ pub const Check = struct {
         if (k == place_at) self.place(g);
         for (phases, 0..) |p, i| {
             if (k == place_at + p) {
-                self.samples[i] = self.sample(g);
+                self.samples[i] = self.sample(gx, g);
                 gx.requestScreenshot(png_phase[i]);
             }
         }
@@ -130,7 +130,7 @@ pub const Check = struct {
         const mr = g.world.get(render3d.Mesh3D, ent).?;
         const md = &e.Assets.of(g.world).?.models.get(mr.rt.asset).model;
         const an = g.world.get(render3d.Animator3D, ent).?;
-        const rows = render3d.anim.palettes.current(an) orelse return;
+        const rows = render3d.anim.FramePalettes.of(g.world).current(an) orelse return;
         const xf = g.world.get(e.transform.Transform3D, ent).?;
         for (self.joints[which], 0..) |j, k| {
             const bind = render3d.attach.invertRows(md.skeleton.?.inverse_bind[j]);
@@ -139,8 +139,8 @@ pub const Check = struct {
         }
     }
 
-    fn sample(self: *Check, g: *Game) Sample {
-        var s: Sample = .{ .vp = render3d.render.frame.vp, .px = undefined };
+    fn sample(self: *Check, gx: *gfx.Gfx, g: *Game) Sample {
+        var s: Sample = .{ .vp = gx.r3d.frame.vp, .px = undefined };
         if (!self.mapped) self.mapJoints(g);
         var world: [2][effectors.len + 1]Vec3 = undefined;
         self.jointsOf(g, 0, self.a, &world[0]);

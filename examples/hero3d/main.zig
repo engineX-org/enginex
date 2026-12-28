@@ -200,7 +200,6 @@ const Game = struct {
     }
 
     pub fn destroy(g: *Game) void {
-        render3d.render.shutdown();
         if (g.show_trace) e.log.out("{s}", .{g.trace_buf.written()});
         if (g.tick_hash_path) |path| {
             if (!e.fileio.writeFile(path, g.tick_hash_buf.written())) e.log.err("hero3d: cannot write {s}\n", .{path});
@@ -264,7 +263,7 @@ const Game = struct {
         if (g.map.justPressed(.mouse) and !gx.headless) g.setMouse(.{ .run = ctx.run, .on = !g.mouse_captured });
         if (g.map.justPressed(.debug)) {
             const n = @typeInfo(render3d.render.Debug).@"enum".field_names.len;
-            render3d.settings.debug = @fromBackingInt(@intCast((@backingInt(render3d.settings.debug) + 1) % n));
+            gx.r3d.settings.debug = @fromBackingInt(@intCast((@backingInt(gx.r3d.settings.debug) + 1) % n));
         }
         if (g.ap) |*a| {
             a.step(sim);
@@ -303,7 +302,7 @@ const Game = struct {
         g.frames += 1;
         if (g.opt_debug_draw and !g.in_editor) debugShapes(&g.sim.world);
         if (prof.enabled) {
-            const s = render3d.render.stats;
+            const s = gx.r3d.stats;
             prof.counter("render3d.draws", s.draws);
             prof.counter("render3d.instances", s.instances);
             prof.counter("render3d.visible", s.visible);

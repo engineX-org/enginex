@@ -38,7 +38,7 @@ pub const Check = struct {
             8 => gx.requestScreenshot(on_png),
             12 => setEnabled(.{ .world = world, .on = false }),
             20 => gx.requestScreenshot(off_png),
-            30 => return self.evaluate(),
+            30 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -49,7 +49,7 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Check, gx: *gfx.Gfx) u8 {
         const on = gfx.readImageFile(on_png) orelse return self.unreadable();
         defer on.deinit();
         const off = gfx.readImageFile(off_png) orelse return self.unreadable();
@@ -58,7 +58,7 @@ pub const Check = struct {
             self.fail("the two shots differ in size", .{});
             return 1;
         }
-        const vp = render3d.render.frame.vp;
+        const vp = gx.r3d.frame.vp;
         const up_at = pixelOf(vp, Vec3.v(1.6, 1.3, 2), on);
         const down_at = pixelOf(vp, Vec3.v(4.4, 1.3, 2), on);
         // The floor in front of the hero, and the top row of the picture.
@@ -103,7 +103,7 @@ pub const Check = struct {
 fn aim(world: *ecs.World, name: []const u8, dir: Vec3) void {
     const ent = common.byName(world, name) orelse return;
     const t = world.get(e.transform.Transform3D, ent).?;
-    const to_eye = render3d.render.frame.view.pos.sub(t.pos).normalized();
+    const to_eye = gfx.Gfx.of(world).?.r3d.frame.view.pos.sub(t.pos).normalized();
     const normal = to_eye.add(dir).normalized();
     t.rot = m3.Quat.lookRotation(normal.neg(), Vec3.up);
 }
