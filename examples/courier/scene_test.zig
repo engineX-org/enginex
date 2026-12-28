@@ -153,7 +153,6 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
         _ = w.spawn(.{ comps.Transform2D{}, Dummy{} });
     }
     l.* = try scene.loadBytes(&w, prefabs, types.scene_path, text, .{});
-    transform.settle2D(&w);
     for (1..4) |k| {
         const x: f32 = @floatFromInt(k * 100);
         const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, e.lights2d.PointLight2D{ .intensity = 1 } });

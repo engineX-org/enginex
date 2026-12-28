@@ -55,7 +55,6 @@ pub fn setup(sc: *Scenes, s: Scene) void {
         e.log.err("sprite2d: {s}\n", .{diag.message()});
         @panic("sprite2d: a scene does not load");
     };
-    e.transform.settle2D(&l.world);
     sc.current = l;
 }
 

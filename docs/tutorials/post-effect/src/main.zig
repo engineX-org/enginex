@@ -71,7 +71,6 @@ pub const Game = struct {
     }
 
     pub fn sceneLoaded(_: *Game, ctx: *e.app.Ctx) void {
-        e.transform.settle2D(ctx.world);
         e.camera2d.snap(ctx.world);
     }
 

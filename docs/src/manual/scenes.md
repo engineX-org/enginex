@@ -38,9 +38,10 @@ the Inspector see it:
 | `scene_name = "Enemy"` | The name in files. The default is the short type name. |
 | `scene_skip = .{ "seen_hero" }` | Fields that are runtime state. They are never read or written and keep their default. |
 | `scene_runtime = .{ "rot" }` | Angles the code keeps in radians, or as a `Quat`. The file holds the twin field `rot_deg`. |
-| `scene_derives = .{ A, B }` | Components the loader adds next to this one and never saves. The game fills them in after a load. |
+| `scene_derives = .{ A, B }` | Components the loader adds next to this one and never saves. They start at their defaults unless the component has `sceneDerive`. |
 | `scene_hints = .{ ... }` | How the Inspector shows each field. [Editor hooks](editor-hooks.md) lists the hints. |
 | `scene_dims = .@"2d"` | The profiles whose editor offers the component in Add component. |
+| `sceneDerive(world, ents)` | Fills the derived components of the entities a load or an instance made, after their entity references point at entities. `Transform2D` and `Transform3D` use it to write the world transforms. |
 | `sceneNotes(self, world, e, out)` | Lines the Inspector shows under the fields, from state the fields do not hold. |
 
 A field of a type the scene format cannot hold, such as a pointer, is a compile

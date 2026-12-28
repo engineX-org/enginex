@@ -22,7 +22,6 @@ const options: e.app.Options = .{
 test "3D overview: the scene's meshes and lights are in the frame, with no drawing code" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
-    h.tick(1);
     h.ctx.world.runRenderHooks(1);
     const s = h.ctx.gfx.r3d.stats;
     try std.testing.expectEqual(@as(u32, 2), s.entities);

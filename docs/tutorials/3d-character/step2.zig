@@ -57,7 +57,6 @@ pub const Game = struct {
 
     pub fn sceneLoaded(_: *Game, ctx: *e.app.Ctx) void {
         if (ctx.mode != .headless) return;
-        ctx.world.update(0);
         e.camera3d.snap(ctx.world);
     }
 

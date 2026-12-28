@@ -11,7 +11,8 @@
 //!     pub fn create(o: struct { gpa: Allocator, ctx: *Ctx[, flags: Flags] }) !*G // allocates the game with `o.gpa`; the scene is loaded
 //!     pub fn destroy(g: *G) void                           // frees what `create` made, `g` too; required with `create`
 //!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after start, `ctx.reloadScene`, every editor rebuild (a
-//!                                                          // failed one too), and a tick that changed `ctx.scenes`
+//!                                                          // failed one too), and a tick that changed `ctx.scenes`;
+//!                                                          // the runner propagates the transforms after it
 //!     pub fn tick(g: *G, ctx: *Ctx, dt: f32) void          // fixed tick; the world updates after it
 //!     pub fn render(g: *G, ctx: *Ctx, alpha: f32) void     // after the render hooks of the world ran: HUD, overlays
 //!
@@ -62,6 +63,7 @@ const profiler = @import("profiler.zig");
 const report_mod = @import("report.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
+const transform = @import("transform.zig");
 const editor = if (build_options.editor) @import("editor/api.zig") else struct {};
 const runner_editor = if (build_options.editor) @import("runner_editor.zig") else struct {};
 const Editor = if (build_options.editor) @import("editor/Editor.zig") else struct {};
@@ -608,6 +610,7 @@ fn Runner(G: type) type {
             if (@hasDecl(G, "sceneLoaded")) G.sceneLoaded(r.game, &r.ctx);
             if (o.hold_tab) r.holdTab();
             r.seen_generation = r.scenes.generation;
+            transform.propagateAll(&r.world);
         }
 
         fn fail(r: *R) noreturn {

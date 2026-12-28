@@ -40,7 +40,6 @@ fn streamTheWorld(ctx: *e.app.Ctx) void {
 test "3D performance: a mesh past its draw distance is left out and one in the margin fades" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
-    h.tick(1);
     h.ctx.world.runRenderHooks(1);
     const s = h.ctx.gfx.r3d.stats;
     try std.testing.expectEqual(@as(u32, 1), s.range_culled);

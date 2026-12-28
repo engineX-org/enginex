@@ -71,6 +71,9 @@ pub const Entry = struct {
     fields: Field,
     /// Components the loader adds next to this one (`scene_derives`); they are not saved.
     derives: []const DeriveInfo,
+    /// From `pub fn sceneDerive(world: *ecs.World, ents: []const ecs.Entity) void`: fills the derived components
+    /// of the entities a load or an instance made, once their entity references point at entities. Null without it.
+    derive: ?*const fn (world: *ecs.World, ents: []const ecs.Entity) void,
     /// `scene_dims` of the type: the profiles whose editor offers it in Add component.
     dims: profile.Dims,
 
@@ -198,6 +201,7 @@ fn makeEntry(T: type) Entry {
             .complete_default = reflect.allDefaults(T),
             .fields = fields,
             .derives = deriveList(T),
+            .derive = if (@hasDecl(T, "sceneDerive")) T.sceneDerive else null,
             .dims = if (@hasDecl(T, "scene_dims")) T.scene_dims else .any,
             .componentId = th.id,
             .initDefault = th.initDefault,
@@ -293,6 +297,10 @@ pub const Registry = struct {
     pub fn idChild(r: *const Registry) u16 {
         _ = r;
         return ecs.componentId(comps.PrefabChild);
+    }
+
+    pub fn derive(r: *const Registry, world: *ecs.World, made: []const ecs.Entity) void {
+        for (r.entries) |e| if (e.derive) |f| f(world, made);
     }
 
     pub fn count(r: *const Registry) usize {

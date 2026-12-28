@@ -71,6 +71,8 @@ test {
     }
     _ = @import("loop.zig");
     _ = @import("runner_tests.zig");
+    _ = @import("first_frame_tests.zig");
+    if (profile.has3d) _ = @import("first_frame_tests3d.zig");
     _ = @import("det/tests.zig");
     _ = @import("det/statehash.zig");
     _ = @import("anim/tests.zig");
