@@ -10,8 +10,8 @@
 //!     pub fn install(ctx: *Ctx[, flags: Flags]) void       // tier 1: world made, scene not loaded yet
 //!     pub fn create(o: struct { gpa: Allocator, ctx: *Ctx[, flags: Flags] }) !*G // allocates the game with `o.gpa`; the scene is loaded
 //!     pub fn destroy(g: *G) void                           // frees what `create` made, `g` too; required with `create`
-//!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after start, `ctx.reloadScene` and every editor rebuild
-//!                                                          // (a failed one too); not after the game's own `ctx.scenes` calls
+//!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after start, `ctx.reloadScene`, every editor rebuild (a
+//!                                                          // failed one too), and a tick that changed `ctx.scenes`
 //!     pub fn tick(g: *G, ctx: *Ctx, dt: f32) void          // fixed tick; the world updates after it
 //!     pub fn render(g: *G, ctx: *Ctx, alpha: f32) void     // after the render hooks of the world ran: HUD, overlays
 //!
@@ -402,6 +402,7 @@ fn Runner(G: type) type {
         tab: Tab,
         scene_tab: []u8,
         play_paths: [][]u8,
+        seen_generation: u64,
         input: input.State,
         audio: *audio.Mixer,
         run: app.Run,
@@ -457,6 +458,7 @@ fn Runner(G: type) type {
                 .tab = .{},
                 .scene_tab = &.{},
                 .play_paths = &.{},
+                .seen_generation = 0,
                 .input = .{},
                 .audio = mixer,
                 .run = .{ .link = .{ .gpa = o.gpa }, .gfx = gx, .assets = loaded, .profiler = stats },
@@ -601,8 +603,10 @@ fn Runner(G: type) type {
             return r.scenes.find(r.tab.path) orelse r.scenes.first() orelse &r.no_scene;
         }
 
-        fn sceneLoaded(r: *R) void {
+        fn sceneLoaded(r: *R, o: struct { hold_tab: bool = false }) void {
             if (@hasDecl(G, "sceneLoaded")) G.sceneLoaded(r.game, &r.ctx);
+            if (o.hold_tab) r.holdTab();
+            r.seen_generation = r.scenes.generation;
         }
 
         fn fail(r: *R) noreturn {
@@ -632,8 +636,7 @@ fn Runner(G: type) type {
             r.game_ready = true;
             if (comptime build_options.editor) if (r.ctx.mode == .editor) runner_editor.bind(R, G, r);
             if (r.hasScene()) {
-                r.sceneLoaded();
-                if (r.ctx.mode == .editor) r.holdTab();
+                r.sceneLoaded(.{ .hold_tab = r.ctx.mode == .editor });
             }
         }
 
@@ -670,8 +673,7 @@ fn Runner(G: type) type {
                     std.process.exit(1);
                 };
                 r.ctx.report("{s}", .{msg});
-                r.sceneLoaded();
-                if (!o.starts_play) r.holdTab();
+                r.sceneLoaded(.{ .hold_tab = !o.starts_play });
                 return;
             };
             if (!o.prefab) {
@@ -681,8 +683,7 @@ fn Runner(G: type) type {
                 r.scene_tab = r.gpa.dupe(u8, path) catch @panic("oom");
             }
             prev.deinit(r.gpa);
-            r.sceneLoaded();
-            if (!o.starts_play) r.holdTab();
+            r.sceneLoaded(.{ .hold_tab = !o.starts_play });
         }
 
         fn holdTab(r: *R) void {
@@ -791,6 +792,7 @@ fn Runner(G: type) type {
         fn step(r: *R, dt: f32, real_dt: f32) void {
             r.ticks += 1;
             if (@hasDecl(G, "tick")) G.tick(r.game, &r.ctx, dt);
+            if (r.hasScene() and r.scenes.generation != r.seen_generation) r.sceneLoaded(.{});
             if (r.hasScene() and r.opts.world_update == .after_tick) r.world.updateScaled(dt, real_dt);
             if (r.ctx.reload_requested) {
                 r.ctx.reload_requested = false;
@@ -798,7 +800,7 @@ fn Runner(G: type) type {
                     const paths = r.heldPaths();
                     defer r.freePaths(paths);
                     r.buildScene(paths) catch r.fail();
-                    r.sceneLoaded();
+                    r.sceneLoaded(.{});
                 }
             }
             if (r.max_ticks) |n| if (r.ticks >= n) r.run.requestQuit(0);

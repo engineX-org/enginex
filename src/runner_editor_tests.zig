@@ -16,8 +16,10 @@ const Game = struct {
     load_beside: ?[]const u8 = null,
     unload_all: bool = false,
     change_on_load: ?[]const u8 = null,
+    loads: u32 = 0,
 
     pub fn sceneLoaded(g: *Game, ctx: *app.Ctx) void {
+        g.loads += 1;
         if (g.change_on_load) |p| _ = ctx.scenes.change(p, .{}) catch |err| std.debug.panic("change {s}: {s}", .{ p, @errorName(err) });
     }
 
@@ -232,4 +234,21 @@ test "editor: a sceneLoaded that changes away from the tab's file in edit mode l
     s.doc.stop();
     try s.expectPaths(&.{"scenes/one.scene"});
     try std.testing.expectEqualStrings("one added", try s.listed(&buf));
+}
+
+test "editor: in Play a tick that changes ctx.scenes is followed by one sceneLoaded, as in a run; Stop's rebuild runs it once more" {
+    const s = try Rig.create(.{ .gpa = gpa });
+    defer s.destroy();
+    try s.doc.play();
+    const at_play = s.h.game.loads;
+    s.h.tick(2);
+    try std.testing.expectEqual(at_play, s.h.game.loads);
+    s.h.game.change_to = "scenes/two.scene";
+    s.h.tick(1);
+    try std.testing.expectEqual(at_play + 1, s.h.game.loads);
+    s.h.tick(2);
+    try std.testing.expectEqual(at_play + 1, s.h.game.loads);
+    s.doc.stop();
+    try std.testing.expectEqual(at_play + 2, s.h.game.loads);
+    try s.expectPaths(&.{"scenes/one.scene"});
 }

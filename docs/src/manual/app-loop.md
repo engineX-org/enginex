@@ -19,7 +19,7 @@ Every callback is optional.
 | `install(ctx[, flags])` | The world exists and the scene is not loaded yet. Add systems and install modules here. |
 | `create(.{ .gpa, .ctx[, .flags] })` | The scene is loaded. Allocate the game with `o.gpa` and return it. |
 | `destroy(g)` | The run ends. Free what `create` made, the game too. A game with `create` must have `destroy`. |
-| `sceneLoaded(g, ctx)` | After the first load and after each reload of the scenes. Entity handles do not survive a reload, so refresh them here. |
+| `sceneLoaded(g, ctx)` | After the first load, after each reload of the scenes, and after a tick in which the game changed what `ctx.scenes` holds, before the world updates. Entity handles do not survive a reload or an unload, so refresh them here. |
 | `tick(g, ctx, dt)` | Once per fixed tick. The world updates after it. |
 | `render(g, ctx, alpha)` | Once per rendered frame, after the render hooks of the world ran. Draw the HUD and overlays here. |
 

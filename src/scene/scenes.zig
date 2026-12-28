@@ -42,6 +42,9 @@ pub const Scenes = struct {
     world: *ecs.World,
     prefabs: *loader.Prefabs,
     slots: std.ArrayList(*Slot) = .empty,
+    /// Goes up with every scene loaded or dropped. Keep the value and compare it later to learn
+    /// whether the list changed in between.
+    generation: u64 = 0,
 
     pub fn init(gpa: Allocator, world: *ecs.World, prefabs: *loader.Prefabs) Scenes {
         return .{ .gpa = gpa, .world = world, .prefabs = prefabs };
@@ -90,6 +93,7 @@ pub const Scenes = struct {
         slot.result = try if (bytes) |b| loader.loadBytes(s.world, s.prefabs, path, b, o) else loader.load(s.world, s.prefabs, path, o);
         errdefer slot.result.deinit();
         try s.slots.append(s.gpa, slot);
+        s.generation += 1;
         return &slot.result;
     }
 
@@ -139,6 +143,7 @@ pub const Scenes = struct {
     }
 
     fn freeSlot(s: *Scenes, slot: *Slot) void {
+        s.generation += 1;
         slot.result.deinit();
         s.gpa.free(slot.path);
         s.gpa.destroy(slot);
