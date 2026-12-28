@@ -46,6 +46,7 @@ pub const Settings = struct {
         return .{ .render_scale = g.render_scale, .targets = targets, .passes = passes };
     }
 
+    /// Copies the constants it sets into `arena`, which lives as long as `g`; `s` may be freed after.
     pub fn apply(s: Settings, arena: std.mem.Allocator, g: *schema.Graph) std.mem.Allocator.Error!void {
         g.render_scale = s.render_scale;
         const targets: []schema.Target = @constCast(g.targets);
@@ -87,12 +88,13 @@ fn merged(arena: std.mem.Allocator, old: []const schema.Constant, new: []const s
     var list: std.ArrayList(schema.Constant) = .empty;
     try list.appendSlice(arena, old);
     for (new) |c| {
+        const value = try arena.dupe(f32, c.value);
         var found = false;
         for (list.items) |*o| if (std.mem.eql(u8, o.name, c.name)) {
-            o.value = c.value;
+            o.value = value;
             found = true;
         };
-        if (!found) try list.append(arena, c);
+        if (!found) try list.append(arena, .{ .name = try arena.dupe(u8, c.name), .value = value });
     }
     return list.items;
 }
