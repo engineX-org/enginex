@@ -156,7 +156,7 @@ fn channels(kind: scene.Kind) []const u8 {
         .vec3 => "xyz",
         .quat => "xyzw",
         .color => "rgba",
-        .bool, .int, .float, .@"enum", .rect, .entity, .string, .array, .slice, .optional, .@"struct", .@"union", .void, .dynamic => "",
+        .bool, .int, .float, .@"enum", .rect, .entity, .string, .array, .slice, .list, .optional, .@"struct", .@"union", .void, .dynamic => "",
     };
 }
 
@@ -173,7 +173,7 @@ fn slotOf(f: *const scene.Field, comp: u16, offset: usize) ?Slot {
         .vec3 => .vec3,
         .quat => .quat,
         .color => .color,
-        .@"enum", .rect, .entity, .string, .array, .slice, .optional, .@"struct", .@"union", .void, .dynamic => return null,
+        .@"enum", .rect, .entity, .string, .array, .slice, .list, .optional, .@"struct", .@"union", .void, .dynamic => return null,
     };
     if (k == .float and f.size != 4 and f.size != 8) return null;
     if (k == .int and (f.bits == 0 or f.bits > 64 or f.size > 8)) return null;

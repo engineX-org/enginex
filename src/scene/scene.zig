@@ -36,6 +36,7 @@ pub const Store = data.Store;
 pub const DataSet = data.DataSet;
 
 pub const Field = reflect.Field;
+pub const BoundedList = reflect.BoundedList;
 pub const Kind = reflect.Kind;
 pub const Hint = reflect.Hint;
 pub const Located = reflect.Located;

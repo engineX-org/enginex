@@ -34,14 +34,13 @@ fn spawnCharacter(w: *World, x: f32) Entity {
 }
 
 // ANCHOR: rig
-fn addRig(w: *World, o: struct { hero: Entity, camera: Entity, rail: Entity, constraints: *[4]r3.ik.Constraint }) void {
-    o.constraints.* = .{
+fn addRig(w: *World, o: struct { hero: Entity, camera: Entity, rail: Entity }) void {
+    w.add(o.hero, r3.IkRig{ .hips = "pelvis", .constraints = .init(&.{
         .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l" },
         .{ .kind = .foot, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r" },
-        .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = o.camera, .max_angle_deg = 70, .smooth = 0.15 },
+        .{ .kind = .look_at, .joints = .init(&.{ "spine_03", "neck_01", "Head" }), .target = o.camera, .max_angle_deg = 70, .smooth = 0.15 },
         .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target = o.rail, .target_pos = .{ .y = 0.1 }, .match_rotation = true },
-    };
-    w.add(o.hero, r3.IkRig{ .hips = "pelvis", .constraints = o.constraints });
+    }) });
 }
 
 fn halfIk(w: *World, hero: Entity) void {
@@ -68,8 +67,7 @@ test "inverse kinematics: the hand reaches the rail and an attachment on it foll
     const rail = w.spawn(.{Transform3D{ .pos = rest.add(Vec3.v(0.1, -0.05, 0.12)) }});
     const camera = w.spawn(.{Transform3D{ .pos = .{ .y = 1.6, .z = 4 } }});
     const hero = spawnCharacter(w, 0);
-    var constraints: [4]r3.ik.Constraint = undefined;
-    addRig(w, .{ .hero = hero, .camera = camera, .rail = rail, .constraints = &constraints });
+    addRig(w, .{ .hero = hero, .camera = camera, .rail = rail });
     const hand = handOf(w, hero);
     h.tick(30);
     const goal = posOf(w, rail).add(Vec3.v(0, 0.1, 0));
@@ -84,8 +82,7 @@ test "inverse kinematics: a weight of 0 leaves the pose of the clip" {
     const plain = spawnCharacter(w, 0);
     const rail = w.spawn(.{Transform3D{ .pos = .{ .x = 0.4, .y = 1.2, .z = 0.3 } }});
     const hero = spawnCharacter(w, 0);
-    var constraints: [4]r3.ik.Constraint = undefined;
-    addRig(w, .{ .hero = hero, .camera = Entity.null_entity, .rail = rail, .constraints = &constraints });
+    addRig(w, .{ .hero = hero, .camera = Entity.null_entity, .rail = rail });
     halfIk(w, hero);
     h.tick(10);
     const palettes = r3.anim.FramePalettes.of(w);

@@ -131,7 +131,7 @@ fn maxVariants(f: *const Field) usize {
         .@"struct" => for (f.fields) |*sf| {
             n = @max(n, maxVariants(sf));
         },
-        .array, .slice, .optional => if (f.elem) |e| {
+        .array, .slice, .list, .optional => if (f.elem) |e| {
             n = @max(n, maxVariants(e));
         },
         .@"union" => {
@@ -162,6 +162,6 @@ fn vary(f: *const Field, bytes: []u8, round: usize) void {
             fields.setUnionIndex(f, bytes, i);
             vary(&f.fields[i], fields.unionPayload(f, bytes), round);
         },
-        .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .slice, .void, .dynamic => {},
+        .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .slice, .list, .void, .dynamic => {},
     }
 }

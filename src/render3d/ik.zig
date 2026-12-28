@@ -2,19 +2,20 @@
 //! the animation graph made it and before the bone palette is built, so the skin, the motion vectors and the joints that
 //! `JointAttachment` follows all see the result.
 //!
-//!     world.add(hero, render3d.IkRig{ .hips = "pelvis", .constraints = &.{
+//!     world.add(hero, render3d.IkRig{ .hips = "pelvis", .constraints = .init(&.{
 //!         .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l" },
 //!         .{ .kind = .foot, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r" },
-//!         .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = camera_entity, .max_angle_deg = 70 },
+//!         .{ .kind = .look_at, .joints = .init(&.{ "spine_03", "neck_01", "Head" }), .target = camera_entity, .max_angle_deg = 70 },
 //!         .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target = rail, .target_pos = .{ .y = 0.1 }, .match_rotation = true },
-//!     } });
+//!     }) });
 //!     render3d.ik.install(&world, mask_of_the_ground_layers);   // foot placement
 //!
 //! The entity needs a `Mesh3D` with a skinned model and an `Animator3D` (with or without an `AnimGraph`). A constraint
 //! has a `kind`, a `weight` from 0 to 1 and the rig has one too; a weight of 0 leaves the pose bit-equal to the entity without IK.
 //! Joints are named like those of `JointAttachment` (the glTF node name) and resolve when the model loads and again when a name
 //! or the model changes; a name the model lacks, or joints that are not parent and child, show in the Inspector and
-//! disable that constraint. At most `max_constraints` run.
+//! disable that constraint. The rig holds its constraints, up to `max_constraints`, and each constraint its joint names: up to 8
+//! `joints`, and up to 7 `twist_joints`, since the twist's chain also holds the source.
 //!
 //! Targets and poles. `target` is an entity or null; `target_pos` is a point in that entity's space, or in world space when
 //! there is no entity. `pole` and `pole_pos` do the same for the direction the knee or elbow points to. `smooth` is a time in
@@ -29,7 +30,7 @@
 //!    whole and `limit_deg` for each joint.
 //!  - `chain`: cyclic coordinate descent moves the last of `joints` to the target; every joint but the last stays within `limit_deg`
 //!    of the animation.
-//!  - `twist`: the twist of `tip` about its bone is spread over `joints`, the last of them taking all of it.
+//!  - `twist`: the twist of `tip` about its bone is spread over `twist_joints`, the last of them taking all of it.
 //!  - `foot`: a leg (`root`, `mid`, `tip`) is placed on the ground. A ray goes down from the animated foot; where it hits, the
 //!    foot is raised or lowered by what the ground is above or below the entity's origin, the foot tilts to the ground's normal
 //!    when it is planted, and the rig's `hips` joint drops by the largest drop of its feet (at most `max_drop`) so both feet reach.
@@ -73,6 +74,10 @@ pub const max_constraints = 8;
 
 pub const Kind = enum { two_bone, look_at, chain, twist, foot };
 
+pub const Joints = scene.BoundedList([]const u8, ikm.max_chain);
+pub const TwistJoints = scene.BoundedList([]const u8, ikm.max_chain - 1);
+pub const Constraints = scene.BoundedList(Constraint, max_constraints);
+
 pub const Constraint = struct {
     kind: Kind = .two_bone,
     weight: f32 = 1,
@@ -80,8 +85,10 @@ pub const Constraint = struct {
     root: []const u8 = "",
     mid: []const u8 = "",
     tip: []const u8 = "",
-    /// The joints of a `look_at` or `chain` (parent first), or the twist joints of `twist`.
-    joints: []const []const u8 = &.{},
+    /// The joints of a `look_at` or `chain`, parent first.
+    joints: Joints = .{},
+    /// The joints of a `twist` that take the twist of `tip`, from the root of the limb towards `tip`.
+    twist_joints: TwistJoints = .{},
     /// The entity whose space `target_pos` is in; null for the world.
     target: Entity = Entity.null_entity,
     target_pos: Vec3 = .{},
@@ -112,7 +119,8 @@ pub const Constraint = struct {
         .root = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .two_bone, .foot } } },
         .mid = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .two_bone, .foot } } },
         .tip = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .two_bone, .foot, .twist } } },
-        .joints = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .look_at, .chain, .twist } } },
+        .joints = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .look_at, .chain } } },
+        .twist_joints = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{.twist} } },
         .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } }, .when = .{ .kind = .{ .two_bone, .look_at, .chain } } },
         .target_pos = .{ .when = .{ .kind = .{ .two_bone, .look_at, .chain } } },
         .use_pole = .{ .when = .{ .kind = .{ .two_bone, .chain } } },
@@ -146,8 +154,8 @@ pub const IkRig = struct {
     max_drop: f32 = 0.4,
     /// Seconds the ground height and slope under a foot take to settle after they change. 0 follows the ground at once.
     ground_smooth: f32 = 0.06,
-    /// The constraints, run in order. Only the first 8 run.
-    constraints: []const Constraint = &.{},
+    /// The constraints, run in order.
+    constraints: Constraints = .{},
 
     rt: Rt = .{},
 
@@ -178,9 +186,8 @@ pub const IkRig = struct {
             out.problem("{s} has no joints", .{mr.mesh});
             return;
         }
-        if (r.constraints.len > max_constraints) out.problem("only the first {d} constraints run", .{max_constraints});
         var needs_hips = false;
-        for (r.constraints[0..@min(r.constraints.len, max_constraints)], 0..) |c, i| {
+        for (r.constraints.slice(), 0..) |c, i| {
             needs_hips = needs_hips or c.kind == .foot;
             if (r.rt.state == .ok and r.rt.slots[i].ok) {
                 out.info("{d}: {s} ok", .{ i, @tagName(c.kind) });
@@ -202,12 +209,13 @@ pub const IkRig = struct {
         h.update(md.path);
         h.update(rig.hips);
         if (md.skin) |s| h.update(std.mem.asBytes(&@intFromPtr(s.joints.ptr)));
-        for (rig.constraints[0..@min(rig.constraints.len, max_constraints)]) |c| {
+        for (rig.constraints.slice()) |c| {
             h.update(&.{@backingInt(c.kind)});
             h.update(c.root);
             h.update(c.mid);
             h.update(c.tip);
-            for (c.joints) |j| h.update(j);
+            for (c.joints.slice()) |j| h.update(j);
+            for (c.twist_joints.slice()) |j| h.update(j);
         }
         return h.final();
     }
@@ -277,14 +285,14 @@ fn namesOf(c: Constraint, buf: *[max_names][]const u8) [][]const u8 {
             buf[2] = c.tip;
             n = 3;
         },
-        .look_at, .chain => for (c.joints[0..@min(c.joints.len, ikm.max_chain)]) |j| {
+        .look_at, .chain => for (c.joints.slice()) |j| {
             buf[n] = j;
             n += 1;
         },
         .twist => {
             buf[0] = c.tip;
             n = 1;
-            for (c.joints[0..@min(c.joints.len, ikm.max_chain - 1)]) |j| {
+            for (c.twist_joints.slice()) |j| {
                 buf[n] = j;
                 n += 1;
             }
@@ -312,7 +320,7 @@ fn resolve(rig: *IkRig, mr: *const Mesh3D, md: *const Model) bool {
     var rest_arena: pose_mod.PoseArena = undefined;
     rest_arena.reset();
     const rest = rest_arena.pose(sk);
-    for (rig.constraints[0..@min(rig.constraints.len, max_constraints)], 0..) |c, i| {
+    for (rig.constraints.slice(), 0..) |c, i| {
         const slot = &rt.slots[i];
         var names: [max_names][]const u8 = undefined;
         const list = namesOf(c, &names);
@@ -573,8 +581,7 @@ fn gatherOne(o: struct { w: *ecs.World, models: *const assets.Models, e: Entity,
     var drop: f32 = 0;
     var drop_weight: f32 = 0;
     var feet: u32 = 0;
-    const n = @min(o.rig.constraints.len, max_constraints);
-    for (o.rig.constraints[0..n], 0..) |c, i| {
+    for (o.rig.constraints.slice(), 0..) |c, i| {
         const slot = &rt.slots[i];
         const cw = std.math.clamp(c.weight, 0, 1) * rw;
         if (!slot.ok or !(cw > 0)) {
@@ -693,8 +700,8 @@ fn parentRot(sk: *const pose_mod.Skeleton, pose: pose_mod.Pose, joint: u16) Quat
 /// model lacks a joint or has the joints out of order.
 pub fn probe(w: *ecs.World, e: Entity, index: usize, smoothed: bool) ?Probe {
     const rig = w.get(IkRig, e) orelse return null;
-    if (index >= @min(rig.constraints.len, max_constraints)) return null;
-    const c = rig.constraints[index];
+    if (index >= rig.constraints.len) return null;
+    const c = rig.constraints.slice()[index];
     const mr = w.get(Mesh3D, e) orelse return null;
     const an = w.get(Animator3D, e) orelse return null;
     if (mr.rt.asset == assets.invalid) return null;

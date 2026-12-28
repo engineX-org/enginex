@@ -3,7 +3,8 @@
 //!
 //! Supported field types: bool, ints, floats, enums, `Vec2`, `Vec3`, `Quat`, `Color`, `Rect`, `Entity` (stored as the
 //! stable scene id), strings (`[]const u8`, owned by the scene's arena), fixed arrays, slices
-//! (`[]const T`, arena), optionals, nested structs, tagged unions, `void` payloads and dynamic values.
+//! (`[]const T`, arena), bounded lists (`BoundedList`, held inline), optionals, nested structs, tagged unions,
+//! `void` payloads and dynamic values.
 //!
 //! A struct with `pub const scene_dynamic: DynamicOps` is a dynamic value: it points at a value of a type
 //! picked at run time from a list that can grow, such as the audio effects a game registered. A file
@@ -51,7 +52,7 @@ pub const Entity = ecs.Entity;
 pub const AssetKind = enum { texture, sound, font, data, other, panorama };
 
 /// How a field is shown and edited.
-pub const Kind = enum { bool, int, float, @"enum", vec2, vec3, quat, color, rect, entity, string, array, slice, optional, @"struct", @"union", void, dynamic };
+pub const Kind = enum { bool, int, float, @"enum", vec2, vec3, quat, color, rect, entity, string, array, slice, list, optional, @"struct", @"union", void, dynamic };
 
 pub const Hint = struct {
     min: ?f32 = null,
@@ -169,9 +170,9 @@ pub const Field = struct {
     names: []const []const u8 = &.{},
     /// The fields of a struct, or the payload description of each union variant (same order as `names`).
     fields: []const Field = &.{},
-    /// Element of an array, slice or optional.
+    /// Element of an array, slice, list or optional.
     elem: ?*const Field = null,
-    /// Array length.
+    /// Array length, or the most items a list holds.
     len: u32 = 0,
     /// Integers: width and sign.
     bits: u16 = 0,
@@ -183,7 +184,64 @@ pub const Field = struct {
     /// Tagged unions: the same for the active variant.
     un: ?*const UnionOps = null,
     dyn: ?*const DynamicOps = null,
+    list: ?*const ListOps = null,
+
+    /// How many items an array, slice or list holds in `bytes`, the memory of the field. 0 for other kinds.
+    pub fn itemCount(f: *const Field, bytes: []const u8) usize {
+        return switch (f.kind) {
+            .array => f.len,
+            .list => f.list.?.len(bytes),
+            .slice => std.mem.bytesToValue([]const u8, bytes[0..@sizeOf([]const u8)]).len,
+            .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .optional, .@"struct", .@"union", .void, .dynamic => 0,
+        };
+    }
+
+    /// The memory of the items of an array, slice or list in `bytes`, the memory of the field. Empty for other kinds.
+    pub fn itemBytes(f: *const Field, bytes: []u8) []u8 {
+        return switch (f.kind) {
+            .array => bytes,
+            .list => f.list.?.items(bytes),
+            .slice => blk: {
+                const s = std.mem.bytesToValue([]u8, bytes[0..@sizeOf([]u8)]);
+                break :blk s.ptr[0 .. s.len * f.elem.?.size];
+            },
+            .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .optional, .@"struct", .@"union", .void, .dynamic => bytes[0..0],
+        };
+    }
 };
+
+/// Accessors for a `BoundedList`. `bytes` is the memory of the whole list (`Field.size`).
+pub const ListOps = struct {
+    len: *const fn (bytes: []const u8) usize,
+    /// The memory of the first `len` items.
+    items: *const fn (bytes: []u8) []u8,
+};
+
+/// At most `capacity` values of `T`, held inline, so a component with one owns its items and a caller
+/// keeps nothing alive. A file writes it as a list, like a slice; a file with more than `capacity` items
+/// fails to load.
+pub fn BoundedList(T: type, capacity: usize) type {
+    return struct {
+        const Self = @This();
+        pub const scene_list = capacity;
+
+        buf: [capacity]T = @splat(std.mem.zeroes(T)),
+        len: usize = 0,
+
+        /// Copies `items`. Panics with more than `capacity`.
+        pub fn init(values: []const T) Self {
+            var l: Self = .{};
+            if (values.len > capacity) std.debug.panic("BoundedList: {d} items, at most {d}", .{ values.len, capacity });
+            @memcpy(l.buf[0..values.len], values);
+            l.len = values.len;
+            return l;
+        }
+
+        pub fn slice(l: *const Self) []const T {
+            return l.buf[0..l.len];
+        }
+    };
+}
 
 /// Accessors for an optional value. `bytes` is the memory of the whole optional (`Field.size`).
 pub const OptionalOps = struct {
@@ -374,6 +432,7 @@ pub fn kindOf(T: type) Kind {
     if (T == m.Rect) return .rect;
     if (T == Entity) return .entity;
     if (@typeInfo(T) == .@"struct" and @hasDecl(T, "scene_dynamic")) return .dynamic;
+    if (@typeInfo(T) == .@"struct" and @hasDecl(T, "scene_list")) return .list;
     return switch (@typeInfo(T)) {
         .bool => .bool,
         .int => .int,
@@ -491,6 +550,7 @@ pub fn validate(T: type, comptime path: []const u8) void {
         @setEvalBranchQuota(100_000);
         if (T == m.Vec2 or T == m3.Vec3 or T == m3.Quat or T == m.Color or T == m.Rect or T == Entity) return;
         if (kindOf(T) == .dynamic) return;
+        if (kindOf(T) == .list) return validate(@FieldType(T, "buf"), path);
         switch (@typeInfo(T)) {
             .bool, .int, .float, .void => {},
             .@"enum" => {},
@@ -713,6 +773,17 @@ pub fn readValue(T: type, o: struct { ctx: *ReadCtx, node: Zoir.Node.Index, out:
             }
             o.out.* = items;
         },
+        .list => {
+            const Child = @typeInfo(@FieldType(T, "buf")).array.child;
+            const r = try arrayItems(o.ctx, o.node, "a list");
+            if (r.len > T.scene_list) return o.ctx.failAt(o.node, "expected at most {d} items, found {d}", .{ T.scene_list, r.len });
+            o.out.* = .{};
+            for (o.out.buf[0..r.len], 0..) |*item, i| {
+                if (comptime kindOf(Child) == .@"struct") item.* = zeroed(Child);
+                try readValue(Child, .{ .ctx = o.ctx, .node = r.at(@intCast(i)), .out = item, .into = .fresh });
+            }
+            o.out.len = r.len;
+        },
         .optional => {
             const Child = @typeInfo(T).optional.child;
             switch (o.node.get(o.ctx.doc.zoir)) {
@@ -913,6 +984,11 @@ fn eqlFields(T: type, a: *const T, b: *const T) bool {
             for (a.*, b.*) |*x, *y| if (!eql(@typeInfo(T).pointer.child, x, y)) return false;
             return true;
         },
+        .list => {
+            if (a.len != b.len) return false;
+            for (a.slice(), b.slice()) |*x, *y| if (!eql(@typeInfo(@FieldType(T, "buf")).array.child, x, y)) return false;
+            return true;
+        },
         .optional => {
             const Child = @typeInfo(T).optional.child;
             if (a.* == null or b.* == null) return a.* == null and b.* == null;
@@ -1083,6 +1159,16 @@ pub fn writeValue(T: type, w: *Writer, names: EntityNames, v: *const T) WriteErr
             if (v.len == 0) return w.writeAll(".{}");
             try w.writeAll(".{ ");
             for (v.*, 0..) |*item, i| {
+                if (i > 0) try w.writeAll(", ");
+                try writeValue(Child, w, names, item);
+            }
+            try w.writeAll(" }");
+        },
+        .list => {
+            const Child = @typeInfo(@FieldType(T, "buf")).array.child;
+            if (v.len == 0) return w.writeAll(".{}");
+            try w.writeAll(".{ ");
+            for (v.slice(), 0..) |*item, i| {
                 if (i > 0) try w.writeAll(", ");
                 try writeValue(Child, w, names, item);
             }
@@ -1277,6 +1363,21 @@ fn defaultValue(T: type) T {
     return v;
 }
 
+fn listOps(T: type) *const ListOps {
+    const S = struct {
+        fn len(bytes: []const u8) usize {
+            const p: *const T = @ptrCast(@alignCast(bytes.ptr));
+            return p.len;
+        }
+        fn items(bytes: []u8) []u8 {
+            const p: *T = @ptrCast(@alignCast(bytes.ptr));
+            return std.mem.sliceAsBytes(p.buf[0..p.len]);
+        }
+        const ops: ListOps = .{ .len = len, .items = items };
+    };
+    return &S.ops;
+}
+
 fn optionalOps(T: type) *const OptionalOps {
     const Child = @typeInfo(T).optional.child;
     const S = struct {
@@ -1359,6 +1460,11 @@ pub fn describe(T: type, comptime name: []const u8, comptime hint: Hint) Field {
                 f.elem = staticField(describe(@typeInfo(T).array.child, "", .{}));
             },
             .slice => f.elem = staticField(describe(@typeInfo(T).pointer.child, "", .{})),
+            .list => {
+                f.len = T.scene_list;
+                f.elem = staticField(describe(@typeInfo(@FieldType(T, "buf")).array.child, "", .{}));
+                f.list = listOps(T);
+            },
             .optional => {
                 f.elem = staticField(describe(@typeInfo(T).optional.child, "", .{}));
                 f.opt = optionalOps(T);

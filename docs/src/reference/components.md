@@ -98,7 +98,7 @@ Only in 3D games.
 | `hips` | string | `""` | The joint that drops so the feet reach the ground (`foot` constraints). |
 | `max_drop` | f32 | `0.4` | The most the hips drop, in metres. |
 | `ground_smooth` | f32 | `0.06` | Seconds the ground height and slope under a foot take to settle after they change. 0 follows the ground at once. |
-| `constraints` | []Constraint | `.{}` | The constraints, run in order. Only the first 8 run. |
+| `constraints` | list of at most 8 Constraint | `.{}` | The constraints, run in order. |
 
 ## DirectionalLight3D
 

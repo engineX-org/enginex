@@ -2482,10 +2482,10 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     try std.testing.expect(h.ed.inspector.marks.rect("opt:thigh_l") == null);
     h.click(try markCentre(h, "opt:calf_r"));
     const rig = doc.world().get(render3d_comps.IkRig, doc.entity(1).?).?;
-    try std.testing.expectEqualStrings("calf_r", rig.constraints[0].root);
-    try std.testing.expectEqualStrings("calf_l", rig.constraints[0].mid);
+    try std.testing.expectEqualStrings("calf_r", rig.constraints.slice()[0].root);
+    try std.testing.expectEqualStrings("calf_l", rig.constraints.slice()[0].mid);
     try doc.undo();
-    try std.testing.expectEqualStrings("thigh_l", doc.world().get(render3d_comps.IkRig, doc.entity(1).?).?.constraints[0].root);
+    try std.testing.expectEqualStrings("thigh_l", doc.world().get(render3d_comps.IkRig, doc.entity(1).?).?.constraints.slice()[0].root);
 
     const world_now = doc.world();
     const hero_now = doc.entity(1).?;

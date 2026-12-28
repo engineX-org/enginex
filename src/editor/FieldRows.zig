@@ -158,8 +158,8 @@ fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
             }
             return;
         },
-        .array, .slice => {
-            const n: usize = if (f.kind == .array) f.len else scene.pick.sliceBytes(bytes).len;
+        .array, .slice, .list => {
+            const n = f.itemCount(bytes);
             var hb: [128]u8 = undefined;
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
             const open = c.igTreeNodeEx(ig.labelf(&hb, "{s}  [{d}]###arr", .{ f.name, n }).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
@@ -437,9 +437,9 @@ fn widget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
             ctx.parent, ctx.parent_bytes = outer;
             return changed;
         },
-        .array, .slice => {
+        .array, .slice, .list => {
             const el = f.elem.?;
-            const n: usize = if (f.kind == .array) f.len else scene.pick.sliceBytes(bytes).len;
+            const n = f.itemCount(bytes);
             if (n == 0 or n > 16 or el.kind != .string) {
                 ig.textColoredf(dim, "{s}", .{f.type_name});
                 return false;
@@ -470,6 +470,7 @@ const SliceEdit = struct {
 
     fn begin(ctx: *FieldRows, f: *const Field, bytes: []u8) SliceEdit {
         if (f.kind == .array) return .{ .base = bytes };
+        if (f.kind == .list) return .{ .base = f.itemBytes(bytes) };
         const sl = scene.pick.sliceBytes(bytes);
         if (sl.len == 0) return .{ .base = bytes[0..0] };
         const live = @constCast(sl.ptr)[0 .. sl.len * f.elem.?.size];
