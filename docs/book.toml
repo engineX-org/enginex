@@ -13,6 +13,7 @@ default-theme = "light"
 preferred-dark-theme = "coal"
 smart-punctuation = false
 additional-css = ["theme/brand.css", "theme/enginex.css"]
+additional-js = ["theme/versions.js"]
 git-repository-url = "https://github.com/engineX-org/enginex"
 edit-url-template = "https://github.com/engineX-org/enginex/edit/main/docs/{path}"
 site-url = "/enginex/guide/"

@@ -6,6 +6,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "*"
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,6 +22,8 @@ jobs:
     runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_type == 'tag' && 'main' || '' }}
       - uses: cachix/install-nix-action@v31
       - uses: actions/cache@v6
         with:
@@ -33,14 +37,19 @@ jobs:
         run: nix develop -c zig build docs-test
       - name: Guide
         run: nix develop -c mdbook build docs
+      - name: Tagged versions
+        if: github.event_name == 'push'
+        run: |
+          git fetch --depth=1 origin '+refs/tags/*:refs/tags/*'
+          sh tools/docs-versions.sh zig-out/docs
       - name: Upload the site
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: zig-out/docs
   deploy:
     name: Deploy to GitHub Pages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-26.04-arm
     permissions:

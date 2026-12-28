@@ -108,3 +108,29 @@ h6 {
 #mdbook-theme-ayu {
     display: none;
 }
+
+.ex-versions {
+    margin-inline-end: calc(var(--ex-space) * 2);
+    padding: var(--ex-space) calc(var(--ex-space) * 2);
+    border: 1px solid var(--theme-popup-border);
+    border-radius: var(--ex-space);
+    background: var(--theme-popup-bg);
+    color: var(--fg);
+    color-scheme: var(--color-scheme);
+    font-family: var(--ex-mono);
+    font-size: calc(var(--ex-space) * 3.5);
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+.ex-versions:hover,
+.ex-versions:focus-visible {
+    border-color: var(--links);
+}
+
+.ex-version-note {
+    margin-block-start: 0;
+    padding: calc(var(--ex-space) * 2) calc(var(--ex-space) * 4);
+    border-inline-start: var(--ex-space) solid var(--ex-red);
+    background: var(--quote-bg);
+}
