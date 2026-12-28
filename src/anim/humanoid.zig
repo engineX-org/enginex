@@ -1,6 +1,6 @@
 //! The humanoid profile: 56 bone roles and a `BoneMap` from roles to the joints of one rig. Left is the +x side of the
 //! model. `guess` reads joint names (Mixamo, Rigify `DEF-`, MakeHuman, mannequin, generic), `resolve` puts the entries of a
-//! `.bonemap` `File` on top of the guess and reports the entries that are wrong. README, "Retargeting", has the format.
+//! `.bonemap` `File` on top of the guess and reports the entries that are wrong. The guide's Retargeting page has the format.
 const std = @import("std");
 
 pub const Role = enum(u8) {

@@ -67,9 +67,9 @@
 - [Volumetric fog](manual/3d/volumetric-fog.md)
 - [Screen-space reflections](manual/3d/screen-space-reflections.md)
 - [Indirect light](manual/3d/indirect-light.md)
-- [Post effects]()
-- [Decals]()
-- [3D particles and trails]()
+- [Post effects](manual/3d/post.md)
+- [Decals](manual/3d/decals.md)
+- [3D particles and trails](manual/3d/particles-and-trails.md)
 - [3D performance](manual/3d/performance.md)
 - [3D cameras]()
 
@@ -77,12 +77,14 @@
 
 - [Tweens and timelines](manual/animation/tweens-and-timelines.md)
 - [Sprite animation](manual/animation/sprite-animation.md)
-- [Skeletal animation]()
-- [Clip libraries]()
-- [Joint attachments]()
-- [Morph targets]()
-- [Animation graph]()
-- [Animation level of detail]()
+- [Skeletal animation](manual/animation/skeletal.md)
+- [Clip libraries](manual/animation/clip-libraries.md)
+- [Retargeting](manual/animation/retargeting.md)
+- [Joint attachments](manual/animation/attachments.md)
+- [Morph targets](manual/animation/morph-targets.md)
+- [Animation graph](manual/animation/graph.md)
+- [Animation level of detail](manual/animation/lod.md)
+- [Inverse kinematics and constraints](manual/animation/ik.md)
 
 # Manual: physics and AI
 
@@ -117,7 +119,7 @@
 - [Scene format](reference/scene-format.md)
 - [Render graph format](reference/render-graph-format.md)
 - [Material format](reference/material-format.md)
-- [Animation graph format]()
+- [Animation graph format](reference/animgraph-format.md)
 - [Timeline format](reference/timeline-format.md)
 - [Command line]()
 - [Glossary]()

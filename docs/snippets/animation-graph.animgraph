@@ -1,0 +1,33 @@
+.{
+    .version = 1,
+    .params = .{
+        .{ .name = "speed" },
+        .{ .name = "jump", .kind = .trigger },
+        .{ .name = "upper" },
+    },
+    .masks = .{
+        .{ .name = "upper", .joints = .{"Spine"} },
+    },
+    .nodes = .{
+        .{ .id = 1, .pos = .{ 0, 0 }, .kind = .{ .clip = .{ .clip = "Idle-loop" } } },
+        .{ .id = 2, .pos = .{ 0, 70 }, .comment = "the run cycle at 0.6 speed", .kind = .{ .clip = .{ .clip = "Run-loop", .speed = 0.6, .sync = "loco" } } },
+        .{ .id = 3, .pos = .{ 0, 140 }, .kind = .{ .clip = .{ .clip = "Run-loop", .sync = "loco" } } },
+        .{ .id = 4, .pos = .{ 200, 70 }, .group = "locomotion", .kind = .{ .blend1d = .{ .param = "speed", .entries = .{
+            .{ .node = 1, .at = 0 },
+            .{ .node = 2, .at = 1.6 },
+            .{ .node = 3, .at = 3.2 },
+        } } } },
+        .{ .id = 5, .pos = .{ 400, 70 }, .group = "locomotion", .kind = .{ .state = .{ .name = "ground", .motion = 4 } } },
+        .{ .id = 6, .pos = .{ 200, 220 }, .kind = .{ .clip = .{ .clip = "Jump", .loop = false } } },
+        .{ .id = 7, .pos = .{ 400, 220 }, .kind = .{ .state = .{ .name = "jump", .motion = 6 } } },
+        .{ .id = 8, .pos = .{ 600, 140 }, .kind = .{ .machine = .{ .entry = 5, .states = .{ 5, 7 }, .transitions = .{
+            .{ .from = 5, .to = 7, .duration = 0.08, .conditions = .{.{ .param = "jump", .op = .fired }} },
+            .{ .from = 7, .to = 5, .duration = 0.15, .exit_time = 0.85 },
+        } } } },
+        .{ .id = 9, .pos = .{ 800, 140 }, .kind = .{ .layer = .{ .input = 8 } } },
+        .{ .id = 10, .pos = .{ 600, 320 }, .kind = .{ .clip = .{ .clip = "Attack1", .loop = false, .events = .{.{ .t = 0.5, .name = "swing" }} } } },
+        .{ .id = 11, .pos = .{ 800, 320 }, .kind = .{ .layer = .{ .input = 10, .weight_param = "upper", .mask = "upper" } } },
+        .{ .id = 12, .pos = .{ 1000, 230 }, .kind = .{ .output = .{ .layers = .{ 9, 11 } } } },
+    },
+    .output = 12,
+}

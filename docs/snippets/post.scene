@@ -1,0 +1,13 @@
+// The post effects of a scene: a camera with depth of field, and an Environment with glow and a tonemap curve.
+.{ .version = 1, .entities = .{
+    // ANCHOR: camera
+    .{ .id = 1, .name = "camera", .components = .{
+        .Camera3D = .{ .dof = .{ .far = true, .far_distance = 8, .far_transition = 12, .amount = 0.12 }, .exposure = .{ .auto = true, .speed = 0.5, .scale = 0.4, .max_sensitivity = 800 } },
+    } },
+    // ANCHOR_END: camera
+    // ANCHOR: environment
+    .{ .id = 2, .name = "world", .components = .{
+        .Environment = .{ .glow_intensity = 0.3, .glow_hdr_threshold = 1.0, .glow_blend_mode = .screen, .tonemap = .filmic, .tonemap_white = 4 },
+    } },
+    // ANCHOR_END: environment
+} }

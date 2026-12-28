@@ -1,6 +1,6 @@
 //! Skeletal animation on the CPU: clips are sampled per entity on the ECS workers, the result is a
-//! bone palette (one 3x4 matrix per joint) that the vertex shader blends with. `Animator3D` is the
-//! component.
+//! bone palette (one 3x4 matrix per joint) that the skin cache's compute shader (`skin.glsl`) skins the mesh with,
+//! once a frame. `Animator3D` is the component.
 //!
 //!     world.get(render3d.Animator3D, hero).?.play("Run-loop", 0.2);   // crossfade over 0.2 s
 //!     world.get(render3d.Animator3D, hero).?.playOnce("Attack1", 0.1);

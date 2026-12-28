@@ -1,0 +1,11 @@
+.{
+    .guess = true,
+    .retarget = .auto,
+    .map = .{
+        .{ .role = .hips, .joint = "root" },
+        .{ .role = .upper_arm_l, .joint = "upperarm01.L" },
+        .{ .role = .jaw, .joint = "" },
+    },
+    .keep_translation = .{.jaw},
+    .hips_scale = null,
+}

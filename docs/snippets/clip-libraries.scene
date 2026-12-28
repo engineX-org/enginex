@@ -1,0 +1,16 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "character",
+            .components = .{
+                .Transform3D = .{},
+                .Mesh3D = .{ .mesh = "character.glb" },
+                // ANCHOR: scene
+                .Animator3D = .{ .libraries = .{"character_clips.glb"}, .clip = "Walk_Loop" },
+                // ANCHOR_END: scene
+            },
+        },
+    },
+}
