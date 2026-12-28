@@ -77,7 +77,20 @@ pub const Crystal = struct {
 };
 // ANCHOR_END: crystal
 
-const Act = enum { left, right, jump, quit };
+// ANCHOR: scenes
+pub const level_scene = "scenes/main.scene";
+pub const end_scene = "scenes/end.scene";
+
+/// True on the tick after the tweens that lift a crystal away have all ended.
+pub fn crystalLifted(world: *e.ecs.World) bool {
+    for (world.resource(e.anim.AnimEvents).?.all()) |ev| {
+        if (ev.kind == .group_done and world.get(Crystal, ev.target) != null) return true;
+    }
+    return false;
+}
+// ANCHOR_END: scenes
+
+const Act = enum { left, right, jump, again, quit };
 
 // ANCHOR: game
 pub const Game = struct {
@@ -99,6 +112,7 @@ pub const Game = struct {
         g.map.bind(.left, &.{ .{ .key = .LEFT }, .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
         g.map.bind(.right, &.{ .{ .key = .RIGHT }, .{ .key = .D }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
         g.map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .key = .UP }, .{ .key = .W }, .{ .button = .a } });
+        g.map.bind(.again, &.{ .{ .key = .ENTER }, .{ .button = .start } });
         g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         return g;
     }
@@ -116,6 +130,10 @@ pub const Game = struct {
         g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         run(ctx.world, dt, .{ .x = g.map.axis(.left, .right), .jump = g.map.justPressed(.jump) });
+        const ended = ctx.scenes.find(end_scene) != null;
+        const next: ?[]const u8 = if (crystalLifted(ctx.world)) end_scene else if (ended and g.map.justPressed(.again)) level_scene else null;
+        const path = next orelse return;
+        _ = ctx.scenes.change(path, .{}) catch |err| ctx.report("cannot change to {s}: {t}", .{ path, err });
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
@@ -125,7 +143,8 @@ pub const Game = struct {
         while (it.next()) |ch| for (ch.slice(Crystal)) |c| {
             found = found or c.taken;
         };
-        const line = if (found) "You found the crystal" else "Arrow keys or A and D run, Space jumps";
+        const ended = ctx.scenes.find(end_scene) != null;
+        const line = if (ended) "The crystal is yours. Enter plays again" else if (found) "You found the crystal" else "Arrow keys or A and D run, Space jumps";
         _ = text.drawLine(ctx.gfx.layer("hud"), style, m.v2(20, 16), line, null);
     }
 };
@@ -133,7 +152,7 @@ pub const Game = struct {
 
 pub const options: e.app.Options = .{
     .name = "platformer",
-    .scene = "scenes/main.scene",
+    .scene = level_scene,
     .graph = "platformer.zon",
     .files = @import("game_files").files,
     .audio = false,
@@ -200,6 +219,31 @@ test "touching the crystal takes it, and the tweens lift it, shrink it and put o
     try std.testing.expectEqual(@as(f32, 0), w.get(e.lights2d.PointLight2D, crystal).?.intensity);
 }
 // ANCHOR_END: crystal_test
+
+// ANCHOR: end_test
+test "once the crystal's tweens end the world holds only the end scene, and Enter brings back the level with its camera placed" {
+    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
+    defer h.deinit();
+    const w = h.ctx.world;
+    physics2d.teleport(w, h.ctx.scenes.first().?.find(2).?, m.v2(1560, 228));
+    play(w, 30, .{ .x = 1 });
+    h.tick(90);
+    try std.testing.expectEqual(@as(usize, 1), h.ctx.scenes.count());
+    try std.testing.expect(h.ctx.scenes.find(end_scene) != null);
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{Player}).count());
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{Crystal}).count());
+    try std.testing.expectEqual(h.ctx.scenes.first().?.entities.len, w.entityCount());
+
+    var enter = std.mem.zeroes(e.sokol.app.Event);
+    enter.type = .KEY_DOWN;
+    enter.key_code = .ENTER;
+    h.ctx.input.onEvent(&enter);
+    h.tick(1);
+    try std.testing.expect(h.ctx.scenes.find(level_scene) != null);
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{Player}).count());
+    try std.testing.expectApproxEqAbs(@as(f32, -240), e.camera2d.view(w, 0).center.x, 1);
+}
+// ANCHOR_END: end_test
 
 test "a scene that does not load is reported and the open scene stays" {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);

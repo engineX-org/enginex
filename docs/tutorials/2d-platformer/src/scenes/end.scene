@@ -1,0 +1,72 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, -40 } },
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "backdrop",
+            .components = .{
+                .Transform2D = .{},
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .modulate = "8a93b0", .z = -10 },
+                .Parallax2D = .{ .factor = .{ 0.4, 0.4 }, .repeat = .{ 512, 512 } },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "floor",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 200 }, .scale = .{ 2.6, 1 } },
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .region = .{ 0, 0, 512, 80 } },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "pedestal",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 130 } },
+                .Sprite2D = .{ .texture = "art/rock_mine.png", .region = .{ 0, 160, 160, 60 } },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "crystal",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 100 }, .scale = .{ 1.5, 1.5 } },
+                .Sprite2D = .{ .texture = "art/crystal.png", .pivot = .{ 0, 43.5 } },
+                .PointLight2D = .{ .color = "8fe3ff", .intensity = 2.4, .range = 480, .height = 80, .offset = .{ 0, -60 } },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "left lantern",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -380, 160 }, .scale = .{ 1.5, 1.5 } },
+                .Sprite2D = .{ .texture = "art/lantern.png", .pivot = .{ 0, 43.5 }, .z = -1 },
+                .PointLight2D = .{ .color = "ffc27a", .intensity = 1.6, .range = 360, .height = 90, .offset = .{ 31, -55 } },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "right lantern",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 380, 160 }, .scale = .{ 1.5, 1.5 } },
+                .Sprite2D = .{ .texture = "art/lantern.png", .pivot = .{ 0, 43.5 }, .flip_x = true, .z = -1 },
+                .PointLight2D = .{ .color = "ffc27a", .intensity = 1.6, .range = 360, .height = 90, .offset = .{ -31, -55 } },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "darkness",
+            .components = .{
+                .CanvasModulate = .{ .color = "424a66" },
+            },
+        },
+    },
+}
