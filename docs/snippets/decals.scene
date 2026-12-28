@@ -1,0 +1,9 @@
+// A decal on the floor of a scene.
+.{ .version = 1, .entities = .{
+    // ANCHOR: spawn
+    .{ .id = 1, .name = "oil", .components = .{
+        .Transform3D = .{ .pos = .{ 2, 0.1, 1 } },
+        .Decal = .{ .size = .{ 2.6, 1, 2.6 }, .texture_albedo = "decals/oil.png", .texture_normal = "decals/oil_n.png" },
+    } },
+    // ANCHOR_END: spawn
+} }

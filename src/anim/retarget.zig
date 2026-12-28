@@ -1,5 +1,5 @@
 //! Bakes a clip of one humanoid rig for another through the roles both bone maps fill. Both rigs are read in glTF
-//! model space: +y up, +z forward. README, "Retargeting", describes the method.
+//! model space: +y up, +z forward. The guide's Retargeting page describes the method.
 //!
 //!     const p = try plan(a, &src_rig, src_map, &tgt_rig, tgt_map, .{});
 //!     const clip = try p.bake(a, &source_clip, duration);

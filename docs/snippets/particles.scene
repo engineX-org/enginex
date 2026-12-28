@@ -1,0 +1,15 @@
+// The emitters and trails of the page's scene.
+.{ .version = 1, .entities = .{
+    // ANCHOR: emitter
+    .{ .id = 1, .name = "sparks", .components = .{
+        .Transform3D = .{},
+        .GpuParticles3D = .{ .amount = 400, .lifetime = 3, .blend = .additive, .size = .{ 0.1, 0.1 }, .trail_enabled = true, .trail_points = 24, .process = .{ .direction = .{ 0, 1, 0 }, .spread_deg = 20, .initial_velocity_min = 3, .initial_velocity_max = 5 } },
+    } },
+    // ANCHOR_END: emitter
+    // ANCHOR: trail
+    .{ .id = 2, .name = "sword", .components = .{
+        .Transform3D = .{},
+        .Trail3D = .{ .lifetime = 0.4, .smooth = 4, .look = .{ .width = 0.1, .blend = .additive, .energy = 2 } },
+    } },
+    // ANCHOR_END: trail
+} }
