@@ -28,6 +28,7 @@ The `enginex` tool writes a new game. In the engine repository,
 | `--workers=N` | unset | Worker threads of the world: 0 runs everything on the calling thread. Absent: `Options.workers`. A tier 1 game gets it in its world and prints `ecs: N worker threads (--workers)` at start; a tier 2 game reads it from `ctx.flags` when it makes its world. |
 | `--offscreen` | off | Draws on the GPU with no window and no display server, in lockstep, with no input and no sound. On a backend that cannot (OpenGL, Direct3D 11) it opens a window; `--verbosity=warn` says why. |
 | `--editor` | off | Opens the scene editor on the game. The build needs the editor (`-Deditor`, on in Debug builds). |
+| `--select=<value>` | unset | With `--editor`: the editor opens with the first entity of this name selected and framed in the Scene view. |
 | `--graph=<value>` | unset | The render graph file to load from disk instead of the one the game names. |
 | `--shots=<value>` | unset | The folder screenshots go into. It is made when it does not exist. Without it `ctx.shot` does nothing. |
 | `--shot-frames=<value>` | unset | Render frames (1 is the first) to screenshot into `shots`, as `1,30,60`; the run quits after the last. |

@@ -112,6 +112,7 @@ pub const EditorHooks = struct {
     /// its views show (the context preview).
     afterRender: *const fn (ctx: *anyopaque) void,
     /// A script or a check drives the session and ends it, so it can run with no window (`app.Config.offscreen`).
+    /// A session without one runs with no window only when `app.Config.ends_itself` is set.
     scripted: bool = false,
     logger: sokol.app.Logger = .{},
 };
@@ -341,8 +342,8 @@ const Loop = struct {
 
     fn offscreenWanted(lp: *const Loop) bool {
         if (!lp.cfg.offscreen or lp.cfg.headless) return false;
-        const editor_without_script = if (lp.editor) |h| !h.scripted else false;
-        if (offscreenBlocker(.{ .backend_can = gfx.offscreenSupported(), .editor_without_script = editor_without_script })) |w| {
+        const scripted = if (lp.editor) |h| h.scripted else false;
+        if (offscreenBlocker(.{ .backend_can = gfx.offscreenSupported(), .editor = lp.editor != null, .scripted = scripted, .ends_itself = lp.cfg.ends_itself })) |w| {
             log.warn("app: not rendering offscreen, {s}; opening a window\n", .{w});
             return false;
         }
@@ -374,14 +375,21 @@ const Loop = struct {
     }
 };
 
-pub fn offscreenBlocker(o: struct { backend_can: bool, editor_without_script: bool }) ?[]const u8 {
+/// Why a run that asks for `app.Config.offscreen` opens a window instead, or null when it runs offscreen.
+/// An offscreen run takes no input, so an editor session runs that way only when something ends it: a
+/// script or the editor check (`scripted`), or its last `--shot-frames` screenshot (`ends_itself`).
+pub fn offscreenBlocker(o: struct { backend_can: bool, editor: bool = false, scripted: bool = false, ends_itself: bool = false }) ?[]const u8 {
     if (!o.backend_can) return "this build's graphics backend needs a window (offscreen runs support Metal and Vulkan)";
-    if (o.editor_without_script) return "no script drives this editor session, so nothing would end it";
+    if (o.editor and !o.scripted and !o.ends_itself) return "no script drives this editor session and no --shot-frames screenshot ends it, so nothing would end it";
     return null;
 }
 
-test "an editor session runs offscreen only when a script drives it" {
-    try std.testing.expect(offscreenBlocker(.{ .backend_can = true, .editor_without_script = false }) == null);
-    try std.testing.expect(offscreenBlocker(.{ .backend_can = true, .editor_without_script = true }) != null);
-    try std.testing.expect(offscreenBlocker(.{ .backend_can = false, .editor_without_script = false }) != null);
+test "an editor session runs offscreen only when a script drives it or its last screenshot ends it" {
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = true }) == null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = true, .ends_itself = true }) == null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = true, .editor = true, .scripted = true }) == null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = true, .editor = true, .ends_itself = true }) == null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = true, .editor = true }) != null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = false }) != null);
+    try std.testing.expect(offscreenBlocker(.{ .backend_can = false, .editor = true, .scripted = true, .ends_itself = true }) != null);
 }

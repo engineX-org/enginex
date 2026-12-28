@@ -81,6 +81,7 @@ path_sid: u32 = 0,
 last_load_id: usize = 0,
 ini_path: [512:0]u8 = @splat(0),
 reset_layout: bool = false,
+ignore_user_layout: bool = false,
 freeze_preview: bool = false,
 split_views: bool = false,
 /// The dock node of the Console, where windows without a saved place open; 0 when it floats.
@@ -138,6 +139,15 @@ pub fn bind(ed: *Editor, o: struct { host: ?host_mod.Host, script: ?session_mod.
     if (ed.opts.script == .from_game) {
         ed.opts.script = .{ .hook = o.script orelse @panic("editor: Options.script is .from_game, but the game has no editorScript or it returned no hook") };
     }
+}
+
+/// Selects the first entity of the active tab called `name`, scrolls the Hierarchy to it and frames it
+/// in the Scene view. Says so in the Console, and changes nothing, when no entity has the name.
+pub fn selectNamed(ed: *Editor, name: []const u8) void {
+    const sid = (Session{ .ed = ed }).idNamed(name) orelse return ed.console.err("select: no entity is called {s}", .{name});
+    ed.doc.select(sid);
+    ed.hierarchy.scroll_to = sid;
+    ed.viewport.frame_when_settled = true;
 }
 
 pub fn dpi(ed: *const Editor) f32 {
@@ -212,12 +222,14 @@ pub fn addPrefab(ed: *Editor, path: []const u8, at: ?m.Vec2) void {
 /// Runs the game inside the editor window. Returns the exit code like `app.runGame`. The editor must
 /// outlive the call, and the app loop keeps its address.
 ///
-/// With `config.offscreen`, a session that a script or the editor check drives runs with no window, on
-/// Metal and Vulkan: an image stands in for a window of `width` x `height` points, and screenshots
-/// read it. It has two pixels per point with `config.high_dpi` and one without, whatever the display.
-/// A session with no script says so and opens a window.
+/// With `config.offscreen`, a session that a script or the editor check drives, or that
+/// `config.ends_itself` ends, runs with no window, on Metal and Vulkan: an image stands in for a window
+/// of `width` x `height` points, and screenshots read it. It has two pixels per point with
+/// `config.high_dpi` and one without, whatever the display. A session that nothing would end says so
+/// and opens a window.
 pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
     e.app_run = g.run;
+    e.ignore_user_layout = e.scripted() or config.ends_itself;
     const hooks: loop.EditorHooks = .{
         .ctx = e,
         .init = hookInit,
@@ -265,7 +277,7 @@ fn hookInit(ctx: *anyopaque) void {
     const n = @min(path.len, e.ini_path.len - 1);
     @memcpy(e.ini_path[0..n], path[0..n]);
     e.ini_path[n] = 0;
-    io.*.IniFilename = if (e.scripted()) null else &e.ini_path;
+    io.*.IniFilename = if (e.ignore_user_layout) null else &e.ini_path;
     styleUp();
 
     e.doc = doc_mod.Doc.init(e.gpa, e.opts.boundHost(), .{
@@ -275,6 +287,7 @@ fn hookInit(ctx: *anyopaque) void {
         .console = &e.console,
     });
     e.assets.scan(e);
+    if (e.opts.select.len > 0) e.selectNamed(e.opts.select);
     e.console.info("editor: {s}/{s}, layout in {s}", .{ e.opts.source_dir, e.opts.scene_path, path });
     if (Check.enabled()) e.check = Check.create(.{ .gpa = e.gpa, .app_name = e.app_run.?.app_name }) catch |err| @panic(@errorName(err));
 }
@@ -764,9 +777,12 @@ fn buildLayout(id: c.ImGuiID, size: ig.ImVec2, split_views: bool) void {
     var right: c.ImGuiID = 0;
     var mid: c.ImGuiID = 0;
     _ = ig.igDockBuilderSplitNode(rest, c.ImGuiDir_Right, 0.26, &right, &mid);
-    var right_low: c.ImGuiID = 0;
-    var right_top: c.ImGuiID = 0;
-    _ = ig.igDockBuilderSplitNode(right, c.ImGuiDir_Down, 0.5, &right_low, &right_top);
+    var right_top = right;
+    if (comptime profile.has3d) {
+        var right_low: c.ImGuiID = 0;
+        _ = ig.igDockBuilderSplitNode(right, c.ImGuiDir_Down, 0.5, &right_low, &right_top);
+        ig.igDockBuilderDockWindow("Animation Graph", right_low);
+    }
     var bottom: c.ImGuiID = 0;
     var center: c.ImGuiID = 0;
     _ = ig.igDockBuilderSplitNode(mid, c.ImGuiDir_Down, 0.27, &bottom, &center);
@@ -780,7 +796,6 @@ fn buildLayout(id: c.ImGuiID, size: ig.ImVec2, split_views: bool) void {
     ig.igDockBuilderDockWindow("Console", bottom);
     ig.igDockBuilderDockWindow("Profiler", bottom);
     ig.igDockBuilderDockWindow("Render Graph", bottom);
-    ig.igDockBuilderDockWindow("Animation Graph", right_low);
     ig.igDockBuilderFinish(id);
 }
 
@@ -817,6 +832,7 @@ test {
     _ = @import("quality_tests.zig");
     _ = @import("anim_debug_tests.zig");
     _ = @import("nav2d_tests.zig");
+    _ = @import("camera2d_tests.zig");
     _ = @import("anim_editor_tests.zig");
     _ = @import("skel2d_editor_tests.zig");
     if (profile.has3d) _ = @import("bonemap_editor_tests.zig");

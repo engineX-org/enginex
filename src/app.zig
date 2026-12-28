@@ -42,10 +42,14 @@ pub const Config = struct {
     /// Render on the GPU with no window and no display server: the engine makes the device itself
     /// (Metal on macOS, Vulkan on Linux), draws every frame into an image of `shot_size` (default
     /// `width` x `height`), and screenshots read that image. The run is lockstep, takes no input and
-    /// plays no sound. The editor runs this way when a script or the editor check drives it: the image
-    /// stands in for a window of `width` x `height` points. A build or a run that cannot do it (OpenGL,
-    /// Direct3D 11, an editor session with no script) prints why and opens a window instead.
+    /// plays no sound. The editor runs this way when a script or the editor check drives it, or when
+    /// `ends_itself` is set: the image stands in for a window of `width` x `height` points. A build or a
+    /// run that cannot do it (OpenGL, Direct3D 11, an editor session that nothing would end) prints why
+    /// and opens a window instead.
     offscreen: bool = false,
+    /// Set when the run ends with no input, at its last `--shot-frames` screenshot. An editor session
+    /// then runs offscreen without a script, and neither reads nor writes the user's panel layout.
+    ends_itself: bool = false,
     audio: bool = true,
     bench: ?Bench = null,
     /// Deterministic frames for screenshot runs: every rendered frame runs exactly one tick, the

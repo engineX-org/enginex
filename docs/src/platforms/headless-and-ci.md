@@ -55,11 +55,12 @@ where it does in a window and gets the same pixels. An offscreen run needs no
 display server, so it works on a locked screen and over ssh with `DISPLAY`
 unset.
 
-The editor runs offscreen too when a script or the editor check drives it.
+The editor runs offscreen too when a script or the editor check drives it, or
+when `--shots` with `--shot-frames` ends the run after its last screenshot.
 The image stands in for the window, and Dear ImGui, the Scene view and the
 Game view are drawn into it. It has two pixels per point when the game asks
-for `high_dpi` and one when it does not. An editor session with no script
-prints why and opens a window, since nothing would end it.
+for `high_dpi` and one when it does not. An offscreen run takes no input, so an
+editor session that nothing would end prints why and opens a window.
 
 ## Log levels
 

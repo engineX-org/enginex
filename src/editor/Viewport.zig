@@ -8,6 +8,8 @@ const sokol = @import("sokol");
 const std = @import("std");
 const transform = @import("../transform.zig");
 const c = ig.c;
+const camera2d = @import("../camera2d/camera2d.zig");
+const camera2d_overlay = @import("camera2d_overlay.zig");
 const fields = @import("fields.zig");
 const focus = @import("focus.zig");
 const host_mod = @import("host.zig");
@@ -38,6 +40,7 @@ drag: ?state.Drag = null,
 last_click: ig.ImVec2 = .{ .x = -100, .y = -100 },
 cycle: usize = 0,
 hovered_sid: ?u32 = null,
+frame_when_settled: bool = false,
 
 pub fn sceneView(v: *Viewport, ed: *Editor) void {
     c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
@@ -56,9 +59,14 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         v.scene.visible = false;
         return;
     }
+    const settled = v.scene.visible and v.scene.size.x == avail.x and v.scene.size.y == avail.y;
     v.scene.pos = pos;
     v.scene.size = avail;
     v.scene.visible = true;
+    if (v.frame_when_settled and settled) {
+        v.frame_when_settled = false;
+        v.frameSelected(ed);
+    }
     if (comptime debug.compiled) {
         const host = ed.opts.boundHost();
         if (host.overlay) |f| {
@@ -71,6 +79,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     ed.navigation.overlay(ed);
     joint_view.overlay(&ed.doc);
     steering_overlay.overlay(&ed.doc);
+    camera2d_overlay.overlay(&ed.doc);
     ik_overlay.overlay(&ed.doc);
     ed.skel2d_editor.overlay(ed);
     if (comptime profile.has3d) ed.bonemap_editor.overlay(ed);
@@ -233,12 +242,15 @@ pub fn frameSelected(v: *Viewport, ed: *Editor) void {
     v.focusEntity(.{ .ed = ed, .sid = sid, .fit = true });
 }
 
-/// Pans the camera to entity `sid`. With `fit` it also zooms to fit the entity's bounds; without it
-/// the zoom stays. An entity with no bounds is centred on its transform either way.
+/// Pans the camera to entity `sid`. With `fit` it also zooms to fit the entity's bounds, or for a 2D
+/// camera its rig (`camera2d.rigBounds`); without it the zoom stays. An entity with no bounds
+/// is centred on its transform either way.
 pub fn focusEntity(v: *Viewport, o: struct { ed: *Editor, sid: u32, fit: bool }) void {
     if (profile.has3d and o.ed.is3d) return o.ed.view3d.focus(o.ed, o.sid, o.fit);
     const f = o.ed.doc.focusOf(o.sid) orelse return;
     const view = Vec2{ .x = v.scene.size.x, .y = v.scene.size.y };
+    const rig: ?m.Rect = if (o.ed.doc.entity(o.sid)) |e| camera2d.rigBounds(o.ed.doc.world(), e) else null;
+    if (o.fit and rig != null) return focus.fit(v.cam, &v.cam_move, rig.?, view);
     if (o.fit and f.bounds != null) focus.fit(v.cam, &v.cam_move, f.bounds.?, view) else focus.centerOn(v.cam, &v.cam_move, f.center);
 }
 

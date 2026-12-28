@@ -300,13 +300,13 @@ pub const Panel = struct {
     }
 
     pub fn draw(panel: *Panel, ed: *Editor) void {
+        if (comptime !profile.has3d) return;
         if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
         if (!c.igBegin("Animation Graph", null, 0)) {
             c.igEnd();
             return;
         }
         defer c.igEnd();
-        if (comptime !profile.has3d) return ig.textColoredf(dim, "Animation graphs need a 3D build of the engine", .{});
         const doc = &ed.doc;
         const sid = doc.selected orelse return ig.textColoredf(dim, "Nothing selected", .{});
         const ent = doc.entity(sid) orelse return ig.textColoredf(dim, "Entity #{d} is gone", .{sid});

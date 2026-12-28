@@ -19,8 +19,8 @@ A tab of a 3D scene opens the [3D Scene view](editor-3d.md).
 ## Panels
 
 The panels are docked: Hierarchy on the left, Scene and Game in the middle,
-Inspector on the right with Animation Graph below it, and Assets, Console,
-Profiler and Render Graph below the views. The first run builds this layout.
+Inspector on the right, and Assets, Console, Profiler and Render Graph below
+the views. A 3D build has Animation Graph below the Inspector. The first run builds this layout.
 After that, `imgui.ini` in the game's user data folder keeps the layout the
 user made, and View > Reset layout goes back to the first one. The folder is
 named after the game's `Options.name`:
@@ -32,9 +32,10 @@ named after the game's `Options.name`:
 | Linux | `$XDG_CONFIG_HOME/<name>`, else `~/.config/<name>` |
 
 The file is per user and per game, so it is not in the project folder and does
-not show up in version control. A scripted session and the editor check
-(`ENGINEX_EDITOR_CHECK`) neither read nor write it. They start from the
-first-run layout, so their pictures do not depend on a user's layout.
+not show up in version control. A scripted session, the editor check
+(`ENGINEX_EDITOR_CHECK`) and a run that `--shots` with `--shot-frames` ends
+neither read nor write it. They start from the first-run layout, so their
+pictures do not depend on a user's layout.
 
 | Panel | What it does |
 | --- | --- |
@@ -63,6 +64,17 @@ An entity shows the outlines its game gives through `editorShapes`. Without
 them it shows as a point at its `Transform2D`. Moving a parent in the Scene
 view or the Inspector moves its children, since the views draw world
 transforms and the editor brings them up to date every frame.
+
+A selected 2D camera shows its rig, in the Scene view only: its view
+rectangle, its `CameraDeadZone2D` zone, the limits and regions of its
+`CameraConfiner2D`, and a line to its `CameraFollow2D` target.
+[2D cameras](2d/cameras.md#in-the-editor) lists the colours. Frame selection
+fits the rig, without the line to the target.
+
+`--select=<name>` opens the editor with the first entity of that name selected
+and framed, as in `zig build run -- --editor --select=camera`. With `--shots`
+and `--shot-frames` the run takes a picture of that selection and quits after
+the last one, so `--offscreen` runs it with no window.
 
 The toolbar also switches the Grid, the Outlines, the Debug shapes of
 [Debug drawing](debug-drawing.md), the navigation mesh, and the Context
@@ -207,8 +219,8 @@ their ticks.
   preview parameter has a Reset button, and the scene is never changed or
   marked dirty.
 - The entity needs a `Mesh3D` with a skinned model and an `Animator3D`, since
-  the game runs the graph only then. The panel says what is missing, and that
-  a 2D build has no animation graphs. It does not draw a pose in the Scene
+  the game runs the graph only then. The panel says what is missing. A 2D
+  build has no animation graphs, so its editor has no such panel. It does not draw a pose in the Scene
   view.
 
 ### Animation Graph Editor
