@@ -172,10 +172,6 @@ pub const Game = struct {
                 if (l.index == target_look) g.target_pos = t.pos;
             }
         }
-        var agents = g.world.query(.{*NavAgent2D}).chunks();
-        while (agents.next()) |ch| {
-            for (ch.slice(NavAgent2D)) |*a| a.active = true;
-        }
         g.door_entity = null;
         if (g.close_door_on_load and !g.in_editor) g.toggleDoor();
     }

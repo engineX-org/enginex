@@ -456,19 +456,18 @@ Only in 3D games.
 
 ## NavAgent3D
 
-Moves along a path found on the world's navigation mesh. Set a target with `setTarget` or `setTargetEntity`; read `desired_velocity` and `next_corner` after the nav system ran in `.update`. The position is the `Transform3D` of the entity, which for a character is its feet. With a `steering.SteerAgent`, `state` is `.arrived` also while avoidance holds the agent in a queue at a target that is full.
+Moves along a path found on the world's navigation mesh. Give it a `goal` in the scene or with `setGoal`; read `desired_velocity` and `next_corner` after the nav system ran in `.update`. The position is the `Transform3D` of the entity, which for a character is its feet. With a `steering.SteerAgent`, `state` is `.arrived` also while avoidance holds the agent in a queue at a target that is full.
 
 Only in 3D games.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `speed` | f32 | `3.5` | Meters per second along the path. |
-| `stopping_distance` | f32 | `0.5` | Meters from `target`, measured on x and z, at which the agent stops and `state` becomes `.arrived`. |
+| `stopping_distance` | f32 | `0.5` | Meters from the goal, measured on x and z, at which the agent stops and `state` becomes `.arrived`. |
 | `corner_reach` | f32 | `0.2` | Meters on x and z from a corner of the path at which the agent heads for the next one. Within this distance of the last corner the agent has arrived. |
-| `repath_distance` | f32 | `0.5` | Meters `target` may move away from the end of the path before the agent finds a new path. |
+| `repath_distance` | f32 | `0.5` | Meters the goal may move away from the end of the path before the agent finds a new path. |
 | `repath_ticks` | u32 | `30` | The agent finds a new path at least this often, in ticks. 0 and 1 find one every tick. |
-| `target` | Vec3 | `.{ 0, 0, 0 }` | The agent goes to `target`, or to the position of `target_entity` when that is alive. |
-| `target_entity` | Entity | `null` | An entity to follow. Each tick its `Transform3D` position is copied into `target`. Null means the agent goes to `target` as it is. `setTargetEntity` sets it. |
+| `goal` | Goal (`.none`, `.point`, `.entity`) | `.none` | Where the agent goes. `.{ .point = p }` walks to a point, `.{ .entity = e }` follows the world position of an entity's `Transform3D`, and `.none` keeps the agent idle. When the entity is destroyed or has no `Transform3D`, the agent stops where it is and the goal becomes `.none`. A goal from a scene file or the Inspector starts the agent on its first tick with no game call. `setGoal` and `stop` change it at run time. |
 
 ## Transform2D
 
@@ -894,19 +893,18 @@ The editor offers it only in 2D games.
 
 ## NavAgent2D
 
-Moves along a path found on the world's 2D navigation mesh; the same fields and calls as `nav3d.NavAgent3D`, in pixels. Set a target with `setTarget` or `setTargetEntity`; read `desired_velocity` and `next_corner` after the nav system ran in `.update`. The position is the `Transform2D` of the entity (no parent). An agent that also has `steering.SteerAgent` hands its `desired_velocity` to avoidance, which sets `state` to `.arrived` while the agent waits in a queue at a target that is full; without one, set `Body2D.velocity` from it.
+Moves along a path found on the world's 2D navigation mesh; the same fields and calls as `nav3d.NavAgent3D`, in pixels. Give it a `goal` in the scene or with `setGoal`; read `desired_velocity` and `next_corner` after the nav system ran in `.update`. The position is the `Transform2D` of the entity (no parent). An agent that also has `steering.SteerAgent` hands its `desired_velocity` to avoidance, which sets `state` to `.arrived` while the agent waits in a queue at a target that is full; without one, set `Body2D.velocity` from it.
 
 The editor offers it only in 2D games.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `speed` | f32 | `100` | Pixels per second along the path. |
-| `stopping_distance` | f32 | `12` | Pixels from `target` at which the agent stops and `state` becomes `.arrived`. |
+| `stopping_distance` | f32 | `12` | Pixels from the goal at which the agent stops and `state` becomes `.arrived`. |
 | `corner_reach` | f32 | `4` | Pixels from a corner of the path at which the agent heads for the next one. Within this distance of the last corner the agent has arrived. |
-| `repath_distance` | f32 | `12` | Pixels `target` may move away from the end of the path before the agent finds a new path. |
+| `repath_distance` | f32 | `12` | Pixels the goal may move away from the end of the path before the agent finds a new path. |
 | `repath_ticks` | u32 | `30` | The agent finds a new path at least this often, in ticks. 0 and 1 find one every tick. |
-| `target` | Vec2 | `.{ 0, 0 }` | The agent goes to `target`, or to the position of `target_entity` when that is alive. |
-| `target_entity` | Entity | `null` | An entity to follow. Each tick its `Transform2D` position is copied into `target`. Null means the agent goes to `target` as it is. `setTargetEntity` sets it. |
+| `goal` | Goal (`.none`, `.point`, `.entity`) | `.none` | Where the agent goes. `.{ .point = p }` walks to a point, `.{ .entity = e }` follows the world position of an entity's `Transform2D`, and `.none` keeps the agent idle. When the entity is destroyed or has no `Transform2D`, the agent stops where it is and the goal becomes `.none`. A goal from a scene file or the Inspector starts the agent on its first tick with no game call. `setGoal` and `stop` change it at run time. |
 
 ## SteerAgent
 

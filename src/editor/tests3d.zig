@@ -1896,7 +1896,7 @@ const nav_scene =
     \\        .{ .id = 1, .name = "floor", .components = .{ .Transform3D = .{ .pos = .{ 0, -0.5, 0 } }, .Body3D = .{ .kind = .static }, .Collider3D = .{ .shape = .{ .box = .{ 10, 0.5, 10 } }, .layer = .world } } },
     \\        .{ .id = 2, .name = "wall", .components = .{ .Transform3D = .{ .pos = .{ 0, 1, 0 } }, .Body3D = .{ .kind = .static }, .Collider3D = .{ .shape = .{ .box = .{ 0.3, 1, 4 } }, .layer = .world } } },
     \\        .{ .id = 3, .name = "crate", .components = .{ .Transform3D = .{ .pos = .{ 5, 1, 6 }, .scale = .{ 2, 2, 2 } }, .Mesh3D = .{ .mesh = "builtin:cube" }, .ModelCollider = .{ .mode = .box, .layer = .world } } },
-    \\        .{ .id = 4, .name = "walker", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 0 } }, .NavAgent3D = .{ .target = .{ 6, 0, 0 } } } },
+    \\        .{ .id = 4, .name = "walker", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 0 } }, .NavAgent3D = .{ .goal = .{ .point = .{ 6, 0, 0 } } } } },
     \\        .{ .id = 5, .name = "lamp", .components = .{ .Transform3D = .{ .pos = .{ -5, 3, 0 } }, .PointLight3D = .{ .range = 5 } } },
     \\        .{ .id = 6, .name = "navigation", .components = .{ .NavMesh3D = .{ .asset = "level.navmesh" } } },
     \\        .{ .id = 7, .name = "idler", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 3 } }, .NavAgent3D = .{} } },
@@ -1916,7 +1916,7 @@ fn navFrame(h: *Harness) [2]usize {
     return .{ f.of(.{ .dim = .d3, .scene_view = true }).len, f.of(.{ .dim = .d3, .scene_view = false }).len };
 }
 
-test "editor: Bake navigation writes the mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall marks it stale" {
+test "editor: Bake navigation writes the mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, a moved wall marks it stale, and Play paths the agent to the goal the scene gave it" {
     if (!debug.compiled) return error.SkipZigTest;
     var s = try Scratch.init();
     defer s.deinit();
@@ -1993,7 +1993,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
     doc.select(7);
     try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
-    try expectHas((h).notesOf(nav3d.NavAgent3D, 7, &nb, &bad), "no target set, so no path preview");
+    try expectHas((h).notesOf(nav3d.NavAgent3D, 7, &nb, &bad), "no goal set, so no path preview");
     try std.testing.expectEqualStrings("", (h).notesOf(nav3d.NavAgent3D, 4, &nb, &bad));
 
     var t = h.local(5);
@@ -2023,7 +2023,6 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try doc.play();
     try std.testing.expectError(error.NotInEditMode, Navigation.bake(doc, .{}));
     const walker = doc.entity(4).?;
-    doc.world().get(nav3d.NavAgent3D, walker).?.setTarget(Vec3.v(6, 0, 0));
     doc.world().update(1.0 / 60.0);
     const agent = doc.world().get(nav3d.NavAgent3D, walker).?;
     try std.testing.expect(agent.path().len >= 3);

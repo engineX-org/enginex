@@ -6,7 +6,7 @@
 //!     _ = world.spawn(.{ nav2d.NavMesh2D{ .agent_radius = 9 } });
 //!
 //!     var agent: nav2d.NavAgent2D = .{};
-//!     agent.setTargetEntity(hero);
+//!     agent.setGoal(.{ .entity = hero });
 //!     _ = world.spawn(.{ Transform2D{}, agent, steering.SteerAgent{ .radius = 9 } });
 //!     // after `world.update`, `agent.desired_velocity` is what steering (or `Body2D.velocity`) uses
 //!

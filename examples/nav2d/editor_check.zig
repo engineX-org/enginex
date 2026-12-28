@@ -30,7 +30,7 @@ pub const Check = struct {
     scene_rect: ?[4]f32 = null,
     game_rect: ?[4]f32 = null,
     first_bake: ?[]u8 = null,
-    saved_target: ecs.Entity = ecs.Entity.null_entity,
+    saved_goal: nav2d.NavAgent2D.Goal = .none,
     play_frame: ?u32 = null,
     path_frame: ?u32 = null,
 
@@ -115,13 +115,13 @@ pub const Check = struct {
             225 => {
                 s.select(agent_id);
                 if (self.agent(s)) |a| {
-                    self.saved_target = a.target_entity;
-                    a.target_entity = ecs.Entity.null_entity;
+                    self.saved_goal = a.goal;
+                    a.goal = .none;
                 }
             },
             245 => self.shot(s, "editor_nav2d_scene_no_path.png"),
             250 => if (self.agent(s)) |a| {
-                a.target_entity = self.saved_target;
+                a.goal = self.saved_goal;
             },
             270 => self.shot(s, "editor_nav2d_scene_path.png"),
             275 => s.focusWindow("Game"),

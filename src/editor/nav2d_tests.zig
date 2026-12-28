@@ -46,7 +46,7 @@ const nav_scene =
     \\        .{ .id = 4, .name = "right", .components = .{ .Transform2D = .{ .pos = .{ 395, 150 } }, .Body2D = .{ .kind = .static }, .Collider2D = .{ .shape = .{ .box = .{ 5, 150 } }, .layer = .world } } },
     \\        .{ .id = 5, .name = "upper wall", .components = .{ .Transform2D = .{ .pos = .{ 200, 70 } }, .Body2D = .{ .kind = .static }, .Collider2D = .{ .shape = .{ .box = .{ 10, 60 } }, .layer = .world } } },
     \\        .{ .id = 6, .name = "lower wall", .components = .{ .Transform2D = .{ .pos = .{ 200, 230 } }, .Body2D = .{ .kind = .static }, .Collider2D = .{ .shape = .{ .box = .{ 10, 60 } }, .layer = .world } } },
-    \\        .{ .id = 7, .name = "walker", .components = .{ .Transform2D = .{ .pos = .{ 40, 60 } }, .NavAgent2D = .{ .target = .{ 350, 60 } } } },
+    \\        .{ .id = 7, .name = "walker", .components = .{ .Transform2D = .{ .pos = .{ 40, 60 } }, .NavAgent2D = .{ .goal = .{ .point = .{ 350, 60 } } } } },
     \\        .{ .id = 8, .name = "lamp", .components = .{ .Transform2D = .{ .pos = .{ 60, 200 } } } },
     \\        .{ .id = 9, .name = "idler", .components = .{ .Transform2D = .{ .pos = .{ 40, 240 } }, .NavAgent2D = .{} } },
     \\        .{ .id = 10, .name = "navigation", .components = .{ .NavMesh2D = .{ .asset = "level.navmesh2d", .agent_radius = 9 } } },
@@ -213,7 +213,7 @@ fn expectHas(hay: []const u8, needle: []const u8) !void {
 
 const path_marks = 2 + 32;
 
-test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall or a changed setting marks it stale" {
+test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, a moved wall or a changed setting marks it stale, and Play paths the agent to the goal the scene gave it" {
     const reg = registry();
     if (!debug.compiled) return error.SkipZigTest;
     var s = try Scratch.init();
@@ -289,7 +289,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expectEqual([2]usize{ 0, 0 }, h.sceneAndGameLines());
     doc.select(idler_id);
     try std.testing.expectEqual([2]usize{ 0, 0 }, h.sceneAndGameLines());
-    try expectHas(h.notes(nav2d.NavAgent2D, idler_id, &nb, &bad), "no target set, so no path preview");
+    try expectHas(h.notes(nav2d.NavAgent2D, idler_id, &nb, &bad), "no goal set, so no path preview");
     try std.testing.expectEqualStrings("", h.notes(nav2d.NavAgent2D, walker_id, &nb, &bad));
 
     try doc.setPos(.{ .sid = lamp_id, .pos = .{ .x = 80, .y = 220 } });
@@ -323,7 +323,6 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try doc.play();
     try std.testing.expectError(error.NotInEditMode, Navigation.bake(doc, .{}));
     const walker = doc.entity(walker_id).?;
-    doc.world().get(nav2d.NavAgent2D, walker).?.setTarget(.{ .x = 350, .y = 60 });
     doc.world().update(1.0 / 60.0);
     try std.testing.expectEqual(again.stamp, nav2d.loadedStamp(doc.world()).?);
     const agent = doc.world().get(nav2d.NavAgent2D, walker).?;

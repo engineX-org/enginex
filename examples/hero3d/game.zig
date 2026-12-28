@@ -383,7 +383,7 @@ fn wolfSystem(w: *ecs.World) void {
                 wf.hp = wf.max_hp;
                 wf.heading = 2 * m.det.atan2(t.rot.y, t.rot.w);
             }
-            if (wf.state != .chase and na.active) na.stop();
+            if (wf.state != .chase and na.goal != .none) na.stop();
             wf.state_t += dt;
             wf.cooldown = @max(0, wf.cooldown - dt);
             const to_hero = flat(hp.sub(t.pos));
@@ -432,7 +432,7 @@ fn wolfSystem(w: *ecs.World) void {
                     if (dist < wf.sight and hh.hp > 0) enterWolf(wf, .chase);
                 },
                 .chase => {
-                    na.setTargetEntity(hero.e);
+                    na.setGoal(.{ .entity = hero.e });
                     want = if (dist > 0.9) chaseDir(use_nav, na, dir) else Vec3.zero;
                     speed_cap = wf.chase_speed;
                     if (dist > wf.lose or hh.hp == 0) enterWolf(wf, .patrol);

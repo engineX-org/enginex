@@ -143,7 +143,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         172 => {
             const w = s.doc().world();
             if (s.doc().entity(wolf_id)) |wolf| {
-                if (w.get(nav3d.NavAgent3D, wolf)) |agent| agent.target = e.math3d.Vec3.v(2.5, 0, -6);
+                if (w.get(nav3d.NavAgent3D, wolf)) |agent| agent.goal = .{ .point = e.math3d.Vec3.v(2.5, 0, -6) };
             }
         },
         200 => self.shot(s, "editor_nav_path_edit.png"),

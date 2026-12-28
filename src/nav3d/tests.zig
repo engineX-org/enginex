@@ -3,6 +3,7 @@ const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
 const nav3d = @import("nav3d.zig");
 const p3 = @import("../physics3d/physics3d.zig");
+const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const tr = @import("../transform.zig");
 
@@ -271,6 +272,88 @@ fn levelWorld(order: [3]u8, wall_x: f32, link: ?*ecs.RunLink) !ecs.World {
     return w;
 }
 
+fn agentRegistry() scene.Registry {
+    return scene.Registry.init(.{ tr.Transform3D, nav3d.NavMesh3D, nav3d.NavAgent3D });
+}
+
+fn sceneWithAgent(comptime agent: []const u8) [:0]const u8 {
+    return
+    \\.{ .version = 1, .entities = .{
+    \\  .{ .id = 1, .components = .{ .NavMesh3D = .{ .cell_size = 0.2 } } },
+    \\  .{ .id = 2, .components = .{ .Transform3D = .{ .pos = .{ .x = 6, .y = 0, .z = 0 } } } },
+    \\  .{ .id = 3, .components = .{
+    \\    .Transform3D = .{ .pos = .{ .x = -6, .y = 0, .z = 0 } },
+    \\    .NavAgent3D = .{ .speed = 4, .stopping_distance = 0.2
+    ++ agent ++
+        \\ },
+        \\  } },
+        \\} }
+    ;
+}
+
+const Walked = struct { agent: nav3d.NavAgent3D, pos: Vec3 };
+
+fn walkFromScene(comptime agent: []const u8) !Walked {
+    var w = try physicsWorld(null);
+    defer w.deinit();
+    nav3d.install(&w);
+    nav3d.bakeFrom(&w, Layer);
+    _ = staticBox(&w, Vec3.v(0, -0.5, 0), Vec3.v(10, 0.5, 10), .world);
+    _ = staticBox(&w, Vec3.v(0, 1, 0), Vec3.v(0.3, 1, 4), .world);
+    const reg = agentRegistry();
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    var loaded = try scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(agent), .{});
+    defer loaded.deinit();
+    const baked = try nav3d.bakeLevel(&w, alloc);
+    defer alloc.free(baked.blob);
+    try nav3d.setBlob(&w, baked.blob);
+    const e = loaded.find(3).?;
+    const dt: f32 = 1.0 / 60.0;
+    var i: u32 = 0;
+    while (i < 600) : (i += 1) {
+        w.update(dt);
+        const a = w.get(nav3d.NavAgent3D, e).?;
+        if (a.state == .arrived) break;
+        const t = w.get(tr.Transform3D, e).?;
+        t.pos = t.pos.add(a.desired_velocity.scale(dt));
+    }
+    return .{ .agent = w.get(nav3d.NavAgent3D, e).?.*, .pos = w.get(tr.Transform3D, e).?.pos };
+}
+
+test "nav: an agent loaded from a scene walks to the entity its goal names, with no game call" {
+    const end = try walkFromScene(", .goal = .{ .entity = 2 }");
+    try std.testing.expectEqual(nav3d.AgentState.arrived, end.agent.state);
+    try std.testing.expect(@abs(end.pos.x - 6) < 0.5 and @abs(end.pos.z) < 0.5);
+}
+
+test "nav: an agent loaded from a scene walks to the point its goal names, with no game call" {
+    const end = try walkFromScene(", .goal = .{ .point = .{ .x = 6, .y = 0, .z = 5 } }");
+    try std.testing.expectEqual(nav3d.AgentState.arrived, end.agent.state);
+    try std.testing.expect(@abs(end.pos.x - 6) < 0.5 and @abs(end.pos.z - 5) < 0.5);
+}
+
+test "nav: an agent loaded from a scene without a goal stays idle where it stands" {
+    const end = try walkFromScene("");
+    try std.testing.expectEqual(nav3d.NavAgent3D.Goal.none, end.agent.goal);
+    try std.testing.expectEqual(nav3d.AgentState.idle, end.agent.state);
+    try std.testing.expectEqual(Vec3.v(-6, 0, 0), end.pos);
+}
+
+test "nav: a scene file with the old target or target_entity fields is refused and names goal" {
+    var w = try physicsWorld(null);
+    defer w.deinit();
+    const reg = agentRegistry();
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    inline for (.{ ", .target_entity = 2", ", .target = .{ .x = 6, .y = 0, .z = 5 }" }) |old| {
+        var diag: scene.Diag = .{};
+        try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(old), .{ .diag = &diag }));
+        try std.testing.expect(std.mem.find(u8, diag.message(), "unknown field .target") != null);
+        try std.testing.expect(std.mem.find(u8, diag.message(), ".goal") != null);
+    }
+}
+
 test "nav: the source hash follows the static colliders and the bake settings, and nothing else" {
     var w = try levelWorld(.{ 0, 1, 2 }, 0, null);
     defer w.deinit();
@@ -360,12 +443,12 @@ test "nav: the mesh and an agent's path are drawn as debug shapes, the next corn
     try std.testing.expectEqual(edges, debug.lines(&w, .d3).len);
     debug.clear(&w);
 
-    const walker = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-6, 0, 0) }, nav3d.NavAgent3D{ .target = Vec3.v(6, 0, 0) } });
+    const walker = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-6, 0, 0) }, nav3d.NavAgent3D{ .goal = .{ .point = Vec3.v(6, 0, 0) } } });
     var preview: nav3d.Path = .{};
     try std.testing.expect(nav3d.previewPath(&w, walker, &preview));
     try std.testing.expectEqual(nav3d.PathStatus.found, preview.status);
     try std.testing.expect(preview.len >= 3);
-    try std.testing.expect(!w.get(nav3d.NavAgent3D, walker).?.active);
+    try std.testing.expectEqual(@as(usize, 0), w.get(nav3d.NavAgent3D, walker).?.path().len);
     try std.testing.expect(nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = walker, .preview = false }) == null);
     const marked = nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = walker, .preview = true }).?;
     try std.testing.expectEqual(preview.corners[1], marked);
@@ -373,7 +456,7 @@ test "nav: the mesh and an agent's path are drawn as debug shapes, the next corn
     try std.testing.expectEqual(@as(usize, preview.len - 1 + 3 + 32), debug.lines(&w, .d3).len);
     debug.clear(&w);
 
-    w.get(nav3d.NavAgent3D, walker).?.setTarget(Vec3.v(6, 0, 0));
+    w.get(nav3d.NavAgent3D, walker).?.setGoal(.{ .point = Vec3.v(6, 0, 0) });
     w.update(1.0 / 60.0);
     const live = w.get(nav3d.NavAgent3D, walker).?;
     try std.testing.expectEqual(live.next_corner, nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = walker, .preview = false }).?);
@@ -381,11 +464,10 @@ test "nav: the mesh and an agent's path are drawn as debug shapes, the next corn
     try std.testing.expect(nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = w.spawn(.{tr.Transform3D{}}), .preview = true }) == null);
 
     const idler = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-6, 0, 2) }, nav3d.NavAgent3D{} });
-    try std.testing.expect(!nav3d.hasAuthoredTarget(&w, w.get(nav3d.NavAgent3D, idler).?));
     try std.testing.expect(!nav3d.previewPath(&w, idler, &preview));
     try std.testing.expect(nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = idler, .preview = true }) == null);
     try std.testing.expectEqual(@as(usize, 0), debug.lines(&w, .d3).len);
-    w.get(nav3d.NavAgent3D, idler).?.target_entity = walker;
+    w.get(nav3d.NavAgent3D, idler).?.goal = .{ .entity = walker };
     try std.testing.expect(nav3d.previewPath(&w, idler, &preview));
     try std.testing.expect(nav3d.drawAgentPath(.{ .w = &w, .d = d, .e = idler, .preview = true }) != null);
 }
@@ -408,7 +490,7 @@ fn runAgents(threads: u32, ticks: u32, out: []Sample) !void {
     for (&agents, 0..) |*a, i| {
         const f: f32 = @floatFromInt(i);
         var ag: nav3d.NavAgent3D = .{ .speed = 3 + f * 0.1, .repath_ticks = 7 + @as(u32, @intCast(i)) };
-        ag.setTarget(Vec3.v(8 - f * 1.2, 0, if (i % 2 == 0) -6.0 else 6.0));
+        ag.setGoal(.{ .point = Vec3.v(8 - f * 1.2, 0, if (i % 2 == 0) -6.0 else 6.0) });
         a.* = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-8, 0, -8 + f * 1.4) }, ag });
     }
     for (0..ticks) |_| {
@@ -439,6 +521,65 @@ test "nav: agents walk to their targets around the room, the same with 0 and 4 w
     try std.testing.expect(arrived >= 6);
 }
 
+fn roomWorld(blob: []const u8) !ecs.World {
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    nav3d.install(&w);
+    try nav3d.setBlob(&w, blob);
+    return w;
+}
+
+fn walk(w: *ecs.World, e: ecs.Entity, ticks: u32) void {
+    for (0..ticks) |_| {
+        w.update(1.0 / 60.0);
+        const a = w.get(nav3d.NavAgent3D, e).?;
+        const t = w.get(tr.Transform3D, e).?;
+        t.pos = t.pos.add(a.desired_velocity.scale(1.0 / 60.0));
+    }
+}
+
+test "nav: an agent whose goal entity is destroyed mid-walk stops where it is and its goal becomes none" {
+    const baked = try bakeRoom(true, false);
+    defer alloc.free(baked.blob);
+    var w = try roomWorld(baked.blob);
+    defer w.deinit();
+    const target = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(7, 0, 0) }});
+    var ag: nav3d.NavAgent3D = .{ .speed = 4, .stopping_distance = 0.5 };
+    ag.setGoal(.{ .entity = target });
+    const e = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-7, 0, 0.1) }, ag });
+    walk(&w, e, 60);
+    try std.testing.expectEqual(nav3d.AgentState.moving, w.get(nav3d.NavAgent3D, e).?.state);
+    const here = w.get(tr.Transform3D, e).?.pos;
+    try std.testing.expect(here.x > -6);
+
+    w.destroy(target);
+    walk(&w, e, 60);
+    const a = w.get(nav3d.NavAgent3D, e).?;
+    try std.testing.expectEqual(nav3d.NavAgent3D.Goal.none, a.goal);
+    try std.testing.expectEqual(nav3d.AgentState.idle, a.state);
+    try std.testing.expectEqual(Vec3{}, a.desired_velocity);
+    try std.testing.expectEqual(here, w.get(tr.Transform3D, e).?.pos);
+}
+
+test "nav: an agent walks to the world position of a goal entity that is the child of a moved entity" {
+    const baked = try bakeRoom(true, false);
+    defer alloc.free(baked.blob);
+    var w = try roomWorld(baked.blob);
+    defer w.deinit();
+    const parent = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(4, 0, -3) }});
+    const target = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(3, 0, 3) }, tr.ChildOf{ .parent = parent } });
+    var ag: nav3d.NavAgent3D = .{ .speed = 4, .stopping_distance = 0.3 };
+    ag.setGoal(.{ .entity = target });
+    const e = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-7, 0, 0.1) }, ag });
+    var preview: nav3d.Path = .{};
+    try std.testing.expect(nav3d.previewPath(&w, e, &preview));
+    const last = preview.slice()[preview.len - 1];
+    try std.testing.expect(@abs(last.x - 7) < 0.3 and @abs(last.z) < 0.3);
+    walk(&w, e, 600);
+    try std.testing.expectEqual(nav3d.AgentState.arrived, w.get(nav3d.NavAgent3D, e).?.state);
+    const end = w.get(tr.Transform3D, e).?.pos;
+    try std.testing.expect(@abs(end.x - 7) < 0.5 and @abs(end.z) < 0.5);
+}
+
 test "nav: an agent follows a target entity that moves, and stops when asked" {
     var g = nav3d.Geometry.init(alloc);
     defer g.deinit();
@@ -452,7 +593,7 @@ test "nav: an agent follows a target entity that moves, and stops when asked" {
 
     const target = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(7, 0, 0) }});
     var ag: nav3d.NavAgent3D = .{ .speed = 4, .stopping_distance = 1 };
-    ag.setTargetEntity(target);
+    ag.setGoal(.{ .entity = target });
     const e = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-7, 0, 0.1) }, ag });
     for (0..900) |tick| {
         if (tick == 300) w.get(tr.Transform3D, target).?.pos = Vec3.v(-5, 0, 6);

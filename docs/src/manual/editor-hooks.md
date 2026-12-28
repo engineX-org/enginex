@@ -126,8 +126,10 @@ each field:
 | `.bits = "light2d"` | An integer that is a set of bits, shown as a checkbox per bit. |
 
 The hint of a list field is the hint of its elements, and a struct inside a
-list keeps its own hints. A hint that names a field the struct does not have
-is a compile error.
+list keeps its own hints. A tagged union gives its variants' values hints in
+its own `scene_hints`, named by variant: `NavAgent2D.Goal` has
+`.entity = .{ .pick = .{ .entity_with = .{ .component = Transform2D } } }`. A
+hint that names a field the struct does not have is a compile error.
 
 ### Fields picked from a list
 

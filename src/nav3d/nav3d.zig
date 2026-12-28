@@ -7,7 +7,7 @@
 //!
 //!     // in the game: a `NavMesh3D` entity names the file, agents ask for paths
 //!     nav3d.install(&world);
-//!     agent.setTargetEntity(hero);
+//!     agent.setGoal(.{ .entity = hero });
 //!     body.velocity = agent.desired_velocity; // after the nav system ran in `.update`
 //!
 //! The mesh is made offline and the file is what ships, so every machine uses the same mesh.
@@ -54,7 +54,6 @@ pub const resolve = world.resolve;
 pub const drawMesh = draw.drawMesh;
 pub const drawAgentPath = draw.drawAgentPath;
 pub const previewPath = draw.previewPath;
-pub const hasAuthoredTarget = draw.hasAuthoredTarget;
 pub const setBlob = world.setBlob;
 pub const load = world.load;
 pub const save = world.save;
