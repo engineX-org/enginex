@@ -746,7 +746,7 @@ test "bonemap editor: the map of a clip library is edited the same way, makes it
     try r.pick("target", library);
     try expectEqualStrings(library_map_path, r.panel.openPath());
     try expectEqual(@as(usize, 65), r.panel.shown.joints);
-    try expectEqual(hum.Scheme.ue, r.panel.shown.scheme);
+    try expectEqual(hum.Scheme.mannequin, r.panel.shown.scheme);
     try expectEqual(@as(usize, 0), r.panel.problems().len);
     try expectEqualStrings("Head", r.panel.jointOf(.head).?);
     try expect(!r.doc.bonemaps.onDisk(library_map_path));

@@ -1,5 +1,5 @@
 //! The humanoid profile: 56 bone roles and a `BoneMap` from roles to the joints of one rig. Left is the +x side of the
-//! model. `guess` reads joint names (Mixamo, Rigify `DEF-`, MakeHuman, Unreal, generic), `resolve` puts the entries of a
+//! model. `guess` reads joint names (Mixamo, Rigify `DEF-`, MakeHuman, mannequin, generic), `resolve` puts the entries of a
 //! `.bonemap` `File` on top of the guess and reports the entries that are wrong. README, "Retargeting", has the format.
 const std = @import("std");
 
@@ -193,7 +193,7 @@ pub const BoneMap = struct {
     }
 };
 
-pub const Scheme = enum { generic, ue, mixamo, rigify, makehuman };
+pub const Scheme = enum { generic, mannequin, mixamo, rigify, makehuman };
 
 pub const Retarget = enum { auto, always };
 
@@ -352,7 +352,7 @@ const Table = struct {
             t.used += p.len;
             const n = seg + 1;
             switch (scheme) {
-                .ue => t.addFmt(stored, "{s}{d:0>2}", .{ if (f == 4) "pinky" else fingers[f], n }),
+                .mannequin => t.addFmt(stored, "{s}{d:0>2}", .{ if (f == 4) "pinky" else fingers[f], n }),
                 .generic => {
                     t.addFmt(stored, "{s}{d:0>2}", .{ if (f == 4) "pinky" else fingers[f], n });
                     t.addFmt(stored, "{s}{d}", .{ if (f == 4) "pinky" else fingers[f], n });
@@ -367,7 +367,7 @@ const Table = struct {
     fn build(t: *Table, scheme: Scheme) void {
         t.* = .{};
         switch (scheme) {
-            .ue => {
+            .mannequin => {
                 for ([_]Rule{
                     .{ .part = "root", .base = "root" },         .{ .part = "hips", .base = "pelvis" },         .{ .part = "spine", .base = "spine01" },
                     .{ .part = "chest", .base = "spine02" },     .{ .part = "upper_chest", .base = "spine03" }, .{ .part = "neck", .base = "neck01" },
@@ -461,12 +461,12 @@ fn guessWith(names: []const []const u8, scheme: Scheme, out: *BoneMap) u32 {
 }
 
 /// The map the joint names suggest, and the naming scheme that explained the most joints (the first of
-/// `ue`, `mixamo`, `rigify`, `makehuman`, `generic` on a tie).
+/// `mannequin`, `mixamo`, `rigify`, `makehuman`, `generic` on a tie).
 pub fn guess(names: []const []const u8) struct { map: BoneMap, scheme: Scheme, count: u32 } {
     var best: BoneMap = .{};
     var best_n: u32 = 0;
     var best_scheme: Scheme = .generic;
-    for ([_]Scheme{ .ue, .mixamo, .rigify, .makehuman, .generic }) |s| {
+    for ([_]Scheme{ .mannequin, .mixamo, .rigify, .makehuman, .generic }) |s| {
         var m: BoneMap = undefined;
         const n = guessWith(names, s, &m);
         if (n > best_n) {
