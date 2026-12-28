@@ -1,0 +1,30 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{},
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "crate",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -120, 40 }, .scale = .{ 3, 3 } },
+                .Sprite2D = .{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png" },
+                .Mover = .{},
+            },
+        },
+        .{
+            .id = 3,
+            .name = "lamp",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 140, -90 } },
+                .PointLight2D = .{ .color = "ffe3b0", .intensity = 1.8, .range = 640, .height = 110 },
+            },
+        },
+    },
+}

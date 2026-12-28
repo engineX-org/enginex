@@ -1,0 +1,16 @@
+.{
+    .name = .post_effect,
+    .version = "0.0.0",
+    .fingerprint = 0x86427597ca03998d,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .enginex = .{ .path = "../../.." },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "assets",
+        "README.md",
+    },
+}

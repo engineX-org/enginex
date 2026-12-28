@@ -436,6 +436,14 @@ pub fn build(b: *std.Build) !void {
     chase_headless.expectExitCode(0);
     docs_test.dependOn(&chase_headless.step);
     b.step("tutorial-3d-character", "Run the game of the 3D character tutorial (docs/tutorials/3d-character); arguments after -- go to it").dependOn(chase.?.run_step);
+    for ([_][]const []const u8{ &.{ "test", "-Deditor=false" }, &.{ "run", "-Deditor=false", "--", "--headless", "--frames=300" } }) |args| {
+        const nested = b.addSystemCommand(&.{ b.graph.zig_exe, "build" });
+        nested.addArgs(args);
+        nested.setCwd(b.path("docs/tutorials/post-effect"));
+        nested.has_side_effects = true;
+        nested.expectExitCode(0);
+        docs_test.dependOn(&nested.step);
+    }
 
     build_test.add(b, .{
         .target = target,
