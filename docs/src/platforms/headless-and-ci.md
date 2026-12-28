@@ -48,3 +48,56 @@ size and takes screenshots from that image. The run is lockstep, takes no
 input and plays no sound. It works on macOS with Metal and on Linux with
 Vulkan. On OpenGL and Direct3D 11 the run prints why and opens a window
 instead, and `ctx.mode` is then `.play`.
+
+`app.Config.offscreen` asks for the same in code. Frames are `shot_size`
+pixels, or `width` x `height` when it is not set. A check reads the frame
+where it does in a window and gets the same pixels. An offscreen run needs no
+display server, so it works on a locked screen and over ssh with `DISPLAY`
+unset.
+
+The editor runs offscreen too when a script or the editor check drives it.
+The image stands in for the window, and Dear ImGui, the Scene view and the
+Game view are drawn into it. It has two pixels per point when the game asks
+for `high_dpi` and one when it does not. An editor session with no script
+prints why and opens a window, since nothing would end it.
+
+## Log levels
+
+A passing check prints nothing. A failing one prints on stderr the measured
+value, the limit and where, and exits with a code other than 0. Programs print
+through `enginex.log`, at one of four levels:
+
+| Level | What prints |
+| --- | --- |
+| `error` | Failures and anything broken: a file or a render graph that cannot load, a shader error, a scene that fails to reload. The default. |
+| `warn` | And engine warnings: a particle emitter that gets fewer particles than it asks for, a navigation mesh that does not load. |
+| `info` | And what the engine does: `editor: saved`, `ecs: N worker threads`, a skipped check. |
+| `debug` | And every value a check measures, and the lines of a run that is expected to fail. |
+
+`--verbosity=<level>` sets the level of a run, and an unknown level exits with
+code 2 and lists the levels. The `ENGINEX_VERBOSITY` variable sets it too, and
+the flag wins over the variable. `zig build -Dverbosity=debug <step>` sets the
+variable for every run of the step.
+
+A check prints its failures with `log.err` and its measurements with
+`log.debug`. `log.result` does both:
+
+```zig
+{{#include ../../snippets/headless_and_ci.zig:check}}
+```
+
+A test that makes a check fail on purpose asserts that the error came.
+`log.expectErr(.{ .contains = text })` makes `err` print the lines that contain
+`text` as `XFAIL`, at `debug` only, and every other line as usual.
+`log.endExpectedErr()` ends it and says whether such a line came:
+
+```zig
+{{#include ../../snippets/headless_and_ci.zig:expect}}
+```
+
+## Rendered checks in CI
+
+A rendered check needs a GPU. GitHub documents no GPU for its macOS runners,
+and users report that they have no Metal device. engineX runs its own rendered
+checks, `zig build test-rendered`, on a Linux machine with a GPU: offscreen
+with Vulkan, and in windows on a headless Wayland server with OpenGL.

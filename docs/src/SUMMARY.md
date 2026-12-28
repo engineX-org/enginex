@@ -89,9 +89,10 @@
 # Manual: physics and AI
 
 - [2D physics](manual/physics-2d.md)
-- [3D physics]()
-- [Navigation]()
-- [Steering]()
+- [3D physics](manual/physics-3d.md)
+- [Navigation](manual/navigation.md)
+- [2D navigation](manual/navigation-2d.md)
+- [Steering](manual/steering.md)
 
 # Manual: audio
 
@@ -100,10 +101,10 @@
 # Platforms
 
 - [Platform matrix](platforms/index.md)
-  - [macOS]()
-  - [Windows]()
-  - [Linux]()
-- [Cross-compiling]()
+  - [macOS](platforms/macos.md)
+  - [Windows](platforms/windows.md)
+  - [Linux](platforms/linux.md)
+- [Cross-compiling](platforms/cross-compiling.md)
 - [Headless runs and CI](platforms/headless-and-ci.md)
 
 # Build and ship
@@ -129,5 +130,5 @@
 - [Changelog]()
 - [Engine tests]()
 - [Contributing](project/contributing.md)
-- [Licenses]()
+- [Licenses](project/licenses.md)
 - [Roadmap]()

@@ -57,8 +57,9 @@ pub const Config = struct {
     /// Draw every frame offscreen at this many pixels instead of into the window (`Gfx.setFixedSize`),
     /// so screenshots do not depend on the display. For screenshot runs; the window shows that image scaled to fit.
     shot_size: ?m.Size = null,
-    /// false asks the platform not to wait for vblank. Only honoured on Metal (displaySyncEnabled);
-    /// sokol_app cannot pass swap interval 0 to GL, use vblank_mode=0 there.
+    /// false asks the platform not to wait for vblank: Metal turns off display sync, Vulkan presents in
+    /// immediate mode when the driver offers it, Direct3D 11 presents without waiting on Windows 10 and
+    /// later, and GL on Linux asks for swap interval 0 and sets Mesa's `vblank_mode=0`.
     vsync: bool = true,
     /// macOS Metal only, with `vsync = false`: render frames continuously instead of once per display
     /// refresh (sokol_app's display link cannot run faster than the display). For benchmarks.

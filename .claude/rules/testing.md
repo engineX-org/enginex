@@ -57,7 +57,8 @@ not `std.debug.print`: measurements go to `debug`, what the engine does to
 `info`, warnings to `warn`, failures and anything broken to `err`. A run that must fail prints `XFAIL` at `debug`.
 `zig build -Dverbosity=info|debug <step>` shows more, and so does
 `--verbosity=<level>` on a program. A script under `tools/` prints its success
-line only when `ENGINEX_VERBOSITY` is `debug`. See "Quiet checks" in the README.
+line only when `ENGINEX_VERBOSITY` is `debug`. See "Log levels" in
+`docs/src/platforms/headless-and-ci.md`.
 
 ## Small tests: discouraged, not banned
 
