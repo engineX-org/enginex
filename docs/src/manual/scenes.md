@@ -134,6 +134,12 @@ entities at once. A game's `tick`, `create` and `sceneLoaded` run between
 ticks. Entity handles of an unloaded scene are dead. Find entities again with
 `find` on the `LoadResult` the call returned.
 
+In a game whose scene the runner owns, the runner calls `sceneLoaded` after
+each tick in which `ctx.scenes` changed, once, before the world updates. A
+`change` in `tick` is then followed by `sceneLoaded` with the new scene's
+entities in the world. What `sceneLoaded` itself loads or unloads does not call
+it again.
+
 `ctx.reloadScene()` and the editor's rebuild make the world again and load
 again every file `ctx.scenes` holds, in order. The `LoadResult` pointers do not
 survive, so find entities again in `sceneLoaded`. A `sceneLoaded` that calls
