@@ -243,7 +243,7 @@ pub const Enginex = struct {
     chunk_kib: u32,
     sysroot: bool = false,
     shdc: ?*Build.Dependency = null,
-    /// Output of sokol-shdc per shader name.
+    glsl_tool: ?*Build.Step.Compile = null,
     shader_out: std.StringHashMapUnmanaged(Build.LazyPath) = .empty,
     jolt: std.AutoHashMapUnmanaged(u64, build_jolt.Built) = .empty,
     smaa_scan: std.StringHashMapUnmanaged(bool) = .empty,
@@ -282,19 +282,44 @@ pub const Enginex = struct {
 
     /// The module sokol-shdc makes of a GLSL file (`@vs`, `@fs`, `@program`, `source` relative to the build root),
     /// compiled for every backend into the build cache, as `Game.addShader` gives it to a game. `engine` is a module
-    /// from `addEngine`; the shader module imports its `sokol`.
+    /// from `addEngine`; the shader module imports its `sokol`. It also holds the file's text (`glsl_file`, `glsl`,
+    /// `glsl_included`), from which `enginex.gfx.Program.of` reflects a program of it, as for the engine's shaders.
     pub fn shaderModule(eng: *Enginex, o: struct { engine: *Build.Module, name: []const u8, source: []const u8 }) *Build.Module {
-        const out = sokol.shdc.compile(eng.b, .{
-            .shdc_dep = eng.shdc.?,
-            .input = o.source,
-            .output = eng.b.fmt("{s}.glsl.zig", .{o.name}),
-            .slang = .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true },
-            .reflection = true,
-        }) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
         return eng.b.createModule(.{
-            .root_source_file = out,
+            .root_source_file = eng.compileShader(.{ .owner = eng.b, .input = eng.b.path(o.source), .name = o.name, .slang = slang_2d }),
             .imports = &.{.{ .name = "sokol", .module = o.engine.import_table.get("sokol").? }},
         });
+    }
+
+    fn compileShader(eng: *Enginex, o: struct { owner: *Build, input: Build.LazyPath, name: []const u8, slang: sokol.shdc.Slang }) Build.LazyPath {
+        const b = o.owner;
+        const shdc = b.addRunFile(eng.shdc.?.path(shdcSubPath(eng.engine_build)));
+        var names: std.ArrayList([]const u8) = .empty;
+        inline for (@typeInfo(sokol.shdc.Slang).@"struct".field_names) |name| {
+            if (@field(o.slang, name)) names.append(b.allocator, name) catch @panic("oom");
+        }
+        shdc.addArgs(&.{ "-l", std.mem.join(b.allocator, ":", names.items) catch @panic("oom"), "-f", "sokol_zig", "--reflection", "--no-log-cmdline", "--input" });
+        shdc.addFileArg(o.input);
+        _ = shdc.addPrefixedDepFileOutputArg("--dependency-file=", b.fmt("{s}.d", .{o.name}));
+        shdc.addArg("--output");
+        const generated = shdc.addOutputFileArg(b.fmt("{s}.shdc.zig", .{o.name}));
+
+        const tool = eng.glsl_tool orelse blk: {
+            const eb = eng.engine_build;
+            eng.glsl_tool = eb.addExecutable(.{ .name = "shader_glsl", .root_module = eb.createModule(.{
+                .root_source_file = eb.path("enginex-build/shader_glsl.zig"),
+                .target = eb.graph.host,
+                .optimize = .ReleaseSafe,
+                .link_libc = true,
+            }) });
+            break :blk eng.glsl_tool.?;
+        };
+        const run = b.addRunArtifact(tool);
+        run.addFileArg(generated);
+        run.addFileArg(o.input);
+        const out = run.addOutputFileArg(b.fmt("{s}.glsl.zig", .{o.name}));
+        _ = run.addDepFileOutputArg(b.fmt("{s}.glsl.d", .{o.name}));
+        return out;
     }
 
     fn addSheets(eng: *Enginex, o: GameOptions) ?Sheets {
@@ -513,7 +538,7 @@ fn shdcSubPath(b: *Build) []const u8 {
     return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
 }
 
-const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false, fog: bool = false, shadow: bool = false };
+const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false };
 
 const shaders = [_]Shader{
     .{ .name = "sprite" },
@@ -527,23 +552,23 @@ const shaders = [_]Shader{
     .{ .name = "debugview" },
     .{ .name = "debugline" },
     .{ .name = "depth", .three_d = true },
-    .{ .name = "pbr", .three_d = true, .fog = true, .shadow = true },
+    .{ .name = "pbr", .three_d = true },
     .{ .name = "tonemap", .three_d = true },
     .{ .name = "ssao", .three_d = true },
     .{ .name = "taa", .three_d = true },
     .{ .name = "resample", .three_d = true },
     .{ .name = "velocity", .three_d = true },
-    .{ .name = "ssr", .three_d = true, .fog = true },
+    .{ .name = "ssr", .three_d = true },
     .{ .name = "ssil", .three_d = true },
     .{ .name = "glow", .three_d = true },
     .{ .name = "dof", .three_d = true },
     .{ .name = "exposure", .three_d = true },
-    .{ .name = "sky", .three_d = true, .fog = true },
+    .{ .name = "sky", .three_d = true },
     .{ .name = "envfilter", .three_d = true },
     .{ .name = "cluster", .three_d = true, .compute = true },
     .{ .name = "morph", .three_d = true, .compute = true },
     .{ .name = "skin", .three_d = true, .compute = true },
-    .{ .name = "volfog", .three_d = true, .compute = true, .shadow = true },
+    .{ .name = "volfog", .three_d = true, .compute = true },
     .{ .name = "sdfgi", .three_d = true, .compute = true },
     .{ .name = "particles", .three_d = true },
     .{ .name = "particles_sim", .compute = true },
@@ -559,10 +584,8 @@ fn shdcDependency(sh: *Enginex, sokol_dep: *Build.Dependency) *Build.Dependency 
     };
 }
 
-fn shaderOutput(eb: *Build, sh: *Enginex, sokol_dep: *Build.Dependency, sh_def: Shader) Build.LazyPath {
-    const key = sh_def.name;
-    if (sh.shader_out.get(key)) |p| return p;
-    const shdc_dep = shdcDependency(sh, sokol_dep);
+fn shaderOutput(eb: *Build, sh: *Enginex, sh_def: Shader) Build.LazyPath {
+    if (sh.shader_out.get(sh_def.name)) |p| return p;
     // The 3D shaders target the desktop backends. A compute shader needs GL 4.3 (glsl430).
     // Every shader also gets SPIR-V for the Vulkan backend.
     const slang: sokol.shdc.Slang = if (sh_def.compute)
@@ -570,46 +593,13 @@ fn shaderOutput(eb: *Build, sh: *Enginex, sokol_dep: *Build.Dependency, sh_def: 
     else if (sh_def.three_d)
         .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
     else
-        .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
-    var includes_buf: [2][]const u8 = undefined;
-    var n_includes: usize = 0;
-    if (sh_def.fog) {
-        includes_buf[n_includes] = "src/shaders/fog_amount.glsl";
-        n_includes += 1;
-    }
-    if (sh_def.shadow) {
-        includes_buf[n_includes] = "src/shaders/shadow_filter.glsl";
-        n_includes += 1;
-    }
-    const includes = includes_buf[0..n_includes];
-    const out = compileShader(eb, shdc_dep, .{
-        .input = eb.fmt("src/shaders/{s}.glsl", .{sh_def.name}),
-        .output = eb.fmt("{s}.glsl.zig", .{sh_def.name}),
-        .slang = slang,
-        .reflection = true,
-    }, includes) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
-    sh.shader_out.put(eb.allocator, key, out) catch @panic("oom");
+        slang_2d;
+    const out = sh.compileShader(.{ .owner = eb, .input = eb.path(eb.fmt("src/shaders/{s}.glsl", .{sh_def.name})), .name = sh_def.name, .slang = slang });
+    sh.shader_out.put(eb.allocator, sh_def.name, out) catch @panic("oom");
     return out;
 }
 
-/// `sokol.shdc.compile` with the files that the shader `@include`s as inputs of the step: sokol-shdc reads them, and without
-/// this a change to one of them would not rebuild the shaders that include it.
-fn compileShader(eb: *Build, shdc_dep: *Build.Dependency, o: sokol.shdc.Options, includes: []const []const u8) !Build.LazyPath {
-    const run = eb.addRunFile(shdc_dep.path(try sokol.shdc.getShdcSubPath()));
-    var names: std.ArrayList([]const u8) = .empty;
-    inline for (@typeInfo(sokol.shdc.Slang).@"struct".field_names) |name| {
-        if (@field(o.slang, name)) try names.append(eb.allocator, name);
-    }
-    run.addArgs(&.{ "-l", try std.mem.join(eb.allocator, ":", names.items), "-f", "sokol_zig" });
-    if (o.defines) |d| run.addArgs(&.{ "--defines", try std.mem.join(eb.allocator, ":", d) });
-    if (o.reflection) run.addArg("--reflection");
-    run.addArg("--no-log-cmdline");
-    run.addArg("--input");
-    run.addFileArg(eb.path(o.input));
-    for (includes) |inc| run.addFileInput(eb.path(inc));
-    run.addArg("--output");
-    return run.addOutputFileArg(o.output);
-}
+const slang_2d: sokol.shdc.Slang = .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
 
 fn createEngineModule(b: *Build, eb: *Build, sh: *Enginex, c: Config) *Build.Module {
     const target = c.target;
@@ -682,7 +672,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Enginex, c: Config) *Build.Mod
     for (shaders) |s| {
         if (s.three_d and !has3d) continue;
         const sm = b.createModule(.{
-            .root_source_file = shaderOutput(eb, sh, dep_sokol, s),
+            .root_source_file = shaderOutput(eb, sh, s),
             .imports = &.{.{ .name = "sokol", .module = sokol_mod }},
         });
         mod.addImport(b.fmt("shd_{s}", .{s.name}), sm);

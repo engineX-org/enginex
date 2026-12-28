@@ -17,11 +17,11 @@ pub const Error = error{ Incompatible, InvalidMaterial, InvalidGraph, OutOfMemor
 /// textures must have the sizes and slots they use. Materials are checked again against the new
 /// reflection, so a material can follow a shader whose parameters changed. Nothing changes unless
 /// everything fits; the reason is in `h.diag`.
-pub fn updatePrograms(h: *Host, entries: []const fx.ProgramEntry) Error!void {
+pub fn updatePrograms(h: *Host, entries: []const fx.Program) Error!void {
     h.diag.reset();
     const reg = h.reg;
     var ok = true;
-    for (reg.slice()) |*e| {
+    for (reg.slice()) |e| {
         if (e.from_material) continue;
         for (entries) |en| {
             if (!std.mem.eql(u8, e.programName(), en.name)) continue;
@@ -54,9 +54,9 @@ pub fn updatePrograms(h: *Host, entries: []const fx.ProgramEntry) Error!void {
     if (!ok) return error.Incompatible;
 
     // Materials against the new reflection, in a copy of the registry.
-    const tmp = try h.gpa.create(fx.Registry);
-    defer h.gpa.destroy(tmp);
-    tmp.* = reg.*;
+    var copy = try reg.clone();
+    defer copy.deinit();
+    const tmp = &copy;
     for (entries) |en| tmp.addProgram(en) catch return error.OutOfMemory;
     var fresh_mats: std.ArrayList(Material) = .empty;
     defer {
@@ -93,18 +93,15 @@ pub fn updatePrograms(h: *Host, entries: []const fx.ProgramEntry) Error!void {
 
     // Commit.
     for (entries) |en| h.reg.addProgram(en) catch return error.OutOfMemory;
-    var fresh: [fx.max_effects]u16 = undefined;
-    var n_fresh: usize = 0;
+    var fresh: std.ArrayList(u16) = .empty;
+    defer fresh.deinit(h.gpa);
     for (fresh_mats.items, which.items) |nm, i| {
         const slot = &h.mats.items[i];
         h.reg.put(nm.desc) catch |err| @panic(@errorName(err));
         slot.mat.deinit();
         slot.mat.* = nm;
-        if (h.reg.find(nm.name)) |ei| {
-            fresh[n_fresh] = ei;
-            n_fresh += 1;
-        }
+        if (h.reg.find(nm.name)) |ei| try fresh.append(h.gpa, ei);
     }
     fresh_mats.clearRetainingCapacity();
-    if (!h.recompile(fresh[0..n_fresh])) return error.InvalidGraph;
+    if (!h.recompile(fresh.items)) return error.InvalidGraph;
 }

@@ -28,7 +28,8 @@ fn expectRefused(graph: [:0]const u8, old: []const u8, new: []const u8, needle: 
     try std.testing.expect(!std.mem.eql(u8, text, graph));
     const z = try gpa.dupeSentinel(u8, text, 0);
     defer gpa.free(z);
-    var reg = e.rendergraph.effects.Registry.withBuiltins();
+    var reg = try e.rendergraph.effects.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d: e.rendergraph.schema.Diag = .{};
     if (e.rendergraph.host.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = z, .materials = &materials }, &.{e.math.Rect.r(0, 0, 1, 1)}, &d)) |loaded| {
         var host = loaded;

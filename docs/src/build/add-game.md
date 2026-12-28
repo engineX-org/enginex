@@ -50,7 +50,8 @@ with several games calls `eng.addGame` once for each.
 
 `game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })`
 compiles a sokol-shdc shader of the game for every backend and lets the game
-import it as `shd_mine`.
+import it as `shd_mine`. The module also holds the text of the file, from
+which `e.gfx.Program.of` reflects its programs for materials.
 
 ## Profiles
 

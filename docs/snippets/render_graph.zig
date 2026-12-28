@@ -47,7 +47,8 @@ const rendergraph = e.rendergraph;
 fn checkGraph(alloc: std.mem.Allocator, source: [:0]const u8, diag: *rendergraph.schema.Diag) !void {
     var parsed = try rendergraph.schema.parse(alloc, "render.zon", source, diag);
     defer parsed.deinit();
-    const reg = rendergraph.effects.Registry.withBuiltins();
+    var reg = try rendergraph.effects.Registry.withBuiltins(alloc);
+    defer reg.deinit();
     var plan = try rendergraph.plan.compile(.{ .gpa = alloc, .file = "render.zon", .graph = &parsed.graph, .reg = reg.slice(), .viewports = &.{e.math.Rect.r(0, 0, 1, 1)}, .diag = diag });
     plan.deinit();
 }

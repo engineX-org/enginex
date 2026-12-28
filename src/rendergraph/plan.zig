@@ -242,7 +242,7 @@ pub const Plan = struct {
     pub const SetError = error{ UnknownUniform, WrongSize };
 
     /// Sets a user field by "<pass>.<field>". `vals` has the field's float count.
-    pub fn setUniform(p: *Plan, reg: []const fx.EffectDesc, name: []const u8, vals: []const f32) SetError!void {
+    pub fn setUniform(p: *Plan, reg: []const *const fx.EffectDesc, name: []const u8, vals: []const f32) SetError!void {
         for (p.uniforms) |u| {
             if (!std.mem.eql(u8, u.name, name)) continue;
             const pi = p.passes[u.pass];
@@ -260,7 +260,7 @@ pub const Plan = struct {
     }
 
     /// Reads a user field back (what `setUniform` or the graph put there, before the scale).
-    pub fn getUniform(p: *const Plan, reg: []const fx.EffectDesc, name: []const u8, out: *[4]f32) ?u8 {
+    pub fn getUniform(p: *const Plan, reg: []const *const fx.EffectDesc, name: []const u8, out: *[4]f32) ?u8 {
         for (p.uniforms) |u| {
             if (!std.mem.eql(u8, u.name, name)) continue;
             const pi = p.passes[u.pass];
@@ -277,13 +277,13 @@ pub const Plan = struct {
     }
 
     /// Copies user values of `old` into this plan for every uniform with the same name and size.
-    pub fn inheritUniforms(p: *Plan, reg: []const fx.EffectDesc, old: *const Plan) void {
+    pub fn inheritUniforms(p: *Plan, reg: []const *const fx.EffectDesc, old: *const Plan) void {
         p.inheritUniformsExcept(reg, old, &.{});
     }
 
     /// Like `inheritUniforms`, but the passes that use one of the effects `fresh` keep the values
     /// they were compiled with (their defaults and the graph's constants).
-    pub fn inheritUniformsExcept(p: *Plan, reg: []const fx.EffectDesc, old: *const Plan, fresh: []const u16) void {
+    pub fn inheritUniformsExcept(p: *Plan, reg: []const *const fx.EffectDesc, old: *const Plan, fresh: []const u16) void {
         var tmp: [4]f32 = undefined;
         for (p.uniforms) |u| {
             if (std.mem.findScalar(u16, fresh, p.passes[u.pass].effect.?) != null) continue;
@@ -301,11 +301,11 @@ pub const Options = struct {
 };
 
 /// The render scale a graph's enabled `fsr2` passes ask for with `quality`, or null when none does.
-pub fn fsr2Scale(graph: *const schema.Graph, reg: []const fx.EffectDesc) ?f32 {
+pub fn fsr2Scale(graph: *const schema.Graph, reg: []const *const fx.EffectDesc) ?f32 {
     for (graph.passes) |p| {
         if (!p.enabled or p.kind != .fullscreen) continue;
         const fp = p.kind.fullscreen;
-        const e = find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)) orelse continue;
+        const e = find(*const fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)) orelse continue;
         if (!reg[e].fsr2) continue;
         var q: f32 = 0;
         for (reg[e].blocks) |b| for (b.fields) |f| {
@@ -345,7 +345,7 @@ pub fn validSamples(n: u8) bool {
 }
 
 /// Validates `graph` against `reg` and builds the plan for the given output viewports.
-pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *const schema.Graph, reg: []const fx.EffectDesc, viewports: []const m.Rect, diag: *Diag, alias: bool = true, merge: bool = true }) Err!Plan {
+pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *const schema.Graph, reg: []const *const fx.EffectDesc, viewports: []const m.Rect, diag: *Diag, alias: bool = true, merge: bool = true }) Err!Plan {
     const n_out: usize = args.viewports.len;
     if (n_out == 0 or n_out > max_outputs) {
         args.diag.print("{s}: {d} outputs, the engine runs 1 to {d}\n", .{ args.file, n_out, max_outputs });
@@ -465,7 +465,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
         }
 
         /// A mesh material by name; `what` says which field of the pass it is.
-        fn meshMaterial(c: @This(), reg_: []const fx.EffectDesc, what: []const u8, name: []const u8) ?u16 {
+        fn meshMaterial(c: @This(), reg_: []const *const fx.EffectDesc, what: []const u8, name: []const u8) ?u16 {
             if (name.len == 0) {
                 c.bad("needs a '{s}'", .{what});
                 return null;
@@ -523,7 +523,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             return t;
         }
 
-        fn effectOf(c: @This(), reg_: []const fx.EffectDesc, effect_name: []const u8, material: []const u8) ?u16 {
+        fn effectOf(c: @This(), reg_: []const *const fx.EffectDesc, effect_name: []const u8, material: []const u8) ?u16 {
             if (effect_name.len > 0 and material.len > 0) {
                 c.bad("give either 'effect' or 'material', not both", .{});
                 return null;
@@ -535,7 +535,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             return c.effect(reg_, schema.effectRef(effect_name, material));
         }
 
-        fn effect(c: @This(), reg_: []const fx.EffectDesc, name: []const u8) ?u16 {
+        fn effect(c: @This(), reg_: []const *const fx.EffectDesc, name: []const u8) ?u16 {
             for (reg_, 0..) |e, i| if (std.mem.eql(u8, e.name, name)) {
                 if (e.kind != .fullscreen) {
                     c.bad("effect '{s}' draws inside a canvas (Canvas.effect), not as a pass", .{name});
@@ -550,7 +550,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             return null;
         }
 
-        fn inputs(c: @This(), reg_: []const fx.EffectDesc, e: u16, ins: []const schema.TextureInput, out_target: ?usize) void {
+        fn inputs(c: @This(), reg_: []const *const fx.EffectDesc, e: u16, ins: []const schema.TextureInput, out_target: ?usize) void {
             const ed = reg_[e];
             if (ins.len > max_inputs) c.bad("{d} inputs, at most {d}", .{ ins.len, max_inputs });
             for (ins) |inp| {
@@ -735,7 +735,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             }
         }
 
-        fn constants(c: @This(), reg_: []const fx.EffectDesc, e: u16, set: []const schema.Constant) void {
+        fn constants(c: @This(), reg_: []const *const fx.EffectDesc, e: u16, set: []const schema.Constant) void {
             for (set) |k| {
                 var found = false;
                 for (reg_[e].blocks) |b| for (b.fields) |f| {
@@ -948,7 +948,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                         touch(.{ .use = use, .inst = o * nt + t, .step = idx, .write = false });
                     }
                     ss.n_reads = @intCast(sp.reads.len);
-                    if (sp.material.len > 0) ss.material = @intCast(find(fx.EffectDesc, args.reg, sp.material).?);
+                    if (sp.material.len > 0) ss.material = @intCast(find(*const fx.EffectDesc, args.reg, sp.material).?);
                     st.data = .{ .scene3d = ss };
                 },
                 .canvas => |cp| {
@@ -986,7 +986,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     st.data = .{ .lights = ls };
                 },
                 .fullscreen => |fp| {
-                    const e: u16 = @intCast(find(fx.EffectDesc, args.reg, schema.effectRef(fp.effect, fp.material)).?);
+                    const e: u16 = @intCast(find(*const fx.EffectDesc, args.reg, schema.effectRef(fp.effect, fp.material)).?);
                     const t = find(schema.Target, args.graph.targets, fp.target).?;
                     var fs = FullscreenStep{ .effect = e, .history = args.reg[e].usesHistory(), .fsr2 = args.reg[e].fsr2, .blend = fp.blend orelse args.reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
                     for (fp.inputs, 0..) |inp, k| {
@@ -998,7 +998,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     st.data = .{ .fullscreen = fs };
                 },
                 .present => |pp| {
-                    const e: u16 = @intCast(find(fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?);
+                    const e: u16 = @intCast(find(*const fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?);
                     var ps = PresentStep{ .effect = e, .blend = pp.blend orelse args.reg[e].blend, .n_inputs = @intCast(pp.inputs.len), .inputs = undefined, .n_overlay = @intCast(pp.layers.len), .overlay = undefined, .first = o == 0, .last = o + 1 == n_out, .smaa = args.reg[e].smaa };
                     for (pp.inputs, 0..) |inp, k| {
                         const tt = find(schema.Target, args.graph.targets, inp.target).?;
@@ -1125,11 +1125,11 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
         var sets: []const schema.Constant = &.{};
         switch (p.kind) {
             .fullscreen => |fp| {
-                eff = @intCast(find(fx.EffectDesc, args.reg, schema.effectRef(fp.effect, fp.material)).?);
+                eff = @intCast(find(*const fx.EffectDesc, args.reg, schema.effectRef(fp.effect, fp.material)).?);
                 sets = fp.set;
             },
             .present => |pp| {
-                eff = @intCast(find(fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?);
+                eff = @intCast(find(*const fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?);
                 sets = pp.set;
             },
             else => {},
@@ -1210,13 +1210,13 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             .present => |pp| schema.effectRef(pp.effect, pp.material),
             else => continue,
         };
-        const e = find(fx.EffectDesc, args.reg, ref) orelse continue;
+        const e = find(*const fx.EffectDesc, args.reg, ref) orelse continue;
         if (args.reg[e].stand_in.len > 0) try warns.append(a, try a.print("pass '{s}': {s}", .{ p.name, args.reg[e].stand_in }));
     }
     for (args.graph.passes) |p| {
         if (p.kind != .present or !p.enabled) continue;
         const pp = p.kind.present;
-        const e = find(fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?;
+        const e = find(*const fx.EffectDesc, args.reg, schema.effectRef(pp.effect, pp.material)).?;
         if (!args.reg[e].smaa) continue;
         for (steps) |st| {
             if (st.output != 0 or st.data != .fullscreen) continue;
@@ -1276,7 +1276,7 @@ fn zoneFor(name: []const u8) u16 {
     return prof.zoneIdFor(s);
 }
 
-fn viewOf(e: fx.EffectDesc, slot: []const u8) u8 {
+fn viewOf(e: *const fx.EffectDesc, slot: []const u8) u8 {
     for (e.textures) |t| if (std.mem.eql(u8, t.name, slot)) return t.view;
     unreachable;
 }

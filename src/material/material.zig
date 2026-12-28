@@ -391,7 +391,8 @@ const testing = std.testing;
 const tgpa = testing.allocator;
 
 fn expectError(src: [:0]const u8, needle: []const u8) !void {
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(tgpa);
+    defer reg.deinit();
     var d = Diag{};
     if (load(tgpa, "t.material", src, &reg, &d)) |*m| {
         var mm = m.*;
@@ -420,7 +421,8 @@ const post_material: [:0]const u8 =
 ;
 
 test "material: loads, becomes an effect, writes back the same bytes" {
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(tgpa);
+    defer reg.deinit();
     var d = Diag{};
     var m = try load(tgpa, "materials/post.material", post_material, &reg, &d);
     defer m.deinit();
@@ -440,7 +442,8 @@ test "material: loads, becomes an effect, writes back the same bytes" {
 }
 
 test "material: set changes the value and the effect default" {
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(tgpa);
+    defer reg.deinit();
     var d = Diag{};
     var m = try load(tgpa, "m.material", post_material, &reg, &d);
     defer m.deinit();

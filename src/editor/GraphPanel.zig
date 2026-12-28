@@ -680,7 +680,7 @@ fn settings(ui: *Ui, h: *rg.host.Host) void {
         return;
     }
     const ei = h.reg.find(eff_name) orelse return;
-    const ed = &h.reg.items[ei];
+    const ed = h.reg.get(ei);
     const mat_name = materialOf(p);
     const mat = if (mat_name.len > 0) h.findMaterial(mat_name) else null;
     if (mat) |m| {

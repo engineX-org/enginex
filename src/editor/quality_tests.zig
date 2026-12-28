@@ -30,7 +30,8 @@ const Rig = struct {
     fn openSource(src: rg.host.Source) !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
-        r.reg = rg.effects.Registry.withBuiltins();
+        r.reg = try rg.effects.Registry.withBuiltins(alloc);
+        errdefer r.reg.deinit();
         var d: rg.schema.Diag = .{};
         r.host = try rg.host.Host.init(alloc, &r.reg, src, &one_output, &d);
         errdefer r.host.deinit();
@@ -54,6 +55,7 @@ const Rig = struct {
     fn close(r: *Rig) void {
         c.igDestroyContext(r.ctx);
         r.host.deinit();
+        r.reg.deinit();
         alloc.destroy(r);
     }
 

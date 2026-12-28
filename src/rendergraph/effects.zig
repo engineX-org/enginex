@@ -1,7 +1,5 @@
 //! The effect registry: the shaders a render graph can name, with their texture slots and uniform
 //! blocks. The graph compiler reads only the descriptions. `gfx` uses the shader functions.
-//!
-//! Games register their own effects with `Registry.add` (see `app.Options.effects`).
 const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
@@ -165,79 +163,75 @@ pub const EffectDesc = struct {
     }
 };
 
-pub const max_effects = 48;
-pub const max_programs = 24;
-
-const refl_composite = reflect.comptimeFile("composite.glsl", @embedFile("../shaders/composite.glsl"));
-const refl_post = reflect.comptimeFile("post.glsl", @embedFile("../shaders/post.glsl"));
-const refl_bloom = reflect.comptimeFile("bloom.glsl", @embedFile("../shaders/bloom.glsl"));
-const refl_fxaa = reflect.comptimeFile("fxaa.glsl", @embedFile("../shaders/fxaa.glsl"));
-const refl_fog = reflect.comptimeFile("fog.glsl", @embedFile("../shaders/fog.glsl"));
-const refl_pbr = reflect.comptimeFileWith("pbr.glsl", @embedFile("../shaders/fog_amount.glsl") ++ "\n" ++ @embedFile("../shaders/shadow_filter.glsl"), @embedFile("../shaders/pbr.glsl"));
-const refl_ssao = reflect.comptimeFile("ssao.glsl", @embedFile("../shaders/ssao.glsl"));
-const refl_tonemap = reflect.comptimeFile("tonemap.glsl", @embedFile("../shaders/tonemap.glsl"));
-const refl_taa = reflect.comptimeFile("taa.glsl", @embedFile("../shaders/taa.glsl"));
-const refl_resample = reflect.comptimeFile("resample.glsl", @embedFile("../shaders/resample.glsl"));
-
-/// A shader program a material can name: its reflection and, when the binary has it, the
-/// precompiled shader.
-pub const ProgramEntry = struct {
+pub const Program = struct {
     name: []const u8,
     info: *const reflect.Program,
+    /// Null for a program only shader hot reload compiled, which the binary does not have.
     shader: ?*const fn (sg.Backend) sg.ShaderDesc,
     /// The `.glsl` file, for hot reload and messages.
     file: []const u8,
+
+    /// The program `name` (an `@program` of the file) of a shader module that `Game.addShader` or
+    /// `Enginex.shaderModule` made, reflected at comptime from the file's text in the module. A material names it by
+    /// `name` once the game lists it in `app.Options.shaders`. A mistake in the file, or a program it does not have,
+    /// is a compile error.
+    pub fn of(Shd: type, comptime name: []const u8) Program {
+        const info = comptime blk: {
+            const file = &Reflected(Shd).file;
+            const p = file.find(name) orelse @compileError(Shd.glsl_file ++ " has no @program " ++ name);
+            for (p.blockList()) |b| {
+                if (@field(Shd, "UB_" ++ b.name) != b.slot) @compileError("reflection of " ++ name ++ ": block " ++ b.name ++ " has another slot in the generated module");
+            }
+            for (p.imageList()) |im| {
+                if (@field(Shd, "VIEW_" ++ im.name) != im.slot) @compileError("reflection of " ++ name ++ ": texture " ++ im.name ++ " has another slot in the generated module");
+            }
+            break :blk p;
+        };
+        const desc_fn = comptime blk: {
+            var camel: []const u8 = "";
+            var up = false;
+            for (name) |c| {
+                if (c == '_') {
+                    up = true;
+                    continue;
+                }
+                camel = camel ++ .{if (up) std.ascii.toUpper(c) else c};
+                up = false;
+            }
+            break :blk camel ++ "ShaderDesc";
+        };
+        return .{ .name = name, .info = info, .shader = @field(Shd, desc_fn), .file = Shd.glsl_file };
+    }
 };
 
-const programs_2d = [_]ProgramEntry{
-    .{ .name = "composite", .info = refl_composite.find("composite").?, .shader = shd_composite.compositeShaderDesc, .file = "composite.glsl" },
-    .{ .name = "post", .info = refl_post.find("post").?, .shader = shd_post.postShaderDesc, .file = "post.glsl" },
-    .{ .name = "bloom_down", .info = refl_bloom.find("bloom_down").?, .shader = shd_bloom.bloomDownShaderDesc, .file = "bloom.glsl" },
-    .{ .name = "bloom_blur", .info = refl_bloom.find("bloom_blur").?, .shader = shd_bloom.bloomBlurShaderDesc, .file = "bloom.glsl" },
-    .{ .name = "bloom_final", .info = refl_bloom.find("bloom_final").?, .shader = shd_bloom.bloomFinalShaderDesc, .file = "bloom.glsl" },
-    .{ .name = "fog", .info = refl_fog.find("fog").?, .shader = shd_fog.fogShaderDesc, .file = "fog.glsl" },
-    .{ .name = "fxaa", .info = refl_fxaa.find("fxaa").?, .shader = shd_fxaa.fxaaShaderDesc, .file = "fxaa.glsl" },
+fn Reflected(Shd: type) type {
+    return struct {
+        const file = reflect.comptimeFileWith(Shd.glsl_file, Shd.glsl_included, Shd.glsl);
+    };
+}
+
+const programs_2d = [_]Program{
+    .of(shd_composite, "composite"),
+    .of(shd_post, "post"),
+    .of(shd_bloom, "bloom_down"),
+    .of(shd_bloom, "bloom_blur"),
+    .of(shd_bloom, "bloom_final"),
+    .of(shd_fog, "fog"),
+    .of(shd_fxaa, "fxaa"),
 };
 
 /// The programs of the 3D renderer; a 2D project has no such shaders.
-const programs_3d: []const ProgramEntry = if (profile.has3d) &.{
-    .{ .name = "tonemap", .info = refl_tonemap.find("tonemap").?, .shader = shd_tonemap.tonemapShaderDesc, .file = "tonemap.glsl" },
-    .{ .name = "ssao", .info = refl_ssao.find("ssao").?, .shader = shd_ssao.ssaoShaderDesc, .file = "ssao.glsl" },
-    .{ .name = "ssao_blur", .info = refl_ssao.find("ssao_blur").?, .shader = shd_ssao.ssaoBlurShaderDesc, .file = "ssao.glsl" },
-    .{ .name = "taa", .info = refl_taa.find("taa").?, .shader = shd_taa.taaShaderDesc, .file = "taa.glsl" },
-    .{ .name = "velocity_view", .info = refl_taa.find("velocity_view").?, .shader = shd_taa.velocityViewShaderDesc, .file = "taa.glsl" },
-    .{ .name = "resample", .info = refl_resample.find("resample").?, .shader = shd_resample.resampleShaderDesc, .file = "resample.glsl" },
-    .{ .name = "pbr", .info = refl_pbr.find("pbr").?, .shader = shd_pbr.pbrShaderDesc, .file = "pbr.glsl" },
+const programs_3d: []const Program = if (profile.has3d) &.{
+    .of(shd_tonemap, "tonemap"),
+    .of(shd_ssao, "ssao"),
+    .of(shd_ssao, "ssao_blur"),
+    .of(shd_taa, "taa"),
+    .of(shd_taa, "velocity_view"),
+    .of(shd_resample, "resample"),
+    .of(shd_pbr, "pbr"),
 } else &.{};
 
 pub const builtin_programs = programs_2d ++ programs_3d;
-
-comptime {
-    // The generated module and the reflection of the source must agree on slots and sizes.
-    checkProgram(refl_composite.find("composite").?, shd_composite);
-    checkProgram(refl_post.find("post").?, shd_post);
-    checkProgram(refl_fog.find("fog").?, shd_fog);
-    checkProgram(refl_bloom.find("bloom_down").?, shd_bloom);
-    checkProgram(refl_fxaa.find("fxaa").?, shd_fxaa);
-    if (profile.has3d) {
-        checkProgram(refl_tonemap.find("tonemap").?, shd_tonemap);
-        checkProgram(refl_pbr.find("pbr").?, shd_pbr);
-        checkProgram(refl_ssao.find("ssao").?, shd_ssao);
-        checkProgram(refl_ssao.find("ssao_blur").?, shd_ssao);
-        checkProgram(refl_taa.find("taa").?, shd_taa);
-        checkProgram(refl_taa.find("velocity_view").?, shd_taa);
-        checkProgram(refl_resample.find("resample").?, shd_resample);
-    }
-}
-
-fn checkProgram(comptime p: *const reflect.Program, Mod: type) void {
-    for (p.blockList()) |b| {
-        if (@field(Mod, "UB_" ++ b.name) != b.slot) @compileError("reflection of " ++ p.name ++ ": block " ++ b.name ++ " has another slot in the generated module");
-    }
-    for (p.imageList()) |im| {
-        if (@field(Mod, "VIEW_" ++ im.name) != im.slot) @compileError("reflection of " ++ p.name ++ ": texture " ++ im.name ++ " has another slot in the generated module");
-    }
-}
 
 /// Indices of the built-in effects in `builtin`.
 pub const Builtin = enum(u8) { composite, post, bloom_down, bloom_blur, bloom_final, fog, fxaa };
@@ -462,52 +456,71 @@ pub const smaa_effect = if (profile.has_smaa) EffectDesc{
     .shader = shd_fxaa.fxaaShaderDesc,
 };
 
-/// The effects a graph can name: the built-ins first, then the ones a game added.
+/// Each effect and program has its own allocation, which lives until `deinit`: a pointer to one stays valid while
+/// the registry grows, and reads the current description after `put` replaces it.
 pub const Registry = struct {
-    items: [max_effects]EffectDesc = undefined,
-    len: usize = 0,
-    programs: [max_programs]ProgramEntry = undefined,
-    n_programs: usize = 0,
+    gpa: std.mem.Allocator,
+    effects: std.ArrayList(*EffectDesc) = .empty,
+    programs: std.ArrayList(*Program) = .empty,
 
-    pub fn withBuiltins() Registry {
-        var r: Registry = .{};
-        for (builtin) |e| {
-            r.items[r.len] = e;
-            r.len += 1;
-        }
-        for (builtin_programs) |p| r.addProgram(p) catch |err| @panic(@errorName(err));
-        if (profile.has3d) {
-            r.add(fsr2_effect) catch |err| @panic(@errorName(err));
-        }
-        r.add(smaa_effect) catch |err| @panic(@errorName(err));
+    pub fn withBuiltins(gpa: std.mem.Allocator) std.mem.Allocator.Error!Registry {
+        var r: Registry = .{ .gpa = gpa };
+        errdefer r.deinit();
+        for (builtin) |e| try r.append(e);
+        for (builtin_programs) |p| try r.addProgram(p);
+        if (profile.has3d) try r.append(fsr2_effect);
+        try r.append(smaa_effect);
         return r;
     }
 
-    pub fn programSlice(r: *const Registry) []const ProgramEntry {
-        return r.programs[0..r.n_programs];
+    pub fn deinit(r: *Registry) void {
+        for (r.effects.items) |e| r.gpa.destroy(e);
+        for (r.programs.items) |p| r.gpa.destroy(p);
+        r.effects.deinit(r.gpa);
+        r.programs.deinit(r.gpa);
     }
 
-    pub fn findProgram(r: *const Registry, name: []const u8) ?*const ProgramEntry {
-        for (r.programSlice()) |*p| if (std.mem.eql(u8, p.name, name)) return p;
+    pub fn clone(r: *const Registry) std.mem.Allocator.Error!Registry {
+        var c: Registry = .{ .gpa = r.gpa };
+        errdefer c.deinit();
+        for (r.effects.items) |e| try c.append(e.*);
+        for (r.programs.items) |p| try c.addProgram(p.*);
+        return c;
+    }
+
+    fn append(r: *Registry, desc: EffectDesc) std.mem.Allocator.Error!void {
+        try r.effects.ensureUnusedCapacity(r.gpa, 1);
+        const slot = try r.gpa.create(EffectDesc);
+        slot.* = desc;
+        r.effects.appendAssumeCapacity(slot);
+    }
+
+    pub fn programSlice(r: *const Registry) []const *const Program {
+        return r.programs.items;
+    }
+
+    pub fn findProgram(r: *const Registry, name: []const u8) ?*const Program {
+        for (r.programSlice()) |p| if (std.mem.eql(u8, p.name, name)) return p;
         return null;
     }
 
     /// Adds a program, or replaces the one of that name (a shader that was recompiled).
-    pub fn addProgram(r: *Registry, p: ProgramEntry) error{RegistryFull}!void {
-        for (r.programs[0..r.n_programs]) |*q| if (std.mem.eql(u8, q.name, p.name)) {
+    pub fn addProgram(r: *Registry, p: Program) std.mem.Allocator.Error!void {
+        for (r.programs.items) |q| if (std.mem.eql(u8, q.name, p.name)) {
             q.* = p;
             return;
         };
-        if (r.n_programs == max_programs) return error.RegistryFull;
-        r.programs[r.n_programs] = p;
-        r.n_programs += 1;
+        try r.programs.ensureUnusedCapacity(r.gpa, 1);
+        const slot = try r.gpa.create(Program);
+        slot.* = p;
+        r.programs.appendAssumeCapacity(slot);
     }
 
     /// Adds the effect, or replaces the one of that name. Slices in `desc` must outlive the registry.
     pub fn put(r: *Registry, desc: EffectDesc) AddError!void {
         if (r.find(desc.name)) |i| {
             try check(desc);
-            r.items[i] = desc;
+            r.effects.items[i].* = desc;
             return;
         }
         return r.add(desc);
@@ -521,19 +534,21 @@ pub const Registry = struct {
         };
     }
 
-    pub fn slice(r: *const Registry) []const EffectDesc {
-        return r.items[0..r.len];
+    pub fn slice(r: *const Registry) []const *const EffectDesc {
+        return r.effects.items;
     }
 
-    pub const AddError = error{ DuplicateName, RegistryFull, BadDescription };
+    pub fn get(r: *const Registry, i: u16) *const EffectDesc {
+        return r.effects.items[i];
+    }
+
+    pub const AddError = error{ DuplicateName, BadDescription, OutOfMemory };
 
     /// Slices in `desc` must outlive the registry (use comptime constants).
     pub fn add(r: *Registry, desc: EffectDesc) AddError!void {
         if (r.find(desc.name) != null) return error.DuplicateName;
-        if (r.len == max_effects) return error.RegistryFull;
         try check(desc);
-        r.items[r.len] = desc;
-        r.len += 1;
+        try r.append(desc);
     }
 
     pub fn find(r: *const Registry, name: []const u8) ?u16 {

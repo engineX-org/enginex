@@ -348,7 +348,8 @@ test "hot: shdc compiles a shader into a runtime program that a material can use
     // The editor reads the new program as a material parameter set.
     const fx = @import("../rendergraph/effects.zig");
     const material = @import("material.zig");
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     try reg.addProgram(.{ .name = p.name, .info = &p.info, .shader = null, .file = "ok.glsl" });
     var md = shdc.Diag{};
     var m = try material.load(gpa, "fx.material", ".{ .shader = \"okfx\", .params = .{ .{ .name = \"tint\", .value = .{ 1, 0.5, 0.25 } }, .{ .name = \"strength\", .value = .{0.5} } } }", &reg, &md);

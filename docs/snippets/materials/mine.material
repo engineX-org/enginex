@@ -1,0 +1,6 @@
+.{
+    .shader = "mine",
+    .params = .{
+        .{ .name = "strength", .value = .{0.5} },
+    },
+}
