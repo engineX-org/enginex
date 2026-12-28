@@ -8,10 +8,13 @@
 //!         .layout = .fullscreen,                  // the vertex layout the shader draws with
 //!         .blend = .none,                         // none, alpha, add, premul
 //!         .sampler = .{ .filter = .linear, .wrap = .clamp },
-//!         .textures = .{ .{ .slot = "noise", .path = "art/noise.png" } },
 //!         .params = .{
 //!             .{ .name = "vignette", .value = .{0.5} },
+//!             .{ .name = "grain", .value = .{0.03} },
+//!             .{ .name = "danger", .value = .{0} },
+//!             .{ .name = "darkness", .value = .{0.2} },
 //!             .{ .name = "hero_uv", .value = .{ 0.5, 0.6 } },
+//!             .{ .name = "fringe", .value = .{0.0018} },
 //!         },
 //!     }
 //!
@@ -31,7 +34,8 @@
 //!
 //! The vertex layout is a parameter of the material, not of the shader file: `fullscreen` is one
 //! triangle over the target and the shader has no vertex inputs, `quad` is a quad over a canvas
-//! with `pos` and `uv0`. A renderer with meshes adds layouts to `Layout`.
+//! with `pos` and `uv0`, and `static_mesh` draws the meshes of the 3D renderer. A `.textures` entry
+//! binds an image file to a texture slot instead: `.{ .slot = "<texture>", .path = "<asset path>" }`.
 //!
 //! Errors carry `file:line:col`: syntax errors from the ZON parser, checks of names and sizes at
 //! the place of the offending name.

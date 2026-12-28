@@ -41,11 +41,11 @@
 
 # Manual: rendering
 
-- [Render graph]()
-- [Materials and shaders]()
-- [Antialiasing]()
-- [Resolution and upscaling]()
-- [Quality settings]()
+- [Render graph](manual/render-graph.md)
+- [Materials and shaders](manual/materials-and-shaders.md)
+- [Antialiasing](manual/antialiasing.md)
+- [Resolution and upscaling](manual/resolution-and-upscaling.md)
+- [Quality settings](manual/quality-settings.md)
 
 # Manual: 2D
 
@@ -61,7 +61,7 @@
 
 - [3D overview]()
 - [Models]()
-- [Lights and shadows]()
+- [Lights and shadows](manual/3d/lights-and-shadows.md)
 - [Environment]()
 - [Post effects]()
 - [Decals]()
@@ -111,8 +111,8 @@
 
 - [Components]()
 - [Scene format](reference/scene-format.md)
-- [Render graph format]()
-- [Material format]()
+- [Render graph format](reference/render-graph-format.md)
+- [Material format](reference/material-format.md)
 - [Animation graph format]()
 - [Timeline format]()
 - [Command line]()
