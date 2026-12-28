@@ -10,6 +10,7 @@ pub const id_check = @import("id_check.zig");
 const session = @import("session.zig");
 
 pub const Host = host.Host;
+pub const Reload = host.Reload;
 pub const SceneRefs = host.SceneRefs;
 pub const Rebuild = host.Rebuild;
 pub const ContextRequest = context.Request;

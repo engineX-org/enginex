@@ -41,7 +41,7 @@ test "models: a ModelCollider gives the entity a static body and a collider made
     defer h.deinit();
     h.tick(1);
     for ([_]u32{ 2, 3 }) |id| {
-        const ent = h.ctx.loaded.find(id).?;
+        const ent = h.ctx.scenes.first().?.find(id).?;
         try std.testing.expect(h.ctx.world.has(L.Collider3D, ent));
         try std.testing.expect(h.ctx.world.has(e.physics3d.Body3D, ent));
     }

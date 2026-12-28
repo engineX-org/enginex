@@ -52,9 +52,10 @@ pub const Session = struct {
     /// The scene id of the first entity of the active tab's world called `name`, or null. A script names
     /// its entities with it: the ids of a scene change when the scene is edited, the names stay.
     pub fn idNamed(s: Session, name: []const u8) ?u32 {
+        const scope = s.ed.doc.refs().loaded.scope;
         var it = s.ed.doc.world().query(.{ scene.Name, scene.SceneId }).chunks();
         while (it.next()) |ch| {
-            for (ch.slice(scene.Name), ch.slice(scene.SceneId)) |n, sid| if (std.mem.eql(u8, n.str, name)) return sid.id;
+            for (ch.slice(scene.Name), ch.slice(scene.SceneId)) |n, sid| if (sid.scope == scope and std.mem.eql(u8, n.str, name)) return sid.id;
         }
         return null;
     }

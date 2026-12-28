@@ -39,7 +39,7 @@ test "2d skeletal animation: a scene's skeleton plays its clip, and play switche
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     h.tick(1);
-    const hero = h.ctx.loaded.find(1).?;
+    const hero = h.ctx.scenes.first().?.find(1).?;
     const sk = h.ctx.world.get(skel2d.Skeleton2D, hero).?;
     try std.testing.expectEqual(@as(usize, 2), sk.palette().?.len);
     try std.testing.expectApproxEqAbs(@as(f32, 0), sk.boneLocal("thigh").?.angle(), 1e-5);

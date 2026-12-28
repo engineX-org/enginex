@@ -345,8 +345,11 @@ pub const Doc = struct {
         return if (d.world().isAlive(e)) e else null;
     }
 
+    /// The scene id of `e` when it belongs to the scene the document edits; null for an entity with no
+    /// `SceneId` and for an entity of another scene loaded beside it.
     pub fn sidOf(d: *const Doc, e: Entity) ?u32 {
         const s = d.world().get(scene.SceneId, e) orelse return null;
+        if (s.scope != d.refs().loaded.scope) return null;
         return s.id;
     }
 
@@ -406,7 +409,7 @@ pub const Doc = struct {
         errdefer out.deinit();
         var diag: scene.Diag = .{};
         const r = d.refs();
-        scene.save(d.world(), r.prefabs, &out.writer, .{ .diag = &diag }) catch |err| {
+        scene.save(d.world(), r.prefabs, &out.writer, .{ .diag = &diag, .scope = r.loaded.scope }) catch |err| {
             d.opts.console.err("cannot write the scene: {s}", .{@errorName(err)});
             d.opts.console.lines(.err, diag.message());
             return error.SceneError;
@@ -584,12 +587,12 @@ pub const Doc = struct {
         try d.commit(.{ .sid = o.sid, .entry = entry, .before = before, .merge = o.merge, .label = "Move" });
     }
 
-    pub fn reloadTimed(d: *Doc, bytes: []const u8) void {
+    pub fn reloadTimed(d: *Doc, o: struct { bytes: []const u8, starts_play: bool = false }) void {
         const t0 = sokol_time.now();
         const refresh = d.files_changed;
         const prefabs = d.refs().prefabs;
         if (refresh) prefabs.refresh() catch |err| d.opts.console.err("cannot refresh the prefabs: {s}", .{@errorName(err)});
-        d.host.reload(d.host.ctx, bytes);
+        d.host.reload(d.host.ctx, .{ .bytes = o.bytes, .path = d.activePath(), .prefab = d.isPrefabTab(), .restore = d.mode != .edit, .starts_play = o.starts_play });
         d.reloads +%= 1;
         d.revision +%= 1;
         if (refresh) {
@@ -604,7 +607,7 @@ pub const Doc = struct {
     pub fn rebuild(d: *Doc) Error!void {
         const bytes = try d.sceneBytes();
         defer d.gpa.free(bytes);
-        d.reloadTimed(bytes);
+        d.reloadTimed(.{ .bytes = bytes });
     }
 
     // ------------------------------------------------------------------ hierarchy edits
@@ -743,12 +746,12 @@ pub const Doc = struct {
         const sel_before = d.selected;
         const sel_after = body(ctx, d) catch |err| {
             // The world may be half changed: build it again from what it was.
-            d.reloadTimed(before);
+            d.reloadTimed(.{ .bytes = before });
             return err;
         };
         const after = try d.sceneBytes();
         errdefer d.gpa.free(after);
-        d.reloadTimed(after);
+        d.reloadTimed(.{ .bytes = after });
         d.selected = sel_after;
         try d.pushUndo(.{ .label = try d.pool.allocator().dupe(u8, label), .data = .{ .snap = .{ .before = before, .after = after, .sel_before = sel_before, .sel_after = sel_after } } });
         d.dirty = true;
@@ -767,7 +770,7 @@ pub const Doc = struct {
                 const sid = loaded.next_id;
                 loaded.next_id += 1;
                 const w = dd.world();
-                const e = w.spawn(.{scene.SceneId{ .id = sid }});
+                const e = w.spawn(.{scene.SceneId{ .id = sid, .scope = loaded.scope }});
                 for (dd.opts.new_entity_components) |cn| {
                     if (dd.entryIndex(cn)) |i| dd.reg.entries[i].add(w, e);
                 }
@@ -802,7 +805,7 @@ pub const Doc = struct {
                 const sid = rf.loaded.next_id;
                 rf.loaded.next_id += 1;
                 var diag: scene.Diag = .{};
-                const e = scene.instantiate(dd.world(), rf.prefabs, c.path, .{ .id = sid, .next_id = &rf.loaded.next_id, .diag = &diag }) catch {
+                const e = scene.instantiate(dd.world(), rf.prefabs, c.path, .{ .id = sid, .next_id = &rf.loaded.next_id, .scope = rf.loaded.scope, .diag = &diag }) catch {
                     dd.opts.console.lines(.err, diag.message());
                     return error.SceneError;
                 };
@@ -994,7 +997,7 @@ pub const Doc = struct {
         var new_root: Entity = undefined;
         if (w.get(scene.PrefabLink, old)) |link| {
             var diag: scene.Diag = .{};
-            new_root = scene.instantiate(w, rf.prefabs, link.path, .{ .id = new_sid, .next_id = &rf.loaded.next_id, .diag = &diag }) catch {
+            new_root = scene.instantiate(w, rf.prefabs, link.path, .{ .id = new_sid, .next_id = &rf.loaded.next_id, .scope = rf.loaded.scope, .diag = &diag }) catch {
                 d.opts.console.lines(.err, diag.message());
                 return error.SceneError;
             };
@@ -1012,7 +1015,7 @@ pub const Doc = struct {
                 }
             }
         } else {
-            new_root = w.spawn(.{scene.SceneId{ .id = new_sid }});
+            new_root = w.spawn(.{scene.SceneId{ .id = new_sid, .scope = rf.loaded.scope }});
             try pairs.append(d.gpa, .{ .old = old, .new = new_root });
         }
         for (pairs.items) |p| try d.copyComponents(p.old, p.new, pairs.items);
@@ -1203,7 +1206,7 @@ pub const Doc = struct {
             // The edit came before a save: the file as it was is served from memory and the tab is
             // built as it was at the save, then the edit is undone on that.
             try d.serveFile(x.path, x.before_file);
-            d.reloadTimed(x.before_text);
+            d.reloadTimed(.{ .bytes = x.before_text });
         }
         try d.apply(.{ .c = c, .backwards = true });
         if (c.cross != null) d.applyContext();
@@ -1220,7 +1223,7 @@ pub const Doc = struct {
         if (c.cross) |x| {
             // Back to the saved file; when that is what the disk has, the tab is clean again.
             try d.serveFile(x.path, x.after_file);
-            d.reloadTimed(x.after_text);
+            d.reloadTimed(.{ .bytes = x.after_text });
             d.selected = prefab_root_id;
             d.applyContext();
         }
@@ -1246,7 +1249,7 @@ pub const Doc = struct {
                 d.applyName(e, if (o.backwards) n.old else n.new);
             },
             .snap => |s| {
-                d.reloadTimed(if (o.backwards) s.before else s.after);
+                d.reloadTimed(.{ .bytes = if (o.backwards) s.before else s.after });
                 d.selected = if (o.backwards) s.sel_before else s.sel_after;
             },
             .data => |x| {
@@ -1341,7 +1344,7 @@ pub const Doc = struct {
             }
         }
         d.files_changed = true;
-        if (active) |text| d.reloadTimed(text) else try d.rebuild();
+        if (active) |text| d.reloadTimed(.{ .bytes = text }) else try d.rebuild();
     }
 
     /// The scene text tab `i` holds in memory. The caller frees it with the document's allocator.
@@ -1899,7 +1902,7 @@ pub const Doc = struct {
             d.mem_file = true;
         }
         d.active_tab = i;
-        d.reloadTimed(bytes);
+        d.reloadTimed(.{ .bytes = bytes });
         d.gpa.free(bytes);
         if (d.selected) |s| {
             if (d.entity(s) == null) d.selected = null;
@@ -2274,7 +2277,7 @@ pub const Doc = struct {
         const snap = try d.sceneBytes();
         if (d.snapshot) |old| d.gpa.free(old);
         d.snapshot = snap;
-        d.reloadTimed(snap);
+        d.reloadTimed(.{ .bytes = snap, .starts_play = true });
         d.mode = .playing;
         if (d.host.play) |f| f(d.host.ctx);
     }
@@ -2300,7 +2303,7 @@ pub const Doc = struct {
     pub fn stop(d: *Doc) void {
         if (d.mode == .edit) return;
         if (d.snapshot) |snap| {
-            d.reloadTimed(snap);
+            d.reloadTimed(.{ .bytes = snap });
             d.gpa.free(snap);
             d.snapshot = null;
         }
@@ -2343,7 +2346,7 @@ pub const Doc = struct {
                 }
                 const after_text = try prefabTabText(d.gpa, path);
                 errdefer d.gpa.free(after_text);
-                d.reloadTimed(after_text);
+                d.reloadTimed(.{ .bytes = after_text });
                 d.selected = prefab_root_id;
                 d.applyContext();
                 // No step of its own: the edit before the save remembers that it crossed it.
@@ -2637,7 +2640,7 @@ pub const Doc = struct {
         // The selection becomes an instance of the file, with the same id, parent and place.
         for (set.items) |x| if (w.isAlive(x)) w.destroy(x);
         var inst_diag: scene.Diag = .{};
-        const inst = scene.instantiate(w, rf.prefabs, path, .{ .id = sid, .next_id = &rf.loaded.next_id, .diag = &inst_diag }) catch {
+        const inst = scene.instantiate(w, rf.prefabs, path, .{ .id = sid, .next_id = &rf.loaded.next_id, .scope = rf.loaded.scope, .diag = &inst_diag }) catch {
             d.opts.console.lines(.err, inst_diag.message());
             return error.SceneError;
         };
@@ -2667,12 +2670,15 @@ pub const Doc = struct {
 
     pub const Item = struct { sid: u32, e: Entity };
 
-    /// Every entity that has a scene id, ascending by id.
+    /// Every entity of the edited scene (`SceneRefs.loaded`), ascending by id.
     pub fn list(d: *Doc, out: *std.ArrayList(Item)) Error!void {
         out.clearRetainingCapacity();
+        const scope = d.refs().loaded.scope;
         var q = d.world().query(.{scene.SceneId}).chunks();
         while (q.next()) |ch| {
-            for (ch.entities(), ch.slice(scene.SceneId)) |e, sid| try out.append(d.gpa, .{ .sid = sid.id, .e = e });
+            for (ch.entities(), ch.slice(scene.SceneId)) |e, sid| {
+                if (sid.scope == scope) try out.append(d.gpa, .{ .sid = sid.id, .e = e });
+            }
         }
         std.mem.sort(Item, out.items, {}, struct {
             fn lt(_: void, a: Item, b: Item) bool {

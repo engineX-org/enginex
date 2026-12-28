@@ -42,7 +42,7 @@ test "sprite animation: 12 fps at 60 Hz changes frame every 5 ticks, plays the l
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const hero = h.ctx.loaded.find(2).?;
+    const hero = h.ctx.scenes.first().?.find(2).?;
     var steps: u32 = 0;
     h.tick(1);
     const sp = w.get(Sprite2D, hero).?;
@@ -67,7 +67,7 @@ test "sprite animation: a once clip raises its event and sprite_clip_done, then 
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const hero = h.ctx.loaded.find(2).?;
+    const hero = h.ctx.scenes.first().?.find(2).?;
     h.tick(1);
     hit(w, hero);
     var impacts: u32 = 0;

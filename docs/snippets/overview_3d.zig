@@ -34,11 +34,11 @@ test "3D overview: the scene's meshes and lights are in the frame, with no drawi
 test "3D overview: positions are three numbers and rotations are degrees of pitch, yaw and roll" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
-    const crate = h.ctx.loaded.find(4).?;
+    const crate = h.ctx.scenes.first().?.find(4).?;
     const t = h.ctx.world.get(e.transform.Transform3D, crate).?;
     const want = e.math3d.Quat.fromEuler(0, std.math.degreesToRadians(@as(f32, 30)), 0);
     try std.testing.expectApproxEqAbs(want.y, t.rot.y, 1e-5);
     try std.testing.expectApproxEqAbs(want.w, t.rot.w, 1e-5);
-    const lamp = h.ctx.loaded.find(5).?;
+    const lamp = h.ctx.scenes.first().?.find(5).?;
     try std.testing.expectEqual(@as(f32, 1.5), h.ctx.world.get(e.transform.Transform3D, lamp).?.pos.y);
 }

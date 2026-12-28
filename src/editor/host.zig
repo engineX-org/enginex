@@ -44,6 +44,24 @@ const m = @import("../math.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 
+/// What the editor rebuilds the game from. A game that is its own host gets `bytes` only, in
+/// `editorReload`.
+pub const Reload = struct {
+    /// The active tab's scene as `scene.save` writes it, unsaved edits included.
+    bytes: []const u8,
+    /// The file the active tab edits, relative to the game's source folder: the scene file, or the
+    /// prefab file for a prefab tab.
+    path: []const u8,
+    /// The active tab edits a prefab: `bytes` is one instance of it, in an empty scene.
+    prefab: bool,
+    /// The document is not in edit mode, as on Stop: bring back the scene files of the last rebuild in
+    /// edit mode, the one Play made.
+    restore: bool,
+    /// The rebuild that starts Play: what the game's `sceneLoaded` does to the scenes stays. Every other
+    /// rebuild leaves the edited file loaded, so the editor always has the active tab's scene to edit.
+    starts_play: bool = false,
+};
+
 pub const SceneRefs = struct {
     prefabs: *scene.Prefabs,
     loaded: *scene.LoadResult,
@@ -134,7 +152,7 @@ pub const Host = struct {
     ctx: *anyopaque,
     world: *const fn (ctx: *anyopaque) *ecs.World,
     scene: *const fn (ctx: *anyopaque) SceneRefs,
-    reload: *const fn (ctx: *anyopaque, bytes: []const u8) void,
+    reload: *const fn (ctx: *anyopaque, o: Reload) void,
     /// The slot the game reads ahead of its own source (see the top of this file). The editor sets it.
     files: *const fn (ctx: *anyopaque) *scene.Source,
     finalize: ?*const fn (ctx: *anyopaque, e: ecs.Entity) Rebuild = null,
@@ -165,8 +183,8 @@ pub const Host = struct {
             fn sceneRefs(ctx: *anyopaque) SceneRefs {
                 return G.editorScene(cast(ctx));
             }
-            fn reload(ctx: *anyopaque, bytes: []const u8) void {
-                G.editorReload(cast(ctx), bytes);
+            fn reload(ctx: *anyopaque, o: Reload) void {
+                G.editorReload(cast(ctx), o.bytes);
             }
             fn files(ctx: *anyopaque) *scene.Source {
                 return G.editorFiles(cast(ctx));

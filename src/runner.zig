@@ -10,7 +10,8 @@
 //!     pub fn install(ctx: *Ctx[, flags: Flags]) void       // tier 1: world made, scene not loaded yet
 //!     pub fn create(o: struct { gpa: Allocator, ctx: *Ctx[, flags: Flags] }) !*G // allocates the game with `o.gpa`; the scene is loaded
 //!     pub fn destroy(g: *G) void                           // frees what `create` made, `g` too; required with `create`
-//!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after the first load and every editor reload
+//!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after start, `ctx.reloadScene` and every editor rebuild
+//!                                                          // (a failed one too); not after the game's own `ctx.scenes` calls
 //!     pub fn tick(g: *G, ctx: *Ctx, dt: f32) void          // fixed tick; the world updates after it
 //!     pub fn render(g: *G, ctx: *Ctx, alpha: f32) void     // after the render hooks of the world ran: HUD, overlays
 //!
@@ -29,12 +30,22 @@
 //!                                                                              // methods of `editor/host.zig`,
 //!                                                                              // each with `ctx` after `g`
 //!
-//! Tier 1 (`Options.scene` set): the runner owns the world and rebuilds it on an editor reload; entity handles
-//! do not survive that, so a game refreshes them in `sceneLoaded`. Tier 2 (`scene` null): the game owns its
-//! world; the runner gives flags, config, embedded files, modes and editor wiring (`configureEditor` sets
-//! `scene_path`; the host is the game's `editorHost`, or its `editor*` methods when it has `editorWorld`).
-//! A tier 2 host has `editorFiles(g: *G) *scene.Source`, or it does not compile: the slot its `Prefabs` read
-//! ahead of its own files (`editor/host.zig`). A game that reads through `ctx.source` returns `ctx.editor_files`.
+//! Tier 1 (`Options.scene` set): the runner owns the world and its `scene.Scenes`, `ctx.scenes`, and loads
+//! `Options.scene` into it first. The game changes, loads and unloads scene files with it between ticks.
+//! `ctx.reloadScene` makes the world again and loads every file `ctx.scenes` holds, in order. An editor
+//! rebuild does the same with the active tab's file from the editor's text, except that a prefab tab
+//! loads only its instance, and a scene tab whose file is not held takes the place of the file the last
+//! scene tab edited, or of the first file held, or loads alone when none is. Entity handles do not
+//! survive a rebuild, so a game refreshes them in `sceneLoaded`. Outside edit mode (Stop) the editor
+//! loads the files of its last rebuild in edit mode, the one Play made. In an editor session the tab's
+//! file stays loaded: when `sceneLoaded` changed away from it, the runner loads it again in place of the
+//! first file held, except in the rebuild that starts Play, which keeps what `sceneLoaded` did.
+//!
+//! Tier 2 (`scene` null): the game owns its world; the runner gives flags, config, embedded files, modes
+//! and editor wiring (`configureEditor` sets `scene_path`; the host is the game's `editorHost`, or its
+//! `editor*` methods when it has `editorWorld`). A tier 2 host has `editorFiles(g: *G) *scene.Source`, or
+//! it does not compile: the slot its `Prefabs` read ahead of its own files (`editor/host.zig`). A game
+//! that reads through `ctx.source` returns `ctx.editor_files`.
 const app = @import("app.zig");
 const Assets = @import("Assets.zig");
 const audio = @import("audio.zig");
@@ -179,7 +190,10 @@ pub const Ctx = struct {
     /// The slot `source` reads first in an editor session. A game that is its own editor host and builds
     /// its `Prefabs` from `source` returns it from `editorFiles`.
     editor_files: *scene.Source,
-    loaded: *scene.LoadResult,
+    /// Tier 1 only. The scene files loaded into `world`: the runner loads `Options.scene` (or `sceneName`)
+    /// first, and the game changes, loads and unloads files with it between ticks. A rebuild loads them
+    /// again; the module doc says how an editor rebuild differs.
+    scenes: *scene.Scenes,
     input: *input.State,
     audio: *audio.Mixer,
     gfx: *gfx.Gfx,
@@ -191,8 +205,10 @@ pub const Ctx = struct {
     args: []const [:0]const u8,
     reload_requested: bool = false,
 
-    /// Tier 1: after this tick the runner makes the world again and loads the scene again, as an editor
-    /// reload does. Entity handles do not survive; `sceneLoaded` runs after.
+    /// Tier 1: after this tick the runner makes the world again and loads again every file `scenes`
+    /// holds, in order. The file the last editor rebuild or `Harness.reload` gave a text for loads from
+    /// that text, not from the file. Entity handles and the `LoadResult` pointers of `scenes` do not
+    /// survive; `sceneLoaded` runs after.
     pub fn reloadScene(ctx: *Ctx) void {
         ctx.reload_requested = true;
     }
@@ -357,6 +373,18 @@ fn Runner(G: type) type {
         const Flags = GameFlags(G);
         const tier1 = true;
 
+        const Tab = struct {
+            path: []u8 = &.{},
+            text: ?[:0]u8 = null,
+            prefab: bool = false,
+
+            fn deinit(t: *Tab, gpa: std.mem.Allocator) void {
+                gpa.free(t.path);
+                if (t.text) |x| gpa.free(x);
+                t.* = .{};
+            }
+        };
+
         gpa: std.mem.Allocator,
         opts: Options,
         ctx: Ctx,
@@ -369,7 +397,11 @@ fn Runner(G: type) type {
         embedded: scene.EmbeddedSource,
         layered: scene.LayeredSource,
         edited: scene.LayeredSource,
-        loaded: scene.LoadResult,
+        scenes: scene.Scenes,
+        no_scene: scene.LoadResult,
+        tab: Tab,
+        scene_tab: []u8,
+        play_paths: [][]u8,
         input: input.State,
         audio: *audio.Mixer,
         run: app.Run,
@@ -377,7 +409,6 @@ fn Runner(G: type) type {
         built: bool,
         echo_reports: bool,
         game_ready: bool,
-        cur_text: ?[:0]u8,
         ticks: u32,
         frames: u32,
         max_ticks: ?u32,
@@ -421,7 +452,11 @@ fn Runner(G: type) type {
                 .embedded = .{ .files = o.config.files },
                 .layered = undefined,
                 .edited = undefined,
-                .loaded = undefined,
+                .scenes = undefined,
+                .no_scene = .{ .arena = .init(o.gpa), .entities = &.{}, .ids = &.{}, .by_id = .empty, .next_id = 1 },
+                .tab = .{},
+                .scene_tab = &.{},
+                .play_paths = &.{},
                 .input = .{},
                 .audio = mixer,
                 .run = .{ .link = .{ .gpa = o.gpa }, .gfx = gx, .assets = loaded, .profiler = stats },
@@ -429,7 +464,6 @@ fn Runner(G: type) type {
                 .built = false,
                 .echo_reports = true,
                 .game_ready = false,
-                .cur_text = null,
                 .ticks = 0,
                 .frames = 0,
                 .max_ticks = if (o.flags.bench == null) o.flags.frames else null,
@@ -444,6 +478,7 @@ fn Runner(G: type) type {
             loaded.load_times = &r.run.startup;
             r.layered = .{ .first = r.disk.source(), .second = r.embedded.source() };
             r.edited = .{ .first = scene.Source.none, .second = r.layered.source() };
+            r.scenes = scene.Scenes.init(o.gpa, &r.world, &r.prefabs);
             r.ctx = .{
                 .gpa = o.gpa,
                 .world = &r.world,
@@ -451,7 +486,7 @@ fn Runner(G: type) type {
                 .prefabs = &r.prefabs,
                 .source = if (o.mode == .editor) r.edited.source() else r.layered.source(),
                 .editor_files = &r.edited.first,
-                .loaded = &r.loaded,
+                .scenes = &r.scenes,
                 .input = &r.input,
                 .audio = mixer,
                 .gfx = gx,
@@ -477,6 +512,8 @@ fn Runner(G: type) type {
         }
 
         fn destroy(r: *R) void {
+            r.scenes.deinit();
+            r.no_scene.deinit();
             r.audio.destroy();
             r.run.link.deinit();
             r.run.debug.deinit();
@@ -488,9 +525,8 @@ fn Runner(G: type) type {
 
         fn teardownScene(r: *R) void {
             if (!r.built) return;
-            r.loaded.deinit();
             r.prefabs.deinit();
-            r.world.deinit();
+            r.scenes.deinitWorld();
             r.built = false;
         }
 
@@ -512,10 +548,21 @@ fn Runner(G: type) type {
             if (r.echo_reports) reports.echo = .{ .ctx = &ed.console, .call = echoConsole };
         }
 
-        fn buildScene(r: *R, text: ?[:0]const u8) !void {
+        fn heldPaths(r: *R) [][]u8 {
+            const out = r.gpa.alloc([]u8, r.scenes.count()) catch @panic("oom");
+            for (out, 0..) |*p, i| p.* = r.gpa.dupe(u8, r.scenes.pathAt(i)) catch @panic("oom");
+            return out;
+        }
+
+        fn freePaths(r: *R, paths: [][]u8) void {
+            for (paths) |p| r.gpa.free(p);
+            r.gpa.free(paths);
+        }
+
+        fn buildScene(r: *R, paths: []const []const u8) !void {
             r.teardownScene();
             r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = r.ctx.flags.workers orelse r.opts.workers, .link = &r.run.link });
-            errdefer r.world.deinit();
+            errdefer r.scenes.deinitWorld();
             r.installReports();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
             errdefer r.prefabs.deinit();
@@ -525,27 +572,33 @@ fn Runner(G: type) type {
                 r.diag.print("{s}: install failed: {s}", .{ r.opts.name, @errorName(err) });
                 return err;
             };
-            const name = r.sceneFile();
-            r.loaded = (if (text) |t|
-                scene.loadBytes(&r.world, &r.prefabs, name, t, .{ .diag = &r.diag })
-            else
-                scene.load(&r.world, &r.prefabs, name, .{ .diag = &r.diag })) catch |err| {
-                if (r.diag.len == 0) r.diag.print("{s}: error: {s}", .{ name, @errorName(err) });
-                return err;
-            };
+            for (paths) |name| {
+                const text = if (std.mem.eql(u8, name, r.tab.path)) r.tab.text else null;
+                _ = (if (text) |t|
+                    r.scenes.loadBytes(name, t, .{ .diag = &r.diag })
+                else
+                    r.scenes.load(name, .{ .diag = &r.diag })) catch |err| {
+                    if (r.diag.len == 0) r.diag.print("{s}: error: {s}", .{ name, @errorName(err) });
+                    return err;
+                };
+            }
             r.built = true;
         }
 
         fn buildBare(r: *R, file: ?struct { path: []const u8, bytes: [:0]const u8 }) !void {
             r.teardownScene();
             r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = 0, .link = &r.run.link });
-            errdefer r.world.deinit();
+            errdefer r.scenes.deinitWorld();
             r.installReports();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
             errdefer r.prefabs.deinit();
             r.diag.reset();
-            r.loaded = if (file) |f| try scene.loadBytes(&r.world, &r.prefabs, f.path, f.bytes, .{ .diag = &r.diag }) else .{ .arena = .init(r.gpa), .entities = &.{}, .ids = &.{}, .by_id = .empty, .next_id = 1 };
+            if (file) |f| _ = try r.scenes.loadBytes(f.path, f.bytes, .{ .diag = &r.diag });
             r.built = true;
+        }
+
+        pub fn tabSceneOrFirst(r: *R) *scene.LoadResult {
+            return r.scenes.find(r.tab.path) orelse r.scenes.first() orelse &r.no_scene;
         }
 
         fn sceneLoaded(r: *R) void {
@@ -559,7 +612,10 @@ fn Runner(G: type) type {
 
         fn start(r: *R) !void {
             if (r.hasScene()) {
-                r.buildScene(null) catch r.fail();
+                r.tab = .{ .path = r.gpa.dupe(u8, r.sceneFile()) catch @panic("oom") };
+                r.scene_tab = r.gpa.dupe(u8, r.tab.path) catch @panic("oom");
+                r.buildScene(&.{r.tab.path}) catch r.fail();
+                r.play_paths = r.heldPaths();
                 if (r.ctx.flags.workers != null) {
                     log.info("ecs: {d} worker threads (--workers)\n", .{r.world.workerCount()});
                 } else if (r.opts.workers == null) {
@@ -575,7 +631,10 @@ fn Runner(G: type) type {
             }
             r.game_ready = true;
             if (comptime build_options.editor) if (r.ctx.mode == .editor) runner_editor.bind(R, G, r);
-            if (r.hasScene()) r.sceneLoaded();
+            if (r.hasScene()) {
+                r.sceneLoaded();
+                if (r.ctx.mode == .editor) r.holdTab();
+            }
         }
 
         fn stop(r: *R) void {
@@ -584,34 +643,78 @@ fn Runner(G: type) type {
             }
             r.game_ready = false;
             r.teardownScene();
-            if (r.cur_text) |t| r.gpa.free(t);
-            r.cur_text = null;
+            r.tab.deinit(r.gpa);
+            r.gpa.free(r.scene_tab);
+            r.scene_tab = &.{};
+            r.freePaths(r.play_paths);
+            r.play_paths = &.{};
         }
 
-        pub fn reload(r: *R, bytes: []const u8) void {
-            const copy = scene.dupeZ(r.gpa, bytes) catch @panic("oom");
-            r.buildScene(copy) catch {
-                r.gpa.free(copy);
+        pub fn reload(r: *R, o: struct { bytes: []const u8, path: ?[]const u8 = null, prefab: bool = false, restore: bool = false, starts_play: bool = false }) void {
+            const old_paths = r.heldPaths();
+            defer r.freePaths(old_paths);
+            const path = o.path orelse r.tab.path;
+            var list: std.ArrayList([]const u8) = .empty;
+            defer list.deinit(r.gpa);
+            r.reloadPaths(.{ .path = path, .prefab = o.prefab, .restore = o.restore, .held = old_paths, .out = &list });
+            var prev = r.tab;
+            r.tab = .{ .path = r.gpa.dupe(u8, path) catch @panic("oom"), .text = scene.dupeZ(r.gpa, o.bytes) catch @panic("oom"), .prefab = o.prefab };
+            r.buildScene(list.items) catch {
                 var why: [4096]u8 = undefined;
                 const msg = why[0..r.diag.message().len];
                 @memcpy(msg, r.diag.message());
-                r.buildScene(r.cur_text) catch {
+                r.tab.deinit(r.gpa);
+                r.tab = prev;
+                r.buildScene(old_paths) catch {
                     log.err("{s}\nthe scene that was open does not load either; leaving\n", .{msg});
                     std.process.exit(1);
                 };
                 r.ctx.report("{s}", .{msg});
                 r.sceneLoaded();
+                if (!o.starts_play) r.holdTab();
                 return;
             };
-            if (r.cur_text) |t| r.gpa.free(t);
-            r.cur_text = copy;
+            if (!o.prefab) {
+                r.freePaths(r.play_paths);
+                r.play_paths = r.heldPaths();
+                r.gpa.free(r.scene_tab);
+                r.scene_tab = r.gpa.dupe(u8, path) catch @panic("oom");
+            }
+            prev.deinit(r.gpa);
             r.sceneLoaded();
+            if (!o.starts_play) r.holdTab();
+        }
+
+        fn holdTab(r: *R) void {
+            r.diag.reset();
+            _ = r.scenes.replaceFirst(r.tab.path, r.tab.text, .{ .diag = &r.diag }) catch |err| {
+                r.ctx.report("{s}", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+            };
+        }
+
+        fn reloadPaths(r: *R, o: struct { path: []const u8, prefab: bool, restore: bool, held: []const []u8, out: *std.ArrayList([]const u8) }) void {
+            const base: []const []u8 = if (o.restore or r.tab.prefab) r.play_paths else o.held;
+            const at_tab = for (base, 0..) |p, i| {
+                if (std.mem.eql(u8, p, r.scene_tab)) break i;
+            } else null;
+            const listed = for (base) |p| {
+                if (std.mem.eql(u8, p, o.path)) break true;
+            } else false;
+            const Rule = union(enum) { prefab_only, listed, substitute_tab: usize, substitute_main, insert_tab };
+            const rule: Rule = if (o.prefab) .prefab_only else if (listed) .listed else if (at_tab) |i| .{ .substitute_tab = i } else if (base.len > 0) .substitute_main else .insert_tab;
+            if (rule != .prefab_only) o.out.appendSlice(r.gpa, base) catch @panic("oom");
+            switch (rule) {
+                .prefab_only, .insert_tab => o.out.append(r.gpa, o.path) catch @panic("oom"),
+                .listed => {},
+                .substitute_tab => |i| o.out.items[i] = o.path,
+                .substitute_main => o.out.items[0] = o.path,
+            }
         }
 
         pub fn saveText(r: *R, gpa: std.mem.Allocator) ![]u8 {
             var out: std.Io.Writer.Allocating = .init(gpa);
             errdefer out.deinit();
-            try scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag });
+            try scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag, .scope = r.tabSceneOrFirst().scope });
             return out.toOwnedSlice();
         }
 
@@ -629,7 +732,8 @@ fn Runner(G: type) type {
             defer r.gpa.free(bytes);
             const prefab = scene.fileKind(r.gpa, bytes) == .prefab;
             if (r.hasScene()) {
-                r.buildScene(if (prefab) null else bytes) catch |err| {
+                r.tab = .{ .path = r.gpa.dupe(u8, r.sceneFile()) catch return 1, .text = if (prefab) null else scene.dupeZ(r.gpa, bytes) catch return 1 };
+                r.buildScene(if (prefab) &.{} else &.{r.tab.path}) catch |err| {
                     log.err("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
                     return 1;
                 };
@@ -691,7 +795,9 @@ fn Runner(G: type) type {
             if (r.ctx.reload_requested) {
                 r.ctx.reload_requested = false;
                 if (r.hasScene()) {
-                    r.buildScene(r.cur_text) catch r.fail();
+                    const paths = r.heldPaths();
+                    defer r.freePaths(paths);
+                    r.buildScene(paths) catch r.fail();
                     r.sceneLoaded();
                 }
             }
@@ -891,8 +997,11 @@ pub fn Harness(G: type) type {
             return h.r.saveText(gpa);
         }
 
+        /// Rebuilds as the editor does, with `bytes` as the text of the scene the run started on: every
+        /// file `ctx.scenes` holds loads again. When the game changed or unloaded that scene, it takes
+        /// the place of the first file held, or loads alone when none is.
         pub fn reload(h: *Self, bytes: []const u8) void {
-            h.r.reload(bytes);
+            h.r.reload(.{ .bytes = bytes });
         }
     };
 }

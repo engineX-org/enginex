@@ -117,7 +117,7 @@ test "2d platformer, step 1: the player lands on the floor, jumps onto the low l
     defer h.deinit();
     const w = h.ctx.world;
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.lights2d.PointLight2D}).count());
-    const player = h.ctx.loaded.find(2).?;
+    const player = h.ctx.scenes.first().?.find(2).?;
     play(w, 60, .{});
     try std.testing.expect(w.get(CharacterState2D, player).?.on_floor);
     try std.testing.expectApproxEqAbs(@as(f32, 228), w.get(Transform2D, player).?.pos.y, 2);

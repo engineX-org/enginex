@@ -200,7 +200,7 @@ test "anim3d: the scene has the character and the camera and is in the form the 
     defer h.deinit();
     const g = h.game;
     try testing.expect(g.playable());
-    try testing.expectEqual(@as(usize, 6), h.ctx.loaded.entities.len);
+    try testing.expectEqual(@as(usize, 6), h.ctx.scenes.first().?.entities.len);
     const out = try h.saveScene(testing.allocator);
     defer testing.allocator.free(out);
     try testing.expectEqualStrings(game_mod.embedded_scene, out);

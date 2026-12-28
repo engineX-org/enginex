@@ -46,9 +46,9 @@ test "timeline format: the door timeline moves the door, a child's lamp and a na
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const w = h.ctx.world;
-    const door = h.ctx.loaded.find(1).?;
-    const lamp = h.ctx.loaded.find(3).?;
-    const camera = h.ctx.loaded.find(4).?;
+    const door = h.ctx.scenes.first().?.find(1).?;
+    const lamp = h.ctx.scenes.first().?.find(3).?;
+    const camera = h.ctx.scenes.first().?.find(4).?;
     var opened = false;
     for (0..60) |_| {
         h.tick(1);
@@ -72,9 +72,9 @@ test "timeline format: paths find children and named entities, and a bad file na
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const an = h.ctx.world.resource(anim.Anim).?;
-    const door = h.ctx.loaded.find(1).?;
-    try std.testing.expectEqual(h.ctx.loaded.find(3).?, try an.find(door, "Hinge/Lamp"));
-    try std.testing.expectEqual(h.ctx.loaded.find(4).?, try an.find(door, "#Camera"));
+    const door = h.ctx.scenes.first().?.find(1).?;
+    try std.testing.expectEqual(h.ctx.scenes.first().?.find(3).?, try an.find(door, "Hinge/Lamp"));
+    try std.testing.expectEqual(h.ctx.scenes.first().?.find(4).?, try an.find(door, "#Camera"));
     try std.testing.expectError(error.NotFound, an.find(door, "Hinge/Bulb"));
     try std.testing.expect(std.mem.find(u8, an.message(), "no child 'Bulb' under 'Hinge'") != null);
     try std.testing.expectError(error.InvalidTimeline, an.load("anim/bad.timeline"));

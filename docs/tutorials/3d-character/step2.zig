@@ -103,8 +103,8 @@ test "3d character, step 2: the orbit camera follows the hero and forward runs a
     var h = try e.app.Harness(Game).init(gpa, step1.optionsWith(&files));
     defer h.deinit();
     const w = h.ctx.world;
-    const hero = h.ctx.loaded.find(2).?;
-    const camera = h.ctx.loaded.find(3).?;
+    const hero = h.ctx.scenes.first().?.find(2).?;
+    const camera = h.ctx.scenes.first().?.find(3).?;
     const dt: f32 = @floatCast(e.app.tick_seconds);
     look(w, .{ .x = std.math.pi / 2.0, .y = 0 });
     for (0..90) |_| {

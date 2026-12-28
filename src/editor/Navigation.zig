@@ -131,7 +131,7 @@ fn Impl(B: type) type {
                 w.update(0);
                 const result = B.bakeLevel(w, d.gpa);
                 report.ms = stm.ms(stm.since(t0));
-                d.reloadTimed(text);
+                d.reloadTimed(.{ .bytes = text });
                 break :settled try result;
             } else try B.bakeLevel(w, d.gpa);
             defer d.gpa.free(baked.blob);

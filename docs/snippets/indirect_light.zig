@@ -68,8 +68,8 @@ test "indirect light: the settings and the meshes' part in the field load from t
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const w = h.ctx.world;
-    try std.testing.expectEqual(@as(f32, 5), w.get(e.render3d.Environment, h.ctx.loaded.find(2).?).?.ssil_radius);
-    try std.testing.expectEqual(@as(u32, 4), w.get(e.render3d.Environment, h.ctx.loaded.find(3).?).?.sdfgi_cascades);
-    try std.testing.expectEqual(e.render3d.Mesh3D.GiMode.static, w.get(e.render3d.Mesh3D, h.ctx.loaded.find(4).?).?.gi_mode);
-    try std.testing.expectEqual(e.render3d.Mesh3D.GiMode.dynamic, w.get(e.render3d.Mesh3D, h.ctx.loaded.find(5).?).?.gi_mode);
+    try std.testing.expectEqual(@as(f32, 5), w.get(e.render3d.Environment, h.ctx.scenes.first().?.find(2).?).?.ssil_radius);
+    try std.testing.expectEqual(@as(u32, 4), w.get(e.render3d.Environment, h.ctx.scenes.first().?.find(3).?).?.sdfgi_cascades);
+    try std.testing.expectEqual(e.render3d.Mesh3D.GiMode.static, w.get(e.render3d.Mesh3D, h.ctx.scenes.first().?.find(4).?).?.gi_mode);
+    try std.testing.expectEqual(e.render3d.Mesh3D.GiMode.dynamic, w.get(e.render3d.Mesh3D, h.ctx.scenes.first().?.find(5).?).?.gi_mode);
 }
