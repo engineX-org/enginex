@@ -61,8 +61,8 @@ pub const Output = struct {
         curve: Ease = .smooth,
     };
 
-    /// Where `prev` and `cur` are placed `alpha` of the way through the tick (0..1): the centre,
-    /// zoom and the layer mask are interpolated; the shake is the current tick's.
+    /// Where `prev` and `cur` are placed `alpha` of the way through the tick (0..1): the centre and
+    /// zoom are interpolated; the layer mask and the shake are the current tick's.
     pub fn interpolated(o: *const Output, alpha: f32) View2D {
         return .{
             .center = o.prev.center.lerp(o.cur.center, alpha),
@@ -77,8 +77,8 @@ pub const Output = struct {
 ///
 /// Adding an output: `const i = brain.addOutput(Rect.r(0.5, 0, 0.5, 1))` for the right half of the
 /// window, then give cameras `.output = i`. Each output picks and blends its own cameras, and
-/// `camera2d.viewAt(world, i, alpha)` returns its view. `gfx` draws one world view, so a game that
-/// shows several has to render the world once per output, with `viewport` as the target rectangle.
+/// `camera2d.viewAt(world, i, alpha)` returns its view. The render hook of `camera2d.install` hands `gfx`
+/// one output per brain output, and the render graph's passes run once for each.
 pub const CameraBrain2D = struct {
     outputs: [max_outputs]Output = @splat(.{}),
     output_count: u8 = 1,

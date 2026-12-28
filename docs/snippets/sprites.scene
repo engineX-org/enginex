@@ -1,0 +1,23 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform2D = .{}, .Camera2D = .{} } },
+        // ANCHOR: entities
+        .{ .id = 2, .name = "crate", .components = .{
+            .Transform2D = .{ .pos = .{ -120, 40 }, .scale = .{ 3, 3 } },
+            .Sprite2D = .{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png", .region = .{ 0, 0, 16, 16 } },
+        } },
+        .{ .id = 3, .name = "lamp", .components = .{
+            .Transform2D = .{ .pos = .{ 140, -90 } },
+            .PointLight2D = .{ .range = 640, .height = 110 },
+        } },
+        // ANCHOR_END: entities
+        // ANCHOR: parallax
+        .{ .id = 4, .name = "hills", .components = .{
+            .Transform2D = .{ .pos = .{ 0, 200 } },
+            .Sprite2D = .{ .texture = "art/hills.png", .region = .{ 0, 0, 64, 32 }, .z = -10, .lit = false },
+            .Parallax2D = .{ .factor = .{ 0.25, 1 }, .repeat = .{ 64, 0 } },
+        } },
+        // ANCHOR_END: parallax
+    },
+}

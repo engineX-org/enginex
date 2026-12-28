@@ -1,0 +1,12 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: hero
+        .{ .id = 2, .name = "hero", .components = .{
+            .Transform2D = .{},
+            .Sprite2D = .{ .texture = "art/hero.png", .normal_texture = "art/hero_n.png" },
+            .SpriteAnimator2D = .{ .sheet = "anim/hero.anim2d", .clip = "walk", .variant = "left" },
+        } },
+        // ANCHOR_END: hero
+    },
+}

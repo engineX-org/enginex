@@ -1,0 +1,103 @@
+# 2D physics
+
+`enginex.physics2d` puts Box2D bodies behind components. Courier's world runs on
+it, as `examples/courier/README.md` describes.
+
+## Layers and install
+
+A game declares its collision layers as an enum. `physics2d.Layers(Layer)` gives
+it a collision matrix, query masks and a typed `Collider2D`:
+
+```zig
+{{#include ../../snippets/physics_2d.zig:layers}}
+```
+
+`collide(a, b)` is symmetric. `install` also takes `.gravity` (pixels per
+second squared, default 9.81 m/s² in pixels), `.units_per_meter` (48),
+`.substeps` (4) and `.workers`. It installs `transform.install2D` too, and
+calling it again does nothing.
+
+## Bodies and colliders
+
+```zig
+{{#include ../../snippets/physics_2d.zig:spawn}}
+```
+
+A body is made on the first tick its entity has `Transform2D`, `Body2D` and
+`Collider2D`. The body kinds:
+
+| Kind        | Moves by                                                                                                                                  |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `static`    | Nothing. Writing `Transform2D` teleports it.                                                                                              |
+| `kinematic` | `velocity` and `angular_velocity`. It is never pushed and it pushes dynamic bodies.                                                       |
+| `dynamic`   | Box2D.                                                                                                                                    |
+| `character` | `velocity`, slid along what it touches. Read `CharacterState2D.on_floor`, `on_wall`, `on_ceiling` and `wall_normal` after the tick.        |
+
+Gravity is not applied to characters or kinematic bodies. Characters move as
+capsules: a box collider becomes the capsule inscribed in it, and a circle a
+capsule of zero length. Collider sizes are in pixels and do not follow
+`Transform2D.scale`. A trigger (`is_trigger`) detects overlaps and never blocks.
+A `one_way` collider blocks characters and kinematic movers only while they are
+above it and moving down. Dynamic bodies treat it as an ordinary solid.
+
+## Collision hooks
+
+A script component on the entity gets hooks:
+
+```zig
+{{#include ../../snippets/physics_2d.zig:script}}
+```
+
+The hooks are `onCollisionEnter`, `onCollisionExit`, `onTriggerEnter` and
+`onTriggerExit`, and `go` may be left out. They run on the thread that owns the
+world, in a fixed order, on both entities of a pair. The same events are in the
+`CollisionEvents` resource, sorted by kind and then by entity. Systems in the
+set `.react` see this tick's events. Box2D reports dynamic contacts and trigger
+overlaps. The physics layer raises the contacts of characters with static and
+kinematic bodies itself, because Box2D makes none between kinematic bodies.
+
+## Queries
+
+```zig
+{{#include ../../snippets/physics_2d.zig:queries}}
+```
+
+`physics2d.raycast(world, from, to, mask, .{ .ignore = e })` returns the
+closest hit, with its `entity`, `point`, `normal` and `fraction`. A ray that
+starts inside a collider ignores it. `physics2d.overlap` writes the entities
+whose colliders overlap a box, circle or capsule placed at `pos` and turned by
+`rot` radians, and returns how many it wrote. Masks come from `L.mask`.
+Triggers are skipped unless the mask has `.withTriggers()`.
+`physics2d.teleport(world, e, pos)` moves an entity without sweeping.
+
+## Each tick
+
+Game code and scripts set `Body2D.velocity` in `.update`. In `.post_update` the
+physics systems run in the set `.physics`:
+
+1. Sync new bodies, and apply teleports and velocity writes of game code.
+2. Move characters, on all workers.
+3. Drive kinematic bodies.
+4. Step Box2D on the ECS workers.
+5. Write dynamic bodies back to `Transform2D` and `Body2D.velocity`.
+6. Collect events and call the hooks.
+7. Update the world transforms of children.
+
+`Transform2D` is in pixels and local to the parent. `PrevTransform2D`, the world
+transform of the last tick, is saved in `.pre_update`. Draw
+`GlobalTransform2D.interpolate(prev, global, alpha)`. `ChildOf{ .parent }` makes
+an entity a child, and the engine computes its world transform, as
+[transforms](transforms.md) explains. Static and kinematic bodies follow their
+parent's world transform. Dynamic and character bodies are simulated in world
+space, and their local transform is derived from the result.
+
+## Limits
+
+- One collider per entity, and no joints.
+- At most 61 layers. Box2D has 64 category bits and three select query classes.
+- The matrix is fixed at install.
+- `units_per_meter` is global to the process, so every physics world in it
+  shares one value.
+- Characters treat dynamic bodies as walls and are not pushed by moving
+  platforms.
+- Collider edits need `Body2D.rebuild = true`.

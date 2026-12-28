@@ -6,7 +6,7 @@
 //!
 //!     particles2d.install(&world);
 //!
-//! and registers `particles2d.GpuParticles2D` in its scene registry so scenes and the editor's inspector have it.
+//! `GpuParticles2D` is a built-in scene component, so scenes and the editor's inspector have it in every game.
 //!
 //! The simulation is the one of the 3D particles (`src/particles`), run in the x y plane (`Config.planar`): a shape is a
 //! disc, a rectangle or an annulus, the cone of velocities is a fan of angles, tangential acceleration turns around

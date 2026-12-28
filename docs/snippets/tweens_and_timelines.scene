@@ -1,0 +1,14 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "Door", .components = .{ .Transform3D = .{}, .Door = .{} } },
+        .{ .id = 2, .name = "Screen", .components = .{ .Fade = .{} } },
+        // ANCHOR: player
+        .{ .id = 3, .name = "Gate", .components = .{
+            .Transform3D = .{},
+            .Door = .{},
+            .TimelinePlayer = .{ .asset = "anim/gate.timeline", .loop = true },
+        } },
+        // ANCHOR_END: player
+    },
+}

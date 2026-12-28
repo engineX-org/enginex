@@ -1,0 +1,12 @@
+.{
+    .version = 1,
+    .clips = .{
+        .{ .name = "idle", .duration = 1, .tracks = .{
+            .{ .bone = "hip", .translate = .{ .{ .t = 0, .v = .{ 0, 0 } }, .{ .t = 0.5, .v = .{ 0, -1 } }, .{ .t = 1, .v = .{ 0, 0 } } } },
+        } },
+        .{ .name = "walk", .duration = 0.8, .tracks = .{
+            .{ .bone = "thigh", .rotate = .{ .{ .t = 0, .angle = 0.4 }, .{ .t = 0.4, .angle = -0.4 }, .{ .t = 0.8, .angle = 0.4 } } },
+            .{ .bone = "hip", .translate = .{ .{ .t = 0, .v = .{ 0, 0 } }, .{ .t = 0.4, .v = .{ 0, -3 } }, .{ .t = 0.8, .v = .{ 0, 0 } } } },
+        } },
+    },
+}
