@@ -42,7 +42,7 @@ jobs:
       - name: Tagged versions
         if: github.event_name == 'push'
         run: |
-          git fetch --depth=1 origin '+refs/tags/*:refs/tags/*'
+          git fetch --depth=1 --tags origin
           sh tools/docs-versions.sh zig-out/docs
       - name: Upload the site
         if: github.event_name == 'push'
