@@ -72,11 +72,12 @@ The pull request carries everything the change needs:
   do something removes the old way in the same pull request: the engine has no
   users yet, so nothing is kept for compatibility. Name the examples under
   `## Docs`, as "Examples updated: ..." or "Examples updated: none (why)".
-- **Changelog.** A change to a public interface (the engine API a game imports,
-  the build helper, a file format, or the command line of `enginex`) adds an
-  entry to `CHANGELOG.md` with the steps that migrate a game. Name the entry
-  under `## Docs`. Releases are tags named `v<version>`, where `<version>` is
-  `.version` in `build.zig.zon`; the maintainer tags them.
+- **Breaking changes.** A change to a public interface (the engine API a game
+  imports, the build helper, a file format, or the command line of `enginex`)
+  lists in the pull request description what changed and the steps that
+  migrate a game. Releases are tags named `v<version>`, where `<version>` is
+  `.version` in `build.zig.zon`; the maintainer tags them and writes the
+  release notes from those pull requests.
 
 Keep unrelated changes out. A fix found while building a feature gets its own
 pull request.
@@ -263,7 +264,7 @@ person who runs it, and that person answers for the change.
 | Rendered checks pass                                              | `Rendered (Linux)` in CI, on a GPU machine                           |
 | Docs updated with the change                                      | Review                                                               |
 | The guide's Zig snippets compile and pass                         | `zig build docs-test` in the `Docs` workflow                         |
-| A public interface change adds a changelog entry with migration steps | Review                                                           |
+| A public interface change lists its migration steps in the pull request | Review                                                         |
 | Examples and templates use the engine's current way               | `example_*` rules in `zig build lint`                                |
 | The Zig source passes the lint rules                              | `zig build lint` in `just lint` and the pre-commit hook              |
 | Every lint rule has passing and failing snippets                  | `zig build test-lint-rules` in CI                                    |

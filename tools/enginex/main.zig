@@ -122,7 +122,7 @@ pub fn main(init: std.process.Init) !void {
 
     const archive = try archiveOf(arena, io, release_base orelse default_release_base);
     var engine_dep: []const u8 = "        // `enginex init` adds engineX here with `zig fetch --save=enginex`.";
-    var engine_note: []const u8 = try arena.print("`build.zig.zon` pins engineX {s}: its release archive and the hash of that archive.\nTo upgrade, read `CHANGELOG.md` of engineX for the versions in between, then run this in the folder of the game:\n\n```sh\nzig fetch --save=enginex <archive of the new version>\n```\n\nTo work on a local copy of engineX instead, generate the game with\n`enginex init --engine-path <dir>`, which writes a path dependency on it.", .{version});
+    var engine_note: []const u8 = try arena.print("`build.zig.zon` pins engineX {s}: its release archive and the hash of that archive.\nTo upgrade, read the release notes of engineX for the versions in between (https://github.com/engineX-org/enginex/releases), then run this in the folder of the game:\n\n```sh\nzig fetch --save=enginex <archive of the new version>\n```\n\nTo work on a local copy of engineX instead, generate the game with\n`enginex init --engine-path <dir>`, which writes a path dependency on it.", .{version});
     if (engine_path) |p| {
         const abs_engine = cwd.realPathFileAlloc(io, p, arena) catch return fail("cannot find the engineX folder {s}\n", .{p});
         // A path dependency is relative to the folder of the game.
