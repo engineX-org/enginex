@@ -149,7 +149,7 @@ test "retarget: the name guess maps every humanoid role each rig has, with the l
     defer a.deinit();
     const b = try Rigged.load(&env.loaded.files, "human.glb");
     defer b.deinit();
-    try std.testing.expectEqual(hum.Scheme.ue, a.view.guessed.scheme);
+    try std.testing.expectEqual(hum.Scheme.mannequin, a.view.guessed.scheme);
     try std.testing.expectEqual(hum.Scheme.makehuman, b.view.guessed.scheme);
     const face = [_]Role{ .jaw, .eye_l, .eye_r };
     for (Role.all) |r| {
@@ -182,7 +182,7 @@ test "retarget: the name guess maps every humanoid role each rig has, with the l
 
 const SchemeCase = struct { names: []const []const u8, scheme: hum.Scheme, roles: []const struct { role: Role, bone: []const u8 } };
 
-test "retarget: the guess knows the naming of Mixamo, Rigify, MakeHuman and the Unreal mannequin (a table: the names of other tools cannot be reached through the example rigs)" {
+test "retarget: the guess knows the naming of Mixamo, Rigify, MakeHuman and the mannequin (a table: the names of other tools cannot be reached through the example rigs)" {
     const cases = [_]SchemeCase{
         .{
             .scheme = .mixamo,
@@ -214,7 +214,7 @@ test "retarget: the guess knows the naming of Mixamo, Rigify, MakeHuman and the 
             },
         },
         .{
-            .scheme = .ue,
+            .scheme = .mannequin,
             .names = &.{ "root", "pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head", "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "index_01_l", "thumb_03_r", "thigh_r", "calf_r", "foot_r", "ball_r" },
             .roles = &.{
                 .{ .role = .root, .bone = "root" },
@@ -654,7 +654,7 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
     anim.Animator3D.sceneNotes(w.get(anim.Animator3D, e).?, &w, e, &notes);
     try std.testing.expect(notes.len >= 2);
     try std.testing.expect(notes.all()[0].ok);
-    try std.testing.expect(std.mem.find(u8, notes.all()[0].message(), "retargeted from ue to makehuman") != null);
+    try std.testing.expect(std.mem.find(u8, notes.all()[0].message(), "retargeted from mannequin to makehuman") != null);
     try std.testing.expect(std.mem.find(u8, notes.all()[1].message(), "jaw") != null);
     for (notes.all()) |n| try std.testing.expect(n.ok);
     const before = env.loaded.clips.stats.retargets;
