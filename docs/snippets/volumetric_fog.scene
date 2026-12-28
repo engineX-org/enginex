@@ -1,0 +1,16 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, 8 } }, .Camera3D = .{} } },
+        .{ .id = 2, .name = "sun", .components = .{ .Transform3D = .{ .rot_deg = .{ -50, 30, 0 } }, .DirectionalLight3D = .{ .volumetric_fog_energy = 1 } } },
+        // ANCHOR: fog
+        .{ .id = 3, .name = "environment", .components = .{
+            .Environment = .{ .volumetric_fog_density = 0.03, .volumetric_fog_anisotropy = 0.6, .volumetric_fog_length = 64 },
+        } },
+        .{ .id = 4, .name = "mist", .components = .{
+            .Transform3D = .{ .pos = .{ 0, 1, -4 } },
+            .FogVolume = .{ .shape = .ellipsoid, .size = .{ 6, 4, 6 }, .density = 0.2, .albedo = "ffd9a8" },
+        } },
+        // ANCHOR_END: fog
+    },
+}

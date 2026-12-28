@@ -1,0 +1,13 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, 8 } }, .Camera3D = .{} } },
+        .{ .id = 2, .name = "sun", .components = .{ .Transform3D = .{ .rot_deg = .{ -50, 30, 0 } }, .DirectionalLight3D = .{} } },
+        .{ .id = 3, .name = "ground", .components = .{ .Transform3D = .{ .scale = .{ 20, 1, 20 } }, .Mesh3D = .{ .mesh = "builtin:ground" } } },
+        .{ .id = 4, .name = "environment", .components = .{
+            // ANCHOR: sky
+            .Environment = .{ .zenith = "2347b3", .horizon = "8cadd9", .ground = "242120", .curve = 0.3 },
+            // ANCHOR_END: sky
+        } },
+    },
+}

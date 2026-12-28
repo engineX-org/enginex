@@ -1,0 +1,26 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "camera", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, 8 } }, .Camera3D = .{} } },
+        .{ .id = 2, .name = "environment", .components = .{
+            // ANCHOR: ssil
+            .Environment = .{ .ssil_radius = 5, .ssil_intensity = 1, .ssil_sharpness = 0.98, .ssil_normal_rejection = 1 },
+            // ANCHOR_END: ssil
+        } },
+        .{ .id = 3, .name = "gi", .components = .{
+            // ANCHOR: sdfgi
+            .Environment = .{ .sdfgi_cascades = 4, .sdfgi_min_cell_size = 0.2, .sdfgi_bounce_feedback = 1 },
+            // ANCHOR_END: sdfgi
+        } },
+        .{ .id = 4, .name = "room", .components = .{
+            .Transform3D = .{},
+            // ANCHOR: static
+            .Mesh3D = .{ .mesh = "builtin:cube", .gi_mode = .static },
+            // ANCHOR_END: static
+        } },
+        .{ .id = 5, .name = "door", .components = .{
+            .Transform3D = .{ .pos = .{ 1, 0, 0 } },
+            .Mesh3D = .{ .mesh = "builtin:cube", .gi_mode = .dynamic },
+        } },
+    },
+}

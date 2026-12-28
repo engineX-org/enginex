@@ -1,0 +1,27 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: entities
+        .{ .id = 1, .name = "camera", .components = .{
+            .Transform3D = .{ .pos = .{ 0, 2, 8 }, .rot_deg = .{ -10, 0, 0 } },
+            .Camera3D = .{ .fov_deg = 60, .far = 200 },
+        } },
+        .{ .id = 2, .name = "sun", .components = .{
+            .Transform3D = .{ .rot_deg = .{ -50, 30, 0 } },
+            .DirectionalLight3D = .{ .intensity = 3 },
+        } },
+        .{ .id = 3, .name = "ground", .components = .{
+            .Transform3D = .{ .scale = .{ 20, 1, 20 } },
+            .Mesh3D = .{ .mesh = "builtin:ground" },
+        } },
+        .{ .id = 4, .name = "crate", .components = .{
+            .Transform3D = .{ .pos = .{ 0, 0, 0 }, .rot_deg = .{ 0, 30, 0 } },
+            .Mesh3D = .{ .mesh = "builtin:cube" },
+        } },
+        .{ .id = 5, .name = "lamp", .components = .{
+            .Transform3D = .{ .pos = .{ 2, 1.5, 1 } },
+            .PointLight3D = .{ .color = "ffc58f", .range = 6 },
+        } },
+        // ANCHOR_END: entities
+    },
+}

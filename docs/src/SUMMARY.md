@@ -60,14 +60,17 @@
 
 # Manual: 3D
 
-- [3D overview]()
-- [Models]()
+- [3D overview](manual/3d/overview.md)
+- [Models](manual/3d/models.md)
 - [Lights and shadows](manual/3d/lights-and-shadows.md)
-- [Environment]()
+- [Environment](manual/3d/environment.md)
+- [Volumetric fog](manual/3d/volumetric-fog.md)
+- [Screen-space reflections](manual/3d/screen-space-reflections.md)
+- [Indirect light](manual/3d/indirect-light.md)
 - [Post effects]()
 - [Decals]()
 - [3D particles and trails]()
-- [3D performance]()
+- [3D performance](manual/3d/performance.md)
 - [3D cameras]()
 
 # Manual: animation
