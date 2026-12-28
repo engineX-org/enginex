@@ -38,7 +38,7 @@
 //! The clips, `.clips2d`: tracks of keys per bone, by bone name. A key's value replaces the bone's rest
 //! value (it is not an offset). A bone without a track holds its rest pose. `duration` of 0 is the
 //! time of the last key. Rotations take the shorter way between two keys, so a turn of 180 degrees or
-//! more needs a key in between. `.interp` is `.linear` or `.step`.
+//! more needs a key in between. A track's `rotate_interp`, `translate_interp` and `scale_interp` are `.linear` or `.step`.
 //!
 //!     .{
 //!         .version = 1,
@@ -66,8 +66,8 @@
 //! nothing reads a wall clock. The graph's logic is plain IEEE float arithmetic in a fixed order and
 //! the same on every CPU; the poses (sampler, palette) and skinning are presentation, deterministic
 //! on one machine and binary, for any number of workers, and not bit-identical across CPUs. A lockstep
-//! game must not drive gameplay from `boneLocal`. `vertexHash` hashes the skinned vertices of an
-//! entity for replay checks.
+//! game must not drive gameplay from `boneLocal`. `vertexHash` hashes the skinned vertices of the
+//! world's skeletons for replay checks.
 const anim = @import("anim/anim.zig");
 const clip_mod = @import("anim/clip.zig");
 const ecs = @import("ecs/ecs.zig");
@@ -1075,8 +1075,8 @@ pub fn deform(a: Allocator, w: *ecs.World, e: Entity, alpha: f32) Allocator.Erro
     return .{ .vertices = verts, .turn = turn, .indices = l.rig.indices };
 }
 
-/// A hash of the skinned vertices of every `Skeleton2D` in the world at the last tick, in query order
-/// and then in entity order: equal for two runs that animate the same, on one machine and binary.
+/// A hash of the skinned vertices of every `Skeleton2D` in the world at the last tick, in entity
+/// order: equal for two runs that animate the same, on one machine and binary.
 pub fn vertexHash(w: *ecs.World) u64 {
     var h = std.hash.Wyhash.init(0);
     var items: std.ArrayList(Entity) = .empty;

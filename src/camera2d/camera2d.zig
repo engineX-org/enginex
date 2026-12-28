@@ -1,4 +1,4 @@
-//! Cameras on the ECS, in the style of Cinemachine. A virtual camera is an entity; a brain picks
+//! Cameras on the ECS. A virtual camera is an entity; a brain picks
 //! the one to show, blends between cameras and gives the renderer the view. Exported as
 //! `enginex.camera2d`.
 //!
@@ -35,16 +35,12 @@
 //! that runs before `world.update` and sets `CameraFollow2D.offset`, `CameraFollow2D.target`, `Facing.dir` or
 //! `Camera2D.enabled` takes effect in the same tick.
 //!
-//! Interpolation. The brain keeps the final view of the previous and of this tick. Call
-//! `install` registers a render hook that gives `gfx` the views at the app loop's render alpha; the centre and the zoom are
+//! Interpolation. The brain keeps the final view of the previous and of this tick. The render hook that
+//! `install` registers gives `gfx` the views at the app loop's render alpha; the centre and the zoom are
 //! interpolated, the shake offset is the current tick's. A cut and `snap` do not interpolate.
 //!
 //! Tie-break between cameras of equal priority: the one enabled most recently wins (the tick the
 //! brain first saw it enabled, or saw it enabled again); a tie there goes to the lower entity index.
-//!
-//! 3D later: `Camera3D` would be another component with its own behaviours next to `Camera2D`; the
-//! brain's `View2D` would gain an orientation and field of view, and `Blend`, priority and the tie-break
-//! carry over unchanged.
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
 const m = @import("../math.zig");

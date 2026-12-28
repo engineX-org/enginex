@@ -49,12 +49,13 @@
 
 # Manual: 2D
 
-- [Sprites]()
-- [2D meshes]()
-- [2D lights]()
-- [2D culling]()
-- [2D particles]()
-- [2D cameras]()
+- [Sprites](manual/2d/sprites.md)
+- [2D meshes](manual/2d/meshes.md)
+- [2D skeletal animation](manual/2d/skeletal.md)
+- [2D lights](manual/2d/lights.md)
+- [2D culling](manual/2d/culling.md)
+- [2D particles](manual/2d/particles.md)
+- [2D cameras](manual/2d/cameras.md)
 - [Text]()
 
 # Manual: 3D
@@ -71,8 +72,8 @@
 
 # Manual: animation
 
-- [Tweens and timelines]()
-- [Sprite animation]()
+- [Tweens and timelines](manual/animation/tweens-and-timelines.md)
+- [Sprite animation](manual/animation/sprite-animation.md)
 - [Skeletal animation]()
 - [Clip libraries]()
 - [Joint attachments]()
@@ -82,7 +83,7 @@
 
 # Manual: physics and AI
 
-- [2D physics]()
+- [2D physics](manual/physics-2d.md)
 - [3D physics]()
 - [Navigation]()
 - [Steering]()
@@ -114,7 +115,7 @@
 - [Render graph format](reference/render-graph-format.md)
 - [Material format](reference/material-format.md)
 - [Animation graph format]()
-- [Timeline format]()
+- [Timeline format](reference/timeline-format.md)
 - [Command line]()
 - [Glossary]()
 

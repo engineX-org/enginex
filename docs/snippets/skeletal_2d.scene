@@ -1,0 +1,11 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: hero
+        .{ .id = 1, .name = "hero", .components = .{
+            .Transform2D = .{ .pos = .{ 0, 80 } },
+            .Skeleton2D = .{ .rig = "rig/hero.skel2d", .clips = "rig/hero.clips2d", .art = "art/hero.png", .normal_art = "art/hero_n.png", .clip = "idle" },
+        } },
+        // ANCHOR_END: hero
+    },
+}

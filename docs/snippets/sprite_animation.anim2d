@@ -1,0 +1,11 @@
+.{
+    .version = 1,
+    .fps = 12,
+    .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2, .margin = .{ 0, 0 }, .spacing = .{ 0, 0 } },
+    .clips = .{
+        .{ .name = "walk", .row = 0, .events = .{ .{ .frame = 1, .name = "step" }, .{ .frame = 3, .name = "step" } } },
+        .{ .name = "walk_left", .row = 0, .flip_x = true },
+        .{ .name = "hit", .row = 1, .count = 3, .mode = .once, .events = .{.{ .frame = 2, .name = "impact" }} },
+        .{ .name = "bob", .frames = .{ 4, 5, 6, 5 }, .fps = 6, .mode = .ping_pong },
+    },
+}

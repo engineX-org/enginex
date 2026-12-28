@@ -7,8 +7,8 @@
 //! it that share texture, wrap, blend and z. A mesh that covers the pixels of a quad with the same
 //! UVs draws the same bytes.
 //!
-//! A game draws the components of a world with one `draw` call per canvas and registers `mesh2d.Mesh2D` in its
-//! scene registry so scenes and the editor's inspector have it.
+//! `Mesh2D` is a built-in scene component. No render hook draws it: a game draws the components of a world
+//! with one `draw` call per canvas.
 //!
 //! The trim cuts the fill cost of a sprite with large transparent parts, such as a parallax plate:
 //! a quad shades every pixel of its rectangle, a trimmed mesh only the part around the opaque
@@ -45,7 +45,7 @@ pub const Vertex = gfx.MeshVertex;
 
 // ------------------------------------------------------------------------------ the component
 
-/// A triangle mesh in a scene (MeshInstance2D). The vertices are local to the entity: scaled,
+/// A triangle mesh in a scene. The vertices are local to the entity: scaled,
 /// turned and moved by its `Transform2D`. `art` is the texture the UVs address, or none for flat
 /// colour. Needs `Transform2D`; a `PrevTransform2D` next to it makes it move smoothly between ticks.
 pub const Mesh2D = struct {
@@ -148,10 +148,10 @@ pub fn draw(o: struct { world: *ecs.World, assets: *Assets, cv: *gfx.Canvas, nor
 
 // ------------------------------------------------------------------------------ meshes
 
-/// A mesh built by this module. Free it with `deinit` and the allocator that made it.
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{Mesh2D};
 
+/// A mesh built by this module. Free it with `deinit` and the allocator that made it.
 pub const Mesh = struct {
     vertices: []Vertex = &.{},
     indices: []u32 = &.{},

@@ -143,8 +143,8 @@ pub const Region = struct {
 /// `regions`: the desired position is clamped so the view stays inside the first region that
 /// contains the probe point (`probe`'s position plus `probe_offset`; the `CameraFollow2D` target when
 /// `probe` is null). On an axis where the region is not larger than the view, the view is centred
-/// on the region instead. Regions confine the desired position, before damping, so the camera eases
-/// into a new region without a jump. If no region contains the probe, nothing is clamped.
+/// on the region instead. `clamp` says whether a region confines the view after damping or the desired
+/// position before it. If no region contains the probe, nothing is clamped.
 ///
 /// `limits`: the final position is clamped so the view stays inside this rectangle (same centring
 /// rule), after damping. It is the hard edge of the world.
@@ -153,7 +153,7 @@ pub const Region = struct {
 pub const CameraConfiner2D = struct {
     pub const scene_dims = .@"2d";
     /// When the region clamp applies.
-    /// - `.view` (default, like Cinemachine's confiner): after damping, to the camera's own
+    /// - `.view` (default): after damping, to the camera's own
     ///   position. The view never leaves the region, even while easing toward a target outside it.
     /// - `.target`: before damping, to where the camera wants to go. The camera eases toward the
     ///   clamped target, so it can drift past a region edge while catching up.

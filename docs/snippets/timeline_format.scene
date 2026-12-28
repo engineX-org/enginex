@@ -1,0 +1,15 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .name = "Door", .components = .{
+            .Transform3D = .{},
+            .Door = .{},
+            // ANCHOR: player
+            .TimelinePlayer = .{ .asset = "anim/door.timeline" },
+            // ANCHOR_END: player
+        } },
+        .{ .id = 2, .name = "Hinge", .components = .{ .Transform3D = .{}, .ChildOf = .{ .parent = 1 } } },
+        .{ .id = 3, .name = "Lamp", .components = .{ .Transform3D = .{}, .PointLight3D = .{ .intensity = 0 }, .ChildOf = .{ .parent = 2 } } },
+        .{ .id = 4, .name = "Camera", .components = .{ .Transform3D = .{} } },
+    },
+}
