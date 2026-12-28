@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/engineX-Master-v0.2.svg">
-    <img src="docs/brand/engineX-Light-v0.2.svg" alt="engineX" width="320">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/src/brand/engineX-Master-v0.2.svg">
+    <img src="docs/src/brand/engineX-Light-v0.2.svg" alt="engineX" width="320">
   </picture>
 </h1>
 
@@ -251,11 +251,8 @@ backends that are under NDA.
 
 ## Requirements
 
-- Zig 0.17.1.
-- On Linux, the X11, Xi, Xcursor, Vulkan, GL and PulseAudio development
-  packages.
-
-Dependencies are in `build.zig.zon` and are fetched by `zig build`.
+See [Install](https://enginex-org.github.io/enginex/guide/start/install.html) in
+the guide.
 
 ## Layout
 
@@ -3623,43 +3620,8 @@ on the `outpost` and `mine` prefabs; its music crossfades in code, with handles.
 
 ## Input and gamepads
 
-`src/input.zig` has a generic action map. A game declares its own action
-enum and binds
-keys, gamepad buttons and stick or trigger directions to each action:
-
-```zig
-const Act = enum { left, right, jump };
-var map = e.input.ActionMap(Act){};
-map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
-map.bind(.left, &.{ .{ .key = .A }, .{ .button = .dpad_left }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
-map.setDeadzone(.left, 0.3);
-```
-
-The runner owns the keyboard, mouse and pad state of the run as an
-`input.State`, and a game gets it as `ctx.input`. Call `map.update(ctx.input)`
-at the start of each physics tick. Then `pressed`,
-`justPressed`,
-`justReleased`, `strength` and `axis(neg, pos)` read the state. Actions
-listen to every connected pad. Courier's bindings are in
-`examples/courier/controls.zig`.
-
-`ctx.input` also answers direct questions: `keyDown`, `keyJustPressed`,
-`mouseDelta`, `mouseScroll`, `mousePos`, `mouseDown`, and `look(dt)`, which
-turns the mouse and the right stick into radians for a 3D camera rig. A test
-makes its own `input.State` and feeds it events with `onEvent`.
-
-`ctx.input.pads` (`gamepad.Pads` in `src/gamepad.zig`) gives direct access to
-up to four pads with an Xbox
-layout. The engine
-polls them once per tick and logs connects and disconnects. The backends are
-the GameController framework on macOS (Xbox, PlayStation and Switch Pro
-controllers over USB or Bluetooth), XInput on Windows and evdev on Linux (Xbox
-pads and pads with the same layout, read from `/dev/input`, so the user needs
-read access to the event nodes). Another platform needs one C function,
-`gp_native_poll` in `src/gamepad/gamepad_native.h`, and a line in
-`enginex-build/game.zig` to compile it. `zig build gamepad-probe` prints what
-the action map sees from
-each connected pad.
+See [Input and gamepads](https://enginex-org.github.io/enginex/guide/manual/input.html)
+in the guide.
 
 ## 3D
 

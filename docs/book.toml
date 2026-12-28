@@ -1,0 +1,21 @@
+[book]
+title = "engineX"
+description = "The engineX user guide: a game engine in Zig for 2D and 3D games."
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../zig-out/docs/guide"
+create-missing = false
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "coal"
+smart-punctuation = false
+additional-css = ["theme/brand.css", "theme/enginex.css"]
+git-repository-url = "https://github.com/engineX-org/enginex"
+edit-url-template = "https://github.com/engineX-org/enginex/edit/main/docs/{path}"
+site-url = "/enginex/guide/"
+
+[output.html.search]
+enable = true
