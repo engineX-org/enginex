@@ -293,8 +293,8 @@ pub const Host = struct {
         h.last_poll_ms = now_ms;
 
         var mat_changed = false;
-        var fresh: [fx.max_effects]u16 = undefined;
-        var n_fresh: usize = 0;
+        var fresh: std.ArrayList(u16) = .empty;
+        defer fresh.deinit(h.gpa);
         for (h.mats.items) |*mt| {
             const mp = mt.path orelse continue;
             const raw = h.source.read(h.source.ctx, mp, h.gpa) orelse continue;
@@ -316,10 +316,7 @@ pub const Host = struct {
                 nm.deinit();
                 return .rejected;
             };
-            if (h.reg.find(mt.mat.name)) |ei| if (n_fresh < fresh.len) {
-                fresh[n_fresh] = ei;
-                n_fresh += 1;
-            };
+            if (h.reg.find(mt.mat.name)) |ei| fresh.append(h.gpa, ei) catch return .rejected;
             mt.mat.deinit();
             mt.mat.* = nm;
             mat_changed = true;
@@ -354,7 +351,7 @@ pub const Host = struct {
                 pn.deinit();
                 return .rejected;
             };
-            np.inheritUniformsExcept(h.reg.slice(), &h.plan, fresh[0..n_fresh]);
+            np.inheritUniformsExcept(h.reg.slice(), &h.plan, fresh.items);
             h.plan.deinit();
             h.parsed.deinit();
             h.plan = np;
@@ -362,7 +359,7 @@ pub const Host = struct {
             h.dirty = false;
             h.file_graph = null;
         } else {
-            if (!h.recompile(fresh[0..n_fresh])) return .rejected;
+            if (!h.recompile(fresh.items)) return .rejected;
         }
         h.generation += 1;
         return .reloaded;
@@ -418,7 +415,7 @@ pub const Host = struct {
         for (h.parsed.graph.passes) |p| {
             if (p.kind != .present) continue;
             const e = h.reg.find(schema.effectRef(p.kind.present.effect, p.kind.present.material)) orelse continue;
-            if (h.reg.items[e].smaa or h.reg.items[e].stand_in.len > 0) return true;
+            if (h.reg.get(e).smaa or h.reg.get(e).stand_in.len > 0) return true;
         }
         return false;
     }
@@ -428,7 +425,7 @@ pub const Host = struct {
         if (p.kind != .fullscreen) return false;
         const fp = p.kind.fullscreen;
         const e = h.reg.find(schema.effectRef(fp.effect, fp.material)) orelse return false;
-        return h.reg.items[e].fsr2;
+        return h.reg.get(e).fsr2;
     }
 
     /// Sets the graph's `render_scale` and plans again: the `scaled` targets are made at the new size.
@@ -457,7 +454,7 @@ pub const Host = struct {
             else => return false,
         };
         const i = h.reg.find(name) orelse return false;
-        return h.reg.items[i].bypass;
+        return h.reg.get(i).bypass;
     }
 
     fn hasMultisampled(h: *const Host) bool {
@@ -544,7 +541,7 @@ pub const Host = struct {
         var nm: [128]u8 = undefined;
         const full = std.mem.print(&nm, "{s}.{s}", .{ h.parsed.graph.passes[pass].name, field }) catch return false;
         h.plan.setUniform(h.reg.slice(), full, vals) catch return false;
-        defer if (std.mem.eql(u8, field, "quality") and h.plan.passes[pass].effect != null and h.reg.items[h.plan.passes[pass].effect.?].fsr2) {
+        defer if (std.mem.eql(u8, field, "quality") and h.plan.passes[pass].effect != null and h.reg.get(h.plan.passes[pass].effect.?).fsr2) {
             // The quality of an FSR2 pass sets the size of the scene targets.
             _ = h.recompile(&.{});
         };

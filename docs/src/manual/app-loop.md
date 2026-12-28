@@ -74,7 +74,7 @@ components already do this through `PrevTransform2D`, which
 | `workers` | `null` | Worker threads of the world when `--workers` is absent. `null`: the engine default. |
 | `world_update` | `.after_tick` | `.game`: the game's `tick` calls `world.update` itself. |
 | `shot_scale` | 2 | Pixels per point of a lockstep screenshot run. |
-| `effects` | none | The game's own shader effects, which the render graph can name. |
+| `shaders` | none | The game's own shader programs, `e.gfx.Program.of` of an `addShader` module. A material names one by its `@program` name, as [Materials and shaders](materials-and-shaders.md#your-own-shader) shows. |
 | `editor` | | What a new entity in the editor starts with, the grid size and the world layer. |
 
 A game that sets `scene` lets the runner own the world and its scenes.

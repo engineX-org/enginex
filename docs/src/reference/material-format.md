@@ -14,7 +14,7 @@ reflection, and every mistake comes with `file:line:col`.
 
 | Field      | Type                | Default        | Meaning                                                                                                    |
 | ---------- | ------------------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `shader`   | string              |                | An `@program` of a `.glsl` file the engine knows: a built-in one, or one shader hot reload registered.     |
+| `shader`   | string              |                | An `@program` of the engine's shaders, of a game shader in `app.Options.shaders`, or one shader hot reload registered. |
 | `layout`   | enum                | `.fullscreen`  | The vertex layout, see below.                                                                              |
 | `blend`    | enum                | `.none`        | `none`, `alpha`, `add` or `premul`.                                                                        |
 | `cull`     | enum                | `.back`        | Mesh layouts: `back`, `front` or `none`, the faces that are not drawn. A double sided glTF material turns it off. |

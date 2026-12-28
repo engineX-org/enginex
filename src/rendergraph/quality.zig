@@ -120,7 +120,7 @@ fn effectOf(h: *const Host, p: schema.Pass) ?*const fx.EffectDesc {
     const n = refName(p);
     if (n.len == 0) return null;
     const i = h.reg.find(n) orelse return null;
-    return &h.reg.items[i];
+    return h.reg.get(i);
 }
 
 fn isFxaa(h: *const Host, p: schema.Pass) bool {
@@ -1088,7 +1088,7 @@ fn addToFileGraph(h: *Host, f: Feature) AddError!void {
 
 fn needsBlackClear(h: *const Host, pres: schema.PresentPass) bool {
     const e = h.reg.find(schema.effectRef(pres.effect, pres.material)) orelse return false;
-    return (pres.blend orelse h.reg.items[e].blend) != .none;
+    return (pres.blend orelse h.reg.get(e).blend) != .none;
 }
 
 fn buildAa(b: *Builder, f: Feature) AddError!void {

@@ -1,10 +1,9 @@
 # Materials and shaders
 
 A pass of the [render graph](render-graph.md) draws with an effect: a shader
-and the description of its textures and uniforms. A game gets effects in two
-ways. A material file names a shader program the engine knows and gives the
-values of its parameters. A shader of the game's own is compiled by the build
-and registered by name.
+and the description of its textures and uniforms. A material file is the
+effect a game writes. It names a shader program and gives the values of its
+parameters. The program is one of the engine's or one the game compiled.
 
 ## Materials
 
@@ -68,26 +67,33 @@ greys the image by `strength`:
 Put it in the project, for example `src/shaders/mine.glsl`, and compile it in
 `build.zig` with
 `game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })`. The
-game imports the generated module as `const shd = @import("shd_mine");`.
-Describe the effect with the slots and sizes of that module:
+game imports the generated module as `const shd = @import("shd_mine");`. The
+module also holds the text of the file. `e.gfx.Program.of(shd, "mine")`
+reflects the program `mine` from that text at compile time, as the engine does
+for its own shaders. List it in `shaders` of `app.Options`:
 
 ```zig
-{{#include ../../snippets/materials_and_shaders.zig:effect}}
+{{#include ../../snippets/materials_and_shaders.zig:program}}
 ```
 
-Pass the list to the runner as `.effects = &effects` in `app.Options`. A pass
-then names the effect:
+A material then names the program by its `@program` name:
+
+```zig
+{{#include ../../snippets/materials/mine.material}}
+```
+
+A pass draws with the material:
 
 ```zig
 {{#include ../../snippets/materials_and_shaders_mine.zon:pass}}
 ```
 
-A field of kind `.user`, the default, is set by the graph and the game. The
-other kinds ask the engine to fill the value, for example `flip`, `time`,
-`camera` and `enabled`. A vertex shader with a flip uniform, as above,
-has the `.flip` block so that the engine tells it when a sampled target is
-stored bottom-up. An effect with `.bypass = true` and a field of kind
-`enabled` copies its input when its pass is switched off.
+`strength` is a parameter of the material and a uniform of the pass, so
+`ctx.gfx.setUniform("grade.strength", 0.8)` sets it. The engine fills the
+members named `sys_*`, such as `sys_flip` in the vertex shader above, which
+tells the shader that a sampled target is stored bottom-up. The
+[material format](../reference/material-format.md) page lists them. A program
+whose name the engine already has is refused at start with `DuplicateName`.
 
 A vertex shader that draws a mesh with the engine's `view_proj` writes depth
 in the range 0 to 1. Add `@glsl_options fixup_clipspace` to it, so that OpenGL,

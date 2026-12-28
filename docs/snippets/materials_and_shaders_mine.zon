@@ -10,7 +10,7 @@
         .{
             .name = "grade",
             .kind = .{ .fullscreen = .{
-                .effect = "mine",
+                .material = "materials/mine.material",
                 .inputs = .{.{ .slot = "src", .target = "scene" }},
                 .target = "graded",
             } },

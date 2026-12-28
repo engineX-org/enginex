@@ -158,24 +158,3 @@ test "a game whose flag picks the scene loads the one it asks for" {
         try std.testing.expectEqual(c.entities, h.ctx.world.entityCount());
     }
 }
-
-test "a render graph names an effect the game gave in its options" {
-    const std = @import("std");
-    const Bare = struct {};
-    const graph =
-        \\.{
-        \\    .layers = .{.{ .name = "world" }},
-        \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }, .{ .name = "graded" } },
-        \\    .passes = .{
-        \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
-        \\        .{ .name = "grade", .kind = .{ .fullscreen = .{ .effect = "mine", .inputs = .{.{ .slot = "src", .target = "scene" }}, .target = "graded" } } },
-        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "graded" }} } } },
-        \\    },
-        \\}
-    ;
-    const mine: gfx.EffectDesc = .{ .name = "mine", .kind = .fullscreen, .textures = &.{.{ .name = "src", .view = 0 }}, .blocks = &.{} };
-    var h = try Harness(Bare).init(std.testing.allocator, .{ .name = "effects-test", .assets = false, .audio = false, .effects = &.{mine} });
-    defer h.deinit();
-    try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "effects.zon", .embedded = graph }));
-    try std.testing.expect(h.ctx.gfx.passEnabled("grade").?);
-}

@@ -3,36 +3,35 @@ const std = @import("std");
 
 const gpa = std.testing.allocator;
 
-// ANCHOR: effect
+// ANCHOR: program
 const shd = @import("shd_mine");
 
-const effects = [_]e.gfx.EffectDesc{.{
+pub const options: e.app.Options = .{
     .name = "mine",
-    .kind = .fullscreen,
-    .textures = &.{.{ .name = "src", .view = shd.VIEW_src }},
-    .blocks = &.{
-        .{ .stage = .vs, .slot = shd.UB_vs_params, .size = @sizeOf(shd.VsParams), .fields = &.{
-            .{ .name = "flip", .offset = @offsetOf(shd.VsParams, "sys_flip"), .count = 1, .kind = .flip },
-        } },
-        .{ .stage = .fs, .slot = shd.UB_fs_params, .size = @sizeOf(shd.FsParams), .fields = &.{
-            .{ .name = "strength", .offset = @offsetOf(shd.FsParams, "strength"), .count = 1, .default = .{ 0.5, 0, 0, 0 } },
-        } },
-    },
-    .shader = shd.mineShaderDesc,
-}};
-// ANCHOR_END: effect
+    .shaders = &.{e.gfx.Program.of(shd, "mine")},
+};
+// ANCHOR_END: program
 
 const Bare = struct {};
 
-test "materials and shaders: a game's own effect is named by a pass and its field is set by name" {
-    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "mine-doc", .assets = false, .audio = false, .effects = &effects });
+test "materials and shaders: a material on the game's own shader is drawn by a pass, and its parameter is a uniform of the pass" {
+    var o = options;
+    o.assets = false;
+    o.audio = false;
+    var h = try e.app.Harness(Bare).init(gpa, o);
     defer h.deinit();
-    try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = @embedFile("materials_and_shaders_mine.zon") }));
+    try std.testing.expect(h.ctx.gfx.setupHeadless(.{
+        .name = "render.zon",
+        .embedded = @embedFile("materials_and_shaders_mine.zon"),
+        .materials = &.{.{ .name = "materials/mine.material", .text = @embedFile("materials/mine.material") }},
+    }));
     var v: [4]f32 = undefined;
     try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.strength", &v));
     try std.testing.expectEqual(@as(f32, 0.5), v[0]);
     try h.ctx.gfx.setUniform("grade.strength", 0.8);
-    try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.setUniform("grade.flip", 1));
+    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.strength", &v));
+    try std.testing.expectEqual(@as(f32, 0.8), v[0]);
+    try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.setUniform("grade.sys_flip", 1));
 }
 
 test "materials and shaders: a pass draws with a material and its parameters are uniforms of the pass" {
@@ -50,7 +49,8 @@ test "materials and shaders: a pass draws with a material and its parameters are
 }
 
 fn loadError(name: []const u8, source: [:0]const u8, needle: []const u8) !void {
-    const reg = e.rendergraph.effects.Registry.withBuiltins();
+    var reg = try e.rendergraph.effects.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d: e.rendergraph.schema.Diag = .{};
     if (e.rendergraph.material.load(gpa, name, source, &reg, &d)) |loaded| {
         var m = loaded;
@@ -64,7 +64,8 @@ fn loadError(name: []const u8, source: [:0]const u8, needle: []const u8) !void {
 }
 
 test "materials and shaders: a mesh material of the pbr program loads, and mistakes come with file, line and column" {
-    const reg = e.rendergraph.effects.Registry.withBuiltins();
+    var reg = try e.rendergraph.effects.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d: e.rendergraph.schema.Diag = .{};
     var brass = try e.rendergraph.material.load(gpa, "materials/brass.material", @embedFile("materials/brass.material"), &reg, &d);
     defer brass.deinit();

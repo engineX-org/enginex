@@ -52,7 +52,8 @@ const Rig = struct {
         const path = src.path orelse "embedded graph";
         const r = try gpa.create(Rig);
         errdefer gpa.destroy(r);
-        r.reg = fx.Registry.withBuiltins();
+        r.reg = try fx.Registry.withBuiltins(gpa);
+        errdefer r.reg.deinit();
         var d: schema.Diag = .{};
         r.host = host_mod.Host.init(gpa, &r.reg, src, &one_output, &d) catch |err| {
             log.err("{s}: {s}\n", .{ path, d.message() });
@@ -67,6 +68,7 @@ const Rig = struct {
 
     fn close(r: *Rig) void {
         r.host.deinit();
+        r.reg.deinit();
         gpa.destroy(r);
     }
 
@@ -291,7 +293,8 @@ test "rendergraph: quality: a graph with no 3D scene refuses what needs one" {
         \\    },
         \\}
     ;
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d: schema.Diag = .{};
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
     defer h.deinit();
@@ -964,7 +967,8 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
         \\    },
         \\}
     ;
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d: schema.Diag = .{};
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
     defer h.deinit();

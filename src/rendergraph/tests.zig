@@ -55,13 +55,15 @@ const Built = struct {
     fn deinit(b: *Built) void {
         b.plan.deinit();
         b.parsed.deinit();
+        b.reg.deinit();
     }
 };
 
 fn build(source: [:0]const u8, vps: []const m.Rect, opt: plan_mod.Options, diag: *schema.Diag) !Built {
     var parsed = try schema.parse(gpa, "test.zon", source, diag);
     errdefer parsed.deinit();
-    const reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    errdefer reg.deinit();
     const p = try plan_mod.compile(.{ .gpa = gpa, .file = "test.zon", .graph = &parsed.graph, .reg = reg.slice(), .viewports = vps, .diag = diag, .alias = opt.alias, .merge = opt.merge });
     return .{ .parsed = parsed, .plan = p, .reg = reg };
 }
@@ -319,7 +321,8 @@ test "rendergraph: order and clear rules are enforced" {
 }
 
 test "rendergraph: a custom effect is registered by name and usable in a graph" {
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     const custom = fx.EffectDesc{
         .name = "tint2",
         .kind = .fullscreen,
@@ -359,7 +362,8 @@ const FakeFile = struct {
 
 test "rendergraph: a changed file reloads, a broken one keeps the old graph and values" {
     var d: schema.Diag = .{};
-    var builtin_reg = fx.Registry.withBuiltins();
+    var builtin_reg = try fx.Registry.withBuiltins(gpa);
+    defer builtin_reg.deinit();
     var file: FakeFile = .{ .text = good };
     var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = "", .path = "render.zon", .ctx = &file, .read = FakeFile.read }, &one_output, &d);
     defer h.deinit();
@@ -413,7 +417,8 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
 
 test "rendergraph: a missing file falls back to the embedded graph, and no graph is an error" {
     var d: schema.Diag = .{};
-    var builtin_reg = fx.Registry.withBuiltins();
+    var builtin_reg = try fx.Registry.withBuiltins(gpa);
+    defer builtin_reg.deinit();
     var file: FakeFile = .{};
     var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good, .path = "render.zon", .ctx = &file, .read = FakeFile.read }, &one_output, &d);
     defer h.deinit();
@@ -423,7 +428,8 @@ test "rendergraph: a missing file falls back to the embedded graph, and no graph
 
 test "rendergraph: changing the outputs recompiles and keeps uniform values" {
     var d: schema.Diag = .{};
-    var builtin_reg = fx.Registry.withBuiltins();
+    var builtin_reg = try fx.Registry.withBuiltins(gpa);
+    defer builtin_reg.deinit();
     var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good }, &one_output, &d);
     defer h.deinit();
     const reg = builtin_reg.slice();
@@ -464,7 +470,8 @@ fn materialGraph() ![:0]u8 {
 test "rendergraph: a pass draws with a material, its parameters change live and the graph writes back" {
     const text = try materialGraph();
     defer gpa.free(text);
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d = schema.Diag{};
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = post_mat_text }} }, &one_output, &d);
     defer h.deinit();
@@ -499,7 +506,8 @@ test "rendergraph: a pass draws with a material, its parameters change live and 
 test "rendergraph: a missing or wrong material is refused with its file and line" {
     const text = try materialGraph();
     defer gpa.free(text);
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d = schema.Diag{};
     try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text }, &one_output, &d));
     try std.testing.expect(std.mem.find(u8, d.message(), "material 'm.material': no such file") != null);
@@ -544,7 +552,8 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     const reflect = @import("../material/reflect.zig");
     const text = try materialGraph();
     defer gpa.free(text);
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d = schema.Diag{};
     var poison: Poison = .{ .child = gpa };
     var h = try host_mod.Host.init(poison.allocator(), &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = post_mat_text }} }, &one_output, &d);
@@ -572,7 +581,7 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     try std.testing.expect(std.mem.find(u8, h.diag.message(), "needs a rebuild") != null);
 
     // A change that keeps the interface (a new slider range) goes through; the material follows.
-    const len_before = h.reg.len;
+    const len_before = h.reg.slice().len;
     const ok = try std.mem.replaceOwned(u8, gpa, src, "@range 0 0.2", "@range 0 0.5");
     defer gpa.free(ok);
     var f_ok: reflect.File = undefined;
@@ -580,11 +589,11 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     try reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_ok.find("post").?, .shader = null, .file = "post.glsl" }});
     try std.testing.expect(h.generation > gen);
     try std.testing.expectEqual(@as(f32, 0.5), h.findMaterial("m.material").?.params[1].hint.max);
-    try std.testing.expectEqual(len_before, h.reg.len);
+    try std.testing.expectEqual(len_before, h.reg.slice().len);
     const mat = h.findMaterial("m.material").?;
     const ei = h.reg.find("m.material").?;
-    try std.testing.expectEqualStrings("m.material", h.reg.items[ei].name);
-    try std.testing.expectEqual(mat.name.ptr, h.reg.items[ei].name.ptr);
+    try std.testing.expectEqualStrings("m.material", h.reg.get(ei).name);
+    try std.testing.expectEqual(mat.name.ptr, h.reg.get(ei).name.ptr);
 }
 
 // ---- antialiasing: multisampled targets and FXAA
@@ -683,7 +692,8 @@ fn build3d(source: [:0]const u8, diag: *schema.Diag) !Built {
 fn build3dWith(source: [:0]const u8, diag: *schema.Diag, opt: plan_mod.Options) !Built {
     var parsed = try schema.parseFor(.{ .gpa = gpa, .file = "scene.zon", .source = source, .with3d = true, .diag = diag });
     errdefer parsed.deinit();
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    errdefer reg.deinit();
     try reg.add(.{ .name = "mesh", .kind = .mesh_static, .blocks = &.{} });
     try reg.add(.{ .name = "occlusion", .kind = .fullscreen, .textures = &.{.{ .name = "depth", .view = 0 }}, .blocks = &.{} });
     try reg.add(.{ .name = "taa", .kind = .fullscreen, .bypass = true, .textures = &.{
@@ -694,7 +704,7 @@ fn build3dWith(source: [:0]const u8, diag: *schema.Diag, opt: plan_mod.Options) 
     }, .blocks = &.{} });
     try reg.put(fx.fsr2_effect);
     const p = try plan_mod.compile(.{ .gpa = gpa, .file = "scene.zon", .graph = &parsed.graph, .reg = reg.slice(), .viewports = &one_output, .diag = diag, .alias = opt.alias, .merge = opt.merge });
-    return .{ .parsed = parsed, .plan = p, .reg = fx.Registry.withBuiltins() };
+    return .{ .parsed = parsed, .plan = p, .reg = reg };
 }
 
 fn with3d(from: []const u8, to: []const u8) ![:0]u8 {
@@ -1013,7 +1023,8 @@ test "rendergraph: the panel changes samples and bypasses FXAA, and a bad count 
         \\    },
         \\}
     ;
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d: schema.Diag = .{};
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
     defer h.deinit();
@@ -1291,7 +1302,8 @@ test "rendergraph: the panel changes the render scale, and a bad value changes n
         \\    },
         \\}
     ;
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d: schema.Diag = .{};
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
     defer h.deinit();
@@ -1637,7 +1649,8 @@ test "rendergraph: a 2D graph with an SMAA present pass loads in a build without
 }
 
 test "rendergraph: settings applied over a graph keep their constants after the settings are freed" {
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var d = schema.Diag{};
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = good }, &one_output, &d);
     defer h.deinit();
@@ -1840,7 +1853,8 @@ const SavedFile = struct {
 
 test "rendergraph: a Save of the render graph panel keeps the comments of the file" {
     var d: schema.Diag = .{};
-    var reg = fx.Registry.withBuiltins();
+    var reg = try fx.Registry.withBuiltins(gpa);
+    defer reg.deinit();
     var file: SavedFile = .{ .text = commented };
     defer if (file.saved) |s| gpa.free(s);
     const source: host_mod.Source = .{ .name = "render.zon", .path = "render.zon", .ctx = &file, .read = SavedFile.read, .write = SavedFile.write };

@@ -32,7 +32,8 @@ test "graph: the features of every entry and run go into the graph of their chec
         inline for (c.runs) |r| {
             if (c.bench == .cpu) continue;
             const path = "checks/3d/" ++ (r.graph orelse c.graph);
-            var reg = rg.effects.Registry.withBuiltins();
+            var reg = try rg.effects.Registry.withBuiltins(gpa);
+            defer reg.deinit();
             var d: rg.schema.Diag = .{};
             var h = rg.host.Host.init(gpa, &reg, .{ .name = path, .path = path }, &one_output, &d) catch |err| {
                 e.log.err("{s}: {s}\n", .{ path, d.message() });
@@ -106,7 +107,8 @@ const expected_lists = [_]Expected{
 test "graph: TAA, FSR2 and SMAA added to checks3d.zon compile to the pass list of a graph written by hand with them" {
     const gpa = std.testing.allocator;
     for (expected_lists) |want| {
-        var reg = rg.effects.Registry.withBuiltins();
+        var reg = try rg.effects.Registry.withBuiltins(gpa);
+        defer reg.deinit();
         var d: rg.schema.Diag = .{};
         var h = try rg.host.Host.init(gpa, &reg, .{ .name = "checks3d.zon", .path = "checks/3d/checks3d.zon" }, &one_output, &d);
         defer h.deinit();

@@ -837,7 +837,7 @@ pub const Gfx = struct {
     slot_imgs: []Target = &.{},
     slot_sets: [max_views][]Target = @splat(&.{}),
     pipe_cache: std.ArrayList(PipeEntry) = .empty,
-    shader_cache: [fxm.max_effects]sg.Shader = @splat(.{}),
+    shader_cache: std.ArrayList(sg.Shader) = .empty,
     sh_sprite: sg.Shader = .{},
     sh_sprite_mrt: sg.Shader = .{},
     sh_light: sg.Shader = .{},
@@ -845,7 +845,7 @@ pub const Gfx = struct {
     /// Programs the editor recompiled; they replace the precompiled shaders of the same name.
     dyns: if (editor_build) std.ArrayList(*shdc.Dyn) else void = if (editor_build) .empty else no_value,
     /// The effects a graph can name. Built-ins first.
-    registry: fxm.Registry = fxm.Registry.withBuiltins(),
+    registry: fxm.Registry,
     host: ?rg.host.Host = null,
     /// Generation of the graph the GPU objects were built for.
     active_gen: u32 = 0,
@@ -965,19 +965,25 @@ pub const Gfx = struct {
     /// The 3D renderer: its settings, the counters of its frames and what it draws from. Empty in a 2D project.
     r3d: Render3d = .{},
 
-    /// `effects` are the game's own shader effects, which its render graph can then name (`app.Options.effects`). The
-    /// slices of each must be comptime constants. `headless` makes the renderer of a run with no graphics device.
-    pub fn create(o: struct { gpa: std.mem.Allocator, effects: []const EffectDesc = &.{}, headless: bool = false }) (std.mem.Allocator.Error || fxm.Registry.AddError)!*Gfx {
+    /// `shaders` are the game's own shader programs (`app.Options.shaders`), which its materials can then name. A name
+    /// the engine already has is `DuplicateName`. `headless` makes the renderer of a run with no graphics device.
+    pub fn create(o: struct { gpa: std.mem.Allocator, shaders: []const Program = &.{}, headless: bool = false }) error{ OutOfMemory, DuplicateName }!*Gfx {
         const self = try o.gpa.create(Gfx);
         errdefer o.gpa.destroy(self);
-        self.* = .{ .gpa = o.gpa, .headless = o.headless };
-        for (o.effects) |desc| try self.registry.add(desc);
+        self.* = .{ .gpa = o.gpa, .headless = o.headless, .registry = try fxm.Registry.withBuiltins(o.gpa) };
+        errdefer self.registry.deinit();
+        for (o.shaders) |p| {
+            if (self.registry.findProgram(p.name) != null) return error.DuplicateName;
+            try self.registry.addProgram(p);
+        }
         return self;
     }
 
     /// Frees what the renderer holds in memory. The device and its objects end with `sg.shutdown`.
     pub fn destroy(self: *Gfx) void {
         if (self.host) |*h| h.deinit();
+        self.registry.deinit();
+        self.shader_cache.deinit(alloc);
         for (&self.canvases) |*cv| cv.deinit();
         self.sink.deinit();
         for ([_]*[max_canvases]SlotBatches{ &self.batches, &self.batches_all }) |set| {
@@ -1038,7 +1044,7 @@ pub const Gfx = struct {
     }
 
     pub fn effectDesc(self: *Gfx, idx: u16) *const fxm.EffectDesc {
-        return &self.registry.items[idx];
+        return self.registry.get(idx);
     }
 
     /// Loads (once) a `.material` file the render graph does not name, for a mesh that overrides its
@@ -1061,13 +1067,14 @@ pub const Gfx = struct {
     }
 
     pub fn effectShader(self: *Gfx, e: u16) sg.Shader {
-        const ed = &self.registry.items[e];
+        const ed = self.registry.get(e);
         if (self.dynFor(ed.programName())) |d| return d.shader;
-        if (self.shader_cache[e].id == 0) {
+        if (self.shader_cache.items.len <= e) self.shader_cache.appendNTimes(alloc, .{}, e + 1 - self.shader_cache.items.len) catch @panic("oom");
+        if (self.shader_cache.items[e].id == 0) {
             const f = ed.shader orelse (self.registry.findProgram(ed.programName()) orelse std.debug.panic("gfx: effect '{s}' has no shader program '{s}'", .{ ed.name, ed.programName() })).shader orelse std.debug.panic("gfx: program '{s}' has no precompiled shader", .{ed.programName()});
-            self.shader_cache[e] = sg.makeShader(f(sg.queryBackend()));
+            self.shader_cache.items[e] = sg.makeShader(f(sg.queryBackend()));
         }
-        return self.shader_cache[e];
+        return self.shader_cache.items[e];
     }
 
     pub fn programShader(self: *Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Shader {
@@ -1089,10 +1096,8 @@ pub const Gfx = struct {
         }
         for (self.pipe_cache.items) |e| sg.destroyPipeline(e.pipe);
         self.pipe_cache.clearRetainingCapacity();
-        for (&self.shader_cache) |*sh| {
-            if (sh.id != 0) sg.destroyShader(sh.*);
-            sh.* = .{};
-        }
+        for (self.shader_cache.items) |sh| if (sh.id != 0) sg.destroyShader(sh);
+        self.shader_cache.clearRetainingCapacity();
         for ([_]*sg.Shader{ &self.sh_sprite, &self.sh_sprite_mrt, &self.sh_light, &self.sh_light2d }) |sh| {
             if (sh.id != 0 and !self.isDynShader(sh.*)) sg.destroyShader(sh.*);
             sh.* = .{};
@@ -1115,8 +1120,8 @@ pub const Gfx = struct {
         if (self.headless) return false;
 
         var made: usize = 0;
-        var entries: [fxm.max_programs]fxm.ProgramEntry = undefined;
-        var n_entries: usize = 0;
+        var entries: std.ArrayList(fxm.Program) = .empty;
+        defer entries.deinit(alloc);
         var ok = true;
         for (new) |d| {
             d.shader = sg.makeShader(d.desc);
@@ -1133,14 +1138,13 @@ pub const Gfx = struct {
                 for (self.registry.slice()) |e| if (std.mem.eql(u8, e.programName(), d.name)) {
                     used = true;
                 };
-                if (used and n_entries < entries.len) {
+                if (used) {
                     const old = self.registry.findProgram(d.name);
-                    entries[n_entries] = .{ .name = d.name, .info = &d.info, .shader = if (old) |o| o.shader else null, .file = d.file };
-                    n_entries += 1;
+                    entries.append(alloc, .{ .name = d.name, .info = &d.info, .shader = if (old) |o| o.shader else null, .file = d.file }) catch @panic("oom");
                 }
             }
         }
-        if (ok) rg.reload.updatePrograms(h, entries[0..n_entries]) catch |err| {
+        if (ok) rg.reload.updatePrograms(h, entries.items) catch |err| {
             if (h.diag.len > 0) diag.print("{s}", .{h.diag.message()}) else diag.print("{s}: {s}\n", .{ new[0].file, @errorName(err) });
             ok = false;
         };
@@ -1308,7 +1312,7 @@ pub const Gfx = struct {
                 d.colors[0] = .{ .blend = one_one };
             },
             .effect => {
-                const ed = &self.registry.items[key.effect];
+                const ed = self.registry.get(key.effect);
                 d = .{ .shader = self.effectShader(key.effect), .color_count = 1 };
                 if (ed.kind == .inline_quad) d.layout = spriteLayout(.{ .with_all = false });
                 d.colors[0] = .{ .blend = blendState(key.blend) };
@@ -2006,7 +2010,7 @@ pub const Gfx = struct {
         return first;
     }
 
-    fn applyBlocks(self: *Gfx, ed: *const EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
+    fn applyBlocks(self: *Gfx, ed: *const fxm.EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
         var buf: [256]u8 align(16) = undefined;
         for (ed.blocks, 0..) |b, bi| {
             const shadow: ?[]const u8 = if (pass) |p| p.blocks[bi].data else null;
@@ -2080,7 +2084,7 @@ pub const Gfx = struct {
                 const eid: u16 = b.fx - 1;
                 for (r.fx_id[0..r.n_fx], r.fx_pipe[0..r.n_fx]) |id, pipe| {
                     if (id != eid) continue;
-                    const ed = &self.registry.items[eid];
+                    const ed = self.registry.get(eid);
                     sg.applyPipeline(pipe);
                     self.applyBlocks(ed, null, .{ .eye = o.g.eye, .xform = o.xf, .draw = &o.canvas.fx_params.items[b.fx_params] });
                     var bind = sg.Bindings{};
@@ -2132,7 +2136,7 @@ pub const Gfx = struct {
     }
 
     fn drawEffectFullscreen(self: *Gfx, o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool, assets: *Assets }) void {
-        const ed = &self.registry.items[o.effect];
+        const ed = self.registry.get(o.effect);
         sg.applyPipeline(o.pipe);
         self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled });
         var bind = sg.Bindings{};
@@ -2155,7 +2159,7 @@ pub const Gfx = struct {
 
     fn runSmaaPasses(self: *Gfx, ps: pl.PresentStep, set: *SmaaSet, pass: *const pl.PassInfo, g: *const OutGeo) sg.View {
         if (comptime !profile.has_smaa) return .{};
-        const ed = &self.registry.items[ps.effect];
+        const ed = self.registry.get(ps.effect);
         const inputs = ps.inputs[0..ps.n_inputs];
         var src = self.slot_imgs[ps.inputs[0].slot];
         for (inputs) |inp| if (inp.view == shd_smaa.VIEW_src) {
@@ -2197,7 +2201,7 @@ pub const Gfx = struct {
     }
 
     fn runHistory(self: *Gfx, o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
-        const ed = &self.registry.items[o.fs.effect];
+        const ed = self.registry.get(o.fs.effect);
         const tgt = &self.slot_imgs[o.fs.target.slot];
         const fmt = sgFormat(o.plan.slots[o.fs.target.slot].format);
         for (&o.hs.img) |*img| {
@@ -2734,7 +2738,7 @@ pub const Gfx = struct {
                             self.runHistory(.{ .plan = plan, .fs = fs, .hs = &self.hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset });
                         } else {
                             if (st.begin) self.beginOffscreen(&.{fs.target});
-                            if (on or self.registry.items[fs.effect].bypass) self.drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on, .assets = o.assets });
+                            if (on or self.registry.get(fs.effect).bypass) self.drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on, .assets = o.assets });
                             if (st.end) sg.endPass();
                         }
                     },
@@ -3087,7 +3091,7 @@ pub const Stage = rg.quality.Stage;
 pub const QualityError = rg.quality.Error || error{NoGraph};
 
 pub const GraphSource = rg.host.Source;
-pub const EffectDesc = fxm.EffectDesc;
+pub const Program = fxm.Program;
 
 const max_canvases = pl.max_layers * pl.max_outputs;
 /// One list for each canvas and each view that draws it: `slot = run * max_outputs + output`.

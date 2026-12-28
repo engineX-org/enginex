@@ -151,9 +151,9 @@ pub const Options = struct {
     scene: ?[]const u8 = null,
     /// The render graph file, found in `files` and, in a build with a project folder, on disk.
     graph: []const u8 = "render.zon",
-    /// The game's own shader effects, which the render graph can name. The slices of each must be comptime
-    /// constants. The guide's "Materials and shaders" page has the steps that produce `shader` and the slots.
-    effects: []const gfx.EffectDesc = &.{},
+    /// The game's own shader programs, `gfx.Program.of` of a module of `Game.addShader`. A material names one by its
+    /// `@program` name. A name the engine already has fails init with `DuplicateName`.
+    shaders: []const gfx.Program = &.{},
     /// The project files compiled in: `@import("game_files").files`, made by `addGame`.
     files: []const scene.EmbeddedFile = &.{},
     /// false: the game has no assets folder, so a run without `--assets` does not look for one.
@@ -435,7 +435,7 @@ fn Runner(G: type) type {
             errdefer mixer.destroy();
             const stats = try profiler.Stats.create(.{ .gpa = o.gpa });
             errdefer stats.destroy();
-            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .effects = o.config.effects, .headless = o.flags.headless });
+            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .shaders = o.config.shaders, .headless = o.flags.headless });
             errdefer gx.destroy();
             const loaded = try Assets.create(.{ .gpa = o.gpa, .io = o.config.asset_io, .max_texture_size = o.config.max_texture_size, .decal_size = o.config.decal_size });
             errdefer loaded.destroy();

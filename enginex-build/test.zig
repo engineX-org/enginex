@@ -466,6 +466,17 @@ pub fn add(b: *std.Build, o: Options) void {
     const test_gfx = b.step("test-render", "Only the render graph, material and shader reflection tests");
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
+    const game_shader = b.addRunArtifact(b.addTest(.{ .name = "game_shader_tests", .root_module = b.createModule(.{
+        .root_source_file = b.path("checks/game_shader/test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "enginex", .module = engine_mod },
+            .{ .name = "shd_tinted", .module = eng.shaderModule(.{ .engine = engine_mod, .name = "tinted", .source = "checks/game_shader/tinted.glsl" }) },
+        },
+    }) }));
+    test_gfx.dependOn(&game_shader.step);
+    test_step.dependOn(&game_shader.step);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
     const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "render3d:", "particles:", "process:", "ik:", "retarget:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
