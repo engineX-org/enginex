@@ -141,7 +141,7 @@ pub fn setup(sc: *Scenes, gx: *gfx.Gfx, s: Scene, opts: Opts) void {
     switch (s) {
         .falloff => _ = sc.spawnLight(falloff_light, .{ .range = falloff_range, .intensity = falloff_energy }),
         .shadow => {
-            _ = sc.spawnLight(shadow_light, .{ .range = shadow_range, .cast_shadows = true, .shadow_filter = .pcf13 });
+            _ = sc.spawnLight(shadow_light, .{ .range = shadow_range, .cast_shadows = true, .shadow_filter = .soft });
             _ = sc.spawnOccluder(.{}, &wall_poly);
         },
         .soft_small, .soft_big => {

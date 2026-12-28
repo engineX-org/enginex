@@ -664,8 +664,8 @@ The editor offers it only in 2D games.
 | `enabled` | bool | `true` |  |
 | `cast_shadows` | bool | `false` |  |
 | `shadow_color` | Color | `.{ 0, 0, 0 }` | What the shadow multiplies the light by; its alpha is how dark the shadow is. |
-| `shadow_filter` | ShadowFilter (`.none`, `.pcf5`, `.pcf13`) | `.pcf13` |  |
-| `shadow_filter_smooth` | f32 | `0` | Half width in px of the penumbra every shadow gets, added to the one `size` gives. Ignored with `shadow_filter = .none`. |
+| `shadow_filter` | ShadowFilter (`.hard`, `.soft`) | `.soft` | `.soft` blends the shadow edge across the penumbra of `size` and `shadow_filter_smooth`. `.hard` cuts the edge on one shadow map ray and ignores both. |
+| `shadow_filter_smooth` | f32 | `0` | Half width in px of the penumbra every shadow gets, added to the one `size` gives. Ignored with `shadow_filter = .hard`. |
 | `size` | f32 | `0` | Radius of the light in px. 0 is a point: the shadow edge is as wide as the filter. |
 | `light_mask` | u8 | `255` | Which bits (0 to 7) of a sprite's light layers the light touches (`Canvas.light_layers`). |
 | `shadow_mask` | u32 | `1` | Occluders whose `shadow_layers` shares a bit with this cast a shadow. |
@@ -685,8 +685,8 @@ The editor offers it only in 2D games.
 | `max_distance` | f32 | `2000` | How far from the view a blocker may be and still cast a shadow into it. |
 | `cast_shadows` | bool | `false` |  |
 | `shadow_color` | Color | `.{ 0, 0, 0 }` | What the shadow multiplies the light by; its alpha is how dark the shadow is. |
-| `shadow_filter` | ShadowFilter (`.none`, `.pcf5`, `.pcf13`) | `.pcf13` |  |
-| `shadow_filter_smooth` | f32 | `0` | Half width in px of the penumbra every shadow gets, added to the one `size_deg` gives. Ignored with `shadow_filter = .none`. |
+| `shadow_filter` | ShadowFilter (`.hard`, `.soft`) | `.soft` | `.soft` blends the shadow edge across the penumbra of `size_deg` and `shadow_filter_smooth`. `.hard` cuts the edge on one shadow map ray and ignores both. |
+| `shadow_filter_smooth` | f32 | `0` | Half width in px of the penumbra every shadow gets, added to the one `size_deg` gives. Ignored with `shadow_filter = .hard`. |
 | `size_deg` | f32 | `0` | Angular radius of the light in degrees; the penumbra is `tan(size_deg) * (receiver - blocker)`. |
 | `light_mask` | u8 | `255` | Which bits (0 to 7) of a sprite's light layers the light touches (`Canvas.light_layers`). |
 | `shadow_mask` | u32 | `1` | Occluders whose `shadow_layers` shares a bit with this cast a shadow. |

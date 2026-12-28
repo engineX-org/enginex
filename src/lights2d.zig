@@ -196,9 +196,11 @@ pub const PointLight2D = struct {
     cast_shadows: bool = false,
     /// What the shadow multiplies the light by; its alpha is how dark the shadow is.
     shadow_color: Color = .black,
-    shadow_filter: ShadowFilter = .pcf13,
+    /// `.soft` blends the shadow edge across the penumbra of `size` and `shadow_filter_smooth`.
+    /// `.hard` cuts the edge on one shadow map ray and ignores both.
+    shadow_filter: ShadowFilter = .soft,
     /// Half width in px of the penumbra every shadow gets, added to the one `size` gives. Ignored with
-    /// `shadow_filter = .none`.
+    /// `shadow_filter = .hard`.
     shadow_filter_smooth: f32 = 0,
     /// Radius of the light in px. 0 is a point: the shadow edge is as wide as the filter.
     size: f32 = 0,
@@ -234,9 +236,11 @@ pub const DirectionalLight2D = struct {
     cast_shadows: bool = false,
     /// What the shadow multiplies the light by; its alpha is how dark the shadow is.
     shadow_color: Color = .black,
-    shadow_filter: ShadowFilter = .pcf13,
+    /// `.soft` blends the shadow edge across the penumbra of `size_deg` and `shadow_filter_smooth`.
+    /// `.hard` cuts the edge on one shadow map ray and ignores both.
+    shadow_filter: ShadowFilter = .soft,
     /// Half width in px of the penumbra every shadow gets, added to the one `size_deg` gives. Ignored with
-    /// `shadow_filter = .none`.
+    /// `shadow_filter = .hard`.
     shadow_filter_smooth: f32 = 0,
     /// Angular radius of the light in degrees; the penumbra is `tan(size_deg) * (receiver - blocker)`.
     size_deg: f32 = 0,
@@ -793,9 +797,8 @@ pub const Run = struct {
                 f.light = .{ l.pos.x, l.pos.y, l.radius, if (l.kind == .point) 0 else 1 };
                 f.color = .{ l.color.r * e, l.color.g * e, l.color.b * e, l.height };
                 f.shape = .{ l.falloff, l.size, l.smooth, switch (l.filter) {
-                    .none => 0,
-                    .pcf5 => 5,
-                    .pcf13 => 13,
+                    .hard => 0,
+                    .soft => 1,
                 } };
                 f.shadow = .{ l.shadow_color.r, l.shadow_color.g, l.shadow_color.b, l.shadow };
                 const dir_to = if (l.kind == .directional) l.direction.scale(-1).normalized() else Vec2{};

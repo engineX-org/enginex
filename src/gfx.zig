@@ -3125,7 +3125,7 @@ fn floats(v: anytype, out: *[4]f32) usize {
 }
 
 pub const LightKind = enum { point, directional };
-pub const ShadowFilter = enum { none, pcf5, pcf13 };
+pub const ShadowFilter = enum { hard, soft };
 
 /// A light of this frame. The first fields are all the classic `lights` pass reads; a pass with
 /// `soft = true` (`lights2d.zig`) reads the rest as well.
@@ -3149,7 +3149,7 @@ pub const Light = struct {
     falloff: f32 = 1,
     /// Radius of the light in px (degrees for a directional light): the penumbra grows with it.
     size: f32 = 0,
-    filter: ShadowFilter = .pcf13,
+    filter: ShadowFilter = .soft,
     /// Penumbra px added to every shadow.
     smooth: f32 = 0,
     shadow_color: Color = .black,
