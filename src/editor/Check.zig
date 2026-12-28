@@ -112,7 +112,6 @@ iundo_base: usize = 0,
 iwait: u32 = 0,
 ik_checked: bool = false,
 ioff: ?gfx.Rgba = null,
-iconstraints: if (profile.has3d) [4]ik.Constraint else void = undefined,
 imarks: @TypeOf(ik_marks) = ik_marks,
 
 ssid: u32 = 0,
@@ -894,13 +893,13 @@ fn ikOpen(ck: *Check, e: *Editor) void {
     ck.iundo_base = d.undo_stack.items.len;
     d.setTransform3D(.{ .sid = ck.isid, .t = .{ .pos = .{ .x = 0.7, .y = 0, .z = -0.5 }, .rot = m3.Quat.axisAngle(m3.Vec3.up, 0.6) }, .label = "Move" }) catch |err| return ck.fail("cannot move the character: {s}", .{@errorName(err)});
     d.addComponent(ck.isid, "IkRig") catch |err| return ck.fail("cannot add an IkRig: {s}", .{@errorName(err)});
-    ck.iconstraints = .{
+    const rig: ik.IkRig = .{ .constraints = .init(&.{
         .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l", .ray_up = ik_ray_up },
         .{ .kind = .foot, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r", .ray_up = ik_ray_up },
-        .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = ent, .target_pos = ik_look_at },
+        .{ .kind = .look_at, .joints = .init(&.{ "spine_03", "neck_01", "Head" }), .target = ent, .target_pos = ik_look_at },
         .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target = ent, .target_pos = ik_reach, .use_pole = true, .pole = ent, .pole_pos = ik_pole },
-    };
-    d.setField(ck.isid, "IkRig", "", ik.IkRig{ .constraints = &ck.iconstraints }) catch |err| return ck.fail("cannot set the IkRig: {s}", .{@errorName(err)});
+    }) };
+    d.setField(ck.isid, "IkRig", "", rig) catch |err| return ck.fail("cannot set the IkRig: {s}", .{@errorName(err)});
     d.select(null);
     e.view3d.cam_move.cancel();
     e.view3d.cam = .{ .eye = .{ .x = 0.7, .y = 1.3, .z = 3.3 }, .yaw = 0, .pitch = -0.08, .dist = 3.8 };

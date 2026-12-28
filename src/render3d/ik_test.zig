@@ -134,9 +134,8 @@ fn reachTarget(w: *ecs.World, e: Entity, hand: []const u8) Vec3 {
     return jointWorld(w, e, hand);
 }
 
-fn armRig(slot: *[1]ik.Constraint, target: Entity) ik.IkRig {
-    slot.* = .{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target = target }};
-    return .{ .constraints = slot };
+fn armRig(target: Entity) ik.IkRig {
+    return .{ .constraints = .init(&.{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target = target }}) };
 }
 
 test "ik: an arm reaches an entity that moves, an attachment on its hand follows the result, and the logic pose stays the clip's" {
@@ -148,8 +147,7 @@ test "ik: an arm reaches an entity that moves, an attachment on its hand follows
     const probe = spawnChar(&w, .{ .x = 5 }, Quat.identity, "Idle_Loop", null);
     const p0 = reachTarget(&w, probe, "hand_r").sub(Vec3.v(5, 0, 0));
     const target = w.spawn(.{ tr.Transform3D{ .pos = p0.add(Vec3.v(0.1, 0.05, 0.12)) }, tr.PrevTransform3D{} });
-    var arm: [1]ik.Constraint = undefined;
-    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(&arm, target));
+    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(target));
     const prop = w.spawn(.{ tr.Transform3D{}, attach.JointAttachment{ .target = hero, .joint = "hand_r" }, tr.PrevTransform3D{} });
     var worst: f32 = 0;
     var logic_off: f32 = 0;
@@ -171,6 +169,49 @@ test "ik: an arm reaches an entity that moves, an attachment on its hand follows
     try std.testing.expect(logic_off > 0.05);
 }
 
+fn rigFromStack(w: *ecs.World, hero: Entity, target: Entity) void {
+    var gaze = [_][]const u8{ "spine_03", "neck_01", "Head" };
+    var cs = [_]ik.Constraint{
+        .{ .kind = .look_at, .joints = .init(&gaze), .target = target, .max_angle_deg = 50 },
+        .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target = target },
+    };
+    w.add(hero, ik.IkRig{ .constraints = .init(&cs) });
+}
+
+fn clobberStack() u64 {
+    var junk: [4096]u64 = undefined;
+    for (&junk, 0..) |*x, i| x.* = 0xdead_beef ^ i;
+    std.mem.doNotOptimizeAway(&junk);
+    return junk[17];
+}
+
+test "ik: constraints set from a stack array that is gone are the rig's own: they read back as set and the arm reaches" {
+    var env = try Env.begin();
+    defer env.end();
+    var w: ecs.World = undefined;
+    try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
+    defer w.deinit();
+    const probe = spawnChar(&w, .{ .x = 5 }, Quat.identity, "Idle_Loop", null);
+    const goal = reachTarget(&w, probe, "hand_r").sub(Vec3.v(5, 0, 0)).add(Vec3.v(0.1, 0.05, 0.12));
+    const target = w.spawn(.{ tr.Transform3D{ .pos = goal }, tr.PrevTransform3D{} });
+    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", null);
+    rigFromStack(&w, hero, target);
+    _ = clobberStack();
+    run(&w, 5);
+    _ = clobberStack();
+    const rig = w.get(ik.IkRig, hero).?;
+    const cs = rig.constraints.slice();
+    try std.testing.expectEqual(@as(usize, 2), cs.len);
+    try std.testing.expectEqual(ik.Kind.look_at, cs[0].kind);
+    try std.testing.expectEqual(@as(usize, 3), cs[0].joints.len);
+    try std.testing.expectEqualStrings("neck_01", cs[0].joints.slice()[1]);
+    try std.testing.expectEqual(ik.Kind.two_bone, cs[1].kind);
+    try std.testing.expectEqualStrings("upperarm_r", cs[1].root);
+    try std.testing.expectEqual(target, cs[1].target);
+    try std.testing.expect(rig.rt.slots[0].ok and rig.rt.slots[1].ok);
+    try std.testing.expect(jointWorld(&w, hero, "hand_r").sub(goal).length() < 0.01);
+}
+
 test "ik: a target out of reach leaves the arm at full extension and the Inspector says what is wrong with a bad name" {
     var env = try Env.begin();
     defer env.end();
@@ -178,8 +219,7 @@ test "ik: a target out of reach leaves the arm at full extension and the Inspect
     try newWorld(.{ .w = &w, .workers = 0, .physics = false, .link = &env.link });
     defer w.deinit();
     const far = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 0.3, .y = 1.2, .z = 5 } }, tr.PrevTransform3D{} });
-    var arm: [1]ik.Constraint = undefined;
-    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(&arm, far));
+    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", armRig(far));
     run(&w, 10);
     const shoulder = jointWorld(&w, hero, "upperarm_r");
     const elbow = jointWorld(&w, hero, "lowerarm_r");
@@ -191,7 +231,7 @@ test "ik: a target out of reach leaves the arm at full extension and the Inspect
 
     const rig = w.get(ik.IkRig, hero).?;
     const bad = [_]ik.Constraint{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "elbow", .tip = "hand_r" }};
-    rig.constraints = &bad;
+    rig.constraints = .init(&bad);
     run(&w, 3);
     var notes: scene.Notes = .{};
     ik.IkRig.sceneNotes(rig, &w, hero, &notes);
@@ -232,19 +272,17 @@ test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight
         const p0 = reachTarget(&w, reach_probe, "hand_r").sub(Vec3.v(9, 0, 0));
         const target = w.spawn(.{ tr.Transform3D{ .pos = p0.add(Vec3.v(0.2, 0.35, 0.3)) }, tr.PrevTransform3D{} });
         const plain = spawnChar(&w, .{ .x = 3 }, Quat.identity, "Walk_Loop", null);
-        var arm: [1]ik.Constraint = undefined;
-        const rigged = spawnChar(&w, .{}, Quat.identity, "Walk_Loop", armRig(&arm, target));
+        const rigged = spawnChar(&w, .{}, Quat.identity, "Walk_Loop", armRig(target));
         run(&w, 1);
         const rig = w.get(ik.IkRig, rigged).?;
         const arm_c = [_]ik.Constraint{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target = target, .weight = 0 }};
-        rig.constraints = &arm_c;
+        rig.constraints = .init(&arm_c);
         for (0..30) |_| {
             w.update(dt);
             try std.testing.expectEqualSlices(u8, paletteBytes(&w, plain), paletteBytes(&w, rigged));
         }
         rig.weight = 0;
-        var arm_again: [1]ik.Constraint = undefined;
-        rig.constraints = armRig(&arm_again, target).constraints;
+        rig.constraints = armRig(target).constraints;
         for (0..30) |_| {
             w.update(dt);
             try std.testing.expectEqualSlices(u8, paletteBytes(&w, plain), paletteBytes(&w, rigged));
@@ -287,7 +325,7 @@ fn slopeRun(env: *Env, o: struct { workers: u32, deg: f32, with_ik: bool }) !Run
     defer w.deinit();
     floor(&w);
     ramp(&w, 0, deg, 8);
-    const rig = ik.IkRig{ .hips = "pelvis", .constraints = &legs };
+    const rig = ik.IkRig{ .hips = "pelvis", .constraints = .init(&legs) };
     const hero = spawnChar(&w, .{ .x = -0.6 }, facing_x, "Walk_Loop", if (with_ik) rig else null);
     w.add(hero, Walker{ .slope = std.math.degreesToRadians(deg) });
     const refc = spawnChar(&w, .{ .x = -0.6, .z = 12 }, facing_x, "Walk_Loop", null);
@@ -333,7 +371,7 @@ test "ik: the hips drop by what the lower foot needs on a ledge and both feet st
     defer w.deinit();
     ground(.{ .w = &w, .x = -3, .y = -0.5, .z = 0, .hx = 3, .hy = 0.5, .hz = 20, .rot = Quat.identity });
     ground(.{ .w = &w, .x = 3, .y = -0.7, .z = 0, .hx = 3, .hy = 0.5, .hz = 20, .rot = Quat.identity });
-    const rig = ik.IkRig{ .hips = "pelvis", .constraints = &legs };
+    const rig = ik.IkRig{ .hips = "pelvis", .constraints = .init(&legs) };
     const hero = spawnChar(&w, .{ .z = 0 }, Quat.identity, "Idle_Loop", rig);
     const plain = spawnChar(&w, .{ .z = 8, .x = -2 }, Quat.identity, "Idle_Loop", null);
     run(&w, 40);
@@ -359,7 +397,7 @@ test "ik: an entity with IK never shares a pose with one without, and two with t
     const probe = spawnChar(&w, .{ .x = 20 }, Quat.identity, "Idle_Loop", null);
     const p0 = reachTarget(&w, probe, "hand_r").sub(Vec3.v(20, 0, 0));
     const point = [_]ik.Constraint{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target_pos = p0.add(Vec3.v(0.1, 0.15, 0.15)) }};
-    const rig: ik.IkRig = .{ .constraints = &point };
+    const rig: ik.IkRig = .{ .constraints = .init(&point) };
     const plain = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", null);
     const plain2 = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", null);
     const with_ik = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", rig);
@@ -379,7 +417,7 @@ test "ik: a far entity skips IK at its low level of detail and shows the pose of
     defer w.deinit();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .fov_deg = 55, .far = 200 } });
     const point = [_]ik.Constraint{.{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target_pos = .{ .x = 0.4, .y = 1.3, .z = -59.4 } }};
-    const rig: ik.IkRig = .{ .constraints = &point };
+    const rig: ik.IkRig = .{ .constraints = .init(&point) };
     const near_plain = spawnChar(&w, .{ .x = 0, .z = -4 }, Quat.identity, "Idle_Loop", null);
     const near_ik = spawnChar(&w, .{ .x = 1, .z = -4 }, Quat.identity, "Idle_Loop", rig);
     const far_plain = spawnChar(&w, .{ .x = 0, .z = -60 }, Quat.identity, "Idle_Loop", null);
@@ -405,8 +443,7 @@ test "ik: an entity that was hidden gets its IK pose in the frame that draws it 
     const p0 = reachTarget(&w, probe, "hand_r").sub(Vec3.v(20, 0, -4));
     const goal = p0.add(Vec3.v(0.12, 0.2, 0.18)).add(Vec3.v(0, 0, -4));
     const target = w.spawn(.{ tr.Transform3D{ .pos = goal }, tr.PrevTransform3D{} });
-    var arm: [1]ik.Constraint = undefined;
-    const hero = spawnChar(&w, .{ .z = -4 }, Quat.identity, "Idle_Loop", armRig(&arm, target));
+    const hero = spawnChar(&w, .{ .z = -4 }, Quat.identity, "Idle_Loop", armRig(target));
     const view = camera3d.current(&w);
     for (0..20) |_| {
         w.update(dt);
@@ -452,10 +489,10 @@ test "ik: look-at and chain constraints on a character keep every joint inside i
     defer w.deinit();
     const gaze = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 1.5, .y = 1.7, .z = 2 } }, tr.PrevTransform3D{} });
     const cs = [_]ik.Constraint{
-        .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = gaze, .max_angle_deg = 40, .limit_deg = 25 },
-        .{ .kind = .chain, .joints = &.{ "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l" }, .target_pos = .{ .x = -0.4, .y = 1.0, .z = 0.5 }, .limit_deg = 30 },
+        .{ .kind = .look_at, .joints = .init(&.{ "spine_03", "neck_01", "Head" }), .target = gaze, .max_angle_deg = 40, .limit_deg = 25 },
+        .{ .kind = .chain, .joints = .init(&.{ "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l" }), .target_pos = .{ .x = -0.4, .y = 1.0, .z = 0.5 }, .limit_deg = 30 },
     };
-    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", .{ .constraints = &cs });
+    const hero = spawnChar(&w, .{}, Quat.identity, "Idle_Loop", .{ .constraints = .init(&cs) });
     const plain = spawnChar(&w, .{ .x = 6 }, Quat.identity, "Idle_Loop", null);
     run(&w, 20);
     const md = modelOf(&w, hero);
@@ -489,11 +526,11 @@ test "ik: probe gives a constraint's chain, target, pole and foot ray in world s
     const cs = [_]ik.Constraint{
         .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l" },
         .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target = anchor, .target_pos = .{ .x = 0.02 }, .use_pole = true, .pole = anchor, .pole_pos = .{ .y = -0.3 } },
-        .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target_pos = .{ .x = 4, .y = 1.6, .z = 3 }, .max_angle_deg = 50, .weight = 0 },
-        .{ .kind = .chain, .joints = &.{ "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l" }, .target_pos = .{ .x = 3, .y = 1.2, .z = -2.6 }, .limit_deg = 30 },
+        .{ .kind = .look_at, .joints = .init(&.{ "spine_03", "neck_01", "Head" }), .target_pos = .{ .x = 4, .y = 1.6, .z = 3 }, .max_angle_deg = 50, .weight = 0 },
+        .{ .kind = .chain, .joints = .init(&.{ "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l" }), .target_pos = .{ .x = 3, .y = 1.2, .z = -2.6 }, .limit_deg = 30 },
         .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "no_such_joint" },
     };
-    const hero = spawnChar(&w, at, facing_x, "Idle_Loop", .{ .hips = "pelvis", .constraints = &cs });
+    const hero = spawnChar(&w, at, facing_x, "Idle_Loop", .{ .hips = "pelvis", .constraints = .init(&cs) });
     run(&w, 10);
     const rig = w.get(ik.IkRig, hero).?;
     const plan_before = rig.rt.plan;
@@ -541,4 +578,25 @@ test "ik: probe gives a constraint's chain, target, pole and foot ray in world s
     try std.testing.expect(ik.probe(&w, plain, 0, false) == null);
     try std.testing.expect(rig.rt.plan.same(&plan_before));
     try std.testing.expectEqualSlices(u8, std.mem.asBytes(&slots_before), std.mem.asBytes(&rig.rt.slots));
+}
+
+fn twistScene(comptime joints: []const u8) [:0]const u8 {
+    return ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .IkRig = .{ .constraints = .{ .{ .kind = .twist, .tip = \"hand_l\", .twist_joints = .{ " ++ joints ++ " } } } } } } } }";
+}
+
+test "ik: a twist takes at most 7 twist joints, as many as its chain holds beside the source: a scene with 8 fails to load and names the limit" {
+    const reg = scene.Registry.init(scene.builtin_components);
+    var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = null });
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(std.testing.allocator, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    const seven = "\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"";
+    var loaded = try scene.loadBytes(&w, &prefabs, "seven.scene", twistScene(seven), .{});
+    defer loaded.deinit();
+    const c = w.get(ik.IkRig, loaded.find(1).?).?.constraints.slice()[0];
+    try std.testing.expectEqual(@as(usize, 7), c.twist_joints.len);
+    try std.testing.expectEqualStrings("g", c.twist_joints.slice()[6]);
+    var diag: scene.Diag = .{};
+    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "eight.scene", twistScene(seven ++ ", \"h\""), .{ .diag = &diag }));
+    try std.testing.expect(std.mem.find(u8, diag.message(), "expected at most 7 items, found 8") != null);
 }

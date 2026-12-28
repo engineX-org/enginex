@@ -40,6 +40,7 @@ const Kitchen = struct {
     shape: Shape = .none,
     target: Entity = Entity.null_entity,
     friends: []const Entity = &.{},
+    steps: scene.BoundedList(Inner, 3) = .{},
     art: []const u8 = "",
     cache: u32 = 7,
 
@@ -109,7 +110,7 @@ test "scene: every field kind round trips and the saved text is canonical" {
         \\            .name = "a \"quoted\" name",
         \\            .components = .{
         \\                .Transform2D = .{ .pos = .{ 2256, 480.5 }, .rot_deg = 450 },
-        \\                .Kitchen = .{ .flag = true, .count = 200, .big = -9000000000, .ratio = 0.25, .mode = .alert, .pos = .{ 1, 2 }, .pos3 = .{ 1, -2.5, 3 }, .turn_deg = .{ 12, -270, 450 }, .tint = "ffb36b", .area = .{ 1, 2, 3, 4 }, .arr = .{ 9, 8, 7 }, .maybe = 1.5, .inner = .{ .x = -4 }, .label = "hi\nthere", .words = .{ "one", "two" }, .shape = .{ .box = .{ 3, 4 } }, .target = 2, .friends = .{ 2, 1 }, .art = "art/x.png" },
+        \\                .Kitchen = .{ .flag = true, .count = 200, .big = -9000000000, .ratio = 0.25, .mode = .alert, .pos = .{ 1, 2 }, .pos3 = .{ 1, -2.5, 3 }, .turn_deg = .{ 12, -270, 450 }, .tint = "ffb36b", .area = .{ 1, 2, 3, 4 }, .arr = .{ 9, 8, 7 }, .maybe = 1.5, .inner = .{ .x = -4 }, .label = "hi\nthere", .words = .{ "one", "two" }, .shape = .{ .box = .{ 3, 4 } }, .target = 2, .friends = .{ 2, 1 }, .steps = .{ .{ .x = 5, .y = 2 }, .{ .x = 1, .y = 0.5 } }, .art = "art/x.png" },
         \\                .Tag = .{},
         \\            },
         \\        },
@@ -156,6 +157,10 @@ test "scene: every field kind round trips and the saved text is canonical" {
     try std.testing.expectEqual(@as(f32, 4), k.shape.box.y);
     try std.testing.expect(k.target.eql(b));
     try std.testing.expect(k.friends[1].eql(a));
+    try std.testing.expectEqual(@as(usize, 2), k.steps.len);
+    try std.testing.expectEqual(@as(i32, 5), k.steps.slice()[0].x);
+    try std.testing.expectEqual(@as(f32, 2), k.steps.slice()[0].y);
+    try std.testing.expectEqual(@as(f32, 0.5), k.steps.slice()[1].y);
     try std.testing.expectEqual(@as(f32, -2.5), k.pos3.y);
     try std.testing.expect(k.turn.approx(m3.Quat.fromEuler(std.math.degreesToRadians(12), std.math.degreesToRadians(-270), std.math.degreesToRadians(450)), 1e-5));
     try std.testing.expectEqual(@as(f32, 255.0 / 255.0), k.tint.a);
@@ -288,6 +293,11 @@ test "scene: errors name the file, line and column" {
         \\    .{ .id = 1, .components = .{ .Kitchen = .{ .count = 300 } } },
         \\} }
     , error.InvalidScene, "bad.zon:2:57: error: integer 300 does not fit u8");
+    try expectError(
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .components = .{ .Kitchen = .{ .steps = .{ .{}, .{}, .{}, .{} } } } },
+        \\} }
+    , error.InvalidScene, "bad.zon:2:57: error: expected at most 3 items, found 4");
     try expectError(
         \\.{ .version = 1, .entities = .{
         \\    .{ .id = 1, .components = .{ .Kitchen = .{ .mode = .sleepy } } },
@@ -506,8 +516,12 @@ test "scene: the registry describes fields for an inspector" {
         if (std.mem.eql(u8, fld.name, "pos3")) try std.testing.expectEqual(scene.Kind.vec3, fld.kind);
         if (std.mem.eql(u8, fld.name, "turn")) try std.testing.expectEqual(scene.Kind.quat, fld.kind);
         if (std.mem.eql(u8, fld.name, "shape")) try std.testing.expectEqual(@as(usize, 3), fld.names.len);
+        if (std.mem.eql(u8, fld.name, "steps")) {
+            try std.testing.expectEqual(scene.Kind.list, fld.kind);
+            try std.testing.expectEqual(@as(u32, 3), fld.len);
+        }
     }
-    try std.testing.expectEqual(@as(usize, 20), names);
+    try std.testing.expectEqual(@as(usize, 21), names);
     const n = reg.find("Needs").?;
     try std.testing.expect(reg.entries[n].fields.fields[0].required);
     try std.testing.expect(!reg.entries[n].fields.fields[1].required);

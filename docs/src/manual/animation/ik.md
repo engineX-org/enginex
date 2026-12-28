@@ -14,16 +14,20 @@ palette is built, so the skin, the motion vectors and every
 `foot` constraints hit. Without the call they hit every layer.
 
 One component holds a list of constraints, because a character has two legs
-and two arms and an entity has one component of a type. At most 8 constraints
-run. A scene file saves the list, and the Inspector edits its fields and hides
-the ones a kind does not use.
+and two arms and an entity has one component of a type. The rig keeps its own
+copy of the list, so the array passed to `.init` can be a local value. A rig
+holds up to 8 constraints. A constraint holds up to 8 `joints`, and up to 7
+`twist_joints`, because the twist's chain also holds its source. That is as
+many as the solver's plan has room for. A scene file with more fails to load.
+A scene file saves the list, and the Inspector edits its fields and hides the
+ones a kind does not use.
 
 | `kind`     | Joints                                          | What it does |
 | ---------- | ----------------------------------------------- | ------------ |
 | `two_bone` | `root`, `mid`, `tip`                            | The tip reaches the target. The mid joint bends towards the pole (`use_pole`, `pole`, `pole_pos`), or keeps the plane the animation had. `soft` eases the limb into full extension. A target out of reach leaves the limb straight and pointing at it. `match_rotation` turns the tip to the target entity's rotation. |
 | `look_at`  | `joints`, parent first                          | The `aim_axis` of the last joint turns to the target. Later joints take more of the turn. `max_angle_deg` limits the whole turn and `limit_deg` each joint. |
 | `chain`    | `joints`, parent first                          | Cyclic coordinate descent moves the last joint to the target. Every joint but the last stays within `limit_deg` of the animation. |
-| `twist`    | `tip` is the source, `joints` the twist joints  | The twist of the source about its bone is spread over the twist joints, the last of them taking all of it. |
+| `twist`    | `tip` is the source, `twist_joints` the others  | The twist of the source about its bone is spread over the twist joints, the last of them taking all of it. |
 | `foot`     | `root`, `mid`, `tip`                            | A ray goes down from the animated foot. The foot is raised or lowered by the height of the ground over the entity's origin, and tilts to the ground's normal while it is planted (`max_tilt_deg`, `plant_height`). The rig's `hips` joint drops by the largest drop of its feet, at most `max_drop`, so both feet reach. |
 
 ## Targets

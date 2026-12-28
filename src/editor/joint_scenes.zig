@@ -165,7 +165,7 @@ const Walk = struct {
             };
             switch (f.kind) {
                 .@"struct" => try w.structure(.{ .who = o.who, .entry = o.entry, .desc = f, .node = value, .top = false }),
-                .slice, .array => {
+                .slice, .array, .list => {
                     const elem = f.elem orelse continue;
                     if (elem.kind != .@"struct") continue;
                     const items = switch (value.get(w.zoir)) {

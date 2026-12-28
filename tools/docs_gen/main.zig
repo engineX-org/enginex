@@ -277,6 +277,10 @@ fn writeType(w: *Writer, f: *const Field) !void {
             try w.print("[{d}]", .{f.len});
             try writeType(w, f.elem.?);
         },
+        .list => {
+            try w.print("list of at most {d} ", .{f.len});
+            try writeType(w, f.elem.?);
+        },
         .string => try w.writeAll("string"),
         .@"enum", .@"union" => {
             try w.print("{s} (", .{name});
@@ -334,12 +338,9 @@ fn writeValue(w: *Writer, f: *const Field, bytes: []u8) !void {
             if (v.isNull()) try w.writeAll("null") else try w.print("{d}", .{v.toBits()});
         },
         .string => try w.print("\"{f}\"", .{std.zig.fmtString(std.mem.bytesToValue([]const u8, bytes))}),
-        .array, .slice => {
+        .array, .slice, .list => {
             const elem = f.elem.?;
-            const items: []u8 = if (f.kind == .array) bytes else blk: {
-                const s = std.mem.bytesToValue([]u8, bytes);
-                break :blk s.ptr[0 .. s.len * elem.size];
-            };
+            const items = f.itemBytes(bytes);
             const n = if (elem.size == 0) 0 else items.len / elem.size;
             if (n == 0) return w.writeAll(".{}");
             try w.writeAll(".{ ");

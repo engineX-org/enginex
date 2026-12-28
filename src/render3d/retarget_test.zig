@@ -575,15 +575,13 @@ test "retarget: a map that swaps left and right puts the hands on the other side
     try std.testing.expect(err[1] > 0.4);
 }
 
-fn armRig(slot: *[1]ik.Constraint, target: Entity) ik.IkRig {
-    slot.* = .{.{ .kind = .two_bone, .root = "upperarm02.R", .mid = "lowerarm01.R", .tip = "lowerarm02.R", .soft = 0, .target = target }};
-    return .{ .constraints = slot };
+fn armRig(target: Entity) ik.IkRig {
+    return .{ .constraints = .init(&.{.{ .kind = .two_bone, .root = "upperarm02.R", .mid = "lowerarm01.R", .tip = "lowerarm02.R", .soft = 0, .target = target }}) };
 }
 
 const Crowd = struct { pals: [4][]u8, shared: u32, hand: Vec3, attached: Vec3 };
 
 fn runCrowd(env: *Env, workers: u32, reach: ?Vec3) !Crowd {
-    var arm: [1]ik.Constraint = undefined;
     var w: ecs.World = undefined;
     try newWorld(&w, &env.link, workers);
     defer w.deinit();
@@ -596,7 +594,7 @@ fn runCrowd(env: *Env, workers: u32, reach: ?Vec3) !Crowd {
     };
     if (reach) |goal| {
         const target = w.spawn(.{ tr.Transform3D{ .pos = goal }, tr.PrevTransform3D{} });
-        w.add(walkers[0], armRig(&arm, target));
+        w.add(walkers[0], armRig(target));
     }
     const sword = w.spawn(.{ tr.Transform3D{}, tr.PrevTransform3D{}, attach.JointAttachment{ .target = walkers[1], .joint = "wrist.L" } });
     for (0..90) |_| w.update(dt);

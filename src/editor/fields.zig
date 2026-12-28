@@ -31,7 +31,7 @@ fn valueName(f: *const Field, bytes: []const u8) ?[]const u8 {
             while (i < n) : (i += 1) v |= @as(i64, bytes[i]) << @intCast(8 * i);
             return f.names[enumIndex(f, v) orelse return null];
         },
-        .int, .float, .vec2, .vec3, .quat, .color, .rect, .entity, .string, .array, .slice, .optional, .@"struct", .@"union", .void, .dynamic => return null,
+        .int, .float, .vec2, .vec3, .quat, .color, .rect, .entity, .string, .array, .slice, .list, .optional, .@"struct", .@"union", .void, .dynamic => return null,
     }
 }
 
@@ -80,11 +80,11 @@ const NoteWalk = struct {
                 defer s.len = old;
                 s.walkField(f, bytes, sf, bytes[sf.offset..][0..sf.size]);
             },
-            .array, .slice => {
+            .array, .slice, .list => {
                 const el = f.elem.?;
-                const n: usize = if (f.kind == .array) f.len else scene.pick.sliceBytes(bytes).len;
+                const n = f.itemCount(bytes);
                 if (n == 0) return;
-                const base: []u8 = if (f.kind == .array) bytes else @constCast(scene.pick.sliceBytes(bytes).ptr)[0 .. n * el.size];
+                const base = f.itemBytes(bytes);
                 var item = el.*;
                 item.hint = f.hint;
                 for (0..n) |i| {
@@ -205,6 +205,11 @@ pub fn walk(f: *const Field, bytes: []u8, v: anytype) void {
             const e = f.elem.?;
             for (0..f.len) |i| walk(e, bytes[i * e.size ..][0..e.size], v);
         },
+        .list => {
+            const e = f.elem.?;
+            const items = f.itemBytes(bytes);
+            for (0..f.itemCount(bytes)) |i| walk(e, items[i * e.size ..][0..e.size], v);
+        },
         .optional => if (optionalPresent(f, bytes)) walk(f.elem.?, optionalPayload(f, bytes), v),
         .@"union" => {
             const i = unionIndex(f, bytes);
@@ -253,7 +258,7 @@ const PoolCopy = struct {
                 ops.set(bytes, i, mem);
                 walk(ops.field(i), mem, s);
             },
-            .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .array, .optional, .@"struct", .@"union", .void => {},
+            .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .array, .list, .optional, .@"struct", .@"union", .void => {},
         }
     }
 };

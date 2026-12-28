@@ -35,7 +35,7 @@ pub fn overlay(doc: *doc_mod.Doc) void {
     const d = debug.of(w);
     d.beginSceneView();
     defer d.endSceneView();
-    for (0..@min(rig.constraints.len, ik.max_constraints)) |i| {
+    for (0..rig.constraints.len) |i| {
         if (ik.probe(w, e, i, doc.mode != .edit)) |p| draw(d, &p);
     }
 }
