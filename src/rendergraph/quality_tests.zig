@@ -907,7 +907,7 @@ test "rendergraph: quality: the depth prepass added for the indirect light runs 
     {
         var edited: Edited = .{
             .edits = &.{.{ "\"point_shadow\", \"ao\" }", "\"point_shadow\" }" }},
-            .drop_lines = &.{ ".{ .name = \"depth_ao\"", ".{ .name = \"ao_raw\"", ".{ .name = \"ao\",", ".{ .name = \"ssao" },
+            .drop = &.{ "depth_ao", "ao_raw", "ao", "ssao_depth", "ssao", "ssao_blur" },
         };
         const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = Rig.discard });
         defer r.close();
@@ -1355,7 +1355,7 @@ test "rendergraph: the velocity stage runs while the temporal pass or the occlus
 
 const Edited = struct {
     edits: []const [2][]const u8 = &.{},
-    drop_lines: []const []const u8 = &.{},
+    drop: []const []const u8 = &.{},
 
     fn read(ctx: ?*anyopaque, path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
         const e: *const Edited = @ptrCast(@alignCast(ctx.?));
@@ -1369,12 +1369,29 @@ const Edited = struct {
             alloc.free(text);
             text = next;
         }
-        if (e.drop_lines.len == 0) return text;
+        if (e.drop.len == 0) return text;
         defer alloc.free(text);
         var out: std.ArrayList(u8) = .empty;
         var lines = std.mem.splitScalar(u8, text, '\n');
+        var dropping = false;
         next_line: while (lines.next()) |line| {
-            for (e.drop_lines) |d| if (std.mem.find(u8, line, d) != null) continue :next_line;
+            if (dropping) {
+                dropping = !std.mem.eql(u8, line, "        },");
+                continue;
+            }
+            const wrapped = std.mem.eql(u8, line, "        .{");
+            const head = if (wrapped) lines.peek() orelse "" else line;
+            for (e.drop) |name| {
+                var buf: [96]u8 = undefined;
+                const start = if (wrapped)
+                    std.mem.print(&buf, "            .name = \"{s}\",", .{name}) catch return null
+                else
+                    std.mem.print(&buf, "        .{{ .name = \"{s}\",", .{name}) catch return null;
+                if (std.mem.startsWith(u8, head, start)) {
+                    dropping = wrapped;
+                    continue :next_line;
+                }
+            }
             out.appendSlice(alloc, line) catch return null;
             out.append(alloc, '\n') catch return null;
         }
@@ -1384,7 +1401,7 @@ const Edited = struct {
 
 test "rendergraph: a graph file that lists the prepass off but has a reader on runs the prepass" {
     if (!profile.has3d) return error.SkipZigTest;
-    var edited: Edited = .{ .edits = &.{.{ ".{ .name = \"ssao_depth\", ", ".{ .name = \"ssao_depth\", .enabled = false, " }} };
+    var edited: Edited = .{ .edits = &.{.{ ".name = \"ssao_depth\",", ".name = \"ssao_depth\", .enabled = false," }} };
     const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = Rig.discard });
     defer r.close();
     const h = r.h();
@@ -1640,7 +1657,7 @@ test "rendergraph: quality: what game code adds to the running graph is not save
     try std.testing.expectEqual(@as(usize, 0), countOf(saved, "hdr_up"));
     try std.testing.expectEqual(@as(usize, 0), countOf(saved, "ldr_fxaa"));
     try std.testing.expectEqual(countOf(canonical, ".name = \"ssao_depth\""), countOf(saved, ".name = \"ssao_depth\""));
-    try std.testing.expectEqual(@as(usize, 1), countOf(saved, ".name = \"ssao\", .enabled = false"));
+    try std.testing.expectEqual(@as(usize, 1), countOf(saved, ".name = \"ssao\",\n            .enabled = false,"));
     try std.testing.expect(countOf(saved, ".name = \"glow\"") > 0);
     try std.testing.expect(countOf(saved, "hdr_glow") > 0);
 

@@ -1,9 +1,24 @@
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{
-        .{ .name = "sun_shadow", .format = .depth, .size = .{ .w = 4096, .h = 4096 }, .clear = .{ 1, 0, 0, 0 } },
-        .{ .name = "spot_shadow", .format = .depth, .size = .{ .w = 2048, .h = 2048 }, .clear = .{ 1, 0, 0, 0 } },
-        .{ .name = "point_shadow", .format = .depth, .size = .{ .w = 3072, .h = 2048 }, .clear = .{ 1, 0, 0, 0 } },
+        .{
+            .name = "sun_shadow",
+            .format = .depth,
+            .size = .{ .w = 4096, .h = 4096 },
+            .clear = .{ 1, 0, 0, 0 },
+        },
+        .{
+            .name = "spot_shadow",
+            .format = .depth,
+            .size = .{ .w = 2048, .h = 2048 },
+            .clear = .{ 1, 0, 0, 0 },
+        },
+        .{
+            .name = "point_shadow",
+            .format = .depth,
+            .size = .{ .w = 3072, .h = 2048 },
+            .clear = .{ 1, 0, 0, 0 },
+        },
         .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .samples = 4 },
         // ANCHOR: ao_targets
         .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
@@ -14,24 +29,91 @@
         .{ .name = "ldr" },
     },
     .passes = .{
-        .{ .name = "sun_shadow", .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "sun_shadow" } } },
-        .{ .name = "spot_shadows", .kind = .{ .scene3d = .{ .stage = .spot_shadows, .depth = "spot_shadow" } } },
-        .{ .name = "point_shadows", .kind = .{ .scene3d = .{ .stage = .point_shadows, .depth = "point_shadow" } } },
-        .{ .name = "depth_prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } } },
+        .{
+            .name = "sun_shadow",
+            .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "sun_shadow" } },
+        },
+        .{
+            .name = "spot_shadows",
+            .kind = .{ .scene3d = .{ .stage = .spot_shadows, .depth = "spot_shadow" } },
+        },
+        .{
+            .name = "point_shadows",
+            .kind = .{ .scene3d = .{ .stage = .point_shadows, .depth = "point_shadow" } },
+        },
+        .{
+            .name = "depth_prepass",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } },
+        },
         // ANCHOR: ao_passes
-        .{ .name = "ssao_depth", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } } },
-        .{ .name = "ssao", .kind = .{ .fullscreen = .{ .material = "materials/ssao.material", .inputs = .{.{ .slot = "depth", .target = "depth_ao" }}, .target = "ao_raw" } } },
-        .{ .name = "ssao_blur", .kind = .{ .fullscreen = .{ .material = "materials/ssao_blur.material", .inputs = .{ .{ .slot = "ao", .target = "ao_raw" }, .{ .slot = "scene_depth", .target = "depth_ao" } }, .target = "ao" } } },
+        .{
+            .name = "ssao_depth",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } },
+        },
+        .{
+            .name = "ssao",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/ssao.material",
+                .inputs = .{.{ .slot = "depth", .target = "depth_ao" }},
+                .target = "ao_raw",
+            } },
+        },
+        .{
+            .name = "ssao_blur",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/ssao_blur.material",
+                .inputs = .{
+                    .{ .slot = "ao", .target = "ao_raw" },
+                    .{ .slot = "scene_depth", .target = "depth_ao" },
+                },
+                .target = "ao",
+            } },
+        },
         // ANCHOR_END: ao_passes
         .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
         // ANCHOR: opaque
-        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao" }, .material = "materials/pbr.material" } } },
+        .{
+            .name = "opaque",
+            .kind = .{ .scene3d = .{
+                .stage = .opaque_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao" },
+                .material = "materials/pbr.material",
+            } },
+        },
         // ANCHOR_END: opaque
         // ANCHOR: sky
-        .{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
+        .{
+            .name = "sky",
+            .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } },
+        },
         // ANCHOR_END: sky
-        .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material" } } },
-        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
-        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+        .{
+            .name = "transparent",
+            .kind = .{ .scene3d = .{
+                .stage = .transparent_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" },
+                .material = "materials/pbr.material",
+            } },
+        },
+        .{
+            .name = "tonemap",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/tonemap.material",
+                .inputs = .{.{ .slot = "hdr", .target = "hdr" }},
+                .target = "ldr",
+            } },
+        },
+        .{
+            .name = "fxaa",
+            .kind = .{ .present = .{
+                .effect = "fxaa",
+                .inputs = .{.{ .slot = "src", .target = "ldr" }},
+                .layers = .{"hud"},
+            } },
+        },
     },
 }

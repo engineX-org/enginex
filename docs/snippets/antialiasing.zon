@@ -8,11 +8,36 @@
     },
     // ANCHOR_END: msaa_targets
     .passes = .{
-        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "materials/pbr.material" } } },
-        .{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
+        .{
+            .name = "opaque",
+            .kind = .{ .scene3d = .{
+                .stage = .opaque_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .material = "materials/pbr.material",
+            } },
+        },
+        .{
+            .name = "sky",
+            .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } },
+        },
         // ANCHOR: fxaa_passes
-        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
-        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+        .{
+            .name = "tonemap",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/tonemap.material",
+                .inputs = .{.{ .slot = "hdr", .target = "hdr" }},
+                .target = "ldr",
+            } },
+        },
+        .{
+            .name = "fxaa",
+            .kind = .{ .present = .{
+                .effect = "fxaa",
+                .inputs = .{.{ .slot = "src", .target = "ldr" }},
+                .layers = .{"hud"},
+            } },
+        },
         // ANCHOR_END: fxaa_passes
     },
 }

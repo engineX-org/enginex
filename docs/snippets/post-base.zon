@@ -1,4 +1,5 @@
-// A frame with no glow, depth of field or exposure stage: the post effects of the page are added to it in a test.
+// A frame with no glow, depth of field or exposure stage: the post effects of the page are added to
+// it in a test.
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{
@@ -7,9 +8,35 @@
         .{ .name = "ldr" },
     },
     .passes = .{
-        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "materials/pbr.material" } } },
-        .{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
-        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
-        .{ .name = "fxaa", .enabled = false, .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+        .{
+            .name = "opaque",
+            .kind = .{ .scene3d = .{
+                .stage = .opaque_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .material = "materials/pbr.material",
+            } },
+        },
+        .{
+            .name = "sky",
+            .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } },
+        },
+        .{
+            .name = "tonemap",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/tonemap.material",
+                .inputs = .{.{ .slot = "hdr", .target = "hdr" }},
+                .target = "ldr",
+            } },
+        },
+        .{
+            .name = "fxaa",
+            .enabled = false,
+            .kind = .{ .present = .{
+                .effect = "fxaa",
+                .inputs = .{.{ .slot = "src", .target = "ldr" }},
+                .layers = .{"hud"},
+            } },
+        },
     },
 }

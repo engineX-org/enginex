@@ -12,12 +12,26 @@
         .{ .name = "hud" },
     },
     .targets = .{
-        .{ .name = "scene", .note = "Background, then the lit world composited on top, then the foreground.", .clear = .{ 0, 0, 0, 1 } },
-        .{ .name = "albedo", .note = "Half float: the hero's brightness lift exceeds 1.0 before the canvas tint brings it back.", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+        .{
+            .name = "scene",
+            .note = "Background, then the lit world composited on top, then the foreground.",
+            .clear = .{ 0, 0, 0, 1 },
+        },
+        .{
+            .name = "albedo",
+            .note = "Half float: the hero's brightness lift exceeds 1.0 before the canvas tint brings it back.",
+            .format = .rgba16f,
+            .clear = .{ 0, 0, 0, 0 },
+        },
         .{ .name = "lit", .clear = .{ 0, 0, 0, 0 } },
         .{ .name = "light", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
         .{ .name = "post" },
-        .{ .name = "glow1", .note = "The glow chain: four levels, each half the size of the one before.", .format = .rgba16f, .scale = 0.5 },
+        .{
+            .name = "glow1",
+            .note = "The glow chain: four levels, each half the size of the one before.",
+            .format = .rgba16f,
+            .scale = 0.5,
+        },
         .{ .name = "glow1_tmp", .format = .rgba16f, .scale = 0.5 },
         .{ .name = "glow2", .format = .rgba16f, .scale = 0.25 },
         .{ .name = "glow2_tmp", .format = .rgba16f, .scale = 0.25 },
@@ -27,25 +41,170 @@
         .{ .name = "glow4_tmp", .format = .rgba16f, .scale = 0.0625 },
     },
     .passes = .{
-        .{ .name = "bg", .note = "Sky.", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
-        .{ .name = "plates", .note = "Background plates (Parallax2D sprites) and the fog bands between them, in world space.", .kind = .{ .canvas = .{ .layer = "plates", .targets = .{"scene"} } } },
-        .{ .name = "world", .note = "The world draws colour and a lit mask in one pass (two targets).", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
-        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit" } } },
-        .{ .name = "composite", .note = "albedo * (modulate + lit * lights). \"composite.modulate\" is the canvas tint.", .kind = .{ .fullscreen = .{ .effect = "composite", .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } }, .target = "scene" } } },
-        .{ .name = "fg", .kind = .{ .canvas = .{ .layer = "fg", .space = .screen, .targets = .{"scene"} } } },
-        .{ .name = "post", .note = "The final look: tint, fringe, vignette, grain. Its parameters are in materials/post.material.", .kind = .{ .fullscreen = .{ .material = "materials/post.material", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .target = "post" } } },
-        .{ .name = "glow1_down", .kind = .{ .fullscreen = .{ .effect = "bloom_down", .inputs = .{.{ .slot = "src", .target = "post" }}, .target = "glow1", .set = .{.{ .name = "bright_pass", .value = .{1} }} } } },
-        .{ .name = "glow1_h", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow1" }}, .target = "glow1_tmp", .set = .{.{ .name = "dir", .value = .{ 1, 0 } }} } } },
-        .{ .name = "glow1_v", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow1_tmp" }}, .target = "glow1", .set = .{.{ .name = "dir", .value = .{ 0, 1 } }} } } },
-        .{ .name = "glow2_down", .kind = .{ .fullscreen = .{ .effect = "bloom_down", .inputs = .{.{ .slot = "src", .target = "glow1" }}, .target = "glow2" } } },
-        .{ .name = "glow2_h", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow2" }}, .target = "glow2_tmp", .set = .{.{ .name = "dir", .value = .{ 1, 0 } }} } } },
-        .{ .name = "glow2_v", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow2_tmp" }}, .target = "glow2", .set = .{.{ .name = "dir", .value = .{ 0, 1 } }} } } },
-        .{ .name = "glow3_down", .kind = .{ .fullscreen = .{ .effect = "bloom_down", .inputs = .{.{ .slot = "src", .target = "glow2" }}, .target = "glow3" } } },
-        .{ .name = "glow3_h", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow3" }}, .target = "glow3_tmp", .set = .{.{ .name = "dir", .value = .{ 1, 0 } }} } } },
-        .{ .name = "glow3_v", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow3_tmp" }}, .target = "glow3", .set = .{.{ .name = "dir", .value = .{ 0, 1 } }} } } },
-        .{ .name = "glow4_down", .kind = .{ .fullscreen = .{ .effect = "bloom_down", .inputs = .{.{ .slot = "src", .target = "glow3" }}, .target = "glow4" } } },
-        .{ .name = "glow4_h", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow4" }}, .target = "glow4_tmp", .set = .{.{ .name = "dir", .value = .{ 1, 0 } }} } } },
-        .{ .name = "glow4_v", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .inputs = .{.{ .slot = "src", .target = "glow4_tmp" }}, .target = "glow4", .set = .{.{ .name = "dir", .value = .{ 0, 1 } }} } } },
-        .{ .name = "final", .note = "Image plus glow on the window, then the HUD. \"final.intensity\" is the glow strength.", .kind = .{ .present = .{ .effect = "bloom_final", .inputs = .{ .{ .slot = "base_tex", .target = "post" }, .{ .slot = "g1", .target = "glow1" }, .{ .slot = "g2", .target = "glow2" }, .{ .slot = "g3", .target = "glow3" }, .{ .slot = "g4", .target = "glow4" } }, .layers = .{"hud"} } } },
+        .{
+            .name = "bg",
+            .note = "Sky.",
+            .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } },
+        },
+        .{
+            .name = "plates",
+            .note = "Background plates (Parallax2D sprites) and the fog bands between them, in world space.",
+            .kind = .{ .canvas = .{ .layer = "plates", .targets = .{"scene"} } },
+        },
+        .{
+            .name = "world",
+            .note = "The world draws colour and a lit mask in one pass (two targets).",
+            .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } },
+        },
+        .{
+            .name = "lights",
+            .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit" } },
+        },
+        .{
+            .name = "composite",
+            .note = "albedo * (modulate + lit * lights). \"composite.modulate\" is the canvas tint.",
+            .kind = .{ .fullscreen = .{
+                .effect = "composite",
+                .inputs = .{
+                    .{ .slot = "albedo_tex", .target = "albedo" },
+                    .{ .slot = "lit_tex", .target = "lit" },
+                    .{ .slot = "light_tex", .target = "light" },
+                },
+                .target = "scene",
+            } },
+        },
+        .{
+            .name = "fg",
+            .kind = .{ .canvas = .{ .layer = "fg", .space = .screen, .targets = .{"scene"} } },
+        },
+        .{
+            .name = "post",
+            .note = "The final look: tint, fringe, vignette, grain. Its parameters are in materials/post.material.",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/post.material",
+                .inputs = .{.{ .slot = "screen", .target = "scene" }},
+                .target = "post",
+            } },
+        },
+        .{
+            .name = "glow1_down",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_down",
+                .inputs = .{.{ .slot = "src", .target = "post" }},
+                .target = "glow1",
+                .set = .{.{ .name = "bright_pass", .value = .{1} }},
+            } },
+        },
+        .{
+            .name = "glow1_h",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_blur",
+                .inputs = .{.{ .slot = "src", .target = "glow1" }},
+                .target = "glow1_tmp",
+                .set = .{.{ .name = "dir", .value = .{ 1, 0 } }},
+            } },
+        },
+        .{
+            .name = "glow1_v",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_blur",
+                .inputs = .{.{ .slot = "src", .target = "glow1_tmp" }},
+                .target = "glow1",
+                .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
+            } },
+        },
+        .{
+            .name = "glow2_down",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_down",
+                .inputs = .{.{ .slot = "src", .target = "glow1" }},
+                .target = "glow2",
+            } },
+        },
+        .{
+            .name = "glow2_h",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_blur",
+                .inputs = .{.{ .slot = "src", .target = "glow2" }},
+                .target = "glow2_tmp",
+                .set = .{.{ .name = "dir", .value = .{ 1, 0 } }},
+            } },
+        },
+        .{
+            .name = "glow2_v",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_blur",
+                .inputs = .{.{ .slot = "src", .target = "glow2_tmp" }},
+                .target = "glow2",
+                .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
+            } },
+        },
+        .{
+            .name = "glow3_down",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_down",
+                .inputs = .{.{ .slot = "src", .target = "glow2" }},
+                .target = "glow3",
+            } },
+        },
+        .{
+            .name = "glow3_h",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_blur",
+                .inputs = .{.{ .slot = "src", .target = "glow3" }},
+                .target = "glow3_tmp",
+                .set = .{.{ .name = "dir", .value = .{ 1, 0 } }},
+            } },
+        },
+        .{
+            .name = "glow3_v",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_blur",
+                .inputs = .{.{ .slot = "src", .target = "glow3_tmp" }},
+                .target = "glow3",
+                .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
+            } },
+        },
+        .{
+            .name = "glow4_down",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_down",
+                .inputs = .{.{ .slot = "src", .target = "glow3" }},
+                .target = "glow4",
+            } },
+        },
+        .{
+            .name = "glow4_h",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_blur",
+                .inputs = .{.{ .slot = "src", .target = "glow4" }},
+                .target = "glow4_tmp",
+                .set = .{.{ .name = "dir", .value = .{ 1, 0 } }},
+            } },
+        },
+        .{
+            .name = "glow4_v",
+            .kind = .{ .fullscreen = .{
+                .effect = "bloom_blur",
+                .inputs = .{.{ .slot = "src", .target = "glow4_tmp" }},
+                .target = "glow4",
+                .set = .{.{ .name = "dir", .value = .{ 0, 1 } }},
+            } },
+        },
+        .{
+            .name = "final",
+            .note = "Image plus glow on the window, then the HUD. \"final.intensity\" is the glow strength.",
+            .kind = .{ .present = .{
+                .effect = "bloom_final",
+                .inputs = .{
+                    .{ .slot = "base_tex", .target = "post" },
+                    .{ .slot = "g1", .target = "glow1" },
+                    .{ .slot = "g2", .target = "glow2" },
+                    .{ .slot = "g3", .target = "glow3" },
+                    .{ .slot = "g4", .target = "glow4" },
+                },
+                .layers = .{"hud"},
+            } },
+        },
     },
 }

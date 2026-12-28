@@ -114,9 +114,32 @@ targets.
 
 The editor's Save writes the file in one canonical layout, and a saved file
 reads back to the same bytes. It writes the top fields one per line, in this
-order: `note`, `layers`, `render_scale`, `targets` and `passes`.
-Each layer, target and pass is on one line of its own. Fields equal to their
-default are left out.
+order: `note`, `layers`, `render_scale`, `targets` and `passes`. In a list
+with more than one element, or one that holds a comment, each layer, target
+and pass starts on a line of its own. A list with one element and no comment
+follows the rule below, so `.layers = .{.{ .name = "hud" }}` stays on one line
+when it fits. Fields equal to their default are left out.
+
+A layer, a target, a pass, or any struct or list inside one stays on one line
+when that line, with its trailing comma, fits in 100 columns. When it does not,
+it is wrapped the way `zig fmt` writes a multi-line struct: one field or list
+element per line, indented by 4, each with a trailing comma. A wrapped `kind`
+keeps its tag on the line it opens, and the values inside it follow the same
+rule at their own indentation:
+
+```zig
+.{
+    .name = "post",
+    .kind = .{ .present = .{
+        .effect = "post",
+        .inputs = .{.{ .slot = "screen", .target = "scene" }},
+        .layers = .{"hud"},
+    } },
+},
+```
+
+A line is longer than 100 columns only when a single value on it is, such as a
+long `note`.
 
 Save keeps the `//` comments of the file. Each comment goes on a line of its
 own next to the field or the list element it was written with:

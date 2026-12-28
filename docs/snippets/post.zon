@@ -1,5 +1,5 @@
-// The frame of the post effects page: a depth prepass for depth of field, the scene, then depth of field,
-// exposure, glow and the tonemap. The stages are in the order they run.
+// The frame of the post effects page: a depth prepass for depth of field, the scene, then depth of
+// field, exposure, glow and the tonemap. The stages are in the order they run.
 .{
     .layers = .{.{ .name = "hud" }},
     // ANCHOR: targets
@@ -14,24 +14,78 @@
     },
     // ANCHOR_END: targets
     .passes = .{
-        .{ .name = "depth_ao_prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } } },
-        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "materials/pbr.material" } } },
-        .{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
+        .{
+            .name = "depth_ao_prepass",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } },
+        },
+        .{
+            .name = "opaque",
+            .kind = .{ .scene3d = .{
+                .stage = .opaque_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .material = "materials/pbr.material",
+            } },
+        },
+        .{
+            .name = "sky",
+            .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } },
+        },
         // ANCHOR: particles
-        .{ .name = "particles", .enabled = false, .kind = .{ .scene3d = .{ .stage = .particles, .color = "hdr", .depth = "depth" } } },
+        .{
+            .name = "particles",
+            .enabled = false,
+            .kind = .{ .scene3d = .{ .stage = .particles, .color = "hdr", .depth = "depth" } },
+        },
         // ANCHOR_END: particles
         // ANCHOR: dof
-        .{ .name = "dof", .kind = .{ .scene3d = .{ .stage = .dof, .color = "hdr_dof", .reads = .{ "hdr", "depth_ao" } } } },
+        .{
+            .name = "dof",
+            .kind = .{ .scene3d = .{
+                .stage = .dof,
+                .color = "hdr_dof",
+                .reads = .{ "hdr", "depth_ao" },
+            } },
+        },
         // ANCHOR_END: dof
         // ANCHOR: exposure
-        .{ .name = "exposure", .kind = .{ .scene3d = .{ .stage = .exposure, .color = "hdr_exposed", .reads = .{"hdr_dof"} } } },
+        .{
+            .name = "exposure",
+            .kind = .{ .scene3d = .{
+                .stage = .exposure,
+                .color = "hdr_exposed",
+                .reads = .{"hdr_dof"},
+            } },
+        },
         // ANCHOR_END: exposure
         // ANCHOR: glow
-        .{ .name = "glow", .kind = .{ .scene3d = .{ .stage = .glow, .color = "hdr_glow", .reads = .{"hdr_exposed"} } } },
+        .{
+            .name = "glow",
+            .kind = .{ .scene3d = .{
+                .stage = .glow,
+                .color = "hdr_glow",
+                .reads = .{"hdr_exposed"},
+            } },
+        },
         // ANCHOR_END: glow
         // ANCHOR: tonemap
-        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr_glow" }}, .target = "ldr" } } },
+        .{
+            .name = "tonemap",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/tonemap.material",
+                .inputs = .{.{ .slot = "hdr", .target = "hdr_glow" }},
+                .target = "ldr",
+            } },
+        },
         // ANCHOR_END: tonemap
-        .{ .name = "fxaa", .enabled = false, .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+        .{
+            .name = "fxaa",
+            .enabled = false,
+            .kind = .{ .present = .{
+                .effect = "fxaa",
+                .inputs = .{.{ .slot = "src", .target = "ldr" }},
+                .layers = .{"hud"},
+            } },
+        },
     },
 }
