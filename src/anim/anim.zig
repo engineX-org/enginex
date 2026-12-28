@@ -143,9 +143,11 @@ pub const Tween = struct {
 
     pub const State = enum { waiting, running };
 
+    /// The entity whose component changes. A tween whose target is gone when it starts is cancelled.
     target: Entity = Entity.null_entity,
     /// `Component.field`, the names scene files use (`Transform2D.pos`, `Light.color.a`).
     path: []const u8 = "",
+    /// The value the field has at the end. Its kind must match the field's, except that an int fits a float field.
     to: Value = .{ .float = 0 },
     /// Seconds.
     duration: f32 = 0,
@@ -158,10 +160,15 @@ pub const Tween = struct {
     unscaled: bool = false,
     /// The sequence or parallel group this belongs to (0 for none).
     group: u32 = 0,
+    /// Creation order. `Anim.tween` sets it. Tweens step in this order, so of two tweens that start on one
+    /// field in the same tick, the later one wins.
     seq: u32 = 0,
+    /// `.waiting` during `delay`, then `.running`. A tween that starts running cancels the other running
+    /// tweens on its field.
     state: State = .waiting,
     /// Seconds seen so far, from creation.
     elapsed: f64 = 0,
+    /// The value of the field when the tween started running. The tween sets it.
     from: Value = .{ .float = 0 },
     bound: Bound = .{},
     born: u32 = 0,
@@ -236,6 +243,7 @@ pub const DelayedCall = struct {
     pub const scene_name = "DelayedCall";
     pub const scene_skip = .{ "callback", "born" };
 
+    /// Seconds from creation until the call fires. 0 fires on the first tick that has time to step.
     delay: f32 = 0,
     /// A number of the game's, handed back in the event and to the callback.
     tag: u32 = 0,
@@ -244,6 +252,7 @@ pub const DelayedCall = struct {
     /// What `Anim.cancelCall` takes. `Anim.after` sets it. A call from a scene without one gets the next free id, in the
     /// order the calls were made, when the step first sees it; read it back from the component.
     id: u32 = 0,
+    /// Seconds seen so far, from creation. The call fires when this reaches `delay`.
     elapsed: f64 = 0,
     callback: ?Callback = null,
     born: u32 = 0,
@@ -289,7 +298,10 @@ pub const TimelinePlayer = struct {
     asset: []const u8 = "",
     /// The entity the tracks change; none means the entity the player is on.
     target: Entity = Entity.null_entity,
+    /// False pauses the timeline. It goes false by itself when a timeline that does not loop ends, and when
+    /// the file or the entity of a track cannot be found.
     playing: bool = true,
+    /// Start again from 0 at the end. A looping timeline never ends, so it sends no `timeline_done`.
     loop: bool = false,
     /// 1 is real time. Below 0 counts as 0.
     speed: f32 = 1,

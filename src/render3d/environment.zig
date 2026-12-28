@@ -1,4 +1,4 @@
-//! The `Environment` component (one per scene, like a world environment node) and the CPU half of
+//! The `Environment` component (one per scene) and the CPU half of
 //! image based lighting: the sky as an equirectangular image, its mip chain, the 9 spherical
 //! harmonics coefficients of diffuse ambient light, and the split-sum BRDF table.
 //!
@@ -76,7 +76,9 @@ pub const AmbientMode = enum {
 /// The first enabled one found is used.
 pub const Environment = struct {
     pub const scene_dims = .@"3d";
+    /// False makes the renderer skip this component and use the next enabled one.
     enabled: bool = true,
+    /// Where the sky comes from: `.procedural` blends `zenith`, `horizon` and `ground`, `.panorama` loads `panorama`.
     sky: SkyKind = .procedural,
     /// Multiplies the sky seen directly, the sky's ambient light and its reflections.
     energy: f32 = 1,
@@ -86,6 +88,7 @@ pub const Environment = struct {
     /// form of the linear values (0.14, 0.3, 0.7), (0.55, 0.68, 0.85) and (0.14, 0.13, 0.12).
     zenith: Color = .{ .r = 0.4100209, .g = 0.5838315, .b = 0.8543058, .a = 1 },
     horizon: Color = .{ .r = 0.7673756, .g = 0.84338915, .b = 0.93092453, .a = 1 },
+    /// The colour of the ground straight down.
     ground: Color = .{ .r = 0.4100209, .g = 0.39588124, .b = 0.38109183, .a = 1 },
     /// Shapes the sky above the horizon: the horizon colour's share at height `y` (the sine of the
     /// elevation, 0 at the horizon, 1 overhead) is `(1 - y)^(1 / curve)`. Below 1 the horizon colour
@@ -107,17 +110,23 @@ pub const Environment = struct {
     /// limb, and the default keeps its centre inside the tonemap's shoulder so it shows a gradient.
     sun_energy: f32 = 0.2,
 
-    /// Asset path of the panorama.
+    /// Asset path of an equirectangular `.hdr`, `.png` or `.jpg` image, used while `sky` is `.panorama`.
     panorama: []const u8 = "",
     /// Turns the panorama about the vertical axis, in degrees.
     rotation_deg: f32 = 0,
 
+    /// Where the diffuse ambient light comes from: `.sky` takes it from the sky, `.color` uses `ambient_color`, and
+    /// `.off` gives none.
     ambient: AmbientMode = .sky,
     /// sRGB; the default is linear 0.2.
     ambient_color: Color = .{ .r = 0.4845292, .g = 0.4845292, .b = 0.4845292, .a = 1 },
+    /// Multiplies the ambient light of `.sky` and of `.color`.
     ambient_energy: f32 = 1,
 
+    /// Surfaces reflect the sky, as their material's metallic, roughness and occlusion allow. False turns the
+    /// sky's reflections off.
     reflections: bool = true,
+    /// Multiplies the sky's reflections, together with `energy`.
     reflection_energy: f32 = 1,
 
     /// Distance fog in the lit passes and the sky: the share of a surface's colour replaced by the fog
@@ -135,8 +144,8 @@ pub const Environment = struct {
     fog_start: f32 = 0,
     /// World height at which the density is `fog_density`.
     fog_height: f32 = 0,
-    /// Per metre of height: the density falls by this exponent going up and grows going down. 0 is
-    /// uniform fog.
+    /// Per metre of height: the density at height `h` is `fog_density * exp(-fog_height_falloff * (h - fog_height))`,
+    /// so the fog hangs low and thins going up. 0 is uniform fog.
     fog_height_falloff: f32 = 0,
     /// 0 to 1: tint the fog with the sun's colour when looking towards the sun.
     fog_sun_scatter: f32 = 0,
@@ -144,13 +153,14 @@ pub const Environment = struct {
     /// falloff the horizon fogs and the zenith stays clear.
     fog_sky_affect: f32 = 1,
 
-    /// Per metre, at `fog_height`; at 0 with no `FogVolume` the distance fog stays.
+    /// Per metre, at `fog_height`; at 0 with no `FogVolume` the distance fog stays. `fog_height` and
+    /// `fog_height_falloff` shape it as they shape the distance fog.
     volumetric_fog_density: f32 = 0.05,
     /// sRGB: the colour of the light the fog scatters.
     volumetric_fog_albedo: Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
     /// sRGB light the fog gives off per metre at density 1, whatever lights it.
     volumetric_fog_emission: Color = .{ .r = 0, .g = 0, .b = 0, .a = 1 },
-    /// Henyey Greenstein asymmetry, -1 to 1: above 0 the fog scatters light on towards where it was
+    /// Henyey Greenstein asymmetry, -0.95 to 0.95: above 0 the fog scatters light on towards where it was
     /// going (shafts when looking at a light), below 0 back at it.
     volumetric_fog_anisotropy: f32 = 0.2,
     /// Metres from the camera the grid covers; farther surfaces and the sky get the fog of its end.
@@ -169,7 +179,8 @@ pub const Environment = struct {
     /// 0 to 0.99: the share of the history that stays.
     volumetric_fog_temporal_amount: f32 = 0.9,
 
-    /// Ray march steps. Needs the `sky` stage.
+    /// Ray march steps, 8 to 256. The stride is the ray's length on the screen over this, at least one pixel.
+    /// Needs the `sky` stage.
     ssr_max_steps: u32 = 64,
     /// Metres of ray from the surface over which the reflection fades in, which hides the contact.
     ssr_fade_in: f32 = 0.15,
@@ -183,9 +194,9 @@ pub const Environment = struct {
     /// Traces at half the size of the picture and upsamples the result.
     ssr_half_resolution: bool = false,
 
-    /// Metres around a pixel that bounce light reaches it from.
+    /// Metres around a pixel that bounce light reaches it from, and that occlude it.
     ssil_radius: f32 = 5.0,
-    /// Scales the bounced light. Above 1 the bounce can feed on itself in an enclosed room, which the
+    /// Scales the bounced light, not the occlusion. Above 1 the bounce can feed on itself in an enclosed room, which the
     /// stage bounds by clamping the brightness it takes from the picture.
     ssil_intensity: f32 = 1.0,
     /// 0 to 1: how much the denoise keeps edges. Higher takes fewer neighbours across a change of depth.
@@ -197,19 +208,20 @@ pub const Environment = struct {
 
     /// Nested grids around the camera, 1 to 8; each covers twice the extent of the one before. Needs the `sky` stage.
     sdfgi_cascades: u32 = 4,
-    /// Metres per cell of the finest cascade.
+    /// Metres per cell of the finest cascade, which is 96 cells across: 19 m at the default.
     sdfgi_min_cell_size: f32 = 0.2,
     /// Vertical size of a cascade relative to its horizontal size, 0.5 to 1.
     sdfgi_y_scale: f32 = 0.75,
     /// Weighs a probe by whether it sees the point it lights, which keeps light from leaking through walls.
     sdfgi_use_occlusion: bool = true,
-    /// Light the sky gives the scene. Off for an interior that the sky does not reach.
+    /// The sky lights the probes where their rays leave the cascades. Off for an interior that the sky does not reach.
     sdfgi_read_sky_light: bool = true,
-    /// 0 to 4: how much of the light that reaches a surface bounces on. Above 1 an enclosed room brightens.
+    /// 0 to 4: how much of the light that reaches a surface bounces on. 1 is the physical value; above it an
+    /// enclosed room brightens.
     sdfgi_bounce_feedback: f32 = 0.5,
     /// Scales the light the probes give.
     sdfgi_energy: f32 = 1,
-    /// Cells a lit point moves along its normal before the probes are read.
+    /// Cells a lit point moves along its normal before the probes are read. Under 2 lets light in from behind a wall.
     sdfgi_normal_bias: f32 = 2.5,
     /// Rounds of probe updates (each is a frame of rays, so a cascade fills its 24 history slots in the first 24 and the
     /// light of the rest bounces on) that run in the first frame of a cascade that starts from nothing (the first frame with SDFGI
@@ -225,11 +237,17 @@ pub const Environment = struct {
 
     /// Weight of level 1 (half the size of the image), 2 (a quarter) and so on to 7. 0 skips a level.
     glow_level_1: f32 = 0.0,
+    /// Weight of glow level 2, at 1/4 of the size of the image. 0 skips the level.
     glow_level_2: f32 = 0.8,
+    /// Weight of glow level 3, at 1/8 of the size of the image. 0 skips the level.
     glow_level_3: f32 = 0.4,
+    /// Weight of glow level 4, at 1/16 of the size of the image. 0 skips the level.
     glow_level_4: f32 = 0.1,
+    /// Weight of glow level 5, at 1/32 of the size of the image. 0 skips the level.
     glow_level_5: f32 = 0.0,
+    /// Weight of glow level 6, at 1/64 of the size of the image. 0 skips the level.
     glow_level_6: f32 = 0.0,
+    /// Weight of glow level 7, at 1/128 of the size of the image. 0 skips the level.
     glow_level_7: f32 = 0.0,
     /// Divide the level weights by their sum, so that changing one does not change the total.
     glow_normalized: bool = false,
@@ -246,6 +264,7 @@ pub const Environment = struct {
     /// Linear brightness (the largest colour channel) from which a pixel glows. The glow fades in over
     /// `glow_hdr_scale` above it.
     glow_hdr_threshold: f32 = 1.0,
+    /// The brightness range above `glow_hdr_threshold` over which a pixel's glow fades in. 0 is a hard cut.
     glow_hdr_scale: f32 = 2.0,
     /// The most a pixel contributes, so that a very bright lamp or the sun does not wash the screen out. The
     /// bright pixels are also compressed by it before the first blur (a firefly filter): a pixel moving across the

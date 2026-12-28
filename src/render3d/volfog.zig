@@ -36,6 +36,7 @@ pub const FogVolume = struct {
     pub const scene_dims = .@"3d";
     pub const Shape = enum { box, ellipsoid };
     enabled: bool = true,
+    /// `.box` or `.ellipsoid`, inside the box that `size` spans.
     shape: Shape = .box,
     /// Extent along each local axis, in metres.
     size: Vec3 = .{ .x = 4, .y = 4, .z = 4 },

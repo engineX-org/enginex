@@ -58,8 +58,12 @@ pub const Mesh3D = struct {
     /// (relative to the graph's folder). Empty uses the pass's. The glTF file still supplies the
     /// textures and factors the material multiplies.
     material: []const u8 = "",
+    /// False hides the mesh from the camera. It still casts a shadow while `cast_shadows` is true.
     visible: bool = true,
     cast_shadows: bool = true,
+    /// How the mesh takes part in SDFGI: `.static` is baked into the field and bounces, occludes and receives
+    /// light; `.dynamic` receives light but is not in the field, so it is free to move; `.disabled` is lit as if
+    /// SDFGI were off.
     gi_mode: GiMode = .static,
     /// Draw distance, in metres from the camera to the centre of the mesh's bounds. The mesh is drawn from
     /// `visibility_range_begin` up to `visibility_range_end`; 0 means no limit on that side. The camera's
@@ -68,9 +72,12 @@ pub const Mesh3D = struct {
     /// With a fade mode: the mesh fades in over this many metres past `begin`. With `.disabled`: a hidden mesh
     /// is shown only this far inside the range, and a shown one stays this far outside it.
     visibility_range_begin_margin: f32 = 0,
+    /// The far end of the draw distance, in metres. 0 is no limit.
     visibility_range_end: f32 = 0,
     /// With a fade mode: the mesh fades out over this many metres before `end`. With `.disabled`: as for the begin.
     visibility_range_end_margin: f32 = 0,
+    /// How the mesh crosses the limits of its draw distance: `.disabled` shows or hides it at once, `.self` fades it
+    /// over the margins, and `.dependencies` fades the meshes that name it as their `visibility_parent` instead.
     visibility_range_fade_mode: FadeMode = .disabled,
     /// The mesh whose range this one follows, when that mesh has the `.dependencies` fade mode: this mesh is
     /// drawn as far as the parent's fade leaves room for it. Empty is no parent.
@@ -78,6 +85,7 @@ pub const Mesh3D = struct {
     /// Past this distance the mesh casts no shadow (it is still drawn); 0 is no limit. The shadow fades out
     /// over `shadow_distance_margin` metres before the distance, so it does not pop.
     shadow_distance: f32 = 0,
+    /// Metres before `shadow_distance` over which the shadow fades out.
     shadow_distance_margin: f32 = 2,
     /// How much finer than the others this mesh keeps its levels of detail (see `render3d.lod`): 2 holds them
     /// to half the screen error, 0.5 allows twice as much. It multiplies `lod.Settings.bias`.

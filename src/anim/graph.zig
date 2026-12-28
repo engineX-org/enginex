@@ -922,7 +922,10 @@ pub const AnimGraph = struct {
     asset: []const u8 = "",
     /// 1 is real time.
     speed: f32 = 1,
+    /// Clips and transitions do not advance while it is set. Parameters can still change.
     paused: bool = false,
+    /// The running state: the parameter values, the state of each machine and the phase of each clip.
+    /// Set parameters with `setFloat`, `setBool`, `setInt` and `trigger`.
     logic: Logic = .{},
     /// The signatures of the asset the saved `logic` belongs to: parameters, structure. A mismatch
     /// restarts the parameters or the machines at load.

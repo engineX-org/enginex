@@ -584,8 +584,12 @@ const Output = struct { mixer: *Mixer };
 pub const AudioSource = struct {
     /// A `.wav` or `.mp3` file below the asset root.
     asset: []const u8 = "",
+    /// Volume in dB. 0 plays the file at its own level and negative values are quieter. The Inspector
+    /// allows -80 to 12.
     volume_db: f32 = 0,
+    /// Play again from the start when the file ends. A looping source keeps `playing` true.
     loop: bool = false,
+    /// Start playing on the first tick. False waits for the game to set `playing`.
     play_on_start: bool = true,
     bus: Bus = .sfx,
     /// The control: see above. Not saved.

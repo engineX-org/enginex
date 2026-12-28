@@ -64,18 +64,8 @@ in the guide.
 
 ### Build options
 
-| Option | Meaning |
-|---|---|
-| `-Doptimize=<mode>` | `Debug` (default), `ReleaseSafe`, `ReleaseFast` or `ReleaseSmall`. |
-| `-Dtarget=<triple>` | Cross-compile, for example `x86_64-windows-gnu`. |
-| `-Dbackend=<name>` | Graphics backend: `metal` (macOS), `d3d11` (Windows), `vulkan` or `gl` (Linux). Default: the platform's own, which is Vulkan on Linux. A name the target does not have stops the build with an error. |
-| `-Deditor=<bool>` | Compile the scene editor and Dear ImGui. Default: true for Debug builds. |
-| `-Dprofiler=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
-| `-Ddebug-draw=<bool>` | Compile `enginex.debug` drawing. Default: true for Debug builds. |
-| `-Dchunk-kib=<n>` | ECS chunk size in KiB, a power of two from 16. Default 256. |
-| `-Dlinux-sysroot=<dir>` | Prefix with the Linux libraries, for cross-linking. |
-| `-Doffscreen=<bool>` | Run the lockstep rendered checks with no window (see [Headless runs and CI](https://enginex-org.github.io/enginex/guide/platforms/headless-and-ci.html#offscreen-runs)). Default: true with Metal and Vulkan, false with OpenGL and Direct3D 11. |
-| `-Dverbosity=<level>` | What every run prints: `error` (the default), `warn`, `info` or `debug` (see [Log levels](https://enginex-org.github.io/enginex/guide/platforms/headless-and-ci.html#log-levels)). |
+See [Build options](https://enginex-org.github.io/enginex/guide/build/options.html)
+in the guide.
 
 ## Render graph
 

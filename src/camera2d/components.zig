@@ -84,7 +84,10 @@ pub const Damping = union(enum) {
 pub const CameraFollow2D = struct {
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = "Transform2D" } } } };
+    /// The entity to follow. Its world position is used. With null, or a destroyed entity, the camera
+    /// follows nothing.
     target: Entity = Entity.null_entity,
+    /// Added to the target's position, in world pixels, y down.
     offset: Vec2 = .{},
     damping: Damping = .{ .exp_per_second = 6 },
 };
@@ -98,7 +101,9 @@ pub const CameraFollow2D = struct {
 /// or, without one, from the sign of the horizontal velocity.
 pub const CameraLookAhead2D = struct {
     pub const scene_dims = .@"2d";
+    /// The full lead in pixels, along x in the facing direction.
     distance: f32 = 90,
+    /// Horizontal speed in pixels per second the target must exceed before the lead moves.
     min_speed: f32 = 40,
     /// Per second: each tick the lead moves by `1 - exp(-rate * dt)` of the way to its goal.
     rate: f32 = 2.5,
@@ -119,6 +124,8 @@ pub const Facing = struct { dir: f32 = 1 };
 /// edge of the zone.
 pub const CameraDeadZone2D = struct {
     pub const scene_dims = .@"2d";
+    /// Half the width and half the height of the zone, in pixels. 0 on an axis means no dead zone
+    /// on that axis.
     half_size: Vec2 = .{},
 };
 
@@ -159,9 +166,13 @@ pub const CameraConfiner2D = struct {
     ///   clamped target, so it can drift past a region edge while catching up.
     /// World `limits` always apply last, to the camera's position.
     clamp: enum { view, target } = .view,
+    /// The regions, tested in order. Empty means no region clamp.
     regions: []const Region = &.{},
+    /// The world rectangle in pixels. Null means no world limit.
     limits: ?Rect = null,
+    /// The entity whose position picks the region. Null uses the `CameraFollow2D` target.
     probe: Entity = Entity.null_entity,
+    /// Added to the probe position, in pixels, before the region test.
     probe_offset: Vec2 = .{},
 
     pub const scene_hints = .{ .probe = .{ .pick = .{ .entity_with = .{ .component = "Transform2D" } } } };
@@ -192,8 +203,11 @@ pub const CameraShake2D = struct {
     /// Runtime state is not saved in scene files.
     pub const scene_skip = .{ "trauma", "offset", "phase" };
     trauma: f32 = 0,
+    /// Trauma lost per second. Trauma 1 at decay 1.6 dies out in 0.625 seconds.
     decay: f32 = 1.6,
+    /// The largest offset on each axis, in pixels, reached at trauma 1.
     amplitude: Vec2 = .{ .x = 18, .y = 14 },
+    /// How fast the shake oscillates on each axis, in radians per second.
     frequency: Vec2 = .{ .x = 52, .y = 68 },
     /// The offset of the last tick (read-only).
     offset: Vec2 = .{},
@@ -205,12 +219,19 @@ pub const CameraShake2D = struct {
 /// and damping are skipped; `CameraShake2D` still applies. A `once` path stops at its last point at
 /// `t == duration` and sets `playing = false`; set `t = 0` and `playing = true` to play it again.
 pub const CameraPath2D = struct {
+    /// The polyline in world pixels. Empty means the path does nothing.
     points: []const Vec2 = &.{},
+    /// Seconds to travel from the first point to the last. 0 or less puts the camera on the last
+    /// point at once.
     duration: f32 = 1,
     /// Seconds played so far.
     t: f32 = 0,
+    /// What happens at the end: `once` stops, `loop` starts again from the first point and
+    /// `pingpong` travels back, taking `duration` each way.
     mode: Mode = .once,
+    /// The easing curve applied to progress along the path. `pingpong` applies it in both directions.
     ease: Ease = .linear,
+    /// While true and `points` is not empty, the path moves the camera.
     playing: bool = true,
 
     pub const Mode = enum { once, loop, pingpong };

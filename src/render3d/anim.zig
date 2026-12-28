@@ -259,6 +259,7 @@ pub const LodState = struct {
     acc_dt: f32 = 0,
 };
 
+/// Plays the skeletal animation clips of the entity's `Mesh3D` model and crossfades between them.
 pub const Animator3D = struct {
     pub const scene_dims = .@"3d";
     /// The clip played when the entity first appears; empty plays nothing (the rest pose).
@@ -266,8 +267,13 @@ pub const Animator3D = struct {
     /// `.glb` files whose clips play on this entity's model when its skeleton has the joints they animate
     /// (`clip_library.zig`). Empty plays the model's own clips only.
     libraries: []const []const u8 = &.{},
+    /// Multiplies the rate at which the clips play: 1 is as authored, 2 is twice as fast, 0 holds the pose.
     speed: f32 = 1,
+    /// Holds the clips at their current time. A crossfade that has begun still finishes.
     paused: bool = false,
+    /// What happens to the horizontal movement of the root joint. `.off` locks it so the clip plays in place.
+    /// `.extract` keeps it in the pose and reports it in `root_delta`. `.apply` also moves the entity's
+    /// `Transform3D` by it.
     root_motion: RootMotion = .off,
     /// How long the entity keeps its full animation rate as it gets smaller on the screen (`anim_lod.of`): 2
     /// holds the rate twice as long, 0.5 drops it twice as soon. Only has an effect when update rate LOD is on.

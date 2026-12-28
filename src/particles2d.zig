@@ -105,6 +105,7 @@ pub const GpuParticles2D = struct {
     texture: []const u8 = "",
     /// The texture is a sheet this many frames across and down: a particle plays it over its life.
     h_frames: u8 = 1,
+    /// Rows of frames in the `texture` sheet. 0 counts as 1.
     v_frames: u8 = 1,
     /// Plays through the sheet this many times over a life.
     anim_speed: f32 = 1,
@@ -118,6 +119,7 @@ pub const GpuParticles2D = struct {
     modulate: Color = .white,
     /// The draw order in the canvas, like a sprite's.
     z: i32 = 0,
+    /// The render graph layer the particles draw into. A name the graph lacks logs a warning and draws nothing.
     layer: []const u8 = "world",
     /// Lights touch it (alpha blended particles only).
     lit: bool = false,

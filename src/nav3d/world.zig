@@ -27,12 +27,20 @@ pub const NavMesh3D = struct {
     pub const scene_dims = .@"3d";
     /// The baked file (`.navmesh`), in the asset folder. Empty: no mesh until the game sets one.
     asset: []const u8 = "",
+    /// Radius of the agent, in meters. The bake keeps the mesh this far from walls, rounded up to whole
+    /// `cell_size` cells.
     agent_radius: f32 = 0.4,
+    /// Height of the agent, in meters. The bake leaves out floor with less headroom than this.
     agent_height: f32 = 1.8,
     /// Steepest floor the agent walks, in degrees.
     max_slope_deg: f32 = 45,
+    /// Tallest step the agent walks up, in meters. The bake rounds it down to whole `cell_height` cells.
     max_climb: f32 = 0.4,
+    /// Width of a cell of the bake's grid, in meters. Smaller cells follow the level closer and take longer
+    /// to bake.
     cell_size: f32 = 0.2,
+    /// Height of a cell of the bake's grid, in meters. `agent_height` and `max_climb` are counted in
+    /// these cells.
     cell_height: f32 = 0.1,
 
     pub const scene_hints = .{

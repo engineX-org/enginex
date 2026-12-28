@@ -32,12 +32,9 @@ render hook that turns them into the lights and occluders of the frame.
 {{#include ../../../snippets/lights_2d.zig:spawn}}
 ```
 
-| Component            | Fields (default)                                                                                                                                                                                                                                                                                     |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PointLight2D`       | `color` (white), `intensity` (1), `range` (128 px), `height` (0), `falloff` (1, linear), `offset`, `enabled`, `cast_shadows` (false), `shadow_color` (black, alpha is the darkness), `shadow_filter` (`.pcf13`; `.none`, `.pcf5`), `shadow_filter_smooth` (0 px), `size` (0 px), `light_mask` (255), `shadow_mask` (1) |
-| `DirectionalLight2D` | `color`, `intensity`, `height`, `enabled`, `max_distance` (2000 px), the shadow fields above, `size_deg` (0), `light_mask`, `shadow_mask`. The entity's rotation is the direction: 0 shines towards +y.                                                                                               |
-| `LightOccluder2D`    | `polygon` (local points), `closed` (true), `shadow_layers` (1)                                                                                                                                                                                                                                       |
-| `CanvasModulate`     | `color`, `pass` (`"composite"`). The ambient tint, written into `<pass>.modulate`.                                                                                                                                                                                                                   |
+The [components reference](../../reference/components.md#pointlight2d) lists
+the fields of `PointLight2D`, `DirectionalLight2D`, `LightOccluder2D` and
+`CanvasModulate` with their defaults.
 
 A game that does not use the ECS fills `ctx.gfx.lights` itself and calls
 `ctx.gfx.addOccluder` for each polygon.

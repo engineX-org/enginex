@@ -59,36 +59,60 @@ pub const Mode = enum { play, headless, offscreen, editor };
 
 /// The flags every game takes. `--name=value` or `--name`; `-` and `_` are the same in a field name.
 pub const StdFlags = struct {
+    /// Prints the flags of the game, these and its own, and exits with code 0.
     help: bool = false,
     /// `error` (the default), `warn`, `info` or `debug`: see `log.zig`. `ENGINEX_VERBOSITY` sets it for a run that has no flag.
     verbosity: ?[:0]const u8 = null,
+    /// The folder the game reads its assets from. Without it the game looks in the folder the build named,
+    /// then in `assets` next to the executable and, in a shipping build, in `assets` in the working directory.
     assets: ?[:0]const u8 = null,
+    /// Runs the game with no window, no GPU and no sound, as fast as the CPU allows.
     headless: bool = false,
     /// Quit after this many ticks; with `--bench` the number of measured frames.
     frames: ?u32 = null,
+    /// Every rendered frame runs exactly one tick and the wall clock is ignored, so two runs with the same
+    /// seed and input draw the same images.
     lockstep: bool = false,
     /// Worker threads of the world: 0 runs everything on the calling thread. Absent: `Options.workers`.
     /// A tier 1 game gets it in its world and prints `ecs: N worker threads (--workers)` at start; a tier 2
     /// game reads it from `ctx.flags` when it makes its world.
     workers: ?u32 = null,
+    /// Draws on the GPU with no window and no display server, in lockstep, with no input and no sound.
+    /// On a backend that cannot (OpenGL, Direct3D 11) it opens a window; `--verbosity=warn` says why.
     offscreen: bool = false,
+    /// Opens the scene editor on the game. The build needs the editor (`-Deditor`, on in Debug builds).
     editor: bool = false,
+    /// The render graph file to load from disk instead of the one the game names.
     graph: ?[:0]const u8 = null,
+    /// The folder screenshots go into. It is made when it does not exist. Without it `ctx.shot` does nothing.
     shots: ?[:0]const u8 = null,
     /// Render frames (1 is the first) to screenshot into `shots`, as `1,30,60`; the run quits after the last.
     shot_frames: ?[:0]const u8 = null,
+    /// The window size in points, as `1600x900`. It also turns off high-DPI drawing.
     res: ?[:0]const u8 = null,
+    /// With `--lockstep` and screenshots: draw at this many pixels per point. Absent: `Options.shot_scale`.
     scale: ?u32 = null,
+    /// Draws one pixel per point: no high-DPI drawing, and lockstep screenshots at scale 1.
     lowdpi: bool = false,
+    /// Writes a profiler report to this JSON file after `--warmup` frames and `--frames` measured frames
+    /// (600 by default), then quits. The build needs the profiler.
     bench: ?[:0]const u8 = null,
+    /// With `--bench`: the frames to run before measuring. Absent: 60.
     warmup: ?u32 = null,
+    /// Asks the backend not to wait for the display's refresh.
     no_vsync: bool = false,
+    /// With `--no-vsync` on Metal: renders frames as fast as it can instead of once per display refresh.
     unthrottled: bool = false,
+    /// With `--verbosity=info`: prints how long the run took to its first presented frame, and the time of each
+    /// startup phase.
     report_startup: bool = false,
+    /// Rewrites this scene or prefab file in the canonical form the editor saves, then exits.
     scene_fmt: ?[:0]const u8 = null,
     /// Fails, naming the file, when `--scene-fmt` would change it. Writes nothing.
     scene_check: ?[:0]const u8 = null,
+    /// Rewrites this render graph file in canonical form, then exits.
     graph_fmt: ?[:0]const u8 = null,
+    /// Fails, naming the file, when `--graph-fmt` would change it. Writes nothing.
     graph_check: ?[:0]const u8 = null,
 
     /// The mode a run with these flags has. `backend_can_offscreen` is `gfx.offscreenSupported()`:

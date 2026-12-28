@@ -15,34 +15,12 @@ and multiplies it by `intensity` ([Colours](environment.md#colours)). A point
 or spot light gives `colour * intensity / d^2` at a distance `d`, faded to
 zero at `range`. The sun gives `colour * intensity` everywhere.
 
-| `DirectionalLight3D` field | Default | Meaning                                                                                |
-| -------------------------- | ------- | -------------------------------------------------------------------------------------- |
-| `color`, `intensity`       | white, 3 | The light.                                                                            |
-| `enabled`, `cast_shadows`  | on, on  |                                                                                        |
-| `cascades`                 | 4       | Cascades of the shadow map, 1 to 4.                                                    |
-| `shadow_distance`          | 60      | Metres from the camera the shadows reach. Farther surfaces are lit without a shadow.  |
-| `split_lambda`             | 0.8     | How the cascades split the distance: 0 evenly, 1 with more detail near the camera.   |
-| `depth_bias`, `normal_bias` | 0.02, 1.5 | See [Shadow bias](#shadow-bias).                                                    |
-| `angular_size_deg`         | 0       | The size of the sun in the sky. See [Soft shadows](#soft-shadows).                    |
-| `volumetric_fog_energy`    | 1       | The share of the light the [volumetric fog](volumetric-fog.md) scatters. 0 leaves it out. |
-
-| `PointLight3D` field      | Default  | Meaning                                    |
-| ------------------------- | -------- | ------------------------------------------ |
-| `color`, `intensity`      | white, 10 | The light.                                |
-| `range`                   | 8        | Metres. The light reaches no farther.      |
-| `enabled`, `cast_shadows` | on, on   |                                            |
-| `depth_bias`              | 0.03     | See [Shadow bias](#shadow-bias).           |
-| `volumetric_fog_energy`   | 1        | As for the sun.                            |
-
-| `SpotLight3D` field       | Default  | Meaning                                                              |
-| ------------------------- | -------- | -------------------------------------------------------------------- |
-| `color`, `intensity`      | white, 40 | The light.                                                          |
-| `range`                   | 14       | Metres.                                                              |
-| `inner_deg`, `outer_deg`  | 20, 32   | Half angles of the cone: full light inside `inner`, none outside `outer`. |
-| `enabled`, `cast_shadows` | on, on   |                                                                      |
-| `depth_bias`              | 0.02     | See [Shadow bias](#shadow-bias).                                     |
-| `radius`                  | 0        | Metres. The size of the light. See [Soft shadows](#soft-shadows).    |
-| `volumetric_fog_energy`   | 1        | As for the sun.                                                      |
+The components reference lists the fields of
+[`DirectionalLight3D`](../../reference/components.md#directionallight3d),
+[`PointLight3D`](../../reference/components.md#pointlight3d) and
+[`SpotLight3D`](../../reference/components.md#spotlight3d) with their
+defaults. [Shadow bias](#shadow-bias) and [Soft shadows](#soft-shadows) below
+explain the bias and size fields.
 
 ## How many lights
 

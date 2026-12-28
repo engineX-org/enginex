@@ -55,8 +55,10 @@ pub const max_depth = 32;
 pub const Transform2D = struct {
     pub const scene_dims = .@"2d";
     pub const scene_runtime = .{"rot"};
+    /// The position in pixels, y down.
     pos: Vec2 = .{},
     rot: f32 = 0,
+    /// The angle in degrees, the file's twin of `rot`. Positive turns clockwise on the screen, since y grows down.
     rot_deg: f32 = 0,
     scale: Vec2 = .one,
 
@@ -155,6 +157,7 @@ pub const PrevTransform2D = struct {
 /// next tick (the tick that finds the parent dead). A child whose `parent` is the null entity is a
 /// root. Reparent with `setParent2D`, which also keeps the entity where it is when asked to.
 pub const ChildOf = struct {
+    /// The parent entity. Null makes the entity a root.
     parent: Entity = Entity.null_entity,
     /// Engine state: the parent seen by the last depth pass and the depth below the root.
     rt: Runtime = .{},
@@ -348,8 +351,10 @@ pub const Transform3D = struct {
     pub const scene_dims = .@"3d";
     pub const scene_runtime = .{"rot"};
     pub const scene_hints = .{ .rot_deg = .{ .step = 0.5 } };
+    /// The position in metres, y up.
     pos: Vec3 = .{},
     rot: Quat = .{},
+    /// Pitch, yaw and roll in degrees, the file's twin of `rot`.
     rot_deg: Vec3 = .{},
     scale: Vec3 = .one,
 

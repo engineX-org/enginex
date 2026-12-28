@@ -369,24 +369,24 @@ pub const Enginex = struct {
 
     pub fn create(o: struct { b: *Build, engine_build: *Build }) *Enginex {
         const b = o.b;
-        const backend = b.option(Backend, "backend", "Graphics backend: metal (macOS), d3d11 (Windows), vulkan or gl (Linux). Default: Metal on macOS, D3D11 on Windows, Vulkan on Linux");
-        const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
+        const backend = b.option(Backend, "backend", "Graphics backend: metal (macOS), d3d11 (Windows), vulkan or gl (Linux). Default: metal on macOS, d3d11 on Windows, vulkan on Linux");
+        const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16. Smaller saves memory on platforms that commit whole allocations. Default: 256") orelse 256;
         if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
         const s = b.allocator.create(Enginex) catch @panic("oom");
         s.* = .{
             .b = b,
             .engine_build = o.engine_build,
             .backend = backend,
-            .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
-            .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),
-            .debug_draw = b.option(bool, "debug-draw", "Compile enginex.debug drawing (default: true for Debug builds)"),
+            .profiler = b.option(bool, "profiler", "Compile the profiler, its F3 overlay and --bench. Default: true") orelse true,
+            .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui. Default: true for Debug builds"),
+            .debug_draw = b.option(bool, "debug-draw", "Compile enginex.debug drawing. Default: true for Debug builds"),
             .chunk_kib = chunk_kib,
         };
         // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
         // GL, Vulkan and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
         // (`PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<prefix>/lib/pkgconfig:<prefix>/share/pkgconfig`),
         // because Zig runs the host pkg-config and the build script cannot change its environment.
-        if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL, Vulkan and PulseAudio libraries, for cross-linking")) |root| {
+        if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL, Vulkan and PulseAudio libraries, for cross-linking. Default: the host's libraries")) |root| {
             b.addSearchPrefix(root);
             s.sysroot = true;
         }

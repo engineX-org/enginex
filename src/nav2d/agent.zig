@@ -29,13 +29,20 @@ pub const NavAgent2D = struct {
     pub const scene_dims = .@"2d";
     /// Pixels per second along the path.
     speed: f32 = 100,
+    /// Pixels from `target` at which the agent stops and `state` becomes `.arrived`.
     stopping_distance: f32 = 12,
+    /// Pixels from a corner of the path at which the agent heads for the next one. Within this distance of
+    /// the last corner the agent has arrived.
     corner_reach: f32 = 4,
+    /// Pixels `target` may move away from the end of the path before the agent finds a new path.
     repath_distance: f32 = 12,
+    /// The agent finds a new path at least this often, in ticks. 0 and 1 find one every tick.
     repath_ticks: u32 = 30,
 
     /// The agent goes to `target`, or to the position of `target_entity` when that is alive.
     target: Vec2 = .{},
+    /// An entity to follow. Each tick its `Transform2D` position is copied into `target`. Null means the
+    /// agent goes to `target` as it is. `setTargetEntity` sets it.
     target_entity: ecs.Entity = ecs.Entity.null_entity,
     active: bool = false,
 

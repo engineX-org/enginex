@@ -231,6 +231,10 @@ fn atlasRect(at: *const Atlas, name: []const u8) ?Rect {
     return null;
 }
 
+/// Plays the clips of a `.anim2d` sheet on the `Sprite2D` of its entity. Each tick it sets the sprite's
+/// `region` to the frame the clip is on, its flips to the clip's flips xor the animator's `flip_x` and
+/// `flip_y`, its `pivot` to the clip's or else the atlas's when either has one, and, for an atlas sheet, its
+/// `texture` to the atlas image.
 pub const SpriteAnimator2D = struct {
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{
@@ -261,11 +265,14 @@ pub const SpriteAnimator2D = struct {
     clip: []const u8 = "",
     /// Plays `<clip>_<variant>` when the sheet has it. Empty is none.
     variant: []const u8 = "",
+    /// False pauses the clip. It goes false by itself when a `once` clip ends, showing its last frame, and
+    /// when the sheet cannot be loaded.
     playing: bool = true,
     /// 1 is real time. Below 0 counts as 0.
     speed: f32 = 1,
     /// Mirror the sprite on top of the clip's own flips.
     flip_x: bool = false,
+    /// Flip the sprite vertically, on top of the clip's own `flip_y`.
     flip_y: bool = false,
     /// Seconds into the clip.
     time: f64 = 0,

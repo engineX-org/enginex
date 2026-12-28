@@ -108,32 +108,10 @@ was open comes back.
 
 ## Flags
 
-Every game takes these flags, as `--name=value` or `--name`. `-` and `_` are
-the same in a name.
-
-| Flag | Meaning |
-| --- | --- |
-| `--help` | List the flags and exit. |
-| `--verbosity=<level>` | `error` (the default), `warn`, `info` or `debug`. |
-| `--assets=<dir>` | The asset folder. |
-| `--headless` | Run the ticks with no window, audio or GPU. |
-| `--frames=<n>` | Quit after `n` ticks. With `--bench`, the measured frames. |
-| `--lockstep` | One tick per rendered frame, with no wall clock. |
-| `--offscreen` | Render with no window. |
-| `--editor` | Open the scene editor. Needs a build with the editor. |
-| `--graph=<file>` | Load this render graph file. |
-| `--shots=<dir>`, `--shot-frames=1,30` | Save these rendered frames as PNG files. |
-| `--res=WxH`, `--scale=<n>`, `--lowdpi` | The window size in points, the pixels per point of a shot, and one pixel per point. |
-| `--bench=<out>`, `--warmup=<n>` | Write a profiler report. |
-| `--no-vsync`, `--unthrottled` | Do not wait for vblank. With both, Metal renders frames continuously instead of once per display refresh. |
-| `--report-startup` | Print how long the run took to its first frame. |
-| `--workers=<n>` | Worker threads of the world. 0 runs everything on the calling thread. |
-| `--scene-fmt=<file>`, `--scene-check=<file>` | Rewrite a scene file in canonical form, or fail when that would change it. |
-| `--graph-fmt=<file>`, `--graph-check=<file>` | The same for a render graph file. |
-
-`--scene-check` writes nothing and exits with code 1 and the file's name when
-`--scene-fmt` would change the file. A flag the game does not know exits with
-code 2 and lists the known ones.
+Every game takes the standard flags, as `--name=value` or `--name`. The
+[command line](../reference/command-line.md) reference lists each one with its
+default. A flag the game does not know exits with code 2 and lists the known
+ones.
 
 A game adds its own flags with a `Flags` struct, such as
 `pub const Flags = struct { fast: bool = false, shot_tick: u32 = 200 };` for

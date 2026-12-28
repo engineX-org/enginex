@@ -33,20 +33,8 @@ The `process` fields are the 3D ones, and only their x and y parts count.
 
 ## Fields
 
-| Field                                                                                                                                                  | Default          | Meaning                                                                                                                  |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `emitting`, `amount`, `lifetime`, `one_shot`, `preprocess`, `speed_scale`, `explosiveness`, `randomness`, `lifetime_randomness`, `local_coords`, `seed`, `visible` | as in 3D         | `amount` is 8, at most 4194304.                                                                                         |
-| `despawn_when_done`                                                                                                                                    | false            | With `one_shot`, the entity is removed once the last particle of the burst is dead.                                     |
-| `process`                                                                                                                                              | gravity (0, 98)  | The process material.                                                                                                    |
-| `blend`                                                                                                                                                | `alpha`          | `additive` for fire, sparks and glow.                                                                                    |
-| `size`                                                                                                                                                 | 8 x 8            | Quad size in canvas units before `process.scale_*`.                                                                      |
-| `edge_softness`, `square`                                                                                                                              | 0.5, false       | The untextured particle is a soft disc, or a square.                                                                     |
-| `texture`, `h_frames`, `v_frames`, `anim_speed`, `anim_offset`                                                                                        | none, 1, 1, 1, 0 | A sheet that a particle plays over its life, `anim_speed` times. `anim_offset` 1 starts each particle on its own frame. |
-| `align_to_velocity`                                                                                                                                    | false            | The quad's x axis follows the velocity, for sparks and rain.                                                             |
-| `energy`, `modulate`                                                                                                                                   | 1, white         | Multiply the colour. `energy` above 1 shows in glow.                                                                     |
-| `z`                                                                                                                                                    | 0                | Place in the canvas's draw order, like a sprite.                                                                         |
-| `layer`                                                                                                                                                | `"world"`        | The canvas layer that draws the particles.                                                                               |
-| `lit`, `light_layers`                                                                                                                                  | false, 0         | See below.                                                                                                               |
+The [components reference](../../reference/components.md#gpuparticles2d) lists
+every field of `GpuParticles2D` with its default.
 
 ## Lights
 

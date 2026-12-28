@@ -17,8 +17,12 @@ const std = @import("std");
 
 pub const max_weights = 64;
 
+/// The weights of the morph targets of the entity's mesh. Without this component the mesh uses the weights its
+/// file gives.
 pub const MorphWeights = struct {
     pub const scene_dims = .@"3d";
+    /// One weight per target, in the order of the file: 0 is off and 1 is the full target. Targets past the 64th
+    /// stay at 0.
     weights: [max_weights]f32 = @splat(0),
     /// Engine state: the weights when the `Animator3D` last began a crossfade.
     fade_from: [max_weights]f32 = @splat(0),

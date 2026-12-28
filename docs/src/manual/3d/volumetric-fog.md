@@ -31,31 +31,16 @@ A graph without the stage or with the stage off, a scene whose `Environment`
 has a `volumetric_fog_density` of 0 and no `FogVolume`, and a scene without an
 `Environment` draw the distance fog.
 
-| `Environment` field              | Default | Meaning                                                                                                         |
-| -------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------- |
-| `volumetric_fog_density`         | 0.05    | Per metre at `fog_height`. `fog_height` and `fog_height_falloff` shape it as they shape the distance fog.       |
-| `volumetric_fog_albedo`          | white   | The sRGB colour of the light the fog scatters.                                                                  |
-| `volumetric_fog_emission`        | black   | sRGB light the fog gives off per metre at density 1, lit or not.                                                |
-| `volumetric_fog_anisotropy`      | 0.2     | -0.95 to 0.95. Above 0 the fog scatters light on towards where it was going, so shafts show when you look at a light. |
-| `volumetric_fog_length`          | 64      | Metres the grid covers. Surfaces beyond it and the sky get the fog of its end.                                  |
-| `volumetric_fog_detail_spread`   | 2       | The depth of grid coordinate `t` is `length * t^spread`: 1 is even, higher puts more cells near the camera.     |
-| `volumetric_fog_ambient_inject`  | 0       | Scales the ambient light the fog scatters. 0 leaves the fog dark where no light reaches it.                     |
-| `volumetric_fog_sky_affect`      | 1       | How much of the fog at the end of the grid the sky takes.                                                       |
-| `volumetric_fog_reprojection`    | on      | Blends each frame's grid with the last one's at the same place in the world, which removes the noise.           |
-| `volumetric_fog_temporal_amount` | 0.9     | The share of the history that stays, 0 to 0.99.                                                                 |
+The [components reference](../../reference/components.md#environment) lists the
+`volumetric_fog_*` fields of the `Environment` with their defaults.
 
 Each light has `volumetric_fog_energy` (1), the share of its light the fog
 scatters. 0 leaves the light out of the fog.
 
 A `FogVolume` is a box or an ellipsoid of local fog:
 
-| `FogVolume` field | Default | Meaning                                                                       |
-| ----------------- | ------- | ----------------------------------------------------------------------------- |
-| `shape`           | `.box`  | `.box` or `.ellipsoid`.                                                       |
-| `size`            | 4, 4, 4 | Metres along each local axis, times the entity's scale.                      |
-| `density`         | 0.2     | Per metre. A negative density takes fog away.                                 |
-| `albedo`, `emission` | white, black | As for the `Environment`.                                             |
-| `edge_fade`       | 0.2     | The share of the half extent over which the density falls to zero.           |
+Its fields are in the [components
+reference](../../reference/components.md#fogvolume).
 
 A frame takes up to 32 volumes. The editor draws a volume as its box or its
 ellipses.

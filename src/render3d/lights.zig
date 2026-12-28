@@ -14,8 +14,11 @@ pub const Vec3 = m3.Vec3;
 /// The sun. At most one casts shadows (the first enabled one found).
 pub const DirectionalLight3D = struct {
     pub const scene_dims = .@"3d";
+    /// The colour of the light, sRGB.
     color: Color = .white,
+    /// Multiplies the linear colour. The sun lights every point with `color` times this.
     intensity: f32 = 3,
+    /// False turns the light off. Only the first enabled `DirectionalLight3D` lights the scene.
     enabled: bool = true,
     cast_shadows: bool = true,
     /// Cascades of the shadow map, 1 to 4.
@@ -41,7 +44,10 @@ pub const DirectionalLight3D = struct {
 
 pub const PointLight3D = struct {
     pub const scene_dims = .@"3d";
+    /// The colour of the light, sRGB.
     color: Color = .white,
+    /// Multiplies the linear colour. Well inside `range`, at `d` metres the light is `color * intensity / d^2`;
+    /// it is windowed to zero at `range`.
     intensity: f32 = 10,
     /// Light reaches no further than this, in metres.
     range: f32 = 8,
@@ -55,15 +61,22 @@ pub const PointLight3D = struct {
     volumetric_fog_energy: f32 = 1,
 };
 
+/// A light that shines in a cone along the entity's -z.
 pub const SpotLight3D = struct {
     pub const scene_dims = .@"3d";
+    /// The colour of the light, sRGB.
     color: Color = .white,
+    /// Multiplies the linear colour. Well inside `range`, at `d` metres on the axis of the cone the light is
+    /// `color * intensity / d^2`; it is windowed to zero at `range`.
     intensity: f32 = 40,
+    /// Light reaches no further than this, in metres.
     range: f32 = 14,
     /// Half angles of the cone, in degrees. Full intensity inside `inner`, none outside `outer`.
     inner_deg: f32 = 20,
+    /// Half angle of the cone at which the light reaches zero, in degrees. At least 0.5.
     outer_deg: f32 = 32,
     enabled: bool = true,
+    /// Gives the light a shadow map. At most 4 spot lights per frame get one, the nearest to the camera first.
     cast_shadows: bool = true,
     /// Depth bias in metres along the axis of the cone, at any distance. A point is also looked up 2 cm along its
     /// surface normal, scaled by `1 - N.L`.

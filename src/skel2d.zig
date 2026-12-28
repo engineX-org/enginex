@@ -821,32 +821,50 @@ pub const Skeleton2D = struct {
         if (s.clip.len > 0 and set.find(s.clip) == null) out.problem("no clip '{s}' in these clips", .{s.clip});
     }
 
+    /// The path of the `.skel2d` rig file: the bones and the parts. Empty draws nothing.
     rig: []const u8 = "",
+    /// The path of the `.clips2d` file that holds the clips. Empty leaves the rig in its rest pose.
     clips: []const u8 = "",
+    /// The path of the texture every part's UVs address. Empty draws the parts untextured.
     art: []const u8 = "",
+    /// The normal map for soft lights (`lights2d`), drawn with the same UVs as `art`.
     normal_art: []const u8 = "",
     /// The specular map: its rgb times `specular_color` is the colour of the highlight, `specular_shininess`
     /// (1 to 255) the exponent. Empty is no highlight.
     specular_art: []const u8 = "",
+    /// Multiplies the rgb of `specular_art` to give the colour of the highlight.
     specular_color: Color = .white,
+    /// The exponent of the highlight, 1 to 255. Higher is a smaller, sharper highlight.
     specular_shininess: f32 = 32,
+    /// Multiplies the colour of every vertex.
     modulate: Color = .white,
+    /// Draw order in the canvas: a higher z draws on top, and equal z keeps the order of the draws.
     z: i32 = 0,
+    /// The render graph layer the skeleton draws into. A name the graph lacks logs a warning and draws nothing.
     layer: []const u8 = "world",
+    /// The layer whose canvas draws the normal map. A name the graph lacks draws no normal or specular map.
     normal_layer: []const u8 = "normals",
     /// The layer whose canvas draws the specular map, for a graph whose lights pass has a `specular` target.
     specular_layer: []const u8 = "speculars",
+    /// How UVs outside 0 to 1 read `art`: `clamp`, `repeat_xy`, `repeat_x`, `repeat_y`, or `clamp_nearest`
+    /// that clamps and reads the nearest texel.
     wrap: gfx.Wrap = .clamp,
+    /// Off, the skeleton is not drawn. It still animates.
     visible: bool = true,
+    /// Lights touch it. Off, a skeleton that draws a `normal_art` or `specular_art` is still lit when `art` is
+    /// set and the graph has the `normal_layer`.
     lit: bool = true,
     /// Bits 0 to 7 that a light's `light_mask` is tested against; 0 is every light.
     light_layers: u8 = 0,
     /// The clip played when no `AnimGraph` is on the entity. Empty is the rest pose.
     clip: []const u8 = "",
+    /// `time` advances while this is on. Off, `clip` holds its pose at `time`.
     playing: bool = true,
+    /// `clip` starts over after its end. Off, it stops on its last pose and sets `playing` to false.
     loop: bool = true,
     /// 1 is real time. Below 0 counts as 0.
     speed: f32 = 1,
+    /// Seconds into `clip`. With `loop` it wraps at the clip's duration.
     time: f64 = 0,
     rt: Rt = .{},
 

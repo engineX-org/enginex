@@ -54,6 +54,7 @@ pub const State = enum(u8) {
     unknown_joint,
 };
 
+/// Places the entity on a joint of the skinned `Mesh3D` of another entity, such as a sword in a hand.
 pub const JointAttachment = struct {
     pub const scene_dims = .@"3d";
 
@@ -61,6 +62,7 @@ pub const JointAttachment = struct {
     target: Entity = Entity.null_entity,
     /// The glTF node name of the joint.
     joint: []const u8 = "",
+    /// The transform of the entity relative to the joint, in the joint's space.
     offset: Transform3D = .{},
 
     rt: Rt = .{},

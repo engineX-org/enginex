@@ -58,6 +58,7 @@ pub const Sprite2D = struct {
     /// Path of the image under the asset root. An empty path draws nothing.
     texture: []const u8 = "",
     /// The part of the texture to draw, in texels from its top left. A rect with no area is the whole texture.
+    /// A `SpriteAnimator2D` on the entity sets it each frame.
     region: Rect = .{},
     /// The point of the sprite that sits at the entity's position, in texels from the centre of the region, y down:
     /// (0, 0) is the centre, (0, h / 2) the middle of the bottom edge of a region h texels high, (-w / 2, -h / 2)
@@ -68,19 +69,24 @@ pub const Sprite2D = struct {
     /// Mirror the texels inside the region's rectangle.
     flip_x: bool = false,
     flip_y: bool = false,
+    /// Multiplies the colour of the texels.
     modulate: Color = .white,
-    /// Draw order within the layer: higher is in front.
+    /// Draw order within the layer: higher is in front. Sprites with the same `z` draw in scene order: by scene
+    /// id, then the entities without one in the order they were made.
     z: i32 = 0,
+    /// The render graph layer the sprite draws into. A name the graph lacks logs a warning and draws nothing.
     layer: []const u8 = "world",
     /// The layer whose canvas draws the normal map, for a graph with soft lights.
     normal_layer: []const u8 = "normals",
-    /// A normal map the size of `texture`, read with the same region and flips. Empty is a flat sprite.
+    /// A normal map the size of `texture`, read with the same region and flips. Its x is mirrored for `flip_x` and
+    /// its y for `flip_y`, and it turns with the sprite's rotation and scale sign. Empty is a flat sprite.
     normal_texture: []const u8 = "",
     /// The layer whose canvas draws the specular map, for a graph whose lights pass has a `specular` target.
     specular_layer: []const u8 = "speculars",
     /// A specular map the size of `texture`, read with the same region and flips. Empty is no highlight.
     /// Its rgb times `specular_color` is the colour of the highlight, a texel with alpha below one half has none.
     specular_texture: []const u8 = "",
+    /// Multiplies the rgb of `specular_texture` to give the colour of the highlight.
     specular_color: Color = .white,
     /// The exponent of the highlight, 1 to 255: `max(dot(N, H), 0) ^ specular_shininess`, with H halfway
     /// between the direction to the light (which has the light's `height`) and the viewer.
@@ -89,8 +95,20 @@ pub const Sprite2D = struct {
     light_layers: u8 = 0,
     /// Lights touch the sprite. Off, it is drawn as its texture shows.
     lit: bool = true,
+    /// `nearest` reads the nearest texel, for sharp pixel art. `linear` blends neighbouring texels and stays half a
+    /// texel inside `region`, so the rest of a sheet does not bleed in.
     filter: Filter = .nearest,
     visible: bool = true,
+};
+
+/// Which edges of a `Parallax2D` sprite stay outside the view on one axis.
+pub const Cover = enum {
+    none,
+    /// The sprite's top (left) edge is not drawn inside the view: it is moved up (left) until it is at the view's edge.
+    low,
+    /// The sprite's bottom (right) edge is not drawn inside the view: it is moved down (right) until it is at the view's edge.
+    high,
+    both,
 };
 
 /// Makes the `Sprite2D` on the same entity scroll at a factor of the camera's motion. The sprite is drawn
@@ -105,25 +123,23 @@ pub const Sprite2D = struct {
 /// `repeat` tiles the sprite: a period above 0 on an axis draws copies at multiples of it, enough to cover the view
 /// at any camera position. On a layer with `per_output` in the graph, each output draws the sprite from its own view
 /// (split screen); on any other layer the sprite is drawn once, from output 0.
-pub const Cover = enum {
-    none,
-    /// The sprite's top (left) edge is not drawn inside the view: it is moved up (left) until it is at the view's edge.
-    low,
-    /// The sprite's bottom (right) edge is not drawn inside the view: it is moved down (right) until it is at the view's edge.
-    high,
-    both,
-};
-
 pub const Parallax2D = struct {
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{
         .factor = .{ .step = 0.01 },
     };
+    /// On each axis, the sprite moves on the screen by this times what the view moves. 1 pins it to the world,
+    /// 0 to the screen.
     factor: Vec2 = .{ .x = 0.5, .y = 0.5 },
+    /// The view centre in world units at which the sprite sits where its transform puts it.
     origin: Vec2 = .{},
     /// The distance in world units between copies on each axis; 0 draws one copy on that axis.
     repeat: Vec2 = .{},
+    /// Which of the sprite's left (`low`) and right (`high`) edges stay at or past the view's edge. It applies
+    /// only while the sprite is at least as wide as the view.
     cover_x: Cover = .none,
+    /// Which of the sprite's top (`low`) and bottom (`high`) edges stay at or past the view's edge. It applies
+    /// only while the sprite is at least as high as the view.
     cover_y: Cover = .none,
 };
 
