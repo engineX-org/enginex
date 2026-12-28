@@ -69,3 +69,76 @@ model, `models/rig.glb`, which `tools/make_rig.py` makes.
 To add a function to `math.det`, add its inputs to the table generator,
 regenerate the golden table and run `zig build test-det` on x86_64 and on
 arm64.
+
+## The editor
+
+The editor lives in `src/editor/`. `-Deditor=false` keeps every editor file,
+Dear ImGui and the cimgui bindings out of the build, and `zig build
+check-cross` passes with both settings. Dear ImGui, the docking branch, comes
+from floooh/dcimgui, pinned by commit in `build.zig.zon`, and drives sokol
+through `sokol_imgui`. The 3D Scene view's gizmo is ImGuizmo, pinned by commit
+as a lazy dependency. It is fetched and compiled as C++ only when `-Deditor` is
+on, with `editor/gizmo_shim.cpp` as its C interface for the Zig side. Both are
+MIT.
+
+- Undo. A field edit is a command with the scene id, the component and its
+  bytes before and after, and a drag or typing merges into one. The bytes own
+  their strings and name entities by scene id, so they survive a rebuild.
+  Create, duplicate, delete, adding or removing a component and adding a
+  prefab store the scene text before and after and hand it to the host's
+  reload. `editor/doc.zig` holds every command and has no ImGui, so
+  `editor/tests.zig` and `zig build courier-check -- --headless
+  --editor-probe` drive them directly.
+- Rendering. `ctx.gfx.requestView` asks for a view. With an editor the graph
+  runs once per visible view into its own RGBA8 image, `ctx.gfx.viewImage`,
+  and the interface is drawn into the window afterwards with
+  `ctx.gfx.postFrame`. The Scene view has its own camera and draws the world
+  layers only, since the layers a graph draws in screen space, such as the
+  background, foreground and HUD, are laid out for the game's camera. The Game
+  view's size is the size the game records its frame for. The editor builds
+  the 3D frame once for each view.
+- Temporal antialiasing. Each view keeps its own jitter state, previous view
+  matrices and history. A model's own motion comes from the poses the Game
+  view already recorded.
+- Context preview. `editor.context.leaveOut` leaves the instances of the
+  edited file out of the context world. In 3D, `editor.context.attach3D` hands
+  that world to `Render3d.setContext` once a frame, and the PBR shader takes
+  `context_dim` of colour and light out of its models in the Scene view's
+  frame, slot 1. The shots `editor_game_context_on.png` and `_off.png`, and a
+  probe that compares the recorded commands, check that the Game view does not
+  change with the switch.
+- Input. ImGuizmo ignores clicks that land on a widget, so the window has no
+  widget over the 3D view: `ConfigWindowsMoveFromTitleBarOnly` is on and the
+  view reads the mouse directly.
+- Screenshots. `ctx.gfx.requestScreenshot` of an editor frame captures the
+  whole window, on Metal and GL. `zig build courier-check --
+  --editor-shots=<dir>` plays Courier's scripted session,
+  `examples/courier/editor_script.zig`, and saves thirteen pictures: two of
+  the Render Graph panel, then default, selected, moved
+  (`--editor-select=<id>`), a floor with its style (`--editor-floor=<id>`), a
+  prefab tab (`--editor-prefab=<path>`), the Inspector on a capsule collider
+  (`--editor-capsule=<id>`), the row menu of that entity with Open scene open,
+  a sub-scene tab (`--editor-subscene=<file>`, centred with
+  `--editor-subfocus=<id>`) without and with its context, and the Game view
+  with the context on and off. Without the id flags the session finds its
+  entities by name, so it keeps working when the scene's ids change. The
+  session checks itself and exits with 1 when an edit does not show in the
+  document, a picture is missing, or a pair of pictures that must differ or
+  be equal is not. It runs with seed 1 unless `--seed` says otherwise, so two
+  offscreen runs save the same bytes.
+- Tabs. A panel never opens, switches or closes a tab while it draws, since
+  the change rebuilds the world and the entity list the panel is walking.
+  `ed.tabs.request(ed, path)` and `ed.tabs.requestNew()` queue it, and
+  `ed.tabs.applyRequests(ed)` runs it at the start of the next frame, next to
+  the tab bar's own requests.
+- Inspector widgets. Every widget has an ID of its own: a struct, a union
+  payload, an array element or an optional payload pushes one.
+  `editor.id_check.run(gpa, &registry)` draws every component headless and
+  counts duplicates. Courier's tests, `zig build test-hero3d` and the editor
+  tests call it.
+- Optionals, unions and sparse enums are edited through accessors the
+  registry generates in `Field`, `opt`, `un` and `values`, not by layout.
+- Paths. The editor builds the path of every file it reads, lists or saves
+  from `source_dir` with `Doc.sourcePath`, or from the folder of a data set
+  with `Doc.dataPath`, never from the working directory. `Doc.sourceName`
+  turns a typed absolute path below the source folder into a name.

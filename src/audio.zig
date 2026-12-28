@@ -563,7 +563,7 @@ pub const Mixer = struct {
     }
 
     /// Adds the system that plays `AudioSource` components (`.update`) through this mixer. The game runner does it
-    /// for a game that owns no world; a game that makes its own world calls it. Calling it twice adds one system.
+    /// for the world it makes (`Options.scene` set); a game that makes its own world calls it. Calling it twice adds one system.
     pub fn install(mx: *Mixer, w: *ecs.World) void {
         if (!w.firstInstall(Mixer)) return;
         w.insertResource(Output{ .mixer = mx });

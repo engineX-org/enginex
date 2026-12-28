@@ -1,0 +1,349 @@
+# The editor
+
+`enginex.editor` is a scene editor that wraps a game. It edits the scene file
+the game loads, with the game's own component types, and runs the game's own
+tick on Play. Every game takes `--editor`:
+
+```sh
+zig build run -- --editor                        # a game made by enginex init
+zig build courier -- --editor                    # Courier, in the engine repository
+zig build -Doptimize=ReleaseFast -Deditor=true   # a Release build with the editor
+zig build -Deditor=false                         # no editor and no Dear ImGui in the binary
+```
+
+`-Deditor` defaults to true for Debug builds and false otherwise. Without it,
+`enginex.editor` is an empty struct and the editor adds nothing to the binary.
+A tab of a 3D scene opens the [3D Scene view](editor-3d.md).
+[Editor hooks](editor-hooks.md) covers what a game can give the editor.
+
+## Panels
+
+The panels are docked: Hierarchy on the left, Scene and Game in the middle,
+Inspector on the right with Animation Graph below it, and Assets, Console,
+Profiler and Render Graph below the views. The first run builds this layout.
+After that, `imgui.ini` in the game's user data folder keeps the layout the
+user made, and View > Reset layout goes back to the first one. The folder is
+named after the game's `Options.name`:
+
+| Platform | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/<name>` |
+| Windows | `%APPDATA%\<name>` |
+| Linux | `$XDG_CONFIG_HOME/<name>`, else `~/.config/<name>` |
+
+The file is per user and per game, so it is not in the project folder and does
+not show up in version control. A scripted session and the editor check
+(`ENGINEX_EDITOR_CHECK`) neither read nor write it. They start from the
+first-run layout, so their pictures do not depend on a user's layout.
+
+| Panel | What it does |
+| --- | --- |
+| Scene | The world through the game's render graph, with the editor camera, a grid, outlines of colliders and triggers, picking and moving. See below. |
+| Game | What the game's camera shows, with its HUD, drawn for the size of the panel. |
+| Hierarchy | The entities that have a scene id, as a tree by `ChildOf`. See below. |
+| Inspector | Every registered component of the selection. See below. |
+| Assets | The `.scene` and data files below the source folder. Drag a scene into the Scene view or the Hierarchy to instance it, at the drop position in the Scene view. Double click a scene to open it in a tab, or a style to edit it in the Style panel. |
+| Style | The data file picked in Assets: its fields, Save and Revert. |
+| Console | The editor's messages, scene load warnings and errors, and the graphics log. |
+| Profiler | The [profiler](profiling.md)'s frame times, GPU time and busiest zones. |
+| Render Graph | The passes of the render graph and the quality settings. See [Panels for animation and rendering](#panels-for-animation-and-rendering). |
+
+## The 2D Scene view
+
+| Action | Input |
+| --- | --- |
+| Pan | Middle or right drag, or Space and left drag |
+| Zoom | The wheel, at the cursor |
+| Frame the selection | F, or View > Frame selection |
+| Select | Left click. Click the same spot again to cycle through what lies there. |
+| Move | Left drag the selection |
+| Snap to the grid | Hold Ctrl (Cmd), or tick Snap in the toolbar. The grid step is in the toolbar. |
+
+An entity shows the outlines its game gives through `editorShapes`. Without
+them it shows as a point at its `Transform2D`. Moving a parent in the Scene
+view or the Inspector moves its children, since the views draw world
+transforms and the editor brings them up to date every frame.
+
+The toolbar also switches the Grid, the Outlines, the Debug shapes of
+[Debug drawing](debug-drawing.md), the navigation mesh, and the Context
+preview of [Editor hooks](editor-hooks.md#context-preview).
+
+## The Hierarchy
+
+- Instances of scene files are marked `instance`. An instance nested in
+  another file's tree shows its file name, such as `hero.scene`, and the other
+  nodes of an instance show `node`.
+- A click selects and pans the Scene view to the entity in 0.15 s, keeping the
+  zoom. A double click or F also zooms to fit its sprite, collider or area. An
+  entity with no extent is centred on its transform.
+- Drag a row onto another to make it a child. It keeps its place in the world.
+  Hold Alt (Option) to keep its local transform instead, so it moves with the
+  new parent. Drop it on the empty space to take it out of its parent. This
+  works for `Transform2D` and `Transform3D` entities, when both have the same
+  kind, and onto a prefab instance or any node of one. A move that cannot be
+  done says why in the Console. Each move is one undo step.
+- + Entity adds an entity. F2 or the row menu renames, Ctrl+D duplicates, and
+  Del or Backspace deletes.
+- Right click a row for its menu. Open scene has one entry per file behind the
+  row: the file that defines it, the files that hold or layer on it, then the
+  tab's file. Each opens in its own tab.
+
+## The Inspector
+
+The Inspector draws every registered component of the selection from the
+registry's field description: ints, floats, bools, enums, `Vec2`, colours,
+rectangles, arrays, optionals, nested structs, strings and entity pickers. The
+`min`, `max` and `step` hints apply.
+
+- A field that overrides its prefab is bold, with an R button that reverts it.
+- Components the game derives are read only.
+- Add component and remove buttons change the set of components.
+- A string field with a texture hint shows a thumbnail and a `...` picker of
+  the png files below the asset root, filtered by folder and text.
+- A field with a `pick` hint shows a list with a filter, as
+  [Editor hooks](editor-hooks.md#fields-picked-from-a-list) describes.
+- On a prefab instance, Apply to scene file writes the instance's values into
+  the prefab file, and Revert to scene file puts the prefab's values back.
+  Revert keeps the position of a 2D root, and the position, rotation and
+  scale of a 3D root, and it is one undo step.
+
+Slices cannot be resized in the Inspector. A node of a prefab tree cannot be
+deleted on its own in a scene tab. A prefab tab can delete it from the file.
+
+## Play and Stop
+
+The toolbar has Play. While the game runs it has Stop and Pause, then
+Resume.
+
+- Play saves the scene to memory, builds the game from it and runs its normal
+  tick.
+- Stop builds the scene again from that copy, so nothing the game did stays.
+- Edits and saving are off while the game runs.
+
+## Undo and saving
+
+Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes, also across Play and Stop.
+A drag or a run of typing is one undo step.
+
+Ctrl+S writes the scene file in the source folder. Saving an unedited scene
+gives the bytes of the file. The File menu has:
+
+- New scene: `scenes/new_scene.scene`, or `new_scene_2.scene` and up when
+  that name is taken, in its own tab;
+- Save as: writes the tab under a new name and keeps editing it under that
+  name;
+- Save selection as scene: writes the entity, its `ChildOf` descendants and
+  their prefab trees as a scene file, and replaces them with an instance of
+  that file;
+- Rescan assets, and Reload files from disk.
+
+A path typed in Save as is a name below the source folder. An absolute path
+below that folder is accepted and stored as that name, and an absolute path
+outside it is refused.
+
+Save selection as scene puts the entity at the origin of the new file, as its
+first entity. The instance keeps the scene id, name, parent and place of the
+entity, and anything that pointed at the entity points at the instance. A
+selection that points across its edge, or that is pointed at from outside
+anywhere but its root, is refused. So is a node of an instance. The editor
+serves the new file to the game from memory, so it works whatever the game's
+source is. All of it is undoable.
+
+## Tabs
+
+Every open file has a tab over the Scene view. Double click a `.scene` in
+Assets, use Open scene in a tab in the Inspector, or Open scene in the row menu
+of the Hierarchy. The game has one world,
+so only the active tab's entities exist. The other tabs keep their scene as
+text, with their own undo history, selection and camera. Switching rebuilds
+the game from the other tab's text. A tab shows exactly its file, and the
+editor adds nothing to it.
+
+- A scene file, with `.id` entities, opens as a scene. Ctrl+S writes it like
+  the main scene.
+- A prefab file opens as one instance of itself in an empty scene, with scene
+  id 1, and edits the whole file as a tree.
+
+In a prefab tab, + Entity, Duplicate, a prefab dropped in the Hierarchy or the
+Scene view, and a new entity's parent all go under the selected node, else
+under the root. The top level is the root. A move to the top level therefore
+means the root, and the root cannot be deleted, copied or given a parent.
+
+Ctrl+S in a prefab tab writes the file with `scene.applyTabToPrefab`: new
+nodes with their components and parent, deleted nodes and moved nodes, by
+local id. Then the game is built again from the files, so every instance in
+the other tabs shows the new prefab when you switch to it, with its overrides
+on the other nodes. What the file cannot hold is refused with a Console
+message and nothing is written, as [Prefabs](prefabs.md#prefab-tabs) lists. A
+file that is a variant of a prefab with children takes no new node. Add it to
+the base.
+
+A save is not an undo step. The edit just before it remembers the file text
+from before and after. Ctrl+Z on that edit puts the old file text back in
+memory and undoes the edit. Only this tab reads that text, the other tabs keep
+the file on disk, and the tab shows as unsaved. Redo serves the saved text
+again, and the tab is clean once it equals the disk. The disk changes at the
+next save.
+
+Apply to scene file, Revert to scene file and Ctrl+S in a prefab tab refuse
+with a Console error when the prefab file, or one it is layered on, changed on
+disk after the scene loaded it. File > Reload files from disk reads them again.
+
+## Panels for animation and rendering
+
+### Animation Graph
+
+A debugger for the selected entity with an `AnimGraph`. It shows the active
+state path, the transition progress of each machine, the layer and clip
+weights, the parameters, which can be edited, and the last transitions with
+their ticks.
+
+- While the game runs it reads and writes the live component. A game that
+  sets a parameter every tick overwrites an edit on the next tick, and Pause
+  keeps it.
+- In edit mode it runs a preview copy of the saved state, tied to the loaded
+  graph as Play would tie it. A time slider from 0 to 20 s, in engine ticks,
+  replays the graph from that state with the parameters set in the panel. Each
+  preview parameter has a Reset button, and the scene is never changed or
+  marked dirty.
+- The entity needs a `Mesh3D` with a skinned model and an `Animator3D`, since
+  the game runs the graph only then. The panel says what is missing, and that
+  a 2D build has no animation graphs. It does not draw a pose in the Scene
+  view.
+
+### Animation Graph Editor
+
+A node editor for `.animgraph` files. The canvas shows one state machine:
+states as boxes, transitions as arrows and the any state in the corner. Drag a
+state to move it, and double click one to open a nested machine. The buttons
+above the canvas add a state, a transition from the selected state or from any
+state, set the entry state and delete.
+
+- The left column has the parameters, with name, kind, default and a value
+  that drives the preview or the running game, then the layers and the bone
+  masks.
+- The right column has the settings of the selection. A state and what it
+  plays: a clip with speed, loop, sync group and events, a 1D blend with its
+  samples on a strip, a 2D blend with a point editor, or a machine. The point
+  editor shows the triangulation and the weights and takes drags of the
+  samples and of the preview point. A transition has crossfade, exit time,
+  priority, ease and conditions. A layer has weight, weight parameter, mask
+  and additive. A mask has joints ticked from the model's skeleton or the 2D
+  rig's bones.
+- Below the canvas a time slider replays the edited graph from the saved state
+  of the entity that uses it, with the clip lengths of its model or rig. The
+  active state and transition light up with their weights. While the game
+  plays, the canvas shows the running graph.
+- The problems of the file are listed, and a click shows the node: what the
+  game refuses to load, states no transition reaches, transitions to nodes
+  that are not states, parameters that are not declared, conditions on a
+  parameter of the wrong kind, nodes the output does not reach, and a state
+  with more than 8 transitions out of it.
+
+Every change is one undo step. Save writes the file and builds the scene again
+so it runs the saved graph. A running game runs the saved file, never unsaved
+edits.
+
+### Skeleton 2D
+
+The rig, a `.skel2d` file, of the selected entity with a `Skeleton2D`.
+
+- The Bones column lists the bones as a tree and edits the picked one: name,
+  parent, rest position, turn, scale and tip. Add bone puts a child at the tip
+  of the picked bone. A bone is deleted with its children, or its children
+  take its parent and stay where they are.
+- The Mesh column lists the parts and adds a part as a grid of triangles over
+  a rectangle. It binds a part or the picked vertices to the picked bone, and
+  weights them by their distance to the two nearest bones.
+- The Weights column shows up to 4 bones for each picked vertex, with a number
+  for each weight.
+- The tools take the clicks of the Scene view. Move bones drags a joint or a
+  tip. Add bone puts a joint at the click and drags its tip. Pick vertices
+  picks the nearest vertex, and Shift adds. Paint weights adds, subtracts or
+  smooths the weight of the picked bone under a brush with a radius and a
+  strength. A vertex an edit touches is written with weights that sum to 1.
+- While the panel is open, the Scene view draws the bones, the picked bone in
+  yellow, the edges of the mesh and a dot on each vertex. The dot's colour is
+  the weight of the picked bone, from blue at 0 over green to red at 1.
+- The clip list samples a clip of the entity's `.clips2d` file on the rig as
+  edited, at the time of the slider or playing, and the overlay shows that
+  pose. The tools work on the rest pose.
+
+Every change is one undo step. Save writes the file in the form
+`skel2d.writeRig` gives it and builds the scene again. A running game runs the
+saved file, never unsaved edits.
+
+Clips and masks name bones. Renaming a bone renames it in the `.clips2d` and
+`.animgraph` files of the rig: the clips and graph of each entity of the scene
+that uses the rig, and the files of the folder that name no bone the rig
+lacks. The rig and those files are written at once, as one undo step that puts
+back the bytes each file had. Deleting a bone that such a file names asks
+first: drop its tracks and mask entries from the files, or leave the files,
+which then show as problems in the panel. The line beside Save names the files
+written, and a clip or graph file that does not load, which is left as it is,
+with its error.
+
+### Bone Map
+
+The `.bonemap` of the selected entity's model, or of a clip library its
+`Animator3D` names. The rig list picks which.
+
+- The roles are listed by body part, each with its joint, and with the guess
+  when the guess differs. A role that an issue names is red, and `*` marks a
+  role retargeting needs.
+- Pick a role, then click a joint in the joint list to give it to the role.
+  The filter narrows the list by name. A joint plays one role, so the entry of
+  another role that named it goes.
+- Use guess gives the role the joint its name suggests, and Clear leaves it
+  without one. Use guess for all drops every entry. Keep translation adds the
+  role to `keep_translation`.
+- The bar has `guess`, `retarget` and `hips_scale`, and shows the naming
+  scheme the guess found.
+- The Issues list has what `humanoid.resolve` and `sideIssues` report, and the
+  required roles without a joint. These are a joint the rig lacks, a repeated
+  joint or role, a joint on the other side of the model, and a joint outside
+  its limb chain. A click on an issue picks its role.
+- The Scene view marks the joint of the picked role in yellow. With "mark
+  every mapped joint" it marks every mapped joint: left roles blue, right roles
+  red and centre roles green. The map of a library draws the library's rest
+  skeleton at the entity.
+- The preview retargets one clip of a library to the model with the maps as
+  edited, and poses the model at the time of the slider or playing. The entity
+  needs an `Animator3D` for that. The pose goes back when the preview ends.
+
+Every change is one undo step. Save writes the file beside the model in the
+form `humanoid.write` gives it, bakes the retargeted clips again and builds
+the scene again. A running game runs the saved file, never unsaved edits.
+
+An entry can name a joint the rig no longer has, as after a model came back
+with the joint renamed. The Issues column then renames it to a joint of the
+rig or drops it, in the map and in everything else that names it for the
+model. That is the masks of the graph files, and the fields of scene and
+prefab files whose hint is `.pick = .{ .joint = ... }`, such as
+`JointAttachment.joint` and `IkRig.hips`, with prefabs, overrides and open tabs
+included. Only the name changes in a scene file. A drop leaves a single name
+empty, takes the name out of a list, and asks first when such a file names the
+joint. A graph, scene or prefab file that does not load is left as it is. The
+line beside Save and the Console name it with its error, and the question
+before a drop lists it. The map and those files are written at once, as one
+undo step that puts back the bytes each file had and removes a file it made.
+
+### Render Graph
+
+A tab next to Profiler.
+
+- A Quality section picks antialiasing and upscaling by name, as
+  [Quality settings](quality-settings.md) describes.
+- The passes are listed in order, each with an on switch. A disabled pass
+  skips its drawing, and its target is still cleared.
+- The settings of the selected pass are the fields of its effect, or the
+  parameters of its material with sliders and colour pickers, and they apply
+  live.
+- Save graph writes `render.zon`, and Save material writes the material file.
+- The Targets list has a samples selector for each target: 1x, 2x, 4x or 8x.
+- The target viewer shows any render target as the frame left it, or
+  `(output)`, the final image of the view. It has a channel select, RGB, R, G,
+  B or A, and an exposure in EV for float targets. The viewer draws even when
+  no view panel is visible, so it follows every edit at once.
+
+Shader hot reload messages go to the Console and a toast.

@@ -32,12 +32,12 @@
 
 # Manual: scenes and editor
 
-- [Scenes]()
-- [Prefabs]()
-- [Data files]()
-- [The editor]()
-- [The 3D editor]()
-- [Editor hooks]()
+- [Scenes](manual/scenes.md)
+- [Prefabs](manual/prefabs.md)
+- [Data files](manual/data-files.md)
+- [The editor](manual/editor.md)
+- [The 3D editor](manual/editor-3d.md)
+- [Editor hooks](manual/editor-hooks.md)
 
 # Manual: rendering
 
@@ -89,7 +89,7 @@
 
 # Manual: audio
 
-- [Audio]()
+- [Audio](manual/audio.md)
 
 # Platforms
 
@@ -110,7 +110,7 @@
 # Reference
 
 - [Components]()
-- [Scene format]()
+- [Scene format](reference/scene-format.md)
 - [Render graph format]()
 - [Material format]()
 - [Animation graph format]()

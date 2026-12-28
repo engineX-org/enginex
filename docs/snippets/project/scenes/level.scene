@@ -1,0 +1,14 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 12,
+            .name = "rebel_1",
+            .prefab = "prefabs/rebel.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2256, 480 } },
+                .Enemy = .{ .patrol_range = 144 },
+            },
+        },
+    },
+}
