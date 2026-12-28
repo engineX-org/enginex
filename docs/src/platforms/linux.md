@@ -14,6 +14,16 @@ links.
   and no swapchain and draws into an image of the shot size. With OpenGL the
   run opens a window instead, since a GL context needs one.
 
+## Shipping
+
+A shipping build for Linux links the libraries of a Linux sysroot from the
+engine's flake, on macOS or Linux, and runs on glibc 2.38 or newer: Debian 13,
+Ubuntu 24.04, Fedora 39, RHEL 10 and later, not Debian 12, Ubuntu 22.04 or
+RHEL 9. The Vulkan build needs a Vulkan 1.3 loader and driver, the GL build
+OpenGL 4.3. [Shipping
+builds](../build/shipping.md#linux) has the commands and the libraries a
+player needs.
+
 ## The window and vsync
 
 sokol_app multiplies the window by `Xft.dpi / 96`. An app with `high_dpi =

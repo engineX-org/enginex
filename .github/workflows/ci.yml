@@ -37,6 +37,23 @@ jobs:
         run: nix develop -c zig build test-lint-rules
       - name: Compile for Windows and Linux
         run: nix develop -c zig build check-cross
+  linux-link:
+    name: Link the shipping build for Linux (${{ matrix.backend }})
+    runs-on: ubuntu-26.04-arm
+    strategy:
+      matrix:
+        backend: [vulkan, gl]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v6
+        with:
+          path: /tmp/zig-global/p
+          key: zig-pkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig.zon', 'lint/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ runner.arch }}-
+      - name: Link for x86_64 and aarch64 Linux
+        run: nix develop -c nix run .#check-linux -- -Doptimize=ReleaseSafe -Dbackend=${{ matrix.backend }}
   test:
     name: Test
     runs-on: macos-latest

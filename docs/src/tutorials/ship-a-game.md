@@ -2,8 +2,8 @@
 
 This tutorial ships the game of [A 2D platformer](2d-platformer.md): it makes
 a shipping build, runs it from a folder of its own, packs that folder for
-players, and builds the same game for Windows. Every command runs in the
-folder of the game. [Shipping builds](../build/shipping.md) is the reference
+players, and builds the same game for Windows and Linux. Every command runs in
+the folder of the game. [Shipping builds](../build/shipping.md) is the reference
 for each step.
 
 ## Step 1: a shipping build
@@ -105,6 +105,44 @@ platformer.exe: PE32+ executable (console) x86-64, for MS Windows
 The Windows build draws with Direct3D 11, the default of the platform. This
 build is checked to link only: no Windows machine ran it for this page.
 `platformer-windows.zip` is 2.2 MB.
+
+## Step 5: build for Linux
+
+A Linux build links the X11, PulseAudio and Vulkan libraries of a Linux
+sysroot, which the flake of engineX builds from the packages on
+cache.nixos.org. It needs [Nix](https://nixos.org/download/) on the build
+machine, macOS or Linux:
+
+```sh
+nix build github:engineX-org/enginex#linux-sysroot-x86_64 -o linux-sysroot-x86_64
+ROOT=$PWD/linux-sysroot-x86_64
+PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$ROOT/lib/pkgconfig:$ROOT/share/pkgconfig" \
+  zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu -Dlinux-sysroot="$ROOT" \
+  --prefix zig-out/linux
+cp -R zig-out/linux/bin platformer-linux
+tar -czf platformer-linux.tar.gz platformer-linux
+```
+
+The build wrote `zig-out/linux/bin/platformer`, 5.0 MB, and the same `assets`
+folder. `platformer-linux.tar.gz` is 2.2 MB. `file` reports:
+
+```text
+platformer: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.0.0, stripped
+```
+
+The game draws with Vulkan. `-Dbackend=gl` builds it for OpenGL 4.3 instead,
+for a GPU without Vulkan 1.3. For 64-bit ARM, build
+`linux-sysroot-aarch64` and pass `-Dtarget=aarch64-linux-gnu`.
+
+The player needs glibc 2.38 or newer, which Debian 13, Ubuntu 24.04, Fedora 39
+and later have, and the X11, PulseAudio and Vulkan or GL libraries that
+desktop distributions install. The Vulkan build needs a driver for Vulkan 1.3.
+[Shipping builds](../build/shipping.md#linux) lists the libraries. The folder built on a Mac,
+copied unchanged to a Debian-based laptop with an AMD GPU and no Nix in the
+environment, ran with Vulkan and with OpenGL:
+
+![The Linux build running from its folder: the same crate, rock floor and
+lantern](ship-a-game/shipped-linux.jpg)
 
 ## What to check before you ship
 
