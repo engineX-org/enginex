@@ -1,4 +1,5 @@
 const anim = @import("../anim/anim.zig");
+const audio = @import("../audio.zig");
 const camera2d = @import("../camera2d/camera2d.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
@@ -43,7 +44,7 @@ const Lamp = struct {
 };
 
 fn registry() scene.Registry {
-    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D } ++ sprite2d.components ++ lights2d.components ++ anim.components);
+    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D } ++ sprite2d.components ++ lights2d.components ++ anim.components ++ audio.components);
 }
 
 const hero_sheet: [:0]const u8 =
@@ -73,6 +74,7 @@ const scene_text =
     \\        .{ .id = 6, .name = "cam", .components = .{ .Camera2D = .{}, .CameraFollow2D = .{ .target = 1 } } },
     \\        .{ .id = 7, .name = "dusk", .components = .{ .CanvasModulate = .{} } },
     \\        .{ .id = 8, .name = "walker", .components = .{ .Transform2D = .{ .pos = .{ 40, 40 } }, .NavAgent2D = .{} } },
+    \\        .{ .id = 9, .name = "drone", .components = .{ .AudioSource = .{ .asset = "sfx/drone.wav", .mixer = .{ .effects = .{ .{ .reverb = .{ .on = true, .room = 0.55, .damping = 0.6, .wet = 0.08, .dry = 1 } }, .{ .custom = .{ .on = true, .effect = .{ .Echo = .{ .feedback = 0.4 } } } }, .none, .none } } } } },
     \\    },
     \\}
     \\
@@ -125,6 +127,7 @@ const Rig = struct {
     ctx: *c.ImGuiContext,
 
     fn open() !*Rig {
+        audio.registerEffect(Echo);
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.scratch = try Scratch.init();
@@ -287,6 +290,21 @@ const Names = struct {
     fn deinit(s: *Names) void {
         for (s.list.items) |n| alloc.free(n);
         s.list.deinit(alloc);
+    }
+};
+
+const Echo = struct {
+    feedback: f32 = 0.5,
+    tail: f32 = 0,
+
+    pub const scene_skip = .{"tail"};
+
+    pub fn process(e: *Echo, block: []f32, channels: u32) void {
+        _ = channels;
+        for (block) |*x| {
+            e.tail = x.* + e.tail * e.feedback;
+            x.* = e.tail;
+        }
     }
 };
 
@@ -798,4 +816,46 @@ test "editor: code that turned an entity shows its angle in the Inspector and sa
     const text = try doc.sceneBytes();
     defer alloc.free(text);
     try expect(std.mem.find(u8, text, ".pos = .{ 30, 10 }, .rot_deg = 30") != null);
+}
+
+test "editor: the Inspector edits the parameters of a custom effect in an AudioSource chain, saves them and undoes the edit" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    r.select(9);
+    const key = "num:AudioSource.mixer.effects[1].effect.Echo.feedback";
+    try r.click("list:AudioSource.mixer.effects");
+    r.settle();
+    try expect(r.has("type:AudioSource.mixer.effects[1].effect"));
+    try expect(r.has(key));
+
+    r.frame();
+    const q = r.ed.inspector.marks.rect(key).?;
+    c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + 12, q[1] + q[3] * 0.5);
+    r.settle();
+    c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);
+    c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
+    r.settle();
+    c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
+    c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, false);
+    r.settle();
+    r.press(c.ImGuiKey_Backspace);
+    r.typeText("0.7");
+    r.press(c.ImGuiKey_Enter);
+    r.settle();
+
+    const src = r.world().get(audio.AudioSource, r.entity(9)).?;
+    const echo: *const Echo = @ptrCast(@alignCast(src.mixer.effects[1].custom.effect.params.?));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.7), echo.feedback, 1e-6);
+    {
+        const text = try doc.sceneBytes();
+        defer alloc.free(text);
+        try expect(std.mem.find(u8, text, ".effect = .{ .Echo = .{ .feedback = 0.7 } }") != null);
+    }
+    try doc.undo();
+    {
+        const text = try doc.sceneBytes();
+        defer alloc.free(text);
+        try expect(std.mem.find(u8, text, ".effect = .{ .Echo = .{ .feedback = 0.4 } }") != null);
+    }
 }

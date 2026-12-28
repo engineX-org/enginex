@@ -10,7 +10,7 @@ const ig = @import("ig.zig");
 const std = @import("std");
 const c = ig.c;
 
-const Mark = struct { key: [40]u8 = undefined, len: u8 = 0, rect: [4]f32 = @splat(0) };
+const Mark = struct { key: [80]u8 = undefined, len: u8 = 0, rect: [4]f32 = @splat(0) };
 
 const Pending = struct {
     id: c.ImGuiID = 0,

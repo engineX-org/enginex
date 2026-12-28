@@ -370,6 +370,18 @@ fn writeValue(w: *Writer, f: *const Field, bytes: []u8) !void {
             try w.writeAll(" }");
         },
         .void => try w.writeAll("{}"),
+        .dynamic => {
+            const i = f.dyn.?.index(bytes) orelse return w.writeAll("null");
+            const no_entities = struct {
+                fn idOf(_: *anyopaque, _: enginex.ecs.Entity) error{UnsavedReference}!?u32 {
+                    return null;
+                }
+            };
+            var none: u8 = 0;
+            try w.print(".{{ .{s} = ", .{f.dyn.?.name(i)});
+            try f.dyn.?.write(i, w, .{ .ctx = &none, .idOf = no_entities.idOf }, f.dyn.?.payload(bytes));
+            try w.writeAll(" }");
+        },
     }
 }
 

@@ -25,6 +25,7 @@ request.
 | `test-anim3d-editor` | Open anim3d in the editor: the scene loads, the Scene view draws the character, the IK overlay of the selection and the bone map markers of the human, a save round-trips (needs a window and a GPU) |
 | `test-anim3d-face` | Rendered check of the face targets of anim3d's human character (window and GPU) |
 | `test-anim3d-retarget` | Rendered check of a walk retargeted from the mannequin character to the MakeHuman character (offscreen or window) |
+| `test-audio` | Only the audio tests (voices, effect chains on voices and buses, AudioSource in scenes) |
 | `test-boids` | Boids grid tests |
 | `test-bonemap-editor` | Only the Bone Map panel tests (roles mapped through the panel, saved, baked again and previewed, no window) |
 | `test-courier-editor` | Open Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone, and the scripted session makes its edits and takes its pictures to the end (needs a window and a GPU) |

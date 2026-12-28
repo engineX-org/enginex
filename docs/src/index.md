@@ -49,7 +49,7 @@ the `enginex` module.
 - Tweens and timelines that animate any component field by path.
 - A scene editor for 2D and 3D scenes with undo, prefab editing and a render
   graph panel.
-- A software audio mixer with buses, reverb and a compressor.
+- A software audio mixer with three buses and a chain of effects on each voice and bus.
 - Cameras with follow, look-ahead, confinement, shake and blends.
 - Portable deterministic math, so a simulation gives the same bits on every
   machine.

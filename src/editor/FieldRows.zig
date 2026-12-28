@@ -193,7 +193,7 @@ fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
             }
             return;
         },
-        .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .optional, .@"union", .void => {},
+        .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .optional, .@"union", .void, .dynamic => {},
     }
     ctx.drawLeafRow(f, bytes, label, origin);
 }
@@ -411,6 +411,7 @@ fn widget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
         .string => return ctx.stringWidget(f, bytes),
         .optional => return ctx.optionalWidget(f, bytes),
         .@"union" => return ctx.unionWidget(f, bytes),
+        .dynamic => return ctx.dynamicWidget(f, bytes),
         .void => {
             ig.textColoredf(dim, "(tag)", .{});
             return false;
@@ -801,6 +802,52 @@ fn unionWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
         c.igPopID();
     }
     return changed;
+}
+
+fn dynamicWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
+    const ui = &ctx.ed.inspector;
+    const ops = f.dyn.?;
+    const pool = ctx.ed.doc.pool.allocator();
+    const held = ops.index(bytes);
+    var pb: [64]u8 = undefined;
+    var changed = false;
+    const open = c.igBeginCombo(ui.lbl("##type"), ig.labelf(&pb, "{s}", .{if (held) |i| ops.name(i) else "none"}).ptr, 0);
+    ui.marks.mark("type:{s}", .{ctx.at()});
+    if (open) {
+        const none_hit = c.igSelectableEx("none", held == null, 0, ig.v2(0, 0));
+        ui.marks.mark("opt:none", .{});
+        if (none_hit and held != null) {
+            ops.set(bytes, null, &.{});
+            changed = true;
+        }
+        for (0..ops.count()) |i| {
+            var nb: [64]u8 = undefined;
+            const hit = c.igSelectableEx(ig.labelf(&nb, "{s}", .{ops.name(i)}).ptr, held == i, 0, ig.v2(0, 0));
+            ui.marks.mark("opt:{s}", .{ops.name(i)});
+            if (!hit or held == i) continue;
+            const size = ops.field(i).size;
+            const mem = (pool.rawAlloc(size, ops.alignment(i), @returnAddress()) orelse continue)[0..size];
+            ops.initDefault(i, mem);
+            ops.set(bytes, i, mem);
+            changed = true;
+        }
+        c.igEndCombo();
+    }
+    const now = ops.index(bytes) orelse return changed;
+    const ef = ops.field(now);
+    const live = ops.payload(bytes);
+    const scratch = (ctx.ed.gpa.rawAlloc(live.len, ops.alignment(now), @returnAddress()) orelse return changed)[0..live.len];
+    defer ctx.ed.gpa.rawFree(scratch, ops.alignment(now), @returnAddress());
+    @memcpy(scratch, live);
+    const old_where = ctx.pushWhere(".{s}", .{ops.name(now)});
+    defer ctx.where_len = old_where;
+    c.igPushID("payload");
+    defer c.igPopID();
+    if (!ctx.widget(ef, scratch)) return changed;
+    const mem = (pool.rawAlloc(scratch.len, ops.alignment(now), @returnAddress()) orelse return changed)[0..scratch.len];
+    @memcpy(mem, scratch);
+    ops.set(bytes, now, mem);
+    return true;
 }
 
 fn optionalWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {

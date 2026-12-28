@@ -5,7 +5,7 @@
             .id = 1,
             .name = "drips",
             .components = .{
-                .AudioSource = .{ .asset = "audio/music/amb_mine.mp3", .loop = true, .play_on_start = false, .bus = .ambience },
+                .AudioSource = .{ .asset = "audio/music/amb_mine.mp3", .loop = true, .play_on_start = false, .bus = .ambience, .mixer = .{ .effects = .{ .{ .reverb = .{ .on = true, .room = 0.85, .damping = 0.4, .wet = 0.3, .dry = 1 } }, .{ .custom = .{ .on = true, .effect = .{ .Tremolo = .{ .rate_hz = 0.5, .depth = 0.3 } } } }, .none, .none } } },
             },
         },
     },
