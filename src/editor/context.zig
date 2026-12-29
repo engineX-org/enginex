@@ -166,6 +166,10 @@ fn drawShape(cv: *gfx.Canvas, s: host_mod.Shape) void {
             cv.rect(r, fill);
             cv.rectOutline(r, ink, 2);
         },
+        .quad => |q| {
+            cv.quad(.{ .tex = null, .repeat = false, .p = q, .uv = @splat(.{}), .col = @splat(fill) });
+            for (q, 0..) |a, i| cv.line(a, q[(i + 1) % 4], ink, 2);
+        },
         .circle => |g| {
             cv.circle(g.c, g.r, fill);
         },

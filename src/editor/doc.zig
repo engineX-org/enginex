@@ -20,13 +20,16 @@ const context_mod = @import("context.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
 const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
 const host_mod = @import("host.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const mesh2d = @import("../mesh2d.zig");
 const profile = @import("../profile.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sokol_time = @import("sokol").time;
+const sprite2d = @import("../sprite2d.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
 const std = @import("std");
 const transform = @import("../transform.zig");
@@ -271,6 +274,8 @@ pub const Doc = struct {
     /// Counts the changes of the edited world: a committed edit, an undo or redo, a rebuild of the
     /// scene. Panels that cache something derived from the world compare it.
     revision: u32 = 0,
+    shapes: std.AutoHashMapUnmanaged(u64, host_mod.ShapeList) = .empty,
+    shapes_revision: u32 = 0,
     /// Open files. Empty until a second one opens; then `tabs[0]` is the scene in `Options`.
     tabs: std.ArrayList(Tab) = .empty,
     active_tab: usize = 0,
@@ -309,6 +314,7 @@ pub const Doc = struct {
         d.dropContext();
         d.host.files(d.host.ctx).* = scene.Source.none;
         d.written.deinit(d.gpa);
+        d.shapes.deinit(d.gpa);
         d.clearStack(&d.undo_stack);
         d.clearStack(&d.redo_stack);
         d.undo_stack.deinit(d.gpa);
@@ -2229,16 +2235,112 @@ pub const Doc = struct {
 
     // ------------------------------------------------------------------ focus
 
-    /// The outlines of an entity: what the game says, else a point at its transform.
-    pub fn shapesOf(d: *Doc, e: Entity, out: *host_mod.ShapeList) void {
-        if (d.host.shapes) |f| f(d.host.ctx, e, out);
-        if (out.len > 0) return;
-        const entry = d.reg.indexOf(transform.Transform2D) orelse return;
-        const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
-        const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
-        var p: m.Vec2 = undefined;
-        @memcpy(std.mem.asBytes(&p), b[loc.offset..][0..8]);
-        out.add(.{ .kind = .marker, .geom = .{ .point = p } });
+    /// The outlines of an entity: the rectangle its `Sprite2D`, `Mesh2D` or `Skeleton2D` draws, then
+    /// what the game adds, else a point at its world position. A sprite that a `SpriteAnimator2D` plays
+    /// has the rectangle of the frame the Scene view shows, and one with a `Parallax2D` sits where the
+    /// game's view draws it. The answer is kept until the world changes or `forgetShapes`.
+    pub fn shapesOf(d: *Doc, e: Entity) host_mod.ShapeList {
+        if (d.shapes_revision != d.revision) {
+            d.shapes.clearRetainingCapacity();
+            d.shapes_revision = d.revision;
+        }
+        if (d.shapes.get(e.toBits())) |known| return known;
+        var out: host_mod.ShapeList = .{};
+        const w = d.world();
+        const at = transform.computeWorld2D(w, e);
+        if (at) |g| {
+            var pos = g.pos;
+            var drawn: ?m.Rect = null;
+            var z: i32 = 0;
+            if (w.get(sprite2d.Sprite2D, e)) |held| {
+                const sp = if (d.mode == .edit) sprite_anim.previewShown(w, e, held.*) else held.*;
+                if (d.run_assets) |assets| if (sp.visible and sp.texture.len > 0) {
+                    const quad = sprite2d.quadOf(sp, assets.texture(sp.texture)).rect;
+                    drawn = quad;
+                    z = sp.z;
+                    if (w.get(sprite2d.Parallax2D, e)) |px| if (gfx.Gfx.of(w)) |gx| {
+                        pos = px.drawnAt(.{ .gx = gx, .t = g.local(), .quad = quad, .output = 0 });
+                    };
+                };
+            } else if (w.get(mesh2d.Mesh2D, e)) |mesh| {
+                if (mesh.visible and mesh.indices.len >= 3) {
+                    drawn = localBounds(mesh.vertices);
+                    z = mesh.z;
+                }
+            } else if (w.get(skel2d.Skeleton2D, e)) |sk| {
+                if (sk.visible) if (skel2d.deform(d.gpa, w, e, 1) catch null) |posed| {
+                    var skinned = posed;
+                    defer skinned.deinit(d.gpa);
+                    drawn = localBounds(skinned.vertices);
+                    z = sk.z;
+                };
+            }
+            const xf = gfx.Xform.make(pos, g.rot, g.scale);
+            if (drawn) |r| out.add(.{ .kind = .sprite, .z = z, .geom = .{ .quad = .{
+                xf.apply(r.pos),
+                xf.apply(.{ .x = r.end().x, .y = r.pos.y }),
+                xf.apply(r.end()),
+                xf.apply(.{ .x = r.pos.x, .y = r.end().y }),
+            } } });
+        }
+        if (d.host.shapes) |f| f(d.host.ctx, e, &out);
+        if (out.len == 0) if (at) |g| out.add(.{ .kind = .marker, .geom = .{ .point = g.pos } });
+        d.shapes.put(d.gpa, e.toBits(), out) catch |err| d.opts.console.err("outlines: {s}", .{@errorName(err)});
+        return out;
+    }
+
+    /// Drops the outlines `shapesOf` keeps. Call it after anything that moves what an entity draws without changing the document, such as a running game or an animation preview.
+    pub fn forgetShapes(d: *Doc) void {
+        d.shapes.clearRetainingCapacity();
+    }
+
+    fn localBounds(vertices: []const gfx.MeshVertex) ?m.Rect {
+        if (vertices.len == 0) return null;
+        var lo = vertices[0].pos;
+        var hi = lo;
+        for (vertices[1..]) |vx| {
+            lo = .{ .x = @min(lo.x, vx.pos.x), .y = @min(lo.y, vx.pos.y) };
+            hi = .{ .x = @max(hi.x, vx.pos.x), .y = @max(hi.y, vx.pos.y) };
+        }
+        return .{ .pos = lo, .size = hi.sub(lo) };
+    }
+
+    pub const Hit = struct {
+        sid: u32,
+        z: i32,
+        rank: Rank,
+        area: f32,
+
+        pub const Rank = enum(u2) { point, drawn, area };
+
+        fn of(sid: u32, s: host_mod.Shape) Hit {
+            const rank: Rank = if (s.geom == .point) .point else if (s.kind == .sprite) .drawn else .area;
+            return .{ .sid = sid, .z = s.z, .rank = rank, .area = s.area() };
+        }
+
+        fn before(_: void, a: Hit, b: Hit) bool {
+            if (a.z != b.z) return a.z > b.z;
+            if (a.rank != b.rank) return @backingInt(a.rank) < @backingInt(b.rank);
+            if (a.rank == .area and a.area != b.area) return a.area < b.area;
+            return a.sid > b.sid;
+        }
+    };
+
+    /// The entities of `items` with an outline under world point `at`, the one a click selects first.
+    /// `slack` is how far outside an outline still counts, in world units.
+    pub fn pick(d: *Doc, o: struct { items: []const Item, at: m.Vec2, slack: f32, out: *std.ArrayList(Hit) }) Error!void {
+        o.out.clearRetainingCapacity();
+        for (o.items) |it| {
+            const shapes = d.shapesOf(it.e);
+            var best: ?Hit = null;
+            for (shapes.slice()) |s| {
+                if (!s.hit(o.at, o.slack)) continue;
+                const h = Hit.of(it.sid, s);
+                if (best == null or Hit.before({}, h, best.?)) best = h;
+            }
+            if (best) |h| try o.out.append(d.gpa, h);
+        }
+        std.mem.sort(Hit, o.out.items, {}, Hit.before);
     }
 
     /// What the scene view frames for entity `sid`: the union of its outlines that have an extent
@@ -2247,8 +2349,7 @@ pub const Doc = struct {
 
     pub fn focusOf(d: *Doc, sid: u32) ?Focus {
         const e = d.entity(sid) orelse return null;
-        var shp: host_mod.ShapeList = .{};
-        d.shapesOf(e, &shp);
+        const shp = d.shapesOf(e);
         var bounds: ?m.Rect = null;
         var point: ?m.Vec2 = null;
         for (shp.slice()) |s| {

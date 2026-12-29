@@ -26,9 +26,8 @@ canvas from its `render` callback.
 
 `normals` is the normals canvas of the [soft lights](lights.md), or null.
 `speculars` is the specular canvas, or null. `lights2d.drawMesh` draws one lit
-mesh by hand. `Mesh2D.bounds(global)` gives the world rectangle that the editor
-outlines and picks. `ctx.assets.registerTexture(name, tex)` names a texture made
-in code, so `art` can find it.
+mesh by hand. `ctx.assets.registerTexture(name, tex)` names a texture made in
+code, so `art` can find it.
 
 ## Trim a sprite
 

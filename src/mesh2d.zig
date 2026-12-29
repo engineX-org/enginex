@@ -84,20 +84,6 @@ pub const Mesh2D = struct {
     lit: bool = true,
     /// Bits 0 to 7 that a light's `light_mask` is tested against; 0 is every light.
     light_layers: u8 = 0,
-
-    /// The world rectangle around the mesh for an entity at `g`, for the editor's outline and picking.
-    pub fn bounds(self: Mesh2D, g: transform.GlobalTransform2D) Rect {
-        if (self.vertices.len == 0) return .{ .pos = g.pos };
-        const xf = gfx.Xform.make(g.pos, g.rot, g.scale);
-        var lo = xf.apply(self.vertices[0].pos);
-        var hi = lo;
-        for (self.vertices[1..]) |vx| {
-            const p = xf.apply(vx.pos);
-            lo = v2(@min(lo.x, p.x), @min(lo.y, p.y));
-            hi = v2(@max(hi.x, p.x), @max(hi.y, p.y));
-        }
-        return .{ .pos = lo, .size = hi.sub(lo) };
-    }
 };
 
 comptime {
