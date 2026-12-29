@@ -14,6 +14,8 @@ const prefab_col = ig.v4(0.5, 0.75, 1.0, 1.0);
 
 scenes: std.ArrayList([]u8) = .empty,
 selected: ?usize = null,
+seen_writes: u32 = 0,
+poll: fileio.Poll = .{ .period = 2 },
 style_files: std.ArrayList([]u8) = .empty,
 /// Texture files below the asset root, for the picker (scanned on first use).
 textures: std.ArrayList([]u8) = .empty,
@@ -27,20 +29,88 @@ texture_folder: [64:0]u8 = @splat(0),
 /// The style file the Style panel shows (opened from the Assets panel), or none.
 open_style: [160:0]u8 = @splat(0),
 
+pub fn deinit(a: *Assets, gpa: std.mem.Allocator) void {
+    inline for (.{ &a.scenes, &a.style_files, &a.textures, &a.panoramas, &a.sounds }) |l| {
+        for (l.items) |s| gpa.free(s);
+        l.deinit(gpa);
+    }
+}
+
 /// Lists the `.scene` and data files below the source directory, through the engine's file layer.
 /// Paths are relative with `/`.
 pub fn scan(a: *Assets, ed: *Editor) void {
-    for (a.scenes.items) |s| ed.gpa.free(s);
-    a.scenes.clearRetainingCapacity();
-    for (a.style_files.items) |s| ed.gpa.free(s);
-    a.style_files.clearRetainingCapacity();
-    fileio.listFiles(ed.gpa, ed.opts.source_dir, data_files.scene, &a.scenes) catch {
+    var scenes: std.ArrayList([]u8) = .empty;
+    var styles: std.ArrayList([]u8) = .empty;
+    listAssets(ed, &scenes, &styles);
+    a.poll.signature = signatureOf(scenes.items, styles.items);
+    a.poll.elapsed = 0;
+    a.adopt(.{ .ed = ed, .scenes = scenes, .styles = styles });
+}
+
+fn listAssets(ed: *Editor, scenes: *std.ArrayList([]u8), styles: *std.ArrayList([]u8)) void {
+    fileio.listFiles(ed.gpa, ed.opts.source_dir, data_files.scene, scenes) catch {
         ed.console.warn("cannot list {s}", .{ed.opts.source_dir});
     };
-    ed.doc.listDataFiles(&a.style_files);
+    ed.doc.listDataFiles(styles);
+}
+
+fn adopt(a: *Assets, o: struct { ed: *Editor, scenes: std.ArrayList([]u8), styles: std.ArrayList([]u8) }) void {
+    const gpa = o.ed.gpa;
+    var picked: [256]u8 = undefined;
+    const picked_path: ?[]const u8 = if (a.selected) |i| blk: {
+        if (i >= a.scenes.items.len or a.scenes.items[i].len > picked.len) break :blk null;
+        const p = a.scenes.items[i];
+        @memcpy(picked[0..p.len], p);
+        break :blk picked[0..p.len];
+    } else null;
+    for (a.scenes.items) |s| gpa.free(s);
+    a.scenes.deinit(gpa);
+    for (a.style_files.items) |s| gpa.free(s);
+    a.style_files.deinit(gpa);
+    a.scenes = o.scenes;
+    a.style_files = o.styles;
+    a.selected = null;
+    if (picked_path) |p| for (a.scenes.items, 0..) |s, i| {
+        if (std.mem.eql(u8, s, p)) a.selected = i;
+    };
     a.textures_scanned = false;
     a.panoramas_scanned = false;
     a.sounds_scanned = false;
+}
+
+/// `dt` is the frame time in seconds. Rescans at once when `Doc.files_written` has changed since the last call.
+/// Otherwise it lists the scene and data folders every 2 s of `dt` and replaces the lists only when the names changed.
+pub fn sync(a: *Assets, o: struct { ed: *Editor, dt: f64 }) void {
+    const ed = o.ed;
+    if (ed.doc.files_written != a.seen_writes) {
+        a.seen_writes = ed.doc.files_written;
+        a.scan(ed);
+        return;
+    }
+    if (!a.poll.due(o.dt)) return;
+    var scenes: std.ArrayList([]u8) = .empty;
+    var styles: std.ArrayList([]u8) = .empty;
+    listAssets(ed, &scenes, &styles);
+    if (!a.poll.changed(signatureOf(scenes.items, styles.items))) {
+        for (scenes.items) |s| ed.gpa.free(s);
+        scenes.deinit(ed.gpa);
+        for (styles.items) |s| ed.gpa.free(s);
+        styles.deinit(ed.gpa);
+        return;
+    }
+    a.adopt(.{ .ed = ed, .scenes = scenes, .styles = styles });
+}
+
+fn signatureOf(scenes: []const []u8, styles: []const []u8) u64 {
+    var h = std.hash.Wyhash.init(0);
+    for ([_][]const []u8{ scenes, styles }) |names| {
+        for (names) |n| {
+            h.update(n);
+            h.update("\n");
+        }
+        h.update("\r");
+    }
+    return h.final();
 }
 
 fn scanPanoramas(a: *Assets, ed: *Editor) void {

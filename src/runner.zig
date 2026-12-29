@@ -1016,8 +1016,10 @@ pub fn Harness(G: type) type {
             h.r.destroy();
         }
 
+        /// Runs `n` ticks as the app loop does: input pressed since the last tick is "just pressed" for one tick.
         pub fn tick(h: *Self, n: u32) void {
-            for (0..n) |_| h.r.step(@floatCast(app.tick_seconds), @floatCast(app.tick_seconds));
+            const g = h.r.appGame();
+            for (0..n) |_| g.runTick();
         }
 
         pub fn saveScene(h: *Self, gpa: std.mem.Allocator) ![]u8 {

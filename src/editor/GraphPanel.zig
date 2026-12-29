@@ -148,7 +148,7 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
     };
     if (ui.selected >= h.parsed.graph.passes.len) ui.selected = 0;
 
-    ui.toolbar(h);
+    ui.toolbar(.{ .ed = ed, .h = h });
     c.igSeparator();
     ui.quality(h);
 
@@ -167,9 +167,11 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
     c.igEndChild();
 }
 
-fn toolbar(ui: *Ui, h: *rg.host.Host) void {
+fn toolbar(ui: *Ui, o: struct { ed: *Editor, h: *rg.host.Host }) void {
+    const h = o.h;
     if (c.igButton("Save graph")) {
         if (h.save()) {
+            o.ed.doc.noteWritten();
             ui.setStatus("saved {s}", .{h.source.path.?});
             ui.console.info("render graph: saved {s}", .{h.source.path.?});
         } else |err| {
@@ -184,6 +186,7 @@ fn toolbar(ui: *Ui, h: *rg.host.Host) void {
     if (mat_name.len == 0) c.igBeginDisabled(true);
     if (c.igButton("Save material")) {
         if (h.saveMaterial(mat_name)) {
+            o.ed.doc.noteWritten();
             ui.setStatus("saved {s}", .{mat_name});
             ui.console.info("render graph: saved material {s}", .{mat_name});
         } else |err| {

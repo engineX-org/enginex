@@ -3,9 +3,12 @@ const ecs = @import("ecs/ecs.zig");
 const log = @import("log.zig");
 const math = @import("math.zig");
 const scene = @import("scene/scene.zig");
-const sg = @import("sokol").gfx;
+const sokol = @import("sokol");
 const std = @import("std");
 const transform = @import("transform.zig");
+
+const sapp = sokol.app;
+const sg = sokol.gfx;
 
 const scene_text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 10, 20 } } } } } }";
 
@@ -223,6 +226,42 @@ test "scene: a sceneLoaded that loads a HUD after the game's change runs once, n
     try expectPaths(&h, &.{ "scenes/two.scene", "scenes/hud.scene" });
     h.tick(5);
     try std.testing.expectEqual(@as(u32, 2), h.game.loads);
+}
+
+const KeyGame = struct {
+    presses: u32 = 0,
+    held_ticks: u32 = 0,
+    releases: u32 = 0,
+
+    pub fn tick(g: *KeyGame, ctx: *app.Ctx, _: f32) void {
+        if (ctx.input.keyJustPressed(.SPACE)) g.presses += 1;
+        if (ctx.input.keyDown(.SPACE)) g.held_ticks += 1;
+        if (ctx.input.key_released[@intCast(@backingInt(sapp.Keycode.SPACE))]) g.releases += 1;
+    }
+};
+
+fn space(h: *app.Harness(KeyGame), down: bool) void {
+    var ev = std.mem.zeroes(sapp.Event);
+    ev.type = if (down) .KEY_DOWN else .KEY_UP;
+    ev.key_code = .SPACE;
+    h.ctx.input.onEvent(&ev);
+}
+
+test "input: a key injected in a Harness is just pressed for one tick, stays held, then releases" {
+    var h = try app.Harness(KeyGame).init(std.testing.allocator, .{ .name = "key-test", .assets = false, .audio = false });
+    defer h.deinit();
+
+    space(&h, true);
+    h.tick(10);
+    try std.testing.expectEqual(@as(u32, 1), h.game.presses);
+    try std.testing.expectEqual(@as(u32, 10), h.game.held_ticks);
+    try std.testing.expectEqual(@as(u32, 0), h.game.releases);
+
+    space(&h, false);
+    h.tick(10);
+    try std.testing.expectEqual(@as(u32, 1), h.game.presses);
+    try std.testing.expectEqual(@as(u32, 10), h.game.held_ticks);
+    try std.testing.expectEqual(@as(u32, 1), h.game.releases);
 }
 
 const WindowGame = struct {

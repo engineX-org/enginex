@@ -410,7 +410,7 @@ fn assignFn(ctx: AssignCtx, a: *Animator3D, mr: *const Mesh3D) void {
     ctx.palettes.assign(a, joints, ctx.running);
 }
 
-const ReloadTicks = struct { n: u32 = 0 };
+const ReloadPoll = struct { poll: fileio.Poll = .{ .period = 1 } };
 
 fn animateSystem(w: *ecs.World) void {
     const lod_state = anim_lod.State.of(w);
@@ -419,10 +419,8 @@ fn animateSystem(w: *ecs.World) void {
     const loaded = Assets.of(w) orelse return;
     const hot_reload = if (gfx.Gfx.of(w)) |gx| gx.hot_reload else false;
     if (hot_reload) {
-        if (w.resource(ReloadTicks) == null) w.insertResource(ReloadTicks{});
-        const ticks = w.resource(ReloadTicks).?;
-        ticks.n +%= 1;
-        if (ticks.n % 60 == 0) _ = loaded.clips.reloadChanged();
+        if (w.resource(ReloadPoll) == null) w.insertResource(ReloadPoll{});
+        if (w.resource(ReloadPoll).?.poll.due(w.dt)) _ = loaded.clips.reloadChanged();
     }
     const fp = anim.FramePalettes.of(w);
     fp.begin();
