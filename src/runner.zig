@@ -173,6 +173,10 @@ pub const Options = struct {
     loading_frame: bool = false,
     width: i32 = 1600,
     height: i32 = 900,
+    /// The canvas: its size in canvas units, how it fills a window of another shape and whether a canvas unit
+    /// takes a whole number of pixels. The HUD, the 2D world, the 3D scene, the mouse position, screenshots
+    /// and the editor's Game view follow it. A headless run draws at `view.base`.
+    view: gfx.ViewPolicy = .{},
     /// Worker threads of the world when `--workers` is absent. null: the engine default.
     workers: ?u32 = null,
     /// `.game`: the game's `tick` calls `world.update` itself.
@@ -215,6 +219,18 @@ pub const Ctx = struct {
     /// survive; `sceneLoaded` runs after.
     pub fn reloadScene(ctx: *Ctx) void {
         ctx.reload_requested = true;
+    }
+
+    /// The canvas size of this frame in canvas units: the size of a screen-space layer such as the HUD, whose
+    /// top left is 0, 0. A world layer at zoom `z` shows this size over `z` in world units.
+    pub fn canvasSize(ctx: *const Ctx) m.Vec2 {
+        return ctx.gfx.frame.canvas;
+    }
+
+    /// The canvas point under the mouse, in canvas units. Outside the canvas, on a bar, it is below 0 or
+    /// past `canvasSize`.
+    pub fn mouseCanvas(ctx: *const Ctx) m.Vec2 {
+        return ctx.gfx.canvasPoint(ctx.input.mousePos());
     }
 
     pub fn quit(ctx: *Ctx, code: u8) void {
@@ -440,7 +456,7 @@ fn Runner(G: type) type {
             errdefer mixer.destroy();
             const stats = try profiler.Stats.create(.{ .gpa = o.gpa });
             errdefer stats.destroy();
-            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .shaders = o.config.shaders, .headless = o.flags.headless });
+            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .shaders = o.config.shaders, .headless = o.flags.headless, .view = o.config.view });
             errdefer gx.destroy();
             const loaded = try Assets.create(.{ .gpa = o.gpa, .io = o.config.asset_io, .max_texture_size = o.config.max_texture_size, .decal_size = o.config.decal_size });
             errdefer loaded.destroy();

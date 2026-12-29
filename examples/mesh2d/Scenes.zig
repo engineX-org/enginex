@@ -362,12 +362,12 @@ fn recordSmaa(w: *gfx.Canvas) void {
 
 fn recordBench(sc: *const Scenes, gx: *gfx.Gfx, w: *gfx.Canvas) void {
     const img = &(sc.bench_img orelse return);
-    const k: f32 = gx.view_h / @as(f32, @floatFromInt(img.h));
+    const k: f32 = gx.frame.canvas.y / @as(f32, @floatFromInt(img.h));
     const wd = @as(f32, @floatFromInt(img.w)) * k;
     var i: u32 = 0;
     while (i < sc.bench_layers) : (i += 1) {
         const fi: f32 = @floatFromInt(i);
-        const pos = v2(-wd * 0.5 + fi * 11 - 60, -gx.view_h * 0.5);
+        const pos = v2(-wd * 0.5 + fi * 11 - 60, -gx.frame.canvas.y * 0.5);
         w.xf = gfx.Xform.make(pos, 0, v2(k, k));
         const tint = Color.rgb(1, 1, 1).withAlpha(0.9);
         w.modulate = tint;

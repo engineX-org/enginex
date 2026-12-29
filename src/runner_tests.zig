@@ -1,5 +1,7 @@
 const app = @import("app.zig");
+const camera2d = @import("camera2d/camera2d.zig");
 const ecs = @import("ecs/ecs.zig");
+const gfx = @import("gfx.zig");
 const input = @import("input.zig");
 const log = @import("log.zig");
 const math = @import("math.zig");
@@ -430,6 +432,89 @@ test "render: the Gfx and Run calls a game makes from render answer in a headles
     try std.testing.expectEqual(sg.PixelFormat.NONE, h.game.format);
     try std.testing.expectEqualStrings("headless", h.game.backend);
     try std.testing.expect(!h.game.shots_pending);
+}
+
+const ClickGame = struct {
+    canvas: math.Vec2 = .{},
+    clicked: ?math.Vec2 = null,
+
+    pub fn install(ctx: *app.Ctx) void {
+        camera2d.install(ctx.world, .{});
+    }
+
+    pub fn tick(g: *ClickGame, ctx: *app.Ctx, _: f32) void {
+        g.canvas = ctx.canvasSize();
+        if (ctx.input.mouseDown(0)) g.clicked = ctx.mouseCanvas();
+    }
+};
+
+const ViewCase = struct { view: gfx.ViewPolicy, window: math.Size, canvas: math.Vec2, px_of_100_50: math.Vec2 };
+const view_cases = [_]ViewCase{
+    .{ .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep }, .window = .{ .w = 800, .h = 800 }, .canvas = .{ .x = 320, .y = 180 }, .px_of_100_50 = .{ .x = 250, .y = 300 } },
+    .{ .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .expand }, .window = .{ .w = 800, .h = 800 }, .canvas = .{ .x = 320, .y = 320 }, .px_of_100_50 = .{ .x = 250, .y = 125 } },
+    .{ .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep, .scale = .integer }, .window = .{ .w = 1000, .h = 700 }, .canvas = .{ .x = 320, .y = 180 }, .px_of_100_50 = .{ .x = 320, .y = 230 } },
+    .{ .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .expand, .scale = .integer }, .window = .{ .w = 1000, .h = 700 }, .canvas = .{ .x = 333, .y = 233 }, .px_of_100_50 = .{ .x = 300, .y = 150 } },
+};
+
+fn clickHarness(c: ViewCase) !app.Harness(ClickGame) {
+    var o = options;
+    o.view = c.view;
+    var h = try app.Harness(ClickGame).init(std.testing.allocator, o);
+    h.ctx.gfx.setHeadlessSize(c.window);
+    return h;
+}
+
+test "view: the canvas has the size each aspect policy and scale mode gives a window of another shape" {
+    for (view_cases) |c| {
+        var h = try clickHarness(c);
+        defer h.deinit();
+        h.tick(1);
+        try std.testing.expectEqual(c.canvas, h.game.canvas);
+    }
+}
+
+test "view: a click on the window pixel a canvas point is drawn at reads back that canvas point under each policy" {
+    for (view_cases) |c| {
+        var h = try clickHarness(c);
+        defer h.deinit();
+        var ev = std.mem.zeroes(sapp.Event);
+        ev.type = .MOUSE_MOVE;
+        ev.mouse_x = c.px_of_100_50.x;
+        ev.mouse_y = c.px_of_100_50.y;
+        h.ctx.input.onEvent(&ev);
+        h.ctx.input.press(.{ .mouse = .left });
+        h.tick(1);
+        const got = h.game.clicked orelse return error.NoClick;
+        try std.testing.expectApproxEqAbs(@as(f32, 100), got.x, 1e-3);
+        try std.testing.expectApproxEqAbs(@as(f32, 50), got.y, 1e-3);
+    }
+}
+
+test "view: the cameras of a game with another base confine to its canvas from the first tick, before any frame" {
+    var o = options;
+    o.view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep };
+    var h = try app.Harness(ClickGame).init(std.testing.allocator, o);
+    defer h.deinit();
+    h.tick(1);
+    try std.testing.expectEqual(math.v2(320, 180), camera2d.brainOutput(h.ctx.world, 0).view_size);
+}
+
+test "view: camera2d.fit keeps a board and its margin in view under every policy and window, and fills the base" {
+    const board = math.Rect.r(-200, 100, 1000, 400);
+    const margin: f32 = 20;
+    for (view_cases) |c| {
+        var h = try clickHarness(c);
+        defer h.deinit();
+        const w = h.ctx.world;
+        const cam = w.spawn(.{ transform.Transform2D{}, camera2d.Camera2D{} });
+        camera2d.fit(.{ .world = w, .camera = cam, .world_rect = board, .margin = margin });
+        h.tick(1);
+        const v = camera2d.current(w);
+        const shown = (camera2d.Camera2D{ .zoom = v.zoom }).viewRect(v.center, h.game.canvas);
+        try std.testing.expect(shown.pos.x <= board.pos.x - margin + 1e-3 and shown.pos.y <= board.pos.y - margin + 1e-3);
+        try std.testing.expect(shown.end().x >= board.end().x + margin - 1e-3 and shown.end().y >= board.end().y + margin - 1e-3);
+        try std.testing.expectApproxEqAbs(@as(f32, 320), (board.size.x + 2 * margin) * v.zoom, 1e-3);
+    }
 }
 
 const unread_scene: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 10, 20 } }, .Gone = .{ .n = 1 } } } } }";

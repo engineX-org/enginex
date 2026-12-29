@@ -294,7 +294,7 @@ const Game = struct {
             cv.rect(m.Rect.r(26 + @as(f32, @floatFromInt(i)) * 26, 62, 20, 20), col);
         }
         if (h.crystals == st.crystals_total and st.crystals_total > 0) _ = text.drawLine(cv, big, m.v2(24, 92), "All crystals found", null);
-        _ = text.drawLine(cv, small, m.v2(24, gx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
+        _ = text.drawLine(cv, small, m.v2(24, gx.frame.canvas.y - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {

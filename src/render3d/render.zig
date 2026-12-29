@@ -349,7 +349,7 @@ fn resolveSystem(w: *ecs.World) void {
 /// drawn (the editor's context) names neither itself.
 fn resolve(w: *ecs.World, gx: ?*gfx.Gfx, loaded: *Assets) void {
     const models = &loaded.models;
-    loaded.streaming.update(w, if (gx) |g| g.view_h else null);
+    loaded.streaming.update(w, if (gx) |g| g.frame.canvas.y else null);
     // Models that are new load together, so their images decode in parallel.
     var want: std.ArrayList([]const u8) = .empty;
     defer want.deinit(alloc);
@@ -3811,7 +3811,7 @@ test "render3d: occlusion culling never leaves out a box that has a point in vie
     const r = &gx.r3d;
     defer link.deinit();
     defer r.settings.occlusion_culling = false;
-    gx.setHeadlessSize(1600, 900);
+    gx.setHeadlessSize(.{ .w = 1600, .h = 900 });
     r.settings.occlusion_culling = true;
     var w: ecs.World = undefined;
     try testWorld(&w, &link);

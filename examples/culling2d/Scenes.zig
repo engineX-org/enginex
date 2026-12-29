@@ -188,12 +188,12 @@ fn sourceOutput(s: Scene, o: usize) usize {
 pub fn viewOf(gx: *gfx.Gfx, s: Scene, o: usize, frame: u32) View {
     const t: f32 = @floatFromInt(frame);
     switch (s) {
-        .single, .bench => return .{ .center = v2(150 + 7 * t, 60 + 3 * t), .zoom = 1, .w = gx.view_w, .h = gx.view_h },
-        .zoom => return .{ .center = v2(-300 + 5 * t, 200 - 2 * t), .zoom = 1.7, .w = gx.view_w, .h = gx.view_h },
+        .single, .bench => return .{ .center = v2(150 + 7 * t, 60 + 3 * t), .zoom = 1, .w = gx.frame.canvas.x, .h = gx.frame.canvas.y },
+        .zoom => return .{ .center = v2(-300 + 5 * t, 200 - 2 * t), .zoom = 1.7, .w = gx.frame.canvas.x, .h = gx.frame.canvas.y },
         .left, .right, .split => return if (sourceOutput(s, o) == 0)
-            .{ .center = v2(-200 + 6 * t, 80), .zoom = 1, .w = gx.view_w * 0.5, .h = gx.view_h }
+            .{ .center = v2(-200 + 6 * t, 80), .zoom = 1, .w = gx.frame.canvas.x * 0.5, .h = gx.frame.canvas.y }
         else
-            .{ .center = v2(1300 - 4 * t, 700 + 2 * t), .zoom = 0.75, .w = gx.view_w * 0.5, .h = gx.view_h },
+            .{ .center = v2(1300 - 4 * t, 700 + 2 * t), .zoom = 0.75, .w = gx.frame.canvas.x * 0.5, .h = gx.frame.canvas.y },
     }
 }
 

@@ -49,7 +49,6 @@ pub const Game = struct {
         run.app_name = c.app_name;
         if (c.headless) {
             gx.headless = true;
-            gx.setHeadlessSize(1280, 720);
             if (!gx.setupHeadless(c.render_graph)) return 1;
             g.audio.open(.{ .on = false });
             g.init(g.ctx);

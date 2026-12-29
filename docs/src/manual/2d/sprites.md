@@ -29,12 +29,17 @@ The [components reference](../../reference/components.md#sprite2d) lists every
 field of `Sprite2D` with its default.
 
 At scale 1 a texel is one world unit. At camera zoom 1 a world unit is one
-canvas unit, and the canvas is at least 1280 by 720 units, fitted to the window,
-as [Canvas units](../text.md#canvas-units) explains. A texel is therefore one
-screen pixel only when the framebuffer has one pixel per unit, such as a 1280 by
-720 window. A zoom of 2 draws each texel over 2 canvas units. `ctx.gfx.view_w`
-and `ctx.gfx.view_h` are the canvas size, and a world layer at zoom `z` shows
-`view_w / z` by `view_h / z` world units. The entity's `Transform2D` scales and
+canvas unit. The canvas has the base size of `Options.view`, 1280 by 720
+units by default, fitted to the window as
+[Canvas units](../text.md#canvas-units) explains. A texel is therefore one
+screen pixel only when the framebuffer has one pixel per unit, such as a 1280
+by 720 window with the default policy. A zoom of 2 draws each texel over 2
+canvas units. For pixel art, set `.scale = .integer` in `Options.view`, so a canvas
+unit is a whole number of pixels and every texel at a whole zoom has the same
+size on screen. `ctx.canvasSize()` is the canvas size, and a world layer at
+zoom `z` shows `canvasSize()` over `z` in world units. `camera2d.fit`, in
+[2D cameras](cameras.md#fitting-a-board), sets the zoom that shows a whole
+board. The entity's `Transform2D` scales and
 turns the sprite around its pivot. A `PrevTransform2D` makes the sprite move
 smoothly between ticks. The scene derives it, and `transform.install2D` and
 `physics2d.install` save it each tick.

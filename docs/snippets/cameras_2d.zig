@@ -46,6 +46,13 @@ fn viewForRender(world: *e.ecs.World, alpha: f32) camera2d.View2D {
 }
 // ANCHOR_END: calls
 
+// ANCHOR: fit
+fn showBoard(world: *e.ecs.World, camera: e.ecs.Entity, board: Rect) void {
+    camera2d.fit(.{ .world = world, .camera = camera, .world_rect = board, .margin = 24 });
+    camera2d.snap(world);
+}
+// ANCHOR_END: fit
+
 // ANCHOR: draw_rig
 fn showRig(world: *e.ecs.World, camera: e.ecs.Entity) bool {
     return camera2d.drawRig(.{ .w = world, .d = e.debug.of(world), .e = camera });
@@ -77,4 +84,17 @@ test "2d cameras: a follow camera draws its rig, snaps to its target plus offset
     h.tick(1);
     const shaken = viewForRender(w, 1);
     try std.testing.expect(shaken.shake.x != 0 or shaken.shake.y != 0);
+}
+
+test "2d cameras: fit centres the camera on a board and zooms it so the board and its margin fill the base size" {
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "cameras-2d-fit-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    defer h.deinit();
+    const w = h.ctx.world;
+    const camera = w.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
+    showBoard(w, camera, Rect.r(0, 0, 2512, 400));
+    h.tick(1);
+    const v = viewForRender(w, 1);
+    try std.testing.expectApproxEqAbs(@as(f32, 1256), v.center.x, 1e-3);
+    try std.testing.expectApproxEqAbs(@as(f32, 200), v.center.y, 1e-3);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), v.zoom, 1e-4);
 }

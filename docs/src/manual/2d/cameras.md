@@ -25,6 +25,22 @@ centre are world positions. A camera under a parent keeps its local
 to be and cuts the view, for a teleport or the start of a level. `viewAt` gives
 the view of an output at the render alpha.
 
+## Fitting a board
+
+`camera2d.fit` points a camera at the middle of a world rectangle and zooms it
+so the rectangle, grown by `margin` world units on every side, fills the base
+size of `Options.view`. Every canvas of every
+[view policy](../text.md#canvas-units) holds the base size, so the board stays
+in view at every window size and shape. Call it once, when the board or the
+level is known, not every tick:
+
+```zig
+{{#include ../../../snippets/cameras_2d.zig:fit}}
+```
+
+A camera with a follow or a path behaviour moves away from where `fit` put it
+on the next tick. `zoom` stays.
+
 ## Behaviours
 
 Per tick, for each enabled camera, the system runs in this order:

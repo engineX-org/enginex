@@ -147,7 +147,7 @@ pub const Parallax2D = struct {
     fn base(px: Parallax2D, o: struct { gx: *gfx.Gfx, t: transform.Transform2D, quad: Rect, output: u8 }) Vec2 {
         const view = o.gx.outputView(o.output);
         var at = o.t.pos.add(view.center.sub(px.origin).mul(Vec2.one.sub(px.factor)));
-        const half = m.v2(o.gx.view_w, o.gx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
+        const half = m.v2(o.gx.frame.canvas.x, o.gx.frame.canvas.y).scale(0.5 / @max(view.zoom, 1e-6));
         const size = o.quad.size.mul(.{ .x = @abs(o.t.scale.x), .y = @abs(o.t.scale.y) });
         const lo = o.quad.pos.mul(o.t.scale);
         at.x = covered(.{ .base = at.x, .low_offset = lo.x, .extent = size.x, .view_lo = view.center.x - half.x, .view_hi = view.center.x + half.x, .mode = px.cover_x });
@@ -329,7 +329,7 @@ fn drawParallax(gx: *gfx.Gfx, loaded: *Assets, item: Item, px: Parallax2D) void 
         const out: u8 = @intCast(o);
         const view = gx.outputView(out);
         const base = px.base(.{ .gx = gx, .t = item.t, .quad = quad, .output = out });
-        const half = m.v2(gx.view_w, gx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
+        const half = m.v2(gx.frame.canvas.x, gx.frame.canvas.y).scale(0.5 / @max(view.zoom, 1e-6));
         const tiles_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
         const tiles_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
         const cv = gx.layerFor(sp.layer, out);

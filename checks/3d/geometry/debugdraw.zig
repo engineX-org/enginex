@@ -138,10 +138,10 @@ fn project(vp: e.math3d.Mat4, img: gfx.Rgba, p: Vec3) Px {
 
 fn project2d(gx: *gfx.Gfx, img: gfx.Rgba, p: m.Vec2) Px {
     const v = gx.outputView(0);
-    const k = @as(f32, @floatFromInt(img.w)) / gx.view_w;
+    const k = @as(f32, @floatFromInt(img.w)) / gx.frame.canvas.x;
     return .{
-        .x = @intFromFloat(((p.x - v.center.x) * v.zoom + gx.view_w * 0.5) * k),
-        .y = @intFromFloat(((p.y - v.center.y) * v.zoom + gx.view_h * 0.5) * k),
+        .x = @intFromFloat(((p.x - v.center.x) * v.zoom + gx.frame.canvas.x * 0.5) * k),
+        .y = @intFromFloat(((p.y - v.center.y) * v.zoom + gx.frame.canvas.y * 0.5) * k),
     };
 }
 
