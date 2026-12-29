@@ -70,7 +70,7 @@ request.
 | `test-skel2d-render` | Rendered check of 2D skeletal animation: golden frame, seams, flicker, normals under bones (offscreen) |
 | `test-smaa-detect` | Generate a 2D game, check the build leaves SMAA out, add an smaa pass to its graph, check the build takes it in (needs the network) |
 | `test-sprite2d` | Rendered check of the built-in sprites and lights, and of the view policy: each aspect policy in a window of another shape and integer scale in a window that is not a multiple of the base (window and GPU) |
-| `test-sprite2d-editor` | Editor check of the context preview on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each (window and GPU) |
+| `test-sprite2d-editor` | Editor checks on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each in its context preview, and the Game view frames the game and reads a click as the game's own window of the same size does, under each aspect policy (window and GPU) |
 | `test-steering` | Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths) |
 | `test-steering2d` | Headless check of the steering example with 0 and 4 workers |
 

@@ -1,6 +1,7 @@
 //! Editor check of soft 2D shadows (`--editor --editor-shadow-check`, needs a window and a GPU). Chapter I
 //! is lit by soft lights that cast shadows. The Scene view and the Game view are laid out side by side, so
-//! every frame draws both, and each is then drawn alone with the previews of edit mode standing still: a
+//! every frame draws both, and the Game view shows a window taller than wide, which has the lit ground below
+//! the title in view. Each view is then drawn alone with the previews of edit mode standing still: a
 //! view shows the same pixels in both cases. A last picture has the shadows switched off, and each view
 //! must change with it, so the equal pictures are pictures of shadows. At the end every entity with a
 //! transform has its world transform, and the scene the editor would save holds none of that: after a
@@ -20,6 +21,7 @@ const unshadowed_png = dir ++ "both_unshadowed.png";
 
 const moved_lamp_id = 42;
 const min_shadow_pixels = 2000;
+const tall_window: e.math.Size = .{ .w = 5, .h = 6 };
 
 const Shot = struct {
     rows: u32 = 0,
@@ -58,6 +60,7 @@ pub const Check = struct {
             20 => {
                 s.hideGraphPanel();
                 s.splitViews();
+                s.setGameSize(.{ .aspect = tall_window });
                 s.freezePreview(.{ .frozen = true });
                 s.showSceneOverlays(.{ .on = false });
                 s.doc().select(null);

@@ -10,7 +10,7 @@ check is in `check_main.zig`.
 zig build sprite2d -- --scene=lit              # lit lit_flat regions regions_lit order shadow anim anim_lit turned_lit specular specular_moved
 zig build sprite2d -- --scene=regions_lit --shot=/abs/file.png --lockstep
 zig build test-sprite2d                        # window and GPU: measures every scene and each view policy
-zig build test-sprite2d-editor                 # window and GPU: the editor's context preview
+zig build test-sprite2d-editor                 # window and GPU: the editor's context preview and Game view
 ```
 
 Keys: 1 to 9 pick one of the first nine scenes, Esc quits.
@@ -54,3 +54,11 @@ or of a size that is not a multiple of the base. `view_check.zig` measures the
 bars, the corners of the canvas, the size of each canvas unit in pixels and the
 canvas point the mouse reads at a known pixel. `zig build test-sprite2d` runs
 every case.
+
+`sprite2d-check --editor --editor-view=<case>` opens the editor on the same
+picture, for `keep` and `expand`. The check in `editor_view_check.zig` reads
+the shot `--check --view=<case>` took of the game's window and sets the Game
+view to a window of that size. The canvas and the magenta square must be at
+the same place in the Game view as in the shot. While the game runs, a click on
+the square must read back as its canvas point. `zig build test-sprite2d-editor`
+runs both cases after the shots they read.

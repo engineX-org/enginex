@@ -42,6 +42,7 @@ gz_rest: std.ArrayList(state.GizmoFollower) = .empty,
 alt_copy_sources: std.ArrayList(u32) = .empty,
 gz_hot_last_frame: bool = false,
 frame: state.View3Frame = .{},
+camera_far: ?FarRect = null,
 hits: std.ArrayList(state.Hit3) = .empty,
 cam_drag: state.CamDrag = .none,
 /// The right mouse button is held in the Scene view: the camera flies.
@@ -146,6 +147,8 @@ pub fn screenPos(v: *const View3d, ed: *const Editor, w: Vec3) ?ImVec2 {
     const p: Proj = .{ .view = v.frame.view, .proj = v.frame.proj, .vp = vp, .inv_vp = vp.inverse(), .eye = v.cam.eye, .pos = ed.viewport.scene.pos, .size = ed.viewport.scene.size };
     return p.project(w);
 }
+
+pub const FarRect = struct { corners: [4]Vec3 };
 
 const Painter = struct {
     dl: *c.ImDrawList,
@@ -257,7 +260,12 @@ const Painter = struct {
             const sel = ed.doc.isSelected(it.sid);
             const hov = ed.viewport.hovered_sid != null and ed.viewport.hovered_sid.? == it.sid;
             if (scene3.lightKind(w, it.e)) |k| pt.drawLight(.{ .w = w, .e = it.e, .kind = k, .g = g, .sel = sel, .hov = hov });
-            if (w.get(camera3d.Camera3D, it.e)) |cam| pt.drawCameraGlyph(cam.*, g, sel, hov);
+            if (w.get(camera3d.Camera3D, it.e)) |cam| {
+                const game = ed.gx.viewRequest(0);
+                const canvas = ed.gx.view_policy.fit(.{ .w = game.w, .h = game.h }).canvas;
+                const far = pt.drawCameraGlyph(.{ .cam = cam.*, .g = g, .aspect = canvas.x / canvas.y, .sel = sel, .hov = hov });
+                if (sel) ed.view3d.camera_far = far;
+            }
             if (w.get(volfog.FogVolume, it.e)) |fv| pt.drawFogVolume(fv.*, g, sel or hov);
             if (w.get(decal.Decal, it.e)) |dc| pt.drawDecal(dc.*, g, sel or hov);
             if (ed.show_outlines) {
@@ -329,16 +337,17 @@ const Painter = struct {
         }
     }
 
-    fn drawCameraGlyph(pt: Painter, cam: camera3d.Camera3D, g: tr.GlobalTransform3D, sel: bool, hov: bool) void {
-        const strong = sel or hov;
+    fn drawCameraGlyph(pt: Painter, o: struct { cam: camera3d.Camera3D, g: tr.GlobalTransform3D, aspect: f32, sel: bool, hov: bool }) FarRect {
+        const cam = o.cam;
+        const g = o.g;
+        const strong = o.sel or o.hov;
         const a: u8 = if (strong) 235 else 120;
         const near = @max(cam.near, 0.1);
         const far = @min(cam.far, 4);
-        const aspect: f32 = 16.0 / 9.0;
         var cs: [2][4]Vec3 = undefined;
         for ([2]f32{ near, far }, 0..) |d, i| {
             const hh: f32 = if (cam.projection == .orthographic) cam.ortho_size * (d / far) else d * @tan(std.math.degreesToRadians(cam.fov_deg) * 0.5);
-            const hw = hh * aspect;
+            const hw = hh * o.aspect;
             const corners = [4]Vec3{ Vec3.v(-hw, -hh, -d), Vec3.v(hw, -hh, -d), Vec3.v(hw, hh, -d), Vec3.v(-hw, hh, -d) };
             for (corners, 0..) |q, k| cs[i][k] = g.pos.add(g.rot.rotate(q));
         }
@@ -348,6 +357,7 @@ const Painter = struct {
             if (cam.projection != .orthographic) pt.line(g.pos, cs[0][k], alpha(col_camera, a / 2), 1);
         }
         if (pt.p.project(g.pos)) |sp| pt.icon(sp, .camera, col_camera, strong);
+        return .{ .corners = cs[1] };
     }
 
     fn drawFogVolume(pt: Painter, v: volfog.FogVolume, g: tr.GlobalTransform3D, strong: bool) void {

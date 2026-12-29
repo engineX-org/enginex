@@ -2,6 +2,7 @@
 //! trigger box) is opened in the document, and the real Scene view is drawn in a headless Dear ImGui
 //! context that is fed mouse and key events frame by frame: the tests click, drag the gizmo, fly the
 //! camera and check what the document and the world hold afterwards. Names start with "editor:".
+const camera3d = @import("../camera3d.zig");
 const debug = @import("../debug.zig");
 const doc_mod = @import("doc.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -11,6 +12,7 @@ const gfx = @import("../gfx.zig");
 const host_mod = @import("host.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
+const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const p3 = @import("../physics3d/physics3d.zig");
 const render3d_assets = @import("../render3d/assets.zig");
@@ -882,6 +884,32 @@ test "editor: the Game view asks for the same image whatever the Scene view over
         try std.testing.expect(game.view3d == null);
         try std.testing.expectEqual(@as(f32, 0), game.zoom_px);
         try std.testing.expect(h.ed.gx.viewRequest(1).view3d != null);
+    }
+}
+
+test "editor: the selected camera's frustum in the Scene view has the shape of the canvas the Game view's window gives" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
+    defer h.deinit();
+    h.wideCamera();
+    const lamp = h.sid("lamp");
+    h.ed.doc.world().add(h.ed.doc.entity(lamp).?, camera3d.Camera3D{});
+    h.ed.doc.select(lamp);
+    h.ed.gx.view_policy = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .expand };
+    for ([_]struct { window: m.Size, shape: f32 }{
+        .{ .window = .{ .w = 1600, .h = 900 }, .shape = 16.0 / 9.0 },
+        .{ .window = .{ .w = 800, .h = 800 }, .shape = 1 },
+        .{ .window = .{ .w = 450, .h = 800 }, .shape = 9.0 / 16.0 },
+    }) |case| {
+        h.ed.viewport.game_size = .{ .fixed = case.window };
+        c.igNewFrame();
+        View3d.beginFrame();
+        c.igSetNextWindowPos(ig.v2(0, 0), 0);
+        c.igSetNextWindowSize(ig.v2(600, 400), 0);
+        h.ed.viewport.gameView(h.ed);
+        c.igEndFrame();
+        h.frame();
+        const far = (h.ed.view3d.camera_far orelse return error.NoCameraGlyph).corners;
+        try expectNear(case.shape, far[1].sub(far[0]).length() / far[2].sub(far[1]).length(), 1e-3);
     }
 }
 

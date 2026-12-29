@@ -98,7 +98,8 @@ from the values the camera system uses:
 - The shapes are in world pixels. The dead zone does not shrink with `zoom`,
   since the system compares it with world distances.
 - The view rectangle has the size of the camera's brain output. In the editor
-  that is the size of the Game panel.
+  that is the canvas of the window the Game view shows. See
+  [The Game view](../editor.md#the-game-view).
 - An unselected camera draws nothing. A scene can hold many cameras, and their
   view rectangles would cover each other.
 - While the game runs the shapes follow the camera as the system moves it.

@@ -1772,13 +1772,13 @@ pub const Gfx = struct {
     }
 
     /// Asks for view `slot` in the next frame. Call it while building the interface; a panel that is
-    /// not visible simply does not ask, and the view is not drawn. Slot 0 is the game view: the game
-    /// records its screen-space layers for this size.
+    /// not visible simply does not ask, and the view is not drawn. Slot 0 is the game view: its size is
+    /// the window the game is laid out for, so the editor asks for it every frame, with `draw` off while
+    /// its panel is not visible.
     pub fn requestView(self: *Gfx, slot: u1, r: ViewRequest) void {
-        if (self.view_hidden[slot]) return;
         const vs = &self.view_slots[slot];
         vs.req = r;
-        vs.want = true;
+        vs.want = r.draw and !self.view_hidden[slot];
     }
 
     pub fn viewRequest(self: *Gfx, slot: u1) ViewRequest {
@@ -1806,10 +1806,10 @@ pub const Gfx = struct {
                 vs.target.make(vs.run_w, vs.run_h, .RGBA8);
             }
         }
-        const g = &self.view_slots[0];
-        if (g.run_w > 0 and g.run_h > 0) {
-            self.fb_w = g.run_w;
-            self.fb_h = g.run_h;
+        const g = self.view_slots[game_view_set].req;
+        if (g.w > 0 and g.h > 0) {
+            self.fb_w = g.w;
+            self.fb_h = g.h;
         }
     }
 
@@ -2714,10 +2714,8 @@ pub const Gfx = struct {
             }
             if (n_runs == 0 and self.peek_want) {
                 const vs = &self.view_slots[0];
-                if (vs.run_w <= 0 or vs.run_h <= 0) {
-                    vs.run_w = 960;
-                    vs.run_h = 540;
-                }
+                vs.run_w = self.fb_w;
+                vs.run_h = self.fb_h;
                 vs.target.make(vs.run_w, vs.run_h, .RGBA8);
                 const size: m.Size = .{ .w = vs.run_w, .h = vs.run_h };
                 runs[0] = .{ .dest = size, .fit = self.view_policy.fit(size), .target = &vs.target, .set = game_view_set };
@@ -2954,8 +2952,16 @@ pub const Gfx = struct {
     }
 
     /// The canvas point under the window pixel `px`, such as `ctx.input.mousePos()`. A run that draws into a
-    /// fixed-size image shows it stretched over the window, and the point is read from that image.
+    /// fixed-size image shows it stretched over the window, and the point is read from that image. In the
+    /// editor it is read from the game view's image, where the Game panel shows it.
     pub fn canvasPoint(self: *const Gfx, px: Vec2) Vec2 {
+        if (self.editor_mode) {
+            const shown = self.view_slots[game_view_set].req.shown;
+            return self.frame.toCanvas(.{
+                .x = (px.x - shown.pos.x) * @as(f32, @floatFromInt(self.fb_w)) / @max(shown.size.x, 1),
+                .y = (px.y - shown.pos.y) * @as(f32, @floatFromInt(self.fb_h)) / @max(shown.size.y, 1),
+            });
+        }
         if (self.fixed_size == null or self.offscreen or self.headless) return self.frame.toCanvas(px);
         const sw: f32 = @floatFromInt(@max(sapp.width(), 1));
         const sh: f32 = @floatFromInt(@max(sapp.height(), 1));
@@ -3453,6 +3459,10 @@ pub const ViewRequest = struct {
     /// The camera of a 3D scene (`render3d`): the view draws the 3D passes from here instead of from the
     /// game's camera, whatever `zoom_px` says.
     view3d: ?View3D = null,
+    /// Where the panel shows the image, in window pixels. `canvasPoint` reads the mouse through the game view's.
+    shown: m.Rect = .{},
+    /// false keeps the size and draws nothing: the panel is not visible.
+    draw: bool = true,
 };
 
 const ViewSlot = struct {
