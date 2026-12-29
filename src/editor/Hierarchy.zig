@@ -10,6 +10,7 @@ const Entity = ecs.Entity;
 const Editor = @import("Editor.zig");
 const Inspector = @import("Inspector.zig");
 const Hierarchy = @This();
+const Shortcut = @import("shortcuts.zig").Shortcut;
 
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 const prefab_col = ig.v4(0.5, 0.75, 1.0, 1.0);
@@ -44,10 +45,7 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
     h.duplicate = .{ .x = 0, .y = 0 };
     h.delete = .{ .x = 0, .y = 0 };
     h.rows_len = 0;
-    if (!c.igBegin("Hierarchy", null, 0)) {
-        c.igEnd();
-        return;
-    }
+    if (!ed.beginPanel(.{ .panel = .hierarchy })) return;
     defer c.igEnd();
     const doc = &ed.doc;
     const editable = doc.editable();
@@ -276,23 +274,24 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         const tab_root = in_tab and it.sid == doc_mod.prefab_root_id;
         const node_ok = (!is_node or in_tab) and !tab_root;
         h.openSceneMenu(o.ed, it.sid);
+        var sb: [32]u8 = undefined;
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (!can) c.igBeginDisabled(true);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Rename", "F2", false, true)) h.beginRename(w, it.e, it.sid);
+        if (c.igMenuItemEx("Rename", Shortcut.rename.label(&sb).ptr, false, true)) h.beginRename(w, it.e, it.sid);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Frame", "F", false, true)) o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = true });
+        if (c.igMenuItemEx("Frame", Shortcut.frame.label(&sb).ptr, false, true)) o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = true });
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Save selection as scene...", null, false, !is_node and !tab_root)) o.ed.askPath(.save_selection, it.sid);
         const unparent_label: [:0]const u8 = if (in_tab) "Move to the root" else "Move to the top level";
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx(unparent_label.ptr, null, false, !tab_root and doc.parentOf(it.e) != null and !(in_tab and doc.parentOf(it.e).?.eql(doc.entity(doc_mod.prefab_root_id).?)))) o.ed.report("unparent", doc.reparent(it.sid, null, .world));
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, node_ok)) {
+        if (c.igMenuItemEx("Duplicate", Shortcut.duplicate.label(&sb).ptr, false, node_ok)) {
             if (doc.duplicateEntity(it.sid)) |nn| h.scroll_to = nn else |err| o.ed.report("duplicate", err);
         }
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Delete", "Del", false, node_ok)) o.ed.report("delete", doc.deleteEntity(it.sid));
+        if (c.igMenuItemEx("Delete", Shortcut.delete.label(&sb).ptr, false, node_ok)) o.ed.report("delete", doc.deleteEntity(it.sid));
         if (!can) c.igEndDisabled();
         c.igEndPopup();
     }

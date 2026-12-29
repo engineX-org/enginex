@@ -17,11 +17,14 @@ const test_scratch = @import("../test_scratch.zig");
 const transform = @import("../transform.zig");
 const value = @import("../anim/value.zig");
 const c = ig.c;
+const builtin = @import("builtin");
 const doc_mod = @import("doc.zig");
 const Editor = @import("Editor.zig");
 const FieldRows = @import("FieldRows.zig");
 const fields = @import("fields.zig");
+const fileio = @import("../fileio.zig");
 const host_mod = @import("host.zig");
+const shortcuts = @import("shortcuts.zig");
 
 const alloc = std.testing.allocator;
 const expect = std.testing.expect;
@@ -56,7 +59,20 @@ const hero_sheet: [:0]const u8 =
     \\} }
 ;
 
-const files = [_]scene.EmbeddedFile{.{ .path = "anim/hero.anim2d", .bytes = hero_sheet }};
+const box_prefab: [:0]const u8 =
+    \\.{ .version = 1, .components = .{ .Transform2D = .{}, .Lamp = .{ .energy = 4 } } }
+;
+
+const other_scene: [:0]const u8 =
+    \\.{ .version = 1, .entities = .{ .{ .id = 1, .name = "solo", .components = .{ .Transform2D = .{} } } } }
+;
+
+const files = [_]scene.EmbeddedFile{
+    .{ .path = "scenes/third.scene", .bytes = other_scene },
+    .{ .path = "anim/hero.anim2d", .bytes = hero_sheet },
+    .{ .path = "prefabs/box.scene", .bytes = box_prefab },
+    .{ .path = "scenes/other.scene", .bytes = other_scene },
+};
 const source: scene.EmbeddedSource = .{ .files = &files };
 
 const scene_text =
@@ -164,6 +180,7 @@ const Rig = struct {
         r.ed.doc.deinit();
         r.ed.assets.deinit(alloc);
         r.ed.items.deinit(alloc);
+        r.ed.tabs.deinit(alloc);
         r.game.loaded.deinit();
         r.game.world.deinit();
         r.game.link.deinit();
@@ -179,10 +196,17 @@ const Rig = struct {
     fn frame(r: *Rig) void {
         const ed = r.ed;
         c.igNewFrame();
+        ed.tabs.applyRequests(ed);
         if (!c.igIsAnyItemActive()) ed.report("edit", ed.doc.closeEdit());
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
-        c.igSetNextWindowPos(ig.v2(0, 0), 0);
-        c.igSetNextWindowSize(ig.v2(700, 1600), 0);
+        ed.shortcuts();
+        ed.mainMenu();
+        ed.pathDialog();
+        c.igSetNextWindowPos(ig.v2(700, 24), 0);
+        c.igSetNextWindowSize(ig.v2(500, 600), 0);
+        ed.hierarchy.draw(ed);
+        c.igSetNextWindowPos(ig.v2(0, 24), 0);
+        c.igSetNextWindowSize(ig.v2(700, 1576), 0);
         ed.inspector.draw(ed);
         c.igEndFrame();
     }
@@ -226,6 +250,29 @@ const Rig = struct {
             return error.TestUnexpectedResult;
         };
         r.clickAt(q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
+    }
+
+    fn clickMenu(r: *Rig, key: []const u8) !void {
+        r.settle();
+        const q = r.ed.menu_marks.rect(key) orelse {
+            log.err("the menus drew no entry called '{s}'\n", .{key});
+            return error.TestUnexpectedResult;
+        };
+        r.clickAt(q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
+    }
+
+    fn inMenus(r: *Rig, key: []const u8) bool {
+        r.frame();
+        return r.ed.menu_marks.rect(key) != null;
+    }
+
+    fn chord(r: *Rig, key: c.ImGuiKey) void {
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);
+        r.press(key);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, false);
+        r.settle();
     }
 
     fn hover(r: *Rig, key: []const u8) !void {
@@ -914,6 +961,131 @@ test "editor: the Inspector edits the parameters of a custom effect in an AudioS
         defer alloc.free(text);
         try expect(std.mem.find(u8, text, ".effect = .{ .Echo = .{ .feedback = 0.4 } }") != null);
     }
+}
+
+fn useRecentFile(r: *Rig) !void {
+    var buf: [512]u8 = undefined;
+    const full = try r.scratch.pathOf(&buf, "recent_scenes.txt");
+    @memcpy(r.ed.recent_path[0..full.len], full);
+    r.ed.recent_path[full.len] = 0;
+}
+
+test "editor: File > Open lists the scenes below the source folder and opens the one picked in a tab" {
+    const r = try Rig.open();
+    defer r.close();
+    try r.scratch.write("scenes/other.scene", other_scene);
+    try r.scratch.write("scenes/third.scene", other_scene);
+    try r.clickMenu("File");
+    try r.clickMenu("Open...");
+    try expect(r.inMenus("file:scenes/other.scene") and r.inMenus("file:scenes/third.scene"));
+    try r.clickMenu("filter");
+    r.typeText("thi");
+    try expect(r.inMenus("file:scenes/third.scene") and !r.inMenus("file:scenes/other.scene"));
+    try r.clickMenu("file:scenes/third.scene");
+    try expectEqual(@as(usize, 2), r.ed.doc.tabCount());
+    try expectEqualStrings("scenes/third.scene", r.ed.doc.activePath());
+    try expect(!r.inMenus("file:scenes/third.scene"));
+}
+
+test "editor: Open recent lists the scenes opened, newest first, keeps the last ten across sessions and reopens one" {
+    const r = try Rig.open();
+    defer r.close();
+    try useRecentFile(r);
+    try r.scratch.write("scenes/other.scene", other_scene);
+    r.ed.tabs.request(r.ed, "scenes/other.scene");
+    r.settle();
+    r.ed.tabs.request(r.ed, "prefabs/box.scene");
+    r.settle();
+    try r.scratch.expectFile("recent_scenes.txt", "prefabs/box.scene\nscenes/other.scene\n");
+
+    var lines: [12][40]u8 = undefined;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(alloc);
+    for (&lines, 0..) |*l, i| {
+        try text.appendSlice(alloc, try std.mem.print(l, "scenes/s{d:0>2}.scene\n", .{i}));
+    }
+    try r.scratch.write("recent_scenes.txt", text.items);
+    r.ed.recent.load(&r.ed.recent_path);
+    try r.clickMenu("File");
+    try r.clickMenu("Open recent");
+    try expect(r.inMenus("scenes/s00.scene") and r.inMenus("scenes/s09.scene"));
+    try expect(!r.inMenus("scenes/s10.scene"));
+
+    try r.scratch.write("recent_scenes.txt", "scenes/other.scene\n");
+    r.ed.recent.load(&r.ed.recent_path);
+    r.ed.tabs.switchTo(r.ed, 0);
+    r.settle();
+    try expectEqualStrings("scenes/t.scene", r.ed.doc.activePath());
+    if (!r.inMenus("Open recent")) try r.clickMenu("File");
+    try r.clickMenu("Open recent");
+    try r.clickMenu("scenes/other.scene");
+    try expectEqualStrings("scenes/other.scene", r.ed.doc.activePath());
+}
+
+test "editor: the shortcuts act on the keys their labels name, and the labels name the platform's modifier" {
+    const r = try Rig.open();
+    defer r.close();
+    try r.scratch.write("scenes/other.scene", other_scene);
+    const mod = if (builtin.os.tag == .macos) "Cmd" else "Ctrl";
+    var buf: [32]u8 = undefined;
+    try expectEqualStrings(mod ++ "+S", shortcuts.Shortcut.save.label(&buf));
+    try expectEqualStrings(mod ++ "+Z", shortcuts.Shortcut.undo.label(&buf));
+    try expectEqualStrings(mod ++ "+Shift+Z", shortcuts.Shortcut.redo.label(&buf));
+    try expectEqualStrings(mod ++ "+O", shortcuts.Shortcut.open.label(&buf));
+    try expectEqualStrings("Del", shortcuts.Shortcut.delete.label(&buf));
+
+    try r.ed.doc.setField(2, "Lamp", "energy", @as(f32, 9));
+    try r.ed.doc.closeEdit();
+    r.chord(c.ImGuiKey_Z);
+    try expect(energy(r) == 7);
+    r.press(c.ImGuiKey_Escape);
+    r.chord(c.ImGuiKey_Y);
+    try expect(energy(r) == 9);
+    r.chord(c.ImGuiKey_S);
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, ".energy = 9") != null);
+
+    r.chord(c.ImGuiKey_O);
+    try expect(r.inMenus("file:scenes/other.scene"));
+}
+
+test "editor: the Window menu lists every panel, a closed panel leaves and the entry brings it back" {
+    const r = try Rig.open();
+    defer r.close();
+    try r.clickMenu("Window");
+    for (std.enums.values(Editor.Panel)) |p| try expect(r.inMenus(p.title()));
+    try expect(r.ed.hierarchy.add_entity.x > 0);
+
+    try r.clickMenu("Hierarchy");
+    r.settle();
+    try expectEqual(@as(f32, 0), r.ed.hierarchy.add_entity.x);
+    try r.clickMenu("Window");
+    try r.clickMenu("Hierarchy");
+    r.settle();
+    try expect(r.ed.hierarchy.add_entity.x > 0);
+
+    r.clickAt(1200 - 4 - 8, 24 + 9);
+    try expectEqual(@as(f32, 0), r.ed.hierarchy.add_entity.x);
+    try r.clickMenu("Window");
+    try r.clickMenu("Hierarchy");
+    r.settle();
+    try expect(r.ed.hierarchy.add_entity.x > 0);
+}
+
+test "editor: an instance's Inspector opens the scene it names in a tab once, and switches to it after" {
+    const r = try Rig.open();
+    defer r.close();
+    const sid = try r.ed.doc.instantiatePrefab("prefabs/box.scene", null);
+    r.select(sid);
+    try r.click("open_scene");
+    try expectEqual(@as(usize, 2), r.ed.doc.tabCount());
+    try expectEqualStrings("prefabs/box.scene", r.ed.doc.activePath());
+    r.ed.tabs.switchTo(r.ed, 0);
+    r.select(sid);
+    try r.click("open_scene");
+    try expectEqual(@as(usize, 2), r.ed.doc.tabCount());
+    try expectEqualStrings("prefabs/box.scene", r.ed.doc.activePath());
 }
 
 test "editor: Remove and Rename to... on an unread block in the Inspector take the block out, or make it the component the game has" {
