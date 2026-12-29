@@ -48,7 +48,6 @@ fn spawnWalker(world: *e.ecs.World, from: Vec3, to: Vec3) e.ecs.Entity {
     const agent: nav3d.NavAgent3D = .{ .speed = 3, .stopping_distance = 0.5, .goal = .{ .point = to } };
     return world.spawn(.{
         Transform3D{ .pos = from },
-        physics3d.PrevTransform3D{},
         Body3D{ .kind = .character },
         physics3d.CharacterState3D{},
         L.Collider3D{ .shape = .{ .capsule = .{ .half_height = 0.5, .radius = 0.3 } }, .offset = .{ .y = 0.8 }, .layer = .player },

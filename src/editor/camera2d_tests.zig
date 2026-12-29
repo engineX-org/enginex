@@ -109,7 +109,7 @@ const Harness = struct {
         h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         h.game.link = .{ .gpa = alloc, .gfx = h.gx, .assets = h.loaded };
         h.game.files = .{ .first = scene.Source.none, .second = h.game.source.source() };
-        h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.files.source());
+        h.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &h.game.reg, .source = h.game.files.source() });
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = "" }, .gfx = h.gx, .assets = h.loaded });
         h.ed.dpi_override = 1;
@@ -145,7 +145,6 @@ const Harness = struct {
         h.game.shapes.frameDone();
         c.igNewFrame();
         if (ed.doc.mode == .edit) {
-            tr.ensureGlobals2D(ed.doc.world());
             tr.propagate2D(ed.doc.world());
         }
         ed.report("edit", ed.doc.closeEdit());

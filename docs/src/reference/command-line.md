@@ -41,7 +41,7 @@ The `enginex` tool writes a new game. In the engine repository,
 | `--unthrottled` | off | With `--no-vsync` on Metal: renders frames as fast as it can instead of once per display refresh. |
 | `--report-startup` | off | With `--verbosity=info`: prints how long the run took to its first presented frame, and the time of each startup phase. |
 | `--scene-fmt=<value>` | unset | Rewrites this scene or prefab file in the canonical form the editor saves, then exits. |
-| `--scene-check=<value>` | unset | Fails, naming the file, when `--scene-fmt` would change it. Writes nothing. |
+| `--scene-check=<value>` | unset | Fails, naming the file, when `--scene-fmt` would change it, or when the game cannot read part of it (an unknown component or field, a missing prefab). Writes nothing. |
 | `--graph-fmt=<value>` | unset | Rewrites this render graph file in canonical form, then exits. |
 | `--graph-check=<value>` | unset | Fails, naming the file, when `--graph-fmt` would change it. Writes nothing. |
 

@@ -136,7 +136,6 @@ fn spawnParticles(sc: *Scenes, gx: *gfx.Gfx, scene: Scene) void {
             const pos = p;
             const ent = sc.world.spawn(.{
                 tr.Transform2D{ .pos = pos },
-                tr.GlobalTransform2D{ .pos = pos },
                 p2d.GpuParticles2D{
                     .amount = 120,
                     .lifetime = 1.2,

@@ -107,7 +107,7 @@ fn enc(v: f32) u8 {
 }
 
 fn spawnAt(sc: *Scenes, pos: Vec2, comp: anytype) ecs.Entity {
-    const ent = sc.world.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, comp });
+    const ent = sc.world.spawn(.{ tr.Transform2D{ .pos = pos }, comp });
     sc.ents[sc.n_ents] = ent;
     sc.n_ents += 1;
     return ent;
@@ -122,7 +122,7 @@ fn spawnOccluder(sc: *Scenes, pos: Vec2, poly: []const Vec2) ecs.Entity {
 }
 
 fn spawnDirectional(sc: *Scenes, rot: f32, l: l2d.DirectionalLight2D) ecs.Entity {
-    const ent = sc.world.spawn(.{ tr.Transform2D{ .rot = rot }, tr.GlobalTransform2D{ .rot = rot }, l });
+    const ent = sc.world.spawn(.{ tr.Transform2D{ .rot = rot }, l });
     sc.ents[sc.n_ents] = ent;
     sc.n_ents += 1;
     return ent;

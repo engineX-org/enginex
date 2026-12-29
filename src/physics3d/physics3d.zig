@@ -17,12 +17,12 @@
 //!         L.Collider3D{ .shape = .{ .box = .{ .x = 50, .y = 0.5, .z = 50 } }, .layer = .world },
 //!     });
 //!     _ = world.spawn(.{                                    // a dynamic box
-//!         Transform3D{ .pos = .{ .y = 5 } }, PrevTransform3D{},
+//!         Transform3D{ .pos = .{ .y = 5 } },
 //!         Body3D{},
 //!         L.Collider3D{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate },
 //!     });
 //!     const hero = world.spawn(.{                           // origin = feet
-//!         Transform3D{}, PrevTransform3D{},
+//!         Transform3D{},
 //!         Body3D{ .kind = .character }, CharacterState3D{ .max_slope_deg = 45 },
 //!         L.Collider3D{ .shape = .{ .capsule = .{ .half_height = 0.5, .radius = 0.4 } },
 //!                       .offset = .{ .y = 0.9 }, .layer = .player },
