@@ -128,10 +128,10 @@ test "game shader: shader hot reload watches the game's shaders folder with no s
     defer e.fileio.alloc.free(common);
     const edited = try std.mem.replaceOwned(u8, gpa, common, "@range 0 2", "@range 0 4");
     defer gpa.free(edited);
-    const file = try gpa.create(e.rendergraph.reflect.File);
-    defer gpa.destroy(file);
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
     var d: e.rendergraph.schema.Diag = .{};
-    try e.rendergraph.reflect.parseWith(file, "tinted.glsl", edited, src, &d);
+    const file = try e.rendergraph.reflect.parse(.{ .arena = arena.allocator(), .file = "tinted.glsl", .included = edited, .src = src, .d = &d });
 
     const host = h.ctx.gfx.graphHost().?;
     try e.rendergraph.reload.updatePrograms(host, &.{.{ .name = "tinted", .info = file.find("tinted").?, .shader = null, .file = "tinted.glsl" }});

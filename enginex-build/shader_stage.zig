@@ -14,8 +14,6 @@ pub const Include = struct {
     name: []const u8,
     source_path: []const u8,
     text: []const u8,
-    /// Named by the staged file itself, not by one of its includes.
-    direct: bool,
 };
 
 /// What `stage` read: the shader file and its includes, in the order they were found.
@@ -23,14 +21,15 @@ pub const Staged = struct {
     text: []const u8,
     includes: []const Include,
 
-    /// The texts of the files the shader includes directly, in include order, each followed by a newline: what the
-    /// reflection reads before the file (`glsl_included`). The caller owns the result, allocated with `a`.
-    pub fn directText(s: Staged, a: std.mem.Allocator) error{OutOfMemory}![]u8 {
+    /// The texts of the files the shader includes, theirs too, in the order they were found, each followed by a
+    /// newline: what the reflection reads before the file (`glsl_included`). The caller owns the result, allocated
+    /// with `a`.
+    pub fn includedText(s: Staged, a: std.mem.Allocator) error{OutOfMemory}![]u8 {
         var out: std.ArrayList(u8) = .empty;
-        for (s.includes) |inc| if (inc.direct) {
+        for (s.includes) |inc| {
             try out.appendSlice(a, inc.text);
             try out.append(a, '\n');
-        };
+        }
         return out.toOwnedSlice(a);
     }
 };
@@ -51,7 +50,7 @@ pub fn stage(o: struct { io: std.Io, a: std.mem.Allocator, input: []const u8, en
     const text = cwd.readFileAlloc(o.io, o.input, o.a, .limited(1 << 24)) catch return error.CannotRead;
     const dir = std.Io.Dir.path.dirname(o.input) orelse ".";
     var found: std.ArrayList(Include) = .empty;
-    try scan(.{ .io = o.io, .a = o.a, .text = text, .dir = dir, .engine_dir = o.engine_dir, .direct = true, .found = &found, .failed = o.failed });
+    try scan(.{ .io = o.io, .a = o.a, .text = text, .dir = dir, .engine_dir = o.engine_dir, .found = &found, .failed = o.failed });
     if (o.out_dir.len > 0) {
         var out = cwd.createDirPathOpen(o.io, o.out_dir, .{}) catch return error.CannotWrite;
         defer out.close(o.io);
@@ -64,7 +63,7 @@ pub fn stage(o: struct { io: std.Io, a: std.mem.Allocator, input: []const u8, en
     return .{ .text = text, .includes = found.items };
 }
 
-fn scan(o: struct { io: std.Io, a: std.mem.Allocator, text: []const u8, dir: []const u8, engine_dir: []const u8, direct: bool, found: *std.ArrayList(Include), failed: *[]const u8 }) Error!void {
+fn scan(o: struct { io: std.Io, a: std.mem.Allocator, text: []const u8, dir: []const u8, engine_dir: []const u8, found: *std.ArrayList(Include), failed: *[]const u8 }) Error!void {
     var lines = std.mem.splitScalar(u8, o.text, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
@@ -77,7 +76,7 @@ fn scan(o: struct { io: std.Io, a: std.mem.Allocator, text: []const u8, dir: []c
         const source = try sourceOf(o.a, .{ .name = name, .dir = o.dir, .engine_dir = o.engine_dir });
         o.failed.* = source;
         const text = std.Io.Dir.cwd().readFileAlloc(o.io, source, o.a, .limited(1 << 24)) catch return error.CannotRead;
-        try o.found.append(o.a, .{ .name = try o.a.dupe(u8, name), .source_path = source, .text = text, .direct = o.direct });
-        try scan(.{ .io = o.io, .a = o.a, .text = text, .dir = o.dir, .engine_dir = o.engine_dir, .direct = false, .found = o.found, .failed = o.failed });
+        try o.found.append(o.a, .{ .name = try o.a.dupe(u8, name), .source_path = source, .text = text });
+        try scan(.{ .io = o.io, .a = o.a, .text = text, .dir = o.dir, .engine_dir = o.engine_dir, .found = o.found, .failed = o.failed });
     }
 }

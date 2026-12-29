@@ -12,6 +12,7 @@
 // ssr_copy    The scene as it is.
 
 @include enginex/fog.glsl
+@include enginex/fade.glsl
 
 @vs vs_g_static
 @glsl_options fixup_clipspace
@@ -107,14 +108,7 @@ float vf_transmittance(vec2 uv, float depth) {
     return mix(1.0, v, clamp(t / half_cell, 0.0, 1.0));
 }
 
-// The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
-float fade_threshold(vec2 p) {
-    ivec2 i = ivec2(p) & 7;
-    int x = i.x ^ i.y;
-    int y = i.y;
-    int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
-    return (float(b) + 0.5) / 64.0;
-}
+@include_block enginex_dither
 
 void main() {
     if (draw.w > 0.0 && draw.w <= fade_threshold(gl_FragCoord.xy)) discard;

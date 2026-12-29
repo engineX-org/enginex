@@ -196,10 +196,3 @@ files.
 `ENGINEX_SHDC=<path>` picks the sokol-shdc binary. Without it, the engine uses
 the one the build fetched for the machine that built the game. A shipping
 build compiles none of this and keeps the shaders compiled by the build.
-
-A `.glsl` file has at most 8 programs and 12 `@vs`, `@fs` and `@block`
-sections, counting those of the files it includes directly (`enginex/mesh.glsl`
-has 5). A program has at most 3 uniform blocks of at most 16 members each, and
-at most 8 textures, besides the engine's `sys_*` ones. A section takes at most 2
-`@include_block`s. Lifting these limits is
-[issue 277](https://github.com/engineX-org/enginex/issues/277).

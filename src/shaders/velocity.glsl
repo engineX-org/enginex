@@ -7,6 +7,8 @@
 // opaque). The sky gets the motion of the camera turning alone.
 // Instances: rows of the 3x4 world matrix, as in depth.glsl, this frame in 1 to 3 and last frame in 4 to 6.
 
+@include enginex/fade.glsl
+
 @vs vs_static
 @glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
@@ -44,25 +46,11 @@ void main() {
 }
 @end
 
-@block fade_dither
-// The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
-float fade_threshold(vec2 p) {
-    ivec2 i = ivec2(p) & 7;
-    int x = i.x ^ i.y;
-    int y = i.y;
-    int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
-    return (float(b) + 0.5) / 64.0;
-}
-@end
-
 @fs fs_fade
-layout(binding=3) uniform sys_fs_fade {
-    vec4 fade;             // x: the share of the mesh that is drawn
-};
+@include_block enginex_fs_fade
 in vec3 v_cur;
 in vec3 v_prev;
 out vec4 frag_color;
-@include_block fade_dither
 void main() {
     if (fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
     vec2 a = v_cur.xy / v_cur.z;
@@ -106,7 +94,7 @@ layout(binding=3) uniform sys_fs_cut {
 };
 layout(binding=0) uniform texture2D base_tex;
 layout(binding=0) uniform sampler smp;
-@include_block fade_dither
+@include_block enginex_dither
 in vec3 v_cur;
 in vec3 v_prev;
 in vec2 v_uv;
