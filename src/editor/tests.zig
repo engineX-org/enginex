@@ -1480,6 +1480,87 @@ test "editor: a Sprite2D has its fields in the inspector and the context preview
     try std.testing.expectEqual(@as(usize, 1), sprites);
 }
 
+test "editor: the context preview draws the frame of an animated sprite, not its whole sheet" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.setField(4, "Sprite2D", "texture", "test/sheet.png");
+    try f.doc.addComponent(4, "SpriteAnimator2D");
+    try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
+    try f.doc.setField(4, "SpriteAnimator2D", "clip", "walk");
+    const text = try f.text();
+    defer alloc.free(text);
+
+    const loaded = try RunAssets.create(.{ .gpa = alloc });
+    defer loaded.destroy();
+    loaded.registerTexture("test/sheet.png", .{ .w = 64, .h = 16 });
+    const cx = try context_mod.Context.create(alloc, host_mod.Host.from(Game, f.game), .{ .bytes = text, .hide = "scenes/none.scene", .path = "scenes/t.scene", .console = f.con });
+    defer cx.destroy(host_mod.Host.from(Game, f.game));
+    var cv: gfx.Canvas = .{};
+    defer {
+        cv.verts.deinit(fileio.alloc);
+        cv.cmds.deinit(fileio.alloc);
+        cv.items.deinit(fileio.alloc);
+        cv.fx_params.deinit(fileio.alloc);
+    }
+    cx.draw(loaded, host_mod.Host.from(Game, f.game), &cv);
+
+    var sprites: usize = 0;
+    for (cv.cmds.items) |cmd| {
+        if (cmd.repeat != .clamp_nearest) continue;
+        sprites += 1;
+        const v = cv.verts.items[cmd.first..][0..4];
+        try std.testing.expectEqual(@as(f32, 16), v[1].x - v[0].x);
+        try std.testing.expectEqual(@as(f32, 16), v[2].y - v[1].y);
+        try std.testing.expectEqual(@as([2]f32, .{ 0, 0 }), .{ v[0].u, v[0].v });
+        try std.testing.expectEqual(@as([2]f32, .{ 0.25, 1 }), .{ v[2].u, v[2].v });
+    }
+    try std.testing.expectEqual(@as(usize, 1), sprites);
+    try std.testing.expectEqual(@as(f32, 0), f.doc.world().get(sprite2d.Sprite2D, f.doc.entity(4).?).?.region.size.x);
+}
+
+const desk_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .prefab = "prefabs/desk.scene",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 50, 60 } },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: a prefab tab opens with a context only when the scene it was opened from, or the started-on scene, holds the file" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    try f.scratch.write("scenes/desks.scene", desk_scene);
+
+    try f.doc.save();
+
+    _ = try f.doc.openTab("prefabs/torch.scene");
+    try std.testing.expectEqualStrings("scenes/t.scene", f.doc.context.?.path);
+    const desk = try f.doc.openTab("prefabs/desk.scene");
+    try std.testing.expectEqual(@as(usize, 1), f.doc.contextCandidates(desk).len);
+    try std.testing.expectEqual(@as(?[]const u8, null), f.doc.tabContext());
+    try std.testing.expect(f.doc.context == null);
+
+    f.doc.setContextOn(.{ .on = true });
+    try std.testing.expectEqualStrings("scenes/desks.scene", f.doc.context.?.path);
+    f.doc.setContextOn(.{ .on = false });
+    try std.testing.expect(f.doc.context == null);
+    f.doc.setContextOn(.{ .on = true });
+    try f.doc.closeTab(desk);
+
+    _ = try f.doc.openTab("scenes/desks.scene");
+    _ = try f.doc.openTab("prefabs/desk.scene");
+    try std.testing.expectEqualStrings("scenes/desks.scene", f.doc.context.?.path);
+}
+
 test "editor: leaving an instance out of a context says where its file sits in the parent" {
     var f = try Fixture.initDisk();
     defer f.deinit();
@@ -1662,6 +1743,8 @@ test "editor: finding a file's scenes ends when scenes name each other" {
     var lb: [200]u8 = undefined;
     try std.testing.expectEqualStrings("scenes/nest_cyc_a.scene", f.doc.contextCandidates(f.doc.active_tab)[0]);
     try std.testing.expectEqualStrings("scenes/nest_cyc_b.scene (via scenes/nest_cyc_a.scene)", f.doc.contextLabel(f.doc.active_tab, 1, &lb));
+    try std.testing.expect(f.doc.context == null);
+    f.doc.setContextOn(.{ .on = true });
     var said = false;
     for (0..f.con.len()) |i| said = said or std.mem.find(u8, f.con.at(i).slice(), "prefab cycle") != null;
     try std.testing.expect(said);

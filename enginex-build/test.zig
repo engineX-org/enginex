@@ -634,6 +634,16 @@ pub fn add(b: *std.Build, o: Options) void {
         test_sprite2d.dependOn(&r.step);
     }
 
+    const test_sprite2d_editor = b.step("test-sprite2d-editor", "Editor check of the context preview on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each (window and GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(o.sprite2d_check.exe);
+        r.setCwd(b.path("."));
+        r.addArg("--editor");
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_sprite2d_editor.dependOn(&r.step);
+    }
+
     const test_courier_editor = b.step("test-courier-editor", "Open Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone, and the scripted session makes its edits and takes its pictures to the end (needs a window and a GPU)");
     if (opt_editor) {
         var prev: ?*std.Build.Step = null;
@@ -1299,7 +1309,7 @@ pub fn add(b: *std.Build, o: Options) void {
         test_hero3d_render.dependOn(&drawn.step);
     }
     const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");
-    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
+    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_sprite2d_editor, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
         test_rendered.dependOn(step);
     }
     requireRenderedChecksInTestRendered(b, test_rendered);

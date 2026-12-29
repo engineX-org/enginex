@@ -193,6 +193,11 @@ behind it. Courier's `mine.scene` opens with `chapter1.scene` around it. The
 toolbar's Context switch turns it on or off for all tabs, and a menu picks the
 scene when several hold the file.
 
+A tab opens with a context only when the file is placed in an open scene. That
+is the scene of the tab it was opened from, or else the scene the editor was
+started on. A file that only other scenes hold opens alone, with the Context
+switch unticked. Ticking the switch shows the first scene of the menu.
+
 The editor builds the preview for any game. It loads the context scene into a
 world of its own, with the game's registry and prefab source, and never ticks
 it. The instances of the edited file are left out, and the scene is placed so
@@ -206,8 +211,8 @@ through other files, up to 8 files deep. Opening `hero.scene`, which
 Files that name each other are walked once. The menu lists the editor's main
 scene first when it qualifies, then the nearest scenes first. It labels an
 indirect one with the files between, outermost first:
-`scenes/chapter1.scene (via scenes/stage.scene)`. The first entry is the
-default. When the scene holds the file more than once, the preview uses the
+`scenes/chapter1.scene (via scenes/stage.scene)`. When the scene holds the
+file more than once, the preview uses the
 first, by the lowest scene id of the holder and then file order, and the
 toolbar says `N instances, the first is shown`.
 
@@ -245,3 +250,9 @@ entity with a `GlobalTransform2D` shows the texture of its
 [`Sprite2D`](2d/sprites.md) and the shapes `editorShapesIn` gives, and an
 entity with neither shows a marker. The engine draws no lights or terrain in
 the preview, so a game that wants those implements `editorContextDraw`.
+
+A `Sprite2D` with a `SpriteAnimator2D` shows the frame its animator starts on.
+The editor sets it once when it builds the preview, from the sheets of the
+game's `anim.Anim`, before `editorContextPrepare` runs. A game without
+`anim.install` has no sheets, so its animated sprites show their whole texture
+in the preview, as they do in the game.

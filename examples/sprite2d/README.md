@@ -10,9 +10,17 @@ check is in `check_main.zig`.
 zig build sprite2d -- --scene=lit              # lit lit_flat regions regions_lit order shadow anim anim_lit turned_lit specular specular_moved
 zig build sprite2d -- --scene=regions_lit --shot=/abs/file.png --lockstep
 zig build test-sprite2d                        # window and GPU: measures every scene
+zig build test-sprite2d-editor                 # window and GPU: the editor's context preview
 ```
 
 Keys: 1 to 9 pick one of the first nine scenes, Esc quits.
+
+`sprite2d-check --editor` opens `scenes/placed.scene` in the editor. The scene
+places `prefabs/walker.scene` among four animated sprites. The check in
+`editor_check.zig` opens the prefab in a tab and compares the Scene view with
+the context preview on and off. The preview must come up by itself and must
+change the picture only inside the one frame each animated sprite shows. The
+pictures are in `zig-out/sprite2d_editor`.
 
 The art is in `assets/art`: an 8 x 8 sheet of four 4 x 4 regions with its normal
 and specular maps, a dome with its
