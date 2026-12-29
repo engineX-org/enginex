@@ -331,6 +331,8 @@ pub const Harness = struct {
         c.igDestroyContext(h.ctx);
         h.ed.doc.deinit();
         h.ed.view3d.hits.deinit(alloc);
+        h.ed.scatter.deinit(alloc);
+        h.ed.paste_sources.sids.deinit(alloc);
         h.ed.items.deinit(alloc);
         h.ed.tabs.cams.deinit(alloc);
         h.ed.tabs.cams3.deinit(alloc);

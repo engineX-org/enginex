@@ -10,6 +10,7 @@ extern fn gz_set_viewport(drawlist: ?*anyopaque, x: f32, y: f32, w: f32, h: f32,
 extern fn gz_manipulate(view: [*]const f32, projection: [*]const f32, op: c_int, mode: c_int, matrix: [*]f32, snap: ?[*]const f32) c_int;
 extern fn gz_is_over() c_int;
 extern fn gz_is_using() c_int;
+extern fn gz_held_moves_y() c_int;
 extern fn gz_view_cube(view: [*]f32, length: f32, x: f32, y: f32, w: f32, h: f32, background: c_uint) void;
 extern fn gz_view_cube_hovered() c_int;
 extern fn gz_view_cube_using() c_int;
@@ -37,6 +38,12 @@ pub fn isOver() bool {
 /// A handle is held: the drag is in progress.
 pub fn isUsing() bool {
     return gz_is_using() != 0;
+}
+
+/// The held handle is a translate handle that moves along the gizmo's y axis: the Y arrow, the YZ
+/// or XY plane, or the screen plane.
+pub fn heldMovesY() bool {
+    return gz_held_moves_y() != 0;
 }
 
 /// The view cube. Changes `view` when the user clicks or drags it.
