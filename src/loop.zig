@@ -29,6 +29,15 @@ pub const Game = struct {
     render: *const fn (ctx: *anyopaque, alpha: f32, frame_dt: f32) void,
     shutdown: *const fn (ctx: *anyopaque) void,
 
+    pub fn runTick(g: Game) void {
+        g.input.beginTick();
+        g.run.debug.beginTick();
+        g.tick(g.ctx, @floatCast(app.tick_seconds * g.run.time_scale), @floatCast(app.tick_seconds));
+        g.audio.advance(@floatCast(app.tick_seconds));
+        g.run.debug.endTick();
+        g.input.endTick();
+    }
+
     /// Runs the app loop until the run quits and returns its exit code. `editor` hosts the frame.
     pub fn start(g: Game, o: struct { cfg: app.Config, editor: ?EditorHooks = null }) u8 {
         clock.ensure();
@@ -48,12 +57,7 @@ pub const Game = struct {
                 run.profiler.frameBegin();
                 const zf = prof.zone("frame");
                 const zt = prof.zone("tick");
-                g.input.beginTick();
-                run.debug.beginTick();
-                g.tick(g.ctx, @floatCast(app.tick_seconds * run.time_scale), @floatCast(app.tick_seconds));
-                g.audio.advance(@floatCast(app.tick_seconds));
-                run.debug.endTick();
-                g.input.endTick();
+                g.runTick();
                 zt.end();
                 const zr = prof.zone("render.record");
                 run.debug.frameDone();
@@ -273,12 +277,7 @@ const Loop = struct {
             ticks += 1;
             lp.acc -= app.tick_seconds;
             const zt = prof.zone("tick");
-            game.input.beginTick();
-            run.debug.beginTick();
-            game.tick(game.ctx, @floatCast(app.tick_seconds * run.time_scale), @floatCast(app.tick_seconds));
-            game.audio.advance(@floatCast(app.tick_seconds));
-            run.debug.endTick();
-            game.input.endTick();
+            game.runTick();
             zt.end();
             if (run.quit_requested) break;
         }
