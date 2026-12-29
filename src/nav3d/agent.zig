@@ -24,6 +24,7 @@ pub const AgentState = enum {
 /// `steering.SteerAgent`, `state` is `.arrived` also while avoidance holds the agent in a queue at a
 /// target that is full.
 pub const NavAgent3D = struct {
+    pub const scene_group = "Navigation";
     pub const scene_dims = .@"3d";
     /// Meters per second along the path.
     speed: f32 = 3.5,

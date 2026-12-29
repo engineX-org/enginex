@@ -56,6 +56,7 @@ pub const State = enum(u8) {
 
 /// Places the entity on a joint of the skinned `Mesh3D` of another entity, such as a sword in a hand.
 pub const JointAttachment = struct {
+    pub const scene_group = "Animation";
     pub const scene_dims = .@"3d";
 
     /// The entity with the skinned `Mesh3D`.

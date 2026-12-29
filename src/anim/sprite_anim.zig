@@ -237,6 +237,7 @@ fn atlasRect(at: *const Atlas, name: []const u8) ?Rect {
 /// `flip_y`, its `pivot` to the clip's or else the atlas's when either has one, and, for an atlas sheet, its
 /// `texture` to the atlas image.
 pub const SpriteAnimator2D = struct {
+    pub const scene_group = "Animation";
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{
         .sheet = .{ .asset = .data, .ext = data_files.anim2d },

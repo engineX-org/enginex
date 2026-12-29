@@ -154,6 +154,7 @@ pub const Exposure = struct {
 /// A 3D virtual camera. Its `Transform3D` places it. The brain shows the enabled camera with the
 /// highest `priority`.
 pub const Camera3D = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"3d";
     /// `perspective` uses `fov_deg`. `orthographic` uses `ortho_size`.
     projection: Projection = .perspective,
@@ -188,6 +189,7 @@ pub const Camera3D = struct {
 /// hold them as `yaw_deg` and `pitch_deg`. Feed it with `look` and `zoom`; the system damps the pivot's
 /// follow and the distance.
 pub const ThirdPersonOrbit = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"3d";
     pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
     /// The entity to circle. With null, or a destroyed entity, the pivot stays where it last was; while there
@@ -249,6 +251,7 @@ pub const ThirdPersonOrbit = struct {
 
 /// Mouse-look at the eye of the target. `yaw` and `pitch` are in radians; files hold `yaw_deg` and `pitch_deg`.
 pub const FirstPerson = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"3d";
     pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
     /// The entity whose eye the camera sits at. With null, or a destroyed entity, the camera keeps its

@@ -39,6 +39,7 @@ pub const FirstPerson = camera3d.FirstPerson;
 /// Draws a glTF model at the entity's world transform. A skinned model plays the clips of the
 /// entity's `Animator3D`. A `PrevTransform3D` next to it (derived) makes it move smoothly between ticks.
 pub const Mesh3D = struct {
+    pub const scene_group = "Rendering";
     pub const scene_dims = .@"3d";
     pub const scene_derives = .{tr.PrevTransform3D};
 

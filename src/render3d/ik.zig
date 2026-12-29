@@ -142,6 +142,7 @@ pub const Constraint = struct {
 
 /// The inverse kinematics constraints that adjust the pose of the entity's `Animator3D` before the skin is drawn.
 pub const IkRig = struct {
+    pub const scene_group = "Animation";
     pub const scene_dims = .@"3d";
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{ .weight = .{ .min = 0, .max = 1, .step = 0.05 }, .hips = .{ .pick = .{ .joint = .{} }, .reported = true } };

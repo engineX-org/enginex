@@ -395,6 +395,37 @@ fn energy(r: *Rig) f32 {
     return r.world().get(Lamp, r.entity(2)).?.energy;
 }
 
+test "editor: the Add component list filters, groups the game's own first, and keeps entries where they are" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    r.select(4);
+    r.clickAt(r.ed.inspector.add_button.x, r.ed.inspector.add_button.y);
+    const lamp = r.ed.inspector.marks.rect("add:Lamp") orelse return error.TestUnexpectedResult;
+    const transform_rect = r.ed.inspector.marks.rect("add:Transform2D") orelse return error.TestUnexpectedResult;
+    const tween = r.ed.inspector.marks.rect("add:Tween") orelse return error.TestUnexpectedResult;
+    try expect(lamp[1] < tween[1]);
+    try expect(tween[1] < transform_rect[1]);
+
+    r.typeText("lam");
+    try expect(r.has("add:Lamp"));
+    try expect(!r.has("add:Tween") and !r.has("add:Transform2D"));
+    try r.click("add:Lamp");
+    try expect(r.world().has(Lamp, r.entity(4)));
+
+    r.clickAt(r.ed.inspector.add_button.x, r.ed.inspector.add_button.y);
+    const lamp_after = r.ed.inspector.marks.rect("add:Lamp") orelse return error.TestUnexpectedResult;
+    const tween_after = r.ed.inspector.marks.rect("add:Tween") orelse return error.TestUnexpectedResult;
+    try expectEqual(lamp[1], lamp_after[1]);
+    try expectEqual(tween[1], tween_after[1]);
+    const before = try doc.sceneBytes();
+    defer alloc.free(before);
+    try r.click("add:Lamp");
+    const after = try doc.sceneBytes();
+    defer alloc.free(after);
+    try expectEqualStrings(before, after);
+}
+
 test "editor: hovering a field's name in the Inspector shows its doc comment, for a built-in component and for the game's" {
     const r = try Rig.open();
     defer r.close();

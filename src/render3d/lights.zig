@@ -13,6 +13,7 @@ pub const Vec3 = m3.Vec3;
 
 /// The sun. At most one casts shadows (the first enabled one found).
 pub const DirectionalLight3D = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"3d";
     /// The colour of the light, sRGB.
     color: Color = .white,
@@ -43,6 +44,7 @@ pub const DirectionalLight3D = struct {
 };
 
 pub const PointLight3D = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"3d";
     /// The colour of the light, sRGB.
     color: Color = .white,
@@ -63,6 +65,7 @@ pub const PointLight3D = struct {
 
 /// A light that shines in a cone along the entity's -z.
 pub const SpotLight3D = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"3d";
     /// The colour of the light, sRGB.
     color: Color = .white,
