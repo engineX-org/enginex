@@ -26,10 +26,12 @@ const c = ig.c;
 const Console = @import("console.zig").Console;
 
 const Editor = @import("Editor.zig");
+const widgets = @import("widgets.zig");
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 
 const Ui = @This();
 
+marks: widgets.State = .{},
 selected: usize = 0,
 target: usize = 0,
 target_name: [64]u8 = @splat(0),
@@ -764,14 +766,16 @@ fn editFloats(name: []const u8, v: []f32, hint: rg.material.Hint, per: usize) bo
 
 const sample_choices = [_]u8{ 1, 2, 4, 8 };
 
-fn targetList(ui: *Ui, gx: *gfx.Gfx, h: *rg.host.Host) void {
+pub fn targetList(ui: *Ui, gx: *gfx.Gfx, h: *rg.host.Host) void {
+    ui.marks.begin();
     if (!c.igCollapsingHeader("Targets", c.ImGuiTreeNodeFlags_DefaultOpen)) return;
     const flags = c.ImGuiTableFlags_RowBg | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_BordersInnerV;
-    if (!c.igBeginTableEx("targets", 3, flags, ig.v2(0, 0), 0)) return;
+    if (!c.igBeginTableEx("targets", 4, flags, ig.v2(0, 0), 0)) return;
     defer c.igEndTable();
     c.igTableSetupColumnEx("target", c.ImGuiTableColumnFlags_WidthStretch, 2, 0);
     c.igTableSetupColumnEx("format", c.ImGuiTableColumnFlags_WidthStretch, 1, 0);
     c.igTableSetupColumnEx("samples", c.ImGuiTableColumnFlags_WidthStretch, 2, 0);
+    c.igTableSetupColumnEx("clear", c.ImGuiTableColumnFlags_WidthStretch, 2, 0);
     c.igTableHeadersRow();
     for (h.parsed.graph.targets, 0..) |t, i| {
         c.igTableNextRow();
@@ -799,6 +803,19 @@ fn targetList(ui: *Ui, gx: *gfx.Gfx, h: *rg.host.Host) void {
         if (real != t.samples) {
             c.igSameLine();
             ig.textColoredf(dim, "{d}x here", .{real});
+        }
+        _ = c.igTableSetColumnIndex(3);
+        var has = t.clear != null;
+        if (c.igCheckbox("##has_clear", &has)) _ = ui.setTargetClear(.{ .h = h, .target = i, .clear = if (has) .{ 0, 0, 0, 1 } else null });
+        ui.marks.mark("clear_on:{s}", .{t.name});
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Clear the target to a colour when the first pass of a frame writes it");
+        if (t.clear) |col| {
+            var edit = col;
+            c.igSameLine();
+            if (c.igColorEdit4("##clear", &edit, c.ImGuiColorEditFlags_NoInputs | c.ImGuiColorEditFlags_Float | c.ImGuiColorEditFlags_AlphaBar | c.ImGuiColorEditFlags_HDR)) {
+                _ = ui.setTargetClear(.{ .h = h, .target = i, .clear = edit });
+            }
+            ui.marks.mark("clear_color:{s}", .{t.name});
         }
     }
 }
@@ -945,6 +962,15 @@ pub fn setRenderScale(ui: *Ui, h: *rg.host.Host, scale: f32) bool {
 pub fn setTargetSamples(ui: *Ui, h: *rg.host.Host, index: usize, samples: u8) bool {
     if (h.setSamples(index, samples)) return true;
     const msg = h.diag.message();
+    ui.console.lines(.err, msg);
+    ui.setToast(.{ .text = std.mem.sliceTo(msg, '\n') });
+    return false;
+}
+
+/// Sets the clear colour of target `target` (null: no clear). Returns false when the graph refuses it; the old colour stays and the reason goes to the Console and a toast.
+pub fn setTargetClear(ui: *Ui, o: struct { h: *rg.host.Host, target: usize, clear: ?[4]f32 }) bool {
+    if (o.h.setClear(.{ .target = o.target, .clear = o.clear })) return true;
+    const msg = o.h.diag.message();
     ui.console.lines(.err, msg);
     ui.setToast(.{ .text = std.mem.sliceTo(msg, '\n') });
     return false;

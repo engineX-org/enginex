@@ -24,6 +24,8 @@ const Vec2 = m.Vec2;
 const Editor = @import("Editor.zig");
 const Shape = host_mod.Shape;
 const Viewport = @This();
+
+const WindowRect = struct { x: f32 = 0, y: f32 = 0, w: f32 = 0, h: f32 = 0 };
 const Inspector = @import("Inspector.zig");
 const Stamp = @import("Stamp.zig");
 
@@ -47,6 +49,8 @@ last_click: ig.ImVec2 = .{ .x = -100, .y = -100 },
 cycle: usize = 0,
 hovered_sid: ?u32 = null,
 frame_when_settled: bool = false,
+/// In window points, as drawn last frame.
+readout: WindowRect = .{},
 
 pub fn sceneView(v: *Viewport, ed: *Editor) void {
     c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
@@ -222,7 +226,12 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         ig.labelf(&tb, "x {d:.0}  y {d:.0}   zoom {d:.0}%{s}{s}", .{ world_mouse.x, world_mouse.y, v.cam.zoom * 100, tool, running })
     else
         ig.labelf(&tb, "zoom {d:.0}%{s}{s}", .{ v.cam.zoom * 100, tool, running });
-    c.ImDrawList_AddText(dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
+    const text_at = ig.v2(pos.x + 8, pos.y + 6);
+    const text_size = c.igCalcTextSize(info.ptr);
+    const pad = ig.v2(4, 2);
+    c.ImDrawList_AddRectFilled(dl, ig.v2(text_at.x - pad.x, text_at.y - pad.y), ig.v2(text_at.x + text_size.x + pad.x, text_at.y + text_size.y + pad.y), ig.col32(10, 10, 14, 170));
+    c.ImDrawList_AddText(dl, text_at, ig.col32(255, 255, 255, 230), info.ptr);
+    v.readout = .{ .x = text_at.x - pad.x, .y = text_at.y - pad.y, .w = text_size.x + 2 * pad.x, .h = text_size.y + 2 * pad.y };
 }
 
 pub fn gameView(v: *Viewport, ed: *Editor) void {
@@ -253,6 +262,12 @@ pub fn gameView(v: *Viewport, ed: *Editor) void {
 }
 
 fn placeCamera(v: *Viewport, ed: *Editor) void {
+    v.frameAll(ed);
+    focus.finish(&v.cam, &v.cam_move);
+}
+
+pub fn frameAll(v: *Viewport, ed: *Editor) void {
+    if (profile.has3d and ed.is3d) return ed.view3d.frameAll(ed);
     var lo = Vec2{ .x = std.math.floatMax(f32), .y = std.math.floatMax(f32) };
     var hi = Vec2{ .x = -std.math.floatMax(f32), .y = -std.math.floatMax(f32) };
     var any = false;
@@ -265,17 +280,9 @@ fn placeCamera(v: *Viewport, ed: *Editor) void {
             any = true;
         }
     }
-    if (!any) return;
-    v.cam.center = lo.add(hi).scale(0.5);
-    const ext = hi.sub(lo);
-    const zx = v.scene.size.x / @max(ext.x, 1);
-    const zy = v.scene.size.y / @max(ext.y, 1);
-    v.cam.zoom = std.math.clamp(@min(zx, zy) * 0.9, 0.05, 2);
-    // Frame the first part of a long level, not the whole of it.
-    if (v.cam.zoom < 0.25) {
-        v.cam.zoom = 0.35;
-        v.cam.center = .{ .x = lo.x + v.scene.size.x / 2 / v.cam.zoom, .y = (lo.y + hi.y) * 0.5 };
-    }
+    if (any) {
+        focus.fit(v.cam, &v.cam_move, .{ .pos = lo, .size = hi.sub(lo) }, .{ .x = v.scene.size.x, .y = v.scene.size.y });
+    } else v.cam_move = .{ .from = v.cam, .to = .{}, .t = 0 };
 }
 
 pub fn frameSelected(v: *Viewport, ed: *Editor) void {

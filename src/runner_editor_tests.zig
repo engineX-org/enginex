@@ -119,7 +119,7 @@ test "editor: with a file loaded beside the runner's scene, the editor lists, ed
     const hud = s.h.ctx.scenes.find("scenes/hud.scene").?.find(1).?;
     try std.testing.expectEqual(@as(?u32, null), s.doc.sidOf(hud));
 
-    _ = try s.doc.createEntity("added");
+    _ = try s.doc.createEntity(.{ .name = "added" });
     try s.doc.save();
     const saved = try s.scratch.read("scenes/one.scene");
     defer fileio.alloc.free(saved);
@@ -219,7 +219,7 @@ test "editor: a sceneLoaded that changes away from the tab's file in edit mode l
     try s.expectPaths(&.{"scenes/one.scene"});
     try std.testing.expectEqualStrings("one", try s.listed(&buf));
     try std.testing.expectEqualStrings("one", s.h.ctx.world.get(scene.Name, s.doc.primaryEntity().?).?.str);
-    _ = try s.doc.createEntity("added");
+    _ = try s.doc.createEntity(.{ .name = "added" });
     try s.doc.save();
     const saved = try s.scratch.read("scenes/one.scene");
     defer fileio.alloc.free(saved);

@@ -122,6 +122,9 @@ pub const StdFlags = struct {
     /// With `--verbosity=info`: prints how long the run took to its first presented frame, and the time of each
     /// startup phase.
     report_startup: bool = false,
+    /// Prints the path of the game's executable and exits with code 0. The editor's Rebuild and restart
+    /// runs the build with it to learn where the rebuilt game is.
+    exe_path: bool = false,
     /// Rewrites this scene or prefab file in the canonical form the editor saves, then exits.
     scene_fmt: ?[:0]const u8 = null,
     /// Fails, naming the file, when `--scene-fmt` would change it, or when the game cannot read part of it (an unknown component or field, a missing prefab). Writes nothing.
@@ -173,6 +176,10 @@ pub const Options = struct {
     loading_frame: bool = false,
     width: i32 = 1600,
     height: i32 = 900,
+    /// The canvas: its size in canvas units, how it fills a window of another shape and whether a canvas unit
+    /// takes a whole number of pixels. The HUD, the 2D world, the 3D scene, the mouse position, screenshots
+    /// and the editor's Game view follow it. A headless run draws at `view.base`.
+    view: gfx.ViewPolicy = .{},
     /// Worker threads of the world when `--workers` is absent. null: the engine default.
     workers: ?u32 = null,
     /// `.game`: the game's `tick` calls `world.update` itself.
@@ -215,6 +222,18 @@ pub const Ctx = struct {
     /// survive; `sceneLoaded` runs after.
     pub fn reloadScene(ctx: *Ctx) void {
         ctx.reload_requested = true;
+    }
+
+    /// The canvas size of this frame in canvas units: the size of a screen-space layer such as the HUD, whose
+    /// top left is 0, 0. A world layer at zoom `z` shows this size over `z` in world units.
+    pub fn canvasSize(ctx: *const Ctx) m.Vec2 {
+        return ctx.gfx.frame.canvas;
+    }
+
+    /// The canvas point under the mouse, in canvas units. Outside the canvas, on a bar, it is below 0 or
+    /// past `canvasSize`.
+    pub fn mouseCanvas(ctx: *const Ctx) m.Vec2 {
+        return ctx.gfx.canvasPoint(ctx.input.mousePos());
     }
 
     pub fn quit(ctx: *Ctx, code: u8) void {
@@ -440,7 +459,7 @@ fn Runner(G: type) type {
             errdefer mixer.destroy();
             const stats = try profiler.Stats.create(.{ .gpa = o.gpa });
             errdefer stats.destroy();
-            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .shaders = o.config.shaders, .headless = o.flags.headless });
+            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .shaders = o.config.shaders, .headless = o.flags.headless, .view = o.config.view });
             errdefer gx.destroy();
             const loaded = try Assets.create(.{ .gpa = o.gpa, .io = o.config.asset_io, .max_texture_size = o.config.max_texture_size, .decal_size = o.config.decal_size });
             errdefer loaded.destroy();
@@ -724,7 +743,8 @@ fn Runner(G: type) type {
         pub fn saveText(r: *R, gpa: std.mem.Allocator) ![]u8 {
             var out: std.Io.Writer.Allocating = .init(gpa);
             errdefer out.deinit();
-            try scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag, .scope = r.tabSceneOrFirst().scope });
+            const tab = r.tabSceneOrFirst();
+            try scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag, .scope = tab.scope, .next_id = tab.next_id });
             return out.toOwnedSlice();
         }
 
@@ -929,6 +949,15 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
         printNames(StdFlags);
         printNames(GameFlags(G));
         log.err("\n", .{});
+        std.process.exit(0);
+    }
+    if (flags.exe_path) {
+        var exe_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const n = std.process.executablePath(std.Io.Threaded.global_single_threaded.io(), &exe_buf) catch |err| {
+            log.err("{s}: cannot find the executable: {s}\n", .{ opts.name, @errorName(err) });
+            std.process.exit(1);
+        };
+        log.out("{s}\n", .{exe_buf[0..n]});
         std.process.exit(0);
     }
     const mode = flags.mode(.{ .backend_can_offscreen = gfx.offscreenSupported() });

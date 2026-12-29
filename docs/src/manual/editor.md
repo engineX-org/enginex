@@ -14,13 +14,17 @@ zig build -Deditor=false                         # no editor and no Dear ImGui i
 `-Deditor` defaults to true for Debug builds and false otherwise. Without it,
 `enginex.editor` is an empty struct and the editor adds nothing to the binary.
 A tab of a 3D scene opens the [3D Scene view](editor-3d.md).
+A scene opens with everything it holds in view, and a new scene tab starts
+with its origin in view. The zoom and the mouse position are drawn over the view
+on a dark backing.
 [Editor hooks](editor-hooks.md) covers what a game can give the editor.
 
 ## Panels
 
 The panels are docked: Hierarchy on the left, Scene and Game in the middle,
 Inspector on the right, and Assets, Console, Profiler and Render Graph below
-the views. A 3D build has Animation Graph below the Inspector. The first run builds this layout.
+the views, with Assets the open tab of that bottom dock. A 3D build has
+Animation Graph below the Inspector. The first run builds this layout.
 After that, `imgui.ini` in the game's user data folder keeps the layout the
 user made, and View > Reset layout goes back to the first one. A panel has a
 close button on its tab. The Window menu lists every panel with a check mark
@@ -44,6 +48,9 @@ pictures do not depend on a user's layout.
 The same folder keeps `recent_scenes.txt`, the scenes behind File > Open
 recent.
 
+The project keeps the rest of a session. See
+[Session restore](#session-restore).
+
 | Panel | What it does |
 | --- | --- |
 | Scene | The world through the game's render graph, with the editor camera, a grid, outlines of colliders and triggers, picking and moving. See below. |
@@ -63,6 +70,7 @@ recent.
 | Pan | Middle or right drag, or Space and left drag |
 | Zoom | The wheel, at the cursor |
 | Frame the selection | F, or View > Frame selection |
+| Frame everything | Home, or View > Frame all. An empty scene frames its origin. |
 | Select | Left click. Click the same spot again to cycle through what lies there. |
 | Add to the selection, or take out of it | Shift, Ctrl or Cmd and left click |
 | Box select | Left drag from empty space. With Shift, Ctrl or Cmd held, a left drag from anywhere adds what the box holds. |
@@ -231,7 +239,7 @@ made of tiles or blocks.
   kind, and onto a prefab instance or any node of one. A move that cannot be
   done says why in the Console. Each move is one undo step. Dragging a
   selected row moves every selected entity in that one step.
-- + Entity adds an entity. F2 or the row menu renames the primary. Ctrl+D
+- + Entity adds an entity at the centre of the Scene view. F2 or the row menu renames the primary. Ctrl+D
   duplicates the selection, and Del or Backspace deletes it.
 - Right click a row for its menu. Open scene has one entry per file behind the
   row: the file that defines it, the files that hold or layer on it, then the
@@ -317,6 +325,10 @@ take the last item off, each as one undo step.
   the component's values. Paste component values writes them to that component
   of every selected entity that has it, as one undo step. An entity reference
   among the values is kept in the tab it was copied in and empty in any other.
+- A component can put consecutive fields under a header that is closed until
+  clicked: a `Sprite2D` keeps its lighting fields under Lighting. Its pivot has
+  a row of nine buttons for the corners, the edge middles and the centre of the
+  region, or of the texture while the region has no area.
 - A field that overrides its prefab is bold, with an R button that reverts it.
 - Components the game derives are read only.
 - Add component and remove buttons change the set of components. The Add
@@ -402,7 +414,10 @@ placeholders and opens in no tab: the Console has its error.
 ## Play and Stop
 
 The toolbar has Play. While the game runs it has Stop and Pause, then
-Resume.
+Resume. While paused, Step runs exactly one tick of the game per press. The
+speed box next to them multiplies the time that passes while the game plays:
+0.5 runs it at half speed. The speed stays at what it was set to until the
+editor closes.
 
 - Play saves the scene to memory, builds the game from it and runs its normal
   tick.
@@ -426,11 +441,19 @@ gives the bytes of the file. The File menu has:
 - Open recent: the last 10 scenes opened in a tab, newest first, kept between
   sessions;
 - Save as: writes the tab under a new name and keeps editing it under that
-  name;
+  name. The dialog lists the folders of the source folder, and a click on one
+  moves the file name into it. It says when the file exists and the save
+  overwrites it, and when it adds `.scene` to the name;
 - Save selection as scene: writes the selected entities, their `ChildOf`
   descendants and their prefab trees as a scene file, and replaces them with
   an instance of that file;
-- Rescan assets (the Assets list also rescans by itself), and Reload files from disk.
+- Rescan assets (the Assets list also rescans by itself), and Reload files from disk;
+- New component and Rebuild and restart, see
+  [Changing the game's code](#changing-the-games-code).
+
+Save selection as scene suggests `prefabs/<name>.scene` from the name of the
+entity, lowercased with each character that is not a letter or a digit changed
+to `_`, and the dialog says so when that differs from the name.
 
 A path typed in Save as is a name below the source folder. An absolute path
 below that folder is accepted and stored as that name, and an absolute path
@@ -449,6 +472,63 @@ file, and the selected entities go under it where they are in the world. An
 entity whose parent is selected too goes with its parent. The root sits at
 the origin of the first entity's parent, and every entity needs the kind of
 transform a new entity has.
+
+## Session restore
+
+The editor opens where the last session on the project ended. It writes
+`.enginex/editor-session.zon` in the source folder when it quits, and every 2
+seconds while the session changes. The file holds:
+
+- the open tabs in order, and which one is active;
+- the selection of each tab, by scene id;
+- the Scene view cameras of each tab: the centre and zoom of the 2D view, and
+  the eye, direction, orbit distance and fly speed of the 3D view;
+- the panels closed with their close button.
+
+The editor always opens the game's scene as the first tab and opens the other
+tabs of the file after it. A tab whose file is gone is skipped, and so is a
+selected entity that no longer exists. A file that does not parse changes
+nothing. The Console has a line for each of these.
+
+`--select=<name>` selects its entity after the session is restored. A scripted
+session, the editor check and a run that ends itself neither read nor write
+the file, as with `imgui.ini`.
+
+The file belongs to one checkout and one user. `enginex init` lists
+`.enginex/` in the game's `.gitignore`.
+
+## Changing the game's code
+
+A change to the game's Zig code needs a new build. File > Rebuild and restart
+(Ctrl+R) does it without losing the session:
+
+1. It asks about unsaved edits like a window close: Save, Discard or Cancel.
+2. It saves the session and runs `zig build` with the step that runs the game
+   and the `-D` options the editor was built with. A dialog shows while the
+   build runs.
+3. When the build fails, its errors go to the Console and the editor keeps
+   running.
+4. When the build passes, the editor quits and the rebuilt editor starts in
+   its place with the same arguments, without `--select`. It restores the
+   session.
+
+The build knows its step from `GameOptions.run_step`, see
+[addGame](../build/add-game.md). The entry is greyed out in a build that named
+none.
+
+File > New component asks for a name and writes a component for it:
+
+- The name is a Zig identifier, such as `EnemySpawner`. A name the game
+  already has a component for is refused, and so is one whose file exists.
+- The file goes next to the game's root source file, named in snake case:
+  `enemy_spawner.zig`. It holds a struct of that name with one field to
+  replace.
+- The first `pub const components = .{ ... };` of the root source file gets
+  `@import("enemy_spawner.zig").EnemySpawner` as its last element. A root
+  file that lists its components another way gets the file only, and the
+  Console says what to add by hand.
+
+The component is in Add component after Rebuild and restart.
 
 ## Tabs
 
@@ -720,6 +800,10 @@ A tab next to Profiler.
   live.
 - Save graph writes `render.zon`, and Save material writes the material file.
 - The Targets list has a samples selector for each target: 1x, 2x, 4x or 8x.
+- The Targets list also has a clear colour for each target: a checkbox turns
+  the clear on or off and a colour box sets it. A graph that needs the clear,
+  such as a target a canvas pass draws into first, keeps it and the Console
+  says why.
 - The target viewer shows any render target as the frame left it, or
   `(output)`, the final image of the view. It has a channel select, RGB, R, G,
   B or A, and an exposure in EV for float targets. The viewer draws even when

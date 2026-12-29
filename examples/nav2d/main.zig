@@ -115,6 +115,8 @@ pub const Game = struct {
         var cams = g.world.query(.{camera2d.Camera2D}).chunks();
         g.cam = cams.next().?.entities()[0];
         g.levelReady();
+        camera2d.fit(.{ .world = g.world, .camera = g.cam, .world_rect = m.Rect.r(0, 0, g.level_w, g.level_h), .margin = 16 });
+        camera2d.snap(g.world);
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
@@ -228,14 +230,6 @@ pub const Game = struct {
 
     fn renderWorld(g: *Game, gx: *gfx.Gfx) void {
         g.frames += 1;
-        const zoom = @min(gx.view_w / g.level_w, gx.view_h / g.level_h) * 0.97;
-        const c2 = g.world.get(camera2d.Camera2D, g.cam).?;
-        if (c2.zoom != zoom) {
-            c2.zoom = zoom;
-            g.world.get(Transform2D, g.cam).?.pos = .{ .x = g.level_w * 0.5, .y = g.level_h * 0.5 };
-            camera2d.snap(g.world);
-        }
-
         const cv = gx.layer("world");
         cv.rect(m.Rect.r(0, 0, g.level_w, g.level_h), m.Color.hex("10172a"));
         var buf: [64]Vec2 = undefined;

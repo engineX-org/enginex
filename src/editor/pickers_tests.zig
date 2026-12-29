@@ -28,6 +28,8 @@ const Editor = @import("Editor.zig");
 const FieldRows = @import("FieldRows.zig");
 const fields = @import("fields.zig");
 const host_mod = @import("host.zig");
+const NewComponent = @import("NewComponent.zig");
+const Restart = @import("Restart.zig");
 const shortcuts = @import("shortcuts.zig");
 
 const alloc = std.testing.allocator;
@@ -155,6 +157,11 @@ const Rig = struct {
         errdefer alloc.destroy(r);
         r.scratch = try Scratch.init();
         errdefer r.scratch.deinit();
+        try r.start();
+        return r;
+    }
+
+    fn start(r: *Rig) !void {
         r.toolbar = false;
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
@@ -179,11 +186,26 @@ const Rig = struct {
         io.*.ConfigMacOSXBehaviors = false;
         io.*.ConfigFlags |= c.ImGuiConfigFlags_NavEnableKeyboard;
         r.settle();
-        return r;
+    }
+
+    fn restart(r: *Rig) !void {
+        r.stop();
+        try r.start();
+        r.ed.workspace.keepIn(r.scratch.path());
+        r.ed.workspace.restore(r.ed);
+        r.settle();
     }
 
     fn close(r: *Rig) void {
+        r.stop();
+        r.scratch.deinit();
+        alloc.destroy(r);
+    }
+
+    fn stop(r: *Rig) void {
         c.igDestroyContext(r.ctx);
+        r.ed.workspace.deinit(alloc);
+        r.ed.restart.deinit(alloc);
         r.ed.doc.deinit();
         r.ed.assets.deinit(alloc);
         r.ed.items.deinit(alloc);
@@ -196,8 +218,6 @@ const Rig = struct {
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
         r.ed.destroy();
-        r.scratch.deinit();
-        alloc.destroy(r);
     }
 
     fn frame(r: *Rig) void {
@@ -211,6 +231,8 @@ const Rig = struct {
         ed.shortcuts();
         ed.mainMenu();
         ed.pathDialog();
+        ed.new_component.draw(ed);
+        ed.restart.draw(ed);
         c.igSetNextWindowPos(ig.v2(700, 24), 0);
         c.igSetNextWindowSize(ig.v2(500, 600), 0);
         ed.hierarchy.draw(ed);
@@ -875,6 +897,7 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     defer r.close();
     scene.pick.Table.of(r.world()).nameBits(lights2d.light_bits, &.{ "world", "player", "", "ui" });
     r.select(5);
+    try r.click("group:Lighting");
     try r.click("bits:Sprite2D.light_layers");
     for (0..8) |bit| {
         var kb: [16]u8 = undefined;
@@ -1408,4 +1431,253 @@ test "editor: the Assets panel lists a scene the editor saved at once, and one a
     r.scratch.remove("scenes/other.scene");
     ed.assets.sync(.{ .ed = ed, .dt = 10 });
     try expect(!listsScene(ed, "scenes/other.scene"));
+}
+
+fn consoleHas(ed: *Editor, needle: []const u8) bool {
+    for (0..ed.console.len()) |i| {
+        if (std.mem.find(u8, ed.console.at(i).slice(), needle) != null) return true;
+    }
+    return false;
+}
+
+test "editor: a session saved at quit restores the tabs in order, the active tab, each tab's selection and both Scene view cameras" {
+    const r = try Rig.open();
+    defer r.close();
+    r.ed.workspace.keepIn(r.scratch.path());
+    try r.ed.doc.selectMany(.{ .ids = &.{ 5, 2 } });
+    r.ed.viewport.cam = .{ .center = .{ .x = 120, .y = -40 }, .zoom = 1.5 };
+    r.ed.tabs.open(r.ed, "scenes/other.scene");
+    r.ed.doc.select(1);
+    r.ed.viewport.cam = .{ .center = .{ .x = -8, .y = 16 }, .zoom = 3 };
+    r.ed.view3d.cam = .{ .eye = .{ .x = 4, .y = 9, .z = -2 }, .yaw = 0.75, .pitch = -0.25, .dist = 7, .speed = 11 };
+    r.ed.view3d.cam_placed = true;
+    r.ed.tabs.open(r.ed, "prefabs/box.scene");
+    r.ed.tabs.switchTo(r.ed, 1);
+    r.ed.panels.remove(.profiler);
+    r.ed.workspace.save(r.ed);
+
+    try r.restart();
+    const ed = r.ed;
+    try expectEqual(@as(usize, 3), ed.doc.tabCount());
+    try expectEqualStrings("scenes/t.scene", ed.doc.tabPath(0));
+    try expectEqualStrings("scenes/other.scene", ed.doc.tabPath(1));
+    try expectEqualStrings("prefabs/box.scene", ed.doc.tabPath(2));
+    try expectEqualStrings("scenes/other.scene", ed.doc.activePath());
+    try std.testing.expectEqualSlices(u32, &.{1}, ed.doc.selection.items);
+    try expectEqual(Vec2{ .x = -8, .y = 16 }, ed.viewport.cam.center);
+    try expectEqual(@as(f32, 3), ed.viewport.cam.zoom);
+    try expect(ed.view3d.cam_placed);
+    try expectEqual(@as(f32, 4), ed.view3d.cam.eye.x);
+    try expectEqual(@as(f32, 9), ed.view3d.cam.eye.y);
+    try expectEqual(@as(f32, -2), ed.view3d.cam.eye.z);
+    try expectEqual(@as(f32, 0.75), ed.view3d.cam.yaw);
+    try expectEqual(@as(f32, -0.25), ed.view3d.cam.pitch);
+    try expectEqual(@as(f32, 7), ed.view3d.cam.dist);
+    try expectEqual(@as(f32, 11), ed.view3d.cam.speed);
+    try expect(!ed.panels.contains(.profiler) and ed.panels.contains(.console));
+
+    ed.tabs.switchTo(ed, 0);
+    try std.testing.expectEqualSlices(u32, &.{ 5, 2 }, ed.doc.selection.items);
+    try expectEqual(Vec2{ .x = 120, .y = -40 }, ed.viewport.cam.center);
+    try expectEqual(@as(f32, 1.5), ed.viewport.cam.zoom);
+    try expect(!ed.view3d.cam_placed);
+    try expect(!consoleHas(ed, "session:"));
+}
+
+test "editor: a session skips a tab whose file is gone and an entity that no longer exists, and says so in the Console" {
+    const r = try Rig.open();
+    defer r.close();
+    r.ed.workspace.keepIn(r.scratch.path());
+    try r.ed.doc.selectMany(.{ .ids = &.{ 3, 2 } });
+    r.ed.tabs.open(r.ed, "scenes/other.scene");
+    r.ed.workspace.save(r.ed);
+    const saved = try r.scratch.read(".enginex/editor-session.zon");
+    defer fileio.alloc.free(saved);
+    try expectEqual(@as(usize, 1), std.mem.count(u8, saved, "3,"));
+    try expectEqual(@as(usize, 2), std.mem.count(u8, saved, "scenes/other.scene"));
+    const renumbered = try std.mem.replaceOwned(u8, alloc, saved, "3,", "77,");
+    defer alloc.free(renumbered);
+    const edited = try std.mem.replaceOwned(u8, alloc, renumbered, "scenes/other.scene", "scenes/nowhere.scene");
+    defer alloc.free(edited);
+    try r.scratch.write(".enginex/editor-session.zon", edited);
+
+    try r.restart();
+    try expectEqual(@as(usize, 1), r.ed.doc.tabCount());
+    try expectEqualStrings("scenes/t.scene", r.ed.doc.activePath());
+    try std.testing.expectEqualSlices(u32, &.{2}, r.ed.doc.selection.items);
+    try expect(consoleHas(r.ed, "session: scenes/nowhere.scene is gone, so its tab is not restored"));
+    try expect(consoleHas(r.ed, "session: scenes/t.scene has no entity #77 any more, so it is not selected"));
+}
+
+test "editor: a session file that does not parse, or of another version, is ignored with a Console line" {
+    const r = try Rig.open();
+    defer r.close();
+    try r.scratch.write(".enginex/editor-session.zon", ".{ .version = 1, .tabs = .{ .{ .path = ");
+    try r.restart();
+    try expectEqual(@as(usize, 1), r.ed.doc.tabCount());
+    try expect(consoleHas(r.ed, "session: .enginex/editor-session.zon does not parse"));
+
+    try r.scratch.write(".enginex/editor-session.zon", ".{ .version = 9, .active = \"scenes/other.scene\", .tabs = .{ .{ .path = \"scenes/other.scene\" } } }");
+    try r.restart();
+    try expectEqual(@as(usize, 1), r.ed.doc.tabCount());
+    try expect(consoleHas(r.ed, "has version 9, this editor reads 1"));
+}
+
+fn finishBuild(r: *Rig) !void {
+    for (0..2_000_000) |_| {
+        if (!r.ed.restart.building()) return;
+        r.frame();
+        try std.Thread.yield();
+    }
+    log.err("the build did not end\n", .{});
+    return error.TestUnexpectedResult;
+}
+
+test "editor: Rebuild and restart runs the step of the build with its options, saves the session first, and a failed build puts its errors in the Console and keeps the editor running" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const cmd = (try Restart.shellCommand(alloc, .{ .spec = "/games/it's\n/opt/zig/zig\nrun\n-Dbackend=gl\n-Doptimize=ReleaseSafe", .out = "/tmp/o", .err = "/tmp/e" })).?;
+    defer alloc.free(cmd);
+    try expectEqualStrings("cd '/games/it'\\''s' && '/opt/zig/zig' build 'run' '-Dbackend=gl' '-Doptimize=ReleaseSafe' -- --exe-path >'/tmp/o' 2>'/tmp/e'", cmd);
+    try expectEqual(@as(?[:0]u8, null), try Restart.shellCommand(alloc, .{ .spec = "/games/crate\nzig", .out = "o", .err = "e" }));
+
+    const r = try Rig.open();
+    defer r.close();
+    const q = try Quit.open(r);
+    defer q.close();
+    try expect(!r.inMenus("Rebuild and restart"));
+    try r.clickMenu("File");
+    try expect(r.inMenus("Rebuild and restart"));
+    try r.clickMenu("Rebuild and restart");
+    try expect(!r.ed.restart.building());
+
+    r.ed.workspace.keepIn(r.scratch.path());
+    try r.scratch.write("build", "echo \"step $1 option $2 probe $4\" >&2\necho \"src/main.zig:3:5: error: expected ';' after declaration\" >&2\nexit 1\n");
+    var spec_buf: [256]u8 = undefined;
+    r.ed.restart.spec = try std.mem.print(&spec_buf, "{s}\nsh\nrun\n-Dbackend=gl", .{r.scratch.path()});
+    if (!r.inMenus("Rebuild and restart")) try r.clickMenu("File");
+    try r.clickMenu("Rebuild and restart");
+    try expect(r.ed.restart.building());
+    try finishBuild(r);
+    try expect(consoleHas(r.ed, "step run option -Dbackend=gl probe --exe-path"));
+    try expect(consoleHas(r.ed, "src/main.zig:3:5: error: expected ';' after declaration"));
+    try expect(consoleHas(r.ed, "rebuild: the build failed, so the editor keeps running"));
+    try expect(!q.run.quit_requested);
+    try expect(r.ed.restart.exe_path == null);
+    const session = try r.scratch.read(".enginex/editor-session.zon");
+    fileio.alloc.free(session);
+}
+
+test "editor: Rebuild and restart asks about unsaved edits, and a build that passes ends the run with the rebuilt executable to start" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const r = try Rig.open();
+    defer r.close();
+    const q = try Quit.open(r);
+    defer q.close();
+    try r.scratch.write("build", "echo building\necho /games/crate/.zig-cache/o/abc/crate\n");
+    var spec_buf: [256]u8 = undefined;
+    r.ed.restart.spec = try std.mem.print(&spec_buf, "{s}\nsh\nrun", .{r.scratch.path()});
+    try r.ed.doc.setField(2, "Lamp", "energy", @as(f32, 9));
+    r.chord(c.ImGuiKey_R);
+    try expect(r.dialogOpen());
+    try expect(!r.ed.restart.building());
+    try r.answer("cancel");
+    try expect(!r.ed.restart.building());
+
+    r.chord(c.ImGuiKey_R);
+    try r.answer("save");
+    try finishBuild(r);
+    try expect(q.run.quit_requested);
+    try expectEqualStrings("/games/crate/.zig-cache/o/abc/crate", r.ed.restart.exe_path.?);
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, ".energy = 9") != null);
+}
+
+const game_main =
+    \\const e = @import("enginex");
+    \\
+    \\pub const Mover = struct {
+    \\    speed: f32 = 260,
+    \\};
+    \\
+    \\pub const Game = struct {
+    \\    pub const components = .{Mover};
+    \\};
+    \\
+;
+
+test "editor: New component... writes a stub next to the root source file and adds it to the game's components, and refuses a name that is taken or not an identifier" {
+    const r = try Rig.open();
+    defer r.close();
+    try r.scratch.write("src/main.zig", game_main);
+    var root_buf: [512]u8 = undefined;
+    r.ed.opts.game_root = try r.scratch.pathOf(&root_buf, "src/main.zig");
+    const nc = &r.ed.new_component;
+
+    try r.clickMenu("File");
+    try r.clickMenu("New component...");
+    try r.clickIn(&nc.marks, "name");
+    r.typeText("2fast");
+    try r.clickIn(&nc.marks, "create");
+    try expect(nc.shown);
+    try expectEqualStrings("'2fast' is not a Zig identifier", std.mem.sliceTo(&nc.message, 0));
+    try r.clickIn(&nc.marks, "cancel");
+    try expect(!nc.shown);
+
+    try r.clickMenu("File");
+    try r.clickMenu("New component...");
+    try r.clickIn(&nc.marks, "name");
+    r.typeText("EnemySpawner");
+    try r.clickIn(&nc.marks, "create");
+    try expect(!nc.shown);
+    try r.scratch.expectFile("src/enemy_spawner.zig",
+        \\//! EnemySpawner, a component of the game. The editor lists it under Add component and shows its fields
+        \\//! in the Inspector, each with its `///` comment as the tooltip.
+        \\
+        \\pub const EnemySpawner = struct {
+        \\    /// Replace this field with the component's own.
+        \\    value: f32 = 0,
+        \\};
+        \\
+    );
+    try r.scratch.expectReplaced(.{ .rel = "src/main.zig", .original = game_main, .old = ".{Mover}", .new = ".{ Mover, @import(\"enemy_spawner.zig\").EnemySpawner }", .expected_count = 1 });
+    try expect(consoleHas(r.ed, "new component: wrote enemy_spawner.zig and added EnemySpawner to the components in main.zig"));
+
+    try expect(!nc.make(r.ed, "EnemySpawner"));
+    try expectEqualStrings("enemy_spawner.zig exists already", std.mem.sliceTo(&nc.message, 0));
+    try expect(!nc.make(r.ed, "Lamp"));
+    try expectEqualStrings("the game has a component called Lamp already", std.mem.sliceTo(&nc.message, 0));
+    for ([_][]const u8{ "", "struct", "u8", "_", "Enemy Spawner", "Enemy-Spawner" }) |bad| {
+        try expect(!nc.make(r.ed, bad));
+        try expect(std.mem.endsWith(u8, std.mem.sliceTo(&nc.message, 0), "is not a Zig identifier"));
+    }
+    try r.scratch.expectReplaced(.{ .rel = "src/main.zig", .original = game_main, .old = ".{Mover}", .new = ".{ Mover, @import(\"enemy_spawner.zig\").EnemySpawner }", .expected_count = 1 });
+
+    try r.scratch.write("src/main.zig", "pub const Game = struct {\n    pub const components = level.scene_types;\n};\n");
+    try expect(nc.make(r.ed, "Door"));
+    try r.scratch.expectFile("src/main.zig", "pub const Game = struct {\n    pub const components = level.scene_types;\n};\n");
+    const door = try r.scratch.read("src/door.zig");
+    fileio.alloc.free(door);
+    try expect(consoleHas(r.ed, "add @import(\"door.zig\").Door to the game's components by hand"));
+}
+
+test "editor: New component... finds the components tuple in a root file of any layout; a table, since the layouts of a Zig file are too many to click through" {
+    const Case = struct { source: [:0]const u8, want: ?[]const u8 };
+    const cases = [_]Case{
+        .{ .source = "pub const components = .{};", .want = "pub const components = .{X};" },
+        .{ .source = "pub const components = .{ A, B };", .want = "pub const components = .{ A, B, X };" },
+        .{ .source = "pub const components = .{\n        A,\n        p.Layers(L).Collider2D,\n    };\n", .want = "pub const components = .{\n        A,\n        p.Layers(L).Collider2D,\n        X,\n    };\n" },
+        .{ .source = "// pub const components = .{A};\nconst s = \"pub const components = .{A};\";\npub const components = .{A};", .want = "// pub const components = .{A};\nconst s = \"pub const components = .{A};\";\npub const components = .{ A, X };" },
+        .{ .source = "pub const components = .{ A, .{ .b = B } };\npub const other = .{C};", .want = "pub const components = .{ A, .{ .b = B }, X };\npub const other = .{C};" },
+        .{ .source = "const components = .{A};\npub const parts = .{A};\npub const components = scene_types;", .want = null },
+    };
+    for (cases) |case| {
+        const got = try NewComponent.register(alloc, case.source, "X");
+        defer if (got) |text| alloc.free(text);
+        if (case.want) |want| try expectEqualStrings(want, got.?) else try expect(got == null);
+    }
+    var buf: [64]u8 = undefined;
+    for ([_][2][]const u8{ .{ "Health", "health" }, .{ "EnemySpawner", "enemy_spawner" }, .{ "HTTPServer", "http_server" }, .{ "Body2D", "body2d" }, .{ "hp", "hp" } }) |pair| {
+        try expectEqualStrings(pair[1], NewComponent.fileStem(&buf, pair[0]).?);
+    }
 }

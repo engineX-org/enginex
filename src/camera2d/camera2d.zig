@@ -80,8 +80,10 @@ pub const CameraBrain2D = brain.CameraBrain2D;
 const max_outputs = brain.max_outputs;
 
 pub const Config = struct {
-    /// Logical canvas size in pixels until the frame hook reads the real one.
-    view_size: m.Vec2 = .{ .x = 1280, .y = 720 },
+    /// The canvas size in canvas units until the frame hook reads the real one. null takes the canvas of the
+    /// renderer the world is linked to, which before the first frame is the base size of `Options.view`, or the
+    /// default base size for a world no run draws.
+    view_size: ?m.Vec2 = null,
 };
 
 fn listOutputs(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
@@ -102,7 +104,8 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     if (!w.firstInstall(@This())) return;
     transform.install2D(w);
     var b: CameraBrain2D = .{};
-    b.outputs[0].view_size = cfg.view_size;
+    const base = (gfx.ViewPolicy{}).base;
+    b.outputs[0].view_size = cfg.view_size orelse if (gfx.Gfx.of(w)) |gx| gx.frame.canvas else .{ .x = @floatFromInt(base.w), .y = @floatFromInt(base.h) };
     w.insertResource(b);
     @import("../render_picks.zig").register(w);
     scene.pick.Table.of(w).register(.output, "", listOutputs);
@@ -116,6 +119,23 @@ pub fn install(w: *ecs.World, cfg: Config) void {
 /// level starts. It reads each target where its transforms put it now, before the next propagation.
 pub fn snap(w: *ecs.World) void {
     systems.snap(w, null);
+}
+
+/// Points camera `camera` at the middle of `world_rect` and zooms it so the rectangle, grown by `margin` world
+/// units on every side, fills the base size of the view policy (`Options.view`) in the camera's output, so it
+/// stays in view at any window size and shape. Call it once, when the level is known, then `snap` to cut to the
+/// new view. In a world with no renderer it fits the output's `view_size`.
+pub fn fit(o: struct { world: *ecs.World, camera: ecs.Entity, world_rect: m.Rect, margin: f32 = 0 }) void {
+    const cam = o.world.get(Camera2D, o.camera) orelse return;
+    const t = o.world.get(transform.Transform2D, o.camera) orelse return;
+    const out = &systems.brainOf(o.world).outputs[@min(cam.output, max_outputs - 1)];
+    const room: m.Vec2 = if (gfx.Gfx.of(o.world)) |gx| .{
+        .x = @as(f32, @floatFromInt(gx.view_policy.base.w)) * out.viewport.size.x,
+        .y = @as(f32, @floatFromInt(gx.view_policy.base.h)) * out.viewport.size.y,
+    } else out.view_size;
+    const size = o.world_rect.size.add(.{ .x = 2 * o.margin, .y = 2 * o.margin });
+    cam.zoom = @min(room.x / @max(size.x, 1e-6), room.y / @max(size.y, 1e-6));
+    t.pos = o.world_rect.center();
 }
 
 /// Like `snap`, but moves only camera `e`. The other cameras keep their place.
@@ -175,7 +195,7 @@ fn frameHook(w: *ecs.World, alpha: f32) void {
     var vps: [max_outputs]m.Rect = undefined;
     const n = b.output_count;
     for (b.outputs[0..n], 0..) |*o, i| {
-        o.view_size = .{ .x = gx.view_w * o.viewport.size.x, .y = gx.view_h * o.viewport.size.y };
+        o.view_size = .{ .x = gx.frame.canvas.x * o.viewport.size.x, .y = gx.frame.canvas.y * o.viewport.size.y };
         vps[i] = o.viewport;
     }
     gx.setOutputs(vps[0..n]);

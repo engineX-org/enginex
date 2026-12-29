@@ -9,7 +9,7 @@ check is in `check_main.zig`.
 ```sh
 zig build sprite2d -- --scene=lit              # lit lit_flat regions regions_lit order shadow anim anim_lit turned_lit specular specular_moved
 zig build sprite2d -- --scene=regions_lit --shot=/abs/file.png --lockstep
-zig build test-sprite2d                        # window and GPU: measures every scene
+zig build test-sprite2d                        # window and GPU: measures every scene and each view policy
 zig build test-sprite2d-editor                 # window and GPU: the editor's context preview
 ```
 
@@ -47,3 +47,10 @@ with a tinted map, one with none and one with a tight highlight. Every texel is
 measured against the
 formula, the highlight is where the formula puts it, and the dome without a map
 shows none.
+
+`sprite2d-check --check --view=<case>` draws a canvas of 320 by 180 units with
+`keep` or `expand`, fractional or integer scale, in a window of another shape
+or of a size that is not a multiple of the base. `view_check.zig` measures the
+bars, the corners of the canvas, the size of each canvas unit in pixels and the
+canvas point the mouse reads at a known pixel. `zig build test-sprite2d` runs
+every case.

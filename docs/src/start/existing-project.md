@@ -19,7 +19,9 @@ three steps. Write one into a scratch folder and copy what you need.
 `addGame` adds its own `run` and `test` steps and installs the executable. A
 `build.zig` that already has those steps passes `.standard_steps = false` and
 wires the `run_step` and `test_step` that `addGame` returns into its own
-steps. It then installs `exe` and the assets itself.
+steps. It then installs `exe` and the assets itself, and gives `addGame` the
+name of its run step as `.run_step`, which the editor's Rebuild and restart
+runs.
 
 The editor needs a few methods on the game type when the game owns its world
 instead of letting the runner load a scene. The comment at the head of

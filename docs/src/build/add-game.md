@@ -30,6 +30,7 @@ with several games calls `eng.addGame` once for each.
 | `project_dir` | none | The folder the editor reads and writes scenes and the render graph in, and the folder whose data files `game_files` compiles in. Without it the game has no project folder and `game_files` is empty. |
 | `data_extensions` | none | Endings of the game's own data files, with the dot (`&.{".style"}`). The build compiles in every project file that ends in one, as it does for the engine's own. |
 | `standard_steps` | `true` | `false` leaves out `run`, `test` and the install, for a `build.zig` with several games that names its own steps. |
+| `run_step` | `run` with `standard_steps`, else none | The name of the build step that runs the game. The editor's Rebuild and restart runs `zig build` with it. A `build.zig` that names its own steps gives the name of the step it adds for `run_step`. |
 | `profiler` | `-Dprofiler` | Compile the profiler. |
 | `editor` | `-Deditor` | Compile the scene editor and Dear ImGui. |
 | `debug_draw` | `-Ddebug-draw` | Compile `enginex.debug` drawing. |

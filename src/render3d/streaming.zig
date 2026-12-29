@@ -589,7 +589,7 @@ pub const Streamer = struct {
     }
 
     /// One streaming step, from the renderer's resolve system, before the models of this update resolve. `view_h` is the
-    /// height of the canvas the world is drawn on (`Gfx.view_h`); null for a world nothing draws, whose textures stay
+    /// height of the canvas the world is drawn on (`Gfx.frame.canvas.y`); null for a world nothing draws, whose textures stay
     /// at their smallest size.
     pub fn update(st: *Streamer, w: *ecs.World, view_h: ?f32) void {
         if (!st.settings.enabled) return;

@@ -6,6 +6,13 @@ const text = e.text;
 const Color = e.math.Color;
 const v2 = e.math.v2;
 
+// ANCHOR: view
+const pixel_options: e.app.Options = .{
+    .name = "pixel-game",
+    .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep, .scale = .integer },
+};
+// ANCHOR_END: view
+
 // ANCHOR: hud
 pub const Hud = struct {
     gpa: std.mem.Allocator,
@@ -64,4 +71,16 @@ test "text: rich text counts the visible characters without its tags, and a labe
     const st: text.Style = .{ .font = &fv, .size = 48 };
     try std.testing.expectEqual(@as(f32, 2 * 40), text.labelHeight(st, "two\nlines"));
     _ = &dialogue;
+}
+
+const ViewGame = struct {};
+
+test "text: a game with a base of 320 x 180 kept at its shape has that canvas in a headless run" {
+    var o = pixel_options;
+    o.assets = false;
+    o.audio = false;
+    var h = try e.app.Harness(ViewGame).init(gpa, o);
+    defer h.deinit();
+    h.tick(1);
+    try std.testing.expectEqual(e.math.v2(320, 180), h.ctx.canvasSize());
 }

@@ -74,6 +74,7 @@ entity with `transform.teleport2D` or `teleport3D` when it must jump instead.
 | `audio` | `true` | Open the audio device. |
 | `width`, `height` | 1600, 900 | The window size in points. |
 | `high_dpi` | `true` | `false` asks for one pixel per point. |
+| `view` | 1280 x 720, `expand`, `fractional` | The canvas size, how it fills a window of another shape and how it scales, as [Canvas units](text.md#canvas-units) explains. |
 | `loading_frame` | `false` | Present one frame of the render graph's clear colours before the first tick. |
 | `workers` | `null` | Worker threads of the world when `--workers` is absent. `null`: the engine default. |
 | `world_update` | `.after_tick` | `.game`: the game's `tick` calls `world.update` itself. |
@@ -100,6 +101,9 @@ own `scene.Scenes` when it changes scenes.
 - `ctx.mode` is `.play`, `.headless`, `.offscreen` or `.editor`. `--offscreen`
   on a backend that needs a window gives `.play`.
 - `ctx.flags` holds the parsed standard flags.
+- `ctx.canvasSize()` is the canvas size of the frame in canvas units, and
+  `ctx.mouseCanvas()` the canvas point under the mouse, as
+  [Canvas units](text.md#canvas-units) explains.
 - `ctx.quit(code)` ends the run after this tick with an exit code.
 - `ctx.scenes` is the `scene.Scenes` of the world: the scene files loaded
   into it. `ctx.scenes.change(path, .{})` changes to another scene file, and

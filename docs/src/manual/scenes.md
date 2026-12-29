@@ -70,6 +70,10 @@ world:
   `.id` it has no scene id, and `save` skips it.
 - `save` writes every entity that has a scene id. Saving an unchanged scene
   gives the bytes it was loaded from.
+- A file may say `.next_id = 40`. The editor writes it when entities were
+  deleted, so the next new entity takes 40 and the id of a deleted entity does
+  not come back to mean another one. A file without it uses one more than its
+  highest id.
 
 A file that does not load is an error: text that is not valid ZON, an unknown
 key, a duplicate id, an entity reference that names no entity. The message in

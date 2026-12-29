@@ -1,5 +1,7 @@
 const ecs = @import("../ecs/ecs.zig");
 const ig = @import("ig.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
@@ -60,7 +62,10 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
     const add_pressed = c.igButton("+ Entity");
     h.add_entity = ig.itemCentre();
     if (add_pressed) {
-        if (doc.createEntity("Entity")) |sid| {
+        const in3d = profile.has3d and ed.is3d;
+        const at: ?m.Vec2 = if (in3d) null else ed.viewport.cam.center;
+        const at3: ?m3.Vec3 = if (in3d) ed.view3d.cam.pivot() else null;
+        if (doc.createEntity(.{ .name = "Entity", .at = at, .at3 = at3 })) |sid| {
             h.scroll_to = sid;
             h.renaming = sid;
             @memcpy(h.rename_buf[0.."Entity".len], "Entity");

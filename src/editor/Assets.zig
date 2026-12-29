@@ -51,7 +51,7 @@ pub const Kind = enum {
 /// One file or folder of the panel. `path` is relative to the folder of `root`, with `/`.
 pub const Entry = struct { root: Root, path: []u8, kind: Kind };
 
-pub const Want = enum { scenes, images, sounds, fonts, data, asset_files };
+pub const Want = enum { scenes, folders, images, sounds, fonts, data, asset_files };
 
 const Ref = struct {
     root: Root = .source,
@@ -207,6 +207,7 @@ pub fn collect(a: *Assets, ed: *Editor, want: Want) []const []const u8 {
     for (a.entries.items) |en| {
         const fits = switch (want) {
             .scenes => en.kind == .scene and en.root == .source,
+            .folders => en.kind == .folder and en.root == .source,
             .images => en.kind == .image and en.root == .assets,
             .sounds => en.kind == .sound and en.root == .assets,
             .fonts => en.kind == .font and en.root == .assets,
@@ -573,9 +574,13 @@ fn run(a: *Assets, ed: *Editor) void {
 
 pub fn draw(a: *Assets, ed: *Editor) void {
     a.marks.begin();
+    if (ed.assets_focus_frames_left > 0) {
+        ed.assets_focus_frames_left -= 1;
+        c.igSetNextWindowFocus();
+    }
     if (!ed.beginPanel(.{ .panel = .assets })) return;
     defer c.igEnd();
-    if (c.igButton("Refresh")) a.scan(ed);
+    if (a.marks.button("refresh", .{}, "Refresh")) a.scan(ed);
     c.igSameLine();
     const sel: ?Entry = if (a.selected) |i| (if (i < a.entries.items.len) a.entries.items[i] else null) else null;
     const sel_scene: ?[]const u8 = if (sel) |en| (if (en.kind == .scene and en.root == .source) en.path else null) else null;

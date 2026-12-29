@@ -867,9 +867,12 @@ pub const Gfx = struct {
     /// Check the graph file once a second and reload it when it changes. On by default in Debug
     /// builds with a `path` in the graph source. The app turns it off in lockstep runs.
     hot_reload: bool = @import("builtin").mode == .debug,
-    /// Logical canvas size (a 1280x720 base, expanded to the window aspect).
-    view_w: f32 = 1280,
-    view_h: f32 = 720,
+    /// How the canvas follows the window. Read at the start of every frame.
+    view_policy: ViewPolicy = .{},
+    /// Where the canvas is in the framebuffer this frame (`view_policy` fitted to `fb_w` x `fb_h`). `frame.canvas` is the
+    /// canvas size in canvas units, which `Ctx.canvasSize` gives a game.
+    frame: ViewFit = .{ .x = 0, .y = 0, .w = 1280, .h = 720, .canvas = .{ .x = 1280, .y = 720 }, .scale = 1 },
+    /// The framebuffer: the window in pixels, or the image a fixed-size or offscreen run draws into.
     fb_w: i32 = 1280,
     fb_h: i32 = 720,
     canvases: [max_canvases]Canvas = @splat(.{}),
@@ -976,10 +979,12 @@ pub const Gfx = struct {
     /// `shaders` are the game's own shader programs (`app.Options.shaders`), which its materials can then name. A name
     /// that starts with `builtin:` is `ReservedName`, and two programs of one name are `DuplicateName`. `headless` makes
     /// the renderer of a run with no graphics device.
-    pub fn create(o: struct { gpa: std.mem.Allocator, shaders: []const Program = &.{}, headless: bool = false }) error{ OutOfMemory, DuplicateName, ReservedName }!*Gfx {
+    /// A headless renderer draws at `view.base` until `setHeadlessSize`.
+    pub fn create(o: struct { gpa: std.mem.Allocator, shaders: []const Program = &.{}, headless: bool = false, view: ViewPolicy = .{} }) error{ OutOfMemory, DuplicateName, ReservedName }!*Gfx {
         const self = try o.gpa.create(Gfx);
         errdefer o.gpa.destroy(self);
-        self.* = .{ .gpa = o.gpa, .headless = o.headless, .registry = try fxm.Registry.withBuiltins(o.gpa) };
+        self.* = .{ .gpa = o.gpa, .headless = o.headless, .registry = try fxm.Registry.withBuiltins(o.gpa), .view_policy = o.view };
+        self.setHeadlessSize(o.view.base);
         errdefer self.registry.deinit();
         for (o.shaders, 0..) |p, i| {
             if (std.mem.startsWith(u8, p.name, fxm.builtin_prefix)) return error.ReservedName;
@@ -1378,7 +1383,8 @@ pub const Gfx = struct {
     }
 
     /// The size in pixels of the window, or of the image an offscreen run draws instead of one. A headless
-    /// run has no window and answers with the size it draws at (1280 x 720).
+    /// run has no window and answers with the size it draws at: the base size of `view_policy` it was made with, or
+    /// the size of `setHeadlessSize`.
     pub fn windowSize(self: *Gfx) m.Size {
         if (self.offscreen) return self.fixed_size orelse .{ .w = self.fb_w, .h = self.fb_h };
         if (self.headless) return .{ .w = self.fb_w, .h = self.fb_h };
@@ -1860,10 +1866,6 @@ pub const Gfx = struct {
         self.shot_count -= 1;
     }
 
-    fn captureGl(self: *Gfx, path: []const u8) void {
-        captureGlSized(path, self.fb_w, self.fb_h);
-    }
-
     /// The swapchain of the window for `sg.beginPass`. Every pass on the window takes it from here.
     pub fn frameSwapchain(self: *Gfx) sg.Swapchain {
         if (self.is_vk and self.vk_swapchain_taken) return self.vk_swapchain;
@@ -1928,9 +1930,7 @@ pub const Gfx = struct {
             self.fb_h = if (self.fixed_size) |f| f.h else sapp.height();
             if (self.editor_mode) self.applyViewSizes();
         }
-        const scale = @min(@as(f32, @floatFromInt(self.fb_w)) / 1280.0, @as(f32, @floatFromInt(self.fb_h)) / 720.0);
-        self.view_w = @as(f32, @floatFromInt(self.fb_w)) / scale;
-        self.view_h = @as(f32, @floatFromInt(self.fb_h)) / scale;
+        self.frame = self.view_policy.fit(.{ .w = self.fb_w, .h = self.fb_h });
         if (self.host) |*h| {
             if (self.hot_reload and !self.headless) {
                 const now_ms: u64 = @intFromFloat(sokol.time.ms(sokol.time.now()));
@@ -1943,7 +1943,7 @@ pub const Gfx = struct {
             for (self.canvases[0 .. h.plan.layers.len * pl.max_outputs]) |*cv| {
                 cv.reset();
                 cv.white = self.white_tex.view;
-                cv.pixel_scale = @as(f32, @floatFromInt(self.fb_h)) / self.view_h;
+                cv.pixel_scale = @as(f32, @floatFromInt(self.frame.h)) / self.frame.canvas.y;
             }
         }
         self.sink.reset();
@@ -2028,13 +2028,13 @@ pub const Gfx = struct {
                 }
                 if (r.mask) |mk| v.mask = mk;
             }
-            const vw = r.view_w * vp.size.x;
-            const vh = r.view_h * vp.size.y;
+            const vw = r.fit.canvas.x * vp.size.x;
+            const vh = r.fit.canvas.y * vp.size.y;
             const z = v.zoom;
-            const x0: i32 = @intFromFloat(@round(vp.pos.x * @as(f32, @floatFromInt(r.fb_w))));
-            const y0: i32 = @intFromFloat(@round(vp.pos.y * @as(f32, @floatFromInt(r.fb_h))));
-            const w = pl.viewportPx(vp.size.x, r.fb_w);
-            const h = pl.viewportPx(vp.size.y, r.fb_h);
+            const x0: i32 = r.fit.x + @as(i32, @intFromFloat(@round(vp.pos.x * @as(f32, @floatFromInt(r.fit.w)))));
+            const y0: i32 = r.fit.y + @as(i32, @intFromFloat(@round(vp.pos.y * @as(f32, @floatFromInt(r.fit.h)))));
+            const w = pl.viewportPx(vp.size.x, r.fit.w);
+            const h = pl.viewportPx(vp.size.y, r.fit.h);
             dst[o] = .{
                 .vw = vw,
                 .vh = vh,
@@ -2044,7 +2044,7 @@ pub const Gfx = struct {
                 .zoom = z,
                 .mask = v.mask,
                 .px = .{ x0, y0, w, h },
-                .full = x0 == 0 and y0 == 0 and w == r.fb_w and h == r.fb_h,
+                .full = x0 == 0 and y0 == 0 and w == r.dest.w and h == r.dest.h,
             };
         }
     }
@@ -2563,8 +2563,11 @@ pub const Gfx = struct {
                 var wa = sg.PassAction{};
                 wa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
                 sg.beginPass(.{ .action = wa, .swapchain = self.frameSwapchain() });
+                const sw = sapp.width();
+                const sh = sapp.height();
+                const d = o.r.dest;
                 // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
-                sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
+                sg.applyViewport(@divTrunc(o.r.fit.x * sw, d.w), @divTrunc(o.r.fit.y * sh, d.h), @divTrunc(o.r.fit.w * sw, d.w), @divTrunc(o.r.fit.h * sh, d.h), true);
                 self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled, .assets = o.assets });
                 self.drawDebug(.{ .g = o.g, .window = true, .w = sapp.width(), .h = sapp.height() });
                 for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
@@ -2594,11 +2597,11 @@ pub const Gfx = struct {
         _ = o.plan;
         if (o.ps.last) {
             // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
-            if (!o.g.full) sg.applyViewport(0, 0, self.fb_w, self.fb_h, true);
+            if (!o.g.full) sg.applyViewport(0, 0, o.r.dest.w, o.r.dest.h, true);
             if (o.shot != null and !self.is_metal and !self.is_vk) {
-                if (gl_capture and sg.queryBackend() == .GLCORE) self.captureGl(o.shot.?) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+                if (gl_capture and sg.queryBackend() == .GLCORE) captureGlSized(o.shot.?, o.r.dest.w, o.r.dest.h) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
             }
-            o.profiler.drawOverlay(self.fb_w, self.fb_h);
+            o.profiler.drawOverlay(o.r.dest.w, o.r.dest.h);
         }
         sg.endPass();
     }
@@ -2696,20 +2699,14 @@ pub const Gfx = struct {
         if (self.editor_mode) {
             for (&self.view_slots, 0..) |*vs, i| {
                 if (!vs.active) continue;
-                const w: f32 = @floatFromInt(vs.run_w);
-                const hh: f32 = @floatFromInt(vs.run_h);
-                const k = viewScale(vs.run_w, vs.run_h);
-                runs[n_runs] = .{
-                    .fb_w = vs.run_w,
-                    .fb_h = vs.run_h,
-                    .view_w = w / k,
-                    .view_h = hh / k,
-                    .target = &vs.target,
-                    .set = i,
-                };
+                const size: m.Size = .{ .w = vs.run_w, .h = vs.run_h };
+                const own_camera = vs.req.zoom_px > 0;
+                const policy: ViewPolicy = if (own_camera) .{ .base = self.view_policy.base } else self.view_policy;
+                const fit = policy.fit(size);
+                runs[n_runs] = .{ .dest = size, .fit = fit, .target = &vs.target, .set = i };
                 runs[n_runs].view3d = vs.req.view3d;
-                if (vs.req.zoom_px > 0) {
-                    runs[n_runs].look = .{ .center = vs.req.center, .zoom = vs.req.zoom_px / k };
+                if (own_camera) {
+                    runs[n_runs].look = .{ .center = vs.req.center, .zoom = vs.req.zoom_px / fit.scale };
                     runs[n_runs].mask = worldOnlyMask(plan);
                     runs[n_runs].overlays = false;
                 }
@@ -2722,19 +2719,12 @@ pub const Gfx = struct {
                     vs.run_h = 540;
                 }
                 vs.target.make(vs.run_w, vs.run_h, .RGBA8);
-                const k = viewScale(vs.run_w, vs.run_h);
-                runs[0] = .{
-                    .fb_w = vs.run_w,
-                    .fb_h = vs.run_h,
-                    .view_w = @as(f32, @floatFromInt(vs.run_w)) / k,
-                    .view_h = @as(f32, @floatFromInt(vs.run_h)) / k,
-                    .target = &vs.target,
-                    .set = game_view_set,
-                };
+                const size: m.Size = .{ .w = vs.run_w, .h = vs.run_h };
+                runs[0] = .{ .dest = size, .fit = self.view_policy.fit(size), .target = &vs.target, .set = game_view_set };
                 n_runs = 1;
             }
         } else {
-            runs[0] = .{ .fb_w = self.fb_w, .fb_h = self.fb_h, .view_w = self.view_w, .view_h = self.view_h };
+            runs[0] = .{ .dest = .{ .w = self.fb_w, .h = self.fb_h }, .fit = self.frame };
             if (self.shotImage()) {
                 self.rt_shot.make(self.fb_w, self.fb_h, .RGBA8);
                 runs[0].target = &self.rt_shot;
@@ -2833,15 +2823,14 @@ pub const Gfx = struct {
             lights2d.buildShadows(self, views[0..n_views]);
         }
 
-        const saved = .{ self.fb_w, self.fb_h, self.view_w, self.view_h };
+        const saved = .{ self.fb_w, self.fb_h, self.frame };
         for (runs[0..n_runs], 0..) |r, ri| {
             const history_reset = self.r3d.takeHistoryReset(r.set);
             self.cur_ctx = self.showsContext(r);
             const batches_cur = if (self.cur_ctx) &self.batches_all else &self.batches;
-            self.fb_w = r.fb_w;
-            self.fb_h = r.fb_h;
-            self.view_w = r.view_w;
-            self.view_h = r.view_h;
+            self.fb_w = r.fit.w;
+            self.fb_h = r.fit.h;
+            self.frame = r.fit;
             self.slot_imgs = self.slot_sets[r.set];
             self.realizeSlots();
             if (self.editor_mode) self.r3d.prepareView(self, r.set, r.view3d) else if (ri == 0) self.r3d.uploadFrame(self);
@@ -2898,8 +2887,7 @@ pub const Gfx = struct {
         }
         self.fb_w = saved[0];
         self.fb_h = saved[1];
-        self.view_w = saved[2];
-        self.view_h = saved[3];
+        self.frame = saved[2];
         self.slot_imgs = self.slot_sets[0];
         o.debug.frameDone();
 
@@ -2958,9 +2946,20 @@ pub const Gfx = struct {
         if (self.offscreen and self.is_vk) offscreen_vk.release();
     }
 
-    pub fn setHeadlessSize(self: *Gfx, w: i32, h: i32) void {
-        self.fb_w = w;
-        self.fb_h = h;
+    /// The framebuffer size of a run with no window, which stands in for the window's.
+    pub fn setHeadlessSize(self: *Gfx, size: m.Size) void {
+        self.fb_w = size.w;
+        self.fb_h = size.h;
+        self.frame = self.view_policy.fit(.{ .w = self.fb_w, .h = self.fb_h });
+    }
+
+    /// The canvas point under the window pixel `px`, such as `ctx.input.mousePos()`. A run that draws into a
+    /// fixed-size image shows it stretched over the window, and the point is read from that image.
+    pub fn canvasPoint(self: *const Gfx, px: Vec2) Vec2 {
+        if (self.fixed_size == null or self.offscreen or self.headless) return self.frame.toCanvas(px);
+        const sw: f32 = @floatFromInt(@max(sapp.width(), 1));
+        const sh: f32 = @floatFromInt(@max(sapp.height(), 1));
+        return self.frame.toCanvas(.{ .x = px.x * @as(f32, @floatFromInt(self.fb_w)) / sw, .y = px.y * @as(f32, @floatFromInt(self.fb_h)) / sh });
     }
 };
 
@@ -3479,10 +3478,65 @@ pub const ShotTarget = struct {
     gl_path: ?[]const u8 = null,
 };
 
-/// Scale from the 1280x720 base canvas to an image of this size (the rule `beginFrame` uses).
-pub fn viewScale(w: i32, h: i32) f32 {
-    return @min(@as(f32, @floatFromInt(w)) / 1280.0, @as(f32, @floatFromInt(h)) / 720.0);
-}
+/// How the canvas follows the window: its size in canvas units at the base shape, what a window of
+/// another shape does to it, and how many pixels a canvas unit takes. `Options.view` sets it; a game
+/// may change `Gfx.view_policy` between frames.
+pub const ViewPolicy = struct {
+    /// The canvas size in canvas units at the window shape it was made for.
+    base: m.Size = .{ .w = 1280, .h = 720 },
+    aspect: Aspect = .expand,
+    scale: Scale = .fractional,
+
+    pub const Aspect = enum {
+        /// The canvas is always `base`. A window of another shape shows black bars on two sides.
+        keep,
+        /// The canvas grows on the long side to fill the window, so it is never smaller than `base`.
+        expand,
+    };
+
+    pub const Scale = enum {
+        /// A canvas unit takes as many pixels as fill the window, a fraction too.
+        fractional,
+        /// A canvas unit takes a whole number of pixels: the largest that fits, with the canvas
+        /// centred and black bars around it. A window smaller than `base` scales by a fraction.
+        integer,
+    };
+
+    /// Where the canvas goes in a window of `window` pixels.
+    pub fn fit(p: ViewPolicy, window: m.Size) ViewFit {
+        const ww: f32 = @floatFromInt(@max(window.w, 1));
+        const wh: f32 = @floatFromInt(@max(window.h, 1));
+        const bw: f32 = @floatFromInt(@max(p.base.w, 1));
+        const bh: f32 = @floatFromInt(@max(p.base.h, 1));
+        const s = @min(ww / bw, wh / bh);
+        const k = if (p.scale == .integer and s >= 1) @floor(s) else s;
+        if (p.aspect == .expand and p.scale == .fractional) return .{ .x = 0, .y = 0, .w = window.w, .h = window.h, .canvas = .{ .x = ww / k, .y = wh / k }, .scale = k };
+        const canvas: Vec2 = if (p.aspect == .keep) .{ .x = bw, .y = bh } else .{ .x = @floor(ww / k), .y = @floor(wh / k) };
+        const w: i32 = @min(@as(i32, @intFromFloat(@round(canvas.x * k))), window.w);
+        const h: i32 = @min(@as(i32, @intFromFloat(@round(canvas.y * k))), window.h);
+        return .{ .x = @divFloor(window.w - w, 2), .y = @divFloor(window.h - h, 2), .w = w, .h = h, .canvas = canvas, .scale = k };
+    }
+};
+
+pub const ViewFit = struct {
+    /// The pixel rectangle the canvas fills, from the top left of the window.
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    /// The canvas size in canvas units.
+    canvas: Vec2,
+    /// Pixels per canvas unit.
+    scale: f32,
+
+    /// The canvas point under the window pixel `px`. A pixel on a bar gives a point outside the canvas.
+    pub fn toCanvas(f: ViewFit, px: Vec2) Vec2 {
+        return .{
+            .x = (px.x - @as(f32, @floatFromInt(f.x))) * f.canvas.x / @as(f32, @floatFromInt(@max(f.w, 1))),
+            .y = (px.y - @as(f32, @floatFromInt(f.y))) * f.canvas.y / @as(f32, @floatFromInt(@max(f.h, 1))),
+        };
+    }
+};
 
 /// Layers the graph draws in world space only: a camera of the editor's can show them.
 fn worldOnlyMask(plan: *const pl.Plan) u32 {
@@ -3666,10 +3720,8 @@ const OutGeo = struct {
 /// One execution of the plan. A normal frame has one, on the window. The editor runs the plan once
 /// for each visible view panel, on its own images and into its own target.
 const Run = struct {
-    fb_w: i32,
-    fb_h: i32,
-    view_w: f32,
-    view_h: f32,
+    dest: m.Size,
+    fit: ViewFit,
     /// Output 0 looks here instead of where the game's camera does.
     look: ?struct { center: Vec2, zoom: f32 } = null,
     mask: ?u32 = null,

@@ -623,7 +623,7 @@ test "editor: removing a prefab component is saved as .remove and restores" {
 test "editor: create, rename, duplicate and delete take fresh ids and undo" {
     var f = try Fixture.init();
     defer f.deinit();
-    const made = try f.doc.createEntity("marker");
+    const made = try f.doc.createEntity(.{ .name = "marker" });
     try std.testing.expectEqual(@as(u32, 6), made);
     try std.testing.expectEqual(@as(?u32, 6), f.doc.primary());
     try std.testing.expect(f.doc.world().has(Transform2D, f.doc.entity(6).?));
@@ -705,7 +705,7 @@ test "editor: play runs the scene and stop brings back what was edited" {
     _ = f.doc.world().spawn(.{scene.SceneId{ .id = 99 }});
     // Edits are refused while it runs, and so is saving.
     try std.testing.expectError(error.NotInEditMode, f.doc.setField(2, "Lamp", "energy", @as(f32, 1)));
-    try std.testing.expectError(error.NotInEditMode, f.doc.createEntity("x"));
+    try std.testing.expectError(error.NotInEditMode, f.doc.createEntity(.{ .name = "x" }));
     try std.testing.expectError(error.NotInEditMode, f.doc.save());
     try std.testing.expectError(error.NotInEditMode, f.doc.undo());
     f.doc.setPaused(.{ .paused = true });
@@ -1180,7 +1180,7 @@ test "editor: a new scene opens in its own tab and Save as writes it under a nam
     try std.testing.expectEqualStrings("scenes/new_scene.scene", f.doc.activePath());
     try std.testing.expect(f.doc.dirty);
     try f.expectText(Doc.empty_scene);
-    const id = try f.doc.createEntity("hall");
+    const id = try f.doc.createEntity(.{ .name = "hall" });
     try std.testing.expectEqual(@as(u32, 1), id);
     try std.testing.expectError(error.BadPath, f.doc.saveAs("scenes/hall.txt"));
     try std.testing.expectError(error.BadPath, f.doc.saveAs("../hall.scene"));
@@ -1771,7 +1771,7 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
     const tab_shelf = sidNamed(&f, "shelf");
     // A node under the shelf, a copy of the shelf, and the torch taken out.
     f.doc.select(tab_shelf);
-    const shade = try f.doc.createEntity("shade");
+    const shade = try f.doc.createEntity(.{ .name = "shade" });
     try std.testing.expect(f.doc.parentOf(f.doc.entity(shade).?).?.eql(f.doc.entity(tab_shelf).?));
     try f.doc.setPos(.{ .sid = shade, .pos = .{ .x = 1, .y = 2 } });
     try f.doc.duplicateEntities(.{ .ids = &.{tab_shelf} });
@@ -2106,7 +2106,7 @@ test "editor: a scene with an unknown component, an unknown field and a missing 
     try std.testing.expectEqualStrings(broken_scene, on_disk);
 
     try f.doc.setField(1, "Transform2D", "pos", Vec2{ .x = 7, .y = 8 });
-    _ = try f.doc.createEntity("new");
+    _ = try f.doc.createEntity(.{ .name = "new" });
     const edited = try f.text();
     defer alloc.free(edited);
     try std.testing.expect(std.mem.find(u8, edited, ".Mover = .{ .energy = 3 },") != null);
@@ -2435,7 +2435,7 @@ test "editor: a click on overlapping outlines lists the higher z first, then at 
     defer t.deinit();
     const f = &t.f;
     const at = Vec2{ .x = 150, .y = 160 };
-    const small = try f.doc.createEntity("small");
+    const small = try f.doc.createEntity(.{ .name = "small" });
     try f.doc.addComponent(.{ .ids = &.{small}, .comp = "Wall" });
     try f.doc.setField(small, "Wall", "tiles", m.Rect.r(3, 3, 1, 1));
     for ([_]u32{ 3, 4, 5 }) |sid| {

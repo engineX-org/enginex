@@ -75,8 +75,8 @@ pub fn draw(g: *Game) void {
     const assets = g.session.ctx.assets;
     const u = &g.ui;
     const cv = gx.layer("hud");
-    const view_w = gx.view_w;
-    const view_h = gx.view_h;
+    const view_w = g.session.ctx.canvasSize().x;
+    const view_h = g.session.ctx.canvasSize().y;
 
     // HP: ember vessel that fills from the bottom, then the masks. A scene without a hero has no HUD.
     if (g.screen().hud_a > 0.001 and g.hasHero()) {
@@ -164,11 +164,10 @@ pub fn draw(g: *Game) void {
 }
 
 fn drawDialog(g: *Game, cv: *gfx.Canvas, line: game_mod.Line) void {
-    const gx = g.session.ctx.gfx;
     const assets = g.session.ctx.assets;
     const u = &g.ui;
-    const view_w = gx.view_w;
-    const view_h = gx.view_h;
+    const view_w = g.session.ctx.canvasSize().x;
+    const view_h = g.session.ctx.canvasSize().y;
     const name_st = u.style(26, Color.hex("f0a060"), &u.font_title);
     const hint_st = u.style(16, Color.hex("8c8f99"), &u.font_italic);
     const plain = text.Style{ .font = &u.font_text, .size = 27, .color = Color.hex("ebe4d4") };
@@ -413,12 +412,11 @@ pub const Menu = struct {
     }
 
     pub fn draw(mn: *Menu, g: *Game, cv: *gfx.Canvas) void {
-        const gx = g.session.ctx.gfx;
         const assets = g.session.ctx.assets;
         if (mn.mode == .hidden) return;
         const u = &g.ui;
-        const view_w = gx.view_w;
-        const view_h = gx.view_h;
+        const view_w = g.session.ctx.canvasSize().x;
+        const view_h = g.session.ctx.canvasSize().y;
         cv.z = -1;
         cv.rect(.{ .size = v2(view_w, view_h) }, Color.rgba(0.02, 0.02, 0.035, mn.dim_a));
         cv.z = 0;

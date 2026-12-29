@@ -86,7 +86,7 @@ pub fn draw(g: *Game, alpha: f32) void {
     g.uniforms = u;
     const cam = e.camera2d.viewAt(&g.world, 0, alpha).eye();
     gx.time = g.real_t;
-    const vs = v2(gx.view_w, gx.view_h);
+    const vs = g.session.ctx.canvasSize();
     const mine_k = m.clamp01((cam.y - level.mine_top_y * tile) / (4.0 * tile) + 0.5);
 
     // ---------------------------------------------------------------- background

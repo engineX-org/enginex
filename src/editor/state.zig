@@ -18,6 +18,12 @@ pub const Options = struct {
     scene_path: []const u8,
     /// The folder the scene and prefab files are in: the project folder the build recorded.
     source_dir: []const u8 = fileio.project_dir,
+    /// The game's root source file. New component... writes its file next to this one and adds the
+    /// component to the `components` in it. Empty turns the command off.
+    game_root: []const u8 = fileio.game_root,
+    /// The arguments of this process without the program name. The rebuilt editor starts with them after
+    /// Rebuild and restart.
+    restart_args: []const [:0]const u8 = &.{},
     /// Components (by name) a new empty entity starts with.
     new_entity_components: []const []const u8 = &.{"Transform2D"},
     /// World units between grid lines of the scene view, and the step of snapping.

@@ -42,8 +42,9 @@ pub const Output = struct {
     /// The part of the window this output fills, as a fraction of it (0..1). The renderer of a
     /// split-screen game draws the world once per output into this rectangle.
     viewport: Rect = Rect.r(0, 0, 1, 1),
-    /// The size in logical pixels of the view this output draws; cameras use it to confine the view.
-    view_size: Vec2 = Vec2.v(1280, 720),
+    /// The size in canvas units of the view this output draws; cameras use it to confine the view. `install` and
+    /// `addOutput` set it, and the frame hook keeps it up to date.
+    view_size: Vec2 = .{},
     /// The camera shown now (null before the first tick, and when no camera is enabled).
     live: Entity = Entity.null_entity,
     /// The final view of the previous tick and of this tick; the renderer draws between them.
@@ -97,6 +98,8 @@ pub const CameraBrain2D = struct {
         if (b.output_count >= max_outputs) return null;
         const i = b.output_count;
         b.outputs[i].viewport = viewport;
+        const first = b.outputs[0];
+        b.outputs[i].view_size = .{ .x = first.view_size.x / first.viewport.size.x * viewport.size.x, .y = first.view_size.y / first.viewport.size.y * viewport.size.y };
         b.output_count += 1;
         return i;
     }

@@ -86,6 +86,9 @@ pub const EngineOptions = struct {
     /// The game's root source file. An editor build reads the doc comments of the struct fields in it and
     /// in the files it imports, and shows them as tooltips in the Inspector.
     game_root: ?Build.LazyPath = null,
+    /// The name of the build step that runs the game. The editor's Rebuild and restart runs it to
+    /// build the game again. null: the editor has no such command.
+    run_step: ?[]const u8 = null,
 };
 
 /// A folder of frame images that the build packs into one atlas: `sheetpack` (`enginex-build/sheetpack.zig`) writes
@@ -118,6 +121,10 @@ pub const GameOptions = struct {
     /// Adds the `run` and `test` steps and installs the executable and the assets. Turn it off
     /// when one build.zig has several games and names its own steps.
     standard_steps: bool = true,
+    /// The name of the build step that runs the game, for the editor's Rebuild and restart, which runs
+    /// `zig build` with it. null is `run` with `standard_steps`. Without `standard_steps`, name the step
+    /// the build.zig adds for `Game.run_step`, or the editor has no Rebuild and restart.
+    run_step: ?[]const u8 = null,
     /// Overrides of `-Dprofiler` and `-Deditor`.
     profiler: ?bool = null,
     editor: ?bool = null,
@@ -151,6 +158,7 @@ pub const GameOptions = struct {
             .shipping = o.shipping,
             .backend = o.backend,
             .game_root = o.root_source_file,
+            .run_step = o.run_step orelse if (o.standard_steps) "run" else null,
         };
     }
 };
@@ -461,7 +469,20 @@ const Config = struct {
     project_dir: ?Build.LazyPath,
     shipping: bool,
     game_root: ?Build.LazyPath,
+    run_step: ?[]const u8,
 };
+
+fn rebuildSpec(b: *Build, step: []const u8) []const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    text.print(b.allocator, "{s}\n{s}\n{s}", .{ absolute(b, b.path(".")), b.graph.zig_exe, step }) catch @panic("oom");
+    for (b.user_input_options.keys(), b.user_input_options.values()) |name, given| switch (given) {
+        .flag => text.print(b.allocator, "\n-D{s}", .{name}) catch @panic("oom"),
+        .scalar => |value| text.print(b.allocator, "\n-D{s}={s}", .{ name, value }) catch @panic("oom"),
+        .list => |values| for (values.items) |value| text.print(b.allocator, "\n-D{s}={s}", .{ name, value }) catch @panic("oom"),
+        .map, .lazy_path, .lazy_path_list => {},
+    };
+    return text.items;
+}
 
 /// A shipping build is optimized and has no editor. It carries no path of the build machine: the
 /// project and asset folders and the shader tools are left out of `build_options`, its debug
@@ -514,6 +535,7 @@ fn configure(b: *Build, sh: *Enginex, o: EngineOptions) Config {
         .assets = o.assets,
         .project_dir = o.project_dir,
         .game_root = o.game_root,
+        .run_step = o.run_step,
     };
 }
 
@@ -663,6 +685,8 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Enginex, c: Config) *Build.Mod
     options.addOption(bool, "dim3d", has3d);
     options.addOption(bool, "has_smaa", c.smaa);
     options.addOption([]const u8, "project_dir", if (c.shipping) "" else if (c.project_dir) |p| absolute(b, p) else "");
+    options.addOption([]const u8, "game_root", if (c.shipping) "" else if (c.game_root) |p| absolute(b, p) else "");
+    options.addOption([]const u8, "rebuild", if (c.shipping or c.run_step == null) "" else rebuildSpec(sh.b, c.run_step.?));
     options.addOption([]const u8, "assets_dir", if (c.assets) |a| (if (c.shipping) "" else absolute(b, a)) else "");
     if (c.editor) {
         options.addOption([]const u8, "shdc_path", absolute(b, shdc_dep.path(shdcSubPath(b))));

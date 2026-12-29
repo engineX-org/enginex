@@ -8,26 +8,50 @@ shadows and a heavier weight without another font file.
 ## Canvas units
 
 A canvas measures positions and sizes in canvas units, not in pixels. At the
-start of each frame the engine fits a base of 1280 by 720 units to the
-framebuffer. The framebuffer is the window in pixels, or the fixed-size image
-that a lockstep screenshot run or an offscreen run draws into. The scale, in
-pixels per unit, is the smaller of the framebuffer width over 1280 and its
-height over 720. The canvas is the framebuffer divided by that scale, so one
-side is 1280 or 720 units and the other is as long or longer, at the shape of
-the window. `ctx.gfx.view_w` and `ctx.gfx.view_h` hold the canvas size of the
-frame. A screen-space layer, such as the HUD, has 0, 0 at the top left and
-`view_w`, `view_h` at the bottom right.
+start of each frame the engine fits the canvas to the framebuffer. The
+framebuffer is the window in pixels, or the fixed-size image that a lockstep
+screenshot run or an offscreen run draws into. `Options.view`, an
+`e.gfx.ViewPolicy`, says how:
 
-| Framebuffer in pixels | Pixels per unit | Canvas in units |
-| --- | --- | --- |
-| 1280 x 720 | 1 | 1280 x 720 |
-| 1600 x 900 | 1.25 | 1280 x 720 |
-| 2560 x 1600 | 2 | 1280 x 800 |
-| 1216 x 1024 | 0.95 | 1280 x 1077.9 |
+```zig
+{{#include ../../snippets/text.zig:view}}
+```
+
+- `base` is the canvas size at the shape it was made for, 1280 by 720 by
+  default.
+- `aspect = .expand`, the default, grows the canvas on the long side to fill
+  a window of another shape. One side is `base` and the other is as long or
+  longer.
+- `aspect = .keep` keeps the canvas at `base` and shows black bars on two
+  sides of a window of another shape.
+- `scale = .fractional`, the default, gives a canvas unit as many pixels as
+  fill the window. The scale is the smaller of the framebuffer width over the
+  base width and its height over the base height.
+- `scale = .integer` gives a canvas unit a whole number of pixels, the largest
+  that fits, and centres the canvas with black bars around it. Pixel art drawn
+  with nearest filtering then has pixels of one size. A window smaller than
+  `base` scales by a fraction.
+
+| Framebuffer in pixels | Policy | Pixels per unit | Canvas in units |
+| --- | --- | --- | --- |
+| 1600 x 900 | default | 1.25 | 1280 x 720 |
+| 2560 x 1600 | default | 2 | 1280 x 800 |
+| 1216 x 1024 | default | 0.95 | 1280 x 1077.9 |
+| 800 x 800 | base 320 x 180, `keep` | 2.5 | 320 x 180, bars above and below |
+| 800 x 800 | base 320 x 180, `expand` | 2.5 | 320 x 320 |
+| 1000 x 700 | base 320 x 180, `keep`, `integer` | 3 | 320 x 180, bars on every side |
+| 1000 x 700 | base 320 x 180, `expand`, `integer` | 3 | 333 x 233 |
+
+`ctx.canvasSize()` is the canvas size of the frame. A screen-space layer, such
+as the HUD, has 0, 0 at the top left of the canvas and `canvasSize()` at the
+bottom right. `ctx.mouseCanvas()` is the canvas point under the mouse, below 0
+or past `canvasSize()` on a bar. `ViewPolicy.fit` gives the pixel rectangle the
+canvas fills in a window of a given size, and `ctx.gfx.view_policy` changes
+the policy between frames, for a settings menu.
 
 `ctx.gfx.windowSize()` is in pixels. On a high-density display a window of
-1280 by 800 points is 2560 by 1600 pixels, and its canvas is 1280 by 800
-units. Lay out a HUD in `view_w` and `view_h`. A layout scaled from
+1280 by 800 points is 2560 by 1600 pixels, and its default canvas is 1280 by
+800 units. Lay out a HUD in `canvasSize()`. A layout scaled from
 `windowSize()` applies the pixels per unit twice and runs off the screen on a
 high-density window.
 
