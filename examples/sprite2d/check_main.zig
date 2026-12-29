@@ -1,12 +1,13 @@
-//! The checks of sprite2d: the rendered check (`--check`, `zig build test-sprite2d`) and the editor check of
-//! the context preview (`--editor`, `zig build test-sprite2d-editor`, see `editor_check.zig`). The game is
-//! `main.zig`.
+//! The checks of sprite2d: the rendered check (`--check`, `zig build test-sprite2d`), the rendered check of the
+//! view policy (`--check --view=<case>`, the same step, see `view_check.zig`) and the editor check of the context
+//! preview (`--editor`, `zig build test-sprite2d-editor`, see `editor_check.zig`). The game is `main.zig`.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
 const check = @import("check.zig");
 const editor_check = @import("editor_check.zig");
 const Scenes = @import("Scenes.zig");
+const view_check = @import("view_check.zig");
 
 const Game = struct {
     frame: u32,
@@ -15,20 +16,30 @@ const Game = struct {
     in_editor: bool,
     editor_context: editor_check.Check,
     gpa: std.mem.Allocator,
+    view: ?view_check.Case,
 
     pub const Flags = struct {
         check: bool = false,
+        view: ?view_check.Case = null,
     };
 
-    pub fn configure(cfg: *e.app.Config, _: Flags) void {
+    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
         cfg.title = "sprite2d";
         cfg.lockstep = true;
         cfg.shot_size = .{ .w = 1600, .h = 900 };
+        if (flags.view) |c| {
+            const w = view_check.want(c).window;
+            cfg.width = w.w;
+            cfg.height = w.h;
+            cfg.high_dpi = false;
+            cfg.shot_size = w;
+        }
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .in_editor = o.ctx.mode == .editor, .editor_context = .{}, .gpa = o.gpa };
+        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .in_editor = o.ctx.mode == .editor, .editor_context = .{}, .gpa = o.gpa, .view = o.flags.view };
+        if (o.flags.view) |c| o.ctx.gfx.view_policy = view_check.want(c).policy;
         if (g.in_editor) {
             const bytes = o.ctx.source.read(o.gpa, Scenes.editor_scene) orelse {
                 log.err("sprite2d-check: cannot read {s}\n", .{Scenes.editor_scene});
@@ -56,6 +67,10 @@ const Game = struct {
         const gx = ctx.gfx;
         defer g.frame += 1;
         if (g.in_editor) return g.scenes.record(gx);
+        if (g.view) |c| {
+            if (view_check.drive(gx, c, g.frame)) |code| ctx.quit(code);
+            return;
+        }
         if (g.check.drive(gx, &g.scenes, g.frame)) |code| {
             ctx.quit(code);
             return;

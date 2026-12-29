@@ -149,6 +149,8 @@ pub const Game = struct {
         steering.install(&g.world, .{ .seed = 1, .debug_draw = g.debug_arg });
         camera2d.install(&g.world, .{});
         g.cam = g.world.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
+        camera2d.fit(.{ .world = &g.world, .camera = g.cam, .world_rect = m.Rect.r(0, 0, arena_w, arena_h), .margin = 24 });
+        camera2d.snap(&g.world);
         g.from_scene = scene_bytes != null;
         if (scene_bytes) |bytes| {
             g.prefabs = scene.Prefabs.init(.{ .gpa = e.fileio.alloc, .reg = &g.registry, .source = g.scene_source });
@@ -228,14 +230,7 @@ pub const Game = struct {
 
     fn renderWorld(g: *Game, gx: *gfx.Gfx) void {
         g.frames += 1;
-        const zoom = @min(gx.view_w / arena_w, gx.view_h / arena_h) * 0.95;
-        const c2 = g.world.get(camera2d.Camera2D, g.cam).?;
-        if (c2.zoom != zoom) {
-            c2.zoom = zoom;
-            g.world.get(Transform2D, g.cam).?.pos = .{ .x = arena_w * 0.5, .y = arena_h * 0.5 };
-            camera2d.snap(&g.world);
-        }
-
+        const zoom = g.world.get(camera2d.Camera2D, g.cam).?.zoom;
         const cv = gx.layer("world");
         cv.rect(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("10172a"));
         cv.rectOutline(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("2a3552"), 2.0 / zoom);

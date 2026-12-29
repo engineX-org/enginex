@@ -644,14 +644,20 @@ pub fn add(b: *std.Build, o: Options) void {
         test_mesh2d.dependOn(&r.step);
     }
 
-    const test_sprite2d = b.step("test-sprite2d", "Rendered check of the built-in sprites and lights (window and GPU)");
+    const test_sprite2d = b.step("test-sprite2d", "Rendered check of the built-in sprites and lights, and of the view policy: each aspect policy in a window of another shape and integer scale in a window that is not a multiple of the base (window and GPU)");
     {
-        const r = b.addRunArtifact(o.sprite2d_check.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--check", "--lockstep" });
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_sprite2d.dependOn(&r.step);
+        var prev: ?*std.Build.Step = null;
+        for ([_][]const u8{ "", "--view=keep", "--view=expand", "--view=keep_integer", "--view=expand_integer" }) |view| {
+            const r = b.addRunArtifact(o.sprite2d_check.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ "--check", "--lockstep" });
+            if (view.len > 0) r.addArg(view);
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev) |p| r.step.dependOn(p);
+            prev = &r.step;
+            test_sprite2d.dependOn(&r.step);
+        }
     }
 
     const test_sprite2d_editor = b.step("test-sprite2d-editor", "Editor check of the context preview on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each (window and GPU)");

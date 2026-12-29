@@ -87,7 +87,7 @@ const Shot = struct {
             log.err("lights2d: FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
             return null;
         };
-        const k = gfx.viewScale(@intCast(img.w), @intCast(img.h));
+        const k = (gfx.ViewPolicy{}).fit(.{ .w = @intCast(img.w), .h = @intCast(img.h) }).scale;
         return .{ .img = img, .kx = k, .ky = k };
     }
 
@@ -341,7 +341,7 @@ fn evaluate(gx: *gfx.Gfx) u8 {
 
     // frames of a moving light and occluder
     {
-        const kx = @as(f32, @floatFromInt(prevW())) / gx.view_w;
+        const kx = @as(f32, @floatFromInt(prevW())) / gx.frame.canvas.x;
         var worst: f32 = 0;
         var worst_at: usize = 0;
         var moved: f32 = 0;

@@ -155,8 +155,8 @@ const App = struct {
             y += 26;
         }
         _ = text.drawLine(cv, small, m.v2(18, y + 6), std.mem.print(&buf, "gestures {d}", .{game.gestures}) catch "", null);
-        _ = text.drawLine(cv, small, m.v2(18, gx.view_h - 58), "WASD move  Shift run  Space jump  F gesture  Q/E camera  Tab mouse", null);
-        _ = text.drawLine(cv, small, m.v2(18, gx.view_h - 32), "Gamepad: left stick move (half walks, full runs)  RT/B run  A jump  X/Y gesture  right stick camera", null);
+        _ = text.drawLine(cv, small, m.v2(18, gx.frame.canvas.y - 58), "WASD move  Shift run  Space jump  F gesture  Q/E camera  Tab mouse", null);
+        _ = text.drawLine(cv, small, m.v2(18, gx.frame.canvas.y - 32), "Gamepad: left stick move (half walks, full runs)  RT/B run  A jump  X/Y gesture  right stick camera", null);
     }
 };
 

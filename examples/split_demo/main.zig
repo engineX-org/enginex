@@ -50,9 +50,9 @@ const Game = struct {
         gx.setOutputView(1, .{ .center = v2(600, 200), .zoom = 2, .mask = 0b1011 });
         for (0..2) |o| {
             const out: u8 = @intCast(o);
-            const lw = gx.view_w * 0.5;
+            const lw = ctx.canvasSize().x * 0.5;
             const bg = gx.layerFor("bg", out);
-            bg.gradientRect(.{ .size = v2(lw, gx.view_h) }, if (o == 0) Color.hex("27406b") else Color.hex("5b2a45"), Color.hex("101018"));
+            bg.gradientRect(.{ .size = v2(lw, ctx.canvasSize().y) }, if (o == 0) Color.hex("27406b") else Color.hex("5b2a45"), Color.hex("101018"));
             const hud = gx.layerFor("hud", out);
             hud.rect(Rect.r(16, 16, 120, 28), if (o == 0) Color.hex("e8c547") else Color.hex("6ad1b3"));
         }

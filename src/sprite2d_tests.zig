@@ -231,7 +231,7 @@ fn expectCovers(verts: []const gfx.Vertex, from: f32, to: f32) !void {
 test "sprite2d: a tiled parallax layer covers the view at any camera position" {
     var f = try Fx.create(.{ .gpa = alloc, .text = repeat_scene });
     defer f.destroy();
-    const half = f.gx.view_w / 2;
+    const half = f.gx.frame.canvas.x / 2;
     for ([_]f32{ 0, 37.5, -1234.5, 99999, -300 }) |x| {
         f.moveCamera(m.v2(x, 0));
         try expectCovers(f.draw(), x - half, x + half);
@@ -356,7 +356,7 @@ test "sprite2d: a game's own draw list sorted by orderKey is in the order the en
 }
 
 fn tileResidues(f: *Fx, view_w: f32, cam_x: f32) !struct { lo: f32, hi: f32, off: f32 } {
-    f.gx.view_w = view_w;
+    f.gx.frame.canvas.x = view_w;
     f.moveCamera(m.v2(cam_x, 0));
     const verts = f.draw();
     const n = verts.len / 6;

@@ -139,7 +139,7 @@ const Game = struct {
         const l3 = std.mem.print(&line3, "Up/Down count   Space pause   R reset   F3 profiler", .{}) catch "";
         const big: text.Style = .{ .font = &g.font, .size = 30, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
         const small: text.Style = .{ .font = &g.font, .size = 20, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-        cv.rect(m.Rect.r(0, 0, gx.view_w, 92), m.Color.rgba(0, 0, 0, 0.35));
+        cv.rect(m.Rect.r(0, 0, gx.frame.canvas.x, 92), m.Color.rgba(0, 0, 0, 0.35));
         _ = text.drawLine(cv, big, m.v2(18, 6), l1, null);
         _ = text.drawLine(cv, small, m.v2(18, 44), l2, null);
         _ = text.drawLine(cv, small, m.v2(18, 66), l3, null);
@@ -151,14 +151,12 @@ const Game = struct {
         g.frames += 1;
         if (s.w <= 0) return;
 
-        const zoom = @min(gx.view_w / s.w, gx.view_h / s.h) * 0.96;
-        const c2 = g.world.get(camera2d.Camera2D, g.cam).?;
-        if (c2.zoom != zoom or s.world_changed) {
-            c2.zoom = zoom;
-            g.world.get(e.physics2d.Transform2D, g.cam).?.pos = m.v2(s.w * 0.5, s.h * 0.5);
+        if (s.world_changed) {
+            camera2d.fit(.{ .world = &g.world, .camera = g.cam, .world_rect = m.Rect.r(0, 0, s.w, s.h), .margin = 24 });
             camera2d.snap(&g.world);
             s.world_changed = false;
         }
+        const zoom = g.world.get(camera2d.Camera2D, g.cam).?.zoom;
 
         const cv = gx.layer("world");
         cv.rect(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("0b0f1a"));

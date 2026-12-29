@@ -62,7 +62,7 @@ fn compare(gx: *gfx.Gfx, a: gfx.Rgba, b: gfx.Rgba) ?Diff {
     if (a.w != b.w or a.h != b.h) return null;
     var d = Diff{};
     for (0..a.h) |y| {
-        const wy = (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(a.h)) * gx.view_h - gx.view_h / 2;
+        const wy = (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(a.h)) * gx.frame.canvas.y - gx.frame.canvas.y / 2;
         const band: usize = if (wy < -150) 0 else if (wy < 150) 1 else 2;
         for (0..a.w) |x| {
             const o = (y * a.w + x) * 4;

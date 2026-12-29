@@ -39,7 +39,7 @@ pub const compiled = build_options.debug_draw;
 pub const Shapes = struct {
     /// The run-time switch. While false nothing is appended and nothing is drawn.
     enabled: bool = true,
-    /// Width of a line in points of the 1280 x 720 base canvas.
+    /// Width of a line in canvas units.
     line_width: f32 = 1.5,
     lists: std.ArrayList(*List) = .empty,
     tick_no: u32 = 0,

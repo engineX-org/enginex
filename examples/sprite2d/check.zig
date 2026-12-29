@@ -190,7 +190,7 @@ const Shot = struct {
             log.err("sprite2d: FAIL cannot read {s} (a screenshot needs Metal, or a GL build)\n", .{path});
             return null;
         };
-        const k = gfx.viewScale(@intCast(img.w), @intCast(img.h));
+        const k = (gfx.ViewPolicy{}).fit(.{ .w = @intCast(img.w), .h = @intCast(img.h) }).scale;
         return .{ .img = img, .kx = k, .ky = k };
     }
 
