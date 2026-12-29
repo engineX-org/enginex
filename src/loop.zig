@@ -93,6 +93,8 @@ pub const Game = struct {
             // Vulkan has no swap interval; this picks the immediate present mode instead of FIFO.
             .disable_vsync = !c.vsync,
             .window_title = c.title,
+            .enable_clipboard = o.editor != null and o.editor.?.clipboard_bytes > 0,
+            .clipboard_size = if (o.editor) |h| h.clipboard_bytes else 0,
             .logger = if (o.editor) |h| h.logger else .{ .func = sokol.log.func },
         });
         return run.exit_code;
@@ -119,6 +121,9 @@ pub const EditorHooks = struct {
     /// A session without one runs with no window only when `app.Config.ends_itself` is set.
     scripted: bool = false,
     logger: sokol.app.Logger = .{},
+    /// Size of sokol_app's clipboard buffer in bytes, terminating zero included: the longest text the
+    /// editor reads from or writes to the system clipboard. 0 turns the clipboard off.
+    clipboard_bytes: i32 = 0,
 };
 
 extern "c" fn XResizeWindow(display: ?*const anyopaque, window: c_ulong, w: c_uint, h: c_uint) c_int;

@@ -169,6 +169,36 @@ pub fn dpi(ed: *const Editor) f32 {
     return ed.dpi_override orelse ed.gx.windowScale();
 }
 
+/// How far a duplicate or a paste sits from its source: the grid step in a 2D scene, the gizmo's
+/// snap step in a 3D one.
+pub fn copyStep(ed: *const Editor) f32 {
+    return if (profile.has3d and ed.is3d) View3d.snap_translate else ed.grid;
+}
+
+const system_clipboard_bytes = 1 << 20;
+
+/// Copies the selection as scene text, for `paste` in any tab and, through the system clipboard, for
+/// any program that takes text. With `cut` the selection is deleted too.
+pub fn copySelection(ed: *Editor, o: struct { cut: bool = false }) void {
+    const d = &ed.doc;
+    const copied = if (o.cut) d.cutEntities(d.selection.items) else d.copyEntities(d.selection.items);
+    const text = copied catch |err| return ed.report(if (o.cut) "cut" else "copy", err);
+    if (!sapp.isvalid()) return;
+    if (text.len < system_clipboard_bytes) return sapp.setClipboardString(text);
+    sapp.setClipboardString("");
+    ed.console.warn("the copy is {d} bytes, more than the system clipboard takes ({d}): it pastes in this editor only", .{ text.len, system_clipboard_bytes });
+}
+
+/// Pastes the scene text of the system clipboard into the active tab, or the editor's own last copy
+/// when the system clipboard is empty or there is no window.
+pub fn paste(ed: *Editor) void {
+    const system: []const u8 = if (sapp.isvalid()) sapp.getClipboardString() else "";
+    const text = if (system.len > 0) system else ed.doc.clip_text orelse "";
+    if (ed.doc.pasteEntities(.{ .text = text, .step = ed.copyStep() })) |_| {
+        ed.hierarchy.scroll_to = ed.doc.primary();
+    } else |err| ed.report("paste", err);
+}
+
 pub fn snapping(ed: *const Editor) bool {
     return ed.snap_always or ig.io().*.KeyCtrl or ig.io().*.KeySuper;
 }
@@ -292,6 +322,8 @@ pub fn report(ed: *Editor, what: []const u8, r: doc_mod.Error!void) void {
             error.PrefabRoot => ed.console.err("{s}: not for the root of a prefab file", .{what}),
             error.NotSavable => ed.console.err("{s}: the prefab file cannot hold this (see the lines above)", .{what}),
             error.NoHierarchy => ed.console.err("{s}: the game does not register ChildOf", .{what}),
+            error.NotSceneText => ed.console.warn("{s}: the clipboard does not hold entities copied from a scene", .{what}),
+            error.NothingCopied => ed.console.warn("{s}: copy a component's values first", .{what}),
             else => ed.console.err("{s}: {s}", .{ what, @errorName(err) }),
         }
     };
@@ -335,6 +367,7 @@ pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
         .afterRender = hookAfterRender,
         .scripted = e.scripted(),
         .logger = .{ .func = console_mod.Console.sokolLog, .user_data = &e.console },
+        .clipboard_bytes = system_clipboard_bytes,
     };
     e.gx.editor_mode = true;
     var cfg = config;
@@ -605,6 +638,9 @@ pub fn shortcuts(e: *Editor) void {
     }
     if (keys.Shortcut.select_all.pressed()) e.report("select all", d.selectAll());
     if (d.editable()) {
+        if (keys.Shortcut.cut.pressed() and d.primary() != null) e.copySelection(.{ .cut = true });
+        if (keys.Shortcut.copy.pressed() and d.primary() != null) e.copySelection(.{});
+        if (keys.Shortcut.paste.pressed()) e.paste();
         if (keys.Shortcut.duplicate.pressed()) e.hierarchy.duplicateSelection(e);
         if (keys.Shortcut.delete.pressed() or c.igIsKeyPressed(c.ImGuiKey_Backspace)) e.report("delete", d.deleteEntities(d.selection.items));
         if (keys.Shortcut.rename.pressed()) {
@@ -671,6 +707,9 @@ pub fn mainMenu(e: *Editor) void {
         if (e.menuItem(.{ .label = rl, .shortcut = .redo, .enabled = d.canRedo() })) e.report("redo", d.redo());
         c.igSeparator();
         if (e.menuItem(.{ .label = "Select all", .shortcut = .select_all })) e.report("select all", d.selectAll());
+        if (e.menuItem(.{ .label = "Cut", .shortcut = .cut, .enabled = d.editable() and d.primary() != null })) e.copySelection(.{ .cut = true });
+        if (e.menuItem(.{ .label = "Copy", .shortcut = .copy, .enabled = d.editable() and d.primary() != null })) e.copySelection(.{});
+        if (e.menuItem(.{ .label = "Paste", .shortcut = .paste, .enabled = d.editable() })) e.paste();
         if (e.menuItem(.{ .label = "Duplicate", .shortcut = .duplicate, .enabled = d.editable() and d.primary() != null })) e.hierarchy.duplicateSelection(e);
         if (e.menuItem(.{ .label = "Delete", .shortcut = .delete, .enabled = d.editable() and d.primary() != null })) e.report("delete", d.deleteEntities(d.selection.items));
         e.navigation.menuItem(e);
@@ -969,6 +1008,7 @@ test {
     _ = @import("tests.zig");
     _ = @import("pickers_tests.zig");
     _ = @import("selection_tests.zig");
+    _ = @import("clipboard_tests.zig");
     if (profile.has3d) _ = @import("tests3d.zig");
     _ = @import("quality_tests.zig");
     _ = @import("anim_debug_tests.zig");

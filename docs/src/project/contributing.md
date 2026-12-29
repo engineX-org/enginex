@@ -84,8 +84,8 @@ MIT.
 - Undo. A field edit is a command with the scene id, the component and its
   bytes before and after, and a drag or typing merges into one. The bytes own
   their strings and name entities by scene id, so they survive a rebuild.
-  Create, duplicate, delete, adding or removing a component and adding a
-  prefab store the scene text before and after and hand it to the host's
+  Create, duplicate, paste, delete, adding or removing a component and adding
+  a prefab store the scene text before and after and hand it to the host's
   reload. `editor/doc.zig` holds every command and has no ImGui, so
   `editor/tests.zig` and `zig build courier-check -- --headless
   --editor-probe` drive them directly.

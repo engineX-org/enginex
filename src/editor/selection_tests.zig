@@ -26,20 +26,24 @@ const expectEqual = std.testing.expectEqual;
 const Vec2 = m.Vec2;
 const ImVec2 = ig.ImVec2;
 
-const scene_path = "scenes/sel.scene";
+pub const scene_path = "scenes/sel.scene";
 
-const Lamp = struct {
+pub const Lamp = struct {
     energy: f32 = 1,
     on: bool = true,
 };
 
-const a_id = 1;
-const b_id = 2;
-const c_id = 3;
-const d_id = 4;
-const kid_id = 5;
+pub const Wire = struct {
+    to: ecs.Entity = ecs.Entity.null_entity,
+};
 
-const scene_text =
+pub const a_id = 1;
+pub const b_id = 2;
+pub const c_id = 3;
+pub const d_id = 4;
+pub const kid_id = 5;
+
+pub const scene_text =
     \\.{
     \\    .version = 1,
     \\    .entities = .{
@@ -57,6 +61,7 @@ const Game = struct {
     world: ecs.World,
     shapes: debug.Shapes = .{},
     link: ecs.RunLink = .{ .gpa = alloc },
+    disk: scene.DiskSource = .{ .root = "" },
     files: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
     reg: scene.Registry,
     prefabs: scene.Prefabs,
@@ -95,7 +100,7 @@ const scene_window = [4]f32{ 0, 24, 600, 500 };
 const hierarchy_window = [4]f32{ 600, 24, 300, 500 };
 const inspector_window = [4]f32{ 900, 24, 600, 800 };
 
-const Rig = struct {
+pub const Rig = struct {
     scratch: test_scratch.Scratch,
     game: *Game,
     gx: *gfx.Gfx,
@@ -103,7 +108,7 @@ const Rig = struct {
     ed: *Editor,
     ctx: *c.ImGuiContext,
 
-    fn open() !*Rig {
+    pub fn open() !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.scratch = try test_scratch.Scratch.init();
@@ -112,9 +117,10 @@ const Rig = struct {
         r.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         r.game = try alloc.create(Game);
         r.game.shapes = .{};
-        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp });
+        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire });
         r.game.link = .{ .gpa = alloc, .gfx = r.gx, .assets = r.run_assets };
-        r.game.files = .{ .first = scene.Source.none, .second = scene.Source.none };
+        r.game.disk = .{ .root = r.scratch.path() };
+        r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
         r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source() });
         try r.game.load(scene_text);
         r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = scene_path, .source_dir = r.scratch.path() }, .gfx = r.gx, .assets = r.run_assets });
@@ -134,7 +140,7 @@ const Rig = struct {
         return r;
     }
 
-    fn close(r: *Rig) void {
+    pub fn close(r: *Rig) void {
         c.igDestroyContext(r.ctx);
         r.ed.doc.deinit();
         r.ed.assets.deinit(alloc);
@@ -153,7 +159,7 @@ const Rig = struct {
         alloc.destroy(r);
     }
 
-    fn frame(r: *Rig) void {
+    pub fn frame(r: *Rig) void {
         const ed = r.ed;
         r.game.shapes.frameDone();
         c.igNewFrame();
@@ -175,38 +181,44 @@ const Rig = struct {
         c.igEndFrame();
     }
 
-    fn settle(r: *Rig) void {
+    pub fn settle(r: *Rig) void {
         for (0..3) |_| r.frame();
     }
 
-    fn mouseTo(r: *Rig, p: ImVec2) void {
+    pub fn mouseTo(r: *Rig, p: ImVec2) void {
         c.ImGuiIO_AddMousePosEvent(ig.io(), p.x, p.y);
         r.settle();
     }
 
-    fn button(r: *Rig, o: struct { down: bool }) void {
-        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, o.down);
+    pub fn button(r: *Rig, o: struct { down: bool, right: bool = false }) void {
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), if (o.right) c.ImGuiMouseButton_Right else c.ImGuiMouseButton_Left, o.down);
         r.settle();
     }
 
-    fn key(r: *Rig, o: struct { k: c.ImGuiKey, down: bool }) void {
+    pub fn key(r: *Rig, o: struct { k: c.ImGuiKey, down: bool }) void {
         c.ImGuiIO_AddKeyEvent(ig.io(), o.k, o.down);
         r.settle();
     }
 
-    fn click(r: *Rig, p: ImVec2) void {
+    pub fn click(r: *Rig, p: ImVec2) void {
         r.mouseTo(p);
         r.button(.{ .down = true });
         r.button(.{ .down = false });
     }
 
-    fn clickWith(r: *Rig, mod: c.ImGuiKey, p: ImVec2) void {
+    pub fn rightClick(r: *Rig, p: ImVec2) void {
+        r.mouseTo(p);
+        r.button(.{ .down = true, .right = true });
+        r.button(.{ .down = false, .right = true });
+    }
+
+    pub fn clickWith(r: *Rig, mod: c.ImGuiKey, p: ImVec2) void {
         r.key(.{ .k = mod, .down = true });
         r.click(p);
         r.key(.{ .k = mod, .down = false });
     }
 
-    fn drag(r: *Rig, from: ImVec2, to: ImVec2) void {
+    pub fn drag(r: *Rig, from: ImVec2, to: ImVec2) void {
         r.mouseTo(from);
         r.button(.{ .down = true });
         const steps = 6;
@@ -217,18 +229,18 @@ const Rig = struct {
         r.button(.{ .down = false });
     }
 
-    fn press(r: *Rig, k: c.ImGuiKey) void {
+    pub fn press(r: *Rig, k: c.ImGuiKey) void {
         r.key(.{ .k = k, .down = true });
         r.key(.{ .k = k, .down = false });
     }
 
-    fn chord(r: *Rig, k: c.ImGuiKey) void {
+    pub fn chord(r: *Rig, k: c.ImGuiKey) void {
         r.key(.{ .k = c.ImGuiMod_Ctrl, .down = true });
         r.press(k);
         r.key(.{ .k = c.ImGuiMod_Ctrl, .down = false });
     }
 
-    fn clickMenu(r: *Rig, entry: []const u8) !void {
+    pub fn clickMenu(r: *Rig, entry: []const u8) !void {
         r.settle();
         const q = r.ed.menu_marks.rect(entry) orelse {
             log.err("the menus drew no entry called '{s}'\n", .{entry});
@@ -237,11 +249,11 @@ const Rig = struct {
         r.click(.{ .x = q[0] + @min(q[2] * 0.5, 12), .y = q[1] + q[3] * 0.5 });
     }
 
-    fn onScreen(r: *Rig, at: Vec2) ImVec2 {
+    pub fn onScreen(r: *Rig, at: Vec2) ImVec2 {
         return r.ed.viewport.scene.toScreen(r.ed.viewport.cam, at);
     }
 
-    fn row(r: *Rig, sid: u32) !ImVec2 {
+    pub fn row(r: *Rig, sid: u32) !ImVec2 {
         r.settle();
         return r.ed.hierarchy.rowOf(sid) orelse {
             log.err("the Hierarchy drew no row for #{d}\n", .{sid});
@@ -249,33 +261,52 @@ const Rig = struct {
         };
     }
 
-    fn marked(r: *Rig, mark: []const u8) bool {
+    pub fn marked(r: *Rig, mark: []const u8) bool {
         r.settle();
         return r.ed.inspector.marks.rect(mark) != null;
     }
 
-    fn pos(r: *Rig, sid: u32) Vec2 {
+    pub fn pos(r: *Rig, sid: u32) Vec2 {
         return r.ed.doc.world().get(tr.Transform2D, r.ed.doc.entity(sid).?).?.pos;
     }
 
-    fn worldPos(r: *Rig, sid: u32) Vec2 {
+    pub fn worldPos(r: *Rig, sid: u32) Vec2 {
         return tr.computeWorld2D(r.ed.doc.world(), r.ed.doc.entity(sid).?).?.pos;
     }
 
-    fn lamp(r: *Rig, sid: u32) Lamp {
+    pub fn lamp(r: *Rig, sid: u32) Lamp {
         return r.ed.doc.world().get(Lamp, r.ed.doc.entity(sid).?).?.*;
     }
 
-    fn parentId(r: *Rig, sid: u32) ?u32 {
+    pub fn parentId(r: *Rig, sid: u32) ?u32 {
         const doc = &r.ed.doc;
         return doc.sidOf(doc.parentOf(doc.entity(sid).?) orelse return null);
     }
 
-    fn expectSelection(r: *Rig, want: []const u32) !void {
+    pub fn newest(r: *Rig, name: []const u8) ?u32 {
+        var found: ?u32 = null;
+        var q = r.ed.doc.world().query(.{ scene.Name, scene.SceneId }).chunks();
+        while (q.next()) |ch| {
+            for (ch.slice(scene.Name), ch.slice(scene.SceneId)) |n, s| {
+                if (std.mem.eql(u8, n.str, name) and s.id >= (found orelse 0)) found = s.id;
+            }
+        }
+        return found;
+    }
+
+    pub fn consoleHas(r: *Rig, text: []const u8) bool {
+        const con = &r.ed.console;
+        for (0..con.len()) |i| {
+            if (std.mem.find(u8, con.at(i).slice(), text) != null) return true;
+        }
+        return false;
+    }
+
+    pub fn expectSelection(r: *Rig, want: []const u32) !void {
         try std.testing.expectEqualSlices(u32, want, r.ed.doc.selection.items);
     }
 
-    fn expectPos(r: *Rig, sid: u32, want: Vec2) !void {
+    pub fn expectPos(r: *Rig, sid: u32, want: Vec2) !void {
         const got = r.pos(sid);
         if (got.dist(want) < 1e-3) return;
         log.err("#{d} is at {d},{d}, want {d},{d}\n", .{ sid, got.x, got.y, want.x, want.y });
@@ -381,8 +412,8 @@ test "editor: Delete, Duplicate and a drag onto a Hierarchy row act on every sel
     const b_copy = doc.selection.items[0];
     const c_copy = doc.selection.items[1];
     try expect(b_copy != b_id and c_copy != c_id);
-    try r.expectPos(b_copy, .{ .x = 40, .y = 0 });
-    try r.expectPos(c_copy, .{ .x = 80, .y = 0 });
+    try r.expectPos(b_copy, .{ .x = 56, .y = 16 });
+    try r.expectPos(c_copy, .{ .x = 96, .y = 16 });
     try expectEqual(@as(f32, 3), r.lamp(c_copy).energy);
     try doc.undo();
     r.settle();
