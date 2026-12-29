@@ -24,6 +24,7 @@ pub const Shortcut = enum {
     frame,
     rename,
     select_all,
+    select_tool,
 
     fn spec(s: Shortcut) Spec {
         return switch (s) {
@@ -40,6 +41,7 @@ pub const Shortcut = enum {
             .frame => .{ .key = c.ImGuiKey_F, .mod = .none, .name = "F" },
             .rename => .{ .key = c.ImGuiKey_F2, .mod = .none, .name = "F2" },
             .select_all => .{ .key = c.ImGuiKey_A, .mod = .primary, .name = "A" },
+            .select_tool => .{ .key = c.ImGuiKey_Escape, .mod = .none, .name = "Esc" },
         };
     }
 
@@ -62,6 +64,22 @@ pub const Shortcut = enum {
             .none => ig.labelf(buf, "{s}", .{sp.name}),
             .primary => ig.labelf(buf, "{s}+{s}", .{ primary_name, sp.name }),
             .primary_shift => ig.labelf(buf, "{s}+Shift+{s}", .{ primary_name, sp.name }),
+        };
+    }
+};
+
+pub const Modifier = enum {
+    stamp_erase,
+
+    pub fn held(mod: Modifier) bool {
+        return switch (mod) {
+            .stamp_erase => ig.io().*.KeyShift,
+        };
+    }
+
+    pub fn name(mod: Modifier) []const u8 {
+        return switch (mod) {
+            .stamp_erase => "Shift",
         };
     }
 };

@@ -25,6 +25,7 @@ const Mat4 = m3.Mat4;
 const Aabb = m3.Aabb;
 const Editor = @import("Editor.zig");
 const ImVec2 = ig.ImVec2;
+const Stamp = @import("Stamp.zig");
 const Viewport = @import("Viewport.zig");
 const View3d = @This();
 
@@ -464,11 +465,7 @@ pub fn dropPoint(v: *View3d, ed: *Editor, p: Proj, mouse: ImVec2) Vec3 {
     v.pickAll(ed, p, mouse);
     const ray = p.ray(mouse.x, mouse.y);
     for (v.hits.items) |h| if (h.surface) return ray.at(h.t);
-    if (@abs(ray.d.y) > 1e-5) {
-        const t = -ray.o.y / ray.d.y;
-        if (t > 0) return ray.at(t);
-    }
-    return ray.at(v.cam.dist);
+    return ray.onGround() orelse ray.at(v.cam.dist);
 }
 
 fn snapStep(op: gizmo.Op) f32 {
@@ -724,7 +721,9 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     pt.drawEntities(ed);
 
     gizmo.setViewport(.{ .drawlist = pt.dl, .x = pos.x, .y = pos.y, .w = avail.x, .h = avail.y, .orthographic = false });
-    const over_gizmo = v.gizmoCapturesPointer(ed, pt);
+    const stamping = ed.stamp.path() != null;
+    if (stamping) v.endGizmo(ed);
+    const over_gizmo = !stamping and v.gizmoCapturesPointer(ed, pt);
     v.gz_hot_last_frame = over_gizmo;
     var view = pt.p.view;
     gizmo.viewCube(.{ .view = &view, .length = v.cam.dist, .x = pos.x + avail.x - view_cube_px - 8, .y = pos.y + 8, .w = view_cube_px, .h = view_cube_px, .background = ig.col32(20, 20, 24, 70) });
@@ -739,7 +738,16 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         v.pickAll(ed, pt.p, mp);
         ed.viewport.hovered_sid = if (v.hits.items.len > 0) v.hits.items[0].sid else null;
     } else ed.viewport.hovered_sid = null;
-    if (idle and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !io.*.KeyAlt) {
+    if (stamping) {
+        const ground = pt.p.ray(mp.x, mp.y).onGround();
+        ed.stamp.paint(.{ .ed = ed, .at = ground, .hovered = idle and !io.*.KeyAlt });
+        if (ground != null and idle and ed.doc.editable()) {
+            const cell = Stamp.cellOf(ground.?, snap_translate);
+            const h = snap_translate * 0.5;
+            const corners = [4]Vec3{ cell.add(Vec3.v(-h, 0, -h)), cell.add(Vec3.v(h, 0, -h)), cell.add(Vec3.v(h, 0, h)), cell.add(Vec3.v(-h, 0, h)) };
+            for (corners, 0..) |a, i| pt.line(a, corners[(i + 1) % 4], if (ed.stamp.erasing()) Stamp.col_erase else Stamp.col_place, 2);
+        }
+    } else if (idle and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !io.*.KeyAlt) {
         const close = @abs(mp.x - ed.viewport.last_click.x) < 4 and @abs(mp.y - ed.viewport.last_click.y) < 4;
         ed.viewport.last_click = mp;
         var under: ?u32 = null;
@@ -774,14 +782,16 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     }
     ed.viewport.drawBox(pt.dl, mp);
 
-    var tb: [160]u8 = undefined;
+    var tb: [460]u8 = undefined;
+    var nb: [300]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
+    const tool = ed.stamp.note(&nb);
     const mode: []const u8 = switch (v.gizmo_op) {
         .translate => "Move",
         .rotate => "Rotate",
         .scale => "Scale",
     };
-    const info = ig.labelf(&tb, "{s}  {s}   camera {d:.1} m/s{s}", .{ mode, if (v.gizmo_world) "Global" else "Local", v.cam.speed, running });
+    const info = ig.labelf(&tb, "{s}  {s}   camera {d:.1} m/s{s}{s}", .{ mode, if (v.gizmo_world) "Global" else "Local", v.cam.speed, tool, running });
     c.ImDrawList_AddText(pt.dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
 }
 

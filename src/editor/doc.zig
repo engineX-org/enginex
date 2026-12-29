@@ -1058,14 +1058,8 @@ pub const Doc = struct {
         }
         const r = (try d.structural("Add prefab", Ctx{ .path = path, .at = at, .at3 = at3, .parent = parent }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
-                const rf = dd.refs();
-                const sid = rf.loaded.next_id;
-                rf.loaded.next_id += 1;
-                var diag: scene.Diag = .{};
-                const e = scene.instantiate(dd.world(), rf.prefabs, c.path, .{ .id = sid, .next_id = &rf.loaded.next_id, .scope = rf.loaded.scope, .diag = &diag }) catch {
-                    dd.opts.console.lines(.err, diag.message());
-                    return error.SceneError;
-                };
+                const sid = dd.refs().loaded.next_id;
+                const e = try dd.spawnInstance(c.path);
                 if (c.at) |p| dd.writePos(e, p);
                 if (c.at3) |p| dd.writePos3(e, p);
                 if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .world);
@@ -1074,6 +1068,122 @@ pub const Doc = struct {
             }
         }.run)).?;
         return r;
+    }
+
+    fn spawnInstance(d: *Doc, path: []const u8) Error!Entity {
+        const rf = d.refs();
+        const sid = rf.loaded.next_id;
+        rf.loaded.next_id += 1;
+        var diag: scene.Diag = .{};
+        return scene.instantiate(d.world(), rf.prefabs, path, .{ .id = sid, .next_id = &rf.loaded.next_id, .scope = rf.loaded.scope, .diag = &diag }) catch {
+            d.opts.console.lines(.err, diag.message());
+            return error.SceneError;
+        };
+    }
+
+    /// Places an instance of the prefab file `path` at each world position of `at`, under entity
+    /// `parent` (null: no parent, or the root in a prefab tab), as one undo step that leaves the
+    /// selection alone. A 2D instance takes x and y of a position. A position is skipped when an
+    /// instance of `path` with that parent is already within `slack` of it, so painting over a filled
+    /// cell adds nothing. No undo step when every position is skipped. `error.NoTransform` for a
+    /// prefab that `checkStampable` refuses.
+    pub fn stampPrefab(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, slack: f32 }) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try d.checkStampable(o.path);
+        const tab = d.isPrefabTab();
+        const parent = if (tab) o.parent orelse prefab_root_id else o.parent;
+        if (parent) |ps| _ = d.entity(ps) orelse return error.NoSuchEntity;
+        if (tab) {
+            try d.tabAddable();
+            try d.checkNoCycle(o.path);
+            if (!d.isOwnNode(d.entity(parent.?).?)) {
+                d.opts.console.warn("#{d} comes from a nested prefab: select a node of this file to stamp under", .{parent.?});
+                return error.NotSavable;
+            }
+        }
+        var free: std.ArrayList(m3.Vec3) = .empty;
+        defer free.deinit(d.gpa);
+        var there: std.ArrayList(u32) = .empty;
+        defer there.deinit(d.gpa);
+        for (o.at) |p| {
+            there.clearRetainingCapacity();
+            try d.stampsAt(.{ .path = o.path, .parent = parent, .at = &.{p}, .slack = o.slack, .out = &there });
+            if (there.items.len > 0) continue;
+            const listed = for (free.items) |q| {
+                if (q.sub(p).length() <= o.slack) break true;
+            } else false;
+            if (!listed) try free.append(d.gpa, p);
+        }
+        if (free.items.len == 0) return;
+        const Ctx = struct { path: []const u8, parent: ?u32, at: []const m3.Vec3 };
+        _ = try d.structural("Stamp prefab", Ctx{ .path = o.path, .parent = parent, .at = free.items }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
+                for (c.at) |p| {
+                    const e = try dd.spawnInstance(c.path);
+                    if (dd.world().has(transform.Transform3D, e)) dd.writePos3(e, p) else dd.writePos(e, .{ .x = p.x, .y = p.y });
+                    if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .world);
+                }
+                return null;
+            }
+        }.run);
+    }
+
+    /// `error.NoTransform`, with a line in the Console that names the file, when the root of the
+    /// prefab file `path` has neither a `Transform2D` nor a `Transform3D`: its instances could not be
+    /// put into cells, and every one would sit in the same place. `error.SceneError` when the file
+    /// does not load.
+    pub fn checkStampable(d: *Doc, path: []const u8) Error!void {
+        var diag: scene.Diag = .{};
+        const t = d.refs().prefabs.get(path, &diag) catch {
+            d.opts.console.lines(.err, diag.message());
+            return error.SceneError;
+        };
+        inline for (.{ transform.Transform2D, transform.Transform3D }) |T| {
+            if (d.reg.indexOf(T)) |entry| if (t.root().hasEntry(entry)) return;
+        }
+        d.opts.console.warn("{s} cannot be stamped: its root has no Transform2D or Transform3D, so every instance would sit in the same place", .{path});
+        return error.NoTransform;
+    }
+
+    /// Deletes the instances of the prefab file `path` that `stampPrefab` would find in the way at
+    /// the world positions `at`: those with parent `parent` within `slack` of a position. One undo
+    /// step, and the rest of the selection stays. Outside a prefab tab, an instance that is a node of
+    /// another prefab's tree is left. No undo step when there is nothing to delete.
+    pub fn eraseStamps(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, slack: f32 }) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        const tab = d.isPrefabTab();
+        var gone: std.ArrayList(u32) = .empty;
+        defer gone.deinit(d.gpa);
+        try d.stampsAt(.{ .path = o.path, .parent = if (tab) o.parent orelse prefab_root_id else o.parent, .at = o.at, .slack = o.slack, .out = &gone });
+        var i: usize = 0;
+        while (i < gone.items.len) {
+            if (!tab and d.world().has(scene.PrefabChild, d.entity(gone.items[i]).?)) _ = gone.swapRemove(i) else i += 1;
+        }
+        return d.removeEntities(.{ .ids = gone.items, .label = "Erase prefab", .keeps_selection = true });
+    }
+
+    fn stampsAt(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, slack: f32, out: *std.ArrayList(u32) }) Error!void {
+        const w = d.world();
+        const scope = d.refs().loaded.scope;
+        const parent: ?Entity = if (o.parent) |ps| d.entity(ps) else null;
+        var q = w.query(.{ scene.PrefabLink, scene.SceneId }).chunks();
+        while (q.next()) |ch| {
+            for (ch.entities(), ch.slice(scene.PrefabLink), ch.slice(scene.SceneId)) |e, link, id| {
+                if (id.scope != scope or !std.mem.eql(u8, link.path, o.path)) continue;
+                const up = d.parentOf(e);
+                const same = if (parent) |p| up != null and up.?.eql(p) else up == null;
+                if (!same) continue;
+                const deep = transform.computeWorld3D(w, e);
+                const flat = transform.computeWorld2D(w, e);
+                const pos: m3.Vec3 = if (deep) |g| g.pos else if (flat) |g| .{ .x = g.pos.x, .y = g.pos.y, .z = 0 } else continue;
+                for (o.at) |p| {
+                    const cell: m3.Vec3 = if (deep == null) .{ .x = p.x, .y = p.y, .z = 0 } else p;
+                    if (cell.sub(pos).length() > o.slack) continue;
+                    try o.out.append(d.gpa, id.id);
+                    break;
+                }
+            }
+        }
     }
 
     /// A prefab tab cannot hold an instance of a prefab that contains the tab's own file.
@@ -1192,7 +1302,7 @@ pub const Doc = struct {
         return d.removeEntities(.{ .ids = ids, .label = if (ids.len == 1) "Delete entity" else "Delete entities" });
     }
 
-    fn removeEntities(d: *Doc, o: struct { ids: []const u32, label: []const u8 }) Error!void {
+    fn removeEntities(d: *Doc, o: struct { ids: []const u32, label: []const u8, keeps_selection: bool = false }) Error!void {
         const ids = o.ids;
         if (ids.len == 0) return;
         const tab = d.isPrefabTab();
@@ -1213,11 +1323,12 @@ pub const Doc = struct {
             }
         }
         if (!any) return error.NoSuchEntity;
-        _ = try d.structural(o.label, ids, struct {
-            fn run(gone: []const u32, dd: *Doc) Error!?u32 {
+        const Ctx = struct { gone: []const u32, keeps_selection: bool };
+        _ = try d.structural(o.label, Ctx{ .gone = ids, .keeps_selection = o.keeps_selection }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 var all: std.ArrayList(Entity) = .empty;
                 defer all.deinit(dd.gpa);
-                for (gone) |id| {
+                for (c.gone) |id| {
                     const ent = dd.entity(id) orelse continue;
                     if (dd.isPrefabTab()) {
                         try dd.tabDeleteSet(ent, &all);
@@ -1229,7 +1340,14 @@ pub const Doc = struct {
                     }
                 }
                 for (all.items) |x| if (dd.world().isAlive(x)) dd.world().destroy(x);
-                dd.select(null);
+                if (!c.keeps_selection) dd.select(null);
+                var kept: usize = 0;
+                for (dd.selection.items) |sid| {
+                    if (dd.entity(sid) == null) continue;
+                    dd.selection.items[kept] = sid;
+                    kept += 1;
+                }
+                dd.selection.shrinkRetainingCapacity(kept);
                 return null;
             }
         }.run);

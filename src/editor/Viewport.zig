@@ -4,6 +4,7 @@ const debug = @import("../debug.zig");
 const doc_mod = @import("doc.zig");
 const ig = @import("ig.zig");
 const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 const profile = @import("../profile.zig");
 const sokol = @import("sokol");
 const std = @import("std");
@@ -22,6 +23,7 @@ const Editor = @import("Editor.zig");
 const Shape = host_mod.Shape;
 const Viewport = @This();
 const Inspector = @import("Inspector.zig");
+const Stamp = @import("Stamp.zig");
 
 const col_collider = ig.col32(80, 220, 120, 230);
 const col_trigger = ig.col32(255, 170, 60, 230);
@@ -143,7 +145,10 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
 
     const dl = c.igGetWindowDrawList();
     ed.skel2d_editor.hover(if (hovered) world_mouse else null);
-    if (ed.skel2d_editor.busy()) {
+    const stamp_at: ?m3.Vec3 = if (space) null else .{ .x = world_mouse.x, .y = world_mouse.y, .z = 0 };
+    if (ed.stamp.path() != null) {
+        ed.stamp.paint(.{ .ed = ed, .at = stamp_at, .hovered = hovered });
+    } else if (ed.skel2d_editor.busy()) {
         if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) ed.skel2d_editor.mouseDrag(&ed.doc, world_mouse, v.cam.zoom) else ed.skel2d_editor.mouseUp(&ed.doc);
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and ed.skel2d_editor.mouseDown(.{ .doc = &ed.doc, .world = world_mouse, .zoom = v.cam.zoom, .more = io.*.KeyShift })) {
         v.last_click = mp;
@@ -189,12 +194,20 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     v.drawPlaceholders(ed, dl);
     v.drawSelection(ed, dl);
     v.drawBox(dl, mp);
-    var tb: [96]u8 = undefined;
+    if (ed.stamp.path() != null and hovered and stamp_at != null and ed.doc.editable()) {
+        const cell = Stamp.cellOf(stamp_at.?, ed.grid);
+        const half = Vec2{ .x = ed.grid * 0.5, .y = ed.grid * 0.5 };
+        const at = Vec2{ .x = cell.x, .y = cell.y };
+        c.ImDrawList_AddRectEx(dl, v.toScreen(at.sub(half)), v.toScreen(at.add(half)), if (ed.stamp.erasing()) Stamp.col_erase else Stamp.col_place, 0, 2, 0);
+    }
+    var tb: [400]u8 = undefined;
+    var nb: [300]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
+    const tool = ed.stamp.note(&nb);
     const info = if (hovered)
-        ig.labelf(&tb, "x {d:.0}  y {d:.0}   zoom {d:.0}%{s}", .{ world_mouse.x, world_mouse.y, v.cam.zoom * 100, running })
+        ig.labelf(&tb, "x {d:.0}  y {d:.0}   zoom {d:.0}%{s}{s}", .{ world_mouse.x, world_mouse.y, v.cam.zoom * 100, tool, running })
     else
-        ig.labelf(&tb, "zoom {d:.0}%{s}", .{ v.cam.zoom * 100, running });
+        ig.labelf(&tb, "zoom {d:.0}%{s}{s}", .{ v.cam.zoom * 100, tool, running });
     c.ImDrawList_AddText(dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
 }
 
