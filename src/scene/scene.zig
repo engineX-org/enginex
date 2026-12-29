@@ -17,6 +17,7 @@ const reflect = @import("reflect.zig");
 pub const Entry = @import("registry.zig").Entry;
 pub const Note = @import("registry.zig").Note;
 pub const Notes = @import("registry.zig").Notes;
+pub const own_group = @import("registry.zig").own_group;
 pub const pick = @import("pick.zig");
 pub const Registry = @import("registry.zig").Registry;
 pub const Pick = reflect.Pick;

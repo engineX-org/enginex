@@ -149,6 +149,10 @@ pub const EffectDesc = struct {
     /// Not empty for an effect that stands in for one this build does not have: it copies its input,
     /// and the plan warns with this text while a pass of it is on.
     stand_in: []const u8 = "",
+    /// A mesh material: the programs that draw it into the depth prepass and the shadow maps, and into the velocity
+    /// target, when its vertex stage moves vertices (`depth_shader`, `velocity_shader`). Empty: the engine's.
+    depth_program: []const u8 = "",
+    velocity_program: []const u8 = "",
 
     /// A fullscreen effect with a `history` texture: the pass keeps its result for the next frame (temporal
     /// antialiasing). It draws into its target and into a second image of the same size and format that
@@ -185,6 +189,16 @@ pub const Program = struct {
             for (p.imageList()) |im| {
                 if (@field(Shd, "VIEW_" ++ im.name) != im.slot) @compileError("reflection of " ++ name ++ ": texture " ++ im.name ++ " has another slot in the generated module");
             }
+            @setEvalBranchQuota(200_000);
+            if (profile.has3d) for (@typeInfo(Shd).@"struct".decl_names) |dn| {
+                for ([_][]const u8{ "UB_", "VIEW_", "SMP_" }, [_][]const MeshSlot{ mesh_blocks, mesh_views, mesh_samplers }) |prefix, table| {
+                    if (!std.mem.startsWith(u8, dn, prefix)) continue;
+                    const sys = dn[prefix.len..];
+                    const want = MeshSlot.find(table, sys) orelse continue;
+                    const got = @field(Shd, dn);
+                    if (got != want) @compileError(std.fmt.comptimePrint("{s}: {s} has binding {d}; the 3D renderer binds it at {d} (enginex/mesh.glsl)", .{ Shd.glsl_file, sys, got, want }));
+                }
+            };
             break :blk p;
         };
         const desc_fn = comptime blk: {
@@ -203,6 +217,61 @@ pub const Program = struct {
         return .{ .name = name, .info = info, .shader = @field(Shd, desc_fn), .file = Shd.glsl_file };
     }
 };
+
+/// A binding of `enginex/mesh.glsl`: an engine block, texture or sampler of a mesh program.
+pub const MeshSlot = struct {
+    name: []const u8,
+    slot: u8,
+
+    pub fn find(table: []const MeshSlot, name: []const u8) ?u8 {
+        for (table) |e| if (std.mem.eql(u8, e.name, name)) return e.slot;
+        return null;
+    }
+
+    /// The name of the engine binding in `table` at `slot`, or null when a material's own resource may take it.
+    pub fn at(table: []const MeshSlot, slot: u8) ?[]const u8 {
+        for (table) |e| if (e.slot == slot) return e.name;
+        return null;
+    }
+};
+
+fn sysSlots(comptime prefix: []const u8) []const MeshSlot {
+    comptime {
+        var out: []const MeshSlot = &.{};
+        for (@typeInfo(shd_pbr).@"struct".decl_names) |dn| {
+            if (!std.mem.startsWith(u8, dn, prefix ++ "sys_")) continue;
+            out = out ++ [_]MeshSlot{.{ .name = dn[prefix.len..], .slot = @field(shd_pbr, dn) }};
+        }
+        return out;
+    }
+}
+
+/// The texture bindings of `enginex_scene_color` and `enginex_scene_depth` in `enginex/mesh.glsl`.
+pub const mesh_view_scene_color = 16;
+pub const mesh_view_scene_depth = 17;
+
+/// The engine's uniform blocks, textures and samplers of a mesh program, at the bindings `enginex/mesh.glsl` gives
+/// them. Empty without the 3D renderer.
+pub const mesh_blocks: []const MeshSlot = if (profile.has3d) sysSlots("UB_") else &.{};
+pub const mesh_views: []const MeshSlot = if (profile.has3d) sysSlots("VIEW_") ++ &[_]MeshSlot{
+    .{ .name = "sys_scene_color", .slot = mesh_view_scene_color },
+    .{ .name = "sys_scene_depth", .slot = mesh_view_scene_depth },
+} else &.{};
+pub const mesh_samplers: []const MeshSlot = if (profile.has3d) sysSlots("SMP_") else &.{};
+
+/// The textures of a mesh material that the model's primitive fills, in the order of its images: base colour,
+/// normal, occlusion-roughness-metalness, emission.
+pub const mesh_model_textures = [_][]const u8{ "base_tex", "normal_tex", "orm_tex", "emissive_tex" };
+
+/// The index in `mesh_model_textures` of the texture `name`, or null for one the model does not fill.
+pub fn modelTexture(name: []const u8) ?usize {
+    for (mesh_model_textures, 0..) |n, i| if (std.mem.eql(u8, n, name)) return i;
+    return null;
+}
+
+/// The vertex stage of `enginex/mesh.glsl` that draws a mesh where its vertices are. A mesh program with any other
+/// vertex stage may move them, and its material names a depth and a velocity program.
+pub const mesh_vertex = "enginex_vs_mesh";
 
 /// The start of the name of every program and effect of the engine (`builtin:post`). Any other name is the game's.
 pub const builtin_prefix = "builtin:";

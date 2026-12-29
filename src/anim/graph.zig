@@ -915,6 +915,7 @@ const Runtime = struct {
 /// The component. Saved in scenes: the asset, the speed, `logic` and the signatures that tie it to the
 /// asset it ran with. Not saved: the compiled graph, the weights and the history.
 pub const AnimGraph = struct {
+    pub const scene_group = "Animation";
     pub const scene_name = "AnimGraph";
     pub const scene_skip = .{ "view", "rt" };
     pub const scene_hints = .{ .asset = .{ .asset = .data, .ext = data_files.animgraph }, .logic = .{ .hidden = true }, .sig = .{ .hidden = true } };

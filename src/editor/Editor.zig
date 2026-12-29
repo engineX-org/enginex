@@ -52,6 +52,7 @@ const Navigation = @import("Navigation.zig");
 const Recent = @import("Recent.zig");
 const Skel2dEditor = @import("Skel2dEditor.zig");
 const Tabs = @import("Tabs.zig");
+const Unsaved = @import("Unsaved.zig");
 const View3d = @import("View3d.zig");
 const Viewport = @import("Viewport.zig");
 
@@ -99,7 +100,8 @@ freeze_preview: bool = false,
 split_views: bool = false,
 /// The dock node of the Console, where windows without a saved place open; 0 when it floats.
 bottom_dock: ig.c.ImGuiID = 0,
-quit_asked: bool = false,
+unattended: bool = false,
+unsaved: Unsaved = .{},
 status: [160:0]u8 = @splat(0),
 frame_no: u32 = 0,
 
@@ -321,7 +323,8 @@ pub fn addPrefab(ed: *Editor, path: []const u8, at: ?m.Vec2) void {
 /// and opens a window.
 pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
     e.app_run = g.run;
-    e.ignore_user_layout = e.scripted() or config.ends_itself;
+    e.unattended = e.scripted() or config.ends_itself;
+    e.ignore_user_layout = e.unattended;
     const hooks: loop.EditorHooks = .{
         .ctx = e,
         .init = hookInit,
@@ -425,6 +428,7 @@ fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
     const t = ev.type;
     const is_key = t == .KEY_DOWN or t == .KEY_UP;
     const is_pointer = t == .MOUSE_DOWN or t == .MOUSE_UP or t == .MOUSE_MOVE or t == .MOUSE_SCROLL or t == .MOUSE_ENTER or t == .MOUSE_LEAVE;
+    if (t == .QUIT_REQUESTED and !e.unsaved.proceed(e, .quit)) sapp.cancelQuit();
     if (t == .CHAR) return true;
     if (is_pointer) return true;
     if (is_key) {
@@ -456,6 +460,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.viewport.cam.step(&e.viewport.cam_move, @floatCast(dt));
     e.view3d.cam_move.step(&e.view3d.cam, @floatCast(dt));
     e.tabs.applyRequests(e);
+    e.unsaved.draw(e);
     e.navigation.applyRequests(e);
     if (e.check) |ck| ck.step(e);
     e.runScript();

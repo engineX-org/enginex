@@ -175,3 +175,10 @@ test "builtin: the module table lists every built-in of the build, in order" {
     try std.testing.expectEqual(builtin_components.len, i);
     inline for (builtin_components, 0..) |T, k| try std.testing.expectEqualStrings(expect[k], registry.nameOf(T));
 }
+
+test "builtin: every built-in sets a scene_group, so only the game's own are listed under Game" {
+    inline for (builtin_components) |T| {
+        try std.testing.expect(@hasDecl(T, "scene_group"));
+        try std.testing.expect(!std.mem.eql(u8, T.scene_group, registry.own_group));
+    }
+}

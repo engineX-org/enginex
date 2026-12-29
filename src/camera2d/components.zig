@@ -30,6 +30,7 @@ pub const Blend = union(enum) {
 
 /// A virtual camera. The brain shows the enabled camera with the highest `priority`.
 pub const Camera2D = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"2d";
     /// Higher wins. Equal priorities: the camera that was enabled last (the tick it was first seen
     /// enabled, or switched on again) wins; a tie there goes to the lower entity index.
@@ -93,6 +94,7 @@ pub const Damping = union(enum) {
 
 /// The camera moves toward `target`'s `Transform2D.pos + offset`.
 pub const CameraFollow2D = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = "Transform2D" } } } };
     /// The entity to follow. Its world position is used. With null, or a destroyed entity, the camera
@@ -117,6 +119,7 @@ pub const CameraFollow2D = struct {
 /// `Transform2D` moved in the last tick. Direction comes from a `Facing` component on the target,
 /// or, without one, from the sign of the horizontal velocity.
 pub const CameraLookAhead2D = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"2d";
     /// The full lead in pixels, along x in the facing direction.
     distance: f32 = 90,
@@ -140,6 +143,7 @@ pub const Facing = struct { dir: f32 = 1 };
 /// aiming (offset included). When the target leaves, the camera moves just enough to keep it on the
 /// edge of the zone.
 pub const CameraDeadZone2D = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"2d";
     /// Half the width and half the height of the zone, in pixels. 0 on an axis means no dead zone
     /// on that axis.
@@ -192,6 +196,7 @@ pub const Region = struct {
 ///
 /// The slice behind `regions` must outlive the camera.
 pub const CameraConfiner2D = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"2d";
     /// When the region clamp applies.
     /// - `.view` (default): after damping, to the camera's own
@@ -233,6 +238,7 @@ pub const CameraConfiner2D = struct {
 ///
 /// The defaults: decay 1.6, amplitude (18, 14), frequency (52, 68).
 pub const CameraShake2D = struct {
+    pub const scene_group = "Camera";
     pub const scene_dims = .@"2d";
     /// Runtime state is not saved in scene files.
     pub const scene_skip = .{ "trauma", "offset", "phase" };
@@ -253,6 +259,7 @@ pub const CameraShake2D = struct {
 /// and damping are skipped; `CameraShake2D` still applies. A `once` path stops at its last point at
 /// `t == duration` and sets `playing = false`; set `t = 0` and `playing = true` to play it again.
 pub const CameraPath2D = struct {
+    pub const scene_group = "Camera";
     /// The polyline in world pixels. Empty means the path does nothing.
     points: []const Vec2 = &.{},
     /// Seconds to travel from the first point to the last. 0 or less puts the camera on the last

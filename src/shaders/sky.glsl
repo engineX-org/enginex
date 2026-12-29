@@ -1,7 +1,7 @@
 // The sky behind the meshes: a fullscreen triangle at the far plane, drawn after the opaque pass
 // with the depth test on, so it fills only the pixels no mesh covers. It reads the baked equirect
 // image of the environment (mip chain, see `render3d/environment.zig`) and adds the sun's disc, darker towards its limb.
-@include fog_amount.glsl
+@include enginex/fog.glsl
 
 @vs vs
 layout(binding=0) uniform sky_vs {

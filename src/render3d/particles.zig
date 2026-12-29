@@ -44,6 +44,7 @@ pub const CollisionMode = process.CollisionMode;
 /// A GPU particle emitter at the entity's `Transform3D`: 8 small soft dots that live a second, with no velocity and
 /// gravity pulling them down.
 pub const GpuParticles3D = struct {
+    pub const scene_group = "Particles";
     pub const scene_dims = .@"3d";
 
     pub const Blend = enum {
@@ -152,6 +153,7 @@ pub const GpuParticles3D = struct {
 /// entity's `Transform3D` (the first eight in the world count). A plane has the ground below its local
 /// y axis, a box and a ball are as big as `size` times the entity's scale.
 pub const ParticleCollider = struct {
+    pub const scene_group = "Particles";
     pub const scene_dims = .@"3d";
     pub const Shape = enum { plane, box, sphere };
     enabled: bool = true,

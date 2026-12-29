@@ -180,10 +180,13 @@ pub const Sampler = struct {
 pub const Attr = struct {
     name: []const u8 = "",
     ty: []const u8 = "",
+    /// `layout(location=N)`, else its place among the program's vertex inputs, as sokol-shdc numbers them.
+    location: ?u8 = null,
 };
 
 pub const Program = struct {
     name: []const u8 = "",
+    vs_section: []const u8 = "",
     n_blocks: u8 = 0,
     blocks: [max_blocks]Block = @splat(.{}),
     n_images: u8 = 0,
@@ -223,20 +226,25 @@ pub const Program = struct {
     fn join(p: *Program, args: struct { name: []const u8, secs: []const Section, vs: *const Section, fs: *const Section, file: []const u8, line: u32, d: *Diag }) bool {
         p.* = .{ .name = args.name };
         var parts: [2 + 2 * max_includes]*const Section = undefined;
+        var part_stage: [2 + 2 * max_includes]Stage = undefined;
         var n_parts: usize = 0;
-        for ([_]*const Section{ args.vs, args.fs }) |s| {
+        for ([_]*const Section{ args.vs, args.fs }, [_]Stage{ .vs, .fs }) |s, st| {
             parts[n_parts] = s;
+            part_stage[n_parts] = st;
             n_parts += 1;
             for (s.inc[0..s.n_inc]) |bn| {
                 parts[n_parts] = findBlock(args.secs, bn) orelse {
                     args.d.print("{s}:{d}: @program {s}: no @block '{s}'\n", .{ args.file, args.line, args.name, bn });
                     return false;
                 };
+                part_stage[n_parts] = st;
                 n_parts += 1;
             }
         }
-        for (parts[0..n_parts]) |s| {
-            for (s.blocks[0..s.n_blocks]) |b| {
+        for (parts[0..n_parts], part_stage[0..n_parts]) |s, st| {
+            for (s.blocks[0..s.n_blocks]) |sb| {
+                var b = sb;
+                b.stage = st;
                 if (p.n_blocks == max_blocks) {
                     args.d.print("{s}:{d}: @program {s}: more than {d} uniform blocks\n", .{ args.file, args.line, args.name, max_blocks });
                     return false;
@@ -259,10 +267,19 @@ pub const Program = struct {
                 p.n_samplers += 1;
             }
         }
-        for (args.vs.attrs[0..args.vs.n_attrs]) |a| {
+        p.vs_section = args.vs.name;
+        var vs_parts: [1 + max_includes]*const Section = undefined;
+        vs_parts[0] = args.vs;
+        for (args.vs.inc[0..args.vs.n_inc], 1..) |bn, i| vs_parts[i] = findBlock(args.secs, bn).?;
+        for (vs_parts[0 .. 1 + args.vs.n_inc]) |s| for (s.attrs[0..s.n_attrs]) |a| {
+            if (p.n_attrs == max_attrs) {
+                args.d.print("{s}:{d}: @program {s}: more than {d} vertex inputs\n", .{ args.file, args.line, args.name, max_attrs });
+                return false;
+            }
             p.attrs[p.n_attrs] = a;
+            if (a.location == null) p.attrs[p.n_attrs].location = p.n_attrs;
             p.n_attrs += 1;
-        }
+        };
         return true;
     }
 };
@@ -476,7 +493,7 @@ pub fn parseWith(out: *File, file: []const u8, included: []const u8, src: []cons
                     if (decl.len > 0 and !(b).member(.{ .cursor = &cursor, .decl = decl, .comment = comment, .file = file, .line = line_no, .d = d })) ok = false;
                 }
             }
-        } else if (sec.stage == .vs and (std.mem.startsWith(u8, t, "in ") or std.mem.find(u8, t, ") in ") != null)) {
+        } else if ((sec.stage == .vs or sec.block) and (std.mem.startsWith(u8, t, "in ") or std.mem.find(u8, t, ") in ") != null)) {
             const at = std.mem.findLast(u8, t, "in ").?;
             var it = std.mem.tokenizeAny(u8, t[at + 3 ..], " \t;");
             const ty = it.next() orelse continue;
@@ -485,7 +502,7 @@ pub fn parseWith(out: *File, file: []const u8, included: []const u8, src: []cons
                 d.print("{s}:{d}: more than {d} vertex inputs\n", .{ file, line_no, max_attrs });
                 return error.InvalidShader;
             }
-            sec.attrs[sec.n_attrs] = .{ .name = name, .ty = ty };
+            sec.attrs[sec.n_attrs] = .{ .name = name, .ty = ty, .location = layoutValue(t[0..at], "location") };
             sec.n_attrs += 1;
         }
     }
@@ -511,8 +528,12 @@ fn findBlock(secs: []const Section, name: []const u8) ?*const Section {
 }
 
 fn bindingOf(prefix: []const u8) ?u8 {
-    const li = std.mem.find(u8, prefix, "binding") orelse return null;
-    var i = li + "binding".len;
+    return layoutValue(prefix, "binding");
+}
+
+fn layoutValue(prefix: []const u8, key: []const u8) ?u8 {
+    const li = std.mem.find(u8, prefix, key) orelse return null;
+    var i = li + key.len;
     while (i < prefix.len and (prefix[i] == ' ' or prefix[i] == '=')) i += 1;
     var v: u32 = 0;
     var any = false;
@@ -664,4 +685,38 @@ test "reflect: two programs share the declarations of a block" {
         try std.testing.expectEqual(@as(u16, 16), p.blockNamed("fs_params").?.size);
         try std.testing.expectEqual(@as(u8, 1), p.n_images);
     }
+}
+
+test "reflect: a vertex input keeps its layout location, else its place, and a block's inputs follow the vertex stage's" {
+    const src =
+        \\@block more
+        \\layout(location=3) in vec4 extra;
+        \\@end
+        \\@vs vs
+        \\layout(location=2) in vec3 later;
+        \\layout(location=1) in vec2 earlier;
+        \\@include_block more
+        \\@end
+        \\@vs plain
+        \\in vec2 pos;
+        \\in vec2 uv0;
+        \\@end
+        \\@fs fs
+        \\@end
+        \\@program a vs fs
+        \\@program b plain fs
+    ;
+    var f: File = undefined;
+    var d: Diag = .{};
+    try parse(&f, "t.glsl", src, &d);
+    const a = f.find("a").?;
+    try std.testing.expectEqualStrings("vs", a.vs_section);
+    const want = [_]struct { []const u8, u8 }{ .{ "later", 2 }, .{ "earlier", 1 }, .{ "extra", 3 } };
+    for (a.attrList(), want) |at, w| {
+        try std.testing.expectEqualStrings(w[0], at.name);
+        try std.testing.expectEqual(@as(?u8, w[1]), at.location);
+    }
+    const b = f.find("b").?;
+    try std.testing.expectEqual(@as(?u8, 0), b.attrList()[0].location);
+    try std.testing.expectEqual(@as(?u8, 1), b.attrList()[1].location);
 }

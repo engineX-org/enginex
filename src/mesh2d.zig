@@ -49,6 +49,7 @@ pub const Vertex = gfx.MeshVertex;
 /// turned and moved by its `Transform2D`. `art` is the texture the UVs address, or none for flat
 /// colour. Needs `Transform2D`; a `PrevTransform2D` next to it makes it move smoothly between ticks.
 pub const Mesh2D = struct {
+    pub const scene_group = "Rendering";
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{
         .art = .{ .asset = .texture },

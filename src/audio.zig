@@ -1068,6 +1068,7 @@ const Output = struct { mixer: *Mixer };
 /// Changing `volume_db` or the parameters of `mixer` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice
 /// starts. Destroying the entity or removing the component stops the voice.
 pub const AudioSource = struct {
+    pub const scene_group = "Audio";
     /// A `.wav` or `.mp3` file below the asset root.
     asset: []const u8 = "",
     /// Volume in dB. 0 plays the file at its own level and negative values are quieter. The Inspector

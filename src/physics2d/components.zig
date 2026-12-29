@@ -36,6 +36,7 @@ pub const BodyKind = enum(u8) {
 /// `lock_rotation`, damping or `bullet` after creation are picked up by setting `rebuild`. It derives a
 /// `PrevTransform2D`, so the body moves smoothly between ticks.
 pub const Body2D = struct {
+    pub const scene_group = "Physics";
     pub const scene_dims = .@"2d";
     pub const scene_derives = .{tr.PrevTransform2D};
     kind: BodyKind = .dynamic,
@@ -106,6 +107,7 @@ pub const max_character_contacts = 8;
 /// separate component so that bodies that are not characters do not pay for it. A character body
 /// without it gets one at the end of its first tick and is not moved until the next.
 pub const CharacterState2D = struct {
+    pub const scene_group = "Physics";
     pub const scene_dims = .@"2d";
     // Results of the last move_and_slide.
     on_floor: bool = false,

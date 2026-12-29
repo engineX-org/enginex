@@ -341,12 +341,14 @@ pub fn add(b: *std.Build, o: Options) void {
                 };
                 if (linux) {
                     const made = eng.addGameObject(opts);
+                    for (ex.shaders) |sh| made.module.addImport(b.fmt("shd_{s}", .{sh.name}), eng.shaderModule(.{ .engine = made.engine, .name = sh.name, .source = sh.source }));
                     const obj = made.obj;
                     check_cross.dependOn(&obj.step);
                     check_cross.dependOn(addGeneratedCheck(b, obj, made.sheet_runs));
                     if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, obj));
                 } else {
                     const made = eng.addGame(opts);
+                    for (ex.shaders) |sh| made.addShader(sh);
                     const win = made.exe;
                     check_cross.dependOn(&win.step);
                     check_cross.dependOn(addGeneratedCheck(b, win, made.sheet_runs));
@@ -487,6 +489,21 @@ pub fn add(b: *std.Build, o: Options) void {
     }) }));
     test_gfx.dependOn(&game_shader.step);
     test_step.dependOn(&game_shader.step);
+    var mesh_shader_opts = engine_opts;
+    mesh_shader_opts.profile = .@"3d";
+    mesh_shader_opts.project_dir = b.path("checks/mesh_shader");
+    const mesh_shader_engine = eng.addEngine(mesh_shader_opts);
+    const mesh_shader = b.addRunArtifact(b.addTest(.{ .name = "mesh_shader_tests", .root_module = b.createModule(.{
+        .root_source_file = b.path("checks/mesh_shader/test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "enginex", .module = mesh_shader_engine },
+            .{ .name = "shd_ripple", .module = eng.shaderModule(.{ .engine = mesh_shader_engine, .name = "ripple", .source = "checks/mesh_shader/shaders/ripple.glsl" }) },
+        },
+    }) }));
+    test_gfx.dependOn(&mesh_shader.step);
+    test_step.dependOn(&mesh_shader.step);
     const ship_files = eng.addGame(.{
         .name = "ship-files",
         .root_source_file = b.path("checks/ship_files/main.zig"),
@@ -929,6 +946,7 @@ pub fn add(b: *std.Build, o: Options) void {
         .link_libc = true,
         .imports = &.{.{ .name = "enginex", .module = checks3d.engine }},
     }) });
+    for (examples.checks3d.shaders) |sh| checks3d_tests.root_module.addImport(b.fmt("shd_{s}", .{sh.name}), eng.shaderModule(.{ .engine = checks3d.engine, .name = sh.name, .source = sh.source }));
     const checks3d_tests_run = b.addRunArtifact(checks3d_tests);
     checks3d_tests_run.setCwd(b.path("."));
     test_step.dependOn(&checks3d_tests_run.step);
