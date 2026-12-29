@@ -1,3 +1,4 @@
+const anim = @import("anim/anim.zig");
 const Assets = @import("Assets.zig");
 const camera2d = @import("camera2d/camera2d.zig");
 const ecs = @import("ecs/ecs.zig");
@@ -27,7 +28,7 @@ const Fx = struct {
     link: ecs.RunLink,
     gpa: std.mem.Allocator,
 
-    fn create(o: struct { gpa: std.mem.Allocator, text: [:0]const u8 }) !*Fx {
+    fn create(o: struct { gpa: std.mem.Allocator, text: [:0]const u8, source: scene.Source = scene.Source.none }) !*Fx {
         const f = try o.gpa.create(Fx);
         errdefer o.gpa.destroy(f);
         f.gpa = o.gpa;
@@ -46,6 +47,7 @@ const Fx = struct {
         tr.install2D(&f.world);
         camera2d.install(&f.world, .{});
         sprite2d.install(&f.world);
+        anim.install(&f.world, .{ .registry = &f.reg, .source = o.source });
         var diag: scene.Diag = .{};
         f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", o.text, .{ .diag = &diag }) catch |e| {
             log.err("{s}\n", .{diag.message()});
@@ -184,7 +186,7 @@ const camera_only =
 
 fn spawnSprite(f: *Fx, x: f32) ecs.Entity {
     const pos = m.v2(x, 0);
-    return f.world.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, sprite2d.Sprite2D{ .texture = "a.png", .region = .{ .size = m.v2(4, 4) }, .lit = false } });
+    return f.world.spawn(.{ tr.Transform2D{ .pos = pos }, sprite2d.Sprite2D{ .texture = "a.png", .region = .{ .size = m.v2(4, 4) }, .lit = false } });
 }
 
 test "sprite2d: sprites made at run time with the same z draw in the order they were made, also after a slot is reused" {
@@ -379,4 +381,91 @@ test "sprite2d: a tiled parallax layer has the same tiling relative to the world
     try std.testing.expect(narrow.lo <= 137.5 - 640 and narrow.hi >= 137.5 + 640);
     try std.testing.expect(wide.lo <= 137.5 - 1100 and wide.hi >= 137.5 + 1100);
     try std.testing.expect(wide.hi - wide.lo > narrow.hi - narrow.lo);
+}
+
+const walk_files = [_]scene.EmbeddedFile{.{
+    .path = "anim/walk.anim2d",
+    .bytes = ".{ .version = 1, .fps = 12, .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 1, .margin = .{ 2, 3 }, .spacing = .{ 1, 1 } }, .clips = .{.{ .name = \"walk\", .row = 0 }} }",
+}};
+const walk_source: scene.EmbeddedSource = .{ .files = &walk_files };
+
+const walker_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .components = .{ .Transform2D = .{}, .Camera2D = .{} } },
+    \\        .{ .id = 2, .components = .{ .Transform2D = .{ .pos = .{ 100, 50 }, .rot_deg = 90, .scale = .{ 2, 2 } } } },
+    \\        .{ .id = 3, .components = .{
+    \\            .Transform2D = .{ .pos = .{ 10, 0 } },
+    \\            .ChildOf = .{ .parent = 2 },
+    \\            .Sprite2D = .{ .texture = "walk.png", .lit = false },
+    \\            .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "walk" },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+fn expectSameComponent(T: type, w: *ecs.World, a: ecs.Entity, b: ecs.Entity) !void {
+    const x = w.get(T, a) orelse return error.TestExpectedEqual;
+    const y = w.get(T, b) orelse return error.TestExpectedEqual;
+    try std.testing.expectEqualDeep(x.*, y.*);
+}
+
+fn spawnWalker(w: *ecs.World) void {
+    var cmd = w.commands();
+    cmd.spawn(.{
+        tr.Transform2D{ .pos = m.v2(100, 70), .rot = std.math.pi / 2.0, .scale = m.v2(2, 2) },
+        sprite2d.Sprite2D{ .texture = "walk.png", .lit = false },
+        anim.SpriteAnimator2D{ .sheet = "anim/walk.anim2d", .clip = "walk" },
+    });
+}
+
+test "sprite2d: a sprite spawned from code gets the components of the same sprite loaded from a scene, and draws the same first frame" {
+    var f = try Fx.create(.{ .gpa = alloc, .text = walker_scene, .source = walk_source.source() });
+    defer f.destroy();
+    const parent = f.loaded.find(2).?;
+    const loaded = f.loaded.find(3).?;
+    const spawned = f.world.spawn(.{
+        tr.Transform2D{ .pos = m.v2(10, 0) },
+        tr.ChildOf{ .parent = parent },
+        sprite2d.Sprite2D{ .texture = "walk.png", .lit = false },
+        anim.SpriteAnimator2D{ .sheet = "anim/walk.anim2d", .clip = "walk" },
+    });
+
+    inline for (.{ tr.Transform2D, tr.GlobalTransform2D, tr.PrevTransform2D, tr.ChildOf, sprite2d.Sprite2D, anim.SpriteAnimator2D }) |T| try expectSameComponent(T, &f.world, loaded, spawned);
+    const g = f.world.get(tr.GlobalTransform2D, spawned).?.*;
+    try std.testing.expectApproxEqAbs(@as(f32, 100), g.pos.x, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 70), g.pos.y, 1e-4);
+
+    f.world.addSystemIn(.post_update, .game, "spawn_walker", spawnWalker);
+    const verts = f.draw();
+    try std.testing.expectEqual(@as(usize, 18), verts.len);
+    try std.testing.expectEqualSlices(gfx.Vertex, verts[0..6], verts[6..12]);
+    for (verts[0..6], verts[12..18]) |want, got| {
+        try std.testing.expectApproxEqAbs(want.x, got.x, 1e-3);
+        try std.testing.expectApproxEqAbs(want.y, got.y, 1e-3);
+        try std.testing.expectEqual(want.u, got.u);
+        try std.testing.expectEqual(want.v, got.v);
+    }
+    const first: m.Rect = .{ .pos = m.v2(2, 3), .size = m.v2(16, 16) };
+    try std.testing.expectEqual(first, f.world.get(sprite2d.Sprite2D, spawned).?.region);
+    inline for (.{ tr.GlobalTransform2D, tr.PrevTransform2D, sprite2d.Sprite2D, anim.SpriteAnimator2D }) |T| try expectSameComponent(T, &f.world, loaded, spawned);
+}
+
+test "sprite2d: a sprite built from code with World.add and Commands.add gets the components of the same sprite loaded from a scene" {
+    var f = try Fx.create(.{ .gpa = alloc, .text = walker_scene, .source = walk_source.source() });
+    defer f.destroy();
+    const parent = f.loaded.find(2).?;
+    const loaded = f.loaded.find(3).?;
+    const built = f.world.spawn(.{tr.ChildOf{ .parent = parent }});
+    f.world.add(built, tr.Transform2D{ .pos = m.v2(10, 0) });
+    f.world.add(built, sprite2d.Sprite2D{ .texture = "walk.png", .lit = false });
+    var cmd = f.world.commands();
+    cmd.add(built, anim.SpriteAnimator2D{ .sheet = "anim/walk.anim2d", .clip = "walk" });
+    f.world.sync();
+    inline for (.{ tr.Transform2D, tr.GlobalTransform2D, tr.PrevTransform2D, tr.ChildOf, sprite2d.Sprite2D, anim.SpriteAnimator2D }) |T| try expectSameComponent(T, &f.world, loaded, built);
+    const verts = f.draw();
+    try std.testing.expectEqual(@as(usize, 12), verts.len);
+    try std.testing.expectEqualSlices(gfx.Vertex, verts[0..6], verts[6..12]);
 }

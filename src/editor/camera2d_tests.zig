@@ -145,7 +145,6 @@ const Harness = struct {
         h.game.shapes.frameDone();
         c.igNewFrame();
         if (ed.doc.mode == .edit) {
-            tr.ensureGlobals2D(ed.doc.world());
             tr.propagate2D(ed.doc.world());
         }
         ed.report("edit", ed.doc.closeEdit());

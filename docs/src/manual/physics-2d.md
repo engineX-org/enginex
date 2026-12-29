@@ -86,7 +86,8 @@ physics systems run in the set `.physics`:
 7. Update the world transforms of children.
 
 `Transform2D` is in pixels and local to the parent. `PrevTransform2D`, the world
-transform of the last tick, is saved in `.pre_update`. Draw
+transform of the last tick, is saved in `.pre_update`. `Body2D` derives it, so
+a spawn or a scene load adds it next to the body. Draw
 `GlobalTransform2D.interpolate(prev, global, alpha)`. `ChildOf{ .parent }` makes
 an entity a child, and the engine computes its world transform, as
 [transforms](transforms.md) explains. Static and kinematic bodies follow their

@@ -13,9 +13,9 @@
 //!
 //! Propagation (`propagate2D`, an exclusive system; `install2D` or `physics2d.install` register it):
 //!
-//!   1. Every entity with `Transform2D` gets a `GlobalTransform2D` (added here when missing; the scene
-//!      loader adds it at load, already holding the world transform) and every global starts as a copy
-//!      of its local transform. That is the whole story for roots.
+//!   1. Every entity with `Transform2D` has a `GlobalTransform2D`: `Transform2D` derives it, so the scene
+//!      loader, `World.spawn` and `World.add` add it, already holding the world transform. Every global starts
+//!      as a copy of its local transform. That is the whole story for roots.
 //!   2. Each `ChildOf` caches the parent it last saw and its depth in the tree (`ChildOf.rt`). When any
 //!      parent link changed, depths are recomputed in one parallel pass; otherwise this costs one scan
 //!      of the `ChildOf` column.
@@ -90,9 +90,11 @@ pub const Transform2D = struct {
         };
     }
 
-    /// Runtime-only derives of the scene loader: every entity with a transform has a world transform.
+    /// Runtime-only derives, added by a scene load, `World.spawn` and `World.add`: every entity with a transform has a world transform.
     pub const scene_derives = .{GlobalTransform2D};
 
+    /// Sets the world transform from the chain of local transforms, so a new entity is drawn where it is
+    /// from its first frame.
     pub fn sceneDerive(w: *ecs.World, ents: []const Entity) void {
         for (ents) |e| {
             const g = w.get(GlobalTransform2D, e) orelse continue;
@@ -142,9 +144,10 @@ pub const GlobalTransform2D = struct {
 };
 
 /// The world transform at the end of the last tick (`savePrev2D`, `.pre_update`), for render
-/// interpolation. Add it next to `Transform2D` on entities that are drawn between ticks. A new
-/// `PrevTransform2D{}` is not valid yet and is drawn at the current transform until the next tick fills
-/// it. `teleport2D` moves an entity and its children without interpolation.
+/// interpolation. `Sprite2D`, `PointLight2D` and `Body2D` derive it, so a scene load, `World.spawn` and
+/// `World.add` add it next to them. A new `PrevTransform2D{}` is not valid yet: the entity is drawn at its
+/// current transform, wherever code moves it before then, until the next tick fills it. `teleport2D`
+/// moves an entity and its children without interpolation.
 pub const PrevTransform2D = struct {
     pos: Vec2 = .{},
     rot: f32 = 0,
@@ -193,12 +196,11 @@ pub const Stats = struct {
 
 // ---------------------------------------------------------------------------------- systems
 
-/// Registers `ensureGlobals2D` and `savePrev2D` (`.pre_update`), the propagation (`.post_update`) and the
+/// Registers `savePrev2D` (`.pre_update`), the propagation (`.post_update`) and the
 /// resource, all in the set `.transform`. Calling it again does nothing; `physics2d.install` calls it.
 pub fn install2D(w: *ecs.World) void {
     if (!w.firstInstall(@This())) return;
     if (w.resource(Stats) == null) w.insertResource(Stats{});
-    w.addSystemIn(.pre_update, .transform, "transform.ensureGlobals2D", ensureGlobals2D);
     w.addSystemIn(.pre_update, .transform, "transform.savePrev2D", savePrev2D);
     w.addSystemIn(.post_update, .transform, "transform.propagate2D", propagateSystem2D);
 }
@@ -262,34 +264,6 @@ fn resolveLevel(level: u32, e: Entity, c: ChildOf, t: Transform2D, g: *GlobalTra
     g.* = t.under(pg.*);
 }
 
-/// Adds `GlobalTransform2D` to every entity with `Transform2D` that has none. Allocation-free: it
-/// works through a fixed batch until none are left. A system in `.pre_update`, so what was spawned
-/// before the tick has its global in time for the first propagation; `settle2D` and `setParent2D` call it
-/// directly.
-pub fn ensureGlobals2D(w: *ecs.World) void {
-    var batch: [256]Entity = undefined;
-    while (true) {
-        var n: usize = 0;
-        var it = w.query(.{ Transform2D, ecs.Without(GlobalTransform2D) }).chunks();
-        outer: while (it.next()) |ch| {
-            for (ch.entities()) |e| {
-                if (n == batch.len) break :outer;
-                batch[n] = e;
-                n += 1;
-            }
-        }
-        if (n == 0) return;
-        // Inside a system the add is recorded and lands at the end of the phase; outside it is direct.
-        const direct = w.structuralChangeAllowed();
-        var cmd = w.commands();
-        for (batch[0..n]) |e| {
-            const t = w.get(Transform2D, e).?.*;
-            if (direct) w.add(e, GlobalTransform2D.of(t)) else cmd.add(e, GlobalTransform2D.of(t));
-        }
-        if (n < batch.len or !direct) return;
-    }
-}
-
 /// Computes `GlobalTransform2D` for every entity. See the head of this file.
 pub fn propagate2D(w: *ecs.World) void {
     const z = prof.zone("transform.propagate2D");
@@ -322,10 +296,6 @@ fn copyPrev(p: *PrevTransform2D, g: GlobalTransform2D) void {
     p.* = PrevTransform2D.ofGlobal(g);
 }
 
-fn copyPrevRoot(p: *PrevTransform2D, t: Transform2D) void {
-    p.* = PrevTransform2D.of(t);
-}
-
 fn copyPrevChild(p: *PrevTransform2D, g: GlobalTransform2D, _: ChildOf) void {
     p.* = PrevTransform2D.ofGlobal(g);
 }
@@ -333,11 +303,9 @@ fn copyPrevChild(p: *PrevTransform2D, g: GlobalTransform2D, _: ChildOf) void {
 /// `.pre_update`: remembers where every interpolated entity was drawn at the end of the last tick, its
 /// `GlobalTransform2D`, which no move of this tick has reached yet: game code writes `Transform2D`, and the
 /// world transform follows at the next propagation. What propagates between ticks (a `sceneLoaded`, an edit
-/// in the editor, `teleport2D`, `setParent2D`, `settle2D`) is therefore not interpolated. A root spawned
-/// by code has no world transform yet and takes its `Transform2D`.
+/// in the editor, `teleport2D`, `setParent2D`, `settle2D`) is therefore not interpolated.
 pub fn savePrev2D(w: *ecs.World) void {
     w.query(.{ *PrevTransform2D, GlobalTransform2D }).parEach(copyPrev);
-    w.query(.{ *PrevTransform2D, Transform2D, ecs.Without(GlobalTransform2D), ecs.Without(ChildOf) }).parEach(copyPrevRoot);
 }
 
 /// Moves `e` so that its world position is `pos`, keeping its turn and scale. `e` and everything below it
@@ -365,7 +333,6 @@ fn snapPrev2D(w: *ecs.World, e: Entity) void {
 /// recomputes the globals and makes every child's previous transform equal to its current one. To move one
 /// entity, use `teleport2D`.
 pub fn settle2D(w: *ecs.World) void {
-    ensureGlobals2D(w);
     propagate2D(w);
     w.query(.{ *PrevTransform2D, GlobalTransform2D, ChildOf }).parEach(copyPrevChild);
 }
@@ -420,6 +387,7 @@ pub const Transform3D = struct {
 
     pub const scene_derives = .{GlobalTransform3D};
 
+    /// As `Transform2D.sceneDerive`.
     pub fn sceneDerive(w: *ecs.World, ents: []const Entity) void {
         for (ents) |e| {
             const g = w.get(GlobalTransform3D, e) orelse continue;
@@ -481,14 +449,13 @@ pub const PrevTransform3D = struct {
 /// Marks a world that has the 3D propagation, so `install3D` (also called by `physics3d.install`) runs once.
 pub const Installed3D = struct {};
 
-/// Registers the 3D propagation: `ensureGlobals3D` and `savePrev3D` in `.pre_update`, `propagate3D`
+/// Registers the 3D propagation: `savePrev3D` in `.pre_update`, `propagate3D`
 /// in `.post_update`, all in the set `.transform`. Calling it again does nothing. Works next to `install2D` (2D) in one world. A 3D entity may be a child
 /// (`ChildOf`) only of a 3D entity.
 pub fn install3D(w: *ecs.World) void {
     if (w.resource(Installed3D) != null) return;
     w.insertResource(Installed3D{});
     if (w.resource(Stats) == null) w.insertResource(Stats{});
-    w.addSystemIn(.pre_update, .transform, "transform.ensureGlobals3D", ensureGlobals3D);
     w.addSystemIn(.pre_update, .transform, "transform.savePrev3D", savePrev3D);
     w.addSystemIn(.post_update, .transform, "transform.propagate3D", propagateSystem3D);
 }
@@ -522,30 +489,6 @@ fn resolveLevel3(level: u32, e: Entity, c: ChildOf, t: Transform3D, g: *GlobalTr
     g.* = t.under(pg.*);
 }
 
-/// Adds `GlobalTransform3D` to every entity with `Transform3D` that has none (allocation free).
-pub fn ensureGlobals3D(w: *ecs.World) void {
-    var batch: [256]Entity = undefined;
-    while (true) {
-        var n: usize = 0;
-        var it = w.query(.{ Transform3D, ecs.Without(GlobalTransform3D) }).chunks();
-        outer: while (it.next()) |ch| {
-            for (ch.entities()) |e| {
-                if (n == batch.len) break :outer;
-                batch[n] = e;
-                n += 1;
-            }
-        }
-        if (n == 0) return;
-        const direct = w.structuralChangeAllowed();
-        var cmd = w.commands();
-        for (batch[0..n]) |e| {
-            const t = w.get(Transform3D, e).?.*;
-            if (direct) w.add(e, GlobalTransform3D.of(t)) else cmd.add(e, GlobalTransform3D.of(t));
-        }
-        if (n < batch.len or !direct) return;
-    }
-}
-
 /// Computes `GlobalTransform3D` for every entity with a `Transform3D`, in the same levels as
 /// `propagate2D`: roots copy their local transform, depth 1, 2, ... run one after the other, each in
 /// parallel. Refreshes the cached depths of `ChildOf` when a parent link changed.
@@ -574,15 +517,10 @@ fn copyPrev3(p: *PrevTransform3D, g: GlobalTransform3D) void {
     p.* = PrevTransform3D.ofGlobal(g);
 }
 
-fn copyPrevRoot3(p: *PrevTransform3D, t: Transform3D) void {
-    p.* = PrevTransform3D.ofGlobal(GlobalTransform3D.of(t));
-}
-
 /// `.pre_update`: remembers where every interpolated 3D entity was drawn at the end of the last tick, its
 /// `GlobalTransform3D` (see `savePrev2D`).
 pub fn savePrev3D(w: *ecs.World) void {
     w.query(.{ *PrevTransform3D, GlobalTransform3D }).parEach(copyPrev3);
-    w.query(.{ *PrevTransform3D, Transform3D, ecs.Without(GlobalTransform3D), ecs.Without(ChildOf) }).parEach(copyPrevRoot3);
 }
 
 /// Moves `e` so that its world position is `pos` and, when `rot` is given, its world rotation is `rot`.
@@ -641,10 +579,7 @@ pub fn setParent3D(w: *ecs.World, e: Entity, parent: ?Entity, keep: Keep) Parent
         if (isDescendantOf(w, par, e)) return error.Cycle;
     }
     const old_world = computeWorld3D(w, e).?;
-    defer {
-        ensureGlobals3D(w);
-        propagate3D(w);
-    }
+    defer propagate3D(w);
     if (par.isNull()) {
         if (w.has(ChildOf, e)) w.remove(e, ChildOf);
         if (keep == .world) w.get(Transform3D, e).?.* = old_world.local();
@@ -660,13 +595,11 @@ pub fn setParent3D(w: *ecs.World, e: Entity, parent: ?Entity, keep: Keep) Parent
 
 // ---------------------------------------------------------------------------------- helpers
 
-/// Brings every world transform up to date outside a tick: adds the missing globals and propagates the 2D
-/// tree, and the 3D tree when `install3D` ran.
+/// Brings every world transform up to date outside a tick: propagates the 2D tree, and the 3D tree when
+/// `install3D` ran.
 pub fn propagateAll(w: *ecs.World) void {
-    ensureGlobals2D(w);
     propagate2D(w);
     if (w.resource(Installed3D) == null) return;
-    ensureGlobals3D(w);
     propagate3D(w);
 }
 
@@ -734,10 +667,7 @@ pub fn setParent2D(w: *ecs.World, e: Entity, parent: ?Entity, keep: Keep) Parent
         if (isDescendantOf(w, par, e)) return error.Cycle;
     }
     const old_world = computeWorld2D(w, e).?;
-    defer {
-        ensureGlobals2D(w);
-        propagate2D(w);
-    }
+    defer propagate2D(w);
     if (par.isNull()) {
         if (w.has(ChildOf, e)) w.remove(e, ChildOf);
         // Structural changes move the entity's row: take the pointer afterwards.

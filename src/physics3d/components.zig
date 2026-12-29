@@ -3,6 +3,7 @@
 const cfg = @import("../ecs/config.zig");
 const pose = @import("pose.zig");
 const std = @import("std");
+const tr = @import("../transform.zig");
 const world = @import("world.zig");
 
 pub const Vec3 = pose.Vec3;
@@ -26,9 +27,11 @@ pub const BodyKind = enum(u8) {
 /// A rigid body. The shape comes from `Collider3D` on the same entity. A body is created on the first
 /// tick it has `Transform3D`, `Body3D` and `Collider3D`, and destroyed with the entity or when either
 /// of `Body3D` and `Collider3D` is removed. Edits to the collider, `kind`, damping, `gravity_scale`
-/// and the flags after creation are picked up by setting `rebuild`.
+/// and the flags after creation are picked up by setting `rebuild`. It derives a `PrevTransform3D`, so the
+/// body moves smoothly between ticks.
 pub const Body3D = struct {
     pub const scene_dims = .@"3d";
+    pub const scene_derives = .{tr.PrevTransform3D};
     kind: BodyKind = .dynamic,
     /// Meters per second. In for kinematic and character bodies. For dynamic bodies it is in and
     /// out: the physics layer writes the simulated velocity back every tick, and a value that game

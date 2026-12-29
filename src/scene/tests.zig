@@ -67,8 +67,20 @@ const Car = struct {
     speed: f32 = 1,
     pub const scene_derives = .{ Wheel, Axle };
 };
-const Wheel = struct { turns: f32 = 1 };
+const Wheel = struct {
+    turns: f32 = 1,
+    pub const scene_derives = .{Hub};
+};
 const Axle = struct { len: f32 };
+const Hub = struct {
+    bolts: u8 = 0,
+
+    pub fn sceneDerive(w: *ecs.World, ents: []const Entity) void {
+        for (ents) |e| {
+            if (w.get(Hub, e)) |h| h.bolts = 5;
+        }
+    }
+};
 
 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 const Collider = physics2d.Layers(enum { world, hero }).Collider2D;
@@ -502,6 +514,32 @@ test "scene: derived components exist after load and are not saved" {
     defer alloc.free(saved);
     try std.testing.expect(std.mem.find(u8, saved, "Wheel") == null and std.mem.find(u8, saved, "Axle") == null);
     try std.testing.expect(std.mem.find(u8, saved, ".Car = .{ .speed = 3 }") != null);
+}
+
+fn expectCar(w: *ecs.World, e: Entity) !void {
+    try std.testing.expectEqual(Car{ .speed = 3 }, w.get(Car, e).?.*);
+    try std.testing.expectEqual(Wheel{}, w.get(Wheel, e).?.*);
+    try std.testing.expectEqual(Axle{ .len = 0 }, w.get(Axle, e).?.*);
+    try std.testing.expectEqual(Hub{ .bolts = 5 }, w.get(Hub, e).?.*);
+}
+
+test "scene: what a component derives through another is added by a load, a spawn, World.add and an add by component id" {
+    const reg = registry();
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    var l = try scene.loadBytes(&w, &prefabs, "c.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Car = .{ .speed = 3 } } } } }", .{});
+    defer l.deinit();
+    try expectCar(&w, l.find(1).?);
+    try expectCar(&w, w.spawn(.{Car{ .speed = 3 }}));
+    const added = w.spawn(.{Tag{}});
+    w.add(added, Car{ .speed = 3 });
+    try expectCar(&w, added);
+    const by_id = w.spawn(.{Tag{}});
+    reg.entries[reg.find("Car").?].add(&w, by_id);
+    w.get(Car, by_id).?.speed = 3;
+    try expectCar(&w, by_id);
 }
 
 test "scene: the registry describes fields for an inspector" {

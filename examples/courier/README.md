@@ -143,7 +143,7 @@ then `world.update`:
 
 | Phase | Systems |
 |---|---|
-| `.pre_update` | `transform.ensureGlobals2D`, `transform.savePrev2D` (`PrevTransform2D`, for render interpolation), `transform.propagate2D` |
+| `.pre_update` | `transform.savePrev2D` (`PrevTransform2D`, for render interpolation), `transform.propagate2D` |
 | `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead`, then the engine's particles and `anim` (tweens and delayed calls) |
 | `.post_update` | `transform.propagate2D`, the physics systems (and `propagate2D` again), then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes |
 

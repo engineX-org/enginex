@@ -39,6 +39,23 @@ turns the sprite around its pivot. A `PrevTransform2D` makes the sprite move
 smoothly between ticks. The scene derives it, and `transform.install2D` and
 `physics2d.install` save it each tick.
 
+## Spawning a sprite from code
+
+`world.spawn` makes the same sprite as a scene file does:
+
+```zig
+{{#include ../../../snippets/sprites.zig:spawn}}
+```
+
+Like the scene loader, `world.spawn`, `world.add` and their `Commands`
+versions add the components that the new ones derive (`scene_derives`, and what
+those derive in turn). A `Transform2D` gets its
+`GlobalTransform2D`, which already holds the world transform, under the parent
+too for an entity with a `ChildOf`. A `Sprite2D` gets its `PrevTransform2D`.
+The sprite is drawn at its place from its first frame. A sprite with a
+`SpriteAnimator2D` shows its clip's frame on the frame it is spawned, also when
+a system spawns it after the animators stepped.
+
 ## Lit sprites
 
 A lit sprite goes through the soft lights when the graph has a soft `lights`

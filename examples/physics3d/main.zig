@@ -90,7 +90,6 @@ fn ramp(o: struct { w: *ecs.World, x0: f32, y0: f32, z: f32, deg: f32, len: f32 
 fn hero(w: *ecs.World, x: f32, y: f32, z: f32) Entity {
     return w.spawn(.{
         Transform3D{ .pos = .{ .x = x, .y = y, .z = z } },
-        p3.PrevTransform3D{},
         Body3D{ .kind = .character },
         CharacterState3D{},
         Collider{ .shape = .{ .capsule = .{ .half_height = 0.5, .radius = 0.3 } }, .offset = .{ .y = 0.8 }, .layer = .player },
@@ -100,7 +99,6 @@ fn hero(w: *ecs.World, x: f32, y: f32, z: f32) Entity {
 fn crate(w: *ecs.World, x: f32, y: f32, z: f32, half: f32) Entity {
     return w.spawn(.{
         Transform3D{ .pos = .{ .x = x, .y = y, .z = z } },
-        p3.PrevTransform3D{},
         Body3D{},
         Collider{ .shape = .{ .box = .{ .x = half, .y = half, .z = half } }, .layer = .crate },
     });

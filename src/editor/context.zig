@@ -359,7 +359,6 @@ fn place3(world: *ecs.World, place: ?Place3) bool {
             for (ch.slice(transform.Transform3D)) |*t| t.* = transform.GlobalTransform3D.of(t.*).relativeTo(p.inst).under(p.file).local();
         }
     }
-    transform.ensureGlobals3D(world);
     transform.propagate3D(world);
     return true;
 }

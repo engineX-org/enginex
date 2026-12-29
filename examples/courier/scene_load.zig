@@ -184,7 +184,7 @@ pub fn finalizeContext(g: *Game, w: *ecs.World, arena: std.mem.Allocator, res: *
     for (0..n) |k| {
         const kf: f32 = @floatFromInt(k);
         const t = Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) };
-        _ = w.spawn(.{ t, comps.GlobalTransform2D.of(t), comps.Plank{
+        _ = w.spawn(.{ t, comps.Plank{
             .w = r.size.x / nf - 3.0,
             .color = if (k % 2 == 0) Color.hex("6b5a49") else Color.hex("5d4e40"),
         } });
@@ -260,7 +260,7 @@ fn makeEnemy(g: *Game, w: *ecs.World, ent: ecs.Entity, en: *Enemy, id: u32) void
         const probe = e.anim.SpriteAnimator2D{ .sheet = enemy_mod.sheetOf(authored.kind), .clip = if (authored.kind == .mite) "walk" else "idle", .flip_x = en.facing != enemy_mod.data(authored.kind).art_faces };
         _ = e.anim.sprite_anim.pose(g.world.resource(e.anim.Anim).?, &probe, &sp);
         const t = Transform2D{ .pos = at.add(v2(0, 4)), .scale = v2(0.8, 0.8) };
-        _ = w.spawn(.{ t, comps.GlobalTransform2D.of(t), sp });
+        _ = w.spawn(.{ t, sp });
     }
 }
 
@@ -271,7 +271,7 @@ fn spawnPlanks(g: *Game) void {
     const nf: f32 = @floatFromInt(n);
     for (0..n) |k| {
         const kf: f32 = @floatFromInt(k);
-        _ = g.spawn(.{
+        _ = g.world.spawn(.{
             Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) },
             comps.Plank{
                 .w = r.size.x / nf - 3.0,
