@@ -15,6 +15,9 @@ zig build run -- --headless --frames=600
 A headless run still records every frame, so the game's `render` and the
 render hooks of the world run once per tick. Nothing is drawn.
 
+There is no window, so `gfx.windowSize()` returns 1280 x 720 and
+`gfx.windowScale()` returns 1. `gfx.windowFormat()` returns `.NONE`.
+
 ## Lockstep runs
 
 `--lockstep` runs exactly one tick per rendered frame and ignores the wall
