@@ -1,0 +1,44 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.5, 8 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .rot_deg = .{ -45, 0, 0 } },
+                .DirectionalLight3D = .{ .intensity = 2, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .sun_size_deg = 0 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 40, 1, 40 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "sheet",
+            .components = .{
+                .Transform3D = .{},
+                .Mesh3D = .{ .mesh = "runtime:sheet", .cast_shadows = false },
+            },
+        },
+    },
+}

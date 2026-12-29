@@ -1,8 +1,8 @@
 # Models
 
 A `Mesh3D` draws a model at its entity's world transform. `mesh` is a glTF 2.0
-file, `.glb` or `.gltf`, relative to the asset root, or one of the meshes the
-engine makes. `material` names a `.material` file that replaces the material
+file, `.glb` or `.gltf`, relative to the asset root, one of the meshes the
+engine makes, or a model the game makes. `material` names a `.material` file that replaces the material
 of the pass for this entity ([Mesh
 materials](../materials-and-shaders.md#mesh-materials)).
 
@@ -43,6 +43,59 @@ Two meshes need no file:
 
 Their material factors are the neutral ones of glTF, so a `.material` file on
 them means what it says.
+
+## Meshes made by the game
+
+`ctx.assets.models.fromVertices` makes a model from positions and triangle
+indices. Its name starts with `runtime:`, and a `Mesh3D` names it in `mesh`
+the way it names a file. A `Mesh3D` whose model the game has not made yet
+draws nothing and shows the model once it exists. Normals and uvs are
+optional: without normals each vertex takes the normals of its triangles,
+weighted by their areas. `material` sets the colour, metallic, roughness,
+emission and whether both sides are drawn.
+
+This flag is a 2 x 2 m cloth of 3 x 3 points that waves every tick. A
+flag entity's `Mesh3D` names its model, `runtime:flag`:
+
+```zig
+{{#include ../../../snippets/models.zig:vertices}}
+```
+
+A second call with the same name gives the model new triangles. It can run
+every tick, with more or fewer vertices than before. The next frame draws the
+new triangles and culls them by their new bounds. The GPU buffers stay while
+the triangles fit and grow when they do not, and a call that changes nothing
+uploads nothing. While the vertex count stays the same, the velocity target
+holds the motion of each vertex, so temporal antialiasing and motion vectors
+follow the change. Such a model has no levels of detail, and SDFGI never bakes
+it: it receives indirect light as a `.dynamic` mesh does.
+
+## Lines
+
+A `Line3D` draws a ribbon of `width` through `points`, in the entity's space.
+The entity needs a `Transform3D`. It gets a `Mesh3D` that draws the ribbon,
+which the line sets every tick and a scene file does not hold. The ribbon is
+lit, fogged and hidden by what stands in front of it, casts a shadow while
+`cast_shadows` is on, and its points have their motion in the velocity
+target. Moving the points every tick is what a line is for. This fishing
+line sags from the rod tip to the float through 16 points on a curve, which
+the game gives the `Line3D` every tick:
+
+```zig
+{{#include ../../../snippets/models.zig:line}}
+```
+
+`facing` turns the flat ribbon. `.camera` turns it towards the camera around
+the line, so a rope looks as wide from every side. `.up` turns its front
+towards `up`, for a strip on the ground. `color`, `metallic` and `roughness`
+set its look, or `material` names a `.material` file as for `Mesh3D`. Its
+`u` runs along the line in metres and its `v` across it from 0 to 1. A line
+with fewer than two points draws nothing. In the editor the Inspector lists
+the points, and its `+` and `-` buttons add a point at the end or take the
+last one off.
+
+A `Trail3D` is a different ribbon: it records the path of a moving entity
+over time ([3D particles and trails](particles-and-trails.md)).
 
 ## Textures
 

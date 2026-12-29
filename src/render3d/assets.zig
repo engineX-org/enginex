@@ -2,7 +2,8 @@
 //! index buffers and the textures of their materials (decoded, scaled down to
 //! `max_texture_size`, with a full mip chain).
 //!
-//! A `Mesh3D` names its model by path; the renderer's `resolve` loads it on first sight.
+//! A `Mesh3D` names its model by path; the renderer's `resolve` loads it on first sight. A game makes a model
+//! of its own with `Models.fromVertices` and names it the same way.
 const log = @import("../log.zig");
 const sokol = @import("sokol");
 const std = @import("std");
@@ -13,6 +14,7 @@ const c = @import("cdeps");
 const fileio = @import("../fileio.zig");
 const jobs = @import("../ecs/jobs.zig");
 const lod = @import("lod.zig");
+const m3 = @import("../math3d.zig");
 const math = @import("../math.zig");
 const model_mod = @import("model.zig");
 const startup = @import("../startup.zig");
@@ -76,6 +78,7 @@ pub const Bare = struct {
 
 pub const MeshGpu = struct {
     vb: sg.Buffer = .{},
+    prev_vb: sg.Buffer = .{},
     skin_vb: sg.Buffer = .{},
     skin_vb1: sg.Buffer = .{},
     ib: sg.Buffer = .{},
@@ -122,8 +125,17 @@ pub const Asset = struct {
     /// coarse data of a model raises it, and lowers it again when the rest arrives.
     finest_lod: u8 = 0,
 
+    /// Made by `Models.fromVertices`: the vertices and indices the model's one mesh holds.
+    runtime: ?*Runtime = null,
+
     pub fn skinned(a: *const Asset) bool {
         return a.model.skin != null;
+    }
+
+    /// The buffer of last frame's vertices of mesh `mesh`: `vb` for a model whose vertices do not change.
+    pub fn prevVb(a: *const Asset, mesh: usize) sg.Buffer {
+        const g = &a.meshes[mesh];
+        return if (g.prev_vb.id != 0) g.prev_vb else g.vb;
     }
 
     /// Counts the bytes a model holds, once its textures are made (`Asset.bytes`).
@@ -135,6 +147,36 @@ pub const Asset = struct {
 };
 
 pub const LoadError = model_mod.LoadError;
+pub const VertexError = error{ Invalid, OutOfMemory };
+
+/// The look of a model made by `Models.fromVertices`, in linear colour.
+pub const Surface = struct {
+    base_color: [4]f32 = .{ 1, 1, 1, 1 },
+    metallic: f32 = 0,
+    roughness: f32 = 0.8,
+    emissive: [3]f32 = .{ 0, 0, 0 },
+    /// Lit and drawn from both sides; false draws only the side the triangles wind counter-clockwise on.
+    double_sided: bool = false,
+};
+
+/// The CPU side of a model made by `Models.fromVertices`.
+pub const Runtime = struct {
+    vertices: std.ArrayList(Vertex) = .empty,
+    indices: std.ArrayList(u32) = .empty,
+    shown: std.ArrayList(Vertex) = .empty,
+    vb_bytes: usize = 0,
+    ib_bytes: usize = 0,
+    pending: bool = true,
+    moving: bool = false,
+
+    fn deinit(rt: *Runtime) void {
+        rt.vertices.deinit(alloc);
+        rt.indices.deinit(alloc);
+        rt.shown.deinit(alloc);
+    }
+};
+
+const StagedCopy = struct { src: []const u8, dst: sg.Buffer };
 
 pub const Models = struct {
     owner: *Assets,
@@ -149,11 +191,21 @@ pub const Models = struct {
     lod_applied: ?lod.Build = null,
     lod_dirty: bool = false,
     graph_bindings: std.ArrayList(anim_graph.Bound) = .empty,
+    scratch: std.ArrayList(Vertex) = .empty,
+    staging: sg.Buffer = .{},
+    staging_bytes: usize = 0,
+    copies: std.ArrayList(StagedCopy) = .empty,
+    flushed_frame: u64 = std.math.maxInt(u64),
 
     pub fn deinit(m: *Models) void {
         m.unloadAll();
         for (m.graph_bindings.items) |b| b.binding.deinit(alloc);
         m.graph_bindings.clearAndFree(alloc);
+        m.scratch.clearAndFree(alloc);
+        m.copies.clearAndFree(alloc);
+        if (m.staging.id != 0) sg.destroyBuffer(m.staging);
+        m.staging = .{};
+        m.staging_bytes = 0;
         for ([_]*Tex{ &m.white, &m.flat_normal, &m.black }) |t| {
             destroyTex(t.*);
             t.* = .{};
@@ -170,6 +222,10 @@ pub const Models = struct {
 
     pub fn alive(m: *const Models, h: Handle) bool {
         return h < m.slots.items.len and m.slots.items[h] != null;
+    }
+
+    pub fn madeByGame(m: *const Models, h: Handle) bool {
+        return m.alive(h) and m.get(h).runtime != null;
     }
 
     pub fn find(m: *const Models, path: []const u8) ?Handle {
@@ -285,6 +341,7 @@ pub const Models = struct {
                     if (sk.inf1_view.id != sk.inf_view.id) sg.destroyView(sk.inf1_view);
                 }
                 if (mesh.vb.id != 0) sg.destroyBuffer(mesh.vb);
+                if (mesh.prev_vb.id != 0) sg.destroyBuffer(mesh.prev_vb);
                 if (mesh.skin_vb.id != 0) sg.destroyBuffer(mesh.skin_vb);
                 if (mesh.skin_vb1.id != 0) sg.destroyBuffer(mesh.skin_vb1);
                 if (mesh.ib.id != 0) sg.destroyBuffer(mesh.ib);
@@ -299,6 +356,10 @@ pub const Models = struct {
         alloc.free(a.tex_linear);
         alloc.free(a.path);
         a.model.deinit();
+        if (a.runtime) |rt| {
+            rt.deinit();
+            alloc.destroy(rt);
+        }
         alloc.destroy(a);
     }
 
@@ -308,6 +369,10 @@ pub const Models = struct {
         m.lod_applied = want;
         m.lod_dirty = false;
         for (m.slots.items) |slot| if (slot) |a| {
+            if (a.runtime != null) {
+                a.model.lod_built = want;
+                continue;
+            }
             const changed = a.model.syncLods(m.lod) catch |e| {
                 log.err("lod: {s}: {s}\n", .{ a.path, @errorName(e) });
                 a.model.lod_built = want;
@@ -338,6 +403,213 @@ pub const Models = struct {
         const a = m.slots.items[h] orelse return;
         m.slots.items[h] = null;
         m.freeAsset(a);
+    }
+
+    /// Makes the model `o.name` from triangles, or gives the model of that name these triangles, and returns its
+    /// handle. The name starts with `runtime:`, and a `Mesh3D` draws the model when its `mesh` is that name, as it
+    /// would a file. `positions` are in the model's space; `normals` and `uvs` have one entry per position, or
+    /// none: without normals a vertex takes the normals of its triangles, weighted by their areas, and without
+    /// uvs every vertex has 0, 0. `indices` hold three positions per triangle, counter-clockwise on its front.
+    /// The model has one surface, `material`.
+    ///
+    /// Call it again at any time, as often as every frame, with as many vertices as needed: the next frame draws
+    /// the new triangles, culled by their new bounds, with the motion of each vertex since the last frame drawn
+    /// (when the vertex count stays the same). The GPU buffers stay while the triangles fit and grow when they do
+    /// not. A call that changes nothing costs no upload. The model is never baked into SDFGI, whatever the
+    /// `gi_mode` of the `Mesh3D` (it receives the light as `.dynamic` does), and has no levels of detail.
+    /// `error.Invalid`, with the reason in the log, for a name without the prefix, lengths that do not match, no
+    /// triangle or an index past the positions.
+    pub fn fromVertices(m: *Models, o: struct { name: []const u8, positions: []const m3.Vec3, normals: []const m3.Vec3 = &.{}, uvs: []const math.Vec2 = &.{}, indices: []const u32, material: Surface = .{} }) VertexError!Handle {
+        const n = o.positions.len;
+        if (!std.mem.startsWith(u8, o.name, model_mod.runtime_prefix)) {
+            log.err("render3d: fromVertices: the name '{s}' does not start with " ++ model_mod.runtime_prefix ++ "\n", .{o.name});
+            return error.Invalid;
+        }
+        if (o.normals.len != 0 and o.normals.len != n) {
+            log.err("render3d: fromVertices: {s}: {d} normals for {d} positions\n", .{ o.name, o.normals.len, n });
+            return error.Invalid;
+        }
+        if (o.uvs.len != 0 and o.uvs.len != n) {
+            log.err("render3d: fromVertices: {s}: {d} uvs for {d} positions\n", .{ o.name, o.uvs.len, n });
+            return error.Invalid;
+        }
+        if (o.indices.len == 0 or o.indices.len % 3 != 0) {
+            log.err("render3d: fromVertices: {s}: {d} indices, which is not a whole number of triangles (at least one)\n", .{ o.name, o.indices.len });
+            return error.Invalid;
+        }
+        for (o.indices) |i| if (i >= n) {
+            log.err("render3d: fromVertices: {s}: index {d} past the {d} positions\n", .{ o.name, i, n });
+            return error.Invalid;
+        };
+        const h = m.find(o.name) orelse try m.makeRuntime(o.name);
+        const a = m.get(h);
+        const rt = a.runtime.?;
+        const verts = &m.scratch;
+        verts.clearRetainingCapacity();
+        try verts.ensureTotalCapacity(alloc, n);
+        var bounds: m3.Aabb = .{};
+        for (o.positions, 0..) |p, i| {
+            verts.appendAssumeCapacity(.{ .pos = .{ p.x, p.y, p.z }, .normal = if (o.normals.len > 0) .{ o.normals[i].x, o.normals[i].y, o.normals[i].z } else .{ 0, 0, 0 }, .tangent = .{ 1, 0, 0, 1 }, .uv = if (o.uvs.len > 0) .{ o.uvs[i].x, o.uvs[i].y } else .{ 0, 0 } });
+            bounds.grow(p);
+        }
+        if (o.normals.len == 0) {
+            var t: usize = 0;
+            while (t < o.indices.len) : (t += 3) {
+                const ia = o.indices[t];
+                const ib = o.indices[t + 1];
+                const ic = o.indices[t + 2];
+                const face = o.positions[ib].sub(o.positions[ia]).cross(o.positions[ic].sub(o.positions[ia]));
+                for ([_]u32{ ia, ib, ic }) |vi| {
+                    const nv = &verts.items[vi].normal;
+                    nv.* = .{ nv[0] + face.x, nv[1] + face.y, nv[2] + face.z };
+                }
+            }
+        }
+        for (verts.items) |*v| {
+            var nrm = m3.Vec3.v(v.normal[0], v.normal[1], v.normal[2]).normalized();
+            if (nrm.lengthSq() == 0) nrm = m3.Vec3.up;
+            const axis = if (@abs(nrm.x) < 0.9) m3.Vec3.right else m3.Vec3.up;
+            const tan = axis.sub(nrm.scale(axis.dot(nrm))).normalized();
+            v.normal = .{ nrm.x, nrm.y, nrm.z };
+            v.tangent = .{ tan.x, tan.y, tan.z, 1 };
+        }
+        const same_verts = std.mem.eql(u8, std.mem.sliceAsBytes(verts.items), std.mem.sliceAsBytes(rt.vertices.items));
+        const same_idx = std.mem.eql(u32, o.indices, rt.indices.items);
+        if (!same_verts) std.mem.swap(std.ArrayList(Vertex), verts, &rt.vertices);
+        if (!same_idx) {
+            rt.indices.clearRetainingCapacity();
+            try rt.indices.appendSlice(alloc, o.indices);
+        }
+        if (!same_verts or !same_idx) rt.pending = true;
+        const mesh = &a.model.meshes[0];
+        mesh.vertices = rt.vertices.items;
+        mesh.indices = rt.indices.items;
+        mesh.primitives[0].index_count = @intCast(rt.indices.items.len);
+        mesh.bounds = bounds;
+        a.model.bounds = bounds;
+        a.model.anim_bounds = bounds;
+        const mt = &a.model.materials[0];
+        const s = o.material;
+        mt.base_color = s.base_color;
+        mt.metallic = s.metallic;
+        mt.roughness = s.roughness;
+        mt.emissive = s.emissive;
+        mt.double_sided = s.double_sided;
+        mt.bare = .{ .base_color = s.base_color, .metallic = s.metallic, .roughness = s.roughness };
+        const p = &a.meshes[0].prims[0];
+        p.index_count = mesh.primitives[0].index_count;
+        p.base_color = s.base_color;
+        p.metallic = s.metallic;
+        p.roughness = s.roughness;
+        p.emissive = s.emissive;
+        p.double_sided = s.double_sided;
+        p.bare.base_color = s.base_color;
+        p.bare.metallic = s.metallic;
+        p.bare.roughness = s.roughness;
+        return h;
+    }
+
+    fn makeRuntime(m: *Models, name: []const u8) VertexError!Handle {
+        var arena = std.heap.ArenaAllocator.init(alloc);
+        var md = model_mod.Model.ofMesh(.{ .arena = &arena, .name = name, .vertices = &.{}, .indices = &.{}, .bounds = .{}, .material = .{ .name = "runtime" } }) catch {
+            arena.deinit();
+            return error.OutOfMemory;
+        };
+        md.lod_built = m.lod.wanted();
+        const a = alloc.create(Asset) catch {
+            md.deinit();
+            return error.OutOfMemory;
+        };
+        a.* = .{
+            .path = &.{},
+            .model = md,
+            .meshes = &.{},
+            .tex_srgb = &.{},
+            .tex_linear = &.{},
+            .has_gpu = m.owner.device,
+        };
+        errdefer m.freeAsset(a);
+        a.path = try alloc.dupe(u8, name);
+        a.meshes = try alloc.alloc(MeshGpu, 1);
+        a.meshes[0] = .{};
+        const rt = try alloc.create(Runtime);
+        rt.* = .{};
+        a.runtime = rt;
+        if (a.has_gpu) m.defaults();
+        m.buildPrims(a) catch return error.OutOfMemory;
+        a.bytes = a.model.arena.queryCapacity();
+        return m.insert(a);
+    }
+
+    /// Writes what `fromVertices` changed into the GPU buffers of the models, once per frame `frame` (any count
+    /// that grows by one a frame), outside a pass and before the frame draws them.
+    pub fn flushRuntime(m: *Models, frame: u64) void {
+        if (m.flushed_frame == frame) return;
+        m.flushed_frame = frame;
+        m.copies.clearRetainingCapacity();
+        var total: usize = 0;
+        for (m.slots.items) |slot| if (slot) |a| {
+            const rt = a.runtime orelse continue;
+            if (!a.has_gpu) continue;
+            const g = &a.meshes[0];
+            if (rt.pending) {
+                const vb = rt.vertices.items.len * @sizeOf(Vertex);
+                const ib = rt.indices.items.len * 4;
+                if (vb > rt.vb_bytes) {
+                    if (g.vb.id != 0) sg.destroyBuffer(g.vb);
+                    if (g.prev_vb.id != 0) sg.destroyBuffer(g.prev_vb);
+                    const cap = @max(vb, rt.vb_bytes + rt.vb_bytes / 2);
+                    g.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .copy_dst = true }, .size = cap });
+                    g.prev_vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .copy_dst = true }, .size = cap });
+                    a.bytes = a.bytes + 2 * cap - 2 * rt.vb_bytes;
+                    rt.vb_bytes = cap;
+                }
+                if (ib > rt.ib_bytes) {
+                    if (g.ib.id != 0) sg.destroyBuffer(g.ib);
+                    const cap = @max(ib, rt.ib_bytes + rt.ib_bytes / 2);
+                    g.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .copy_dst = true }, .size = cap });
+                    a.bytes = a.bytes + cap - rt.ib_bytes;
+                    rt.ib_bytes = cap;
+                    g.ib_bytes = cap;
+                }
+                const prev = if (rt.shown.items.len == rt.vertices.items.len) rt.shown.items else rt.vertices.items;
+                m.queueCopy(&total, std.mem.sliceAsBytes(rt.vertices.items), g.vb);
+                m.queueCopy(&total, std.mem.sliceAsBytes(rt.indices.items), g.ib);
+                m.queueCopy(&total, std.mem.sliceAsBytes(prev), g.prev_vb);
+                rt.moving = prev.ptr != rt.vertices.items.ptr;
+            } else if (rt.moving) {
+                m.queueCopy(&total, std.mem.sliceAsBytes(rt.vertices.items), g.prev_vb);
+                rt.moving = false;
+            }
+        };
+        if (m.copies.items.len == 0) return;
+        if (total > m.staging_bytes) {
+            if (m.staging.id != 0) sg.destroyBuffer(m.staging);
+            m.staging_bytes = @max(total, m.staging_bytes * 2);
+            m.staging = sg.makeBuffer(.{ .usage = .{ .staging_buffer = true, .write_transient = true, .copy_src = true }, .size = m.staging_bytes });
+        }
+        var at: usize = 0;
+        for (m.copies.items) |cp| {
+            sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = cp.src.ptr, .size = cp.src.len } }, .dst = .{ .buffer = m.staging, .offset = at }, .size = cp.src.len });
+            at += cp.src.len;
+        }
+        at = 0;
+        for (m.copies.items) |cp| {
+            sg.copyBufferToBuffer(.{ .src = .{ .buffer = m.staging, .offset = at }, .dst = .{ .buffer = cp.dst }, .size = cp.src.len });
+            at += cp.src.len;
+        }
+        for (m.slots.items) |slot| if (slot) |a| {
+            const rt = a.runtime orelse continue;
+            if (!a.has_gpu or !rt.pending) continue;
+            rt.pending = false;
+            rt.shown.clearRetainingCapacity();
+            rt.shown.appendSlice(alloc, rt.vertices.items) catch @panic("oom");
+        };
+    }
+
+    fn queueCopy(m: *Models, total: *usize, src: []const u8, dst: sg.Buffer) void {
+        m.copies.append(alloc, .{ .src = src, .dst = dst }) catch @panic("oom");
+        total.* += src.len;
     }
 
     fn defaults(m: *Models) void {

@@ -219,6 +219,8 @@ pub const ListOps = struct {
     len: *const fn (bytes: []const u8) usize,
     /// The memory of the first `len` items.
     items: *const fn (bytes: []u8) []u8,
+    /// Sets how many items the list holds, at most its capacity. Items it gains keep what their memory held.
+    setLen: *const fn (bytes: []u8, n: usize) void,
 };
 
 /// At most `capacity` values of `T`, held inline, so a component with one owns its items and a caller
@@ -1411,7 +1413,11 @@ fn listOps(T: type) *const ListOps {
             const p: *T = @ptrCast(@alignCast(bytes.ptr));
             return std.mem.sliceAsBytes(p.buf[0..p.len]);
         }
-        const ops: ListOps = .{ .len = len, .items = items };
+        fn setLen(bytes: []u8, n: usize) void {
+            const p: *T = @ptrCast(@alignCast(bytes.ptr));
+            p.len = @min(n, p.buf.len);
+        }
+        const ops: ListOps = .{ .len = len, .items = items, .setLen = setLen };
     };
     return &S.ops;
 }

@@ -101,28 +101,40 @@ pub fn triangleCount(a: *const assets.Asset) usize {
     return n;
 }
 
+/// Where a ray meets a model: the distance along the ray and the unit normal of the face there, in
+/// world space, turned against the ray.
+pub const ModelHit = struct { t: f32, normal: Vec3 };
+
 /// The nearest hit on the model of asset `a` placed at `world`. The box of the model decides first;
-/// the triangles refine it unless the model is too big (`triangle_budget`).
-pub fn rayModel(r: Ray, a: *const assets.Asset, world: Mat4) ?f32 {
+/// the triangles refine it unless the model is too big (`triangle_budget`). A hit on the box alone
+/// has the reversed direction of the ray as its normal.
+pub fn rayModel(r: Ray, a: *const assets.Asset, world: Mat4) ?ModelHit {
     const md = &a.model;
     const loc = r.transformed(world.inverseAffine());
     if (md.bounds.isEmpty()) return null;
     const box_t = rayAabb(loc, md.bounds) orelse return null;
-    if (triangleCount(a) > triangle_budget) return box_t;
-    var best: ?f32 = null;
+    const boxed: ModelHit = .{ .t = box_t, .normal = r.d.neg().normalized() };
+    if (triangleCount(a) > triangle_budget) return boxed;
+    var best: ?ModelHit = null;
     for (md.instances) |inst| {
         const mesh = &md.meshes[inst.mesh];
         const in_mesh = loc.transformed(inst.offset.inverseAffine());
         if (!mesh.bounds.isEmpty() and rayAabb(in_mesh, mesh.bounds) == null) continue;
+        const to_world = world.mul(inst.offset);
         var i: usize = 0;
         while (i + 2 < mesh.indices.len) : (i += 3) {
-            const va = mesh.vertices[mesh.indices[i]].pos;
-            const vb = mesh.vertices[mesh.indices[i + 1]].pos;
-            const vc = mesh.vertices[mesh.indices[i + 2]].pos;
-            const t = rayTriangle(in_mesh, Vec3.v(va[0], va[1], va[2]), Vec3.v(vb[0], vb[1], vb[2]), Vec3.v(vc[0], vc[1], vc[2])) orelse continue;
-            if (best == null or t < best.?) best = t;
+            var tri: [3]Vec3 = undefined;
+            for (&tri, 0..) |*corner, k| {
+                const pos = mesh.vertices[mesh.indices[i + k]].pos;
+                corner.* = Vec3.v(pos[0], pos[1], pos[2]);
+            }
+            const t = rayTriangle(in_mesh, tri[0], tri[1], tri[2]) orelse continue;
+            if (best != null and t >= best.?.t) continue;
+            for (&tri) |*corner| corner.* = to_world.transformPoint(corner.*);
+            const face = tri[1].sub(tri[0]).cross(tri[2].sub(tri[0])).normalized();
+            best = .{ .t = t, .normal = if (face.dot(r.d) > 0) face.neg() else face };
         }
     }
     // A model without triangles in range of the box (skinned bind pose far from it) still counts by its box.
-    return best orelse (if (md.instances.len == 0) box_t else null);
+    return best orelse (if (md.instances.len == 0) boxed else null);
 }

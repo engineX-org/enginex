@@ -95,6 +95,7 @@ request.
 | `test-checks3d-fx` | Rendered check of ambient occlusion and fog (window and GPU) |
 | `test-checks3d-glow` | Rendered check of glow (window and GPU) |
 | `test-checks3d-influence8` | Rendered check of vertices weighted to 8 joints (window and GPU) |
+| `test-checks3d-line3d` | Rendered check of Line3D: hidden by a wall in front of it, lit by the sun, casting a shadow, fogged far away, and with the motion of its points in the velocity target (window and GPU) |
 | `test-checks3d-lod` | Rendered check of mesh levels of detail (window and GPU) |
 | `test-checks3d-material` | Rendered check of materials on the builtin meshes (window and GPU) |
 | `test-checks3d-morph` | Rendered check of morph targets (window and GPU) |
@@ -103,6 +104,7 @@ request.
 | `test-checks3d-pointshadow` | Rendered check of point light shadows (window and GPU) |
 | `test-checks3d-quality` | Rendered check of the antialiasing and upscaling settings (window and GPU) |
 | `test-checks3d-roughness` | Rendered check of the roughness limiter (window and GPU) |
+| `test-checks3d-runtimemesh` | Rendered check of a model made at run time and changed over frames: it grows, moves and changes colour (window and GPU) |
 | `test-checks3d-scenes` | Every checks3d scene loads and is in canonical form |
 | `test-checks3d-sdfgi` | Rendered check of SDFGI (window and GPU) |
 | `test-checks3d-shadow` | Rendered check of sun and spot light shadows (window and GPU) |

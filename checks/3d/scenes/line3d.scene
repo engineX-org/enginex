@@ -1,0 +1,60 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2.5, 8 }, .rot_deg = .{ -7, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .rot_deg = .{ -45, 0, 0 } },
+                .DirectionalLight3D = .{ .intensity = 2, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .sun_size_deg = 0, .fog_color = .{ 1, 0.73664695, 0.3892968 }, .fog_density = 0.05, .fog_start = 12, .fog_sky_affect = 0 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 40, 1, 40 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, 2 }, .scale = .{ 1.5, 3, 1 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "near line",
+            .components = .{
+                .Transform3D = .{},
+                .Line3D = .{ .points = .{ .{ -4, 1.5, 0 }, .{ 0, 1.4, 0 }, .{ 4, 1.5, 0 } }, .width = 0.4, .color = "106010" },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "far line",
+            .components = .{
+                .Transform3D = .{},
+                .Line3D = .{ .points = .{ .{ -12, 3, -30 }, .{ 12, 3, -30 } }, .width = 1.5, .color = "00ff00", .cast_shadows = false },
+            },
+        },
+    },
+}

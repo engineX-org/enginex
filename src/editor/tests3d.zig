@@ -331,6 +331,8 @@ pub const Harness = struct {
         c.igDestroyContext(h.ctx);
         h.ed.doc.deinit();
         h.ed.view3d.hits.deinit(alloc);
+        h.ed.scatter.deinit(alloc);
+        h.ed.paste_sources.sids.deinit(alloc);
         h.ed.items.deinit(alloc);
         h.ed.tabs.cams.deinit(alloc);
         h.ed.tabs.cams3.deinit(alloc);
@@ -2554,4 +2556,42 @@ test "editor: a rotation typed in the Inspector keeps its numbers, also at pitch
         m3.Quat.fromEuler(rad(shown.x), rad(shown.y), rad(shown.z)).approx(.{ .x = -t.rot.x, .y = -t.rot.y, .z = -t.rot.z, .w = -t.rot.w }, 1e-4));
     try h.ed.doc.undo();
     try expectVec(Vec3.v(450, -270, 720), try h.ed.doc.getField(Vec3, a, "Transform3D", "rot_deg"), 0);
+}
+
+const line_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "rope", .components = .{
+    \\            .Transform3D = .{},
+    \\            .Line3D = .{ .points = .{ .{ 0, 1, 0 }, .{ 1, 0.5, 0 }, .{ 2, 1, 0 } } },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: the points of a Line3D are a list in the Inspector that grows and shrinks, one undo step each" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.create(.{ .gpa = alloc, .text = line_scene });
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Line3D");
+    h.click(try markCentre(h, "list:Line3D.points"));
+    h.click(try markCentre(h, "add:Line3D.points"));
+    const grown = doc.world().get(render3d_comps.Line3D, doc.entity(1).?).?.points;
+    try std.testing.expectEqual(@as(usize, 4), grown.len);
+    try std.testing.expect(grown[3].eql(Vec3.v(2, 1, 0)));
+    h.click(try markCentre(h, "remove:Line3D.points"));
+    h.click(try markCentre(h, "remove:Line3D.points"));
+    try std.testing.expectEqual(@as(usize, 2), doc.world().get(render3d_comps.Line3D, doc.entity(1).?).?.points.len);
+    try doc.undo();
+    try std.testing.expectEqual(@as(usize, 3), doc.world().get(render3d_comps.Line3D, doc.entity(1).?).?.points.len);
+    const saved = try doc.sceneBytes();
+    defer alloc.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, "Mesh3D") == null);
+    try std.testing.expect(std.mem.find(u8, saved, ".points = .{ .{ 0, 1, 0 }, .{ 1, 0.5, 0 }, .{ 2, 1, 0 } }") != null);
 }

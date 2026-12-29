@@ -21,6 +21,18 @@ int gz_manipulate(const float *view, const float *projection, int op, int mode, 
 int gz_is_over(void) { return ImGuizmo::IsOver() ? 1 : 0; }
 int gz_is_using(void) { return ImGuizmo::IsUsing() ? 1 : 0; }
 
+int gz_held_moves_y(void) {
+    switch (ImGuizmo::GetActiveHandleType()) {
+    case ImGuizmo::MT_MOVE_Y:
+    case ImGuizmo::MT_MOVE_YZ:
+    case ImGuizmo::MT_MOVE_XY:
+    case ImGuizmo::MT_MOVE_SCREEN:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 void gz_view_cube(float *view, float length, float x, float y, float w, float h, unsigned int background) {
     ImGuizmo::ViewManipulate(view, length, ImVec2(x, y), ImVec2(w, h), background);
 }

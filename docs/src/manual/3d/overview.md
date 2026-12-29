@@ -41,6 +41,7 @@ numbers, `.pos = .{ x, y, z }`. A rotation is written in degrees as
 | `Environment`                                 | The sky, ambient light, fog and the settings of the 3D effects. | [Environment](environment.md)                        |
 | `FogVolume`                                   | A box or an ellipsoid of local fog.                             | [Volumetric fog](volumetric-fog.md)                  |
 | `Decal`                                       | Projects textures onto the surfaces in its box.                 | [Decals](decals.md)                                  |
+| `Line3D`                                      | A ribbon through a list of points: a rope or a cable.           | [Models](models.md#lines)                            |
 | `GpuParticles3D`, `ParticleCollider`, `Trail3D` | Particles, what they bounce off, and trails.                  | [3D particles and trails](particles-and-trails.md)   |
 | `Animator3D`                                  | Plays the clips of a skinned model.                             | [Skeletal animation](../animation/skeletal.md)       |
 | `MorphWeights`                                | Blends the morph targets of a mesh.                             | [Morph targets](../animation/morph-targets.md)       |
