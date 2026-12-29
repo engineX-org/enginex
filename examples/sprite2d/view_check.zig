@@ -1,7 +1,10 @@
 //! The rendered check of the view policy (`--check --view=<case>`, part of `zig build test-sprite2d`). A canvas of
 //! 320 x 180 units is drawn into a window of another shape, or of a size that is not a multiple of it. The HUD fills
 //! the canvas in blue, draws a checker of one-unit cells, green squares in two corners and a magenta square around
-//! the canvas point 100, 50. The shot is measured against the pixel rectangle the case wants:
+//! the canvas point 100, 50. A window manager may give a window a few pixels smaller than asked, so the shot is
+//! measured against `ViewPolicy.fit` of the size it came out at, after checking that size still makes the case's
+//! point: bars for `keep`, a canvas grown past the base for `expand`, and for integer scale a window at least the
+//! base and not an exact multiple of it. Then:
 //!
 //! - every pixel outside the rectangle is a black bar, and none inside it is;
 //! - the corner squares are at the corners of the rectangle;
@@ -19,17 +22,16 @@ pub const Case = enum { keep, expand, keep_integer, expand_integer };
 pub const Want = struct {
     policy: gfx.ViewPolicy,
     window: m.Size,
-    fit: gfx.ViewFit,
 };
 
 const base: m.Size = .{ .w = 320, .h = 180 };
 
 pub fn want(c: Case) Want {
     return switch (c) {
-        .keep => .{ .policy = .{ .base = base, .aspect = .keep }, .window = .{ .w = 800, .h = 800 }, .fit = .{ .x = 0, .y = 175, .w = 800, .h = 450, .canvas = m.v2(320, 180), .scale = 2.5 } },
-        .expand => .{ .policy = .{ .base = base, .aspect = .expand }, .window = .{ .w = 800, .h = 800 }, .fit = .{ .x = 0, .y = 0, .w = 800, .h = 800, .canvas = m.v2(320, 320), .scale = 2.5 } },
-        .keep_integer => .{ .policy = .{ .base = base, .aspect = .keep, .scale = .integer }, .window = .{ .w = 1000, .h = 700 }, .fit = .{ .x = 20, .y = 80, .w = 960, .h = 540, .canvas = m.v2(320, 180), .scale = 3 } },
-        .expand_integer => .{ .policy = .{ .base = base, .aspect = .expand, .scale = .integer }, .window = .{ .w = 1000, .h = 700 }, .fit = .{ .x = 0, .y = 0, .w = 999, .h = 699, .canvas = m.v2(333, 233), .scale = 3 } },
+        .keep => .{ .policy = .{ .base = base, .aspect = .keep }, .window = .{ .w = 800, .h = 800 } },
+        .expand => .{ .policy = .{ .base = base, .aspect = .expand }, .window = .{ .w = 800, .h = 800 } },
+        .keep_integer => .{ .policy = .{ .base = base, .aspect = .keep, .scale = .integer }, .window = .{ .w = 1000, .h = 700 } },
+        .expand_integer => .{ .policy = .{ .base = base, .aspect = .expand, .scale = .integer }, .window = .{ .w = 1000, .h = 700 } },
     };
 }
 
@@ -94,12 +96,28 @@ fn evaluate(gx: *gfx.Gfx, c: Case) u8 {
     defer img.img.deinit();
     const iw: i32 = @intCast(img.img.w);
     const ih: i32 = @intCast(img.img.h);
-    if (iw != wt.window.w or ih != wt.window.h) {
-        log.err("sprite2d: view {s}: FAIL the shot is {d} x {d}, wanted {d} x {d}\n", .{ @tagName(c), iw, ih, wt.window.w, wt.window.h });
+    if (iw != wt.window.w or ih != wt.window.h) log.info("sprite2d: view {s}: the window is {d} x {d}, asked for {d} x {d}\n", .{ @tagName(c), iw, ih, wt.window.w, wt.window.h });
+    const want_fit = wt.policy.fit(.{ .w = iw, .h = ih });
+    const k = want_fit.scale;
+    const bars = want_fit.w < iw or want_fit.h < ih;
+    const grown = want_fit.canvas.x > @as(f32, @floatFromInt(base.w)) or want_fit.canvas.y > @as(f32, @floatFromInt(base.h));
+    const multiple = @as(f32, @floatFromInt(iw)) == k * @as(f32, @floatFromInt(base.w)) and @as(f32, @floatFromInt(ih)) == k * @as(f32, @floatFromInt(base.h));
+    const integer = wt.policy.scale == .integer;
+    const meaningless: ?[]const u8 = if (wt.policy.aspect == .keep and !bars)
+        "the window has the base's shape, so keep shows no bars"
+    else if (wt.policy.aspect == .expand and !grown)
+        "the window has the base's shape, so expand grows no side"
+    else if (integer and k < 1)
+        "the window is smaller than the base, so integer scale falls back to a fraction"
+    else if (integer and multiple)
+        "the window is an exact multiple of the base"
+    else
+        null;
+    if (meaningless) |why| {
+        log.err("sprite2d: view {s}: FAIL the window is {d} x {d}: {s}\n", .{ @tagName(c), iw, ih, why });
         return 1;
     }
     const fit = gx.frame;
-    const want_fit = wt.fit;
     const same = std.meta.eql(fit, want_fit);
     log.result(same, "sprite2d: view {s}: {s} canvas {d} x {d} at {d}, {d} size {d} x {d} scale {d} (wanted {d} x {d} at {d}, {d} size {d} x {d} scale {d})\n", .{ @tagName(c), if (same) "ok  " else "FAIL", fit.canvas.x, fit.canvas.y, fit.x, fit.y, fit.w, fit.h, fit.scale, want_fit.canvas.x, want_fit.canvas.y, want_fit.x, want_fit.y, want_fit.w, want_fit.h, want_fit.scale });
     if (!same) failed = true;
@@ -129,13 +147,12 @@ fn evaluate(gx: *gfx.Gfx, c: Case) u8 {
     failed = count(c, "lit pixels on the bars", bar_lit, 0) or failed;
     failed = count(c, "black pixels on the canvas", canvas_black, 0) or failed;
 
-    const k = want_fit.scale;
     const corner_in: i32 = @intFromFloat(2 * k);
     const corners_ok = img.is(x0 + corner_in, y0 + corner_in, green) and img.is(x1 - 1 - corner_in, y1 - 1 - corner_in, green);
     log.result(corners_ok, "sprite2d: view {s}: {s} the corner squares are at the corners of the canvas\n", .{ @tagName(c), if (corners_ok) "ok  " else "FAIL" });
     if (!corners_ok) failed = true;
 
-    if (wt.policy.scale == .integer) {
+    if (integer) {
         const ki: i32 = @intFromFloat(k);
         var wrong: u32 = 0;
         const cx0 = x0 + @as(i32, @intFromFloat(checker.pos.x)) * ki;
