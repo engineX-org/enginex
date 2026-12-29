@@ -1066,6 +1066,7 @@ pub fn add(b: *std.Build, o: Options) void {
         .{ .dim = "3d", .name = "init_3d", .graph = "init_3d" },
         .{ .dim = "2d", .name = "My-Game 2", .graph = "my_game_2" },
     };
+    const game_backend = game_build.Backend.platformDefault(b.graph.host.result.os.tag);
     for (init_cases) |c| {
         const dim = c.dim;
         const name = c.name;
@@ -1139,6 +1140,21 @@ pub fn add(b: *std.Build, o: Options) void {
         probe.expectExitCode(0);
         probe.step.dependOn(last);
         last = &probe.step;
+        if (game_backend == .metal or game_backend == .vulkan) {
+            const offscreen_shot = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--offscreen", "--shots=shots-offscreen", "--shot-frames=1", "--res=320x180" });
+            offscreen_shot.setCwd(dir);
+            offscreen_shot.has_side_effects = true;
+            offscreen_shot.expectExitCode(0);
+            offscreen_shot.step.dependOn(last);
+            last = &offscreen_shot.step;
+            const offscreen_size = b.addRunArtifact(pixel_probe);
+            offscreen_size.addArgs(&.{ "640x360", "shots-offscreen/frame_00001.png" });
+            offscreen_size.setCwd(dir);
+            offscreen_size.has_side_effects = true;
+            offscreen_size.expectExitCode(0);
+            offscreen_size.step.dependOn(last);
+            last = &offscreen_size.step;
+        }
         const editor_check = b.addSystemCommand(&.{"sh"});
         editor_check.addFileArg(b.path("tools/editor-cwd-test.sh"));
         editor_check.addArgs(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "zig-out/bin", "src", ".enginex/editor-check/scene.png", "--editor" });
