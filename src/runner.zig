@@ -105,7 +105,7 @@ pub const StdFlags = struct {
     shot_frames: ?[:0]const u8 = null,
     /// The window size in points, as `1600x900`. It also turns off high-DPI drawing.
     res: ?[:0]const u8 = null,
-    /// With `--lockstep` and screenshots: draw at this many pixels per point. Absent: `Options.shot_scale`.
+    /// With `--lockstep` or `--offscreen`, and screenshots: draw at this many pixels per point. Absent: `Options.shot_scale`.
     scale: ?u32 = null,
     /// Draws one pixel per point: no high-DPI drawing, and lockstep screenshots at scale 1.
     lowdpi: bool = false,
@@ -918,6 +918,7 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
         std.process.exit(0);
     }
     const mode = flags.mode(.{ .backend_can_offscreen = gfx.offscreenSupported() });
+    if (mode == .offscreen) flags.lockstep = true;
     const r = R.create(.{ .gpa = gpa, .config = opts, .mode = mode, .flags = flags, .game_flags = game_flags, .args = args }) catch @panic("oom");
 
     if (@hasDecl(G, "tool")) {
