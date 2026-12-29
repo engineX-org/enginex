@@ -137,10 +137,7 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
         c.igSetNextWindowSize(ig.v2(vp.*.WorkSize.x * 0.76, vp.*.WorkSize.y * 0.6), c.ImGuiCond_Always);
     }
     const win_flags: c.ImGuiWindowFlags = if (ui.scripted) c.ImGuiWindowFlags_NoDocking else 0;
-    if (!c.igBegin("Render Graph", null, win_flags)) {
-        c.igEnd();
-        return;
-    }
+    if (!ed.beginPanel(.{ .panel = .render_graph, .flags = win_flags })) return;
     defer c.igEnd();
     const h = ed.gx.graphHost() orelse {
         ig.textColoredf(dim, "No render graph is loaded.", .{});

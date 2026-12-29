@@ -3,6 +3,7 @@ const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
+const widgets = @import("widgets.zig");
 const c = ig.c;
 
 const Assets = @This();
@@ -26,6 +27,8 @@ sounds: std.ArrayList([]u8) = .empty,
 sounds_scanned: bool = false,
 texture_filter: [64:0]u8 = @splat(0),
 texture_folder: [64:0]u8 = @splat(0),
+open_filter: [64:0]u8 = @splat(0),
+open_folder: [64:0]u8 = @splat(0),
 /// The style file the Style panel shows (opened from the Assets panel), or none.
 open_style: [160:0]u8 = @splat(0),
 
@@ -150,10 +153,7 @@ fn scanTextures(a: *Assets, ed: *Editor) void {
 }
 
 pub fn draw(a: *Assets, ed: *Editor) void {
-    if (!c.igBegin("Assets", null, 0)) {
-        c.igEnd();
-        return;
-    }
+    if (!ed.beginPanel(.{ .panel = .assets })) return;
     defer c.igEnd();
     if (c.igButton("Refresh")) a.scan(ed);
     c.igSameLine();
@@ -267,7 +267,6 @@ pub fn stylePanel(a: *Assets, ed: *Editor) void {
 }
 
 pub fn pick(a: *Assets, ed: *Editor, kind: scene.AssetKind, hint: *const scene.Hint, current: []const u8) ?[]const u8 {
-    var chosen: ?[]const u8 = null;
     const list: []const []u8 = switch (kind) {
         .texture => blk: {
             a.scanTextures(ed);
@@ -286,31 +285,53 @@ pub fn pick(a: *Assets, ed: *Editor, kind: scene.AssetKind, hint: *const scene.H
         },
         .font, .other => &.{},
     };
+    return a.listPicker(.{ .ed = ed, .list = list, .hint = hint, .current = current, .thumbnails = kind == .texture });
+}
+
+/// Returns the entry of `list` clicked this frame, or null. With `open_dialog` the folder and filter
+/// are the Open scene dialog's own instead of the asset pickers'. `marks`, when set, records where
+/// each file was drawn, for tests.
+pub fn listPicker(a: *Assets, o: struct {
+    ed: *Editor,
+    list: []const []u8,
+    hint: *const scene.Hint,
+    current: []const u8,
+    thumbnails: bool = false,
+    open_dialog: bool = false,
+    marks: ?*widgets.State = null,
+}) ?[]const u8 {
+    const folder_buf = if (o.open_dialog) &a.open_folder else &a.texture_folder;
+    const filter_buf = if (o.open_dialog) &a.open_filter else &a.texture_filter;
+    var chosen: ?[]const u8 = null;
+    const list = o.list;
+    const hint = o.hint;
+    const current = o.current;
     c.igSetNextItemWidth(160);
-    const folder = std.mem.sliceTo(&a.texture_folder, 0);
+    const folder = std.mem.sliceTo(folder_buf, 0);
     var fb: [96]u8 = undefined;
     const folder_label = if (folder.len == 0) "all folders" else folder;
     if (c.igBeginCombo("##folder", ig.labelf(&fb, "{s}", .{folder_label}).ptr, 0)) {
-        if (c.igSelectableEx("all folders", folder.len == 0, 0, ig.v2(0, 0))) a.texture_folder[0] = 0;
+        if (c.igSelectableEx("all folders", folder.len == 0, 0, ig.v2(0, 0))) folder_buf[0] = 0;
         var last: []const u8 = "";
         for (list) |p| {
             const dir = if (std.mem.findScalarLast(u8, p, '/')) |i| p[0..i] else "";
             if (std.mem.eql(u8, dir, last)) continue;
             last = dir;
-            if (dir.len == 0 or dir.len >= a.texture_folder.len) continue;
+            if (dir.len == 0 or dir.len >= folder_buf.len) continue;
             var db: [96]u8 = undefined;
             if (c.igSelectableEx(ig.labelf(&db, "{s}", .{dir}).ptr, std.mem.eql(u8, dir, folder), 0, ig.v2(0, 0))) {
-                @memcpy(a.texture_folder[0..dir.len], dir);
-                a.texture_folder[dir.len] = 0;
+                @memcpy(folder_buf[0..dir.len], dir);
+                folder_buf[dir.len] = 0;
             }
         }
         c.igEndCombo();
     }
     c.igSameLine();
     c.igSetNextItemWidth(160);
-    _ = c.igInputTextWithHint("##tfilter", "filter", &a.texture_filter, a.texture_filter.len, 0);
-    const filter = std.mem.sliceTo(&a.texture_filter, 0);
-    const want_folder = std.mem.sliceTo(&a.texture_folder, 0);
+    _ = c.igInputTextWithHint("##tfilter", "filter", filter_buf, filter_buf.len, 0);
+    if (o.marks) |mk| mk.mark("filter", .{});
+    const filter = std.mem.sliceTo(filter_buf, 0);
+    const want_folder = std.mem.sliceTo(folder_buf, 0);
     if (c.igBeginChild("##picker_list", ig.v2(380, 260), 0, 0)) {
         var shown: usize = 0;
         for (list) |p| {
@@ -319,10 +340,12 @@ pub fn pick(a: *Assets, ed: *Editor, kind: scene.AssetKind, hint: *const scene.H
             if (filter.len > 0 and ig.indexOfIgnoreCase(p, filter) == null) continue;
             shown += 1;
             var lb: [200]u8 = undefined;
-            if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{p}).ptr, std.mem.eql(u8, p, current), 0, ig.v2(0, 0))) chosen = p;
-            if (kind == .texture and c.igIsItemHovered(0)) {
+            const hit = c.igSelectableEx(ig.labelf(&lb, "{s}", .{p}).ptr, std.mem.eql(u8, p, current), 0, ig.v2(0, 0));
+            if (o.marks) |mk| mk.mark("file:{s}", .{p});
+            if (hit) chosen = p;
+            if (o.thumbnails and c.igIsItemHovered(0)) {
                 if (c.igBeginTooltip()) {
-                    FieldRows.thumbnail(.{ .assets = ed.run_assets, .path = p, .max_w = 200, .max_h = 140 });
+                    FieldRows.thumbnail(.{ .assets = o.ed.run_assets, .path = p, .max_w = 200, .max_h = 140 });
                     c.igEndTooltip();
                 }
             }

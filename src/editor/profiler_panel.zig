@@ -4,13 +4,13 @@ const profiler = @import("../profiler.zig");
 const std = @import("std");
 const c = ig.c;
 
+const Editor = @import("Editor.zig");
+
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 
-pub fn draw(w: *ecs.World, stats: ?*const profiler.Stats) void {
-    if (!c.igBegin("Profiler", null, 0)) {
-        c.igEnd();
-        return;
-    }
+pub fn draw(ed: *Editor, stats: ?*const profiler.Stats) void {
+    if (!ed.beginPanel(.{ .panel = .profiler })) return;
+    const w = ed.world();
     defer c.igEnd();
     if (!profiler.enabled) {
         ig.textColoredf(dim, "Built with -Dprofile=false.", .{});
