@@ -162,6 +162,8 @@ pub const Field = struct {
     name: []const u8,
     kind: Kind,
     type_name: []const u8,
+    /// `@typeName` of a struct, which the editor finds the doc comments of its fields by. Empty for other kinds.
+    struct_name: []const u8 = "",
     offset: u32 = 0,
     size: u32 = 0,
     /// The field has no default, so a file must give it.
@@ -1440,6 +1442,7 @@ pub fn describe(T: type, comptime name: []const u8, comptime hint: Hint) Field {
         @setEvalBranchQuota(100_000);
         const kind = kindOf(T);
         var f: Field = .{ .name = name, .kind = kind, .type_name = shortTypeName(T), .size = @sizeOf(T), .hint = hint };
+        if (kind == .@"struct") f.struct_name = @typeName(T);
         switch (kind) {
             .int => {
                 f.bits = @typeInfo(T).int.bits;

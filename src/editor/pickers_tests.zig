@@ -36,6 +36,7 @@ const Tween = anim.Tween;
 const tick: f32 = 1.0 / 60.0;
 
 const Lamp = struct {
+    /// How much light it gives, in lux.
     energy: f32 = 1,
     tint: m.Color = .white,
     offset: Vec2 = .{},
@@ -225,6 +226,16 @@ const Rig = struct {
         r.clickAt(q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
     }
 
+    fn hover(r: *Rig, key: []const u8) !void {
+        r.frame();
+        const q = r.ed.inspector.marks.rect(key) orelse {
+            log.err("the Inspector drew no widget called '{s}'\n", .{key});
+            return error.TestUnexpectedResult;
+        };
+        c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + q[2] * 0.5, q[1] + q[3] * 0.5);
+        r.settle();
+    }
+
     fn typeText(r: *Rig, chars: [:0]const u8) void {
         c.ImGuiIO_AddInputCharactersUTF8(ig.io(), chars.ptr);
         r.settle();
@@ -314,6 +325,18 @@ fn tweenOf(r: *Rig) *Tween {
 
 fn energy(r: *Rig) f32 {
     return r.world().get(Lamp, r.entity(2)).?.energy;
+}
+
+test "editor: hovering a field's name in the Inspector shows its doc comment, for a built-in component and for the game's" {
+    const r = try Rig.open();
+    defer r.close();
+    r.select(2);
+    try r.hover("label:Transform2D.pos");
+    try expectEqualStrings("The position in pixels, y down.", r.ed.inspector.marks.tooltip());
+    try r.hover("label:Lamp.energy");
+    try expectEqualStrings("How much light it gives, in lux.", r.ed.inspector.marks.tooltip());
+    try r.hover("label:Lamp.on");
+    try expectEqualStrings("", r.ed.inspector.marks.tooltip());
 }
 
 test "editor: a Tween added in the Inspector picks its target and its path from lists, takes the field's kind in one undo step, and runs" {
