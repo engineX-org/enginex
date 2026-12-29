@@ -590,6 +590,7 @@ pub const Doc = struct {
     pub fn reloadTimed(d: *Doc, o: struct { bytes: []const u8, starts_play: bool = false }) void {
         const t0 = sokol_time.now();
         const refresh = d.files_changed;
+        d.retryFailedLoads();
         const prefabs = d.refs().prefabs;
         if (refresh) prefabs.refresh() catch |err| d.opts.console.err("cannot refresh the prefabs: {s}", .{@errorName(err)});
         d.host.reload(d.host.ctx, .{ .bytes = o.bytes, .path = d.activePath(), .prefab = d.isPrefabTab(), .restore = d.mode != .edit, .starts_play = o.starts_play });
@@ -1286,6 +1287,12 @@ pub const Doc = struct {
                 }
             } else _ = std.c.unlink(full.ptr);
         }
+        d.retryFailedLoads();
+    }
+
+    pub fn retryFailedLoads(d: *Doc) void {
+        if (d.world().resource(anim.Anim)) |an| an.forgetFailures();
+        if (d.world().resource(skel2d.Assets)) |as| as.forgetFailures();
     }
 
     fn reportFiles(d: *Doc, o: struct { prefix: []const u8, label: []const u8, verb: []const u8, files: []const FileChange, skipped: []const Skipped }) void {
