@@ -171,8 +171,10 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
         for (doc.reg.entries, 0..) |*en, i| {
             if (!doc.offersAdd(e, i)) continue;
             any = true;
-            var lb: [96]u8 = undefined;
-            const picked = c.igSelectable(ig.labelf(&lb, "{s}", .{en.name}).ptr);
+            var needs: scene.Notes = .{};
+            fields.needNotes(.{ .reg = doc.reg, .w = w, .en = en, .out = &needs });
+            var lb: [256]u8 = undefined;
+            const picked = c.igSelectable(ig.labelf(&lb, "{s}{s}{s}", .{ en.name, if (needs.len > 0) "  " else "", if (needs.len > 0) needs.all()[0].message() else "" }).ptr);
             if (i < ui.add_option.len) ui.add_option[i] = ig.itemCentre();
             if (picked) {
                 ed.report("add component", doc.addComponent(sid, en.name));
@@ -270,6 +272,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     args.ed.navigation.sync(&args.ed.doc);
     fields.notesOf(args.en, w, args.e, &notes);
     fields.pickNotes(.{ .reg = doc.reg, .w = w, .e = args.e, .en = args.en, .bytes = live, .out = &notes });
+    fields.needNotes(.{ .reg = doc.reg, .w = w, .en = args.en, .out = &notes });
     for (notes.all()) |*row| {
         ig.textColoredf(if (row.ok) dim else ig.v4(1, 0.3, 0.3, 1), "{s}", .{row.message()});
     }

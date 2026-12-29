@@ -28,6 +28,7 @@ pub const BodyKind = enum(u8) {
 /// of `Body3D` and `Collider3D` is removed. Edits to the collider, `kind`, damping, `gravity_scale`
 /// and the flags after creation are picked up by setting `rebuild`.
 pub const Body3D = struct {
+    pub const scene_needs = .{ .install = @import("physics3d.zig"), .call = "physics3d.install", .partners = .{"Collider3D"} };
     pub const scene_dims = .@"3d";
     kind: BodyKind = .dynamic,
     /// Meters per second. In for kinematic and character bodies. For dynamic bodies it is in and

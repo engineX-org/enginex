@@ -35,6 +35,7 @@ pub const BodyKind = enum(u8) {
 /// either of `Body2D` and `Collider2D` is removed. Edits to `Collider2D`, `kind`, `gravity_scale`,
 /// `lock_rotation`, damping or `bullet` after creation are picked up by setting `rebuild`.
 pub const Body2D = struct {
+    pub const scene_needs = .{ .install = @import("physics2d.zig"), .call = "physics2d.install", .partners = .{"Collider2D"} };
     pub const scene_dims = .@"2d";
     kind: BodyKind = .dynamic,
     /// Pixels per second. In for kinematic and character bodies. For dynamic bodies it is in and

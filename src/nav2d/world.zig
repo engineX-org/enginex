@@ -30,6 +30,7 @@ pub const stamp_ext = navfile.stamp_ext;
 ///   time, and baked again whenever a static collider is added, removed or moved (`rebake`).
 ///   A 2D level bakes in milliseconds, so this is the easy path and the one for levels that change.
 pub const NavMesh2D = struct {
+    pub const scene_needs = .{ .install = @import("nav2d.zig"), .call = "nav2d.install" };
     pub const scene_dims = .@"2d";
     /// A baked `.navmesh2d` file in the asset folder, loaded as it is. Empty means the mesh is baked from
     /// the static colliders at run time, once the game called `bakeFrom`.

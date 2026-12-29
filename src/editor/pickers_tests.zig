@@ -8,6 +8,7 @@ const lights2d = @import("../lights2d.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
 const nav2d = @import("../nav2d/nav2d.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
@@ -44,7 +45,7 @@ const Lamp = struct {
 };
 
 fn registry() scene.Registry {
-    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D } ++ sprite2d.components ++ lights2d.components ++ anim.components ++ audio.components);
+    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D, physics2d.Body2D } ++ sprite2d.components ++ lights2d.components ++ anim.components ++ audio.components);
 }
 
 const hero_sheet: [:0]const u8 =
@@ -95,6 +96,7 @@ const Game = struct {
         anim.install(&g.world, .{ .registry = &g.reg, .source = source.source() });
         sprite2d.install(&g.world);
         camera2d.install(&g.world, .{});
+        nav2d.install(&g.world, .{});
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
@@ -246,6 +248,7 @@ const Rig = struct {
         var out: scene.Notes = .{};
         fields.notesOf(&reg.entries[i], r.world(), e, &out);
         fields.pickNotes(.{ .reg = reg, .w = r.world(), .e = e, .en = &reg.entries[i], .bytes = r.world().componentBytes(e, reg.ids[i]).?, .out = &out });
+        fields.needNotes(.{ .reg = reg, .w = r.world(), .en = &reg.entries[i], .out = &out });
         return out;
     }
 
@@ -858,4 +861,48 @@ test "editor: the Inspector edits the parameters of a custom effect in an AudioS
         defer alloc.free(text);
         try expect(std.mem.find(u8, text, ".effect = .{ .Echo = .{ .feedback = 0.4 } }") != null);
     }
+}
+
+test "editor: a component that needs an install call or a partner component says so in the Inspector, and the note goes when the game has it" {
+    const r = try Rig.open();
+    defer r.close();
+    try expectEqual(@as(usize, 0), problems(&r.notes(8, "NavAgent2D")));
+
+    try r.ed.doc.addComponent(4, "Body2D");
+    r.select(4);
+    const body = r.notes(4, "Body2D");
+    try expect(problem(&body, "needs physics2d.install"));
+    try expect(problem(&body, "needs a Collider2D, which this game has not registered"));
+    try expectEqual(@as(usize, 2), problems(&body));
+
+    const reg = r.ed.doc.reg;
+    var offered: scene.Notes = .{};
+    fields.needNotes(.{ .reg = reg, .w = r.world(), .en = &reg.entries[reg.find("Body2D").?], .out = &offered });
+    try expectEqual(@as(usize, 2), offered.len);
+    var plain: scene.Notes = .{};
+    fields.needNotes(.{ .reg = reg, .w = r.world(), .en = &reg.entries[reg.find("Lamp").?], .out = &plain });
+    try expectEqual(@as(usize, 0), plain.len);
+}
+
+test "editor: a SpriteAnimator2D in a game that never calls anim.install says it needs it" {
+    const reg = registry();
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer world.deinit();
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    const z = try scene.dupeZ(alloc, scene_text);
+    defer alloc.free(z);
+    var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", z, .{ .diag = &diag });
+    defer loaded.deinit();
+    const en = &reg.entries[reg.find("SpriteAnimator2D").?];
+
+    var notes: scene.Notes = .{};
+    fields.needNotes(.{ .reg = &reg, .w = &world, .en = en, .out = &notes });
+    try expect(problem(&notes, "needs anim.install, which this game has not called"));
+
+    anim.install(&world, .{ .registry = &reg, .source = source.source() });
+    var after: scene.Notes = .{};
+    fields.needNotes(.{ .reg = &reg, .w = &world, .en = en, .out = &after });
+    try expectEqual(@as(usize, 0), after.len);
 }

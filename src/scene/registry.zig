@@ -59,6 +59,16 @@ pub const Notes = struct {
     }
 };
 
+/// What a component needs from the game before it does anything, from its `scene_needs`.
+pub const Needs = struct {
+    /// True when the install call the component needs has run on the world. Null when it needs none.
+    installed: ?*const fn (world: *ecs.World) bool = null,
+    /// The call to name when `installed` says false, such as `anim.install`.
+    call: []const u8 = "",
+    /// Names of components the game must register for this one to work.
+    partners: []const []const u8 = &.{},
+};
+
 /// What the engine knows about one registered type. All function pointers are generated.
 pub const Entry = struct {
     name: []const u8,
@@ -76,6 +86,7 @@ pub const Entry = struct {
     derive: ?*const fn (world: *ecs.World, ents: []const ecs.Entity) void,
     /// `scene_dims` of the type: the profiles whose editor offers it in Add component.
     dims: profile.Dims,
+    needs: Needs,
 
     componentId: *const fn () u16,
     initDefault: *const fn ([]u8) void,
@@ -185,6 +196,27 @@ fn deriveList(T: type) []const DeriveInfo {
     }
 }
 
+fn needsOf(T: type) Needs {
+    comptime {
+        if (!@hasDecl(T, "scene_needs")) return .{};
+        const d = T.scene_needs;
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a comptime `if`, so it reads the TitleCase type name as a constant
+        const Key = if (@hasField(@TypeOf(d), "install")) d.install else void;
+        const partners: []const []const u8 = if (@hasField(@TypeOf(d), "partners")) &d.partners else &.{};
+        if (Key != void and !@hasField(@TypeOf(d), "call")) @compileError("scene: " ++ @typeName(T) ++ ".scene_needs has `install` and needs a `call`, the name of the call to show");
+        const S = struct {
+            fn installed(world: *ecs.World) bool {
+                return world.installed(Key);
+            }
+        };
+        return .{
+            .installed = if (Key != void) S.installed else null,
+            .call = if (@hasField(@TypeOf(d), "call")) d.call else "",
+            .partners = partners,
+        };
+    }
+}
+
 fn makeEntry(T: type) Entry {
     comptime {
         @setEvalBranchQuota(100_000);
@@ -203,6 +235,7 @@ fn makeEntry(T: type) Entry {
             .derives = deriveList(T),
             .derive = if (@hasDecl(T, "sceneDerive")) T.sceneDerive else null,
             .dims = if (@hasDecl(T, "scene_dims")) T.scene_dims else .any,
+            .needs = needsOf(T),
             .componentId = th.id,
             .initDefault = th.initDefault,
             .read = th.read,

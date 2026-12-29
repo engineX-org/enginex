@@ -261,6 +261,7 @@ pub const LodState = struct {
 
 /// Plays the skeletal animation clips of the entity's `Mesh3D` model and crossfades between them.
 pub const Animator3D = struct {
+    pub const scene_needs = .{ .install = @import("render.zig"), .call = "render3d.install" };
     pub const scene_dims = .@"3d";
     /// The clip played when the entity first appears; empty plays nothing (the rest pose).
     clip: []const u8 = "",

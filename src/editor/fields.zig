@@ -53,6 +53,18 @@ pub fn pickRequest(o: struct { reg: *const scene.Registry, w: *ecs.World, e: Ent
     return .{ .world = o.w, .reg = o.reg, .entity = o.e, .pick = o.p, .field = o.f, .parent = o.parent, .bytes = o.parent_bytes };
 }
 
+/// Adds a problem line for what component `en` needs and the game lacks: an install call that has not run on `w`, and
+/// each partner component the registry does not hold (`scene_needs`).
+pub fn needNotes(o: struct { reg: *const scene.Registry, w: *ecs.World, en: *const scene.Entry, out: *scene.Notes }) void {
+    const n = o.en.needs;
+    if (n.installed) |installed| {
+        if (!installed(o.w)) o.out.problem("needs {s}, which this game has not called", .{n.call});
+    }
+    for (n.partners) |name| {
+        if (o.reg.find(name) == null) o.out.problem("needs a {s}, which this game has not registered", .{name});
+    }
+}
+
 const NoteWalk = struct {
     reg: *const scene.Registry,
     w: *ecs.World,
