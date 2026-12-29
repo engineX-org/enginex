@@ -198,7 +198,7 @@ pub const IkRig = struct {
                 .none => out.info("{d}: not resolved yet", .{i}),
             }
         }
-        if (needs_hips and r.hips.len > 0 and jointIndex(md, r.hips) == null) out.problem("{s} has no joint '{s}' for the hips", .{ mr.mesh, r.hips });
+        if (needs_hips and r.hips.len > 0 and md.jointIndex(r.hips) == null) out.problem("{s} has no joint '{s}' for the hips", .{ mr.mesh, r.hips });
         if (needs_hips and r.hips.len == 0) out.info("no hips joint: feet reach without the body dropping", .{});
         if (needs_hips) {
             if (w.resource(p3.Physics3D) == null) out.problem("foot placement needs physics3d.install: without it no ray hits", .{});
@@ -251,12 +251,6 @@ pub fn planOf(rig: *const IkRig) ?*const Plan {
     return if (rig.rt.active) &rig.rt.plan else null;
 }
 
-pub fn jointIndex(md: *const Model, name: []const u8) ?usize {
-    const skin = md.skin orelse return null;
-    for (skin.joints, 0..) |nd, j| if (std.mem.eql(u8, md.nodes[nd].name, name)) return j;
-    return null;
-}
-
 const Missing = union(enum) { none, name: []const u8, not_chain };
 
 fn missingJoint(md: *const Model, c: Constraint) Missing {
@@ -264,7 +258,7 @@ fn missingJoint(md: *const Model, c: Constraint) Missing {
     const list = namesOf(c, &names);
     var prev: ?usize = null;
     for (list) |n| {
-        const j = jointIndex(md, n) orelse return .{ .name = n };
+        const j = md.jointIndex(n) orelse return .{ .name = n };
         if (prev) |p| if (needsChain(c.kind) and md.skeleton.?.parent[j] != @as(i16, @intCast(p))) return .not_chain;
         prev = j;
     }
@@ -314,7 +308,7 @@ fn resolve(rig: *IkRig, mr: *const Mesh3D, md: *const Model) bool {
     rt.stale = true;
     rt.slots = @splat(.{});
     rt.hips_ok = false;
-    if (rig.hips.len > 0) if (jointIndex(md, rig.hips)) |h| {
+    if (rig.hips.len > 0) if (md.jointIndex(rig.hips)) |h| {
         rt.hips = @intCast(h);
         rt.hips_ok = true;
     };
@@ -329,7 +323,7 @@ fn resolve(rig: *IkRig, mr: *const Mesh3D, md: *const Model) bool {
         var ok = true;
         var prev: ?usize = null;
         for (list, 0..) |n, k| {
-            const j = jointIndex(md, n) orelse {
+            const j = md.jointIndex(n) orelse {
                 ok = false;
                 break;
             };
@@ -681,7 +675,7 @@ fn chainOf(md: *const Model, sk: *const pose_mod.Skeleton, c: Constraint, buf: *
     if (list.len == 0 or (c.kind == .chain and list.len < 2)) return null;
     var prev: ?usize = null;
     for (list, 0..) |name, k| {
-        const j = jointIndex(md, name) orelse return null;
+        const j = md.jointIndex(name) orelse return null;
         if (prev) |p| if (needsChain(c.kind) and sk.parent[j] != @as(i16, @intCast(p))) return null;
         prev = j;
         buf[k] = @intCast(j);

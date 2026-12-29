@@ -192,16 +192,12 @@ pub const Library = struct {
 
     fn bakeInto(l: *Library, md: *const Model, b: *Bake) model_mod.LoadError!void {
         const sk = &md.skeleton.?;
-        const skin = md.skin.?;
         const a = b.arena.allocator();
         const joint_of = try a.alloc(i16, l.node_names.len);
         @memset(joint_of, -1);
         for (l.node_names, joint_of) |name, *j| {
             if (name.len == 0) continue;
-            for (skin.joints, 0..) |nd, ji| if (std.mem.eql(u8, md.nodes[nd].name, name)) {
-                j.* = @intCast(ji);
-                break;
-            };
+            if (md.jointIndex(name)) |ji| j.* = @intCast(ji);
         }
         const animated = try a.alloc(bool, l.node_names.len);
         @memset(animated, false);
@@ -213,7 +209,7 @@ pub const Library = struct {
         var total: u32 = 0;
         var matched: u32 = 0;
         var root_animated = false;
-        const root_name = md.nodes[skin.joints[md.root_joint]].name;
+        const root_name = md.joint_names[md.root_joint];
         var dropped: std.ArrayList([]const u8) = .empty;
         for (animated, 0..) |on, ni| {
             if (!on) continue;
@@ -429,10 +425,9 @@ pub const Clips = struct {
 
     fn skeletonKey(cs: *const Clips, md: *const Model) u64 {
         const sk = &md.skeleton.?;
-        const skin = md.skin.?;
         var h = std.hash.Wyhash.init(0x736b);
-        for (skin.joints) |nd| {
-            h.update(md.nodes[nd].name);
+        for (md.joint_names) |name| {
+            h.update(name);
             h.update(&.{0});
         }
         h.update(std.mem.sliceAsBytes(sk.parent));

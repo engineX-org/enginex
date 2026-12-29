@@ -31,11 +31,10 @@ fn bindingFor(o: struct { bound: *std.ArrayList(Bound), c: *const graph.Compiled
     const md = o.md;
     const clips = o.clips;
     const sk = if (md.skeleton) |*s| s else return null;
-    const skin = md.skin orelse return null;
     for (bound.items) |*b| {
         if (b.compiled == c and b.asset == h and b.clips == clips.ptr) return b.binding;
     }
-    const nb = makeBinding(.{ .c = c, .md = md, .mclips = clips, .sk = sk, .skin = skin, .sources = o.sources }) orelse return null;
+    const nb = makeBinding(.{ .c = c, .md = md, .mclips = clips, .sk = sk, .sources = o.sources }) orelse return null;
     for (bound.items) |*b| {
         if (b.compiled == c and b.asset == h) {
             b.binding.deinit(fileio.alloc);
@@ -48,15 +47,12 @@ fn bindingFor(o: struct { bound: *std.ArrayList(Bound), c: *const graph.Compiled
     return nb;
 }
 
-fn makeBinding(args: struct { c: *const graph.Compiled, md: *const Model, mclips: []const model_mod.Clip, sk: *const pose_mod.Skeleton, skin: model_mod.Skin, sources: []const graph.NamedSource }) ?*graph.Binding {
+fn makeBinding(args: struct { c: *const graph.Compiled, md: *const Model, mclips: []const model_mod.Clip, sk: *const pose_mod.Skeleton, sources: []const graph.NamedSource }) ?*graph.Binding {
     const gpa = fileio.alloc;
     const clips = gpa.alloc(graph.RigClip, args.mclips.len) catch return null;
     defer gpa.free(clips);
     for (args.mclips, clips) |*cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration, .baked = &cl.baked };
-    const names = gpa.alloc([]const u8, args.skin.joints.len) catch return null;
-    defer gpa.free(names);
-    for (args.skin.joints, names) |nd, *o| o.* = args.md.nodes[nd].name;
-    const b = graph.Binding.create(gpa, args.c, .{ .skeleton = args.sk, .clips = clips, .joint_names = names }, args.sources) catch return null;
+    const b = graph.Binding.create(gpa, args.c, .{ .skeleton = args.sk, .clips = clips, .joint_names = args.md.joint_names }, args.sources) catch return null;
     if (b.missing.len > 0) log.err("anim graph: {s}: the model {s} has no '{s}'\n", .{ args.c.path, args.md.path, b.missing });
     return b;
 }

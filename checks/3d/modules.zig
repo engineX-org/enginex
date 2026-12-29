@@ -40,6 +40,7 @@ pub const taamotion = @import("aa/taamotion.zig");
 pub const taasharpen = @import("aa/taasharpen.zig");
 pub const textures = @import("lighting/textures.zig");
 pub const trails = @import("particles/trails.zig");
+pub const twoskin = @import("skin/twoskin.zig");
 pub const volfog = @import("post/volfog.zig");
 pub const water = @import("lighting/water.zig");
 pub const worldpos = @import("lighting/worldpos.zig");

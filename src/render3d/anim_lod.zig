@@ -312,6 +312,7 @@ fn keyOf(o: struct { a: *const Animator3D, g: ?*const graph.AnimGraph, use_graph
         h.update(std.mem.asBytes(&o.a.cur.clip));
         h.update(std.mem.asBytes(&bits(o.a.cur.time)));
         h.update(&.{@intFromBool(o.a.root_motion == .off)});
+        h.update(o.a.root);
         const fading = o.a.fade_dur > 0;
         h.update(&.{@intFromBool(fading)});
         if (fading) {
@@ -341,7 +342,7 @@ fn sameKey(x: *const Cand, y: *const Cand) bool {
             return u.clip == v.clip and bits(u.time) == bits(v.time);
         }
     };
-    if (!eq.t(p.cur, q.cur) or (p.root_motion == .off) != (q.root_motion == .off)) return false;
+    if (!eq.t(p.cur, q.cur) or (p.root_motion == .off) != (q.root_motion == .off) or !std.mem.eql(u8, p.root, q.root)) return false;
     if ((p.fade_dur > 0) != (q.fade_dur > 0)) return false;
     if (p.fade_dur > 0) {
         if (bits(p.fade_dur) != bits(q.fade_dur) or bits(p.fade_t) != bits(q.fade_t) or !eq.t(p.prev, q.prev)) return false;
@@ -377,9 +378,10 @@ fn mixRows(dst: []Rows, from: []const Rows, to: []const Rows, f: f32) void {
     }
 }
 
-/// The box of the skinned model's poses that the clips make, with `model.anim_margin` on every side, in model space.
-pub fn animBox(md: *const model_mod.Model) m3.Aabb {
-    const ab = md.anim_bounds;
+/// The box of the skinned model's poses that the clips make for `animator`, whose `root` picks the root joint
+/// (`Model.animBounds`), grown on every side by `model.anim_margin` times its extents, in model space.
+pub fn animBox(o: struct { md: *const model_mod.Model, animator: ?*const Animator3D }) m3.Aabb {
+    const ab = o.md.animBounds(if (o.animator) |an| an.rootJoint(o.md) else o.md.root_joint);
     if (ab.isEmpty()) return .{};
     const ex = ab.extents().scale(model_mod.anim_margin);
     return .{ .min = ab.min.sub(ex), .max = ab.max.add(ex) };

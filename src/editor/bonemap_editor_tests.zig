@@ -290,7 +290,7 @@ const Fx = struct {
     }
 
     fn jointNamed(r: *Fx, name: []const u8) usize {
-        return render3d_attach.jointIndex(r.model(), name).?;
+        return r.model().jointIndex(name).?;
     }
 
     fn palette(r: *Fx) []const Rows {

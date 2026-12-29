@@ -148,9 +148,9 @@ fn laneRest(sk: *const pose_mod.Skeleton, j: usize) Vec3 {
     return .{ .x = pose_mod.kernel.laneGet(g.t[0], l), .y = pose_mod.kernel.laneGet(g.t[1], l), .z = pose_mod.kernel.laneGet(g.t[2], l) };
 }
 
-pub fn rootTranslation(md: *const Model, clip: *const Clip, time: f32) Vec3 {
-    const sk = if (md.skeleton) |*s| s else return .{};
-    const j = clip.baked.sampleJoint(sk.root_joint, time) orelse return laneRest(sk, sk.root_joint);
+pub fn rootTranslation(o: struct { md: *const Model, clip: *const Clip, time: f32, joint: usize }) Vec3 {
+    const sk = if (o.md.skeleton) |*s| s else return .{};
+    const j = o.clip.baked.sampleJoint(o.joint, o.time) orelse return laneRest(sk, o.joint);
     return .{ .x = j.t[0], .y = j.t[1], .z = j.t[2] };
 }
 
@@ -277,6 +277,9 @@ pub const Animator3D = struct {
     /// `.extract` keeps it in the pose and reports it in `root_delta`. `.apply` also moves the entity's
     /// `Transform3D` by it.
     root_motion: RootMotion = .off,
+    /// The joint whose horizontal movement `root_motion` locks, keeps or applies, by a name `Model.jointIndex`
+    /// takes. Empty is the root of the model's first skin, as is a name the model has no joint for.
+    root: []const u8 = "",
     /// How long the entity keeps its full animation rate as it gets smaller on the screen (`anim_lod.of`): 2
     /// holds the rate twice as long, 0.5 drops it twice as soon. Only has an effect when update rate LOD is on.
     lod_bias: f32 = 1,
@@ -314,6 +317,7 @@ pub const Animator3D = struct {
     pub const scene_hints = .{
         .clip = .{ .pick = .{ .clip = .{ .set = "model", .from = .{"libraries"} } } },
         .libraries = .{ .asset = .other, .ext = ".glb" },
+        .root = .{ .pick = .{ .joint = .{} }, .reported = true },
     };
 
     pub const scene_skip = .{ "rt", "lod", "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "morph_snap", "root_delta", "pal_off", "pal_prev", "pal_tick", "pal_n" };
@@ -352,13 +356,22 @@ pub const Animator3D = struct {
         return if (a.cur.clip >= 0 and a.cur.clip < clips.len) clips[@intCast(a.cur.clip)].name else "";
     }
 
+    /// The joint index `root` names, or the model's root joint.
+    pub fn rootJoint(a: *const Animator3D, md: *const Model) usize {
+        const sk = if (md.skeleton) |*s| s else return 0;
+        if (a.root.len == 0) return sk.root_joint;
+        return md.jointIndex(a.root) orelse sk.root_joint;
+    }
+
     pub fn sceneNotes(a: *const Animator3D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
-        if (a.libraries.len == 0) return;
+        if (a.libraries.len == 0 and a.root.len == 0) return;
         const mr = w.get(@import("components.zig").Mesh3D, e) orelse return;
         const loaded = Assets.of(w) orelse return;
         if (mr.rt.asset == @import("assets.zig").invalid) return;
         const md = &loaded.models.get(mr.rt.asset).model;
         if (md.skeleton == null) return;
+        if (a.root.len > 0 and md.jointIndex(a.root) == null) out.problem("{s} has no joint '{s}': root motion uses its root joint", .{ mr.mesh, a.root });
+        if (a.libraries.len == 0) return;
         const set = loaded.clips.resolve(md, a.libraries) orelse {
             out.problem("no library fits {s}: {s}", .{ mr.mesh, loaded.clips.lastMessage(a.libraries) });
             return;
@@ -418,10 +431,14 @@ pub const Animator3D = struct {
         a.root_delta = .{};
         if (a.root_motion != .off and a.cur.clip >= 0 and step_dt > 0) {
             const clip = &clips[@intCast(a.cur.clip)];
-            const now = rootTranslation(md, clip, a.cur.time);
-            var d = now.sub(rootTranslation(md, clip, before));
+            const rj = a.rootJoint(md);
+            const now = rootTranslation(.{ .md = md, .clip = clip, .time = a.cur.time, .joint = rj });
+            const was = rootTranslation(.{ .md = md, .clip = clip, .time = before, .joint = rj });
+            var d = now.sub(was);
             if (a.cur.loop and a.cur.time < before) {
-                d = rootTranslation(md, clip, clip.duration).sub(rootTranslation(md, clip, before)).add(now.sub(rootTranslation(md, clip, 0)));
+                const end = rootTranslation(.{ .md = md, .clip = clip, .time = clip.duration, .joint = rj });
+                const start = rootTranslation(.{ .md = md, .clip = clip, .time = 0, .joint = rj });
+                d = end.sub(was).add(now.sub(start));
             }
             d.y = 0;
             a.root_delta = d;
@@ -488,7 +505,7 @@ fn advance(t: *Track, clips: []const Clip, dt: f32) void {
 fn posedBy(a: *const Animator3D, md: *const Model, arena: *pose_mod.PoseArena) ?pose_mod.Pose {
     const sk = if (md.skeleton) |*s| s else return null;
     var pose = arena.pose(sk);
-    const lock: ?usize = if (a.root_motion == .off) sk.root_joint else null;
+    const lock: ?usize = if (a.root_motion == .off) a.rootJoint(md) else null;
     const clips = clipsOf(a, md);
     if (a.cur.clip >= 0 and a.cur.clip < clips.len) sampleClip(&clips[@intCast(a.cur.clip)], a.cur.time, pose, lock);
     if (a.fade_dur > 0 and a.prev.clip >= 0 and a.prev.clip < clips.len) {
@@ -651,6 +668,199 @@ test "anim: play crossfades between two clips and root motion stays off" {
     try testing.expectEqual(@as(f32, 0), e.root_delta.length());
     // The art's cycles are authored in place: extracting reports no movement, never NaN.
     try testing.expect(moved == moved and moved >= 0);
+}
+
+fn skinnedAt(mesh: *const model_mod.Mesh, pal: []const Rows, v: usize) Vec3 {
+    const p = mesh.vertices[v].pos;
+    var acc = Vec3.zero;
+    for (mesh.skin_vertices[v].joints, mesh.skin_vertices[v].weights) |j, wt| {
+        const r = pal[j];
+        const w = @as(f32, @floatFromInt(wt)) / 255.0;
+        acc = acc.add(Vec3.v(r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3], r[4] * p[0] + r[5] * p[1] + r[6] * p[2] + r[7], r[8] * p[0] + r[9] * p[1] + r[10] * p[2] + r[11]).scale(w));
+    }
+    return acc;
+}
+
+fn playToEnd(o: struct { md: *const Model, clip: []const u8, pal: []Rows, a: Animator3D = .{} }) Vec3 {
+    var a = o.a;
+    a.playOnce(o.clip, 0);
+    var moved = Vec3.zero;
+    for (0..40) |_| {
+        update(&a, o.md, 0.05, null, o.pal);
+        moved = moved.add(a.root_delta);
+    }
+    return moved;
+}
+
+test "anim: two skins on one armature load as one skeleton, each mesh where its skin binds it, and a clip bends both" {
+    var md = loadAsset("checks/twoskin.glb", false) orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    try testing.expectEqual(@as(usize, 2), md.meshes.len);
+    try testing.expectEqual(@as(usize, 4), md.skin.?.joints.len);
+    const nj = md.skeleton.?.joints;
+    try testing.expectEqual(@as(u16, 4), nj);
+    var pal: [max_joints]Rows = undefined;
+    var rest = Animator3D{};
+    update(&rest, &md, 0, null, pal[0..nj]);
+    const xs = [2]f32{ -0.4, 0.4 };
+    for (md.meshes, xs) |*mesh, x| {
+        try testing.expect(mesh.skinned());
+        for (0..mesh.vertices.len) |v| {
+            const p = skinnedAt(mesh, pal[0..nj], v);
+            try testing.expectApproxEqAbs(x, p.x, 0.15 + 1e-3);
+            try testing.expectApproxEqAbs(@as(f32, @floatFromInt(v / 2)) / 10.0, p.y, 1e-3);
+        }
+    }
+    const ring2 = 2 * 20;
+    const rest_gap = skinnedAt(&md.meshes[1], pal[0..nj], ring2).sub(skinnedAt(&md.meshes[0], pal[0..nj], ring2)).length();
+    const rest_tops = [2]Vec3{ skinnedAt(&md.meshes[0], pal[0..nj], md.meshes[0].vertices.len - 1), skinnedAt(&md.meshes[1], pal[0..nj], md.meshes[1].vertices.len - 1) };
+
+    _ = playToEnd(.{ .md = &md, .clip = "Bend", .pal = pal[0..nj] });
+    for (md.meshes, rest_tops) |*mesh, top| {
+        const moved = skinnedAt(mesh, pal[0..nj], mesh.vertices.len - 1).sub(top).length();
+        try testing.expect(moved > 0.5);
+    }
+    const gap = skinnedAt(&md.meshes[1], pal[0..nj], ring2).sub(skinnedAt(&md.meshes[0], pal[0..nj], ring2)).length();
+    try testing.expectApproxEqAbs(rest_gap, gap, 1e-3);
+}
+
+fn restPositions(md: *const Model, pal: []Rows) [2][4]Vec3 {
+    var rest = Animator3D{};
+    update(&rest, md, 0, null, pal);
+    var out: [2][4]Vec3 = undefined;
+    for (md.meshes[0..2], &out) |*mesh, *b| for (b, 0..) |*p, v| {
+        p.* = skinnedAt(mesh, pal, v);
+    };
+    return out;
+}
+
+test "anim: two skins with no joint in common load side by side in one skeleton, and a clip moves each mesh with its own joints" {
+    var md = model_mod.loadTestFile("two_skeletons.glb") orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    const sk = &md.skeleton.?;
+    try testing.expectEqual(@as(u16, 4), sk.joints);
+    var roots: u32 = 0;
+    for (sk.parent) |p| roots += @intFromBool(p < 0);
+    try testing.expectEqual(@as(u32, 2), roots);
+    var pal: [max_joints]Rows = undefined;
+    const before = restPositions(&md, pal[0..sk.joints]);
+    const moved = playToEnd(.{ .md = &md, .clip = "Wave", .pal = pal[0..sk.joints] });
+    try testing.expectEqual(Vec3.zero, moved);
+    const tips = [2]Vec3{ Vec3.v(0.5, 0, 0), Vec3.v(0, 0, -1) };
+    const roots_move = [2]Vec3{ Vec3.zero, Vec3.v(0, 0, 1) };
+    for (md.meshes, before, tips, roots_move) |*mesh, b, tip, root| for (b, 0..) |p, v| {
+        const want = if (v >= 2) p.add(root).add(tip) else p.add(root);
+        try testing.expect(skinnedAt(mesh, pal[0..sk.joints], v).approx(want, 1e-4));
+    };
+}
+
+test "anim: an animator's root names the joint that root motion locks or reports in a file with two armatures" {
+    var md = model_mod.loadTestFile("two_skeletons.glb") orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    const nj = md.skeleton.?.joints;
+    var pal: [max_joints]Rows = undefined;
+    const before = restPositions(&md, pal[0..nj]);
+    const b_mesh = &md.meshes[1];
+
+    const locked = playToEnd(.{ .md = &md, .clip = "Wave", .pal = pal[0..nj], .a = .{ .root = "b_root" } });
+    try testing.expectEqual(Vec3.zero, locked);
+    for (before[1], 0..) |p, v| {
+        const want = if (v >= 2) p.add(Vec3.v(0, 0, -1)) else p;
+        try testing.expect(skinnedAt(b_mesh, pal[0..nj], v).approx(want, 1e-4));
+    }
+
+    const kept = playToEnd(.{ .md = &md, .clip = "Wave", .pal = pal[0..nj], .a = .{ .root = "b_root", .root_motion = .extract } });
+    try testing.expect(kept.approx(Vec3.v(0, 0, 1), 1e-4));
+    try testing.expect(skinnedAt(b_mesh, pal[0..nj], 0).approx(before[1][0].add(Vec3.v(0, 0, 1)), 1e-4));
+
+    const first = playToEnd(.{ .md = &md, .clip = "Wave", .pal = pal[0..nj], .a = .{ .root_motion = .extract } });
+    try testing.expectEqual(Vec3.zero, first);
+}
+
+test "anim: the animation bounds of an animator hold the poses its root joint makes when locked, in a file with two armatures" {
+    var md = model_mod.loadTestFile("two_skeletons.glb") orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    const nj = md.skeleton.?.joints;
+    var pal: [max_joints]Rows = undefined;
+    const locked = Animator3D{ .root = "b_root" };
+    const box = md.animBounds(locked.rootJoint(&md));
+    const first_box = md.animBounds(md.root_joint);
+    var a = locked;
+    a.playOnce("Wave", 0);
+    var outside_first: u32 = 0;
+    for (0..25) |_| {
+        update(&a, &md, 0.05, null, pal[0..nj]);
+        for (md.meshes) |*mesh| for (0..mesh.vertices.len) |v| {
+            const p = skinnedAt(mesh, pal[0..nj], v);
+            for ([_]f32{ p.x, p.y, p.z }, [_]f32{ box.min.x, box.min.y, box.min.z }, [_]f32{ box.max.x, box.max.y, box.max.z }) |x, lo, hi| {
+                try testing.expect(x >= lo - 1e-4 and x <= hi + 1e-4);
+            }
+            try testing.expect(md.anim_bounds.min.z - 1e-4 <= p.z);
+            outside_first += @intFromBool(p.z < first_box.min.z - 0.1);
+        };
+    }
+    try testing.expect(outside_first > 0);
+    try testing.expect(box.min.z < first_box.min.z - 0.5);
+}
+
+test "anim: a joint name that two armatures share answers only in its qualified form, and the load warns with that form" {
+    var md = model_mod.loadTestFile("two_skeletons.glb") orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    const want = [_][]const u8{ "a_root", "a_root/tip", "b_root", "b_root/tip" };
+    try testing.expectEqual(want.len, md.joint_names.len);
+    for (want, md.joint_names) |w, n| try testing.expectEqualStrings(w, n);
+    try testing.expectEqual(@as(?usize, null), md.jointIndex("tip"));
+    try testing.expectEqual(@as(?usize, 1), md.jointIndex("a_root/tip"));
+    try testing.expectEqual(@as(?usize, 3), md.jointIndex("b_root/tip"));
+    try testing.expectEqual(@as(?usize, 2), md.jointIndex("b_root"));
+    try testing.expectEqual(@as(?usize, 2), md.jointIndex("b_root/b_root"));
+    try testing.expectEqualStrings("model: two_skeletons.glb: more than one armature has joints named 'tip': name one as '<root joint>/<joint>', such as 'a_root/tip'\n", md.joint_name_warning);
+
+    var rig = model_mod.loadTestFile("rig.glb") orelse return error.TestUnexpectedResult;
+    defer rig.deinit();
+    try testing.expectEqualStrings("", rig.joint_name_warning);
+}
+
+test "anim: two skins that bind a shared joint in poses no one transform reconciles load, each mesh where its skin binds it, and a clip on the joint moves both" {
+    var md = model_mod.loadTestFile("two_skins_two_poses.glb") orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    const nj = md.skeleton.?.joints;
+    try testing.expectEqual(@as(u16, 3), nj);
+    try testing.expectEqual(@as(?usize, 1), md.jointIndex("j1"));
+    try testing.expectEqualStrings("j1", md.joint_names[2]);
+    try testing.expectEqualStrings("", md.joint_name_warning);
+    var pal: [max_joints]Rows = undefined;
+    const before = restPositions(&md, pal[0..nj]);
+    const xs = [2]f32{ -0.5, 0.5 };
+    const tops = [2]f32{ 1, 0.5 };
+    for (before, xs, tops) |b, x, top| for (b, 0..) |p, v| {
+        try testing.expectApproxEqAbs(x, p.x, 0.15 + 1e-4);
+        try testing.expectApproxEqAbs(if (v >= 2) top else 0, p.y, 1e-4);
+    };
+    _ = playToEnd(.{ .md = &md, .clip = "Swing", .pal = pal[0..nj] });
+    for (md.meshes, before) |*mesh, b| for (b, 0..) |p, v| {
+        const want = if (v >= 2) p.add(Vec3.v(0.5, 0, 0)) else p;
+        try testing.expect(skinnedAt(mesh, pal[0..nj], v).approx(want, 1e-4));
+    };
+}
+
+test "anim: a skin bound through a mirror skins to the normals, tangents and bitangent sign its own matrices give" {
+    var md = model_mod.loadTestFile("two_skins_mirrored.glb") orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    const nj = md.skeleton.?.joints;
+    try testing.expectEqual(@as(u16, 2), nj);
+    var pal: [max_joints]Rows = undefined;
+    const before = restPositions(&md, pal[0..nj]);
+    for (before[1]) |p| try testing.expectApproxEqAbs(@as(f32, 0.5), p.x, 0.15 + 1e-4);
+    const mesh = &md.meshes[1];
+    for (mesh.vertices, mesh.skin_vertices) |v, s| {
+        const r = pal[s.joints[0]];
+        const n = Vec3.v(r[0] * v.normal[0] + r[1] * v.normal[1] + r[2] * v.normal[2], r[4] * v.normal[0] + r[5] * v.normal[1] + r[6] * v.normal[2], r[8] * v.normal[0] + r[9] * v.normal[1] + r[10] * v.normal[2]);
+        const t = Vec3.v(r[0] * v.tangent[0] + r[1] * v.tangent[1] + r[2] * v.tangent[2], r[4] * v.tangent[0] + r[5] * v.tangent[1] + r[6] * v.tangent[2], r[8] * v.tangent[0] + r[9] * v.tangent[1] + r[10] * v.tangent[2]);
+        try testing.expect(n.approx(Vec3.v(0, 0, 1), 1e-4));
+        try testing.expect(t.approx(Vec3.v(-1, 0, 0), 1e-4));
+        try testing.expectEqual(@as(f32, 1), v.tangent[3]);
+    }
 }
 
 fn writeTick(fp: *FramePalettes, a: *Animator3D, value: f32) void {

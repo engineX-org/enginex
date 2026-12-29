@@ -101,8 +101,7 @@ pub const JointAttachment = struct {
 
 fn listJoints(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
     const md = modelOf(req.world, req.entityOf(req.pick.joint.model_of)) orelse return .unknown;
-    const skin = md.skin orelse return .listed;
-    for (skin.joints) |nd| out.name(md.nodes[nd].name);
+    for (md.joint_names, 0..) |name, j| if (md.jointIndex(name) == j) out.name(name);
     return .listed;
 }
 
@@ -111,12 +110,6 @@ fn modelOf(w: *ecs.World, target: Entity) ?*const Model {
     const mr = w.get(Mesh3D, target) orelse return null;
     if (mr.rt.asset == assets.invalid) return null;
     return &(Assets.of(w) orelse return null).models.get(mr.rt.asset).model;
-}
-
-pub fn jointIndex(md: *const Model, name: []const u8) ?usize {
-    const skin = md.skin orelse return null;
-    for (skin.joints, 0..) |nd, j| if (std.mem.eql(u8, md.nodes[nd].name, name)) return j;
-    return null;
 }
 
 pub fn invertRows(m: Rows) Rows {
@@ -183,7 +176,7 @@ fn resolve(w: *ecs.World, models: *const assets.Models, e: Entity, att: *JointAt
         rt.state = .not_skinned;
         return;
     };
-    const j = jointIndex(md, att.joint) orelse {
+    const j = md.jointIndex(att.joint) orelse {
         rt.state = .unknown_joint;
         report.add(w, "render3d: JointAttachment of entity {d}: '{s}' has no joint '{s}'", .{ e.index, mr.mesh, att.joint });
         return;
@@ -201,14 +194,12 @@ fn displayed(w: *ecs.World, e: Entity, alpha: f32) Transform3D {
 }
 
 fn boundsReach(w: *ecs.World, target: Entity, md: *const Model, t: Transform3D, fr: m3.Frustum) bool {
-    _ = w;
-    _ = target;
     const wm = m3.Mat4.compose(t.pos, t.rot, t.scale);
     var b = md.bounds.transformed(wm);
     const ex = b.extents().scale(0.3);
     b.min = b.min.sub(ex);
     b.max = b.max.add(ex);
-    const ab = anim_lod.animBox(md);
+    const ab = anim_lod.animBox(.{ .md = md, .animator = w.get(anim.Animator3D, target) });
     if (!ab.isEmpty()) {
         const tb = ab.transformed(wm);
         b.min = b.min.min(tb.min);
@@ -379,7 +370,7 @@ pub fn install(w: *ecs.World) void {
 /// model loaded or no such joint.
 pub fn jointWorldLogic(w: *ecs.World, target: Entity, joint: []const u8) ?GlobalTransform3D {
     const md = modelOf(w, target) orelse return null;
-    const j = jointIndex(md, joint) orelse return null;
+    const j = md.jointIndex(joint) orelse return null;
     const rows: Rows = blk: {
         if (w.get(anim_graph.graph.AnimGraph, target)) |g| if (anim_graph.jointWorldLogic(g, md, j)) |r| break :blk r;
         const a = w.get(anim.Animator3D, target) orelse return null;

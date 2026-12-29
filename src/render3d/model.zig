@@ -1,10 +1,11 @@
 //! A 3D model on the CPU, read from a glTF 2.0 file (`.glb` or `.gltf`) with cgltf: meshes with
-//! tangents, one skin, animation clips, PBR metal-roughness materials and the encoded images. Image
+//! tangents, skins, animation clips, PBR metal-roughness materials and the encoded images. Image
 //! pixels stay encoded until the renderer uploads them, so loading a file costs milliseconds and
-//! tests need no GPU.
+//! tests need no GPU. The skins of a file merge into one skeleton: a node that two skins name is
+//! one joint, and skins with no joint in common sit side by side in it.
 //!
-//! Limits, all checked at load with an error that names the file: triangle lists only, one skin
-//! per file, at most `max_joints` joints (a vertex names its joints with one byte), at most
+//! Limits, all checked at load with an error that names the file: triangle lists only, at most
+//! `max_joints` joints over all skins (a vertex names its joints with one byte), at most
 //! `max_nodes` nodes in a skinned file. A vertex has up to `max_influences` joint weights: `JOINTS_0` and `JOINTS_1`; a file
 //! with more sets keeps the 8 largest weights of each vertex.
 const anim_clip = @import("../anim/clip.zig");
@@ -180,7 +181,11 @@ pub const Node = struct {
     skin: i32,
 };
 
+/// The joints of every skin of the file, in the order the skins first name them. A node is one joint, or one
+/// joint for each pose that skins bind it in: the first is the one its animation drives, and each other one is
+/// a child of the first that follows it.
 pub const Skin = struct {
+    /// The name of the file's first skin.
     name: []const u8,
     /// Node index of each joint.
     joints: []u32,
@@ -225,6 +230,22 @@ fn problem(diag: ?*Diag, comptime fmt: []const u8, args: anytype) void {
     log.err(fmt, args);
 }
 
+pub const RootBounds = struct {
+    joint: u16,
+    box: Aabb,
+};
+
+const SkinMap = struct {
+    joints: []u16,
+    bind: ?Mat4,
+};
+
+fn nearMat(a: Mat4, b: Mat4) bool {
+    var scale: f32 = 1;
+    for (a.m) |x| scale = @max(scale, @abs(x));
+    return a.approx(b, 1e-4 * scale);
+}
+
 /// A mesh node of the scene: draw `mesh` at `offset` (the node's world matrix in the rest pose;
 /// identity for a skinned mesh, whose joints carry the transform).
 pub const Instance = struct {
@@ -252,11 +273,19 @@ pub const Model = struct {
     clips: []Clip,
     /// Union of all instances in model space (bind pose).
     bounds: Aabb,
-    /// For a skinned model: a box around every pose any of its clips makes, bind pose included (see
-    /// `buildAnimBounds`). The bind-pose `bounds` when the model has no clips.
+    /// For a skinned model: a box around every pose any of its clips makes, bind pose included, with any root
+    /// joint locked or none (see `buildAnimBounds`). The bind-pose `bounds` when the model has no clips.
     anim_bounds: Aabb = .{},
-    /// Joint index of the skeleton's root joint (the one whose parent is not a joint).
+    /// For each root joint of a skinned model, the box around the poses its clips make with that joint locked or
+    /// none, bind pose included (see `animBounds`).
+    root_bounds: []const RootBounds = &.{},
+    /// Joint index of the skeleton's root joint: the root of the first skin's armature.
     root_joint: u32 = 0,
+    /// The name of each joint: the name of its node, or `<root joint>/<joint>` when joints of more than one
+    /// armature have that name. A node with several joints gives each the same name.
+    joint_names: []const []const u8 = &.{},
+    /// The warning the load printed about joint names that more than one armature has, empty when none.
+    joint_name_warning: []const u8 = "",
     /// Levels of detail of the model's meshes (1 is none) and the largest error of each level over all
     /// of them, in model units.
     lod_levels: u8 = 1,
@@ -331,6 +360,30 @@ pub const Model = struct {
             .clips = &.{},
             .bounds = o.bounds,
         };
+    }
+
+    /// The joint that `name` names: one of `joint_names`, or `<root joint>/<joint>` for any joint. A node with
+    /// several joints answers with its first. Null when no joint has the name, as for a name that joints of
+    /// more than one armature share.
+    pub fn jointIndex(md: *const Model, name: []const u8) ?usize {
+        for (md.joint_names, 0..) |n, j| if (std.mem.eql(u8, n, name)) return j;
+        const slash = std.mem.findScalarLast(u8, name, '/') orelse return null;
+        const sk = if (md.skeleton) |*s| s else return null;
+        const joints = md.skin.?.joints;
+        for (joints, 0..) |nd, j| {
+            if (!std.mem.eql(u8, md.nodes[nd].name, name[slash + 1 ..])) continue;
+            var r = j;
+            while (sk.parent[r] >= 0) r = @intCast(sk.parent[r]);
+            if (std.mem.eql(u8, md.nodes[joints[r]].name, name[0..slash])) return j;
+        }
+        return null;
+    }
+
+    /// The box around every pose the clips make when `root` is the root joint that root motion locks, or none is:
+    /// the entry of `root_bounds` for it, else `anim_bounds`.
+    pub fn animBounds(md: *const Model, root: usize) Aabb {
+        for (md.root_bounds) |rb| if (rb.joint == root) return rb.box;
+        return md.anim_bounds;
     }
 
     pub fn clipIndex(md: *const Model, name: []const u8) ?u32 {
@@ -500,43 +553,91 @@ pub const Model = struct {
             if (n != md.nodes.len) return error.Invalid;
         }
 
-        // Skin.
-        if (args.g.skins_count > 1) {
-            problem(args.diag, "model: {s}: {d} skins, the engine reads one per file\n", .{ args.rel, args.g.skins_count });
-            return error.Unsupported;
-        }
-        if (args.g.skins_count == 1) {
-            const src = &args.g.skins[0];
-            if (src.joints_count > max_joints) {
-                problem(args.diag, "model: {s}: {d} joints, at most {d}\n", .{ args.rel, src.joints_count, max_joints });
+        const skin_maps = try args.a.alloc(SkinMap, args.g.skins_count);
+        if (args.g.skins_count > 0) {
+            var joints: std.ArrayList(u32) = .empty;
+            var ibm: std.ArrayList(Mat4) = .empty;
+            const joint_of = try args.a.alloc(i32, md.nodes.len);
+            @memset(joint_of, -1);
+            for (skin_maps, 0..) |*sm, si| {
+                const src = &args.g.skins[si];
+                const local = try args.a.alloc(Mat4, src.joints_count);
+                @memset(local, Mat4.identity);
+                if (src.inverse_bind_matrices != null) {
+                    _ = c.cgltf_accessor_unpack_floats(src.inverse_bind_matrices, @ptrCast(local.ptr), src.joints_count * 16);
+                }
+                var fix: ?Mat4 = null;
+                var uniform = true;
+                for (local, 0..) |m, li| {
+                    const j = joint_of[c.cgltf_node_index(args.g, src.joints[li])];
+                    if (j < 0) continue;
+                    const cj = ibm.items[@intCast(j)].inverse().mul(m);
+                    if (fix) |f| {
+                        uniform = uniform and nearMat(f, cj);
+                    } else fix = cj;
+                }
+                const bind = if (!uniform) null else if (fix) |f| if (nearMat(f, Mat4.identity)) null else f else null;
+                const undo = if (bind) |b| b.inverse() else Mat4.identity;
+                sm.* = .{ .joints = try args.a.alloc(u16, src.joints_count), .bind = bind };
+                for (local, sm.joints, 0..) |m, *out, li| {
+                    const nd = c.cgltf_node_index(args.g, src.joints[li]);
+                    const want = m.mul(undo);
+                    const found: ?usize = for (joints.items, ibm.items, 0..) |jn, have, j| {
+                        if (jn == nd and nearMat(have, want)) break j;
+                    } else null;
+                    out.* = @intCast(found orelse joints.items.len);
+                    if (found != null) continue;
+                    if (joint_of[nd] < 0) joint_of[nd] = @intCast(joints.items.len);
+                    try joints.append(args.a, @intCast(nd));
+                    try ibm.append(args.a, want);
+                }
+            }
+            if (joints.items.len > max_joints) {
+                problem(args.diag, "model: {s}: {d} joints, at most {d}\n", .{ args.rel, joints.items.len, max_joints });
                 return error.Unsupported;
             }
-            const joints = try args.a.alloc(u32, src.joints_count);
-            for (joints, 0..) |*j, i| j.* = @intCast(c.cgltf_node_index(args.g, src.joints[i]));
-            const ibm = try args.a.alloc(Mat4, src.joints_count);
-            for (ibm) |*mm| mm.* = Mat4.identity;
-            if (src.inverse_bind_matrices != null) {
-                _ = c.cgltf_accessor_unpack_floats(src.inverse_bind_matrices, @ptrCast(ibm.ptr), src.joints_count * 16);
-            }
-            md.skin = .{ .name = try dupeZ(args.a, src.name), .joints = joints, .inverse_bind = ibm };
-            // The root joint: the first one whose parent node is not a joint.
-            for (joints, 0..) |jn, ji| {
+            md.skin = .{ .name = try dupeZ(args.a, args.g.skins[0].name), .joints = joints.items, .inverse_bind = ibm.items };
+            for (joints.items, 0..) |jn, ji| {
                 const par = md.nodes[jn].parent;
-                var parent_is_joint = false;
-                if (par >= 0) for (joints) |o| if (o == @as(u32, @intCast(par))) {
-                    parent_is_joint = true;
-                };
-                if (!parent_is_joint) {
+                if (joint_of[jn] == ji and (par < 0 or joint_of[@intCast(par)] < 0)) {
                     md.root_joint = @intCast(ji);
                     break;
                 }
             }
         }
 
-        // Meshes.
-        md.meshes = try args.a.alloc(Mesh, args.g.meshes_count);
+        var mesh_src: std.ArrayList(u32) = .empty;
+        var mesh_skins: std.ArrayList(i32) = .empty;
+        for (0..args.g.meshes_count) |mi| {
+            try mesh_src.append(args.a, @intCast(mi));
+            try mesh_skins.append(args.a, -1);
+        }
+        for (md.nodes) |*nd| {
+            if (nd.mesh < 0 or nd.skin < 0) continue;
+            const m: usize = @intCast(nd.mesh);
+            const y = skin_maps[@intCast(nd.skin)];
+            const same: ?usize = for (mesh_src.items, mesh_skins.items, 0..) |src_m, ms, k| {
+                if (src_m != mesh_src.items[m] or ms < 0) continue;
+                const x = skin_maps[@intCast(ms)];
+                const same_bind = if (x.bind) |xb| (if (y.bind) |yb| nearMat(xb, yb) else false) else y.bind == null;
+                if (same_bind and std.mem.eql(u16, x.joints, y.joints)) break k;
+            } else null;
+            if (same) |k| {
+                nd.mesh = @intCast(k);
+            } else if (mesh_skins.items[m] < 0) {
+                mesh_skins.items[m] = nd.skin;
+            } else {
+                nd.mesh = @intCast(mesh_src.items.len);
+                try mesh_src.append(args.a, mesh_src.items[m]);
+                try mesh_skins.append(args.a, nd.skin);
+            }
+        }
+        md.meshes = try args.a.alloc(Mesh, mesh_src.items.len);
         var warned_influences = false;
-        for (md.meshes, 0..) |*mesh, i| try buildMesh(.{ .a = args.a, .src = &args.g.meshes[i], .g = args.g, .rel = args.rel, .out = mesh, .warned_influences = &warned_influences, .diag = args.diag });
+        for (md.meshes, mesh_src.items, mesh_skins.items) |*mesh, src_m, ms| {
+            const skin: ?SkinMap = if (ms >= 0) skin_maps[@intCast(ms)] else if (skin_maps.len > 0) skin_maps[0] else null;
+            try buildMesh(.{ .a = args.a, .src = &args.g.meshes[src_m], .g = args.g, .rel = args.rel, .skin = skin, .out = mesh, .warned_influences = &warned_influences, .diag = args.diag });
+        }
 
         // Rest-pose world matrices, then the instances of the scene.
         const world = try args.a.alloc(Mat4, md.nodes.len);
@@ -600,10 +701,10 @@ pub const Model = struct {
         md.clips = try args.a.alloc(Clip, args.g.animations_count);
         for (md.clips, 0..) |*clip, i| try buildClip(.{ .a = args.a, .md = md, .src = &args.g.animations[i], .g = args.g, .out = clip, .keep_raw = args.keep_raw });
         for (md.clips) |clip| md.morph_clips = md.morph_clips or clip.morph != null;
-        try md.buildAnimBounds();
+        try md.buildAnimBounds(args.a);
     }
 
-    fn buildAnimBounds(md: *Model) LoadError!void {
+    fn buildAnimBounds(md: *Model, a: std.mem.Allocator) LoadError!void {
         md.anim_bounds = md.bounds;
         const sk = if (md.skeleton) |*s| s else return;
         const gpa = fileio.alloc;
@@ -629,21 +730,25 @@ pub const Model = struct {
         const rows = try gpa.alloc(anim_pose.Rows, nj);
         defer gpa.free(rows);
         var arena: anim_pose.PoseArena = undefined;
-        var out = Aabb{};
-        for (md.clips) |*clip| {
-            const n: usize = @max(2, @as(usize, @intFromFloat(@ceil(clip.duration * 30))) + 1);
-            for ([_]bool{ true, false }) |lock| {
-                const j0 = clip.baked.sampleJoint(sk.root_joint, 0);
+        var roots: std.ArrayList(RootBounds) = .empty;
+        for (sk.parent, 0..) |p, j| if (p < 0) try roots.append(a, .{ .joint = @intCast(j), .box = .{} });
+        var free = Aabb{};
+        for (0..roots.items.len + 1) |pass| {
+            const lock: ?usize = if (pass == 0) null else roots.items[pass - 1].joint;
+            const out = if (lock == null) &free else &roots.items[pass - 1].box;
+            for (md.clips) |*clip| {
+                const n: usize = @max(2, @as(usize, @intFromFloat(@ceil(clip.duration * 30))) + 1);
+                const j0 = if (lock) |rj| clip.baked.sampleJoint(rj, 0) else null;
                 for (0..n) |k| {
                     arena.reset();
                     const pose = arena.pose(sk);
                     clip.baked.sample(pose, clip.duration * @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(n - 1)));
-                    if (lock) if (j0) |r0| {
-                        var j = pose.joint(sk.root_joint);
+                    if (j0) |r0| {
+                        var j = pose.joint(lock.?);
                         j.t[0] = r0.t[0];
                         j.t[2] = r0.t[2];
-                        pose.setJoint(sk.root_joint, j);
-                    };
+                        pose.setJoint(lock.?, j);
+                    }
                     sk.palette(pose, rows);
                     for (boxes, rows) |b, r| {
                         if (b.isEmpty()) continue;
@@ -661,8 +766,16 @@ pub const Model = struct {
                 }
             }
         }
-        md.anim_bounds.grow(out.min);
-        md.anim_bounds.grow(out.max);
+        for (roots.items) |*rb| {
+            for ([_]Aabb{ md.bounds, free }) |b| if (!b.isEmpty()) {
+                rb.box.grow(b.min);
+                rb.box.grow(b.max);
+            };
+            if (rb.box.isEmpty()) continue;
+            md.anim_bounds.grow(rb.box.min);
+            md.anim_bounds.grow(rb.box.max);
+        }
+        md.root_bounds = roots.items;
     }
 
     fn buildSkeleton(md: *Model, a: std.mem.Allocator, world: []const Mat4) LoadError!void {
@@ -670,7 +783,9 @@ pub const Model = struct {
         const nj = sk.joints.len;
         const joint_of = try a.alloc(i32, md.nodes.len);
         @memset(joint_of, -1);
-        for (sk.joints, 0..) |nd, j| joint_of[nd] = @intCast(j);
+        for (sk.joints, 0..) |nd, j| {
+            if (joint_of[nd] < 0) joint_of[nd] = @intCast(j);
+        }
         const rank = try a.alloc(u32, md.nodes.len);
         for (md.order, 0..) |ni, r| rank[ni] = @intCast(r);
         const parent = try a.alloc(i16, nj);
@@ -678,6 +793,10 @@ pub const Model = struct {
         var has_base: anim_pose.JointBits = 0;
         for (sk.joints, 0..) |nd, j| {
             base[j] = anim_pose.identity_rows;
+            if (joint_of[nd] != j) {
+                parent[j] = @intCast(joint_of[nd]);
+                continue;
+            }
             var p = md.nodes[nd].parent;
             const direct = p;
             while (p >= 0 and joint_of[@intCast(p)] < 0) p = md.nodes[@intCast(p)].parent;
@@ -710,9 +829,42 @@ pub const Model = struct {
         const rest = try a.alloc(anim_pose.Group, ng);
         @memset(rest, anim_pose.Group.identity);
         for (sk.joints, 0..) |nd, j| {
+            if (joint_of[nd] != j) continue;
             const n = md.nodes[nd];
             const v = anim_pose.Pose.JointTrs{ .r = .{ n.r.x, n.r.y, n.r.z, n.r.w }, .t = .{ n.t.x, n.t.y, n.t.z }, .s = .{ n.s.x, n.s.y, n.s.z } };
             (anim_pose.Pose{ .groups = rest }).setJoint(j, v);
+        }
+        const names = try a.alloc([]const u8, nj);
+        var repeated: std.ArrayList(u8) = .empty;
+        var example: []const u8 = "";
+        for (sk.joints, names, 0..) |nd, *out, j| {
+            const first: usize = @intCast(joint_of[nd]);
+            if (first != j) {
+                out.* = names[first];
+                continue;
+            }
+            const name = md.nodes[nd].name;
+            var others: u32 = 0;
+            var earlier = false;
+            for (sk.joints, 0..) |other, k| {
+                if (joint_of[other] != k or other == nd or !std.mem.eql(u8, md.nodes[other].name, name)) continue;
+                others += 1;
+                earlier = earlier or k < j;
+            }
+            if (others == 0) {
+                out.* = name;
+                continue;
+            }
+            var r = j;
+            while (parent[r] >= 0) r = @intCast(parent[r]);
+            out.* = try a.print("{s}/{s}", .{ md.nodes[sk.joints[r]].name, name });
+            if (example.len == 0) example = out.*;
+            if (!earlier) try repeated.print(a, "{s}'{s}'", .{ if (repeated.items.len > 0) ", " else "", name });
+        }
+        md.joint_names = names;
+        if (repeated.items.len > 0) {
+            md.joint_name_warning = try a.print("model: {s}: more than one armature has joints named {s}: name one as '<root joint>/<joint>', such as '{s}'\n", .{ md.path, repeated.items, example });
+            log.warn("{s}", .{md.joint_name_warning});
         }
         md.skeleton = .{
             .joints = @intCast(nj),
@@ -904,7 +1056,7 @@ fn quantiseWeights(w: []const f32) [8]u8 {
     return q;
 }
 
-fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, out: *Mesh, warned_influences: *bool, diag: ?*Diag }) LoadError!void {
+fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, skin: ?SkinMap, out: *Mesh, warned_influences: *bool, diag: ?*Diag }) LoadError!void {
     var verts: std.ArrayList(Vertex) = .empty;
     var skin_verts: std.ArrayList(SkinVertex) = .empty;
     var skin_verts1: std.ArrayList(SkinVertex) = .empty;
@@ -996,7 +1148,8 @@ fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: 
         while (sets < max_sets and joint_accs[sets] != null and weight_accs[sets] != null) sets += 1;
         if (sets > 0) {
             any_skin = true;
-            const njoints: u32 = if (o.g.skins_count > 0) @intCast(o.g.skins[0].joints_count) else 0;
+            const table: []const u16 = if (o.skin) |s| s.joints else &.{};
+            const njoints: u32 = @intCast(table.len);
             try skin_verts.resize(o.a, base + n);
             const sv = skin_verts.items[base..];
             const wide = sets > 1;
@@ -1056,7 +1209,7 @@ fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: 
                 var jq: [8]u8 = @splat(0);
                 for (0..total) |k| {
                     if (jall[k] < njoints) {
-                        jq[k] = @intCast(jall[k]);
+                        jq[k] = @intCast(table[jall[k]]);
                     } else if (q[k] > 0) {
                         problem(o.diag, "model: {s}: vertex {d} is weighted to joint {d}, the skin has {d} joints\n", .{ o.rel, i, jall[k], njoints });
                         return error.Invalid;
@@ -1080,6 +1233,25 @@ fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: 
         problem(o.diag, "model: {s}: mesh mixes skinned and unskinned primitives\n", .{o.rel});
         return error.Unsupported;
     }
+    if (any_skin) if (o.skin) |s| if (s.bind) |b| {
+        const nm = b.inverse().transposed();
+        bounds = .{};
+        for (verts.items) |*v| {
+            const p = b.transformPoint(Vec3.v(v.pos[0], v.pos[1], v.pos[2]));
+            const n = nm.transformDir(Vec3.v(v.normal[0], v.normal[1], v.normal[2])).normalized();
+            const t = b.transformDir(Vec3.v(v.tangent[0], v.tangent[1], v.tangent[2])).normalized();
+            v.pos = .{ p.x, p.y, p.z };
+            v.normal = .{ n.x, n.y, n.z };
+            v.tangent = .{ t.x, t.y, t.z, v.tangent[3] };
+            bounds.grow(p);
+        }
+        for (deltas.items) |*d| {
+            const dp = b.transformDir(Vec3.v(d.dpos[0], d.dpos[1], d.dpos[2]));
+            const dn = nm.transformDir(Vec3.v(d.dnor[0], d.dnor[1], d.dnor[2]));
+            d.dpos = .{ dp.x, dp.y, dp.z };
+            d.dnor = .{ dn.x, dn.y, dn.z };
+        }
+    };
     var morph: ?Morph = null;
     if (targets > 0 and verts.items.len > 0) {
         morph = try buildMorph(o.a, o.src, targets, verts.items.len, deltas.items);
@@ -1318,7 +1490,9 @@ const RankCtx = struct {
     rank: []const u32,
     joints: []const u32,
     fn lt(c_: RankCtx, x: u16, y: u16) bool {
-        return c_.rank[c_.joints[x]] < c_.rank[c_.joints[y]];
+        const rx = c_.rank[c_.joints[x]];
+        const ry = c_.rank[c_.joints[y]];
+        return rx < ry or rx == ry and x < y;
     }
 };
 
@@ -1400,7 +1574,9 @@ fn buildClip(o: struct { a: std.mem.Allocator, md: *const Model, src: *allowzero
     const sk = o.md.skeleton orelse return;
     const sks = o.md.skin.?;
     var joint_of: [max_nodes]i16 = @splat(-1);
-    for (sks.joints, 0..) |nd, j| joint_of[nd] = @intCast(j);
+    for (sks.joints, 0..) |nd, j| {
+        if (joint_of[nd] < 0) joint_of[nd] = @intCast(j);
+    }
     o.out.baked = try bakeClip(o.a, &sk, joint_of[0..o.md.nodes.len], cs);
 }
 

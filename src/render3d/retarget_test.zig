@@ -601,7 +601,7 @@ fn runCrowd(env: *Env, workers: u32, reach: ?Vec3) !Crowd {
     var out: Crowd = .{ .pals = undefined, .shared = anim_lod.State.of(&w).stats.shared, .hand = .{}, .attached = w.get(tr.GlobalTransform3D, sword).?.pos };
     for (walkers, &out.pals) |e, *p| p.* = try std.testing.allocator.dupe(u8, paletteBytes(&w, e));
     const md = modelOf(&w, walkers[0]);
-    const j = attach.jointIndex(md, "lowerarm02.R").?;
+    const j = md.jointIndex("lowerarm02.R").?;
     const g = w.get(tr.GlobalTransform3D, walkers[0]).?.*;
     out.hand = g.pos.add(g.rot.rotate(jointPos(&w, walkers[0], j).mul(g.scale)));
     return out;

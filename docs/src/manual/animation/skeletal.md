@@ -10,6 +10,29 @@ has a `Transform3D` and a `Mesh3D` with the model:
 `clip` is the clip that plays when the entity first appears. Empty plays
 nothing, and the model stays in its rest pose.
 
+A file can have several skins, as when an exporter writes one skin for each
+mesh on an armature. The loader merges them into one skeleton. A node that two
+skins name is one joint, so a clip that moves it moves every mesh weighted to
+it. Skins with no joint in common, such as two armatures in one file, sit side
+by side in the skeleton.
+
+Two skins can bind a shared node in different poses. When one transform maps
+one skin's poses onto the other's for every joint they share, the loader moves
+that skin's meshes by it. Otherwise the node gets one joint for each pose. The
+first one is the joint that the node's animation drives, and each other one
+follows it as its child, so clips, IK and attachments move every mesh on the
+node.
+
+## Joint names
+
+A joint has the name of its node. A component that names a joint, such as a
+`JointAttachment`, an `IkRig` constraint or `root`, finds it with
+`Model.jointIndex`. A node with several joints answers with the first one.
+When joints of more than one armature share a name, such as two `Hips`, that
+name finds no joint. Write it as `<root joint>/<joint>`, as in
+`Armature_b/Hips`, and the load prints a warning that lists such names.
+`Model.joint_names` holds the name of each joint in the form that finds it.
+
 ## Playing clips
 
 ```zig
@@ -30,7 +53,9 @@ nothing, and the model stays in its rest pose.
 
 `root_motion` is `.off` by default. The horizontal translation of the root
 joint is then held at its value at the start of the clip, so a run cycle stays
-in place. `.extract` leaves the pose as the clip has it and puts the root's
+in place. `root` names the root joint. It is empty by default, which is the
+root of the first skin's armature. In a file with two armatures, name the
+other one's root to lock or move by it. `.extract` leaves the pose as the clip has it and puts the root's
 horizontal movement of the last update in `root_delta`, in model space.
 `.apply` also moves the entity's `Transform3D` by it.
 
@@ -70,9 +95,8 @@ antialiasing however many ticks ran between two frames.
 
 ## Limits
 
-- A file has one skin.
-- A skin has at most 256 joints, since a vertex names its joints with one
-  byte.
+- A file has at most 256 joints over all its skins, since a vertex names its
+  joints with one byte.
 - A skinned file has at most 1024 nodes.
 - A vertex has up to 8 joint influences, from `JOINTS_0`/`WEIGHTS_0` and
   `JOINTS_1`/`WEIGHTS_1`. The loader rescales the weights to sum to 255. A file

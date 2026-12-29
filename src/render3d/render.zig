@@ -518,7 +518,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, pr
         b.min = b.min.sub(ex);
         b.max = b.max.add(ex);
         if (ctx.tight_bounds) {
-            const ab = anim_lod.animBox(&asset.model);
+            const ab = anim_lod.animBox(.{ .md = &asset.model, .animator = a });
             if (!ab.isEmpty()) {
                 const tb = ab.transformed(wm);
                 b.min = b.min.min(tb.min);

@@ -11,7 +11,7 @@ materials](../materials-and-shaders.md#mesh-materials)).
 The engine reads a file with cgltf and takes from it:
 
 - the meshes, with their normals and tangents;
-- one skin and its animation clips ([Skeletal
+- its skins and animation clips ([Skeletal
   animation](../animation/skeletal.md));
 - morph targets ([Morph targets](../animation/morph-targets.md));
 - metal-roughness materials: the base colour, metallic, roughness, emissive,
@@ -26,8 +26,7 @@ cutoff, and one with `BLEND` draws in the transparent pass.
 A file that breaks a limit fails to load with an error that names it:
 
 - triangle lists only;
-- one skin per file;
-- at most 256 joints in the skin;
+- at most 256 joints over all skins;
 - at most 1024 nodes in a skinned file.
 
 A vertex keeps up to 8 joint weights from `JOINTS_0` and `JOINTS_1`. A file
