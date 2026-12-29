@@ -117,6 +117,7 @@ pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, In
 /// when it ends. `target` is the entity whose component changes.
 pub const Tween = struct {
     pub const scene_group = "Animation";
+    pub const scene_needs = .{ .install = @import("anim.zig"), .call = "anim.install" };
     pub const scene_name = "Tween";
     pub const scene_skip = .{ "bound", "born" };
     pub const scene_hints = .{
@@ -245,6 +246,7 @@ pub const Callback = struct {
 /// is its own entity; `Anim.after` makes one. The callback is not saved: a call loaded from a scene sends the event only.
 pub const DelayedCall = struct {
     pub const scene_group = "Animation";
+    pub const scene_needs = .{ .install = @import("anim.zig"), .call = "anim.install" };
     pub const scene_name = "DelayedCall";
     pub const scene_skip = .{ "callback", "born" };
 
@@ -272,6 +274,7 @@ pub const CallOpts = struct {
 /// Plays a `.timeline` file on its entity (or on `target`).
 pub const TimelinePlayer = struct {
     pub const scene_group = "Animation";
+    pub const scene_needs = .{ .install = @import("anim.zig"), .call = "anim.install" };
     pub const scene_name = "TimelinePlayer";
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{

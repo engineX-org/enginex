@@ -735,6 +735,11 @@ pub const World = struct {
         return true;
     }
 
+    /// True once `firstInstall` has been called on this world with `key`.
+    pub fn installed(w: *World, Key: type) bool {
+        return w.resource(InstallMark(Key)) != null;
+    }
+
     /// `error.WorldMoved` when this world has render hooks and is not at the address it had when its first hook was
     /// added: the engine would run the hooks on memory that is not the world. `addRenderHook`, `update` and
     /// `runRenderHooks` assert it in Debug and ReleaseSafe builds.

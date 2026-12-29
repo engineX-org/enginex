@@ -27,6 +27,7 @@ pub const AgentState = enum {
 /// target that is full; without one, set `Body2D.velocity` from it.
 pub const NavAgent2D = struct {
     pub const scene_group = "Navigation";
+    pub const scene_needs = .{ .install = @import("nav2d.zig"), .call = "nav2d.install" };
     pub const scene_dims = .@"2d";
     /// Pixels per second along the path.
     speed: f32 = 100,

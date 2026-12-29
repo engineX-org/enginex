@@ -27,6 +27,7 @@
 //!     pub const scene_runtime = .{ "rot" };            // angles in radians or quaternions; the file holds `rot_deg`
 //!     pub const scene_derives = .{ Body2D, Collider }; // components built from this one at load and by `World.spawn`
 //!     pub fn sceneDerive(world: *ecs.World, ents: []const ecs.Entity) void // fills them for the entities of a load, an instance or a spawn
+//!     pub const scene_needs = .{ .install = physics, .call = "physics.install", .partners = .{"Collider"} }; // the Inspector notes what the game lacks
 //!     pub const scene_hints = .{                       // inspector hints per field
 //!         .patrol_range = .{ .min = 0, .max = 2000, .step = 8 },
 //!         .art = .{ .asset = .texture },

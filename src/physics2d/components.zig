@@ -37,6 +37,7 @@ pub const BodyKind = enum(u8) {
 /// `PrevTransform2D`, so the body moves smoothly between ticks.
 pub const Body2D = struct {
     pub const scene_group = "Physics";
+    pub const scene_needs = .{ .install = @import("physics2d.zig"), .call = "physics2d.install", .partners = .{"Collider2D"} };
     pub const scene_dims = .@"2d";
     pub const scene_derives = .{tr.PrevTransform2D};
     kind: BodyKind = .dynamic,

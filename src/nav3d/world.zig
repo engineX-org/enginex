@@ -25,6 +25,7 @@ pub const stamp_ext = navfile.stamp_ext;
 /// of the scene. The nav system loads `asset` when the first agent needs it; `bake` makes the file.
 pub const NavMesh3D = struct {
     pub const scene_group = "Navigation";
+    pub const scene_needs = .{ .install = @import("nav3d.zig"), .call = "nav3d.install" };
     pub const scene_dims = .@"3d";
     /// The baked file (`.navmesh`), in the asset folder. Empty: no mesh until the game sets one.
     asset: []const u8 = "",

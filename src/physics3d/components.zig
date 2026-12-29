@@ -31,6 +31,7 @@ pub const BodyKind = enum(u8) {
 /// body moves smoothly between ticks.
 pub const Body3D = struct {
     pub const scene_group = "Physics";
+    pub const scene_needs = .{ .install = @import("physics3d.zig"), .call = "physics3d.install", .partners = .{"Collider3D"} };
     pub const scene_dims = .@"3d";
     pub const scene_derives = .{tr.PrevTransform3D};
     kind: BodyKind = .dynamic,

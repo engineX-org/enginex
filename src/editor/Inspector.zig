@@ -178,7 +178,7 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
     if (c.igButton("Add component...")) _ = c.igOpenPopup("add_component", 0);
     ui.add_button = ig.itemCentre();
     if (c.igBeginPopup("add_component", 0)) {
-        var lb: [96]u8 = undefined;
+        var lb: [256]u8 = undefined;
         ui.filterBox();
         const filter = std.mem.sliceTo(&ui.entity_filter, 0);
         var any = false;
@@ -199,7 +199,10 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
                 } else true;
                 // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
                 if (present) c.igBeginDisabled(true);
-                const hit = c.igSelectable(ig.labelf(&lb, "{s}{s}", .{ en.name, if (present) "  (present)" else "" }).ptr);
+                var needs: scene.Notes = .{};
+                fields.needNotes(.{ .reg = doc.reg, .w = w, .en = en, .out = &needs });
+                const need = if (needs.len > 0) needs.all()[0].message() else "";
+                const hit = c.igSelectable(ig.labelf(&lb, "{s}{s}{s}{s}", .{ en.name, if (present) "  (present)" else "", if (need.len > 0) "  " else "", need }).ptr);
                 if (present) c.igEndDisabled();
                 ui.marks.mark("add:{s}", .{en.name});
                 if (i < ui.add_option.len) ui.add_option[i] = ig.itemCentre();
@@ -443,6 +446,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     args.ed.navigation.sync(&args.ed.doc);
     fields.notesOf(args.en, w, args.e, &notes);
     fields.pickNotes(.{ .reg = doc.reg, .w = w, .e = args.e, .en = args.en, .bytes = live, .out = &notes });
+    fields.needNotes(.{ .reg = doc.reg, .w = w, .en = args.en, .out = &notes });
     for (notes.all()) |*row| {
         ig.textColoredf(if (row.ok) dim else ig.v4(1, 0.3, 0.3, 1), "{s}", .{row.message()});
     }

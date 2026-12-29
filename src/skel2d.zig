@@ -819,6 +819,7 @@ const Rt = struct {
 /// to it makes the entity move smoothly between ticks.
 pub const Skeleton2D = struct {
     pub const scene_group = "Animation";
+    pub const scene_needs = .{ .install = @import("skel2d.zig"), .call = "skel2d.install" };
     pub const scene_dims = .@"2d";
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{

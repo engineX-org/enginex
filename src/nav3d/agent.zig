@@ -25,6 +25,7 @@ pub const AgentState = enum {
 /// target that is full.
 pub const NavAgent3D = struct {
     pub const scene_group = "Navigation";
+    pub const scene_needs = .{ .install = @import("nav3d.zig"), .call = "nav3d.install" };
     pub const scene_dims = .@"3d";
     /// Meters per second along the path.
     speed: f32 = 3.5,
