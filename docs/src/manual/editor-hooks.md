@@ -84,10 +84,12 @@ interface code. A test or a script drives it without a window:
 {{#include ../../snippets/editor-hooks.zig:commands}}
 ```
 
-`doc.reparent(sid, parent, .world)` keeps the entity where it is in the world,
-and `.local` keeps its local transform. A null parent moves it to the top
-level, or to the root in a prefab tab. `zig build test-editor` runs the
-editor's own tests this way.
+A command takes the scene ids it acts on as a slice, so the same call serves
+one entity and a selection: `doc.selection.items` is the editor's selection.
+`doc.reparent` with `.keep = .world`, the default, keeps each entity where it
+is in the world, and `.local` keeps its local transform. A null parent moves
+it to the top level, or to the root in a prefab tab. `zig build test-editor`
+runs the editor's own tests this way.
 
 ## Scripted sessions
 

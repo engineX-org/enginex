@@ -61,16 +61,16 @@ fn afterChange(t: *Tabs, ed: *Editor, from: usize) void {
         }
     }
     if (ed.is3d) {
-        if (!ed.view3d.cam_placed and ed.doc.selected != null) {
+        if (!ed.view3d.cam_placed and ed.doc.primary() != null) {
             ed.view3d.cam_placed = true;
             ed.view3d.cam = cam3.firstView(null);
-            ed.viewport.focusEntity(.{ .ed = ed, .sid = ed.doc.selected.?, .fit = true });
+            ed.viewport.focusEntity(.{ .ed = ed, .sid = ed.doc.primary().?, .fit = true });
             ed.view3d.cam_move.finish(&ed.view3d.cam);
         }
         return;
     }
     // First time here: a prefab tab shows its one instance, framed; a scene tab starts on what it holds.
-    if (ed.doc.selected) |s| {
+    if (ed.doc.primary()) |s| {
         ed.viewport.focusEntity(.{ .ed = ed, .sid = s, .fit = true });
         focus.finish(&ed.viewport.cam, &ed.viewport.cam_move);
     } else ed.viewport.cam_placed = false;

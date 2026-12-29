@@ -231,7 +231,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             sc.fail("cannot create an entity: {s}", .{@errorName(err)});
             break :blk null;
         },
-        160 => if (sc.timing) |id| s.doc().deleteEntity(id) catch |err| sc.fail("cannot delete entity {d}: {s}", .{ id, @errorName(err) }),
+        160 => if (sc.timing) |id| s.doc().deleteEntities(&.{id}) catch |err| sc.fail("cannot delete entity {d}: {s}", .{ id, @errorName(err) }),
         165 => sc.growFloor(s),
         // A floor with its style: the Inspector shows the style's textures and colours.
         170 => s.selectAndFrame(sc.floor.?),

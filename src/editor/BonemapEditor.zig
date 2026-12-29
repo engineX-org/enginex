@@ -278,7 +278,7 @@ const Subject = struct {
 };
 
 fn subject(ui: *Ui, doc: *Doc) ?Subject {
-    const ent = doc.selectedEntity() orelse return null;
+    const ent = doc.primaryEntity() orelse return null;
     const w = doc.world();
     const mr = w.get(render3d_comps.Mesh3D, ent) orelse return null;
     if (mr.rt.asset == render3d_assets.invalid) return null;

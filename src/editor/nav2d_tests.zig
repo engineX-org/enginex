@@ -340,7 +340,7 @@ test "editor: a 2D bake says why it cannot run, and a .navmesh2d is a file kind 
     const doc = &h.ed.doc;
     try std.testing.expectError(error.NoNavMesh, Navigation.bake(doc, .{}));
     const sid = try doc.createEntity("navigation");
-    try doc.addComponent(sid, "NavMesh2D");
+    try doc.addComponent(.{ .ids = &.{sid}, .comp = "NavMesh2D" });
     try std.testing.expectError(error.NoAsset, Navigation.bake(doc, .{}));
     h.ed.navigation.bakeAndReport(h.ed, .{});
     try expectHas(h.ed.console.at(h.ed.console.len() - 1).slice(), "the NavMesh2D names no file");

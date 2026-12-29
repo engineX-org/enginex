@@ -125,20 +125,18 @@ pub fn run(p: *Probe, g: *Game) u8 {
 
     const made = d.instantiatePrefab("prefabs/rebel.scene", .{ .x = 100, .y = 100 }) catch 0;
     p.check(made != 0 and g.world.has(Enemy, d.entity(made).?), "a prefab instance appears");
-    const dup = d.duplicateEntity(made) catch blk: {
-        p.fail("duplicate");
-        break :blk 0;
-    };
+    d.duplicateEntities(&.{made}) catch p.fail("duplicate");
+    const dup = d.primary() orelse 0;
     p.check(dup > made and d.entity(dup) != null, "a duplicate has a fresh id");
-    d.deleteEntity(made) catch p.fail("delete");
+    d.deleteEntities(&.{made}) catch p.fail("delete");
     p.check(d.entity(made) == null, "delete removes the entity");
-    p.check(if (d.deleteEntity(yard)) |_| false else |_| true, "a node of an instanced scene cannot be deleted alone");
+    p.check(if (d.deleteEntities(&.{yard})) |_| false else |_| true, "a node of an instanced scene cannot be deleted alone");
     d.undo() catch |err| @panic(@errorName(err));
     d.undo() catch |err| @panic(@errorName(err));
     d.undo() catch |err| @panic(@errorName(err));
     p.same(&d, file, "undo of delete, duplicate and instance restores the file");
-    d.addComponent(idOf(g, "hero"), "PointLight2D") catch p.fail("add component");
-    d.removeComponent(idOf(g, "hero"), "PointLight2D") catch p.fail("remove component");
+    d.addComponent(.{ .ids = &.{idOf(g, "hero")}, .comp = "PointLight2D" }) catch p.fail("add component");
+    d.removeComponent(.{ .ids = &.{idOf(g, "hero")}, .comp = "PointLight2D" }) catch p.fail("remove component");
     d.undo() catch |err| @panic(@errorName(err));
     d.undo() catch |err| @panic(@errorName(err));
     p.same(&d, file, "undo of component changes restores the file");

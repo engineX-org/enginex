@@ -7,11 +7,9 @@ const m = @import("../math.zig");
 const profile = @import("../profile.zig");
 const sokol = @import("sokol");
 const std = @import("std");
-const transform = @import("../transform.zig");
 const c = ig.c;
 const camera2d = @import("../camera2d/camera2d.zig");
 const camera2d_overlay = @import("camera2d_overlay.zig");
-const fields = @import("fields.zig");
 const focus = @import("focus.zig");
 const host_mod = @import("host.zig");
 const ik_overlay = @import("ik_overlay.zig");
@@ -38,6 +36,8 @@ cam_placed: bool = false,
 scene: state.Panel = .{},
 game: state.Panel = .{},
 drag: ?state.Drag = null,
+dragged: std.ArrayList(state.Dragged) = .empty,
+box: ?state.BoxSelect = null,
 /// The scene view's last click, for cycling through what lies under one spot.
 last_click: ig.ImVec2 = .{ .x = -100, .y = -100 },
 cycle: usize = 0,
@@ -150,22 +150,36 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space) {
         const close = @abs(mp.x - v.last_click.x) < 4 and @abs(mp.y - v.last_click.y) < 4;
         v.last_click = mp;
+        var under: ?u32 = null;
         if (hits.items.len == 0) {
-            ed.doc.select(null);
             v.cycle = 0;
         } else {
-            var idx: usize = 0;
-            if (close) {
-                v.cycle += 1;
-                idx = v.cycle % hits.items.len;
-            } else v.cycle = 0;
-            const sid = hits.items[idx].sid;
-            ed.doc.select(sid);
+            if (close) v.cycle += 1 else v.cycle = 0;
+            under = hits.items[v.cycle % hits.items.len].sid;
+        }
+        if (io.*.KeyShift or io.*.KeyCtrl or io.*.KeySuper) {
+            v.box = .{ .start = mp, .extend = true, .toggle = under };
+        } else if (under) |sid| {
+            const selects_alone = ed.doc.editable() and ed.doc.isSelected(sid) and ed.doc.selection.items.len > 1;
+            if (selects_alone) ed.report("select", ed.doc.selectAlso(sid)) else ed.doc.select(sid);
             ed.hierarchy.scroll_to = sid;
-            if (ed.doc.editable()) v.beginDrag(ed, sid, world_mouse, mp);
+            if (ed.doc.editable()) v.beginDrag(.{ .ed = ed, .sid = sid, .world_mouse = world_mouse, .mp = mp, .selects_alone = selects_alone });
+        } else {
+            ed.doc.select(null);
+            v.box = .{ .start = mp, .extend = false };
         }
     }
     v.updateDrag(ed, world_mouse, mp);
+    if (v.boxReleased(mp)) |b| {
+        if (b.started) {
+            const a = v.scene.toWorld(v.cam, b.lo(mp).x, b.lo(mp).y);
+            const z = v.scene.toWorld(v.cam, b.hi(mp).x, b.hi(mp).y);
+            var held: std.ArrayList(u32) = .empty;
+            defer held.deinit(ed.gpa);
+            ed.report("box select", ed.doc.pickRect(.{ .items = ed.items.items, .rect = .{ .pos = a, .size = z.sub(a) }, .out = &held }));
+            ed.report("box select", ed.doc.selectMany(.{ .ids = held.items, .extend = b.extend }));
+        } else if (b.toggle) |sid| ed.report("select", ed.doc.toggleSelected(sid));
+    }
 
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     c.ImDrawList_PushClipRect(dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
@@ -174,6 +188,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     if (ed.show_outlines) v.drawOutlines(ed, dl);
     v.drawPlaceholders(ed, dl);
     v.drawSelection(ed, dl);
+    v.drawBox(dl, mp);
     var tb: [96]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
     const info = if (hovered)
@@ -236,10 +251,22 @@ fn placeCamera(v: *Viewport, ed: *Editor) void {
     }
 }
 
-/// Frames the selected entity like `focusEntity` with `fit`; does nothing without a selection.
 pub fn frameSelected(v: *Viewport, ed: *Editor) void {
-    const sid = ed.doc.selected orelse return;
-    v.focusEntity(.{ .ed = ed, .sid = sid, .fit = true });
+    const ids = ed.doc.selection.items;
+    if (ids.len == 0) return;
+    if (ids.len == 1) return v.focusEntity(.{ .ed = ed, .sid = ids[0], .fit = true });
+    if (profile.has3d and ed.is3d) return ed.view3d.frameSelection(ed);
+    var lo = Vec2{ .x = std.math.floatMax(f32), .y = std.math.floatMax(f32) };
+    var hi = Vec2{ .x = -std.math.floatMax(f32), .y = -std.math.floatMax(f32) };
+    var any = false;
+    for (ids) |sid| {
+        const f = ed.doc.focusOf(sid) orelse continue;
+        const b: m.Rect = f.bounds orelse .{ .pos = f.center, .size = .{} };
+        lo = .{ .x = @min(lo.x, b.pos.x), .y = @min(lo.y, b.pos.y) };
+        hi = .{ .x = @max(hi.x, b.end().x), .y = @max(hi.y, b.end().y) };
+        any = true;
+    }
+    if (any) focus.fit(v.cam, &v.cam_move, .{ .pos = lo, .size = hi.sub(lo) }, .{ .x = v.scene.size.x, .y = v.scene.size.y });
 }
 
 /// Pans the camera to entity `sid`. With `fit` it also zooms to fit the entity's bounds, or for a 2D
@@ -254,23 +281,41 @@ pub fn focusEntity(v: *Viewport, o: struct { ed: *Editor, sid: u32, fit: bool })
     if (o.fit and f.bounds != null) focus.fit(v.cam, &v.cam_move, f.bounds.?, view) else focus.centerOn(v.cam, &v.cam_move, f.center);
 }
 
-fn beginDrag(v: *Viewport, ed: *Editor, sid: u32, world_mouse: Vec2, mp: ig.ImVec2) void {
-    const doc = &ed.doc;
-    const p: ?Vec2 = pos: {
-        const e = doc.entity(sid) orelse break :pos null;
-        const entry = doc.reg.indexOf(transform.Transform2D) orelse break :pos null;
-        if (doc.isDerived(e, entry)) break :pos null;
-        const b = doc.world().componentBytes(e, doc.reg.ids[entry]) orelse break :pos null;
-        const loc = fields.locate(&doc.reg.entries[entry].fields, "pos") orelse break :pos null;
-        var at: Vec2 = .{};
-        @memcpy(std.mem.asBytes(&at), b[loc.offset..][0..8]);
-        break :pos at;
-    };
-    const from = p orelse {
-        ed.setStatus("#{d} gets its position from other values; edit them in the Inspector", .{sid});
+fn beginDrag(v: *Viewport, o: struct { ed: *Editor, sid: u32, world_mouse: Vec2, mp: ig.ImVec2, selects_alone: bool }) void {
+    const doc = &o.ed.doc;
+    const from = doc.movablePos(o.sid) orelse {
+        o.ed.setStatus("#{d} gets its position from other values; edit them in the Inspector", .{o.sid});
+        if (o.selects_alone) doc.select(o.sid);
         return;
     };
-    v.drag = .{ .sid = sid, .grab = from.sub(world_mouse), .start_mouse = mp };
+    o.ed.report("move", doc.closeEdit());
+    var tops: std.ArrayList(u32) = .empty;
+    defer tops.deinit(o.ed.gpa);
+    doc.topLevel(doc.selection.items, &tops) catch |err| return o.ed.report("move", err);
+    v.dragged.clearRetainingCapacity();
+    for (tops.items) |sid| {
+        const at = doc.movablePos(sid) orelse continue;
+        v.dragged.append(o.ed.gpa, .{ .sid = sid, .from = at }) catch |err| return o.ed.report("move", err);
+    }
+    v.drag = .{ .grabbed = o.sid, .press_pos = from, .grab = from.sub(o.world_mouse), .start_mouse = o.mp, .selects_alone = o.selects_alone };
+}
+
+/// The box select the left button just let go of, or null while it is held or there is none. Marks
+/// the box started once the pointer is `BoxSelect.threshold` points from the press.
+pub fn boxReleased(v: *Viewport, mp: ig.ImVec2) ?state.BoxSelect {
+    const b = &(v.box orelse return null);
+    const far = @abs(mp.x - b.start.x) >= state.BoxSelect.threshold or @abs(mp.y - b.start.y) >= state.BoxSelect.threshold;
+    if (far) b.started = true;
+    if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) return null;
+    defer v.box = null;
+    return b.*;
+}
+
+pub fn drawBox(v: *const Viewport, dl: *c.ImDrawList, mp: ig.ImVec2) void {
+    const b = v.box orelse return;
+    if (!b.started) return;
+    c.ImDrawList_AddRectFilled(dl, b.lo(mp), b.hi(mp), ig.col32(255, 220, 60, 30));
+    c.ImDrawList_AddRectEx(dl, b.lo(mp), b.hi(mp), col_select, 0, 1, 0);
 }
 
 fn snapped(p: Vec2, step: f32) Vec2 {
@@ -281,7 +326,9 @@ fn snapped(p: Vec2, step: f32) Vec2 {
 fn updateDrag(v: *Viewport, ed: *Editor, world_mouse: Vec2, mp: ig.ImVec2) void {
     const d = &(v.drag orelse return);
     if (!c.igIsMouseDown(c.ImGuiMouseButton_Left) or !ed.doc.editable()) {
+        if (d.selects_alone and !d.started) ed.doc.select(d.grabbed);
         v.drag = null;
+        v.dragged.clearAndFree(ed.gpa);
         ed.doc.closeEdit() catch |err| ed.console.err("move: {s}", .{@errorName(err)});
         return;
     }
@@ -290,11 +337,15 @@ fn updateDrag(v: *Viewport, ed: *Editor, world_mouse: Vec2, mp: ig.ImVec2) void 
         d.started = true;
     }
     const to = world_mouse.add(d.grab);
-    const target = if (ed.snapping()) snapped(to, ed.grid) else to;
-    ed.doc.setPos(.{ .sid = d.sid, .pos = target, .merge = true }) catch |err| {
-        ed.console.err("move: {s}", .{@errorName(err)});
-        v.drag = null;
-    };
+    const by = (if (ed.snapping()) snapped(to, ed.grid) else to).sub(d.press_pos);
+    for (v.dragged.items) |it| {
+        ed.doc.setPos(.{ .sid = it.sid, .pos = it.from.add(by), .merge = true, .extend = true }) catch |err| {
+            ed.console.err("move: {s}", .{@errorName(err)});
+            v.drag = null;
+            v.dragged.clearAndFree(ed.gpa);
+            return;
+        };
+    }
 }
 
 fn toScreen(v: *const Viewport, w: Vec2) ig.ImVec2 {
@@ -403,15 +454,18 @@ fn drawSelection(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
             for (list.slice()) |s| v.outline(dl, s, col_hover, 1.0);
         }
     }
-    const e = ed.doc.selectedEntity() orelse return;
-    const list = ed.doc.shapesOf(e);
-    for (list.slice()) |s| {
-        v.outline(dl, s, col_select, 2.0);
-        const b = s.bounds();
-        const corners: [4]Vec2 = if (s.geom == .quad) s.geom.quad else .{ b.pos, .{ .x = b.end().x, .y = b.pos.y }, b.end(), .{ .x = b.pos.x, .y = b.end().y } };
-        for (corners) |q| {
-            const sp = v.toScreen(q);
-            c.ImDrawList_AddRectFilled(dl, ig.v2(sp.x - 2.5, sp.y - 2.5), ig.v2(sp.x + 2.5, sp.y + 2.5), col_select);
+    for (ed.doc.selection.items) |sid| {
+        const e = ed.doc.entity(sid) orelse continue;
+        const list = ed.doc.shapesOf(e);
+        for (list.slice()) |s| {
+            v.outline(dl, s, col_select, 2.0);
+            if (sid != ed.doc.primary()) continue;
+            const b = s.bounds();
+            const corners: [4]Vec2 = if (s.geom == .quad) s.geom.quad else .{ b.pos, .{ .x = b.end().x, .y = b.pos.y }, b.end(), .{ .x = b.pos.x, .y = b.end().y } };
+            for (corners) |q| {
+                const sp = v.toScreen(q);
+                c.ImDrawList_AddRectFilled(dl, ig.v2(sp.x - 2.5, sp.y - 2.5), ig.v2(sp.x + 2.5, sp.y + 2.5), col_select);
+            }
         }
     }
 }

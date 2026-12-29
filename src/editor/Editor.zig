@@ -403,6 +403,8 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.assets.deinit(e.gpa);
     e.tabs.deinit(e.gpa);
     e.view3d.hits.deinit(e.gpa);
+    e.view3d.gz_rest.deinit(e.gpa);
+    e.viewport.dragged.deinit(e.gpa);
     e.items.deinit(e.gpa);
 }
 
@@ -601,17 +603,12 @@ pub fn shortcuts(e: *Editor) void {
         if (c.igIsKeyPressed(c.ImGuiKey_R)) e.view3d.gizmo_op = .scale;
         if (c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
     }
+    if (keys.Shortcut.select_all.pressed()) e.report("select all", d.selectAll());
     if (d.editable()) {
-        if (keys.Shortcut.duplicate.pressed()) {
-            if (d.selected) |s| {
-                if (d.duplicateEntity(s)) |n| e.hierarchy.scroll_to = n else |err| e.report("duplicate", err);
-            }
-        }
-        if (keys.Shortcut.delete.pressed() or c.igIsKeyPressed(c.ImGuiKey_Backspace)) {
-            if (d.selected) |s| e.report("delete", d.deleteEntity(s));
-        }
+        if (keys.Shortcut.duplicate.pressed()) e.hierarchy.duplicateSelection(e);
+        if (keys.Shortcut.delete.pressed() or c.igIsKeyPressed(c.ImGuiKey_Backspace)) e.report("delete", d.deleteEntities(d.selection.items));
         if (keys.Shortcut.rename.pressed()) {
-            if (d.selected) |sel| {
+            if (d.primary()) |sel| {
                 if (d.entity(sel)) |ent| e.hierarchy.beginRename(d.world(), ent, sel);
             }
         }
@@ -659,7 +656,7 @@ pub fn mainMenu(e: *Editor) void {
         c.igSeparator();
         if (e.menuItem(.{ .label = "Save", .shortcut = .save, .enabled = d.editable() })) e.saveScene();
         if (e.menuItem(.{ .label = "Save as...", .enabled = d.editable() and !d.isPrefabTab() })) e.askPath(.save_as, 0);
-        if (e.menuItem(.{ .label = "Save selection as scene...", .enabled = d.editable() and d.selected != null })) e.askPath(.save_selection, d.selected.?);
+        if (e.menuItem(.{ .label = "Save selection as scene...", .enabled = d.editable() and d.primary() != null })) e.askPath(.save_selection, d.primary().?);
         c.igSeparator();
         if (e.menuItem(.{ .label = "Rescan assets" })) e.assets.scan(e);
         if (e.menuItem(.{ .label = "Reload files from disk", .enabled = d.editable() })) e.report("reload files", d.reloadFiles());
@@ -673,10 +670,9 @@ pub fn mainMenu(e: *Editor) void {
         if (e.menuItem(.{ .label = ul, .shortcut = .undo, .enabled = d.canUndo() })) e.report("undo", d.undo());
         if (e.menuItem(.{ .label = rl, .shortcut = .redo, .enabled = d.canRedo() })) e.report("redo", d.redo());
         c.igSeparator();
-        if (e.menuItem(.{ .label = "Duplicate", .shortcut = .duplicate, .enabled = d.editable() and d.selected != null })) {
-            if (d.duplicateEntity(d.selected.?)) |n| e.hierarchy.scroll_to = n else |err| e.report("duplicate", err);
-        }
-        if (e.menuItem(.{ .label = "Delete", .shortcut = .delete, .enabled = d.editable() and d.selected != null })) e.report("delete", d.deleteEntity(d.selected.?));
+        if (e.menuItem(.{ .label = "Select all", .shortcut = .select_all })) e.report("select all", d.selectAll());
+        if (e.menuItem(.{ .label = "Duplicate", .shortcut = .duplicate, .enabled = d.editable() and d.primary() != null })) e.hierarchy.duplicateSelection(e);
+        if (e.menuItem(.{ .label = "Delete", .shortcut = .delete, .enabled = d.editable() and d.primary() != null })) e.report("delete", d.deleteEntities(d.selection.items));
         e.navigation.menuItem(e);
         c.igEndMenu();
     }
@@ -687,7 +683,7 @@ pub fn mainMenu(e: *Editor) void {
         _ = c.igMenuItemBoolPtr("Outlines", null, &e.show_outlines, true);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (debug.compiled and Navigation.present(e.doc.world(), e.is3d)) _ = c.igMenuItemBoolPtr("Navigation mesh", null, &e.navigation.show, true);
-        if (e.menuItem(.{ .label = "Frame selection", .shortcut = .frame, .enabled = d.selected != null })) e.viewport.frameSelected(e);
+        if (e.menuItem(.{ .label = "Frame selection", .shortcut = .frame, .enabled = d.primary() != null })) e.viewport.frameSelected(e);
         c.igSeparator();
         if (e.menuItem(.{ .label = "Reset layout" })) e.reset_layout = true;
         c.igEndMenu();
@@ -746,7 +742,7 @@ pub fn pathDialog(e: *Editor) void {
         switch (e.path_dialog) {
             .save_as => e.report("save as", e.doc.saveAs(path)),
             .save_selection => {
-                if (e.doc.saveSelectionAsScene(e.path_sid, path)) |sid| e.hierarchy.scroll_to = sid else |err| e.report("save selection as scene", err);
+                if (e.doc.saveSelectionAsScene(.{ .ids = e.doc.selectionWith(&.{e.path_sid}), .path = path })) |sid| e.hierarchy.scroll_to = sid else |err| e.report("save selection as scene", err);
             },
             .open_scene, .none => {},
         }
@@ -972,6 +968,7 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
     _ = @import("pickers_tests.zig");
+    _ = @import("selection_tests.zig");
     if (profile.has3d) _ = @import("tests3d.zig");
     _ = @import("quality_tests.zig");
     _ = @import("anim_debug_tests.zig");

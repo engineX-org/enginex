@@ -147,8 +147,8 @@ test "editor hooks: the document's commands run without a window" {
     const crate_sid = 3;
 
     // ANCHOR: commands
-    try doc.reparent(crate_sid, post_sid, .world);
-    const inst = try doc.saveSelectionAsScene(post_sid, "prefabs/lamp_post.scene");
+    try doc.reparent(.{ .ids = &.{crate_sid}, .parent = post_sid, .keep = .world });
+    const inst = try doc.saveSelectionAsScene(.{ .ids = &.{post_sid}, .path = "prefabs/lamp_post.scene" });
     try doc.saveAs("scenes/street_night.scene");
     const tab = try doc.newScene();
     // ANCHOR_END: commands
