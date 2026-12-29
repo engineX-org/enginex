@@ -69,17 +69,17 @@ pub const Shortcut = enum {
 };
 
 pub const Modifier = enum {
-    stamp_erase,
+    erase,
 
     pub fn held(mod: Modifier) bool {
         return switch (mod) {
-            .stamp_erase => ig.io().*.KeyShift,
+            .erase => ig.io().*.KeyShift,
         };
     }
 
     pub fn name(mod: Modifier) []const u8 {
         return switch (mod) {
-            .stamp_erase => "Shift",
+            .erase => "Shift",
         };
     }
 };

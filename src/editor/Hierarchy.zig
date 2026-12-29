@@ -1,5 +1,6 @@
 const ecs = @import("../ecs/ecs.zig");
 const ig = @import("ig.zig");
+const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const c = ig.c;
@@ -178,7 +179,12 @@ fn drawTree(h: *Hierarchy, ed: *Editor) void {
 }
 
 pub fn duplicateSelection(h: *Hierarchy, ed: *Editor) void {
+    const landing = profile.has3d and ed.is3d;
+    var from: std.ArrayList(u32) = .empty;
+    defer from.deinit(ed.gpa);
+    if (landing) from.appendSlice(ed.gpa, ed.doc.selection.items) catch |err| return ed.report("duplicate", err);
     if (ed.doc.duplicateEntities(.{ .ids = ed.doc.selection.items, .step = ed.snapStep() })) |_| {
+        if (landing) ed.view3d.landSelection(.{ .ed = ed, .beside = from.items });
         h.scroll_to = ed.doc.primary();
     } else |err| ed.report("duplicate", err);
 }

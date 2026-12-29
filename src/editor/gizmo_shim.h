@@ -20,6 +20,9 @@ int gz_manipulate(const float *view, const float *projection, int op, int mode, 
 int gz_is_over(void);
 /* A handle is held (the drag is in progress). */
 int gz_is_using(void);
+/* The held handle is a translate handle that moves along the gizmo's y axis: the Y arrow, the YZ or
+ * XY plane, or the screen plane. */
+int gz_held_moves_y(void);
 /* The view cube: `view` is changed in place when the user clicks or drags it. `length` is the distance
  * of the camera to the point it orbits. */
 void gz_view_cube(float *view, float length, float x, float y, float w, float h, unsigned int background);

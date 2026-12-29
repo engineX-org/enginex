@@ -40,12 +40,17 @@ gizmo_op: gizmo.Op = .translate,
 gizmo_world: bool = true,
 gz: state.GizmoDrag = .{},
 gz_rest: std.ArrayList(state.GizmoFollower) = .empty,
+alt_copy_sources: std.ArrayList(u32) = .empty,
 gz_hot_last_frame: bool = false,
 frame: state.View3Frame = .{},
 hits: std.ArrayList(state.Hit3) = .empty,
 cam_drag: state.CamDrag = .none,
 /// The right mouse button is held in the Scene view: the camera flies.
 flying: bool = false,
+/// A dropped, pasted or duplicated entity, and one the gizmo moves by a handle of the ground
+/// plane, goes onto the model face below it.
+surface_snap: bool = false,
+surface_align: bool = false,
 
 /// Steps of the gizmo while Ctrl (Cmd) is held or Snap is on: metres, degrees, a scale factor.
 pub const snap_translate: f32 = 0.5;
@@ -419,8 +424,8 @@ pub fn pickAll(v: *View3d, ed: *Editor, p: Proj, mouse: ImVec2) void {
         const model = scene3.modelOf(w, it.e);
         if (model) |a| {
             if (scene3.worldMatrix(w, it.e)) |wm| {
-                if (pick3.rayModel(ray, a, wm)) |t| {
-                    best = t;
+                if (pick3.rayModel(ray, a, wm)) |hit| {
+                    best = hit.t;
                     surface = true;
                 }
             }
@@ -468,6 +473,44 @@ pub fn dropPoint(v: *View3d, ed: *Editor, p: Proj, mouse: ImVec2) Vec3 {
     return ray.onGround() orelse ray.at(v.cam.dist);
 }
 
+/// World transform `g` as surface snap leaves it: on the model face below, and with
+/// `surface_align` turned upright on it. The entities of `skip` and everything below them are not
+/// looked at. `g` itself while `surface_snap` is off or no model is below.
+pub fn onSurface(v: *const View3d, o: struct { ed: *Editor, g: tr.GlobalTransform3D, skip: []const ecs.Entity }) tr.GlobalTransform3D {
+    if (!v.surface_snap) return o.g;
+    const face = scene3.Surface.below(.{ .doc = &o.ed.doc, .items = o.ed.items.items, .at = o.g.pos, .skip = o.skip }) orelse return o.g;
+    return .{ .pos = face.pos, .rot = if (v.surface_align) face.upright(o.g.rot) else o.g.rot, .scale = o.g.scale };
+}
+
+/// With `surface_snap` on, puts each top-level entity of the selection on the model face below it
+/// and makes that part of the newest undo step: the drop, paste or duplicate that made them. The
+/// entities with the scene ids `beside` are not stood on: the ones a copy was made from.
+pub fn landSelection(v: *View3d, o: struct { ed: *Editor, beside: []const u32 = &.{} }) void {
+    const ed = o.ed;
+    if (!v.surface_snap) return;
+    const doc = &ed.doc;
+    const made = doc.lastStep() orelse return;
+    ed.report("list", doc.list(&ed.items));
+    var tops: std.ArrayList(u32) = .empty;
+    defer tops.deinit(ed.gpa);
+    var moved: std.ArrayList(ecs.Entity) = .empty;
+    defer moved.deinit(ed.gpa);
+    doc.topLevel(doc.selection.items, &tops) catch |err| return ed.report("snap to surface", err);
+    inline for (.{ tops.items, o.beside }) |ids| {
+        for (ids) |sid| moved.append(ed.gpa, doc.entity(sid) orelse continue) catch |err| return ed.report("snap to surface", err);
+    }
+    const w = doc.world();
+    for (tops.items) |sid| {
+        const e = doc.entity(sid) orelse continue;
+        var t = (w.get(tr.Transform3D, e) orelse continue).*;
+        const landed = v.onSurface(.{ .ed = ed, .g = scene3.worldOf(w, e) orelse continue, .skip = moved.items }).relativeTo(scene3.parentWorld(w, e));
+        t.pos = landed.pos;
+        if (v.surface_align) t.rot = landed.rot;
+        ed.report("snap to surface", doc.setTransform3D(.{ .sid = sid, .t = t, .merge = true, .extend = true, .label = "Snap to surface" }));
+    }
+    ed.report("snap to surface", doc.foldSteps(made));
+}
+
 fn snapStep(op: gizmo.Op) f32 {
     return switch (op) {
         .translate => snap_translate,
@@ -481,6 +524,7 @@ fn endGizmo(v: *View3d, ed: *Editor) void {
     const copy_step = v.gz.copy_step;
     v.gz = .{};
     v.gz_rest.clearAndFree(ed.gpa);
+    v.alt_copy_sources.clearAndFree(ed.gpa);
     ed.report("move", ed.doc.closeEdit());
     if (copy_step) |first| ed.report("copy", ed.doc.foldSteps(first));
 }
@@ -494,8 +538,24 @@ fn applyGizmo(v: *View3d, ed: *Editor, mat: Mat4) void {
     const ly = y.length();
     const lz = z.length();
     var world = g.start_world;
+    const landing = g.op == .translate and v.surface_snap and !g.moves_along_y;
+    const aligning = landing and v.surface_align;
+    var moved: std.ArrayList(ecs.Entity) = .empty;
+    defer moved.deinit(ed.gpa);
+    if (landing) {
+        moved.append(ed.gpa, ed.doc.entity(g.sid) orelse return) catch |err| return ed.report("move", err);
+        for (v.gz_rest.items) |f| moved.append(ed.gpa, ed.doc.entity(f.sid) orelse continue) catch |err| return ed.report("move", err);
+        for (v.alt_copy_sources.items) |sid| moved.append(ed.gpa, ed.doc.entity(sid) orelse continue) catch |err| return ed.report("move", err);
+    }
     switch (g.op) {
-        .translate => world.pos = mat.position(),
+        .translate => {
+            world.pos = mat.position();
+            if (landing) {
+                world.pos.y = @max(world.pos.y, (scene3.worldOf(ed.doc.world(), moved.items[0]) orelse world).pos.y);
+                world = v.onSurface(.{ .ed = ed, .g = world, .skip = moved.items });
+                g.mat.m[13] = world.pos.y;
+            }
+        },
         .rotate => {
             if (lx < 1e-9 or ly < 1e-9 or lz < 1e-9) return;
             world.rot = Quat.fromBasis(x.scale(1 / lx), y.scale(1 / ly), z.scale(1 / lz)).normalized();
@@ -514,28 +574,40 @@ fn applyGizmo(v: *View3d, ed: *Editor, mat: Mat4) void {
         .scale => "Scale",
     };
     switch (g.op) {
-        .translate => t.pos = rel.pos,
+        .translate => {
+            t.pos = rel.pos;
+            if (aligning) t.rot = rel.rot;
+        },
         .rotate => t.rot = rel.rot,
         .scale => t.scale = rel.scale,
     }
     const turn = world.rot.mul(g.start_world.rot.conjugate());
     for (v.gz_rest.items) |f| {
-        var moved = f.start_world;
+        var at = f.start_world;
         switch (g.op) {
-            .translate => moved.pos = f.start_world.pos.add(world.pos.sub(g.start_world.pos)),
+            .translate => {
+                at.pos = f.start_world.pos.add(mat.position().sub(g.start_world.pos));
+                if (landing) {
+                    if (ed.doc.entity(f.sid)) |e| at.pos.y = @max(at.pos.y, (scene3.worldOf(ed.doc.world(), e) orelse at).pos.y);
+                    at = v.onSurface(.{ .ed = ed, .g = at, .skip = moved.items });
+                }
+            },
             .rotate => {
-                moved.pos = g.start_world.pos.add(turn.rotate(f.start_world.pos.sub(g.start_world.pos)));
-                moved.rot = turn.mul(f.start_world.rot).normalized();
+                at.pos = g.start_world.pos.add(turn.rotate(f.start_world.pos.sub(g.start_world.pos)));
+                at.rot = turn.mul(f.start_world.rot).normalized();
             },
             .scale => inline for (.{ "x", "y", "z" }) |axis| {
                 const was = @field(g.start_world.scale, axis);
-                if (@abs(was) > 1e-9) @field(moved.scale, axis) = @field(f.start_world.scale, axis) * @field(world.scale, axis) / was;
+                if (@abs(was) > 1e-9) @field(at.scale, axis) = @field(f.start_world.scale, axis) * @field(world.scale, axis) / was;
             },
         }
-        const local = moved.relativeTo(f.parent);
+        const local = at.relativeTo(f.parent);
         var ft = f.start_local;
         switch (g.op) {
-            .translate => ft.pos = local.pos,
+            .translate => {
+                ft.pos = local.pos;
+                if (aligning) ft.rot = local.rot;
+            },
             .rotate => {
                 ft.pos = local.pos;
                 ft.rot = local.rot;
@@ -598,10 +670,12 @@ fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
             .start_local = (w.get(tr.Transform3D, e) orelse return true).*,
             .parent = scene3.parentWorld(w, e),
             .copy_pending = ig.io().*.KeyAlt,
+            .moves_along_y = gizmo.heldMovesY(),
         };
     } else if (using and changed) {
         if (v.gz.copy_pending) {
             v.gz.copy_pending = false;
+            v.alt_copy_sources.appendSlice(ed.gpa, ed.doc.selection.items) catch |err| ed.report("copy", err);
             if (ed.doc.duplicateEntities(.{ .ids = ed.doc.selection.items })) |_| {
                 v.gz.copy_step = ed.doc.lastStep();
                 v.gz.sid = ed.doc.primary() orelse sid;
@@ -711,6 +785,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
                 ed.doc.select(sid);
                 ed.hierarchy.scroll_to = sid;
                 ed.console.info("added {s} as #{d}", .{ path, sid });
+                v.landSelection(.{ .ed = ed });
             } else |err| ed.report("add scene", err);
         }
     }
@@ -723,8 +798,9 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
 
     gizmo.setViewport(.{ .drawlist = pt.dl, .x = pos.x, .y = pos.y, .w = avail.x, .h = avail.y, .orthographic = false });
     const stamping = ed.stamp.path() != null;
-    if (stamping) v.endGizmo(ed);
-    const over_gizmo = !stamping and v.gizmoCapturesPointer(ed, pt);
+    const scattering = ed.scatter.on();
+    if (stamping or scattering) v.endGizmo(ed);
+    const over_gizmo = !stamping and !scattering and v.gizmoCapturesPointer(ed, pt);
     v.gz_hot_last_frame = over_gizmo;
     var view = pt.p.view;
     gizmo.viewCube(.{ .view = &view, .length = v.cam.dist, .x = pos.x + avail.x - view_cube_px - 8, .y = pos.y + 8, .w = view_cube_px, .h = view_cube_px, .background = ig.col32(20, 20, 24, 70) });
@@ -748,6 +824,21 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
             const corners = [4]Vec3{ cell.add(Vec3.v(-h, 0, -h)), cell.add(Vec3.v(h, 0, -h)), cell.add(Vec3.v(h, 0, h)), cell.add(Vec3.v(-h, 0, h)) };
             for (corners, 0..) |a, i| pt.line(a, corners[(i + 1) % 4], if (ed.stamp.erasing()) Stamp.col_erase else Stamp.col_place, 2);
         }
+    } else if (scattering) {
+        var own: std.ArrayList(ecs.Entity) = .empty;
+        defer own.deinit(ed.gpa);
+        ed.report("scatter", ed.scatter.instances(ed, &own));
+        const centre = scene3.Surface.along(.{ .doc = &ed.doc, .items = ed.items.items, .ray = pt.p.ray(mp.x, mp.y), .skip = own.items });
+        const col = if (ed.scatter.erasing()) Stamp.col_erase else Stamp.col_place;
+        if (centre != null and idle and ed.doc.editable()) {
+            const face = centre.?;
+            const side = face.normal.cross(if (@abs(face.normal.x) < 0.9) Vec3.right else Vec3.up).normalized();
+            pt.circle(.{ .center = face.pos, .u = side, .v = face.normal.cross(side), .r = ed.scatter.radius, .col = col, .th = 2 });
+            pt.line(face.pos, face.pos.add(face.normal.scale(ed.scatter.radius * 0.25)), col, 2);
+        }
+        ed.scatter.paint(.{ .ed = ed, .at = centre, .hovered = idle and !io.*.KeyAlt }) catch |err| {
+            if (err != error.NoTransform) ed.report("scatter", err);
+        };
     } else if (idle and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !io.*.KeyAlt) {
         const close = @abs(mp.x - ed.viewport.last_click.x) < 4 and @abs(mp.y - ed.viewport.last_click.y) < 4;
         ed.viewport.last_click = mp;
@@ -786,7 +877,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     var tb: [460]u8 = undefined;
     var nb: [300]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
-    const tool = ed.stamp.note(&nb);
+    const tool = if (scattering) ed.scatter.note(&nb) else ed.stamp.note(&nb);
     const mode: []const u8 = switch (v.gizmo_op) {
         .translate => "Move",
         .rotate => "Rotate",
