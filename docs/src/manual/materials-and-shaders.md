@@ -24,17 +24,17 @@ This material draws with the engine's `builtin:post` program and gives all its p
 ```
 
 The engine reads the uniform blocks of the shader from its GLSL source and
-checks the file against them. Every parameter is a `float`, `vec2`, `vec3` or
-`vec4` member of a block. The file gives all of them, with the right number of
-values, and no unknown names. A mistake comes with `file:line:col`, for
+checks the file against them. Every parameter is a `float`, `vec2`, `vec3`,
+`vec4` or `mat4` member of a block, or an array of `vec4` or `mat4`. The file gives all of
+them, with the right number of values, and no unknown names. A mistake comes with `file:line:col`, for
 example
 `post.material:2:15: error: parameter 'grain' of shader 'builtin:post' is missing`.
 The [material format](../reference/material-format.md) page lists every field.
 
 A material becomes an effect under its path. A pass that draws with it has the
-material's parameters as uniforms, so
-`ctx.gfx.setUniform("post.danger", x)`, the pass's `set` list and its inputs
-work as they do for a built-in effect.
+material's parameters as uniforms, so the handle of
+`ctx.gfx.uniform("post.danger")`, the pass's `set` list and its inputs work as
+they do for a built-in effect.
 
 Materials load with the graph and reload with it. A material that fails its
 check is rejected, and the old one keeps running. A shipping build uses the
@@ -94,12 +94,28 @@ A pass draws with the material:
 ```
 
 `strength` is a parameter of the material and a uniform of the pass, so
-`ctx.gfx.setUniform("grade.strength", 0.8)` sets it. The engine fills the
+`ctx.gfx.setUniform(strength, 0.8)` sets it, with
+`const strength = try ctx.gfx.uniform("grade.strength");` looked up once. The engine fills the
 members named `sys_*`, such as `sys_flip` in the vertex shader above, which
 tells the shader that a sampled target is stored bottom-up. The
 [material format](../reference/material-format.md) page lists them. A program
 of the game whose name starts with `builtin:` is refused at start with
 `ReservedName`, and two programs of one name with `DuplicateName`.
+
+A material's shader also takes the camera of the 3D frame, in fullscreen and
+mesh materials alike: `sys_view`, `sys_inv_view_proj`, `sys_camera_pos` and
+`sys_sun_dir`. A fullscreen pass that has the scene's depth as an input turns a
+depth texel back into a world position with the inverse view projection:
+
+```glsl
+vec2 ndc = vec2(q.x * 2.0 - 1.0, sys_flip > 0.5 ? q.y * 2.0 - 1.0 : 1.0 - q.y * 2.0);
+vec4 w = sys_inv_view_proj * vec4(ndc, texelFetch(sampler2D(depth, smp), p, 0).r, 1.0);
+vec3 world = w.xyz / w.w;
+```
+
+`p` is the texel and `q` its centre from 0 to 1. A `mat4` parameter or an array
+parameter, such as `vec4 waves[6]`, takes all its numbers in the material file
+and from `setUniform`.
 
 A vertex shader that draws a mesh with the engine's `view_proj` writes depth
 in the range 0 to 1. Add `@glsl_options fixup_clipspace` to it, so that OpenGL,

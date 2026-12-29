@@ -242,24 +242,24 @@ test "rendergraph: uniforms are set and read by pass and field name" {
     defer b.deinit();
     const reg = b.reg.slice();
     var out: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "post.vignette", &out));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&b.plan, reg, "post.vignette", &out));
     try std.testing.expectEqual(@as(f32, 0.5), out[0]);
-    try b.plan.setUniform(reg, "post.vignette", &.{0.25});
-    _ = b.plan.getUniform(reg, "post.vignette", &out);
+    try setNamed(&b.plan, reg, "post.vignette", &.{0.25});
+    _ = uniformValue(&b.plan, reg, "post.vignette", &out);
     try std.testing.expectEqual(@as(f32, 0.25), out[0]);
-    try b.plan.setUniform(reg, "post.hero_uv", &.{ 0.1, 0.2 });
-    try b.plan.setUniform(reg, "composite.modulate", &.{ 0.5, 0.6, 0.7, 1 });
+    try setNamed(&b.plan, reg, "post.hero_uv", &.{ 0.1, 0.2 });
+    try setNamed(&b.plan, reg, "composite.modulate", &.{ 0.5, 0.6, 0.7, 1 });
     // The graph's own constants are the initial values.
-    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "g1_down.bright_pass", &out));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&b.plan, reg, "g1_down.bright_pass", &out));
     try std.testing.expectEqual(@as(f32, 1), out[0]);
-    _ = b.plan.getUniform(reg, "g1_v.dir", &out);
+    _ = uniformValue(&b.plan, reg, "g1_v.dir", &out);
     try std.testing.expectEqual(@as(f32, 1), out[1]);
     // Errors.
-    try std.testing.expectError(error.UnknownUniform, b.plan.setUniform(reg, "post.vignete", &.{1}));
-    try std.testing.expectError(error.UnknownUniform, b.plan.setUniform(reg, "nopass.vignette", &.{1}));
-    try std.testing.expectError(error.WrongSize, b.plan.setUniform(reg, "post.hero_uv", &.{1}));
+    try std.testing.expectError(error.UnknownUniform, setNamed(&b.plan, reg, "post.vignete", &.{1}));
+    try std.testing.expectError(error.UnknownUniform, setNamed(&b.plan, reg, "nopass.vignette", &.{1}));
+    try std.testing.expectError(error.WrongSize, setNamed(&b.plan, reg, "post.hero_uv", &.{1}));
     // Fields the engine fills are not settable.
-    try std.testing.expectError(error.UnknownUniform, b.plan.setUniform(reg, "post.time", &.{1}));
+    try std.testing.expectError(error.UnknownUniform, setNamed(&b.plan, reg, "post.time", &.{1}));
 }
 
 test "rendergraph: the intensity uniform keeps the shader's half scale" {
@@ -268,7 +268,7 @@ test "rendergraph: the intensity uniform keeps the shader's half scale" {
     defer b.deinit();
     const reg = b.reg.slice();
     var out: [4]f32 = undefined;
-    _ = b.plan.getUniform(reg, "final.intensity", &out);
+    _ = uniformValue(&b.plan, reg, "final.intensity", &out);
     try std.testing.expectEqual(@as(f32, 0.75), out[0]);
     const raw = b.plan.passes[9].blocks[1].data;
     var x: f32 = 0;
@@ -327,7 +327,7 @@ test "rendergraph: a custom effect is registered by name and usable in a graph" 
         .name = "tint2",
         .kind = .fullscreen,
         .textures = &.{.{ .name = "screen", .view = 0 }},
-        .blocks = &.{.{ .stage = .fs, .slot = 1, .size = 16, .fields = &.{.{ .name = "amount", .offset = 0, .count = 1, .default = .{ 0.3, 0, 0, 0 } }} }},
+        .blocks = &.{.{ .stage = .fs, .slot = 1, .size = 16, .fields = &.{.{ .name = "amount", .offset = 0, .count = 1, .default = &.{0.3} }} }},
         .shader = fx.builtin[1].shader,
     };
     try reg.add(custom);
@@ -369,7 +369,7 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
     defer h.deinit();
     const reg = builtin_reg.slice();
     try std.testing.expectEqual(@as(u32, 1), h.generation);
-    try h.plan.setUniform(reg, "post.danger", &.{0.7});
+    try setNamed(&h.plan, reg, "post.danger", &.{0.7});
 
     // Nothing changes inside the poll interval, or when the text is the same.
     try std.testing.expectEqual(host_mod.PollResult.unchanged, h.poll(0));
@@ -392,7 +392,7 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
     try std.testing.expectEqual(@as(usize, 10), h.plan.steps.len);
     try std.testing.expectEqual(@as(u8, 0), h.plan.steps[9].data.present.n_overlay);
     var out: [4]f32 = undefined;
-    _ = h.plan.getUniform(reg, "post.danger", &out);
+    _ = uniformValue(&h.plan, reg, "post.danger", &out);
     try std.testing.expectEqual(@as(f32, 0.7), out[0]);
 
     // A broken edit is rejected and reported; the running graph is untouched.
@@ -411,7 +411,7 @@ test "rendergraph: a changed file reloads, a broken one keeps the old graph and 
     file.text = good;
     try std.testing.expectEqual(host_mod.PollResult.reloaded, h.poll(11000));
     try std.testing.expectEqual(@as(u8, 1), h.plan.steps[9].data.present.n_overlay);
-    _ = h.plan.getUniform(reg, "post.danger", &out);
+    _ = uniformValue(&h.plan, reg, "post.danger", &out);
     try std.testing.expectEqual(@as(f32, 0.7), out[0]);
 }
 
@@ -433,11 +433,11 @@ test "rendergraph: changing the outputs recompiles and keeps uniform values" {
     var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good }, &one_output, &d);
     defer h.deinit();
     const reg = builtin_reg.slice();
-    try h.plan.setUniform(reg, "post.grain", &.{0.5});
+    try setNamed(&h.plan, reg, "post.grain", &.{0.5});
     try std.testing.expect(h.setOutputs(&halves));
     try std.testing.expectEqual(@as(usize, 20), h.plan.steps.len);
     var out: [4]f32 = undefined;
-    _ = h.plan.getUniform(reg, "post.grain", &out);
+    _ = uniformValue(&h.plan, reg, "post.grain", &out);
     try std.testing.expectEqual(@as(f32, 0.5), out[0]);
     const five: [5]m.Rect = @splat(m.Rect.r(0, 0, 1, 1));
     try std.testing.expect(!h.setOutputs(&five));
@@ -476,11 +476,11 @@ test "rendergraph: a pass draws with a material, its parameters change live and 
     var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = post_mat_text }} }, &one_output, &d);
     defer h.deinit();
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), h.plan.getUniform(reg.slice(), "post.grain", &v));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&h.plan, reg.slice(), "post.grain", &v));
     try std.testing.expectEqual(@as(f32, 0.03), v[0]);
     try std.testing.expect(host_mod.setMaterialParam(&h, "m.material", "grain", &.{0.25}));
     try std.testing.expect(!host_mod.setMaterialParam(&h, "m.material", "grain", &.{ 1, 2 }));
-    _ = h.plan.getUniform(reg.slice(), "post.grain", &v);
+    _ = uniformValue(&h.plan, reg.slice(), "post.grain", &v);
     try std.testing.expectEqual(@as(f32, 0.25), v[0]);
     // The material keeps the value for a Save.
     try std.testing.expectEqual(@as(f32, 0.25), h.findMaterial("m.material").?.get("grain").?[0]);
@@ -1069,14 +1069,14 @@ test "rendergraph: FXAA has quality settings that a game or the panel can set" {
     defer b.deinit();
     const reg = b.reg.slice();
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "aa.subpix", &v));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&b.plan, reg, "aa.subpix", &v));
     try std.testing.expectEqual(@as(f32, 0.25), v[0]);
-    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "aa.search_steps", &v));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&b.plan, reg, "aa.search_steps", &v));
     try std.testing.expectEqual(@as(f32, 12), v[0]);
-    try b.plan.setUniform(reg, "aa.edge_threshold", &.{0.125});
+    try setNamed(&b.plan, reg, "aa.edge_threshold", &.{0.125});
     // What the engine fills is not a setting.
-    try std.testing.expectEqual(@as(?u8, null), b.plan.getUniform(reg, "aa.enabled", &v));
-    try std.testing.expectEqual(@as(?u8, null), b.plan.getUniform(reg, "aa.texel", &v));
+    try std.testing.expectEqual(@as(?usize, null), uniformValue(&b.plan, reg, "aa.enabled", &v));
+    try std.testing.expectEqual(@as(?usize, null), uniformValue(&b.plan, reg, "aa.texel", &v));
 }
 
 /// `graph_3d` with ambient occlusion: a second prepass into the single-sample depth, a fullscreen pass
@@ -1500,16 +1500,16 @@ test "rendergraph: an SMAA present pass reads one image, has a preset and a thre
     try std.testing.expect(present.smaa);
     try std.testing.expectEqual(@as(u8, 1), present.n_inputs);
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(b.reg.slice(), "smaa.preset", &v));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&b.plan, b.reg.slice(), "smaa.preset", &v));
     try std.testing.expectEqual(@as(f32, 2), v[0]);
-    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(b.reg.slice(), "smaa.edge_threshold", &v));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&b.plan, b.reg.slice(), "smaa.edge_threshold", &v));
     try std.testing.expectEqual(@as(f32, 0), v[0]);
     // The settings can be set in the graph.
     const set = try withSmaa(".layers = .{\"hud\"} }", ".layers = .{\"hud\"}, .set = .{ .{ .name = \"preset\", .value = .{3} }, .{ .name = \"edge_threshold\", .value = .{0.2} } } }");
     defer gpa.free(set);
     var b2 = try build3d(set, &d);
     defer b2.deinit();
-    _ = b2.plan.getUniform(b2.reg.slice(), "smaa.preset", &v);
+    _ = uniformValue(&b2.plan, b2.reg.slice(), "smaa.preset", &v);
     try std.testing.expectEqual(@as(f32, 3), v[0]);
     // A switched off pass stays valid.
     const off = try withSmaa(".{ .name = \"smaa\",", ".{ .name = \"smaa\", .enabled = false,");
@@ -1624,9 +1624,9 @@ test "rendergraph: a 2D graph with an SMAA present pass plans when the build has
     const present = b.plan.steps[b.plan.steps.len - 1].data.present;
     try std.testing.expect(present.smaa);
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(b.reg.slice(), "smaa.preset", &v));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&b.plan, b.reg.slice(), "smaa.preset", &v));
     try std.testing.expectEqual(@as(f32, 3), v[0]);
-    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(b.reg.slice(), "smaa.edge_threshold", &v));
+    try std.testing.expectEqual(@as(?usize, 1), uniformValue(&b.plan, b.reg.slice(), "smaa.edge_threshold", &v));
     try std.testing.expectEqual(@as(f32, 0.2), v[0]);
     const half = try replaced(graph_2d_smaa, ".{ .name = \"scene\",", ".{ .name = \"scene\", .scale = 0.5,");
     defer gpa.free(half);
@@ -1664,7 +1664,7 @@ test "rendergraph: settings applied over a graph keep their constants after the 
     try std.testing.expect(std.mem.find(u8, text, ".{ .name = \"bright_pass\", .value = .{0.25} }") != null);
     try std.testing.expect(h.recompile(&.{}));
     var v: [4]f32 = undefined;
-    _ = h.plan.getUniform(reg.slice(), "g1_down.bright_pass", &v);
+    _ = uniformValue(&h.plan, reg.slice(), "g1_down.bright_pass", &v);
     try std.testing.expectEqual(@as(f32, 0.25), v[0]);
 }
 
@@ -1890,4 +1890,13 @@ test "rendergraph: scene_copy is for the transparent pass, and a multisampled sc
     try std.testing.expect(std.mem.find(u8, b.plan.warnings[0], "pass 'transparent': scene_copy on the 4x multisampled target 'hdr'") != null);
     try std.testing.expect(std.mem.find(u8, b.plan.warnings[1], "target 'depth'") != null);
     try expectRejected3d(".reads = .{\"shadow\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", ".reads = .{\"shadow\"}, .material = \"mesh\", .scene_copy = true } } },\n        .{ .name = \"transparent\"", "stage opaque_pass: scene_copy is for transparent_pass");
+}
+
+fn uniformValue(plan: *const plan_mod.Plan, reg: []const *const fx.EffectDesc, name: []const u8, out: []f32) ?usize {
+    const vals = plan.getUniform(reg, plan.uniformIndex(name) orelse return null, out) catch return null;
+    return vals.len;
+}
+
+fn setNamed(plan: *plan_mod.Plan, reg: []const *const fx.EffectDesc, name: []const u8, vals: []const f32) error{ UnknownUniform, WrongSize }!void {
+    return plan.setUniform(reg, plan.uniformIndex(name) orelse return error.UnknownUniform, vals);
 }

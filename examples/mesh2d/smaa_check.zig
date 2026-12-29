@@ -2,7 +2,7 @@
 //! screenshot). The scene is three rectangles turned by other angles on a flat background, drawn
 //! with hard edges (`scenes.setup(gx, .smaa)`); the graph is `smaa.zon`. Screenshots are taken with
 //! SMAA off, at each preset and at a high edge threshold, through the settings a game and the
-//! editor's Quality section use (`Gfx.setAntialiasing`, `Gfx.setUniform`).
+//! editor's Quality section use.
 //!
 //! - Off: the pass copies its input; this picture is the reference the others are measured against.
 //! - Each preset: at least 0.35 of the edge pixels of the unantialiased picture take a value in
@@ -46,7 +46,8 @@ pub fn drive(gx: *gfx.Gfx, frame: u32) ?u8 {
 
 fn set(gx: *gfx.Gfx, mode: gfx.Antialiasing, threshold: f32) void {
     gx.setAntialiasing(mode) catch |err| fatal("setAntialiasing: {s}", .{@errorName(err)});
-    gx.setUniform("smaa.edge_threshold", threshold) catch |err| fatal("smaa.edge_threshold: {s}", .{@errorName(err)});
+    const u = gx.uniform("smaa.edge_threshold") catch |err| fatal("smaa.edge_threshold: {s}", .{@errorName(err)});
+    gx.setUniform(u, threshold) catch |err| fatal("smaa.edge_threshold: {s}", .{@errorName(err)});
 }
 
 fn fatal(comptime fmt: []const u8, args: anytype) noreturn {

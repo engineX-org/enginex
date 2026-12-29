@@ -123,15 +123,18 @@ Run the game: the crate is drawn in squares 12 pixels across.
 ## Step 5: tune it from the game
 
 A parameter of a material is a uniform of the pass that draws with it, named
-`<pass>.<parameter>`. Add two functions that read and change it:
+`<pass>.<parameter>`. Add a type that reads and changes it:
 
 ```zig
 {{#include ../../tutorials/post-effect/src/main.zig:pixel_size}}
 ```
 
-`ctx.gfx.getUniform` writes the value and returns how many numbers it has, or
-null when the running graph has no such uniform. `ctx.gfx.setUniform` sets
-it. Q and E change the size, and the HUD shows it. This is the whole `Game`:
+`ctx.gfx.uniform` looks the name up once and returns a handle, or
+`error.UnknownUniform` when the running graph has no such uniform.
+`ctx.gfx.getUniform` writes the value into the buffer and returns the numbers
+it wrote, and `ctx.gfx.setUniform` sets it. The game looks the handle up at
+its first frame. Q and E change the size, and the HUD shows it. This is the
+whole `Game`:
 
 ```zig
 {{#include ../../tutorials/post-effect/src/main.zig:game}}

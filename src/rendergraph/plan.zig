@@ -15,7 +15,6 @@ const std = @import("std");
 pub const max_outputs = 4;
 pub const max_layers = 32;
 pub const max_inputs = 8;
-pub const max_blocks = 2;
 pub const max_mrt = 2;
 /// Targets a `scene3d` pass lists in `reads`.
 pub const max_reads = 5;
@@ -241,41 +240,40 @@ pub const Plan = struct {
         return null;
     }
 
-    pub const SetError = error{ UnknownUniform, WrongSize };
-
-    /// Sets a user field by "<pass>.<field>". `vals` has the field's float count.
-    pub fn setUniform(p: *Plan, reg: []const *const fx.EffectDesc, name: []const u8, vals: []const f32) SetError!void {
-        for (p.uniforms) |u| {
-            if (!std.mem.eql(u8, u.name, name)) continue;
-            const pi = p.passes[u.pass];
-            const f = reg[pi.effect.?].blocks[pi.blocks[u.block].effect_block].fields[u.field];
-            if (vals.len != f.count) return error.WrongSize;
-            const dst = pi.blocks[u.block].data;
-            for (vals, 0..) |v, i| {
-                const at = f.offset + i * 4;
-                const x = v * f.scale;
-                @memcpy(dst[at..][0..4], std.mem.asBytes(&x));
-            }
-            return;
-        }
-        return error.UnknownUniform;
+    /// The index in `uniforms` of the user field "<pass>.<field>", for `setUniform` and `getUniform`.
+    pub fn uniformIndex(p: *const Plan, name: []const u8) ?u32 {
+        for (p.uniforms, 0..) |u, i| if (std.mem.eql(u8, u.name, name)) return @intCast(i);
+        return null;
     }
 
-    /// Reads a user field back (what `setUniform` or the graph put there, before the scale).
-    pub fn getUniform(p: *const Plan, reg: []const *const fx.EffectDesc, name: []const u8, out: *[4]f32) ?u8 {
-        for (p.uniforms) |u| {
-            if (!std.mem.eql(u8, u.name, name)) continue;
-            const pi = p.passes[u.pass];
-            const f = reg[pi.effect.?].blocks[pi.blocks[u.block].effect_block].fields[u.field];
-            const src = pi.blocks[u.block].data;
-            for (0..f.count) |i| {
-                var x: f32 = 0;
-                @memcpy(std.mem.asBytes(&x), src[f.offset + i * 4 ..][0..4]);
-                out[i] = if (f.scale != 0) x / f.scale else x;
-            }
-            return f.count;
+    fn uniformAt(p: *const Plan, reg: []const *const fx.EffectDesc, index: u32) struct { field: fx.Field, data: []align(16) u8 } {
+        const u = p.uniforms[index];
+        const pi = p.passes[u.pass];
+        return .{ .field = reg[pi.effect.?].blocks[pi.blocks[u.block].effect_block].fields[u.field], .data = pi.blocks[u.block].data };
+    }
+
+    /// Sets user field `index` of `uniforms`. `vals` has the field's `floats()` numbers.
+    pub fn setUniform(p: *Plan, reg: []const *const fx.EffectDesc, index: u32, vals: []const f32) error{WrongSize}!void {
+        const u = p.uniformAt(reg, index);
+        if (vals.len != u.field.floats()) return error.WrongSize;
+        for (vals, 0..) |v, i| {
+            const x = v * u.field.scale;
+            @memcpy(u.data[u.field.at(i)..][0..4], std.mem.asBytes(&x));
         }
-        return null;
+    }
+
+    /// Reads user field `index` of `uniforms` back into `out`: what `setUniform` or the graph put there, before the
+    /// scale. `out` holds at least the field's `floats()` numbers; the result is the part written.
+    pub fn getUniform(p: *const Plan, reg: []const *const fx.EffectDesc, index: u32, out: []f32) error{WrongSize}![]f32 {
+        const u = p.uniformAt(reg, index);
+        const n = u.field.floats();
+        if (out.len < n) return error.WrongSize;
+        for (out[0..n], 0..) |*o, i| {
+            var x: f32 = 0;
+            @memcpy(std.mem.asBytes(&x), u.data[u.field.at(i)..][0..4]);
+            o.* = if (u.field.scale != 0) x / u.field.scale else x;
+        }
+        return out[0..n];
     }
 
     /// Copies user values of `old` into this plan for every uniform with the same name and size.
@@ -286,11 +284,21 @@ pub const Plan = struct {
     /// Like `inheritUniforms`, but the passes that use one of the effects `fresh` keep the values
     /// they were compiled with (their defaults and the graph's constants).
     pub fn inheritUniformsExcept(p: *Plan, reg: []const *const fx.EffectDesc, old: *const Plan, fresh: []const u16) void {
-        var tmp: [4]f32 = undefined;
-        for (p.uniforms) |u| {
+        for (p.uniforms, 0..) |u, i| {
             if (std.mem.findScalar(u16, fresh, p.passes[u.pass].effect.?) != null) continue;
-            const n = old.getUniform(reg, u.name, &tmp) orelse continue;
-            p.setUniform(reg, u.name, tmp[0..n]) catch |err| log.warn("rendergraph: cannot keep uniform {s}: {s}", .{ u.name, @errorName(err) });
+            const oi = old.uniformIndex(u.name) orelse continue;
+            const to = p.uniformAt(reg, @intCast(i));
+            const from = old.uniformAt(reg, oi);
+            if (to.field.floats() != from.field.floats()) {
+                log.warn("rendergraph: cannot keep uniform {s}: it has {d} numbers, was {d}", .{ u.name, to.field.floats(), from.field.floats() });
+                continue;
+            }
+            for (0..to.field.floats()) |k| {
+                var x: f32 = 0;
+                @memcpy(std.mem.asBytes(&x), from.data[from.field.at(k)..][0..4]);
+                if (from.field.scale != 0) x = x / from.field.scale * to.field.scale;
+                @memcpy(to.data[to.field.at(k)..][0..4], std.mem.asBytes(&x));
+            }
         }
     }
 };
@@ -311,7 +319,7 @@ pub fn fsr2Scale(graph: *const schema.Graph, reg: []const *const fx.EffectDesc) 
         if (!reg[e].fsr2) continue;
         var q: f32 = 0;
         for (reg[e].blocks) |b| for (b.fields) |f| {
-            if (std.mem.eql(u8, f.name, "quality")) q = f.default[0];
+            if (std.mem.eql(u8, f.name, "quality") and f.default.len > 0) q = f.default[0];
         };
         for (fp.set) |k| if (std.mem.eql(u8, k.name, "quality") and k.value.len == 1) {
             q = k.value[0];
@@ -745,8 +753,8 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     found = true;
                     if (f.kind != .user and f.kind != .per_texel) {
                         c.bad("field '{s}' is filled by the engine and cannot be set", .{k.name});
-                    } else if (f.count != k.value.len) {
-                        c.bad("field '{s}' takes {d} numbers, got {d}", .{ k.name, f.count, k.value.len });
+                    } else if (f.floats() != k.value.len) {
+                        c.bad("field '{s}' takes {d} numbers, got {d}", .{ k.name, f.floats(), k.value.len });
                     }
                 };
                 if (!found) {
@@ -1148,9 +1156,9 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             blocks[bi] = .{ .effect_block = @intCast(bi), .data = data };
             for (b.fields, 0..) |f, fi| {
                 if (f.kind != .user and f.kind != .per_texel) continue;
-                for (0..f.count) |k| {
-                    const x = f.default[k] * f.scale;
-                    @memcpy(data[f.offset + k * 4 ..][0..4], std.mem.asBytes(&x));
+                for (f.default[0..@min(f.default.len, f.floats())], 0..) |v, k| {
+                    const x = v * f.scale;
+                    @memcpy(data[f.at(k)..][0..4], std.mem.asBytes(&x));
                 }
                 var nm: std.ArrayList(u8) = .empty;
                 try nm.print(a, "{s}.{s}", .{ p.name, f.name });
@@ -1270,7 +1278,8 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
         var nm: [128]u8 = undefined;
         for (sets) |k| {
             const full = std.mem.print(&nm, "{s}.{s}", .{ p.name, k.name }) catch continue;
-            plan.setUniform(args.reg, full, k.value) catch |err| @panic(@errorName(err));
+            const ui = plan.uniformIndex(full) orelse @panic("rendergraph: a checked constant has no uniform");
+            plan.setUniform(args.reg, ui, k.value) catch |err| @panic(@errorName(err));
         }
     }
     return plan;

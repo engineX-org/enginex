@@ -19,6 +19,8 @@ uint64_t gpu_timer_poll(void);
 // (w*h*4 bytes, top row first, RGBA); returns 1 on success.
 void gpu_vk_init(const void* instance, const void* phys, const void* device, const void* queue, uint32_t family);
 void gpu_vk_shutdown(void);
+// The device's maxUniformBufferRange in bytes, 0 before `gpu_vk_init`.
+int gpu_vk_max_uniform_buffer_range(void);
 // The largest sample count both colour and depth framebuffers support (1, 2, 4 or 8).
 int gpu_vk_max_samples(void);
 int gpu_vk_read_swapchain_rgba8(const void* image, const void* render_finished, int w, int h, int bgra, uint8_t* out);

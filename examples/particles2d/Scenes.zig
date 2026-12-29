@@ -201,7 +201,8 @@ pub fn comp(sc: *Scenes, ent: ecs.Entity) *Emitter {
 }
 
 fn setAmbient(gx: *gfx.Gfx, a: f32) void {
-    gx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
+    const u = gx.uniform("final.modulate") catch |err| return e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
+    gx.setUniform(u, Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
 }
 
 pub fn emitters(sc: *const Scenes) []const ecs.Entity {

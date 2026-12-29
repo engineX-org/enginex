@@ -771,7 +771,8 @@ test "editor: the layers and the composite pass of a 2D component are the render
     try expectEqual(@as(usize, 1), passes.list.items.len);
     for (plan.passes) |p| {
         var nb: [96]u8 = undefined;
-        const takes = if (gx.setUniform(try std.mem.print(&nb, "{s}.modulate", .{p.name}), m.Color.white)) |_| true else |_| false;
+        const u = gx.uniform(try std.mem.print(&nb, "{s}.modulate", .{p.name}));
+        const takes = if (u) |handle| (if (gx.setUniform(handle, m.Color.white)) |_| true else |_| false) else |_| false;
         try expectEqual(takes, passes.has(p.name));
     }
     try doc.setField(7, "CanvasModulate", "pass", "look");

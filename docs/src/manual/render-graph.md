@@ -81,18 +81,23 @@ on a broken `render.zon`.
 
 ## Setting uniforms
 
-A game sets the uniform fields of fullscreen and present passes by name, as
-`"<pass name>.<field>"`:
+A game sets the uniform fields of fullscreen and present passes through a
+handle. `ctx.gfx.uniform("<pass name>.<field>")` looks the name up once, and
+`ctx.gfx.setUniform` takes the handle and the value:
 
 ```zig
 {{#include ../../snippets/render_graph.zig:uniform}}
 ```
 
-The value is a float, a `Vec2`, a `Color` or an array of floats with the
-field's size. It keeps until the game sets it again. An unknown name is
-`error.UnknownUniform` and a wrong size is `error.WrongSize`. The engine fills
-some fields itself, such as the time, the texel size and the camera, and a
-game cannot set those. A pass's `set` list in the file gives the first values.
+The value is a float, a `Vec2`, `Vec3`, `Vec4`, `Color` or `Mat4`, an array of
+one of these, or a slice of floats, with the field's size: a `mat4` takes 16
+numbers column by column, and an array field takes its elements one after the
+other. It keeps until the game sets it again. A handle stays valid when the
+graph or a material reloads. An unknown name is `error.UnknownUniform`, from
+`uniform`, or from `setUniform` once a reloaded graph no longer has the field.
+A wrong size is `error.WrongSize`. The engine fills some fields itself, such as
+the time, the texel size and the camera, and a game cannot set those. A pass's
+`set` list in the file gives the first values.
 
 The engine's effects and programs have names that start with `builtin:`. Any
 other name is the game's: a material's path, or a program of

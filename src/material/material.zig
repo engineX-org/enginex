@@ -98,7 +98,7 @@ pub const File = struct {
 /// A parameter the editor can draw a widget for.
 pub const ParamInfo = struct {
     name: []const u8,
-    floats: u8,
+    floats: u16,
     hint: Hint,
     /// Where the value lives in the pass's uniform blocks: `Field` index in block `block`.
     block: u8,
@@ -123,8 +123,13 @@ pub const Material = struct {
     desc: fx.EffectDesc,
     /// Settable parameters, in shader order.
     params: []ParamInfo,
-    /// Parallel to `file.params`.
-    values: []Param,
+    /// The current values, in shader order. They are the defaults of `desc` and the values of `file.params`.
+    values: []Value,
+
+    pub const Value = struct {
+        name: []const u8,
+        value: []f32,
+    };
 
     pub fn deinit(m: *Material) void {
         m.arena.deinit();
@@ -136,19 +141,12 @@ pub const Material = struct {
         return null;
     }
 
-    /// Changes a parameter, in the material and in the defaults of the effect. A wrong name or
-    /// size is refused.
+    /// Returns false for a name the material does not have or a `vals` of the wrong length.
     pub fn set(m: *Material, name: []const u8, vals: []const f32) bool {
-        for (m.values, 0..) |*p, i| {
+        for (m.values) |p| {
             if (!std.mem.eql(u8, p.name, name)) continue;
             if (vals.len != p.value.len) return false;
-            const dst: []f32 = @constCast(p.value);
-            @memcpy(dst, vals);
-            const info = m.params[i];
-            const fields: []fx.Field = @constCast(m.desc.blocks[info.block].fields);
-            var d = [4]f32{ 0, 0, 0, 0 };
-            @memcpy(d[0..vals.len], vals);
-            fields[info.field].default = d;
+            @memcpy(p.value, vals);
             return true;
         }
         return false;
@@ -156,9 +154,7 @@ pub const Material = struct {
 
     /// The canonical text of the file with the current values.
     pub fn text(m: *const Material, gpa: std.mem.Allocator) std.mem.Allocator.Error![]u8 {
-        var f = m.file;
-        f.params = m.values;
-        return writer.toOwned(gpa, f, .{});
+        return writer.toOwned(gpa, m.file, .{});
     }
 };
 
@@ -192,27 +188,53 @@ const Ctx = struct {
         c.diag.print("{s}:{d}:{d}: error: " ++ fmt ++ "\n", .{ c.name, l.line, l.col } ++ args);
         c.ok = false;
     }
+
+    fn uniformRoom(c: *Ctx, o: struct { lim: fx.UniformLimits, prog: *const reflect.Program, shader: []const u8 }) void {
+        if (o.lim.block) |bound| for (o.prog.blocks) |b| if (b.size > bound.bytes) {
+            c.at(o.shader, "uniform block '{s}' of shader '{s}' is {d} bytes; a block on {s} holds {d} ({s})", .{ b.name, o.shader, b.size, o.lim.backend_name, bound.bytes, bound.source_desc });
+        };
+        for ([_]?fx.UniformLimits.Bound{ o.lim.vertex_stage, o.lim.fragment_stage }, [_]reflect.Stage{ .vs, .fs }, [_][]const u8{ "vertex", "fragment" }) |stage_bound, stage, stage_name| {
+            const bound = stage_bound orelse continue;
+            var bytes: u32 = 0;
+            for ([_][]const reflect.Block{ o.prog.blocks, o.prog.sys_blocks }) |list| for (list) |b| if (b.stage == stage) {
+                bytes += b.size;
+            };
+            if (bytes > bound.bytes) c.at(o.shader, "the uniform blocks of the {s} stage of shader '{s}' are {d} bytes, the engine's included; a stage on {s} holds {d} ({s})", .{ stage_name, o.shader, bytes, o.lim.backend_name, bound.bytes, bound.source_desc });
+        }
+    }
+};
+
+const engine_fields = [_]struct { name: []const u8, ty: reflect.Ty, kind: fx.FieldKind }{
+    .{ .name = "sys_time", .ty = .float, .kind = .time },
+    .{ .name = "sys_flip", .ty = .float, .kind = .flip },
+    .{ .name = "sys_enabled", .ty = .float, .kind = .enabled },
+    .{ .name = "sys_history_valid", .ty = .float, .kind = .history_valid },
+    .{ .name = "sys_debug", .ty = .float, .kind = .debug },
+    .{ .name = "sys_eye", .ty = .vec2, .kind = .eye },
+    .{ .name = "sys_xform", .ty = .vec4, .kind = .xform },
+    .{ .name = "sys_camera", .ty = .vec4, .kind = .camera },
+    .{ .name = "sys_tonemap", .ty = .vec4, .kind = .tonemap },
+    .{ .name = "sys_view", .ty = .mat4, .kind = .view },
+    .{ .name = "sys_inv_view_proj", .ty = .mat4, .kind = .inv_view_proj },
+    .{ .name = "sys_camera_pos", .ty = .vec3, .kind = .camera_pos },
+    .{ .name = "sys_sun_dir", .ty = .vec4, .kind = .sun_dir },
 };
 
 fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.FieldKind {
     const n = m.name;
-    if (std.mem.eql(u8, n, "sys_time") and m.ty == .float) return .time;
-    if (std.mem.eql(u8, n, "sys_flip") and m.ty == .float) return .flip;
-    if (std.mem.eql(u8, n, "sys_enabled") and m.ty == .float) return .enabled;
-    if (std.mem.eql(u8, n, "sys_history_valid") and m.ty == .float) return .history_valid;
-    if (std.mem.eql(u8, n, "sys_debug") and m.ty == .float) return .debug;
-    if (std.mem.eql(u8, n, "sys_eye") and m.ty == .vec2) return .eye;
-    if (std.mem.eql(u8, n, "sys_xform") and m.ty == .vec4) return .xform;
-    if (std.mem.eql(u8, n, "sys_camera") and m.ty == .vec4) return .camera;
-    if (std.mem.eql(u8, n, "sys_tonemap") and m.ty == .vec4) return .tonemap;
-    if (std.mem.startsWith(u8, n, "sys_texel_") and m.ty == .vec2) {
-        const img = n["sys_texel_".len..];
-        for (prog.images, 0..) |im, i| if (std.mem.eql(u8, im.name, img)) return .{ .texel = @intCast(i) };
-        ctx.diag.print("{s}: shader member '{s}': there is no texture '{s}'\n", .{ ctx.name, n, img });
-        ctx.ok = false;
-        return null;
+    if (m.array_len == 1) {
+        for (engine_fields) |ef| if (std.mem.eql(u8, n, ef.name) and m.ty == ef.ty) return ef.kind;
+        if (std.mem.startsWith(u8, n, "sys_texel_") and m.ty == .vec2) {
+            const img = n["sys_texel_".len..];
+            for (prog.images, 0..) |im, i| if (std.mem.eql(u8, im.name, img)) return .{ .texel = @intCast(i) };
+            ctx.diag.print("{s}: shader member '{s}': there is no texture '{s}'\n", .{ ctx.name, n, img });
+            ctx.ok = false;
+            return null;
+        }
     }
-    ctx.diag.print("{s}: shader member '{s}' is not an engine field (sys_time float, sys_flip float, sys_enabled float, sys_history_valid float, sys_debug float, sys_eye vec2, sys_xform vec4, sys_camera vec4, sys_tonemap vec4, sys_texel_<texture> vec2)\n", .{ ctx.name, n });
+    ctx.diag.print("{s}: shader member '{s}' is not an engine field (", .{ ctx.name, n });
+    for (engine_fields) |ef| ctx.diag.print("{s} {s}, ", .{ ef.name, @tagName(ef.ty) });
+    ctx.diag.print("sys_texel_<texture> vec2)\n", .{});
     ctx.ok = false;
     return null;
 }
@@ -310,10 +332,10 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
                 found = true;
                 if (m.isSys()) {
                     ctx.at(p.name, "'{s}' is filled by the engine and cannot be set", .{p.name});
-                } else if (m.ty.floats() == 0 or m.array_len != 1) {
-                    ctx.at(p.name, "parameter '{s}' has a type a material cannot set (float, vec2, vec3 or vec4)", .{p.name});
-                } else if (m.ty.floats() != p.value.len) {
-                    ctx.at(p.name, "parameter '{s}' takes {d} numbers, got {d}", .{ p.name, m.ty.floats(), p.value.len });
+                } else if (m.ty.floats() == 0) {
+                    ctx.at(p.name, "parameter '{s}' has a type a material cannot set (float, vec2, vec3, vec4, mat4 or an array of one)", .{p.name});
+                } else if (@as(usize, m.ty.floats()) * m.array_len != p.value.len) {
+                    ctx.at(p.name, "parameter '{s}' takes {d} numbers, got {d}", .{ p.name, @as(usize, m.ty.floats()) * m.array_len, p.value.len });
                 }
             }
         };
@@ -336,10 +358,12 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
         }
     }
 
+    if (reg.uniform_limits) |lim| ctx.uniformRoom(.{ .lim = lim, .prog = prog, .shader = parsed.shader });
+
     // Blocks, fields and the settable parameters.
     var blocks = try a.alloc(fx.Block, prog.blocks.len);
     var infos: std.ArrayList(ParamInfo) = .empty;
-    var values: std.ArrayList(Param) = .empty;
+    var values: std.ArrayList(Material.Value) = .empty;
     for (prog.blocks, 0..) |b, bi| {
         var fields: std.ArrayList(fx.Field) = .empty;
         for (b.members) |m| {
@@ -348,8 +372,8 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
                 try fields.append(a, .{ .name = try a.dupe(u8, m.name), .offset = m.offset, .count = m.ty.floats(), .kind = kind });
                 continue;
             }
-            if (m.ty.floats() == 0 or m.array_len != 1) {
-                ctx.diag.print("{s}: shader member '{s}' has a type a material cannot set (float, vec2, vec3 or vec4); name it sys_* if the engine fills it\n", .{ name, m.name });
+            if (m.ty.floats() == 0) {
+                ctx.diag.print("{s}: shader member '{s}' has a type a material cannot set (float, vec2, vec3, vec4, mat4 or an array of one); name it sys_* if the engine fills it\n", .{ name, m.name });
                 ctx.ok = false;
                 continue;
             }
@@ -357,21 +381,22 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             for (parsed.params) |p| if (std.mem.eql(u8, p.name, m.name)) {
                 given = p.value;
             };
-            var d = [4]f32{ 0, 0, 0, 0 };
+            const value = try a.alloc(f32, @as(usize, m.ty.floats()) * m.array_len);
+            @memset(value, 0);
             if (given) |g| {
-                if (g.len == m.ty.floats()) @memcpy(d[0..g.len], g);
+                if (g.len == value.len) @memcpy(value, g);
             } else {
                 ctx.at(parsed.shader, "parameter '{s}' of shader '{s}' is missing", .{ m.name, parsed.shader });
             }
-            try fields.append(a, .{ .name = try a.dupe(u8, m.name), .offset = m.offset, .count = m.ty.floats(), .default = d });
+            try fields.append(a, .{ .name = try a.dupe(u8, m.name), .offset = m.offset, .count = m.ty.floats(), .len = m.array_len, .default = value });
             try infos.append(a, .{
                 .name = try a.dupe(u8, m.name),
-                .floats = m.ty.floats(),
+                .floats = @intCast(value.len),
                 .hint = .{ .color = m.color, .has_range = m.has_range, .min = m.min, .max = m.max },
                 .block = @intCast(bi),
                 .field = @intCast(fields.items.len - 1),
             });
-            try values.append(a, .{ .name = try a.dupe(u8, m.name), .value = try a.dupe(f32, d[0..m.ty.floats()]) });
+            try values.append(a, .{ .name = try a.dupe(u8, m.name), .value = value });
         }
         blocks[bi] = .{ .stage = if (b.stage == .vs) .vs else .fs, .slot = b.slot, .size = b.size, .fields = fields.items };
     }
@@ -396,7 +421,9 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
     // The file as the material keeps it: the same strings, the values in shader order, so a save
     // writes them in the order of the shader.
     var file = parsed;
-    file.params = values.items;
+    const file_params = try a.alloc(Param, values.items.len);
+    for (file_params, values.items) |*fp, v| fp.* = .{ .name = v.name, .value = v.value };
+    file.params = file_params;
     var tex_params = try a.alloc(TextureParam, parsed.textures.len);
     for (parsed.textures, 0..) |t, i| tex_params[i] = t;
     file.textures = tex_params;
@@ -502,6 +529,25 @@ test "material: set changes the value and the effect default" {
     const out = try m.text(tgpa);
     defer tgpa.free(out);
     try testing.expect(std.mem.find(u8, out, ".{ .name = \"grain\", .value = .{0.25} }") != null);
+}
+
+test "material: two materials on one program keep their own values and effect defaults" {
+    var reg = try fx.Registry.withBuiltins(tgpa);
+    defer reg.deinit();
+    var d = Diag{};
+    var a = try load(tgpa, "a.material", post_material, &reg, &d);
+    defer a.deinit();
+    var b = try load(tgpa, "b.material", post_material, &reg, &d);
+    defer b.deinit();
+    try testing.expect(a.set("grain", &.{0.25}));
+    try testing.expect(b.set("grain", &.{0.75}));
+    try testing.expectEqual(@as(f32, 0.25), a.get("grain").?[0]);
+    try testing.expectEqual(@as(f32, 0.75), b.get("grain").?[0]);
+    for ([_]*const Material{ &a, &b }, [_]f32{ 0.25, 0.75 }) |m, want| {
+        const info = m.params[1];
+        try testing.expectEqualStrings("grain", info.name);
+        try testing.expectEqual(want, m.desc.blocks[info.block].fields[info.field].default[0]);
+    }
 }
 
 test "material: errors say file, line and column" {

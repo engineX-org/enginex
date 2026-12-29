@@ -232,6 +232,13 @@ done:
     return ok;
 }
 
+int gpu_vk_max_uniform_buffer_range(void) {
+    if (!g_phys) return 0;
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(g_phys, &props);
+    return props.limits.maxUniformBufferRange > 0x7fffffff ? 0x7fffffff : (int)props.limits.maxUniformBufferRange;
+}
+
 int gpu_vk_max_samples(void) {
     if (!g_phys) return 4;
     VkPhysicalDeviceProperties props;

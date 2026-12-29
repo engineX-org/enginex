@@ -220,7 +220,8 @@ pub fn deinit(sc: *Scenes) void {
 }
 
 fn setAmbient(gx: *gfx.Gfx, a: f32) void {
-    gx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
+    const u = gx.uniform("final.modulate") catch |err| return e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
+    gx.setUniform(u, Color.rgba(a, a, a, 1)) catch |err| e.log.warn("final.modulate: {s}\n", .{@errorName(err)});
 }
 
 fn spawnComp(sc: *Scenes, img: *const Img, pos: Vec2, scale: f32) void {

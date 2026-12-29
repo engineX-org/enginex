@@ -5,10 +5,19 @@ const gpa = std.testing.allocator;
 const graph_text: [:0]const u8 = @embedFile("render_graph.zon");
 
 // ANCHOR: uniform
-fn onHit(ctx: *e.app.Ctx, danger: f32) !void {
-    try ctx.gfx.setUniform("post.danger", danger);
-    try ctx.gfx.setUniform("post.hero_uv", e.math.v2(0.5, 0.6));
-}
+const Hud = struct {
+    danger: e.gfx.Gfx.Uniform,
+    hero_uv: e.gfx.Gfx.Uniform,
+
+    fn init(gx: *e.gfx.Gfx) !Hud {
+        return .{ .danger = try gx.uniform("post.danger"), .hero_uv = try gx.uniform("post.hero_uv") };
+    }
+
+    fn onHit(hud: Hud, gx: *e.gfx.Gfx, danger: f32) !void {
+        try gx.setUniform(hud.danger, danger);
+        try gx.setUniform(hud.hero_uv, e.math.v2(0.5, 0.6));
+    }
+};
 // ANCHOR_END: uniform
 
 const Bare = struct {};
@@ -20,25 +29,26 @@ fn harness() !e.app.Harness(Bare) {
     return h;
 }
 
-test "render graph: the page's graph loads, and a game sets a uniform by pass and field name" {
+test "render graph: the page's graph loads, and a game sets a uniform through the handle of its pass and field name" {
     var h = try harness();
     defer h.deinit();
-    try onHit(h.ctx, 0.4);
+    const hud = try Hud.init(h.ctx.gfx);
+    try hud.onHit(h.ctx.gfx, 0.4);
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("post.danger", &v));
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("post.danger"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.4), v[0]);
-    try std.testing.expectEqual(@as(?u8, 2), h.ctx.gfx.getUniform("post.hero_uv", &v));
+    try std.testing.expectEqual(@as(usize, 2), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("post.hero_uv"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.6), v[1]);
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("glow_down.bright_pass", &v));
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("glow_down.bright_pass"), &v)).len);
     try std.testing.expectEqual(@as(f32, 1), v[0]);
 }
 
 test "render graph: an unknown name, a wrong size and an engine field are errors" {
     var h = try harness();
     defer h.deinit();
-    try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.setUniform("post.dangr", 1));
-    try std.testing.expectError(error.WrongSize, h.ctx.gfx.setUniform("post.hero_uv", 1));
-    try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.setUniform("post.time", 1));
+    try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.uniform("post.dangr"));
+    try std.testing.expectError(error.WrongSize, h.ctx.gfx.setUniform(try h.ctx.gfx.uniform("post.hero_uv"), 1));
+    try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.uniform("post.time"));
 }
 
 // ANCHOR: check

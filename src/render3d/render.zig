@@ -945,7 +945,12 @@ fn depthAction(du: pl.AttachUse) sg.PassAction {
 }
 
 fn fieldDefault(ed: *const fxm.EffectDesc, name: []const u8) [4]f32 {
-    for (ed.blocks) |b| for (b.fields) |f| if (std.mem.eql(u8, f.name, name)) return f.default;
+    for (ed.blocks) |b| for (b.fields) |f| if (std.mem.eql(u8, f.name, name)) {
+        var v = [4]f32{ 0, 0, 0, 0 };
+        const n = @min(f.default.len, 4);
+        @memcpy(v[0..n], f.default[0..n]);
+        return v;
+    };
     return .{ 1, 1, 1, 1 };
 }
 
@@ -2613,6 +2618,31 @@ pub const Render3d = struct {
     pub fn cameraParams(self: *Render3d) [4]f32 {
         if (!self.frame.ready or self.frame.view.ortho) return .{ 0, 0, 0, 0 };
         return .{ 1.0 / self.frame.proj.m[0], 1.0 / self.frame.proj.m[5], self.frame.view.near, self.frame.view.far };
+    }
+
+    /// The view matrix of the frame for a pass's `sys_view`, the identity before a 3D frame.
+    pub fn viewMatrix(self: *Render3d) [16]f32 {
+        return if (self.frame.ready) self.frame.view_m.m else Mat4.identity.m;
+    }
+
+    /// The inverse of the view projection the frame is drawn with, jitter included, for a pass's `sys_inv_view_proj`;
+    /// the identity before a 3D frame.
+    pub fn invViewProj(self: *Render3d) [16]f32 {
+        return if (self.frame.ready) self.frame.vp.inverse().m else Mat4.identity.m;
+    }
+
+    /// The camera position of the frame for a pass's `sys_camera_pos`, zeros before a 3D frame.
+    pub fn cameraPos(self: *Render3d) [3]f32 {
+        if (!self.frame.ready) return .{ 0, 0, 0 };
+        const p = self.frame.view.pos;
+        return .{ p.x, p.y, p.z };
+    }
+
+    /// The unit vector toward the sun and 1 for a pass's `sys_sun_dir`, zeros without a sun.
+    pub fn sunDir(self: *Render3d) [4]f32 {
+        const s = self.frame.sun orelse return .{ 0, 0, 0, 0 };
+        if (!self.frame.ready) return .{ 0, 0, 0, 0 };
+        return .{ s.to_sun.x, s.to_sun.y, s.to_sun.z, 1 };
     }
 
     /// The tonemap of the scene's `Environment` for a pass's `sys_tonemap`: the curve number and the white point, zeros

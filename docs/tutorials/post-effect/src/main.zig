@@ -20,23 +20,26 @@ pub const Mover = struct {
 pub const Move = struct { x: f32 = 0, y: f32 = 0 };
 
 // ANCHOR: pixel_size
-/// The name of the pixel size uniform: the pass, then the parameter of its material.
-pub const pixel_size_uniform = "pixelate.pixel_size";
+pub const PixelSize = struct {
+    uniform: e.gfx.Gfx.Uniform,
 
-/// The pixel size of the running graph's pixelate pass, or null when the graph has no such pass.
-pub fn pixelSize(gfx: *e.gfx.Gfx) ?f32 {
-    var v: [4]f32 = undefined;
-    _ = gfx.getUniform(pixel_size_uniform, &v) orelse return null;
-    return v[0];
-}
+    /// Looks the uniform up, once. A graph without the pixelate pass is `error.UnknownUniform`.
+    pub fn init(gfx: *e.gfx.Gfx) !PixelSize {
+        return .{ .uniform = try gfx.uniform("pixelate.pixel_size") };
+    }
 
-/// Moves the pixel size by `step` pixels of the window, within 1 to 32, and returns the size it set.
-pub fn stepPixelSize(gfx: *e.gfx.Gfx, step: f32) !f32 {
-    const size = pixelSize(gfx) orelse return error.UnknownUniform;
-    const next = std.math.clamp(size + step, 1, 32);
-    try gfx.setUniform(pixel_size_uniform, next);
-    return next;
-}
+    pub fn get(p: PixelSize, gfx: *e.gfx.Gfx) !f32 {
+        var v: [1]f32 = undefined;
+        return (try gfx.getUniform(p.uniform, &v))[0];
+    }
+
+    /// Moves the pixel size by `by` pixels of the window, within 1 to 32, and returns the size it set.
+    pub fn step(p: PixelSize, gfx: *e.gfx.Gfx, by: f32) !f32 {
+        const next = std.math.clamp(try p.get(gfx) + by, 1, 32);
+        try gfx.setUniform(p.uniform, next);
+        return next;
+    }
+};
 // ANCHOR_END: pixel_size
 
 const Act = enum { left, right, up, down, finer, coarser, quit };
@@ -48,6 +51,7 @@ pub const Game = struct {
     map: e.input.ActionMap(Act) = .{},
     font: text.FontVar,
     gpa: std.mem.Allocator,
+    pixel_size: ?PixelSize = null,
 
     pub fn install(ctx: *e.app.Ctx) void {
         e.installDefaults(ctx.world);
@@ -78,8 +82,10 @@ pub const Game = struct {
         g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         push(ctx.world, dt, .{ .x = g.map.axis(.left, .right), .y = g.map.axis(.up, .down) });
+        if (g.pixel_size == null) g.pixel_size = PixelSize.init(ctx.gfx) catch null;
+        const ps = g.pixel_size orelse return;
         if (g.map.justPressed(.finer) or g.map.justPressed(.coarser)) {
-            _ = stepPixelSize(ctx.gfx, g.map.axis(.finer, .coarser)) catch |err| ctx.report("pixel size: {t}", .{err});
+            _ = ps.step(ctx.gfx, g.map.axis(.finer, .coarser)) catch |err| ctx.report("pixel size: {t}", .{err});
         }
     }
 
@@ -87,7 +93,8 @@ pub const Game = struct {
         const style: text.Style = .{ .font = &g.font, .size = 24, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
         _ = text.drawLine(ctx.gfx.layer("hud"), style, m.v2(20, 16), "Arrow keys or WASD move the crate", null);
         var buf: [64]u8 = undefined;
-        const line = std.mem.print(&buf, "Pixel size {d}: Q and E change it", .{pixelSize(ctx.gfx) orelse 0}) catch return;
+        const size = if (g.pixel_size) |ps| ps.get(ctx.gfx) catch 0 else 0;
+        const line = std.mem.print(&buf, "Pixel size {d}: Q and E change it", .{size}) catch return;
         _ = text.drawLine(ctx.gfx.layer("hud"), style, m.v2(20, 48), line, null);
     }
 };
@@ -158,10 +165,11 @@ test "the pixelate pass draws with the material on the game's shader, and a step
         .embedded = projectFile(options.graph),
         .materials = &.{.{ .name = "materials/pixelate.material", .text = projectFile("materials/pixelate.material") }},
     }));
-    try std.testing.expectEqual(@as(?f32, 12), pixelSize(h.ctx.gfx));
-    try std.testing.expectEqual(@as(f32, 13), try stepPixelSize(h.ctx.gfx, 1));
-    try std.testing.expectEqual(@as(?f32, 13), pixelSize(h.ctx.gfx));
-    try std.testing.expectEqual(@as(f32, 1), try stepPixelSize(h.ctx.gfx, -100));
-    try std.testing.expectEqual(@as(f32, 32), try stepPixelSize(h.ctx.gfx, 100));
+    const ps = try PixelSize.init(h.ctx.gfx);
+    try std.testing.expectEqual(@as(f32, 12), try ps.get(h.ctx.gfx));
+    try std.testing.expectEqual(@as(f32, 13), try ps.step(h.ctx.gfx, 1));
+    try std.testing.expectEqual(@as(f32, 13), try ps.get(h.ctx.gfx));
+    try std.testing.expectEqual(@as(f32, 1), try ps.step(h.ctx.gfx, -100));
+    try std.testing.expectEqual(@as(f32, 32), try ps.step(h.ctx.gfx, 100));
 }
 // ANCHOR_END: test

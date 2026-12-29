@@ -311,7 +311,11 @@ fn gather(w: *ecs.World, alpha: f32) void {
         for (ch.slice(CanvasModulate)) |c| {
             var nm: [96]u8 = undefined;
             const name = std.mem.print(&nm, "{s}.modulate", .{c.pass}) catch continue;
-            gx.setUniform(name, c.color) catch |err| log.warn("lights2d: cannot set {s}: {s}", .{ name, @errorName(err) });
+            const u = gx.uniform(name) catch |err| {
+                log.warn("lights2d: cannot set {s}: {s}", .{ name, @errorName(err) });
+                continue;
+            };
+            gx.setUniform(u, c.color) catch |err| log.warn("lights2d: cannot set {s}: {s}", .{ name, @errorName(err) });
         }
     }
 }

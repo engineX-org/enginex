@@ -138,6 +138,7 @@ pub const Game = struct {
 
     // HUD state (drawn by ui.zig)
     ui: ui.Ui = undefined,
+    uniforms: ?render_mod.Uniforms = null,
     objective: []const u8 = "",
     prompt: []const u8 = "",
     toast_text: []const u8 = "",

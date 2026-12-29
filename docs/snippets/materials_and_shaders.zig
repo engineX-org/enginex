@@ -49,12 +49,12 @@ test "materials and shaders: a material on the game's own shader is drawn by a p
         .materials = &.{.{ .name = "materials/mine.material", .text = @embedFile("materials/mine.material") }},
     }));
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.strength", &v));
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("grade.strength"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.5), v[0]);
-    try h.ctx.gfx.setUniform("grade.strength", 0.8);
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.strength", &v));
+    try h.ctx.gfx.setUniform(try h.ctx.gfx.uniform("grade.strength"), 0.8);
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("grade.strength"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.8), v[0]);
-    try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.setUniform("grade.sys_flip", 1));
+    try std.testing.expectError(error.UnknownUniform, h.ctx.gfx.uniform("grade.sys_flip"));
 }
 
 test "materials and shaders: a pass draws with a material and its parameters are uniforms of the pass" {
@@ -66,9 +66,9 @@ test "materials and shaders: a pass draws with a material and its parameters are
         .materials = &.{.{ .name = "materials/post.material", .text = @embedFile("materials/post.material") }},
     }));
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 2), h.ctx.gfx.getUniform("post.hero_uv", &v));
+    try std.testing.expectEqual(@as(usize, 2), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("post.hero_uv"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.6), v[1]);
-    try h.ctx.gfx.setUniform("post.danger", 0.4);
+    try h.ctx.gfx.setUniform(try h.ctx.gfx.uniform("post.danger"), 0.4);
 }
 
 fn loadError(name: []const u8, source: [:0]const u8, needle: []const u8) !void {
