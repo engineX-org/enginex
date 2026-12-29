@@ -5,6 +5,7 @@
 //!   pixel-probe 3d <shot.png>    the hint text, and the cube of the 3D template: a near white block above the
 //!                                lit floor and under a sky that is bluer than the floor
 //!   pixel-probe stats <shot.png> prints the measures and exits 0
+//!   pixel-probe <W>x<H> <shot.png> the picture is W by H pixels
 //!
 //! Exits 0 when the picture is right, 1 when not and 2 when the file cannot be read or the command line is wrong.
 const std = @import("std");
@@ -167,7 +168,7 @@ const Probe = struct {
 pub fn main(init: std.process.Init) u8 {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch return 2;
     if (args.len != 3) {
-        say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
+        say("usage: pixel-probe 2d|3d|stats|<W>x<H> <shot.png>\n", .{});
         return 2;
     }
     var verbose = false;
@@ -191,8 +192,12 @@ pub fn main(init: std.process.Init) u8 {
         probe.check3d(.{ .print_only = true });
         const ink = sum(im, region(im, 0.02, 0.03, 0.45, 0.12), inkish);
         probe.value("pixel-probe: text {d} ink pixels\n", .{ink.n});
+    } else if (std.mem.findScalar(u8, args[1], 'x')) |x| {
+        const want_w = std.fmt.parseInt(usize, args[1][0..x], 10) catch return 2;
+        const want_h = std.fmt.parseInt(usize, args[1][x + 1 ..], 10) catch return 2;
+        probe.expect(im.w == want_w and im.h == want_h, "the picture is {d}x{d}: {d}x{d}", .{ want_w, want_h, im.w, im.h });
     } else {
-        say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
+        say("usage: pixel-probe 2d|3d|stats|<W>x<H> <shot.png>\n", .{});
         return 2;
     }
     return if (probe.failed) 1 else 0;

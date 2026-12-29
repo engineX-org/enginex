@@ -52,6 +52,7 @@ const Assets = @import("Assets.zig");
 const audio = @import("audio.zig");
 const build_options = @import("build_options");
 const cpu = @import("platform/cpu.zig");
+const data_files = @import("data_files.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
@@ -105,7 +106,7 @@ pub const StdFlags = struct {
     shot_frames: ?[:0]const u8 = null,
     /// The window size in points, as `1600x900`. It also turns off high-DPI drawing.
     res: ?[:0]const u8 = null,
-    /// With `--lockstep` and screenshots: draw at this many pixels per point. Absent: `Options.shot_scale`.
+    /// With `--lockstep` or `--offscreen`, and screenshots: draw at this many pixels per point. Absent: `Options.shot_scale`.
     scale: ?u32 = null,
     /// Draws one pixel per point: no high-DPI drawing, and lockstep screenshots at scale 1.
     lowdpi: bool = false,
@@ -366,7 +367,7 @@ const GraphMaterial = std.meta.Child(@FieldType(gfx.GraphSource, "materials"));
 
 fn embeddedMaterials(gpa: std.mem.Allocator, files: []const scene.EmbeddedFile) []const GraphMaterial {
     var list: std.ArrayList(GraphMaterial) = .empty;
-    for (files) |f| if (std.mem.endsWith(u8, f.path, ".material")) list.append(gpa, .{ .name = f.path, .text = f.bytes }) catch @panic("oom");
+    for (files) |f| if (std.mem.endsWith(u8, f.path, data_files.material)) list.append(gpa, .{ .name = f.path, .text = f.bytes }) catch @panic("oom");
     return list.toOwnedSlice(gpa) catch @panic("oom");
 }
 
@@ -918,6 +919,7 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
         std.process.exit(0);
     }
     const mode = flags.mode(.{ .backend_can_offscreen = gfx.offscreenSupported() });
+    if (mode == .offscreen) flags.lockstep = true;
     const r = R.create(.{ .gpa = gpa, .config = opts, .mode = mode, .flags = flags, .game_flags = game_flags, .args = args }) catch @panic("oom");
 
     if (@hasDecl(G, "tool")) {
@@ -931,7 +933,13 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
     for ([_]struct { ?[:0]const u8, bool }{ .{ flags.graph_fmt, false }, .{ flags.graph_check, true } }) |c| {
         if (c[0]) |path| std.process.exit(@import("rendergraph/host.zig").formatFile(path, c[1]));
     }
-    if (flags.assets) |a| r.run.assets.files.setRoot(a) else if (opts.assets and !r.run.assets.files.useDefaultRoot()) {
+    if (flags.assets) |a| {
+        if (!fileio.dirExists(a)) {
+            log.err("{s}: the assets folder {s} does not exist\n", .{ opts.name, a });
+            std.process.exit(2);
+        }
+        r.run.assets.files.setRoot(a);
+    } else if (opts.assets and !r.run.assets.files.useDefaultRoot()) {
         log.err("{s}: cannot find the assets folder (pass --assets=<dir>)\n", .{opts.name});
         std.process.exit(2);
     }
@@ -985,7 +993,7 @@ pub fn Harness(G: type) type {
             const r = try R.create(.{ .gpa = gpa, .config = o, .mode = .headless, .flags = .{ .headless = true }, .game_flags = game_flags, .args = &.{} });
             errdefer r.destroy();
             r.echo_reports = false;
-            if (o.assets) _ = r.run.assets.files.useDefaultRoot();
+            if (o.assets and !r.run.assets.files.useDefaultRoot()) log.warn("{s}: cannot find the assets folder\n", .{o.name});
             try r.start();
             return .{ .r = r, .ctx = &r.ctx, .game = r.game };
         }
@@ -995,8 +1003,10 @@ pub fn Harness(G: type) type {
             h.r.destroy();
         }
 
+        /// Runs `n` ticks as the app loop does: input pressed since the last tick is "just pressed" for one tick.
         pub fn tick(h: *Self, n: u32) void {
-            for (0..n) |_| h.r.step(@floatCast(app.tick_seconds), @floatCast(app.tick_seconds));
+            const g = h.r.appGame();
+            for (0..n) |_| g.runTick();
         }
 
         pub fn saveScene(h: *Self, gpa: std.mem.Allocator) ![]u8 {

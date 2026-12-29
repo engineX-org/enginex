@@ -164,6 +164,7 @@ const Rig = struct {
     fn close(r: *Rig) void {
         c.igDestroyContext(r.ctx);
         r.ed.doc.deinit();
+        r.ed.assets.deinit(alloc);
         r.ed.items.deinit(alloc);
         r.ed.tabs.cams.deinit(alloc);
         r.ed.tabs.cams3.deinit(alloc);
@@ -1013,4 +1014,32 @@ test "editor: a session nobody watches drops edits without asking" {
     try expect(ed.unsaved.proceed(ed, .quit));
     try expect(ed.unsaved.proceed(ed, .{ .close_tab = 0 }));
     try expect(!r.dialogOpen());
+}
+
+fn listsScene(ed: *Editor, path: []const u8) bool {
+    for (ed.assets.scenes.items) |s| if (std.mem.eql(u8, s, path)) return true;
+    return false;
+}
+
+test "editor: the Assets panel lists a scene the editor saved at once, and one another program added after a look at the disk" {
+    const r = try Rig.open();
+    defer r.close();
+    const ed = r.ed;
+    ed.assets.sync(.{ .ed = ed, .dt = 0 });
+    try expect(!listsScene(ed, "prefabs/lamp_set.scene"));
+
+    _ = try ed.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene");
+    ed.assets.sync(.{ .ed = ed, .dt = 0 });
+    try expect(listsScene(ed, "prefabs/lamp_set.scene"));
+
+    try r.scratch.write("scenes/other.scene", scene_text);
+    ed.assets.sync(.{ .ed = ed, .dt = 0.5 });
+    try expect(!listsScene(ed, "scenes/other.scene"));
+    ed.assets.sync(.{ .ed = ed, .dt = 10 });
+    try expect(listsScene(ed, "scenes/other.scene"));
+    try expect(listsScene(ed, "prefabs/lamp_set.scene"));
+
+    r.scratch.remove("scenes/other.scene");
+    ed.assets.sync(.{ .ed = ed, .dt = 10 });
+    try expect(!listsScene(ed, "scenes/other.scene"));
 }

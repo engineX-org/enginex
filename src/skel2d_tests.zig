@@ -327,6 +327,8 @@ test "skel2d: a saved scene resumes the animation bit for bit" {
 }
 
 test "skel2d: files that do not hold together are refused with a message" {
+    log.expectErr(.{});
+    defer _ = log.endExpectedErr();
     const reg = registry();
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();

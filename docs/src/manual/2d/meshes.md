@@ -26,9 +26,8 @@ canvas from its `render` callback.
 
 `normals` is the normals canvas of the [soft lights](lights.md), or null.
 `speculars` is the specular canvas, or null. `lights2d.drawMesh` draws one lit
-mesh by hand. `Mesh2D.bounds(global)` gives the world rectangle that the editor
-outlines and picks. `ctx.assets.registerTexture(name, tex)` names a texture made
-in code, so `art` can find it.
+mesh by hand. `ctx.assets.registerTexture(name, tex)` names a texture made in
+code, so `art` can find it.
 
 ## Trim a sprite
 
@@ -57,6 +56,7 @@ not empty, so a translucent texel is blended once. A `margin` above
 draws the same pixels as the quad. `mesh2d.coverageGaps` counts the texels a
 mesh misses and the points two triangles cover.
 
-`zig build mesh2d` runs the example in `examples/mesh2d`.
+In a clone of the engine, `zig build mesh2d` runs the example in
+`examples/mesh2d`.
 `zig build mesh2d-check -- --trim-report [file.png]` prints the vertices and the
 kept area of a trim.
