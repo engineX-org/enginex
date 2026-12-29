@@ -30,7 +30,8 @@ What a run measured is its `profiler.Stats`, which a game reads as
 - `writeReport(writer, info)` writes the JSON report of the whole run.
 
 A tool with no app loop makes its own `Stats` and calls `frameBegin()` and
-`frameEnd()` around each frame, as `tools/ecs_bench.zig` in the engine does:
+`frameEnd()` around each frame, as `tools/ecs_bench.zig` in the engine
+repository does:
 
 ```zig
 {{#include ../../snippets/profiling.zig:stats}}

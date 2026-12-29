@@ -43,9 +43,10 @@ Without `--engine-path`, `init` pins a release. It runs
 `zig fetch --save=enginex` on the release archive of its own version,
 `https://github.com/engineX-org/enginex/archive/refs/tags/v<version>.tar.gz`,
 where `<version>` is `.version` in the engine's `build.zig.zon`. The fetch
-writes the URL and the hash of that archive to the game's `build.zig.zon`. No
-release exists yet, so today `init` writes the game, reports the failed fetch
-and exits with code 1. `--release-base <url-or-dir>` takes the archive
+writes the URL and the hash of that archive to the game's `build.zig.zon`. When
+the fetch fails, for example offline or for a version that has no tag, `init`
+keeps the game it wrote, prints the `zig fetch` command to run later and exits
+with code 1. `--release-base <url-or-dir>` takes the archive
 `v<version>.tar.gz` from another URL or folder.
 
 `init` refuses a folder that is not empty unless you pass `--force`, which
@@ -111,6 +112,18 @@ template has `{{name}}`, and the file name of the render graph where it has
 - `render` draws the text of the HUD. The engine draws the sprite and the
   light itself.
 - The two tests run the game headless through `e.app.Harness`.
+
+Zig rejects a local constant, variable or parameter that has the name of a
+declaration around it. The file declares names such as `e`, `m`, `text` and
+`options` at the top, so a local named `options` in any function of the file
+fails the build:
+
+```text
+src/main.zig:40:15: error: local constant shadows declaration of 'options'
+```
+
+Give the local another name, such as `opts`. The same goes for a name you
+declare at the top yourself, such as `target`.
 
 [The app loop](../manual/app-loop.md) explains each callback, and
 [Project layout](project-layout.md) explains each file `init` wrote.

@@ -27,9 +27,9 @@ cd platformer
 the release archive of its own version. The game reads its render graph from
 `src/platformer.zon`, named after the folder.
 
-The level uses four images from the examples of the engine. They are CC0, as
-`docs/tutorials/2d-platformer/assets/art/LICENSES.md` says. Copy them into the
-game:
+The level uses four images from the examples in the engine repository. They are
+CC0, as `docs/tutorials/2d-platformer/assets/art/LICENSES.md` says. Copy them
+into the game:
 
 ```sh
 cp ~/src/enginex/examples/courier/assets/art/rock_mine.png assets/art/

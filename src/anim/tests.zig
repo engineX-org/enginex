@@ -832,6 +832,8 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
 }
 
 test "anim: a timeline file that does not fit the registry says which track and why" {
+    log.expectErr(.{});
+    defer _ = log.endExpectedErr();
     var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const an = f.an();
@@ -846,6 +848,8 @@ test "anim: a timeline file that does not fit the registry says which track and 
 }
 
 test "anim: a player whose timeline cannot be loaded stops and raises timeline_failed" {
+    log.expectErr(.{});
+    defer _ = log.endExpectedErr();
     var f = try Fx.create(.{
         .gpa = alloc,
         .text =

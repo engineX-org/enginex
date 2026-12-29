@@ -27,6 +27,7 @@ pub fn Game(installFn: fn (w: *ecs.World) void, placeFn: fn (ctx: *app.Ctx) void
         }
 
         pub fn install(ctx: *app.Ctx) void {
+            ctx.assets.registerTexture("a.png", .{ .w = 1, .h = 1 });
             installFn(ctx.world);
         }
 

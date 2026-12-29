@@ -29,7 +29,7 @@ clips of the animator's [libraries](clip-libraries.md).
 
 The file is ZON. Every node has a stable `id` and refers to other nodes by id,
 so a node editor can load and save it and a save keeps all of it. This is the
-graph of `examples/hero3d`:
+graph of `examples/hero3d` in the engine repository:
 
 ```zig
 {{#include ../../../snippets/animation-graph.animgraph}}

@@ -1,6 +1,7 @@
 //! The Scene and Game views: the frame the render graph draws into an image of the panel's size,
 //! shown in an ImGui panel, with the editor camera, grid, outlines, picking and moving on top.
 const debug = @import("../debug.zig");
+const doc_mod = @import("doc.zig");
 const ig = @import("ig.zig");
 const m = @import("../math.zig");
 const profile = @import("../profile.zig");
@@ -135,9 +136,9 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         v.cam.center = v.cam.center.sub(.{ .x = d.x / v.cam.zoom, .y = d.y / v.cam.zoom });
     }
 
-    var hits: std.ArrayList(state.Hit) = .empty;
+    var hits: std.ArrayList(doc_mod.Doc.Hit) = .empty;
     defer hits.deinit(ed.gpa);
-    if (hovered) v.pickAll(ed, world_mouse, &hits);
+    if (hovered) ed.report("pick", ed.doc.pick(.{ .items = ed.items.items, .at = world_mouse, .slack = 4 / v.cam.zoom, .out = &hits }));
     v.hovered_sid = if (hits.items.len > 0) hits.items[0].sid else null;
 
     const dl = c.igGetWindowDrawList();
@@ -214,8 +215,7 @@ fn placeCamera(v: *Viewport, ed: *Editor) void {
     var hi = Vec2{ .x = -std.math.floatMax(f32), .y = -std.math.floatMax(f32) };
     var any = false;
     for (ed.items.items) |it| {
-        var list: host_mod.ShapeList = .{};
-        ed.doc.shapesOf(it.e, &list);
+        const list = ed.doc.shapesOf(it.e);
         for (list.slice()) |s| {
             const b = s.bounds();
             lo = .{ .x = @min(lo.x, b.pos.x), .y = @min(lo.y, b.pos.y) };
@@ -252,28 +252,6 @@ pub fn focusEntity(v: *Viewport, o: struct { ed: *Editor, sid: u32, fit: bool })
     const rig: ?m.Rect = if (o.ed.doc.entity(o.sid)) |e| camera2d.rigBounds(o.ed.doc.world(), e) else null;
     if (o.fit and rig != null) return focus.fit(v.cam, &v.cam_move, rig.?, view);
     if (o.fit and f.bounds != null) focus.fit(v.cam, &v.cam_move, f.bounds.?, view) else focus.centerOn(v.cam, &v.cam_move, f.center);
-}
-
-fn pickAll(v: *const Viewport, ed: *Editor, p: Vec2, out: *std.ArrayList(state.Hit)) void {
-    const slack = 4 / v.cam.zoom;
-    for (ed.items.items) |it| {
-        var list: host_mod.ShapeList = .{};
-        ed.doc.shapesOf(it.e, &list);
-        var best: ?state.Hit = null;
-        for (list.slice()) |s| {
-            if (!s.hit(p, slack)) continue;
-            const h: state.Hit = .{ .sid = it.sid, .z = s.z, .area = s.area() };
-            if (best == null or h.area < best.?.area) best = h;
-        }
-        if (best) |h| out.append(ed.gpa, h) catch return;
-    }
-    std.mem.sort(state.Hit, out.items, {}, struct {
-        fn before(_: void, a: state.Hit, b: state.Hit) bool {
-            if (a.z != b.z) return a.z > b.z;
-            if (a.area != b.area) return a.area < b.area;
-            return a.sid > b.sid;
-        }
-    }.before);
 }
 
 fn beginDrag(v: *Viewport, ed: *Editor, sid: u32, world_mouse: Vec2, mp: ig.ImVec2) void {
@@ -351,6 +329,7 @@ fn drawGrid(v: *const Viewport, dl: *c.ImDrawList, grid: f32) void {
 fn outline(v: *const Viewport, dl: *c.ImDrawList, s: Shape, col: u32, thickness: f32) void {
     switch (s.geom) {
         .rect => |r| c.ImDrawList_AddRectEx(dl, v.toScreen(r.pos), v.toScreen(r.end()), col, 0, thickness, 0),
+        .quad => |q| c.ImDrawList_AddQuadEx(dl, v.toScreen(q[0]), v.toScreen(q[1]), v.toScreen(q[2]), v.toScreen(q[3]), col, thickness),
         .circle => |ci| c.ImDrawList_AddCircleEx(dl, v.toScreen(ci.c), ci.r * v.cam.zoom, col, 24, thickness),
         .capsule => |cp| {
             const r = cp.r * v.cam.zoom;
@@ -380,8 +359,7 @@ fn visibleShape(v: *const Viewport, s: Shape) bool {
 
 fn drawOutlines(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
     for (ed.items.items) |it| {
-        var list: host_mod.ShapeList = .{};
-        ed.doc.shapesOf(it.e, &list);
+        const list = ed.doc.shapesOf(it.e);
         for (list.slice()) |s| {
             if (!v.visibleShape(s)) continue;
             switch (s.kind) {
@@ -397,18 +375,16 @@ fn drawOutlines(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
 fn drawSelection(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
     if (v.hovered_sid) |hs| {
         if (ed.doc.entity(hs)) |e| {
-            var list: host_mod.ShapeList = .{};
-            ed.doc.shapesOf(e, &list);
+            const list = ed.doc.shapesOf(e);
             for (list.slice()) |s| v.outline(dl, s, col_hover, 1.0);
         }
     }
     const e = ed.doc.selectedEntity() orelse return;
-    var list: host_mod.ShapeList = .{};
-    ed.doc.shapesOf(e, &list);
+    const list = ed.doc.shapesOf(e);
     for (list.slice()) |s| {
         v.outline(dl, s, col_select, 2.0);
         const b = s.bounds();
-        const corners = [4]Vec2{ b.pos, .{ .x = b.end().x, .y = b.pos.y }, b.end(), .{ .x = b.pos.x, .y = b.end().y } };
+        const corners: [4]Vec2 = if (s.geom == .quad) s.geom.quad else .{ b.pos, .{ .x = b.end().x, .y = b.pos.y }, b.end(), .{ .x = b.pos.x, .y = b.end().y } };
         for (corners) |q| {
             const sp = v.toScreen(q);
             c.ImDrawList_AddRectFilled(dl, ig.v2(sp.x - 2.5, sp.y - 2.5), ig.v2(sp.x + 2.5, sp.y + 2.5), col_select);

@@ -34,10 +34,11 @@ distribution of a game. The engine package that a game fetches carries it.
 ## Assets
 
 The example assets carry their own licences, listed in
-`examples/<name>/assets/LICENSES.md`. The art is CC0 1.0, the fonts are under
-the SIL Open Font License 1.1, and Courier's audio is CC0 1.0. The game that
-`enginex init` writes has the font Cinzel, under the SIL Open Font License 1.1
-with its text in `assets/fonts/OFL.txt`, and its 2D art is CC0 1.0.
+`examples/<name>/assets/LICENSES.md` in the engine repository. The art is CC0
+1.0, the fonts are under the SIL Open Font License 1.1, and Courier's audio is
+CC0 1.0. The game that `enginex init` writes has the font Cinzel, under the SIL
+Open Font License 1.1 with its text in `assets/fonts/OFL.txt`, and its 2D art is
+CC0 1.0.
 
 The test models in `src/testdata/models` are made by the `tools/make_*.py`
 scripts and fall under the Apache License 2.0 with the code. The test font in

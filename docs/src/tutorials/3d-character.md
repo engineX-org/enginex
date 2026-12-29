@@ -27,8 +27,9 @@ cd chase
 the release archive of its own version. The game reads its render graph from
 `src/chase.zon`, named after the folder.
 
-The hero and the wolves are the models of `examples/hero3d`. They are CC0, as
-`assets/3d/LICENSES.md` in the engine says. Copy them into the game:
+The hero and the wolves are the models of `examples/hero3d` in the engine
+repository. They are CC0, as `assets/3d/LICENSES.md` there says. Copy them
+into the game:
 
 ```sh
 cp ~/src/enginex/assets/3d/hero.glb ~/src/enginex/assets/3d/wolf.glb assets/
@@ -59,8 +60,8 @@ functions that move it:
   in the air. It works on every character, the wolves too.
 - `run` sets the velocity of the player. The physics step slides the body
   along what it touches and writes the slid velocity back.
-- `faceMovement` turns each character toward the way it moves. The models look along
-  +z, and `atan2(x, z)` is the angle about the y axis from +z.
+- `faceMovement` turns each character toward the way it moves. The models
+  look along +z, and `atan2(x, z)` is the angle about the y axis from +z.
 
 The graph is a file, `src/anim/character.animgraph`:
 
