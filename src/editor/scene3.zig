@@ -9,6 +9,7 @@ const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
 const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
+const pick3 = @import("pick3.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
@@ -214,3 +215,48 @@ pub fn sceneBounds(doc: *Doc, items: []const Doc.Item) ?Aabb {
     }
     return out;
 }
+
+/// A point on the triangles of a model of the scene, with the unit normal of the face there.
+pub const Surface = struct {
+    pos: Vec3,
+    normal: Vec3,
+
+    /// Metres above the snapped point from which a snap looks down for a face.
+    pub const lift: f32 = 2;
+
+    /// The nearest face along `ray` among the models of `items`. The entities of `skip` and
+    /// everything below them do not count.
+    pub fn along(o: struct { doc: *Doc, items: []const Doc.Item, ray: pick3.Ray, skip: []const Entity = &.{} }) ?Surface {
+        const w = o.doc.world();
+        var best: ?pick3.ModelHit = null;
+        items: for (o.items) |it| {
+            const model = modelOf(w, it.e) orelse continue;
+            const wm = worldMatrix(w, it.e) orelse continue;
+            for (o.skip) |gone| if (it.e.eql(gone) or tr.isDescendantOf(w, it.e, gone)) continue :items;
+            const hit = pick3.rayModel(o.ray, model, wm) orelse continue;
+            if (best == null or hit.t < best.?.t) best = hit;
+        }
+        const hit = best orelse return null;
+        return .{ .pos = o.ray.at(hit.t), .normal = hit.normal };
+    }
+
+    /// The face straight below world point `at`: the first one under a point `above` over `at`, so a
+    /// point a little inside a slope still finds it. When nothing is below that, the topmost face of
+    /// the column, which is the hill that rose over `at`. Null over no model.
+    pub fn below(o: struct { doc: *Doc, items: []const Doc.Item, at: Vec3, above: f32 = lift, skip: []const Entity = &.{} }) ?Surface {
+        const down: Vec3 = .{ .y = -1 };
+        if (along(.{ .doc = o.doc, .items = o.items, .ray = .{ .o = o.at.add(.{ .y = o.above }), .d = down }, .skip = o.skip })) |near| return near;
+        const top = (sceneBounds(o.doc, o.items) orelse return null).max.y;
+        if (top <= o.at.y + o.above) return null;
+        return along(.{ .doc = o.doc, .items = o.items, .ray = .{ .o = .{ .x = o.at.x, .y = top + 1, .z = o.at.z }, .d = down }, .skip = o.skip });
+    }
+
+    /// `rot` turned the shortest way that points its up axis along the normal, so the heading stays.
+    pub fn upright(s: Surface, rot: Quat) Quat {
+        const up = rot.rotate(Vec3.up);
+        const axis = up.cross(s.normal);
+        const cos = std.math.clamp(up.dot(s.normal), -1, 1);
+        if (axis.lengthSq() < 1e-12) return if (cos > 0) rot else Quat.axisAngle(rot.rotate(Vec3.right), std.math.pi).mul(rot).normalized();
+        return Quat.axisAngle(axis, std.math.acos(cos)).mul(rot).normalized();
+    }
+};

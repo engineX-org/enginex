@@ -46,6 +46,8 @@ selects every entity. See
 While the stamp tool is on, a left click or drag places instances of the
 picked prefab on the ground plane and the gizmo is hidden. See
 [Stamping a prefab](editor.md#stamping-a-prefab).
+The [scatter brush](#scattering-prefabs) takes the left button and hides the
+gizmo in the same way.
 
 ## The gizmo
 
@@ -83,6 +85,70 @@ The view draws:
 
 Dragging a scene file from Assets into the view puts it on the surface under
 the cursor, else on y = 0.
+
+## Snapping to a surface
+
+Surface in the toolbar puts an entity on the model below it. It applies to:
+
+- a scene file dropped into the view or added from Assets;
+- a move with the gizmo, for every selected entity;
+- a paste and a duplicate, also the duplicate of an Alt drag.
+
+The editor casts a ray straight down from 2 m above the entity's pivot and
+moves the pivot to the first triangle the ray hits. When nothing is below that
+point, the pivot goes to the topmost triangle of the column, so an entity
+under a hill comes up onto it. The entity itself and its children do not
+count, and neither do the entities a copy was made from, so a copy lands
+beside its source and not on it. Over no model the entity stays where it is. The ray tests model
+triangles and needs no collider and no physics.
+
+During a gizmo move the ray starts above the height the entity has reached,
+so a drag climbs a slope that has a floor under it. The gizmo follows the
+entity onto the surface. A drag of a handle that moves along the gizmo's Y
+axis is not snapped: the Y arrow, the XY and YZ squares and the centre. The
+entity then goes where you drag it. The X and Z arrows and the XZ square snap.
+
+Align, next to Surface, also turns the entity so its up axis follows the
+normal of that triangle. The turn is the shortest one, so the entity keeps
+its heading.
+
+The snap is part of the undo step of the move, drop, paste or duplicate.
+
+## Scattering prefabs
+
+The scatter brush places many instances of prefabs on the models of a scene,
+such as trees and rocks on a terrain.
+
+1. Press Scatter in the toolbar and tick the prefab files. The brush is on
+   while a file is ticked. The file of the active tab is not offered.
+2. Click on a model to fill the brush, or hold the left button and drag. A
+   drag paints again each time the pointer has moved half a radius.
+3. Hold Shift when you press the button to erase instead. The stroke deletes
+   the instances of the ticked prefabs inside the brush and nothing else.
+4. Press Esc, Select, or a gizmo tool to end it.
+
+The brush is a sphere around the point under the pointer. The view draws its
+outline on the surface. The Scatter popup holds its settings:
+
+| Setting | Meaning |
+| --- | --- |
+| Radius | The radius of the brush in metres. |
+| Density | Instances per square metre. A full brush holds density times the area of its disc, rounded, and at least one. Painting adds instances until the brush is full, so a second stroke over a full place adds nothing. |
+| Smallest scale, Largest scale | Each instance multiplies the scale of its prefab's root by a random factor in this range. |
+| Random turn | Each instance gets a random yaw. |
+| Align to the surface | The up axis of each instance follows the normal of the triangle it stands on. |
+| Seed | The same seed and the same stroke place the same instances. |
+
+- Each instance sits on the triangle below a random point of the brush. The
+  brush ignores instances of the ticked prefabs, so they never stack.
+- An instance is a random one of the ticked prefabs. A prefab's root needs a
+  `Transform3D`.
+- The instances go under the parent of the primary, or to the top level when
+  nothing is selected. In a prefab tab they go under the root. Erasing only
+  deletes instances with that parent.
+- A whole stroke is one undo step.
+- Ticking a prefab ends the stamp tool, and picking a stamp prefab ends the
+  brush.
 
 ## Temporal antialiasing and the context
 

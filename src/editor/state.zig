@@ -84,6 +84,7 @@ pub const GizmoDrag = struct {
     parent: transform.GlobalTransform3D = .{},
     copy_pending: bool = false,
     copy_step: ?doc_mod.Doc.StepSerial = null,
+    moves_along_y: bool = false,
 };
 
 pub const GizmoFollower = struct {

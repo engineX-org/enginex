@@ -1,5 +1,5 @@
 //! The stamp tool of the Scene views. With a prefab file picked, a left click or drag places an
-//! instance in each grid cell the pointer crosses, and with `shortcuts.Modifier.stamp_erase` held at
+//! instance in each grid cell the pointer crosses, and with `shortcuts.Modifier.erase` held at
 //! the press it deletes them instead. A cell is centred on a point of the snap grid, so a stamped
 //! instance sits where a snapped drag would put it.
 const ig = @import("ig.zig");
@@ -35,15 +35,16 @@ pub fn path(s: *const Stamp) ?[]const u8 {
     return if (s.path_len > 0) s.path_buf[0..s.path_len] else null;
 }
 
-/// Turns the tool on with the prefab file `file`, a path below the source folder. A stroke in
-/// progress ends first, as its own undo step. A file that `Doc.checkStampable` refuses is not
-/// picked, and the tool stays as it was.
+/// Turns the tool on with the prefab file `file`, a path below the source folder, and the scatter
+/// brush off. A stroke in progress ends first, as its own undo step. A file that
+/// `Doc.checkStampable` refuses is not picked, and the tool stays as it was.
 pub fn pick(s: *Stamp, o: struct { ed: *Editor, file: []const u8 }) void {
     s.endStroke(o.ed);
     if (o.file.len == 0 or o.file.len > s.path_buf.len) return o.ed.console.err("stamp: the path {s} is empty or longer than {d} bytes", .{ o.file, s.path_buf.len });
     o.ed.doc.checkStampable(o.file) catch return;
     @memcpy(s.path_buf[0..o.file.len], o.file);
     s.path_len = o.file.len;
+    o.ed.scatter.stop(o.ed);
 }
 
 /// Back to the select tool. A stroke in progress ends as its own undo step.
@@ -54,14 +55,14 @@ pub fn stop(s: *Stamp, ed: *Editor) void {
 
 /// Whether a press now would erase, or the stroke in progress does.
 pub fn erasing(s: *const Stamp) bool {
-    return if (s.stroke) |st| st.erases else keys.Modifier.stamp_erase.held();
+    return if (s.stroke) |st| st.erases else keys.Modifier.erase.held();
 }
 
 /// The line the Scene views show while the tool is on, written into `buf`; empty while it is off.
 pub fn note(s: *const Stamp, buf: []u8) []const u8 {
     const file = s.path() orelse return "";
     var kb: [16]u8 = undefined;
-    return ig.labelf(buf, "   stamp {s} ({s} erases, {s} ends)", .{ std.Io.Dir.path.basename(file), keys.Modifier.stamp_erase.name(), keys.Shortcut.select_tool.label(&kb) });
+    return ig.labelf(buf, "   stamp {s} ({s} erases, {s} ends)", .{ std.Io.Dir.path.basename(file), keys.Modifier.erase.name(), keys.Shortcut.select_tool.label(&kb) });
 }
 
 /// The centre of the cell that holds `p`: the nearest point whose coordinates are multiples of
@@ -85,7 +86,7 @@ pub fn paint(s: *Stamp, o: struct { ed: *Editor, at: ?Vec3, hovered: bool }) voi
         if (!o.hovered or !c.igIsMouseClicked(c.ImGuiMouseButton_Left) or !ed.doc.editable()) return;
         if (std.mem.eql(u8, file, ed.doc.activePath())) return ed.console.warn("stamp: {s} is the open file and cannot hold an instance of itself", .{file});
         const up = if (ed.doc.primaryEntity()) |e| ed.doc.parentOf(e) else null;
-        s.stroke = .{ .erases = keys.Modifier.stamp_erase.held(), .parent = if (up) |e| ed.doc.sidOf(e) else null, .last = p };
+        s.stroke = .{ .erases = keys.Modifier.erase.held(), .parent = if (up) |e| ed.doc.sidOf(e) else null, .last = p };
     }
     const st = &s.stroke.?;
     const step = ed.snapStep();

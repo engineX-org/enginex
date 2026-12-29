@@ -1163,19 +1163,7 @@ pub const Doc = struct {
     /// cell adds nothing. No undo step when every position is skipped. `error.NoTransform` for a
     /// prefab that `checkStampable` refuses.
     pub fn stampPrefab(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, slack: f32 }) Error!void {
-        if (d.mode != .edit) return error.NotInEditMode;
-        try d.checkStampable(o.path);
-        const tab = d.isPrefabTab();
-        const parent = if (tab) o.parent orelse prefab_root_id else o.parent;
-        if (parent) |ps| _ = d.entity(ps) orelse return error.NoSuchEntity;
-        if (tab) {
-            try d.tabAddable();
-            try d.checkNoCycle(o.path);
-            if (!d.isOwnNode(d.entity(parent.?).?)) {
-                d.opts.console.warn("#{d} comes from a nested prefab: select a node of this file to stamp under", .{parent.?});
-                return error.NotSavable;
-            }
-        }
+        const parent = try d.stampParent(.{ .paths = &.{o.path}, .parent = o.parent });
         var free: std.ArrayList(m3.Vec3) = .empty;
         defer free.deinit(d.gpa);
         var there: std.ArrayList(u32) = .empty;
@@ -1196,6 +1184,61 @@ pub const Doc = struct {
                 for (c.at) |p| {
                     const e = try dd.spawnInstance(c.path);
                     if (dd.world().has(transform.Transform3D, e)) dd.writePos3(e, p) else dd.writePos(e, .{ .x = p.x, .y = p.y });
+                    if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .world);
+                }
+                return null;
+            }
+        }.run);
+    }
+
+    fn stampParent(d: *Doc, o: struct { paths: []const []const u8, parent: ?u32 }) Error!?u32 {
+        if (d.mode != .edit) return error.NotInEditMode;
+        for (o.paths) |path| try d.checkStampable(path);
+        const tab = d.isPrefabTab();
+        const parent = if (tab) o.parent orelse prefab_root_id else o.parent;
+        if (parent) |ps| _ = d.entity(ps) orelse return error.NoSuchEntity;
+        if (tab) {
+            try d.tabAddable();
+            for (o.paths) |path| try d.checkNoCycle(path);
+            if (!d.isOwnNode(d.entity(parent.?).?)) {
+                d.opts.console.warn("#{d} comes from a nested prefab: select a node of this file to stamp under", .{parent.?});
+                return error.NotSavable;
+            }
+        }
+        return parent;
+    }
+
+    /// One instance for `scatterPrefabs`: the prefab file and the world place of its root. `rot`
+    /// turns the root's own rotation and `scale` multiplies its scale.
+    pub const Scattered = struct { path: []const u8, pos: m3.Vec3, rot: m3.Quat = .{}, scale: f32 = 1 };
+
+    /// Places the instances `at` under entity `parent` (null: no parent, or the root in a prefab
+    /// tab), as one undo step that leaves the selection alone. No undo step when `at` is empty.
+    /// `error.NoTransform` for a prefab that `checkStampable` refuses or whose root has no
+    /// `Transform3D`.
+    pub fn scatterPrefabs(d: *Doc, o: struct { parent: ?u32, at: []const Scattered }) Error!void {
+        if (o.at.len == 0) return;
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(d.gpa);
+        for (o.at) |p| {
+            const listed = for (paths.items) |q| {
+                if (std.mem.eql(u8, q, p.path)) break true;
+            } else false;
+            if (!listed) try paths.append(d.gpa, p.path);
+        }
+        const parent = try d.stampParent(.{ .paths = paths.items, .parent = o.parent });
+        const Ctx = struct { parent: ?u32, at: []const Scattered };
+        _ = try d.structural("Scatter prefab", Ctx{ .parent = parent, .at = o.at }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
+                for (c.at) |p| {
+                    const e = try dd.spawnInstance(p.path);
+                    const t = dd.world().get(transform.Transform3D, e) orelse {
+                        dd.opts.console.warn("{s} cannot be scattered: its root has no Transform3D", .{p.path});
+                        return error.NoTransform;
+                    };
+                    t.pos = p.pos;
+                    t.rot = p.rot.mul(t.rot).normalized();
+                    t.scale = t.scale.scale(p.scale);
                     if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .world);
                 }
                 return null;
@@ -1237,7 +1280,9 @@ pub const Doc = struct {
         return d.removeEntities(.{ .ids = gone.items, .label = "Erase prefab", .keeps_selection = true });
     }
 
-    fn stampsAt(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, slack: f32, out: *std.ArrayList(u32) }) Error!void {
+    /// Appends to `out` the scene ids of the instances of the prefab file `path` whose parent is
+    /// `parent` (null: none) and whose root is within `slack` of one of the world positions `at`.
+    pub fn stampsAt(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, slack: f32, out: *std.ArrayList(u32) }) Error!void {
         const w = d.world();
         const scope = d.refs().loaded.scope;
         const parent: ?Entity = if (o.parent) |ps| d.entity(ps) else null;

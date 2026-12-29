@@ -55,3 +55,102 @@ test "models: shapeFor bakes the scale into a box around the model" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), shape.box.y, 1e-5);
     try std.testing.expectApproxEqAbs(@as(f32, 1), shape.box.z, 1e-5);
 }
+
+const fishing_files = [_]e.scene.EmbeddedFile{.{
+    .path = "scenes/dock.scene",
+    .bytes =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .name = "flag", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, -3 } }, .Mesh3D = .{ .mesh = "runtime:flag" } } },
+    \\    .{ .id = 2, .name = "fishing line", .components = .{ .Transform3D = .{}, .Line3D = .{ .width = 0.01, .color = "e8e8e0" } } },
+    \\} }
+    ,
+}};
+
+// ANCHOR: vertices
+const Flag = struct {
+    positions: [9]e.math3d.Vec3 = undefined,
+    time: f32 = 0,
+
+    const indices = [_]u32{ 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7 };
+
+    fn wave(f: *Flag, models: *e.Assets.Models, dt: f32) !void {
+        f.time += dt;
+        for (0..3) |y| for (0..3) |x| {
+            const fx: f32 = @floatFromInt(x);
+            f.positions[y * 3 + x] = .{ .x = fx, .y = @floatFromInt(y), .z = 0.2 * fx * @sin(f.time * 3 + fx) };
+        };
+        _ = try models.fromVertices(.{
+            .name = "runtime:flag",
+            .positions = &f.positions,
+            .indices = &indices,
+            .material = .{ .base_color = .{ 0.8, 0.1, 0.1, 1 }, .double_sided = true },
+        });
+    }
+};
+// ANCHOR_END: vertices
+
+// ANCHOR: line
+const Cast = struct {
+    points: [16]e.math3d.Vec3 = undefined,
+
+    fn hang(c: *Cast, line: *e.render3d.Line3D, tip: e.math3d.Vec3, float: e.math3d.Vec3) void {
+        for (&c.points, 0..) |*p, i| {
+            const t = @as(f32, @floatFromInt(i)) / (c.points.len - 1);
+            p.* = tip.lerp(float, t);
+            p.y -= 0.8 * t * (1 - t);
+        }
+        line.points = &c.points;
+    }
+};
+// ANCHOR_END: line
+
+const Dock = struct {
+    flag: Flag = .{},
+    cast: Cast = .{},
+    gpa: std.mem.Allocator,
+
+    pub fn install(ctx: *e.app.Ctx) void {
+        e.installDefaults(ctx.world);
+    }
+
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Dock {
+        const d = try o.gpa.create(Dock);
+        d.* = .{ .gpa = o.gpa };
+        return d;
+    }
+
+    pub fn destroy(d: *Dock) void {
+        d.gpa.destroy(d);
+    }
+
+    pub fn tick(d: *Dock, ctx: *e.app.Ctx, dt: f32) void {
+        d.flag.wave(&ctx.assets.models, dt) catch {};
+        var it = ctx.world.query(.{*e.render3d.Line3D}).chunks();
+        while (it.next()) |ch| for (ch.slice(e.render3d.Line3D)) |*line| d.cast.hang(line, .{ .x = -1, .y = 2.5, .z = 0 }, .{ .x = 3, .y = 0, .z = -4 });
+    }
+};
+
+const dock_options: e.app.Options = .{
+    .name = "models-doc",
+    .scene = "scenes/dock.scene",
+    .files = &fishing_files,
+    .assets = false,
+    .audio = false,
+};
+
+test "models: fromVertices gives the flag new vertices every tick and the fishing line hangs through its points" {
+    var h = try e.app.Harness(Dock).init(gpa, dock_options);
+    defer h.deinit();
+    h.tick(1);
+    const models = &h.ctx.assets.models;
+    const flag = models.find("runtime:flag").?;
+    const z1 = models.get(flag).model.meshes[0].vertices[2].pos[2];
+    h.tick(1);
+    try std.testing.expectEqual(flag, models.find("runtime:flag").?);
+    try std.testing.expectEqual(@as(usize, 9), models.get(flag).model.meshes[0].vertices.len);
+    try std.testing.expect(models.get(flag).model.meshes[0].vertices[2].pos[2] != z1);
+    var it = h.ctx.world.query(.{e.render3d.Line3D}).chunks();
+    const line = it.next().?.slice(e.render3d.Line3D)[0];
+    try std.testing.expectEqual(@as(usize, 16), line.points.len);
+    try std.testing.expect(line.points[8].y < 1.25);
+}

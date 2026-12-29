@@ -43,6 +43,7 @@ const scene3 = @import("scene3.zig");
 const AnimEditor = @import("AnimEditor.zig");
 const Assets = @import("Assets.zig");
 const BonemapEditor = if (profile.has3d) @import("BonemapEditor.zig") else struct {};
+const render3d_line = if (profile.has3d) @import("../render3d/line.zig") else struct {};
 const Check = @import("Check.zig");
 const ConsolePanel = @import("ConsolePanel.zig");
 const Editor = @This();
@@ -51,6 +52,7 @@ const Hierarchy = @import("Hierarchy.zig");
 const Inspector = @import("Inspector.zig");
 const Navigation = @import("Navigation.zig");
 const Recent = @import("Recent.zig");
+const Scatter = @import("Scatter.zig");
 const SheetEditor = @import("SheetEditor.zig");
 const Skel2dEditor = @import("Skel2dEditor.zig");
 const Stamp = @import("Stamp.zig");
@@ -73,6 +75,8 @@ viewport: Viewport = .{},
 view3d: View3d = .{},
 scene_tool: gizmo.Op = .translate,
 stamp: Stamp = .{},
+scatter: Scatter = .{},
+paste_sources: struct { tab_hash: u64 = 0, sids: std.ArrayList(u32) = .empty } = .{},
 tabs: Tabs = .{},
 
 /// The Scene view shows a 3D scene (`scene3.is3d`); set each frame.
@@ -190,6 +194,11 @@ pub fn copySelection(ed: *Editor, o: struct { cut: bool = false }) void {
     const d = &ed.doc;
     const copied = if (o.cut) d.cutEntities(d.selection.items) else d.copyEntities(d.selection.items);
     const text = copied catch |err| return ed.report(if (o.cut) "cut" else "copy", err);
+    if (profile.has3d and ed.is3d) {
+        ed.paste_sources.sids.clearRetainingCapacity();
+        ed.paste_sources.tab_hash = std.hash.Wyhash.hash(0, d.activePath());
+        ed.paste_sources.sids.appendSlice(ed.gpa, d.selection.items) catch |err| ed.report("copy", err);
+    }
     if (!sapp.isvalid()) return;
     if (text.len < system_clipboard_bytes) return sapp.setClipboardString(text);
     sapp.setClipboardString("");
@@ -202,8 +211,20 @@ pub fn paste(ed: *Editor) void {
     const system: []const u8 = if (sapp.isvalid()) sapp.getClipboardString() else "";
     const text = if (system.len > 0) system else ed.doc.clip_text orelse "";
     if (ed.doc.pasteEntities(.{ .text = text, .step = ed.snapStep() })) |_| {
+        if (profile.has3d and ed.is3d) {
+            const tab = std.hash.Wyhash.hash(0, ed.doc.activePath());
+            if (tab != ed.paste_sources.tab_hash) ed.paste_sources.sids.clearRetainingCapacity();
+            ed.paste_sources.tab_hash = tab;
+            ed.view3d.landSelection(.{ .ed = ed, .beside = ed.paste_sources.sids.items });
+            ed.paste_sources.sids.appendSlice(ed.gpa, ed.doc.selection.items) catch |err| ed.report("paste", err);
+        }
         ed.hierarchy.scroll_to = ed.doc.primary();
     } else |err| ed.report("paste", err);
+}
+
+pub fn endPainting(ed: *Editor) void {
+    ed.stamp.stop(ed);
+    ed.scatter.stop(ed);
 }
 
 pub fn snapping(ed: *const Editor) bool {
@@ -349,6 +370,7 @@ pub fn addPrefab(ed: *Editor, path: []const u8, at: ?m.Vec2) void {
     else
         ed.doc.instantiatePrefab(path, at orelse ed.viewport.cam.center);
     if (added) |sid| {
+        if (profile.has3d and ed.is3d) ed.view3d.landSelection(.{ .ed = ed });
         ed.hierarchy.scroll_to = sid;
         ed.console.info("added {s} as #{d}", .{ path, sid });
     } else |err| ed.report("add scene", err);
@@ -460,6 +482,9 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.tabs.deinit(e.gpa);
     e.view3d.hits.deinit(e.gpa);
     e.view3d.gz_rest.deinit(e.gpa);
+    e.view3d.alt_copy_sources.deinit(e.gpa);
+    e.scatter.deinit(e.gpa);
+    e.paste_sources.sids.deinit(e.gpa);
     e.viewport.dragged.deinit(e.gpa);
     e.items.deinit(e.gpa);
 }
@@ -550,7 +575,10 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.sheet_editor.draw(e);
     if (comptime profile.has3d) e.bonemap_editor.draw(e);
     e.doc.previewAnimators(if (e.freeze_preview) 0 else dt);
-    if (e.doc.mode == .edit) transform.propagateAll(e.doc.world());
+    if (e.doc.mode == .edit) {
+        transform.propagateAll(e.doc.world());
+        if (comptime profile.has3d) render3d_line.update(e.doc.world());
+    }
 }
 
 const script_start: u32 = 130;
@@ -654,15 +682,15 @@ pub fn shortcuts(e: *Editor) void {
     if (keys.Shortcut.save.pressed()) e.saveScene();
     if (keys.Shortcut.open.pressed() and d.editable()) e.askPath(.open_scene, 0);
     if (keys.Shortcut.frame.pressed()) e.viewport.frameSelected(e);
-    if (keys.Shortcut.select_tool.pressed()) e.stamp.stop(e);
-    if (!e.view3d.flying and !io.*.KeyAlt) {
+    if (keys.Shortcut.select_tool.pressed()) e.endPainting();
+    if (!e.view3d.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
         inline for (.{ keys.Shortcut.move_tool, keys.Shortcut.rotate_tool, keys.Shortcut.scale_tool }, .{ .translate, .rotate, .scale }) |key, op| {
             if (key.pressed()) {
                 e.scene_tool = op;
-                e.stamp.stop(e);
+                e.endPainting();
             }
         }
-        if (e.is3d and !io.*.KeyCtrl and !io.*.KeySuper and c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
+        if (e.is3d and c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
     }
     if (keys.Shortcut.select_all.pressed()) e.report("select all", d.selectAll());
     if (d.editable()) {
@@ -839,17 +867,18 @@ pub fn toolbar(e: *Editor) void {
     c.igTextUnformatted("|");
     c.igSameLine();
     const stamped = e.stamp.path();
+    const painting = stamped != null or e.scatter.on();
     const tools = [3]struct { op: gizmo.Op, key: keys.Shortcut, label: [:0]const u8, name: []const u8, tip2d: []const u8 }{
         .{ .op = .translate, .key = .move_tool, .label = "Move##gizmo_move", .name = "Move", .tip2d = ". Drag an arrow to move along one axis, or the entity to move freely. Snap uses the grid step." },
         .{ .op = .rotate, .key = .rotate_tool, .label = "Rotate##gizmo_rotate", .name = "Rotate", .tip2d = std.fmt.comptimePrint(". Drag the ring. Snap turns in steps of {d} degrees.", .{handles2d.snap_rotate_deg}) },
         .{ .op = .scale, .key = .scale_tool, .label = "Scale##gizmo_scale", .name = "Scale", .tip2d = std.fmt.comptimePrint(". Drag a bar to scale along one axis, or the centre square to scale both. Snap scales in steps of {d}.", .{handles2d.snap_scale_step}) },
     };
     for (tools) |t| {
-        const on = e.scene_tool == t.op and stamped == null;
+        const on = e.scene_tool == t.op and !painting;
         if (on) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
         if (c.igButton(t.label.ptr)) {
             e.scene_tool = t.op;
-            e.stamp.stop(e);
+            e.endPainting();
         }
         if (on) c.igPopStyleColor();
         if (c.igIsItemHovered(0)) {
@@ -865,6 +894,12 @@ pub fn toolbar(e: *Editor) void {
         if (c.igIsItemHovered(0)) c.igSetTooltip("Gizmo axes follow the world or the entity (X). Hold the primary modifier to snap.");
         c.igSameLine();
         _ = c.igCheckbox("Grid##grid3", &e.show_grid);
+        c.igSameLine();
+        _ = c.igCheckbox("Surface##snap_surface", &e.view3d.surface_snap);
+        if (c.igIsItemHovered(0)) c.igSetTooltip("A dropped, pasted, duplicated or moved entity goes onto the model below it.");
+        c.igSameLine();
+        _ = c.igCheckbox("Align##snap_align", &e.view3d.surface_align);
+        if (c.igIsItemHovered(0)) c.igSetTooltip("With Surface on, the up axis of the entity follows the slope it stands on.");
     } else {
         _ = c.igCheckbox("Grid", &e.show_grid);
         c.igSameLine();
@@ -908,9 +943,9 @@ pub fn toolbar(e: *Editor) void {
     c.igSameLine();
     var kb: [32]u8 = undefined;
     const select_key = keys.Shortcut.select_tool.label(&kb);
-    if (stamped == null) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
-    if (c.igButton("Select##tool_select")) e.stamp.stop(e);
-    if (stamped == null) c.igPopStyleColor();
+    if (!painting) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
+    if (c.igButton("Select##tool_select")) e.endPainting();
+    if (!painting) c.igPopStyleColor();
     if (c.igIsItemHovered(0)) {
         var tb: [96]u8 = undefined;
         c.igSetTooltip(ig.labelf(&tb, "Select and move entities ({s})", .{select_key}).ptr);
@@ -930,7 +965,11 @@ pub fn toolbar(e: *Editor) void {
     }
     if (c.igIsItemHovered(0)) {
         var tb: [260]u8 = undefined;
-        c.igSetTooltip(ig.labelf(&tb, "Pick a prefab, then click or drag in the Scene view to place an instance in each grid cell. Hold {s} to erase. {s}, Select, Move, Rotate or Scale ends it.", .{ keys.Modifier.stamp_erase.name(), select_key }).ptr);
+        c.igSetTooltip(ig.labelf(&tb, "Pick a prefab, then click or drag in the Scene view to place an instance in each grid cell. Hold {s} to erase. {s}, Select, Move, Rotate or Scale ends it.", .{ keys.Modifier.erase.name(), select_key }).ptr);
+    }
+    if (profile.has3d and e.is3d) {
+        c.igSameLine();
+        e.scatter.toolbar(e);
     }
     c.igSameLine();
     c.igTextUnformatted("|");
@@ -1083,6 +1122,7 @@ test {
     _ = @import("asset_refs.zig");
     _ = @import("clip_refs.zig");
     _ = @import("stamp_tests.zig");
+    if (profile.has3d) _ = @import("scatter_tests.zig");
     if (profile.has3d) _ = @import("tests3d.zig");
     _ = @import("quality_tests.zig");
     _ = @import("anim_debug_tests.zig");

@@ -587,7 +587,7 @@ pub fn draw(a: *Assets, ed: *Editor) void {
     if (c.igButton("Stamp")) ed.stamp.pick(.{ .ed = ed, .file = sel_scene.? });
     if (c.igIsItemHovered(0)) {
         var tb: [200]u8 = undefined;
-        c.igSetTooltip(ig.labelf(&tb, "Paint this scene onto the grid of the Scene view: click or drag across cells. Hold {s} to erase.", .{keys.Modifier.stamp_erase.name()}).ptr);
+        c.igSetTooltip(ig.labelf(&tb, "Paint this scene onto the grid of the Scene view: click or drag across cells. Hold {s} to erase.", .{keys.Modifier.erase.name()}).ptr);
     }
     if (!can_add) c.igEndDisabled();
     c.igSameLine();

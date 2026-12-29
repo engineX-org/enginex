@@ -7,6 +7,7 @@ const distance = @import("distance.zig");
 const ecs = @import("../ecs/ecs.zig");
 const environment = @import("environment.zig");
 const lights = @import("lights.zig");
+const line = @import("line.zig");
 const morph = @import("morph.zig");
 const particles = @import("particles.zig");
 const std = @import("std");
@@ -32,6 +33,7 @@ pub const Decal = decal.Decal;
 pub const GpuParticles3D = particles.GpuParticles3D;
 pub const ParticleCollider = particles.ParticleCollider;
 pub const Trail3D = trail.Trail3D;
+pub const Line3D = line.Line3D;
 pub const Camera3D = camera3d.Camera3D;
 pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
@@ -141,6 +143,7 @@ pub const all = .{
     GpuParticles3D,
     ParticleCollider,
     Trail3D,
+    Line3D,
     Camera3D,
     ThirdPersonOrbit,
     FirstPerson,
