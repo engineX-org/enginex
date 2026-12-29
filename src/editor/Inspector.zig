@@ -1,6 +1,6 @@
 //! The Inspector panel: every registered component of the selected entity, drawn from the registry's
 //! `Field` tree. A widget edits the component's bytes in place; the panel then hands the change to
-//! the document (`Doc.commit`), which records it for undo and calls the game's `finalize`.
+//! the document (`Doc.commitSelection`), which records it for undo and calls the game's `finalize`.
 const ecs = @import("../ecs/ecs.zig");
 const ig = @import("ig.zig");
 const profile = @import("../profile.zig");
@@ -85,7 +85,7 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
     if (!ed.beginPanel(.{ .panel = .inspector })) return;
     defer c.igEnd();
     const doc = &ed.doc;
-    const sid = doc.selected orelse {
+    const sid = doc.primary() orelse {
         ig.textColoredf(dim, "Nothing selected", .{});
         return;
     };
@@ -118,9 +118,17 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
     if (!editable) c.igEndDisabled();
     if (doc.reloads != reloads) return;
     if (doc.placeholderOf(e)) |held| return ui.drawPlaceholder(.{ .ed = ed, .sid = sid, .held = held, .editable = editable });
+    const many = doc.selection.items.len > 1;
+    if (many) {
+        ig.textColoredf(accent, "{d} entities selected", .{doc.selection.items.len});
+        ui.marks.mark("many", .{});
+        if (c.igIsItemHovered(0)) c.igSetTooltip("The values are those of the entity selected last. An edit goes to every selected entity that has the component.");
+    }
 
     var removed: scene.EntrySet = .{};
-    if (w.get(scene.PrefabLink, e)) |link| {
+    const instance = if (many) null else w.get(scene.PrefabLink, e);
+    const tree_node = if (many) null else w.get(scene.PrefabChild, e);
+    if (instance) |link| {
         ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Instance of: {s}", .{link.path});
         if (scene.chainOf(w, doc.refs().prefabs, e)) |chain| {
             if (chain.len > 1) {
@@ -151,7 +159,7 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
         ui.marks.mark("open_scene", .{});
         if (open_pressed) ed.tabs.request(ed, link.path);
         if (c.igIsItemHovered(0)) c.igSetTooltip("Open the scene file in its own tab.");
-    } else if (w.get(scene.PrefabChild, e)) |pc| {
+    } else if (tree_node) |pc| {
         ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Node {d} of a scene file", .{pc.node});
         removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
     }
@@ -159,11 +167,9 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
 
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!editable) c.igBeginDisabled(true);
-    if (c.igButton("Duplicate")) {
-        if (doc.duplicateEntity(sid)) |n| ed.hierarchy.scroll_to = n else |err| ed.report("duplicate", err);
-    }
+    if (c.igButton("Duplicate")) ed.hierarchy.duplicateSelection(ed);
     c.igSameLine();
-    if (c.igButton("Delete")) ed.report("delete", doc.deleteEntity(sid));
+    if (c.igButton("Delete")) ed.report("delete", doc.deleteEntities(doc.selection.items));
     if (!editable) c.igEndDisabled();
     if (doc.reloads != reloads) return;
     c.igSameLine();
@@ -187,7 +193,10 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
                     c.igSeparatorText(ig.labelf(&lb, "{s}", .{group}).ptr);
                     header = true;
                 }
-                const present = !doc.offersAdd(e, i);
+                const present = for (doc.selection.items) |other| {
+                    const oe = doc.entity(other) orelse continue;
+                    if (doc.offersAdd(oe, i)) break false;
+                } else true;
                 // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
                 if (present) c.igBeginDisabled(true);
                 var needs: scene.Notes = .{};
@@ -198,7 +207,7 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
                 ui.marks.mark("add:{s}", .{en.name});
                 if (i < ui.add_option.len) ui.add_option[i] = ig.itemCentre();
                 if (hit) {
-                    ed.report("add component", doc.addComponent(sid, en.name));
+                    ed.report("add component", doc.addComponent(.{ .ids = doc.selection.items, .comp = en.name }));
                     break :picked;
                 }
             }
@@ -221,10 +230,15 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
 
     const prefab_node = w.has(scene.PrefabLink, e) or w.has(scene.PrefabChild, e);
     for (doc.reg.entries, 0..) |*en, i| {
-        if (!w.hasId(e, doc.reg.ids[i])) continue;
+        const shared = for (doc.selection.items) |other| {
+            const oe = doc.entity(other) orelse continue;
+            if (!w.hasId(oe, doc.reg.ids[i])) break false;
+        } else true;
+        if (!shared) continue;
         ui.drawComponent(.{ .ed = ed, .sid = sid, .e = e, .entry = i, .en = en, .prefab_node = prefab_node, .editable = editable });
         if (doc.reloads != reloads) return;
     }
+    if (many) return;
     const unread: []const scene.Unread.Block = if (doc.unreadOf(e)) |u| u.blocks else &.{};
     for (unread, 0..) |b, i| {
         ui.drawUnread(.{ .ed = ed, .sid = sid, .index = i, .block = b, .prefab_file = null, .editable = editable });
@@ -360,7 +374,7 @@ fn drawPlaceholder(ui: *Inspector, o: struct { ed: *Editor, sid: u32, held: scen
         }
     }
     if (repath) o.ed.report("set prefab path", doc.setPlaceholderPrefab(o.sid, std.mem.sliceTo(&ui.popup_text, 0)));
-    if (delete) o.ed.report("delete", doc.deleteEntity(o.sid));
+    if (delete) o.ed.report("delete", doc.deleteEntities(&.{o.sid}));
 }
 
 fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scene.Entry, prefab_node: bool, editable: bool }) void {
@@ -394,7 +408,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (!can_edit) c.igBeginDisabled(true);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Remove component", null, false, true)) args.ed.report("remove component", doc.removeComponent(args.sid, args.en.name));
+        if (c.igMenuItemEx("Remove component", null, false, true)) args.ed.report("remove component", doc.removeComponent(.{ .ids = doc.selection.items, .comp = args.en.name }));
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Revert to scene file", null, false, overridden and !added)) args.ed.report("revert", doc.revert(args.sid, args.en.name, ""));
         if (!can_edit) c.igEndDisabled();
@@ -406,7 +420,18 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
         ig.textColoredf(dim, "(no fields)", .{});
         return;
     }
-    var ctx: FieldRows = .{ .ed = args.ed, .sid = args.sid, .e = args.e, .entry = args.entry, .prefab = args.prefab_node and !added, .readonly = derived or !args.editable, .parent = &args.en.fields, .parent_bytes = live };
+    var others: std.ArrayList([]const u8) = .empty;
+    defer others.deinit(args.ed.gpa);
+    for (doc.selection.items) |other| {
+        const oe = doc.entity(other) orelse continue;
+        if (oe.eql(args.e)) continue;
+        const theirs = w.componentBytes(oe, doc.reg.ids[args.entry]) orelse continue;
+        if (args.editable and !doc.isDerived(oe, args.entry)) {
+            if (args.en.toFile) |f| f(theirs);
+        }
+        others.append(args.ed.gpa, theirs) catch return;
+    }
+    var ctx: FieldRows = .{ .ed = args.ed, .sid = args.sid, .e = args.e, .entry = args.entry, .prefab = args.prefab_node and !added, .readonly = derived or !args.editable, .parent = &args.en.fields, .parent_bytes = live, .component = live, .others = others.items };
     if (!ctx.readonly) {
         if (args.en.toFile) |f| f(live);
     }
@@ -431,7 +456,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
         if (args.en.fromFile) |f| f(live);
         const active = c.igIsAnyItemActive();
         var lb: [64]u8 = undefined;
-        doc.commit(.{ .sid = args.sid, .entry = args.entry, .before = before, .merge = active, .label = ig.labelf(&lb, "Edit {s}", .{args.en.name}) }) catch |err| doc.opts.console.err("edit: {s}", .{@errorName(err)});
+        doc.commitSelection(.{ .entry = args.entry, .before = before, .merge = active, .label = ig.labelf(&lb, "Edit {s}", .{args.en.name}) }) catch |err| doc.opts.console.err("edit: {s}", .{@errorName(err)});
     }
 }
 

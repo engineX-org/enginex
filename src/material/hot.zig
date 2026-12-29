@@ -97,8 +97,10 @@ pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []con
         return error.InvalidShader;
     };
 
-    var refl: reflect.File = undefined;
-    reflect.parseWith(&refl, glsl_path, try staged.directText(a), staged.text, diag) catch return error.InvalidShader;
+    const refl = reflect.parse(.{ .arena = a, .file = glsl_path, .included = try staged.includedText(a), .src = staged.text, .d = diag }) catch |e| switch (e) {
+        error.InvalidShader => return error.InvalidShader,
+        error.OutOfMemory => return error.OutOfMemory,
+    };
 
     var mb: [1100]u8 = undefined;
     fileio.makeParentDirs(std.mem.print(&mb, "{s}/x", .{out_dir}) catch return error.OutOfMemory);
@@ -299,9 +301,10 @@ pub const Watch = struct {
             progs.deinit(alloc);
         }
         var d2: shdc.Diag = .{};
-        var ptrs: [reflect.max_programs]*shdc.Dyn = undefined;
-        for (progs.items, 0..) |*p, i| ptrs[i] = p;
-        if (gx.replacePrograms(ptrs[0..progs.items.len], &d2)) {
+        const ptrs = alloc.alloc(*shdc.Dyn, progs.items.len) catch @panic("oom");
+        defer alloc.free(ptrs);
+        for (progs.items, ptrs) |*p, *ptr| ptr.* = p;
+        if (gx.replacePrograms(ptrs, &d2)) {
             progs.clearRetainingCapacity();
             var buf: [256]u8 = undefined;
             w.emit(.{ .ok = true, .text = std.mem.print(&buf, "reloaded {s}", .{std.Io.Dir.path.basename(path)}) catch "reloaded" });

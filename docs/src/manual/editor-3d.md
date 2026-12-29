@@ -37,6 +37,12 @@ A left click casts a ray into the scene. It hits:
 Clicking the same spot again cycles through the hits. The Hierarchy follows
 the selection.
 
+Shift, Ctrl or Cmd and a click adds an entity to the selection or takes it
+out. A left drag pulls out a box that selects the entities whose centre is
+inside it, and with one of those keys held it adds them. Ctrl+A (Cmd+A)
+selects every entity. See
+[Selecting several entities](editor.md#selecting-several-entities).
+
 ## The gizmo
 
 | Key | Mode |
@@ -52,6 +58,10 @@ changes the entity's local `Transform3D` through its parent, and only the part
 the mode changes. A drag is one undo step. Nothing can be edited while the
 game runs.
 
+The gizmo sits on the entity selected last. The other selected entities move
+by the same amount, turn around the gizmo, or scale by the same factor in
+place.
+
 ## Overlays
 
 The view draws:
@@ -61,7 +71,7 @@ The view draws:
   light's cones;
 - camera frusta, and the boxes of fog volumes and decals;
 - collider wireframes, switched with Outlines;
-- the selection's box and the hovered object.
+- the box of each selected entity and the hovered object.
 
 Dragging a scene file from Assets into the view puts it on the surface under
 the cursor, else on y = 0.

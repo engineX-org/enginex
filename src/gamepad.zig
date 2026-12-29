@@ -144,6 +144,16 @@ pub const Pads = struct {
         return best;
     }
 
+    /// Holds or releases `b` on pad `slot`, which counts as connected from then on. Edges follow the next `poll`.
+    pub fn setButton(ps: *Pads, o: struct { slot: usize, button: Button, down: bool }) void {
+        const p = &ps.slots[o.slot];
+        if (!p.connected) {
+            p.connected = true;
+            p.id = 0xfeed + o.slot;
+        }
+        if (o.down) p.buttons |= bit(o.button) else p.buttons &= ~bit(o.button);
+    }
+
     pub fn injectForTest(ps: *Pads, slot: usize, buttons: u32, axes: [6]f32) void {
         if (!@import("builtin").is_test) @compileError("injectForTest is for tests only");
         const p = &ps.slots[slot];

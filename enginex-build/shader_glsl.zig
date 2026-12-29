@@ -33,7 +33,7 @@ pub fn main(init: std.process.Init) u8 {
     deps.writer.print("{s}: {s}", .{ args[3], args[2] }) catch return 1;
     for (staged.includes) |inc| deps.writer.print(" {s}", .{inc.source_path}) catch return 1;
     deps.writer.writeAll("\n") catch return 1;
-    const included = staged.directText(arena) catch return 1;
+    const included = staged.includedText(arena) catch return 1;
 
     var out: std.Io.Writer.Allocating = .init(arena);
     out.writer.print("{s}\npub const glsl_file = \"{f}\";\npub const glsl = \"{f}\";\npub const glsl_included = \"{f}\";\n", .{

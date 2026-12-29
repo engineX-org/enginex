@@ -26,6 +26,30 @@ These tests use this game, whose scene has one crate with a `Mover`:
 they were on the command line. Unless `Options.assets` is `false`, the harness
 reads the assets the build gave the game.
 
+## Press keys and actions
+
+`h.press`, `h.release` and `h.tap` drive the input of the run as a player
+does. A target is a key, a pad button, a mouse button or an action:
+`.{ .key = .SPACE }`, `.{ .button = .a }`, `.{ .mouse = .left }` or
+`.{ .action = .{ .map = .boost } }`. An action names the field of the game
+that holds its action map, here `map`, and then the action.
+
+- `press` holds the target. It is just pressed on the next tick and stays held
+  until `release`.
+- `tap` presses it, runs `options.ticks` ticks (default 1), and releases it. The
+  release shows on the next tick.
+- An action presses the first binding of its action map that is a key or a pad
+  button. Stick and trigger bindings are skipped. When an action has no such
+  binding, the call returns `error.NoInjectableBinding`.
+- A pad button goes to pad 0, which counts as connected from then on.
+
+A game may have several action maps, with the same action enum or not. The
+field name picks the map.
+
+```zig
+{{#include ../../snippets/testing-your-game.zig:input}}
+```
+
 ## Same state with any worker count
 
 A game whose systems run in parallel must end in the same state with any

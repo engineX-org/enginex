@@ -218,7 +218,7 @@ test "editor: a sceneLoaded that changes away from the tab's file in edit mode l
     try s.doc.rebuild();
     try s.expectPaths(&.{"scenes/one.scene"});
     try std.testing.expectEqualStrings("one", try s.listed(&buf));
-    try std.testing.expectEqualStrings("one", s.h.ctx.world.get(scene.Name, s.doc.selectedEntity().?).?.str);
+    try std.testing.expectEqualStrings("one", s.h.ctx.world.get(scene.Name, s.doc.primaryEntity().?).?.str);
     _ = try s.doc.createEntity("added");
     try s.doc.save();
     const saved = try s.scratch.read("scenes/one.scene");

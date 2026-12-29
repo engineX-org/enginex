@@ -31,6 +31,9 @@ filter_buf: [64:0]u8 = @splat(0),
 script_menu: ?u32 = null,
 script_submenu: bool = false,
 script_close_menu: bool = false,
+range: ?Range = null,
+
+const Range = struct { from: u32, to: u32, started: bool = false, inside: bool = false, ends: u8 = 0 };
 
 pub const Row = struct { sid: u32, at: c.ImVec2 };
 
@@ -64,22 +67,16 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
         } else |err| ed.report("create entity", err);
     }
     c.igSameLine();
-    const has_sel = doc.selected != null;
+    const has_sel = doc.selection.items.len > 0;
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!has_sel) c.igBeginDisabled(true);
     const dup_pressed = c.igButton("Duplicate");
     h.duplicate = ig.itemCentre();
-    if (dup_pressed) {
-        if (doc.selected) |s| {
-            if (doc.duplicateEntity(s)) |n| h.scroll_to = n else |err| ed.report("duplicate", err);
-        }
-    }
+    if (dup_pressed) h.duplicateSelection(ed);
     c.igSameLine();
     const del_pressed = c.igButton("Delete");
     h.delete = ig.itemCentre();
-    if (del_pressed) {
-        if (doc.selected) |s| ed.report("delete", doc.deleteEntity(s));
-    }
+    if (del_pressed) ed.report("delete", doc.deleteEntities(doc.selection.items));
     if (!has_sel) c.igEndDisabled();
     if (!editable) c.igEndDisabled();
     if (doc.reloads != reloads) return;
@@ -96,7 +93,7 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
             if (c.igBeginDragDropTarget()) {
                 if (c.igAcceptDragDropPayload("ENTITY", 0)) |pl| {
                     const keep: transform.Keep = if (ig.io().*.KeyAlt) .local else .world;
-                    if (editable) ed.report("unparent", doc.reparent(ig.payloadSid(pl), null, keep));
+                    if (editable) ed.report("unparent", doc.reparent(.{ .ids = doc.selectionWith(&.{ig.payloadSid(pl)}), .parent = null, .keep = keep }));
                 }
                 c.igEndDragDropTarget();
             }
@@ -148,6 +145,16 @@ fn drawTree(h: *Hierarchy, ed: *Editor) void {
     }
 
     const reloads = doc.reloads;
+    const ranging = h.range != null;
+    if (h.range) |*rg| {
+        rg.started = true;
+        doc.select(null);
+    }
+    defer if (ranging) {
+        const rg = h.range.?;
+        if (rg.ends == 2) ed.report("select", doc.selectAlso(rg.to)) else doc.select(rg.to);
+        h.range = null;
+    };
     const filter = std.mem.sliceTo(&h.filter_buf, 0);
     if (filter.len > 0) {
         for (items, 0..) |it, k| {
@@ -165,6 +172,22 @@ fn drawTree(h: *Hierarchy, ed: *Editor) void {
         h.drawNode(.{ .ed = ed, .k = k, .first = first, .next = next, .guard = &any_cycle_guard, .reloads = reloads });
         if (doc.reloads != reloads) return;
     }
+}
+
+pub fn duplicateSelection(h: *Hierarchy, ed: *Editor) void {
+    if (ed.doc.duplicateEntities(ed.doc.selection.items)) |_| {
+        h.scroll_to = ed.doc.primary();
+    } else |err| ed.report("duplicate", err);
+}
+
+fn rangeRow(h: *Hierarchy, ed: *Editor, sid: u32) void {
+    const rg = &(h.range orelse return);
+    if (!rg.started) return;
+    const end = sid == rg.from or sid == rg.to;
+    if (end or rg.inside) ed.report("select", ed.doc.selectAlso(sid));
+    if (!end) return;
+    rg.ends += if (rg.from == rg.to) 2 else 1;
+    rg.inside = rg.ends == 1;
 }
 
 pub fn beginRename(h: *Hierarchy, w: *ecs.World, e: Entity, sid: u32) void {
@@ -195,7 +218,8 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
     const text = doc.labelOf(&lb, it.e);
     var flags: c.ImGuiTreeNodeFlags = c.ImGuiTreeNodeFlags_OpenOnArrow | c.ImGuiTreeNodeFlags_SpanFullWidth | c.ImGuiTreeNodeFlags_DefaultOpen;
     if (o.leaf) flags |= c.ImGuiTreeNodeFlags_Leaf | c.ImGuiTreeNodeFlags_NoTreePushOnOpen;
-    const selected = doc.selected == it.sid;
+    h.rangeRow(o.ed, it.sid);
+    const selected = doc.isSelected(it.sid);
     if (selected) flags |= c.ImGuiTreeNodeFlags_Selected;
     c.igPushIDInt(@intCast(it.sid));
     defer c.igPopID();
@@ -239,36 +263,44 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
     if (c.igBeginDragDropTarget()) {
         if (c.igAcceptDragDropPayload("ENTITY", 0)) |pl| {
             const keep: transform.Keep = if (ig.io().*.KeyAlt) .local else .world;
-            if (doc.editable()) o.ed.report("reparent", doc.reparent(ig.payloadSid(pl), it.sid, keep));
+            if (doc.editable()) o.ed.report("reparent", doc.reparent(.{ .ids = doc.selectionWith(&.{ig.payloadSid(pl)}), .parent = it.sid, .keep = keep }));
         }
         c.igEndDragDropTarget();
     }
-    if (c.igIsItemClicked() and !c.igIsItemToggledOpen()) {
-        doc.select(it.sid);
-        o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = c.igIsMouseDoubleClicked(0) });
-    }
+    var clicked = c.igIsItemClicked() and !c.igIsItemToggledOpen();
+    const drags_many = selected and doc.selection.items.len > 1;
+    const released_undragged = drags_many and c.igIsItemHovered(0) and c.igIsMouseReleased(c.ImGuiMouseButton_Left) and c.igGetDragDropPayload() == null and !c.igIsItemToggledOpen();
     if (doc.rowTag(it.e)) |tag| {
         c.igSameLine();
         ig.textColoredf(dim, "{s}", .{tag});
-        if (c.igIsItemClicked()) {
-            doc.select(it.sid);
-            o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = c.igIsMouseDoubleClicked(0) });
-        }
+        if (c.igIsItemClicked()) clicked = true;
         if (c.igIsItemClickedEx(c.ImGuiMouseButton_Right)) menu_clicked = true;
+    }
+    const io = ig.io();
+    const toggles = io.*.KeyCtrl or io.*.KeySuper;
+    if (clicked and toggles) {
+        o.ed.report("select", doc.toggleSelected(it.sid));
+    } else if (clicked and io.*.KeyShift and doc.primary() != null) {
+        if (h.range == null) h.range = .{ .from = doc.primary().?, .to = it.sid };
+    } else if ((clicked and !drags_many) or (released_undragged and !toggles and !io.*.KeyShift)) {
+        doc.select(it.sid);
+        o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = c.igIsMouseDoubleClicked(0) });
     }
     if (menu_clicked) _ = c.igOpenPopup("row_menu", 0);
     if (h.script_menu == it.sid) {
         h.script_menu = null;
         const r = c.igGetItemRectMin();
         ig.io().*.MousePos = ig.v2(r.x + 70, r.y + 6);
+        menu_clicked = true;
         _ = c.igOpenPopup("row_menu", 0);
     }
+    if (menu_clicked and !doc.isSelected(it.sid)) doc.select(it.sid);
     if (c.igBeginPopup("row_menu", 0)) {
         if (h.script_close_menu) {
             h.script_close_menu = false;
             c.igCloseCurrentPopup();
         }
-        doc.select(it.sid);
+        const ids = doc.selectionWith(&.{it.sid});
         const can = doc.editable();
         const in_tab = doc.isPrefabTab();
         const tab_root = in_tab and it.sid == doc_mod.prefab_root_id;
@@ -285,13 +317,11 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         if (c.igMenuItemEx("Save selection as scene...", null, false, !is_node and !tab_root)) o.ed.askPath(.save_selection, it.sid);
         const unparent_label: [:0]const u8 = if (in_tab) "Move to the root" else "Move to the top level";
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx(unparent_label.ptr, null, false, !tab_root and doc.parentOf(it.e) != null and !(in_tab and doc.parentOf(it.e).?.eql(doc.entity(doc_mod.prefab_root_id).?)))) o.ed.report("unparent", doc.reparent(it.sid, null, .world));
+        if (c.igMenuItemEx(unparent_label.ptr, null, false, !tab_root and doc.parentOf(it.e) != null and !(in_tab and doc.parentOf(it.e).?.eql(doc.entity(doc_mod.prefab_root_id).?)))) o.ed.report("unparent", doc.reparent(.{ .ids = ids, .parent = null }));
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Duplicate", Shortcut.duplicate.label(&sb).ptr, false, node_ok)) {
-            if (doc.duplicateEntity(it.sid)) |nn| h.scroll_to = nn else |err| o.ed.report("duplicate", err);
-        }
+        if (c.igMenuItemEx("Duplicate", Shortcut.duplicate.label(&sb).ptr, false, node_ok)) h.duplicateSelection(o.ed);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Delete", Shortcut.delete.label(&sb).ptr, false, node_ok)) o.ed.report("delete", doc.deleteEntity(it.sid));
+        if (c.igMenuItemEx("Delete", Shortcut.delete.label(&sb).ptr, false, node_ok)) o.ed.report("delete", doc.deleteEntities(ids));
         if (!can) c.igEndDisabled();
         c.igEndPopup();
     }

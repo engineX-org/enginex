@@ -3109,7 +3109,7 @@ fn fixedProgramFits(d: *const shdc.Dyn, diag: *rg.schema.Diag) ?bool {
     } else return null;
     for (need[0..n]) |nd| {
         var ok = false;
-        for (d.info.blockList()) |b| if (b.slot == nd.slot and b.size == nd.size) {
+        for (d.info.blocks) |b| if (b.slot == nd.slot and b.size == nd.size) {
             ok = true;
         };
         if (!ok) {

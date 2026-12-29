@@ -294,6 +294,30 @@ pub fn detach(f: *const Field, bytes: []u8, pool: Allocator) bool {
     return !s.failed;
 }
 
+/// Copies from `src` to `dst` each field of the struct `parent` whose bytes differ between `before`
+/// and `src`, three values of the same struct. It looks inside nested structs, and a vector, quaternion,
+/// colour or rectangle field takes only the numbers that differ. A string or slice field is copied as
+/// the pointer and length, so `dst` then shares the memory `src` points at.
+pub fn copyChanged(parent: *const Field, before: []const u8, src: []const u8, dst: []u8) void {
+    for (parent.fields) |*f| {
+        const was = before[f.offset..][0..f.size];
+        const now = src[f.offset..][0..f.size];
+        const to = dst[f.offset..][0..f.size];
+        switch (f.kind) {
+            .@"struct" => copyChanged(f, was, now, to),
+            .vec2, .vec3, .quat, .color, .rect => {
+                var at: usize = 0;
+                while (at + 4 <= f.size) : (at += 4) {
+                    if (!std.mem.eql(u8, was[at..][0..4], now[at..][0..4])) @memcpy(to[at..][0..4], now[at..][0..4]);
+                }
+            },
+            .bool, .int, .float, .@"enum", .entity, .string, .array, .slice, .list, .optional, .@"union", .void, .dynamic => {
+                if (!std.mem.eql(u8, was, now)) @memcpy(to, now);
+            },
+        }
+    }
+}
+
 /// Replaces every entity reference inside `bytes`.
 pub fn mapEntities(f: *const Field, bytes: []u8, ctx: anytype, comptime map: fn (@TypeOf(ctx), Entity) Entity) void {
     const V = struct {

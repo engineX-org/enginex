@@ -295,8 +295,8 @@ The game's tests drive `run` and the world the way the game does, through
 
 This one checks the change of scene. `h.tick` runs the game's own `tick` and
 the world, so the game sees the event and changes the scene as it does when
-you play. Then it sends Enter through `ctx.input` and checks that the level
-is back, with its camera already where it follows the crate, since
+you play. Then it taps the `again` action for one tick and checks that the
+level is back, with its camera already where it follows the crate, since
 `sceneLoaded` snapped it:
 
 ```zig

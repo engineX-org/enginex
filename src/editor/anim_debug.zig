@@ -304,7 +304,7 @@ pub const Panel = struct {
         if (!ed.beginPanel(.{ .panel = .animation_graph, .bottom = .dock_in })) return;
         defer c.igEnd();
         const doc = &ed.doc;
-        const sid = doc.selected orelse return ig.textColoredf(dim, "Nothing selected", .{});
+        const sid = doc.primary() orelse return ig.textColoredf(dim, "Nothing selected", .{});
         const ent = doc.entity(sid) orelse return ig.textColoredf(dim, "Entity #{d} is gone", .{sid});
         const w = doc.world();
         const g = w.get(AnimGraph, ent) orelse return ig.textColoredf(dim, "The selected entity has no AnimGraph", .{});

@@ -1,5 +1,6 @@
 const app = @import("app.zig");
 const ecs = @import("ecs/ecs.zig");
+const input = @import("input.zig");
 const log = @import("log.zig");
 const math = @import("math.zig");
 const scene = @import("scene/scene.zig");
@@ -228,40 +229,170 @@ test "scene: a sceneLoaded that loads a HUD after the game's change runs once, n
     try std.testing.expectEqual(@as(u32, 2), h.game.loads);
 }
 
+const Act = enum { jump, fire, aim, steer };
+
+fn controls() input.ActionMap(Act) {
+    var map: input.ActionMap(Act) = .{};
+    map.bind(.jump, &.{ .{ .axis = .{ .axis = .left_x, .dir = 1 } }, .{ .key = .SPACE }, .{ .key = .W } });
+    map.bind(.fire, &.{.{ .button = .x }});
+    map.bind(.steer, &.{.{ .axis = .{ .axis = .left_x, .dir = 1 } }});
+    return map;
+}
+
 const KeyGame = struct {
+    map: input.ActionMap(Act) = controls(),
     presses: u32 = 0,
     held_ticks: u32 = 0,
     releases: u32 = 0,
+    jumps: u32 = 0,
+    jump_held_ticks: u32 = 0,
+    fires: u32 = 0,
+    clicks: u32 = 0,
 
     pub fn tick(g: *KeyGame, ctx: *app.Ctx, _: f32) void {
+        g.map.update(ctx.input);
         if (ctx.input.keyJustPressed(.SPACE)) g.presses += 1;
         if (ctx.input.keyDown(.SPACE)) g.held_ticks += 1;
         if (ctx.input.key_released[@intCast(@backingInt(sapp.Keycode.SPACE))]) g.releases += 1;
+        if (g.map.justPressed(.jump)) g.jumps += 1;
+        if (g.map.pressed(.jump)) g.jump_held_ticks += 1;
+        if (g.map.justPressed(.fire)) g.fires += 1;
+        if (ctx.input.mouseDown(0)) g.clicks += 1;
     }
 };
 
-fn space(h: *app.Harness(KeyGame), down: bool) void {
-    var ev = std.mem.zeroes(sapp.Event);
-    ev.type = if (down) .KEY_DOWN else .KEY_UP;
-    ev.key_code = .SPACE;
-    h.ctx.input.onEvent(&ev);
+fn keyHarness() !app.Harness(KeyGame) {
+    return app.Harness(KeyGame).init(std.testing.allocator, .{ .name = "key-test", .assets = false, .audio = false });
 }
 
-test "input: a key injected in a Harness is just pressed for one tick, stays held, then releases" {
-    var h = try app.Harness(KeyGame).init(std.testing.allocator, .{ .name = "key-test", .assets = false, .audio = false });
+test "input: a key pressed in a Harness is just pressed for one tick, stays held, then releases" {
+    var h = try keyHarness();
     defer h.deinit();
 
-    space(&h, true);
+    try h.press(.{ .key = .SPACE });
     h.tick(10);
     try std.testing.expectEqual(@as(u32, 1), h.game.presses);
     try std.testing.expectEqual(@as(u32, 10), h.game.held_ticks);
     try std.testing.expectEqual(@as(u32, 0), h.game.releases);
 
-    space(&h, false);
+    try h.release(.{ .key = .SPACE });
     h.tick(10);
     try std.testing.expectEqual(@as(u32, 1), h.game.presses);
     try std.testing.expectEqual(@as(u32, 10), h.game.held_ticks);
     try std.testing.expectEqual(@as(u32, 1), h.game.releases);
+}
+
+test "input: tap holds a key for the ticks given and then lets go" {
+    var h = try keyHarness();
+    defer h.deinit();
+
+    try h.tap(.{ .target = .{ .key = .SPACE }, .ticks = 4 });
+    h.tick(6);
+    try std.testing.expectEqual(@as(u32, 1), h.game.presses);
+    try std.testing.expectEqual(@as(u32, 4), h.game.held_ticks);
+    try std.testing.expectEqual(@as(u32, 1), h.game.releases);
+}
+
+test "input: an action pressed by name fires once, stays held, and releases" {
+    var h = try keyHarness();
+    defer h.deinit();
+
+    try h.press(.{ .action = .{ .map = .jump } });
+    h.tick(8);
+    try std.testing.expectEqual(@as(u32, 1), h.game.jumps);
+    try std.testing.expectEqual(@as(u32, 8), h.game.jump_held_ticks);
+    try std.testing.expectEqual(@as(u32, 1), h.game.presses);
+
+    try h.release(.{ .action = .{ .map = .jump } });
+    h.tick(8);
+    try std.testing.expectEqual(@as(u32, 1), h.game.jumps);
+    try std.testing.expectEqual(@as(u32, 8), h.game.jump_held_ticks);
+
+    try h.tap(.{ .target = .{ .action = .{ .map = .jump } }, .ticks = 3 });
+    h.tick(5);
+    try std.testing.expectEqual(@as(u32, 2), h.game.jumps);
+    try std.testing.expectEqual(@as(u32, 11), h.game.jump_held_ticks);
+}
+
+test "input: a pad button and a mouse button are pressed and tapped" {
+    var h = try keyHarness();
+    defer h.deinit();
+
+    try h.press(.{ .action = .{ .map = .fire } });
+    h.tick(5);
+    try std.testing.expectEqual(@as(u32, 1), h.game.fires);
+    try std.testing.expect(h.ctx.input.pads.anyDown(.x));
+    try h.release(.{ .button = .x });
+    h.tick(1);
+    try std.testing.expect(!h.ctx.input.pads.anyDown(.x));
+
+    try h.tap(.{ .target = .{ .button = .x }, .ticks = 2 });
+    h.tick(3);
+    try std.testing.expectEqual(@as(u32, 2), h.game.fires);
+
+    try h.tap(.{ .target = .{ .mouse = .left }, .ticks = 3 });
+    h.tick(3);
+    try std.testing.expectEqual(@as(u32, 3), h.game.clicks);
+    try std.testing.expect(!h.ctx.input.mouseDown(0));
+}
+
+const Menu = enum { accept, back };
+
+fn menuControls() input.ActionMap(Menu) {
+    var menu: input.ActionMap(Menu) = .{};
+    menu.bind(.accept, &.{.{ .key = .ENTER }});
+    return menu;
+}
+
+const TwoMapGame = struct {
+    map: input.ActionMap(Act) = controls(),
+    menu: input.ActionMap(Menu) = menuControls(),
+    second: input.ActionMap(Act) = controls(),
+    jumps: u32 = 0,
+    second_jumps: u32 = 0,
+    accepts: u32 = 0,
+
+    pub fn tick(g: *TwoMapGame, ctx: *app.Ctx, _: f32) void {
+        g.map.update(ctx.input);
+        g.menu.update(ctx.input);
+        g.second.update(ctx.input);
+        if (g.second.justPressed(.fire)) g.second_jumps += 1;
+        if (g.map.justPressed(.jump)) g.jumps += 1;
+        if (g.menu.justPressed(.accept)) g.accepts += 1;
+    }
+};
+
+test "input: actions of two action maps are pressed by the map that names them" {
+    var h = try app.Harness(TwoMapGame).init(std.testing.allocator, .{ .name = "two-maps", .assets = false, .audio = false });
+    defer h.deinit();
+
+    try h.tap(.{ .target = .{ .action = .{ .menu = .accept } } });
+    try h.tap(.{ .target = .{ .action = .{ .map = .jump } }, .ticks = 2 });
+    h.tick(2);
+    try std.testing.expectEqual(@as(u32, 1), h.game.accepts);
+    try std.testing.expectEqual(@as(u32, 1), h.game.jumps);
+    try std.testing.expectError(error.NoInjectableBinding, h.press(.{ .action = .{ .menu = .back } }));
+}
+
+test "input: two action maps of one enum are told apart by their field" {
+    var h = try app.Harness(TwoMapGame).init(std.testing.allocator, .{ .name = "same-enum", .assets = false, .audio = false });
+    defer h.deinit();
+
+    try h.tap(.{ .target = .{ .action = .{ .second = .fire } } });
+    h.tick(2);
+    try std.testing.expectEqual(@as(u32, 1), h.game.second_jumps);
+    try std.testing.expectEqual(@as(u32, 0), h.game.jumps);
+}
+
+test "input: an action with no key or pad button binding cannot be pressed" {
+    var h = try keyHarness();
+    defer h.deinit();
+
+    try std.testing.expectError(error.NoInjectableBinding, h.press(.{ .action = .{ .map = .steer } }));
+    try std.testing.expectError(error.NoInjectableBinding, h.release(.{ .action = .{ .map = .aim } }));
+    try std.testing.expectError(error.NoInjectableBinding, h.tap(.{ .target = .{ .action = .{ .map = .steer } } }));
+    h.tick(2);
+    try std.testing.expectEqual(@as(u32, 0), h.game.jumps);
 }
 
 const WindowGame = struct {

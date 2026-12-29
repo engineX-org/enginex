@@ -11,6 +11,7 @@
 // followed by its block and `@include_block enginex_vs`, paired with `enginex_fs_depth` and `enginex_fs_velocity`.
 @include enginex/fog.glsl
 @include enginex/shadow_filter.glsl
+@include enginex/fade.glsl
 
 @block enginex_vs
 layout(binding=0) uniform sys_vs_frame {
@@ -99,20 +100,8 @@ void main() {
 @end
 
 // The fragment stage of a moving mesh's depth program: the prepass and the shadow maps.
-// `fade_threshold` is written out in each fragment stage below: a shared block would be a third `@include_block` in
-// `enginex_fs`, past the reflection's limit of two (issue #277, https://github.com/engineX-org/enginex/issues/277).
 @fs enginex_fs_depth
-layout(binding=3) uniform sys_fs_fade {
-    vec4 fade;             // x: the share of the mesh that is drawn (1: all of it)
-};
-// The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
-float fade_threshold(vec2 p) {
-    ivec2 i = ivec2(p) & 7;
-    int x = i.x ^ i.y;
-    int y = i.y;
-    int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
-    return (float(b) + 0.5) / 64.0;
-}
+@include_block enginex_fs_fade
 void main() {
     if (fade.x < 1.0 && fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
 }
@@ -120,17 +109,7 @@ void main() {
 
 // The fragment stage of a moving mesh's velocity program: the clip space motion of the pixel, halved.
 @fs enginex_fs_velocity
-layout(binding=3) uniform sys_fs_fade {
-    vec4 fade;             // x: the share of the mesh that is drawn (1: all of it)
-};
-// The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
-float fade_threshold(vec2 p) {
-    ivec2 i = ivec2(p) & 7;
-    int x = i.x ^ i.y;
-    int y = i.y;
-    int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
-    return (float(b) + 0.5) / 64.0;
-}
+@include_block enginex_fs_fade
 in vec3 v_cur;
 in vec3 v_prev;
 out vec4 frag_color;
@@ -577,14 +556,7 @@ void gi_eval(vec3 p, vec3 n, vec3 rv, bool want_rad, out vec3 irr, out vec3 rad,
     }
 }
 
-// The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
-float fade_threshold(vec2 p) {
-    ivec2 i = ivec2(p) & 7;
-    int x = i.x ^ i.y;
-    int y = i.y;
-    int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
-    return (float(b) + 0.5) / 64.0;
-}
+@include_block enginex_dither
 
 // A decal's texel k (see `decal.Packed`): rows of the light texture after the lights'.
 vec4 fetch_decal(int d, int k) {

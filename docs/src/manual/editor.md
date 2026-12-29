@@ -63,7 +63,10 @@ recent.
 | Zoom | The wheel, at the cursor |
 | Frame the selection | F, or View > Frame selection |
 | Select | Left click. Click the same spot again to cycle through what lies there. |
-| Move | Left drag the selection |
+| Add to the selection, or take out of it | Shift, Ctrl or Cmd and left click |
+| Box select | Left drag from empty space. With Shift, Ctrl or Cmd held, a left drag from anywhere adds what the box holds. |
+| Select all | Ctrl+A (Cmd+A), or Edit > Select all |
+| Move | Left drag a selected entity. Every selected entity moves with it. |
 | Snap to the grid | Hold Ctrl (Cmd), or tick Snap in the toolbar. The grid step is in the toolbar. |
 
 A click on what an entity draws selects it. The editor picks by the rectangle
@@ -75,9 +78,29 @@ higher `z`, then the later one in the scene. A game adds outlines of its own
 through `editorShapes`. An entity with no outline shows as a cross at its
 `Transform2D`, and a click on the cross selects it.
 
-The selected entity has a yellow outline with a dot at each corner, and the
-entity under the mouse has a white one. With Outlines on, colliders are green,
-triggers orange and crosses purple.
+Each selected entity has a yellow outline, and the entity under the mouse has
+a white one. With Outlines on, colliders are green, triggers orange and
+crosses purple.
+
+## Selecting several entities
+
+The selection is a set of entities. The one selected last is the primary. It
+has a dot at each corner of its outline in the 2D Scene view and the thicker
+box in the 3D one. The gizmo sits on it and the Inspector shows its values. F
+frames the whole selection.
+
+- A box select takes every entity whose outline the box overlaps and every
+  cross inside it. In the 3D Scene view it takes the entities whose centre is
+  inside the box.
+- A click on one entity of the selection keeps the selection, so a drag can
+  follow. Letting go without a drag selects that entity alone.
+- A move, in either Scene view, changes every selected entity by the same
+  amount and is one undo step. An entity whose parent is selected too is left
+  to follow its parent. The 3D gizmo turns the others around the primary and
+  scales each one in place.
+- Duplicate and Delete act on the whole selection, each as one undo step. A
+  reference from one copied entity to another points at its copy.
+- Undo and redo bring back the selection a step had.
 
 Moving a parent in the Scene view or the Inspector moves its children, since
 the views draw world transforms and the editor brings them up to date every
@@ -108,14 +131,19 @@ preview of [Editor hooks](editor-hooks.md#context-preview).
 - A click selects and pans the Scene view to the entity in 0.15 s, keeping the
   zoom. A double click or F also zooms to fit its sprite, collider or area. An
   entity with no extent is centred on its transform.
+- Ctrl (Cmd) and a click adds a row to the selection or takes it out. Shift and
+  a click selects the rows from the primary to the clicked one, as the tree
+  shows them. Ctrl+A (Cmd+A) selects every entity, without the root in a prefab
+  tab.
 - Drag a row onto another to make it a child. It keeps its place in the world.
   Hold Alt (Option) to keep its local transform instead, so it moves with the
   new parent. Drop it on the empty space to take it out of its parent. This
   works for `Transform2D` and `Transform3D` entities, when both have the same
   kind, and onto a prefab instance or any node of one. A move that cannot be
-  done says why in the Console. Each move is one undo step.
-- + Entity adds an entity. F2 or the row menu renames, Ctrl+D duplicates, and
-  Del or Backspace deletes.
+  done says why in the Console. Each move is one undo step. Dragging a
+  selected row moves every selected entity in that one step.
+- + Entity adds an entity. F2 or the row menu renames the primary. Ctrl+D
+  duplicates the selection, and Del or Backspace deletes it.
 - Right click a row for its menu. Open scene has one entry per file behind the
   row: the file that defines it, the files that hold or layer on it, then the
   tab's file. Each opens in its own tab.
@@ -127,6 +155,15 @@ registry's field description: ints, floats, bools, enums, `Vec2`, colours,
 rectangles, arrays, optionals, nested structs, strings and entity pickers. The
 `min`, `max` and `step` hints apply.
 
+- With several entities selected, the Inspector shows the components that
+  all of them have, with the values of the primary. A field whose value
+  differs among them is marked "(mixed)". An edit writes the field to every
+  selected entity as one undo step. For a vector, a colour or a rectangle it
+  writes only the numbers that changed, so setting `pos.x` leaves each
+  entity's `pos.y`. Add component adds to every selected entity that lacks
+  the component, and Remove component takes it from all of them, each as one
+  undo step. The name box, the instance buttons and the R button of a field
+  act on the primary.
 - A field that overrides its prefab is bold, with an R button that reverts it.
 - Components the game derives are read only.
 - Add component and remove buttons change the set of components. The Add
@@ -230,9 +267,9 @@ gives the bytes of the file. The File menu has:
   sessions;
 - Save as: writes the tab under a new name and keeps editing it under that
   name;
-- Save selection as scene: writes the entity, its `ChildOf` descendants and
-  their prefab trees as a scene file, and replaces them with an instance of
-  that file;
+- Save selection as scene: writes the selected entities, their `ChildOf`
+  descendants and their prefab trees as a scene file, and replaces them with
+  an instance of that file;
 - Rescan assets (the Assets list also rescans by itself), and Reload files from disk.
 
 A path typed in Save as is a name below the source folder. An absolute path
@@ -246,6 +283,12 @@ selection that points across its edge, or that is pointed at from outside
 anywhere but its root, is refused. So is a node of an instance. The editor
 serves the new file to the game from memory, so it works whatever the game's
 source is. All of it is undoable.
+
+With several entities selected, the file gets a new root named after the
+file, and the selected entities go under it where they are in the world. An
+entity whose parent is selected too goes with its parent. The root sits at
+the origin of the first entity's parent, and every entity needs the kind of
+transform a new entity has.
 
 ## Tabs
 

@@ -233,11 +233,7 @@ test "once the crystal's tweens end the world holds only the end scene, and Ente
     try std.testing.expectEqual(@as(usize, 0), w.query(.{Crystal}).count());
     try std.testing.expectEqual(h.ctx.scenes.first().?.entities.len, w.entityCount());
 
-    var enter = std.mem.zeroes(e.sokol.app.Event);
-    enter.type = .KEY_DOWN;
-    enter.key_code = .ENTER;
-    h.ctx.input.onEvent(&enter);
-    h.tick(1);
+    try h.tap(.{ .target = .{ .action = .{ .map = .again } } });
     try std.testing.expect(h.ctx.scenes.find(level_scene) != null);
     try std.testing.expectEqual(@as(usize, 1), w.query(.{Player}).count());
     try std.testing.expectApproxEqAbs(@as(f32, -240), e.camera2d.view(w, 0).center.x, 1);

@@ -49,7 +49,7 @@ const Collider = p3.Layers(Layer).Collider3D;
 
 /// Ids: 1 and 6 are cubes that overlap along the view (6 is behind 1), 2 is a parent turned a quarter
 /// about y and scaled by two with the cube 3 below it, 4 a point light, 5 a trigger box, 7 the ground.
-const scene_text =
+pub const scene_text =
     \\.{
     \\    .version = 1,
     \\    .entities = .{
@@ -257,7 +257,7 @@ const Game3 = struct {
 };
 
 /// The document of the 3D game and the headless Dear ImGui context the Scene view is drawn in.
-const Harness = struct {
+pub const Harness = struct {
     gpa: std.mem.Allocator,
     scratch: Scratch,
     game: *Game3,
@@ -276,11 +276,11 @@ const Harness = struct {
 
     /// The prefab and scene files are written to the source directory first and the game reads them
     /// from there, so what the editor saves is what the next load sees.
-    fn createDisk(text: []const u8) !*Harness {
+    pub fn createDisk(text: []const u8) !*Harness {
         return create(.{ .gpa = alloc, .text = text, .disk = true });
     }
 
-    fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "" }) !*Harness {
+    pub fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "" }) !*Harness {
         const h = try o.gpa.create(Harness);
         errdefer o.gpa.destroy(h);
         h.gpa = o.gpa;
@@ -327,7 +327,7 @@ const Harness = struct {
         return h;
     }
 
-    fn deinit(h: *Harness) void {
+    pub fn deinit(h: *Harness) void {
         c.igDestroyContext(h.ctx);
         h.ed.doc.deinit();
         h.ed.view3d.hits.deinit(alloc);
@@ -345,7 +345,7 @@ const Harness = struct {
     }
 
     /// One frame of the editor as `hookFrame` runs it, with the Scene view as the only panel.
-    fn frame(h: *Harness) void {
+    pub fn frame(h: *Harness) void {
         const ed = h.ed;
         c.igNewFrame();
         View3d.beginFrame();
@@ -372,11 +372,11 @@ const Harness = struct {
         c.igEndFrame();
     }
 
-    fn settle(h: *Harness) void {
+    pub fn settle(h: *Harness) void {
         for (0..3) |_| h.frame();
     }
 
-    fn sid(h: *Harness, name: []const u8) u32 {
+    pub fn sid(h: *Harness, name: []const u8) u32 {
         var q = h.game.world.query(.{ scene.Name, scene.SceneId }).chunks();
         while (q.next()) |ch| {
             for (ch.slice(scene.Name), ch.slice(scene.SceneId)) |n, s| if (std.mem.eql(u8, n.str, name)) return s.id;
@@ -384,29 +384,29 @@ const Harness = struct {
         return 0;
     }
 
-    fn local(h: *Harness, sid_: u32) tr.Transform3D {
+    pub fn local(h: *Harness, sid_: u32) tr.Transform3D {
         return h.ed.doc.getTransform3D(sid_) catch |err| @panic(@errorName(err));
     }
 
-    fn world(h: *Harness, sid_: u32) tr.GlobalTransform3D {
+    pub fn world(h: *Harness, sid_: u32) tr.GlobalTransform3D {
         return tr.computeWorld3D(h.game.world, h.ed.doc.entity(sid_).?).?;
     }
 
     // ---- input: events are queued, then a frame or two runs them
 
-    fn mouseTo(h: *Harness, p: ImVec2) void {
+    pub fn mouseTo(h: *Harness, p: ImVec2) void {
         c.ImGuiIO_AddMousePosEvent(ig.io(), p.x, p.y);
         h.frame();
         h.frame();
     }
 
-    fn button(h: *Harness, o: struct { b: c_int, down: bool }) void {
+    pub fn button(h: *Harness, o: struct { b: c_int, down: bool }) void {
         c.ImGuiIO_AddMouseButtonEvent(ig.io(), o.b, o.down);
         h.frame();
         h.frame();
     }
 
-    fn key(h: *Harness, o: struct { k: c.ImGuiKey, down: bool }) void {
+    pub fn key(h: *Harness, o: struct { k: c.ImGuiKey, down: bool }) void {
         c.ImGuiIO_AddKeyEvent(ig.io(), o.k, o.down);
         h.frame();
     }
@@ -418,7 +418,7 @@ const Harness = struct {
     }
 
     /// Moves the pointer along a straight line, a frame per step.
-    fn dragTo(h: *Harness, from: ImVec2, to: ImVec2, steps: usize) void {
+    pub fn dragTo(h: *Harness, from: ImVec2, to: ImVec2, steps: usize) void {
         for (1..steps + 1) |i| {
             const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps));
             c.ImGuiIO_AddMousePosEvent(ig.io(), from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
@@ -428,19 +428,19 @@ const Harness = struct {
     }
 
     /// Where world point `p` is in the window now.
-    fn screen(h: *Harness, p: Vec3) ImVec2 {
+    pub fn screen(h: *Harness, p: Vec3) ImVec2 {
         return h.ed.view3d.screenPos(h.ed, p).?;
     }
 
     /// Puts the camera where the tests expect it: in front of the cubes, close enough that a cube is
     /// large on the screen.
-    fn placeCamera(h: *Harness) void {
+    pub fn placeCamera(h: *Harness) void {
         h.ed.view3d.cam = .{ .eye = Vec3.v(1.47, 1.83, 4.04), .yaw = 0.35, .pitch = -0.3, .dist = 4.5 };
         h.settle();
     }
 
     /// The whole scene in view, every object small.
-    fn wideCamera(h: *Harness) void {
+    pub fn wideCamera(h: *Harness) void {
         h.ed.view3d.cam = .{ .eye = Vec3.v(2, 5.3, 13.1), .yaw = 0, .pitch = -0.35, .dist = 14 };
         h.settle();
     }
@@ -452,7 +452,7 @@ const Harness = struct {
 
     /// Finds how far along the screen direction `dir` from `origin` the pointer is over the gizmo's
     /// handle, by moving it out in small steps.
-    fn handleAt(h: *Harness, origin: ImVec2, dir: ImVec2) ?ImVec2 {
+    pub fn handleAt(h: *Harness, origin: ImVec2, dir: ImVec2) ?ImVec2 {
         var off: f32 = 18;
         while (off < 80) : (off += 3) {
             const p = ImVec2{ .x = origin.x + dir.x * off, .y = origin.y + dir.y * off };
@@ -479,7 +479,7 @@ const Harness = struct {
     }
 };
 
-fn expectNear(want: f32, got: f32, eps: f32) !void {
+pub fn expectNear(want: f32, got: f32, eps: f32) !void {
     if (@abs(want - got) > eps) {
         log.err("expected {d:.5}, got {d:.5}\n", .{ want, got });
         return error.TestExpectedApprox;
@@ -532,18 +532,18 @@ test "editor: a click picks the model under the cursor, a light, and a collider 
     defer h.deinit();
     h.wideCamera();
     h.click(h.screen(Vec3.v(0, 0.5, 0.5)));
-    try std.testing.expectEqual(@as(?u32, h.sid("box a")), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, h.sid("box a")), h.ed.doc.primary());
     h.click(h.screen(Vec3.v(6, 1, 2)));
-    try std.testing.expectEqual(@as(?u32, h.sid("box b")), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, h.sid("box b")), h.ed.doc.primary());
     // The light has no extent: its icon is picked.
     h.click(h.screen(Vec3.v(-5, 3, 0)));
-    try std.testing.expectEqual(@as(?u32, h.sid("lamp")), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, h.sid("lamp")), h.ed.doc.primary());
     // The trigger box has a shape and no model.
     h.click(h.screen(Vec3.v(-5, 1, -4)));
-    try std.testing.expectEqual(@as(?u32, h.sid("zone")), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, h.sid("zone")), h.ed.doc.primary());
     // Empty sky selects nothing.
     h.click(.{ .x = h.ed.viewport.scene.pos.x + 30, .y = h.ed.viewport.scene.pos.y + 30 });
-    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.primary());
 }
 
 test "editor: clicking the same spot again cycles through what lies behind it" {
@@ -554,22 +554,22 @@ test "editor: clicking the same spot again cycles through what lies behind it" {
     const a = h.sid("box a");
     const cc = h.sid("box c");
     h.click(spot);
-    try std.testing.expectEqual(@as(?u32, a), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, a), h.ed.doc.primary());
     h.click(spot);
-    try std.testing.expectEqual(@as(?u32, cc), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, cc), h.ed.doc.primary());
     // Past the cube behind come the ground, then the first again.
     var seen_a = false;
     for (0..4) |_| {
         h.click(spot);
-        if (h.ed.doc.selected.? == a) seen_a = true;
+        if (h.ed.doc.primary().? == a) seen_a = true;
     }
     try std.testing.expect(seen_a);
     // The Hierarchy follows the selection.
-    try std.testing.expectEqual(h.ed.doc.selected, h.ed.hierarchy.scroll_to);
+    try std.testing.expectEqual(h.ed.doc.primary(), h.ed.hierarchy.scroll_to);
 }
 
 /// Drags the translate handle of the selection `px` pixels along the screen direction of world `axis`.
-fn dragAxis(h: *Harness, sid: u32, axis: Vec3, px: f32) !void {
+pub fn dragAxis(h: *Harness, sid: u32, axis: Vec3, px: f32) !void {
     const origin_w = h.world(sid).pos;
     const o = h.screen(origin_w);
     const dir = norm2(o, h.screen(origin_w.add(axis)));
@@ -587,7 +587,7 @@ test "editor: dragging the translate gizmo moves the local transform and is one 
     h.placeCamera();
     const a = h.sid("box a");
     h.click(h.cubeSpot());
-    try std.testing.expectEqual(@as(?u32, a), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, a), h.ed.doc.primary());
     const before = h.local(a);
     const steps_before = h.ed.doc.undo_stack.items.len;
     try dragAxis(h, a, Vec3.right, 70);
@@ -614,7 +614,7 @@ test "editor: the gizmo edits the local transform of a child under a rotated and
     const b = h.sid("box b");
     const parent = h.world(h.sid("pivot"));
     h.click(h.screen(Vec3.v(6, 1, 2)));
-    try std.testing.expectEqual(@as(?u32, b), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, b), h.ed.doc.primary());
     const local_before = h.local(b);
     const world_before = h.world(b);
     try dragAxis(h, b, Vec3.right, 60);
@@ -800,7 +800,7 @@ test "editor: right mouse flies the camera, Alt and left orbits, the wheel dolli
     try expectVec(pivot0, h.ed.view3d.cam.pivot(), 1e-3);
     try std.testing.expect(h.ed.view3d.cam.eye.sub(eye0).length() > 0.5);
     // Nothing was selected or moved by the camera drags.
-    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.primary());
 
     // The wheel dollies toward the cursor.
     const d0 = h.ed.view3d.cam.dist;
@@ -1105,7 +1105,7 @@ test "editor: a click on the context selects nothing, and the chooser switches t
     try std.testing.expect(spot.x > h.ed.viewport.scene.pos.x and spot.x < h.ed.viewport.scene.pos.x + h.ed.viewport.scene.size.x);
     h.ed.doc.select(h.ed.items.items[0].sid);
     h.click(spot);
-    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.primary());
     try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
 
     // The other scene puts the instance elsewhere: the box lands at another place.
@@ -1260,7 +1260,7 @@ test "editor: adding a component in the Inspector survives the game building a n
     defer h.deinit();
     h.inspector = true;
     const pivot = h.sid("pivot");
-    h.ed.doc.selected = pivot;
+    h.ed.doc.select(pivot);
     h.settle();
     const light = for (h.ed.doc.reg.entries, 0..) |en, i| {
         if (std.mem.eql(u8, en.name, "PointLight3D")) break i;
@@ -1338,7 +1338,7 @@ const shrine_scene =
 
 /// An instance of the tree prefab: its lamp node has an override, and two plain entities wait to be
 /// moved under it.
-const rig_scene =
+pub const rig_scene =
     \\.{
     \\    .version = 1,
     \\    .entities = .{
@@ -1375,7 +1375,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     try expectPoint(h.ed.hierarchy.add_entity);
     h.click(h.ed.hierarchy.add_entity);
     try std.testing.expectEqual(@as(usize, 2), h.ed.items.items.len);
-    const light = h.ed.doc.selected.?;
+    const light = h.ed.doc.primary().?;
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(light).?).?.eql(h.ed.doc.entity(doc_mod.prefab_root_id).?));
     h.settle();
     const point_light = try registryIndex(h, "PointLight3D");
@@ -1488,7 +1488,7 @@ test "editor: a node added to a prefab does not take the place of one that is go
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(lamp_inst).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
     _ = empty;
     // The last node of the file goes; the new ones come after the ids it had.
-    try h.ed.doc.deleteEntity(h.sid("lamp"));
+    try h.ed.doc.deleteEntities(&.{h.sid("lamp")});
     try h.ed.doc.save();
     const file = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(file);
@@ -1515,9 +1515,9 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     h.settle();
     const root = doc_mod.prefab_root_id;
     // The root: no delete, no copy, no parent.
-    try std.testing.expectError(error.PrefabRoot, h.ed.doc.deleteEntity(root));
-    try std.testing.expectError(error.PrefabRoot, h.ed.doc.duplicateEntity(root));
-    try std.testing.expectError(error.PrefabRoot, h.ed.doc.reparent(root, h.sid("arm"), .world));
+    try std.testing.expectError(error.PrefabRoot, h.ed.doc.deleteEntities(&.{root}));
+    try std.testing.expectError(error.PrefabRoot, h.ed.doc.duplicateEntities(&.{root}));
+    try std.testing.expectError(error.PrefabRoot, h.ed.doc.reparent(.{ .ids = &.{root}, .parent = h.sid("arm") }));
     // The file itself, and a prefab that holds it, cannot be dropped into it: the file would contain itself.
     try std.testing.expectError(error.NotSavable, h.ed.doc.instantiatePrefab3("prefabs/rig.scene", Vec3.v(0, 0, 0)));
     try std.testing.expectError(error.NotSavable, h.ed.doc.instantiatePrefab3("prefabs/holder.scene", Vec3.v(0, 0, 0)));
@@ -1538,8 +1538,8 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     try std.testing.expect(arm != 0);
     h.ed.doc.select(arm);
     try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity("x"));
-    try std.testing.expectError(error.NotSavable, h.ed.doc.duplicateEntity(arm));
-    try std.testing.expectError(error.NotSavable, h.ed.doc.reparent(h.sid("lamp"), arm, .world));
+    try std.testing.expectError(error.NotSavable, h.ed.doc.duplicateEntities(&.{arm}));
+    try std.testing.expectError(error.NotSavable, h.ed.doc.reparent(.{ .ids = &.{h.sid("lamp")}, .parent = arm }));
     try std.testing.expect(!h.ed.doc.dirty);
     try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "nested prefab") != null);
 }
@@ -1550,8 +1550,8 @@ test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and t
     h.ed.tabs.request(h.ed, "prefabs/holder.scene");
     h.settle();
     // The nested rig's hand goes, and its lamp moves under the holder's own root.
-    try h.ed.doc.deleteEntity(h.sid("hand"));
-    try h.ed.doc.reparent(h.sid("lamp"), doc_mod.prefab_root_id, .world);
+    try h.ed.doc.deleteEntities(&.{h.sid("hand")});
+    try h.ed.doc.reparent(.{ .ids = &.{h.sid("lamp")}, .parent = doc_mod.prefab_root_id });
     try h.ed.doc.save();
     const file = try h.scratch.read("prefabs/holder.scene");
     defer fileio.alloc.free(file);
@@ -1577,7 +1577,7 @@ test "editor: Duplicate in a prefab tab copies a node under the same parent, and
     try expectPoint(h.ed.hierarchy.duplicate);
     h.click(h.ed.hierarchy.duplicate);
     try std.testing.expectEqual(@as(usize, 5), h.ed.items.items.len);
-    const copy = h.ed.doc.selected.?;
+    const copy = h.ed.doc.primary().?;
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(copy).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
     try h.ed.doc.save();
     const file = try h.scratch.read("prefabs/rig.scene");
@@ -1641,11 +1641,11 @@ test "editor: a failed reparent says so in the console and changes nothing" {
     const before = try h.ed.doc.sceneBytes();
     defer alloc.free(before);
     // A parent without a transform: the entity stays where it is.
-    h.ed.report("reparent", h.ed.doc.reparent(1, 2, .world));
+    h.ed.report("reparent", h.ed.doc.reparent(.{ .ids = &.{1}, .parent = 2 }));
     try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "reparent") != null);
     try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "Transform3D") != null);
     // Under its own child: a cycle.
-    h.ed.report("reparent", h.ed.doc.reparent(1, 3, .world));
+    h.ed.report("reparent", h.ed.doc.reparent(.{ .ids = &.{1}, .parent = 3 }));
     try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "under itself") != null);
     const after = try h.ed.doc.sceneBytes();
     defer alloc.free(after);
@@ -1722,7 +1722,7 @@ test "editor: saving a 3D selection as a scene keeps the instance's place and st
     defer h.deinit();
     const pivot = h.sid("pivot");
     const before = h.local(pivot);
-    const id = try h.ed.doc.saveSelectionAsScene(pivot, "prefabs/pivot_group.scene");
+    const id = try h.ed.doc.saveSelectionAsScene(.{ .ids = &.{pivot}, .path = "prefabs/pivot_group.scene" });
     try std.testing.expectEqual(pivot, id);
     const t = h.local(id);
     try expectVec(before.pos, t.pos, 1e-6);
@@ -1751,7 +1751,7 @@ test "editor: a local id of a deleted node is never given to a new node, so a sc
     h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     // The lamp has the highest id (4). It goes, and the file remembers that 4 was taken.
-    try h.ed.doc.deleteEntity(h.sid("lamp"));
+    try h.ed.doc.deleteEntities(&.{h.sid("lamp")});
     try h.ed.doc.save();
     const first = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(first);
@@ -1801,7 +1801,7 @@ test "editor: a scene entity under a prefab node that the prefab deleted loads, 
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(6).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
     h.ed.tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
-    try h.ed.doc.deleteEntity(h.sid("arm"));
+    try h.ed.doc.deleteEntities(&.{h.sid("arm")});
     try h.ed.doc.save();
     h.ed.tabs.request(h.ed, "scenes/t3.scene");
     h.settle();
@@ -2032,7 +2032,7 @@ test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game 
     defer h.deinit();
     try std.testing.expectError(error.NoNavMesh, Navigation.bake(&h.ed.doc, .{}));
     const sid = try h.ed.doc.createEntity("navigation");
-    try h.ed.doc.addComponent(sid, "NavMesh3D");
+    try h.ed.doc.addComponent(.{ .ids = &.{sid}, .comp = "NavMesh3D" });
     try std.testing.expectError(error.NoAsset, Navigation.bake(&h.ed.doc, .{}));
     h.ed.navigation.bakeAndReport(h.ed, .{});
     try expectHas(h.ed.console.at(h.ed.console.len() - 1).slice(), "names no file");

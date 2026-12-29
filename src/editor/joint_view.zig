@@ -10,7 +10,7 @@ pub const marker_radius: f32 = 0.04;
 
 pub fn overlay(doc: *doc_mod.Doc) void {
     if (comptime !profile.has3d or !debug.compiled) return;
-    const sid = doc.selected orelse return;
+    const sid = doc.primary() orelse return;
     const e = doc.entity(sid) orelse return;
     const w = doc.world();
     if (w.get(attach.JointAttachment, e) == null) return;

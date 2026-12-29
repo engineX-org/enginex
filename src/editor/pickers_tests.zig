@@ -533,7 +533,7 @@ test "editor: a Tween whose value is not the field's kind, whose path names noth
     const r = try Rig.open();
     defer r.close();
     const doc = &r.ed.doc;
-    try doc.addComponent(3, "Tween");
+    try doc.addComponent(.{ .ids = &.{3}, .comp = "Tween" });
     try doc.setField(3, "Tween", "target", r.entity(2));
     try doc.setField(3, "Tween", "path", "Transform2D.pos");
     try doc.setField(3, "Tween", "duration", @as(f32, 0.5));
@@ -602,7 +602,7 @@ test "editor: the path list of a Tween is what its target can run: every listed 
     defer r.close();
     const doc = &r.ed.doc;
     const reg = doc.reg;
-    try doc.addComponent(3, "Tween");
+    try doc.addComponent(.{ .ids = &.{3}, .comp = "Tween" });
 
     var every: PathCount = .{};
     for (0..reg.entries.len) |i| value.animatableFields(reg, i, .{ .ctx = &every, .add = PathCount.add });
@@ -1393,7 +1393,7 @@ test "editor: the Assets panel lists a scene the editor saved at once, and one a
     ed.assets.sync(.{ .ed = ed, .dt = 0 });
     try expect(!listsScene(ed, "prefabs/lamp_set.scene"));
 
-    _ = try ed.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene");
+    _ = try ed.doc.saveSelectionAsScene(.{ .ids = &.{2}, .path = "prefabs/lamp_set.scene" });
     ed.assets.sync(.{ .ed = ed, .dt = 0 });
     try expect(listsScene(ed, "prefabs/lamp_set.scene"));
 
