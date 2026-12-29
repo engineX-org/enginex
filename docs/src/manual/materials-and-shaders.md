@@ -42,9 +42,11 @@ copies `addGame` compiled into the game.
 
 ### Mesh materials
 
-A 3D mesh takes its material from `Mesh3D.material`, a `.material` file of the
-`builtin:pbr` program with the `static_mesh` layout. Without one, the mesh uses the
-material of the graph's `opaque_pass` or `transparent_pass`:
+A 3D mesh takes its material from `Mesh3D.material`, a `.material` file with
+the `static_mesh` layout, of the `builtin:pbr` program or of a game's own (see
+[mesh shaders](#mesh-shaders)). Without one, the mesh uses the material of the
+graph's `opaque_pass` or `transparent_pass`. A material whose `blend` is not
+`none` draws the mesh in the `transparent_pass`. This one is on `builtin:pbr`:
 
 ```zig
 {{#include ../../snippets/materials/brass.material}}
@@ -105,6 +107,65 @@ whose clip space is -1 to 1, stores the same depth as Metal and Vulkan. The
 shadow maps, the ambient occlusion and the screen space effects read that
 depth.
 
+### Mesh shaders
+
+A game's program draws meshes when it takes the engine's include,
+`@include enginex/mesh.glsl`. The include holds what the 3D renderer binds: the
+vertex inputs, the camera, the lights, the shadow maps and the sky, at bindings
+named `sys_*`. It also holds the lighting of `builtin:pbr` as functions:
+
+| Function | What it does |
+| -------- | ------------ |
+| `enginex_emit(pos, normal, tangent)` | Writes the vertex outputs from a world position, normal and tangent. |
+| `enginex_pixel(pos)` | The view depth, the cluster and the ambient occlusion of the fragment. |
+| `enginex_light(shade, pixel)` | The sun with its cascaded shadow, the point and spot lights of the cluster with their shadows, and the ambient light. |
+| `enginex_decals(shade, pixel, emission)` | The decals over the point, before it is lit. |
+| `enginex_fog(color, pos, pixel)` | The volumetric fog when its stage runs, else the height fog. |
+| `enginex_finish(color, shade, pixel, lit)` | The debug views and the dimming of the editor's context view. |
+| `enginex_scene_color(uv)`, `enginex_scene_depth(uv)` | The scene behind a transparent mesh, for refraction. |
+
+`brdf` is the GGX BRDF they use. A fragment stage takes them with
+`@include_block enginex_fs`. Its own uniform blocks, textures and samplers use
+the bindings the engine leaves free: blocks 1, 3, 5, 6 and 7, textures 0 to 3
+and 18 to 31, samplers 0 and 7 to 13. A mesh material has one sampler of its
+own until each texture slot gets its own,
+[issue 337](https://github.com/engineX-org/enginex/issues/337). A texture named
+`base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` takes the model's image.
+`time.x` of the vertex block `sys_vs_frame` is `Gfx.time`, which the game sets
+every frame, and `time.y` is its value at the last frame.
+
+A program that draws a mesh where its vertices are uses the include's vertex
+stage, `@program mine enginex_vs_mesh fs`. A program that moves its vertices,
+for waves or wind, writes the motion once as `enginex_displace` in a block of
+its own. Its own vertex stage calls it, and two more vertex stages take it with
+`ENGINEX_DEPTH` and `ENGINEX_VELOCITY` defined:
+
+```glsl
+{{#include ../../snippets/swell.glsl}}
+```
+
+The material names the two extra programs, so the depth prepass, the shadow
+maps and the velocity of temporal antialiasing see the moved vertices. A
+material on a program with its own vertex stage and without them is refused:
+
+```zig
+{{#include ../../snippets/materials/swell.material}}
+```
+
+List the three programs in `shaders` of `app.Options`:
+
+```zig
+{{#include ../../snippets/materials_and_shaders.zig:mesh}}
+```
+
+A skinned mesh draws with the same programs: the skin cache holds its skinned
+vertices in the same layout. A transparent mesh sees the scene behind it when
+its pass has `scene_copy` in the render graph. The pass then copies its colour
+and depth before the meshes draw, and `enginex_scene_inputs()` is 1. Both
+targets must have one sample. The screen space reflections, the voxels of
+SDFGI and the editor's picking take a game's mesh as the glTF file describes
+it, unmoved.
+
 ## Shader hot reload
 
 An editor build, `-Deditor=true` and the Debug default, compiles a changed
@@ -123,9 +184,22 @@ pipelines are rebuilt. On any error nothing changes: the message
 shader keeps running. A compile blocks the frame for about 0.2 s. A program
 that is new in the file is registered, so a material can name it.
 
+A change to a file without programs, such as `enginex/mesh.glsl` or a file of
+the game's that others include, recompiles every watched shader that includes
+it.
+
+sokol-shdc has no include path: it reads an `@include` against the folder of
+the file it compiles. So the build and hot reload compile a shader from a copy
+of it, next to copies of the files it includes and of the engine's `enginex/`
+files.
+
 `ENGINEX_SHDC=<path>` picks the sokol-shdc binary. Without it, the engine uses
 the one the build fetched for the machine that built the game. A shipping
 build compiles none of this and keeps the shaders compiled by the build.
 
-A `.glsl` file has at most 8 programs. A program has at most 3 uniform blocks
-of at most 16 members each, and at most 8 textures.
+A `.glsl` file has at most 8 programs and 12 `@vs`, `@fs` and `@block`
+sections, counting those of the files it includes directly (`enginex/mesh.glsl`
+has 5). A program has at most 3 uniform blocks of at most 16 members each, and
+at most 8 textures, besides the engine's `sys_*` ones. A section takes at most 2
+`@include_block`s. Lifting these limits is
+[issue 277](https://github.com/engineX-org/enginex/issues/277).

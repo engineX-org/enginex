@@ -1,4 +1,4 @@
-// `@include`d by pbr.glsl, sky.glsl and ssr.glsl; each declares `vec4 fog_a` before it takes the block.
+// `@include`d by mesh.glsl, sky.glsl and ssr.glsl; each declares `vec4 fog_a` before it takes the block.
 @block fog
 float fog_amount(float cam_y, float dir_y, float dist) {
     float d = max(dist - fog_a.y, 0.0);

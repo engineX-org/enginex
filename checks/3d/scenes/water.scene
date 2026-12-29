@@ -1,0 +1,77 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 2,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 6, 8 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 120, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 3, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 40, .distance = 10, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{},
+            },
+        },
+        .{
+            .id = 4,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -60, 180, -180 } },
+                .DirectionalLight3D = .{ .intensity = 1.5, .shadow_distance = 40 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "environment",
+            .components = .{
+                .Environment = .{},
+            },
+        },
+        .{
+            .id = 6,
+            .name = "lamp",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.5, 3, 0 }, .rot_deg = .{ -90, 0, 0 } },
+                .SpotLight3D = .{ .color = "ffd890", .intensity = 150, .range = 10, .inner_deg = 10, .outer_deg = 18 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "seabed",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -2, 0 }, .scale = .{ 6, 1, 6 } },
+                .Mesh3D = .{ .mesh = "builtin:ground" },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "shelf",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -2.5, -2, 0 }, .scale = .{ 5, 1.7, 12 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material" },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "water",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 12, 1, 12 } },
+                .Mesh3D = .{ .mesh = "checks/water_grid.gltf", .material = "materials/water.material", .cast_shadows = false, .gi_mode = .disabled },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "skinned",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -2, 0.6, 2 }, .scale = .{ 2, 2, 2 } },
+                .Mesh3D = .{ .mesh = "props/leaf_skinned.glb", .material = "materials/water.material", .cast_shadows = false, .gi_mode = .disabled },
+                .Animator3D = .{},
+            },
+        },
+    },
+}

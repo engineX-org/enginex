@@ -62,6 +62,7 @@ const shd_cluster = @import("shd_cluster");
 const shd_depth = @import("shd_depth");
 const shd_morph = @import("shd_morph");
 const shd_pbr = @import("shd_pbr");
+const shd_scene_copy = @import("shd_scene_copy");
 const shd_skin = @import("shd_skin");
 const shd_ssr = @import("shd_ssr");
 const shd_velocity = @import("shd_velocity");
@@ -229,6 +230,7 @@ const DrawList = struct {
 const EntityDraw = struct {
     asset: u32,
     material: u16,
+    blend: bool = false,
     id: u32,
     gen: u32 = 0,
     world: Mat4,
@@ -382,6 +384,7 @@ pub fn resolveOne(o: struct { assets: *Assets, pool: ?*jobs.Pool, gfx: ?*gfx.Gfx
             mr.rt.failed = true;
             break :blk no_effect;
         };
+        if (mr.rt.material != no_effect) mr.rt.blend = device.effectDesc(mr.rt.material).blend != .none;
     }
 }
 
@@ -553,6 +556,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, pr
     ctx.out[i] = .{
         .asset = mr.rt.asset,
         .material = mr.rt.material,
+        .blend = mr.rt.blend,
         .id = e.index,
         .gen = e.generation,
         .world = wm,
@@ -619,7 +623,7 @@ fn giLook(gx: *gfx.Gfx, effect: u16, prim: *const assets.Prim) sdfgi.Look {
     const mb = materialBlock(.{ .ed = ed, .prim = prim.*, .bare = false });
     var emissive_tex = prim.emissive_average;
     var base_tex = prim.base_average;
-    for (ed.textures) |ts| if (ts.fixed.len > 0) {
+    if (!usesGameProgram(ed)) for (ed.textures) |ts| if (ts.fixed.len > 0) {
         if (ts.view == shd_pbr.VIEW_emissive_tex) emissive_tex = .{ 1, 1, 1 };
         if (ts.view == shd_pbr.VIEW_base_tex) base_tex = .{ 1, 1, 1 };
     };
@@ -803,11 +807,51 @@ const Gpu = struct {
     smp_shadow: sg.Sampler = .{},
     dummy_depth: sg.Image = .{},
     dummy_depth_view: sg.View = .{},
+    scene_color_fallback: sg.Image = .{},
+    scene_color_fallback_view: sg.View = .{},
+    scene_depth_fallback: sg.Image = .{},
+    scene_depth_fallback_view: sg.View = .{},
+    scene_copy_pipe: sg.Pipeline = .{},
     compute_pipe: sg.Pipeline = .{},
     morph_pipe: sg.Pipeline = .{},
     skin_pipe: sg.Pipeline = .{},
 };
 const view_sets = gfx.max_views;
+
+const SceneCopyResult = enum { copied, multisampled, size_mismatch };
+
+const SceneCopy = struct {
+    w: i32 = 0,
+    h: i32 = 0,
+    color: sg.Image = .{},
+    depth: sg.Image = .{},
+    color_att: sg.View = .{},
+    depth_att: sg.View = .{},
+    color_tex: sg.View = .{},
+    depth_tex: sg.View = .{},
+
+    fn resize(sc: *SceneCopy, w: i32, h: i32) void {
+        if (sc.w == w and sc.h == h and sc.color.id != 0) return;
+        if (sc.color.id != 0) {
+            for ([_]sg.View{ sc.color_att, sc.depth_att, sc.color_tex, sc.depth_tex }) |v| sg.destroyView(v);
+            sg.destroyImage(sc.color);
+            sg.destroyImage(sc.depth);
+        }
+        sc.* = .{ .w = w, .h = h };
+        sc.color = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = .RGBA16F });
+        sc.depth = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = .R32F });
+        sc.color_att = sg.makeView(.{ .color_attachment = .{ .image = sc.color } });
+        sc.depth_att = sg.makeView(.{ .color_attachment = .{ .image = sc.depth } });
+        sc.color_tex = sg.makeView(.{ .texture = .{ .image = sc.color } });
+        sc.depth_tex = sg.makeView(.{ .texture = .{ .image = sc.depth } });
+    }
+};
+
+const mesh_fade_slot = shd_velocity.UB_sys_fs_fade;
+
+fn usesGameProgram(ed: *const fxm.EffectDesc) bool {
+    return !std.mem.eql(u8, ed.programName(), "builtin:pbr");
+}
 
 const light_tex_w: i32 = lights_mod.max_lights * lights_mod.texels_per_light;
 comptime {
@@ -817,11 +861,12 @@ comptime {
 // ------------------------------------------------------------------------------ pipelines
 
 const PipeKey = struct {
-    kind: enum { depth, pbr, velocity, velocity_sky, ssr_gbuf },
+    kind: enum { depth, depth_mesh, pbr, velocity, velocity_mesh, velocity_sky, ssr_gbuf },
     effect: u16 = 0,
     skinned: bool = false,
     cull: fxm.Cull,
     blend: bool = false,
+    blend_mode: fxm.BlendMode = .none,
     shadow: bool = false,
     fade: bool = false,
     cut: bool = false,
@@ -855,6 +900,15 @@ fn meshLayout(o: struct { skinned: bool, full: bool }) sg.VertexLayoutState {
     l.attrs[inst] = .{ .format = .FLOAT4, .offset = 0, .buffer_index = 1 };
     l.attrs[inst + 1] = .{ .format = .FLOAT4, .offset = 16, .buffer_index = 1 };
     l.attrs[inst + 2] = .{ .format = .FLOAT4, .offset = 32, .buffer_index = 1 };
+    return l;
+}
+
+fn velocityMeshLayout(skinned: bool) sg.VertexLayoutState {
+    var l = meshLayout(.{ .skinned = skinned, .full = true });
+    l.buffers[3] = .{ .stride = 48, .step_func = .PER_INSTANCE };
+    l.buffers[4].stride = if (skinned) skin_prev_stride else @sizeOf(assets.Vertex);
+    inline for (0..3) |k| l.attrs[7 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 3 };
+    l.attrs[10] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
     return l;
 }
 
@@ -996,6 +1050,8 @@ pub const Render3d = struct {
     skin_vertices: u32 = 0,
     adding_context: bool = false,
     frame: Frame = .{},
+    time_now: f32 = 0,
+    time_prev: f32 = 0,
     ents: []EntityDraw = &.{},
     extract_order: std.ArrayList(u64) = .empty,
     extract_counts: ExtractCounts = .{},
@@ -1057,6 +1113,7 @@ pub const Render3d = struct {
     shader_vel_sky: sg.Shader = .{},
     shader_ssr_static: sg.Shader = .{},
     shader_pbr_limiter: sg.Shader = .{},
+    scene_copies: [view_sets]SceneCopy = @splat(.{}),
     sun_slot: ?u16 = null,
     spot_slot: ?u16 = null,
     point_slot: ?u16 = null,
@@ -1197,8 +1254,9 @@ pub const Render3d = struct {
             const job: u32 = if (asset.model.meshes[inst.mesh].morph != null) self.morphJob(e, @intCast(inst.mesh)) else no_morph;
             const skin: u32 = if (skinned) self.skinJob(e, @intCast(inst.mesh), job, pass == .camera and !self.adding_context) else no_morph;
             for (mesh.prims, 0..) |prim, pi| {
-                if (pass == .shadow and (prim.blend or prim.alpha_cutoff >= 0)) continue;
-                const target = if (prim.blend and pass == .camera) (transparent_list orelse continue) else list;
+                const blended = prim.blend or e.blend;
+                if (pass == .shadow and (blended or prim.alpha_cutoff >= 0)) continue;
+                const target = if (blended and pass == .camera) (transparent_list orelse continue) else list;
                 tris += prim.range(level).index_count / 3;
                 var prev: u32 = 0;
                 if (with_prev) {
@@ -1491,6 +1549,8 @@ pub const Render3d = struct {
         placeAttachments(.{ .gfx = gx, .assets = loaded, .w = w, .view = view, .alpha = alpha });
         particles.Emitters.of(w).beginFrame(gx, w, alpha);
         self.taa.frame_no +%= 1;
+        self.time_prev = self.time_now;
+        self.time_now = gx.time;
         anim_lod.beginFrame(w);
         self.buildFrame(.{ .w = w, .view = view, .alpha = alpha });
     }
@@ -2160,6 +2220,19 @@ pub const Render3d = struct {
         self.gpu.smp_shadow = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE, .compare = .LESS_EQUAL });
         self.gpu.dummy_depth = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = 4, .height = 4, .pixel_format = .DEPTH, .sample_count = 1 });
         self.gpu.dummy_depth_view = sg.makeView(.{ .texture = .{ .image = self.gpu.dummy_depth } });
+        // Vulkan samples only an image a pass has written: a graph without a stage for a shadow map binds this one.
+        const dummy_att = sg.makeView(.{ .depth_stencil_attachment = .{ .image = self.gpu.dummy_depth } });
+        var dummy_at = sg.Attachments{};
+        dummy_at.depth_stencil = dummy_att;
+        sg.beginPass(.{ .action = .{ .depth = .{ .load_action = .CLEAR, .store_action = .STORE, .clear_value = 1 } }, .attachments = dummy_at });
+        sg.endPass();
+        sg.destroyView(dummy_att);
+        const black = [4]u8{ 0, 0, 0, 255 };
+        self.gpu.scene_color_fallback = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &black, .size = 4 } });
+        self.gpu.scene_color_fallback_view = sg.makeView(.{ .texture = .{ .image = self.gpu.scene_color_fallback } });
+        const far = [1]f32{1};
+        self.gpu.scene_depth_fallback = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .R32F, .data = .{ .ptr = &far, .size = 4 } });
+        self.gpu.scene_depth_fallback_view = sg.makeView(.{ .texture = .{ .image = self.gpu.scene_depth_fallback } });
     }
 
     fn pbrShader(self: *Render3d, gx: *gfx.Gfx, key: PipeKey) sg.Shader {
@@ -2190,10 +2263,10 @@ pub const Render3d = struct {
         self.sdfgi.invalidatePipelines();
         self.particles.invalidatePipelines();
         self.trails.invalidatePipelines();
-        if (self.gpu.compute_pipe.id != 0) {
-            sg.destroyPipeline(self.gpu.compute_pipe);
-            self.gpu.compute_pipe = .{};
-        }
+        for ([_]*sg.Pipeline{ &self.gpu.compute_pipe, &self.gpu.scene_copy_pipe }) |pipe| if (pipe.id != 0) {
+            sg.destroyPipeline(pipe.*);
+            pipe.* = .{};
+        };
     }
 
     fn pipeFor(self: *Render3d, gx: *gfx.Gfx, key: PipeKey) sg.Pipeline {
@@ -2212,6 +2285,24 @@ pub const Render3d = struct {
                     d.depth.bias = 1.5;
                     d.depth.bias_slope_scale = 2.0;
                 }
+            },
+            .depth_mesh => {
+                d.shader = gx.namedProgramShader(gx.effectDesc(key.effect).depth_program);
+                d.layout = meshLayout(.{ .skinned = key.skinned, .full = true });
+                d.color_count = 0;
+                d.colors[0].pixel_format = .NONE;
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
+                if (key.shadow) {
+                    d.depth.bias = 1.5;
+                    d.depth.bias_slope_scale = 2.0;
+                }
+            },
+            .velocity_mesh => {
+                d.shader = gx.namedProgramShader(gx.effectDesc(key.effect).velocity_program);
+                d.layout = velocityMeshLayout(key.skinned);
+                d.color_count = 1;
+                d.colors[0].pixel_format = key.color;
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend };
             },
             .velocity => {
                 if (self.shader_vel_static.id == 0) self.shader_vel_static = gx.programShader("velocity_static", shd_velocity.velocityStaticShaderDesc);
@@ -2246,12 +2337,15 @@ pub const Render3d = struct {
                 d.layout = meshLayout(.{ .skinned = key.skinned, .full = true });
                 d.color_count = 1;
                 d.colors[0].pixel_format = key.color;
-                if (key.blend) d.colors[0].blend = .{
-                    .enabled = true,
-                    .src_factor_rgb = .SRC_ALPHA,
-                    .dst_factor_rgb = .ONE_MINUS_SRC_ALPHA,
-                    .src_factor_alpha = .ONE,
-                    .dst_factor_alpha = .ONE_MINUS_SRC_ALPHA,
+                if (key.blend) d.colors[0].blend = switch (key.blend_mode) {
+                    .none, .alpha => .{
+                        .enabled = true,
+                        .src_factor_rgb = .SRC_ALPHA,
+                        .dst_factor_rgb = .ONE_MINUS_SRC_ALPHA,
+                        .src_factor_alpha = .ONE,
+                        .dst_factor_alpha = .ONE_MINUS_SRC_ALPHA,
+                    },
+                    .add, .premul => gfx.blendState(key.blend_mode),
                 };
                 d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend };
             },
@@ -2437,23 +2531,49 @@ pub const Render3d = struct {
         });
     }
 
+    fn depthKey(self: *Render3d, gx: *gfx.Gfx, it: *const Item, key: PipeKey) PipeKey {
+        const effect: u16 = if (it.effect != no_effect) it.effect else self.opaque_material;
+        if (effect == pl.none_effect or gx.effectDesc(effect).depth_program.len == 0) return key;
+        var k = key;
+        k.kind = .depth_mesh;
+        k.effect = effect;
+        k.fade = false;
+        return k;
+    }
+
+    fn applyDepthUniforms(self: *Render3d, o: struct { gfx: *gfx.Gfx, key: PipeKey, vp: Mat4, fade: f32, new_pipe: bool }) void {
+        if (o.key.kind == .depth_mesh) {
+            if (o.new_pipe) {
+                const vsf = self.meshFrame(o.vp);
+                sg.applyUniforms(shd_pbr.UB_sys_vs_frame, sg.asRange(&vsf));
+                o.gfx.applyMaterialBlocks(o.gfx.effectDesc(o.key.effect), .vs);
+            }
+            const fb = shd_velocity.SysFsFade{ .fade = .{ if (o.fade < 1) o.fade else 1, 0, 0, 0 } };
+            sg.applyUniforms(mesh_fade_slot, sg.asRange(&fb));
+            return;
+        }
+        if (o.new_pipe) {
+            var vsf: shd_depth.SysVsFrame = undefined;
+            vsf.view_proj = o.vp.m;
+            sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
+        }
+        if (o.fade < 1) applyDepthFade(o.fade);
+    }
+
     fn drawDepthList(self: *Render3d, o: struct { gfx: *gfx.Gfx, list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: bool = true }) void {
         var cur_key: ?PipeKey = null;
-        var vsf: shd_depth.SysVsFrame = undefined;
-        vsf.view_proj = o.vp.m;
         for (o.list.batches.items) |b| {
             const it = &o.list.items.items[b.item];
             const a = self.frame.models[it.asset].?;
             const mesh = &a.meshes[it.mesh];
             const prim = mesh.prims[it.prim];
-            const fading = it.fade < 1;
-            const key = PipeKey{ .kind = .depth, .skinned = it.skinned, .cull = o.cull, .shadow = o.shadow_pass, .fade = fading };
-            if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+            const key = self.depthKey(o.gfx, it, .{ .kind = .depth, .skinned = it.skinned, .cull = o.cull, .shadow = o.shadow_pass, .fade = it.fade < 1 });
+            const new_pipe = cur_key == null or !std.meta.eql(cur_key.?, key);
+            if (new_pipe) {
                 sg.applyPipeline(self.pipeFor(o.gfx, key));
-                sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
                 cur_key = key;
             }
-            if (fading) applyDepthFade(it.fade);
+            self.applyDepthUniforms(.{ .gfx = o.gfx, .key = key, .vp = o.vp, .fade = it.fade, .new_pipe = new_pipe });
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
             bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
@@ -2464,6 +2584,15 @@ pub const Render3d = struct {
             sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
             self.stats.draws += 1;
         }
+    }
+
+    fn meshFrame(self: *Render3d, view_proj: Mat4) shd_pbr.SysVsFrame {
+        return .{
+            .view_proj = view_proj.m,
+            .cur_vp = if (self.frame.taa_on) self.taa.vp.m else self.frame.vp.m,
+            .prev_vp = if (self.frame.taa_on) self.taa.prev_vp.m else self.frame.vp.m,
+            .time = .{ self.time_now, self.time_prev, 0, 0 },
+        };
     }
 
     fn fogOf(self: *Render3d) ?ibl.Fog {
@@ -2648,22 +2777,19 @@ pub const Render3d = struct {
 
     fn drawOpaqueDepth(self: *Render3d, gx: *gfx.Gfx, list: *const DrawList, vp: Mat4) void {
         var cur_key: ?PipeKey = null;
-        var vsf: shd_depth.SysVsFrame = undefined;
-        vsf.view_proj = vp.m;
         for (list.batches.items) |b| {
             const it = &list.items.items[b.item];
             const a = self.frame.models[it.asset].?;
             const mesh = &a.meshes[it.mesh];
             const prim = mesh.prims[it.prim];
             if (prim.alpha_cutoff >= 0) continue;
-            const fading = it.fade < 1;
-            const key = PipeKey{ .kind = .depth, .skinned = it.skinned, .cull = .back, .samples = self.depth_pass_samples, .fade = fading };
-            if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+            const key = self.depthKey(gx, it, .{ .kind = .depth, .skinned = it.skinned, .cull = .back, .samples = self.depth_pass_samples, .fade = it.fade < 1 });
+            const new_pipe = cur_key == null or !std.meta.eql(cur_key.?, key);
+            if (new_pipe) {
                 sg.applyPipeline(self.pipeFor(gx, key));
-                sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
                 cur_key = key;
             }
-            if (fading) applyDepthFade(it.fade);
+            self.applyDepthUniforms(.{ .gfx = gx, .key = key, .vp = vp, .fade = it.fade, .new_pipe = new_pipe });
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
             bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
@@ -2812,6 +2938,42 @@ pub const Render3d = struct {
         }).run();
     }
 
+    fn copyScene(self: *Render3d, gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep) SceneCopyResult {
+        const cu = ss.color.?;
+        const du = ss.depth.?;
+        if (gx.slotSamples(plan, cu.slot) > 1 or gx.slotSamples(plan, du.slot) > 1) return .multisampled;
+        const size = gx.slotSize(cu.slot);
+        const dsize = gx.slotSize(du.slot);
+        if (size.w != dsize.w or size.h != dsize.h) return .size_mismatch;
+        const sc = &self.scene_copies[self.view_set];
+        sc.resize(size.w, size.h);
+        if (self.gpu.scene_copy_pipe.id == 0) {
+            var d: sg.PipelineDesc = .{ .shader = gx.programShader("scene_copy", shd_scene_copy.sceneCopyShaderDesc), .color_count = 2 };
+            d.layout.attrs[0] = .{ .format = .FLOAT2 };
+            d.colors[0].pixel_format = .RGBA16F;
+            d.colors[1].pixel_format = .R32F;
+            d.depth.pixel_format = .NONE;
+            self.gpu.scene_copy_pipe = sg.makePipeline(d);
+        }
+        var pa = sg.PassAction{};
+        for (0..2) |i| pa.colors[i] = .{ .load_action = .DONTCARE };
+        var at = sg.Attachments{};
+        at.colors[0] = sc.color_att;
+        at.colors[1] = sc.depth_att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyViewport(0, 0, size.w, size.h, gx.origin_top_left);
+        sg.applyPipeline(self.gpu.scene_copy_pipe);
+        var bind = sg.Bindings{};
+        bind.vertex_buffers[0] = self.gpu.tri_buf;
+        bind.views[shd_scene_copy.VIEW_color_tex] = gx.slotTexture(cu.slot);
+        bind.views[shd_scene_copy.VIEW_depth_tex] = gx.slotTexture(du.slot);
+        bind.samplers[shd_scene_copy.SMP_fetch_smp] = self.gpu.smp_fetch;
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+        return .copied;
+    }
+
     fn runMeshPass(self: *Render3d, gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawList) void {
         const cu = ss.color.?;
         const color_size = gx.slotSize(cu.slot);
@@ -2830,11 +2992,15 @@ pub const Render3d = struct {
             pa.colors[0].store_action = .DONTCARE;
         }
         at.depth_stencil = gx.slotAttachment(du.slot);
+        const copied = ss.scene_copy and self.copyScene(gx, plan, ss) == .copied;
         sg.beginPass(.{ .action = pa, .attachments = at });
         sg.applyViewport(0, 0, color_size.w, color_size.h, gx.origin_top_left);
         const blend = ss.stage == .transparent_pass;
 
-        const fsf = self.frameBlock(gx, plan, ss, color_size);
+        var fsf = self.frameBlock(gx, plan, ss, color_size);
+        if (copied) fsf.scene_a = .{ 1, 0, 0, 0 };
+        const scene_color = if (copied) self.scene_copies[self.view_set].color_tex else self.gpu.scene_color_fallback_view;
+        const scene_depth = if (copied) self.scene_copies[self.view_set].depth_tex else self.gpu.scene_depth_fallback_view;
         const ao_slot = aoSlotOf(plan, ss);
         const ssil_slot = ssilSlotOf(plan, ss);
         const vf_lookup = self.volfog.lookup(self.view_set);
@@ -2851,14 +3017,13 @@ pub const Render3d = struct {
             if (effect == pl.none_effect) continue;
             const ed = gx.effectDesc(effect);
             const cull: fxm.Cull = if (prim.double_sided) .none else ed.cull;
-            const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .color = self.color_slot_format, .samples = samples, .limiter = self.settings.roughness_limiter };
+            const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .blend_mode = if (blend) ed.blend else .none, .color = self.color_slot_format, .samples = samples, .limiter = self.settings.roughness_limiter };
             if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
                 const p = self.pipeFor(gx, key);
                 sg.applyPipeline(p);
                 cur_key = key;
                 cur_pipe += 1;
-                var vsf: shd_pbr.SysVsFrame = undefined;
-                vsf.view_proj = self.frame.vp.m;
+                const vsf = self.meshFrame(self.frame.vp);
                 sg.applyUniforms(shd_pbr.UB_sys_vs_frame, sg.asRange(&vsf));
                 sg.applyUniforms(shd_pbr.UB_sys_fs_frame, sg.asRange(&fsf));
             }
@@ -2867,13 +3032,16 @@ pub const Render3d = struct {
             bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
             bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
             bind.index_buffer = mesh.ib;
-            bind.views[shd_pbr.VIEW_base_tex] = prim.views[0];
-            bind.views[shd_pbr.VIEW_normal_tex] = prim.views[1];
-            bind.views[shd_pbr.VIEW_orm_tex] = prim.views[2];
-            bind.views[shd_pbr.VIEW_emissive_tex] = if (it.effect == no_effect) prim.bare.emissive_view else prim.views[3];
-            for (ed.textures) |ts| if (ts.fixed.len > 0) {
-                bind.views[ts.view] = self.frame.assets.?.models.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex or ts.view == shd_pbr.VIEW_emissive_tex);
-            };
+            for (ed.textures) |ts| {
+                const model = fxm.modelTexture(ts.name);
+                if (ts.fixed.len > 0) {
+                    bind.views[ts.view] = self.frame.assets.?.models.fileTexture(ts.fixed, model == 0 or model == 3);
+                } else if (model) |k| {
+                    bind.views[ts.view] = if (k == 3 and it.effect == no_effect) prim.bare.emissive_view else prim.views[k];
+                }
+            }
+            bind.views[fxm.mesh_view_scene_color] = scene_color;
+            bind.views[fxm.mesh_view_scene_depth] = scene_depth;
             bind.views[shd_pbr.VIEW_sys_light_tex] = self.gpu.light_view[self.view_set];
             bind.views[shd_pbr.VIEW_sys_cl_tex] = self.gpu.gpu_list_tex;
             bind.views[shd_pbr.VIEW_sys_decal_tex] = self.decal.view();
@@ -2895,12 +3063,16 @@ pub const Render3d = struct {
             bind.samplers[shd_pbr.SMP_sys_env_smp] = self.ibl.mapSampler();
             bind.samplers[shd_pbr.SMP_sys_lut_smp] = self.ibl.lutSampler();
             bind.samplers[shd_pbr.SMP_sys_vf_smp] = self.volfog.lookupSampler();
-            bind.samplers[shd_pbr.SMP_smp] = self.gpu.smp_material;
+            bind.samplers[ed.sampler_slot] = self.gpu.smp_material;
             bind.samplers[shd_pbr.SMP_sys_fetch_smp] = self.gpu.smp_fetch;
             bind.samplers[shd_pbr.SMP_sys_shadow_smp] = self.gpu.smp_shadow;
             sg.applyBindings(bind);
-            const mb = materialBlock(.{ .ed = ed, .prim = prim, .bare = it.effect == no_effect });
-            sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
+            if (usesGameProgram(ed)) {
+                gx.applyMaterialBlocks(ed, null);
+            } else {
+                const mb = materialBlock(.{ .ed = ed, .prim = prim, .bare = it.effect == no_effect });
+                sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
+            }
             var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
             draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, if (it.fade < 1) it.fade else 0 };
             draw_block.draw_b = .{ @floatFromInt(it.layers & 0xfffff), 0, 0, 0 };
@@ -2919,10 +3091,37 @@ pub const Render3d = struct {
             const it = &o.list.items.items[b.item];
             const mesh = &self.frame.models[it.asset].?.meshes[it.mesh];
             const prim = mesh.prims[it.prim];
-            const this: VelocityKind = if (prim.blend) .blended else if (prim.alpha_cutoff >= 0) .masked else .opaque_;
+            const effect: u16 = if (it.effect != no_effect) it.effect else if (o.kind == .blended) self.transparent_material else self.opaque_material;
+            const moving = effect != pl.none_effect and o.gfx.effectDesc(effect).velocity_program.len > 0;
+            const this: VelocityKind = if (o.kind == .blended) .blended else if (moving) .opaque_ else if (prim.alpha_cutoff >= 0) .masked else .opaque_;
             if (this != o.kind) continue;
+            const cull: fxm.Cull = if (prim.double_sided) .none else .back;
+            if (moving) {
+                const key = PipeKey{ .kind = .velocity_mesh, .effect = effect, .skinned = it.skinned, .cull = cull, .color = o.fmt, .blend = o.kind == .blended };
+                if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+                    sg.applyPipeline(self.pipeFor(o.gfx, key));
+                    const vsf = shd_pbr.SysVsFrame{ .view_proj = o.vsf.view_proj, .cur_vp = o.vsf.cur_vp, .prev_vp = o.vsf.prev_vp, .time = .{ self.time_now, if (o.prev) self.time_prev else self.time_now, 0, 0 } };
+                    sg.applyUniforms(shd_pbr.UB_sys_vs_frame, sg.asRange(&vsf));
+                    o.gfx.applyMaterialBlocks(o.gfx.effectDesc(effect), .vs);
+                    cur_key = key;
+                }
+                const fb = shd_velocity.SysFsFade{ .fade = .{ if (it.fade < 1) it.fade else 1, 0, 0, 0 } };
+                sg.applyUniforms(mesh_fade_slot, sg.asRange(&fb));
+                var bind = sg.Bindings{};
+                self.bindVb(&bind, mesh.vb, it);
+                self.bindPrevVb(&bind, mesh.vb, it);
+                bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
+                bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+                bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
+                bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
+                bind.index_buffer = mesh.ib;
+                sg.applyBindings(bind);
+                const rg = prim.range(it.lod);
+                sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
+                continue;
+            }
             const cut = o.kind != .opaque_;
-            const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = if (prim.double_sided) .none else .back, .color = o.fmt, .fade = !cut and it.fade < 1, .cut = cut, .blend = o.kind == .blended };
+            const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = cull, .color = o.fmt, .fade = !cut and it.fade < 1, .cut = cut, .blend = o.kind == .blended };
             if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
                 sg.applyPipeline(self.pipeFor(o.gfx, key));
                 sg.applyUniforms(shd_velocity.UB_sys_vs_frame, sg.asRange(o.vsf));
@@ -2941,7 +3140,6 @@ pub const Render3d = struct {
             bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
             bind.index_buffer = mesh.ib;
             if (cut) {
-                const effect: u16 = if (it.effect != no_effect) it.effect else if (o.kind == .blended) self.transparent_material else self.opaque_material;
                 if (effect == pl.none_effect) continue;
                 const alpha = materialBlock(.{ .ed = o.gfx.effectDesc(effect), .prim = prim, .bare = it.effect == no_effect }).base_color[3];
                 const fc = shd_velocity.SysFsCut{ .cut = .{ if (o.kind == .blended) blend_velocity_alpha else prim.alpha_cutoff, if (it.fade < 1) it.fade else 1, alpha, 0 } };
@@ -3062,7 +3260,7 @@ pub const Render3d = struct {
             bind.views[shd_ssr.VIEW_base_tex] = prim.views[0];
             bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];
             bind.views[shd_ssr.VIEW_orm_tex] = prim.views[2];
-            for (ed.textures) |ts| if (ts.fixed.len > 0 and ts.view <= shd_ssr.VIEW_orm_tex) {
+            if (!usesGameProgram(ed)) for (ed.textures) |ts| if (ts.fixed.len > 0 and ts.view <= shd_ssr.VIEW_orm_tex) {
                 bind.views[ts.view] = self.frame.assets.?.models.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex);
             };
             bind.views[shd_ssr.VIEW_g_brdf_tex] = self.ibl.lutView();
@@ -3861,4 +4059,45 @@ test "render3d: an entity's previous matrix is the one of the frame before, and 
     list[0].gen = 1;
     r.trackPoses(&list);
     try std.testing.expectEqual(@as(f32, 9), list[0].prev_world.m[12]);
+}
+
+test "render3d: enginex/mesh.glsl puts its fade block, scene copies and vertex inputs where the renderer binds them (no public interface compiles a mesh shader)" {
+    if (!build_options.editor) return error.SkipZigTest;
+    const hot = @import("../material/hot.zig");
+    const test_scratch = @import("../test_scratch.zig");
+    const gpa = std.testing.allocator;
+    var out = try test_scratch.Scratch.init();
+    defer out.deinit();
+    var pb: [600]u8 = undefined;
+    const path = try std.mem.print(&pb, "{s}/material/testdata/mesh.glsl", .{std.Io.Dir.path.dirname(build_options.shader_dir).?});
+    var d = @import("../material/shdc.zig").Diag{};
+    var progs = hot.compileFile(gpa, hot.testBackend(), path, out.path(), &d) catch |err| {
+        log.err("{s}\n", .{d.message()});
+        return err;
+    };
+    defer {
+        for (progs.items) |*p| p.deinit();
+        progs.deinit(gpa);
+    }
+    const lit = &progs.items[0];
+    for ([_]u8{ fxm.mesh_view_scene_color, fxm.mesh_view_scene_depth }) |slot| try std.testing.expectEqual(sg.ShaderStage.FRAGMENT, lit.desc.views[slot].texture.stage);
+    try std.testing.expectEqual(sg.ImageSampleType.UNFILTERABLE_FLOAT, lit.desc.views[fxm.mesh_view_scene_depth].texture.sample_type);
+    for (progs.items[1..]) |*p| {
+        try std.testing.expectEqual(sg.ShaderStage.FRAGMENT, p.desc.uniform_blocks[mesh_fade_slot].stage);
+        try std.testing.expectEqual(@as(u32, @sizeOf(shd_velocity.SysFsFade)), p.desc.uniform_blocks[mesh_fade_slot].size);
+    }
+    for ([_]bool{ false, true }) |skinned| {
+        const layouts = [_]sg.VertexLayoutState{ meshLayout(.{ .skinned = skinned, .full = true }), meshLayout(.{ .skinned = skinned, .full = true }), velocityMeshLayout(skinned) };
+        for (progs.items, layouts) |*p, layout| for (p.desc.attrs, 0..) |a, slot| {
+            if (a.base_type != .FLOAT) continue;
+            const at = for (p.info.attrList()) |at| {
+                if (at.location != null and at.location.? == slot) break at;
+            } else return error.TestUnexpectedResult;
+            const want: sg.VertexFormat = if (std.mem.eql(u8, at.ty, "vec2")) .FLOAT2 else if (std.mem.eql(u8, at.ty, "vec3")) .FLOAT3 else .FLOAT4;
+            std.testing.expectEqual(want, layout.attrs[slot].format) catch |err| {
+                log.err("program {s}: input {s} at location {d}\n", .{ p.name, at.name, slot });
+                return err;
+            };
+        };
+    }
 }

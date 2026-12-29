@@ -11,7 +11,7 @@
 //             `scene + weight * (reflection - confidence * prefiltered sky)`.
 // ssr_copy    The scene as it is.
 
-@include fog_amount.glsl
+@include enginex/fog.glsl
 
 @vs vs_g_static
 @glsl_options fixup_clipspace

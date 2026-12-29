@@ -1878,3 +1878,17 @@ test "rendergraph: a Save of the render graph panel keeps the comments of the fi
     try again.save();
     try std.testing.expectEqualStrings(commented, file.saved.?);
 }
+
+test "rendergraph: scene_copy is for the transparent pass, and a multisampled scene warns that it gets no copies" {
+    const text = try with3d(".material = \"mesh\" } } },\n        .{ .name = \"final\"", ".material = \"mesh\", .scene_copy = true } } },\n        .{ .name = \"final\"");
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    try std.testing.expect(b.plan.steps[3].data.scene3d.scene_copy);
+    try std.testing.expect(!b.plan.steps[2].data.scene3d.scene_copy);
+    try std.testing.expectEqual(@as(usize, 2), b.plan.warnings.len);
+    try std.testing.expect(std.mem.find(u8, b.plan.warnings[0], "pass 'transparent': scene_copy on the 4x multisampled target 'hdr'") != null);
+    try std.testing.expect(std.mem.find(u8, b.plan.warnings[1], "target 'depth'") != null);
+    try expectRejected3d(".reads = .{\"shadow\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", ".reads = .{\"shadow\"}, .material = \"mesh\", .scene_copy = true } } },\n        .{ .name = \"transparent\"", "stage opaque_pass: scene_copy is for transparent_pass");
+}

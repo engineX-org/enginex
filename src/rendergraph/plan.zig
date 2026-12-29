@@ -134,6 +134,8 @@ pub const Scene3DStep = struct {
     reads: [max_reads]u16 = @splat(0),
     /// Registry index of the material of the meshes, skinned ones included, or `none_effect`.
     material: u16 = none_effect,
+    /// The pass copies its colour and depth for the meshes to sample (`scene_copy`).
+    scene_copy: bool = false,
 };
 
 pub const PresentStep = struct {
@@ -798,6 +800,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                 if (sp.stage == .particles and (sp.material.len > 0)) c.bad("stage particles draws with its own shader: remove 'material'", .{});
                 if (sp.stage == .particles and sp.reads.len > 1) c.bad("stage particles reads at most one target: a single-sample depth for the soft edges", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
+                if (sp.scene_copy and sp.stage != .transparent_pass) c.bad("stage {s}: scene_copy is for transparent_pass", .{@tagName(sp.stage)});
                 if (needs_material) {
                     _ = c.meshMaterial(args.reg, "material", sp.material);
                 }
@@ -949,6 +952,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     }
                     ss.n_reads = @intCast(sp.reads.len);
                     if (sp.material.len > 0) ss.material = @intCast(find(*const fx.EffectDesc, args.reg, sp.material).?);
+                    ss.scene_copy = sp.scene_copy;
                     st.data = .{ .scene3d = ss };
                 },
                 .canvas => |cp| {
@@ -1174,6 +1178,14 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
         if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .ssr or has_sky) continue;
         const sp = args.graph.passes[st.pass];
         if (sp.enabled) try warns.append(a, try a.print("pass '{s}': screen space reflections replace the environment's specular light, and the graph has no sky stage, so no environment lights the meshes: the pass copies the scene", .{sp.name}));
+    }
+    for (steps) |st| {
+        if (st.output != 0 or st.data != .scene3d or !st.data.scene3d.scene_copy) continue;
+        const sp = args.graph.passes[st.pass].kind.scene3d;
+        for ([_][]const u8{ sp.color, sp.depth }) |name| {
+            const t = find(schema.Target, args.graph.targets, name) orelse continue;
+            if (args.graph.targets[t].samples > 1) try warns.append(a, try a.print("pass '{s}': scene_copy on the {d}x multisampled target '{s}': a multisampled target cannot be copied, so the meshes see no scene behind them", .{ args.graph.passes[st.pass].name, args.graph.targets[t].samples, name }));
+        }
     }
     for (steps, 0..) |st, k| {
         if (st.output != 0 or st.data != .fullscreen) continue;

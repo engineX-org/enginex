@@ -224,6 +224,11 @@ pub const Scene3DPass = struct {
     /// Material (`layout = .static_mesh`) for meshes without a material of their own. Required by `opaque_pass` and
     /// `transparent_pass`.
     material: []const u8 = "",
+    /// `transparent_pass` only: before the meshes draw, copy `color` and `depth` into images the engine owns, which
+    /// mesh shaders sample as the scene behind them (`enginex_scene_color` and `enginex_scene_depth` of
+    /// `enginex/mesh.glsl`), for refraction. There are no copies, and the shaders see black and the far plane,
+    /// when either target is multisampled or the two differ in size.
+    scene_copy: bool = false,
 };
 
 pub const Kind = union(enum) {

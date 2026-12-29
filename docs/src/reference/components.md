@@ -33,7 +33,7 @@ Only in 3D games.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `mesh` | string | `""` | The `.glb` or `.gltf` file, relative to the asset root. |
-| `material` | string | `""` | A `.material` file that replaces the material of the render graph pass for this entity (relative to the graph's folder). Empty uses the pass's. The glTF file still supplies the textures and factors the material multiplies. |
+| `material` | string | `""` | A `.material` file that replaces the material of the render graph pass for this entity (relative to the graph's folder). Empty uses the pass's. The glTF file still supplies the textures and factors the material multiplies. A material whose `blend` is not `.none` draws the mesh in the transparent pass, without a shadow. |
 | `visible` | bool | `true` | False hides the mesh from the camera. It still casts a shadow while `cast_shadows` is true. |
 | `cast_shadows` | bool | `true` |  |
 | `gi_mode` | GiMode (`.static`, `.dynamic`, `.disabled`) | `.static` | How the mesh takes part in SDFGI: `.static` is baked into the field and bounces, occludes and receives light; `.dynamic` receives light but is not in the field, so it is free to move; `.disabled` is lit as if SDFGI were off. |

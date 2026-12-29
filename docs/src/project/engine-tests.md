@@ -118,6 +118,7 @@ request.
 | `test-checks3d-taasharpen` | Rendered check that the sharpening of the temporal pass cannot push a bright rim past its bound (window and GPU) |
 | `test-checks3d-trails` | Rendered check of trails (window and GPU) |
 | `test-checks3d-volfog` | Rendered check of volumetric fog (window and GPU) |
+| `test-checks3d-water` | Rendered check of a mesh drawn with a game's shader: waves, the engine's lighting, refraction of the scene (window and GPU) |
 
 ## Build checks
 

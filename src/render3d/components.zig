@@ -56,7 +56,8 @@ pub const Mesh3D = struct {
     mesh: []const u8 = "",
     /// A `.material` file that replaces the material of the render graph pass for this entity
     /// (relative to the graph's folder). Empty uses the pass's. The glTF file still supplies the
-    /// textures and factors the material multiplies.
+    /// textures and factors the material multiplies. A material whose `blend` is not `.none` draws the
+    /// mesh in the transparent pass, without a shadow.
     material: []const u8 = "",
     /// False hides the mesh from the camera. It still casts a shadow while `cast_shadows` is true.
     visible: bool = true,
@@ -107,6 +108,7 @@ pub const Mesh3D = struct {
         asset: u32 = std.math.maxInt(u32),
         /// Registry index of the override material, or 0xffff.
         material: u16 = 0xffff,
+        blend: bool = false,
         failed: bool = false,
         /// Hysteresis of a mesh with a margin and no fade (see `distance.Shown`).
         shown: distance.Shown = .unknown,

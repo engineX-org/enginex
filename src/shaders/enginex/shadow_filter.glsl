@@ -1,4 +1,4 @@
-// `@include`d by pbr.glsl and volfog.glsl; each declares `shadow_tap`, `cascade_far` and `cascade_texel` before it takes the block.
+// `@include`d by mesh.glsl and volfog.glsl; each declares `shadow_tap`, `cascade_far` and `cascade_texel` before it takes the block.
 @block shadow_filter
 const int PCF_TAPS = 8;
 const float PCF_RADIUS = 2.0;
