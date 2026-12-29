@@ -543,7 +543,7 @@ test "editor: the rotate gizmo turns every selected entity around the primary as
     const lamp_id = h.sid("lamp");
     h.placeCamera();
     try doc.selectMany(.{ .ids = &.{ lamp_id, box_a } });
-    h.ed.view3d.gizmo_op = .rotate;
+    h.ed.scene_tool = .rotate;
     h.settle();
     const pivot = h.local(box_a).pos;
     const lamp_before = h.local(lamp_id);
