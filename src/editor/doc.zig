@@ -17,6 +17,7 @@
 const anim = @import("../anim/anim.zig");
 const console = @import("console.zig");
 const context_mod = @import("context.zig");
+const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
 const fileio = @import("../fileio.zig");
@@ -1471,7 +1472,7 @@ pub const Doc = struct {
         d.graph_layers = .{ .first = d.graph_disk.source(), .second = if (runtime) |an| an.graph_store.source else scene.Source.none };
         d.graphs.source = d.graph_layers.source();
         if (n < d.data_buf.len) {
-            d.data_buf[n] = d.graphs.dataSet("animgraph", ".animgraph");
+            d.data_buf[n] = d.graphs.dataSet("animgraph", data_files.animgraph);
             d.data_buf[n].edit = false;
             d.data_buf[n].textFn = graphText;
             d.data_buf[n].root = graph_root;
@@ -1480,7 +1481,7 @@ pub const Doc = struct {
         }
         if (runtime) |an| {
             for (an.dataSets()) |s| {
-                if (std.mem.eql(u8, s.ext, ".animgraph")) continue;
+                if (std.mem.eql(u8, s.ext, data_files.animgraph)) continue;
                 if (n == d.data_buf.len) break;
                 d.data_buf[n] = s;
                 n += 1;
@@ -1509,8 +1510,8 @@ pub const Doc = struct {
             d.rigs.source = d.rig_layers.source();
             for (assets.dataSets()) |s| {
                 if (n == d.data_buf.len) break;
-                if (std.mem.eql(u8, s.ext, ".skel2d")) {
-                    d.data_buf[n] = d.rigs.dataSet("skel2d", ".skel2d");
+                if (std.mem.eql(u8, s.ext, data_files.skel2d)) {
+                    d.data_buf[n] = d.rigs.dataSet("skel2d", data_files.skel2d);
                     d.data_buf[n].edit = false;
                     d.data_buf[n].textFn = s.textFn;
                     d.data_buf[n].root = s.root;
@@ -1928,7 +1929,7 @@ pub const Doc = struct {
             for (files.items) |f| d.gpa.free(f);
             files.deinit(d.gpa);
         }
-        fileio.listFiles(d.gpa, d.opts.source_dir, ".scene", &files) catch |err| d.opts.console.err("cannot list the scenes: {s}", .{@errorName(err)});
+        fileio.listFiles(d.gpa, d.opts.source_dir, data_files.scene, &files) catch |err| d.opts.console.err("cannot list the scenes: {s}", .{@errorName(err)});
         const main = d.tabPath(0);
         var order: std.ArrayList([]const u8) = .empty;
         order.append(a, main) catch return out;
@@ -2424,7 +2425,7 @@ pub const Doc = struct {
     }
 
     fn checkScenePath(path: []const u8) Error!void {
-        if (!std.mem.endsWith(u8, path, ".scene") or path.len <= ".scene".len) return error.BadPath;
+        if (!std.mem.endsWith(u8, path, data_files.scene) or path.len <= data_files.scene.len) return error.BadPath;
         if (path[0] == '/' or std.mem.find(u8, path, "..") != null or std.mem.findScalar(u8, path, '\\') != null) return error.BadPath;
     }
 

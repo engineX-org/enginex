@@ -14,6 +14,7 @@
 //! A scripted session or a test finds every widget by name: `rect("add_state")` is where it was drawn in
 //! the last frame.
 const anim = @import("../anim/anim.zig");
+const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const graph = @import("../anim/graph.zig");
 const graph_text = @import("../anim/graph_text.zig");
@@ -531,7 +532,7 @@ fn fileBar(ui: *Ui, doc: *Doc) void {
             defer all.deinit(gpa);
             doc.listDataFiles(&all);
             for (all.items) |f| {
-                if (std.mem.endsWith(u8, f, ".animgraph")) ui.files.append(gpa, f) catch gpa.free(f) else gpa.free(f);
+                if (std.mem.endsWith(u8, f, data_files.animgraph)) ui.files.append(gpa, f) catch gpa.free(f) else gpa.free(f);
             }
             ui.files_listed = true;
         }
