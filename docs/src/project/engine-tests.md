@@ -62,6 +62,7 @@ request.
 | `test-rendered` | The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl) |
 | `test-retarget` | Only the retargeting tests (bone maps, name guesses, rest-pose correction, clip libraries across rigs) |
 | `test-scene` | Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark) |
+| `test-ship-files` | A ReleaseFast game plays the sheet and the timeline of its project folder |
 | `test-skel2d` | Only the 2D skeletal animation tests (skinning, weights, normals, graph, replay) |
 | `test-skel2d-editor` | Open skel2d in the editor: the scene loads and saves, and the animation graph editor previews the hero's graph like the entity's own graph (needs a window and a GPU) |
 | `test-skel2d-panel` | Only the Skeleton 2D panel tests (bones, binding and weights edited through the panel and the Scene view's tools, no window) |
