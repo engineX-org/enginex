@@ -481,5 +481,5 @@ pub fn build(b: *std.Build) !void {
         .bench_compare = compare,
         .cli = cli,
     });
-    build_docs.add(.{ .b = b, .target = target, .optimize = optimize, .engine = engine_mod, .cli = cli.root_module, .game_options = game_options });
+    build_docs.add(.{ .b = b, .target = target, .optimize = optimize, .engine = engine_mod, .cli = cli.root_module, .game_options = game_options, .zig_version = build_zon.minimum_zig_version });
 }

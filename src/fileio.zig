@@ -275,6 +275,28 @@ pub const AssetFiles = struct {
     }
 };
 
+/// `period` and the `dt` passed to `due` are in seconds. `due` returns true once `period` seconds of `dt`
+/// have built up, then counts again from zero and drops the leftover time.
+pub const Poll = struct {
+    period: f64,
+    elapsed: f64 = 0,
+    signature: u64 = 0,
+
+    pub fn due(p: *Poll, dt: f64) bool {
+        p.elapsed += dt;
+        if (p.elapsed < p.period) return false;
+        p.elapsed = 0;
+        return true;
+    }
+
+    /// Stores `signature` and returns whether it differs from the previous one. The first call compares against 0.
+    pub fn changed(p: *Poll, signature: u64) bool {
+        const differs = signature != p.signature;
+        p.signature = signature;
+        return differs;
+    }
+};
+
 pub fn writeFile(path: [:0]const u8, data: []const u8) bool {
     const f = fopen(path.ptr, "wb") orelse return false;
     defer _ = fclose(f);

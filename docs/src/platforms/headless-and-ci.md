@@ -15,6 +15,9 @@ zig build run -- --headless --frames=600
 A headless run still records every frame, so the game's `render` and the
 render hooks of the world run once per tick. Nothing is drawn.
 
+There is no window, so `gfx.windowSize()` returns 1280 x 720 and
+`gfx.windowScale()` returns 1. `gfx.windowFormat()` returns `.NONE`.
+
 ## Lockstep runs
 
 `--lockstep` runs exactly one tick per rendered frame and ignores the wall
@@ -35,19 +38,21 @@ With `--lockstep` the engine draws every frame into an offscreen image of a
 fixed size and saves that image, whatever the window or the monitor. The window
 shows that image scaled to fit. The size is `--res=WxH` in points times
 `--scale=<n>` in pixels per point. `Options.shot_scale` sets the default scale,
-2, and `--lowdpi` makes it 1. A game that sizes the image itself calls
-`ctx.gfx.setFixedSize`. Only Metal does this in a window today. On the other
-backends the frame is drawn into the window and a shot has the size of the
-window, and the run prints a message that says so.
+2, and `--lowdpi` makes it 1. A 1280 by 800 window at the default scale gives
+2560 by 1600 shots. A game that sizes the image itself calls
+`ctx.gfx.setFixedSize`. Only Metal does this in a window. On the other backends
+the frame is drawn into the window and a shot has the size of the window, and
+the run prints a message that says so.
 
 ## Offscreen runs
 
 `--offscreen` renders on the GPU with no window and no display server. The
 engine makes the device itself, draws every frame into an image of the shot
-size and takes screenshots from that image. The run is lockstep, takes no
-input and plays no sound. It works on macOS with Metal and on Linux with
-Vulkan. On OpenGL and Direct3D 11 the run prints why and opens a window
-instead, and `ctx.mode` is then `.play`.
+size and takes screenshots from that image. The run is lockstep even without
+`--lockstep`, so a shot has the lockstep size, `--res` times `--scale`. The
+run takes no input and plays no sound. It works on macOS with Metal and on
+Linux with Vulkan. On OpenGL and Direct3D 11 the run prints why and opens a
+window instead, and `ctx.mode` is then `.play`.
 
 `app.Config.offscreen` asks for the same in code. Frames are `shot_size`
 pixels, or `width` x `height` when it is not set. A check reads the frame

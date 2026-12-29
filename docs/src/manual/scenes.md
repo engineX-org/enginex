@@ -126,6 +126,15 @@ A game that owns its world makes its own `Scenes` over that world:
 - `find(path)` returns the `LoadResult` of a loaded file, `first()` that of the
   file loaded first, and `pathAt(i)` the path of each file in load order.
 
+`unload` and `change` destroy only the entities that files made. An entity
+that game code spawns stays in the world, unless it has a `ChildOf` whose
+parent is destroyed. The transform systems of `transform.install2D` and
+`transform.install3D` destroy the children of a destroyed parent, and theirs,
+at the end of the next tick, as [Transforms](transforms.md) explains. A level
+that code builds can give each entity it spawns a `ChildOf` of one root
+entity, and destroying that root clears the level. A child of an entity that
+a scene file made goes with that scene.
+
 Each load has its own `SceneId.scope`, so two loaded scenes may use the same
 ids and names. A `#Name` in a tween or a timeline finds the entity of its own
 load.

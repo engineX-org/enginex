@@ -84,5 +84,5 @@ clip name.
 A file with more than one skin fails to load, since a library binds to one
 skeleton at a time.
 
-`tools/trim_glb.py --mesh-only` and `--clips-only` split a file into a mesh and
-a library.
+`tools/trim_glb.py --mesh-only` and `--clips-only`, in the engine repository,
+split a file into a mesh and a library.

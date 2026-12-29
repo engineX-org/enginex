@@ -69,6 +69,7 @@ request.
 | `test-skel2d-render` | Rendered check of 2D skeletal animation: golden frame, seams, flicker, normals under bones (offscreen) |
 | `test-smaa-detect` | Generate a 2D game, check the build leaves SMAA out, add an smaa pass to its graph, check the build takes it in (needs the network) |
 | `test-sprite2d` | Rendered check of the built-in sprites and lights (window and GPU) |
+| `test-sprite2d-editor` | Editor check of the context preview on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each (window and GPU) |
 | `test-steering` | Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths) |
 | `test-steering2d` | Headless check of the steering example with 0 and 4 workers |
 
@@ -170,7 +171,7 @@ request.
 | --- | --- |
 | `docs` | Build the API reference of the enginex module into zig-out/docs/api |
 | `docs-coverage` | Fail, naming each item and where it goes, when no guide page in docs/src names a declaration of the enginex module, an example or a GameOptions field |
-| `docs-gen` | Write the generated guide pages (build options, engine tests, components, command line) into docs/src |
+| `docs-gen` | Write the generated guide pages (build options, engine tests, components, command line) and the Zig version the guide includes into docs/src |
 | `docs-test` | Compile and run the guide's snippets in docs/snippets against the engine (headless), each .glsl there a module shd_&lt;name&gt;, and test the tutorial games in docs/tutorials and run them headless |
 | `lint` | Lint the Zig source with zlinter: zig build lint -- [zlinter flags] |
 

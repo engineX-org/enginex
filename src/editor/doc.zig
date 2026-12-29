@@ -21,13 +21,16 @@ const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
 const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
 const host_mod = @import("host.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const mesh2d = @import("../mesh2d.zig");
 const profile = @import("../profile.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sokol_time = @import("sokol").time;
+const sprite2d = @import("../sprite2d.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
 const std = @import("std");
 const transform = @import("../transform.zig");
@@ -185,11 +188,13 @@ pub const Tab = struct {
     /// The prefab file's text in memory, while the tab is not active and its undo went past a save
     /// (`Doc.mem_file`).
     mem_file: ?[]u8 = null,
-    /// The scenes that instance this file, found when the tab opened (`context_candidates`), and the
-    /// one drawn greyed out around it; null for none.
+    /// The scenes that instance this file, found when the tab opened (`context_candidates`).
     candidates: FileList = .{},
     /// Per candidate: the files between it and this one (`Doc.contextVia`).
     cand_via: [16][]const u8 = @splat(""),
+    /// The scene drawn greyed out around the file; null for none. A tab opens with the scene it was opened
+    /// from when that scene holds the file, else with the scene the editor was started on when that one
+    /// does, else with none.
     context: ?[]const u8 = null,
 };
 
@@ -272,11 +277,14 @@ pub const Doc = struct {
     /// Counts the changes of the edited world: a committed edit, an undo or redo, a rebuild of the
     /// scene. Panels that cache something derived from the world compare it.
     revision: u32 = 0,
+    shapes: std.AutoHashMapUnmanaged(u64, host_mod.ShapeList) = .empty,
+    shapes_revision: u32 = 0,
     /// Open files. Empty until a second one opens; then `tabs[0]` is the scene in `Options`.
     tabs: std.ArrayList(Tab) = .empty,
     active_tab: usize = 0,
     /// A prefab or style file was written: the next rebuild reads the files again.
     files_changed: bool = false,
+    files_written: u32 = 0,
     /// Whether tabs show their context scene (the toolbar's Context switch).
     context_on: bool = true,
     /// The context scene of the active tab, built (`context.zig`), or null.
@@ -310,6 +318,7 @@ pub const Doc = struct {
         d.dropContext();
         d.host.files(d.host.ctx).* = scene.Source.none;
         d.written.deinit(d.gpa);
+        d.shapes.deinit(d.gpa);
         d.clearStack(&d.undo_stack);
         d.clearStack(&d.redo_stack);
         d.undo_stack.deinit(d.gpa);
@@ -1275,18 +1284,33 @@ pub const Doc = struct {
         return if (set) |s| d.dataPath(buf, s, path) else d.sourcePath(buf, path);
     }
 
+    /// Writes `bytes` to `path`, creating missing parent folders, and bumps `files_written`.
+    /// On failure it logs to the editor console and returns `error.SaveFailed`.
+    pub fn writeFile(d: *Doc, o: struct { path: [:0]const u8, bytes: []const u8 }) Error!void {
+        fileio.makeParentDirs(o.path);
+        if (!fileio.writeFile(o.path, o.bytes)) {
+            d.opts.console.err("cannot write {s}", .{o.path});
+            return error.SaveFailed;
+        }
+        d.noteWritten();
+    }
+
+    /// Call after creating or removing a file without `writeFile`, so the Assets panel rescans on its next `sync`.
+    pub fn noteWritten(d: *Doc) void {
+        d.files_written +%= 1;
+    }
+
     fn writeFiles(d: *Doc, o: struct { files: []const FileChange, backwards: bool }) Error!void {
         for (o.files) |f| {
             var buf: [1024]u8 = undefined;
             const full = try d.filePath(&buf, f.set, f.path);
             const text_to_write = if (o.backwards) f.old_text else f.new_text;
             if (text_to_write) |text| {
-                fileio.makeParentDirs(full);
-                if (!fileio.writeFile(full, text)) {
-                    d.opts.console.err("cannot write {s}", .{full});
-                    return error.SaveFailed;
-                }
-            } else _ = std.c.unlink(full.ptr);
+                try d.writeFile(.{ .path = full, .bytes = text });
+            } else {
+                _ = std.c.unlink(full.ptr);
+                d.noteWritten();
+            }
         }
         d.retryFailedLoads();
     }
@@ -1703,11 +1727,7 @@ pub const Doc = struct {
         d.dataSets()[set].text(path, &out.writer) catch return error.SceneError;
         var buf: [1024]u8 = undefined;
         const full = try d.dataPath(&buf, set, path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, out.written())) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = out.written() });
         d.dataSets()[set].setDirty(.{ .path = path, .dirty = false });
         d.opts.console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
         if (comptime profile.has3d) {
@@ -1858,7 +1878,11 @@ pub const Doc = struct {
         const owned = try d.pool.allocator().dupe(u8, path);
         var tab: Tab = .{ .path = owned, .kind = kind, .text = text, .selected = if (kind == .prefab) prefab_root_id else null };
         tab.candidates = d.findContexts(owned, &tab.cand_via);
-        if (tab.candidates.len > 0) tab.context = tab.candidates.items[0];
+        for ([_][]const u8{ d.activePath(), d.tabPath(0) }) |open| {
+            for (tab.candidates.slice()) |cand| {
+                if (tab.context == null and std.mem.eql(u8, cand, open)) tab.context = cand;
+            }
+        }
         try d.tabs.append(d.gpa, tab);
         const idx = d.tabs.items.len - 1;
         d.switchTab(idx) catch |err| {
@@ -2051,9 +2075,14 @@ pub const Doc = struct {
         return d.tabs.items[d.active_tab].context;
     }
 
-    /// Turns the context preview on or off for all tabs.
+    /// Turns the context preview on or off for all tabs. Turning it on gives the active tab the first
+    /// of its `contextCandidates` when it has no context scene.
     pub fn setContextOn(d: *Doc, o: struct { on: bool }) void {
         d.context_on = o.on;
+        if (o.on and d.active_tab < d.tabs.items.len) {
+            const t = &d.tabs.items[d.active_tab];
+            if (t.context == null and t.candidates.len > 0) t.context = t.candidates.items[0];
+        }
         d.applyContext();
     }
 
@@ -2131,11 +2160,7 @@ pub const Doc = struct {
         };
         var buf: [1024]u8 = undefined;
         const full = try d.sourcePath(&buf, link.path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, out.written())) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = out.written() });
         d.files_changed = true;
         d.opts.console.info("saved prefab {s} ({d} bytes)", .{ full, out.written().len });
         return out.toOwnedSlice() catch error.OutOfMemory;
@@ -2237,16 +2262,112 @@ pub const Doc = struct {
 
     // ------------------------------------------------------------------ focus
 
-    /// The outlines of an entity: what the game says, else a point at its transform.
-    pub fn shapesOf(d: *Doc, e: Entity, out: *host_mod.ShapeList) void {
-        if (d.host.shapes) |f| f(d.host.ctx, e, out);
-        if (out.len > 0) return;
-        const entry = d.reg.indexOf(transform.Transform2D) orelse return;
-        const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
-        const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
-        var p: m.Vec2 = undefined;
-        @memcpy(std.mem.asBytes(&p), b[loc.offset..][0..8]);
-        out.add(.{ .kind = .marker, .geom = .{ .point = p } });
+    /// The outlines of an entity: the rectangle its `Sprite2D`, `Mesh2D` or `Skeleton2D` draws, then
+    /// what the game adds, else a point at its world position. A sprite that a `SpriteAnimator2D` plays
+    /// has the rectangle of the frame the Scene view shows, and one with a `Parallax2D` sits where the
+    /// game's view draws it. The answer is kept until the world changes or `forgetShapes`.
+    pub fn shapesOf(d: *Doc, e: Entity) host_mod.ShapeList {
+        if (d.shapes_revision != d.revision) {
+            d.shapes.clearRetainingCapacity();
+            d.shapes_revision = d.revision;
+        }
+        if (d.shapes.get(e.toBits())) |known| return known;
+        var out: host_mod.ShapeList = .{};
+        const w = d.world();
+        const at = transform.computeWorld2D(w, e);
+        if (at) |g| {
+            var pos = g.pos;
+            var drawn: ?m.Rect = null;
+            var z: i32 = 0;
+            if (w.get(sprite2d.Sprite2D, e)) |held| {
+                const sp = if (d.mode == .edit) sprite_anim.previewShown(w, e, held.*) else held.*;
+                if (d.run_assets) |assets| if (sp.visible and sp.texture.len > 0) {
+                    const quad = sprite2d.quadOf(sp, assets.texture(sp.texture)).rect;
+                    drawn = quad;
+                    z = sp.z;
+                    if (w.get(sprite2d.Parallax2D, e)) |px| if (gfx.Gfx.of(w)) |gx| {
+                        pos = px.drawnAt(.{ .gx = gx, .t = g.local(), .quad = quad, .output = 0 });
+                    };
+                };
+            } else if (w.get(mesh2d.Mesh2D, e)) |mesh| {
+                if (mesh.visible and mesh.indices.len >= 3) {
+                    drawn = localBounds(mesh.vertices);
+                    z = mesh.z;
+                }
+            } else if (w.get(skel2d.Skeleton2D, e)) |sk| {
+                if (sk.visible) if (skel2d.deform(d.gpa, w, e, 1) catch null) |posed| {
+                    var skinned = posed;
+                    defer skinned.deinit(d.gpa);
+                    drawn = localBounds(skinned.vertices);
+                    z = sk.z;
+                };
+            }
+            const xf = gfx.Xform.make(pos, g.rot, g.scale);
+            if (drawn) |r| out.add(.{ .kind = .sprite, .z = z, .geom = .{ .quad = .{
+                xf.apply(r.pos),
+                xf.apply(.{ .x = r.end().x, .y = r.pos.y }),
+                xf.apply(r.end()),
+                xf.apply(.{ .x = r.pos.x, .y = r.end().y }),
+            } } });
+        }
+        if (d.host.shapes) |f| f(d.host.ctx, e, &out);
+        if (out.len == 0) if (at) |g| out.add(.{ .kind = .marker, .geom = .{ .point = g.pos } });
+        d.shapes.put(d.gpa, e.toBits(), out) catch |err| d.opts.console.err("outlines: {s}", .{@errorName(err)});
+        return out;
+    }
+
+    /// Drops the outlines `shapesOf` keeps. Call it after anything that moves what an entity draws without changing the document, such as a running game or an animation preview.
+    pub fn forgetShapes(d: *Doc) void {
+        d.shapes.clearRetainingCapacity();
+    }
+
+    fn localBounds(vertices: []const gfx.MeshVertex) ?m.Rect {
+        if (vertices.len == 0) return null;
+        var lo = vertices[0].pos;
+        var hi = lo;
+        for (vertices[1..]) |vx| {
+            lo = .{ .x = @min(lo.x, vx.pos.x), .y = @min(lo.y, vx.pos.y) };
+            hi = .{ .x = @max(hi.x, vx.pos.x), .y = @max(hi.y, vx.pos.y) };
+        }
+        return .{ .pos = lo, .size = hi.sub(lo) };
+    }
+
+    pub const Hit = struct {
+        sid: u32,
+        z: i32,
+        rank: Rank,
+        area: f32,
+
+        pub const Rank = enum(u2) { point, drawn, area };
+
+        fn of(sid: u32, s: host_mod.Shape) Hit {
+            const rank: Rank = if (s.geom == .point) .point else if (s.kind == .sprite) .drawn else .area;
+            return .{ .sid = sid, .z = s.z, .rank = rank, .area = s.area() };
+        }
+
+        fn before(_: void, a: Hit, b: Hit) bool {
+            if (a.z != b.z) return a.z > b.z;
+            if (a.rank != b.rank) return @backingInt(a.rank) < @backingInt(b.rank);
+            if (a.rank == .area and a.area != b.area) return a.area < b.area;
+            return a.sid > b.sid;
+        }
+    };
+
+    /// The entities of `items` with an outline under world point `at`, the one a click selects first.
+    /// `slack` is how far outside an outline still counts, in world units.
+    pub fn pick(d: *Doc, o: struct { items: []const Item, at: m.Vec2, slack: f32, out: *std.ArrayList(Hit) }) Error!void {
+        o.out.clearRetainingCapacity();
+        for (o.items) |it| {
+            const shapes = d.shapesOf(it.e);
+            var best: ?Hit = null;
+            for (shapes.slice()) |s| {
+                if (!s.hit(o.at, o.slack)) continue;
+                const h = Hit.of(it.sid, s);
+                if (best == null or Hit.before({}, h, best.?)) best = h;
+            }
+            if (best) |h| try o.out.append(d.gpa, h);
+        }
+        std.mem.sort(Hit, o.out.items, {}, Hit.before);
     }
 
     /// What the scene view frames for entity `sid`: the union of its outlines that have an extent
@@ -2255,8 +2376,7 @@ pub const Doc = struct {
 
     pub fn focusOf(d: *Doc, sid: u32) ?Focus {
         const e = d.entity(sid) orelse return null;
-        var shp: host_mod.ShapeList = .{};
-        d.shapesOf(e, &shp);
+        const shp = d.shapesOf(e);
         var bounds: ?m.Rect = null;
         var point: ?m.Vec2 = null;
         for (shp.slice()) |s| {
@@ -2387,11 +2507,7 @@ pub const Doc = struct {
         defer d.gpa.free(bytes);
         var buf: [1024]u8 = undefined;
         const path = try d.sourcePath(&buf, d.activePath());
-        fileio.makeParentDirs(path);
-        if (!fileio.writeFile(path, bytes)) {
-            d.opts.console.err("cannot write {s}", .{path});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = path, .bytes = bytes });
         d.dirty = false;
         d.opts.console.info("saved {s} ({d} bytes)", .{ path, bytes.len });
     }
@@ -2439,11 +2555,7 @@ pub const Doc = struct {
     fn writeSceneFile(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
         var buf: [1024]u8 = undefined;
         const full = try d.sourcePath(&buf, path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, bytes)) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = bytes });
         d.opts.console.info("saved {s} ({d} bytes)", .{ full, bytes.len });
     }
 

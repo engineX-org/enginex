@@ -265,7 +265,6 @@ test "scene: the hero is a prefab with three child lights, and a teleport moves 
     try std.testing.expectEqual(@as(f32, 480 - 44), w.get(comps.GlobalTransform2D, halo).?.pos.y);
     // Respawn: the same entity moves, its lights come with it and are not interpolated across the gap.
     physics2d.teleport(&w, hero, e.math.v2(3000, 900));
-    transform.settle2D(&w);
     try std.testing.expect(w.isAlive(hero) and w.isAlive(halo));
     try std.testing.expectEqual(@as(f32, 3000), w.get(comps.GlobalTransform2D, halo).?.pos.x);
     try std.testing.expectEqual(@as(f32, 900 - 44), w.get(comps.GlobalTransform2D, halo).?.pos.y);
