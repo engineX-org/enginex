@@ -4085,7 +4085,7 @@ test "render3d: enginex/mesh.glsl puts its fade block, scene copies and vertex i
         const layouts = [_]sg.VertexLayoutState{ meshLayout(.{ .skinned = skinned, .full = true }), meshLayout(.{ .skinned = skinned, .full = true }), velocityMeshLayout(skinned) };
         for (progs.items, layouts) |*p, layout| for (p.desc.attrs, 0..) |a, slot| {
             if (a.base_type != .FLOAT) continue;
-            const at = for (p.info.attrList()) |at| {
+            const at = for (p.info.attrs) |at| {
                 if (at.location != null and at.location.? == slot) break at;
             } else return error.TestUnexpectedResult;
             const want: sg.VertexFormat = if (std.mem.eql(u8, at.ty, "vec2")) .FLOAT2 else if (std.mem.eql(u8, at.ty, "vec3")) .FLOAT3 else .FLOAT4;

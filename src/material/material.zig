@@ -120,8 +120,6 @@ pub const Material = struct {
     /// The name in the registry: the path the graph refers to it by.
     name: []const u8,
     file: File,
-    /// The reflection of the shader it was checked against (a copy).
-    program: reflect.Program,
     desc: fx.EffectDesc,
     /// Settable parameters, in shader order.
     params: []ParamInfo,
@@ -209,7 +207,7 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
     if (std.mem.eql(u8, n, "sys_tonemap") and m.ty == .vec4) return .tonemap;
     if (std.mem.startsWith(u8, n, "sys_texel_") and m.ty == .vec2) {
         const img = n["sys_texel_".len..];
-        for (prog.imageList(), 0..) |im, i| if (std.mem.eql(u8, im.name, img)) return .{ .texel = @intCast(i) };
+        for (prog.images, 0..) |im, i| if (std.mem.eql(u8, im.name, img)) return .{ .texel = @intCast(i) };
         ctx.diag.print("{s}: shader member '{s}': there is no texture '{s}'\n", .{ ctx.name, n, img });
         ctx.ok = false;
         return null;
@@ -221,10 +219,10 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
 
 fn meshChecks(ctx: *Ctx, o: struct { file: File, prog: *const reflect.Program, reg: *const fx.Registry }) void {
     const shader = o.file.shader;
-    for (o.prog.blockList()) |b| if (fx.MeshSlot.at(fx.mesh_blocks, b.slot)) |eng| {
+    for (o.prog.blocks) |b| if (fx.MeshSlot.at(fx.mesh_blocks, b.slot)) |eng| {
         ctx.at(shader, "uniform block '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ b.name, shader, b.slot, eng });
     };
-    for (o.prog.imageList()) |im| {
+    for (o.prog.images) |im| {
         if (fx.MeshSlot.at(fx.mesh_views, im.slot)) |eng| ctx.at(shader, "texture '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ im.name, shader, im.slot, eng });
         const from_model = fx.modelTexture(im.name) != null;
         const given = for (o.file.textures) |t| {
@@ -232,8 +230,8 @@ fn meshChecks(ctx: *Ctx, o: struct { file: File, prog: *const reflect.Program, r
         } else false;
         if (!from_model and !given) ctx.at(shader, "texture '{s}' of shader '{s}' has no image: a mesh material gives it in .textures, or names it base_tex, normal_tex, orm_tex or emissive_tex for the model's", .{ im.name, shader });
     }
-    if (o.prog.n_samplers > 1) ctx.at(shader, "shader '{s}' has {d} samplers of its own: a mesh material binds one, the engine's linear repeating sampler; take sys_fetch_smp or sys_lut_smp of enginex/mesh.glsl for others", .{ shader, o.prog.n_samplers });
-    for (o.prog.samplers[0..o.prog.n_samplers]) |sm| if (fx.MeshSlot.at(fx.mesh_samplers, sm.slot)) |eng| {
+    if (o.prog.samplers.len > 1) ctx.at(shader, "shader '{s}' has {d} samplers of its own: a mesh material binds one, the engine's linear repeating sampler; take sys_fetch_smp or sys_lut_smp of enginex/mesh.glsl for others", .{ shader, o.prog.samplers.len });
+    for (o.prog.samplers) |sm| if (fx.MeshSlot.at(fx.mesh_samplers, sm.slot)) |eng| {
         ctx.at(shader, "sampler '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ sm.name, shader, sm.slot, eng });
     };
     const own_vertex = !std.mem.eql(u8, o.prog.vs_section, fx.mesh_vertex);
@@ -289,7 +287,7 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
 
     // The vertex layout against the shader's inputs.
     switch (parsed.layout) {
-        .fullscreen => if (prog.n_attrs != 0) ctx.at(parsed.shader, "shader '{s}' has vertex inputs; use .layout = .quad", .{parsed.shader}),
+        .fullscreen => if (prog.attrs.len != 0) ctx.at(parsed.shader, "shader '{s}' has vertex inputs; use .layout = .quad", .{parsed.shader}),
         .quad => if (!prog.hasAttr("pos") or !prog.hasAttr("uv0")) ctx.at(parsed.shader, "layout .quad needs the vertex inputs 'pos' and 'uv0' in shader '{s}'", .{parsed.shader}),
         .static_mesh => {
             if (!profile.has3d) ctx.at(parsed.shader, "layout .{s} is a 3D layout, but {s}", .{ @tagName(parsed.layout), profile.hint_3d });
@@ -307,7 +305,7 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
     for (parsed.params, 0..) |p, i| {
         for (parsed.params[0..i]) |q| if (std.mem.eql(u8, p.name, q.name)) ctx.at(p.name, "parameter '{s}' is given twice", .{p.name});
         var found = false;
-        for (prog.blockList()) |b| for (b.list()) |m| {
+        for (prog.blocks) |b| for (b.members) |m| {
             if (std.mem.eql(u8, m.name, p.name)) {
                 found = true;
                 if (m.isSys()) {
@@ -323,7 +321,7 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             ctx.at(p.name, "shader '{s}' has no parameter '{s}'", .{ parsed.shader, p.name });
             diag.len -= 1;
             diag.print(" (parameters:", .{});
-            for (prog.blockList()) |b| for (b.list()) |m| if (!m.isSys() and m.ty.floats() != 0) diag.print(" {s}", .{m.name});
+            for (prog.blocks) |b| for (b.members) |m| if (!m.isSys() and m.ty.floats() != 0) diag.print(" {s}", .{m.name});
             diag.print(")\n", .{});
         }
     }
@@ -333,18 +331,18 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             ctx.at(t.slot, "shader '{s}' has no texture '{s}'", .{ parsed.shader, t.slot });
             diag.len -= 1;
             diag.print(" (textures:", .{});
-            for (prog.imageList()) |im| diag.print(" {s}", .{im.name});
+            for (prog.images) |im| diag.print(" {s}", .{im.name});
             diag.print(")\n", .{});
         }
     }
 
     // Blocks, fields and the settable parameters.
-    var blocks = try a.alloc(fx.Block, prog.n_blocks);
+    var blocks = try a.alloc(fx.Block, prog.blocks.len);
     var infos: std.ArrayList(ParamInfo) = .empty;
     var values: std.ArrayList(Param) = .empty;
-    for (prog.blockList(), 0..) |b, bi| {
+    for (prog.blocks, 0..) |b, bi| {
         var fields: std.ArrayList(fx.Field) = .empty;
-        for (b.list()) |m| {
+        for (b.members) |m| {
             if (m.isSys()) {
                 const kind = engineKind(&ctx, prog, m) orelse continue;
                 try fields.append(a, .{ .name = try a.dupe(u8, m.name), .offset = m.offset, .count = m.ty.floats(), .kind = kind });
@@ -378,8 +376,8 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
         blocks[bi] = .{ .stage = if (b.stage == .vs) .vs else .fs, .slot = b.slot, .size = b.size, .fields = fields.items };
     }
 
-    var tex = try a.alloc(fx.TexSlot, prog.n_images);
-    for (prog.imageList(), 0..) |im, i| {
+    var tex = try a.alloc(fx.TexSlot, prog.images.len);
+    for (prog.images, 0..) |im, i| {
         var fixed: []const u8 = "";
         for (parsed.textures) |t| if (std.mem.eql(u8, t.slot, im.name)) {
             fixed = try a.dupe(u8, t.path);
@@ -410,7 +408,6 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
         .arena = arena,
         .name = own_name,
         .file = file,
-        .program = prog.*,
         .desc = .{
             .name = desc_name,
             .kind = switch (parsed.layout) {
@@ -421,7 +418,7 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             .blend = parsed.blend,
             .cull = parsed.cull,
             .textures = tex,
-            .sampler_slot = if (prog.n_samplers > 0) prog.samplers[0].slot else 0,
+            .sampler_slot = if (prog.samplers.len > 0) prog.samplers[0].slot else 0,
             .blocks = blocks,
             .shader = entry.shader,
             .program = program_name,

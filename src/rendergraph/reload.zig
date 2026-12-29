@@ -27,7 +27,7 @@ pub fn updatePrograms(h: *Host, entries: []const fx.Program) Error!void {
             if (!std.mem.eql(u8, e.programName(), en.name)) continue;
             for (e.blocks) |b| {
                 var found = false;
-                for (en.info.blockList()) |nb| if (nb.slot == b.slot) {
+                for (en.info.blocks) |nb| if (nb.slot == b.slot) {
                     found = true;
                     if (nb.size != b.size) {
                         h.diag.print("{s}: effect '{s}' expects {d} bytes in uniform block {d}, the new shader has {d}: its code needs a rebuild\n", .{ en.file, e.name, b.size, b.slot, nb.size });
@@ -41,7 +41,7 @@ pub fn updatePrograms(h: *Host, entries: []const fx.Program) Error!void {
             }
             for (e.textures) |t| {
                 var found = false;
-                for (en.info.imageList()) |im| if (im.slot == t.view) {
+                for (en.info.images) |im| if (im.slot == t.view) {
                     found = true;
                 };
                 if (!found) {

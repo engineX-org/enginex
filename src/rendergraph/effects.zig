@@ -183,10 +183,10 @@ pub const Program = struct {
         const info = comptime blk: {
             const file = &Reflected(Shd).file;
             const p = file.find(name) orelse @compileError(Shd.glsl_file ++ " has no @program " ++ name);
-            for (p.blockList()) |b| {
+            for (p.blocks) |b| {
                 if (@field(Shd, "UB_" ++ b.name) != b.slot) @compileError("reflection of " ++ name ++ ": block " ++ b.name ++ " has another slot in the generated module");
             }
-            for (p.imageList()) |im| {
+            for (p.images) |im| {
                 if (@field(Shd, "VIEW_" ++ im.name) != im.slot) @compileError("reflection of " ++ name ++ ": texture " ++ im.name ++ " has another slot in the generated module");
             }
             @setEvalBranchQuota(200_000);
@@ -284,7 +284,7 @@ fn engine(Shd: type, comptime name: []const u8) Program {
 
 fn Reflected(Shd: type) type {
     return struct {
-        const file = reflect.comptimeFileWith(Shd.glsl_file, Shd.glsl_included, Shd.glsl);
+        const file = reflect.comptimeFile(.{ .file = Shd.glsl_file, .included = Shd.glsl_included, .src = Shd.glsl });
     };
 }
 

@@ -550,6 +550,8 @@ const Poison = struct {
 
 test "rendergraph: a recompiled shader replaces the program; a shader that does not fit changes nothing" {
     const reflect = @import("../material/reflect.zig");
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
     const text = try materialGraph();
     defer gpa.free(text);
     var reg = try fx.Registry.withBuiltins(gpa);
@@ -563,8 +565,7 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     // A new parameter: the material lacks it, so the whole update is refused.
     const extra = try std.mem.replaceOwned(u8, gpa, src, "    float grain;      // @range 0 0.2", "    float grain;      // @range 0 0.2\n    float extra;");
     defer gpa.free(extra);
-    var f_extra: reflect.File = undefined;
-    try reflect.parse(&f_extra, "post.glsl", extra, &d);
+    const f_extra = try reflect.parse(.{ .arena = arena.allocator(), .file = "post.glsl", .src = extra, .d = &d });
     const gen = h.generation;
     try std.testing.expectError(error.InvalidMaterial, reload.updatePrograms(&h, &.{.{ .name = "builtin:post", .info = f_extra.find("post").?, .shader = null, .file = "post.glsl" }}));
     try std.testing.expect(std.mem.find(u8, h.diag.message(), "parameter 'extra' of shader 'builtin:post' is missing") != null);
@@ -575,8 +576,7 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     // A layout the code of a built-in effect cannot follow.
     const big = try std.mem.replaceOwned(u8, gpa, src, "    float grain;      // @range 0 0.2", "    vec4 grain;");
     defer gpa.free(big);
-    var f_big: reflect.File = undefined;
-    try reflect.parse(&f_big, "post.glsl", big, &d);
+    const f_big = try reflect.parse(.{ .arena = arena.allocator(), .file = "post.glsl", .src = big, .d = &d });
     try std.testing.expectError(error.Incompatible, reload.updatePrograms(&h, &.{.{ .name = "builtin:post", .info = f_big.find("post").?, .shader = null, .file = "post.glsl" }}));
     try std.testing.expect(std.mem.find(u8, h.diag.message(), "needs a rebuild") != null);
 
@@ -584,8 +584,7 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     const len_before = h.reg.slice().len;
     const ok = try std.mem.replaceOwned(u8, gpa, src, "@range 0 0.2", "@range 0 0.5");
     defer gpa.free(ok);
-    var f_ok: reflect.File = undefined;
-    try reflect.parse(&f_ok, "post.glsl", ok, &d);
+    const f_ok = try reflect.parse(.{ .arena = arena.allocator(), .file = "post.glsl", .src = ok, .d = &d });
     try reload.updatePrograms(&h, &.{.{ .name = "builtin:post", .info = f_ok.find("post").?, .shader = null, .file = "post.glsl" }});
     try std.testing.expect(h.generation > gen);
     try std.testing.expectEqual(@as(f32, 0.5), h.findMaterial("m.material").?.params[1].hint.max);

@@ -1,8 +1,7 @@
 //! Reflection of an annotated GLSL file (the input of sokol-shdc): the programs in it, and for each
 //! program its uniform blocks with every member (name, type, byte offset, hints), its textures,
-//! samplers and vertex inputs. The parser needs no allocator and runs at comptime, so the built-in
-//! shaders are described in the binary without shipping a compiler, and at runtime for a shader the
-//! editor just recompiled.
+//! samplers and vertex inputs. The parser runs at comptime, so the built-in shaders are described in
+//! the binary without shipping a compiler, and at runtime for a shader the editor just recompiled.
 //!
 //! sokol-shdc's own reflection (the YAML file) lists uniform blocks as arrays of vec4 and drops the
 //! member names, so the names come from here. Offsets follow the std140 rules sokol-shdc uses.
@@ -33,15 +32,9 @@
 //! engine's too and is not listed, except `sys_history`, which a fullscreen material has.
 const schema = @import("../rendergraph/schema.zig");
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 
 pub const Diag = schema.Diag;
-
-pub const max_programs = 8;
-pub const max_blocks = 3;
-pub const max_members = 16;
-pub const max_images = 8;
-pub const max_samplers = 2;
-pub const max_attrs = 12;
 
 pub const Stage = enum { vs, fs };
 
@@ -105,33 +98,17 @@ pub const Member = struct {
     pub fn isSys(m: Member) bool {
         return std.mem.startsWith(u8, m.name, "sys_");
     }
-};
 
-pub const Block = struct {
-    name: []const u8 = "",
-    stage: Stage = .vs,
-    /// Bind slot (`layout(binding=N)`); the slot of `UB_<name>` in the generated module.
-    slot: u8 = 0,
-    /// Bytes, a multiple of 16.
-    size: u16 = 0,
-    n: u8 = 0,
-    members: [max_members]Member = @splat(.{}),
-    line: u32 = 0,
-
-    pub fn list(b: *const Block) []const Member {
-        return b.members[0..b.n];
-    }
-
-    fn member(b: *Block, o: struct { cursor: *u16, decl: []const u8, comment: []const u8, file: []const u8, line: u32, d: *Diag }) bool {
+    fn read(o: struct { cursor: *u16, decl: []const u8, comment: []const u8, file: []const u8, line: u32, d: *Diag }) ?Member {
         var it = std.mem.tokenizeAny(u8, o.decl, " \t");
-        const ty_s = it.next() orelse return true;
+        const ty_s = it.next().?;
         const name_full = it.next() orelse {
             o.d.print("{s}:{d}: uniform member '{s}' has no name\n", .{ o.file, o.line, ty_s });
-            return false;
+            return null;
         };
         const ty = Ty.parse(ty_s) orelse {
             o.d.print("{s}:{d}: uniform member '{s}' has type '{s}': use float, vec2, vec3, vec4, int or mat4\n", .{ o.file, o.line, name_full, ty_s });
-            return false;
+            return null;
         };
         var name = name_full;
         var alen: u16 = 1;
@@ -141,12 +118,8 @@ pub const Block = struct {
             alen = std.fmt.parseInt(u16, name_full[bi + 1 .. close], 10) catch 0;
             if (alen == 0) {
                 o.d.print("{s}:{d}: uniform member '{s}': the array size must be a number\n", .{ o.file, o.line, name });
-                return false;
+                return null;
             }
-        }
-        if (b.n == max_members) {
-            o.d.print("{s}:{d}: uniform block '{s}' has more than {d} members\n", .{ o.file, o.line, b.name, max_members });
-            return false;
         }
         var m = Member{ .name = name, .ty = ty, .array_len = alen, .line = o.line };
         const al: u16 = if (alen > 1) 16 else ty.alignBytes();
@@ -157,11 +130,20 @@ pub const Block = struct {
             // The last element of an array takes only its own size, but the next member starts on 16.
             o.cursor.* = alignUp(o.cursor.*, 16);
         }
-        hints(&m, o.comment, o.file, o.line, o.d) catch return false;
-        b.members[b.n] = m;
-        b.n += 1;
-        return true;
+        hints(&m, o.comment, o.file, o.line, o.d) catch return null;
+        return m;
     }
+};
+
+pub const Block = struct {
+    name: []const u8 = "",
+    stage: Stage = .vs,
+    /// Bind slot (`layout(binding=N)`); the slot of `UB_<name>` in the generated module.
+    slot: u8 = 0,
+    /// Bytes, a multiple of 16.
+    size: u16 = 0,
+    members: []const Member = &.{},
+    line: u32 = 0,
 };
 
 pub const Image = struct {
@@ -187,160 +169,190 @@ pub const Attr = struct {
 pub const Program = struct {
     name: []const u8 = "",
     vs_section: []const u8 = "",
-    n_blocks: u8 = 0,
-    blocks: [max_blocks]Block = @splat(.{}),
-    n_images: u8 = 0,
-    images: [max_images]Image = @splat(.{}),
-    n_samplers: u8 = 0,
-    samplers: [max_samplers]Sampler = @splat(.{}),
-    n_attrs: u8 = 0,
-    attrs: [max_attrs]Attr = @splat(.{}),
-
-    pub fn blockList(p: *const Program) []const Block {
-        return p.blocks[0..p.n_blocks];
-    }
-
-    pub fn imageList(p: *const Program) []const Image {
-        return p.images[0..p.n_images];
-    }
-
-    pub fn attrList(p: *const Program) []const Attr {
-        return p.attrs[0..p.n_attrs];
-    }
+    blocks: []const Block = &.{},
+    images: []const Image = &.{},
+    samplers: []const Sampler = &.{},
+    attrs: []const Attr = &.{},
 
     pub fn findImage(p: *const Program, name: []const u8) ?Image {
-        for (p.imageList()) |im| if (std.mem.eql(u8, im.name, name)) return im;
+        for (p.images) |im| if (std.mem.eql(u8, im.name, name)) return im;
         return null;
     }
 
     pub fn blockNamed(p: *const Program, name: []const u8) ?*const Block {
-        for (p.blockList()) |*b| if (std.mem.eql(u8, b.name, name)) return b;
+        for (p.blocks) |*b| if (std.mem.eql(u8, b.name, name)) return b;
         return null;
     }
 
     pub fn hasAttr(p: *const Program, name: []const u8) bool {
-        for (p.attrList()) |a| if (std.mem.eql(u8, a.name, name)) return true;
+        for (p.attrs) |a| if (std.mem.eql(u8, a.name, name)) return true;
         return false;
     }
 
-    fn join(p: *Program, args: struct { name: []const u8, secs: []const Section, vs: *const Section, fs: *const Section, file: []const u8, line: u32, d: *Diag }) bool {
-        p.* = .{ .name = args.name };
-        var parts: [2 + 2 * max_includes]*const Section = undefined;
-        var part_stage: [2 + 2 * max_includes]Stage = undefined;
-        var n_parts: usize = 0;
-        for ([_]*const Section{ args.vs, args.fs }, [_]Stage{ .vs, .fs }) |s, st| {
-            parts[n_parts] = s;
-            part_stage[n_parts] = st;
-            n_parts += 1;
-            for (s.inc[0..s.n_inc]) |bn| {
-                parts[n_parts] = findBlock(args.secs, bn) orelse {
-                    args.d.print("{s}:{d}: @program {s}: no @block '{s}'\n", .{ args.file, args.line, args.name, bn });
-                    return false;
-                };
-                part_stage[n_parts] = st;
-                n_parts += 1;
+    /// A copy of `p` whose slices and strings are in `a`.
+    pub fn dupe(p: *const Program, a: Allocator) Allocator.Error!Program {
+        const blocks = try a.alloc(Block, p.blocks.len);
+        for (blocks, p.blocks) |*b, from| {
+            const members = try a.alloc(Member, from.members.len);
+            for (members, from.members) |*m, fm| {
+                m.* = fm;
+                m.name = try a.dupe(u8, fm.name);
             }
+            b.* = from;
+            b.name = try a.dupe(u8, from.name);
+            b.members = members;
         }
-        for (parts[0..n_parts], part_stage[0..n_parts]) |s, st| {
-            for (s.blocks[0..s.n_blocks]) |sb| {
-                var b = sb;
-                b.stage = st;
-                if (p.n_blocks == max_blocks) {
-                    args.d.print("{s}:{d}: @program {s}: more than {d} uniform blocks\n", .{ args.file, args.line, args.name, max_blocks });
-                    return false;
-                }
-                for (p.blockList()) |o| if (o.slot == b.slot) {
-                    args.d.print("{s}:{d}: @program {s}: uniform blocks '{s}' and '{s}' share binding {d}\n", .{ args.file, args.line, args.name, o.name, b.name, b.slot });
-                    return false;
-                };
-                p.blocks[p.n_blocks] = b;
-                p.n_blocks += 1;
-            }
-            for (s.images[0..s.n_images]) |im| {
-                if (p.n_images == max_images) return false;
-                p.images[p.n_images] = im;
-                p.n_images += 1;
-            }
-            for (s.samplers[0..s.n_samplers]) |sm| {
-                if (p.n_samplers == max_samplers) return false;
-                p.samplers[p.n_samplers] = sm;
-                p.n_samplers += 1;
-            }
+        const images = try a.alloc(Image, p.images.len);
+        for (images, p.images) |*im, from| {
+            im.* = from;
+            im.name = try a.dupe(u8, from.name);
+            im.kind = try a.dupe(u8, from.kind);
         }
-        p.vs_section = args.vs.name;
-        var vs_parts: [1 + max_includes]*const Section = undefined;
-        vs_parts[0] = args.vs;
-        for (args.vs.inc[0..args.vs.n_inc], 1..) |bn, i| vs_parts[i] = findBlock(args.secs, bn).?;
-        for (vs_parts[0 .. 1 + args.vs.n_inc]) |s| for (s.attrs[0..s.n_attrs]) |a| {
-            if (p.n_attrs == max_attrs) {
-                args.d.print("{s}:{d}: @program {s}: more than {d} vertex inputs\n", .{ args.file, args.line, args.name, max_attrs });
-                return false;
-            }
-            p.attrs[p.n_attrs] = a;
-            if (a.location == null) p.attrs[p.n_attrs].location = p.n_attrs;
-            p.n_attrs += 1;
+        const samplers = try a.alloc(Sampler, p.samplers.len);
+        for (samplers, p.samplers) |*sm, from| sm.* = .{ .name = try a.dupe(u8, from.name), .slot = from.slot };
+        const attrs = try a.alloc(Attr, p.attrs.len);
+        for (attrs, p.attrs) |*at, from| at.* = .{ .name = try a.dupe(u8, from.name), .ty = try a.dupe(u8, from.ty), .location = from.location };
+        return .{
+            .name = try a.dupe(u8, p.name),
+            .vs_section = try a.dupe(u8, p.vs_section),
+            .blocks = blocks,
+            .images = images,
+            .samplers = samplers,
+            .attrs = attrs,
         };
-        return true;
+    }
+
+    fn join(o: struct { a: Allocator, name: []const u8, secs: []const Section, vs: *const Section, fs: *const Section, file: []const u8, line: u32, d: *Diag }) ParseError!?Program {
+        var parts: Grow(Part) = .{};
+        for ([_]*const Section{ o.vs, o.fs }, [_]Stage{ .vs, .fs }) |s, st| {
+            if (!try s.gather(.{ .a = o.a, .parts = &parts, .secs = o.secs, .stage = st, .depth = 0, .program = o.name, .file = o.file, .line = o.line, .d = o.d })) return null;
+        }
+        var blocks: Grow(Block) = .{};
+        var images: Grow(Image) = .{};
+        var samplers: Grow(Sampler) = .{};
+        var attrs: Grow(Attr) = .{};
+        for (parts.items) |part| {
+            for (part.sec.blocks.items) |sb| {
+                var b = sb;
+                b.stage = part.stage;
+                for (blocks.items) |other| if (other.slot == b.slot) {
+                    o.d.print("{s}:{d}: @program {s}: uniform blocks '{s}' and '{s}' share binding {d}\n", .{ o.file, o.line, o.name, other.name, b.name, b.slot });
+                    return null;
+                };
+                try blocks.add(o.a, b);
+            }
+            for (part.sec.images.items) |im| try images.add(o.a, im);
+            for (part.sec.samplers.items) |sm| try samplers.add(o.a, sm);
+            if (part.stage == .vs) for (part.sec.attrs.items) |at| {
+                var v = at;
+                if (v.location == null) v.location = std.math.cast(u8, attrs.items.len) orelse {
+                    o.d.print("{s}:{d}: @program {s}: more than 256 vertex inputs\n", .{ o.file, o.line, o.name });
+                    return null;
+                };
+                try attrs.add(o.a, v);
+            };
+        }
+        return .{
+            .name = o.name,
+            .vs_section = o.vs.name,
+            .blocks = blocks.items,
+            .images = images.items,
+            .samplers = samplers.items,
+            .attrs = attrs.items,
+        };
     }
 };
 
 /// The programs of one `.glsl` file.
 pub const File = struct {
-    n: u8 = 0,
-    programs: [max_programs]Program = @splat(.{}),
-
-    pub fn list(f: *const File) []const Program {
-        return f.programs[0..f.n];
-    }
+    programs: []const Program = &.{},
 
     pub fn find(f: *const File, name: []const u8) ?*const Program {
-        for (f.list()) |*p| if (std.mem.eql(u8, p.name, name)) return p;
+        for (f.programs) |*p| if (std.mem.eql(u8, p.name, name)) return p;
         return null;
     }
 };
+
+fn Grow(T: type) type {
+    return struct {
+        items: []const T = &.{},
+        cap: usize = 0,
+
+        fn add(g: *@This(), a: Allocator, v: T) Allocator.Error!void {
+            if (@inComptime()) {
+                g.items = g.items ++ &[1]T{v};
+                return;
+            }
+            if (g.items.len == g.cap) {
+                const bigger = try a.alloc(T, @max(8, 2 * g.cap));
+                @memcpy(bigger[0..g.items.len], g.items);
+                a.free(@constCast(g.items.ptr)[0..g.cap]);
+                g.items = bigger[0..g.items.len];
+                g.cap = bigger.len;
+            }
+            const buf: [*]T = @constCast(g.items.ptr);
+            buf[g.items.len] = v;
+            g.items = buf[0 .. g.items.len + 1];
+        }
+    };
+}
 
 const Section = struct {
     name: []const u8 = "",
     stage: Stage = .vs,
     /// A `@block`: only found by an `@include_block`, never by a `@program`.
     block: bool = false,
-    n_blocks: u8 = 0,
-    blocks: [max_blocks]Block = @splat(.{}),
-    n_images: u8 = 0,
-    images: [max_images]Image = @splat(.{}),
-    n_samplers: u8 = 0,
-    samplers: [max_samplers]Sampler = @splat(.{}),
-    n_attrs: u8 = 0,
-    attrs: [max_attrs]Attr = @splat(.{}),
+    blocks: Grow(Block) = .{},
+    images: Grow(Image) = .{},
+    samplers: Grow(Sampler) = .{},
+    attrs: Grow(Attr) = .{},
     /// The `@block`s this section includes.
-    n_inc: u8 = 0,
-    inc: [max_includes][]const u8 = @splat(""),
+    inc: Grow([]const u8) = .{},
+
+    fn gather(s: *const Section, o: struct { a: Allocator, parts: *Grow(Part), secs: []const Section, stage: Stage, depth: usize, program: []const u8, file: []const u8, line: u32, d: *Diag }) ParseError!bool {
+        try o.parts.add(o.a, .{ .sec = s, .stage = o.stage });
+        for (s.inc.items) |bn| {
+            const b = findBlock(o.secs, bn) orelse {
+                o.d.print("{s}:{d}: @program {s}: no @block '{s}'\n", .{ o.file, o.line, o.program, bn });
+                return false;
+            };
+            if (o.depth == o.secs.len) {
+                o.d.print("{s}:{d}: @program {s}: @block '{s}' includes itself\n", .{ o.file, o.line, o.program, bn });
+                return false;
+            }
+            var next = o;
+            next.depth += 1;
+            if (!try b.gather(next)) return false;
+        }
+        return true;
+    }
 };
 
-const max_sections = 12;
-const max_includes = 2;
+const Part = struct {
+    sec: *const Section,
+    stage: Stage,
+};
 
-pub const ParseError = error{InvalidShader};
+pub const ParseError = error{ InvalidShader, OutOfMemory };
 
-/// Parses `src`. `file` names it in messages ("file:line: ..."). Fills `out`.
-pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError!void {
-    return parseWith(out, file, "", src, d);
-}
-
-/// `parse` of `src`, with the text of the files it `@include`s read before it, so that their `@block`s are known to its
-/// programs. Line numbers in messages count from the start of the part they are in.
-pub fn parseWith(out: *File, file: []const u8, included: []const u8, src: []const u8, d: *Diag) ParseError!void {
-    out.* = .{};
-    var secs: [max_sections]Section = @splat(.{});
-    var n_secs: usize = 0;
-    var cur: ?usize = null;
+/// Parses `src`, with `included`, the text of the files it `@include`s, read before it, so that their `@block`s are
+/// known to its programs. `file` names it in messages ("file:line: ..."); line numbers count from the start of the
+/// part they are in. The result's slices are in `arena` and its strings point into the texts.
+pub fn parse(o: struct { arena: Allocator, file: []const u8, included: []const u8 = "", src: []const u8, d: *Diag }) ParseError!File {
+    const a = o.arena;
+    const file = o.file;
+    const d = o.d;
+    var secs: Grow(Section) = .{};
+    var cur: ?Section = null;
+    var programs: Grow(Program) = .{};
     var ok = true;
 
     var line_no: u32 = 0;
-    var in_included = included.len > 0;
-    var lines = std.mem.splitScalar(u8, if (in_included) included else src, '\n');
+    var in_included = o.included.len > 0;
+    var lines = std.mem.splitScalar(u8, if (in_included) o.included else o.src, '\n');
     // A block spans lines; `open` is set while inside its braces.
-    var open: ?*Block = null;
+    var open: ?Block = null;
+    var members: Grow(Member) = .{};
     var cursor: u16 = 0;
     // Inside the braces of an engine block (`sys_*`): nothing to read until the closing brace.
     var skip_block = false;
@@ -348,7 +360,7 @@ pub fn parseWith(out: *File, file: []const u8, included: []const u8, src: []cons
         const raw = lines.next() orelse {
             if (!in_included) break;
             in_included = false;
-            lines = std.mem.splitScalar(u8, src, '\n');
+            lines = std.mem.splitScalar(u8, o.src, '\n');
             line_no = 0;
             continue;
         };
@@ -370,72 +382,48 @@ pub fn parseWith(out: *File, file: []const u8, included: []const u8, src: []cons
         if (t[0] == '@') {
             var it = std.mem.tokenizeAny(u8, t, " \t");
             const tag = it.next().?;
-            if (std.mem.eql(u8, tag, "@vs") or std.mem.eql(u8, tag, "@fs") or std.mem.eql(u8, tag, "@block")) {
-                if (n_secs == max_sections) {
-                    d.print("{s}:{d}: more than {d} @vs/@fs sections\n", .{ file, line_no, max_sections });
-                    return error.InvalidShader;
-                }
-                secs[n_secs] = .{ .name = it.next() orelse "", .stage = if (tag[1] == 'v') .vs else .fs, .block = tag[1] == 'b' };
-                cur = n_secs;
-                n_secs += 1;
-            } else if (std.mem.eql(u8, tag, "@include_block")) {
-                if (cur) |ci| {
-                    const sec = &secs[ci];
-                    if (sec.n_inc == max_includes) {
-                        d.print("{s}:{d}: more than {d} @include_block in one section\n", .{ file, line_no, max_includes });
-                        return error.InvalidShader;
-                    }
-                    sec.inc[sec.n_inc] = it.next() orelse "";
-                    sec.n_inc += 1;
-                }
-            } else if (std.mem.eql(u8, tag, "@end")) {
+            const starts = std.mem.eql(u8, tag, "@vs") or std.mem.eql(u8, tag, "@fs") or std.mem.eql(u8, tag, "@block");
+            if (starts or std.mem.eql(u8, tag, "@end") or std.mem.eql(u8, tag, "@program")) {
+                if (cur) |s| try secs.add(a, s);
                 cur = null;
+            }
+            if (starts) {
+                cur = .{ .name = it.next() orelse "", .stage = if (tag[1] == 'v') .vs else .fs, .block = tag[1] == 'b' };
+            } else if (std.mem.eql(u8, tag, "@include_block")) {
+                if (cur) |*s| try s.inc.add(a, it.next() orelse "");
             } else if (std.mem.eql(u8, tag, "@program")) {
                 const pname = it.next() orelse "";
                 const vs_name = it.next() orelse "";
                 const fs_name = it.next() orelse "";
-                if (out.n == max_programs) {
-                    d.print("{s}:{d}: more than {d} programs in one file\n", .{ file, line_no, max_programs });
-                    return error.InvalidShader;
-                }
-                const vs = findSection(secs[0..n_secs], vs_name, .vs);
-                const fs = findSection(secs[0..n_secs], fs_name, .fs);
+                const vs = findSection(secs.items, vs_name, .vs);
+                const fs = findSection(secs.items, fs_name, .fs);
                 if (vs == null or fs == null) {
                     d.print("{s}:{d}: @program {s}: no @vs '{s}' or @fs '{s}' above it\n", .{ file, line_no, pname, vs_name, fs_name });
                     ok = false;
                     continue;
                 }
-                if (!out.programs[out.n].join(.{ .name = pname, .secs = secs[0..n_secs], .vs = vs.?, .fs = fs.?, .file = file, .line = line_no, .d = d })) ok = false;
-                out.n += 1;
-            }
-            continue;
-        }
-        const si = cur orelse continue;
-        const sec = &secs[si];
-
-        if (open) |b| {
-            // Members, until the closing brace.
-            var rest = t;
-            while (rest.len > 0) {
-                if (rest[0] == '}') {
-                    b.size = alignUp(cursor, 16);
-                    open = null;
-                    rest = std.mem.trim(u8, rest[1..], " \t;");
-                    break;
-                }
-                const semi = std.mem.findScalar(u8, rest, ';') orelse {
-                    d.print("{s}:{d}: expected ';' after the uniform member\n", .{ file, line_no });
-                    return error.InvalidShader;
+                const p = try Program.join(.{ .a = a, .name = pname, .secs = secs.items, .vs = vs.?, .fs = fs.?, .file = file, .line = line_no, .d = d }) orelse {
+                    ok = false;
+                    continue;
                 };
-                const decl = std.mem.trim(u8, rest[0..semi], " \t");
-                rest = std.mem.trim(u8, rest[semi + 1 ..], " \t");
-                if (decl.len == 0) continue;
-                if (!(b).member(.{ .cursor = &cursor, .decl = decl, .comment = comment, .file = file, .line = line_no, .d = d })) ok = false;
+                try programs.add(a, p);
             }
             continue;
         }
+        const sec = if (cur) |*s| s else continue;
 
-        if (std.mem.find(u8, t, "uniform")) |ui| {
+        var rest = t;
+        if (open == null) {
+            const ui = std.mem.find(u8, t, "uniform") orelse {
+                if ((sec.stage == .vs or sec.block) and (std.mem.startsWith(u8, t, "in ") or std.mem.find(u8, t, ") in ") != null)) {
+                    const at = std.mem.findLast(u8, t, "in ").?;
+                    var it = std.mem.tokenizeAny(u8, t[at + 3 ..], " \t;");
+                    const ty = it.next() orelse continue;
+                    const name = it.next() orelse continue;
+                    try sec.attrs.add(a, .{ .name = name, .ty = ty, .location = layoutValue(t[0..at], "location") });
+                }
+                continue;
+            };
             const binding = bindingOf(t[0..ui]) orelse {
                 d.print("{s}:{d}: a uniform needs layout(binding=N)\n", .{ file, line_no });
                 ok = false;
@@ -452,69 +440,55 @@ pub fn parseWith(out: *File, file: []const u8, included: []const u8, src: []cons
             }
             if (!std.mem.eql(u8, second, "sys_history") and std.mem.startsWith(u8, second, "sys_") and (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture") or std.mem.eql(u8, first, "sampler"))) continue;
             if (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture")) {
-                if (sec.n_images == max_images) {
-                    d.print("{s}:{d}: more than {d} textures\n", .{ file, line_no, max_images });
-                    return error.InvalidShader;
-                }
-                sec.images[sec.n_images] = .{ .name = second, .slot = binding, .kind = first, .line = line_no };
-                sec.n_images += 1;
-            } else if (std.mem.eql(u8, first, "sampler")) {
-                if (sec.n_samplers == max_samplers) {
-                    d.print("{s}:{d}: more than {d} samplers\n", .{ file, line_no, max_samplers });
-                    return error.InvalidShader;
-                }
-                sec.samplers[sec.n_samplers] = .{ .name = second, .slot = binding };
-                sec.n_samplers += 1;
-            } else {
-                if (sec.n_blocks == max_blocks) {
-                    d.print("{s}:{d}: more than {d} uniform blocks in one stage\n", .{ file, line_no, max_blocks });
-                    return error.InvalidShader;
-                }
-                const b = &sec.blocks[sec.n_blocks];
-                b.* = .{ .name = first, .stage = sec.stage, .slot = binding, .line = line_no };
-                sec.n_blocks += 1;
-                cursor = 0;
-                const brace = std.mem.findScalar(u8, t, '{') orelse {
-                    d.print("{s}:{d}: expected '{{' after the block name\n", .{ file, line_no });
-                    return error.InvalidShader;
-                };
-                open = b;
-                // Members on the same line as the brace.
-                var rest = std.mem.trim(u8, t[brace + 1 ..], " \t");
-                while (rest.len > 0) {
-                    if (rest[0] == '}') {
-                        b.size = alignUp(cursor, 16);
-                        open = null;
-                        break;
-                    }
-                    const semi = std.mem.findScalar(u8, rest, ';') orelse break;
-                    const decl = std.mem.trim(u8, rest[0..semi], " \t");
-                    rest = std.mem.trim(u8, rest[semi + 1 ..], " \t");
-                    if (decl.len > 0 and !(b).member(.{ .cursor = &cursor, .decl = decl, .comment = comment, .file = file, .line = line_no, .d = d })) ok = false;
-                }
+                try sec.images.add(a, .{ .name = second, .slot = binding, .kind = first, .line = line_no });
+                continue;
             }
-        } else if ((sec.stage == .vs or sec.block) and (std.mem.startsWith(u8, t, "in ") or std.mem.find(u8, t, ") in ") != null)) {
-            const at = std.mem.findLast(u8, t, "in ").?;
-            var it = std.mem.tokenizeAny(u8, t[at + 3 ..], " \t;");
-            const ty = it.next() orelse continue;
-            const name = it.next() orelse continue;
-            if (sec.n_attrs == max_attrs) {
-                d.print("{s}:{d}: more than {d} vertex inputs\n", .{ file, line_no, max_attrs });
+            if (std.mem.eql(u8, first, "sampler")) {
+                try sec.samplers.add(a, .{ .name = second, .slot = binding });
+                continue;
+            }
+            const brace = std.mem.findScalar(u8, t, '{') orelse {
+                d.print("{s}:{d}: expected '{{' after the block name\n", .{ file, line_no });
                 return error.InvalidShader;
+            };
+            open = .{ .name = first, .stage = sec.stage, .slot = binding, .line = line_no };
+            members = .{};
+            cursor = 0;
+            rest = std.mem.trim(u8, t[brace + 1 ..], " \t");
+        }
+        while (rest.len > 0) {
+            if (rest[0] == '}') {
+                var b = open.?;
+                b.members = members.items;
+                b.size = alignUp(cursor, 16);
+                try sec.blocks.add(a, b);
+                open = null;
+                break;
             }
-            sec.attrs[sec.n_attrs] = .{ .name = name, .ty = ty, .location = layoutValue(t[0..at], "location") };
-            sec.n_attrs += 1;
+            const semi = std.mem.findScalar(u8, rest, ';') orelse {
+                d.print("{s}:{d}: expected ';' after the uniform member\n", .{ file, line_no });
+                return error.InvalidShader;
+            };
+            const decl = std.mem.trim(u8, rest[0..semi], " \t");
+            rest = std.mem.trim(u8, rest[semi + 1 ..], " \t");
+            if (decl.len == 0) continue;
+            const m = Member.read(.{ .cursor = &cursor, .decl = decl, .comment = comment, .file = file, .line = line_no, .d = d }) orelse {
+                ok = false;
+                continue;
+            };
+            try members.add(a, m);
         }
     }
     if (open != null) {
         d.print("{s}: a uniform block is not closed\n", .{file});
         return error.InvalidShader;
     }
-    if (out.n == 0) {
+    if (programs.items.len == 0) {
         d.print("{s}: no @program\n", .{file});
         return error.InvalidShader;
     }
     if (!ok) return error.InvalidShader;
+    return .{ .programs = programs.items };
 }
 
 fn findSection(secs: []const Section, name: []const u8, stage: Stage) ?*const Section {
@@ -576,18 +550,12 @@ fn hints(m: *Member, comment: []const u8, file: []const u8, line: u32, d: *Diag)
 
 // ------------------------------------------------------------------------------ comptime
 
-/// Reflection of a shader file at comptime; a mistake in the file is a compile error.
-pub fn comptimeFile(comptime file: []const u8, comptime src: []const u8) File {
-    return comptimeFileWith(file, "", src);
-}
-
-pub fn comptimeFileWith(comptime file: []const u8, comptime included: []const u8, comptime src: []const u8) File {
+/// `parse` at comptime, where a mistake in the file is a compile error.
+pub fn comptimeFile(comptime o: struct { file: []const u8, included: []const u8 = "", src: []const u8 }) File {
     return comptime blk: {
         @setEvalBranchQuota(2_000_000);
-        var f: File = .{};
         var d: Diag = .{};
-        parseWith(&f, file, included, src, &d) catch @compileError(d.message());
-        break :blk f;
+        break :blk parse(.{ .arena = .failing, .file = o.file, .included = o.included, .src = o.src, .d = &d }) catch @compileError(d.message());
     };
 }
 
@@ -614,11 +582,12 @@ test "reflect: blocks, members, offsets, hints, images, attributes" {
         \\@end
         \\@program look vs fs
     ;
-    var f: File = undefined;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
     var d: Diag = .{};
-    try parse(&f, "t.glsl", src, &d);
+    const f = try parse(.{ .arena = arena.allocator(), .file = "t.glsl", .src = src, .d = &d });
     const p = f.find("look").?;
-    try std.testing.expectEqual(@as(u8, 2), p.n_blocks);
+    try std.testing.expectEqual(@as(usize, 2), p.blocks.len);
     const vs = p.blockNamed("vs_params").?;
     try std.testing.expectEqual(Stage.vs, vs.stage);
     try std.testing.expectEqual(@as(u16, 32), vs.size);
@@ -634,13 +603,14 @@ test "reflect: blocks, members, offsets, hints, images, attributes" {
     try std.testing.expectEqual(@as(u16, 32), fs.members[3].offset);
     try std.testing.expectEqual(@as(u16, 80), fs.members[4].offset);
     try std.testing.expectEqual(@as(u16, 96), fs.size);
-    try std.testing.expectEqual(@as(u8, 1), p.n_images);
-    try std.testing.expectEqualStrings("screen", p.imageList()[0].name);
+    try std.testing.expectEqual(@as(usize, 1), p.images.len);
+    try std.testing.expectEqualStrings("screen", p.images[0].name);
     try std.testing.expect(p.hasAttr("uv0"));
 }
 
 test "reflect: errors name the file and line" {
-    var f: File = undefined;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
     var d: Diag = .{};
     const src =
         \\@vs vs
@@ -653,7 +623,7 @@ test "reflect: errors name the file and line" {
         \\@end
         \\@program x vs fs
     ;
-    try std.testing.expectError(error.InvalidShader, parse(&f, "bad.glsl", src, &d));
+    try std.testing.expectError(error.InvalidShader, parse(.{ .arena = arena.allocator(), .file = "bad.glsl", .src = src, .d = &d }));
     try std.testing.expect(std.mem.find(u8, d.message(), "bad.glsl:6: ") != null);
 }
 
@@ -676,14 +646,15 @@ test "reflect: two programs share the declarations of a block" {
         \\@program a vs plain
         \\@program b vs variant
     ;
-    var f: File = undefined;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
     var d: Diag = .{};
-    try parse(&f, "t.glsl", src, &d);
+    const f = try parse(.{ .arena = arena.allocator(), .file = "t.glsl", .src = src, .d = &d });
     for ([_][]const u8{ "a", "b" }) |n| {
         const p = f.find(n).?;
-        try std.testing.expectEqual(@as(u8, 2), p.n_blocks);
+        try std.testing.expectEqual(@as(usize, 2), p.blocks.len);
         try std.testing.expectEqual(@as(u16, 16), p.blockNamed("fs_params").?.size);
-        try std.testing.expectEqual(@as(u8, 1), p.n_images);
+        try std.testing.expectEqual(@as(usize, 1), p.images.len);
     }
 }
 
@@ -706,17 +677,87 @@ test "reflect: a vertex input keeps its layout location, else its place, and a b
         \\@program a vs fs
         \\@program b plain fs
     ;
-    var f: File = undefined;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
     var d: Diag = .{};
-    try parse(&f, "t.glsl", src, &d);
+    const f = try parse(.{ .arena = arena.allocator(), .file = "t.glsl", .src = src, .d = &d });
     const a = f.find("a").?;
     try std.testing.expectEqualStrings("vs", a.vs_section);
     const want = [_]struct { []const u8, u8 }{ .{ "later", 2 }, .{ "earlier", 1 }, .{ "extra", 3 } };
-    for (a.attrList(), want) |at, w| {
+    for (a.attrs, want) |at, w| {
         try std.testing.expectEqualStrings(w[0], at.name);
         try std.testing.expectEqual(@as(?u8, w[1]), at.location);
     }
     const b = f.find("b").?;
-    try std.testing.expectEqual(@as(?u8, 0), b.attrList()[0].location);
-    try std.testing.expectEqual(@as(?u8, 1), b.attrList()[1].location);
+    try std.testing.expectEqual(@as(?u8, 0), b.attrs[0].location);
+    try std.testing.expectEqual(@as(?u8, 1), b.attrs[1].location);
+}
+
+const big_shader = blk: {
+    @setEvalBranchQuota(1_000_000);
+    var s: []const u8 = "@vs vs\nlayout(binding=0) uniform vs_params {\n";
+    for (0..20) |i| s = s ++ std.fmt.comptimePrint("    float m{d};\n", .{i});
+    s = s ++ "};\n";
+    for (0..13) |i| s = s ++ std.fmt.comptimePrint("in vec4 a{d};\n", .{i});
+    s = s ++ "@end\n@block deep\nlayout(binding=5) uniform deep_params { float depth; };\n@end\n";
+    for (0..4) |i| {
+        s = s ++ std.fmt.comptimePrint("@block inc{d}\nlayout(binding={d}) uniform texture2D inc_tex{d};\n", .{ i, 9 + i, i });
+        if (i == 3) s = s ++ "@include_block deep\n";
+        s = s ++ "@end\n";
+    }
+    for (0..10) |p| {
+        s = s ++ std.fmt.comptimePrint("@fs f{d}\n", .{p});
+        for (0..4) |i| s = s ++ std.fmt.comptimePrint("@include_block inc{d}\n", .{i});
+        for (1..5) |i| s = s ++ std.fmt.comptimePrint("layout(binding={d}) uniform fs{d} {{ vec4 v{d}; }};\n", .{ i, i, i });
+        for (0..9) |i| s = s ++ std.fmt.comptimePrint("layout(binding={d}) uniform texture2D t{d};\n", .{ i, i });
+        for (0..3) |i| s = s ++ std.fmt.comptimePrint("layout(binding={d}) uniform sampler s{d};\n", .{ i, i });
+        s = s ++ "@end\n";
+    }
+    for (0..10) |p| s = s ++ std.fmt.comptimePrint("@program p{d} vs f{d}\n", .{ p, p });
+    break :blk s;
+};
+
+fn expectBig(f: File) !void {
+    try std.testing.expectEqual(@as(usize, 10), f.programs.len);
+    try std.testing.expectEqualStrings("p9", f.programs[9].name);
+    for (f.programs) |*p| {
+        try std.testing.expectEqual(@as(usize, 6), p.blocks.len);
+        const vs = p.blockNamed("vs_params").?;
+        try std.testing.expectEqual(@as(usize, 20), vs.members.len);
+        try std.testing.expectEqual(@as(u16, 76), vs.members[19].offset);
+        try std.testing.expectEqual(@as(u16, 80), vs.size);
+        try std.testing.expectEqual(Stage.fs, p.blockNamed("deep_params").?.stage);
+        try std.testing.expectEqual(@as(usize, 13), p.images.len);
+        try std.testing.expect(p.findImage("inc_tex3") != null);
+        try std.testing.expectEqual(@as(usize, 3), p.samplers.len);
+        try std.testing.expectEqual(@as(usize, 13), p.attrs.len);
+        try std.testing.expectEqual(@as(?u8, 12), p.attrs[12].location);
+    }
+}
+
+test "reflect: a shader past the old limits, at runtime and at comptime (parser input space)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d: Diag = .{};
+    try expectBig(try parse(.{ .arena = arena.allocator(), .file = "big.glsl", .src = big_shader, .d = &d }));
+    try expectBig(comptimeFile(.{ .file = "big.glsl", .src = big_shader }));
+}
+
+test "reflect: a @block that includes itself is an error" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var d: Diag = .{};
+    const src =
+        \\@vs vs
+        \\@end
+        \\@block loop
+        \\@include_block loop
+        \\@end
+        \\@fs fs
+        \\@include_block loop
+        \\@end
+        \\@program x vs fs
+    ;
+    try std.testing.expectError(error.InvalidShader, parse(.{ .arena = arena.allocator(), .file = "loop.glsl", .src = src, .d = &d }));
+    try std.testing.expect(std.mem.find(u8, d.message(), "loop.glsl:9: @program x: @block 'loop' includes itself") != null);
 }

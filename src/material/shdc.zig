@@ -15,6 +15,7 @@ const sg = sokol.gfx;
 const fileio = @import("../fileio.zig");
 const fx = @import("../rendergraph/effects.zig");
 const reflect = @import("reflect.zig");
+const test_scratch = @import("../test_scratch.zig");
 
 pub const Diag = reflect.Diag;
 
@@ -233,16 +234,15 @@ fn buildOne(gpa: std.mem.Allocator, file: []const u8, info: *const reflect.Progr
         .arena = std.heap.ArenaAllocator.init(gpa),
         .name = undefined,
         .file = undefined,
-        .info = info.*,
+        .info = undefined,
         .desc = .{},
     };
     errdefer dyn.arena.deinit();
     const a = dyn.arena.allocator();
     dyn.name = try a.dupe(u8, name);
     dyn.file = try a.dupe(u8, file);
+    dyn.info = try info.dupe(a);
     dyn.info.name = dyn.name;
-    // The strings of the reflection point into the caller's source text; keep our own.
-    try detach(a, &dyn.info);
     var desc = sg.ShaderDesc{};
     desc.label = (try a.dupeSentinel(u8, name, 0)).ptr;
 
@@ -276,7 +276,7 @@ fn buildOne(gpa: std.mem.Allocator, file: []const u8, info: *const reflect.Progr
             blk.glsl_uniforms[j].glsl_name = (try a.dupeSentinel(u8, gu.str("glsl_name") orelse "", 0)).ptr;
         }
         // The parser and shdc must agree on the block size, or a material writes garbage.
-        for (info.blockList()) |rb| if (rb.slot == slot and rb.size != size) {
+        for (info.blocks) |rb| if (rb.slot == slot and rb.size != size) {
             d.print("{s}:{d}: uniform block '{s}' is {d} bytes for shdc but {d} for the engine's parser (std140 rules differ)\n", .{ file, rb.line, rb.name, size, rb.size });
             ok = false;
         };
@@ -329,7 +329,7 @@ fn buildOne(gpa: std.mem.Allocator, file: []const u8, info: *const reflect.Progr
     for (pn.items("attrs")) |an| {
         const i = an.int("slot") orelse continue;
         if (i >= desc.attrs.len) continue;
-        const at = for (info.attrList()) |at| {
+        const at = for (info.attrs) |at| {
             if (at.location != null and at.location.? == i) break at;
         } else continue;
         desc.attrs[i].base_type = .FLOAT;
@@ -349,24 +349,6 @@ fn checkMeshSlot(o: struct { table: []const fx.MeshSlot, name: []const u8, slot:
     if (want == o.slot) return;
     o.d.print("{s}: program '{s}': {s} has binding {d}; the 3D renderer binds it at {d} (enginex/mesh.glsl)\n", .{ o.file, o.program, o.name, o.slot, want });
     return error.InvalidShader;
-}
-
-/// Copies the strings of a program reflection into `a`.
-fn detach(a: std.mem.Allocator, p: *reflect.Program) std.mem.Allocator.Error!void {
-    p.vs_section = try a.dupe(u8, p.vs_section);
-    for (p.blocks[0..p.n_blocks]) |*b| {
-        b.name = try a.dupe(u8, b.name);
-        for (b.members[0..b.n]) |*m| m.name = try a.dupe(u8, m.name);
-    }
-    for (p.images[0..p.n_images]) |*im| {
-        im.name = try a.dupe(u8, im.name);
-        im.kind = try a.dupe(u8, im.kind);
-    }
-    for (p.samplers[0..p.n_samplers]) |*s| s.name = try a.dupe(u8, s.name);
-    for (p.attrs[0..p.n_attrs]) |*at| {
-        at.name = try a.dupe(u8, at.name);
-        at.ty = try a.dupe(u8, at.ty);
-    }
 }
 
 // ------------------------------------------------------------------------------ tests
@@ -408,4 +390,63 @@ test "shdc: SPIR-V binding numbers keep their trailing semicolon out of the numb
         \\    spirv_set1_binding_n: 32;
     );
     try std.testing.expectEqual(@as(u32, 32), root.items("samplers")[0].int("spirv_set1_binding_n").?);
+}
+
+test "shdc: a program keeps its reflection once the parser's arena and the shader text are gone (hot reload frees both; no public interface reaches the gap)" {
+    const gpa = std.testing.allocator;
+    var out = try test_scratch.Scratch.init();
+    defer out.deinit();
+    try out.write("look.vert", "void main() {}\n");
+    try out.write("look.frag", "void main() {}\n");
+    var vb: [512]u8 = undefined;
+    var fb: [512]u8 = undefined;
+    const yaml = try gpa.print(
+        \\shaders:
+        \\  -
+        \\    slang: glsl410
+        \\    programs:
+        \\      -
+        \\        name: look
+        \\        vertex_func:
+        \\          path: {s}
+        \\        fragment_func:
+        \\          path: {s}
+    , .{ try out.pathOf(&vb, "look.vert"), try out.pathOf(&fb, "look.frag") });
+    defer gpa.free(yaml);
+    const src = try gpa.dupe(u8,
+        \\@vs vs
+        \\in vec2 pos;
+        \\in vec2 uv0;
+        \\@end
+        \\@fs fs
+        \\layout(binding=1) uniform fs_params { vec3 tint; float amount; };
+        \\layout(binding=0) uniform texture2D screen;
+        \\layout(binding=0) uniform sampler smp;
+        \\@end
+        \\@program look vs fs
+    );
+    defer gpa.free(src);
+    var progs: std.ArrayList(Dyn) = .empty;
+    defer {
+        for (progs.items) |*p| p.deinit();
+        progs.deinit(gpa);
+    }
+    var d: Diag = .{};
+    {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const refl = try reflect.parse(.{ .arena = arena.allocator(), .file = "look.glsl", .src = src, .d = &d });
+        try build(.{ .gpa = gpa, .out = &progs, .file = "look.glsl", .refl = &refl, .rel = yaml, .load_opts = &d });
+    }
+    @memset(src, 'x');
+    const info = &progs.items[0].info;
+    const block = info.blockNamed("fs_params").?;
+    try std.testing.expectEqualStrings("tint", block.members[0].name);
+    try std.testing.expectEqualStrings("amount", block.members[1].name);
+    try std.testing.expectEqualStrings("screen", info.images[0].name);
+    try std.testing.expectEqualStrings("texture2D", info.images[0].kind);
+    try std.testing.expectEqualStrings("smp", info.samplers[0].name);
+    try std.testing.expectEqualStrings("uv0", info.attrs[1].name);
+    try std.testing.expectEqualStrings("vec2", info.attrs[1].ty);
+    try std.testing.expectEqualStrings("vs", info.vs_section);
 }
