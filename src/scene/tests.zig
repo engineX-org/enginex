@@ -527,7 +527,7 @@ test "scene: what a component derives through another is added by a load, a spaw
     const reg = registry();
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, "c.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Car = .{ .speed = 3 } } } } }", .{});
     defer l.deinit();
