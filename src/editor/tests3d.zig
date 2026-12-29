@@ -2463,7 +2463,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     try std.testing.expectEqual(joints.len, counter.n);
     for (joints) |nd| try std.testing.expectEqual(@as(?bool, true), hips.accepts(md.nodes[nd].name));
     try std.testing.expectEqual(@as(?bool, false), hips.accepts("tail"));
-    try std.testing.expect(render3d_attach.jointIndex(md, "tail") == null);
+    try std.testing.expect(md.jointIndex("tail") == null);
 
     doc.select(1);
     h.settle();

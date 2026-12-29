@@ -523,7 +523,7 @@ fn boundsCheck(gpa: std.mem.Allocator, f: *Failure) !void {
     const plain = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(3, 0, 30) }, render3d.Mesh3D{ .mesh = "hero.glb" }, render3d.Animator3D{ .clip = "Idle-loop" } });
     sim.tick(dt);
     const md = &e.Assets.of(sim.world).?.models.get(sim.world.get(render3d.Mesh3D, ent).?.rt.asset).model;
-    const ab = render3d.anim_lod.animBox(md);
+    const ab = render3d.anim_lod.animBox(.{ .md = md, .animator = sim.world.get(render3d.Animator3D, ent) });
     const pad = md.bounds.extents().scale(0.3);
     const box = Aabb{ .min = md.bounds.min.sub(pad).min(ab.min), .max = md.bounds.max.add(pad).max(ab.max) };
     var worst_out: f32 = 0;

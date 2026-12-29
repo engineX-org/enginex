@@ -65,18 +65,15 @@ pub fn save(files: *const fileio.AssetFiles, asset_path: []const u8, file: File)
 /// The rig of a model with a skeleton. `a` owns the result.
 pub fn rigOfModel(a: std.mem.Allocator, md: *const Model) !rt.Rig {
     const sk = &md.skeleton.?;
-    const skin = md.skin.?;
-    const n = skin.joints.len;
-    const names = try a.alloc([]const u8, n);
+    const n = sk.joints;
     const base = try a.alloc(rt.Rows, n);
     const rest = try a.alloc(rt.Trs, n);
     const gp: pose_mod.Pose = .{ .groups = @constCast(sk.rest) };
     for (0..n) |j| {
-        names[j] = md.nodes[skin.joints[j]].name;
         base[j] = if ((sk.has_base >> @intCast(j)) & 1 != 0) sk.base[j] else pose_mod.identity_rows;
         rest[j] = gp.joint(j);
     }
-    return rt.Rig.init(a, names, sk.parent, base, rest);
+    return rt.Rig.init(a, md.joint_names, sk.parent, base, rest);
 }
 
 pub const Mapping = struct {
@@ -90,9 +87,7 @@ pub const Mapping = struct {
 
 pub fn mappingOf(a: std.mem.Allocator, files: *const fileio.AssetFiles, md: *const Model) ?Mapping {
     const sk = &(md.skeleton orelse return null);
-    const skin = md.skin.?;
-    const names = a.alloc([]const u8, skin.joints.len) catch return null;
-    for (names, skin.joints) |*o, nd| o.* = md.nodes[nd].name;
+    const names = md.joint_names;
     const loaded = load(a, files, md.path);
     var cur = hum.resolve(names, sk.parent, loaded.file);
     if (cur.n_issues < hum.max_issues) {

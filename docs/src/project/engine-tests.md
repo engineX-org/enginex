@@ -123,6 +123,7 @@ request.
 | `test-checks3d-taasharpen` | Rendered check that the sharpening of the temporal pass cannot push a bright rim past its bound (window and GPU) |
 | `test-checks3d-textures` | Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU) |
 | `test-checks3d-trails` | Rendered check of trails (window and GPU) |
+| `test-checks3d-twoskin` | Rendered check of a file with two skins on one armature: both meshes bend with the joints they share (window and GPU) |
 | `test-checks3d-volfog` | Rendered check of volumetric fog (window and GPU) |
 | `test-checks3d-water` | Rendered check of a mesh drawn with a game's shader: waves, the engine's lighting, refraction of the scene (window and GPU) |
 | `test-checks3d-worldpos` | Rendered check of the camera fields of a material: world positions rebuilt from the depth, the camera's position and view, the sun, and mat4 and array parameters (window and GPU) |

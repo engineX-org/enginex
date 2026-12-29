@@ -1020,7 +1020,7 @@ fn ikEntity(e: *Editor) ?u32 {
     next: for (e.items.items) |it| {
         if (w.get(render3d_anim.Animator3D, it.e) == null or w.get(ik.IkRig, it.e) != null) continue;
         const asset = scene3.modelOf(w, it.e) orelse continue;
-        for (ik_joints) |name| if (ik.jointIndex(&asset.model, name) == null) continue :next;
+        for (ik_joints) |name| if (asset.model.jointIndex(name) == null) continue :next;
         return it.sid;
     }
     return null;

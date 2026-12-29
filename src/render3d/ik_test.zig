@@ -101,7 +101,7 @@ fn modelOf(w: *ecs.World, e: Entity) *const @import("model.zig").Model {
 
 fn jointModel(w: *ecs.World, e: Entity, name: []const u8) Vec3 {
     const md = modelOf(w, e);
-    const j = attach.jointIndex(md, name).?;
+    const j = md.jointIndex(name).?;
     const rows = anim.FramePalettes.of(w).current(w.get(anim.Animator3D, e).?).?;
     const bind = attach.invertRows(md.skeleton.?.inverse_bind[j]);
     const m = pose_mod.mulRows(f32, rows[j], bind);
@@ -474,7 +474,7 @@ fn worldRot(w: *ecs.World, e: Entity, j: usize) Quat {
 
 fn localTurn(w: *ecs.World, a: Entity, b: Entity, name: []const u8) f32 {
     const md = modelOf(w, a);
-    const j = attach.jointIndex(md, name).?;
+    const j = md.jointIndex(name).?;
     const p: usize = @intCast(md.skeleton.?.parent[j]);
     const la = worldRot(w, a, p).conjugate().mul(worldRot(w, a, j));
     const lb = worldRot(w, b, p).conjugate().mul(worldRot(w, b, j));
@@ -504,7 +504,7 @@ test "ik: look-at and chain constraints on a character keep every joint inside i
         any_turn = any_turn or t > 0.02;
     }
     try std.testing.expect(any_turn);
-    const head = attach.jointIndex(md, "Head").?;
+    const head = md.jointIndex("Head").?;
     const total = @import("../anim/ik.zig").angleOf(worldRot(&w, plain, head).conjugate().mul(worldRot(&w, hero, head)));
     try std.testing.expect(total <= std.math.degreesToRadians(40) * 1.2);
     for ([_][]const u8{ "clavicle_l", "upperarm_l", "lowerarm_l" }) |n| {

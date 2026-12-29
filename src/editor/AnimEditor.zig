@@ -294,11 +294,7 @@ fn rigOf(doc: *Doc, ent: ecs.Entity, a: Allocator) Rig {
         const out = a.alloc(graph.ClipDuration, clips.len) catch return rig;
         for (clips, out) |cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration };
         rig.clips = out;
-        if (md.skin) |skin| {
-            const names = a.alloc([]const u8, skin.joints.len) catch return rig;
-            for (skin.joints, names) |nd, *o| o.* = md.nodes[nd].name;
-            rig.joints = names;
-        }
+        rig.joints = md.joint_names;
         return rig;
     }
     return .{};

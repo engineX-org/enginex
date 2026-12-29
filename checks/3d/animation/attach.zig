@@ -61,7 +61,7 @@ fn skinPoint(sim: *Sim, a: Actor, alpha: f32) Vec3 {
     const w = sim.world;
     const md = &e.Assets.of(w).?.models.get(w.get(render3d.Mesh3D, a.body).?.rt.asset).model;
     const sk = &md.skeleton.?;
-    const j = attach.jointIndex(md, joint_name).?;
+    const j = md.jointIndex(joint_name).?;
     var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
     arena.reset();
     const rest = sk.jointWorld(arena.pose(sk), j);

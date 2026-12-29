@@ -245,7 +245,7 @@ test "render3d: a frame places the attachment where the skin is at that alpha, a
         render.Render3d.beginFrame(&b, camera3d.current(&b), 0.4);
         const rows = anim.FramePalettes.of(&b).current(b.get(anim.Animator3D, rb.target).?).?;
         const md = &env.loaded.models.get(b.get(comps.Mesh3D, rb.target).?.rt.asset).model;
-        const j = attach.jointIndex(md, "Bone2").?;
+        const j = md.jointIndex("Bone2").?;
         const tw = tr.GlobalTransform3D.interpolate(b.get(tr.PrevTransform3D, rb.target).?.*, b.get(tr.GlobalTransform3D, rb.target).?.*, 0.4);
         var arena: anim.skeleton_pose.PoseArena = undefined;
         arena.reset();

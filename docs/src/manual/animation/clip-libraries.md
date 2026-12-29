@@ -81,8 +81,5 @@ second. It reads the files that differ and bakes again those whose bytes
 changed. The entities that play a clip of a changed library keep their place by
 clip name.
 
-A file with more than one skin fails to load, since a library binds to one
-skeleton at a time.
-
 `tools/trim_glb.py --mesh-only` and `--clips-only`, in the engine repository,
 split a file into a mesh and a library.

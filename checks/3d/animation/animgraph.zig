@@ -142,12 +142,6 @@ fn near(a: f32, b: f32) bool {
     return @abs(a - b) <= 1e-4;
 }
 
-fn jointIndex(md: *const render3d.model.Model, name: []const u8) ?usize {
-    const skin = md.skin orelse return null;
-    for (skin.joints, 0..) |nd, j| if (std.mem.eql(u8, md.nodes[nd].name, name)) return j;
-    return null;
-}
-
 fn palettesEqual(a: *const Run, b: *const Run, j: usize) bool {
     return std.mem.eql(f32, &a.palette[j], &b.palette[j]);
 }
@@ -261,13 +255,13 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
         const md = &e.Assets.of(a.sim.world).?.models.get(mr.rt.asset).model;
         var masked_same: u32 = 0;
         for ([_][]const u8{ "Hips", "LegLUp", "LegRLo", "Root" }) |nm| {
-            const j = jointIndex(md, nm) orelse return error.NoJoint;
+            const j = md.jointIndex(nm) orelse return error.NoJoint;
             f.check(palettesEqual(a, b, j), "joint {s} moved under a layer masked to the spine", .{nm});
             masked_same += 1;
         }
         var upper_differs: u32 = 0;
         for ([_][]const u8{ "ArmLUp", "ArmRLo", "Head" }) |nm| {
-            const j = jointIndex(md, nm) orelse return error.NoJoint;
+            const j = md.jointIndex(nm) orelse return error.NoJoint;
             if (!palettesEqual(a, b, j)) upper_differs += 1;
         }
         f.check(upper_differs >= 2, "only {d} of three upper-body joints moved under the layer", .{upper_differs});

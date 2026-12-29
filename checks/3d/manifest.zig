@@ -298,6 +298,11 @@ pub const checks = [_]Check{
         .about = "Rendered check of vertices weighted to 8 joints (window and GPU)",
     },
     .{
+        .name = "twoskin",
+        .scene = "scenes/twoskin.scene",
+        .about = "Rendered check of a file with two skins on one armature: both meshes bend with the joints they share (window and GPU)",
+    },
+    .{
         .name = "morph",
         .scene = "scenes/morph.scene",
         .features = &.{ "taa", "velocity_view" },

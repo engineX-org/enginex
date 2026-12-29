@@ -13,16 +13,20 @@
 | `checks/double_sided_quad.gltf` | CC0 1.0 (public domain dedication), made by `tools/make_double_sided_quad.py` for the shadow bias check: a 1 m quad with a double-sided material |
 | `checks/water_grid.gltf` | CC0 1.0 (public domain dedication), made by `tools/make_water_grid.py` for the water check: a 1 m plane of 48 x 48 squares whose vertices a shader moves |
 | `checks/morph_sparse.glb`, `checks/morph_skinned.glb` | CC0 1.0 (public domain dedication), made by `tools/make_morph.py` for the morph target check: a grid with sparse targets and a ribbon on 9 joints |
+| `checks/twoskin.glb` | CC0 1.0 (public domain dedication), made by `tools/make_two_skins.py` for the check of a file with two skins: two ribbons, one skin each, on one chain of four joints |
 | `checks/textures/` | CC0 1.0 (public domain dedication), made by `tools/make_texture_check.py` for the textures check: a ramp, a grey texel, a checker and a Radiance sky of one colour |
 | `checks/AnimatedMorphCube.glb` | CC0 1.0, see below |
 
 ## checks/AnimatedMorphCube.glb
 
-- Work: Animated Morph Cube, a cube with two morph targets (`thin`, `angle`) and a clip `Square` that animates their weights.
+- Work: Animated Morph Cube, a cube with two morph targets (`thin`, `angle`) and
+  a clip `Square` that animates their weights.
 - Author: Microsoft, 2017.
-- Source: the Khronos glTF Sample Assets, https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/AnimatedMorphCube
+- Source: the Khronos glTF Sample Assets,
+  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/AnimatedMorphCube
   (`glTF-Binary/AnimatedMorphCube.glb`, 6752 bytes, unchanged, SHA-256
   214ee56160a50dbf22543a1d66dbf860986e87f0efac3d89feac1359d0e6aeab).
 - Licence: Creative Commons Zero v1.0 Universal for the model files
-  (https://creativecommons.org/publicdomain/zero/1.0/); the sample assets' own documentation is CC BY 4.0.
+  (https://creativecommons.org/publicdomain/zero/1.0/); the sample assets' own
+  documentation is CC BY 4.0.
 - Fetched: 2026-12-22.
