@@ -75,3 +75,38 @@ pub fn setSmaa(o: struct { gfx: *gfx.Gfx, on: bool, preset: f32, threshold: f32 
 pub fn setFirstPerson(o: struct { world: *ecs.World, on: bool }) void {
     if (byName(o.world, "first person camera")) |ent| o.world.get(e.camera3d.Camera3D, ent).?.enabled = o.on;
 }
+
+/// The pixel of `img` that the world point `at` lands on, through the view projection `vp`.
+pub fn pixelOf(vp: e.math3d.Mat4, at: e.math3d.Vec3, img: gfx.Rgba) [2]i32 {
+    const clip = vp.transform4(at);
+    return .{
+        @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(img.w))),
+        @intFromFloat((1 - (clip.y / clip.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(img.h))),
+    };
+}
+
+/// Mean colour (0..255) of the 9 x 9 pixels around `at`.
+pub fn mean(img: gfx.Rgba, at: [2]i32) [3]f32 {
+    var sum = [3]f32{ 0, 0, 0 };
+    var n: f32 = 0;
+    var j: i32 = -4;
+    while (j <= 4) : (j += 1) {
+        var i: i32 = -4;
+        while (i <= 4) : (i += 1) {
+            const xx = std.math.clamp(at[0] + i, 0, @as(i32, @intCast(img.w)) - 1);
+            const yy = std.math.clamp(at[1] + j, 0, @as(i32, @intCast(img.h)) - 1);
+            const o = (@as(usize, @intCast(yy)) * img.w + @as(usize, @intCast(xx))) * 4;
+            for (0..3) |c| sum[c] += @floatFromInt(img.px[o + c]);
+            n += 1;
+        }
+    }
+    return .{ sum[0] / n, sum[1] / n, sum[2] / n };
+}
+
+pub fn luma(c: [3]f32) f32 {
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+
+pub fn share(c: [3]f32, ch: usize) f32 {
+    return c[ch] / @max(c[0] + c[1] + c[2], 1e-3);
+}

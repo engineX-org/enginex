@@ -42,6 +42,7 @@ const scene3 = @import("scene3.zig");
 const AnimEditor = @import("AnimEditor.zig");
 const Assets = @import("Assets.zig");
 const BonemapEditor = if (profile.has3d) @import("BonemapEditor.zig") else struct {};
+const render3d_line = if (profile.has3d) @import("../render3d/line.zig") else struct {};
 const Check = @import("Check.zig");
 const ConsolePanel = @import("ConsolePanel.zig");
 const Editor = @This();
@@ -548,7 +549,10 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.sheet_editor.draw(e);
     if (comptime profile.has3d) e.bonemap_editor.draw(e);
     e.doc.previewAnimators(if (e.freeze_preview) 0 else dt);
-    if (e.doc.mode == .edit) transform.propagateAll(e.doc.world());
+    if (e.doc.mode == .edit) {
+        transform.propagateAll(e.doc.world());
+        if (comptime profile.has3d) render3d_line.update(e.doc.world());
+    }
 }
 
 const script_start: u32 = 130;

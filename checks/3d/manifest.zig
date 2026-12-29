@@ -270,6 +270,18 @@ pub const checks = [_]Check{
         .about = "Rendered check of debug drawing (window and GPU)",
     },
     .{
+        .name = "runtimemesh",
+        .scene = "scenes/runtimemesh.scene",
+        .about = "Rendered check of a model made at run time and changed over frames: it grows, moves and changes colour (window and GPU)",
+    },
+    .{
+        .name = "line3d",
+        .scene = "scenes/line3d.scene",
+        .msaa = false,
+        .runs = &.{ .{ .name = default_run }, .{ .name = "motion", .features = &.{ "taa", "velocity_view" } } },
+        .about = "Rendered check of Line3D: hidden by a wall in front of it, lit by the sun, casting a shadow, fogged far away, and with the motion of its points in the velocity target (window and GPU)",
+    },
+    .{
         .name = "skin256",
         .scene = "scenes/skin256.scene",
         .features = &.{ "taa", "velocity_view" },

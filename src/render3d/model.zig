@@ -26,6 +26,8 @@ pub const max_nodes = 1024;
 
 pub const anim_margin: f32 = 0.1;
 
+pub const runtime_prefix = "runtime:";
+
 /// Static mesh vertex, 48 bytes. `tangent.w` is the bitangent sign.
 pub const Vertex = extern struct {
     pos: [3]f32,
@@ -297,15 +299,54 @@ pub const Model = struct {
         return true;
     }
 
+    /// A model of one mesh with one primitive and one material at the origin, held by `arena`, which it takes.
+    pub fn ofMesh(o: struct { arena: *std.heap.ArenaAllocator, name: []const u8, vertices: []Vertex, indices: []u32, bounds: Aabb, material: Material, images: []Image = &.{} }) LoadError!Model {
+        const a = o.arena.allocator();
+        const empty_file = try fileio.alloc.alloc(u8, 0);
+        errdefer fileio.alloc.free(empty_file);
+        const name = try a.dupe(u8, o.name);
+        const meshes = try a.alloc(Mesh, 1);
+        const prims = try a.alloc(Primitive, 1);
+        prims[0] = .{ .first_index = 0, .index_count = @intCast(o.indices.len), .material = 0 };
+        meshes[0] = .{ .name = name, .vertices = o.vertices, .skin_vertices = &.{}, .indices = o.indices, .primitives = prims, .bounds = o.bounds };
+        const mats = try a.alloc(Material, 1);
+        mats[0] = o.material;
+        const insts = try a.alloc(Instance, 1);
+        insts[0] = .{ .mesh = 0, .node = 0, .offset = Mat4.identity };
+        const nodes = try a.alloc(Node, 1);
+        nodes[0] = .{ .name = name, .parent = -1, .t = .{}, .r = .{}, .s = Vec3.one, .mesh = 0, .skin = -1 };
+        const order = try a.alloc(u32, 1);
+        order[0] = 0;
+        return .{
+            .arena = o.arena.*,
+            .file = empty_file,
+            .path = name,
+            .meshes = meshes,
+            .materials = mats,
+            .images = o.images,
+            .nodes = nodes,
+            .order = order,
+            .instances = insts,
+            .skin = null,
+            .clips = &.{},
+            .bounds = o.bounds,
+        };
+    }
+
     pub fn clipIndex(md: *const Model, name: []const u8) ?u32 {
         for (md.clips, 0..) |cl, i| if (std.mem.eql(u8, cl.name, name)) return @intCast(i);
         return null;
     }
 
-    /// Reads the model at `path` below the asset root of `files`, or makes the `builtin:` mesh of that name.
+    /// Reads the model at `path` below the asset root of `files`, or makes the `builtin:` mesh of that name. A
+    /// `runtime:` name is `error.NotFound`: only `Models.fromVertices` makes those.
     /// `lod` generates levels of detail at import. `diag` takes the reason of a failed load; null prints it.
     pub fn load(o: struct { gpa: std.mem.Allocator, files: *const fileio.AssetFiles, path: []const u8, lod: lod.Settings = .{}, keep_raw: bool = false, diag: ?*Diag = null }) LoadError!Model {
         if (std.mem.startsWith(u8, o.path, "builtin:")) return builtin(o.gpa, o.path, o.diag);
+        if (std.mem.startsWith(u8, o.path, runtime_prefix)) {
+            problem(o.diag, "model: '{s}' is made by the game (`Models.fromVertices`), not read from a file\n", .{o.path});
+            return error.NotFound;
+        }
         const data = o.files.read(o.path) orelse {
             problem(o.diag, "model: cannot read {s}\n", .{o.path});
             return error.NotFound;
@@ -701,8 +742,6 @@ fn builtin(gpa: std.mem.Allocator, name: []const u8, diag: ?*Diag) LoadError!Mod
     var arena = std.heap.ArenaAllocator.init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
-    const empty_file = try fileio.alloc.alloc(u8, 0);
-    errdefer fileio.alloc.free(empty_file);
     var verts: std.ArrayList(Vertex) = .empty;
     var idx: std.ArrayList(u32) = .empty;
     var bounds = Aabb{};
@@ -737,12 +776,7 @@ fn builtin(gpa: std.mem.Allocator, name: []const u8, diag: ?*Diag) LoadError!Mod
             try idx.appendSlice(a, &.{ base, base + 1, base + 2, base, base + 2, base + 3 });
         }
     }
-    const meshes = try a.alloc(Mesh, 1);
-    const prims = try a.alloc(Primitive, 1);
-    prims[0] = .{ .first_index = 0, .index_count = @intCast(idx.items.len), .material = 0 };
-    meshes[0] = .{ .name = name, .vertices = verts.items, .skin_vertices = &.{}, .indices = idx.items, .primitives = prims, .bounds = bounds };
-    const mats = try a.alloc(Material, 1);
-    mats[0] = .{ .name = "builtin", .bare = .{ .base_color = if (is_ground) .{ 1, 1, 1, 1 } else .{ 0.3, 0.29, 0.28, 1 }, .metallic = 0, .roughness = 0.8 } };
+    var mat: Material = .{ .name = "builtin", .bare = .{ .base_color = if (is_ground) .{ 1, 1, 1, 1 } else .{ 0.3, 0.29, 0.28, 1 }, .metallic = 0, .roughness = 0.8 } };
     var images: []Image = &.{};
     if (is_ground) {
         const size = 1024;
@@ -750,29 +784,10 @@ fn builtin(gpa: std.mem.Allocator, name: []const u8, diag: ?*Diag) LoadError!Mod
         flagstones(px, size);
         images = try a.alloc(Image, 1);
         images[0] = .{ .name = "flagstones", .raw = px, .raw_w = size, .raw_h = size };
-        mats[0].base_color_image = 0;
-        mats[0].bare.?.roughness = 0.9;
+        mat.base_color_image = 0;
+        mat.bare.?.roughness = 0.9;
     }
-    const insts = try a.alloc(Instance, 1);
-    insts[0] = .{ .mesh = 0, .node = 0, .offset = Mat4.identity };
-    const nodes = try a.alloc(Node, 1);
-    nodes[0] = .{ .name = name, .parent = -1, .t = .{}, .r = .{}, .s = Vec3.one, .mesh = 0, .skin = -1 };
-    const order = try a.alloc(u32, 1);
-    order[0] = 0;
-    return .{
-        .arena = arena,
-        .file = empty_file,
-        .path = try a.dupe(u8, name),
-        .meshes = meshes,
-        .materials = mats,
-        .images = images,
-        .nodes = nodes,
-        .order = order,
-        .instances = insts,
-        .skin = null,
-        .clips = &.{},
-        .bounds = bounds,
-    };
+    return Model.ofMesh(.{ .arena = &arena, .name = name, .vertices = verts.items, .indices = idx.items, .bounds = bounds, .material = mat, .images = images });
 }
 
 /// Smooth value noise on a lattice of `period` texels (tileable over `size`).

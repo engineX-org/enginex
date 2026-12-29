@@ -349,6 +349,25 @@ Only in 3D games.
 | `break_distance` | f32 | `0` | A jump of the entity longer than this, in metres, starts a new path (a teleport leaves no ribbon across the level). 0 joins everything. |
 | `look` | Look | `.{ .width = 0.2, .width_curve = .{ 1, 0.7, 0.35, 0 }, .color_ramp = .{ .{ 1, 1, 1 }, .{ 1, 1, 1, 0.7 }, .{ 1, 1, 1, 0.35 }, .{ 1, 1, 1, 0 } }, .energy = 1, .blend = .alpha, .texture = "", .texture_repeat = 1, .edge_softness = 0.5, .softness = 0.25 }` | The width, colour, texture and blending of the ribbon. |
 
+## Line3D
+
+A ribbon of `width` through `points`, in the entity's space. The entity needs a `Transform3D`; it gets a `Mesh3D` that draws the ribbon, which the line sets every tick and a scene file does not hold. Moving the points every tick is what it is for: give `points` a new slice, or change the one it has.
+
+Only in 3D games.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `points` | []Vec3 | `.{ .{ 0, 0, 0 }, .{ 0, 1, 0 } }` | The points the ribbon goes through, in order, in the entity's space. Fewer than two draw nothing. |
+| `width` | f32 | `0.05` | Width of the ribbon, in the entity's units. |
+| `color` | Color | `.{ 1, 1, 1 }` | The colour of the ribbon (sRGB), which the material multiplies. |
+| `metallic` | f32 | `0` | 0 is a dielectric, 1 a metal. |
+| `roughness` | f32 | `0.8` | 0 is a mirror, 1 fully rough. |
+| `material` | string | `""` | A `.material` file that draws the ribbon in place of the render graph's (relative to the graph's folder), as for `Mesh3D`. Its texture coordinates: `u` runs along the line in metres, `v` across it from 0 to 1. |
+| `facing` | Facing (`.camera`, `.up`) | `.camera` |  |
+| `up` | Vec3 | `.{ 0, 1, 0 }` | With `.up`: the direction the ribbon's front faces. |
+| `visible` | bool | `true` | False hides the ribbon from the camera. It still casts a shadow while `cast_shadows` is true. |
+| `cast_shadows` | bool | `true` |  |
+
 ## Camera3D
 
 A 3D virtual camera. Its `Transform3D` places it. The brain shows the enabled camera with the highest `priority`.

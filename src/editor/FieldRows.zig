@@ -216,6 +216,15 @@ fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
                     ctx.where_len = el_where;
                 }
                 if (n > shown) ig.textColoredf(dim, "... {d} more", .{n - shown});
+                if (f.kind != .array and !ctx.readonly) {
+                    c.igTableNextRow();
+                    _ = c.igTableSetColumnIndex(1);
+                    if (c.igSmallButton("+")) ctx.changed = work.appendCopyOfLast(ctx, f, bytes) or ctx.changed;
+                    ui.marks.mark("add:{s}", .{ctx.at()});
+                    c.igSameLine();
+                    if (c.igSmallButton("-")) ctx.changed = work.shrink(f, bytes) or ctx.changed;
+                    ui.marks.mark("remove:{s}", .{ctx.at()});
+                }
                 c.igTreePop();
             }
             return;
@@ -514,24 +523,60 @@ const SliceEdit = struct {
     base: []u8,
     scratch: ?[]align(16) u8 = null,
     n: usize = 0,
+    size: usize = 0,
 
     fn begin(ctx: *FieldRows, f: *const Field, bytes: []u8) SliceEdit {
         if (f.kind == .array) return .{ .base = bytes };
         if (f.kind == .list) return .{ .base = f.itemBytes(bytes) };
+        const size = f.elem.?.size;
         const sl = scene.pick.sliceBytes(bytes);
-        if (sl.len == 0) return .{ .base = bytes[0..0] };
-        const live = @constCast(sl.ptr)[0 .. sl.len * f.elem.?.size];
+        if (sl.len == 0) return .{ .base = bytes[0..0], .size = size };
+        const live = @constCast(sl.ptr)[0 .. sl.len * size];
         const copy = ctx.ed.gpa.alignedAlloc(u8, .@"16", live.len) catch return .{ .base = live };
         @memcpy(copy, live);
-        return .{ .base = copy, .scratch = copy, .n = sl.len };
+        return .{ .base = copy, .scratch = copy, .n = sl.len, .size = size };
+    }
+
+    fn appendCopyOfLast(w: *SliceEdit, ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
+        const size = f.elem.?.size;
+        if (f.kind == .list) {
+            const n = f.itemCount(bytes);
+            if (n >= f.len) return false;
+            f.list.?.setLen(bytes, n + 1);
+            w.base = f.itemBytes(bytes);
+            if (n > 0) @memcpy(w.base[n * size ..][0..size], w.base[(n - 1) * size ..][0..size]) else @memset(w.base[0..size], 0);
+            return true;
+        }
+        const old = w.base[0 .. w.n * size];
+        const copy = ctx.ed.gpa.alignedAlloc(u8, .@"16", old.len + size) catch return false;
+        @memcpy(copy[0..old.len], old);
+        if (w.n > 0) @memcpy(copy[old.len..], old[old.len - size ..]) else @memset(copy[old.len..], 0);
+        if (w.scratch) |s| ctx.ed.gpa.free(s);
+        w.scratch = copy;
+        w.base = copy;
+        w.n += 1;
+        return true;
+    }
+
+    fn shrink(w: *SliceEdit, f: *const Field, bytes: []u8) bool {
+        if (f.kind == .list) {
+            const n = f.itemCount(bytes);
+            if (n == 0) return false;
+            f.list.?.setLen(bytes, n - 1);
+            w.base = f.itemBytes(bytes);
+            return true;
+        }
+        if (w.n == 0) return false;
+        w.n -= 1;
+        return true;
     }
 
     fn end(w: *SliceEdit, ctx: *FieldRows, bytes: []u8, changed: bool) void {
         const copy = w.scratch orelse return;
         defer ctx.ed.gpa.free(copy);
         if (!changed) return;
-        const kept = ctx.ed.doc.pool.allocator().alignedAlloc(u8, .@"16", copy.len) catch return;
-        @memcpy(kept, copy);
+        const kept = ctx.ed.doc.pool.allocator().alignedAlloc(u8, .@"16", w.n * w.size) catch return;
+        @memcpy(kept, copy[0..kept.len]);
         fields.setSlice(bytes, kept.ptr, w.n);
     }
 };

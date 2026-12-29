@@ -40,6 +40,7 @@ const ibl = @import("ibl.zig");
 const ik = @import("ik.zig");
 const jobs = @import("../ecs/jobs.zig");
 const lights_mod = @import("lights.zig");
+const line = @import("line.zig");
 const lod = @import("lod.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
@@ -317,7 +318,7 @@ const max_point_faces = lights_mod.max_point_shadows * shadow.faces_per_light;
 // ------------------------------------------------------------------------------ systems
 
 /// Registers the systems of the 3D renderer: asset resolution (`.pre_update`, set `.assets`, after `.transform`) and the
-/// animators (`.update`), the trails (`.post_update`, set `.view`, after the cameras), and the render hook that builds
+/// animators (`.update`), the trails and the ribbons of `Line3D` (`.post_update`, set `.view`, after the cameras), and the render hook that builds
 /// the frame from the 3D camera's view (`camera3d.install` gives the world its camera; without one the frame is built
 /// from the origin). Calling it again does nothing.
 pub fn install(w: *ecs.World) void {
@@ -329,7 +330,9 @@ pub fn install(w: *ecs.World) void {
     attach.install(w);
     w.addSystem(.update, animateSystem);
     w.addSystem(.update, particles.system);
+    w.configureSet(.post_update, .view, .{ .after = &.{.transform} });
     w.addSystemIn(.post_update, .view, "render3d.trail", trail.system);
+    w.addSystemIn(.post_update, .view, "render3d.line", line.update);
 }
 
 const FrameSource = struct {
@@ -356,7 +359,7 @@ fn resolve(w: *ecs.World, gx: ?*gfx.Gfx, loaded: *Assets) void {
     var scan = w.query(.{Mesh3D}).chunks();
     while (scan.next()) |ch| {
         for (ch.slice(Mesh3D)) |mr| {
-            if (!mr.rt.failed and mr.rt.asset == assets.invalid and mr.mesh.len > 0 and models.find(mr.mesh) == null and !loaded.streaming.holds(mr.mesh)) want.append(alloc, mr.mesh) catch return;
+            if (!mr.rt.failed and mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !std.mem.startsWith(u8, mr.mesh, model_mod.runtime_prefix) and models.find(mr.mesh) == null and !loaded.streaming.holds(mr.mesh)) want.append(alloc, mr.mesh) catch return;
         }
     }
     if (want.items.len > 1) models.loadMany(w.pool, want.items);
@@ -367,11 +370,14 @@ fn resolve(w: *ecs.World, gx: ?*gfx.Gfx, loaded: *Assets) void {
 }
 
 /// Loads the model and the override material of a renderer that has not got them yet. The material needs the graphics
-/// device of `gfx`, the renderer that draws the world (`Gfx.of`). Without one it stays unloaded.
+/// device of `gfx`, the renderer that draws the world (`Gfx.of`). Without one it stays unloaded. A `runtime:` model
+/// that the game has not made yet is not an error: the mesh shows once `Models.fromVertices` makes it.
 pub fn resolveOne(o: struct { assets: *Assets, pool: ?*jobs.Pool, gfx: ?*gfx.Gfx, mr: *Mesh3D }) void {
     const mr = o.mr;
     if (mr.rt.failed) return;
-    if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !o.assets.streaming.holds(mr.mesh)) {
+    if (mr.rt.asset == assets.invalid and std.mem.startsWith(u8, mr.mesh, model_mod.runtime_prefix)) {
+        mr.rt.asset = o.assets.models.find(mr.mesh) orelse return;
+    } else if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !o.assets.streaming.holds(mr.mesh)) {
         mr.rt.asset = o.assets.models.load(o.pool, mr.mesh) catch {
             log.err("render3d: cannot load model '{s}'\n", .{mr.mesh});
             mr.rt.failed = true;
@@ -1387,10 +1393,11 @@ pub const Render3d = struct {
         const e = self.frame.env orelse return;
         if (!self.sdfgi_stage or !e.enabled) return;
         self.gi_gathered = true;
+        const models = &(Assets.of(w) orelse return).models;
         var it = w.query(.{ Mesh3D, tr.GlobalTransform3D }).chunks();
         while (it.next()) |ch| {
             for (ch.entities(), ch.slice(Mesh3D), ch.slice(tr.GlobalTransform3D)) |ent, mr, g| {
-                if (mr.gi_mode != .static or !mr.visible or mr.rt.failed or mr.rt.asset == assets.invalid) continue;
+                if (mr.gi_mode != .static or !mr.visible or mr.rt.failed or mr.rt.asset == assets.invalid or models.madeByGame(mr.rt.asset)) continue;
                 const effect = if (mr.rt.material != no_effect) mr.rt.material else self.opaque_material;
                 self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect }) catch @panic("oom");
             }
@@ -2019,7 +2026,7 @@ pub const Render3d = struct {
         bind.vertex_buffer_offsets[0] = @intCast(self.morph_jobs.items[it.morph].first * @sizeOf(Vertex));
     }
 
-    fn bindPrevVb(self: *Render3d, bind: *sg.Bindings, vb: sg.Buffer, it: *const Item) void {
+    fn bindPrevVb(self: *Render3d, bind: *sg.Bindings, it: *const Item) void {
         if (it.skin != no_morph) {
             const ss = &self.skin_sets[self.view_set];
             bind.vertex_buffers[4] = ss.prev;
@@ -2027,7 +2034,7 @@ pub const Render3d = struct {
             return;
         }
         if (it.morph == no_morph) {
-            bind.vertex_buffers[4] = vb;
+            bind.vertex_buffers[4] = self.frame.models[it.asset].?.prevVb(it.mesh);
             return;
         }
         const ms = &self.morph_sets[self.view_set];
@@ -2493,6 +2500,7 @@ pub const Render3d = struct {
         self.ensureGpu();
         const z = prof.zone("render3d.upload");
         defer z.end();
+        loaded.models.flushRuntime(gx.frame_count);
         self.volfog.beginView(self.view_set);
         self.ssil.beginView(self.view_set);
         self.sdfgi.beginView(self.view_set);
@@ -3144,7 +3152,7 @@ pub const Render3d = struct {
                 sg.applyUniforms(mesh_fade_slot, sg.asRange(&fb));
                 var bind = sg.Bindings{};
                 self.bindVb(&bind, mesh.vb, it);
-                self.bindPrevVb(&bind, mesh.vb, it);
+                self.bindPrevVb(&bind, it);
                 bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
                 bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
                 bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
@@ -3168,7 +3176,7 @@ pub const Render3d = struct {
             }
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
-            self.bindPrevVb(&bind, mesh.vb, it);
+            self.bindPrevVb(&bind, it);
             bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
             bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
             bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
