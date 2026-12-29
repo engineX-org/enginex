@@ -817,35 +817,6 @@ pub fn toolbar(e: *Editor) void {
     c.igTextUnformatted("|");
     c.igSameLine();
     const stamped = e.stamp.path();
-    var kb: [32]u8 = undefined;
-    const select_key = keys.Shortcut.select_tool.label(&kb);
-    if (stamped == null) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
-    if (c.igButton("Select##tool_select")) e.stamp.stop(e);
-    if (stamped == null) c.igPopStyleColor();
-    if (c.igIsItemHovered(0)) {
-        var tb: [96]u8 = undefined;
-        c.igSetTooltip(ig.labelf(&tb, "Select and move entities ({s})", .{select_key}).ptr);
-    }
-    c.igSameLine();
-    c.igSetNextItemWidth(170);
-    var sb: [300]u8 = undefined;
-    const stamp_label = if (stamped) |p| ig.labelf(&sb, "Stamp: {s}", .{std.Io.Dir.path.basename(p)}) else ig.labelf(&sb, "Stamp", .{});
-    if (c.igBeginCombo("##tool_stamp", stamp_label.ptr, 0)) {
-        for (e.assets.scenes.items) |p| {
-            if (std.mem.eql(u8, p, d.activePath())) continue;
-            var lb: [300]u8 = undefined;
-            const on = if (e.stamp.path()) |cur| std.mem.eql(u8, cur, p) else false;
-            if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{p}).ptr, on, 0, ig.v2(0, 0))) e.stamp.pick(.{ .ed = e, .file = p });
-        }
-        c.igEndCombo();
-    }
-    if (c.igIsItemHovered(0)) {
-        var tb: [260]u8 = undefined;
-        c.igSetTooltip(ig.labelf(&tb, "Pick a prefab, then click or drag in the Scene view to place an instance in each grid cell. Hold {s} to erase. {s}, Select or a gizmo tool ends it.", .{ keys.Modifier.stamp_erase.name(), select_key }).ptr);
-    }
-    c.igSameLine();
-    c.igTextUnformatted("|");
-    c.igSameLine();
     if (profile.has3d and e.is3d) {
         const tools = [3]struct { op: gizmo.Op, label: [:0]const u8, tip: [:0]const u8 }{
             .{ .op = .translate, .label = "Move##gizmo_move", .tip = "Move (W)" },
@@ -904,6 +875,37 @@ pub fn toolbar(e: *Editor) void {
             if (c.igIsItemHovered(0)) c.igSetTooltip("The polygons of the navigation mesh, in the Scene view only. A selected NavAgent3D shows its path with or without it.");
         }
     }
+    c.igSameLine();
+    c.igTextUnformatted("|");
+    c.igSameLine();
+    var kb: [32]u8 = undefined;
+    const select_key = keys.Shortcut.select_tool.label(&kb);
+    if (stamped == null) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
+    if (c.igButton("Select##tool_select")) e.stamp.stop(e);
+    if (stamped == null) c.igPopStyleColor();
+    if (c.igIsItemHovered(0)) {
+        var tb: [96]u8 = undefined;
+        c.igSetTooltip(ig.labelf(&tb, "Select and move entities ({s})", .{select_key}).ptr);
+    }
+    c.igSameLine();
+    c.igSetNextItemWidth(170);
+    var sb: [300]u8 = undefined;
+    const stamp_label = if (stamped) |p| ig.labelf(&sb, "Stamp: {s}", .{std.Io.Dir.path.basename(p)}) else ig.labelf(&sb, "Stamp", .{});
+    if (c.igBeginCombo("##tool_stamp", stamp_label.ptr, 0)) {
+        for (e.assets.scenes.items) |p| {
+            if (std.mem.eql(u8, p, d.activePath())) continue;
+            var lb: [300]u8 = undefined;
+            const on = if (e.stamp.path()) |cur| std.mem.eql(u8, cur, p) else false;
+            if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{p}).ptr, on, 0, ig.v2(0, 0))) e.stamp.pick(.{ .ed = e, .file = p });
+        }
+        c.igEndCombo();
+    }
+    if (c.igIsItemHovered(0)) {
+        var tb: [260]u8 = undefined;
+        c.igSetTooltip(ig.labelf(&tb, "Pick a prefab, then click or drag in the Scene view to place an instance in each grid cell. Hold {s} to erase. {s}, Select or a gizmo tool ends it.", .{ keys.Modifier.stamp_erase.name(), select_key }).ptr);
+    }
+    c.igSameLine();
+    c.igTextUnformatted("|");
     const cands = d.contextCandidates(d.active_tab);
     const none = cands.len == 0;
     c.igSameLine();
