@@ -269,8 +269,19 @@ fn drawLeafRow(ctx: *FieldRows, f: *const Field, bytes: []u8, label: [:0]const u
     _ = c.igTableSetColumnIndex(1);
     const asset: ?scene.AssetKind = if (f.kind == .string) f.hint.asset else null;
     c.igSetNextItemWidth(if (asset != null) -34 else -std.math.floatMin(f32));
+    const missing = if (asset) |kind| ctx.missingFile(f, scene.pick.sliceBytes(bytes), kind) else false;
+    if (missing) c.igPushStyleColorImVec4(c.ImGuiCol_Text, missing_col);
     if (ctx.widget(f, bytes)) ctx.changed = true;
+    if (missing) c.igPopStyleColor();
     ctx.ed.inspector.marks.mark("value:{s}", .{ctx.at()});
+    if (missing) {
+        ctx.ed.inspector.marks.mark("missing:{s}", .{ctx.at()});
+        if (c.igIsItemHovered(0)) {
+            var tb: [1400]u8 = undefined;
+            const dir = if (asset.? == .scene) ctx.ed.opts.source_dir else ctx.ed.run_assets.files.root();
+            c.igSetTooltip(ig.labelf(&tb, "No file {s} in {s}", .{ scene.pick.sliceBytes(bytes), dir }).ptr);
+        }
+    }
     if (asset) |kind| {
         if (ctx.assetControls(f, bytes, kind)) ctx.changed = true;
     }
@@ -284,6 +295,21 @@ fn drawLeafRow(ctx: *FieldRows, f: *const Field, bytes: []u8, label: [:0]const u
     }
     if (asset) |kind| {
         if (kind == .data) ctx.styleSection(bytes);
+    }
+}
+
+const missing_col = ig.v4(1, 0.4, 0.4, 1);
+
+fn missingFile(ctx: *const FieldRows, f: *const Field, current: []const u8, kind: scene.AssetKind) bool {
+    if (current.len == 0) return false;
+    const ed = ctx.ed;
+    switch (kind) {
+        .scene => {
+            var buf: [1024]u8 = undefined;
+            return !fileio.exists(ed.doc.sourcePath(&buf, current) catch return true);
+        },
+        .data => return dataNote(&ed.doc, &ed.run_assets.files, &f.hint, current) == .missing,
+        .texture, .sound, .font, .other, .panorama => return !ed.run_assets.files.has(current),
     }
 }
 
@@ -330,19 +356,20 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
     switch (kind) {
         .texture => {
             if (!files.has(current)) {
-                ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+                ig.textColoredf(missing_col, "missing", .{});
             } else thumbnail(.{ .assets = ed.run_assets, .path = current, .max_w = 120, .max_h = 56 });
         },
         .data => switch (dataNote(&ed.doc, files, &f.hint, current)) {
             .ok => {},
             .wrong_ext => wrongExt(&f.hint),
-            .missing => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{}),
+            .missing => ig.textColoredf(missing_col, "missing", .{}),
             .unowned => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{}),
         },
+        .scene => if (ctx.missingFile(f, current, kind)) ig.textColoredf(missing_col, "missing", .{}),
         .sound, .font, .other, .panorama => {
             if (!f.hint.extFits(current)) {
                 wrongExt(&f.hint);
-            } else if (files.has(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+            } else if (files.has(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(missing_col, "missing", .{});
         },
     }
     return changed;

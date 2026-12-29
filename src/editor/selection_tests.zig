@@ -39,6 +39,12 @@ pub const Style = struct {
     gain: f32 = 1,
 };
 
+pub const Door = struct {
+    pub const scene_hints = .{ .next = .{ .asset = .scene }, .chime = .{ .asset = .sound } };
+    next: []const u8 = "",
+    chime: []const u8 = "",
+};
+
 pub const Wire = struct {
     to: ecs.Entity = ecs.Entity.null_entity,
 };
@@ -130,7 +136,7 @@ pub const Rig = struct {
         r.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         r.game = try alloc.create(Game);
         r.game.shapes = .{};
-        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, sprite2d.Sprite2D });
+        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, Door, sprite2d.Sprite2D });
         r.game.link = .{ .gpa = alloc, .gfx = r.gx, .assets = r.run_assets };
         r.game.disk = .{ .root = r.scratch.path() };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
