@@ -27,7 +27,8 @@ with several games calls `eng.addGame` once for each.
 | `optimize` | required | Usually `b.standardOptimizeOption(.{})`. |
 | `profile` | required | `.@"2d"` or `.@"3d"`. See [Profiles](#profiles). |
 | `assets` | none | The folder of the game's runtime assets. The build installs a copy next to the executable. |
-| `project_dir` | the build root | The folder the editor reads and writes scenes and the render graph in. |
+| `project_dir` | none | The folder the editor reads and writes scenes and the render graph in, and the folder whose data files `game_files` compiles in. Without it the game has no project folder and `game_files` is empty. |
+| `data_extensions` | none | Endings of the game's own data files, with the dot (`&.{".style"}`). The build compiles in every project file that ends in one, as it does for the engine's own. |
 | `standard_steps` | `true` | `false` leaves out `run`, `test` and the install, for a `build.zig` with several games that names its own steps. |
 | `profiler` | `-Dprofiler` | Compile the profiler. |
 | `editor` | `-Deditor` | Compile the scene editor and Dear ImGui. |

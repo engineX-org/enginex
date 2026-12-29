@@ -52,6 +52,7 @@ const Assets = @import("Assets.zig");
 const audio = @import("audio.zig");
 const build_options = @import("build_options");
 const cpu = @import("platform/cpu.zig");
+const data_files = @import("data_files.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
@@ -366,7 +367,7 @@ const GraphMaterial = std.meta.Child(@FieldType(gfx.GraphSource, "materials"));
 
 fn embeddedMaterials(gpa: std.mem.Allocator, files: []const scene.EmbeddedFile) []const GraphMaterial {
     var list: std.ArrayList(GraphMaterial) = .empty;
-    for (files) |f| if (std.mem.endsWith(u8, f.path, ".material")) list.append(gpa, .{ .name = f.path, .text = f.bytes }) catch @panic("oom");
+    for (files) |f| if (std.mem.endsWith(u8, f.path, data_files.material)) list.append(gpa, .{ .name = f.path, .text = f.bytes }) catch @panic("oom");
     return list.toOwnedSlice(gpa) catch @panic("oom");
 }
 

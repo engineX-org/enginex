@@ -63,6 +63,7 @@
 //! continues bit for bit.
 pub const sprite_anim = @import("sprite_anim.zig");
 
+const data_files = @import("../data_files.zig");
 const fileio = @import("../fileio.zig");
 
 const fixed_text = @import("../fixed_text.zig");
@@ -269,7 +270,7 @@ pub const TimelinePlayer = struct {
     pub const scene_name = "TimelinePlayer";
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{
-        .asset = .{ .asset = .data, .ext = ".timeline" },
+        .asset = .{ .asset = .data, .ext = data_files.timeline },
         .target = .{ .pick = .{ .entity_with = .{} } },
     };
 
@@ -634,13 +635,13 @@ pub const Anim = struct {
     /// the Inspector and the asset picker find what the runtime finds. They are listed by the picker and
     /// accepted by it, and not opened for field editing.
     pub fn dataSets(an: *Anim) [3]scene.DataSet {
-        var timelines = an.store.dataSet("timeline", ".timeline");
+        var timelines = an.store.dataSet("timeline", data_files.timeline);
         timelines.edit = false;
         timelines.root = an.root;
-        var graphs = an.graph_store.dataSet("animgraph", ".animgraph");
+        var graphs = an.graph_store.dataSet("animgraph", data_files.animgraph);
         graphs.edit = false;
         graphs.root = an.root;
-        var sheets = an.sheet_store.dataSet("anim2d", ".anim2d");
+        var sheets = an.sheet_store.dataSet("anim2d", data_files.anim2d);
         sheets.edit = false;
         sheets.root = an.root;
         return .{ timelines, graphs, sheets };

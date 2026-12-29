@@ -1,6 +1,7 @@
 const anim = @import("anim.zig");
 const attach = @import("attach.zig");
 const camera3d = @import("../camera3d.zig");
+const data_files = @import("../data_files.zig");
 const decal = @import("decal.zig");
 const distance = @import("distance.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -97,7 +98,7 @@ pub const Mesh3D = struct {
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
-        .material = .{ .asset = .other, .ext = ".material" },
+        .material = .{ .asset = .other, .ext = data_files.material },
         .layers = .{ .bits = mesh_bits },
         .visibility_parent = .{ .pick = .{ .entity_with = .{ .component = "Mesh3D" } } },
     };

@@ -70,6 +70,7 @@
 //! world's skeletons for replay checks.
 const anim = @import("anim/anim.zig");
 const clip_mod = @import("anim/clip.zig");
+const data_files = @import("data_files.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
@@ -722,11 +723,11 @@ pub const Assets = struct {
     }
 
     pub fn dataSets(a: *Assets) [2]scene.DataSet {
-        var rigs = a.rig_store.dataSet("skel2d", ".skel2d");
+        var rigs = a.rig_store.dataSet("skel2d", data_files.skel2d);
         rigs.edit = false;
         rigs.textFn = rigText;
         rigs.root = a.root;
-        var clips = a.clip_store.dataSet("clips2d", ".clips2d");
+        var clips = a.clip_store.dataSet("clips2d", data_files.clips2d);
         clips.edit = false;
         clips.textFn = clipsText;
         clips.root = a.root;
@@ -789,8 +790,8 @@ pub const Skeleton2D = struct {
     pub const scene_dims = .@"2d";
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
-        .rig = .{ .asset = .data, .ext = ".skel2d" },
-        .clips = .{ .asset = .data, .ext = ".clips2d" },
+        .rig = .{ .asset = .data, .ext = data_files.skel2d },
+        .clips = .{ .asset = .data, .ext = data_files.clips2d },
         .art = .{ .asset = .texture },
         .normal_art = .{ .asset = .texture },
         .specular_art = .{ .asset = .texture },
