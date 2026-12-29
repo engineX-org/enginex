@@ -107,7 +107,7 @@ frame, with the frame number from 0:
 `hideGraphPanel`, `quit` and the document through `session.doc()`. The
 Render Graph panel starts floating in a scripted session, so a script that
 photographs other panels calls `hideGraphPanel` first. Courier's script is
-`examples/courier/editor_script.zig`.
+`examples/courier/editor_script.zig` in the engine repository.
 
 ## Inspector hints
 

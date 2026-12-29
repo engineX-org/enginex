@@ -96,4 +96,5 @@ weights. It saves a rig where the game reads it: below the source folder, or
 below the asset folder for a game that installs with
 `skel2d.install(world, .{ .source = source, .root = .assets })`.
 `skel2d.writeRig` writes a rig in the form the editor saves, one bone and one
-vertex per line. `zig build skel2d` runs the example in `examples/skel2d`.
+vertex per line. In a clone of the engine, `zig build skel2d` runs the example
+in `examples/skel2d`.
