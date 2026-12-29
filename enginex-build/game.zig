@@ -83,6 +83,9 @@ pub const EngineOptions = struct {
     shipping: ?bool = null,
     /// Overrides `-Dbackend`. null uses the option, then the platform's default.
     backend: ?Backend = null,
+    /// The game's root source file. An editor build reads the doc comments of the struct fields in it and
+    /// in the files it imports, and shows them as tooltips in the Inspector.
+    game_root: ?Build.LazyPath = null,
 };
 
 /// A folder of frame images that the build packs into one atlas: `sheetpack` (`enginex-build/sheetpack.zig`) writes
@@ -147,6 +150,7 @@ pub const GameOptions = struct {
             .debug_draw = o.debug_draw,
             .shipping = o.shipping,
             .backend = o.backend,
+            .game_root = o.root_source_file,
         };
     }
 };
@@ -250,6 +254,7 @@ pub const Enginex = struct {
     shdc: ?*Build.Dependency = null,
     glsl_tool: ?*Build.Step.Compile = null,
     shader_out: std.StringHashMapUnmanaged(Build.LazyPath) = .empty,
+    field_docs_tool: ?*Build.Step.Compile = null,
     jolt: std.AutoHashMapUnmanaged(u64, build_jolt.Built) = .empty,
     smaa_scan: std.StringHashMapUnmanaged(bool) = .empty,
     sheets: std.StringHashMapUnmanaged(Sheets) = .empty,
@@ -448,6 +453,7 @@ const Config = struct {
     assets: ?Build.LazyPath,
     project_dir: ?Build.LazyPath,
     shipping: bool,
+    game_root: ?Build.LazyPath,
 };
 
 /// A shipping build is optimized and has no editor. It carries no path of the build machine: the
@@ -500,6 +506,7 @@ fn configure(b: *Build, sh: *Enginex, o: EngineOptions) Config {
         .smaa = o.smaa orelse scanForSmaa(b, sh, o.project_dir, o.assets),
         .assets = o.assets,
         .project_dir = o.project_dir,
+        .game_root = o.game_root,
     };
 }
 
@@ -689,6 +696,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Enginex, c: Config) *Build.Mod
 
     if (has3d) addThreeD(b, eb, sh, c, mod);
     if (c.smaa) addSmaa(b, eb, sh, mod, c);
+    if (c.editor) mod.addImport("field_docs", fieldDocs(b, eb, sh, c.game_root));
     if (dep_cimgui) |ci| {
         mod.addImport("cimgui", ci.module("cimgui_docking"));
         if (has3d) addGizmo(b, eb, mod, ci);
@@ -719,6 +727,24 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Enginex, c: Config) *Build.Mod
         mod.addCSourceFile(.{ .file = eb.path(eb.fmt("src/profiler/{s}", .{timer_file})), .flags = &.{} });
     }
     return mod;
+}
+
+fn fieldDocs(b: *Build, eb: *Build, sh: *Enginex, game_root: ?Build.LazyPath) *Build.Module {
+    const tool = sh.field_docs_tool orelse blk: {
+        sh.field_docs_tool = eb.addExecutable(.{ .name = "field_docs_gen", .root_module = eb.createModule(.{
+            .root_source_file = eb.path("enginex-build/field_docs_gen.zig"),
+            .target = eb.graph.host,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+        }) });
+        break :blk sh.field_docs_tool.?;
+    };
+    const run = b.addRunArtifact(tool);
+    const out = run.addOutputFileArg("field_docs.zig");
+    _ = run.addDepFileOutputArg("field_docs.d");
+    run.addFileArg(eb.path("src/enginex.zig"));
+    if (game_root) |root| run.addFileArg(root);
+    return b.createModule(.{ .root_source_file = out });
 }
 
 /// Jolt with its C wrapper, cgltf and meshoptimizer: what a 2D game leaves out.
