@@ -101,6 +101,6 @@ Both rigs must use +y up and +z forward. The rest alignment uses the direction
 between joints. A rig whose joints are not where their names say, such as a
 hips joint with no bone below it, needs an explicit map.
 
-`examples/anim3d` has a test pair: `character.glb`, with 65 joints in a T-pose,
-and a MakeHuman character with 163 joints in an A-pose, whose explicit map is
-`human.bonemap`.
+`examples/anim3d` in the engine repository has a test pair: `character.glb`,
+with 65 joints in a T-pose, and a MakeHuman character with 163 joints in an
+A-pose, whose explicit map is `human.bonemap`.

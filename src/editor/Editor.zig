@@ -5,6 +5,7 @@
 //! Assets, Console, Profiler) in a docking layout, the game's frame is drawn through its render graph
 //! into the Scene and Game views, and the game ticks only while Play is on. The document
 //! (`doc.zig`) holds every edit, and `host.zig` is what the game provides.
+const data_files = @import("../data_files.zig");
 const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
@@ -301,16 +302,7 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.skel2d_editor.reset();
     if (comptime profile.has3d) e.bonemap_editor.reset();
     e.doc.deinit();
-    for (e.assets.scenes.items) |s| e.gpa.free(s);
-    e.assets.scenes.deinit(e.gpa);
-    for (e.assets.style_files.items) |s| e.gpa.free(s);
-    e.assets.style_files.deinit(e.gpa);
-    for (e.assets.textures.items) |s| e.gpa.free(s);
-    e.assets.textures.deinit(e.gpa);
-    for (e.assets.panoramas.items) |s| e.gpa.free(s);
-    e.assets.panoramas.deinit(e.gpa);
-    for (e.assets.sounds.items) |s| e.gpa.free(s);
-    e.assets.sounds.deinit(e.gpa);
+    e.assets.deinit(e.gpa);
     e.tabs.cams.deinit(e.gpa);
     e.tabs.cams3.deinit(e.gpa);
     e.view3d.hits.deinit(e.gpa);
@@ -376,6 +368,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.runScript3();
     if (e.freeze_preview) e.gx.frame_dt = 0;
     if (!c.igIsAnyItemActive() and e.viewport.drag == null and !e.view3d.gz.active) e.report("edit", e.doc.closeEdit());
+    e.doc.forgetShapes();
     e.report("list", e.doc.list(&e.items));
     e.is3d = profile.has3d and scene3.is3d(&e.doc, e.items.items);
     e.reportLoad();
@@ -388,6 +381,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.viewport.sceneView(e);
     e.viewport.gameView(e);
     e.inspector.draw(e);
+    e.assets.sync(.{ .ed = e, .dt = dt });
     e.assets.draw(e);
     e.assets.stylePanel(e);
     e.console_panel.draw(e);
@@ -598,7 +592,7 @@ fn pathDialog(e: *Editor) void {
         return;
     }
     defer c.igEndPopup();
-    c.igTextUnformatted("File below the source folder, ending in .scene");
+    c.igTextUnformatted("File below the source folder, ending in " ++ data_files.scene);
     c.igSetNextItemWidth(360);
     if (c.igIsWindowAppearing()) c.igSetKeyboardFocusHere();
     const enter = c.igInputText("##path", &e.path_buf, e.path_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue);
@@ -686,14 +680,16 @@ fn toolbar(e: *Editor) void {
     c.igSameLine();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (none) c.igBeginDisabled(true);
-    var on = d.context_on;
+    var on = d.context_on and d.tabContext() != null;
     if (c.igCheckbox("Context", &on)) d.setContextOn(.{ .on = on });
     if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
         var tb: [240]u8 = undefined;
         const tip = if (d.tabContext()) |p|
             ig.labelf(&tb, "The scene that instances this file, greyed out behind it: {s}. Not selectable, not in the Hierarchy, never saved.", .{p})
+        else if (none)
+            ig.labelf(&tb, "No scene instances this file, so there is no context to show.", .{})
         else
-            ig.labelf(&tb, "No scene instances this file, so there is no context to show.", .{});
+            ig.labelf(&tb, "The open scene does not instance this file. Tick it to show {s} greyed out behind it.", .{cands[0]});
         c.igSetTooltip(tip.ptr);
     }
     if (cands.len > 1) {

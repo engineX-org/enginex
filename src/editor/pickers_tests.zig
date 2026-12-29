@@ -36,6 +36,7 @@ const Tween = anim.Tween;
 const tick: f32 = 1.0 / 60.0;
 
 const Lamp = struct {
+    /// How much light it gives, in lux.
     energy: f32 = 1,
     tint: m.Color = .white,
     offset: Vec2 = .{},
@@ -139,7 +140,8 @@ const Rig = struct {
         r.game.run_assets = try RunAssets.create(.{ .gpa = alloc });
         r.game.link = .{ .gpa = alloc, .gfx = r.game.gx, .assets = r.game.run_assets };
         r.game.files = .{ .first = scene.Source.none, .second = source.source() };
-        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
+        r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source() });
+        r.game.prefabs.quiet = true;
         try r.game.load(scene_text);
         r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() }, .gfx = r.game.gx, .assets = r.game.run_assets });
         r.ed.dpi_override = 1;
@@ -160,6 +162,7 @@ const Rig = struct {
     fn close(r: *Rig) void {
         c.igDestroyContext(r.ctx);
         r.ed.doc.deinit();
+        r.ed.assets.deinit(alloc);
         r.ed.items.deinit(alloc);
         r.game.loaded.deinit();
         r.game.world.deinit();
@@ -223,6 +226,16 @@ const Rig = struct {
             return error.TestUnexpectedResult;
         };
         r.clickAt(q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
+    }
+
+    fn hover(r: *Rig, key: []const u8) !void {
+        r.frame();
+        const q = r.ed.inspector.marks.rect(key) orelse {
+            log.err("the Inspector drew no widget called '{s}'\n", .{key});
+            return error.TestUnexpectedResult;
+        };
+        c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + q[2] * 0.5, q[1] + q[3] * 0.5);
+        r.settle();
     }
 
     fn typeText(r: *Rig, chars: [:0]const u8) void {
@@ -345,6 +358,18 @@ test "editor: the Add component list filters, groups the game's own first, and k
     const after = try doc.sceneBytes();
     defer alloc.free(after);
     try expectEqualStrings(before, after);
+}
+
+test "editor: hovering a field's name in the Inspector shows its doc comment, for a built-in component and for the game's" {
+    const r = try Rig.open();
+    defer r.close();
+    r.select(2);
+    try r.hover("label:Transform2D.pos");
+    try expectEqualStrings("The position in pixels, y down.", r.ed.inspector.marks.tooltip());
+    try r.hover("label:Lamp.energy");
+    try expectEqualStrings("How much light it gives, in lux.", r.ed.inspector.marks.tooltip());
+    try r.hover("label:Lamp.on");
+    try expectEqualStrings("", r.ed.inspector.marks.tooltip());
 }
 
 test "editor: a Tween added in the Inspector picks its target and its path from lists, takes the field's kind in one undo step, and runs" {
@@ -889,4 +914,74 @@ test "editor: the Inspector edits the parameters of a custom effect in an AudioS
         defer alloc.free(text);
         try expect(std.mem.find(u8, text, ".effect = .{ .Echo = .{ .feedback = 0.4 } }") != null);
     }
+}
+
+test "editor: Remove and Rename to... on an unread block in the Inspector take the block out, or make it the component the game has" {
+    const r = try Rig.open();
+    defer r.close();
+    const broken =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{ .id = 1, .name = "hub", .components = .{ .Transform2D = .{}, .Glow = .{ .energy = 3 } } },
+        \\        .{ .id = 2, .name = "post", .components = .{ .Transform2D = .{}, .Gone = .{ .n = 1 } } },
+        \\    },
+        \\}
+        \\
+    ;
+    r.ed.doc.reloadTimed(.{ .bytes = broken });
+    r.select(1);
+    try expect(r.has("unread:0"));
+    try expect(!r.world().has(Lamp, r.entity(1)));
+
+    try r.click("unread:rename:0");
+    r.typeText("Lamp");
+    r.press(c.ImGuiKey_Enter);
+    try expect(!r.has("unread:0"));
+    try expectEqual(@as(f32, 3), r.world().get(Lamp, r.entity(1)).?.energy);
+    try expect(r.ed.doc.unreadOf(r.entity(1)) == null);
+
+    r.select(2);
+    try r.click("unread:remove:0");
+    try expect(!r.has("unread:0"));
+    try expect(r.ed.doc.unreadOf(r.entity(2)) == null);
+    const text = try r.ed.doc.sceneBytes();
+    defer alloc.free(text);
+    try expect(std.mem.find(u8, text, "Gone") == null);
+    try expect(std.mem.find(u8, text, ".Lamp = .{ .energy = 3 }") != null);
+
+    try r.ed.doc.undo();
+    try r.ed.doc.undo();
+    const back = try r.ed.doc.sceneBytes();
+    defer alloc.free(back);
+    try expect(std.mem.find(u8, back, ".Glow = .{ .energy = 3 }") != null);
+    try expect(std.mem.find(u8, back, ".Gone = .{ .n = 1 }") != null);
+}
+
+fn listsScene(ed: *Editor, path: []const u8) bool {
+    for (ed.assets.scenes.items) |s| if (std.mem.eql(u8, s, path)) return true;
+    return false;
+}
+
+test "editor: the Assets panel lists a scene the editor saved at once, and one another program added after a look at the disk" {
+    const r = try Rig.open();
+    defer r.close();
+    const ed = r.ed;
+    ed.assets.sync(.{ .ed = ed, .dt = 0 });
+    try expect(!listsScene(ed, "prefabs/lamp_set.scene"));
+
+    _ = try ed.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene");
+    ed.assets.sync(.{ .ed = ed, .dt = 0 });
+    try expect(listsScene(ed, "prefabs/lamp_set.scene"));
+
+    try r.scratch.write("scenes/other.scene", scene_text);
+    ed.assets.sync(.{ .ed = ed, .dt = 0.5 });
+    try expect(!listsScene(ed, "scenes/other.scene"));
+    ed.assets.sync(.{ .ed = ed, .dt = 10 });
+    try expect(listsScene(ed, "scenes/other.scene"));
+    try expect(listsScene(ed, "prefabs/lamp_set.scene"));
+
+    r.scratch.remove("scenes/other.scene");
+    ed.assets.sync(.{ .ed = ed, .dt = 10 });
+    try expect(!listsScene(ed, "scenes/other.scene"));
 }

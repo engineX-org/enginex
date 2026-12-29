@@ -50,7 +50,6 @@ fn benchTransforms(stats: *prof.Stats, alloc: std.mem.Allocator, comptime name: 
             }
         }
     }
-    transform.ensureGlobals2D(w);
     w.sync();
     const n = w.entityCount();
     const t0 = nowMs();

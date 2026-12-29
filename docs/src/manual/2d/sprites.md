@@ -28,10 +28,33 @@ which gathers the lights, occluders and canvas modulate. It then records every
 The [components reference](../../reference/components.md#sprite2d) lists every
 field of `Sprite2D` with its default.
 
-At scale 1 a texel is one world unit. The entity's `Transform2D` scales and
+At scale 1 a texel is one world unit. At camera zoom 1 a world unit is one
+canvas unit, and the canvas is at least 1280 by 720 units, fitted to the window,
+as [Canvas units](../text.md#canvas-units) explains. A texel is therefore one
+screen pixel only when the framebuffer has one pixel per unit, such as a 1280 by
+720 window. A zoom of 2 draws each texel over 2 canvas units. `ctx.gfx.view_w`
+and `ctx.gfx.view_h` are the canvas size, and a world layer at zoom `z` shows
+`view_w / z` by `view_h / z` world units. The entity's `Transform2D` scales and
 turns the sprite around its pivot. A `PrevTransform2D` makes the sprite move
 smoothly between ticks. The scene derives it, and `transform.install2D` and
 `physics2d.install` save it each tick.
+
+## Spawning a sprite from code
+
+`world.spawn` makes the same sprite as a scene file does:
+
+```zig
+{{#include ../../../snippets/sprites.zig:spawn}}
+```
+
+Like the scene loader, `world.spawn`, `world.add` and their `Commands`
+versions add the components that the new ones derive (`scene_derives`, and what
+those derive in turn). A `Transform2D` gets its
+`GlobalTransform2D`, which already holds the world transform, under the parent
+too for an entity with a `ChildOf`. A `Sprite2D` gets its `PrevTransform2D`.
+The sprite is drawn at its place from its first frame. A sprite with a
+`SpriteAnimator2D` shows its clip's frame on the frame it is spawned, also when
+a system spawns it after the animators stepped.
 
 ## Lit sprites
 
@@ -81,5 +104,5 @@ for split screen. On any other layer it is drawn once, from output 0.
 .light_layers, .wrap })`
 draws a part of a texture as a lit sprite. `gfx.Wrap.clamp_nearest` clamps and
 reads the nearest texel. In the editor, the context preview draws the texture
-of a `Sprite2D`, unlit and dimmed, in place of the marker. `zig build sprite2d`
-runs the example in `examples/sprite2d`.
+of a `Sprite2D`, unlit and dimmed, in place of the marker. In a clone of the
+engine, `zig build sprite2d` runs the example in `examples/sprite2d`.

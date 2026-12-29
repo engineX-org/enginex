@@ -112,7 +112,7 @@ const Rig = struct {
         r.game.link = .{ .gpa = alloc, .assets = r.loaded };
         r.game.reg = registry();
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
-        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
+        r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source() });
         try r.game.load(if (o.with_rig) hero_scene else Doc.empty_scene);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir, .console = &r.con });
         r.con = .{};
@@ -951,6 +951,29 @@ test "editor: the clips a Skeleton2D picks from are the clips of its clip file" 
     try expect(list.n > 0);
     try expectEqual(@as(?bool, false), req.accepts("moonwalk"));
     try expect(set.find("moonwalk") == null);
+}
+
+test "editor: a click on the body of a Skeleton2D picks it, and it shows no point" {
+    var s = try Scratch.init();
+    defer s.deinit();
+    const r = try Rig.open(.{ .dir = s.path(), .rig_root = skel2d_assets });
+    defer r.close();
+    const shapes = r.doc.shapesOf(r.doc.entity(3).?);
+    try expectEqual(@as(usize, 1), shapes.len);
+    try expectEqual(host_mod.ShapeKind.sprite, shapes.slice()[0].kind);
+    const body = shapes.slice()[0].bounds();
+    try expect(body.size.x > 8 and body.size.y > 8);
+
+    var items: std.ArrayList(Doc.Item) = .empty;
+    defer items.deinit(alloc);
+    try r.doc.list(&items);
+    var hits: std.ArrayList(Doc.Hit) = .empty;
+    defer hits.deinit(alloc);
+    try r.doc.pick(.{ .items = items.items, .at = body.center(), .slack = 0, .out = &hits });
+    try expectEqual(@as(usize, 1), hits.items.len);
+    try expectEqual(@as(u32, 3), hits.items[0].sid);
+    try r.doc.pick(.{ .items = items.items, .at = body.end().add(.{ .x = 4, .y = 4 }), .slack = 0, .out = &hits });
+    try expectEqual(@as(usize, 0), hits.items.len);
 }
 
 test "editor: the Inspector knows the rig and clip files of a Skeleton2D and the picker lists them" {

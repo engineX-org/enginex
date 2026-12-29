@@ -17,9 +17,14 @@
 //! `GlobalTransform2D`, the `sprite2d.Sprite2D` it has, and the outlines `editorShapesIn(g, world, e, out)`
 //! gives, else a marker.
 //!
+//! A `Sprite2D` with a `SpriteAnimator2D` is drawn with its animator's frame, taken when the context is
+//! built from the `anim.Anim` resource of the game's world. Without that resource it keeps the region its
+//! file gives.
+//!
 //! A 3D context (its entities carry `Transform3D`) needs no hooks: the world is placed so the edited
 //! file sits where the instance did (`Placement`), and `attach3D` hands it to the 3D renderer
 //! (`Render3d.setContext`), which draws its models dimmed and lets its lights light the view.
+const anim = @import("../anim/anim.zig");
 const console = @import("console.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
@@ -81,7 +86,8 @@ pub const Context = struct {
         c.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
         errdefer c.world.deinit();
         const refs = host.scene(host.ctx);
-        c.prefabs = scene.Prefabs.init(gpa, refs.prefabs.reg, refs.prefabs.source);
+        c.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = refs.prefabs.reg, .source = refs.prefabs.source });
+        c.prefabs.quiet = true;
         errdefer c.prefabs.deinit();
         const z = try scene.dupeZ(gpa, req.bytes);
         defer gpa.free(z);
@@ -90,6 +96,7 @@ pub const Context = struct {
             req.console.err("the context scene {s} does not load: {s}", .{ req.path, diag.message() });
             return err;
         };
+        for (c.loaded.problems) |p| req.console.add(.err, p);
         errdefer c.loaded.deinit();
         c.path = try gpa.dupe(u8, req.path);
         const place = leaveOutPlace(&c.world, &c.prefabs, req.hide);
@@ -97,6 +104,16 @@ pub const Context = struct {
         c.map2 = place.map2;
         c.instances = place.count;
         c.is3d = place3(&c.world, place.in3);
+        if (host.world(host.ctx).resource(anim.Anim)) |an| {
+            var q = c.world.query(.{ anim.SpriteAnimator2D, *sprite2d.Sprite2D }).chunks();
+            while (q.next()) |ch| {
+                for (ch.slice(anim.SpriteAnimator2D), ch.slice(sprite2d.Sprite2D)) |*a, *sp| {
+                    const saved = sp.texture;
+                    if (!anim.sprite_anim.pose(an, a, sp)) continue;
+                    if (sp.texture.ptr != saved.ptr) sp.texture = try c.loaded.allocator().dupe(u8, sp.texture);
+                }
+            }
+        }
         c.state = if (host.contextPrepare) |f| f(host.ctx, &c.world, &c.loaded) else null;
         transform.settle2D(&c.world);
         return c;
@@ -165,6 +182,10 @@ fn drawShape(cv: *gfx.Canvas, s: host_mod.Shape) void {
         .rect => |r| {
             cv.rect(r, fill);
             cv.rectOutline(r, ink, 2);
+        },
+        .quad => |q| {
+            cv.quad(.{ .tex = null, .repeat = false, .p = q, .uv = @splat(.{}), .col = @splat(fill) });
+            for (q, 0..) |a, i| cv.line(a, q[(i + 1) % 4], ink, 2);
         },
         .circle => |g| {
             cv.circle(g.c, g.r, fill);
@@ -338,7 +359,6 @@ fn place3(world: *ecs.World, place: ?Place3) bool {
             for (ch.slice(transform.Transform3D)) |*t| t.* = transform.GlobalTransform3D.of(t.*).relativeTo(p.inst).under(p.file).local();
         }
     }
-    transform.ensureGlobals3D(world);
     transform.propagate3D(world);
     return true;
 }

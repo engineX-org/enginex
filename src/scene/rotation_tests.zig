@@ -32,7 +32,7 @@ const Loaded = struct {
         l.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         errdefer l.world.deinit();
         l.reg = registry();
-        l.prefabs = scene.Prefabs.init(alloc, &l.reg, scene.Source.none);
+        l.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &l.reg, .source = scene.Source.none });
         errdefer l.prefabs.deinit();
         var diag: scene.Diag = .{};
         l.result = scene.loadBytes(&l.world, &l.prefabs, "r.scene", text, .{ .diag = &diag }) catch |e| {
@@ -65,16 +65,18 @@ fn expectLoadError(text: [:0]const u8, wanted: []const u8) !void {
     const reg = registry();
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
-    if (scene.loadBytes(&w, &prefabs, "r.scene", text, .{ .diag = &diag, .quiet = true })) |*ok| {
-        var r = ok.*;
-        r.deinit();
+    var got: []const u8 = diag.message();
+    var loaded = scene.loadBytes(&w, &prefabs, "r.scene", text, .{ .diag = &diag, .quiet = true }) catch |err| {
+        try std.testing.expectEqual(error.InvalidScene, err);
         return error.TestExpectedError;
-    } else |err| try std.testing.expectEqual(error.InvalidScene, err);
-    if (std.mem.find(u8, diag.message(), wanted) == null) {
-        log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), wanted });
+    };
+    defer loaded.deinit();
+    if (loaded.problems.len > 0) got = loaded.problems[0];
+    if (std.mem.find(u8, got, wanted) == null) {
+        log.err("message was:\n{s}\nwanted: {s}\n", .{ got, wanted });
         return error.TestUnexpectedMessage;
     }
 }
@@ -267,7 +269,7 @@ test "scene: a prefab and its instances keep the angles they were written with" 
     };
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, S.src.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = S.src.source() });
     defer prefabs.deinit();
     const text: [:0]const u8 =
         \\.{ .version = 1, .entities = .{
@@ -294,7 +296,7 @@ test "scene: a camera rig written in degrees loads its yaw and pitch in radians 
     var reg = scene.Registry.init(.{ Transform3D, camera3d.ThirdPersonOrbit, camera3d.FirstPerson });
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     const text = file(block(1, ".ThirdPersonOrbit = .{ .yaw_deg = 450, .pitch_deg = 15 }") ++ block(2, ".FirstPerson = .{ .yaw_deg = -90 }"));
     var diag: scene.Diag = .{};

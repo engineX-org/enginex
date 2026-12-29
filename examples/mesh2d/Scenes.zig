@@ -226,7 +226,6 @@ fn setAmbient(gx: *gfx.Gfx, a: f32) void {
 fn spawnComp(sc: *Scenes, img: *const Img, pos: Vec2, scale: f32) void {
     const ent = sc.world.spawn(.{
         tr.Transform2D{ .pos = pos, .scale = v2(scale, scale) },
-        tr.GlobalTransform2D{ .pos = pos, .scale = v2(scale, scale) },
         mesh2d.Mesh2D{ .vertices = img.trimmed.vertices, .indices = img.trimmed.indices, .art = img.art, .normal_art = img.art_normal },
     });
     sc.comp_ents.append(alloc, ent) catch @panic("oom");

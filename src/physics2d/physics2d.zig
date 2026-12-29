@@ -16,7 +16,7 @@
 //!         L.Collider2D{ .shape = .{ .box = .{ .x = 400, .y = 10 } }, .layer = .world },
 //!     });
 //!     const hero = world.spawn(.{
-//!         Transform2D{ .pos = .{ .x = 0, .y = 0 } }, PrevTransform2D{},
+//!         Transform2D{ .pos = .{ .x = 0, .y = 0 } },
 //!         Body2D{ .kind = .character }, CharacterState2D{},
 //!         L.Collider2D{ .shape = .{ .capsule = .{ .a = .{ .y = -10 }, .b = .{ .y = 10 }, .radius = 8 } },
 //!                      .offset = .{ .y = -18 }, .layer = .player },
@@ -140,23 +140,11 @@ pub fn overlap(o: struct { w: *ecs.World, shape: Shape, pos: m.Vec2, rot: f32, m
     return o.w.resource(Physics2D).?.overlap(.{ .shape = o.shape, .pos = o.pos, .rot = o.rot, .mask = o.mask, .ignore = o.ignore, .out = o.out });
 }
 
-/// Moves an entity to `pos` without sweeping: Box2D bodies jump, an interpolated entity is not drawn
-/// sliding from its old place, and a character starts its next move from there.
+/// Moves an entity to world position `pos` without sweeping: Box2D bodies jump, the entity and its
+/// children are not drawn sliding from the old place (`transform.teleport2D`), and a character starts its
+/// next move from there.
 pub fn teleport(w: *ecs.World, e: ecs.Entity, pos: m.Vec2) void {
-    if (w.get(Transform2D, e)) |t| {
-        // `pos` is a world position; an entity under a parent gets the local transform that puts it there.
-        var parent_global: ?GlobalTransform2D = null;
-        if (w.get(ChildOf, e)) |c| {
-            if (!c.parent.isNull()) parent_global = transform.computeWorld2D(w, c.parent);
-        }
-        if (w.get(GlobalTransform2D, e)) |g| {
-            g.pos = pos;
-            t.pos = if (parent_global) |pg| g.relativeTo(pg).pos else pos;
-        } else {
-            t.pos = if (parent_global) |pg| (GlobalTransform2D{ .pos = pos, .rot = t.rot, .scale = t.scale }).relativeTo(pg).pos else pos;
-        }
-    }
-    if (w.get(PrevTransform2D, e)) |p| p.pos = pos;
+    transform.teleport2D(w, e, pos);
     if (w.get(Body2D, e)) |b| b.rt.teleport = true;
 }
 

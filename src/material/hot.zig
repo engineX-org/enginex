@@ -167,8 +167,8 @@ pub const Watch = struct {
     files: std.ArrayList(File) = .empty,
     dirs: std.ArrayList([]u8) = .empty,
     started: bool = false,
-    last_poll_ms: u64 = 0,
-    last_scan_ms: u64 = 0,
+    poll_timer: fileio.Poll = .{ .period = 0.5 },
+    scan_timer: fileio.Poll = .{ .period = 5 },
     out_dir_buf: [512]u8 = undefined,
     out_dir_len: usize = 0,
     app: []const u8 = "Game",
@@ -256,19 +256,13 @@ pub const Watch = struct {
         return w.reload(gx, std.mem.print(&pb, "{s}/{s}", .{ build_options.shader_dir, name }) catch return false);
     }
 
-    pub fn poll(w: *Watch, gx: *gfx.Gfx, now_ms: u64) void {
+    pub fn poll(w: *Watch, gx: *gfx.Gfx, dt: f64) void {
         if (!w.started) {
             w.start();
-            w.last_scan_ms = now_ms;
-            w.last_poll_ms = now_ms;
             return;
         }
-        if (now_ms -% w.last_poll_ms < 500) return;
-        w.last_poll_ms = now_ms;
-        if (now_ms -% w.last_scan_ms > 5000) {
-            w.last_scan_ms = now_ms;
-            w.scan();
-        }
+        if (!w.poll_timer.due(dt)) return;
+        if (w.scan_timer.due(0.5)) w.scan();
         for (w.files.items) |*f| {
             const data = fileio.readFile(f.path) orelse continue;
             defer alloc.free(data);

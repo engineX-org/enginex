@@ -109,7 +109,10 @@ the Inspector the twin. A `Quat` field with no twin is a compile error.
 
 ## Errors
 
-Every error names the file, the line and the column:
+Every message names the file, the line and the column. A load fails on a wrong
+version, a duplicate id and an entity reference that names no entity. It keeps
+an unknown component or field unread and logs the message as a warning, and
+`--scene-check` reports it as an error:
 
 | Text | Message |
 | --- | --- |

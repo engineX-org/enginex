@@ -72,11 +72,9 @@ pub const Entry = struct {
     complete_default: bool,
     /// The inspector description: a struct whose `fields` are the component's fields.
     fields: Field,
-    /// Components the loader adds next to this one (`scene_derives`); they are not saved.
+    /// Components the loader, `World.spawn` and `World.add` add next to this one (`reflect.derivesOf`, the closure
+    /// of `scene_derives`); they are not saved.
     derives: []const DeriveInfo,
-    /// From `pub fn sceneDerive(world: *ecs.World, ents: []const ecs.Entity) void`: fills the derived components
-    /// of the entities a load or an instance made, once their entity references point at entities. Null without it.
-    derive: ?*const fn (world: *ecs.World, ents: []const ecs.Entity) void,
     /// `scene_dims` of the type: the profiles whose editor offers it in Add component.
     dims: profile.Dims,
     /// `scene_group` of the type: the heading of its list in Add component. A type without one is the game's own and is in `own_group`.
@@ -180,11 +178,10 @@ fn Thunks(T: type) type {
 
 fn deriveList(T: type) []const DeriveInfo {
     comptime {
-        if (!@hasDecl(T, "scene_derives")) return &.{};
-        const n = T.scene_derives.len;
-        if (n > max_derives) @compileError("scene: " ++ @typeName(T) ++ ".scene_derives lists more than " ++ std.fmt.comptimePrint("{d}", .{max_derives}) ++ " types");
-        var out: [n]DeriveInfo = undefined;
-        for (T.scene_derives, 0..) |D, i| out[i] = .{ .componentId = Thunks(D).id, .initDefault = Thunks(D).initDefault };
+        const All = reflect.derivesOf(T);
+        if (All.len > max_derives) @compileError("scene: " ++ @typeName(T) ++ " derives more than " ++ std.fmt.comptimePrint("{d}", .{max_derives}) ++ " types, counting what they derive");
+        var out: [All.len]DeriveInfo = undefined;
+        for (All, 0..) |D, i| out[i] = .{ .componentId = Thunks(D).id, .initDefault = Thunks(D).initDefault };
         const fin = out;
         return &fin;
     }
@@ -206,7 +203,6 @@ fn makeEntry(T: type) Entry {
             .complete_default = reflect.allDefaults(T),
             .fields = fields,
             .derives = deriveList(T),
-            .derive = if (@hasDecl(T, "sceneDerive")) T.sceneDerive else null,
             .dims = if (@hasDecl(T, "scene_dims")) T.scene_dims else .any,
             .group = if (@hasDecl(T, "scene_group")) T.scene_group else own_group,
             .componentId = th.id,
@@ -236,6 +232,7 @@ pub const Registry = struct {
     /// Entries a component derives, as a mask, for `save` to skip them.
     derived_masks: [max_types]ecs.Mask = undefined,
     findFn: *const fn ([]const u8) ?u16,
+    deriveFns: []const *const fn (world: *ecs.World, ents: []const ecs.Entity) void,
     /// The largest component, for scratch buffers.
     max_size: usize,
     id_scene_id: u16,
@@ -271,9 +268,24 @@ pub const Registry = struct {
                 return lookup.get(name);
             }
         };
+        const derive_fns = comptime blk: {
+            var Seen: []const type = &.{};
+            var fns: []const *const fn (world: *ecs.World, ents: []const ecs.Entity) void = &.{};
+            for (types) |T| {
+                next: for (@as([]const type, &.{T}) ++ reflect.derivesOf(T)) |U| {
+                    if (!@hasDecl(U, "sceneDerive")) continue;
+                    for (Seen) |X| if (X == U) continue :next;
+                    Seen = Seen ++ .{U};
+                    fns = fns ++ .{&U.sceneDerive};
+                }
+            }
+            const fin = fns;
+            break :blk fin;
+        };
         var r: Registry = .{
             .entries = &table,
             .findFn = Finder.find,
+            .deriveFns = derive_fns,
             .max_size = comptime blk: {
                 var mx: usize = 0;
                 for (types) |T| mx = @max(mx, @sizeOf(T));
@@ -305,8 +317,10 @@ pub const Registry = struct {
         return ecs.componentId(comps.PrefabChild);
     }
 
+    /// Runs `sceneDerive` of every registered type and of every type they derive, once each, on the entities a load
+    /// or an instance made, once their entity references point at entities.
     pub fn derive(r: *const Registry, world: *ecs.World, made: []const ecs.Entity) void {
-        for (r.entries) |e| if (e.derive) |f| f(world, made);
+        for (r.deriveFns) |f| f(world, made);
     }
 
     pub fn count(r: *const Registry) usize {

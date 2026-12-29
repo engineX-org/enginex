@@ -29,6 +29,9 @@ const shot_names = [_][]const u8{
 const min_changed_pixels = 200;
 const glow_reach_pixels: f32 = 96;
 const context_share: f32 = 0.25;
+const selection_color = m.Color.rgba(1, 220.0 / 255.0, 60.0 / 255.0, 1);
+const marker_color = m.Color.rgba(200.0 / 255.0, 120.0 / 255.0, 1, 1);
+const min_corner_texels = 9;
 
 pub const Script = struct {
     dir: []const u8,
@@ -48,10 +51,13 @@ pub const Script = struct {
     timing: ?u32 = null,
     ok: bool = true,
     selected_view: ?[4]f32 = null,
+    selected_outline_px: ?WindowOutline = null,
     moved_from: ?m.Rect = null,
     moved_rect: ?[4]f32 = null,
     subscene_view: ?[4]f32 = null,
     game_view: ?[4]f32 = null,
+
+    const WindowOutline = struct { corners: [4][2]f32, at: [2]f32 };
 
     pub fn hook(self: *Script) e.editor.ScriptHook {
         return .{ .ctx = self, .step = step };
@@ -93,6 +99,34 @@ pub const Script = struct {
     fn boundsOf(sc: *const Script, s: *e.editor.Session) ?m.Rect {
         const f = s.doc().focusOf(sc.select.?) orelse return null;
         return f.bounds;
+    }
+
+    fn outlineOf(sc: *Script, s: *e.editor.Session) ?WindowOutline {
+        const d = s.doc();
+        const id = sc.select.?;
+        const shapes = d.shapesOf(d.entity(id) orelse return null);
+        const at = e.transform.computeWorld2D(d.world(), d.entity(id).?) orelse return null;
+        for (shapes.slice()) |shape| {
+            if (shape.kind == .marker) sc.fail("entity {d} draws a sprite and still has a marker", .{id});
+            if (shape.kind != .sprite or shape.geom != .quad) continue;
+            var out: WindowOutline = .{ .corners = undefined, .at = s.sceneViewPoint(at.pos) orelse return null };
+            for (shape.geom.quad, &out.corners) |corner, *px| px.* = s.sceneViewPoint(corner) orelse return null;
+            return out;
+        }
+        return null;
+    }
+
+    fn checkOutline(sc: *Script) void {
+        const o = sc.selected_outline_px orelse return sc.fail("the selected entity had no outline of its sprite for editor_selected.png", .{});
+        const img = sc.read("editor_selected") orelse return;
+        defer img.deinit();
+        for (o.corners) |px| {
+            const n = img.texelsLike(.{ .at = .{ .x = px[0], .y = px[1] }, .radius = 4, .scale = 1, .color = selection_color, .tolerance = 16 });
+            log.debug("courier: editor session: {d} texels of the selection colour at the sprite's corner {d:.0}, {d:.0}\n", .{ n, px[0], px[1] });
+            if (n < min_corner_texels) sc.fail("editor_selected.png has {d} texels of the selection colour at the sprite's corner {d:.0}, {d:.0}, want at least {d}", .{ n, px[0], px[1], min_corner_texels });
+        }
+        const cross = img.texelsLike(.{ .at = .{ .x = o.at[0], .y = o.at[1] }, .radius = 10, .scale = 1, .color = marker_color, .tolerance = 24 });
+        if (cross != 0) sc.fail("editor_selected.png has {d} texels of the marker colour at the transform of the selected sprite, want none", .{cross});
     }
 
     fn moveRect(sc: *const Script, s: *e.editor.Session) ?[4]f32 {
@@ -156,6 +190,7 @@ pub const Script = struct {
             const img = sc.read(name) orelse continue;
             img.deinit();
         }
+        if (sc.ok) sc.checkOutline();
         if (sc.ok) {
             sc.compare(.{ .a = "editor_selected", .b = "editor_moved", .view = sc.selected_view, .what = "Scene", .same = false, .only = sc.moved_rect orelse [4]f32{ 0, 0, 0, 0 } });
             sc.compare(.{ .a = "editor_subscene_alone", .b = "editor_subscene_context", .view = sc.subscene_view, .what = "Scene", .same = false, .share = context_share });
@@ -183,6 +218,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         110 => {
             sc.shot(s, "editor_selected");
             sc.selected_view = s.sceneViewRect();
+            sc.selected_outline_px = sc.outlineOf(s);
         },
         115 => sc.move(s),
         150 => {

@@ -143,6 +143,27 @@ pub const Parallax2D = struct {
     /// Which of the sprite's top (`low`) and bottom (`high`) edges stay at or past the view's edge. It applies
     /// only while the sprite is at least as high as the view.
     cover_y: Cover = .none,
+
+    fn base(px: Parallax2D, o: struct { gx: *gfx.Gfx, t: transform.Transform2D, quad: Rect, output: u8 }) Vec2 {
+        const view = o.gx.outputView(o.output);
+        var at = o.t.pos.add(view.center.sub(px.origin).mul(Vec2.one.sub(px.factor)));
+        const half = m.v2(o.gx.view_w, o.gx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
+        const size = o.quad.size.mul(.{ .x = @abs(o.t.scale.x), .y = @abs(o.t.scale.y) });
+        const lo = o.quad.pos.mul(o.t.scale);
+        at.x = covered(.{ .base = at.x, .low_offset = lo.x, .extent = size.x, .view_lo = view.center.x - half.x, .view_hi = view.center.x + half.x, .mode = px.cover_x });
+        at.y = covered(.{ .base = at.y, .low_offset = lo.y, .extent = size.y, .view_lo = view.center.y - half.y, .view_hi = view.center.y + half.y, .mode = px.cover_y });
+        return at;
+    }
+
+    /// Where `output` draws a sprite at `t` whose rectangle is `quad` (`quadOf`): its position with the
+    /// shift and the cover of this parallax. With `repeat` it is the copy nearest the middle of the view.
+    pub fn drawnAt(px: Parallax2D, o: struct { gx: *gfx.Gfx, t: transform.Transform2D, quad: Rect, output: u8 }) Vec2 {
+        const centre = o.gx.outputView(o.output).center;
+        var at = px.base(.{ .gx = o.gx, .t = o.t, .quad = o.quad, .output = o.output });
+        if (px.repeat.x > 0) at.x -= @round((at.x - centre.x) / px.repeat.x) * px.repeat.x;
+        if (px.repeat.y > 0) at.y -= @round((at.y - centre.y) / px.repeat.y) * px.repeat.y;
+        return at;
+    }
 };
 
 comptime {
@@ -307,11 +328,8 @@ fn drawParallax(gx: *gfx.Gfx, loaded: *Assets, item: Item, px: Parallax2D) void 
     for (0..outputs) |o| {
         const out: u8 = @intCast(o);
         const view = gx.outputView(out);
-        var base = item.t.pos.add(view.center.sub(px.origin).mul(Vec2.one.sub(px.factor)));
+        const base = px.base(.{ .gx = gx, .t = item.t, .quad = quad, .output = out });
         const half = m.v2(gx.view_w, gx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
-        const lo = quad.pos.mul(item.t.scale);
-        base.x = covered(.{ .base = base.x, .low_offset = lo.x, .extent = size.x, .view_lo = view.center.x - half.x, .view_hi = view.center.x + half.x, .mode = px.cover_x });
-        base.y = covered(.{ .base = base.y, .low_offset = lo.y, .extent = size.y, .view_lo = view.center.y - half.y, .view_hi = view.center.y + half.y, .mode = px.cover_y });
         const tiles_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
         const tiles_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
         const cv = gx.layerFor(sp.layer, out);

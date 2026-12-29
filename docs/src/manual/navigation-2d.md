@@ -115,8 +115,9 @@ game: `nav2d.bakeFrom(&world, Layer)` after `nav2d.install`.
   its path with the next corner marked: in edit mode the path to its `goal`
   (`nav2d.previewPath`), and while the game runs the path the agent follows. The Game view never shows these shapes.
 
-The nav2d example keeps its level in `examples/nav2d/scenes/nav2d.scene`, and
-`zig build nav2d -- --editor` opens it. Its `NavMesh2D` names
+In the engine repository, the nav2d example keeps its level in
+`examples/nav2d/scenes/nav2d.scene`, and `zig build nav2d -- --editor` opens
+it. Its `NavMesh2D` names
 `examples/nav2d/assets/nav2d.navmesh2d`, committed with its stamp, so the game
 starts on the baked file. The door is not part of the scene: when it closes or
 opens, the game calls `nav2d.rebake`. `zig build nav2d-nav-bake` writes the two

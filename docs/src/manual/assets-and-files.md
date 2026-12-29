@@ -42,7 +42,9 @@ The store also holds the other kinds of assets:
 ## Reading a file
 
 `ctx.assets.files` is the asset root. `read(path)` returns the bytes of a
-file, allocated with `e.fileio.alloc`, or null when it cannot be read.
+file, allocated with `e.fileio.alloc`, or null when it cannot be read. The
+caller owns the bytes and frees them with `e.fileio.alloc.free(bytes)`, for
+example with a `defer` after the read.
 `size(path)` gives its size in bytes and `has(path)` says whether the file
 exists, both without reading it. `modified(path)` gives the modification time
 in nanoseconds, or 0 when the platform does not say. Paths use `/` on every
@@ -78,5 +80,6 @@ to `Options.name`, so a game passes that. Settings and save games go there:
 | Linux | `$XDG_CONFIG_HOME/<name>`, or `~/.config/<name>` |
 
 `e.fileio.readFile` and `e.fileio.writeFile` read and write a whole file at a
-path, and `e.fileio.listFiles` lists the files with an extension below a
-folder.
+path. `readFile` returns bytes that the caller frees with `e.fileio.alloc`, as
+for `read`. `e.fileio.listFiles` lists the files with an extension below a
+folder, as paths allocated with the allocator the caller passes.

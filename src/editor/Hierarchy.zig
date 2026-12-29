@@ -8,10 +8,12 @@ const transform = @import("../transform.zig");
 
 const Entity = ecs.Entity;
 const Editor = @import("Editor.zig");
+const Inspector = @import("Inspector.zig");
 const Hierarchy = @This();
 
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 const prefab_col = ig.v4(0.5, 0.75, 1.0, 1.0);
+const unread_col = Inspector.unread_col;
 const none: usize = std.math.maxInt(usize);
 
 /// Where the last frame drew the Hierarchy's buttons and rows, as points inside them, for tests that
@@ -219,9 +221,10 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         c.igSetScrollHereY(0.5);
         h.scroll_to = null;
     }
-    if (is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, prefab_col);
+    const unread = doc.hasUnread(it.e);
+    if (unread or is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, if (unread) unread_col else prefab_col);
     const open = c.igTreeNodeEx(label.ptr, flags);
-    if (is_prefab or is_node) c.igPopStyleColor();
+    if (unread or is_prefab or is_node) c.igPopStyleColor();
     if (h.rows_len < h.rows.len) {
         const lo = c.igGetItemRectMin();
         const hi = c.igGetItemRectMax();

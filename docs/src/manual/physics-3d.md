@@ -29,7 +29,8 @@ nothing. The step runs in the set `.physics`, after `.transform` and before
 
 A body is made on the first tick its entity has `Transform3D`, `Body3D` and
 `Collider3D`. It goes away with the entity, or when either component is
-removed. The body kinds:
+removed. `Body3D` derives a `PrevTransform3D`, so a spawn or a scene load adds
+it and the body moves smoothly between ticks. The body kinds:
 
 | Kind        | Moves by                                                                                                     |
 | ----------- | ------------------------------------------------------------------------------------------------------------ |
@@ -108,8 +109,9 @@ bodies raise no event, and neither does a static body with a kinematic one.
   entity bits, and returns how many it wrote.
 - `cameraProbe(world, from, to, radius)` returns how far a sphere travels from
   `from` towards `to` before it touches something on the `.camera_layers`.
-- `teleport(world, e, pos, rot)` moves an entity without sweeping and without
-  interpolating from the old place.
+- `teleport(world, e, pos, rot)` moves an entity and its children to a world
+  position, and rotation when `rot` is not `null`, without sweeping and without
+  interpolating from the old place (`transform.teleport3D`).
 
 Masks come from `L.mask`. Triggers are skipped unless the mask has
 `.withTriggers()`.

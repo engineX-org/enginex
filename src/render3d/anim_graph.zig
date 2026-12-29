@@ -73,7 +73,6 @@ fn resolveOne(o: struct { models: *assets.Models, an: *anim_mod.Anim, g: *graph.
         if (o.g.rt.failed_ptr == @intFromPtr(o.g.asset.ptr)) return;
         const c = o.an.loadGraph(o.g.asset) catch {
             const msg = o.an.message();
-            log.err("{s}\n", .{msg});
             o.g.rt.failed_msg = o.an.intern(msg[0..@min(msg.len, 160)]);
             o.g.rt.failed_ptr = @intFromPtr(o.g.asset.ptr);
             return;
