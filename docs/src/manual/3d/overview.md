@@ -1,9 +1,9 @@
 # 3D overview
 
-`enginex.render3d` draws 3D scenes on the same ECS and render graph as 2D. It
-is in a build with the `3d` profile. The `hero3d` example in `examples/hero3d/`
-uses most of it: a skinned hero and wolf, PBR props, point and spot lights,
-and a sun with cascaded shadows.
+`enginex.render3d` draws 3D scenes on the same ECS and render graph as 2D. It is
+in a build with the `3d` profile. The `hero3d` example, in `examples/hero3d/` of
+the engine repository, uses most of it: a skinned hero and wolf, PBR props,
+point and spot lights, and a sun with cascaded shadows.
 
 ## A first scene
 

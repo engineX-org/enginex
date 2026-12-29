@@ -56,6 +56,10 @@ to 1. Draw a moving thing at the position interpolated by `alpha`. The built-in
 components already do this through `PrevTransform2D`, which
 [Transforms](transforms.md) explains.
 
+Write movement in `tick`, before or after `world.update` in a game that owns
+its world, or in a system: each is drawn between the two ticks. Move an
+entity with `transform.teleport2D` or `teleport3D` when it must jump instead.
+
 ## Options
 
 `e.app.Options` holds what the runner needs to know about the game:

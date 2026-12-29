@@ -130,6 +130,8 @@ test "animation graph: the logic hash is the same for 0 and 4 workers" {
 }
 
 test "animation graph format: a node with two parents is refused with the reason" {
+    e.log.expectErr(.{});
+    defer _ = e.log.endExpectedErr();
     var h = try open();
     defer h.deinit();
     const an = h.ctx.world.resource(anim.Anim).?;

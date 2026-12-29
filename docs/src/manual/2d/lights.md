@@ -18,8 +18,9 @@ mask of each pixel from it. `normal` is an `rgba8` target cleared to
 `soft = true` the pass draws the classic lights: a linear falloff and hard
 shadows from the `ctx.gfx.occluders` rectangles. A 3D game has no `lights` pass
 and pays nothing for it. The graph made by `enginex init --2d` has soft lights,
-and `zig build lights2d` runs the example in `examples/lights2d`. The
-[render graph](../render-graph.md) page explains passes and targets.
+and in a clone of the engine `zig build lights2d` runs the example in
+`examples/lights2d`. The [render graph](../render-graph.md) page explains
+passes and targets.
 
 ## Lights and occluders
 
@@ -110,5 +111,5 @@ A sprite without a specular map has no highlight. Where it is opaque it
 overwrites the normal with a flat one and the specular with none, so each pixel
 is lit by the topmost sprite. `Mesh2D` and `Skeleton2D` take `specular_art`,
 `specular_color` and `specular_shininess` the same way. A graph without the
-target logs one line that names what to add. `examples/sprite2d` has such a
-graph.
+target logs one line that names what to add. `examples/sprite2d` in the engine
+repository has such a graph.

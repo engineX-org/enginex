@@ -109,8 +109,9 @@ bodies raise no event, and neither does a static body with a kinematic one.
   entity bits, and returns how many it wrote.
 - `cameraProbe(world, from, to, radius)` returns how far a sphere travels from
   `from` towards `to` before it touches something on the `.camera_layers`.
-- `teleport(world, e, pos, rot)` moves an entity without sweeping and without
-  interpolating from the old place.
+- `teleport(world, e, pos, rot)` moves an entity and its children to a world
+  position, and rotation when `rot` is not `null`, without sweeping and without
+  interpolating from the old place (`transform.teleport3D`).
 
 Masks come from `L.mask`. Triggers are skipped unless the mask has
 `.withTriggers()`.

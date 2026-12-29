@@ -54,6 +54,7 @@
 //! Scenes save the animator (sheet, clip, variant, `time`, `playing`), not the frames or the sprite's
 //! region, and a loaded scene continues bit for bit.
 const anim = @import("anim.zig");
+const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const scene = @import("../scene/scene.zig");
@@ -238,7 +239,7 @@ fn atlasRect(at: *const Atlas, name: []const u8) ?Rect {
 pub const SpriteAnimator2D = struct {
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{
-        .sheet = .{ .asset = .data, .ext = ".anim2d" },
+        .sheet = .{ .asset = .data, .ext = data_files.anim2d },
         .clip = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"} } }, .reported = true },
         .variant = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"}, .variant_of = "clip" } } },
     };
@@ -555,6 +556,22 @@ pub fn previewBegin(w: *ecs.World, seconds: f64) void {
             show(&sim.state, cl, sp);
         }
     }
+}
+
+/// The sprite `sp` of entity `e` as the last `previewBegin` showed it: the region, flips, pivot and
+/// texture of the frame its animator was at. `sp` as it is for an entity the preview does not play.
+pub fn previewShown(w: *ecs.World, e: Entity, sp: Sprite2D) Sprite2D {
+    const an = w.resource(anim.Anim) orelse return sp;
+    const p = w.resource(Preview) orelse return sp;
+    for (p.sims.items) |*s| {
+        if (s.e.toBits() != e.toBits()) continue;
+        if (s.state.bound == 0) return sp;
+        const cl = resolve(an.sheets.items[s.state.bound - 1], s.state.clip, s.state.variant) orelse return sp;
+        var out = sp;
+        show(&s.state, cl, &out);
+        return out;
+    }
+    return sp;
 }
 
 pub fn previewEnd(w: *ecs.World) void {

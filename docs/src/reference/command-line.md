@@ -33,7 +33,7 @@ The `enginex` tool writes a new game. In the engine repository,
 | `--shots=<value>` | unset | The folder screenshots go into. It is made when it does not exist. Without it `ctx.shot` does nothing. |
 | `--shot-frames=<value>` | unset | Render frames (1 is the first) to screenshot into `shots`, as `1,30,60`; the run quits after the last. |
 | `--res=<value>` | unset | The window size in points, as `1600x900`. It also turns off high-DPI drawing. |
-| `--scale=N` | unset | With `--lockstep` and screenshots: draw at this many pixels per point. Absent: `Options.shot_scale`. |
+| `--scale=N` | unset | With `--lockstep` or `--offscreen`, and screenshots: draw at this many pixels per point. Absent: `Options.shot_scale`. |
 | `--lowdpi` | off | Draws one pixel per point: no high-DPI drawing, and lockstep screenshots at scale 1. |
 | `--bench=<value>` | unset | Writes a profiler report to this JSON file after `--warmup` frames and `--frames` measured frames (600 by default), then quits. The build needs the profiler. |
 | `--warmup=N` | unset | With `--bench`: the frames to run before measuring. Absent: 60. |

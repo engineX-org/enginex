@@ -147,7 +147,7 @@ pub fn absolute(buf: []u8, path: []const u8) ?[]const u8 {
     return std.Io.Dir.path.resolveAlloc(fba.allocator(), &.{ cwd_buf[0..n], path }) catch null;
 }
 
-fn dirExists(path: []const u8) bool {
+pub fn dirExists(path: []const u8) bool {
     const io = std.Io.Threaded.global_single_threaded.io();
     var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
     dir.close(io);

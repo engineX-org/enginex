@@ -1,7 +1,8 @@
 # Install
 
-engineX needs Zig 0.17.1, the version that `build.zig.zon` names as
-`minimum_zig_version`. `zig build` fetches every other dependency that
+engineX needs the Zig version that `build.zig.zon` names as
+`minimum_zig_version`, Zig {{#include ../zig-version.txt}} for the engine this
+guide describes. `zig build` fetches every other dependency that
 `build.zig.zon` lists.
 
 ## macOS
@@ -32,10 +33,10 @@ the event nodes.
 ## The Nix shell
 
 `flake.nix` has a dev shell for macOS on Apple silicon and for Linux on x86_64
-and aarch64. `nix develop` gives Zig 0.17.1, pkg-config, just, prek,
-shellcheck, actionlint and mdbook. On Linux it also brings the X11, GL,
-PulseAudio and Vulkan libraries, `vulkan-tools` and the Vulkan validation
-layers, so a native build links with no system packages.
+and aarch64. `nix develop` gives Zig, pkg-config, just, prek, shellcheck,
+actionlint and mdbook. On Linux it also brings the X11, GL, PulseAudio and
+Vulkan libraries, `vulkan-tools` and the Vulkan validation layers, so a native
+build links with no system packages.
 
 ```sh
 nix develop

@@ -437,7 +437,6 @@ pub const Game = struct {
     //interpolating.
     pub fn teleportHero(g: *Game, at: Vec2) void {
         physics2d.teleport(&g.world, g.hero_e, at);
-        e.transform.settle2D(&g.world);
         g.hero().k.b.velocity = .{};
     }
 

@@ -60,10 +60,22 @@ pictures do not depend on a user's layout.
 | Move | Left drag the selection |
 | Snap to the grid | Hold Ctrl (Cmd), or tick Snap in the toolbar. The grid step is in the toolbar. |
 
-An entity shows the outlines its game gives through `editorShapes`. Without
-them it shows as a point at its `Transform2D`. Moving a parent in the Scene
-view or the Inspector moves its children, since the views draw world
-transforms and the editor brings them up to date every frame.
+A click on what an entity draws selects it. The editor picks by the rectangle
+of its `Sprite2D`, `Mesh2D` or `Skeleton2D`, with the entity's turn, scale and
+flips. A sprite with a `SpriteAnimator2D` has the rectangle of the frame it
+shows, and a sprite with a `Parallax2D` has it where the game's view draws the
+sprite. Where two of them overlap, the click picks the one drawn on top: the
+higher `z`, then the later one in the scene. A game adds outlines of its own
+through `editorShapes`. An entity with no outline shows as a cross at its
+`Transform2D`, and a click on the cross selects it.
+
+The selected entity has a yellow outline with a dot at each corner, and the
+entity under the mouse has a white one. With Outlines on, colliders are green,
+triggers orange and crosses purple.
+
+Moving a parent in the Scene view or the Inspector moves its children, since
+the views draw world transforms and the editor brings them up to date every
+frame.
 
 A selected 2D camera shows its rig, in the Scene view only: its view
 rectangle, its `CameraDeadZone2D` zone, the limits and regions of its

@@ -17,9 +17,14 @@
 //! `GlobalTransform2D`, the `sprite2d.Sprite2D` it has, and the outlines `editorShapesIn(g, world, e, out)`
 //! gives, else a marker.
 //!
+//! A `Sprite2D` with a `SpriteAnimator2D` is drawn with its animator's frame, taken when the context is
+//! built from the `anim.Anim` resource of the game's world. Without that resource it keeps the region its
+//! file gives.
+//!
 //! A 3D context (its entities carry `Transform3D`) needs no hooks: the world is placed so the edited
 //! file sits where the instance did (`Placement`), and `attach3D` hands it to the 3D renderer
 //! (`Render3d.setContext`), which draws its models dimmed and lets its lights light the view.
+const anim = @import("../anim/anim.zig");
 const console = @import("console.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
@@ -97,6 +102,16 @@ pub const Context = struct {
         c.map2 = place.map2;
         c.instances = place.count;
         c.is3d = place3(&c.world, place.in3);
+        if (host.world(host.ctx).resource(anim.Anim)) |an| {
+            var q = c.world.query(.{ anim.SpriteAnimator2D, *sprite2d.Sprite2D }).chunks();
+            while (q.next()) |ch| {
+                for (ch.slice(anim.SpriteAnimator2D), ch.slice(sprite2d.Sprite2D)) |*a, *sp| {
+                    const saved = sp.texture;
+                    if (!anim.sprite_anim.pose(an, a, sp)) continue;
+                    if (sp.texture.ptr != saved.ptr) sp.texture = try c.loaded.allocator().dupe(u8, sp.texture);
+                }
+            }
+        }
         c.state = if (host.contextPrepare) |f| f(host.ctx, &c.world, &c.loaded) else null;
         transform.settle2D(&c.world);
         return c;
@@ -165,6 +180,10 @@ fn drawShape(cv: *gfx.Canvas, s: host_mod.Shape) void {
         .rect => |r| {
             cv.rect(r, fill);
             cv.rectOutline(r, ink, 2);
+        },
+        .quad => |q| {
+            cv.quad(.{ .tex = null, .repeat = false, .p = q, .uv = @splat(.{}), .col = @splat(fill) });
+            for (q, 0..) |a, i| cv.line(a, q[(i + 1) % 4], ink, 2);
         },
         .circle => |g| {
             cv.circle(g.c, g.r, fill);

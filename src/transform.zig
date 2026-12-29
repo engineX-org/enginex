@@ -25,8 +25,9 @@
 //!      ancestor is destroyed in that tick. A cycle or a chain deeper than
 //!      `max_depth` is left as roots.
 //!
-//! `PrevTransform2D` holds the world transform at the start of the tick, for render interpolation.
-//! Draw `GlobalTransform2D.interpolate(prev, global, alpha)`.
+//! `PrevTransform2D` holds the world transform at the end of the last tick, for render interpolation. Draw
+//! `GlobalTransform2D.interpolate(prev, global, alpha)`. A move written in `Game.tick`, before
+//! `world.update` or in a system is drawn sliding from there; `teleport2D` moves without it.
 //!
 //! Physics rules (see `physics2d.zig`): static and kinematic bodies follow their parent's world
 //! transform. Dynamic and character bodies are simulated in world space, and their local transform is
@@ -48,7 +49,7 @@ pub const max_depth = 32;
 /// pixels, y grows down, angles in radians. `scale` is visual only: collider sizes do not follow it.
 /// The physics systems write it for dynamic, kinematic and character bodies, and read it for static
 /// bodies. Game code moves a kinematic body by writing `Body2D.velocity`, and a teleport goes through
-/// `physics2d.teleport`.
+/// `transform.teleport2D`, or `physics2d.teleport` for a body.
 ///
 /// Files write the angle in degrees as `rot_deg` and keep the number as written: `rot_deg` holds what the
 /// file said (450 stays 450) while it agrees with `rot`, and a save derives it from `rot` once code changed `rot`.
@@ -142,11 +143,11 @@ pub const GlobalTransform2D = struct {
     }
 };
 
-/// The world transform at the start of the tick (`savePrev2D`, `.pre_update`), for render interpolation.
-/// `Sprite2D`, `PointLight2D` and `Body2D` derive it, so a scene load, `World.spawn` and `World.add` add it
-/// next to them. A new `PrevTransform2D{}` is not valid yet: the entity is drawn at its current transform,
-/// wherever code moves it before then, until the next tick fills it. After a teleport
-/// use `physics2d.teleport` (and `transform.settle2D` when the entity has children).
+/// The world transform at the end of the last tick (`savePrev2D`, `.pre_update`), for render
+/// interpolation. `Sprite2D`, `PointLight2D` and `Body2D` derive it, so a scene load, `World.spawn` and
+/// `World.add` add it next to them. A new `PrevTransform2D{}` is not valid yet: the entity is drawn at its
+/// current transform, wherever code moves it before then, until the next tick fills it. `teleport2D`
+/// moves an entity and its children without interpolation.
 pub const PrevTransform2D = struct {
     pos: Vec2 = .{},
     rot: f32 = 0,
@@ -291,23 +292,46 @@ pub fn propagate2D(w: *ecs.World) void {
     while (level <= stats.max_depth) : (level += 1) q.parEachCtx(level, resolveLevel);
 }
 
-fn copyPrevRoot(p: *PrevTransform2D, t: Transform2D) void {
-    p.* = PrevTransform2D.of(t);
+fn copyPrev(p: *PrevTransform2D, g: GlobalTransform2D) void {
+    p.* = PrevTransform2D.ofGlobal(g);
 }
 
 fn copyPrevChild(p: *PrevTransform2D, g: GlobalTransform2D, _: ChildOf) void {
     p.* = PrevTransform2D.ofGlobal(g);
 }
 
-/// `.pre_update`: remembers where every interpolated entity was at the end of the last tick. Roots
-/// take their `Transform2D` (so a move made before the tick counts), children their world transform.
+/// `.pre_update`: remembers where every interpolated entity was drawn at the end of the last tick, its
+/// `GlobalTransform2D`, which no move of this tick has reached yet: game code writes `Transform2D`, and the
+/// world transform follows at the next propagation. What propagates between ticks (a `sceneLoaded`, an edit
+/// in the editor, `teleport2D`, `setParent2D`, `settle2D`) is therefore not interpolated.
 pub fn savePrev2D(w: *ecs.World) void {
-    w.query(.{ *PrevTransform2D, Transform2D, ecs.Without(ChildOf) }).parEach(copyPrevRoot);
-    w.query(.{ *PrevTransform2D, GlobalTransform2D, ChildOf }).parEach(copyPrevChild);
+    w.query(.{ *PrevTransform2D, GlobalTransform2D }).parEach(copyPrev);
 }
 
-/// After a teleport of an entity that has children (or any change that must not be interpolated):
-/// recomputes the globals and makes every child's previous transform equal to its current one.
+/// Moves `e` so that its world position is `pos`, keeping its turn and scale. `e` and everything below it
+/// are drawn at the new place from the next frame on, not sliding from the old one, and their
+/// `GlobalTransform2D` holds it at once. Call it from `Game.tick` or a system; `physics2d.teleport`
+/// also makes a body jump.
+pub fn teleport2D(w: *ecs.World, e: Entity, pos: Vec2) void {
+    const t = w.get(Transform2D, e) orelse return;
+    var g = computeWorld2D(w, e).?;
+    g.pos = pos;
+    const parent: ?Entity = if (w.get(ChildOf, e)) |c| if (c.parent.isNull() or !w.isAlive(c.parent)) null else c.parent else null;
+    t.pos = if (parent) |p| g.relativeTo(computeWorld2D(w, p) orelse .{}).pos else pos;
+    snapPrev2D(w, e);
+    var it = w.query(.{ChildOf}).chunks();
+    while (it.next()) |ch| for (ch.entities()) |x| if (!x.eql(e) and isDescendantOf(w, x, e)) snapPrev2D(w, x);
+}
+
+fn snapPrev2D(w: *ecs.World, e: Entity) void {
+    const g = computeWorld2D(w, e) orelse return;
+    if (w.get(GlobalTransform2D, e)) |p| p.* = g;
+    if (w.get(PrevTransform2D, e)) |p| p.* = PrevTransform2D.ofGlobal(g);
+}
+
+/// After a change to the whole world that must not be interpolated, such as a scene put in place by code:
+/// recomputes the globals and makes every child's previous transform equal to its current one. To move one
+/// entity, use `teleport2D`.
 pub fn settle2D(w: *ecs.World) void {
     propagate2D(w);
     w.query(.{ *PrevTransform2D, GlobalTransform2D, ChildOf }).parEach(copyPrevChild);
@@ -489,18 +513,38 @@ pub fn propagate3D(w: *ecs.World) void {
     while (level <= stats.max_depth) : (level += 1) q.parEachCtx(level, resolveLevel3);
 }
 
-fn copyPrevRoot3(p: *PrevTransform3D, t: Transform3D) void {
-    p.* = PrevTransform3D.ofGlobal(GlobalTransform3D.of(t));
-}
-
-fn copyPrevChild3(p: *PrevTransform3D, g: GlobalTransform3D, _: ChildOf) void {
+fn copyPrev3(p: *PrevTransform3D, g: GlobalTransform3D) void {
     p.* = PrevTransform3D.ofGlobal(g);
 }
 
-/// `.pre_update`: remembers where every interpolated 3D entity was at the end of the last tick.
+/// `.pre_update`: remembers where every interpolated 3D entity was drawn at the end of the last tick, its
+/// `GlobalTransform3D` (see `savePrev2D`).
 pub fn savePrev3D(w: *ecs.World) void {
-    w.query(.{ *PrevTransform3D, Transform3D, ecs.Without(ChildOf) }).parEach(copyPrevRoot3);
-    w.query(.{ *PrevTransform3D, GlobalTransform3D, ChildOf }).parEach(copyPrevChild3);
+    w.query(.{ *PrevTransform3D, GlobalTransform3D }).parEach(copyPrev3);
+}
+
+/// Moves `e` so that its world position is `pos` and, when `rot` is given, its world rotation is `rot`.
+/// `e` and everything below it are drawn at the new place from the next frame on, not sliding from the
+/// old one, and their `GlobalTransform3D` holds it at once (see `teleport2D`). `physics3d.teleport` also
+/// makes a body jump.
+pub fn teleport3D(w: *ecs.World, e: Entity, pos: Vec3, rot: ?Quat) void {
+    const t = w.get(Transform3D, e) orelse return;
+    var g = computeWorld3D(w, e).?;
+    g.pos = pos;
+    if (rot) |r| g.rot = r;
+    const parent: ?Entity = if (w.get(ChildOf, e)) |c| if (c.parent.isNull() or !w.isAlive(c.parent)) null else c.parent else null;
+    const local = if (parent) |p| g.relativeTo(computeWorld3D(w, p) orelse .{}) else g.local();
+    t.pos = local.pos;
+    if (rot != null) t.rot = local.rot;
+    snapPrev3D(w, e);
+    var it = w.query(.{ChildOf}).chunks();
+    while (it.next()) |ch| for (ch.entities()) |x| if (!x.eql(e) and isDescendantOf(w, x, e)) snapPrev3D(w, x);
+}
+
+fn snapPrev3D(w: *ecs.World, e: Entity) void {
+    const g = computeWorld3D(w, e) orelse return;
+    if (w.get(GlobalTransform3D, e)) |p| p.* = g;
+    if (w.get(PrevTransform3D, e)) |p| p.* = PrevTransform3D.ofGlobal(g);
 }
 
 /// The world transform of `e` from the local transforms up the chain (right before a propagation).

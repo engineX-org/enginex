@@ -40,11 +40,15 @@ digit. Its only dependency is `enginex`: a `.path` to a clone with
 
 `src/` is the project folder: `.project_dir = b.path("src")` in `build.zig`.
 The editor reads and writes the scenes and the render graph there. `addGame`
-compiles every `.scene`, `.material`, `.zon` and `.animgraph` file under it
-into the module `game_files`, which `main.zig` passes to the runner as
+compiles every data file under it into the module `game_files`: `.scene`,
+`.material`, `.zon`, `.animgraph`, `.anim2d`, `.timeline`, `.atlas`, `.skel2d`
+and `.clips2d`, and each ending listed in `.data_extensions` of the game's
+options (`&.{".style"}`). `main.zig` passes the module to the runner as
 `.files = @import("game_files").files`. A build that knows its project folder,
 which is every build but a shipping one, reads those files from disk first, so
 an edit shows after a restart. A shipping build has only the compiled copies.
+The build stops, naming the file, when a compiled file names a data file that is
+not compiled in and is not in `assets/`.
 
 The render graph is `src/<name>.zon`, with the same name rules as the package:
 `my-game 2` gives `my_game_2.zon`. `main.zig` names it in `.graph`.

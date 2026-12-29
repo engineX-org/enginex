@@ -5,7 +5,7 @@ camera is an entity with `Camera2D` and `Transform2D`, its centre, plus
 optional behaviours. The `CameraBrain2D` resource picks the enabled camera with
 the highest `priority`, blends from the previous one, and hands the renderer
 the view. Every camera component is a built-in scene component, so a rig is
-data: `examples/courier/scenes/stage.scene` has one.
+data: `examples/courier/scenes/stage.scene` in the engine repository has one.
 
 ```zig
 {{#include ../../../snippets/cameras_2d.zig:rig}}

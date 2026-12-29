@@ -26,7 +26,7 @@ Only in 3D games.
 
 ## Mesh3D
 
-Draws a glTF model at the entity's world transform. A skinned model plays the clips of the entity's `Animator3D`.
+Draws a glTF model at the entity's world transform. A skinned model plays the clips of the entity's `Animator3D`. A `PrevTransform3D` next to it (derived) makes it move smoothly between ticks.
 
 Only in 3D games.
 
@@ -471,7 +471,7 @@ Only in 3D games.
 
 ## Transform2D
 
-Where an entity is, relative to its parent (`ChildOf`), or to the world when it has no parent. In pixels, y grows down, angles in radians. `scale` is visual only: collider sizes do not follow it. The physics systems write it for dynamic, kinematic and character bodies, and read it for static bodies. Game code moves a kinematic body by writing `Body2D.velocity`, and a teleport goes through `physics2d.teleport`. Files write the angle in degrees as `rot_deg` and keep the number as written: `rot_deg` holds what the file said (450 stays 450) while it agrees with `rot`, and a save derives it from `rot` once code changed `rot`.
+Where an entity is, relative to its parent (`ChildOf`), or to the world when it has no parent. In pixels, y grows down, angles in radians. `scale` is visual only: collider sizes do not follow it. The physics systems write it for dynamic, kinematic and character bodies, and read it for static bodies. Game code moves a kinematic body by writing `Body2D.velocity`, and a teleport goes through `transform.teleport2D`, or `physics2d.teleport` for a body. Files write the angle in degrees as `rot_deg` and keep the number as written: `rot_deg` holds what the file said (450 stays 450) while it agrees with `rot`, and a save derives it from `rot` once code changed `rot`.
 
 The editor offers it only in 2D games.
 

@@ -85,6 +85,7 @@
 //! clips were active and the tick count. Not hashed: weights, history, poses and palettes (derived or
 //! presentation), and the asset name.
 const clip_mod = @import("clip.zig");
+const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const kernel = @import("kernel.zig");
 const pose_mod = @import("pose.zig");
@@ -916,7 +917,7 @@ const Runtime = struct {
 pub const AnimGraph = struct {
     pub const scene_name = "AnimGraph";
     pub const scene_skip = .{ "view", "rt" };
-    pub const scene_hints = .{ .asset = .{ .asset = .data, .ext = ".animgraph" }, .logic = .{ .hidden = true }, .sig = .{ .hidden = true } };
+    pub const scene_hints = .{ .asset = .{ .asset = .data, .ext = data_files.animgraph }, .logic = .{ .hidden = true }, .sig = .{ .hidden = true } };
 
     /// Path of the `.animgraph` file, as the `source` of `anim.install` finds it.
     asset: []const u8 = "",
