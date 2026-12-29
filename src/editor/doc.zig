@@ -839,6 +839,22 @@ pub const Doc = struct {
         try d.commit(.{ .sid = o.sid, .entry = entry, .before = before, .merge = o.merge, .extend = o.extend, .label = "Move" });
     }
 
+    /// `t.rot` is in radians; the scene file stores it as `rot_deg` in degrees. `merge` and `extend` are
+    /// `commit`'s, and `label` names the undo step.
+    pub fn setTransform2D(d: *Doc, o: struct { sid: u32, t: transform.Transform2D, merge: bool = false, extend: bool = false, label: []const u8 }) Error!void {
+        const e = d.entity(o.sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
+        const entry = d.reg.indexOf(transform.Transform2D) orelse return error.NoSuchComponent;
+        if (d.isDerived(e, entry)) return error.IsDerived;
+        const live = d.world().get(transform.Transform2D, e) orelse return error.LacksComponent;
+        const before = try d.takeBefore(e, entry);
+        defer d.freeBytes(before);
+        live.pos = o.t.pos;
+        live.rot = o.t.rot;
+        live.scale = o.t.scale;
+        try d.commit(.{ .sid = o.sid, .entry = entry, .before = before, .merge = o.merge, .extend = o.extend, .label = o.label });
+    }
+
     pub fn reloadTimed(d: *Doc, o: struct { bytes: []const u8, starts_play: bool = false }) void {
         const t0 = sokol_time.now();
         const refresh = d.files_changed;

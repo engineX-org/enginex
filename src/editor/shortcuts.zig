@@ -25,6 +25,9 @@ pub const Shortcut = enum {
     rename,
     select_all,
     select_tool,
+    move_tool,
+    rotate_tool,
+    scale_tool,
 
     fn spec(s: Shortcut) Spec {
         return switch (s) {
@@ -42,6 +45,9 @@ pub const Shortcut = enum {
             .rename => .{ .key = c.ImGuiKey_F2, .mod = .none, .name = "F2" },
             .select_all => .{ .key = c.ImGuiKey_A, .mod = .primary, .name = "A" },
             .select_tool => .{ .key = c.ImGuiKey_Escape, .mod = .none, .name = "Esc" },
+            .move_tool => .{ .key = c.ImGuiKey_W, .mod = .none, .name = "W" },
+            .rotate_tool => .{ .key = c.ImGuiKey_E, .mod = .none, .name = "E" },
+            .scale_tool => .{ .key = c.ImGuiKey_R, .mod = .none, .name = "R" },
         };
     }
 

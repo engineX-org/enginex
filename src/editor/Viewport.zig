@@ -12,11 +12,13 @@ const c = ig.c;
 const camera2d = @import("../camera2d/camera2d.zig");
 const camera2d_overlay = @import("camera2d_overlay.zig");
 const focus = @import("focus.zig");
+const handles2d = @import("handles2d.zig");
 const host_mod = @import("host.zig");
 const ik_overlay = @import("ik_overlay.zig");
 const joint_view = @import("joint_view.zig");
 const state = @import("state.zig");
 const steering_overlay = @import("steering_overlay.zig");
+const tr = @import("../transform.zig");
 
 const Vec2 = m.Vec2;
 const Editor = @import("Editor.zig");
@@ -38,7 +40,7 @@ cam_placed: bool = false,
 scene: state.Panel = .{},
 game: state.Panel = .{},
 drag: ?state.Drag = null,
-dragged: std.ArrayList(state.Dragged) = .empty,
+dragged: std.ArrayList(state.DraggedAtPress) = .empty,
 box: ?state.BoxSelect = null,
 /// The scene view's last click, for cycling through what lies under one spot.
 last_click: ig.ImVec2 = .{ .x = -100, .y = -100 },
@@ -152,6 +154,8 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
 
     const dl = c.igGetWindowDrawList();
     ed.skel2d_editor.hover(if (hovered) world_mouse else null);
+    const layout = v.handles(ed);
+    const handle_hot: ?state.Grip = if (v.drag) |d| d.grip else if (layout != null and hovered) layout.?.gripAt(mp) else null;
     const stamp_at: ?m3.Vec3 = if (space) null else .{ .x = world_mouse.x, .y = world_mouse.y, .z = 0 };
     if (ed.stamp.path() != null) {
         ed.stamp.paint(.{ .ed = ed, .at = stamp_at, .hovered = hovered });
@@ -159,6 +163,8 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) ed.skel2d_editor.mouseDrag(&ed.doc, world_mouse, v.cam.zoom) else ed.skel2d_editor.mouseUp(&ed.doc);
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and ed.skel2d_editor.mouseDown(.{ .doc = &ed.doc, .world = world_mouse, .zoom = v.cam.zoom, .more = io.*.KeyShift })) {
         v.last_click = mp;
+    } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and handle_hot != null) {
+        v.beginDrag(.{ .ed = ed, .sid = ed.doc.primary().?, .grip = handle_hot.?, .world_mouse = world_mouse, .mp = mp, .selects_alone = false, .copy_pending = io.*.KeyAlt });
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space) {
         const close = @abs(mp.x - v.last_click.x) < 4 and @abs(mp.y - v.last_click.y) < 4;
         v.last_click = mp;
@@ -175,7 +181,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
             const selects_alone = ed.doc.editable() and ed.doc.isSelected(sid) and ed.doc.selection.items.len > 1;
             if (selects_alone) ed.report("select", ed.doc.selectAlso(sid)) else ed.doc.select(sid);
             ed.hierarchy.scroll_to = sid;
-            if (ed.doc.editable()) v.beginDrag(.{ .ed = ed, .sid = sid, .world_mouse = world_mouse, .mp = mp, .selects_alone = selects_alone, .copy_pending = io.*.KeyAlt });
+            if (ed.doc.editable()) v.beginDrag(.{ .ed = ed, .sid = sid, .grip = .body, .world_mouse = world_mouse, .mp = mp, .selects_alone = selects_alone, .copy_pending = io.*.KeyAlt });
         } else {
             ed.doc.select(null);
             v.box = .{ .start = mp, .extend = false };
@@ -200,6 +206,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     if (ed.show_outlines) v.drawOutlines(ed, dl);
     v.drawPlaceholders(ed, dl);
     v.drawSelection(ed, dl);
+    if (v.handles(ed)) |l| l.draw(dl, handle_hot);
     v.drawBox(dl, mp);
     if (ed.stamp.path() != null and hovered and stamp_at != null and ed.doc.editable()) {
         const cell = Stamp.cellOf(stamp_at.?, ed.grid);
@@ -301,27 +308,58 @@ pub fn focusEntity(v: *Viewport, o: struct { ed: *Editor, sid: u32, fit: bool })
     if (o.fit and f.bounds != null) focus.fit(v.cam, &v.cam_move, f.bounds.?, view) else focus.centerOn(v.cam, &v.cam_move, f.center);
 }
 
-fn beginDrag(v: *Viewport, o: struct { ed: *Editor, sid: u32, world_mouse: Vec2, mp: ig.ImVec2, selects_alone: bool, copy_pending: bool }) void {
+fn handles(v: *const Viewport, ed: *Editor) ?handles2d.Layout {
+    if (!ed.doc.editable() or ed.stamp.path() != null or ed.skel2d_editor.wantsMouse(&ed.doc)) return null;
+    const sid = ed.doc.primary() orelse return null;
+    if (ed.doc.movablePos(sid) == null) return null;
+    const world = tr.computeWorld2D(ed.doc.world(), ed.doc.entity(sid) orelse return null) orelse return null;
+    return .{ .op = ed.scene_tool, .origin = v.toScreen(world.pos), .rot = if (ed.scene_tool == .scale) world.rot else 0 };
+}
+
+fn beginDrag(v: *Viewport, o: struct { ed: *Editor, sid: u32, grip: state.Grip, world_mouse: Vec2, mp: ig.ImVec2, selects_alone: bool, copy_pending: bool }) void {
     const doc = &o.ed.doc;
-    const from = doc.movablePos(o.sid) orelse {
+    if (doc.movablePos(o.sid) == null) {
         o.ed.setStatus("#{d} gets its position from other values; edit them in the Inspector", .{o.sid});
         if (o.selects_alone) doc.select(o.sid);
         return;
-    };
+    }
+    const pivot = tr.computeWorld2D(doc.world(), doc.entity(o.sid) orelse return) orelse return;
     o.ed.report("move", doc.closeEdit());
-    v.gatherDragged(o.ed) catch |err| return o.ed.report("move", err);
-    v.drag = .{ .grabbed = o.sid, .press_pos = from, .grab = from.sub(o.world_mouse), .start_mouse = o.mp, .selects_alone = o.selects_alone, .copy_pending = o.copy_pending };
+    v.drag = .{
+        .grabbed = o.sid,
+        .grip = o.grip,
+        .pointer_to_grabbed = pivot.pos.sub(o.world_mouse),
+        .start_mouse = o.mp,
+        .grabbed_world_at_press = pivot,
+        .pointer_angle_last_frame = o.world_mouse.sub(pivot.pos).angle(),
+        .selects_alone = o.selects_alone,
+        .copy_pending = o.copy_pending,
+    };
+    v.gatherDragged(o.ed) catch |err| {
+        v.drag = null;
+        o.ed.report("move", err);
+    };
 }
 
 fn gatherDragged(v: *Viewport, ed: *Editor) doc_mod.Error!void {
     const doc = &ed.doc;
+    const w = doc.world();
+    const d = v.drag orelse return;
+    const moves = switch (d.grip) {
+        .body, .move_x, .move_y => true,
+        .turn, .scale_x, .scale_y, .scale_both => false,
+    };
     var tops: std.ArrayList(u32) = .empty;
     defer tops.deinit(ed.gpa);
     try doc.topLevel(doc.selection.items, &tops);
+    if (!moves and std.mem.findScalar(u32, tops.items, d.grabbed) == null) try tops.append(ed.gpa, d.grabbed);
     v.dragged.clearRetainingCapacity();
     for (tops.items) |sid| {
-        const at = doc.movablePos(sid) orelse continue;
-        try v.dragged.append(ed.gpa, .{ .sid = sid, .from = at });
+        if (doc.movablePos(sid) == null) continue;
+        const e = doc.entity(sid) orelse continue;
+        if (!moves and sid != d.grabbed and tr.isDescendantOf(w, doc.entity(d.grabbed) orelse continue, e)) continue;
+        const parent: tr.GlobalTransform2D = if (doc.parentOf(e)) |p| tr.computeWorld2D(w, p) orelse .{} else .{};
+        try v.dragged.append(ed.gpa, .{ .sid = sid, .local = (w.get(tr.Transform2D, e) orelse continue).*, .world = tr.computeWorld2D(w, e) orelse continue, .parent = parent });
     }
 }
 
@@ -367,14 +405,56 @@ fn updateDrag(v: *Viewport, ed: *Editor, world_mouse: Vec2, mp: ig.ImVec2) void 
                 d.copy_step = ed.doc.lastStep();
             } else |err| ed.report("copy", err);
             ed.report("list", ed.doc.list(&ed.items));
+            d.grabbed = ed.doc.primary() orelse d.grabbed;
             ed.report("move", v.gatherDragged(ed));
         }
     }
-    const to = world_mouse.add(d.grab);
-    const by = (if (ed.snapping()) snapped(to, ed.grid) else to).sub(d.press_pos);
+    const to = world_mouse.add(d.pointer_to_grabbed);
+    var by = (if (ed.snapping()) snapped(to, ed.grid) else to).sub(d.grabbed_world_at_press.pos);
+    if (d.grip == .move_x) by.y = 0;
+    if (d.grip == .move_y) by.x = 0;
+
+    const angle = world_mouse.sub(d.grabbed_world_at_press.pos).angle();
+    d.turned_since_press += m.angleDifference(d.pointer_angle_last_frame, angle);
+    d.pointer_angle_last_frame = angle;
+    const turn_step = std.math.degreesToRadians(handles2d.snap_rotate_deg);
+    const turn = if (ed.snapping()) @round(d.turned_since_press / turn_step) * turn_step else d.turned_since_press;
+    const turn_cs = @cos(turn);
+    const turn_sn = @sin(turn);
+
+    const press = v.scene.toWorld(v.cam, d.start_mouse.x, d.start_mouse.y).sub(d.grabbed_world_at_press.pos);
+    const now = world_mouse.sub(d.grabbed_world_at_press.pos);
+    const axis_x = Vec2{ .x = @cos(d.grabbed_world_at_press.rot), .y = @sin(d.grabbed_world_at_press.rot) };
+    const axis_y = Vec2{ .x = -axis_x.y, .y = axis_x.x };
+    var factor: Vec2 = switch (d.grip) {
+        .scale_x => .{ .x = if (press.dot(axis_x) != 0) now.dot(axis_x) / press.dot(axis_x) else 1, .y = 1 },
+        .scale_y => .{ .x = 1, .y = if (press.dot(axis_y) != 0) now.dot(axis_y) / press.dot(axis_y) else 1 },
+        .scale_both => .{ .x = 1 + (mp.x - d.start_mouse.x - (mp.y - d.start_mouse.y)) / handles2d.axis_pt, .y = 1 + (mp.x - d.start_mouse.x - (mp.y - d.start_mouse.y)) / handles2d.axis_pt },
+        .body, .move_x, .move_y, .turn => .one,
+    };
+    if (ed.snapping()) factor = .{ .x = @round(factor.x / handles2d.snap_scale_step) * handles2d.snap_scale_step, .y = @round(factor.y / handles2d.snap_scale_step) * handles2d.snap_scale_step };
+
     for (v.dragged.items) |it| {
-        ed.doc.setPos(.{ .sid = it.sid, .pos = it.from.add(by), .merge = true, .extend = true }) catch |err| {
-            ed.console.err("move: {s}", .{@errorName(err)});
+        var t = it.local;
+        switch (d.grip) {
+            .body, .move_x, .move_y => {
+                var world = it.world;
+                world.pos = it.world.pos.add(by);
+                t.pos = world.relativeTo(it.parent).pos;
+            },
+            .turn => {
+                t.rot = it.local.rot + turn;
+                if (it.sid != d.grabbed) {
+                    const arm = it.world.pos.sub(d.grabbed_world_at_press.pos);
+                    var world = it.world;
+                    world.pos = d.grabbed_world_at_press.pos.add(.{ .x = arm.x * turn_cs - arm.y * turn_sn, .y = arm.x * turn_sn + arm.y * turn_cs });
+                    t.pos = world.relativeTo(it.parent).pos;
+                }
+            },
+            .scale_x, .scale_y, .scale_both => t.scale = it.local.scale.mul(factor),
+        }
+        ed.doc.setTransform2D(.{ .sid = it.sid, .t = t, .merge = true, .extend = true, .label = d.grip.label() }) catch |err| {
+            ed.console.err("{s}: {s}", .{ d.grip.label(), @errorName(err) });
             v.drag = null;
             v.dragged.clearAndFree(ed.gpa);
             return;

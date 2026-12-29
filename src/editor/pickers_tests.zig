@@ -173,7 +173,7 @@ const Rig = struct {
         const io = ig.io();
         io.*.IniFilename = null;
         io.*.LogFilename = null;
-        io.*.DisplaySize = ig.v2(1200, 1600);
+        io.*.DisplaySize = ig.v2(1400, 1600);
         io.*.DeltaTime = tick;
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         io.*.ConfigMacOSXBehaviors = false;
@@ -219,7 +219,7 @@ const Rig = struct {
         ed.inspector.draw(ed);
         if (r.toolbar) {
             c.igSetNextWindowPos(ig.v2(720, 0), 0);
-            c.igSetNextWindowSize(ig.v2(480, 400), 0);
+            c.igSetNextWindowSize(ig.v2(680, 400), 0);
             if (c.igBegin("##toolbar", null, c.ImGuiWindowFlags_NoTitleBar)) ed.toolbar();
             c.igEnd();
         }

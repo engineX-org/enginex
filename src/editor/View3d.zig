@@ -35,7 +35,6 @@ cam_move: cam3.Move = .{},
 cam_placed: bool = false,
 /// A focus asked for while models were still loading; it runs once they are.
 focus_wait: ?struct { sid: u32, fit: bool } = null,
-gizmo_op: gizmo.Op = .translate,
 /// Gizmo axes follow the world (true) or the entity (false).
 gizmo_world: bool = true,
 gz: state.GizmoDrag = .{},
@@ -584,7 +583,7 @@ fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
     }
     var mat: Mat4 = if (v.gz.active) v.gz.mat else (scene3.worldMatrix(w, e) orelse return false);
     const was = v.gz.active;
-    const changed = gizmo.manipulate(.{ .view = pt.p.view, .proj = pt.p.proj, .op = v.gizmo_op, .space = if (v.gizmo_world) .world else .local, .matrix = &mat, .snap = if (ed.snapping()) snapStep(v.gizmo_op) else null });
+    const changed = gizmo.manipulate(.{ .view = pt.p.view, .proj = pt.p.proj, .op = ed.scene_tool, .space = if (v.gizmo_world) .world else .local, .matrix = &mat, .snap = if (ed.snapping()) snapStep(ed.scene_tool) else null });
     const using = gizmo.isUsing();
     if (using and !was) {
         ed.report("move", ed.doc.closeEdit());
@@ -592,7 +591,7 @@ fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
         v.gz = .{
             .active = true,
             .sid = sid,
-            .op = v.gizmo_op,
+            .op = ed.scene_tool,
             .mat = mat,
             .start_world = scene3.worldOf(w, e) orelse .{},
             .start_local = (w.get(tr.Transform3D, e) orelse return true).*,
@@ -787,7 +786,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     var nb: [300]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
     const tool = ed.stamp.note(&nb);
-    const mode: []const u8 = switch (v.gizmo_op) {
+    const mode: []const u8 = switch (ed.scene_tool) {
         .translate => "Move",
         .rotate => "Rotate",
         .scale => "Scale",

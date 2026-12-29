@@ -30,6 +30,7 @@ const doc_mod = @import("doc.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fixed_text = @import("../fixed_text.zig");
 const gizmo = @import("gizmo.zig");
+const handles2d = @import("handles2d.zig");
 const host_mod = @import("host.zig");
 const keys = @import("shortcuts.zig");
 const profiler_panel = @import("profiler_panel.zig");
@@ -70,6 +71,7 @@ opts: Options,
 
 viewport: Viewport = .{},
 view3d: View3d = .{},
+scene_tool: gizmo.Op = .translate,
 stamp: Stamp = .{},
 tabs: Tabs = .{},
 
@@ -576,17 +578,17 @@ fn runScript3(e: *Editor) void {
         65 => {
             e.doc.select(sc.select);
             e.hierarchy.scroll_to = sc.select;
-            e.view3d.gizmo_op = .translate;
+            e.scene_tool = .translate;
             e.viewport.frameSelected(e);
             e.view3d.cam_move.finish(&e.view3d.cam);
         },
         100 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_translate.png", .{sc.dir}) catch return),
-        105 => e.view3d.gizmo_op = .rotate,
+        105 => e.scene_tool = .rotate,
         140 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_rotate.png", .{sc.dir}) catch return),
-        145 => e.view3d.gizmo_op = .scale,
+        145 => e.scene_tool = .scale,
         180 => e.gx.requestScreenshot(std.mem.print(&pb, "{s}/editor3d_scale.png", .{sc.dir}) catch return),
         185 => {
-            e.view3d.gizmo_op = .translate;
+            e.scene_tool = .translate;
             e.show_grid = true;
             e.show_outlines = true;
             if (sc.light != 0) e.doc.select(sc.light);
@@ -653,14 +655,14 @@ pub fn shortcuts(e: *Editor) void {
     if (keys.Shortcut.open.pressed() and d.editable()) e.askPath(.open_scene, 0);
     if (keys.Shortcut.frame.pressed()) e.viewport.frameSelected(e);
     if (keys.Shortcut.select_tool.pressed()) e.stamp.stop(e);
-    if (e.is3d and !e.view3d.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
-        inline for (.{ c.ImGuiKey_W, c.ImGuiKey_E, c.ImGuiKey_R }, .{ .translate, .rotate, .scale }) |key, op| {
-            if (c.igIsKeyPressed(key)) {
-                e.view3d.gizmo_op = op;
+    if (!e.view3d.flying and !io.*.KeyAlt) {
+        inline for (.{ keys.Shortcut.move_tool, keys.Shortcut.rotate_tool, keys.Shortcut.scale_tool }, .{ .translate, .rotate, .scale }) |key, op| {
+            if (key.pressed()) {
+                e.scene_tool = op;
                 e.stamp.stop(e);
             }
         }
-        if (c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
+        if (e.is3d and !io.*.KeyCtrl and !io.*.KeySuper and c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
     }
     if (keys.Shortcut.select_all.pressed()) e.report("select all", d.selectAll());
     if (d.editable()) {
@@ -837,23 +839,27 @@ pub fn toolbar(e: *Editor) void {
     c.igTextUnformatted("|");
     c.igSameLine();
     const stamped = e.stamp.path();
-    if (profile.has3d and e.is3d) {
-        const tools = [3]struct { op: gizmo.Op, label: [:0]const u8, tip: [:0]const u8 }{
-            .{ .op = .translate, .label = "Move##gizmo_move", .tip = "Move (W)" },
-            .{ .op = .rotate, .label = "Rotate##gizmo_rotate", .tip = "Rotate (E)" },
-            .{ .op = .scale, .label = "Scale##gizmo_scale", .tip = "Scale (R)" },
-        };
-        for (tools) |t| {
-            const on = e.view3d.gizmo_op == t.op and stamped == null;
-            if (on) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
-            if (c.igButton(t.label.ptr)) {
-                e.view3d.gizmo_op = t.op;
-                e.stamp.stop(e);
-            }
-            if (on) c.igPopStyleColor();
-            if (c.igIsItemHovered(0)) c.igSetTooltip(t.tip.ptr);
-            c.igSameLine();
+    const tools = [3]struct { op: gizmo.Op, key: keys.Shortcut, label: [:0]const u8, name: []const u8, tip2d: []const u8 }{
+        .{ .op = .translate, .key = .move_tool, .label = "Move##gizmo_move", .name = "Move", .tip2d = ". Drag an arrow to move along one axis, or the entity to move freely. Snap uses the grid step." },
+        .{ .op = .rotate, .key = .rotate_tool, .label = "Rotate##gizmo_rotate", .name = "Rotate", .tip2d = std.fmt.comptimePrint(". Drag the ring. Snap turns in steps of {d} degrees.", .{handles2d.snap_rotate_deg}) },
+        .{ .op = .scale, .key = .scale_tool, .label = "Scale##gizmo_scale", .name = "Scale", .tip2d = std.fmt.comptimePrint(". Drag a bar to scale along one axis, or the centre square to scale both. Snap scales in steps of {d}.", .{handles2d.snap_scale_step}) },
+    };
+    for (tools) |t| {
+        const on = e.scene_tool == t.op and stamped == null;
+        if (on) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
+        if (c.igButton(t.label.ptr)) {
+            e.scene_tool = t.op;
+            e.stamp.stop(e);
         }
+        if (on) c.igPopStyleColor();
+        if (c.igIsItemHovered(0)) {
+            var kb: [32]u8 = undefined;
+            var tb: [200]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s} ({s}){s}", .{ t.name, t.key.label(&kb), if (e.is3d) "" else t.tip2d }).ptr);
+        }
+        c.igSameLine();
+    }
+    if (profile.has3d and e.is3d) {
         const space_label = if (e.view3d.gizmo_world) "Global##gizmo_space" else "Local##gizmo_space";
         if (c.igButton(space_label)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
         if (c.igIsItemHovered(0)) c.igSetTooltip("Gizmo axes follow the world or the entity (X). Hold the primary modifier to snap.");
@@ -924,7 +930,7 @@ pub fn toolbar(e: *Editor) void {
     }
     if (c.igIsItemHovered(0)) {
         var tb: [260]u8 = undefined;
-        c.igSetTooltip(ig.labelf(&tb, "Pick a prefab, then click or drag in the Scene view to place an instance in each grid cell. Hold {s} to erase. {s}, Select or a gizmo tool ends it.", .{ keys.Modifier.stamp_erase.name(), select_key }).ptr);
+        c.igSetTooltip(ig.labelf(&tb, "Pick a prefab, then click or drag in the Scene view to place an instance in each grid cell. Hold {s} to erase. {s}, Select, Move, Rotate or Scale ends it.", .{ keys.Modifier.stamp_erase.name(), select_key }).ptr);
     }
     c.igSameLine();
     c.igTextUnformatted("|");
@@ -1070,6 +1076,7 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
     _ = @import("pickers_tests.zig");
+    _ = @import("handles2d_tests.zig");
     _ = @import("selection_tests.zig");
     _ = @import("clipboard_tests.zig");
     _ = @import("assets_tests.zig");
