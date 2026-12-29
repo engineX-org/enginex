@@ -254,7 +254,7 @@ const Rig = struct {
 fn subject(ui: *Ui, doc: *Doc) ?ecs.Entity {
     const w = doc.world();
     const path = ui.openPath();
-    if (doc.selectedEntity()) |e| if (w.get(AnimGraph, e)) |g| if (std.mem.eql(u8, g.asset, path)) return e;
+    if (doc.primaryEntity()) |e| if (w.get(AnimGraph, e)) |g| if (std.mem.eql(u8, g.asset, path)) return e;
     var it = w.query(.{*AnimGraph}).chunks();
     while (it.next()) |ch| {
         for (ch.entities(), ch.slice(AnimGraph)) |e, *g| if (std.mem.eql(u8, g.asset, path)) return e;
@@ -450,7 +450,7 @@ pub fn body(ui: *Ui, doc: *Doc) void {
                 break :pick;
             };
         }
-        if (doc.selectedEntity()) |se| if (doc.world().get(AnimGraph, se)) |g| if (g.asset.len > 0) ui.open(g.asset);
+        if (doc.primaryEntity()) |se| if (doc.world().get(AnimGraph, se)) |g| if (g.asset.len > 0) ui.open(g.asset);
     }
     ui.fileBar(doc);
     if (ui.path_len == 0) return ig.textColoredf(dim, "No graph is open. Pick a file, or make a new one.", .{});

@@ -252,7 +252,7 @@ test "editor: a selected 2D camera shows its view, dead zone, confiner and follo
     lines = h.drawn(rig_id);
     try expectRect(lines, Rect.r(20, -50, 80, 60), colors.dead_zone_color);
     try expectRect(lines, Rect.r(-100, -110, 320, 180), colors.view_color);
-    try h.ed.doc.removeComponent(rig_id, "CameraDeadZone2D");
+    try h.ed.doc.removeComponent(.{ .ids = &.{rig_id}, .comp = "CameraDeadZone2D" });
     try std.testing.expectEqual(@as(usize, 15), h.drawn(rig_id).len);
 }
 
@@ -278,7 +278,7 @@ test "editor: selecting by name selects the entity, scrolls the Hierarchy to it 
     defer h.deinit();
 
     h.ed.selectNamed("rig");
-    try std.testing.expectEqual(@as(?u32, rig_id), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, rig_id), h.ed.doc.primary());
     try std.testing.expectEqual(@as(?u32, rig_id), h.ed.hierarchy.scroll_to);
     try std.testing.expectEqual(@as(usize, 0), h.ed.console.len());
     _ = h.sceneView();
@@ -291,7 +291,7 @@ test "editor: selecting by name selects the entity, scrolls the Hierarchy to it 
     try std.testing.expectApproxEqAbs(@min(panel.x / 2960, panel.y / 1100) / 1.3, to.zoom, 1e-4);
 
     h.ed.selectNamed("nobody");
-    try std.testing.expectEqual(@as(?u32, rig_id), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(?u32, rig_id), h.ed.doc.primary());
     try std.testing.expect(std.mem.find(u8, h.ed.console.at(h.ed.console.len() - 1).slice(), "no entity is called nobody") != null);
 }
 

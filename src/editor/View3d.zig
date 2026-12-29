@@ -13,6 +13,7 @@ const tr = @import("../transform.zig");
 const volfog = @import("../render3d/volfog.zig");
 const c = ig.c;
 const cam3 = @import("cam3.zig");
+const doc_mod = @import("doc.zig");
 const gizmo = @import("gizmo.zig");
 const pick3 = @import("pick3.zig");
 const scene3 = @import("scene3.zig");
@@ -37,6 +38,7 @@ gizmo_op: gizmo.Op = .translate,
 /// Gizmo axes follow the world (true) or the entity (false).
 gizmo_world: bool = true,
 gz: state.GizmoDrag = .{},
+gz_rest: std.ArrayList(state.GizmoFollower) = .empty,
 frame: state.View3Frame = .{},
 hits: std.ArrayList(state.Hit3) = .empty,
 cam_drag: state.CamDrag = .none,
@@ -246,7 +248,7 @@ const Painter = struct {
         const w = ed.doc.world();
         for (ed.items.items) |it| {
             const g = scene3.worldOf(w, it.e) orelse continue;
-            const sel = ed.doc.selected != null and ed.doc.selected.? == it.sid;
+            const sel = ed.doc.isSelected(it.sid);
             const hov = ed.viewport.hovered_sid != null and ed.viewport.hovered_sid.? == it.sid;
             if (scene3.lightKind(w, it.e)) |k| pt.drawLight(.{ .w = w, .e = it.e, .kind = k, .g = g, .sel = sel, .hov = hov });
             if (w.get(camera3d.Camera3D, it.e)) |cam| pt.drawCameraGlyph(cam.*, g, sel, hov);
@@ -263,7 +265,7 @@ const Painter = struct {
             }
         }
         if (ed.viewport.hovered_sid) |hs| pt.drawBounds(ed, hs, col_hover, 1);
-        if (ed.doc.selected) |s| pt.drawBounds(ed, s, col_select, 2);
+        for (ed.doc.selection.items) |s| pt.drawBounds(ed, s, col_select, if (s == ed.doc.primary()) 2 else 1);
     }
 
     fn drawGrid(pt: Painter, cam: cam3.Cam) void {
@@ -479,6 +481,7 @@ fn snapStep(op: gizmo.Op) f32 {
 fn endGizmo(v: *View3d, ed: *Editor) void {
     if (!v.gz.active) return;
     v.gz.active = false;
+    v.gz_rest.clearAndFree(ed.gpa);
     ed.report("move", ed.doc.closeEdit());
 }
 
@@ -515,14 +518,58 @@ fn applyGizmo(v: *View3d, ed: *Editor, mat: Mat4) void {
         .rotate => t.rot = rel.rot,
         .scale => t.scale = rel.scale,
     }
-    ed.doc.setTransform3D(.{ .sid = g.sid, .t = t, .merge = true, .label = label }) catch |err| {
+    const turn = world.rot.mul(g.start_world.rot.conjugate());
+    for (v.gz_rest.items) |f| {
+        var moved = f.start_world;
+        switch (g.op) {
+            .translate => moved.pos = f.start_world.pos.add(world.pos.sub(g.start_world.pos)),
+            .rotate => {
+                moved.pos = g.start_world.pos.add(turn.rotate(f.start_world.pos.sub(g.start_world.pos)));
+                moved.rot = turn.mul(f.start_world.rot).normalized();
+            },
+            .scale => inline for (.{ "x", "y", "z" }) |axis| {
+                const was = @field(g.start_world.scale, axis);
+                if (@abs(was) > 1e-9) @field(moved.scale, axis) = @field(f.start_world.scale, axis) * @field(world.scale, axis) / was;
+            },
+        }
+        const local = moved.relativeTo(f.parent);
+        var ft = f.start_local;
+        switch (g.op) {
+            .translate => ft.pos = local.pos,
+            .rotate => {
+                ft.pos = local.pos;
+                ft.rot = local.rot;
+            },
+            .scale => ft.scale = local.scale,
+        }
+        ed.doc.setTransform3D(.{ .sid = f.sid, .t = ft, .merge = true, .extend = true, .label = label }) catch |err| {
+            ed.console.err("{s}: {s}", .{ label, @errorName(err) });
+            return v.endGizmo(ed);
+        };
+    }
+    ed.doc.setTransform3D(.{ .sid = g.sid, .t = t, .merge = true, .extend = true, .label = label }) catch |err| {
         ed.console.err("{s}: {s}", .{ label, @errorName(err) });
         v.endGizmo(ed);
     };
 }
 
+fn gatherFollowers(v: *View3d, ed: *Editor, e: ecs.Entity) doc_mod.Error!void {
+    const doc = &ed.doc;
+    const w = doc.world();
+    var tops: std.ArrayList(u32) = .empty;
+    defer tops.deinit(ed.gpa);
+    try doc.topLevel(doc.selection.items, &tops);
+    v.gz_rest.clearRetainingCapacity();
+    for (tops.items) |sid| {
+        const other = doc.entity(sid) orelse continue;
+        if (other.eql(e) or tr.isDescendantOf(w, e, other)) continue;
+        const local = w.get(tr.Transform3D, other) orelse continue;
+        try v.gz_rest.append(ed.gpa, .{ .sid = sid, .start_world = scene3.worldOf(w, other) orelse continue, .start_local = local.*, .parent = scene3.parentWorld(w, other) });
+    }
+}
+
 fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
-    const sid = ed.doc.selected orelse {
+    const sid = ed.doc.primary() orelse {
         v.endGizmo(ed);
         return false;
     };
@@ -540,6 +587,8 @@ fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
     const changed = gizmo.manipulate(.{ .view = pt.p.view, .proj = pt.p.proj, .op = v.gizmo_op, .space = if (v.gizmo_world) .world else .local, .matrix = &mat, .snap = if (ed.snapping()) snapStep(v.gizmo_op) else null });
     const using = gizmo.isUsing();
     if (using and !was) {
+        ed.report("move", ed.doc.closeEdit());
+        v.gatherFollowers(ed, e) catch |err| ed.console.err("move: {s}", .{@errorName(err)});
         v.gz = .{
             .active = true,
             .sid = sid,
@@ -679,20 +728,37 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     if (idle and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !io.*.KeyAlt) {
         const close = @abs(mp.x - ed.viewport.last_click.x) < 4 and @abs(mp.y - ed.viewport.last_click.y) < 4;
         ed.viewport.last_click = mp;
+        var under: ?u32 = null;
         if (v.hits.items.len == 0) {
-            ed.doc.select(null);
             ed.viewport.cycle = 0;
         } else {
-            var idx: usize = 0;
-            if (close) {
-                ed.viewport.cycle += 1;
-                idx = ed.viewport.cycle % v.hits.items.len;
-            } else ed.viewport.cycle = 0;
-            const sid = v.hits.items[idx].sid;
-            ed.doc.select(sid);
-            ed.hierarchy.scroll_to = sid;
+            if (close) ed.viewport.cycle += 1 else ed.viewport.cycle = 0;
+            under = v.hits.items[ed.viewport.cycle % v.hits.items.len].sid;
+        }
+        if (io.*.KeyShift or io.*.KeyCtrl or io.*.KeySuper) {
+            ed.viewport.box = .{ .start = mp, .extend = true, .toggle = under };
+        } else {
+            ed.doc.select(under);
+            if (under) |sid| ed.hierarchy.scroll_to = sid;
+            ed.viewport.box = .{ .start = mp, .extend = false };
         }
     }
+    if (ed.viewport.boxReleased(mp)) |b| {
+        if (b.started) {
+            var boxed: std.ArrayList(u32) = .empty;
+            defer boxed.deinit(ed.gpa);
+            const lo = b.lo(mp);
+            const hi = b.hi(mp);
+            for (ed.items.items) |it| {
+                const at = if (scene3.boundsOf(&ed.doc, ed.items.items, it.sid)) |bounds| bounds.center() else (scene3.worldOf(ed.doc.world(), it.e) orelse continue).pos;
+                const sp = pt.p.project(at) orelse continue;
+                if (sp.x < lo.x or sp.x > hi.x or sp.y < lo.y or sp.y > hi.y) continue;
+                boxed.append(ed.gpa, it.sid) catch |err| ed.console.err("box select: {s}", .{@errorName(err)});
+            }
+            ed.report("box select", ed.doc.selectMany(.{ .ids = boxed.items, .extend = b.extend }));
+        } else if (b.toggle) |sid| ed.report("select", ed.doc.toggleSelected(sid));
+    }
+    ed.viewport.drawBox(pt.dl, mp);
 
     var tb: [160]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
@@ -703,6 +769,18 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     };
     const info = ig.labelf(&tb, "{s}  {s}   camera {d:.1} m/s{s}", .{ mode, if (v.gizmo_world) "Global" else "Local", v.cam.speed, running });
     c.ImDrawList_AddText(pt.dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
+}
+
+pub fn frameSelection(v: *View3d, ed: *Editor) void {
+    var all: ?Aabb = null;
+    for (ed.doc.selection.items) |sid| {
+        const b = scene3.boundsOf(&ed.doc, ed.items.items, sid) orelse continue;
+        if (all) |*held| {
+            held.grow(b.min);
+            held.grow(b.max);
+        } else all = b;
+    }
+    if (all) |b| v.cam_move.start(v.cam, v.cam.framing(b));
 }
 
 /// Moves the camera to entity `sid`: to look at it from the same distance, or with `fit` to a distance

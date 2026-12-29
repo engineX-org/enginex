@@ -407,7 +407,7 @@ fn emptiedEdit(ck: *Check, e: *Editor) void {
     var sids: std.ArrayList(u32) = .empty;
     defer sids.deinit(e.gpa);
     for (e.items.items) |it| sids.append(e.gpa, it.sid) catch return ck.fail("out of memory", .{});
-    for (sids.items) |sid| d.deleteEntity(sid) catch |err| @panic(@errorName(err));
+    for (sids.items) |sid| d.deleteEntities(&.{sid}) catch |err| @panic(@errorName(err));
     d.list(&e.items) catch |err| @panic(@errorName(err));
     if (e.items.items.len != 0) return ck.fail("{d} entities are left after deleting them all", .{e.items.items.len});
     e.gx.requestScreenshot(ck.shotPath(empty_png));
@@ -1010,7 +1010,7 @@ fn ikOpen(ck: *Check, e: *Editor) void {
     const ent = d.entity(ck.isid) orelse return ck.fail("the character is gone", .{});
     ck.iundo_base = d.undo_stack.items.len;
     d.setTransform3D(.{ .sid = ck.isid, .t = .{ .pos = .{ .x = 0.7, .y = 0, .z = -0.5 }, .rot = m3.Quat.axisAngle(m3.Vec3.up, 0.6) }, .label = "Move" }) catch |err| return ck.fail("cannot move the character: {s}", .{@errorName(err)});
-    d.addComponent(ck.isid, "IkRig") catch |err| return ck.fail("cannot add an IkRig: {s}", .{@errorName(err)});
+    d.addComponent(.{ .ids = &.{ck.isid}, .comp = "IkRig" }) catch |err| return ck.fail("cannot add an IkRig: {s}", .{@errorName(err)});
     const rig: ik.IkRig = .{ .constraints = .init(&.{
         .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l", .ray_up = ik_ray_up },
         .{ .kind = .foot, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r", .ray_up = ik_ray_up },

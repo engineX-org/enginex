@@ -214,7 +214,7 @@ const Subject = struct {
 };
 
 fn subject(doc: *Doc) ?Subject {
-    const ent = doc.selectedEntity() orelse return null;
+    const ent = doc.primaryEntity() orelse return null;
     const w = doc.world();
     const s = w.get(skel2d.Skeleton2D, ent) orelse return null;
     if (s.rig.len == 0) return null;

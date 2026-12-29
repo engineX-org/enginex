@@ -34,6 +34,10 @@ path: [160]u8 = undefined,
 path_len: usize = 0,
 parent: *const Field,
 parent_bytes: []u8,
+/// The bytes of the component the rows are drawn from, and the same component of each other
+/// selected entity: a field whose bytes differ among them is marked "mixed".
+component: []const u8 = &.{},
+others: []const []const u8 = &.{},
 where: [200]u8 = undefined,
 where_len: usize = 0,
 
@@ -229,15 +233,34 @@ fn drawElem(ctx: *FieldRows, f: *const Field, bytes: []u8, overridden: bool) voi
     if (ctx.widget(f, bytes)) ctx.changed = true;
 }
 
+fn mixed(ctx: *const FieldRows, f: *const Field, bytes: []const u8) bool {
+    const base = @intFromPtr(ctx.component.ptr);
+    const start = @intFromPtr(bytes.ptr);
+    if (start < base or start + bytes.len > base + ctx.component.len) return false;
+    for (ctx.others) |other| {
+        const theirs = other[start - base ..][0..bytes.len];
+        const same = if (f.kind == .string) std.mem.eql(u8, scene.pick.sliceBytes(theirs), scene.pick.sliceBytes(bytes)) else std.mem.eql(u8, theirs, bytes);
+        if (!same) return true;
+    }
+    return false;
+}
+
 fn drawLeafRow(ctx: *FieldRows, f: *const Field, bytes: []u8, label: [:0]const u8, origin: ?scene.Origin) void {
     const overridden = origin != null and origin.?.kind == .overridden;
     boldLabel(label, overridden);
     ctx.ed.inspector.marks.mark("label:{s}", .{ctx.at()});
     ctx.hoverTip(f, origin);
+    if (ctx.mixed(f, bytes)) {
+        c.igSameLine();
+        ig.textColoredf(dim, "(mixed)", .{});
+        ctx.ed.inspector.marks.mark("mixed:{s}", .{ctx.at()});
+        if (c.igIsItemHovered(0)) c.igSetTooltip("The selected entities have different values. An edit gives all of them the new one.");
+    }
     _ = c.igTableSetColumnIndex(1);
     const asset: ?scene.AssetKind = if (f.kind == .string) f.hint.asset else null;
     c.igSetNextItemWidth(if (asset != null) -34 else -std.math.floatMin(f32));
     if (ctx.widget(f, bytes)) ctx.changed = true;
+    ctx.ed.inspector.marks.mark("value:{s}", .{ctx.at()});
     if (asset) |kind| {
         if (ctx.assetControls(f, bytes, kind)) ctx.changed = true;
     }

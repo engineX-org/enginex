@@ -28,7 +28,7 @@ pub const normal_length: f32 = 0.25;
 
 pub fn overlay(doc: *doc_mod.Doc) void {
     if (comptime !profile.has3d or !debug.compiled) return;
-    const sid = doc.selected orelse return;
+    const sid = doc.primary() orelse return;
     const e = doc.entity(sid) orelse return;
     const w = doc.world();
     const rig = w.get(ik.IkRig, e) orelse return;

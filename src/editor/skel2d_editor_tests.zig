@@ -809,7 +809,7 @@ const WavedArms = struct { right: f32, left: f32 };
 
 fn waveArms(r: *Fx, right_arm: []const u8) !WavedArms {
     const w = &r.game.world;
-    const ent = r.doc.selectedEntity().?;
+    const ent = r.doc.primaryEntity().?;
     w.update(dt);
     const g = w.get(anim.AnimGraph, ent).?;
     const compiled = g.rt.compiled orelse return error.TestUnexpectedResult;
@@ -948,8 +948,8 @@ test "skel2d editor: deleting a bone asks before it drops the bone's tracks and 
     try expectEqualStrings("", r.panel.problems());
     const w = &r.game.world;
     w.update(dt);
-    try expect(w.get(skel2d.Skeleton2D, r.doc.selectedEntity().?).?.boneLocal("spine") != null);
-    try expect(w.get(anim.AnimGraph, r.doc.selectedEntity().?).?.rt.binding != null);
+    try expect(w.get(skel2d.Skeleton2D, r.doc.primaryEntity().?).?.boneLocal("spine") != null);
+    try expect(w.get(anim.AnimGraph, r.doc.primaryEntity().?).?.rt.binding != null);
 
     try r.doc.undo();
     r.settle();

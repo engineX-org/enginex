@@ -581,18 +581,18 @@ test "editor: a field of a prefab instance shows as an override and reverts" {
 test "editor: add and remove a component, derived components are read-only" {
     var f = try Fixture.init();
     defer f.deinit();
-    try f.doc.addComponent(4, "Lamp");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Lamp" });
     try std.testing.expect(f.doc.world().has(Lamp, f.doc.entity(4).?));
-    try std.testing.expectError(error.HasComponent, f.doc.addComponent(4, "Lamp"));
+    try std.testing.expectError(error.HasComponent, f.doc.addComponent(.{ .ids = &.{4}, .comp = "Lamp" }));
     try f.doc.setField(4, "Lamp", "energy", @as(f32, 9));
-    try f.doc.removeComponent(4, "Lamp");
+    try f.doc.removeComponent(.{ .ids = &.{4}, .comp = "Lamp" });
     try std.testing.expect(!f.doc.world().has(Lamp, f.doc.entity(4).?));
-    try std.testing.expectError(error.LacksComponent, f.doc.removeComponent(4, "Lamp"));
+    try std.testing.expectError(error.LacksComponent, f.doc.removeComponent(.{ .ids = &.{4}, .comp = "Lamp" }));
     // Wall derives the transform: it is not the file's, so it cannot be removed on its own.
     const wall = f.doc.entity(1).?;
     try std.testing.expect(f.doc.isDerived(wall, f.doc.entryIndex("Transform2D").?));
     try std.testing.expect(!f.doc.isDerived(wall, f.doc.entryIndex("Wall").?));
-    try std.testing.expectError(error.IsDerived, f.doc.removeComponent(1, "Transform2D"));
+    try std.testing.expectError(error.IsDerived, f.doc.removeComponent(.{ .ids = &.{1}, .comp = "Transform2D" }));
     // Undo the lot.
     try f.doc.undo();
     try f.doc.undo();
@@ -604,7 +604,7 @@ test "editor: add and remove a component, derived components are read-only" {
 test "editor: removing a prefab component is saved as .remove and restores" {
     var f = try Fixture.init();
     defer f.deinit();
-    try f.doc.removeComponent(3, "Lamp");
+    try f.doc.removeComponent(.{ .ids = &.{3}, .comp = "Lamp" });
     const t = try f.text();
     defer alloc.free(t);
     try std.testing.expect(std.mem.find(u8, t, ".remove = .{ .Lamp }") != null);
@@ -625,23 +625,25 @@ test "editor: create, rename, duplicate and delete take fresh ids and undo" {
     defer f.deinit();
     const made = try f.doc.createEntity("marker");
     try std.testing.expectEqual(@as(u32, 6), made);
-    try std.testing.expectEqual(@as(?u32, 6), f.doc.selected);
+    try std.testing.expectEqual(@as(?u32, 6), f.doc.primary());
     try std.testing.expect(f.doc.world().has(Transform2D, f.doc.entity(6).?));
     try f.doc.rename(6, "renamed");
     try std.testing.expectEqualStrings("renamed", f.doc.world().get(scene.Name, f.doc.entity(6).?).?.str);
 
     // Duplicating a prefab instance appends a new id and keeps the overrides.
-    const dup = try f.doc.duplicateEntity(3);
+    try f.doc.duplicateEntities(&.{3});
+    const dup = f.doc.primary().?;
     try std.testing.expectEqual(@as(u32, 7), dup);
     try std.testing.expectEqual(@as(f32, 3), try f.doc.getField(f32, 7, "Lamp", "energy"));
     // Duplicating an entity that refers to another keeps the reference.
-    const dup_button = try f.doc.duplicateEntity(4);
+    try f.doc.duplicateEntities(&.{4});
+    const dup_button = f.doc.primary().?;
     const target = f.doc.world().get(Switch, f.doc.entity(dup_button).?).?.lamp;
     try std.testing.expectEqual(@as(?u32, 2), f.doc.sidOf(target));
     try std.testing.expectEqualStrings("button copy", f.doc.world().get(scene.Name, f.doc.entity(dup_button).?).?.str);
 
     // Deleting the lamp takes its ChildOf child with it and nulls the reference of the switch.
-    try f.doc.deleteEntity(2);
+    try f.doc.deleteEntities(&.{2});
     try std.testing.expect(f.doc.entity(2) == null);
     try std.testing.expect(f.doc.entity(5) == null);
     try std.testing.expect(f.doc.world().get(Switch, f.doc.entity(4).?).?.lamp.isNull());
@@ -666,7 +668,7 @@ test "editor: an earlier field edit still undoes after the world was rebuilt" {
     defer f.deinit();
     try f.doc.setField(2, "Lamp", "label", "kept");
     try f.doc.setField(4, "Switch", "lamp", f.doc.entity(3).?);
-    try f.doc.deleteEntity(1);
+    try f.doc.deleteEntities(&.{1});
     try f.doc.undo(); // delete: rebuilds the world, the strings of the old one are gone
     try f.doc.undo(); // the switch points at the lamp again
     try std.testing.expectEqual(@as(?u32, 2), f.doc.sidOf(f.doc.world().get(Switch, f.doc.entity(4).?).?.lamp));
@@ -747,7 +749,7 @@ test "editor: listing and labels" {
 test "editor: sparse enums, optional bools and enums, and unions go through the field accessors" {
     var f = try Fixture.init();
     defer f.deinit();
-    try f.doc.addComponent(4, "Gizmo");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Gizmo" });
     const entry = f.doc.entryIndex("Gizmo").?;
     const fld = &f.doc.reg.entries[entry].fields;
 
@@ -938,7 +940,7 @@ test "editor: a saved prefab reads back through the game's editorFiles slot, and
     var f = try Fixture.init();
     defer f.deinit();
     f.doc.select(2);
-    _ = try f.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene");
+    _ = try f.doc.saveSelectionAsScene(.{ .ids = &.{2}, .path = "prefabs/lamp_set.scene" });
     const served = f.game.prefabs.source.read(alloc, "prefabs/lamp_set.scene") orelse return error.TestUnexpectedResult;
     alloc.free(served);
     var said = false;
@@ -949,7 +951,7 @@ test "editor: a saved prefab reads back through the game's editorFiles slot, and
     defer skips.deinit();
     skips.game.prefabs.source = skips.game.source;
     skips.doc.select(2);
-    try std.testing.expect(std.meta.isError(skips.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene")));
+    try std.testing.expect(std.meta.isError(skips.doc.saveSelectionAsScene(.{ .ids = &.{2}, .path = "prefabs/lamp_set.scene" })));
     for (0..skips.con.len()) |i| said = said or std.mem.find(u8, skips.con.at(i).slice(), "editorFiles") != null;
     try std.testing.expect(said);
 }
@@ -1132,7 +1134,7 @@ test "editor: reparenting keeps the world position, or the local one, and one un
     var f = try Fixture.init();
     defer f.deinit();
     // The button (10, 10) goes under the lamp (100, 50).
-    try f.doc.reparent(4, 2, .world);
+    try f.doc.reparent(.{ .ids = &.{4}, .parent = 2 });
     try std.testing.expect(f.doc.parentOf(f.doc.entity(4).?).?.eql(f.doc.entity(2).?));
     try std.testing.expectEqual(@as(f32, 10), worldPosOf(&f, 4).x);
     try std.testing.expectEqual(@as(f32, -90), (try f.doc.getField(Vec2, 4, "Transform2D", "pos")).x);
@@ -1142,20 +1144,20 @@ test "editor: reparenting keeps the world position, or the local one, and one un
     try std.testing.expect(f.doc.parentOf(f.doc.entity(4).?) == null);
 
     // Keep local: the numbers stay, the entity moves with its new parent.
-    try f.doc.reparent(4, 2, .local);
+    try f.doc.reparent(.{ .ids = &.{4}, .parent = 2, .keep = .local });
     try std.testing.expectEqual(@as(f32, 10), (try f.doc.getField(Vec2, 4, "Transform2D", "pos")).x);
     try std.testing.expectEqual(@as(f32, 110), worldPosOf(&f, 4).x);
     try std.testing.expectEqual(@as(f32, 60), worldPosOf(&f, 4).y);
     // Back to the top level, still where it is in the world.
-    try f.doc.reparent(4, null, .world);
+    try f.doc.reparent(.{ .ids = &.{4}, .parent = null });
     try std.testing.expect(f.doc.parentOf(f.doc.entity(4).?) == null);
     try std.testing.expectEqual(@as(f32, 110), (try f.doc.getField(Vec2, 4, "Transform2D", "pos")).x);
     try f.doc.undo();
     try f.doc.undo();
     try f.expectText(scene_text);
     // A parent that is the entity's own child is a cycle.
-    try std.testing.expectError(error.Cycle, f.doc.reparent(2, 5, .world));
-    try std.testing.expectError(error.NoSuchEntity, f.doc.reparent(2, 99, .world));
+    try std.testing.expectError(error.Cycle, f.doc.reparent(.{ .ids = &.{2}, .parent = 5 }));
+    try std.testing.expectError(error.NoSuchEntity, f.doc.reparent(.{ .ids = &.{2}, .parent = 99 }));
     try f.expectText(scene_text);
 }
 
@@ -1219,7 +1221,7 @@ test "editor: saving a selection as a scene replaces it with an instance, and un
     defer f.deinit();
     // The lamp (2) has a child (5); the button (4) points at the lamp.
     f.doc.select(2);
-    const sid = try f.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene");
+    const sid = try f.doc.saveSelectionAsScene(.{ .ids = &.{2}, .path = "prefabs/lamp_set.scene" });
     try std.testing.expectEqual(@as(u32, 2), sid);
     const text = try f.text();
     defer alloc.free(text);
@@ -1255,10 +1257,10 @@ test "editor: a selection that points across its edge is not saved as a scene" {
     var f = try Fixture.init();
     defer f.deinit();
     // The button points at the lamp, which would stay behind.
-    try std.testing.expectError(error.ReferencesOutside, f.doc.saveSelectionAsScene(4, "prefabs/button.scene"));
+    try std.testing.expectError(error.ReferencesOutside, f.doc.saveSelectionAsScene(.{ .ids = &.{4}, .path = "prefabs/button.scene" }));
     try f.expectText(scene_text);
-    try std.testing.expectError(error.BadPath, f.doc.saveSelectionAsScene(2, "prefabs/lamp"));
-    try std.testing.expectError(error.NoSuchEntity, f.doc.saveSelectionAsScene(77, "prefabs/x.scene"));
+    try std.testing.expectError(error.BadPath, f.doc.saveSelectionAsScene(.{ .ids = &.{2}, .path = "prefabs/lamp" }));
+    try std.testing.expectError(error.NoSuchEntity, f.doc.saveSelectionAsScene(.{ .ids = &.{77}, .path = "prefabs/x.scene" }));
 }
 
 test "editor: no two widgets of the Inspector share an ID" {
@@ -1446,7 +1448,7 @@ test "editor: a Sprite2D has its fields in the inspector and the context preview
     try std.testing.expectEqual(@as(?scene.AssetKind, .texture), fields.locate(flds, "texture").?.field.hint.asset);
     try std.testing.expectEqual(@as(?scene.AssetKind, .texture), fields.locate(flds, "normal_texture").?.field.hint.asset);
 
-    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
     try f.doc.setField(4, "Sprite2D", "texture", "test/sheet.png");
     try f.doc.setField(4, "Sprite2D", "region", m.Rect.r(16, 0, 16, 16));
     try f.doc.setField(4, "Sprite2D", "flip_x", true);
@@ -1487,9 +1489,9 @@ test "editor: a Sprite2D has its fields in the inspector and the context preview
 test "editor: the context preview draws the frame of an animated sprite, not its whole sheet" {
     var f = try Fixture.init();
     defer f.deinit();
-    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
     try f.doc.setField(4, "Sprite2D", "texture", "test/sheet.png");
-    try f.doc.addComponent(4, "SpriteAnimator2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "SpriteAnimator2D" });
     try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
     try f.doc.setField(4, "SpriteAnimator2D", "clip", "walk");
     const text = try f.text();
@@ -1772,14 +1774,15 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
     const shade = try f.doc.createEntity("shade");
     try std.testing.expect(f.doc.parentOf(f.doc.entity(shade).?).?.eql(f.doc.entity(tab_shelf).?));
     try f.doc.setPos(.{ .sid = shade, .pos = .{ .x = 1, .y = 2 } });
-    const copy = try f.doc.duplicateEntity(tab_shelf);
+    try f.doc.duplicateEntities(&.{tab_shelf});
+    const copy = f.doc.primary().?;
     try std.testing.expectEqualStrings("shelf copy", f.game.world.get(scene.Name, f.doc.entity(copy).?).?.str);
     f.doc.select(null);
     const torch = nodeSid(&f, doc_mod.prefab_root_id, 1);
-    try f.doc.deleteEntity(torch);
+    try f.doc.deleteEntities(&.{torch});
     // Nothing goes outside the root.
-    try std.testing.expectError(error.PrefabRoot, f.doc.reparent(doc_mod.prefab_root_id, tab_shelf, .world));
-    try f.doc.reparent(copy, null, .world);
+    try std.testing.expectError(error.PrefabRoot, f.doc.reparent(.{ .ids = &.{doc_mod.prefab_root_id}, .parent = tab_shelf }));
+    try f.doc.reparent(.{ .ids = &.{copy}, .parent = null });
     try std.testing.expect(f.doc.parentOf(f.doc.entity(copy).?).?.eql(f.doc.entity(doc_mod.prefab_root_id).?));
     try f.doc.save();
 
@@ -1811,7 +1814,7 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
 test "editor: a game without ChildOf deletes the entity itself and undo brings it back" {
     var f = try Fixture.initKind(.plain);
     defer f.deinit();
-    try f.doc.deleteEntity(2);
+    try f.doc.deleteEntities(&.{2});
     try std.testing.expect(f.doc.entity(2) == null);
     try std.testing.expect(f.doc.entity(1) != null);
     try f.doc.undo();
@@ -1839,7 +1842,7 @@ test "editor: Add component offers the built-ins of the profile to a game that l
     }
     try std.testing.expectEqual(profile.has3d, has(offered.items, "Mesh3D"));
     try std.testing.expect(!has(offered.items, "Transform2D"));
-    try f.doc.addComponent(1, "Tween");
+    try f.doc.addComponent(.{ .ids = &.{1}, .comp = "Tween" });
     try std.testing.expect(f.game.world.has(anim.Tween, e));
 }
 
@@ -1853,7 +1856,7 @@ test "editor: an AudioSource offers sound files in the picker and takes the fiel
     try std.testing.expect(hint.extFits("sfx/hit_0.wav") and hint.extFits("music/title.mp3") and !hint.extFits("art/sky.png"));
     for ([_][]const u8{ "volume_db", "loop", "play_on_start", "bus" }) |name| try std.testing.expect(fields.locate(flds, name) != null);
     for ([_][]const u8{ "playing", "voice", "started" }) |name| try std.testing.expect(fields.locate(flds, name) == null);
-    try f.doc.addComponent(1, "AudioSource");
+    try f.doc.addComponent(.{ .ids = &.{1}, .comp = "AudioSource" });
     try f.doc.setField(1, "AudioSource", "asset", "sfx/hit_0.wav");
     try f.doc.setField(1, "AudioSource", "loop", true);
     try std.testing.expect(f.game.world.get(audio.AudioSource, f.doc.entity(1).?).?.loop);
@@ -1960,10 +1963,10 @@ test "editor: the Inspector rows of a TimelinePlayer show #Name tracks as found,
 test "editor: a timeline and a sprite sheet kept in the source folder are accepted, listed and have no error note" {
     var f = try Fixture.initDisk();
     defer f.deinit();
-    try f.doc.addComponent(4, "Lamp");
-    try f.doc.addComponent(4, "Sprite2D");
-    try f.doc.addComponent(4, "SpriteAnimator2D");
-    try f.doc.addComponent(4, "TimelinePlayer");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Lamp" });
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "SpriteAnimator2D" });
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "TimelinePlayer" });
     try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
     try f.doc.setField(4, "TimelinePlayer", "asset", "anim/pulse.timeline");
 
@@ -2004,8 +2007,8 @@ test "editor: a timeline and a sprite sheet kept in the source folder are accept
 test "editor: the Scene view plays a sprite animator without changing the scene or the saved file" {
     var f = try Fixture.init();
     defer f.deinit();
-    try f.doc.addComponent(4, "Sprite2D");
-    try f.doc.addComponent(4, "SpriteAnimator2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "SpriteAnimator2D" });
     try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
     try f.doc.setField(4, "SpriteAnimator2D", "clip", "walk");
     try f.doc.save();
@@ -2150,9 +2153,9 @@ test "editor: an unread block is removed, or renamed to the component the game h
     try f.doc.undo();
     try f.expectText(broken_scene);
 
-    try std.testing.expectError(error.HasComponent, f.doc.addComponent(3, "Lamp"));
+    try std.testing.expectError(error.HasComponent, f.doc.addComponent(.{ .ids = &.{3}, .comp = "Lamp" }));
     try f.doc.removeUnread(3, 0);
-    try f.doc.addComponent(3, "Lamp");
+    try f.doc.addComponent(.{ .ids = &.{3}, .comp = "Lamp" });
     try std.testing.expectEqual(@as(f32, 1), try f.doc.getField(f32, 3, "Lamp", "energy"));
 }
 
@@ -2164,9 +2167,9 @@ test "editor: the placeholder of a missing prefab refuses edits, and a path that
     try std.testing.expectEqualStrings("prefab \"prefabs/wall.scene\" not found", held.why);
 
     try std.testing.expectError(error.Placeholder, f.doc.setPos(.{ .sid = 2, .pos = .{ .x = 1, .y = 2 } }));
-    try std.testing.expectError(error.Placeholder, f.doc.addComponent(2, "Gizmo"));
-    try std.testing.expectError(error.Placeholder, f.doc.duplicateEntity(2));
-    try std.testing.expectError(error.Placeholder, f.doc.reparent(2, 1, .world));
+    try std.testing.expectError(error.Placeholder, f.doc.addComponent(.{ .ids = &.{2}, .comp = "Gizmo" }));
+    try std.testing.expectError(error.Placeholder, f.doc.duplicateEntities(&.{2}));
+    try std.testing.expectError(error.Placeholder, f.doc.reparent(.{ .ids = &.{2}, .parent = 1 }));
     try f.expectText(broken_scene);
 
     try f.doc.setPlaceholderPrefab(2, "prefabs/torch.scene");
@@ -2179,7 +2182,7 @@ test "editor: the placeholder of a missing prefab refuses edits, and a path that
     try f.doc.undo();
     try f.expectText(broken_scene);
 
-    try f.doc.deleteEntity(2);
+    try f.doc.deleteEntities(&.{2});
     try std.testing.expect(f.doc.entity(2) == null);
     try f.doc.undo();
     try f.expectText(broken_scene);
@@ -2286,7 +2289,7 @@ test "editor: a click on the body of a sprite picks it by the whole texture, fro
     var t = try SheetFixture.init();
     defer t.deinit();
     const f = &t.f;
-    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
     try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
     try f.doc.setField(4, "Sprite2D", "pivot", sheet_size.scale(-0.5));
     try expectClicks(f, 4, &.{ .{ .at = .{ .x = 60, .y = 35 }, .hit = true }, .{ .at = .{ .x = 12, .y = 12 }, .hit = true }, .{ .at = .{ .x = 80, .y = 35 }, .hit = false }, .{ .at = .{ .x = 5, .y = 5 }, .hit = false } });
@@ -2296,7 +2299,7 @@ test "editor: a sprite with a region is picked by the region, and a flip mirrors
     var t = try SheetFixture.init();
     defer t.deinit();
     const f = &t.f;
-    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
     try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
     try f.doc.setField(4, "Sprite2D", "region", m.Rect.r(16, 0, 16, 16));
     try expectClicks(f, 4, &.{ .{ .at = .{ .x = 16, .y = 16 }, .hit = true }, .{ .at = .{ .x = 4, .y = 4 }, .hit = true }, .{ .at = .{ .x = 30, .y = 12 }, .hit = false } });
@@ -2311,7 +2314,7 @@ test "editor: a scaled and turned sprite is picked by the turned rectangle" {
     var t = try SheetFixture.init();
     defer t.deinit();
     const f = &t.f;
-    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
     try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
     try f.doc.setField(4, "Sprite2D", "region", m.Rect.r(16, 0, 16, 16));
     try f.doc.setField(4, "Sprite2D", "pivot", Vec2{ .x = -8, .y = -8 });
@@ -2324,7 +2327,7 @@ test "editor: an entity that draws a sprite has its outline and no marker, and o
     var t = try SheetFixture.init();
     defer t.deinit();
     const f = &t.f;
-    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
     const empty = f.doc.shapesOf(f.doc.entity(4).?);
     try std.testing.expectEqual(@as(usize, 1), empty.len);
     try std.testing.expectEqual(host_mod.ShapeKind.marker, empty.slice()[0].kind);
@@ -2345,7 +2348,7 @@ test "editor: a click on two sprites that overlap picks the one drawn on top, by
     defer t.deinit();
     const f = &t.f;
     for ([_]u32{ 2, 5 }) |sid| {
-        try f.doc.addComponent(sid, "Sprite2D");
+        try f.doc.addComponent(.{ .ids = &.{sid}, .comp = "Sprite2D" });
         try f.doc.setField(sid, "Sprite2D", "texture", sheet_path);
     }
     var items: std.ArrayList(Doc.Item) = .empty;
@@ -2373,11 +2376,11 @@ test "editor: a sprite with an animator is picked by the frame the Scene view sh
     var t = try SheetFixture.init();
     defer t.deinit();
     const f = &t.f;
-    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
     try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
     try expectClicks(f, 4, &.{.{ .at = .{ .x = 35, .y = 10 }, .hit = true }});
 
-    try f.doc.addComponent(4, "SpriteAnimator2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "SpriteAnimator2D" });
     try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
     try f.doc.setField(4, "SpriteAnimator2D", "clip", "walk");
     f.doc.previewAnimators(1.0 / 60.0);
@@ -2398,10 +2401,10 @@ test "editor: a sprite with a Parallax2D is picked where the game's view draws i
     try f.doc.reloadFiles();
     gx.setView(.{ .x = 200, .y = 0 }, 1);
 
-    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Sprite2D" });
     try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
     try expectClicks(f, 4, &.{.{ .at = .{ .x = 10, .y = 10 }, .hit = true }});
-    try f.doc.addComponent(4, "Parallax2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Parallax2D" });
     try expectClicks(f, 4, &.{ .{ .at = .{ .x = 110, .y = 10 }, .hit = true }, .{ .at = .{ .x = 10, .y = 10 }, .hit = false } });
 
     try f.doc.setField(4, "Parallax2D", "repeat", Vec2{ .x = 300, .y = 0 });
@@ -2416,7 +2419,7 @@ const corner_mesh = [_]gfx.MeshVertex{ .{ .pos = .{} }, .{ .pos = .{ .x = 40, .y
 test "editor: a click on a Mesh2D picks it by the rectangle around its vertices, turned with the entity" {
     var f = try Fixture.init();
     defer f.deinit();
-    try f.doc.addComponent(4, "Mesh2D");
+    try f.doc.addComponent(.{ .ids = &.{4}, .comp = "Mesh2D" });
     const mesh = f.doc.world().get(mesh2d.Mesh2D, f.doc.entity(4).?).?;
     mesh.vertices = &corner_mesh;
     mesh.indices = &.{ 0, 1, 2 };
@@ -2433,10 +2436,10 @@ test "editor: a click on overlapping outlines lists the higher z first, then at 
     const f = &t.f;
     const at = Vec2{ .x = 150, .y = 160 };
     const small = try f.doc.createEntity("small");
-    try f.doc.addComponent(small, "Wall");
+    try f.doc.addComponent(.{ .ids = &.{small}, .comp = "Wall" });
     try f.doc.setField(small, "Wall", "tiles", m.Rect.r(3, 3, 1, 1));
     for ([_]u32{ 3, 4, 5 }) |sid| {
-        try f.doc.addComponent(sid, "Sprite2D");
+        try f.doc.addComponent(.{ .ids = &.{sid}, .comp = "Sprite2D" });
         try f.doc.setField(sid, "Sprite2D", "texture", sheet_path);
     }
     try f.doc.setField(3, "Sprite2D", "z", @as(i32, 2));

@@ -20,6 +20,7 @@ pub const Shortcut = enum {
     delete,
     frame,
     rename,
+    select_all,
 
     fn spec(s: Shortcut) Spec {
         return switch (s) {
@@ -32,6 +33,7 @@ pub const Shortcut = enum {
             .delete => .{ .key = c.ImGuiKey_Delete, .mod = .none, .name = "Del" },
             .frame => .{ .key = c.ImGuiKey_F, .mod = .none, .name = "F" },
             .rename => .{ .key = c.ImGuiKey_F2, .mod = .none, .name = "F2" },
+            .select_all => .{ .key = c.ImGuiKey_A, .mod = .primary, .name = "A" },
         };
     }
 

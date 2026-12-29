@@ -170,7 +170,7 @@ fn Impl(B: type) type {
         }
 
         fn draw(doc: *Doc, o: struct { mesh: bool }) void {
-            const sid = doc.selected;
+            const sid = doc.primary();
             if (!o.mesh and sid == null) return;
             const w = doc.world();
             B.mod.resolve(w);

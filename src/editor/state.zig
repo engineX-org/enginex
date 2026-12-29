@@ -83,6 +83,13 @@ pub const GizmoDrag = struct {
     parent: transform.GlobalTransform3D = .{},
 };
 
+pub const GizmoFollower = struct {
+    sid: u32,
+    start_world: transform.GlobalTransform3D,
+    start_local: transform.Transform3D,
+    parent: transform.GlobalTransform3D,
+};
+
 /// The matrices of the 3D Scene view as the last frame drew it.
 pub const View3Frame = struct {
     view: m3.Mat4 = m3.Mat4.identity,
@@ -112,8 +119,31 @@ pub const Panel = struct {
 };
 
 pub const Drag = struct {
-    sid: u32,
+    grabbed: u32,
+    press_pos: Vec2,
     grab: Vec2,
     start_mouse: ig.ImVec2,
     started: bool = false,
+    selects_alone: bool = false,
+};
+
+pub const Dragged = struct { sid: u32, from: Vec2 };
+
+/// The rectangle a left drag pulls out in the Scene view, from the press at `start` (window points)
+/// to the pointer. Letting go selects what it holds.
+pub const BoxSelect = struct {
+    start: ig.ImVec2,
+    extend: bool,
+    toggle: ?u32 = null,
+    started: bool = false,
+
+    pub const threshold: f32 = 3;
+
+    pub fn lo(b: BoxSelect, mouse: ig.ImVec2) ig.ImVec2 {
+        return .{ .x = @min(b.start.x, mouse.x), .y = @min(b.start.y, mouse.y) };
+    }
+
+    pub fn hi(b: BoxSelect, mouse: ig.ImVec2) ig.ImVec2 {
+        return .{ .x = @max(b.start.x, mouse.x), .y = @max(b.start.y, mouse.y) };
+    }
 };
