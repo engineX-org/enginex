@@ -385,6 +385,7 @@ pub fn build(b: *std.Build) !void {
         .assets = b.path("docs/tutorials/2d-platformer/assets"),
         .project_dir = b.path("docs/tutorials/2d-platformer/src"),
         .standard_steps = false,
+        .run_step = "tutorial-2d-platformer",
     });
     const platformer_headless = b.addRunArtifact(platformer.exe);
     platformer_headless.setCwd(b.path("."));
@@ -426,6 +427,7 @@ pub fn build(b: *std.Build) !void {
             .assets = b.path("assets/3d"),
             .project_dir = b.path("docs/tutorials/3d-character/src"),
             .standard_steps = false,
+            .run_step = if (chase == null) "tutorial-3d-character" else null,
         });
         docs_test.dependOn(made.test_step);
         if (chase == null) chase = made;

@@ -6,7 +6,7 @@ const c = ig.c;
 const Editor = @import("Editor.zig");
 const Unsaved = @This();
 
-pub const Action = union(enum) { close_tab: usize, quit };
+pub const Action = union(enum) { close_tab: usize, quit, restart };
 
 const title = "Unsaved changes";
 
@@ -23,7 +23,7 @@ pub fn proceed(u: *Unsaved, ed: *Editor, action: Action) bool {
     const d = &ed.doc;
     const at_risk = switch (action) {
         .close_tab => |i| d.mode == .edit and i < d.tabCount() and d.tabDirty(i),
-        .quit => any: {
+        .quit, .restart => any: {
             for (0..d.tabCount()) |i| if (d.tabDirty(i)) break :any true;
             break :any d.anyDataDirty();
         },
@@ -52,6 +52,7 @@ pub fn draw(u: *Unsaved, ed: *Editor) void {
     switch (action) {
         .close_tab => |i| ig.textf("{s} has unsaved changes.", .{std.Io.Dir.path.basename(ed.doc.tabPath(i))}),
         .quit => c.igTextUnformatted("The editor has unsaved changes."),
+        .restart => c.igTextUnformatted("The editor has unsaved changes, and it restarts after the build."),
     }
     const save = u.buttons.button("save", .{}, "Save");
     c.igSameLine();
@@ -67,7 +68,7 @@ pub fn draw(u: *Unsaved, ed: *Editor) void {
         for (0..ed.doc.tabCount()) |i| {
             const wanted = switch (action) {
                 .close_tab => |t| i == t,
-                .quit => true,
+                .quit, .restart => true,
             };
             if (!wanted or !ed.doc.tabDirty(i)) continue;
             ed.tabs.switchTo(ed, i);
@@ -78,5 +79,6 @@ pub fn draw(u: *Unsaved, ed: *Editor) void {
     switch (action) {
         .close_tab => |i| ed.tabs.close(ed, i),
         .quit => if (ed.app_run) |r| r.requestQuit(0),
+        .restart => ed.restart.start(ed),
     }
 }

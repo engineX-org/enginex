@@ -21,6 +21,7 @@ pub fn options(R: type, G: type, r: *R) editor.Options {
         .grid = r.opts.editor.grid,
         .world_layer = r.opts.editor.world_layer,
         .select = r.ctx.flags.select orelse "",
+        .restart_args = if (r.ctx.args.len > 0) r.ctx.args[1..] else &.{},
     };
     return o;
 }

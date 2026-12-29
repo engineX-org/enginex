@@ -51,7 +51,9 @@ const GraphPanel = @import("GraphPanel.zig");
 const Hierarchy = @import("Hierarchy.zig");
 const Inspector = @import("Inspector.zig");
 const Navigation = @import("Navigation.zig");
+const NewComponent = @import("NewComponent.zig");
 const Recent = @import("Recent.zig");
+const Restart = @import("Restart.zig");
 const Scatter = @import("Scatter.zig");
 const SheetEditor = @import("SheetEditor.zig");
 const Skel2dEditor = @import("Skel2dEditor.zig");
@@ -60,6 +62,7 @@ const Tabs = @import("Tabs.zig");
 const Unsaved = @import("Unsaved.zig");
 const View3d = @import("View3d.zig");
 const Viewport = @import("Viewport.zig");
+const Workspace = @import("Workspace.zig");
 
 const Allocator = std.mem.Allocator;
 const anim = @import("../anim/anim.zig");
@@ -111,6 +114,9 @@ split_views: bool = false,
 bottom_dock: ig.c.ImGuiID = 0,
 unattended: bool = false,
 unsaved: Unsaved = .{},
+workspace: Workspace = .{},
+restart: Restart = .{},
+new_component: NewComponent = .{},
 status: [160:0]u8 = @splat(0),
 frame_no: u32 = 0,
 
@@ -405,6 +411,7 @@ pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
         .ctx = e,
         .init = hookInit,
         .shutdown = hookShutdown,
+        .exit = hookExit,
         .event = hookEvent,
         .ticking = hookTicking,
         .frame = hookFrame,
@@ -463,6 +470,10 @@ fn hookInit(ctx: *anyopaque) void {
         .console = &e.console,
     });
     e.assets.scan(e);
+    if (!e.ignore_user_layout and e.opts.source_dir.len > 0) {
+        e.workspace.keepIn(e.opts.source_dir);
+        e.workspace.restore(e);
+    }
     if (e.opts.select.len > 0) e.selectNamed(e.opts.select);
     e.console.info("editor: {s}/{s}, layout in {s}", .{ e.opts.source_dir, e.opts.scene_path, path });
     if (Check.enabled()) e.check = Check.create(.{ .gpa = e.gpa, .app_name = e.app_run.?.app_name }) catch |err| @panic(@errorName(err));
@@ -470,6 +481,8 @@ fn hookInit(ctx: *anyopaque) void {
 
 fn hookShutdown(ctx: *anyopaque) void {
     const e = self(ctx);
+    e.workspace.save(e);
+    e.workspace.deinit(e.gpa);
     if (e.check) |ck| ck.destroy();
     e.check = null;
     sokol.imgui.shutdown();
@@ -487,6 +500,12 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.paste_sources.sids.deinit(e.gpa);
     e.viewport.dragged.deinit(e.gpa);
     e.items.deinit(e.gpa);
+}
+
+fn hookExit(ctx: *anyopaque) void {
+    const e = self(ctx);
+    e.restart.replaceProcess(e.gpa, e.opts.restart_args);
+    e.restart.deinit(e.gpa);
 }
 
 fn styleUp() void {
@@ -557,6 +576,8 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.shortcuts();
     e.mainMenu();
     e.pathDialog();
+    e.new_component.draw(e);
+    e.restart.draw(e);
     e.dockHost();
 
     e.hierarchy.draw(e);
@@ -579,6 +600,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
         transform.propagateAll(e.doc.world());
         if (comptime profile.has3d) render3d_line.update(e.doc.world());
     }
+    e.workspace.autosave(e, dt);
 }
 
 const script_start: u32 = 130;
@@ -681,6 +703,7 @@ pub fn shortcuts(e: *Editor) void {
     }
     if (keys.Shortcut.save.pressed()) e.saveScene();
     if (keys.Shortcut.open.pressed() and d.editable()) e.askPath(.open_scene, 0);
+    if (keys.Shortcut.restart.pressed()) e.restart.request(e);
     if (keys.Shortcut.frame.pressed()) e.viewport.frameSelected(e);
     if (keys.Shortcut.select_tool.pressed()) e.endPainting();
     if (!e.view3d.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
@@ -752,6 +775,9 @@ pub fn mainMenu(e: *Editor) void {
         c.igSeparator();
         if (e.menuItem(.{ .label = "Rescan assets" })) e.assets.scan(e);
         if (e.menuItem(.{ .label = "Reload files from disk", .enabled = d.editable() })) e.report("reload files", d.reloadFiles());
+        c.igSeparator();
+        if (e.menuItem(.{ .label = "New component...", .enabled = d.editable() and e.opts.game_root.len > 0 })) e.new_component.open();
+        if (e.menuItem(.{ .label = "Rebuild and restart", .shortcut = .restart, .enabled = e.restart.spec != null and !e.restart.building() })) e.restart.request(e);
         c.igEndMenu();
     }
     if (e.beginMenu("Edit")) {

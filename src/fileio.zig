@@ -120,6 +120,14 @@ pub const project_dir: []const u8 = blk: {
     break :blk if (std.mem.endsWith(u8, d, "/.")) d[0 .. d.len - 2] else d;
 };
 
+/// The game's root source file, as the build saw it. Empty in a shipping build and for a game built
+/// without `enginex-build/game.zig`.
+pub const game_root: []const u8 = build_options.game_root;
+
+/// What the editor's Rebuild and restart runs, one item per line: the build root, the zig executable,
+/// the step and the `-D` options of this build. Null when the build named no run step.
+pub const rebuild_spec: ?[]const u8 = if (build_options.rebuild.len > 0) build_options.rebuild else null;
+
 /// The path of the file `rel` in the folder `root`, zero-terminated in `buf`, or null when it does not fit.
 pub fn pathIn(buf: []u8, root: []const u8, rel: []const u8) ?[:0]const u8 {
     return std.mem.printSentinel(buf, "{s}/{s}", .{ root, rel }, 0) catch null;

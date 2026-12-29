@@ -3213,6 +3213,11 @@ pub const Doc = struct {
         return d.tabs.items[i].dirty;
     }
 
+    /// The scene ids selected in tab `i`, the primary last.
+    pub fn tabSelection(d: *const Doc, i: usize) []const u32 {
+        return if (i == d.active_tab) d.selection.items else d.tabs.items[i].selection.items;
+    }
+
     /// The file the active tab edits, relative to the source directory.
     pub fn activePath(d: *const Doc) []const u8 {
         return d.tabPath(d.active_tab);
