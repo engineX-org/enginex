@@ -29,20 +29,26 @@ var loaded: bool = false;
 // zlinter-disable-next-line no_global_vars - filters the one stderr of the process: `err` is called from code with no run in reach
 var expected: ?[]const u8 = null;
 // zlinter-disable-next-line no_global_vars - belongs to `expected`
-var expected_seen: bool = false;
+var expected_count: u32 = 0;
 
 /// From now until `endExpectedErr`, `err` prints a line that contains `contains` as XFAIL, at `debug`
 /// only; other lines print as usual. The empty default matches every line, for a run that must fail.
 /// `contains` must outlive the expectation.
 pub fn expectErr(o: struct { contains: []const u8 = "" }) void {
     expected = o.contains;
-    expected_seen = false;
+    expected_count = 0;
 }
 
 /// Ends the expectation `expectErr` set. True when `err` got a matching line since.
 pub fn endExpectedErr() bool {
     expected = null;
-    return expected_seen;
+    return expected_count > 0;
+}
+
+/// How many lines `err` has taken as expected since the last `expectErr`. `endExpectedErr` does
+/// not reset it.
+pub fn expectedErrCount() u32 {
+    return expected_count;
 }
 
 pub fn parse(text: []const u8) ?Level {
@@ -74,7 +80,7 @@ pub fn err(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
     const msg = std.mem.print(&buf, fmt, args) catch buf[0..];
     if (std.mem.find(u8, msg, want) == null) return std.debug.print(fmt, args);
-    expected_seen = true;
+    expected_count += 1;
     if (!enabled(.debug)) return;
     if (std.mem.find(u8, msg, "FAIL")) |i| {
         std.debug.print("{s}X{s}", .{ msg[0..i], msg[i..] });

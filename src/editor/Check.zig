@@ -31,6 +31,8 @@ const attach = if (profile.has3d) @import("../render3d/attach.zig") else struct 
 
 const Check = @This();
 const Editor = @import("Editor.zig");
+const Inspector = @import("Inspector.zig");
+const Viewport = @import("Viewport.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -45,7 +47,7 @@ const marker_at = [2]f32{ 0.8, 0.7 };
 const marker_half: f32 = 4;
 const marker_tolerance: f32 = 1.5;
 
-const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, ik_undone, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture, done };
+const Phase = enum { ready, picture, emptied_edit, emptied_picture, unread_open, unread_shot, unread_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, ik_undone, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture, done };
 
 const IkMark = struct { name: []const u8, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } };
 
@@ -87,6 +89,12 @@ failed: bool = false,
 shot_dir_buf: [1024]u8 = undefined,
 shot_dir_len: usize = 0,
 shot_buf: [1100]u8 = undefined,
+
+ubefore: ?[]u8 = null,
+usid: u32 = 0,
+uwait: u32 = 0,
+unread_checked: bool = false,
+unread_marked: bool = false,
 
 gsid: u32 = 0,
 graph_checked: bool = false,
@@ -142,6 +150,7 @@ pub fn create(o: struct { gpa: Allocator, app_name: []const u8 }) !*Check {
 pub fn destroy(ck: *Check) void {
     if (ck.original) |bytes| fileio.alloc.free(bytes);
     if (ck.gbefore) |bytes| ck.gpa.free(bytes);
+    if (ck.ubefore) |bytes| ck.gpa.free(bytes);
     inline for (.{ ck.full, ck.ioff, ck.soff, ck.boff }) |img| {
         if (img) |i| i.deinit();
     }
@@ -213,6 +222,9 @@ pub fn step(ck: *Check, e: *Editor) void {
             drawMarker();
             ck.emptiedPicture(e);
         },
+        .unread_open => ck.unreadOpen(e),
+        .unread_shot => ck.unreadShot(e),
+        .unread_picture => ck.unreadPicture(e),
         .saved => ck.saved(e),
         .reloaded => ck.reloaded(e),
         .graph_open => ck.graphOpen(e),
@@ -433,6 +445,111 @@ fn emptiedPicture(ck: *Check, e: *Editor) void {
     e.doc.list(&e.items) catch |err| @panic(@errorName(err));
     if (e.items.items.len != ck.file_entities) return ck.fail("{d} entities after undoing the deletes, want {d}", .{ e.items.items.len, ck.file_entities });
     ck.sameAsFile(e, "the scene after undoing the deletes") orelse return;
+    ck.phase = .unread_open;
+}
+
+const unread_png = "unread.png";
+const unread_component = "EditorCheckGone";
+const unread_prefab = "editor-check/gone.scene";
+const unread_settle_frames: u32 = 30;
+const unread_tolerance: i32 = 48;
+
+fn unreadOpen(ck: *Check, e: *Editor) void {
+    const d = &e.doc;
+    const before = d.sceneBytes() catch return ck.fail("the editor cannot write the scene", .{});
+    ck.ubefore = before;
+    const tail = "    },\n}\n";
+    if (!std.mem.endsWith(u8, before, tail)) return ck.fail("the scene text does not end with its entity list", .{});
+    const place: []const u8 = if (e.is3d) ".Transform3D = .{}," else if (d.reg.indexOf(transform.Transform2D) != null) ".Transform2D = .{}," else "";
+    const sid = d.refs().loaded.next_id;
+    const text = e.gpa.print("{s}        .{{ .id = {d}, .name = \"unread\", .components = .{{ {s} ." ++ unread_component ++ " = .{{ .n = 1 }} }} }},\n        .{{ .id = {d}, .name = \"gone\", .prefab = \"" ++ unread_prefab ++ "\", .components = .{{ {s} }} }},\n{s}", .{ before[0 .. before.len - tail.len], sid, place, sid + 1, place, tail }) catch return ck.fail("out of memory", .{});
+    defer e.gpa.free(text);
+    log.expectErr(.{ .contains = "; kept as the file has it" });
+    d.reloadTimed(.{ .bytes = text });
+    _ = log.endExpectedErr();
+    d.list(&e.items) catch |err| @panic(@errorName(err));
+    const unread = d.entity(sid) orelse return ck.fail("a scene with an unknown component did not open", .{});
+    const gone = d.entity(sid + 1) orelse return ck.fail("a scene with a missing prefab did not open", .{});
+    const blocks = (d.unreadOf(unread) orelse return ck.fail("the unknown component was not kept", .{})).blocks;
+    if (blocks.len != 1 or !std.mem.eql(u8, blocks[0].name, unread_component)) return ck.fail("the unknown component was kept as {d} blocks", .{blocks.len});
+    if (d.placeholderOf(gone) == null) return ck.fail("the instance of a missing prefab is no placeholder", .{});
+    for ([_][]const u8{ "unknown component ." ++ unread_component, "prefab \"" ++ unread_prefab ++ "\" not found" }) |want| {
+        var said = false;
+        for (0..e.console.len()) |i| said = said or (e.console.at(i).level == .err and std.mem.find(u8, e.console.at(i).slice(), want) != null);
+        if (!said) return ck.fail("the Console has no error line with: {s}", .{want});
+    }
+    ck.usid = sid;
+    d.select(sid);
+    e.hierarchy.scroll_to = sid;
+    if (!e.is3d) e.viewport.focusEntity(.{ .ed = e, .sid = sid + 1, .fit = false });
+    ck.uwait = ck.frames;
+    ck.phase = .unread_shot;
+}
+
+fn unreadShot(ck: *Check, e: *Editor) void {
+    if (ck.frames < ck.uwait + unread_settle_frames) return;
+    e.gx.requestScreenshot(ck.shotPath(unread_png));
+    ck.phase = .unread_picture;
+}
+
+fn unreadPixels(img: gfx.Rgba, k: f32, rect: [4]f32) usize {
+    const want = [3]i32{ @intFromFloat(Inspector.unread_col.x * 255), @intFromFloat(Inspector.unread_col.y * 255), @intFromFloat(Inspector.unread_col.z * 255) };
+    const x0: usize = @intFromFloat(@max(0, rect[0] * k));
+    const y0: usize = @intFromFloat(@max(0, rect[1] * k));
+    const x1: usize = @min(img.w, @as(usize, @intFromFloat(@max(0, (rect[0] + rect[2]) * k))));
+    const y1: usize = @min(img.h, @as(usize, @intFromFloat(@max(0, (rect[1] + rect[3]) * k))));
+    var n: usize = 0;
+    for (y0..@max(y0, y1)) |y| {
+        for (x0..@max(x0, x1)) |x| {
+            const i = (y * img.w + x) * 4;
+            var near = true;
+            for (want, 0..) |wc, ch| near = near and @abs(@as(i32, img.px[i + ch]) - wc) <= unread_tolerance;
+            if (near) n += 1;
+        }
+    }
+    return n;
+}
+
+fn unreadPicture(ck: *Check, e: *Editor) void {
+    if (e.gx.screenshotPending()) return;
+    const d = &e.doc;
+    const img = gfx.readImageFile(ck.shotPath(unread_png)) orelse return ck.fail("the picture {s} was not written", .{unread_png});
+    defer img.deinit();
+    const k = e.dpi();
+    const min_text: usize = @intFromFloat(12 * k * k);
+    for ([_]u32{ ck.usid, ck.usid + 1 }) |sid| {
+        const at = e.hierarchy.rowOf(sid) orelse return ck.fail("the Hierarchy draws no row for entity {d}", .{sid});
+        const n = unreadPixels(img, k, .{ at.x - 70, at.y - 7, 150, 14 });
+        if (n < min_text) return ck.fail("the Hierarchy row of entity {d} has {d} pixels in the colour of unread things, want at least {d}", .{ sid, n, min_text });
+    }
+    for (e.items.items) |it| {
+        if (d.hasUnread(it.e)) continue;
+        const at = e.hierarchy.rowOf(it.sid) orelse continue;
+        const n = unreadPixels(img, k, .{ at.x - 70, at.y - 7, 150, 14 });
+        if (n >= min_text) return ck.fail("the Hierarchy row of entity {d}, which the game reads in full, has {d} pixels in the colour of unread things", .{ it.sid, n });
+        break;
+    }
+    const header = e.inspector.marks.rect("unread:0") orelse return ck.fail("the Inspector draws no block for the unknown component", .{});
+    const hn = unreadPixels(img, k, header);
+    if (hn < min_text) return ck.fail("the header of the unknown component's block has {d} pixels in the colour of unread things, want at least {d}", .{ hn, min_text });
+    inline for (.{ "unread:remove:0", "unread:rename:0" }) |key| {
+        if (e.inspector.marks.rect(key) == null) return ck.fail("the Inspector draws no button " ++ key, .{});
+    }
+    const w = d.world();
+    const gone = d.entity(ck.usid + 1) orelse return ck.fail("the placeholder is gone", .{});
+    const mark: ?ig.ImVec2 = if (e.is3d) (if (comptime profile.has3d) (if (scene3.worldOf(w, gone)) |g| e.view3d.screenPos(e, g.pos) else null) else null) else if (w.get(transform.Transform2D, gone)) |t| e.viewport.scene.toScreen(e.viewport.cam, t.pos) else null;
+    if (mark) |at| {
+        const half = Viewport.placeholder_half + 2;
+        const n = unreadPixels(img, k, .{ at.x - half, at.y - half, 2 * half, 2 * half });
+        const want: usize = @intFromFloat(4 * Viewport.placeholder_half * k);
+        if (n < want) return ck.fail("the Scene view has {d} pixels of the placeholder's box at {d:.0}, {d:.0}, want at least {d}", .{ n, at.x, at.y, want });
+        ck.unread_marked = true;
+    }
+    d.select(null);
+    d.reloadTimed(.{ .bytes = ck.ubefore.? });
+    d.list(&e.items) catch |err| @panic(@errorName(err));
+    ck.sameAsFile(e, "the scene after the unread blocks went") orelse return;
+    ck.unread_checked = true;
     ck.phase = .saved;
 }
 
@@ -474,7 +591,7 @@ fn reloaded(ck: *Check, e: *Editor) void {
 }
 
 fn finish(ck: *Check) void {
-    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ ck.app_name, ck.file_entities, ck.changed_percent, min_changed_percent, if (ck.graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ck.node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ck.ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only, the scene unchanged a frame after its undo" else "", if (ck.bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (ck.skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
+    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}{s}{s}\n", .{ ck.app_name, ck.file_entities, ck.changed_percent, min_changed_percent, if (ck.unread_checked) ", a scene with an unknown component and a missing prefab opened with its errors, red rows and its Inspector block" else "", if (ck.unread_marked) ", the placeholder marked in the Scene view" else "", if (ck.graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ck.node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ck.ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only, the scene unchanged a frame after its undo" else "", if (ck.bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (ck.skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
     ck.phase = .done;
 }
 

@@ -5,6 +5,7 @@
 //! of `elem.size`, and a slice or string is a pointer followed by a length. Optionals and unions are
 //! never read by layout: the `Field` has generated accessors (`Field.opt`, `Field.un`).
 const ecs = @import("../ecs/ecs.zig");
+const field_docs = @import("field_docs");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 
@@ -18,6 +19,16 @@ pub const locate = scene.locate;
 /// The lines the Inspector draws under component `en` of `e`, when its type has `sceneNotes`.
 pub fn notesOf(en: *const scene.Entry, w: *ecs.World, e: Entity, out: *scene.Notes) void {
     if (en.notes) |f| f(w, e, out);
+}
+
+/// The doc comment of field `f` of the struct `parent`, empty when it has none. The build reads the
+/// comments from the source of the engine and of the game.
+pub fn docOf(parent: *const Field, f: *const Field) []const u8 {
+    if (parent.struct_name.len == 0) return "";
+    for (field_docs.entries) |e| {
+        if (std.mem.eql(u8, e.container, parent.struct_name) and std.mem.eql(u8, e.field, f.name)) return e.text;
+    }
+    return "";
 }
 
 /// The name of the value of an enum or bool field, as `Hint.When` lists them; null for other kinds.

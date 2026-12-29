@@ -65,7 +65,10 @@ zig build run -- --scene-check=src/scenes/main.scene    # exit code 1 when not c
 zig build run -- --graph-check=src/my_game.zon    # exit code 1 when not canonical
 ```
 
-`--scene-check` exits with code 1 when `--scene-fmt` would change the file.
+`--scene-check` exits with code 1 when `--scene-fmt` would change the file. It
+also exits with code 1, with each error, when the file names a component or
+a field the game does not have or a prefab that does not load. A run of the
+game loads such a file and logs a warning.
 `--graph-check` does the same for the render graph, the `.zon` file that
 `enginex init` names after the game: `src/my_game.zon` for a game in the folder
 `my_game`. The graph `enginex init` writes passes the check, and a Save of the

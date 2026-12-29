@@ -7,6 +7,7 @@
 //!     try e.setEntry(root_machine, idle);
 //!
 //! Nodes are named by their id in the file, transitions by their machine's id and their index in it.
+const data_files = @import("../data_files.zig");
 const doc_mod = @import("doc.zig");
 const fileio = @import("../fileio.zig");
 const graph = @import("../anim/graph.zig");
@@ -108,7 +109,7 @@ pub fn markSubtree(g: *const Graph, id: u32, in: []bool) void {
 
 /// A new, empty graph file in the folder of the game's graphs (`Doc.dataRoot`). `error.NotAllowed` when it exists.
 pub fn createFile(doc: *Doc, path: []const u8) Error!void {
-    if (!std.mem.endsWith(u8, path, ".animgraph") or std.mem.find(u8, path, "..") != null or path.len < 11) return error.BadPath;
+    if (!std.mem.endsWith(u8, path, data_files.animgraph) or std.mem.find(u8, path, "..") != null or path.len <= data_files.animgraph.len) return error.BadPath;
     var buf: [1024]u8 = undefined;
     const full = doc.dataPath(&buf, doc.graph_set, path) catch return error.BadPath;
     if (fileio.readFile(full)) |old| {
@@ -124,8 +125,8 @@ pub fn createFile(doc: *Doc, path: []const u8) Error!void {
     var out: std.Io.Writer.Allocating = .init(doc.gpa);
     defer out.deinit();
     graph_text.write(&out.writer, &g) catch return error.SceneError;
-    fileio.makeParentDirs(full);
-    if (!fileio.writeFile(full, out.written())) return error.SaveFailed;
+    try doc.writeFile(.{ .path = full, .bytes = out.written() });
+    doc.retryFailedLoads();
 }
 
 const Tx = struct {

@@ -25,12 +25,12 @@ const Rig = struct {
     fn of(w: *ecs.World, e: ecs.Entity) ?Rig {
         const brain = w.resource(brain_mod.CameraBrain2D) orelse return null;
         const cam = w.get(comps.Camera2D, e) orelse return null;
-        const pos = systems.posOf(w, e) orelse return null;
+        const pos = systems.posOf(w, e, .propagated) orelse return null;
         const follow = w.get(comps.CameraFollow2D, e);
         const target: ecs.Entity = if (follow) |f| f.target else .null_entity;
         const conf = w.get(comps.CameraConfiner2D, e);
-        const region = if (conf) |c| systems.regionOf(w, c, target) else null;
-        const target_pos = systems.posOf(w, target);
+        const region = if (conf) |c| systems.regionOf(w, c, target, .propagated) else null;
+        const target_pos = systems.posOf(w, target, .propagated);
         return .{
             .pos = pos,
             .view = cam.viewRect(pos, brain.outputs[brain.outputIndex(cam.*)].view_size),

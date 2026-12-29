@@ -1,14 +1,19 @@
-//! The rendered check of sprite2d: `zig build test-sprite2d` runs `--check`. The game is `main.zig`.
+//! The checks of sprite2d: the rendered check (`--check`, `zig build test-sprite2d`) and the editor check of
+//! the context preview (`--editor`, `zig build test-sprite2d-editor`, see `editor_check.zig`). The game is
+//! `main.zig`.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
 const check = @import("check.zig");
+const editor_check = @import("editor_check.zig");
 const Scenes = @import("Scenes.zig");
 
 const Game = struct {
     frame: u32,
     scenes: Scenes,
     check: check.Check,
+    in_editor: bool,
+    editor_context: editor_check.Check,
     gpa: std.mem.Allocator,
 
     pub const Flags = struct {
@@ -23,9 +28,16 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .gpa = o.gpa };
-        if (!o.flags.check) {
-            log.err("sprite2d-check: needs --check\n", .{});
+        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .in_editor = o.ctx.mode == .editor, .editor_context = .{}, .gpa = o.gpa };
+        if (g.in_editor) {
+            const bytes = o.ctx.source.read(o.gpa, Scenes.editor_scene) orelse {
+                log.err("sprite2d-check: cannot read {s}\n", .{Scenes.editor_scene});
+                std.process.exit(1);
+            };
+            defer o.gpa.free(bytes);
+            g.editorReload(bytes);
+        } else if (!o.flags.check) {
+            log.err("sprite2d-check: needs --check or --editor\n", .{});
             std.process.exit(2);
         }
         return g;
@@ -43,11 +55,39 @@ const Game = struct {
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         const gx = ctx.gfx;
         defer g.frame += 1;
+        if (g.in_editor) return g.scenes.record(gx);
         if (g.check.drive(gx, &g.scenes, g.frame)) |code| {
             ctx.quit(code);
             return;
         }
         g.scenes.record(gx);
+    }
+
+    pub fn configureEditor(o: *e.editor.Options, _: Flags) void {
+        o.scene_path = Scenes.editor_scene;
+        o.script = .from_game;
+    }
+
+    pub fn editorScript(g: *Game) ?e.editor.ScriptHook {
+        return g.editor_context.hook();
+    }
+
+    pub fn editorWorld(g: *Game) *e.ecs.World {
+        return g.scenes.world();
+    }
+
+    pub fn editorScene(g: *Game) e.editor.SceneRefs {
+        return g.scenes.refs();
+    }
+
+    pub fn editorReload(g: *Game, bytes: []const u8) void {
+        const copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
+        defer e.fileio.alloc.free(copy);
+        g.scenes.reload(copy);
+    }
+
+    pub fn editorFiles(g: *Game) *e.scene.Source {
+        return &g.scenes.edited.first;
     }
 };
 

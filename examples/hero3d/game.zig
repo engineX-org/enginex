@@ -70,7 +70,6 @@ pub const Hero = struct {
     spawned: bool = false,
 
     pub const scene_skip = .{ "crystals", "deaths", "hp", "state", "state_t", "heading", "jump_buf", "attack_buf", "dash_cd", "invuln", "air_dash_used", "jump_cut", "hit_pending", "dash_dir", "knock", "anim", "spawn", "spawned" };
-    pub const scene_derives = .{tr.PrevTransform3D};
 };
 
 pub const WolfState = enum { emerge, patrol, chase, leap, bite, recover, stunned, down };
@@ -98,7 +97,6 @@ pub const Wolf = struct {
     vel: Vec3 = .{},
 
     pub const scene_skip = .{ "hp", "state", "state_t", "leg", "heading", "cooldown", "dealt", "anim", "home", "homed", "vel" };
-    pub const scene_derives = .{tr.PrevTransform3D};
 };
 
 /// A floating pickup: bobs around `base_y` and turns. The hero collects it by touching its sensor.
@@ -598,7 +596,7 @@ pub const Sim = struct {
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
         s.anim_layered = .{ .first = s.disk.source(), .second = anim_embedded.source() };
         s.edited = .{ .first = opt.files, .second = s.layered.source() };
-        s.prefabs = scene.Prefabs.init(gpa, opt.registry, s.edited.source());
+        s.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = opt.registry, .source = s.edited.source() });
 
         var mx = L.Matrix.none();
         mx.collide(.player, .world);
@@ -705,7 +703,7 @@ pub fn moveFrom(yaw: f32, x: f32, fwd: f32) Vec3 {
 pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) ![]u8 {
     var reg = scene.Registry.init(scene.gameComponents(scene_types));
     var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
-    var prefabs = scene.Prefabs.init(gpa, &reg, disk.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = disk.source() });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var out: std.Io.Writer.Allocating = .init(gpa);

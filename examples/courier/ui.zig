@@ -222,7 +222,7 @@ pub const Menu = struct {
     pub fn init(g: *Game) Menu {
         var mn = Menu{};
         const embers = Color.rgba(1.0, 0.6, 0.25, 0.0);
-        mn.embers = g.spawn(.{
+        mn.embers = g.world.spawn(.{
             Transform2D{ .pos = v2(640, 760) },
             GpuParticles2D{
                 .amount = 60,

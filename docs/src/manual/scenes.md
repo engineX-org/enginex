@@ -38,11 +38,11 @@ the Inspector see it:
 | `scene_name = "Enemy"` | The name in files. The default is the short type name. |
 | `scene_skip = .{ "seen_hero" }` | Fields that are runtime state. They are never read or written and keep their default. |
 | `scene_runtime = .{ "rot" }` | Angles the code keeps in radians, or as a `Quat`. The file holds the twin field `rot_deg`. |
-| `scene_derives = .{ A, B }` | Components the loader adds next to this one and never saves. They start at their defaults unless the component has `sceneDerive`. |
+| `scene_derives = .{ A, B }` | Components that come with this one and are never saved, with what they derive in turn. The loader, `world.spawn` and `world.add` add them. They start at their defaults unless one of them has `sceneDerive`. |
 | `scene_hints = .{ ... }` | How the Inspector shows each field. [Editor hooks](editor-hooks.md) lists the hints. |
 | `scene_dims = .@"2d"` | The profiles whose editor offers the component in Add component. |
 | `scene_needs = .{ .install = M, .call = "m.install", .partners = .{"Collider2D"} }` | What the component does nothing without. `install` is the module whose `install` the game must call (the file's type, or the type `firstInstall` was given), `call` is the name to show, and `partners` are components the game must register. The Inspector notes what is missing under the component and in Add component. |
-| `sceneDerive(world, ents)` | Fills the derived components of the entities a load or an instance made, after their entity references point at entities. `Transform2D` and `Transform3D` use it to write the world transforms. |
+| `sceneDerive(world, ents)` | Fills the derived components of the entities a load, an instance, a spawn or an add made, after their entity references point at entities. `Transform2D` and `Transform3D` use it to write the world transforms. |
 | `sceneNotes(self, world, e, out)` | Lines the Inspector shows under the fields, from state the fields do not hold. |
 
 A field of a type the scene format cannot hold, such as a pointer, is a compile
@@ -70,16 +70,36 @@ world:
 - `save` writes every entity that has a scene id. Saving an unchanged scene
   gives the bytes it was loaded from.
 
-A file that does not load is an error. The message in the `scene.Diag` names
-the file, the line and the column:
+A file that does not load is an error: text that is not valid ZON, an unknown
+key, a duplicate id, an entity reference that names no entity. The message in
+the `scene.Diag` names the file, the line and the column:
 
 ```text
-scenes/bad.scene:2:47: error: unknown field .range of Enemy (fields: .patrol_range)
+scenes/bad.scene:2:18: error: unknown key .nmae (expected .id, .name, .prefab, .components, .remove, .children, .removed_children)
 ```
 
 Without a `diag`, a failed load prints the message to stderr.
 `LoadResult.warnings` holds `file:line:col: warning: ...` lines for what a load
 fixed up, such as an override of a node a prefab no longer has.
+
+A load does not fail on what the registry cannot read. It keeps a component
+the registry lacks, a component value that does not read, a `.remove` of such
+a component and an instance of a prefab that is missing or does not load, each
+in the `scene.Unread` component of its entity. The entity loads without that
+component, or as a placeholder for the instance. A prefab file keeps its own
+such blocks in `TemplateNode.unread`. The load logs one line for each, always
+printed:
+
+```text
+scenes/bad.scene:2:47: warning: unknown field .range of Enemy (fields: .patrol_range); kept as the file has it
+```
+
+`LoadResult.problems` holds the same lines with `error:`, and `save` and
+`savePrefab` write what was kept back as the file had it.
+`LoadOptions.quiet` or `Prefabs.quiet` keeps the lines off the log, for a host
+that shows `problems` itself. `--scene-check` fails on a file with any such
+line. [The editor](editor.md#a-scene-the-game-cannot-read) shows what the load
+kept and has the buttons to settle it.
 
 The runner does all of this for a game that sets `Options.scene`, as
 [The app loop](app-loop.md) describes.
@@ -126,6 +146,15 @@ A game that owns its world makes its own `Scenes` over that world:
   Changing to a scene that is loaded reloads it.
 - `find(path)` returns the `LoadResult` of a loaded file, `first()` that of the
   file loaded first, and `pathAt(i)` the path of each file in load order.
+
+`unload` and `change` destroy only the entities that files made. An entity
+that game code spawns stays in the world, unless it has a `ChildOf` whose
+parent is destroyed. The transform systems of `transform.install2D` and
+`transform.install3D` destroy the children of a destroyed parent, and theirs,
+at the end of the next tick, as [Transforms](transforms.md) explains. A level
+that code builds can give each entity it spawns a `ChildOf` of one root
+entity, and destroying that root clears the level. A child of an entity that
+a scene file made goes with that scene.
 
 Each load has its own `SceneId.scope`, so two loaded scenes may use the same
 ids and names. A `#Name` in a tween or a timeline finds the entity of its own

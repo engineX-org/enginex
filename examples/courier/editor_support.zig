@@ -69,31 +69,20 @@ fn rectAround(at: Vec2, half: Vec2) Rect {
     return .{ .pos = at.sub(half), .size = half.scale(2) };
 }
 
-/// Outlines for the scene view: sprites, solids, hazards, colliders and the areas of zones, camera
-/// regions and backdrops. Anything else shows as a point at its transform.
+/// Outlines for the scene view on top of the sprites the engine outlines: solids, hazards, colliders
+/// and the areas of zones, camera regions and backdrops.
 pub fn shapes(g: *Game, ent: ecs.Entity, out: *editor.ShapeList) void {
     shapesIn(g, &g.world, ent, out);
 }
 
 /// `shapes` for an entity of `w`, a world other than the game's (the context preview's).
-pub fn shapesIn(g: *Game, w: *ecs.World, ent: ecs.Entity, out: *editor.ShapeList) void {
+pub fn shapesIn(_: *Game, w: *ecs.World, ent: ecs.Entity, out: *editor.ShapeList) void {
     const at: Vec2 = if (e.transform.computeWorld2D(w, ent)) |t| t.pos else .{};
-    var drawn = false;
-    if (w.get(e.sprite2d.Sprite2D, ent)) |sp| {
-        if (sp.texture.len > 0) {
-            const quad = e.sprite2d.quadOf(sp.*, g.session.ctx.assets.texture(sp.texture)).rect;
-            const k = if (e.transform.computeWorld2D(w, ent)) |t| t.scale else Vec2.one;
-            out.add(.{ .kind = .sprite, .geom = .{ .rect = .{ .pos = at.add(quad.pos.mul(k)), .size = quad.size.mul(k) } }, .z = sp.z });
-            drawn = true;
-        }
-    }
     if (w.get(comps.Solid, ent)) |s| {
         out.add(.{ .kind = .collider, .geom = .{ .rect = s.rect }, .z = -10 });
-        drawn = true;
     }
     if (w.get(comps.Hazard, ent)) |h| {
         out.add(.{ .kind = .trigger, .geom = .{ .rect = h.rect }, .z = -5 });
-        drawn = true;
     }
     if (w.get(comps.Collider, ent)) |col| {
         if (!w.has(comps.Solid, ent) and !w.has(comps.Hazard, ent)) {
@@ -104,14 +93,11 @@ pub fn shapesIn(g: *Game, w: *ecs.World, ent: ecs.Entity, out: *editor.ShapeList
                 .circle => |r| out.add(.{ .kind = kind, .geom = .{ .circle = .{ .c = c, .r = r } } }),
                 .capsule => |cp| out.add(.{ .kind = kind, .geom = .{ .capsule = .{ .a = c.add(cp.a), .b = c.add(cp.b), .r = cp.radius } } }),
             }
-            drawn = true;
         }
     }
     inline for (.{ comps.Zone, comps.Backdrop, comps.Hollow }) |T| {
         if (w.get(T, ent)) |a| {
             out.add(.{ .kind = .trigger, .geom = .{ .rect = level.rpx(a.rect) }, .z = -20 });
-            drawn = true;
         }
     }
-    if (!drawn and w.has(comps.Transform2D, ent)) out.add(.{ .kind = .marker, .geom = .{ .point = at } });
 }

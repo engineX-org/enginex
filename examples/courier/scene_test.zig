@@ -35,7 +35,7 @@ test "scene: Courier's chapter loads with the objects the old level tables had" 
     var w = try newWorld();
     defer w.deinit();
     var sc = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &sc.registry, .source = sc.source() });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var l = scene.loadBytes(&w, &prefabs, types.scene_path, text, .{ .diag = &diag }) catch |err| {
@@ -71,7 +71,7 @@ test "scene: Courier's chapter saves back to the same bytes" {
     var w = try newWorld();
     defer w.deinit();
     var sc = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &sc.registry, .source = sc.source() });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
     defer l.deinit();
@@ -97,7 +97,7 @@ test "scene: every prefab file of the game parses and instantiates" {
     var w = try newWorld();
     defer w.deinit();
     var sc = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &sc.registry, .source = sc.source() });
     defer prefabs.deinit();
     var n: usize = 0;
     for (types.file_names) |path| {
@@ -114,7 +114,7 @@ test "scene: every prefab file of the game parses and instantiates" {
 
 test "scene: every prefab file of the game saves back to the same bytes" {
     var sc = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &sc.registry, .source = sc.source() });
     defer prefabs.deinit();
     var n: usize = 0;
     var bad: usize = 0;
@@ -149,13 +149,13 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
     var w = try newWorld();
     errdefer w.deinit();
     if (shaken) {
-        _ = w.spawn(.{ comps.Transform2D{}, comps.GlobalTransform2D{}, e.lights2d.PointLight2D{ .intensity = 0 }, Dummy{} });
+        _ = w.spawn(.{ comps.Transform2D{}, e.lights2d.PointLight2D{ .intensity = 0 }, Dummy{} });
         _ = w.spawn(.{ comps.Transform2D{}, Dummy{} });
     }
     l.* = try scene.loadBytes(&w, prefabs, types.scene_path, text, .{});
     for (1..4) |k| {
         const x: f32 = @floatFromInt(k * 100);
-        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, e.lights2d.PointLight2D{ .intensity = 1 } });
+        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, e.lights2d.PointLight2D{ .intensity = 1 } });
         if (shaken and k == 2) w.add(ent, Dummy{});
     }
     if (shaken) {
@@ -177,7 +177,7 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
 
 test "draw order: the sorted list of a draw loop does not depend on the archetypes" {
     var sc = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &sc.registry, .source = sc.source() });
     defer prefabs.deinit();
     var la: ?scene.LoadResult = null;
     var wa = try orderWorld(false, &la, &prefabs);
@@ -240,7 +240,7 @@ test "scene: the hero is a prefab with three child lights, and a teleport moves 
     defer w.deinit();
     transform.install2D(&w);
     var sc = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &sc.registry, .source = sc.source() });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
     defer l.deinit();
@@ -265,7 +265,6 @@ test "scene: the hero is a prefab with three child lights, and a teleport moves 
     try std.testing.expectEqual(@as(f32, 480 - 44), w.get(comps.GlobalTransform2D, halo).?.pos.y);
     // Respawn: the same entity moves, its lights come with it and are not interpolated across the gap.
     physics2d.teleport(&w, hero, e.math.v2(3000, 900));
-    transform.settle2D(&w);
     try std.testing.expect(w.isAlive(hero) and w.isAlive(halo));
     try std.testing.expectEqual(@as(f32, 3000), w.get(comps.GlobalTransform2D, halo).?.pos.x);
     try std.testing.expectEqual(@as(f32, 900 - 44), w.get(comps.GlobalTransform2D, halo).?.pos.y);
@@ -277,7 +276,7 @@ test "scene: the background plates and fog bands are entities of backdrop.scene"
     var w = try newWorld();
     defer w.deinit();
     var sc = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &sc.registry, .source = sc.source() });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
     defer l.deinit();
@@ -324,7 +323,7 @@ test "scene: Courier's levels load and unload as scenes of their own" {
     var w = try newWorld();
     defer w.deinit();
     var sc = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &sc.registry, sc.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &sc.registry, .source = sc.source() });
     defer prefabs.deinit();
     var scenes = scene.Scenes.init(alloc, &w, &prefabs);
     defer scenes.deinit();

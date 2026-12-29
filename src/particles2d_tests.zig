@@ -9,7 +9,7 @@ const alloc = std.testing.allocator;
 const dt: f32 = 1.0 / 60.0;
 
 fn spawn(w: *ecs.World, p: particles2d.GpuParticles2D) ecs.Entity {
-    return w.spawn(.{ tr.Transform2D{}, tr.GlobalTransform2D{}, p });
+    return w.spawn(.{ tr.Transform2D{}, p });
 }
 
 test "particles2d: a one-shot burst that despawns is removed when its last particle is dead, and others stay" {

@@ -12,7 +12,7 @@ The runner owns the keyboard, mouse and pad state of the run as an
 at the start of each physics tick. Then `pressed`, `justPressed`,
 `justReleased`, `strength` and `axis(neg, pos)` read the state. Actions listen
 to every connected pad. Courier's bindings are in
-`examples/courier/controls.zig`.
+`examples/courier/controls.zig` in the engine repository.
 
 `ctx.input` also answers direct questions: `keyDown`, `keyJustPressed`,
 `mouseDelta`, `mouseScroll`, `mousePos`, `mouseDown`, and `look(dt)`, which

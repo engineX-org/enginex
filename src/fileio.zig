@@ -147,7 +147,7 @@ pub fn absolute(buf: []u8, path: []const u8) ?[]const u8 {
     return std.Io.Dir.path.resolveAlloc(fba.allocator(), &.{ cwd_buf[0..n], path }) catch null;
 }
 
-fn dirExists(path: []const u8) bool {
+pub fn dirExists(path: []const u8) bool {
     const io = std.Io.Threaded.global_single_threaded.io();
     var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
     dir.close(io);
@@ -272,6 +272,28 @@ pub const AssetFiles = struct {
         const io = std.Io.Threaded.global_single_threaded.io();
         const info = std.Io.Dir.cwd().statFile(io, full, .{}) catch return 0;
         return info.mtime.nanoseconds;
+    }
+};
+
+/// `period` and the `dt` passed to `due` are in seconds. `due` returns true once `period` seconds of `dt`
+/// have built up, then counts again from zero and drops the leftover time.
+pub const Poll = struct {
+    period: f64,
+    elapsed: f64 = 0,
+    signature: u64 = 0,
+
+    pub fn due(p: *Poll, dt: f64) bool {
+        p.elapsed += dt;
+        if (p.elapsed < p.period) return false;
+        p.elapsed = 0;
+        return true;
+    }
+
+    /// Stores `signature` and returns whether it differs from the previous one. The first call compares against 0.
+    pub fn changed(p: *Poll, signature: u64) bool {
+        const differs = signature != p.signature;
+        p.signature = signature;
+        return differs;
     }
 };
 

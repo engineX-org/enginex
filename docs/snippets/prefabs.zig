@@ -29,7 +29,7 @@ const Fixture = struct {
     fn init(f: *Fixture, source: scene.Source) !void {
         f.reg = scene.Registry.init(scene.gameComponents(.{ Checkpoint, Glow, Flicker }));
         f.world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
-        f.prefabs = scene.Prefabs.init(gpa, &f.reg, source);
+        f.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &f.reg, .source = source });
     }
 
     fn deinit(f: *Fixture) void {

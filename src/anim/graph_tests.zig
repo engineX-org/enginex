@@ -657,7 +657,7 @@ test "anim: graph the state hash is the same on every run and after a scene save
     var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .link = null });
     defer w.deinit();
     var disk: scene.DiskSource = .{ .root = "." };
-    var prefabs = scene.Prefabs.init(testing.allocator, &reg, disk.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = testing.allocator, .reg = &reg, .source = disk.source() });
     defer prefabs.deinit();
     var c: AnimGraph = .{ .asset = "test.animgraph" };
     runScript(&f, &c, 0, 1234);

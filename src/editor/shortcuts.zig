@@ -1,0 +1,59 @@
+//! `Primary` is Cmd on macOS and Ctrl elsewhere. Dear ImGui reports Cmd as its Ctrl modifier on macOS,
+//! so one chord serves every platform.
+const builtin = @import("builtin");
+const ig = @import("ig.zig");
+const c = ig.c;
+
+pub const primary_name = if (builtin.os.tag == .macos) "Cmd" else "Ctrl";
+
+const Mod = enum { none, primary, primary_shift };
+
+const Spec = struct { key: c.ImGuiKey, mod: Mod, name: []const u8 };
+
+pub const Shortcut = enum {
+    open,
+    save,
+    undo,
+    redo,
+    redo_alt,
+    duplicate,
+    delete,
+    frame,
+    rename,
+
+    fn spec(s: Shortcut) Spec {
+        return switch (s) {
+            .open => .{ .key = c.ImGuiKey_O, .mod = .primary, .name = "O" },
+            .save => .{ .key = c.ImGuiKey_S, .mod = .primary, .name = "S" },
+            .undo => .{ .key = c.ImGuiKey_Z, .mod = .primary, .name = "Z" },
+            .redo => .{ .key = c.ImGuiKey_Z, .mod = .primary_shift, .name = "Z" },
+            .redo_alt => .{ .key = c.ImGuiKey_Y, .mod = .primary, .name = "Y" },
+            .duplicate => .{ .key = c.ImGuiKey_D, .mod = .primary, .name = "D" },
+            .delete => .{ .key = c.ImGuiKey_Delete, .mod = .none, .name = "Del" },
+            .frame => .{ .key = c.ImGuiKey_F, .mod = .none, .name = "F" },
+            .rename => .{ .key = c.ImGuiKey_F2, .mod = .none, .name = "F2" },
+        };
+    }
+
+    /// True on the frame the shortcut's key goes down. A shortcut without a modifier does not fire
+    /// while Ctrl or Cmd is held.
+    pub fn pressed(s: Shortcut) bool {
+        const sp = s.spec();
+        return switch (sp.mod) {
+            .none => c.igIsKeyPressed(sp.key) and !ig.io().*.KeyCtrl and !ig.io().*.KeySuper,
+            .primary => c.igIsKeyChordPressed(ig.ctrlChord(sp.key)),
+            .primary_shift => c.igIsKeyChordPressed(ig.ctrlShiftChord(sp.key)),
+        };
+    }
+
+    /// Writes the shortcut's text into `buf` and returns a slice of it: "Cmd+S" on macOS, "Ctrl+S"
+    /// elsewhere.
+    pub fn label(s: Shortcut, buf: []u8) [:0]const u8 {
+        const sp = s.spec();
+        return switch (sp.mod) {
+            .none => ig.labelf(buf, "{s}", .{sp.name}),
+            .primary => ig.labelf(buf, "{s}+{s}", .{ primary_name, sp.name }),
+            .primary_shift => ig.labelf(buf, "{s}+Shift+{s}", .{ primary_name, sp.name }),
+        };
+    }
+};

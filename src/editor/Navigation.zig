@@ -147,6 +147,7 @@ fn Impl(B: type) type {
             report.stamp = stamp;
             try B.mod.save(path, baked.blob);
             try B.mod.saveStamp(path, stamp);
+            d.noteWritten();
             try B.mod.setBaked(d.world(), baked.blob, stamp);
             return report;
         }

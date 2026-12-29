@@ -14,6 +14,7 @@
 //! A scripted session or a test finds every widget by name: `rect("add_state")` is where it was drawn in
 //! the last frame.
 const anim = @import("../anim/anim.zig");
+const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const graph = @import("../anim/graph.zig");
 const graph_text = @import("../anim/graph_text.zig");
@@ -416,7 +417,7 @@ fn drive(ui: *Ui, o: struct { doc: *Doc, run: ?Run, ent: ?ecs.Entity, name: []co
 }
 
 pub fn draw(ui: *Ui, ed: *Editor) void {
-    if (ed.doc.world().resource(anim.Anim) == null) return;
+    if (!ed.panelOpen(.animation_editor)) return;
     if (ui.float) {
         const vp = c.igGetMainViewport();
         c.igSetNextWindowPosEx(ig.v2(vp.*.WorkPos.x + vp.*.WorkSize.x * 0.03, vp.*.WorkPos.y + vp.*.WorkSize.y * 0.04), c.ImGuiCond_Always, ig.v2(0, 0));
@@ -425,11 +426,8 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
     } else if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
     const float_flags = c.ImGuiWindowFlags_NoDocking | c.ImGuiWindowFlags_NoSavedSettings;
     const flags: c.ImGuiWindowFlags = if (ui.float) float_flags else c.ImGuiWindowFlags_NoFocusOnAppearing;
-    const title = if (ui.float) "Animation Graph Editor##float" else "Animation Graph Editor";
-    if (!c.igBegin(title, null, flags)) {
-        c.igEnd();
-        return;
-    }
+    const title: [:0]const u8 = if (ui.float) "Animation Graph Editor##float" else "Animation Graph Editor";
+    if (!ed.beginPanel(.{ .panel = .animation_editor, .title = title, .flags = flags })) return;
     defer c.igEnd();
     ui.body(&ed.doc);
 }
@@ -531,7 +529,7 @@ fn fileBar(ui: *Ui, doc: *Doc) void {
             defer all.deinit(gpa);
             doc.listDataFiles(&all);
             for (all.items) |f| {
-                if (std.mem.endsWith(u8, f, ".animgraph")) ui.files.append(gpa, f) catch gpa.free(f) else gpa.free(f);
+                if (std.mem.endsWith(u8, f, data_files.animgraph)) ui.files.append(gpa, f) catch gpa.free(f) else gpa.free(f);
             }
             ui.files_listed = true;
         }

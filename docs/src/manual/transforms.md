@@ -2,8 +2,9 @@
 
 `enginex.transform` gives every entity a place in a tree. The 2D and 3D sides
 work the same way: `Transform2D`, `GlobalTransform2D`, `PrevTransform2D`,
-`propagate2D` and `setParent2D` have the 3D counterparts `Transform3D`,
-`GlobalTransform3D`, `PrevTransform3D`, `propagate3D` and `setParent3D`.
+`propagate2D`, `setParent2D` and `teleport2D` have the 3D counterparts
+`Transform3D`, `GlobalTransform3D`, `PrevTransform3D`, `propagate3D`,
+`setParent3D` and `teleport3D`.
 `ChildOf` is shared, and a 3D entity may be a child only of a 3D entity.
 
 ```zig
@@ -17,18 +18,23 @@ work the same way: `Transform2D`, `GlobalTransform2D`, `PrevTransform2D`,
 - `GlobalTransform2D` is the world transform. `propagate2D` computes it, and
   everything that cares where an entity is in the world reads it: drawing,
   camera follow, picking and physics bodies. It is read-only for game code.
-  The scene loader adds it next to `Transform2D` and fills it with the world
-  transform of each entity it loads or instances, so the globals are right
-  from the first frame, before any tick. `ensureGlobals2D`, a `.pre_update`
-  system, adds it to anything else.
+  `Transform2D` derives it, so the scene loader, `world.spawn` and
+  `world.add` add it and fill it with the world transform of the entity, and
+  the globals are right from the first frame, before any tick.
 - `transform.world2D(w, e)` reads the world transform, and falls back to the
   local transform for an entity without a global.
   `transform.computeWorld2D(w, e)` walks the local transforms up the tree, so
   it is right even before a propagation. Loaders and the editor use it.
-- `PrevTransform2D` is the world transform at the start of the tick, for
+- `PrevTransform2D` is the world transform at the end of the last tick, for
   render interpolation: draw `GlobalTransform2D.interpolate(prev, global,
-  alpha)`. After a teleport, call `physics2d.teleport` with the world position
-  and, for an entity with children, `transform.settle2D(w)`.
+  alpha)`. `savePrev2D`, a `.pre_update` system, copies it from
+  `GlobalTransform2D`, which a move written in `Game.tick` has not reached
+  yet. So a move written in `Game.tick` or in a system is drawn sliding from
+  the old place to the new one. A change that propagates between ticks, such
+  as a `sceneLoaded`, an edit in the editor or `setParent2D`, does not slide.
+- `transform.teleport2D(w, e, pos)` moves an entity to a world position
+  without that slide, and its children with it. `physics2d.teleport` does the
+  same and makes a body jump.
 - A destroyed parent destroys its children, and theirs, in the tick that finds
   it dead.
 

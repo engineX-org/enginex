@@ -137,10 +137,7 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
         c.igSetNextWindowSize(ig.v2(vp.*.WorkSize.x * 0.76, vp.*.WorkSize.y * 0.6), c.ImGuiCond_Always);
     }
     const win_flags: c.ImGuiWindowFlags = if (ui.scripted) c.ImGuiWindowFlags_NoDocking else 0;
-    if (!c.igBegin("Render Graph", null, win_flags)) {
-        c.igEnd();
-        return;
-    }
+    if (!ed.beginPanel(.{ .panel = .render_graph, .flags = win_flags })) return;
     defer c.igEnd();
     const h = ed.gx.graphHost() orelse {
         ig.textColoredf(dim, "No render graph is loaded.", .{});
@@ -148,7 +145,7 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
     };
     if (ui.selected >= h.parsed.graph.passes.len) ui.selected = 0;
 
-    ui.toolbar(h);
+    ui.toolbar(.{ .ed = ed, .h = h });
     c.igSeparator();
     ui.quality(h);
 
@@ -167,9 +164,11 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
     c.igEndChild();
 }
 
-fn toolbar(ui: *Ui, h: *rg.host.Host) void {
+fn toolbar(ui: *Ui, o: struct { ed: *Editor, h: *rg.host.Host }) void {
+    const h = o.h;
     if (c.igButton("Save graph")) {
         if (h.save()) {
+            o.ed.doc.noteWritten();
             ui.setStatus("saved {s}", .{h.source.path.?});
             ui.console.info("render graph: saved {s}", .{h.source.path.?});
         } else |err| {
@@ -184,6 +183,7 @@ fn toolbar(ui: *Ui, h: *rg.host.Host) void {
     if (mat_name.len == 0) c.igBeginDisabled(true);
     if (c.igButton("Save material")) {
         if (h.saveMaterial(mat_name)) {
+            o.ed.doc.noteWritten();
             ui.setStatus("saved {s}", .{mat_name});
             ui.console.info("render graph: saved material {s}", .{mat_name});
         } else |err| {
