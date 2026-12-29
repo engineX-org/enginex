@@ -57,6 +57,7 @@ not empty, so a translucent texel is blended once. A `margin` above
 draws the same pixels as the quad. `mesh2d.coverageGaps` counts the texels a
 mesh misses and the points two triangles cover.
 
-`zig build mesh2d` runs the example in `examples/mesh2d`.
+In a clone of the engine, `zig build mesh2d` runs the example in
+`examples/mesh2d`.
 `zig build mesh2d-check -- --trim-report [file.png]` prints the vertices and the
 kept area of a trim.
