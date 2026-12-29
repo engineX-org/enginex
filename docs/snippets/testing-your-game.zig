@@ -81,3 +81,42 @@ test "a saved scene loads back to the same text" {
     try std.testing.expectEqualStrings(first, second);
 }
 // ANCHOR_END: save
+
+// ANCHOR: input
+const Act = enum { boost, stop };
+
+pub const Driven = struct {
+    map: e.input.ActionMap(Act) = bindings(),
+    x: f32 = 0,
+
+    fn bindings() e.input.ActionMap(Act) {
+        var map: e.input.ActionMap(Act) = .{};
+        map.bind(.boost, &.{ .{ .key = .SPACE }, .{ .button = .a } });
+        map.bind(.stop, &.{.{ .axis = .{ .axis = .left_x, .dir = -1 } }});
+        return map;
+    }
+
+    pub fn tick(g: *Driven, ctx: *e.app.Ctx, _: f32) void {
+        g.map.update(ctx.input);
+        if (g.map.pressed(.boost)) g.x += 1;
+    }
+};
+
+test "a boost moves the game for as long as it is held" {
+    var h = try e.app.Harness(Driven).init(std.testing.allocator, .{ .name = "driven", .assets = false, .audio = false });
+    defer h.deinit();
+
+    try h.press(.{ .action = .{ .map = .boost } });
+    h.tick(5);
+    try std.testing.expectEqual(@as(f32, 5), h.game.x);
+
+    try h.release(.{ .key = .SPACE });
+    h.tick(5);
+    try std.testing.expectEqual(@as(f32, 5), h.game.x);
+
+    try h.tap(.{ .target = .{ .button = .a }, .ticks = 3 });
+    try std.testing.expectEqual(@as(f32, 8), h.game.x);
+
+    try std.testing.expectError(error.NoInjectableBinding, h.press(.{ .action = .{ .map = .stop } }));
+}
+// ANCHOR_END: input

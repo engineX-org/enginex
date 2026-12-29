@@ -17,6 +17,9 @@ to every connected pad. Courier's bindings are in
 `ctx.input` also answers direct questions: `keyDown`, `keyJustPressed`,
 `mouseDelta`, `mouseScroll`, `mousePos`, `mouseDown`, and `look(dt)`, which
 turns the mouse and the right stick into radians for a 3D camera rig. A test
+that drives a game presses keys, buttons and actions by name with
+`Harness.press`, `release` and `tap`, as [Testing your
+game](../build/testing-your-game.md) shows. A test of the action map alone
 makes its own `input.State` and feeds it events with `onEvent`:
 
 ```zig

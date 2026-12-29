@@ -984,6 +984,35 @@ pub fn Harness(G: type) type {
     return struct {
         const Self = @This();
         const R = Runner(G);
+        const maps = blk: {
+            const info = @typeInfo(G).@"struct";
+            var names: [info.field_names.len][]const u8 = undefined;
+            var types: [info.field_names.len]type = undefined;
+            var n: usize = 0;
+            for (info.field_names, info.field_types) |name, T| {
+                const is_map = @typeInfo(T) == .@"struct" and @hasDecl(T, "Action") and T == input.ActionMap(T.Action);
+                if (!is_map) continue;
+                names[n] = name;
+                types[n] = T.Action;
+                n += 1;
+            }
+            break :blk .{ .names = names[0..n].*, .types = types[0..n].* };
+        };
+
+        /// The action to press: the name of an `input.ActionMap` field of the game and an action of its enum,
+        /// as `.{ .controls = .jump }`.
+        // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type built with @Union, so it reads the TitleCase type name as a constant
+        pub const ActionRef = blk: {
+            const Tag = @Enum(u8, .exhaustive, &maps.names, &std.simd.iota(u8, maps.names.len));
+            break :blk @Union(.auto, Tag, &maps.names, &maps.types, &@splat(.{}));
+        };
+
+        pub const Target = union(enum) {
+            key: input.Key,
+            button: input.gamepad.Button,
+            mouse: input.Mouse,
+            action: ActionRef,
+        };
 
         r: *R,
         ctx: *Ctx,
@@ -1020,6 +1049,36 @@ pub fn Harness(G: type) type {
         pub fn tick(h: *Self, n: u32) void {
             const g = h.r.appGame();
             for (0..n) |_| g.runTick();
+        }
+
+        /// Presses `t` as a device does: it is just pressed on the next tick and held until `release`. An
+        /// action presses its first binding that is a key or a pad button, and fails with
+        /// `NoInjectableBinding` when it has none. A pad button goes to pad 0.
+        pub fn press(h: *Self, t: Target) error{NoInjectableBinding}!void {
+            h.ctx.input.press(try h.control(t));
+        }
+
+        pub fn release(h: *Self, t: Target) error{NoInjectableBinding}!void {
+            h.ctx.input.release(try h.control(t));
+        }
+
+        /// Presses `target`, runs `ticks` ticks, and releases it. The release shows on the next tick.
+        pub fn tap(h: *Self, o: struct { target: Target, ticks: u32 = 1 }) error{NoInjectableBinding}!void {
+            const c = try h.control(o.target);
+            h.ctx.input.press(c);
+            h.tick(o.ticks);
+            h.ctx.input.release(c);
+        }
+
+        fn control(h: *Self, t: Target) error{NoInjectableBinding}!input.Control {
+            return switch (t) {
+                .key => |k| .{ .key = k },
+                .button => |b| .{ .button = b },
+                .mouse => |b| .{ .mouse = b },
+                .action => |ref| switch (ref) {
+                    inline else => |a, tag| @field(h.game, @tagName(tag)).control(a) orelse error.NoInjectableBinding,
+                },
+            };
         }
 
         pub fn saveScene(h: *Self, gpa: std.mem.Allocator) ![]u8 {
