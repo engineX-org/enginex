@@ -189,17 +189,11 @@ fn physics(w: *ecs.World) *Physics3D {
     return w.resource(Physics3D) orelse @panic("physics3d: Physics3D is not installed (call physics3d.install)");
 }
 
-/// Moves an entity to `pos` (and `rot`) without sweeping: Jolt bodies jump, an interpolated entity is
-/// not drawn sliding from its old place, and a character starts its next move from there.
+/// Moves an entity to world position `pos` (and world rotation `rot`) without sweeping: Jolt bodies jump,
+/// the entity and its children are not drawn sliding from the old place (`transform.teleport3D`), and a
+/// character starts its next move from there.
 pub fn teleport(w: *ecs.World, e: ecs.Entity, pos: Vec3, rot: ?Quat) void {
-    if (w.get(Transform3D, e)) |t| {
-        t.pos = pos;
-        if (rot) |r| t.rot = r;
-        if (w.get(PrevTransform3D, e)) |p| {
-            p.pos = t.pos;
-            p.rot = t.rot;
-        }
-    }
+    tr.teleport3D(w, e, pos, rot);
     if (w.get(Body3D, e)) |b| b.rt.teleport = true;
 }
 
