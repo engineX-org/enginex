@@ -998,7 +998,7 @@ test "editor: a component that needs an install call or a partner component says
     defer r.close();
     try expectEqual(@as(usize, 0), problems(&r.notes(8, "NavAgent2D")));
 
-    try r.ed.doc.addComponent(4, "Body2D");
+    try r.ed.doc.addComponent(.{ .ids = &.{4}, .comp = "Body2D" });
     r.select(4);
     const body = r.notes(4, "Body2D");
     try expect(problem(&body, "needs physics2d.install"));
