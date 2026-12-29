@@ -68,7 +68,8 @@ starts inside a collider ignores it. `physics2d.overlap` writes the entities
 whose colliders overlap a box, circle or capsule placed at `pos` and turned by
 `rot` radians, and returns how many it wrote. Masks come from `L.mask`.
 Triggers are skipped unless the mask has `.withTriggers()`.
-`physics2d.teleport(world, e, pos)` moves an entity without sweeping.
+`physics2d.teleport(world, e, pos)` moves an entity without sweeping, and
+without interpolation from its old place.
 
 ## Each tick
 

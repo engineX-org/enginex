@@ -36,9 +36,10 @@ pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
 
 /// Draws a glTF model at the entity's world transform. A skinned model plays the clips of the
-/// entity's `Animator3D`.
+/// entity's `Animator3D`. A `PrevTransform3D` next to it (derived) makes it move smoothly between ticks.
 pub const Mesh3D = struct {
     pub const scene_dims = .@"3d";
+    pub const scene_derives = .{tr.PrevTransform3D};
 
     /// How a mesh takes part in SDFGI (the `sdfgi` stage, see `sdfgi.zig`). Without SDFGI it does nothing.
     pub const GiMode = enum {
