@@ -686,14 +686,16 @@ fn toolbar(e: *Editor) void {
     c.igSameLine();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (none) c.igBeginDisabled(true);
-    var on = d.context_on;
+    var on = d.context_on and d.tabContext() != null;
     if (c.igCheckbox("Context", &on)) d.setContextOn(.{ .on = on });
     if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
         var tb: [240]u8 = undefined;
         const tip = if (d.tabContext()) |p|
             ig.labelf(&tb, "The scene that instances this file, greyed out behind it: {s}. Not selectable, not in the Hierarchy, never saved.", .{p})
+        else if (none)
+            ig.labelf(&tb, "No scene instances this file, so there is no context to show.", .{})
         else
-            ig.labelf(&tb, "No scene instances this file, so there is no context to show.", .{});
+            ig.labelf(&tb, "The open scene does not instance this file. Tick it to show {s} greyed out behind it.", .{cands[0]});
         c.igSetTooltip(tip.ptr);
     }
     if (cands.len > 1) {

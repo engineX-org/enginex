@@ -184,11 +184,13 @@ pub const Tab = struct {
     /// The prefab file's text in memory, while the tab is not active and its undo went past a save
     /// (`Doc.mem_file`).
     mem_file: ?[]u8 = null,
-    /// The scenes that instance this file, found when the tab opened (`context_candidates`), and the
-    /// one drawn greyed out around it; null for none.
+    /// The scenes that instance this file, found when the tab opened (`context_candidates`).
     candidates: FileList = .{},
     /// Per candidate: the files between it and this one (`Doc.contextVia`).
     cand_via: [16][]const u8 = @splat(""),
+    /// The scene drawn greyed out around the file; null for none. A tab opens with the scene it was opened
+    /// from when that scene holds the file, else with the scene the editor was started on when that one
+    /// does, else with none.
     context: ?[]const u8 = null,
 };
 
@@ -1850,7 +1852,11 @@ pub const Doc = struct {
         const owned = try d.pool.allocator().dupe(u8, path);
         var tab: Tab = .{ .path = owned, .kind = kind, .text = text, .selected = if (kind == .prefab) prefab_root_id else null };
         tab.candidates = d.findContexts(owned, &tab.cand_via);
-        if (tab.candidates.len > 0) tab.context = tab.candidates.items[0];
+        for ([_][]const u8{ d.activePath(), d.tabPath(0) }) |open| {
+            for (tab.candidates.slice()) |cand| {
+                if (tab.context == null and std.mem.eql(u8, cand, open)) tab.context = cand;
+            }
+        }
         try d.tabs.append(d.gpa, tab);
         const idx = d.tabs.items.len - 1;
         d.switchTab(idx) catch |err| {
@@ -2043,9 +2049,14 @@ pub const Doc = struct {
         return d.tabs.items[d.active_tab].context;
     }
 
-    /// Turns the context preview on or off for all tabs.
+    /// Turns the context preview on or off for all tabs. Turning it on gives the active tab the first
+    /// of its `contextCandidates` when it has no context scene.
     pub fn setContextOn(d: *Doc, o: struct { on: bool }) void {
         d.context_on = o.on;
+        if (o.on and d.active_tab < d.tabs.items.len) {
+            const t = &d.tabs.items[d.active_tab];
+            if (t.context == null and t.candidates.len > 0) t.context = t.candidates.items[0];
+        }
         d.applyContext();
     }
 
