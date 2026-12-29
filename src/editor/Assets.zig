@@ -1,3 +1,4 @@
+const data_files = @import("../data_files.zig");
 const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
 const scene = @import("../scene/scene.zig");
@@ -43,7 +44,7 @@ pub fn scan(a: *Assets, ed: *Editor) void {
     a.scenes.clearRetainingCapacity();
     for (a.style_files.items) |s| ed.gpa.free(s);
     a.style_files.clearRetainingCapacity();
-    fileio.listFiles(ed.gpa, ed.opts.source_dir, ".scene", &a.scenes) catch {
+    fileio.listFiles(ed.gpa, ed.opts.source_dir, data_files.scene, &a.scenes) catch {
         ed.console.warn("cannot list {s}", .{ed.opts.source_dir});
     };
     ed.doc.listDataFiles(&a.style_files);

@@ -5,6 +5,7 @@
 //! Assets, Console, Profiler) in a docking layout, the game's frame is drawn through its render graph
 //! into the Scene and Game views, and the game ticks only while Play is on. The document
 //! (`doc.zig`) holds every edit, and `host.zig` is what the game provides.
+const data_files = @import("../data_files.zig");
 const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
@@ -726,7 +727,7 @@ pub fn pathDialog(e: *Editor) void {
         }
         return;
     }
-    c.igTextUnformatted("File below the source folder, ending in .scene");
+    c.igTextUnformatted("File below the source folder, ending in " ++ data_files.scene);
     c.igSetNextItemWidth(360);
     if (c.igIsWindowAppearing()) c.igSetKeyboardFocusHere();
     const enter = c.igInputText("##path", &e.path_buf, e.path_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue);
