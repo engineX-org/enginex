@@ -1,0 +1,55 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "left",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -288, -48 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .lit = false },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle" },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "right",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 224, -48 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .lit = false },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .variant = "left" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "above",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -32, -240 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .lit = false },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "hit" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "below",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -32, 208 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .lit = false },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .flip_y = true },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "placed walker",
+            .prefab = "prefabs/walker.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 32, 16 } },
+            },
+        },
+    },
+}

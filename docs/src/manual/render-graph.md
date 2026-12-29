@@ -14,10 +14,10 @@ the HUD on top:
 {{#include ../../snippets/render_graph.zon:graph}}
 ```
 
-Courier's graph, `examples/courier/render.zon`, has the background, the lit
-world in two targets, the lights, the composite, the foreground, the post
-effect, a four level glow chain, and then the window and the HUD. A game made
-by `enginex init` starts with the graph of its template.
+Courier's graph, `examples/courier/render.zon` in the engine repository, has the
+background, the lit world in two targets, the lights, the composite, the
+foreground, the post effect, a four level glow chain, and then the window and
+the HUD. A game made by `enginex init` starts with the graph of its template.
 
 ## Layers, targets and passes
 

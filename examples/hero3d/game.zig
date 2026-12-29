@@ -70,7 +70,6 @@ pub const Hero = struct {
     spawned: bool = false,
 
     pub const scene_skip = .{ "crystals", "deaths", "hp", "state", "state_t", "heading", "jump_buf", "attack_buf", "dash_cd", "invuln", "air_dash_used", "jump_cut", "hit_pending", "dash_dir", "knock", "anim", "spawn", "spawned" };
-    pub const scene_derives = .{tr.PrevTransform3D};
 };
 
 pub const WolfState = enum { emerge, patrol, chase, leap, bite, recover, stunned, down };
@@ -98,7 +97,6 @@ pub const Wolf = struct {
     vel: Vec3 = .{},
 
     pub const scene_skip = .{ "hp", "state", "state_t", "leg", "heading", "cooldown", "dealt", "anim", "home", "homed", "vel" };
-    pub const scene_derives = .{tr.PrevTransform3D};
 };
 
 /// A floating pickup: bobs around `base_y` and turns. The hero collects it by touching its sensor.

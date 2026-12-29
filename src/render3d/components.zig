@@ -1,6 +1,7 @@
 const anim = @import("anim.zig");
 const attach = @import("attach.zig");
 const camera3d = @import("../camera3d.zig");
+const data_files = @import("../data_files.zig");
 const decal = @import("decal.zig");
 const distance = @import("distance.zig");
 const ecs = @import("../ecs/ecs.zig");
@@ -36,9 +37,10 @@ pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
 
 /// Draws a glTF model at the entity's world transform. A skinned model plays the clips of the
-/// entity's `Animator3D`.
+/// entity's `Animator3D`. A `PrevTransform3D` next to it (derived) makes it move smoothly between ticks.
 pub const Mesh3D = struct {
     pub const scene_dims = .@"3d";
+    pub const scene_derives = .{tr.PrevTransform3D};
 
     /// How a mesh takes part in SDFGI (the `sdfgi` stage, see `sdfgi.zig`). Without SDFGI it does nothing.
     pub const GiMode = enum {
@@ -97,7 +99,7 @@ pub const Mesh3D = struct {
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
-        .material = .{ .asset = .other, .ext = ".material" },
+        .material = .{ .asset = .other, .ext = data_files.material },
         .layers = .{ .bits = mesh_bits },
         .visibility_parent = .{ .pick = .{ .entity_with = .{ .component = "Mesh3D" } } },
     };

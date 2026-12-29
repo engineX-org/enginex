@@ -1,11 +1,13 @@
 const app = @import("app.zig");
 const ecs = @import("ecs/ecs.zig");
+const math = @import("math.zig");
 const scene = @import("scene/scene.zig");
 const sokol = @import("sokol");
 const std = @import("std");
 const transform = @import("transform.zig");
 
 const sapp = sokol.app;
+const sg = sokol.gfx;
 
 const scene_text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 10, 20 } } } } } }";
 
@@ -259,4 +261,41 @@ test "input: a key injected in a Harness is just pressed for one tick, stays hel
     try std.testing.expectEqual(@as(u32, 1), h.game.presses);
     try std.testing.expectEqual(@as(u32, 10), h.game.held_ticks);
     try std.testing.expectEqual(@as(u32, 1), h.game.releases);
+}
+
+const WindowGame = struct {
+    size: math.Size = .{ .w = 0, .h = 0 },
+    scale: f32 = 0,
+    format: sg.PixelFormat = .DEFAULT,
+    fb: math.Size = .{ .w = 0, .h = 0 },
+    backend: []const u8 = "",
+    shots_pending: bool = true,
+
+    pub fn render(g: *WindowGame, ctx: *app.Ctx, _: f32) void {
+        const gx = ctx.gfx;
+        g.size = gx.windowSize();
+        g.scale = gx.windowScale();
+        g.format = gx.windowFormat();
+        g.fb = gx.fbSize();
+        g.backend = gx.backendName();
+        gx.requestScreenshot("never.png");
+        g.shots_pending = gx.screenshotPending();
+        const want_locked = true;
+        ctx.run.lockMouse(want_locked);
+        const want_fullscreen = true;
+        ctx.run.setFullscreen(want_fullscreen);
+    }
+};
+
+test "render: the Gfx and Run calls a game makes from render answer in a headless run instead of aborting" {
+    var h = try app.Harness(WindowGame).init(std.testing.allocator, .{ .name = "window-test", .assets = false, .audio = false });
+    defer h.deinit();
+    h.tick(1);
+    WindowGame.render(h.game, h.ctx, 0);
+    try std.testing.expectEqual(math.Size{ .w = 1280, .h = 720 }, h.game.size);
+    try std.testing.expectEqual(h.game.size, h.game.fb);
+    try std.testing.expectEqual(@as(f32, 1), h.game.scale);
+    try std.testing.expectEqual(sg.PixelFormat.NONE, h.game.format);
+    try std.testing.expectEqualStrings("headless", h.game.backend);
+    try std.testing.expect(!h.game.shots_pending);
 }

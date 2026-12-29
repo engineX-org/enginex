@@ -152,6 +152,11 @@ Systems in the set `.react` (`world.addSystemIn(.update, .react, "name", f)`),
 and everything in `.post_update` and `.render_extract`, see this tick's events,
 whatever order they were added in. Other `.update` systems see the last tick's.
 
+A timeline, an animation graph or a sheet that fails to load also logs its
+message, naming the file, once at the error level, and the engine does not read the file
+again until the editor writes files or reloads the scene. The failure event stays
+for a game that reacts to it.
+
 ## Determinism
 
 Time is the world's `dt` added once per tick, so a tween ends on a tick that

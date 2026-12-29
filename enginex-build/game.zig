@@ -66,8 +66,9 @@ pub const EngineOptions = struct {
     profile: Profile,
     /// The folder with the game's runtime assets. The engine finds it from the executable.
     assets: ?Build.LazyPath = null,
-    /// The folder the editor reads and writes scenes in. Default: the build root. A shipping
-    /// build does not know it (see `isShipping`).
+    /// The folder the editor reads and writes scenes in, and the folder whose data files `game_files` holds.
+    /// null: the game has no project folder and `game_files` is empty. A shipping build does not know it
+    /// (see `shipping`).
     project_dir: ?Build.LazyPath = null,
     /// false uses the sokol Zig bindings alone, without its C library and the system libraries.
     link: bool = true,
@@ -108,7 +109,8 @@ pub const GameOptions = struct {
     /// The folder with the game's runtime assets. The build installs a copy next to the
     /// executable and tells the engine where the source folder is.
     assets: ?Build.LazyPath = null,
-    /// The folder the editor reads and writes scenes in. Default: the build root.
+    /// The folder the editor reads and writes scenes in, and the folder whose data files `game_files` holds.
+    /// null: the game has no project folder and `game_files` is empty.
     project_dir: ?Build.LazyPath = null,
     /// Adds the `run` and `test` steps and installs the executable and the assets. Turn it off
     /// when one build.zig has several games and names its own steps.
@@ -128,6 +130,9 @@ pub const GameOptions = struct {
     /// As `EngineOptions.backend`.
     backend: ?Backend = null,
     sheets: []const SheetSource = &.{},
+    /// Endings of the game's own data files, with the dot (".style"). The build embeds every project file that
+    /// ends in one, as it does for the engine's (`src/data_files.zig`), so `@import("game_files").files` has it.
+    data_extensions: []const []const u8 = &.{},
 
     fn engineOptions(o: GameOptions) EngineOptions {
         return .{
@@ -324,7 +329,7 @@ pub const Enginex = struct {
         if (o.sheets.len == 0) return null;
         const b = eng.b;
         const engine_build = eng.engine_build;
-        const project = absolute(b, o.project_dir orelse b.path("."));
+        const project = absolute(b, o.project_dir orelse std.process.fatal("GameOptions.sheets needs GameOptions.project_dir: the packed files are written there", .{}));
         if (eng.sheets.get(project)) |known| return known;
         const root = absolute(b, b.path("."));
         const rel = if (std.mem.startsWith(u8, project, root) and project.len > root.len) project[root.len + 1 ..] else "";
@@ -382,7 +387,13 @@ pub const Enginex = struct {
             .strip = if (isShipping(o.optimize, editor, o.shipping)) true else null,
             .imports = &.{
                 .{ .name = "enginex", .module = engine },
-                .{ .name = "game_files", .module = game_files.addGameFiles(b, engine, absolute(b, o.project_dir orelse b.path(".")), generated) },
+                .{ .name = "game_files", .module = game_files.addGameFiles(b, .{
+                    .engine = engine,
+                    .project_dir = if (o.project_dir) |p| absolute(b, p) else null,
+                    .assets_dir = if (o.assets) |a| absolute(b, a) else null,
+                    .generated = generated,
+                    .extensions = o.data_extensions,
+                }) },
             },
         });
     }
@@ -435,7 +446,7 @@ const Config = struct {
     debug_draw: bool,
     smaa: bool,
     assets: ?Build.LazyPath,
-    project_dir: Build.LazyPath,
+    project_dir: ?Build.LazyPath,
     shipping: bool,
 };
 
@@ -486,18 +497,18 @@ fn configure(b: *Build, sh: *Enginex, o: EngineOptions) Config {
         .editor = editor,
         .shipping = isShipping(o.optimize, editor, o.shipping),
         .debug_draw = o.debug_draw orelse sh.debug_draw orelse (o.optimize == .debug),
-        .smaa = o.smaa orelse scanForSmaa(b, sh, o.project_dir orelse b.path("."), o.assets),
+        .smaa = o.smaa orelse scanForSmaa(b, sh, o.project_dir, o.assets),
         .assets = o.assets,
-        .project_dir = o.project_dir orelse b.path("."),
+        .project_dir = o.project_dir,
     };
 }
 
-fn scanForSmaa(b: *Build, sh: *Enginex, project_dir: Build.LazyPath, assets: ?Build.LazyPath) bool {
-    const project = absolute(b, project_dir);
-    var found = scanFolder(b, sh, project);
+fn scanForSmaa(b: *Build, sh: *Enginex, project_dir: ?Build.LazyPath, assets: ?Build.LazyPath) bool {
+    const project = if (project_dir) |p| absolute(b, p) else "";
+    var found = project.len != 0 and scanFolder(b, sh, project);
     if (assets) |a| {
         const dir = absolute(b, a);
-        const inside = std.mem.startsWith(u8, dir, project) and dir.len > project.len and dir[project.len] == std.Io.Dir.path.sep;
+        const inside = project.len != 0 and std.mem.startsWith(u8, dir, project) and dir.len > project.len and dir[project.len] == std.Io.Dir.path.sep;
         if (!inside) found = scanFolder(b, sh, dir) or found;
     }
     return found;
@@ -636,7 +647,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Enginex, c: Config) *Build.Mod
     options.addOption(bool, "debug_draw", c.debug_draw);
     options.addOption(bool, "dim3d", has3d);
     options.addOption(bool, "has_smaa", c.smaa);
-    options.addOption([]const u8, "project_dir", if (c.shipping) "" else absolute(b, c.project_dir));
+    options.addOption([]const u8, "project_dir", if (c.shipping) "" else if (c.project_dir) |p| absolute(b, p) else "");
     options.addOption([]const u8, "assets_dir", if (c.assets) |a| (if (c.shipping) "" else absolute(b, a)) else "");
     if (c.editor) {
         options.addOption([]const u8, "shdc_path", absolute(b, shdc_dep.path(shdcSubPath(b))));

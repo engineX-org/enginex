@@ -41,5 +41,5 @@ The [profiler](../profiling.md) has the counters `gfx.cull_items` (draws
 tested, summed over views), `gfx.culled_items` and `gfx.culled_vertices`.
 `gfx.vertices` and `gfx.indices` count what was uploaded. `ctx.gfx.cull_stats`
 holds the same numbers for the last frame, with the draws left out of each
-output in `culled_by_output`. `zig build culling2d` runs the stress example in
-`examples/culling2d`.
+output in `culled_by_output`. In a clone of the engine,
+`zig build culling2d` runs the stress example in `examples/culling2d`.

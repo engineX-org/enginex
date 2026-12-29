@@ -1,6 +1,6 @@
 # engineX
 
-engineX is a game engine in Zig 0.17.1 for 2D and 3D games. A game is a Zig
+engineX is a game engine in Zig {{#include zig-version.txt}} for 2D and 3D games. A game is a Zig
 program that imports the `enginex` module. The engine uses sokol for the
 window, graphics and audio, Box2D for 2D physics and Jolt for 3D physics. On
 top of those it has an ECS, a render graph, a scene format and a scene editor
