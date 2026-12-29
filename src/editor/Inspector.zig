@@ -16,6 +16,9 @@ const Inspector = @This();
 
 const accent = ig.v4(1.0, 0.72, 0.25, 1.0);
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
+pub const unread_col = ig.v4(1.0, 0.45, 0.4, 1.0);
+const bad = unread_col;
+const prefab_block_ids: usize = 4096;
 
 /// Where the last frame drew the "Add component..." button and the entries of its list (by registry
 /// index), and the instance buttons, as centre points, for tests that click them. Zero when not drawn.
@@ -34,6 +37,7 @@ marks: widgets.State = .{},
 id_probe: ?*IdProbe = null,
 scroll_to: [32:0]u8 = @splat(0),
 entity_filter: [64:0]u8 = @splat(0),
+popup_text: [160:0]u8 = @splat(0),
 
 pub inline fn lbl(ins: *const Inspector, label: [:0]const u8) [*c]const u8 {
     if (ins.id_probe) |p| p.note(label, c.igGetID(label.ptr));
@@ -112,6 +116,7 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
     ig.textColoredf(dim, "#{d}", .{sid});
     if (!editable) c.igEndDisabled();
     if (doc.reloads != reloads) return;
+    if (doc.placeholderOf(e)) |held| return ui.drawPlaceholder(.{ .ed = ed, .sid = sid, .held = held, .editable = editable });
 
     var removed: scene.EntrySet = .{};
     if (w.get(scene.PrefabLink, e)) |link| {
@@ -193,6 +198,17 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
         ui.drawComponent(.{ .ed = ed, .sid = sid, .e = e, .entry = i, .en = en, .prefab_node = prefab_node, .editable = editable });
         if (doc.reloads != reloads) return;
     }
+    const unread: []const scene.Unread.Block = if (doc.unreadOf(e)) |u| u.blocks else &.{};
+    for (unread, 0..) |b, i| {
+        ui.drawUnread(.{ .ed = ed, .sid = sid, .index = i, .block = b, .prefab_file = null, .editable = editable });
+        if (doc.reloads != reloads) return;
+    }
+    const node = doc.nodeOf(e) orelse return;
+    for (node.node.unread, 0..) |layer, i| {
+        const file = node.node.sources[layer.source];
+        ui.drawUnread(.{ .ed = ed, .sid = sid, .index = i, .block = layer.block, .prefab_file = file, .editable = editable and doc.isPrefabTab() and std.mem.eql(u8, file, doc.activePath()) });
+        if (doc.reloads != reloads) return;
+    }
     var any_removed = false;
     for (doc.reg.entries, 0..) |*en, i| {
         if (!removed.has(i)) continue;
@@ -209,6 +225,115 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
         if (!editable) c.igEndDisabled();
         if (doc.reloads != reloads) return;
     }
+}
+
+fn rawText(text: []const u8) void {
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    c.igBeginDisabled(true);
+    var indent: usize = std.math.maxInt(usize);
+    var rest = std.mem.splitScalar(u8, text, '\n');
+    _ = rest.first();
+    while (rest.next()) |line| indent = @min(indent, line.len - std.mem.trimStart(u8, line, " ").len);
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    ig.textf("{s}", .{lines.first()});
+    while (lines.next()) |line| ig.textf("{s}", .{line[indent..]});
+    c.igEndDisabled();
+}
+
+fn fixBox(ui: *Inspector, ok: [:0]const u8) bool {
+    if (c.igIsWindowAppearing()) c.igSetKeyboardFocusHere();
+    c.igSetNextItemWidth(320);
+    const enter = c.igInputText("##fix", &ui.popup_text, ui.popup_text.len, c.ImGuiInputTextFlags_EnterReturnsTrue | c.ImGuiInputTextFlags_AutoSelectAll);
+    const pressed = c.igButton(ok.ptr) or enter;
+    if (pressed) c.igCloseCurrentPopup();
+    return pressed;
+}
+
+fn setFix(ui: *Inspector, text: []const u8) void {
+    const n = @min(text.len, ui.popup_text.len - 1);
+    @memcpy(ui.popup_text[0..n], text[0..n]);
+    ui.popup_text[n] = 0;
+}
+
+fn drawUnread(ui: *Inspector, o: struct { ed: *Editor, sid: u32, index: usize, block: scene.Unread.Block, prefab_file: ?[]const u8, editable: bool }) void {
+    const doc = &o.ed.doc;
+    const b = o.block;
+    const key: []const u8 = if (o.prefab_file == null) "unread" else "prefab_unread";
+    c.igPushIDInt(@intCast(doc.reg.entries.len + (if (o.prefab_file == null) 0 else prefab_block_ids) + o.index));
+    defer c.igPopID();
+    const what: []const u8 = switch (b.kind) {
+        .component => if (doc.entryIndex(b.name) != null) "does not read" else "unknown component",
+        .remove => "removes an unknown component",
+    };
+    var hb: [200]u8 = undefined;
+    c.igPushStyleColorImVec4(c.ImGuiCol_Text, bad);
+    const open = c.igCollapsingHeader(ig.labelf(&hb, "{s}  ({s}{s}{s})###hdr", .{ b.name, what, if (o.prefab_file != null) ", in " else "", o.prefab_file orelse "" }).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
+    c.igPopStyleColor();
+    ui.marks.mark("{s}:{d}", .{ key, o.index });
+    if (ui.scroll_to[0] != 0 and std.mem.eql(u8, std.mem.sliceTo(&ui.scroll_to, 0), b.name)) {
+        c.igSetScrollHereY(0.0);
+        ui.scroll_to[0] = 0;
+    }
+    if (!open) return;
+    c.igPushTextWrapPos(0);
+    ig.textColoredf(bad, "{s}", .{b.why});
+    c.igPopTextWrapPos();
+    if (b.text.len > 0) rawText(b.text);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    if (!o.editable) c.igBeginDisabled(true);
+    const remove = ui.marks.smallButton("{s}:remove:{d}", .{ key, o.index }, "Remove");
+    if (c.igIsItemHovered(0)) c.igSetTooltip(if (o.prefab_file == null) "Take this block out of the scene. Save then writes the file without it." else "Take this block out of the prefab file, which is written at once.");
+    var rename = false;
+    if (b.kind == .component) {
+        c.igSameLine();
+        if (ui.marks.smallButton("{s}:rename:{d}", .{ key, o.index }, "Rename to...")) {
+            ui.setFix(b.name);
+            _ = c.igOpenPopup("rename_unread", 0);
+        }
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Give the block the name the component has now. Its values stay as they are.");
+        if (c.igBeginPopup("rename_unread", 0)) {
+            c.igTextUnformatted("The component's name in the game");
+            rename = ui.fixBox("Rename");
+            c.igEndPopup();
+        }
+    }
+    if (!o.editable) c.igEndDisabled();
+    const name = std.mem.sliceTo(&ui.popup_text, 0);
+    if (remove) o.ed.report("remove block", if (o.prefab_file == null) doc.removeUnread(o.sid, o.index) else doc.removePrefabUnread(o.sid, o.index));
+    if (rename) o.ed.report("rename block", if (o.prefab_file == null) doc.renameUnread(o.sid, o.index, name) else doc.renamePrefabUnread(o.sid, o.index, name));
+}
+
+fn drawPlaceholder(ui: *Inspector, o: struct { ed: *Editor, sid: u32, held: scene.Unread.Placeholder, editable: bool }) void {
+    const doc = &o.ed.doc;
+    ig.textColoredf(bad, "Prefab did not load: {s}", .{o.held.path});
+    c.igPushTextWrapPos(0);
+    ig.textColoredf(bad, "{s}", .{o.held.why});
+    ig.textColoredf(dim, "This entity stands in for the instance. Save writes its block back as the scene file has it.", .{});
+    c.igPopTextWrapPos();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    if (!o.editable) c.igBeginDisabled(true);
+    if (ui.marks.button("placeholder:path", .{}, "Prefab path...")) {
+        ui.setFix(o.held.path);
+        _ = c.igOpenPopup("placeholder_path", 0);
+    }
+    var repath = false;
+    if (c.igBeginPopup("placeholder_path", 0)) {
+        c.igTextUnformatted("File below the source folder");
+        repath = ui.fixBox("Set");
+        c.igEndPopup();
+    }
+    c.igSameLine();
+    const delete = c.igButton("Delete");
+    if (!o.editable) c.igEndDisabled();
+    c.igSeparatorText("Kept from the scene file");
+    inline for (.{ "remove", "components", "removed_children", "children" }) |key| {
+        if (@field(o.held, key)) |text| {
+            ig.textColoredf(dim, "." ++ key ++ " =", .{});
+            rawText(text);
+        }
+    }
+    if (repath) o.ed.report("set prefab path", doc.setPlaceholderPrefab(o.sid, std.mem.sliceTo(&ui.popup_text, 0)));
+    if (delete) o.ed.report("delete", doc.deleteEntity(o.sid));
 }
 
 fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scene.Entry, prefab_node: bool, editable: bool }) void {

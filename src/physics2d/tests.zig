@@ -691,7 +691,6 @@ test "ecs: physics PrevTransform2D holds the last tick for interpolation" {
     defer w.deinit();
     const e = w.spawn(.{
         Transform2D{ .pos = .{ .x = 10, .y = 0 } },
-        PrevTransform2D{},
         Body2D{ .kind = .kinematic, .velocity = .{ .x = 60, .y = 0 } },
         Collider{ .shape = .{ .circle = 4 }, .layer = .enemy },
     });

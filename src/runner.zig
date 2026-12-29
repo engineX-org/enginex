@@ -124,7 +124,7 @@ pub const StdFlags = struct {
     report_startup: bool = false,
     /// Rewrites this scene or prefab file in the canonical form the editor saves, then exits.
     scene_fmt: ?[:0]const u8 = null,
-    /// Fails, naming the file, when `--scene-fmt` would change it. Writes nothing.
+    /// Fails, naming the file, when `--scene-fmt` would change it, or when the game cannot read part of it (an unknown component or field, a missing prefab). Writes nothing.
     scene_check: ?[:0]const u8 = null,
     /// Rewrites this render graph file in canonical form, then exits.
     graph_fmt: ?[:0]const u8 = null,
@@ -412,6 +412,7 @@ fn Runner(G: type) type {
         run: app.Run,
         diag: scene.Diag,
         built: bool,
+        checking: bool,
         echo_reports: bool,
         game_ready: bool,
         ticks: u32,
@@ -468,6 +469,7 @@ fn Runner(G: type) type {
                 .run = .{ .link = .{ .gpa = o.gpa }, .gfx = gx, .assets = loaded, .profiler = stats },
                 .diag = .{},
                 .built = false,
+                .checking = false,
                 .echo_reports = true,
                 .game_ready = false,
                 .ticks = 0,
@@ -570,7 +572,8 @@ fn Runner(G: type) type {
             r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = r.ctx.flags.workers orelse r.opts.workers, .link = &r.run.link });
             errdefer r.scenes.deinitWorld();
             r.installReports();
-            r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
+            r.prefabs = scene.Prefabs.init(.{ .gpa = r.gpa, .reg = &r.registry, .source = r.ctx.source });
+            r.prefabs.quiet = r.editor != null or r.checking;
             errdefer r.prefabs.deinit();
             r.diag.reset();
             r.audio.install(&r.world);
@@ -596,7 +599,8 @@ fn Runner(G: type) type {
             r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = 0, .link = &r.run.link });
             errdefer r.scenes.deinitWorld();
             r.installReports();
-            r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
+            r.prefabs = scene.Prefabs.init(.{ .gpa = r.gpa, .reg = &r.registry, .source = r.ctx.source });
+            r.prefabs.quiet = r.checking;
             errdefer r.prefabs.deinit();
             r.diag.reset();
             if (file) |f| _ = try r.scenes.loadBytes(f.path, f.bytes, .{ .diag = &r.diag });
@@ -737,6 +741,7 @@ fn Runner(G: type) type {
             const bytes = scene.dupeZ(r.gpa, raw) catch return 1;
             defer r.gpa.free(bytes);
             const prefab = scene.fileKind(r.gpa, bytes) == .prefab;
+            r.checking = check;
             if (r.hasScene()) {
                 r.tab = .{ .path = r.gpa.dupe(u8, r.sceneFile()) catch return 1, .text = if (prefab) null else scene.dupeZ(r.gpa, bytes) catch return 1 };
                 r.buildScene(if (prefab) &.{} else &.{r.tab.path}) catch |err| {
@@ -766,6 +771,14 @@ fn Runner(G: type) type {
                 };
             }
             if (check) {
+                var unread: []const []const u8 = &.{};
+                if (prefab) {
+                    var abs_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+                    const rel = fileio.below(fileio.project_dir, fileio.absolute(&abs_buf, path) orelse path) orelse path;
+                    if (r.prefabs.get(rel, &r.diag)) |t| unread = t.problems else |_| return 1;
+                } else if (r.scenes.first()) |loaded| unread = loaded.problems;
+                for (unread) |line| log.err("{s}\n", .{line});
+                if (unread.len > 0) return 1;
                 if (std.mem.eql(u8, out.written(), raw)) return 0;
                 log.err("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path });
                 return 1;

@@ -23,6 +23,7 @@ const Vec2 = m.Vec2;
 const Editor = @import("Editor.zig");
 const Shape = host_mod.Shape;
 const Viewport = @This();
+const Inspector = @import("Inspector.zig");
 
 const col_collider = ig.col32(80, 220, 120, 230);
 const col_trigger = ig.col32(255, 170, 60, 230);
@@ -171,6 +172,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     defer c.ImDrawList_PopClipRect(dl);
     if (ed.show_grid) v.drawGrid(dl, ed.grid);
     if (ed.show_outlines) v.drawOutlines(ed, dl);
+    v.drawPlaceholders(ed, dl);
     v.drawSelection(ed, dl);
     var tb: [96]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
@@ -367,6 +369,30 @@ fn drawOutlines(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
                 .sprite => if (it.sid == v.hovered_sid) v.outline(dl, s, col_sprite, 1.0),
             }
         }
+    }
+}
+
+/// Draws the crossed box and file name of a placeholder (an instance whose prefab did not load), centred on `at` in screen points.
+pub fn placeholderMark(dl: *c.ImDrawList, at: ig.ImVec2, path: []const u8) void {
+    const col = c.igColorConvertFloat4ToU32(Inspector.unread_col);
+    const lo = ig.v2(at.x - placeholder_half, at.y - placeholder_half);
+    const hi = ig.v2(at.x + placeholder_half, at.y + placeholder_half);
+    c.ImDrawList_AddRectEx(dl, lo, hi, col, 0, 1.5, 0);
+    c.ImDrawList_AddLineEx(dl, lo, hi, col, 1.5);
+    c.ImDrawList_AddLineEx(dl, ig.v2(lo.x, hi.y), ig.v2(hi.x, lo.y), col, 1.5);
+    var lb: [200]u8 = undefined;
+    c.ImDrawList_AddText(dl, ig.v2(lo.x, hi.y + 3), col, ig.labelf(&lb, "{s} did not load", .{std.Io.Dir.path.basename(path)}).ptr);
+}
+
+/// Half the side of the box `placeholderMark` draws, in points.
+pub const placeholder_half: f32 = 16;
+
+fn drawPlaceholders(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
+    for (ed.items.items) |it| {
+        const held = ed.doc.placeholderOf(it.e) orelse continue;
+        const list = ed.doc.shapesOf(it.e);
+        if (list.len == 0 or !v.visibleShape(list.items[0])) continue;
+        placeholderMark(dl, v.toScreen(list.items[0].bounds().center()), held.path);
     }
 }
 

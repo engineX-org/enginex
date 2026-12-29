@@ -733,6 +733,15 @@ pub fn add(b: *std.Build, o: Options) void {
         }
     }
 
+    {
+        const r = b.addRunArtifact(sprite2d.exe);
+        r.setCwd(b.path("."));
+        r.addArg("--scene-check=src/testdata/scenes/unread.scene");
+        r.expectExitCode(1);
+        r.expectStdErrMatch("src/testdata/scenes/unread.scene:8:18: error: unknown component .Gone");
+        test_step.dependOn(&r.step);
+    }
+
     const check_scenes = b.step("check-scenes", "Every .scene file under examples/ and checks/ is what --scene-fmt writes; lists the ones that are not");
     {
         const r = b.addSystemCommand(&.{"sh"});

@@ -923,7 +923,7 @@ test "mesh2d: a Mesh2D loads from a scene file, saves back the same text and dra
     var w = try ecs.World.init(.{ .gpa = testing.allocator, .threads = 0, .link = null });
     defer w.deinit();
     const reg = scene.Registry.init(.{ transform.Transform2D, Mesh2D });
-    var prefabs = scene.Prefabs.init(testing.allocator, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = testing.allocator, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&w, &prefabs, "t.zon", text, .{});
     defer loaded.deinit();

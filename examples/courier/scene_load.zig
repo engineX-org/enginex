@@ -58,7 +58,7 @@ pub const Facts = struct {
 /// wrong: there is no game without it.
 pub fn load(g: *Game) void {
     g.edited = .{ .first = g.session.editor_files.source(), .second = g.scenes.source() };
-    g.prefabs = scene.Prefabs.init(alloc, &g.scenes.registry, g.edited.source());
+    g.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &g.scenes.registry, .source = g.edited.source() });
     g.session.styles.store.source = g.scenes.source();
     var diag: scene.Diag = .{};
     const loaded = if (g.session.scene_override) |bytes|
@@ -184,7 +184,7 @@ pub fn finalizeContext(g: *Game, w: *ecs.World, arena: std.mem.Allocator, res: *
     for (0..n) |k| {
         const kf: f32 = @floatFromInt(k);
         const t = Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) };
-        _ = w.spawn(.{ t, comps.GlobalTransform2D.of(t), comps.Plank{
+        _ = w.spawn(.{ t, comps.Plank{
             .w = r.size.x / nf - 3.0,
             .color = if (k % 2 == 0) Color.hex("6b5a49") else Color.hex("5d4e40"),
         } });
@@ -260,7 +260,7 @@ fn makeEnemy(g: *Game, w: *ecs.World, ent: ecs.Entity, en: *Enemy, id: u32) void
         const probe = e.anim.SpriteAnimator2D{ .sheet = enemy_mod.sheetOf(authored.kind), .clip = if (authored.kind == .mite) "walk" else "idle", .flip_x = en.facing != enemy_mod.data(authored.kind).art_faces };
         _ = e.anim.sprite_anim.pose(g.world.resource(e.anim.Anim).?, &probe, &sp);
         const t = Transform2D{ .pos = at.add(v2(0, 4)), .scale = v2(0.8, 0.8) };
-        _ = w.spawn(.{ t, comps.GlobalTransform2D.of(t), sp });
+        _ = w.spawn(.{ t, sp });
     }
 }
 
@@ -271,7 +271,7 @@ fn spawnPlanks(g: *Game) void {
     const nf: f32 = @floatFromInt(n);
     for (0..n) |k| {
         const kf: f32 = @floatFromInt(k);
-        _ = g.spawn(.{
+        _ = g.world.spawn(.{
             Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) },
             comps.Plank{
                 .w = r.size.x / nf - 3.0,
@@ -312,7 +312,7 @@ pub fn format(path: []const u8, check: bool) !void {
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
     var scenes = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &scenes.registry, scenes.disk.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &scenes.registry, .source = scenes.disk.source() });
     defer prefabs.deinit();
     const text = e.fileio.readFile(try alloc.printSentinel("{s}", .{path}, 0)) orelse return error.FileNotFound;
     const bytes = try scene.dupeZ(alloc, text);
@@ -355,7 +355,7 @@ fn formatStyle(path: []const u8, rel: []const u8, check: bool) !void {
 
 fn formatPrefab(path: []const u8, rel: []const u8, check: bool) !void {
     var scenes = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &scenes.registry, scenes.disk.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &scenes.registry, .source = scenes.disk.source() });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var out: std.Io.Writer.Allocating = .init(alloc);

@@ -33,7 +33,7 @@
 //!
 //!     files: scene.LayeredSource = .{ .first = scene.Source.none, .second = own_source },
 //!     pub fn editorFiles(g: *Game) *scene.Source { return &g.files.first; }
-//!     ... scene.Prefabs.init(gpa, &g.registry, g.files.source())
+//!     ... scene.Prefabs.init(.{ .gpa = gpa, .reg = &g.registry, .source = g.files.source() })
 //!
 //! The editor prints an error in its console when a file it serves does not read back through the
 //! game's `Prefabs`.

@@ -22,9 +22,29 @@ pub const State = struct {
     pend: Pending = .{},
     marks: [512]Mark = undefined,
     mark_n: usize = 0,
+    tip: [1024]u8 = undefined,
+    tip_len: usize = 0,
 
     pub fn begin(s: *State) void {
         s.mark_n = 0;
+        s.tip_len = 0;
+    }
+
+    /// Shows `text` as the tooltip of the hovered item, wrapped, and keeps it for `tooltip`.
+    pub fn showTip(s: *State, text: []const u8) void {
+        s.tip_len = @min(text.len, s.tip.len - 1);
+        @memcpy(s.tip[0..s.tip_len], text[0..s.tip_len]);
+        s.tip[s.tip_len] = 0;
+        if (!c.igBeginTooltip()) return;
+        defer c.igEndTooltip();
+        c.igPushTextWrapPos(c.igGetFontSize() * 30);
+        c.igTextUnformatted(&s.tip);
+        c.igPopTextWrapPos();
+    }
+
+    /// The text of the tooltip the last frame showed with `showTip`, empty when it showed none.
+    pub fn tooltip(s: *const State) []const u8 {
+        return s.tip[0..s.tip_len];
     }
 
     /// Where the widget called `key` was drawn in the last frame: x, y, w, h in ImGui points.

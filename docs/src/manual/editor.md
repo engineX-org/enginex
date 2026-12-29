@@ -100,6 +100,8 @@ preview of [Editor hooks](editor-hooks.md#context-preview).
 
 ## The Hierarchy
 
+- An entity the editor could not read in full is red. See
+  [A scene the game cannot read](#a-scene-the-game-cannot-read).
 - Instances of scene files are marked `instance`. An instance nested in
   another file's tree shows its file name, such as `hero.scene`, and the other
   nodes of an instance show `node`.
@@ -139,6 +141,63 @@ rectangles, arrays, optionals, nested structs, strings and entity pickers. The
 
 Slices cannot be resized in the Inspector. A node of a prefab tree cannot be
 deleted on its own in a scene tab. A prefab tab can delete it from the file.
+
+## A scene the game cannot read
+
+A scene can name a component the game does not have, a field a component
+does not have, or a prefab file that is missing or does not load. A load keeps
+each of them unread and goes on, as [Scenes](scenes.md) describes. A run of
+the game logs a warning for each with its file, line and column, and
+`--scene-check` fails on the file. The editor lists every such error in the
+Console and shows what the load kept:
+
+| In the file | In the editor |
+| --- | --- |
+| A component the game does not have | A red block on its entity in the Inspector, headed `(unknown component)`, with the error and the text of the file |
+| A component whose value does not read, such as one with an unknown field | The same block, headed `(does not read)`. The entity does not have the component, or has the value of its prefab. |
+| A `.remove` entry that names a component the game does not have | The same block, headed `(removes an unknown component)` |
+| An instance of a prefab that is missing or does not load | A placeholder entity, red in the Hierarchy and marked `prefab did not load`. The 2D and the 3D Scene view draw a crossed box with the file name at its transform. |
+
+The Hierarchy shows an entity with a block in red, marked `has unread blocks`.
+
+Each block has two buttons:
+
+- Remove takes the block out of the scene.
+- Rename to... gives a component block another name and keeps its text. When
+  the game has a component of that name and the text reads as its value, the
+  block becomes that component. A `.remove` entry has no rename.
+
+Both are one undo step. The Inspector refuses to add a component while a block
+of the same name is there.
+
+A placeholder has the `Transform2D`, `Transform3D` and `ChildOf` of its block
+when they read without the prefab, so it keeps its place and its children.
+Its Inspector shows the path, the error and the block's text. Prefab path...
+sets another path. When that file loads, the entity becomes an instance of it
+with the overrides the block had. A placeholder can be renamed and deleted.
+The editor refuses to move it, duplicate it, give it a parent or change its
+components.
+
+Save writes all of it back as the file had it, so a scene opened and saved
+with no edit keeps its bytes when it was in the form the editor saves. A block
+of a component the game does not have is written after the entity's other
+components.
+
+A prefab file is read the same way. A component the game does not have, a
+value that does not read and such a `.remove` entry do not stop the file from
+loading, so its instances stay instances. The Console lists the errors with the
+prefab file's name. On an instance, the Inspector shows each block of the
+prefab's node with its file, such as `(unknown component, in
+prefabs/wall.scene)`, and its buttons are off. Open the prefab file in a tab to
+settle it. There the root or the node with the block is red, and Remove and
+Rename to... write the prefab file at once, as one undo step that puts the
+file's bytes back. Ctrl+S in the tab writes the blocks that are left back as
+the file had them.
+
+The editor does not open a file that is not valid ZON, or one with an unknown
+key or a duplicate id. It prints the error and exits. A prefab file with such
+an error, or one that names a prefab that does not load, makes its instances
+placeholders and opens in no tab: the Console has its error.
 
 ## Play and Stop
 

@@ -29,7 +29,8 @@ nothing. The step runs in the set `.physics`, after `.transform` and before
 
 A body is made on the first tick its entity has `Transform3D`, `Body3D` and
 `Collider3D`. It goes away with the entity, or when either component is
-removed. The body kinds:
+removed. `Body3D` derives a `PrevTransform3D`, so a spawn or a scene load adds
+it and the body moves smoothly between ticks. The body kinds:
 
 | Kind        | Moves by                                                                                                     |
 | ----------- | ------------------------------------------------------------------------------------------------------------ |

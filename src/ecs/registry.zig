@@ -2,8 +2,12 @@
 //! same trick as the profiler zone ids). Registration takes a lock; every later lookup is one
 //! atomic load.
 const cfg = @import("config.zig");
+const reflect = @import("../scene/reflect.zig");
 const std = @import("std");
 const sync = @import("../platform/sync.zig");
+const World = @import("world.zig").World;
+
+const Entity = cfg.Entity;
 
 pub const invalid: u16 = std.math.maxInt(u16);
 
@@ -13,6 +17,9 @@ pub const Info = struct {
     name: []const u8,
     /// Called on the component before its storage is dropped.
     deinit: ?*const fn (*anyopaque) void,
+    /// `World.addDerived` of the type, for an add by component id. Null for a type that derives nothing and has no
+    /// `sceneDerive`.
+    derive: ?*const fn (*World, Entity) void,
 };
 
 fn isContainer(T: type) bool {
@@ -28,12 +35,17 @@ fn makeInfo(T: type) Info {
             const self: *T = @ptrCast(@alignCast(p));
             self.deinit();
         }
+        fn derive(w: *World, e: Entity) void {
+            w.addDerived(T, e);
+        }
     };
+    const derives = comptime isContainer(T) and (reflect.derivesOf(T).len > 0 or @hasDecl(T, "sceneDerive"));
     return .{
         .size = @sizeOf(T),
         .alignment = @alignOf(T),
         .name = @typeName(T),
         .deinit = if (comptime isContainer(T) and @hasDecl(T, "deinit") and @sizeOf(T) > 0) &thunk.call else null,
+        .derive = if (derives) &thunk.derive else null,
     };
 }
 

@@ -4,7 +4,6 @@ const std = @import("std");
 const gpa = std.testing.allocator;
 const physics2d = e.physics2d;
 const Transform2D = physics2d.Transform2D;
-const PrevTransform2D = physics2d.PrevTransform2D;
 const Body2D = physics2d.Body2D;
 const CharacterState2D = physics2d.CharacterState2D;
 
@@ -46,7 +45,6 @@ fn spawnLevel(world: *e.ecs.World) e.ecs.Entity {
     });
     return world.spawn(.{
         Transform2D{},
-        PrevTransform2D{},
         Body2D{ .kind = .character },
         CharacterState2D{},
         L.Collider2D{ .shape = .{ .capsule = .{ .a = .{ .y = -10 }, .b = .{ .y = 10 }, .radius = 8 } }, .offset = .{ .y = -18 }, .layer = .player },

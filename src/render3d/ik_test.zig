@@ -584,11 +584,11 @@ fn twistScene(comptime joints: []const u8) [:0]const u8 {
     return ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .IkRig = .{ .constraints = .{ .{ .kind = .twist, .tip = \"hand_l\", .twist_joints = .{ " ++ joints ++ " } } } } } } } }";
 }
 
-test "ik: a twist takes at most 7 twist joints, as many as its chain holds beside the source: a scene with 8 fails to load and names the limit" {
+test "ik: a twist takes at most 7 twist joints, as many as its chain holds beside the source: a scene with 8 keeps the rig unread and names the limit" {
     const reg = scene.Registry.init(scene.builtin_components);
     var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(std.testing.allocator, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = std.testing.allocator, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     const seven = "\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"";
     var loaded = try scene.loadBytes(&w, &prefabs, "seven.scene", twistScene(seven), .{});
@@ -596,7 +596,8 @@ test "ik: a twist takes at most 7 twist joints, as many as its chain holds besid
     const c = w.get(ik.IkRig, loaded.find(1).?).?.constraints.slice()[0];
     try std.testing.expectEqual(@as(usize, 7), c.twist_joints.len);
     try std.testing.expectEqualStrings("g", c.twist_joints.slice()[6]);
-    var diag: scene.Diag = .{};
-    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "eight.scene", twistScene(seven ++ ", \"h\""), .{ .diag = &diag }));
-    try std.testing.expect(std.mem.find(u8, diag.message(), "expected at most 7 items, found 8") != null);
+    var kept = try scene.loadBytes(&w, &prefabs, "eight.scene", twistScene(seven ++ ", \"h\""), .{ .quiet = true, .scope = 2 });
+    defer kept.deinit();
+    try std.testing.expectEqual(@as(usize, 1), kept.problems.len);
+    try std.testing.expect(std.mem.find(u8, kept.problems[0], "expected at most 7 items, found 8") != null);
 }

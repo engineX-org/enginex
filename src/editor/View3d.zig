@@ -24,6 +24,7 @@ const Mat4 = m3.Mat4;
 const Aabb = m3.Aabb;
 const Editor = @import("Editor.zig");
 const ImVec2 = ig.ImVec2;
+const Viewport = @import("Viewport.zig");
 const View3d = @This();
 
 /// The 3D editor camera: editor state, never saved into a scene.
@@ -256,6 +257,9 @@ const Painter = struct {
             }
             if (scene3.isPoint(&ed.doc, it.e)) {
                 if (pt.p.project(g.pos)) |sp| pt.icon(sp, .empty, col_empty, sel or hov);
+            }
+            if (ed.doc.placeholderOf(it.e)) |held| {
+                if (pt.p.project(g.pos)) |sp| Viewport.placeholderMark(pt.dl, sp, held.path);
             }
         }
         if (ed.viewport.hovered_sid) |hs| pt.drawBounds(ed, hs, col_hover, 1);
