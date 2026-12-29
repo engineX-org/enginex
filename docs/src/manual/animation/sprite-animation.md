@@ -56,7 +56,8 @@ frame come on the first tick it plays.
 
 A `once` clip raises `sprite_clip_done`, with the clip in `name`, on the tick
 its last frame has been shown for its whole time. A sheet that fails to load
-stops the animator with `sprite_failed` and the message. The
+stops the animator with `sprite_failed` and the message, and logs the message
+once, at the error level. The
 [events](tweens-and-timelines.md#events) section says which systems see them.
 
 ## Code

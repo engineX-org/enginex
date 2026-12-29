@@ -1,3 +1,4 @@
+const data_files = @import("../data_files.zig");
 const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
 const scene = @import("../scene/scene.zig");
@@ -47,7 +48,7 @@ pub fn scan(a: *Assets, ed: *Editor) void {
 }
 
 fn listAssets(ed: *Editor, scenes: *std.ArrayList([]u8), styles: *std.ArrayList([]u8)) void {
-    fileio.listFiles(ed.gpa, ed.opts.source_dir, ".scene", scenes) catch {
+    fileio.listFiles(ed.gpa, ed.opts.source_dir, data_files.scene, scenes) catch {
         ed.console.warn("cannot list {s}", .{ed.opts.source_dir});
     };
     ed.doc.listDataFiles(styles);

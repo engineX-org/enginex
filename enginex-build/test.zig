@@ -335,6 +335,7 @@ pub fn add(b: *std.Build, o: Options) void {
                     .backend = cb.backend,
                     .profile = ex.profile,
                     .standard_steps = false,
+                    .assets = if (ex.assets) b.path(ex.assets_dir orelse b.fmt("examples/{s}/assets", .{ex.dir})) else null,
                     .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
                     .sheets = ex.sheets,
                 };
@@ -415,6 +416,8 @@ pub fn add(b: *std.Build, o: Options) void {
 
     const unit_smaa_scan = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("enginex-build/smaa_scan.zig"), .target = target, .optimize = optimize }) });
     test_step.dependOn(&b.addRunArtifact(unit_smaa_scan).step);
+    const unit_unknown_names = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("enginex-build/unknown_names.zig"), .target = target, .optimize = optimize }) });
+    test_step.dependOn(&b.addRunArtifact(unit_unknown_names).step);
     const test_ecs = b.step("test-ecs", "Only the ECS tests");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ecs:"} })).step);
     const test_audio = b.step("test-audio", "Only the audio tests (voices, effect chains on voices and buses, AudioSource in scenes)");
@@ -484,6 +487,20 @@ pub fn add(b: *std.Build, o: Options) void {
     }) }));
     test_gfx.dependOn(&game_shader.step);
     test_step.dependOn(&game_shader.step);
+    const ship_files = eng.addGame(.{
+        .name = "ship-files",
+        .root_source_file = b.path("checks/ship_files/main.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .profile = .@"2d",
+        .smaa = false,
+        .standard_steps = false,
+        .project_dir = b.path("checks/ship_files"),
+        .data_extensions = &.{".note"},
+    });
+    const test_ship_files = b.step("test-ship-files", "A ReleaseFast game plays the sheet and the timeline of its project folder");
+    test_ship_files.dependOn(ship_files.test_step);
+    test_step.dependOn(test_ship_files);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
     const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "render3d:", "particles:", "process:", "ik:", "retarget:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
@@ -720,6 +737,7 @@ pub fn add(b: *std.Build, o: Options) void {
             .{ "examples/sprite2d", sprite2d.exe },
             .{ "examples/skel2d", skel2d.exe },
             .{ "checks/3d", checks3d.exe },
+            .{ "checks/ship_files", ship_files.exe },
         }) |pair| {
             r.addArg(pair[0]);
             r.addArtifactArg(pair[1]);

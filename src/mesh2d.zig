@@ -966,6 +966,7 @@ test "mesh2d: a Mesh2D loads from a scene file, saves back the same text and dra
     }
     const run_assets = try Assets.create(.{ .gpa = testing.allocator });
     defer run_assets.destroy();
+    run_assets.registerTexture("a.png", .{ .w = 1, .h = 1 });
     draw(.{ .world = &w, .assets = run_assets, .cv = &cv, .alpha = 1 });
     try testing.expectEqual(@as(usize, 3), cv.verts.items.len);
     try testing.expectEqual(@as(usize, 3), cv.indices.items.len);

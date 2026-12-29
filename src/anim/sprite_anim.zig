@@ -54,6 +54,7 @@
 //! Scenes save the animator (sheet, clip, variant, `time`, `playing`), not the frames or the sprite's
 //! region, and a loaded scene continues bit for bit.
 const anim = @import("anim.zig");
+const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const scene = @import("../scene/scene.zig");
@@ -238,7 +239,7 @@ fn atlasRect(at: *const Atlas, name: []const u8) ?Rect {
 pub const SpriteAnimator2D = struct {
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{
-        .sheet = .{ .asset = .data, .ext = ".anim2d" },
+        .sheet = .{ .asset = .data, .ext = data_files.anim2d },
         .clip = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"} } }, .reported = true },
         .variant = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"}, .variant_of = "clip" } } },
     };
