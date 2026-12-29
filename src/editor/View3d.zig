@@ -39,6 +39,7 @@ gizmo_op: gizmo.Op = .translate,
 gizmo_world: bool = true,
 gz: state.GizmoDrag = .{},
 gz_rest: std.ArrayList(state.GizmoFollower) = .empty,
+gz_hot_last_frame: bool = false,
 frame: state.View3Frame = .{},
 hits: std.ArrayList(state.Hit3) = .empty,
 cam_drag: state.CamDrag = .none,
@@ -480,9 +481,11 @@ fn snapStep(op: gizmo.Op) f32 {
 
 fn endGizmo(v: *View3d, ed: *Editor) void {
     if (!v.gz.active) return;
-    v.gz.active = false;
+    const copy_step = v.gz.copy_step;
+    v.gz = .{};
     v.gz_rest.clearAndFree(ed.gpa);
     ed.report("move", ed.doc.closeEdit());
+    if (copy_step) |first| ed.report("copy", ed.doc.foldSteps(first));
 }
 
 fn applyGizmo(v: *View3d, ed: *Editor, mat: Mat4) void {
@@ -597,8 +600,18 @@ fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
             .start_world = scene3.worldOf(w, e) orelse .{},
             .start_local = (w.get(tr.Transform3D, e) orelse return true).*,
             .parent = scene3.parentWorld(w, e),
+            .copy_pending = ig.io().*.KeyAlt,
         };
     } else if (using and changed) {
+        if (v.gz.copy_pending) {
+            v.gz.copy_pending = false;
+            if (ed.doc.duplicateEntities(.{ .ids = ed.doc.selection.items })) |_| {
+                v.gz.copy_step = ed.doc.lastStep();
+                v.gz.sid = ed.doc.primary() orelse sid;
+            } else |err| ed.report("copy", err);
+            ed.report("list", ed.doc.list(&ed.items));
+            if (ed.doc.entity(v.gz.sid)) |held| v.gatherFollowers(ed, held) catch |err| ed.console.err("move: {s}", .{@errorName(err)});
+        }
         v.gz.mat = mat;
         v.applyGizmo(ed, mat);
     } else if (!using and was) v.endGizmo(ed);
@@ -655,7 +668,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
             v.cam_drag = .fly;
         } else if (c.igIsMouseClicked(c.ImGuiMouseButton_Middle)) {
             v.cam_drag = .pan;
-        } else if (c.igIsMouseClicked(c.ImGuiMouseButton_Left) and io.*.KeyAlt) v.cam_drag = .orbit;
+        } else if (c.igIsMouseClicked(c.ImGuiMouseButton_Left) and io.*.KeyAlt and !v.gz_hot_last_frame) v.cam_drag = .orbit;
     }
     const held: c.ImGuiMouseButton = switch (v.cam_drag) {
         .none => 0,
@@ -712,6 +725,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
 
     gizmo.setViewport(.{ .drawlist = pt.dl, .x = pos.x, .y = pos.y, .w = avail.x, .h = avail.y, .orthographic = false });
     const over_gizmo = v.gizmoCapturesPointer(ed, pt);
+    v.gz_hot_last_frame = over_gizmo;
     var view = pt.p.view;
     gizmo.viewCube(.{ .view = &view, .length = v.cam.dist, .x = pos.x + avail.x - view_cube_px - 8, .y = pos.y + 8, .w = view_cube_px, .h = view_cube_px, .background = ig.col32(20, 20, 24, 70) });
     const over_cube = gizmo.viewCubeHovered() or gizmo.viewCubeUsing();

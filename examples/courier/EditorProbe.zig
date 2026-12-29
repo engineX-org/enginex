@@ -125,7 +125,7 @@ pub fn run(p: *Probe, g: *Game) u8 {
 
     const made = d.instantiatePrefab("prefabs/rebel.scene", .{ .x = 100, .y = 100 }) catch 0;
     p.check(made != 0 and g.world.has(Enemy, d.entity(made).?), "a prefab instance appears");
-    d.duplicateEntities(&.{made}) catch p.fail("duplicate");
+    d.duplicateEntities(.{ .ids = &.{made} }) catch p.fail("duplicate");
     const dup = d.primary() orelse 0;
     p.check(dup > made and d.entity(dup) != null, "a duplicate has a fresh id");
     d.deleteEntities(&.{made}) catch p.fail("delete");

@@ -67,6 +67,7 @@ recent.
 | Box select | Left drag from empty space. With Shift, Ctrl or Cmd held, a left drag from anywhere adds what the box holds. |
 | Select all | Ctrl+A (Cmd+A), or Edit > Select all |
 | Move | Left drag a selected entity. Every selected entity moves with it. |
+| Move a copy | Hold Alt (Option) and left drag an entity. The selection is duplicated when the drag starts, and the copies move. The whole drag is one undo step. |
 | Snap to the grid | Hold Ctrl (Cmd), or tick Snap in the toolbar. The grid step is in the toolbar. |
 
 A click on what an entity draws selects it. The editor picks by the rectangle
@@ -99,8 +100,38 @@ frames the whole selection.
   to follow its parent. The 3D gizmo turns the others around the primary and
   scales each one in place.
 - Duplicate and Delete act on the whole selection, each as one undo step. A
-  reference from one copied entity to another points at its copy.
+  reference from one copied entity to another points at its copy. A duplicate
+  sits one grid step right of and below its source in a 2D scene, and 0.5
+  units along x and z in a 3D one. A copy whose parent is copied too keeps its
+  place under the parent's copy.
 - Undo and redo bring back the selection a step had.
+
+## Copy, cut and paste
+
+Edit > Copy (Ctrl+C, Cmd+C) copies the selection with its children and prefab
+trees. Edit > Cut (Ctrl+X, Cmd+X) copies it and deletes it. Edit > Paste
+(Ctrl+V, Cmd+V) adds the copy to the active tab, so a copy made in one tab
+pastes into any other. The row menu of the Hierarchy has the same three
+entries.
+
+- A paste goes under the parent of the primary, or to the top level when
+  nothing is selected or the primary has no parent. Each pasted entity keeps
+  its local transform and sits one step away, like a duplicate. Pasting the
+  same copy again puts it one step further each time. The pasted entities
+  become the selection.
+- A reference from one copied entity to another points at the pasted copy. A
+  reference to an entity outside the copy is empty in the paste, and the
+  Console says how many were dropped.
+- Cut and Paste are one undo step each.
+- The copy is scene text, as [the scene format](../reference/scene-format.md)
+  describes, and it is on the system clipboard, so it pastes into a text
+  editor. Paste reads the system clipboard. Text that is not a scene is
+  refused with a line in the Console. A copy of 1 MiB or more stays out of the
+  system clipboard and pastes in the editor only.
+- A node of a prefab instance is copied with its instance, not on its own.
+- In a prefab tab, a paste adds nodes to the file, under the root when the
+  primary is the root. A node of the file copies as an entity of its own. The
+  root and a node that comes from a nested prefab cannot be copied.
 
 Moving a parent in the Scene view or the Inspector moves its children, since
 the views draw world transforms and the editor brings them up to date every
@@ -164,6 +195,10 @@ rectangles, arrays, optionals, nested structs, strings and entity pickers. The
   the component, and Remove component takes it from all of them, each as one
   undo step. The name box, the instance buttons and the R button of a field
   act on the primary.
+- Right click a component's header for its menu. Copy component values keeps
+  the component's values. Paste component values writes them to that component
+  of every selected entity that has it, as one undo step. An entity reference
+  among the values is kept in the tab it was copied in and empty in any other.
 - A field that overrides its prefab is bold, with an R button that reverts it.
 - Components the game derives are read only.
 - Add component and remove buttons change the set of components. The Add
@@ -305,9 +340,10 @@ editor adds nothing to it.
 - A prefab file opens as one instance of itself in an empty scene, with scene
   id 1, and edits the whole file as a tree.
 
-In a prefab tab, + Entity, Duplicate, a prefab dropped in the Hierarchy or the
-Scene view, and a new entity's parent all go under the selected node, else
-under the root. The top level is the root. A move to the top level therefore
+In a prefab tab, + Entity and a prefab dropped in the Hierarchy or the Scene
+view go under the selected node, else under the root. A duplicate goes under
+its source's parent, and a paste under the parent of the primary, else under
+the root. The top level is the root. A move to the top level therefore
 means the root, and the root cannot be deleted, copied or given a parent.
 
 Ctrl+S in a prefab tab writes the file with `scene.applyTabToPrefab`: new

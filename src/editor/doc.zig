@@ -6,7 +6,7 @@
 //!
 //!   * a field edit keeps the entity's scene id, the component and its bytes before and after. A
 //!     drag of a widget is one command: while the edit is open, later changes replace `new`.
-//!   * a structural change (create, duplicate, delete, instantiate a prefab, add or remove a
+//!   * a structural change (create, duplicate, paste, delete, instantiate a prefab, add or remove a
 //!     component) keeps the whole scene as text before and after. Undo and redo hand the text to
 //!     the game, which tears its scene down and builds it again, so entity references, prefab
 //!     trees and everything the game derives are right by construction. Scene files are small.
@@ -99,6 +99,8 @@ pub const Error = error{
     NoSuchBlock,
     /// Not a name a component can have.
     BadName,
+    NotSceneText,
+    NothingCopied,
 };
 
 pub const Options = struct {
@@ -170,6 +172,9 @@ pub const Command = struct {
     data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd, data: DataCmd, files: FilesCmd },
     /// Set when a save of a prefab tab came right after this step.
     cross: ?SaveCross = null,
+    /// A number no other step of the document has, given when the step is recorded. It names the
+    /// step for `Doc.foldSteps` while older steps drop off the history.
+    serial: Doc.StepSerial = @fromBackingInt(@intCast(0)),
 };
 
 pub const TabKind = enum {
@@ -223,6 +228,8 @@ pub const FileList = struct {
     }
 };
 
+const ComponentClip = struct { entry: u16, bytes: Bytes, copied_in_tab: []const u8 };
+
 /// The scene id of the one instance in a prefab tab.
 pub const prefab_root_id: u32 = 1;
 
@@ -238,9 +245,12 @@ fn keyIsPrefix(prefix: []const u32, key: []const u32) bool {
     return key.len > prefix.len and std.mem.eql(u32, prefix, key[0..prefix.len]);
 }
 
-const max_history = 300;
+/// The undo steps a tab keeps. One more drops the oldest.
+pub const max_history = 300;
 
 pub const Doc = struct {
+    pub const StepSerial = enum(u64) { _ };
+
     gpa: Allocator,
     /// Strings and slices that edits put into components, and the names of commands. Lives as long
     /// as the document.
@@ -305,6 +315,12 @@ pub const Doc = struct {
     written_source: scene.EmbeddedSource = .{ .files = &.{} },
     run_assets: ?*RunAssets,
     listed_problems_hash: u64 = 0,
+    /// What `copyEntities` copied last, as scene text; null before the first copy. Every tab shares it.
+    clip_text: ?[:0]u8 = null,
+    pasted_hash: u64 = 0,
+    pasted_times: u32 = 0,
+    next_serial: u64 = 1,
+    clip_component: ?ComponentClip = null,
 
     pub fn assetRoot(d: *const Doc) []const u8 {
         return if (d.run_assets) |a| a.files.root() else "";
@@ -351,6 +367,8 @@ pub const Doc = struct {
         if (d.open) |*c| d.freeCommand(c);
         if (d.snapshot) |s| d.gpa.free(s);
         d.selection.deinit(d.gpa);
+        if (d.clip_text) |text| d.gpa.free(text);
+        if (d.clip_component) |held| d.gpa.free(held.bytes);
         for (d.tabs.items) |*t| {
             if (t.text) |x| d.gpa.free(x);
             if (t.mem_file) |x| d.gpa.free(x);
@@ -1082,6 +1100,13 @@ pub const Doc = struct {
         @memcpy(live[loc.offset..][0..8], std.mem.asBytes(&p));
     }
 
+    fn nudge(d: *Doc, e: Entity, step: f32) void {
+        if (step == 0) return;
+        const w = d.world();
+        if (w.get(transform.Transform2D, e)) |t| d.writePos(e, t.pos.add(.{ .x = step, .y = step }));
+        if (w.get(transform.Transform3D, e)) |t| d.writePos3(e, t.pos.add(m3.Vec3.v(step, 0, step)));
+    }
+
     fn writePos3(d: *Doc, e: Entity, p: m3.Vec3) void {
         const entry = d.reg.indexOf(transform.Transform3D) orelse return;
         if (d.isDerived(e, entry)) return;
@@ -1164,6 +1189,11 @@ pub const Doc = struct {
     /// and saving takes it out of the file. `ids` may be `selection.items`. `error.NoSuchEntity` when
     /// none of `ids` is an entity.
     pub fn deleteEntities(d: *Doc, ids: []const u32) Error!void {
+        return d.removeEntities(.{ .ids = ids, .label = if (ids.len == 1) "Delete entity" else "Delete entities" });
+    }
+
+    fn removeEntities(d: *Doc, o: struct { ids: []const u32, label: []const u8 }) Error!void {
+        const ids = o.ids;
         if (ids.len == 0) return;
         const tab = d.isPrefabTab();
         var any = false;
@@ -1183,7 +1213,7 @@ pub const Doc = struct {
             }
         }
         if (!any) return error.NoSuchEntity;
-        _ = try d.structural(if (ids.len == 1) "Delete entity" else "Delete entities", ids, struct {
+        _ = try d.structural(o.label, ids, struct {
             fn run(gone: []const u32, dd: *Doc) Error!?u32 {
                 var all: std.ArrayList(Entity) = .empty;
                 defer all.deinit(dd.gpa);
@@ -1205,14 +1235,17 @@ pub const Doc = struct {
         }.run);
     }
 
-    /// Copies the entities `ids`, each with its prefab tree, next to the original and with a fresh
-    /// scene id, as one undo step. The copies become the selection, in the order of `ids`, so `primary`
+    /// Copies the entities `ids`, each with its prefab tree, under the same parent and with a fresh
+    /// scene id, as one undo step. A copy sits `step` away from its original along x and y of its
+    /// `Transform2D`, or x and z of its `Transform3D`; a copy whose parent is copied too keeps its place
+    /// under that parent's copy. The copies become the selection, in the order of `ids`, so `primary`
     /// is the copy of the last one. A reference from one copied entity to another points at its copy.
     /// A node of a prefab tree is left out when its instance's root is in `ids` too, since the copy of
     /// the instance has it. In a prefab tab a copy is a new node under the same parent; the root and
     /// nodes that come from a nested prefab cannot be copied. `ids` may be `selection.items`.
     /// `error.NoSuchEntity` when none of `ids` is an entity.
-    pub fn duplicateEntities(d: *Doc, ids: []const u32) Error!void {
+    pub fn duplicateEntities(d: *Doc, o: struct { ids: []const u32, step: f32 = 0 }) Error!void {
+        const ids = o.ids;
         if (ids.len == 0) return;
         const tab = d.isPrefabTab();
         var roots: std.ArrayList(u32) = .empty;
@@ -1238,8 +1271,13 @@ pub const Doc = struct {
             try roots.append(d.gpa, sid);
         }
         if (roots.items.len == 0) return error.NoSuchEntity;
-        _ = try d.structural(if (roots.items.len == 1) "Duplicate entity" else "Duplicate entities", roots.items, struct {
-            fn run(from: []const u32, dd: *Doc) Error!?u32 {
+        const Ctx = struct { from: []const u32, step: f32 };
+        _ = try d.structural(if (roots.items.len == 1) "Duplicate entity" else "Duplicate entities", Ctx{ .from = roots.items, .step = o.step }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
+                const from = c.from;
+                var tops: std.ArrayList(u32) = .empty;
+                defer tops.deinit(dd.gpa);
+                try dd.topLevel(from, &tops);
                 var pairs: std.ArrayList(Pair) = .empty;
                 defer pairs.deinit(dd.gpa);
                 var made: std.ArrayList(u32) = .empty;
@@ -1253,6 +1291,9 @@ pub const Doc = struct {
                 }
                 for (pairs.items) |p| try dd.copyComponents(p.old, p.new, pairs.items);
                 const w = dd.world();
+                for (copies.items, from) |p, id| {
+                    if (std.mem.findScalar(u32, tops.items, id) != null) dd.nudge(p.new, c.step);
+                }
                 for (copies.items) |p| {
                     const nm = w.get(scene.Name, p.old) orelse continue;
                     const text = try dd.pool.allocator().print("{s} copy", .{nm.str});
@@ -1262,6 +1303,255 @@ pub const Doc = struct {
                 return null;
             }
         }.run);
+    }
+
+    const Outside = struct {
+        w: *ecs.World,
+        count: u32 = 0,
+
+        pub fn visit(o: *Outside, f: *const scene.Field, bytes: []u8) void {
+            if (f.kind != .entity) return;
+            const ent: *const Entity = @ptrCast(@alignCast(bytes.ptr));
+            if (!ent.isNull() and !o.w.isAlive(ent.*)) o.count += 1;
+        }
+    };
+
+    /// Writes the entities `ids`, with their children (`ChildOf`) and prefab trees, as scene text: what
+    /// `save` would write for them alone. The document keeps the text for `pasteEntities` in any tab,
+    /// and the returned slice is that copy, valid until the next call. Only the entities `topLevel`
+    /// gives count: the others go with their parent. Those have no parent in the text, and a reference
+    /// to an entity that is not copied is empty in it, which the console notes.
+    ///
+    /// A node of a prefab tree is copied with its instance only (`error.IsTreeChild`). In a prefab tab
+    /// a node of the file is copied as an entity on its own; the root (`error.PrefabRoot`) and a node
+    /// that comes from a nested prefab (`error.NotSavable`) cannot be copied. `ids` may be
+    /// `selection.items`. `error.NoSuchEntity` when none of `ids` is an entity.
+    pub fn copyEntities(d: *Doc, ids: []const u32) Error![:0]const u8 {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try d.closeEdit();
+        const w = d.world();
+        const tab = d.isPrefabTab();
+        var tops: std.ArrayList(u32) = .empty;
+        defer tops.deinit(d.gpa);
+        try d.topLevel(ids, &tops);
+        if (tops.items.len == 0) return error.NoSuchEntity;
+        var set: std.ArrayList(Entity) = .empty;
+        defer set.deinit(d.gpa);
+        for (tops.items) |sid| {
+            if (tab and sid == prefab_root_id) {
+                d.opts.console.warn("the root of a prefab file cannot be copied: add the file to a scene instead", .{});
+                return error.PrefabRoot;
+            }
+            try d.selectionSet(d.entity(sid).?, &set);
+        }
+        var keep: std.ArrayList(u32) = .empty;
+        defer keep.deinit(d.gpa);
+        var loose: std.ArrayList(u32) = .empty;
+        defer loose.deinit(d.gpa);
+        for (set.items) |x| {
+            const sid = d.sidOf(x) orelse continue;
+            try keep.append(d.gpa, sid);
+            const pc = w.get(scene.PrefabChild, x) orelse continue;
+            if (inSet(set.items, pc.root)) continue;
+            if (!tab) {
+                d.opts.console.warn("entity {d} is a node of a prefab tree; copy the whole instance", .{sid});
+                return error.IsTreeChild;
+            }
+            if (!d.isOwnNode(x) or !d.isPlainNode(x)) {
+                d.opts.console.warn("#{d} comes from a nested prefab and cannot be copied out of this file", .{sid});
+                return error.NotSavable;
+            }
+            try loose.append(d.gpa, sid);
+        }
+
+        const rf = d.refs();
+        const full = try d.sceneBytes();
+        defer d.gpa.free(full);
+        const full_z = try scene.dupeZ(d.gpa, full);
+        defer d.gpa.free(full_z);
+        var scratch = ecs.World.init(.{ .gpa = d.gpa, .threads = 0, .link = null }) catch return error.SceneError;
+        defer scratch.deinit();
+        var diag: scene.Diag = .{};
+        var loaded = scene.loadBytes(&scratch, rf.prefabs, "copy", full_z, .{ .diag = &diag, .quiet = true }) catch {
+            d.opts.console.lines(.err, diag.message());
+            return error.SceneError;
+        };
+        defer loaded.deinit();
+        for (loaded.entities, loaded.ids) |x, sid| {
+            if (std.mem.findScalar(u32, keep.items, sid) == null) scratch.destroy(x);
+        }
+        for (loose.items) |sid| scratch.remove(loaded.find(sid).?, scene.PrefabChild);
+        if (d.reg.indexOf(transform.ChildOf)) |ci| {
+            for (tops.items) |sid| {
+                const x = loaded.find(sid).?;
+                if (scratch.hasId(x, d.reg.ids[ci])) d.reg.entries[ci].remove(&scratch, x);
+            }
+        }
+        var outside: Outside = .{ .w = &scratch };
+        for (keep.items) |sid| {
+            const x = loaded.find(sid).?;
+            var derived: ecs.Mask = .{};
+            for (d.reg.entries, 0..) |_, i| {
+                if (scratch.hasId(x, d.reg.ids[i])) derived.unite(d.reg.derived_masks[i]);
+            }
+            for (d.reg.entries, 0..) |*en, i| {
+                if (derived.has(d.reg.ids[i])) continue;
+                const b = scratch.componentBytes(x, d.reg.ids[i]) orelse continue;
+                fields.walk(&en.fields, b, &outside);
+            }
+        }
+        var out: std.Io.Writer.Allocating = .init(d.gpa);
+        defer out.deinit();
+        scene.save(&scratch, rf.prefabs, &out.writer, .{ .diag = &diag }) catch {
+            d.opts.console.lines(.err, diag.message());
+            return error.SceneError;
+        };
+        const text = try scene.dupeZ(d.gpa, out.written());
+        if (d.clip_text) |old| d.gpa.free(old);
+        d.clip_text = text;
+        d.pasted_times = 0;
+        if (outside.count > 0) d.opts.console.warn("copy: {d} reference(s) to entities outside the copy are empty in it", .{outside.count});
+        return text;
+    }
+
+    /// `copyEntities`, then deletes what it copied as `deleteEntities` does. One undo step.
+    pub fn cutEntities(d: *Doc, ids: []const u32) Error![:0]const u8 {
+        const text = try d.copyEntities(ids);
+        try d.removeEntities(.{ .ids = ids, .label = "Cut" });
+        return text;
+    }
+
+    const PasteCtx = struct { text: [:0]const u8, parent: ?u32, step: f32, held: *?scene.LoadResult };
+
+    /// Adds the entities of the scene text `text` (what `copyEntities` returns) to the active tab, with
+    /// fresh scene ids, as one undo step. Entity references inside the text point at the new entities.
+    /// An entity without a parent in the text goes under the parent of the primary, or to the top
+    /// level when nothing is selected or the primary has no parent, keeping its local transform and
+    /// moved by `step` along x and y of its `Transform2D`, or x and z of its `Transform3D`. Each
+    /// further paste of the same text moves by one `step` more, until `copyEntities` runs again. Those
+    /// entities become the selection.
+    ///
+    /// In a prefab tab they are new nodes of the file, under the root when the primary is the root or
+    /// nothing is selected. `error.NotSavable` when that parent comes from a nested prefab, or when the
+    /// text holds an instance of a file that contains the tab's own.
+    ///
+    /// `error.NotSceneText` when `text` is not a scene, and `error.SceneError`, with the lines in the
+    /// console, when the scene does not load.
+    pub fn pasteEntities(d: *Doc, o: struct { text: []const u8, step: f32 = 0 }) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        const text = try scene.dupeZ(d.gpa, o.text);
+        defer d.gpa.free(text);
+        if (scene.fileKind(d.gpa, text) != .scene) return error.NotSceneText;
+        var parent: ?u32 = null;
+        if (d.primaryEntity()) |pe| {
+            if (d.parentOf(pe)) |up| parent = d.sidOf(up);
+        }
+        if (d.isPrefabTab()) {
+            try d.tabAddable();
+            const under = parent orelse prefab_root_id;
+            if (!d.isOwnNode(d.entity(under) orelse return error.NoSuchEntity)) {
+                d.opts.console.warn("#{d} comes from a nested prefab: select a node of this file to paste beside", .{under});
+                return error.NotSavable;
+            }
+            parent = under;
+        }
+        const hash = std.hash.Wyhash.hash(0, text);
+        if (hash != d.pasted_hash) d.pasted_times = 0;
+        d.pasted_hash = hash;
+        const steps: f32 = @floatFromInt(d.pasted_times + 1);
+        var held: ?scene.LoadResult = null;
+        defer if (held) |*r| r.deinit();
+        _ = try d.structural("Paste", PasteCtx{ .text = text, .parent = parent, .step = o.step * steps, .held = &held }, struct {
+            fn run(c: PasteCtx, dd: *Doc) Error!?u32 {
+                const w = dd.world();
+                const rf = dd.refs();
+                var diag: scene.Diag = .{};
+                c.held.* = scene.loadBytes(w, rf.prefabs, "clipboard", c.text, .{ .diag = &diag, .quiet = true, .scope = rf.loaded.scope }) catch {
+                    dd.opts.console.lines(.err, diag.message());
+                    return error.SceneError;
+                };
+                const pasted = c.held.*.?.entities;
+                for (pasted) |x| {
+                    w.get(scene.SceneId, x).?.id = rf.loaded.next_id;
+                    rf.loaded.next_id += 1;
+                }
+                const under: ?Entity = if (c.parent) |ps| dd.entity(ps) else null;
+                var made: std.ArrayList(u32) = .empty;
+                defer made.deinit(dd.gpa);
+                for (pasted) |x| {
+                    if (dd.isPrefabTab()) {
+                        if (w.get(scene.PrefabLink, x)) |link| try dd.checkNoCycle(link.path);
+                    }
+                    if (w.has(scene.PrefabChild, x) or dd.parentOf(x) != null) continue;
+                    if (under) |p| try dd.attachTo(x, p, .local);
+                    dd.nudge(x, c.step);
+                    try made.append(dd.gpa, w.get(scene.SceneId, x).?.id);
+                }
+                try dd.selectMany(.{ .ids = made.items });
+                return null;
+            }
+        }.run);
+        d.pasted_times += 1;
+    }
+
+    pub fn copyComponent(d: *Doc, o: struct { sid: u32, comp: []const u8 }) Error!void {
+        const e = d.entity(o.sid) orelse return error.NoSuchEntity;
+        const entry = d.entryIndex(o.comp) orelse return error.NoSuchComponent;
+        const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
+        if (d.reg.entries[entry].toFile) |f| f(live);
+        const bytes = try d.dupeBytes(entry, live);
+        if (d.clip_component) |old| d.gpa.free(old.bytes);
+        d.clip_component = .{ .entry = @intCast(entry), .bytes = bytes, .copied_in_tab = d.activePath() };
+    }
+
+    /// The name of the component `copyComponent` holds, or null before the first copy.
+    pub fn copiedComponent(d: *const Doc) ?[]const u8 {
+        const held = d.clip_component orelse return null;
+        return d.reg.entries[held.entry].name;
+    }
+
+    /// Writes the values `copyComponent` holds to the same component of each entity of `ids` that has
+    /// it, as one undo step. An entity whose component another one derives, or that stands in for a
+    /// prefab that did not load, is left out. An entity reference among the values is kept in the tab
+    /// it was copied in and empty in any other. When no entity takes the values the error says why
+    /// the last one did not. `ids` may be `selection.items`.
+    pub fn pasteComponent(d: *Doc, ids: []const u32) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        const held = d.clip_component orelse return error.NothingCopied;
+        const en = &d.reg.entries[held.entry];
+        const same_tab = std.mem.eql(u8, held.copied_in_tab, d.activePath());
+        try d.closeEdit();
+        var refused: Error = error.NoSuchEntity;
+        var pasted = false;
+        for (ids) |sid| {
+            const e = d.entity(sid) orelse continue;
+            if (d.placeholderOf(e) != null) {
+                refused = error.Placeholder;
+                continue;
+            }
+            if (d.isDerived(e, held.entry)) {
+                refused = error.IsDerived;
+                continue;
+            }
+            const live = d.world().componentBytes(e, d.reg.ids[held.entry]) orelse {
+                refused = error.LacksComponent;
+                continue;
+            };
+            if (en.toFile) |f| f(live);
+            const before = try d.takeBefore(e, held.entry);
+            defer d.freeBytes(before);
+            @memcpy(live, held.bytes);
+            if (same_tab) fields.mapEntities(&en.fields, live, d, decodeRef) else fields.mapEntities(&en.fields, live, d, noRef);
+            if (en.fromFile) |f| f(live);
+            try d.commit(.{ .sid = sid, .entry = held.entry, .before = before, .merge = false, .extend = true, .label = "Paste component values" });
+            pasted = true;
+        }
+        try d.closeEdit();
+        if (!pasted) return refused;
+    }
+
+    fn noRef(_: *Doc, _: Entity) Entity {
+        return Entity.null_entity;
     }
 
     /// A node of a prefab tab that is only itself: no prefab below it.
@@ -1635,7 +1925,39 @@ pub const Doc = struct {
             d.freeCommand(&d.undo_stack.items[0]);
             _ = d.undo_stack.orderedRemove(0);
         }
-        d.undo_stack.append(d.gpa, c) catch return error.OutOfMemory;
+        var step = c;
+        step.serial = @fromBackingInt(@intCast(d.next_serial));
+        d.next_serial += 1;
+        d.undo_stack.append(d.gpa, step) catch return error.OutOfMemory;
+    }
+
+    /// The `Command.serial` of the newest undo step, or null when there is none.
+    pub fn lastStep(d: *const Doc) ?StepSerial {
+        const steps = d.undo_stack.items;
+        return if (steps.len > 0) steps[steps.len - 1].serial else null;
+    }
+
+    /// Makes the undo steps after the step whose `Command.serial` is `serial` part of it, so one undo
+    /// takes them all back and one redo brings them all again. Does nothing when that step is not a
+    /// structural one (such as a duplicate), when no step follows it, or when it is no longer in the
+    /// history.
+    pub fn foldSteps(d: *Doc, serial: StepSerial) Error!void {
+        try d.closeEdit();
+        const steps = d.undo_stack.items;
+        const first = for (steps, 0..) |c, i| {
+            if (c.serial == serial) break i;
+        } else return;
+        if (first + 1 >= steps.len or steps[first].data != .snap) return;
+        const after = try d.sceneBytes();
+        errdefer d.gpa.free(after);
+        const sel_after = try d.gpa.dupe(u32, d.selection.items);
+        for (steps[first + 1 ..]) |*c| d.freeCommand(c);
+        d.undo_stack.shrinkRetainingCapacity(first + 1);
+        const snap = &d.undo_stack.items[first].data.snap;
+        d.gpa.free(snap.after);
+        d.gpa.free(snap.sel_after);
+        snap.after = after;
+        snap.sel_after = sel_after;
     }
 
     pub fn undo(d: *Doc) Error!void {

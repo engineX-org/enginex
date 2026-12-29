@@ -398,6 +398,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
     const open = c.igCollapsingHeader(ig.labelf(&hb, "{s}{s}###hdr", .{ args.en.name, suffix }).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
     if (overridden) c.igPopStyleColor();
+    ui.marks.mark("header:{s}", .{args.en.name});
     if (ui.scroll_to[0] != 0 and std.mem.eql(u8, std.mem.sliceTo(&ui.scroll_to, 0), args.en.name)) {
         c.igSetScrollHereY(0.0);
         ui.scroll_to[0] = 0;
@@ -406,7 +407,14 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     if (c.igBeginPopupContextItemEx("comp_menu", c.ImGuiPopupFlags_MouseButtonRight)) {
         const can_edit = args.editable and !derived;
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Copy component values", null, false, true)) args.ed.report("copy component", doc.copyComponent(.{ .sid = args.sid, .comp = args.en.name }));
+        ui.marks.mark("copy:{s}", .{args.en.name});
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (!can_edit) c.igBeginDisabled(true);
+        const holds_this = if (doc.copiedComponent()) |name| std.mem.eql(u8, name, args.en.name) else false;
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Paste component values", null, false, holds_this)) args.ed.report("paste component", doc.pasteComponent(doc.selection.items));
+        ui.marks.mark("paste:{s}", .{args.en.name});
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Remove component", null, false, true)) args.ed.report("remove component", doc.removeComponent(.{ .ids = doc.selection.items, .comp = args.en.name }));
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool

@@ -62,6 +62,10 @@ The gizmo sits on the entity selected last. The other selected entities move
 by the same amount, turn around the gizmo, or scale by the same factor in
 place.
 
+Hold Alt (Option) while dragging a handle to duplicate the selection and move
+the copies. The entities stay where they were, and the whole drag is one undo
+step. Alt and a left drag anywhere else in the view orbits.
+
 ## Overlays
 
 The view draws:

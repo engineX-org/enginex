@@ -1,3 +1,4 @@
+const doc_mod = @import("doc.zig");
 const fileio = @import("../fileio.zig");
 const focus = @import("focus.zig");
 const gizmo = @import("gizmo.zig");
@@ -81,6 +82,8 @@ pub const GizmoDrag = struct {
     start_world: transform.GlobalTransform3D = .{},
     start_local: transform.Transform3D = .{},
     parent: transform.GlobalTransform3D = .{},
+    copy_pending: bool = false,
+    copy_step: ?doc_mod.Doc.StepSerial = null,
 };
 
 pub const GizmoFollower = struct {
@@ -125,6 +128,8 @@ pub const Drag = struct {
     start_mouse: ig.ImVec2,
     started: bool = false,
     selects_alone: bool = false,
+    copy_pending: bool = false,
+    copy_step: ?doc_mod.Doc.StepSerial = null,
 };
 
 pub const Dragged = struct { sid: u32, from: Vec2 };

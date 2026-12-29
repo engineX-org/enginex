@@ -175,7 +175,7 @@ fn drawTree(h: *Hierarchy, ed: *Editor) void {
 }
 
 pub fn duplicateSelection(h: *Hierarchy, ed: *Editor) void {
-    if (ed.doc.duplicateEntities(ed.doc.selection.items)) |_| {
+    if (ed.doc.duplicateEntities(.{ .ids = ed.doc.selection.items, .step = ed.copyStep() })) |_| {
         h.scroll_to = ed.doc.primary();
     } else |err| ed.report("duplicate", err);
 }
@@ -318,6 +318,12 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         const unparent_label: [:0]const u8 = if (in_tab) "Move to the root" else "Move to the top level";
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx(unparent_label.ptr, null, false, !tab_root and doc.parentOf(it.e) != null and !(in_tab and doc.parentOf(it.e).?.eql(doc.entity(doc_mod.prefab_root_id).?)))) o.ed.report("unparent", doc.reparent(.{ .ids = ids, .parent = null }));
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Cut", Shortcut.cut.label(&sb).ptr, false, node_ok)) o.ed.copySelection(.{ .cut = true });
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Copy", Shortcut.copy.label(&sb).ptr, false, node_ok)) o.ed.copySelection(.{});
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx("Paste", Shortcut.paste.label(&sb).ptr, false, true)) o.ed.paste();
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Duplicate", Shortcut.duplicate.label(&sb).ptr, false, node_ok)) h.duplicateSelection(o.ed);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool

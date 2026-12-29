@@ -13,6 +13,7 @@ const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const paths = @import("../platform/paths.zig");
 const profile = @import("../profile.zig");
+const sapp = @import("sokol").app;
 const scene = @import("../scene/scene.zig");
 const scene3 = @import("scene3.zig");
 const skel2d = @import("../skel2d.zig");
@@ -47,7 +48,7 @@ const marker_at = [2]f32{ 0.8, 0.7 };
 const marker_half: f32 = 4;
 const marker_tolerance: f32 = 1.5;
 
-const Phase = enum { ready, picture, emptied_edit, emptied_picture, unread_open, unread_shot, unread_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, ik_undone, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture, done };
+const Phase = enum { ready, picture, emptied_edit, emptied_picture, unread_open, unread_shot, unread_picture, saved, reloaded, clipboard, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, ik_undone, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture, done };
 
 const IkMark = struct { name: []const u8, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } };
 
@@ -94,6 +95,7 @@ ubefore: ?[]u8 = null,
 usid: u32 = 0,
 uwait: u32 = 0,
 unread_checked: bool = false,
+clipboard_checked: bool = false,
 unread_marked: bool = false,
 
 gsid: u32 = 0,
@@ -227,6 +229,7 @@ pub fn step(ck: *Check, e: *Editor) void {
         .unread_picture => ck.unreadPicture(e),
         .saved => ck.saved(e),
         .reloaded => ck.reloaded(e),
+        .clipboard => ck.clipboard(e),
         .graph_open => ck.graphOpen(e),
         .graph_idle => ck.graphIdle(e),
         .graph_still => ck.graphStill(e),
@@ -577,6 +580,33 @@ fn reloaded(ck: *Check, e: *Editor) void {
     const n = e.doc.refs().loaded.entities.len;
     if (n != ck.file_entities) return ck.fail("the saved file loaded {d} entities, want {d}", .{ n, ck.file_entities });
     ck.sameAsFile(e, "the reloaded scene written back") orelse return;
+    ck.phase = .clipboard;
+}
+
+fn clipboard(ck: *Check, e: *Editor) void {
+    const d = &e.doc;
+    const picked = for (e.items.items) |it| {
+        if (!d.world().has(scene.PrefabChild, it.e) and d.placeholderOf(it.e) == null) break it.sid;
+    } else return ck.fail("the scene has no entity to copy", .{});
+    const entities = e.items.items.len;
+    const steps = d.undo_stack.items.len;
+    d.select(picked);
+    e.copySelection(.{});
+    const copied = d.clip_text orelse return ck.fail("copying entity {d} kept no text", .{picked});
+    if (scene.fileKind(e.gpa, copied) != .scene) return ck.fail("the copy of entity {d} is not scene text", .{picked});
+    if (sapp.isvalid()) {
+        const system = sapp.getClipboardString();
+        if (!std.mem.eql(u8, system, copied)) return ck.fail("the system clipboard holds {d} bytes that are not the {d} bytes of scene text copied", .{ system.len, copied.len });
+        ck.clipboard_checked = true;
+    }
+    e.paste();
+    d.list(&e.items) catch |err| @panic(@errorName(err));
+    if (d.undo_stack.items.len != steps + 1 or e.items.items.len <= entities) return ck.fail("the paste left {d} entities and {d} undo steps, want more than {d} entities and {d} steps", .{ e.items.items.len, d.undo_stack.items.len, entities, steps + 1 });
+    d.undo() catch |err| return ck.fail("cannot undo the paste: {s}", .{@errorName(err)});
+    d.select(null);
+    d.list(&e.items) catch |err| @panic(@errorName(err));
+    if (e.items.items.len != entities) return ck.fail("{d} entities after undoing the paste, want {d}", .{ e.items.items.len, entities });
+    ck.sameAsFile(e, "the scene after undoing the paste") orelse return;
     if (graphEntity(e)) |sid| {
         ck.gsid = sid;
         ck.phase = .graph_open;
@@ -591,7 +621,7 @@ fn reloaded(ck: *Check, e: *Editor) void {
 }
 
 fn finish(ck: *Check) void {
-    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}{s}{s}\n", .{ ck.app_name, ck.file_entities, ck.changed_percent, min_changed_percent, if (ck.unread_checked) ", a scene with an unknown component and a missing prefab opened with its errors, red rows and its Inspector block" else "", if (ck.unread_marked) ", the placeholder marked in the Scene view" else "", if (ck.graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ck.node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ck.ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only, the scene unchanged a frame after its undo" else "", if (ck.bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (ck.skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
+    log.debug("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}{s}{s}{s}\n", .{ ck.app_name, ck.file_entities, ck.changed_percent, min_changed_percent, if (ck.clipboard_checked) ", a copied entity read back from the system clipboard as scene text and pasted" else "", if (ck.unread_checked) ", a scene with an unknown component and a missing prefab opened with its errors, red rows and its Inspector block" else "", if (ck.unread_marked) ", the placeholder marked in the Scene view" else "", if (ck.graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ck.node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ck.ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only, the scene unchanged a frame after its undo" else "", if (ck.bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (ck.skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
     ck.phase = .done;
 }
 

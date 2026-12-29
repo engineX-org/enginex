@@ -631,12 +631,12 @@ test "editor: create, rename, duplicate and delete take fresh ids and undo" {
     try std.testing.expectEqualStrings("renamed", f.doc.world().get(scene.Name, f.doc.entity(6).?).?.str);
 
     // Duplicating a prefab instance appends a new id and keeps the overrides.
-    try f.doc.duplicateEntities(&.{3});
+    try f.doc.duplicateEntities(.{ .ids = &.{3} });
     const dup = f.doc.primary().?;
     try std.testing.expectEqual(@as(u32, 7), dup);
     try std.testing.expectEqual(@as(f32, 3), try f.doc.getField(f32, 7, "Lamp", "energy"));
     // Duplicating an entity that refers to another keeps the reference.
-    try f.doc.duplicateEntities(&.{4});
+    try f.doc.duplicateEntities(.{ .ids = &.{4} });
     const dup_button = f.doc.primary().?;
     const target = f.doc.world().get(Switch, f.doc.entity(dup_button).?).?.lamp;
     try std.testing.expectEqual(@as(?u32, 2), f.doc.sidOf(target));
@@ -1774,7 +1774,7 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
     const shade = try f.doc.createEntity("shade");
     try std.testing.expect(f.doc.parentOf(f.doc.entity(shade).?).?.eql(f.doc.entity(tab_shelf).?));
     try f.doc.setPos(.{ .sid = shade, .pos = .{ .x = 1, .y = 2 } });
-    try f.doc.duplicateEntities(&.{tab_shelf});
+    try f.doc.duplicateEntities(.{ .ids = &.{tab_shelf} });
     const copy = f.doc.primary().?;
     try std.testing.expectEqualStrings("shelf copy", f.game.world.get(scene.Name, f.doc.entity(copy).?).?.str);
     f.doc.select(null);
@@ -2168,7 +2168,7 @@ test "editor: the placeholder of a missing prefab refuses edits, and a path that
 
     try std.testing.expectError(error.Placeholder, f.doc.setPos(.{ .sid = 2, .pos = .{ .x = 1, .y = 2 } }));
     try std.testing.expectError(error.Placeholder, f.doc.addComponent(.{ .ids = &.{2}, .comp = "Gizmo" }));
-    try std.testing.expectError(error.Placeholder, f.doc.duplicateEntities(&.{2}));
+    try std.testing.expectError(error.Placeholder, f.doc.duplicateEntities(.{ .ids = &.{2} }));
     try std.testing.expectError(error.Placeholder, f.doc.reparent(.{ .ids = &.{2}, .parent = 1 }));
     try f.expectText(broken_scene);
 

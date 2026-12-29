@@ -1516,7 +1516,7 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     const root = doc_mod.prefab_root_id;
     // The root: no delete, no copy, no parent.
     try std.testing.expectError(error.PrefabRoot, h.ed.doc.deleteEntities(&.{root}));
-    try std.testing.expectError(error.PrefabRoot, h.ed.doc.duplicateEntities(&.{root}));
+    try std.testing.expectError(error.PrefabRoot, h.ed.doc.duplicateEntities(.{ .ids = &.{root} }));
     try std.testing.expectError(error.PrefabRoot, h.ed.doc.reparent(.{ .ids = &.{root}, .parent = h.sid("arm") }));
     // The file itself, and a prefab that holds it, cannot be dropped into it: the file would contain itself.
     try std.testing.expectError(error.NotSavable, h.ed.doc.instantiatePrefab3("prefabs/rig.scene", Vec3.v(0, 0, 0)));
@@ -1538,7 +1538,7 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     try std.testing.expect(arm != 0);
     h.ed.doc.select(arm);
     try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity("x"));
-    try std.testing.expectError(error.NotSavable, h.ed.doc.duplicateEntities(&.{arm}));
+    try std.testing.expectError(error.NotSavable, h.ed.doc.duplicateEntities(.{ .ids = &.{arm} }));
     try std.testing.expectError(error.NotSavable, h.ed.doc.reparent(.{ .ids = &.{h.sid("lamp")}, .parent = arm }));
     try std.testing.expect(!h.ed.doc.dirty);
     try std.testing.expect(std.mem.find(u8, lastConsoleLine(h), "nested prefab") != null);

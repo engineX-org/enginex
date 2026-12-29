@@ -163,7 +163,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
             const selects_alone = ed.doc.editable() and ed.doc.isSelected(sid) and ed.doc.selection.items.len > 1;
             if (selects_alone) ed.report("select", ed.doc.selectAlso(sid)) else ed.doc.select(sid);
             ed.hierarchy.scroll_to = sid;
-            if (ed.doc.editable()) v.beginDrag(.{ .ed = ed, .sid = sid, .world_mouse = world_mouse, .mp = mp, .selects_alone = selects_alone });
+            if (ed.doc.editable()) v.beginDrag(.{ .ed = ed, .sid = sid, .world_mouse = world_mouse, .mp = mp, .selects_alone = selects_alone, .copy_pending = io.*.KeyAlt });
         } else {
             ed.doc.select(null);
             v.box = .{ .start = mp, .extend = false };
@@ -281,7 +281,7 @@ pub fn focusEntity(v: *Viewport, o: struct { ed: *Editor, sid: u32, fit: bool })
     if (o.fit and f.bounds != null) focus.fit(v.cam, &v.cam_move, f.bounds.?, view) else focus.centerOn(v.cam, &v.cam_move, f.center);
 }
 
-fn beginDrag(v: *Viewport, o: struct { ed: *Editor, sid: u32, world_mouse: Vec2, mp: ig.ImVec2, selects_alone: bool }) void {
+fn beginDrag(v: *Viewport, o: struct { ed: *Editor, sid: u32, world_mouse: Vec2, mp: ig.ImVec2, selects_alone: bool, copy_pending: bool }) void {
     const doc = &o.ed.doc;
     const from = doc.movablePos(o.sid) orelse {
         o.ed.setStatus("#{d} gets its position from other values; edit them in the Inspector", .{o.sid});
@@ -289,15 +289,20 @@ fn beginDrag(v: *Viewport, o: struct { ed: *Editor, sid: u32, world_mouse: Vec2,
         return;
     };
     o.ed.report("move", doc.closeEdit());
+    v.gatherDragged(o.ed) catch |err| return o.ed.report("move", err);
+    v.drag = .{ .grabbed = o.sid, .press_pos = from, .grab = from.sub(o.world_mouse), .start_mouse = o.mp, .selects_alone = o.selects_alone, .copy_pending = o.copy_pending };
+}
+
+fn gatherDragged(v: *Viewport, ed: *Editor) doc_mod.Error!void {
+    const doc = &ed.doc;
     var tops: std.ArrayList(u32) = .empty;
-    defer tops.deinit(o.ed.gpa);
-    doc.topLevel(doc.selection.items, &tops) catch |err| return o.ed.report("move", err);
+    defer tops.deinit(ed.gpa);
+    try doc.topLevel(doc.selection.items, &tops);
     v.dragged.clearRetainingCapacity();
     for (tops.items) |sid| {
         const at = doc.movablePos(sid) orelse continue;
-        v.dragged.append(o.ed.gpa, .{ .sid = sid, .from = at }) catch |err| return o.ed.report("move", err);
+        try v.dragged.append(ed.gpa, .{ .sid = sid, .from = at });
     }
-    v.drag = .{ .grabbed = o.sid, .press_pos = from, .grab = from.sub(o.world_mouse), .start_mouse = o.mp, .selects_alone = o.selects_alone };
 }
 
 /// The box select the left button just let go of, or null while it is held or there is none. Marks
@@ -327,14 +332,23 @@ fn updateDrag(v: *Viewport, ed: *Editor, world_mouse: Vec2, mp: ig.ImVec2) void 
     const d = &(v.drag orelse return);
     if (!c.igIsMouseDown(c.ImGuiMouseButton_Left) or !ed.doc.editable()) {
         if (d.selects_alone and !d.started) ed.doc.select(d.grabbed);
+        const copy_step = d.copy_step;
         v.drag = null;
         v.dragged.clearAndFree(ed.gpa);
         ed.doc.closeEdit() catch |err| ed.console.err("move: {s}", .{@errorName(err)});
+        if (copy_step) |first| ed.report("copy", ed.doc.foldSteps(first));
         return;
     }
     if (!d.started) {
         if (@abs(mp.x - d.start_mouse.x) < 3 and @abs(mp.y - d.start_mouse.y) < 3) return;
         d.started = true;
+        if (d.copy_pending) {
+            if (ed.doc.duplicateEntities(.{ .ids = ed.doc.selection.items })) |_| {
+                d.copy_step = ed.doc.lastStep();
+            } else |err| ed.report("copy", err);
+            ed.report("list", ed.doc.list(&ed.items));
+            ed.report("move", v.gatherDragged(ed));
+        }
     }
     const to = world_mouse.add(d.grab);
     const by = (if (ed.snapping()) snapped(to, ed.grid) else to).sub(d.press_pos);
