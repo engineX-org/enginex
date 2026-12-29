@@ -413,7 +413,7 @@ fn assignFn(ctx: AssignCtx, a: *Animator3D, mr: *const Mesh3D) void {
     ctx.palettes.assign(a, joints, ctx.running);
 }
 
-const ReloadTicks = struct { n: u32 = 0 };
+const ReloadPoll = struct { poll: fileio.Poll = .{ .period = 1 } };
 
 fn animateSystem(w: *ecs.World) void {
     const lod_state = anim_lod.State.of(w);
@@ -422,10 +422,8 @@ fn animateSystem(w: *ecs.World) void {
     const loaded = Assets.of(w) orelse return;
     const hot_reload = if (gfx.Gfx.of(w)) |gx| gx.hot_reload else false;
     if (hot_reload) {
-        if (w.resource(ReloadTicks) == null) w.insertResource(ReloadTicks{});
-        const ticks = w.resource(ReloadTicks).?;
-        ticks.n +%= 1;
-        if (ticks.n % 60 == 0) _ = loaded.clips.reloadChanged();
+        if (w.resource(ReloadPoll) == null) w.insertResource(ReloadPoll{});
+        if (w.resource(ReloadPoll).?.poll.due(w.dt)) _ = loaded.clips.reloadChanged();
     }
     const fp = anim.FramePalettes.of(w);
     fp.begin();
@@ -652,7 +650,6 @@ fn placeAttachments(o: struct { gfx: *gfx.Gfx, assets: *Assets, w: *ecs.World, v
     const view = o.view;
     const alpha = o.alpha;
     if (w.query(.{attach.JointAttachment}).count() == 0) return;
-    tr.ensureGlobals3D(w);
     resolve(w, gx, o.assets);
     const fb = gx.fbSize();
     const aspect = @as(f32, @floatFromInt(@max(fb.w, 1))) / @as(f32, @floatFromInt(@max(fb.h, 1)));
@@ -1654,7 +1651,6 @@ pub const Render3d = struct {
         defer z.end();
         const gx = gfx.Gfx.of(w) orelse return;
         const loaded = Assets.of(w) orelse return;
-        tr.ensureGlobals3D(w);
         resolve(w, gx, loaded);
         self.palettes = anim.FramePalettes.of(w);
         const fb = gx.fbSize();
@@ -1676,7 +1672,6 @@ pub const Render3d = struct {
         self.stats = .{};
 
         if (ctx) |cw| {
-            tr.ensureGlobals3D(cw);
             resolve(cw, gx, loaded);
             self.gatherLights(gx, &.{ w, cw }, view);
         } else self.gatherLights(gx, &.{w}, view);

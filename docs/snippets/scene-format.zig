@@ -38,21 +38,24 @@ fn registry() scene.Registry {
     return scene.Registry.init(scene.gameComponents(.{Sample}));
 }
 
-fn loadText(text: [:0]const u8, diag: *scene.Diag) !void {
+fn firstMessage(text: [:0]const u8, buf: *scene.Diag) ![]const u8 {
     const reg = registry();
     var world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
     defer world.deinit();
-    var prefabs = scene.Prefabs.init(gpa, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
-    var loaded = try scene.loadBytes(&world, &prefabs, "scenes/x.scene", text, .{ .diag = diag });
-    loaded.deinit();
+    var loaded = scene.loadBytes(&world, &prefabs, "scenes/x.scene", text, .{ .diag = buf, .quiet = true }) catch return buf.message();
+    defer loaded.deinit();
+    if (loaded.problems.len == 0) return error.TestExpectedError;
+    buf.print("{s}", .{loaded.problems[0]});
+    return buf.message();
 }
 
 test "scene format: every field kind loads and saves as written" {
     const reg = registry();
     var world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
     defer world.deinit();
-    var prefabs = scene.Prefabs.init(gpa, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&world, &prefabs, "scenes/sample.scene", sample_text, .{});
     defer loaded.deinit();
@@ -76,7 +79,7 @@ test "scene format: rotations are degrees and load as written" {
     const reg = registry();
     var world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
     defer world.deinit();
-    var prefabs = scene.Prefabs.init(gpa, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&world, &prefabs, "scenes/hall.scene", hall_text, .{});
     defer loaded.deinit();
@@ -116,8 +119,7 @@ test "scene format: errors name the file, the line and the column" {
     };
     for (cases) |c| {
         var diag: scene.Diag = .{};
-        try std.testing.expectError(error.InvalidScene, loadText(c.text, &diag));
-        try std.testing.expectEqualStrings(c.want, diag.message());
+        try std.testing.expectEqualStrings(c.want, try firstMessage(c.text, &diag));
     }
 }
 

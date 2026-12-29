@@ -1,8 +1,14 @@
 # Examples
 
-The engine repository has example games in `examples/`. Every example runs
-from a fresh clone, because its assets are in the repository. Run these from
-the root of the clone:
+The engine repository has example games in `examples/`. The package that
+`enginex init` fetches holds only the engine, so a game that pins a release has
+no copy of them. Read them in the
+[engine repository](https://github.com/engineX-org/enginex) or in a clone of
+it. A path such as `examples/courier/controls.zig` on any page of this guide is
+a path in the engine repository.
+
+Every example runs from a fresh clone, because its assets are in the
+repository. Run these from the root of the clone:
 
 ```sh
 zig build courier                   # 2D metroidvania

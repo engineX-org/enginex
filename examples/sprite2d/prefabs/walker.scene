@@ -1,0 +1,14 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .local = 1,
+            .name = "walker",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .lit = false },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle" },
+            },
+        },
+    },
+}

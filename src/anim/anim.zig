@@ -63,9 +63,12 @@
 //! continues bit for bit.
 pub const sprite_anim = @import("sprite_anim.zig");
 
+const data_files = @import("../data_files.zig");
 const fileio = @import("../fileio.zig");
 
 const fixed_text = @import("../fixed_text.zig");
+
+const log = @import("../log.zig");
 
 const ecs = @import("../ecs/ecs.zig");
 
@@ -269,7 +272,7 @@ pub const TimelinePlayer = struct {
     pub const scene_name = "TimelinePlayer";
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{
-        .asset = .{ .asset = .data, .ext = ".timeline" },
+        .asset = .{ .asset = .data, .ext = data_files.timeline },
         .target = .{ .pick = .{ .entity_with = .{} } },
     };
 
@@ -441,6 +444,7 @@ pub const Anim = struct {
     arena: std.heap.ArenaAllocator,
     compiled: std.ArrayList(*const Compiled) = .empty,
     by_path: std.StringHashMapUnmanaged(u32) = .empty,
+    failed: std.StringHashMapUnmanaged(Failure) = .empty,
     bindings: std.AutoHashMapUnmanaged(Entity.Bits, []Entity) = .empty,
     interned: std.StringHashMapUnmanaged(void) = .empty,
     cancels: std.ArrayList(CancelRequest) = .empty,
@@ -460,6 +464,7 @@ pub const Anim = struct {
     /// The message of the last error a call of this resource returned.
     diag: scene.Diag = .{},
 
+    const Failure = struct { err: Error, message: []const u8 };
     const Item = struct { e: Entity, t: *Tween, ended: bool = false, fresh: bool = false };
     const PlayerItem = struct { e: Entity, p: *TimelinePlayer };
     const CallItem = struct { e: Entity, c: *DelayedCall, ended: bool = false };
@@ -482,6 +487,7 @@ pub const Anim = struct {
         an.arena.deinit();
         an.compiled.deinit(gpa);
         an.by_path.deinit(gpa);
+        an.failed.deinit(gpa);
         var bi = an.bindings.valueIterator();
         while (bi.next()) |v| gpa.free(v.*);
         an.bindings.deinit(gpa);
@@ -612,11 +618,40 @@ pub const Anim = struct {
         an.cancels.append(gpa, .{ .target = target, .slot = slot }) catch return error.OutOfMemory;
     }
 
+    fn recordFailure(an: *Anim, path: []const u8, err: Error) void {
+        if (err == error.OutOfMemory) return log.err("anim: {s}: {s}\n", .{ path, @errorName(err) });
+        const text = an.intern(if (an.diag.len > 0) an.diag.message() else @errorName(err));
+        log.err("{s}\n", .{text});
+        an.failed.put(gpa, an.intern(path), .{ .err = err, .message = text }) catch @panic("oom");
+    }
+
+    fn recallFailure(an: *Anim, path: []const u8) ?Error {
+        const f = an.failed.get(path) orelse return null;
+        an.diag.reset();
+        an.diag.print("{s}", .{f.message});
+        return f.err;
+    }
+
+    /// Forgets the files that failed to load: the next use of each reads it again and logs again
+    /// if it still fails. Call it when files may have changed. A failure from running out of memory is
+    /// not remembered.
+    pub fn forgetFailures(an: *Anim) void {
+        an.failed.clearRetainingCapacity();
+    }
+
     /// Loads, checks and keeps a `.timeline` file. A file that is missing, does not parse, names a
     /// field that is not there or has a key of the wrong kind is an error, with the message in
-    /// `an.diag`.
+    /// `an.diag`, which is also logged once. A failure is remembered until `forgetFailures`.
     pub fn load(an: *Anim, path: []const u8) Error!*const Compiled {
         if (an.by_path.get(path)) |i| return an.compiled.items[i];
+        if (an.recallFailure(path)) |err| return err;
+        return an.readTimeline(path) catch |err| {
+            an.recordFailure(path, err);
+            return err;
+        };
+    }
+
+    fn readTimeline(an: *Anim, path: []const u8) Error!*const Compiled {
         an.diag.reset();
         const tl = an.store.get(path, &an.diag) catch |err| switch (err) {
             error.FileNotFound => return error.FileNotFound,
@@ -634,23 +669,32 @@ pub const Anim = struct {
     /// the Inspector and the asset picker find what the runtime finds. They are listed by the picker and
     /// accepted by it, and not opened for field editing.
     pub fn dataSets(an: *Anim) [3]scene.DataSet {
-        var timelines = an.store.dataSet("timeline", ".timeline");
+        var timelines = an.store.dataSet("timeline", data_files.timeline);
         timelines.edit = false;
         timelines.root = an.root;
-        var graphs = an.graph_store.dataSet("animgraph", ".animgraph");
+        var graphs = an.graph_store.dataSet("animgraph", data_files.animgraph);
         graphs.edit = false;
         graphs.root = an.root;
-        var sheets = an.sheet_store.dataSet("anim2d", ".anim2d");
+        var sheets = an.sheet_store.dataSet("anim2d", data_files.anim2d);
         sheets.edit = false;
         sheets.root = an.root;
         return .{ timelines, graphs, sheets };
     }
 
     /// Loads, checks and keeps an `.animgraph` file (`graph.zig`). A file that is missing, does not parse
-    /// or does not hold together is an error, with the message in `an.diag`. The result is the same
-    /// pointer on every call for a path.
+    /// or does not hold together is an error, with the message in `an.diag`, which is also logged once.
+    /// A failure is remembered until `forgetFailures`. The result is the same pointer on every call for
+    /// a path.
     pub fn loadGraph(an: *Anim, path: []const u8) Error!*const graph.Compiled {
         if (an.graph_by_path.get(path)) |i| return an.graphs.items[i];
+        if (an.recallFailure(path)) |err| return err;
+        return an.readGraph(path) catch |err| {
+            an.recordFailure(path, err);
+            return err;
+        };
+    }
+
+    fn readGraph(an: *Anim, path: []const u8) Error!*const graph.Compiled {
         an.diag.reset();
         const g = an.graph_store.get(path, &an.diag) catch |err| switch (err) {
             error.FileNotFound => return error.FileNotFound,
@@ -670,9 +714,18 @@ pub const Anim = struct {
     }
 
     /// Loads, checks and keeps a `.anim2d` file (`sprite_anim.zig`). A file that is missing, does not
-    /// parse or does not fit its frames is an error, with the message in `an.diag`.
+    /// parse or does not fit its frames is an error, with the message in `an.diag`, which is also
+    /// logged once. A failure is remembered until `forgetFailures`.
     pub fn loadSheet(an: *Anim, path: []const u8) Error!*const sprite_anim.Compiled {
         if (an.sheet_by_path.get(path)) |i| return an.sheets.items[i];
+        if (an.recallFailure(path)) |err| return err;
+        return an.readSheet(path) catch |err| {
+            an.recordFailure(path, err);
+            return err;
+        };
+    }
+
+    fn readSheet(an: *Anim, path: []const u8) Error!*const sprite_anim.Compiled {
         an.diag.reset();
         const sh = an.sheet_store.get(path, &an.diag) catch |err| switch (err) {
             error.FileNotFound => return error.FileNotFound,
@@ -709,8 +762,8 @@ pub const Config = struct {
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ Tween, DelayedCall, TimelinePlayer, AnimGraph, SpriteAnimator2D };
 
-/// Adds the `Anim` and `AnimEvents` resources and the step system (`.update`, set `.anim`, before `.skeleton`). Calling it
-/// again does nothing.
+/// Adds the `Anim` and `AnimEvents` resources and the step system (`.update`, set `.anim`, before `.skeleton`), and in
+/// `.render_extract` shows the frame of the sprite animators spawned after the step. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (!w.firstInstall(@This())) return;
     w.insertResource(Anim.init(w, cfg.registry, cfg.source));
@@ -722,6 +775,7 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     w.configureSet(.update, .anim, .{ .before = &.{.skeleton} });
     w.configureSet(.update, .react, .{ .after = &.{ .anim, .skeleton } });
     w.addSystemWith(.update, .{ .set = .anim, .name = "anim", .timed = true }, step);
+    w.addSystemWith(.render_extract, .{ .set = .anim, .name = "anim_show_spawned", .timed = true }, sprite_anim.showSpawned);
     w.addSystemWith(.render_extract, .{ .set = .anim, .name = "anim_tick_end", .timed = true }, endTick);
 }
 

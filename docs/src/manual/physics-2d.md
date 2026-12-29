@@ -1,7 +1,8 @@
 # 2D physics
 
 `enginex.physics2d` puts Box2D bodies behind components. Courier's world runs on
-it, as `examples/courier/README.md` describes.
+it, as `examples/courier/README.md` in the engine repository
+describes.
 
 ## Layers and install
 
@@ -68,7 +69,8 @@ starts inside a collider ignores it. `physics2d.overlap` writes the entities
 whose colliders overlap a box, circle or capsule placed at `pos` and turned by
 `rot` radians, and returns how many it wrote. Masks come from `L.mask`.
 Triggers are skipped unless the mask has `.withTriggers()`.
-`physics2d.teleport(world, e, pos)` moves an entity without sweeping.
+`physics2d.teleport(world, e, pos)` moves an entity without sweeping, and
+without interpolation from its old place.
 
 ## Each tick
 
@@ -84,7 +86,8 @@ physics systems run in the set `.physics`:
 7. Update the world transforms of children.
 
 `Transform2D` is in pixels and local to the parent. `PrevTransform2D`, the world
-transform of the last tick, is saved in `.pre_update`. Draw
+transform of the last tick, is saved in `.pre_update`. `Body2D` derives it, so
+a spawn or a scene load adds it next to the body. Draw
 `GlobalTransform2D.interpolate(prev, global, alpha)`. `ChildOf{ .parent }` makes
 an entity a child, and the engine computes its world transform, as
 [transforms](transforms.md) explains. Static and kinematic bodies follow their

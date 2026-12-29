@@ -335,6 +335,7 @@ pub fn add(b: *std.Build, o: Options) void {
                     .backend = cb.backend,
                     .profile = ex.profile,
                     .standard_steps = false,
+                    .assets = if (ex.assets) b.path(ex.assets_dir orelse b.fmt("examples/{s}/assets", .{ex.dir})) else null,
                     .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
                     .sheets = ex.sheets,
                 };
@@ -417,6 +418,8 @@ pub fn add(b: *std.Build, o: Options) void {
 
     const unit_smaa_scan = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("enginex-build/smaa_scan.zig"), .target = target, .optimize = optimize }) });
     test_step.dependOn(&b.addRunArtifact(unit_smaa_scan).step);
+    const unit_unknown_names = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("enginex-build/unknown_names.zig"), .target = target, .optimize = optimize }) });
+    test_step.dependOn(&b.addRunArtifact(unit_unknown_names).step);
     const test_ecs = b.step("test-ecs", "Only the ECS tests");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ecs:"} })).step);
     const test_audio = b.step("test-audio", "Only the audio tests (voices, effect chains on voices and buses, AudioSource in scenes)");
@@ -501,6 +504,20 @@ pub fn add(b: *std.Build, o: Options) void {
     }) }));
     test_gfx.dependOn(&mesh_shader.step);
     test_step.dependOn(&mesh_shader.step);
+    const ship_files = eng.addGame(.{
+        .name = "ship-files",
+        .root_source_file = b.path("checks/ship_files/main.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .profile = .@"2d",
+        .smaa = false,
+        .standard_steps = false,
+        .project_dir = b.path("checks/ship_files"),
+        .data_extensions = &.{".note"},
+    });
+    const test_ship_files = b.step("test-ship-files", "A ReleaseFast game plays the sheet and the timeline of its project folder");
+    test_ship_files.dependOn(ship_files.test_step);
+    test_step.dependOn(test_ship_files);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
     const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "render3d:", "particles:", "process:", "ik:", "retarget:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
@@ -634,6 +651,16 @@ pub fn add(b: *std.Build, o: Options) void {
         test_sprite2d.dependOn(&r.step);
     }
 
+    const test_sprite2d_editor = b.step("test-sprite2d-editor", "Editor check of the context preview on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each (window and GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(o.sprite2d_check.exe);
+        r.setCwd(b.path("."));
+        r.addArg("--editor");
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_sprite2d_editor.dependOn(&r.step);
+    }
+
     const test_courier_editor = b.step("test-courier-editor", "Open Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone, and the scripted session makes its edits and takes its pictures to the end (needs a window and a GPU)");
     if (opt_editor) {
         var prev: ?*std.Build.Step = null;
@@ -723,6 +750,15 @@ pub fn add(b: *std.Build, o: Options) void {
         }
     }
 
+    {
+        const r = b.addRunArtifact(sprite2d.exe);
+        r.setCwd(b.path("."));
+        r.addArg("--scene-check=src/testdata/scenes/unread.scene");
+        r.expectExitCode(1);
+        r.expectStdErrMatch("src/testdata/scenes/unread.scene:8:18: error: unknown component .Gone");
+        test_step.dependOn(&r.step);
+    }
+
     const check_scenes = b.step("check-scenes", "Every .scene file under examples/ and checks/ is what --scene-fmt writes; lists the ones that are not");
     {
         const r = b.addSystemCommand(&.{"sh"});
@@ -737,6 +773,7 @@ pub fn add(b: *std.Build, o: Options) void {
             .{ "examples/sprite2d", sprite2d.exe },
             .{ "examples/skel2d", skel2d.exe },
             .{ "checks/3d", checks3d.exe },
+            .{ "checks/ship_files", ship_files.exe },
         }) |pair| {
             r.addArg(pair[0]);
             r.addArtifactArg(pair[1]);
@@ -1066,6 +1103,7 @@ pub fn add(b: *std.Build, o: Options) void {
         .{ .dim = "3d", .name = "init_3d", .graph = "init_3d" },
         .{ .dim = "2d", .name = "My-Game 2", .graph = "my_game_2" },
     };
+    const game_backend = game_build.Backend.platformDefault(b.graph.host.result.os.tag);
     for (init_cases) |c| {
         const dim = c.dim;
         const name = c.name;
@@ -1139,6 +1177,21 @@ pub fn add(b: *std.Build, o: Options) void {
         probe.expectExitCode(0);
         probe.step.dependOn(last);
         last = &probe.step;
+        if (game_backend == .metal or game_backend == .vulkan) {
+            const offscreen_shot = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--offscreen", "--shots=shots-offscreen", "--shot-frames=1", "--res=320x180" });
+            offscreen_shot.setCwd(dir);
+            offscreen_shot.has_side_effects = true;
+            offscreen_shot.expectExitCode(0);
+            offscreen_shot.step.dependOn(last);
+            last = &offscreen_shot.step;
+            const offscreen_size = b.addRunArtifact(pixel_probe);
+            offscreen_size.addArgs(&.{ "640x360", "shots-offscreen/frame_00001.png" });
+            offscreen_size.setCwd(dir);
+            offscreen_size.has_side_effects = true;
+            offscreen_size.expectExitCode(0);
+            offscreen_size.step.dependOn(last);
+            last = &offscreen_size.step;
+        }
         const editor_check = b.addSystemCommand(&.{"sh"});
         editor_check.addFileArg(b.path("tools/editor-cwd-test.sh"));
         editor_check.addArgs(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "zig-out/bin", "src", ".enginex/editor-check/scene.png", "--editor" });
@@ -1283,7 +1336,7 @@ pub fn add(b: *std.Build, o: Options) void {
         test_hero3d_render.dependOn(&drawn.step);
     }
     const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");
-    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
+    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_sprite2d_editor, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
         test_rendered.dependOn(step);
     }
     requireRenderedChecksInTestRendered(b, test_rendered);

@@ -1363,18 +1363,24 @@ pub const Gfx = struct {
         return p;
     }
 
-    /// The size in pixels of the window, or of the image an offscreen run draws instead of one.
+    /// The size in pixels of the window, or of the image an offscreen run draws instead of one. A headless
+    /// run has no window and answers with the size it draws at (1280 x 720).
     pub fn windowSize(self: *Gfx) m.Size {
         if (self.offscreen) return self.fixed_size orelse .{ .w = self.fb_w, .h = self.fb_h };
+        if (self.headless) return .{ .w = self.fb_w, .h = self.fb_h };
         return .{ .w = sapp.width(), .h = sapp.height() };
     }
 
-    /// Pixels per point of the window, or of the image an offscreen run draws instead of one.
+    /// Pixels per point of the window, or of the image an offscreen run draws instead of one. 1 in a
+    /// headless run.
     pub fn windowScale(self: *Gfx) f32 {
-        return if (self.offscreen) self.offscreen_scale else sapp.dpiScale();
+        if (self.offscreen) return self.offscreen_scale;
+        return if (self.headless) 1 else sapp.dpiScale();
     }
 
+    /// The pixel format of the window's colour image. `.NONE` in a headless run, which has no window.
     pub fn windowFormat(self: *Gfx) sg.PixelFormat {
+        if (self.headless) return .NONE;
         return self.environment().defaults.color_format;
     }
 
@@ -1700,6 +1706,7 @@ pub const Gfx = struct {
 
     /// Reads the window's pixels into a PNG at `path` (GL). Call inside the pass that drew the window.
     pub fn captureNow(self: *Gfx, path: []const u8) void {
+        if (self.headless) return;
         if (self.is_vk) return; // read back after the frame is submitted instead
         if (gl_capture and sg.queryBackend() == .GLCORE) captureGlSized(path, sapp.width(), sapp.height()) else log.err("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
     }

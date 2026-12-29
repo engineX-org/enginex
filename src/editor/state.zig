@@ -64,8 +64,6 @@ pub const Script3 = struct {
     context_file: ?[]const u8 = null,
 };
 
-pub const Hit = struct { sid: u32, z: i32, area: f32 };
-
 pub const Camera = focus.Camera;
 
 pub const CamDrag = enum { none, fly, orbit, pan };

@@ -119,6 +119,26 @@ fn boldLabel(label: [:0]const u8, bold: bool) void {
     c.igDummy(ig.v2(sz.x + 1, sz.y));
 }
 
+fn hoverTip(ctx: *FieldRows, f: *const Field, origin: ?scene.Origin) void {
+    if (!c.igIsItemHovered(0)) return;
+    var tb: [1024]u8 = undefined;
+    const text = fields.docOf(ctx.parent, f);
+    var what: []const u8 = "";
+    var from: []const u8 = "";
+    if (origin) |o| if (o.prefab) |p| {
+        what = switch (o.kind) {
+            .inherited => "inherited from ",
+            .overridden => "overrides ",
+            .added => "added here ",
+            .removed => "removed from ",
+        };
+        from = p;
+    };
+    const sep = if (text.len > 0 and what.len > 0) "\n\n" else "";
+    const tip = ig.labelf(&tb, "{s}{s}{s}{s}", .{ text, sep, what, from });
+    if (tip.len > 0) ctx.ed.inspector.marks.showTip(tip);
+}
+
 fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
     const ui = &ctx.ed.inspector;
     const old_len = ctx.pushPath(f.name);
@@ -146,6 +166,7 @@ fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
             const open = c.igTreeNodeEx(ui.lbl(label), c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
             if (overridden) c.igPopStyleColor();
+            ctx.hoverTip(f, null);
             if (open) {
                 const outer = .{ ctx.parent, ctx.parent_bytes };
                 ctx.parent = f;
@@ -164,6 +185,7 @@ fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
             const open = c.igTreeNodeEx(ig.labelf(&hb, "{s}  [{d}]###arr", .{ f.name, n }).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
             ui.marks.mark("list:{s}", .{ctx.at()});
+            ctx.hoverTip(f, null);
             if (overridden) c.igPopStyleColor();
             if (open) {
                 const e = f.elem.?;
@@ -210,18 +232,8 @@ fn drawElem(ctx: *FieldRows, f: *const Field, bytes: []u8, overridden: bool) voi
 fn drawLeafRow(ctx: *FieldRows, f: *const Field, bytes: []u8, label: [:0]const u8, origin: ?scene.Origin) void {
     const overridden = origin != null and origin.?.kind == .overridden;
     boldLabel(label, overridden);
-    if (c.igIsItemHovered(0) and origin != null) {
-        if (origin.?.prefab) |p| {
-            var tb: [200]u8 = undefined;
-            const what: []const u8 = switch (origin.?.kind) {
-                .inherited => "inherited from",
-                .overridden => "overrides",
-                .added => "added here",
-                .removed => "removed from",
-            };
-            c.igSetTooltip(ig.labelf(&tb, "{s} {s}", .{ what, p }).ptr);
-        }
-    }
+    ctx.ed.inspector.marks.mark("label:{s}", .{ctx.at()});
+    ctx.hoverTip(f, origin);
     _ = c.igTableSetColumnIndex(1);
     const asset: ?scene.AssetKind = if (f.kind == .string) f.hint.asset else null;
     c.igSetNextItemWidth(if (asset != null) -34 else -std.math.floatMin(f32));

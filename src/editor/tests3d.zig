@@ -244,7 +244,7 @@ const Game3 = struct {
         const old_world = g.world;
         var old_loaded = g.loaded;
         var old_prefabs = g.prefabs;
-        g.prefabs = scene.Prefabs.init(alloc, &g.reg, g.ownSource());
+        g.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &g.reg, .source = g.ownSource() });
         g.load(bytes) catch @panic("the editor handed over a scene that does not load");
         old_loaded.deinit();
         old_world.deinit();
@@ -304,7 +304,7 @@ const Harness = struct {
         h.loaded = try RunAssets.create(.{ .gpa = alloc });
         h.loaded.files.setRoot(o.asset_root);
         h.game.link = .{ .gpa = alloc, .gfx = h.gx, .assets = h.loaded };
-        h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.ownSource());
+        h.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &h.game.reg, .source = h.game.ownSource() });
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{
             .host = host_mod.Host.from(Game3, h.game),
@@ -739,7 +739,7 @@ test "editor: a moved object is saved and comes back from the file" {
     other.reg = Game3.registry(false);
     other.shapes = .{};
     other.link = .{ .gpa = alloc };
-    other.prefabs = scene.Prefabs.init(alloc, &other.reg, other.source.source());
+    other.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &other.reg, .source = other.source.source() });
     try other.load(bytes);
     defer other.prefabs.deinit();
     defer other.destroy();
@@ -943,7 +943,7 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     stub.files = .{ .first = scene.Source.none, .second = stub.source.source() };
     stub.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer stub.world.deinit();
-    stub.prefabs = scene.Prefabs.init(alloc, &reg2, stub.files.source());
+    stub.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg2, .source = stub.files.source() });
     defer stub.prefabs.deinit();
     const text = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 5, 5 } } } } } }\n";
     const z = try scene.dupeZ(alloc, text);
@@ -1942,7 +1942,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expectEqualStrings(file, report.path());
 
     var fresh: Game3 = .{ .world = undefined, .prefabs = undefined, .loaded = undefined, .nav = true, .reg = Game3.registry(true), .link = .{ .gpa = alloc, .assets = h.loaded } };
-    fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.ownSource());
+    fresh.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &fresh.reg, .source = h.game.ownSource() });
     try fresh.load(nav_scene);
     defer {
         fresh.destroy();

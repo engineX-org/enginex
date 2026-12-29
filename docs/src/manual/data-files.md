@@ -30,7 +30,8 @@ therefore does not touch old files.
 - `reload` reads the file again over the live value, which keeps its address.
 - `writeText` writes the canonical text of a value.
 
-Courier keeps its terrain looks in `examples/courier/styles/`.
+Courier keeps its terrain looks in `examples/courier/styles/` in the engine
+repository.
 
 ## Fields that apply to one kind
 

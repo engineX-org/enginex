@@ -1,9 +1,9 @@
 const build_info = @import("build_info");
 const cli = @import("enginex_cli");
 const enginex = @import("enginex");
+const field_docs = @import("field_docs");
 const std = @import("std");
 
-const Ast = std.zig.Ast;
 const Field = enginex.scene.Field;
 const Writer = std.Io.Writer;
 const log = enginex.log;
@@ -15,6 +15,7 @@ const Page = enum {
     engine_tests,
     components,
     command_line,
+    zig_version,
 
     fn path(p: Page) []const u8 {
         return switch (p) {
@@ -22,6 +23,7 @@ const Page = enum {
             .engine_tests => "project/engine-tests.md",
             .components => "reference/components.md",
             .command_line => "reference/command-line.md",
+            .zig_version => "zig-version.txt",
         };
     }
 
@@ -31,10 +33,12 @@ const Page = enum {
             .engine_tests => @embedFile("engine-tests.md"),
             .components => @embedFile("components.md"),
             .command_line => @embedFile("command-line.md"),
+            .zig_version => "",
         };
     }
 
     fn write(p: Page, w: *Writer, src: *Sources) !void {
+        if (p == .zig_version) return w.print("{s}\n", .{build_info.zig_version});
         try w.writeAll(header);
         try w.writeAll(p.intro());
         switch (p) {
@@ -42,80 +46,19 @@ const Page = enum {
             .engine_tests => try writeSteps(w),
             .components => try writeComponents(w, src),
             .command_line => try writeFlags(w, src),
+            .zig_version => {},
         }
     }
 };
 
-// Comptime reflection does not expose doc comments, so the tool parses the engine's Zig files for them.
 const Sources = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
-    trees: std.StringHashMapUnmanaged(?Ast) = .empty,
-
-    fn tree(s: *Sources, path: []const u8) !?*const Ast {
-        const gop = try s.trees.getOrPut(s.gpa, path);
-        if (!gop.found_existing) {
-            gop.value_ptr.* = null;
-            const text = std.Io.Dir.cwd().readFileAllocOptions(s.io, path, s.gpa, .limited(1 << 24), .of(u8), 0) catch |err| switch (err) {
-                error.FileNotFound => return null,
-                else => return err,
-            };
-            gop.value_ptr.* = try Ast.parse(s.gpa, text, .{});
-        }
-        return if (gop.value_ptr.*) |*t| t else null;
-    }
+    found: ?std.StringHashMapUnmanaged([]const u8) = null,
 
     fn doc(s: *Sources, o: struct { type_name: []const u8, field: ?[]const u8 = null }) ![]const u8 {
-        var parts: std.ArrayList([]const u8) = .empty;
-        var it = std.mem.splitScalar(u8, o.type_name, '.');
-        while (it.next()) |part| try parts.append(s.gpa, part);
-        var k = parts.items.len - 1;
-        while (k > 0) : (k -= 1) {
-            const path = try std.mem.concat(s.gpa, u8, &.{ "src/", try std.mem.join(s.gpa, "/", parts.items[0..k]), ".zig" });
-            const t = try s.tree(path) orelse continue;
-            var members = t.rootDecls();
-            var decl_token: ?Ast.TokenIndex = null;
-            for (parts.items[k..]) |name| {
-                const found = findDecl(t, members, name) orelse return "";
-                decl_token = found.token;
-                members = found.members;
-            }
-            const f = o.field orelse return docBefore(s.gpa, t, decl_token.?);
-            for (members) |member| {
-                const cf = t.fullContainerField(member) orelse continue;
-                if (std.mem.eql(u8, identName(t.tokenSlice(cf.ast.main_token)), f)) return docBefore(s.gpa, t, cf.firstToken());
-            }
-            return "";
-        }
-        return "";
-    }
-
-    fn findDecl(t: *const Ast, members: []const Ast.Node.Index, name: []const u8) ?struct { token: Ast.TokenIndex, members: []const Ast.Node.Index } {
-        for (members) |member| {
-            const vd = t.fullVarDecl(member) orelse continue;
-            if (!std.mem.eql(u8, identName(t.tokenSlice(vd.ast.mut_token + 1)), name)) continue;
-            var buf: [2]Ast.Node.Index = undefined;
-            const init_node = vd.ast.init_node.unwrap() orelse return null;
-            const container = t.fullContainerDecl(&buf, init_node) orelse return null;
-            return .{ .token = vd.firstToken(), .members = container.ast.members };
-        }
-        return null;
-    }
-
-    fn identName(tok: []const u8) []const u8 {
-        return if (std.mem.startsWith(u8, tok, "@\"")) tok[2 .. tok.len - 1] else tok;
-    }
-
-    fn docBefore(gpa: std.mem.Allocator, t: *const Ast, tok: Ast.TokenIndex) ![]const u8 {
-        var first = tok;
-        while (first > 0 and t.tokenTag(first - 1) == .doc_comment) first -= 1;
-        var out: std.ArrayList(u8) = .empty;
-        for (first..tok) |i| {
-            const line = std.mem.trim(u8, t.tokenSlice(@intCast(i))["///".len..], " \t\r");
-            if (out.items.len > 0 and line.len > 0) try out.append(gpa, ' ');
-            try out.appendSlice(gpa, line);
-        }
-        return out.items;
+        if (s.found == null) s.found = try field_docs.collect(.{ .gpa = s.gpa, .io = s.io, .roots = &.{"src/enginex.zig"}, .decls = true });
+        return s.found.?.get(try field_docs.key(s.gpa, o.type_name, o.field orelse "")) orelse "";
     }
 };
 

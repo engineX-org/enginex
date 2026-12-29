@@ -17,16 +17,20 @@
 const anim = @import("../anim/anim.zig");
 const console = @import("console.zig");
 const context_mod = @import("context.zig");
+const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
 const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
 const host_mod = @import("host.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const mesh2d = @import("../mesh2d.zig");
 const profile = @import("../profile.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sokol_time = @import("sokol").time;
+const sprite2d = @import("../sprite2d.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
 const std = @import("std");
 const transform = @import("../transform.zig");
@@ -88,6 +92,13 @@ pub const Error = error{
     BadPath,
     /// The tab is a prefab instance: it has no scene of its own to save under a new name.
     NotAScene,
+    /// The entity stands in for an instance whose prefab did not load (`scene.Unread.Placeholder`). Its
+    /// name and its prefab path can change, and it can be deleted.
+    Placeholder,
+    /// No block at that index in the entity's `scene.Unread` or its prefab node's `unread`, or a rename of a `.remove` entry.
+    NoSuchBlock,
+    /// Not a name a component can have.
+    BadName,
 };
 
 pub const Options = struct {
@@ -184,11 +195,13 @@ pub const Tab = struct {
     /// The prefab file's text in memory, while the tab is not active and its undo went past a save
     /// (`Doc.mem_file`).
     mem_file: ?[]u8 = null,
-    /// The scenes that instance this file, found when the tab opened (`context_candidates`), and the
-    /// one drawn greyed out around it; null for none.
+    /// The scenes that instance this file, found when the tab opened (`context_candidates`).
     candidates: FileList = .{},
     /// Per candidate: the files between it and this one (`Doc.contextVia`).
     cand_via: [16][]const u8 = @splat(""),
+    /// The scene drawn greyed out around the file; null for none. A tab opens with the scene it was opened
+    /// from when that scene holds the file, else with the scene the editor was started on when that one
+    /// does, else with none.
     context: ?[]const u8 = null,
 };
 
@@ -271,11 +284,14 @@ pub const Doc = struct {
     /// Counts the changes of the edited world: a committed edit, an undo or redo, a rebuild of the
     /// scene. Panels that cache something derived from the world compare it.
     revision: u32 = 0,
+    shapes: std.AutoHashMapUnmanaged(u64, host_mod.ShapeList) = .empty,
+    shapes_revision: u32 = 0,
     /// Open files. Empty until a second one opens; then `tabs[0]` is the scene in `Options`.
     tabs: std.ArrayList(Tab) = .empty,
     active_tab: usize = 0,
     /// A prefab or style file was written: the next rebuild reads the files again.
     files_changed: bool = false,
+    files_written: u32 = 0,
     /// Whether tabs show their context scene (the toolbar's Context switch).
     context_on: bool = true,
     /// The context scene of the active tab, built (`context.zig`), or null.
@@ -285,6 +301,7 @@ pub const Doc = struct {
     written: std.ArrayList(scene.EmbeddedFile) = .empty,
     written_source: scene.EmbeddedSource = .{ .files = &.{} },
     run_assets: ?*RunAssets,
+    listed_problems_hash: u64 = 0,
 
     pub fn assetRoot(d: *const Doc) []const u8 {
         return if (d.run_assets) |a| a.files.root() else "";
@@ -292,7 +309,7 @@ pub const Doc = struct {
 
     pub fn init(gpa: Allocator, host: Host, opts: Options) Doc {
         const run_assets = RunAssets.of(host.world(host.ctx));
-        return .{
+        var d: Doc = .{
             .gpa = gpa,
             .pool = .init(gpa),
             .graphs = .init(gpa, scene.Source.none),
@@ -303,12 +320,27 @@ pub const Doc = struct {
             .reg = host.scene(host.ctx).prefabs.reg,
             .opts = opts,
         };
+        d.listProblems();
+        return d;
+    }
+
+    fn listProblems(d: *Doc) void {
+        const problems = d.refs().loaded.problems;
+        var hash = std.hash.Wyhash.init(problems.len);
+        const mark = ": error: ";
+        for (problems) |p| hash.update(p[if (std.mem.find(u8, p, mark)) |at| at + mark.len else 0..]);
+        const seen = hash.final();
+        if (seen == d.listed_problems_hash) return;
+        d.listed_problems_hash = seen;
+        for (problems) |p| d.opts.console.add(.err, p);
+        if (problems.len > 0) d.opts.console.warn("{s}: kept what the game cannot read ({d} above). The Inspector shows each on its entity, and Save writes them back", .{ d.activePath(), problems.len });
     }
 
     pub fn deinit(d: *Doc) void {
         d.dropContext();
         d.host.files(d.host.ctx).* = scene.Source.none;
         d.written.deinit(d.gpa);
+        d.shapes.deinit(d.gpa);
         d.clearStack(&d.undo_stack);
         d.clearStack(&d.redo_stack);
         d.undo_stack.deinit(d.gpa);
@@ -363,6 +395,35 @@ pub const Doc = struct {
 
     pub fn select(d: *Doc, sid: ?u32) void {
         d.selected = sid;
+    }
+
+    pub fn unreadOf(d: *const Doc, e: Entity) ?*const scene.Unread {
+        return d.world().get(scene.Unread, e);
+    }
+
+    pub fn placeholderOf(d: *const Doc, e: Entity) ?scene.Unread.Placeholder {
+        return if (d.unreadOf(e)) |u| u.prefab else null;
+    }
+
+    /// The prefab node `e` is, or null for an entity that is not from a prefab that loads.
+    pub fn nodeOf(d: *const Doc, e: Entity) ?scene.NodeRef {
+        return scene.nodeOf(d.world(), d.refs().prefabs, e) catch null;
+    }
+
+    /// True for an entity the Hierarchy marks: the load kept something of it without reading it, or, in
+    /// a prefab tab, the tab's file holds such a block for its node.
+    pub fn hasUnread(d: *const Doc, e: Entity) bool {
+        if (d.unreadOf(e) != null) return true;
+        if (!d.isPrefabTab()) return false;
+        const nr = d.nodeOf(e) orelse return false;
+        for (nr.node.unread) |layer| if (std.mem.eql(u8, nr.node.sources[layer.source], d.activePath())) return true;
+        return false;
+    }
+
+    fn refusePlaceholder(d: *Doc, e: Entity) Error!void {
+        const held = d.placeholderOf(e) orelse return;
+        d.opts.console.warn("#{d} stands in for {s}, which did not load: give it a prefab path that loads first", .{ d.sidOf(e) orelse 0, held.path });
+        return error.Placeholder;
     }
 
     pub fn editable(d: *const Doc) bool {
@@ -503,6 +564,7 @@ pub const Doc = struct {
     pub fn setField(d: *Doc, sid: u32, comp: []const u8, path: []const u8, value: anytype) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
         const e = d.entity(sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
         const entry = d.entryIndex(comp) orelse return error.NoSuchComponent;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const loc = fields.locate(&d.reg.entries[entry].fields, path) orelse return error.NoSuchField;
@@ -560,6 +622,7 @@ pub const Doc = struct {
     /// so a drag is one undo step once `closeEdit` runs).
     pub fn setTransform3D(d: *Doc, o: struct { sid: u32, t: transform.Transform3D, merge: bool = false, label: []const u8 }) Error!void {
         const e = d.entity(o.sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
         const entry = d.reg.indexOf(transform.Transform3D) orelse return error.NoSuchComponent;
         if (d.isDerived(e, entry)) return error.IsDerived;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
@@ -577,6 +640,7 @@ pub const Doc = struct {
     /// Moves the entity's `Transform2D.pos` (a drag; `merge` joins the edit in progress).
     pub fn setPos(d: *Doc, o: struct { sid: u32, pos: m.Vec2, merge: bool = false }) Error!void {
         const e = d.entity(o.sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
         const entry = d.reg.indexOf(transform.Transform2D) orelse return error.NoSuchComponent;
         if (d.isDerived(e, entry)) return error.IsDerived;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
@@ -590,6 +654,7 @@ pub const Doc = struct {
     pub fn reloadTimed(d: *Doc, o: struct { bytes: []const u8, starts_play: bool = false }) void {
         const t0 = sokol_time.now();
         const refresh = d.files_changed;
+        d.retryFailedLoads();
         const prefabs = d.refs().prefabs;
         if (refresh) prefabs.refresh() catch |err| d.opts.console.err("cannot refresh the prefabs: {s}", .{@errorName(err)});
         d.host.reload(d.host.ctx, .{ .bytes = o.bytes, .path = d.activePath(), .prefab = d.isPrefabTab(), .restore = d.mode != .edit, .starts_play = o.starts_play });
@@ -601,6 +666,7 @@ pub const Doc = struct {
         }
         d.last_reload_ms = sokol_time.ms(sokol_time.since(t0));
         d.opts.console.info("scene rebuilt in {d:.1} ms", .{d.last_reload_ms});
+        d.listProblems();
     }
 
     /// Rebuilds the game's scene from the scene as it is now: derived state follows the edits.
@@ -623,6 +689,7 @@ pub const Doc = struct {
     /// from a nested prefab), or the move could not be saved (`error.NotSavable`).
     pub fn reparent(d: *Doc, sid: u32, parent_in: ?u32, keep: transform.Keep) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
         var parent = parent_in;
         if (parent) |ps| _ = d.entity(ps) orelse return error.NoSuchEntity;
         if (d.isPrefabTab()) {
@@ -955,6 +1022,7 @@ pub const Doc = struct {
     /// nested prefab cannot be copied.
     pub fn duplicateEntity(d: *Doc, sid: u32) Error!u32 {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
         if (d.isPrefabTab()) {
             if (sid == prefab_root_id) {
                 d.opts.console.warn("the root of a prefab file cannot be duplicated", .{});
@@ -1055,8 +1123,13 @@ pub const Doc = struct {
     /// Adds component `comp` with its default values.
     pub fn addComponent(d: *Doc, sid: u32, comp: []const u8) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
         const i = d.entryIndex(comp) orelse return error.NoSuchComponent;
         if (d.world().hasId(e, d.reg.ids[i])) return error.HasComponent;
+        if (d.unreadOf(e)) |u| if (u.block(.component, comp) != null) {
+            d.opts.console.warn("#{d} has a {s} block the scene file could not read: remove or rename that first", .{ sid, comp });
+            return error.HasComponent;
+        };
         const Ctx = struct { sid: u32, i: usize };
         _ = try d.structural("Add component", Ctx{ .sid = sid, .i = i }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
@@ -1069,6 +1142,7 @@ pub const Doc = struct {
     /// Removes component `comp`.
     pub fn removeComponent(d: *Doc, sid: u32, comp: []const u8) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
         const i = d.entryIndex(comp) orelse return error.NoSuchComponent;
         if (!d.world().hasId(e, d.reg.ids[i])) return error.LacksComponent;
         if (d.isDerived(e, i)) return error.IsDerived;
@@ -1076,6 +1150,126 @@ pub const Doc = struct {
         _ = try d.structural("Remove component", Ctx{ .sid = sid, .i = i }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 dd.reg.entries[c.i].remove(dd.world(), dd.entity(c.sid).?);
+                return c.sid;
+            }
+        }.run);
+    }
+
+    /// Drops block `index` of the entity's `scene.Unread`: the component block, or the `.remove` entry,
+    /// is gone from the scene. One undo step.
+    pub fn removeUnread(d: *Doc, sid: u32, index: usize) Error!void {
+        return d.changeUnread(.{ .label = "Remove unread block", .sid = sid, .index = index, .name = null });
+    }
+
+    /// Gives component block `index` of the entity's `scene.Unread` the name `name`, keeping its text.
+    /// When the game has a component of that name and the text reads as its value, the rebuild makes it
+    /// that component. A `.remove` entry has no rename (`error.NoSuchBlock`). One undo step.
+    pub fn renameUnread(d: *Doc, sid: u32, index: usize, name: []const u8) Error!void {
+        if (name.len == 0 or !std.zig.isValidId(name)) {
+            d.opts.console.warn("\"{s}\" is not a component name", .{name});
+            return error.BadName;
+        }
+        return d.changeUnread(.{ .label = "Rename unread block", .sid = sid, .index = index, .name = name });
+    }
+
+    const UnreadChange = struct { label: []const u8, sid: u32, index: usize, name: ?[]const u8 };
+
+    fn changeUnread(d: *Doc, change: UnreadChange) Error!void {
+        const e = d.entity(change.sid) orelse return error.NoSuchEntity;
+        const old = (d.unreadOf(e) orelse return error.NoSuchBlock).blocks;
+        if (change.index >= old.len) return error.NoSuchBlock;
+        if (change.name) |name| {
+            if (old[change.index].kind != .component) return error.NoSuchBlock;
+            const u = d.unreadOf(e).?;
+            const removed = scene.removedOf(d.world(), d.refs().prefabs, e) catch scene.EntrySet{};
+            const live = if (d.entryIndex(name)) |i| d.world().hasId(e, d.reg.ids[i]) or removed.has(i) else false;
+            if (live or u.block(.component, name) != null or u.block(.remove, name) != null) {
+                d.opts.console.warn("#{d} already has {s}, or removes it from its prefab", .{ change.sid, name });
+                return error.HasComponent;
+            }
+        }
+        _ = try d.structural(change.label, change, struct {
+            fn run(c: UnreadChange, dd: *Doc) Error!?u32 {
+                const w = dd.world();
+                const ent = dd.entity(c.sid).?;
+                const u = w.get(scene.Unread, ent).?;
+                const blocks = try dd.pool.allocator().dupe(scene.Unread.Block, u.blocks);
+                if (c.name) |name| {
+                    blocks[c.index].name = try dd.pool.allocator().dupe(u8, name);
+                    u.blocks = blocks;
+                } else {
+                    std.mem.copyForwards(scene.Unread.Block, blocks[c.index..], blocks[c.index + 1 ..]);
+                    u.blocks = blocks[0 .. blocks.len - 1];
+                }
+                return c.sid;
+            }
+        }.run);
+    }
+
+    /// In a prefab tab: drops block `index` of the `unread` list of the prefab node `sid` is, a block of
+    /// the tab's file. The file is written at once, as one undo step that puts its bytes back.
+    pub fn removePrefabUnread(d: *Doc, sid: u32, index: usize) Error!void {
+        return d.changePrefabUnread(.{ .label = "Remove unread block", .sid = sid, .index = index, .name = null });
+    }
+
+    /// In a prefab tab: renames component block `index` of the `unread` list of the prefab node `sid` is,
+    /// as `renameUnread` does for a block of the scene. The file is written at once, as one undo step.
+    pub fn renamePrefabUnread(d: *Doc, sid: u32, index: usize, name: []const u8) Error!void {
+        if (name.len == 0 or !std.zig.isValidId(name)) {
+            d.opts.console.warn("\"{s}\" is not a component name", .{name});
+            return error.BadName;
+        }
+        return d.changePrefabUnread(.{ .label = "Rename unread block", .sid = sid, .index = index, .name = name });
+    }
+
+    fn changePrefabUnread(d: *Doc, change: UnreadChange) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        const path = d.activePath();
+        const e = d.entity(change.sid) orelse return error.NoSuchEntity;
+        const nr = d.nodeOf(e) orelse return error.NoPrefab;
+        if (change.index >= nr.node.unread.len) return error.NoSuchBlock;
+        const layer = nr.node.unread[change.index];
+        if (!d.isPrefabTab() or !std.mem.eql(u8, nr.template.path, path) or !std.mem.eql(u8, nr.node.sources[layer.source], path)) {
+            d.opts.console.warn("the block is in {s}: open that file in a tab to change it", .{nr.node.sources[layer.source]});
+            return error.NotSavable;
+        }
+        if (change.name) |name| {
+            if (layer.block.kind != .component) return error.NoSuchBlock;
+            const taken = for (nr.node.unread, 0..) |other, k| {
+                if (k != change.index and other.source == layer.source and std.mem.eql(u8, other.block.name, name)) break true;
+            } else false;
+            const has = if (d.entryIndex(name)) |i| nr.node.hasEntry(i) else false;
+            if (taken or has) {
+                d.opts.console.warn("#{d} already has {s}, or removes it", .{ change.sid, name });
+                return error.HasComponent;
+            }
+        }
+        const prefabs = d.refs().prefabs;
+        if (prefabs.isStale(path)) {
+            d.opts.console.err("{s} changed on disk after the tab loaded it: reload the files first", .{path});
+            return error.StalePrefab;
+        }
+        var out: std.Io.Writer.Allocating = .init(d.gpa);
+        defer out.deinit();
+        var diag: scene.Diag = .{};
+        scene.saveTemplate(prefabs, nr.template, &out.writer, .{ .diag = &diag, .unread = .{ .node = nr.index, .index = change.index, .name = change.name } }) catch |err| {
+            d.opts.console.lines(.err, diag.message());
+            return if (err == error.OutOfMemory) error.OutOfMemory else error.SceneError;
+        };
+        try d.commitFiles(&.{.{ .set = null, .path = path, .text = out.written() }}, &.{}, &.{}, change.label);
+    }
+
+    /// Points a placeholder at the prefab file `typed`. When that file loads, the rebuild makes the
+    /// entity an instance of it with the overrides the scene file had. One undo step.
+    /// `error.NotAnInstance` for an entity that is not a placeholder.
+    pub fn setPlaceholderPrefab(d: *Doc, sid: u32, typed: []const u8) Error!void {
+        const e = d.entity(sid) orelse return error.NoSuchEntity;
+        if (d.placeholderOf(e) == null) return error.NotAnInstance;
+        const Ctx = struct { sid: u32, path: []const u8 };
+        _ = try d.structural("Set prefab path", Ctx{ .sid = sid, .path = try d.sourceName(typed) }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
+                const u = dd.world().get(scene.Unread, dd.entity(c.sid).?).?;
+                u.prefab.?.path = try dd.pool.allocator().dupe(u8, c.path);
                 return c.sid;
             }
         }.run);
@@ -1273,19 +1467,40 @@ pub const Doc = struct {
         return if (set) |s| d.dataPath(buf, s, path) else d.sourcePath(buf, path);
     }
 
+    /// Writes `bytes` to `path`, creating missing parent folders, and bumps `files_written`.
+    /// On failure it logs to the editor console and returns `error.SaveFailed`.
+    pub fn writeFile(d: *Doc, o: struct { path: [:0]const u8, bytes: []const u8 }) Error!void {
+        fileio.makeParentDirs(o.path);
+        if (!fileio.writeFile(o.path, o.bytes)) {
+            d.opts.console.err("cannot write {s}", .{o.path});
+            return error.SaveFailed;
+        }
+        d.noteWritten();
+    }
+
+    /// Call after creating or removing a file without `writeFile`, so the Assets panel rescans on its next `sync`.
+    pub fn noteWritten(d: *Doc) void {
+        d.files_written +%= 1;
+    }
+
     fn writeFiles(d: *Doc, o: struct { files: []const FileChange, backwards: bool }) Error!void {
         for (o.files) |f| {
             var buf: [1024]u8 = undefined;
             const full = try d.filePath(&buf, f.set, f.path);
             const text_to_write = if (o.backwards) f.old_text else f.new_text;
             if (text_to_write) |text| {
-                fileio.makeParentDirs(full);
-                if (!fileio.writeFile(full, text)) {
-                    d.opts.console.err("cannot write {s}", .{full});
-                    return error.SaveFailed;
-                }
-            } else _ = std.c.unlink(full.ptr);
+                try d.writeFile(.{ .path = full, .bytes = text });
+            } else {
+                _ = std.c.unlink(full.ptr);
+                d.noteWritten();
+            }
         }
+        d.retryFailedLoads();
+    }
+
+    pub fn retryFailedLoads(d: *Doc) void {
+        if (d.world().resource(anim.Anim)) |an| an.forgetFailures();
+        if (d.world().resource(skel2d.Assets)) |as| as.forgetFailures();
     }
 
     fn reportFiles(d: *Doc, o: struct { prefix: []const u8, label: []const u8, verb: []const u8, files: []const FileChange, skipped: []const Skipped }) void {
@@ -1471,7 +1686,7 @@ pub const Doc = struct {
         d.graph_layers = .{ .first = d.graph_disk.source(), .second = if (runtime) |an| an.graph_store.source else scene.Source.none };
         d.graphs.source = d.graph_layers.source();
         if (n < d.data_buf.len) {
-            d.data_buf[n] = d.graphs.dataSet("animgraph", ".animgraph");
+            d.data_buf[n] = d.graphs.dataSet("animgraph", data_files.animgraph);
             d.data_buf[n].edit = false;
             d.data_buf[n].textFn = graphText;
             d.data_buf[n].root = graph_root;
@@ -1480,7 +1695,7 @@ pub const Doc = struct {
         }
         if (runtime) |an| {
             for (an.dataSets()) |s| {
-                if (std.mem.eql(u8, s.ext, ".animgraph")) continue;
+                if (std.mem.eql(u8, s.ext, data_files.animgraph)) continue;
                 if (n == d.data_buf.len) break;
                 d.data_buf[n] = s;
                 n += 1;
@@ -1509,8 +1724,8 @@ pub const Doc = struct {
             d.rigs.source = d.rig_layers.source();
             for (assets.dataSets()) |s| {
                 if (n == d.data_buf.len) break;
-                if (std.mem.eql(u8, s.ext, ".skel2d")) {
-                    d.data_buf[n] = d.rigs.dataSet("skel2d", ".skel2d");
+                if (std.mem.eql(u8, s.ext, data_files.skel2d)) {
+                    d.data_buf[n] = d.rigs.dataSet("skel2d", data_files.skel2d);
                     d.data_buf[n].edit = false;
                     d.data_buf[n].textFn = s.textFn;
                     d.data_buf[n].root = s.root;
@@ -1695,11 +1910,7 @@ pub const Doc = struct {
         d.dataSets()[set].text(path, &out.writer) catch return error.SceneError;
         var buf: [1024]u8 = undefined;
         const full = try d.dataPath(&buf, set, path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, out.written())) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = out.written() });
         d.dataSets()[set].setDirty(.{ .path = path, .dirty = false });
         d.opts.console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
         if (comptime profile.has3d) {
@@ -1764,11 +1975,15 @@ pub const Doc = struct {
     }
 
     /// What the Hierarchy writes next to a row: null for an entity that is not from a scene file,
-    /// "instance" for the root of an instance, the file's name ("hero.scene") for an instance nested
-    /// in another file's tree, "node" for any other node of an instance.
+    /// "instance" for the root of an instance, "prefab did not load" for a placeholder, "has unread
+    /// blocks" for an entity with blocks the load kept without reading them, the file's name
+    /// ("hero.scene") for an instance nested in another file's tree, "node" for any other node of an
+    /// instance; null for an entity that is not from a prefab.
     pub fn rowTag(d: *Doc, e: Entity) ?[]const u8 {
         const w = d.world();
         if (w.has(scene.PrefabLink, e)) return "instance";
+        if (d.placeholderOf(e) != null) return "prefab did not load";
+        if (d.hasUnread(e)) return "has unread blocks";
         if (!w.has(scene.PrefabChild, e)) return null;
         const nr = (scene.nodeOf(w, d.refs().prefabs, e) catch return "node") orelse return "node";
         const mine = nr.node.sources;
@@ -1850,9 +2065,14 @@ pub const Doc = struct {
         const owned = try d.pool.allocator().dupe(u8, path);
         var tab: Tab = .{ .path = owned, .kind = kind, .text = text, .selected = if (kind == .prefab) prefab_root_id else null };
         tab.candidates = d.findContexts(owned, &tab.cand_via);
-        if (tab.candidates.len > 0) tab.context = tab.candidates.items[0];
+        for ([_][]const u8{ d.activePath(), d.tabPath(0) }) |open| {
+            for (tab.candidates.slice()) |cand| {
+                if (tab.context == null and std.mem.eql(u8, cand, open)) tab.context = cand;
+            }
+        }
         try d.tabs.append(d.gpa, tab);
         const idx = d.tabs.items.len - 1;
+        const from = d.active_tab;
         d.switchTab(idx) catch |err| {
             // Not open after all.
             if (d.tabs.items.len == idx + 1) {
@@ -1860,6 +2080,12 @@ pub const Doc = struct {
                 _ = d.tabs.pop();
             }
             return err;
+        };
+        if (kind == .prefab) if (d.entity(prefab_root_id)) |root| if (d.placeholderOf(root)) |held| {
+            d.opts.console.lines(.err, held.why);
+            try d.switchTab(from);
+            try d.closeTab(idx);
+            return error.SceneError;
         };
         return idx;
     }
@@ -1928,7 +2154,7 @@ pub const Doc = struct {
             for (files.items) |f| d.gpa.free(f);
             files.deinit(d.gpa);
         }
-        fileio.listFiles(d.gpa, d.opts.source_dir, ".scene", &files) catch |err| d.opts.console.err("cannot list the scenes: {s}", .{@errorName(err)});
+        fileio.listFiles(d.gpa, d.opts.source_dir, data_files.scene, &files) catch |err| d.opts.console.err("cannot list the scenes: {s}", .{@errorName(err)});
         const main = d.tabPath(0);
         var order: std.ArrayList([]const u8) = .empty;
         order.append(a, main) catch return out;
@@ -2043,9 +2269,14 @@ pub const Doc = struct {
         return d.tabs.items[d.active_tab].context;
     }
 
-    /// Turns the context preview on or off for all tabs.
+    /// Turns the context preview on or off for all tabs. Turning it on gives the active tab the first
+    /// of its `contextCandidates` when it has no context scene.
     pub fn setContextOn(d: *Doc, o: struct { on: bool }) void {
         d.context_on = o.on;
+        if (o.on and d.active_tab < d.tabs.items.len) {
+            const t = &d.tabs.items[d.active_tab];
+            if (t.context == null and t.candidates.len > 0) t.context = t.candidates.items[0];
+        }
         d.applyContext();
     }
 
@@ -2123,11 +2354,7 @@ pub const Doc = struct {
         };
         var buf: [1024]u8 = undefined;
         const full = try d.sourcePath(&buf, link.path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, out.written())) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = out.written() });
         d.files_changed = true;
         d.opts.console.info("saved prefab {s} ({d} bytes)", .{ full, out.written().len });
         return out.toOwnedSlice() catch error.OutOfMemory;
@@ -2229,16 +2456,112 @@ pub const Doc = struct {
 
     // ------------------------------------------------------------------ focus
 
-    /// The outlines of an entity: what the game says, else a point at its transform.
-    pub fn shapesOf(d: *Doc, e: Entity, out: *host_mod.ShapeList) void {
-        if (d.host.shapes) |f| f(d.host.ctx, e, out);
-        if (out.len > 0) return;
-        const entry = d.reg.indexOf(transform.Transform2D) orelse return;
-        const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
-        const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
-        var p: m.Vec2 = undefined;
-        @memcpy(std.mem.asBytes(&p), b[loc.offset..][0..8]);
-        out.add(.{ .kind = .marker, .geom = .{ .point = p } });
+    /// The outlines of an entity: the rectangle its `Sprite2D`, `Mesh2D` or `Skeleton2D` draws, then
+    /// what the game adds, else a point at its world position. A sprite that a `SpriteAnimator2D` plays
+    /// has the rectangle of the frame the Scene view shows, and one with a `Parallax2D` sits where the
+    /// game's view draws it. The answer is kept until the world changes or `forgetShapes`.
+    pub fn shapesOf(d: *Doc, e: Entity) host_mod.ShapeList {
+        if (d.shapes_revision != d.revision) {
+            d.shapes.clearRetainingCapacity();
+            d.shapes_revision = d.revision;
+        }
+        if (d.shapes.get(e.toBits())) |known| return known;
+        var out: host_mod.ShapeList = .{};
+        const w = d.world();
+        const at = transform.computeWorld2D(w, e);
+        if (at) |g| {
+            var pos = g.pos;
+            var drawn: ?m.Rect = null;
+            var z: i32 = 0;
+            if (w.get(sprite2d.Sprite2D, e)) |held| {
+                const sp = if (d.mode == .edit) sprite_anim.previewShown(w, e, held.*) else held.*;
+                if (d.run_assets) |assets| if (sp.visible and sp.texture.len > 0) {
+                    const quad = sprite2d.quadOf(sp, assets.texture(sp.texture)).rect;
+                    drawn = quad;
+                    z = sp.z;
+                    if (w.get(sprite2d.Parallax2D, e)) |px| if (gfx.Gfx.of(w)) |gx| {
+                        pos = px.drawnAt(.{ .gx = gx, .t = g.local(), .quad = quad, .output = 0 });
+                    };
+                };
+            } else if (w.get(mesh2d.Mesh2D, e)) |mesh| {
+                if (mesh.visible and mesh.indices.len >= 3) {
+                    drawn = localBounds(mesh.vertices);
+                    z = mesh.z;
+                }
+            } else if (w.get(skel2d.Skeleton2D, e)) |sk| {
+                if (sk.visible) if (skel2d.deform(d.gpa, w, e, 1) catch null) |posed| {
+                    var skinned = posed;
+                    defer skinned.deinit(d.gpa);
+                    drawn = localBounds(skinned.vertices);
+                    z = sk.z;
+                };
+            }
+            const xf = gfx.Xform.make(pos, g.rot, g.scale);
+            if (drawn) |r| out.add(.{ .kind = .sprite, .z = z, .geom = .{ .quad = .{
+                xf.apply(r.pos),
+                xf.apply(.{ .x = r.end().x, .y = r.pos.y }),
+                xf.apply(r.end()),
+                xf.apply(.{ .x = r.pos.x, .y = r.end().y }),
+            } } });
+        }
+        if (d.host.shapes) |f| f(d.host.ctx, e, &out);
+        if (out.len == 0) if (at) |g| out.add(.{ .kind = .marker, .geom = .{ .point = g.pos } });
+        d.shapes.put(d.gpa, e.toBits(), out) catch |err| d.opts.console.err("outlines: {s}", .{@errorName(err)});
+        return out;
+    }
+
+    /// Drops the outlines `shapesOf` keeps. Call it after anything that moves what an entity draws without changing the document, such as a running game or an animation preview.
+    pub fn forgetShapes(d: *Doc) void {
+        d.shapes.clearRetainingCapacity();
+    }
+
+    fn localBounds(vertices: []const gfx.MeshVertex) ?m.Rect {
+        if (vertices.len == 0) return null;
+        var lo = vertices[0].pos;
+        var hi = lo;
+        for (vertices[1..]) |vx| {
+            lo = .{ .x = @min(lo.x, vx.pos.x), .y = @min(lo.y, vx.pos.y) };
+            hi = .{ .x = @max(hi.x, vx.pos.x), .y = @max(hi.y, vx.pos.y) };
+        }
+        return .{ .pos = lo, .size = hi.sub(lo) };
+    }
+
+    pub const Hit = struct {
+        sid: u32,
+        z: i32,
+        rank: Rank,
+        area: f32,
+
+        pub const Rank = enum(u2) { point, drawn, area };
+
+        fn of(sid: u32, s: host_mod.Shape) Hit {
+            const rank: Rank = if (s.geom == .point) .point else if (s.kind == .sprite) .drawn else .area;
+            return .{ .sid = sid, .z = s.z, .rank = rank, .area = s.area() };
+        }
+
+        fn before(_: void, a: Hit, b: Hit) bool {
+            if (a.z != b.z) return a.z > b.z;
+            if (a.rank != b.rank) return @backingInt(a.rank) < @backingInt(b.rank);
+            if (a.rank == .area and a.area != b.area) return a.area < b.area;
+            return a.sid > b.sid;
+        }
+    };
+
+    /// The entities of `items` with an outline under world point `at`, the one a click selects first.
+    /// `slack` is how far outside an outline still counts, in world units.
+    pub fn pick(d: *Doc, o: struct { items: []const Item, at: m.Vec2, slack: f32, out: *std.ArrayList(Hit) }) Error!void {
+        o.out.clearRetainingCapacity();
+        for (o.items) |it| {
+            const shapes = d.shapesOf(it.e);
+            var best: ?Hit = null;
+            for (shapes.slice()) |s| {
+                if (!s.hit(o.at, o.slack)) continue;
+                const h = Hit.of(it.sid, s);
+                if (best == null or Hit.before({}, h, best.?)) best = h;
+            }
+            if (best) |h| try o.out.append(d.gpa, h);
+        }
+        std.mem.sort(Hit, o.out.items, {}, Hit.before);
     }
 
     /// What the scene view frames for entity `sid`: the union of its outlines that have an extent
@@ -2247,8 +2570,7 @@ pub const Doc = struct {
 
     pub fn focusOf(d: *Doc, sid: u32) ?Focus {
         const e = d.entity(sid) orelse return null;
-        var shp: host_mod.ShapeList = .{};
-        d.shapesOf(e, &shp);
+        const shp = d.shapesOf(e);
         var bounds: ?m.Rect = null;
         var point: ?m.Vec2 = null;
         for (shp.slice()) |s| {
@@ -2379,11 +2701,7 @@ pub const Doc = struct {
         defer d.gpa.free(bytes);
         var buf: [1024]u8 = undefined;
         const path = try d.sourcePath(&buf, d.activePath());
-        fileio.makeParentDirs(path);
-        if (!fileio.writeFile(path, bytes)) {
-            d.opts.console.err("cannot write {s}", .{path});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = path, .bytes = bytes });
         d.dirty = false;
         d.opts.console.info("saved {s} ({d} bytes)", .{ path, bytes.len });
     }
@@ -2424,18 +2742,14 @@ pub const Doc = struct {
     }
 
     fn checkScenePath(path: []const u8) Error!void {
-        if (!std.mem.endsWith(u8, path, ".scene") or path.len <= ".scene".len) return error.BadPath;
+        if (!std.mem.endsWith(u8, path, data_files.scene) or path.len <= data_files.scene.len) return error.BadPath;
         if (path[0] == '/' or std.mem.find(u8, path, "..") != null or std.mem.findScalar(u8, path, '\\') != null) return error.BadPath;
     }
 
     fn writeSceneFile(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
         var buf: [1024]u8 = undefined;
         const full = try d.sourcePath(&buf, path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, bytes)) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = bytes });
         d.opts.console.info("saved {s} ({d} bytes)", .{ full, bytes.len });
     }
 
@@ -2670,14 +2984,17 @@ pub const Doc = struct {
 
     pub const Item = struct { sid: u32, e: Entity };
 
-    /// Every entity of the edited scene (`SceneRefs.loaded`), ascending by id.
+    /// Every entity of the edited scene (`SceneRefs.loaded`), ascending by id. The nodes of an instance
+    /// whose prefab did not load are left out: only its placeholder stands for it.
     pub fn list(d: *Doc, out: *std.ArrayList(Item)) Error!void {
         out.clearRetainingCapacity();
         const scope = d.refs().loaded.scope;
         var q = d.world().query(.{scene.SceneId}).chunks();
         while (q.next()) |ch| {
             for (ch.entities(), ch.slice(scene.SceneId)) |e, sid| {
-                if (sid.scope == scope) try out.append(d.gpa, .{ .sid = sid.id, .e = e });
+                if (sid.scope != scope) continue;
+                if (d.world().get(scene.PrefabChild, e)) |pc| if (d.placeholderOf(pc.root) != null) continue;
+                try out.append(d.gpa, .{ .sid = sid.id, .e = e });
             }
         }
         std.mem.sort(Item, out.items, {}, struct {
@@ -2692,8 +3009,9 @@ pub const Doc = struct {
         const w = d.world();
         const sid = d.sidOf(e) orelse 0;
         if (w.get(scene.Name, e)) |n| return std.mem.print(buf, "{s}  #{d}", .{ n.str, sid }) catch n.str;
-        if (w.get(scene.PrefabLink, e)) |l| {
-            const base = std.Io.Dir.path.basename(l.path);
+        const from: ?[]const u8 = if (w.get(scene.PrefabLink, e)) |l| l.path else if (d.placeholderOf(e)) |held| held.path else null;
+        if (from) |path| {
+            const base = std.Io.Dir.path.basename(path);
             const stem = if (std.mem.findScalarLast(u8, base, '.')) |dot| base[0..dot] else base;
             return std.mem.print(buf, "{s}  #{d}", .{ stem, sid }) catch stem;
         }

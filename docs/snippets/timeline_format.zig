@@ -69,6 +69,8 @@ test "timeline format: the door timeline moves the door, a child's lamp and a na
 }
 
 test "timeline format: paths find children and named entities, and a bad file names the track and the reason" {
+    e.log.expectErr(.{});
+    defer _ = e.log.endExpectedErr();
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const an = h.ctx.world.resource(anim.Anim).?;

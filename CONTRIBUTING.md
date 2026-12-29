@@ -52,6 +52,11 @@ string, a field's `///` doc comment. Fix it there, then run
 the page, when a committed page differs from what the code gives. The `Docs`
 workflow runs it on every pull request.
 
+`zig build docs-gen` also writes `docs/src/zig-version.txt`, the
+`minimum_zig_version` of `build.zig.zon`. A page that names the Zig version
+includes that file, as in `Zig {{#include zig-version.txt}}`, and never writes
+the number by hand.
+
 `zig build docs-coverage` fails when the guide misses part of the public
 interface, and names each missing item and where it goes. It reads the pages
 in `docs/src/` and checks four things:

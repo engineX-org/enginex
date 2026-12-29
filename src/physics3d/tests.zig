@@ -76,7 +76,6 @@ fn spawnStatic(o: struct { w: *World, x: f32, y: f32, z: f32, hx: f32, hy: f32, 
 fn spawnBox(o: struct { w: *World, x: f32, y: f32, z: f32, half: f32, layer: Layer }) Entity {
     return o.w.spawn(.{
         Transform3D{ .pos = .{ .x = o.x, .y = o.y, .z = o.z } },
-        PrevTransform3D{},
         Body3D{},
         Collider{ .shape = .{ .box = .{ .x = o.half, .y = o.half, .z = o.half } }, .layer = o.layer },
     });
@@ -104,7 +103,6 @@ fn spawnRamp(w: *World, x0: f32, deg: f32, len: f32) Entity {
 fn spawnHero(w: *World, x: f32, y: f32, z: f32) Entity {
     return w.spawn(.{
         Transform3D{ .pos = .{ .x = x, .y = y, .z = z } },
-        PrevTransform3D{},
         Body3D{ .kind = .character },
         CharacterState3D{},
         Collider{ .shape = .{ .capsule = .{ .half_height = 0.5, .radius = 0.3 } }, .offset = .{ .y = 0.8 }, .layer = .player },
@@ -739,7 +737,6 @@ test "physics3d: a dynamic body under a static parent simulates in world space a
     const anchor = w.spawn(.{Transform3D{ .pos = .{ .x = 10, .y = 0, .z = 4 }, .rot = Quat.axisAngle(Vec3.up, 0.5) }});
     const box = w.spawn(.{
         Transform3D{ .pos = .{ .x = 0, .y = 3, .z = 0 } },
-        PrevTransform3D{},
         tr.ChildOf{ .parent = anchor },
         Body3D{},
         Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate },
@@ -883,7 +880,7 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     ;
     var w = try newWorld(0);
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "p3.zon", text, .{ .diag = &diag }) catch |e| {
@@ -912,7 +909,7 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     // Loading the saved text and saving again gives the same bytes.
     var w2 = try newWorld(0);
     defer w2.deinit();
-    var p2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var p2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer p2.deinit();
     const savedz = try scene.dupeZ(alloc, saved);
     defer alloc.free(savedz);

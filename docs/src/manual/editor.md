@@ -22,8 +22,11 @@ The panels are docked: Hierarchy on the left, Scene and Game in the middle,
 Inspector on the right, and Assets, Console, Profiler and Render Graph below
 the views. A 3D build has Animation Graph below the Inspector. The first run builds this layout.
 After that, `imgui.ini` in the game's user data folder keeps the layout the
-user made, and View > Reset layout goes back to the first one. The folder is
-named after the game's `Options.name`:
+user made, and View > Reset layout goes back to the first one. A panel has a
+close button on its tab. The Window menu lists every panel with a check mark
+for the open ones and brings a closed one back. A panel that has nothing to
+show in the open scene, such as Skeleton 2D without a skeleton, is listed but
+greyed out. The folder is named after the game's `Options.name`:
 
 | Platform | Folder |
 | --- | --- |
@@ -37,13 +40,16 @@ not show up in version control. A scripted session, the editor check
 neither read nor write it. They start from the first-run layout, so their
 pictures do not depend on a user's layout.
 
+The same folder keeps `recent_scenes.txt`, the scenes behind File > Open
+recent.
+
 | Panel | What it does |
 | --- | --- |
 | Scene | The world through the game's render graph, with the editor camera, a grid, outlines of colliders and triggers, picking and moving. See below. |
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel. |
 | Hierarchy | The entities that have a scene id, as a tree by `ChildOf`. See below. |
 | Inspector | Every registered component of the selection. See below. |
-| Assets | The `.scene` and data files below the source folder. Drag a scene into the Scene view or the Hierarchy to instance it, at the drop position in the Scene view. Double click a scene to open it in a tab, or a style to edit it in the Style panel. |
+| Assets | The `.scene` and data files below the source folder. Drag a scene into the Scene view or the Hierarchy to instance it, at the drop position in the Scene view. Double click a scene to open it in a tab, or a style to edit it in the Style panel. The list updates after each file the editor writes, and every two seconds it picks up files that other programs added or removed. |
 | Style | The data file picked in Assets: its fields, Save and Revert. |
 | Console | The editor's messages, scene load warnings and errors, and the graphics log. |
 | Profiler | The [profiler](profiling.md)'s frame times, GPU time and busiest zones. |
@@ -60,10 +66,22 @@ pictures do not depend on a user's layout.
 | Move | Left drag the selection |
 | Snap to the grid | Hold Ctrl (Cmd), or tick Snap in the toolbar. The grid step is in the toolbar. |
 
-An entity shows the outlines its game gives through `editorShapes`. Without
-them it shows as a point at its `Transform2D`. Moving a parent in the Scene
-view or the Inspector moves its children, since the views draw world
-transforms and the editor brings them up to date every frame.
+A click on what an entity draws selects it. The editor picks by the rectangle
+of its `Sprite2D`, `Mesh2D` or `Skeleton2D`, with the entity's turn, scale and
+flips. A sprite with a `SpriteAnimator2D` has the rectangle of the frame it
+shows, and a sprite with a `Parallax2D` has it where the game's view draws the
+sprite. Where two of them overlap, the click picks the one drawn on top: the
+higher `z`, then the later one in the scene. A game adds outlines of its own
+through `editorShapes`. An entity with no outline shows as a cross at its
+`Transform2D`, and a click on the cross selects it.
+
+The selected entity has a yellow outline with a dot at each corner, and the
+entity under the mouse has a white one. With Outlines on, colliders are green,
+triggers orange and crosses purple.
+
+Moving a parent in the Scene view or the Inspector moves its children, since
+the views draw world transforms and the editor brings them up to date every
+frame.
 
 A selected 2D camera shows its rig, in the Scene view only: its view
 rectangle, its `CameraDeadZone2D` zone, the limits and regions of its
@@ -82,6 +100,8 @@ preview of [Editor hooks](editor-hooks.md#context-preview).
 
 ## The Hierarchy
 
+- An entity the editor could not read in full is red. See
+  [A scene the game cannot read](#a-scene-the-game-cannot-read).
 - Instances of scene files are marked `instance`. An instance nested in
   another file's tree shows its file name, such as `hero.scene`, and the other
   nodes of an instance show `node`.
@@ -122,6 +142,63 @@ rectangles, arrays, optionals, nested structs, strings and entity pickers. The
 Slices cannot be resized in the Inspector. A node of a prefab tree cannot be
 deleted on its own in a scene tab. A prefab tab can delete it from the file.
 
+## A scene the game cannot read
+
+A scene can name a component the game does not have, a field a component
+does not have, or a prefab file that is missing or does not load. A load keeps
+each of them unread and goes on, as [Scenes](scenes.md) describes. A run of
+the game logs a warning for each with its file, line and column, and
+`--scene-check` fails on the file. The editor lists every such error in the
+Console and shows what the load kept:
+
+| In the file | In the editor |
+| --- | --- |
+| A component the game does not have | A red block on its entity in the Inspector, headed `(unknown component)`, with the error and the text of the file |
+| A component whose value does not read, such as one with an unknown field | The same block, headed `(does not read)`. The entity does not have the component, or has the value of its prefab. |
+| A `.remove` entry that names a component the game does not have | The same block, headed `(removes an unknown component)` |
+| An instance of a prefab that is missing or does not load | A placeholder entity, red in the Hierarchy and marked `prefab did not load`. The 2D and the 3D Scene view draw a crossed box with the file name at its transform. |
+
+The Hierarchy shows an entity with a block in red, marked `has unread blocks`.
+
+Each block has two buttons:
+
+- Remove takes the block out of the scene.
+- Rename to... gives a component block another name and keeps its text. When
+  the game has a component of that name and the text reads as its value, the
+  block becomes that component. A `.remove` entry has no rename.
+
+Both are one undo step. The Inspector refuses to add a component while a block
+of the same name is there.
+
+A placeholder has the `Transform2D`, `Transform3D` and `ChildOf` of its block
+when they read without the prefab, so it keeps its place and its children.
+Its Inspector shows the path, the error and the block's text. Prefab path...
+sets another path. When that file loads, the entity becomes an instance of it
+with the overrides the block had. A placeholder can be renamed and deleted.
+The editor refuses to move it, duplicate it, give it a parent or change its
+components.
+
+Save writes all of it back as the file had it, so a scene opened and saved
+with no edit keeps its bytes when it was in the form the editor saves. A block
+of a component the game does not have is written after the entity's other
+components.
+
+A prefab file is read the same way. A component the game does not have, a
+value that does not read and such a `.remove` entry do not stop the file from
+loading, so its instances stay instances. The Console lists the errors with the
+prefab file's name. On an instance, the Inspector shows each block of the
+prefab's node with its file, such as `(unknown component, in
+prefabs/wall.scene)`, and its buttons are off. Open the prefab file in a tab to
+settle it. There the root or the node with the block is red, and Remove and
+Rename to... write the prefab file at once, as one undo step that puts the
+file's bytes back. Ctrl+S in the tab writes the blocks that are left back as
+the file had them.
+
+The editor does not open a file that is not valid ZON, or one with an unknown
+key or a duplicate id. It prints the error and exits. A prefab file with such
+an error, or one that names a prefab that does not load, makes its instances
+placeholders and opens in no tab: the Console has its error.
+
 ## Play and Stop
 
 The toolbar has Play. While the game runs it has Stop and Pause, then
@@ -135,19 +212,25 @@ Resume.
 ## Undo and saving
 
 Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes, also across Play and Stop.
-A drag or a run of typing is one undo step.
+A drag or a run of typing is one undo step. On macOS these shortcuts use Cmd
+in place of Ctrl, and the menus say so.
 
 Ctrl+S writes the scene file in the source folder. Saving an unedited scene
 gives the bytes of the file. The File menu has:
 
 - New scene: `scenes/new_scene.scene`, or `new_scene_2.scene` and up when
   that name is taken, in its own tab;
+- Open (Ctrl+O): a list of the scenes below the source folder, with a filter
+  and a folder list like the asset pickers. The one clicked opens in a tab,
+  or its tab comes forward;
+- Open recent: the last 10 scenes opened in a tab, newest first, kept between
+  sessions;
 - Save as: writes the tab under a new name and keeps editing it under that
   name;
 - Save selection as scene: writes the entity, its `ChildOf` descendants and
   their prefab trees as a scene file, and replaces them with an instance of
   that file;
-- Rescan assets, and Reload files from disk.
+- Rescan assets (the Assets list also rescans by itself), and Reload files from disk.
 
 A path typed in Save as is a name below the source folder. An absolute path
 below that folder is accepted and stored as that name, and an absolute path

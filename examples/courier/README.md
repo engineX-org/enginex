@@ -117,7 +117,7 @@ depends on the game). The game does not build entities, it finds them by compone
   (`eye glint`, `halo`, `heal glow`). The game adds the body when it builds the hero: a child entity with a
   `Sprite2D` and a `SpriteAnimator2D` on `anim/hero.anim2d`, whose clips are the `Anim` states and whose frames the
   build packs from `assets/art/hero/anim` (`sheetpack`, see "Tweens and timelines" of the main README). Enemies do the same
-  with `anim/rebel.anim2d`, `anim/trooper.anim2d` and `anim/mite.anim2d`. A respawn moves the entity (`physics2d.teleport` and `transform.settle2D`); nothing is
+  with `anim/rebel.anim2d`, `anim/trooper.anim2d` and `anim/mite.anim2d`. A respawn moves the entity (`physics2d.teleport`); nothing is
   made again.
 - The camera rig is entities: `Camera2D`, `CameraFollow2D` (the target is an entity reference to the hero),
   `CameraLookAhead2D`, `CameraConfiner2D` with its `regions` and `limits` as data in pixels (they replace the old
@@ -143,7 +143,7 @@ then `world.update`:
 
 | Phase | Systems |
 |---|---|
-| `.pre_update` | `transform.ensureGlobals2D`, `transform.savePrev2D` (`PrevTransform2D`, for render interpolation), `transform.propagate2D` |
+| `.pre_update` | `transform.savePrev2D` (`PrevTransform2D`, for render interpolation), `transform.propagate2D` |
 | `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead`, then the engine's particles and `anim` (tweens and delayed calls) |
 | `.post_update` | `transform.propagate2D`, the physics systems (and `propagate2D` again), then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes |
 
