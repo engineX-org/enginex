@@ -106,6 +106,9 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
             const path = ig.payloadPath(pl);
             if (editable) ed.addPrefab(path, null);
         }
+        if (c.igAcceptDragDropPayload("IMAGE", 0)) |pl| {
+            if (editable) ed.addSprite(ig.payloadPath(pl), null);
+        }
         c.igEndDragDropTarget();
     }
 }

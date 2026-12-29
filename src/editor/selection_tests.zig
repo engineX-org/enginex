@@ -9,6 +9,7 @@ const m3 = @import("../math3d.zig");
 const profile = @import("../profile.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
+const sprite2d = @import("../sprite2d.zig");
 const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
 const tr = @import("../transform.zig");
@@ -31,6 +32,11 @@ pub const scene_path = "scenes/sel.scene";
 pub const Lamp = struct {
     energy: f32 = 1,
     on: bool = true,
+};
+
+pub const Style = struct {
+    sprite: []const u8 = "",
+    gain: f32 = 1,
 };
 
 pub const Wire = struct {
@@ -66,6 +72,12 @@ const Game = struct {
     reg: scene.Registry,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
+    styles: scene.Store(Style),
+    data_sets: [1]scene.DataSet,
+
+    pub fn editorData(g: *Game) []const scene.DataSet {
+        return &g.data_sets;
+    }
 
     fn load(g: *Game, text: []const u8) !void {
         g.link.debug = &g.shapes;
@@ -99,6 +111,7 @@ const Game = struct {
 const scene_window = [4]f32{ 0, 24, 600, 500 };
 const hierarchy_window = [4]f32{ 600, 24, 300, 500 };
 const inspector_window = [4]f32{ 900, 24, 600, 800 };
+const assets_window = [4]f32{ 0, 524, 900, 376 };
 
 pub const Rig = struct {
     scratch: test_scratch.Scratch,
@@ -117,10 +130,12 @@ pub const Rig = struct {
         r.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         r.game = try alloc.create(Game);
         r.game.shapes = .{};
-        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire });
+        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, sprite2d.Sprite2D });
         r.game.link = .{ .gpa = alloc, .gfx = r.gx, .assets = r.run_assets };
         r.game.disk = .{ .root = r.scratch.path() };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
+        r.game.styles = .init(alloc, r.game.disk.source());
+        r.game.data_sets = .{r.game.styles.dataSet("style", ".style")};
         r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source() });
         try r.game.load(scene_text);
         r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = scene_path, .source_dir = r.scratch.path() }, .gfx = r.gx, .assets = r.run_assets });
@@ -151,6 +166,7 @@ pub const Rig = struct {
         r.game.link.deinit();
         r.game.shapes.deinit();
         r.game.prefabs.deinit();
+        r.game.styles.deinit();
         r.gx.destroy();
         alloc.destroy(r.game);
         r.ed.destroy();
@@ -169,13 +185,17 @@ pub const Rig = struct {
         ed.is3d = false;
         ed.shortcuts();
         ed.mainMenu();
-        inline for (.{ scene_window, hierarchy_window, inspector_window }, 0..) |at, i| {
+        inline for (.{ scene_window, hierarchy_window, inspector_window, assets_window }, 0..) |at, i| {
             c.igSetNextWindowPos(ig.v2(at[0], at[1]), 0);
             c.igSetNextWindowSize(ig.v2(at[2], at[3]), 0);
             switch (i) {
                 0 => ed.viewport.sceneView(ed),
                 1 => ed.hierarchy.draw(ed),
-                else => ed.inspector.draw(ed),
+                2 => ed.inspector.draw(ed),
+                else => {
+                    ed.assets.sync(.{ .ed = ed, .dt = 0 });
+                    ed.assets.draw(ed);
+                },
             }
         }
         c.igEndFrame();
@@ -227,6 +247,11 @@ pub const Rig = struct {
             r.mouseTo(.{ .x = from.x + (to.x - from.x) * t, .y = from.y + (to.y - from.y) * t });
         }
         r.button(.{ .down = false });
+    }
+
+    pub fn typeText(r: *Rig, chars: [:0]const u8) void {
+        c.ImGuiIO_AddInputCharactersUTF8(ig.io(), chars.ptr);
+        r.settle();
     }
 
     pub fn press(r: *Rig, k: c.ImGuiKey) void {

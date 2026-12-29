@@ -586,6 +586,8 @@ pub const Mixer = struct {
     mix_tmp: [4096 * 2]f32 = undefined,
     sounds: std.StringHashMapUnmanaged(?*Sound) = .empty,
     stream_files: std.StringHashMapUnmanaged(?*StreamData) = .empty,
+    forgotten_sounds: std.ArrayList(*Sound) = .empty,
+    forgotten_streams: std.ArrayList(*StreamData) = .empty,
 
     pub fn create(o: struct { gpa: std.mem.Allocator }) !*Mixer {
         const mx = try o.gpa.create(Mixer);
@@ -614,18 +616,22 @@ pub const Mixer = struct {
         var sounds = mx.sounds.iterator();
         while (sounds.next()) |entry| {
             mx.gpa.free(entry.key_ptr.*);
-            const snd = entry.value_ptr.* orelse continue;
+            if (entry.value_ptr.*) |snd| mx.forgotten_sounds.append(mx.gpa, snd) catch @panic("oom");
+        }
+        mx.sounds.deinit(mx.gpa);
+        for (mx.forgotten_sounds.items) |snd| {
             alloc.free(snd.pcm);
             alloc.destroy(snd);
         }
-        mx.sounds.deinit(mx.gpa);
+        mx.forgotten_sounds.deinit(mx.gpa);
         var files = mx.stream_files.iterator();
         while (files.next()) |entry| {
             mx.gpa.free(entry.key_ptr.*);
-            const data = entry.value_ptr.* orelse continue;
-            data.destroy();
+            if (entry.value_ptr.*) |data| mx.forgotten_streams.append(mx.gpa, data) catch @panic("oom");
         }
         mx.stream_files.deinit(mx.gpa);
+        for (mx.forgotten_streams.items) |data| data.destroy();
+        mx.forgotten_streams.deinit(mx.gpa);
         mx.gpa.destroy(mx);
     }
 
@@ -1029,6 +1035,34 @@ pub const Mixer = struct {
                 if (nc > 1) out[f * nc + 1] = sfx[k * 2 + 1] + ambience[k * 2 + 1] + music[k * 2 + 1];
             }
             at += n;
+        }
+    }
+
+    /// The mixer the audio systems of `w` play through, or null in a world without `install`.
+    pub fn of(w: *ecs.World) ?*Mixer {
+        return (w.resource(Output) orelse return null).mixer;
+    }
+
+    /// Drops the sounds and streams loaded from the file `path`, or from the files below the folder
+    /// `path`, so the next play reads the disk again. A voice that plays one keeps it until `destroy`.
+    pub fn forget(mx: *Mixer, path: []const u8) void {
+        while (true) {
+            var it = mx.sounds.keyIterator();
+            const key = while (it.next()) |k| {
+                if (fileio.isOrBelow(k.*, path)) break k.*;
+            } else break;
+            const gone = mx.sounds.fetchRemove(key).?;
+            mx.gpa.free(gone.key);
+            if (gone.value) |snd| mx.forgotten_sounds.append(mx.gpa, snd) catch @panic("oom");
+        }
+        while (true) {
+            var it = mx.stream_files.keyIterator();
+            const key = while (it.next()) |k| {
+                if (fileio.isOrBelow(k.*, path)) break k.*;
+            } else break;
+            const gone = mx.stream_files.fetchRemove(key).?;
+            mx.gpa.free(gone.key);
+            if (gone.value) |data| mx.forgotten_streams.append(mx.gpa, data) catch @panic("oom");
         }
     }
 

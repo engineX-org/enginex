@@ -1,5 +1,6 @@
 //! Small file helpers on top of libc, so the engine does not depend on the churn in std.Io.
 const build_options = @import("build_options");
+const builtin = @import("builtin");
 const log = @import("log.zig");
 const paths = @import("platform/paths.zig");
 const std = @import("std");
@@ -11,6 +12,8 @@ extern "c" fn fread(ptr: [*]u8, size: usize, n: usize, f: *FILE) usize;
 extern "c" fn fwrite(ptr: [*]const u8, size: usize, n: usize, f: *FILE) usize;
 extern "c" fn fseek(f: *FILE, off: c_long, whence: c_int) c_int;
 extern "c" fn ftell(f: *FILE) c_long;
+extern "c" fn system(cmd: [*:0]const u8) c_int;
+extern "c" fn rename(from: [*:0]const u8, to: [*:0]const u8) c_int;
 
 /// Global allocator. With `-Dprofile=true` it wraps the C allocator and counts calls and bytes
 /// (atomic counters, read per frame by the profiler); otherwise it is the C allocator.
@@ -145,6 +148,12 @@ pub fn absolute(buf: []u8, path: []const u8) ?[]const u8 {
     const n = std.process.currentPath(io, &cwd_buf) catch return null;
     var fba: std.heap.FixedBufferAllocator = .init(buf);
     return std.Io.Dir.path.resolveAlloc(fba.allocator(), &.{ cwd_buf[0..n], path }) catch null;
+}
+
+/// Whether the relative path `path` is `target` or a path below the folder `target`.
+pub fn isOrBelow(path: []const u8, target: []const u8) bool {
+    if (!std.mem.startsWith(u8, path, target)) return false;
+    return path.len == target.len or path[target.len] == '/';
 }
 
 pub fn dirExists(path: []const u8) bool {
@@ -308,14 +317,25 @@ pub fn writeFile(path: [:0]const u8, data: []const u8) bool {
 /// are skipped. The strings belong to `gpa`. This is how the editor lists scenes, styles and textures,
 /// on every platform the engine builds for.
 pub fn listFiles(gpa: std.mem.Allocator, dir_path: []const u8, ext: []const u8, out: *std.ArrayList([]u8)) !void {
+    return listBelow(.{ .gpa = gpa, .dir_path = dir_path, .kind = .file, .ext = ext, .out = out });
+}
+
+/// `listFiles` for the folders below `dir_path`, empty ones too.
+pub fn listFolders(gpa: std.mem.Allocator, dir_path: []const u8, out: *std.ArrayList([]u8)) !void {
+    return listBelow(.{ .gpa = gpa, .dir_path = dir_path, .kind = .directory, .ext = "", .out = out });
+}
+
+fn listBelow(o: struct { gpa: std.mem.Allocator, dir_path: []const u8, kind: std.Io.File.Kind, ext: []const u8, out: *std.ArrayList([]u8) }) !void {
+    const gpa = o.gpa;
+    const out = o.out;
     const io = std.Io.Threaded.global_single_threaded.io();
-    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return error.CannotList;
+    var dir = std.Io.Dir.cwd().openDir(io, o.dir_path, .{ .iterate = true }) catch return error.CannotList;
     defer dir.close(io);
     var walker = try dir.walk(gpa);
     defer walker.deinit();
     const first = out.items.len;
     walk: while (walker.next(io) catch null) |entry| {
-        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ext)) continue;
+        if (entry.kind != o.kind or !std.mem.endsWith(u8, entry.path, o.ext)) continue;
         var parts = std.mem.tokenizeAny(u8, entry.path, "/\\");
         while (parts.next()) |part| {
             if (part.len > 0 and part[0] == '.') continue :walk;
@@ -334,6 +354,47 @@ pub fn listFiles(gpa: std.mem.Allocator, dir_path: []const u8, ext: []const u8, 
             return std.mem.lessThan(u8, a, b);
         }
     }.lt);
+}
+
+/// Moves the file or folder `from` to `to`, creating the folders in front of `to`. False when the
+/// platform refuses, as it does when `to` is a folder that holds files.
+pub fn move(from: [:0]const u8, to: [:0]const u8) bool {
+    makeParentDirs(to);
+    return rename(from.ptr, to.ptr) == 0;
+}
+
+/// Removes the folder `path` when it is empty. False when it is not, or is not a folder.
+pub fn removeEmptyDir(path: []const u8) bool {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    std.Io.Dir.cwd().deleteDir(io, path) catch return false;
+    return true;
+}
+
+/// The shell command that shows the file or folder `path` in the platform's file manager: Finder with
+/// the item selected on macOS, Explorer on Windows, and the handler of the folder (`xdg-open`)
+/// elsewhere. Null when it does not fit in `buf`.
+pub fn revealCommand(buf: []u8, path: []const u8) ?[:0]const u8 {
+    var w = std.Io.Writer.fixed(buf);
+    switch (builtin.os.tag) {
+        .windows => w.print("explorer /select,\"{s}\"", .{path}) catch return null,
+        else => {
+            const shown = if (builtin.os.tag == .macos or dirExists(path)) path else std.Io.Dir.path.dirname(path) orelse ".";
+            w.writeAll(if (builtin.os.tag == .macos) "open -R '" else "xdg-open '") catch return null;
+            for (shown) |ch| {
+                if (ch == '\'') w.writeAll("'\\''") catch return null else w.writeByte(ch) catch return null;
+            }
+            w.writeAll(if (builtin.os.tag == .macos) "'" else "' >/dev/null 2>&1 &") catch return null;
+        },
+    }
+    w.writeByte(0) catch return null;
+    const text = w.buffered();
+    return text[0 .. text.len - 1 :0];
+}
+
+/// Runs `revealCommand` for `path`. False when the command does not fit or the shell reports a failure.
+pub fn reveal(path: []const u8) bool {
+    var buf: [2048]u8 = undefined;
+    return system((revealCommand(&buf, path) orelse return false).ptr) == 0;
 }
 
 /// mkdir -p for the directories in front of the last path component.
@@ -397,4 +458,13 @@ test "fileio: with an AssetIo, has, read and size agree on packed files that are
     try std.testing.expectEqual(@as(?[]u8, null), files.read("packed/missing.txt"));
     try std.testing.expectEqual(@as(?u64, null), files.size("packed/missing.txt"));
     try std.testing.expectEqual(@as(i96, 0), files.modified("packed/level.txt"));
+}
+
+test "fileio: the reveal command keeps a quote in a path inside its argument (a shell line: a wrong quote runs the rest of the name as a command)" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var buf: [256]u8 = undefined;
+    const cmd = revealCommand(&buf, "/nonexistent-enginex-root/it's; rm x/a.png").?;
+    const quoted = "'/nonexistent-enginex-root/it'\\''s; rm x";
+    try std.testing.expect(std.mem.find(u8, cmd, quoted) != null);
+    try std.testing.expectEqual(@as(?[:0]const u8, null), revealCommand(buf[0..8], "/a/b/c.png"));
 }

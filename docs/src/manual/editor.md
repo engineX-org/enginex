@@ -49,7 +49,7 @@ recent.
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel. |
 | Hierarchy | The entities that have a scene id, as a tree by `ChildOf`. See below. |
 | Inspector | Every registered component of the selection. See below. |
-| Assets | The `.scene` and data files below the source folder. Drag a scene into the Scene view or the Hierarchy to instance it, at the drop position in the Scene view. Stamp paints the selected scene onto the grid, see [Stamping a prefab](#stamping-a-prefab). Double click a scene to open it in a tab, or a style to edit it in the Style panel. The list updates after each file the editor writes, and every two seconds it picks up files that other programs added or removed. |
+| Assets | The scenes, data files, images, sounds, fonts and models of the project, with file commands. Stamp paints the selected scene onto the grid, see [Stamping a prefab](#stamping-a-prefab). See [The Assets panel](#the-assets-panel). |
 | Style | The data file picked in Assets: its fields, Save and Revert. |
 | Console | The editor's messages, scene load warnings and errors, and the graphics log. |
 | Profiler | The [profiler](profiling.md)'s frame times, GPU time and busiest zones. |
@@ -213,6 +213,63 @@ made of tiles or blocks.
   row: the file that defines it, the files that hold or layer on it, then the
   tab's file. Each opens in its own tab.
 
+## The Assets panel
+
+The panel shows two folders as trees: the source folder with the scenes and
+data files, and the asset folder with the images, sounds, fonts, models and
+the data files the game reads from there. A game that keeps both in one
+folder has one tree. It lists the files whose ending the
+engine reads, and the files of the game's own data sets. The list updates after
+each file the editor writes, and every two seconds it picks up files that
+other programs added or removed.
+
+An image has a small picture on its row. A scene or prefab shows its
+`Sprite2D` entities, each where the file puts it, with a `SpriteAnimator2D`
+on its first frame. A file without a sprite, such as a 3D prefab, has no
+picture. Hover a picture to see it larger.
+
+| Action | Input |
+| --- | --- |
+| Open a scene in a tab | Double click it, or select it and press Open |
+| Edit a style | Double click the data file. It opens in the Style panel. |
+| Instance a scene | Drag it into the Scene view or the Hierarchy. In the Scene view it lands at the drop position. |
+| Make a sprite | Drag an image into the Scene view or the Hierarchy |
+| Move a file or folder | Drag it onto a folder of the same tree |
+| File commands | Right click a row: Rename, Delete, New folder, Reveal in file manager |
+
+An image dropped into a 2D scene makes an entity named after the file, with a
+`Transform2D` at the drop position and a `Sprite2D` that draws the image. It
+is one undo step. A 3D scene takes no sprite: the drop changes nothing and the
+Console says so.
+
+Rename and a move are one undo step each. The step moves the file and writes
+every scene, prefab and data file of the two folders that names it with the
+new path. The open tabs get the new path too, and keep their unsaved edits. A
+string names a file when it is the file's whole path, so a field of a game's
+own component that holds a scene path follows the rename. A folder takes the
+paths below it along. A file keeps its ending, and a path that is taken is
+refused with a line in the Console. A data file with unsaved edits that the
+step would write or move stops it: save the file first.
+
+Nothing keeps the old path. The textures, fonts, sounds, models, clip
+libraries, decals, sky and data files loaded under it are dropped and read
+again on their next use, so a new file under the old name is a file of its
+own. The undo steps of every tab, File > Open recent, the Style panel and the
+Animation Graph Editor, Skeleton 2D and Bone Map panels follow the new path.
+Undo of a rename is refused while another file has the old name.
+
+Delete asks first and lists the scenes, prefabs and data files that still name
+the file. Undo writes the file again. A scene that is open in a tab cannot be
+deleted. Only the undo of the delete brings the file back: an older step
+of another tab that would write the deleted file is refused with a line in
+the Console and stays in its history. A panel that had the file open closes
+it. A folder is deleted only when it is empty, and undo does not bring it
+back. New folder makes `new_folder` and starts its rename. It is not an undo
+step.
+
+Reveal in file manager shows the file in Finder on macOS and in Explorer on
+Windows. On Linux it opens the file's folder with `xdg-open`.
+
 ## The Inspector
 
 The Inspector draws every registered component of the selection from the
@@ -239,8 +296,10 @@ rectangles, arrays, optionals, nested structs, strings and entity pickers. The
   component list has a filter box and groups the components by area, with the
   game's own under "Game" at the top. A component the entity has stays in
   the list, greyed out and marked as present.
-- A string field with a texture hint shows a thumbnail and a `...` picker of
-  the png files below the asset root, filtered by folder and text.
+- A string field with an asset hint has a `...` picker of the files of that
+  kind, filtered by folder and text. The `(none)` row at the top empties the
+  field. A texture field shows a thumbnail of its image, and its picker shows
+  a picture on each row.
 - A field with a `pick` hint shows a list with a filter, as
   [Editor hooks](editor-hooks.md#fields-picked-from-a-list) describes.
 - On a prefab instance, Apply to scene file writes the instance's values into
@@ -330,8 +389,8 @@ gives the bytes of the file. The File menu has:
 - New scene: `scenes/new_scene.scene`, or `new_scene_2.scene` and up when
   that name is taken, in its own tab;
 - Open (Ctrl+O): a list of the scenes below the source folder, with a filter
-  and a folder list like the asset pickers. The one clicked opens in a tab,
-  or its tab comes forward;
+  and a folder list like the asset pickers, and a picture of each scene's
+  sprites. The one clicked opens in a tab, or its tab comes forward;
 - Open recent: the last 10 scenes opened in a tab, newest first, kept between
   sessions;
 - Save as: writes the tab under a new name and keeps editing it under that

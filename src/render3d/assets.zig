@@ -101,6 +101,8 @@ pub const MorphGpu = struct {
 
 pub const Asset = struct {
     path: []u8,
+    /// `Models.forget` took the model out of `find`: its file was moved, replaced or deleted.
+    forgotten: bool = false,
     model: Model,
     meshes: []MeshGpu,
     /// Created on demand, per image of the model, once as sRGB and once as linear.
@@ -173,7 +175,7 @@ pub const Models = struct {
 
     pub fn find(m: *const Models, path: []const u8) ?Handle {
         for (m.slots.items, 0..) |slot, i| if (slot) |a| {
-            if (std.mem.eql(u8, a.path, path)) return @intCast(i);
+            if (!a.forgotten and std.mem.eql(u8, a.path, path)) return @intCast(i);
         };
         return null;
     }
@@ -186,6 +188,18 @@ pub const Models = struct {
         };
         m.slots.append(alloc, a) catch @panic("oom");
         return @intCast(m.slots.items.len - 1);
+    }
+
+    /// Makes `load`, `find` and `fileTexture` read the file `rel`, and the files below the folder
+    /// `rel`, from the disk again. A model or texture that is loaded stays as it is for the handles
+    /// and views that name it, until it is unloaded.
+    pub fn forget(m: *Models, rel: []const u8) void {
+        for (m.slots.items) |slot| if (slot) |a| {
+            if (fileio.isOrBelow(a.path, rel)) a.forgotten = true;
+        };
+        for (m.file_textures.items) |*f| {
+            if (fileio.isOrBelow(f.path, rel)) f.forgotten = true;
+        }
     }
 
     /// Loads `path` (relative to the asset root) or returns the handle it already has. The images decode on `pool`
@@ -439,7 +453,7 @@ pub const Models = struct {
     /// A texture file of the asset root (PNG or JPEG) as a texture with mips; cached by path and
     /// colour space. `srgb` for colours, false for data. A file that is missing gives a white texture.
     pub fn fileTexture(m: *Models, path: []const u8, srgb: bool) sg.View {
-        for (m.file_textures.items) |f| if (f.srgb == srgb and std.mem.eql(u8, f.path, path)) return if (f.tex.img.id != 0) f.tex.view else m.defaultView(0);
+        for (m.file_textures.items) |f| if (!f.forgotten and f.srgb == srgb and std.mem.eql(u8, f.path, path)) return if (f.tex.img.id != 0) f.tex.view else m.defaultView(0);
         m.defaults();
         var tex: Tex = .{};
         if (m.owner.files.read(path)) |bytes| {
@@ -630,7 +644,7 @@ fn imageAverage(a: *const Asset, image: u32) ?[3]f32 {
     return out;
 }
 
-const FileTex = struct { path: []u8, srgb: bool, tex: Tex };
+const FileTex = struct { path: []u8, srgb: bool, tex: Tex, forgotten: bool = false };
 
 /// All mip levels of one image, packed one after the other (what sokol wants as one range).
 pub const Mipped = struct { data: []u8, w: usize, h: usize, mips: u32 };

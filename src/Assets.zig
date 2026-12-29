@@ -29,6 +29,7 @@ files: fileio.AssetFiles = .{},
 device: bool = false,
 load_times: ?*startup.Table = null,
 textures: std.StringHashMapUnmanaged(*gfx.Texture) = .empty,
+forgotten: std.ArrayList(*gfx.Texture) = .empty,
 fonts: text.Fonts,
 hot: Hot = .{},
 models: Models,
@@ -82,6 +83,35 @@ pub fn unload(self: *Assets) void {
         self.gpa.free(e.key_ptr.*);
     }
     self.textures.clearAndFree(self.gpa);
+    for (self.forgotten.items) |t| {
+        if (self.device and t.img.id != 0) gfx.destroyTexture(t);
+        self.gpa.destroy(t);
+    }
+    self.forgotten.clearAndFree(self.gpa);
+}
+
+/// Drops the textures, fonts, models, clip libraries, decal layers and sky loaded from the file `rel`,
+/// or from the files below the folder `rel`, so the next use reads the disk again. Call it when the
+/// file was moved, replaced or deleted. A texture or font that something still holds stays valid
+/// until `unload`.
+pub fn forget(self: *Assets, rel: []const u8) void {
+    while (true) {
+        var it = self.textures.keyIterator();
+        const key = while (it.next()) |k| {
+            if (fileio.isOrBelow(k.*, rel)) break k.*;
+        } else break;
+        const gone = self.textures.fetchRemove(key).?;
+        self.gpa.free(gone.key);
+        self.forgotten.append(self.gpa, gone.value) catch @panic("oom");
+    }
+    self.fonts.forget(rel);
+    if (comptime profile.has3d) {
+        self.models.forget(rel);
+        self.streaming.forget(rel);
+        self.clips.forget(rel);
+        self.decals.forget(rel);
+        self.sky.forget(rel);
+    }
 }
 
 /// Loads a PNG or JPEG image relative to the asset root, cached by path. A missing file, or one that does not

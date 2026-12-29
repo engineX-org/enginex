@@ -166,6 +166,7 @@ const gpa = fileio.alloc;
 
 const Layer = struct {
     path: []u8,
+    forgotten: bool = false,
     mips: []const u8,
 };
 
@@ -191,11 +192,19 @@ pub const Layers = struct {
         ls.dirty = true;
     }
 
+    /// Makes the next `of` for the file `rel`, or a file below the folder `rel`, read the disk again
+    /// into a new layer. The old layer keeps its pixels for the decals that use it.
+    pub fn forget(ls: *Layers, rel: []const u8) void {
+        for (ls.list.items) |*l| {
+            if (fileio.isOrBelow(l.path, rel)) l.forgotten = true;
+        }
+    }
+
     /// The layer of the texture file `path`, loading it on the first call; -1 for no path, a file that cannot be read, or a
     /// full array.
     pub fn of(ls: *Layers, path: []const u8) i32 {
         if (path.len == 0) return -1;
-        for (ls.list.items, 0..) |l, i| if (std.mem.eql(u8, l.path, path)) return if (l.mips.len > 0) @intCast(i) else -1;
+        for (ls.list.items, 0..) |l, i| if (!l.forgotten and std.mem.eql(u8, l.path, path)) return if (l.mips.len > 0) @intCast(i) else -1;
         if (ls.list.items.len >= max_layers) {
             if (!ls.warned_full) log.warn("render3d: more than {d} decal textures, the rest are not used\n", .{max_layers});
             ls.warned_full = true;

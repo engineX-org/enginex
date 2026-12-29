@@ -110,6 +110,8 @@ const Stamp = struct { size: u64 = 0, mtime: i96 = 0 };
 pub const Library = struct {
     owner: *Clips,
     path: []u8,
+    /// `Clips.forget` took the library out of the lookups: its file was moved, replaced or deleted.
+    forgotten: bool = false,
     hash: u64,
     stamp: Stamp = .{},
     failed: bool,
@@ -445,7 +447,7 @@ pub const Clips = struct {
     }
 
     fn find(cs: *const Clips, path: []const u8) ?*Library {
-        for (cs.libraries.items) |l| if (std.mem.eql(u8, l.path, path)) return l;
+        for (cs.libraries.items) |l| if (!l.forgotten and std.mem.eql(u8, l.path, path)) return l;
         return null;
     }
 
@@ -631,7 +633,7 @@ pub const Clips = struct {
         var i: usize = 0;
         while (i < cs.libraries.items.len) : (i += 1) {
             const l = cs.libraries.items[i];
-            if (cs.files().size(l.path) == null) continue;
+            if (l.forgotten or cs.files().size(l.path) == null) continue;
             if (l.mapsChanged()) {
                 l.reloadOne();
                 any = true;
@@ -650,6 +652,14 @@ pub const Clips = struct {
             any = true;
         }
         return any;
+    }
+
+    /// Makes the next use of the library file `rel`, or of a file below the folder `rel`, read the
+    /// disk again. The clips baked from it stay for the entities that play them.
+    pub fn forget(cs: *Clips, rel: []const u8) void {
+        for (cs.libraries.items) |l| {
+            if (fileio.isOrBelow(l.path, rel)) l.forgotten = true;
+        }
     }
 
     pub fn reload(cs: *Clips, path: []const u8) bool {

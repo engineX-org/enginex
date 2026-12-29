@@ -173,6 +173,18 @@ pub fn reset(ui: *Ui) void {
     ui.* = .{ .console = con };
 }
 
+/// Follows a model file the editor moved, with the bone map next to it, and closes the map when the
+/// model was deleted.
+pub fn pathChanged(ui: *Ui, change: doc_mod.PathChange) void {
+    var buf: [1024]u8 = undefined;
+    const now = change.move.apply(&buf, ui.openAsset()) orelse return;
+    const n = if (change.gone) 0 else @min(now.len, ui.asset.len);
+    @memcpy(ui.asset[0..n], now[0..n]);
+    ui.asset_len = n;
+    ui.path_len = if (change.gone) 0 else glue.pathOf(&ui.path, ui.openAsset()).len;
+    ui.drop_asked = null;
+}
+
 pub fn openPath(ui: *const Ui) []const u8 {
     return ui.path[0..ui.path_len];
 }

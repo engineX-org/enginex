@@ -4,6 +4,7 @@
 //! Layout assumptions: a struct field sits at `Field.offset` in its parent, an array is `len` elements
 //! of `elem.size`, and a slice or string is a pointer followed by a length. Optionals and unions are
 //! never read by layout: the `Field` has generated accessors (`Field.opt`, `Field.un`).
+const asset_refs = @import("asset_refs.zig");
 const ecs = @import("../ecs/ecs.zig");
 const field_docs = @import("field_docs");
 const scene = @import("../scene/scene.zig");
@@ -291,6 +292,47 @@ const PoolCopy = struct {
 pub fn detach(f: *const Field, bytes: []u8, pool: Allocator) bool {
     var s: PoolCopy = .{ .pool = pool };
     walk(f, bytes, &s);
+    return !s.failed;
+}
+
+const PathRename = struct {
+    pool: Allocator,
+    move: asset_refs.Move,
+    failed: bool = false,
+
+    fn visit(s: *PathRename, f: *const Field, bytes: []u8) void {
+        switch (f.kind) {
+            .string => {
+                var buf: [1024]u8 = undefined;
+                const new = s.move.apply(&buf, scene.pick.sliceBytes(bytes)) orelse return;
+                const dup = s.pool.dupe(u8, new) catch {
+                    s.failed = true;
+                    return;
+                };
+                setSlice(bytes, dup.ptr, dup.len);
+            },
+            .slice => {
+                const sl = scene.pick.sliceBytes(bytes);
+                const e = f.elem.?;
+                const mem: [*]u8 = @constCast(sl.ptr);
+                for (0..sl.len) |i| walk(e, mem[i * e.size ..][0..e.size], s);
+            },
+            .dynamic => {
+                const ops = f.dyn.?;
+                const i = ops.index(bytes) orelse return;
+                walk(ops.field(i), @constCast(ops.payload(bytes)), s);
+            },
+            .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .array, .list, .optional, .@"struct", .@"union", .void => {},
+        }
+    }
+};
+
+/// Gives every string inside `bytes` that names a path `move` changes the new path, the way
+/// `asset_refs.rewrite` does for scene text. `bytes` is a copy that `detach` made, so its slices are
+/// its own; the new strings come from `pool`. False when `pool` is out of memory.
+pub fn renamePaths(o: struct { f: *const Field, bytes: []u8, pool: Allocator, move: asset_refs.Move }) bool {
+    var s: PathRename = .{ .pool = o.pool, .move = o.move };
+    walk(o.f, o.bytes, &s);
     return !s.failed;
 }
 

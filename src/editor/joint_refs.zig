@@ -69,7 +69,7 @@ pub const Batch = struct {
     }
 
     pub fn commit(b: *Batch, label: []const u8) Error!void {
-        try b.doc.commitFiles(b.edits.items, b.tabs.items, b.skipped.items, label);
+        try b.doc.commitFiles(.{ .edits = b.edits.items, .tabs = b.tabs.items, .skipped = b.skipped.items, .label = label });
         b.done = true;
     }
 

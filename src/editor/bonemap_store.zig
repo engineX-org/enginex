@@ -115,6 +115,16 @@ pub const Store = struct {
                 it.dirty = d;
                 if (!d) it.on_disk = true;
             }
+            fn forget(ctx: ?*anyopaque, path: []const u8) void {
+                const store = cast(ctx);
+                while (true) {
+                    var it = store.items.keyIterator();
+                    const key = while (it.next()) |k| {
+                        if (fileio.isOrBelow(k.*, path)) break k.*;
+                    } else break;
+                    _ = store.items.remove(key);
+                }
+            }
             fn eql(a: []const u8, b: []const u8) bool {
                 return reflect.eql(hum.File, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)));
             }
@@ -136,6 +146,7 @@ pub const Store = struct {
             .textFn = Thunks.text,
             .dirtyFn = Thunks.dirty,
             .setDirtyFn = Thunks.setDirty,
+            .forgetFn = Thunks.forget,
             .eqlFn = Thunks.eql,
             .paths = Thunks.paths,
         };

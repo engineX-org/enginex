@@ -291,6 +291,7 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
     var changed = false;
     c.igSameLine();
     if (c.igButton("...")) _ = c.igOpenPopup("pick_asset", 0);
+    ed.inspector.marks.mark("asset:{s}", .{ctx.at()});
     if (c.igIsItemHovered(0)) c.igSetTooltip("Choose a file");
     const current = scene.pick.sliceBytes(bytes);
     if (c.igBeginPopup("pick_asset", 0)) {

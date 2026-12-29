@@ -37,6 +37,23 @@ pub fn add(r: *Recent, path: []const u8) void {
     r.lens[0] = @intCast(path.len);
 }
 
+/// Gives entry `i` the path `path`. An empty path or one longer than `path_max` leaves the entry as it is.
+pub fn set(r: *Recent, i: usize, path: []const u8) void {
+    if (path.len == 0 or path.len > path_max) return;
+    r.paths[i] = @splat(0);
+    @memcpy(r.paths[i][0..path.len], path);
+    r.lens[i] = @intCast(path.len);
+}
+
+/// Takes entry `i` out; the later ones move up.
+pub fn remove(r: *Recent, i: usize) void {
+    for (i..r.n - 1) |k| {
+        r.paths[k] = r.paths[k + 1];
+        r.lens[k] = r.lens[k + 1];
+    }
+    r.n -= 1;
+}
+
 /// Replaces the list with the first `cap` non-empty lines of the file. A missing file leaves it empty.
 pub fn load(r: *Recent, file: [:0]const u8) void {
     r.* = .{};

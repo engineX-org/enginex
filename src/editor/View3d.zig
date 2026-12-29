@@ -649,6 +649,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     var dropped: ?[]const u8 = null;
     if (drop_target) {
         if (c.igAcceptDragDropPayload("PREFAB", 0)) |pl| dropped = ig.payloadPath(pl);
+        if (c.igAcceptDragDropPayload("IMAGE", 0)) |pl| ed.addSprite(ig.payloadPath(pl), null);
         c.igEndDragDropTarget();
     }
 

@@ -15,6 +15,8 @@
 //! Bytes in commands own their strings (`detach`) and name entities by scene id, so a command
 //! stays valid after the world was rebuilt: undo works across Play and Stop.
 const anim = @import("../anim/anim.zig");
+const asset_refs = @import("asset_refs.zig");
+const audio = @import("../audio.zig");
 const console = @import("console.zig");
 const context_mod = @import("context.zig");
 const data_files = @import("../data_files.zig");
@@ -125,6 +127,7 @@ const SnapCmd = struct { before: []u8, after: []u8, sel_before: []u32, sel_after
 const DataCmd = struct { set: u16, path: []const u8, old: Bytes, new: Bytes };
 const FileChange = struct {
     set: ?u16 = null,
+    root: scene.data.Root = .source,
     path: []const u8 = "",
     old_value: ?Bytes = null,
     new_value: ?Bytes = null,
@@ -133,12 +136,22 @@ const FileChange = struct {
     was_dirty: bool = false,
 };
 const TabChange = struct { path: []const u8 = "", old: []u8 = &.{}, new: []u8 = &.{} };
-const FilesCmd = struct { files: []FileChange, tabs: []TabChange };
+const FilesCmd = struct { files: []FileChange, tabs: []TabChange, moves: []FileMove = &.{} };
+
+/// A file or folder that `Doc.commitFiles` moves, in the folder `root`.
+pub const FileMove = struct { root: scene.data.Root, move: asset_refs.Move };
+
+/// A path of the project that changed under the editor: `move` happened in the folder `root`, or,
+/// with `gone`, the file `move.from` was deleted. `Doc.path_changes` lists them for the panels that
+/// keep paths of their own.
+pub const PathChange = struct { root: scene.data.Root, move: asset_refs.Move, gone: bool = false };
 
 /// One file of `Doc.commitFiles`.
 pub const FileEdit = struct {
-    /// The data set of the file, or null for a file of the source folder (a scene, a prefab).
+    /// The data set of the file, or null for a file of the folder `root` (a scene, a prefab, an image).
     set: ?usize,
+    root: scene.data.Root = .source,
+    /// The path the file has after the moves of the step.
     path: []const u8,
     /// For a file the editor keeps its own value of (a rig, a graph, a bone map): the value
     /// `takeDataBefore` gave before the caller changed it. The file is written from the value as it
@@ -146,6 +159,8 @@ pub const FileEdit = struct {
     before: ?[]const u8 = null,
     /// For any other file: its new text.
     text: ?[]const u8 = null,
+    /// The step deletes the file, and its undo writes it again.
+    remove: bool = false,
 };
 
 /// A file a step over several files could not read, and why. The step leaves it as it is.
@@ -321,6 +336,9 @@ pub const Doc = struct {
     pasted_times: u32 = 0,
     next_serial: u64 = 1,
     clip_component: ?ComponentClip = null,
+    /// The moves and deletes of files since the owner last emptied the list. The strings live as long
+    /// as the document.
+    path_changes: std.ArrayList(PathChange) = .empty,
 
     pub fn assetRoot(d: *const Doc) []const u8 {
         return if (d.run_assets) |a| a.files.root() else "";
@@ -356,6 +374,7 @@ pub const Doc = struct {
     }
 
     pub fn deinit(d: *Doc) void {
+        d.path_changes.deinit(d.gpa);
         d.dropContext();
         d.host.files(d.host.ctx).* = scene.Source.none;
         d.written.deinit(d.gpa);
@@ -1032,6 +1051,39 @@ pub const Doc = struct {
                 }
                 if (c.name.len > 0) w.add(e, scene.Name{ .str = try dd.pool.allocator().dupe(u8, c.name) });
                 if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .local);
+                dd.select(sid);
+                return sid;
+            }
+        }.run)).?;
+        return r;
+    }
+
+    /// A new entity named after the image `texture` (a path below the asset folder), with a
+    /// `Transform2D` at `at` and a `Sprite2D` that draws the image, as one undo step. In a prefab tab
+    /// it is a new node, like `createEntity`. `error.LacksComponent` when the game registers no
+    /// `Sprite2D` or no `Transform2D`.
+    pub fn createSprite(d: *Doc, o: struct { texture: []const u8, at: m.Vec2 }) Error!u32 {
+        const Ctx = struct { texture: []const u8, at: m.Vec2, parent: ?u32, entries: [2]usize };
+        const entries = [2]usize{ d.reg.indexOf(transform.Transform2D) orelse return error.LacksComponent, d.reg.indexOf(sprite2d.Sprite2D) orelse return error.LacksComponent };
+        const parent: ?u32 = if (d.mode == .edit and d.isPrefabTab()) try d.tabParent() else null;
+        const r = (try d.structural("Add sprite", Ctx{ .texture = o.texture, .at = o.at, .parent = parent, .entries = entries }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
+                const loaded = dd.refs().loaded;
+                const sid = loaded.next_id;
+                loaded.next_id += 1;
+                const w = dd.world();
+                const e = w.spawn(.{scene.SceneId{ .id = sid, .scope = loaded.scope }});
+                for (dd.opts.new_entity_components) |cn| {
+                    if (dd.entryIndex(cn)) |i| dd.reg.entries[i].add(w, e);
+                }
+                for (c.entries) |i| {
+                    if (w.componentBytes(e, dd.reg.ids[i]) == null) dd.reg.entries[i].add(w, e);
+                }
+                const pool = dd.pool.allocator();
+                w.add(e, scene.Name{ .str = try pool.dupe(u8, std.Io.Dir.path.stem(c.texture)) });
+                w.get(sprite2d.Sprite2D, e).?.texture = try pool.dupe(u8, c.texture);
+                dd.writePos(e, c.at);
+                if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .world);
                 dd.select(sid);
                 return sid;
             }
@@ -1904,7 +1956,7 @@ pub const Doc = struct {
             d.opts.console.lines(.err, diag.message());
             return if (err == error.OutOfMemory) error.OutOfMemory else error.SceneError;
         };
-        try d.commitFiles(&.{.{ .set = null, .path = path, .text = out.written() }}, &.{}, &.{}, change.label);
+        try d.commitFiles(.{ .edits = &.{.{ .set = null, .path = path, .text = out.written() }}, .label = change.label });
     }
 
     /// Points a placeholder at the prefab file `typed`. When that file loads, the rebuild makes the
@@ -2089,7 +2141,10 @@ pub const Doc = struct {
             try d.serveFile(x.path, x.before_file);
             d.reloadTimed(.{ .bytes = x.before_text });
         }
-        try d.apply(.{ .c = c, .backwards = true });
+        d.apply(.{ .c = c, .backwards = true }) catch |err| {
+            try d.undo_stack.append(d.gpa, c);
+            return err;
+        };
         if (c.cross != null) d.applyContext();
         d.redo_stack.append(d.gpa, c) catch return error.OutOfMemory;
         if (c.data != .files) d.dirty = true;
@@ -2100,7 +2155,10 @@ pub const Doc = struct {
         try d.closeEdit();
         const c = d.redo_stack.pop() orelse return;
         d.file_report_len = 0;
-        try d.apply(.{ .c = c, .backwards = false });
+        d.apply(.{ .c = c, .backwards = false }) catch |err| {
+            try d.redo_stack.append(d.gpa, c);
+            return err;
+        };
         if (c.cross) |x| {
             // Back to the saved file; when that is what the disk has, the tab is clean again.
             try d.serveFile(x.path, x.after_file);
@@ -2148,15 +2206,206 @@ pub const Doc = struct {
                     const value = (if (o.backwards) f.old_value else f.new_value) orelse continue;
                     @memcpy(try d.dataBytes(f.set.?, f.path), value);
                 }
+                for (x.files) |f| {
+                    const writes = (if (o.backwards) f.old_text else f.new_text) != null;
+                    const made_here = (if (o.backwards) f.new_text else f.old_text) == null;
+                    if (!writes or made_here) continue;
+                    var before = f;
+                    var moved_buf: [1024]u8 = undefined;
+                    if (!o.backwards) for (x.moves) |fm| {
+                        before.path = fm.move.back().apply(&moved_buf, f.path) orelse continue;
+                        break;
+                    };
+                    var buf: [1024]u8 = undefined;
+                    if (fileio.exists(try d.filePath(&buf, before))) continue;
+                    d.opts.console.err("{s}: {s} was deleted, so the step cannot write it. Bring the file back first, with the undo of its delete", .{ o.c.label, before.path });
+                    return error.SaveFailed;
+                }
+                for (x.moves) |fm| {
+                    var buf: [1024]u8 = undefined;
+                    const target = if (o.backwards) fm.move.from else fm.move.to;
+                    const full = fileio.pathIn(&buf, d.rootDir(fm.root), target) orelse return error.SaveFailed;
+                    if (!fileio.dirExists(full) and !fileio.exists(full)) continue;
+                    d.opts.console.err("{s}: {s} is taken, so the step cannot move its file there. Move that file away first", .{ o.c.label, target });
+                    return error.SaveFailed;
+                }
+                if (!o.backwards) try d.moveFiles(.{ .moves = x.moves, .backwards = false });
                 try d.writeFiles(.{ .files = x.files, .backwards = o.backwards });
+                if (o.backwards) try d.moveFiles(.{ .moves = x.moves, .backwards = true });
                 d.reportFiles(.{ .prefix = if (o.backwards) "Undo " else "Redo ", .label = o.c.label, .verb = if (o.backwards) "restored" else "wrote", .files = x.files, .skipped = &.{} });
                 try d.filesWritten(.{ .x = x, .backwards = o.backwards });
             },
         }
     }
 
-    fn filePath(d: *Doc, buf: []u8, set: ?u16, path: []const u8) Error![:0]const u8 {
-        return if (set) |s| d.dataPath(buf, s, path) else d.sourcePath(buf, path);
+    fn filePath(d: *Doc, buf: []u8, f: FileChange) Error![:0]const u8 {
+        if (f.set) |s| return d.dataPath(buf, s, f.path);
+        return fileio.pathIn(buf, d.rootDir(f.root), f.path) orelse error.SaveFailed;
+    }
+
+    /// The folder on disk that paths of `root` are relative to.
+    pub fn rootDir(d: *const Doc, root: scene.data.Root) []const u8 {
+        return if (root == .assets) d.assetRoot() else d.opts.source_dir;
+    }
+
+    fn movedPath(d: *Doc, mv: asset_refs.Move, path: []const u8) Error![]const u8 {
+        var buf: [1024]u8 = undefined;
+        return d.pool.allocator().dupe(u8, mv.apply(&buf, path) orelse return path);
+    }
+
+    fn moveFiles(d: *Doc, o: struct { moves: []const FileMove, backwards: bool }) Error!void {
+        for (0..o.moves.len) |k| {
+            const fm = o.moves[if (o.backwards) o.moves.len - 1 - k else k];
+            const mv = if (o.backwards) fm.move.back() else fm.move;
+            var from_buf: [1024]u8 = undefined;
+            var to_buf: [1024]u8 = undefined;
+            const from = fileio.pathIn(&from_buf, d.rootDir(fm.root), mv.from) orelse return error.SaveFailed;
+            const to = fileio.pathIn(&to_buf, d.rootDir(fm.root), mv.to) orelse return error.SaveFailed;
+            const taken = fileio.dirExists(to) or fileio.exists(to);
+            if (taken or !fileio.move(from, to)) {
+                d.opts.console.err("cannot move {s} to {s}{s}", .{ from, to, if (taken) ": a file of that name is there" else "" });
+                const done = if (o.backwards) o.moves[o.moves.len - k ..] else o.moves[0..k];
+                d.moveFiles(.{ .moves = done, .backwards = !o.backwards }) catch |err| d.opts.console.err("cannot move the files back: {s}", .{@errorName(err)});
+                return error.SaveFailed;
+            }
+            d.noteWritten();
+            d.forgetFile(fm.root, mv.from);
+            d.forgetFile(fm.root, mv.to);
+            try d.path_changes.append(d.gpa, .{ .root = fm.root, .move = mv });
+            try d.renameInHistory(fm.root, mv);
+            if (fm.root != .source and !d.oneFolder()) continue;
+            d.opts.scene_path = try d.movedPath(mv, d.opts.scene_path);
+            for (d.tabs.items) |*t| {
+                t.path = try d.movedPath(mv, t.path);
+                if (t.context) |c| t.context = try d.movedPath(mv, c);
+                for (t.candidates.items[0..t.candidates.len]) |*c| c.* = try d.movedPath(mv, c.*);
+            }
+            for (d.written.items) |*f| f.path = try d.movedPath(mv, f.path);
+            d.syncEditorFiles();
+        }
+    }
+
+    /// Whether the game reads its source files and its assets from the same folder.
+    pub fn oneFolder(d: *const Doc) bool {
+        return std.mem.eql(u8, d.opts.source_dir, d.assetRoot());
+    }
+
+    /// Whether `path` is a ZON text file of the project: an ending of `data_files.embedded`, or a
+    /// file of a data set of the game.
+    pub fn isTextFile(d: *Doc, path: []const u8) bool {
+        return data_files.isEmbedded(path) or (data_files.kindOf(path) == null and d.dataSetFor(path) != null);
+    }
+
+    fn stores(d: *Doc, buf: *[48]scene.DataSet) []const scene.DataSet {
+        var n: usize = 0;
+        for (d.dataSets()) |ds| {
+            buf[n] = ds;
+            n += 1;
+        }
+        if (d.world().resource(anim.Anim)) |an| for (an.dataSets()) |ds| {
+            buf[n] = ds;
+            n += 1;
+        };
+        if (d.world().resource(skel2d.Assets)) |as| for (as.dataSets()) |ds| {
+            buf[n] = ds;
+            n += 1;
+        };
+        return buf[0..n];
+    }
+
+    fn forgetFile(d: *Doc, root: scene.data.Root, path: []const u8) void {
+        if (root == .assets or d.oneFolder()) {
+            if (d.run_assets) |a| a.forget(path);
+            if (audio.Mixer.of(d.world())) |mx| mx.forget(path);
+        }
+        var buf: [48]scene.DataSet = undefined;
+        for (d.stores(&buf)) |ds| {
+            if (ds.root == root or d.oneFolder()) ds.forget(path);
+        }
+        d.retryFailedLoads();
+    }
+
+    fn reword(d: *Doc, mv: asset_refs.Move, text: *[]u8) Error!void {
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const new = try asset_refs.rewrite(.{ .a = a, .text = try scene.dupeZ(a, text.*), .move = mv }) orelse return;
+        const owned = try d.gpa.dupe(u8, new);
+        d.gpa.free(text.*);
+        text.* = owned;
+    }
+
+    fn renameInHistory(d: *Doc, root: scene.data.Root, mv: asset_refs.Move) Error!void {
+        var lists: std.ArrayList([]Command) = .empty;
+        defer lists.deinit(d.gpa);
+        try lists.append(d.gpa, d.undo_stack.items);
+        try lists.append(d.gpa, d.redo_stack.items);
+        for (d.tabs.items) |*t| {
+            try lists.append(d.gpa, t.undo.items);
+            try lists.append(d.gpa, t.redo.items);
+            if (t.mem_file) |*text| try d.reword(mv, text);
+        }
+        const same = d.oneFolder();
+        for (lists.items) |steps| for (steps) |*c| {
+            switch (c.data) {
+                .name => {},
+                .field => |x| for (x.items.items) |it| {
+                    for ([_]Bytes{ it.old, it.new }) |bytes| {
+                        if (!fields.renamePaths(.{ .f = &d.reg.entries[x.entry].fields, .bytes = bytes, .pool = d.pool.allocator(), .move = mv })) return error.OutOfMemory;
+                    }
+                },
+                .snap => |*snap| {
+                    try d.reword(mv, &snap.before);
+                    try d.reword(mv, &snap.after);
+                },
+                .data => |*x| {
+                    const ds = d.dataSets()[x.set];
+                    if (same or ds.root == root) x.path = try d.movedPath(mv, x.path);
+                    for ([_]Bytes{ x.old, x.new }) |bytes| {
+                        if (!fields.renamePaths(.{ .f = &ds.fields, .bytes = bytes, .pool = d.pool.allocator(), .move = mv })) return error.OutOfMemory;
+                    }
+                },
+                .files => |x| {
+                    for (x.files) |*f| {
+                        const f_root = if (f.set) |set| d.dataSets()[set].root else f.root;
+                        if (d.isTextFile(f.path)) {
+                            if (f.old_text) |*text| try d.reword(mv, text);
+                            if (f.new_text) |*text| try d.reword(mv, text);
+                        }
+                        if (same or f_root == root) f.path = try d.movedPath(mv, f.path);
+                    }
+                    for (x.tabs) |*t| {
+                        if (same or root == .source) t.path = try d.movedPath(mv, t.path);
+                        try d.reword(mv, &t.old);
+                        try d.reword(mv, &t.new);
+                    }
+                    for (x.moves) |*older| {
+                        if (!same and older.root != root) continue;
+                        older.move.from = try d.movedPath(mv, older.move.from);
+                        older.move.to = try d.movedPath(mv, older.move.to);
+                    }
+                },
+            }
+            if (c.cross) |*x| {
+                if (same or root == .source) x.path = try d.movedPath(mv, x.path);
+                for ([_]*[]u8{ &x.before_file, &x.after_file, &x.before_text, &x.after_text }) |text| try d.reword(mv, text);
+            }
+        };
+        if (d.clip_component) |held| {
+            if (!fields.renamePaths(.{ .f = &d.reg.entries[held.entry].fields, .bytes = held.bytes, .pool = d.pool.allocator(), .move = mv })) return error.OutOfMemory;
+        }
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        if (d.clip_text) |held| if (try asset_refs.rewrite(.{ .a = a, .text = held, .move = mv })) |new| {
+            const owned = try scene.dupeZ(d.gpa, new);
+            d.gpa.free(held);
+            d.clip_text = owned;
+        };
+        for (d.written.items) |*f| {
+            const new = try asset_refs.rewrite(.{ .a = a, .text = f.bytes, .move = mv }) orelse continue;
+            f.bytes = try scene.dupeZ(d.pool.allocator(), new);
+        }
     }
 
     /// Writes `bytes` to `path`, creating missing parent folders, and bumps `files_written`.
@@ -2178,13 +2427,14 @@ pub const Doc = struct {
     fn writeFiles(d: *Doc, o: struct { files: []const FileChange, backwards: bool }) Error!void {
         for (o.files) |f| {
             var buf: [1024]u8 = undefined;
-            const full = try d.filePath(&buf, f.set, f.path);
+            const full = try d.filePath(&buf, f);
             const text_to_write = if (o.backwards) f.old_text else f.new_text;
             if (text_to_write) |text| {
                 try d.writeFile(.{ .path = full, .bytes = text });
             } else {
                 _ = std.c.unlink(full.ptr);
                 d.noteWritten();
+                if (f.set == null) try d.path_changes.append(d.gpa, .{ .root = f.root, .move = .{ .from = f.path, .to = "", .folder = false }, .gone = true });
             }
         }
         d.retryFailedLoads();
@@ -2231,19 +2481,51 @@ pub const Doc = struct {
                 _ = a.clips.reloadChanged();
             };
         }
+        var sets_buf: [48]scene.DataSet = undefined;
+        for (o.x.files) |f| {
+            if (f.set != null) continue;
+            const there = (if (o.backwards) f.old_text else f.new_text) != null;
+            if (!there or !d.isTextFile(f.path)) {
+                d.forgetFile(f.root, f.path);
+                continue;
+            }
+            const editor_sets = d.dataSets().len;
+            for (d.stores(&sets_buf), 0..) |ds, i| {
+                if (!ds.owns(f.path) or !(ds.root == f.root or d.oneFolder())) continue;
+                var loaded: std.ArrayList([]const u8) = .empty;
+                defer loaded.deinit(d.gpa);
+                ds.loaded(d.gpa, &loaded) catch return error.OutOfMemory;
+                const held = for (loaded.items) |p| {
+                    if (std.mem.eql(u8, p, f.path)) break true;
+                } else false;
+                if (!held) continue;
+                var diag: scene.Diag = .{};
+                ds.reload(f.path, &diag) catch d.opts.console.lines(.err, diag.message());
+                if (i < editor_sets) if (d.host.dataChanged) |changed| {
+                    _ = changed(d.host.ctx, i, f.path);
+                };
+            }
+        }
         var active: ?[]const u8 = null;
         for (o.x.tabs) |t| {
             const want = if (o.backwards) t.old else t.new;
             const have = if (o.backwards) t.new else t.old;
-            if (std.mem.eql(u8, t.path, d.activePath())) {
+            var moved_buf: [1024]u8 = undefined;
+            var path = t.path;
+            if (!o.backwards) for (o.x.moves) |fm| {
+                if (fm.root != .source and !d.oneFolder()) continue;
+                path = fm.move.apply(&moved_buf, t.path) orelse continue;
+                break;
+            };
+            if (std.mem.eql(u8, path, d.activePath())) {
                 active = want;
                 continue;
             }
             for (d.tabs.items) |*tab| {
                 const text = tab.text orelse continue;
-                if (!std.mem.eql(u8, tab.path, t.path)) continue;
+                if (!std.mem.eql(u8, tab.path, path)) continue;
                 if (!std.mem.eql(u8, text, have)) {
-                    d.opts.console.warn("{s} changed in its tab since: the tab keeps its text", .{t.path});
+                    d.opts.console.warn("{s} changed in its tab since: the tab keeps its text", .{path});
                     continue;
                 }
                 tab.text = try d.gpa.dupe(u8, want);
@@ -2252,6 +2534,7 @@ pub const Doc = struct {
         }
         d.files_changed = true;
         if (active) |text| d.reloadTimed(.{ .bytes = text }) else try d.rebuild();
+        if (o.x.moves.len > 0) d.applyContext();
     }
 
     /// The scene text tab `i` holds in memory. The caller frees it with the document's allocator.
@@ -2268,38 +2551,53 @@ pub const Doc = struct {
         return d.file_report[0..d.file_report_len];
     }
 
-    /// Writes several files as one undo step. The caller has changed the editor's value of each
-    /// file that has a `before`. Every file is written now, so the files on disk agree with each
-    /// other, and each data file among them is saved from then on. `tabs` gives open tabs their new
-    /// scene text in memory; whether a tab has unsaved edits stays as it was. Undo puts back the
-    /// values, the bytes each file had on disk and the text of the tabs, and removes a file that was
-    /// not there; redo writes them again. The scene is built again after each. `fileReport` names the
+    /// Moves and writes several files as one undo step. The caller has changed the editor's value of
+    /// each file that has a `before`. The `moves` happen first, in order, and the tabs, the context
+    /// scenes and the started-on scene that name a moved scene follow it. Then every file of `edits`
+    /// is written or removed, so the files on disk agree with each other, and each data file among
+    /// them is saved from then on. `tabs` gives open tabs their new scene text in memory; whether a
+    /// tab has unsaved edits stays as it was. Undo puts back the values, the bytes each file had on
+    /// disk and the text of the tabs, removes a file that was not there, and moves the moved files
+    /// back; redo does the step again. The scene is built again after each. `fileReport` names the
     /// files, and after them the `skipped` ones, each with its reason.
-    pub fn commitFiles(d: *Doc, edits: []const FileEdit, tabs: []const TabEdit, skipped: []const Skipped, label: []const u8) Error!void {
+    pub fn commitFiles(d: *Doc, o: struct {
+        edits: []const FileEdit = &.{},
+        tabs: []const TabEdit = &.{},
+        skipped: []const Skipped = &.{},
+        moves: []const FileMove = &.{},
+        label: []const u8,
+    }) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
         try d.closeEdit();
         var cmd: FilesCmd = .{ .files = &.{}, .tabs = &.{} };
         var pushed = false;
         errdefer if (!pushed) d.freeFiles(cmd);
-        cmd.files = d.gpa.alloc(FileChange, edits.len) catch return error.OutOfMemory;
+        cmd.files = d.gpa.alloc(FileChange, o.edits.len) catch return error.OutOfMemory;
         @memset(cmd.files, .{});
-        cmd.tabs = d.gpa.alloc(TabChange, tabs.len) catch return error.OutOfMemory;
+        cmd.tabs = d.gpa.alloc(TabChange, o.tabs.len) catch return error.OutOfMemory;
         @memset(cmd.tabs, .{});
         const pool = d.pool.allocator();
-        for (tabs, cmd.tabs) |e, *t| {
+        for (o.tabs, cmd.tabs) |e, *t| {
             if (e.tab >= d.tabCount()) return error.NoSuchTab;
             t.path = try pool.dupe(u8, d.tabPath(e.tab));
             t.old = try d.tabText(e.tab);
             t.new = try d.gpa.dupe(u8, e.text);
         }
-        for (edits, cmd.files) |e, *f| {
+        const moves = try pool.alloc(FileMove, o.moves.len);
+        for (o.moves, moves) |e, *mv| mv.* = .{ .root = e.root, .move = .{ .from = try pool.dupe(u8, e.move.from), .to = try pool.dupe(u8, e.move.to), .folder = e.move.folder } };
+        cmd.moves = moves;
+        try d.moveFiles(.{ .moves = moves, .backwards = false });
+        errdefer if (!pushed) d.moveFiles(.{ .moves = moves, .backwards = true }) catch |err| d.opts.console.err("cannot move the files back: {s}", .{@errorName(err)});
+        for (o.edits, cmd.files) |e, *f| {
             f.set = if (e.set) |set| @intCast(set) else null;
+            f.root = e.root;
             f.path = try pool.dupe(u8, e.path);
             var buf: [1024]u8 = undefined;
-            if (fileio.readFile(try d.filePath(&buf, f.set, e.path))) |on_disk| {
+            if (fileio.readFile(try d.filePath(&buf, f.*))) |on_disk| {
                 defer fileio.alloc.free(on_disk);
                 f.old_text = try d.gpa.dupe(u8, on_disk);
             }
+            if (e.remove) continue;
             if (e.before) |before| {
                 const set = e.set orelse return error.NoSuchData;
                 const ds = d.dataSets()[set];
@@ -2317,11 +2615,134 @@ pub const Doc = struct {
             d.writeFiles(.{ .files = cmd.files, .backwards = true }) catch |undo_err| d.opts.console.err("cannot restore the files: {s}", .{@errorName(undo_err)});
             return err;
         };
-        try d.pushUndo(.{ .label = try pool.dupe(u8, label), .data = .{ .files = cmd } });
+        try d.pushUndo(.{ .label = try pool.dupe(u8, o.label), .data = .{ .files = cmd } });
         pushed = true;
         d.revision +%= 1;
-        d.reportFiles(.{ .prefix = "", .label = label, .verb = "wrote", .files = cmd.files, .skipped = skipped });
+        d.reportFiles(.{ .prefix = "", .label = o.label, .verb = "wrote", .files = cmd.files, .skipped = o.skipped });
         try d.filesWritten(.{ .x = cmd, .backwards = false });
+    }
+
+    const TextFile = struct { root: scene.data.Root, rel: []const u8 };
+
+    fn textFiles(d: *Doc, a: Allocator, out: *std.ArrayList(TextFile)) Error!void {
+        const dirs = [2][]const u8{ d.opts.source_dir, d.assetRoot() };
+        for (dirs, [2]scene.data.Root{ .source, .assets }, 0..) |dir, root, r| {
+            if (dir.len == 0 or (r == 1 and d.oneFolder())) continue;
+            const other = fileio.below(dir, dirs[1 - r]);
+            var files: std.ArrayList([]u8) = .empty;
+            fileio.listFiles(a, dir, "", &files) catch |err| {
+                d.opts.console.err("cannot list {s}: {s}", .{ dir, @errorName(err) });
+                continue;
+            };
+            for (files.items) |rel| {
+                if (other) |inner| if (fileio.isOrBelow(rel, inner)) continue;
+                if (d.isTextFile(rel)) try out.append(a, .{ .root = root, .rel = rel });
+            }
+        }
+    }
+
+    /// Appends the ZON text files of the project that name the file `path`, or a file below it when
+    /// `folder` is set: scenes, prefabs and data files of the source folder and the asset folder,
+    /// and the open tabs whose unsaved text does. The paths are relative to the folder of each file
+    /// and belong to the arena `a`.
+    pub fn assetUsers(d: *Doc, o: struct { a: Allocator, path: []const u8, folder: bool, out: *std.ArrayList([]const u8) }) Error!void {
+        const a = o.a;
+        var files: std.ArrayList(TextFile) = .empty;
+        try d.textFiles(a, &files);
+        for (files.items) |file| {
+            var buf: [1024]u8 = undefined;
+            const on_disk = fileio.readFile(fileio.pathIn(&buf, d.rootDir(file.root), file.rel) orelse continue) orelse continue;
+            defer fileio.alloc.free(on_disk);
+            if (try asset_refs.names(.{ .a = a, .text = try scene.dupeZ(a, on_disk), .path = o.path, .folder = o.folder })) try o.out.append(a, file.rel);
+        }
+        tabs: for (0..d.tabCount()) |i| {
+            for (o.out.items) |listed| if (std.mem.eql(u8, listed, d.tabPath(i))) continue :tabs;
+            const held = try d.tabText(i);
+            defer d.gpa.free(held);
+            if (try asset_refs.names(.{ .a = a, .text = try scene.dupeZ(a, held), .path = o.path, .folder = o.folder })) try o.out.append(a, try a.dupe(u8, d.tabPath(i)));
+        }
+    }
+
+    /// Gives the file or folder `from` of the folder `root` the path `to`, as one undo step. Every
+    /// ZON text file of the project (`isTextFile`) that names the path, or a path below the folder,
+    /// is written with the new one, and so is the text of every open tab. The values the editor and
+    /// the game loaded from those files are read again, and what was loaded under the old path is
+    /// dropped. A file keeps its ending. `error.BadPath`, with the reason in the Console, when `from`
+    /// is not there, `to` is taken or is not a path below the folder, or a data file the step would
+    /// write or move has unsaved edits.
+    pub fn moveAsset(d: *Doc, o: struct { root: scene.data.Root, from: []const u8, to: []const u8 }) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        const con = d.opts.console;
+        var from_buf: [1024]u8 = undefined;
+        var to_buf: [1024]u8 = undefined;
+        const from = fileio.pathIn(&from_buf, d.rootDir(o.root), o.from) orelse return error.BadPath;
+        const to = fileio.pathIn(&to_buf, d.rootDir(o.root), o.to) orelse return error.BadPath;
+        const folder = fileio.dirExists(from);
+        const mv: asset_refs.Move = .{ .from = o.from, .to = o.to, .folder = folder };
+        var why: ?[]const u8 = if (std.mem.findScalar(u8, o.to, '\\') != null) "the new path is not a path below the folder" else null;
+        var parts = std.mem.splitScalar(u8, o.to, '/');
+        while (parts.next()) |part| {
+            if (part.len == 0 or part[0] == '.') why = "the new path is not a path below the folder";
+        }
+        if (!folder and !fileio.exists(from)) why = "there is no such file";
+        if (fileio.dirExists(to) or fileio.exists(to)) why = "the new path is taken";
+        if (!folder and !std.mem.eql(u8, std.Io.Dir.path.extension(o.from), std.Io.Dir.path.extension(o.to))) why = "a file keeps its ending";
+        if (folder and mv.hits(o.to)) why = "a folder cannot go into itself";
+        if (why) |reason| {
+            con.err("cannot move {s} to {s}: {s}", .{ o.from, o.to, reason });
+            return error.BadPath;
+        }
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var edits: std.ArrayList(FileEdit) = .empty;
+        var tabs: std.ArrayList(TabEdit) = .empty;
+        var files: std.ArrayList(TextFile) = .empty;
+        try d.textFiles(a, &files);
+        for (files.items) |file| {
+            var buf: [1024]u8 = undefined;
+            const on_disk = fileio.readFile(fileio.pathIn(&buf, d.rootDir(file.root), file.rel) orelse continue) orelse continue;
+            defer fileio.alloc.free(on_disk);
+            const new = try asset_refs.rewrite(.{ .a = a, .text = try scene.dupeZ(a, on_disk), .move = mv });
+            const moved: ?[]const u8 = if (file.root == o.root or d.oneFolder()) mv.apply(&buf, file.rel) else null;
+            if (new == null and moved == null) continue;
+            for (d.dataSets()) |ds| {
+                if (!ds.owns(file.rel) or !ds.isDirty(file.rel)) continue;
+                con.err("cannot move {s} to {s}: {s} has unsaved edits. Save it first", .{ o.from, o.to, file.rel });
+                return error.BadPath;
+            }
+            if (new) |text| try edits.append(a, .{ .set = null, .root = file.root, .path = try a.dupe(u8, moved orelse file.rel), .text = text });
+        }
+        for (0..d.tabCount()) |i| {
+            const held = try d.tabText(i);
+            defer d.gpa.free(held);
+            const new = try asset_refs.rewrite(.{ .a = a, .text = try scene.dupeZ(a, held), .move = mv }) orelse continue;
+            try tabs.append(a, .{ .tab = i, .text = new });
+        }
+        const same_folder = std.mem.eql(u8, std.Io.Dir.path.dirname(o.from) orelse "", std.Io.Dir.path.dirname(o.to) orelse "");
+        try d.commitFiles(.{ .edits = edits.items, .tabs = tabs.items, .moves = &.{.{ .root = o.root, .move = mv }}, .label = if (same_folder) "Rename file" else "Move file" });
+    }
+
+    /// Deletes the file `path` of the folder `root` as one undo step, or the folder `path` when it is
+    /// empty, which no undo brings back. `error.BadPath`, with the reason in the Console, for a scene
+    /// that is open in a tab and for a folder that holds something.
+    pub fn deleteAsset(d: *Doc, o: struct { root: scene.data.Root, path: []const u8 }) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        var buf: [1024]u8 = undefined;
+        const full = fileio.pathIn(&buf, d.rootDir(o.root), o.path) orelse return error.BadPath;
+        if (fileio.dirExists(full)) {
+            if (!fileio.removeEmptyDir(full)) {
+                d.opts.console.err("cannot delete {s}: the folder is not empty", .{o.path});
+                return error.BadPath;
+            }
+            return d.noteWritten();
+        }
+        if (o.root == .source or d.oneFolder()) for (0..d.tabCount()) |i| {
+            if (!std.mem.eql(u8, d.tabPath(i), o.path)) continue;
+            d.opts.console.err("cannot delete {s}: it is open in a tab", .{o.path});
+            return error.BadPath;
+        };
+        try d.commitFiles(.{ .edits = &.{.{ .set = null, .root = o.root, .path = o.path, .remove = true }}, .label = "Delete file" });
     }
 
     /// Makes the prefab file `path` read as `bytes` from now on without writing it: from memory when
@@ -2570,7 +2991,7 @@ pub const Doc = struct {
     }
 
     pub fn dataRoot(d: *const Doc, ds: scene.DataSet) []const u8 {
-        return if (ds.root == .assets) d.assetRoot() else d.opts.source_dir;
+        return d.rootDir(ds.root);
     }
 
     /// The path on disk of the file `rel` of the game's source folder (a scene, a prefab). The editor reads

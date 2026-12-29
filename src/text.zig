@@ -129,6 +129,7 @@ pub const Fonts = struct {
     owner: *Assets,
     atlas: Atlas,
     by_path: std.StringHashMapUnmanaged(*Font) = .empty,
+    forgotten: std.ArrayList(*Font) = .empty,
 
     pub fn init(owner: *Assets) Fonts {
         return .{ .owner = owner, .atlas = .{ .device = &owner.device } };
@@ -137,16 +138,33 @@ pub const Fonts = struct {
     pub fn deinit(fs: *Fonts) void {
         var it = fs.by_path.iterator();
         while (it.next()) |e| {
-            const f = e.value_ptr.*;
-            f.glyphs.deinit(alloc);
-            if (f.data.len > 0) alloc.free(f.data);
-            alloc.destroy(f);
+            fs.forgotten.append(alloc, e.value_ptr.*) catch @panic("oom");
             alloc.free(e.key_ptr.*);
         }
         fs.by_path.deinit(alloc);
+        for (fs.forgotten.items) |f| {
+            f.glyphs.deinit(alloc);
+            if (f.data.len > 0) alloc.free(f.data);
+            alloc.destroy(f);
+        }
+        fs.forgotten.deinit(alloc);
         if (fs.atlas.tex.img.id != 0 and fs.owner.device) gfx.destroyTexture(&fs.atlas.tex);
         if (fs.atlas.px.len > 0) alloc.free(fs.atlas.px);
         fs.* = init(fs.owner);
+    }
+
+    /// Drops the fonts loaded from the file `rel`, or from the files below the folder `rel`, so the
+    /// next `load` reads the disk again. A font that something still holds stays valid until `deinit`.
+    pub fn forget(fs: *Fonts, rel: []const u8) void {
+        while (true) {
+            var it = fs.by_path.keyIterator();
+            const key = while (it.next()) |k| {
+                if (fileio.isOrBelow(k.*, rel)) break k.*;
+            } else break;
+            const gone = fs.by_path.fetchRemove(key).?;
+            alloc.free(gone.key);
+            fs.forgotten.append(alloc, gone.value) catch @panic("oom");
+        }
     }
 
     /// Bakes a font's glyphs. Works at any time, `init` included: the atlas reaches the GPU by itself
