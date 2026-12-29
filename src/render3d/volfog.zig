@@ -33,6 +33,7 @@ pub const max_volumes = 32;
 /// adds density to the volumetric fog of the `Environment`. In a graph without the
 /// stage, or with the stage off, it does nothing.
 pub const FogVolume = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"3d";
     pub const Shape = enum { box, ellipsoid };
     enabled: bool = true,

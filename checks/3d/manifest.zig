@@ -86,6 +86,14 @@ pub const checks = [_]Check{
         .about = "Rendered check of materials on the builtin meshes (window and GPU)",
     },
     .{
+        .name = "water",
+        .scene = "scenes/water.scene",
+        .graph = "water.zon",
+        .msaa = false,
+        .runs = &.{ .{ .name = default_run }, .{ .name = "nocopy", .graph = "water_nocopy.zon", .fails = true } },
+        .about = "Rendered check of a mesh drawn with a game's shader: waves, the engine's lighting, refraction of the scene (window and GPU)",
+    },
+    .{
         .name = "roughness",
         .scene = "scenes/roughness.scene",
         .about = "Rendered check of the roughness limiter (window and GPU)",

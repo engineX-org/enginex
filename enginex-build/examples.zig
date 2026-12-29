@@ -15,6 +15,7 @@ pub const Example = struct {
     check: bool = false,
     sheets: []const game_build.SheetSource = &.{},
     smaa: ?bool = null,
+    shaders: []const game_build.Game.ShaderOptions = &.{},
 };
 
 pub const examples = struct {
@@ -28,7 +29,7 @@ pub const examples = struct {
     pub const steering2d: Example = .{ .name = "steering2d", .check = true, .dir = "steering2d", .profile = .@"2d", .assets = false };
     pub const nav2d: Example = .{ .name = "nav2d", .check = true, .dir = "nav2d", .profile = .@"2d" };
     pub const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .assets_dir = "assets/3d", .profile = .@"3d" };
-    pub const checks3d: Example = .{ .name = "checks3d", .dir = "checks3d", .root = "checks/3d", .assets_dir = "assets/3d", .profile = .@"3d", .smaa = true };
+    pub const checks3d: Example = .{ .name = "checks3d", .dir = "checks3d", .root = "checks/3d", .assets_dir = "assets/3d", .profile = .@"3d", .smaa = true, .shaders = &.{.{ .name = "water", .source = "checks/3d/shaders/water.glsl" }} };
     pub const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     pub const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     pub const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
@@ -54,7 +55,7 @@ pub fn addExample(o: struct {
 }) Game {
     const b = o.eng.b;
     const ex = o.ex;
-    return o.eng.addGame(.{
+    const game = o.eng.addGame(.{
         .name = o.name orelse ex.name,
         .root_source_file = b.path(b.fmt("{s}/{s}", .{ ex.root orelse b.fmt("examples/{s}", .{ex.dir}), o.main })),
         .target = o.target,
@@ -68,6 +69,8 @@ pub fn addExample(o: struct {
         .sheets = ex.sheets,
         .smaa = ex.smaa,
     });
+    for (ex.shaders) |sh| game.addShader(sh);
+    return game;
 }
 
 /// The checks of an example: its `check_main.zig` next to its `main.zig`, built as `<name>-check` with the same

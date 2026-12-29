@@ -88,6 +88,11 @@ pub const File = struct {
     sampler: fx.Sampler = .{},
     textures: []const TextureParam = &.{},
     params: []const Param = &.{},
+    /// Mesh layouts: the program that draws the mesh into the depth prepass and the shadow maps. Required when the
+    /// shader's vertex stage is its own (it may move the vertices); empty takes the engine's.
+    depth_shader: []const u8 = "",
+    /// Mesh layouts: the program that draws the mesh's motion into the velocity target. Required with `depth_shader`.
+    velocity_shader: []const u8 = "",
 };
 
 /// A parameter the editor can draw a widget for.
@@ -214,6 +219,39 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
     return null;
 }
 
+fn meshChecks(ctx: *Ctx, o: struct { file: File, prog: *const reflect.Program, reg: *const fx.Registry }) void {
+    const shader = o.file.shader;
+    for (o.prog.blockList()) |b| if (fx.MeshSlot.at(fx.mesh_blocks, b.slot)) |eng| {
+        ctx.at(shader, "uniform block '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ b.name, shader, b.slot, eng });
+    };
+    for (o.prog.imageList()) |im| {
+        if (fx.MeshSlot.at(fx.mesh_views, im.slot)) |eng| ctx.at(shader, "texture '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ im.name, shader, im.slot, eng });
+        const from_model = fx.modelTexture(im.name) != null;
+        const given = for (o.file.textures) |t| {
+            if (std.mem.eql(u8, t.slot, im.name)) break true;
+        } else false;
+        if (!from_model and !given) ctx.at(shader, "texture '{s}' of shader '{s}' has no image: a mesh material gives it in .textures, or names it base_tex, normal_tex, orm_tex or emissive_tex for the model's", .{ im.name, shader });
+    }
+    if (o.prog.n_samplers > 1) ctx.at(shader, "shader '{s}' has {d} samplers of its own: a mesh material binds one, the engine's linear repeating sampler; take sys_fetch_smp or sys_lut_smp of enginex/mesh.glsl for others", .{ shader, o.prog.n_samplers });
+    for (o.prog.samplers[0..o.prog.n_samplers]) |sm| if (fx.MeshSlot.at(fx.mesh_samplers, sm.slot)) |eng| {
+        ctx.at(shader, "sampler '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ sm.name, shader, sm.slot, eng });
+    };
+    const own_vertex = !std.mem.eql(u8, o.prog.vs_section, fx.mesh_vertex);
+    for ([_][]const u8{ "depth_shader", "velocity_shader" }, [_][]const u8{ o.file.depth_shader, o.file.velocity_shader }) |field, name| {
+        if (name.len == 0) {
+            if (own_vertex) ctx.at(shader, "shader '{s}' has its own vertex stage '{s}', which may move the vertices: give .{s} (see enginex/mesh.glsl)", .{ shader, o.prog.vs_section, field });
+            continue;
+        }
+        if (o.reg.findProgram(name) == null) {
+            ctx.at(name, "unknown {s} '{s}'", .{ field, name });
+            ctx.diag.len -= 1;
+            ctx.diag.print(" (game:", .{});
+            for (o.reg.programSlice()) |p| if (!std.mem.startsWith(u8, p.name, fx.builtin_prefix)) ctx.diag.print(" {s}", .{p.name});
+            ctx.diag.print(")\n", .{});
+        }
+    }
+}
+
 /// Parses and checks `source` against the programs of `reg`. `name` is the registry name of the
 /// effect and the file name in messages. On `InvalidMaterial` the reasons are in `diag`.
 pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg: *const fx.Registry, diag: *Diag) LoadError!Material {
@@ -258,8 +296,12 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             for ([_][]const u8{ "pos", "normal", "tangent", "uv0", "inst0", "inst1", "inst2" }) |attr| {
                 if (!prog.hasAttr(attr)) ctx.at(parsed.shader, "a mesh layout needs the vertex input '{s}' in shader '{s}'", .{ attr, parsed.shader });
             }
+            meshChecks(&ctx, .{ .file = parsed, .prog = prog, .reg = reg });
         },
     }
+    if (parsed.layout != .static_mesh) for ([_][]const u8{ parsed.depth_shader, parsed.velocity_shader }) |companion| {
+        if (companion.len > 0) ctx.at(companion, "'{s}': a depth or velocity shader is for a .static_mesh material", .{companion});
+    };
 
     // Names in the file against the shader.
     for (parsed.params, 0..) |p, i| {
@@ -386,6 +428,8 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             .sampler = parsed.sampler,
             .from_material = true,
             .bypass = bypass and parsed.layout == .fullscreen,
+            .depth_program = try a.dupe(u8, parsed.depth_shader),
+            .velocity_program = try a.dupe(u8, parsed.velocity_shader),
         },
         .params = infos.items,
         .values = values.items,

@@ -1,0 +1,11 @@
+.{
+    .shader = "swell",
+    .layout = .static_mesh,
+    .blend = .alpha,
+    .params = .{
+        .{ .name = "height", .value = .{0.1} },
+        .{ .name = "deep", .value = .{ 0.02, 0.1, 0.15 } },
+    },
+    .depth_shader = "swell_depth",
+    .velocity_shader = "swell_velocity",
+}

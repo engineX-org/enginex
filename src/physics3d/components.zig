@@ -30,6 +30,7 @@ pub const BodyKind = enum(u8) {
 /// and the flags after creation are picked up by setting `rebuild`. It derives a `PrevTransform3D`, so the
 /// body moves smoothly between ticks.
 pub const Body3D = struct {
+    pub const scene_group = "Physics";
     pub const scene_needs = .{ .install = @import("physics3d.zig"), .call = "physics3d.install", .partners = .{"Collider3D"} };
     pub const scene_dims = .@"3d";
     pub const scene_derives = .{tr.PrevTransform3D};
@@ -106,6 +107,7 @@ pub const GroundState = enum(u8) {
 /// separate component so that bodies that are not characters do not pay for it. A character body
 /// without it gets one at the end of its first tick and is created with these defaults.
 pub const CharacterState3D = struct {
+    pub const scene_group = "Physics";
     pub const scene_dims = .@"3d";
     // Results of the last move.
     on_floor: bool = false,

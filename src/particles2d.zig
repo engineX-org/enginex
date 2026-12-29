@@ -55,6 +55,7 @@ pub const EmissionShape = process.EmissionShape;
 /// A GPU particle emitter at the entity's `Transform2D`: 8 small soft dots that live a second, with no velocity and
 /// gravity pulling them down. Needs `Transform2D`.
 pub const GpuParticles2D = struct {
+    pub const scene_group = "Particles";
     pub const scene_needs = .{ .install = @import("particles2d.zig"), .call = "particles2d.install" };
     pub const scene_dims = .@"2d";
 

@@ -3,6 +3,7 @@
 //! the document (`Doc.commit`), which records it for undo and calls the game's `finalize`.
 const ecs = @import("../ecs/ecs.zig");
 const ig = @import("ig.zig");
+const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const c = ig.c;
@@ -171,21 +172,45 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
     if (c.igButton("Add component...")) _ = c.igOpenPopup("add_component", 0);
     ui.add_button = ig.itemCentre();
     if (c.igBeginPopup("add_component", 0)) {
+        var lb: [256]u8 = undefined;
+        ui.filterBox();
+        const filter = std.mem.sliceTo(&ui.entity_filter, 0);
         var any = false;
-        for (doc.reg.entries, 0..) |*en, i| {
-            if (!doc.offersAdd(e, i)) continue;
-            any = true;
-            var needs: scene.Notes = .{};
-            fields.needNotes(.{ .reg = doc.reg, .w = w, .en = en, .out = &needs });
-            var lb: [256]u8 = undefined;
-            const picked = c.igSelectable(ig.labelf(&lb, "{s}{s}{s}", .{ en.name, if (needs.len > 0) "  " else "", if (needs.len > 0) needs.all()[0].message() else "" }).ptr);
-            if (i < ui.add_option.len) ui.add_option[i] = ig.itemCentre();
-            if (picked) {
-                ed.report("add component", doc.addComponent(sid, en.name));
-                break;
+        var group: []const u8 = scene.own_group;
+        picked: while (true) {
+            var header = false;
+            for (doc.reg.entries, 0..) |*en, i| {
+                if (!std.mem.eql(u8, en.group, group) or !profile.visible(en.dims)) continue;
+                if (filter.len > 0 and ig.indexOfIgnoreCase(en.name, filter) == null) continue;
+                any = true;
+                if (!header) {
+                    c.igSeparatorText(ig.labelf(&lb, "{s}", .{group}).ptr);
+                    header = true;
+                }
+                const present = !doc.offersAdd(e, i);
+                // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+                if (present) c.igBeginDisabled(true);
+                var needs: scene.Notes = .{};
+                fields.needNotes(.{ .reg = doc.reg, .w = w, .en = en, .out = &needs });
+                const need = if (needs.len > 0) needs.all()[0].message() else "";
+                const hit = c.igSelectable(ig.labelf(&lb, "{s}{s}{s}{s}", .{ en.name, if (present) "  (present)" else "", if (need.len > 0) "  " else "", need }).ptr);
+                if (present) c.igEndDisabled();
+                ui.marks.mark("add:{s}", .{en.name});
+                if (i < ui.add_option.len) ui.add_option[i] = ig.itemCentre();
+                if (hit) {
+                    ed.report("add component", doc.addComponent(sid, en.name));
+                    break :picked;
+                }
             }
+            var next: ?[]const u8 = null;
+            for (doc.reg.entries) |*en| {
+                if (std.mem.eql(u8, en.group, scene.own_group)) continue;
+                if (!std.mem.eql(u8, group, scene.own_group) and !std.mem.lessThan(u8, group, en.group)) continue;
+                if (next == null or std.mem.lessThan(u8, en.group, next.?)) next = en.group;
+            }
+            group = next orelse break;
         }
-        if (!any) ig.textColoredf(dim, "every component is there", .{});
+        if (!any) ig.textColoredf(dim, "no component matches", .{});
         c.igEndPopup();
     }
     if (!editable) c.igEndDisabled();

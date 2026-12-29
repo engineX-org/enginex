@@ -13,6 +13,7 @@ const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
 const fileio = @import("../fileio.zig");
+const fx = @import("../rendergraph/effects.zig");
 const reflect = @import("reflect.zig");
 
 pub const Diag = reflect.Diag;
@@ -325,19 +326,34 @@ fn buildOne(gpa: std.mem.Allocator, file: []const u8, info: *const reflect.Progr
         p.sampler_slot = u8of(&tp, "sampler_slot");
         if (tp.str("glsl_name")) |g| p.glsl_name = (try a.dupeSentinel(u8, g, 0)).ptr;
     }
-    for (info.attrList(), 0..) |at, i| {
-        if (i >= desc.attrs.len) break;
+    for (pn.items("attrs")) |an| {
+        const i = an.int("slot") orelse continue;
+        if (i >= desc.attrs.len) continue;
+        const at = for (info.attrList()) |at| {
+            if (at.location != null and at.location.? == i) break at;
+        } else continue;
         desc.attrs[i].base_type = .FLOAT;
         desc.attrs[i].glsl_name = (try a.dupeSentinel(u8, at.name, 0)).ptr;
         desc.attrs[i].hlsl_sem_name = "TEXCOORD";
         desc.attrs[i].hlsl_sem_index = @intCast(i);
     }
+    for (pn.items("uniform_blocks")) |ub| try checkMeshSlot(.{ .table = fx.mesh_blocks, .name = ub.str("struct_name") orelse "", .slot = u8of(&ub, "slot"), .file = file, .program = name, .d = d });
+    for (pn.items("views")) |vw| if (vw.get("texture")) |t| try checkMeshSlot(.{ .table = fx.mesh_views, .name = t.str("name") orelse "", .slot = u8of(t, "slot"), .file = file, .program = name, .d = d });
+    for (pn.items("samplers")) |sm| try checkMeshSlot(.{ .table = fx.mesh_samplers, .name = sm.str("name") orelse "", .slot = u8of(&sm, "slot"), .file = file, .program = name, .d = d });
     dyn.desc = desc;
     return dyn;
 }
 
+fn checkMeshSlot(o: struct { table: []const fx.MeshSlot, name: []const u8, slot: u8, file: []const u8, program: []const u8, d: *Diag }) BuildError!void {
+    const want = fx.MeshSlot.find(o.table, o.name) orelse return;
+    if (want == o.slot) return;
+    o.d.print("{s}: program '{s}': {s} has binding {d}; the 3D renderer binds it at {d} (enginex/mesh.glsl)\n", .{ o.file, o.program, o.name, o.slot, want });
+    return error.InvalidShader;
+}
+
 /// Copies the strings of a program reflection into `a`.
 fn detach(a: std.mem.Allocator, p: *reflect.Program) std.mem.Allocator.Error!void {
+    p.vs_section = try a.dupe(u8, p.vs_section);
     for (p.blocks[0..p.n_blocks]) |*b| {
         b.name = try a.dupe(u8, b.name);
         for (b.members[0..b.n]) |*m| m.name = try a.dupe(u8, m.name);

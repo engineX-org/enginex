@@ -41,6 +41,7 @@ the Inspector see it:
 | `scene_derives = .{ A, B }` | Components that come with this one and are never saved, with what they derive in turn. The loader, `world.spawn` and `world.add` add them. They start at their defaults unless one of them has `sceneDerive`. |
 | `scene_hints = .{ ... }` | How the Inspector shows each field. [Editor hooks](editor-hooks.md) lists the hints. |
 | `scene_dims = .@"2d"` | The profiles whose editor offers the component in Add component. |
+| `scene_group = "Audio"` | The heading of the component in the Add component list. A component without it is under "Game", which the list shows first. |
 | `scene_needs = .{ .install = M, .call = "m.install", .partners = .{"Collider2D"} }` | What the component does nothing without. `install` is the module whose `install` the game must call (the file's type, or the type `firstInstall` was given), `call` is the name to show, and `partners` are components the game must register. The Inspector notes what is missing under the component and in Add component. |
 | `sceneDerive(world, ents)` | Fills the derived components of the entities a load, an instance, a spawn or an add made, after their entity references point at entities. `Transform2D` and `Transform3D` use it to write the world transforms. |
 | `sceneNotes(self, world, e, out)` | Lines the Inspector shows under the fields, from state the fields do not hold. |

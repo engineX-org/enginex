@@ -86,6 +86,7 @@ A `scene3d` pass needs a project with the 3D profile.
 | `depth`    | string          | `""`    | The depth target the stage draws into or tests against. `light_binning`, `volumetric_fog`, `ssr`, `ssil`, `sdfgi`, `glow`, `dof` and `exposure` take none. |
 | `reads`    | list of strings | empty   | The targets the stage samples, at most 5: shadow maps, an `r8` ambient occlusion map, the light of an `ssil` stage.              |
 | `material` | string          | `""`    | A material of the `static_mesh` layout for meshes without one of their own. Required by `opaque_pass` and `transparent_pass`.   |
+| `scene_copy` | bool          | `false` | `transparent_pass` only: copy `color` and `depth` before the meshes draw, for mesh shaders that refract the scene behind them. Both targets single-sample; a multisampled one gets no copies and a warning. |
 
 | Stage              | What it draws                                                                                                          |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |

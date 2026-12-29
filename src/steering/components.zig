@@ -16,6 +16,7 @@ pub const auto_range_radii: f32 = 12;
 /// Where the preferred velocity comes from, first match: the `NavAgent3D` (3D) or `NavAgent2D` of the
 /// entity while it is active, a `SteerGoal` that is not `.idle`, else `desired`.
 pub const SteerAgent = struct {
+    pub const scene_group = "Navigation";
     pub const scene_needs = .{ .install = @import("steering.zig"), .call = "steering.install" };
     /// Radius of the agent's disc on the ground plane. Avoidance keeps the discs of agents apart.
     radius: f32 = 0.5,
@@ -122,6 +123,7 @@ pub const GoalKind = enum {
 /// What an `SteerAgent` wants: go to, run from or wander. The target is `target` while that entity is
 /// alive and has a transform, else `point`.
 pub const SteerGoal = struct {
+    pub const scene_group = "Navigation";
     pub const scene_needs = .{ .install = @import("steering.zig"), .call = "steering.install" };
     /// The behaviour. With `.idle` the agent takes its velocity from `SteerAgent.desired`. An active
     /// `NavAgent2D` or `NavAgent3D` on the entity overrides the goal, whatever its kind.

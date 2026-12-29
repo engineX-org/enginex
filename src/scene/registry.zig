@@ -59,6 +59,8 @@ pub const Notes = struct {
     }
 };
 
+/// The `Entry.group` of a type that sets no `scene_group`.
+pub const own_group = "Game";
 /// What a component needs from the game before it does anything, from its `scene_needs`.
 pub const Needs = struct {
     /// True when the install call the component needs has run on the world. Null when it needs none.
@@ -84,6 +86,8 @@ pub const Entry = struct {
     derives: []const DeriveInfo,
     /// `scene_dims` of the type: the profiles whose editor offers it in Add component.
     dims: profile.Dims,
+    /// `scene_group` of the type: the heading of its list in Add component. A type without one is the game's own and is in `own_group`.
+    group: []const u8,
     needs: Needs,
 
     componentId: *const fn () u16,
@@ -231,6 +235,7 @@ fn makeEntry(T: type) Entry {
             .fields = fields,
             .derives = deriveList(T),
             .dims = if (@hasDecl(T, "scene_dims")) T.scene_dims else .any,
+            .group = if (@hasDecl(T, "scene_group")) T.scene_group else own_group,
             .needs = needsOf(T),
             .componentId = th.id,
             .initDefault = th.initDefault,

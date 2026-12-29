@@ -75,6 +75,7 @@ pub const AmbientMode = enum {
 /// `sky` stage draws the sky and lights meshes from it; a graph without one ignores the component.
 /// The first enabled one found is used.
 pub const Environment = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"3d";
     /// False makes the renderer skip this component and use the next enabled one.
     enabled: bool = true,

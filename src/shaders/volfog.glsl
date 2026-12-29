@@ -14,7 +14,7 @@
 // Light: a light of colour c (the same units as the lit passes: a white surface facing it has
 // radiance c / pi) scatters `sigma_s * phase * c` per metre towards the camera, with the Henyey
 // Greenstein phase function normalised over the sphere.
-@include shadow_filter.glsl
+@include enginex/shadow_filter.glsl
 
 @cs cs_inject
 layout(local_size_x=8, local_size_y=8, local_size_z=1) in;

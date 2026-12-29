@@ -43,6 +43,7 @@ pub const max_rows = (max_decals + decals_per_row - 1) / decals_per_row;
 
 /// A box that projects textures onto the surfaces inside it.
 pub const Decal = struct {
+    pub const scene_group = "Rendering";
     pub const scene_dims = .@"3d";
     enabled: bool = true,
     /// Size of the box along its local axes, in metres, before the entity's scale.

@@ -95,6 +95,7 @@ pub const Look = struct {
 /// seconds, drawn camera facing, with width and colour over its length. It records at every tick, even
 /// while hidden.
 pub const Trail3D = struct {
+    pub const scene_group = "Rendering";
     pub const scene_dims = .@"3d";
 
     /// Records the path. False leaves what is there to fade out, and a new start does not join the old path.

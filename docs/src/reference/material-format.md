@@ -21,6 +21,8 @@ reflection, and every mistake comes with `file:line:col`.
 | `sampler`  | struct              | linear, clamp  | `.{ .filter = .linear or .nearest, .wrap = .clamp or .repeat }`.                                           |
 | `textures` | list                | empty          | `.{ .slot = "<texture>", .path = "<asset path>" }`: an image file bound to a texture slot.                 |
 | `params`   | list                | empty          | `.{ .name = "<member>", .value = .{ ... } }` for every parameter of the shader.                            |
+| `depth_shader` | string          | `""`           | `static_mesh`: the program that draws the mesh into the depth prepass and the shadow maps. Required when the shader has its own vertex stage. |
+| `velocity_shader` | string       | `""`           | `static_mesh`: the program that draws the mesh's motion into the velocity target. Required with `depth_shader`. |
 | `note`     | string              | `""`           | Documentation.                                                                                             |
 
 A texture slot without an entry in `textures` takes a pass input, a render
@@ -33,6 +35,23 @@ target. Its path is relative to the asset folder.
 | `fullscreen`  | any     | One triangle over the target. The shader has no vertex inputs.                                                    |
 | `quad`        | 2D      | A quad over a canvas. The shader has the vertex inputs `pos` and `uv0`.                                           |
 | `static_mesh` | 3D      | The meshes of the 3D renderer, skinned ones too. The shader has `pos`, `normal`, `tangent`, `uv0` and `inst0` to `inst2`. |
+
+A `static_mesh` material on a game's program is checked against the engine's
+bindings in `enginex/mesh.glsl`. Each of these is an error:
+
+- One of its own uniform blocks, textures or samplers is on a binding the
+  engine holds.
+- A texture has no image. Images come from `textures`, or the texture is named
+  `base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` to take the model's.
+- It has more than one sampler of its own. A sampler for each texture slot,
+  which lifts this limit, is
+  [issue 337](https://github.com/engineX-org/enginex/issues/337).
+- Its vertex stage is not `enginex_vs_mesh` and `depth_shader` or
+  `velocity_shader` is missing.
+
+A `blend` other than `none` puts the mesh in the transparent pass. The
+[mesh shaders](../manual/materials-and-shaders.md#mesh-shaders) section
+explains the include.
 
 ## Parameters
 
