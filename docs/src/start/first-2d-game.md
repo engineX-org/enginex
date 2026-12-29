@@ -1,8 +1,21 @@
 # Your first 2D game
 
 `enginex init --2d` writes a game that builds against engineX: a normal mapped
-crate sprite under a point light, which the arrow keys or WASD move. This page
+crate sprite and a point light, which the arrow keys or WASD move. This page
 writes it, runs it, opens it in the editor and runs its tests.
+
+## Pick a template
+
+| Command | Graph | Sprites |
+| --- | --- | --- |
+| `enginex init --2d` | Lit: soft lights, normal maps and an ambient light | Show as drawn: the ambient light is white and the lamp is off |
+| `enginex init --2d --unlit` | One world pass, no lights | Always show as drawn |
+
+Pick the lit template for a game with lights. To light a scene, lower the
+ambient light (`modulate` on the composite pass) with the `Ambient` swatch in the
+editor's toolbar, and turn the lamp on. Pick `--unlit` for a game without
+lights. Its graph has no lights pass, and moving to a lit graph later means
+writing that graph from [2D lights](../manual/2d/lights.md).
 
 ## Get the `enginex` tool
 
@@ -64,14 +77,16 @@ them, and `--editor` then needs a build with the editor. Esc quits the game.
 ## Change the scene
 
 `src/scenes/main.scene` holds three entities: a camera, the crate and the
-lamp. The engine draws the `Sprite2D` and the `PointLight2D` from the scene
+lamp, which is off (`.enabled = false`; the `--unlit` template has no
+lamp). The engine draws the `Sprite2D` and the `PointLight2D` from the scene
 file, and the game's code only moves the crate:
 
 ```zig
 {{#include ../../../tools/enginex/templates/2d/src/scenes/main.scene}}
 ```
 
-Open it in the editor with `zig build run -- --editor`, move the lamp and save.
+Open it in the editor with `zig build run -- --editor`, lower the ambient light,
+tick `enabled` on the lamp, move it and save.
 The editor writes the scene back to `src/scenes/main.scene`. You can also edit
 the file by hand: a Debug build reads the scene and the render graph from disk,
 so a restart shows the change. A release build uses the copies compiled into

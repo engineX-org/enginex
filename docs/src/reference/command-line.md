@@ -49,10 +49,12 @@ The `enginex` tool writes a new game. In the engine repository,
 
 ```text
 Usage:
-  enginex init (--2d | --3d) [--engine-path <dir> | --release-base <url-or-dir>] [--force] <dir>
+  enginex init (--2d [--unlit] | --3d) [--engine-path <dir> | --release-base <url-or-dir>] [--force] <dir>
 
 Writes a new game that builds against engineX into <dir>:
-  --2d            a lit, normal mapped crate you move, under a lamp
+  --2d            a lit, normal mapped crate you move, with white ambient light and a lamp that is
+                  off: the crate shows as drawn
+  --unlit         with --2d: a graph with no lights, so sprites always show as drawn
   --3d            a cube on a ground under a sun and a lamp, with shadows
   --engine-path   depend on a local copy of engineX (a path dependency)
   --release-base  where the release archives are: a URL or a folder holding v<version>.tar.gz.

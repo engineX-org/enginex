@@ -1,5 +1,5 @@
 //! post-effect: the game of the post effect tutorial in the guide. The crate of `enginex init --2d`
-//! under its lamp, drawn through a pixelate pass whose pixel size Q and E change.
+//! with white ambient light and its lamp off, drawn through a pixelate pass whose pixel size Q and E change.
 //!
 //!   zig build run                          play
 //!   zig build run -- --editor              open the scene editor (Debug builds)

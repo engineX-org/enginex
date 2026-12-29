@@ -1,7 +1,8 @@
 //! Checks that a screenshot of a generated game shows what its scene holds.
 //!
-//!   pixel-probe 2d <shot.png>    the hint text in the top left corner, and the lit crate of the 2D template:
-//!                                brown, bright against a black world, and lighter on the side that faces the lamp
+//!   pixel-probe 2d <shot.png>    the hint text in the top left corner, and the crate of a 2D template, lit or
+//!                                unlit: brown and bright against a black world, at the brightness of its art
+//!   pixel-probe 2d-lamp <shot.png>  the hint text and the brown crate, with the lamp on: the side of the crate that faces the lamp is lighter
 //!   pixel-probe 3d <shot.png>    the hint text, and the cube of the 3D template: a near white block above the
 //!                                lit floor and under a sky that is bluer than the floor
 //!   pixel-probe stats <shot.png> prints the measures and exits 0
@@ -115,7 +116,7 @@ const Probe = struct {
         p.expect(ink.n >= 150, "the hint text shows on the first frame: {d} ink pixels", .{ink.n});
     }
 
-    fn check2d(p: *Probe, o: struct { print_only: bool }) void {
+    fn check2d(p: *Probe, o: struct { print_only: bool, lamp: bool = false }) void {
         const im = p.im;
         const world = region(im, 0, 0.2, 1, 1);
         const bright = sum(im, world, lit);
@@ -127,6 +128,9 @@ const Probe = struct {
         p.checkText();
         p.expect(bright.n > area / 200 and bright.n < area / 6, "the crate shows: {d} lit pixels of {d}", .{ bright.n, area });
         p.expect(crate_r > crate_b * 1.3, "the crate is brown: red {d:.0}, blue {d:.0}", .{ crate_r, crate_b });
+        const crate_l = mean(bright.l, bright.n);
+        p.value("pixel-probe: crate mean luma {d:.1}\n", .{crate_l});
+        if (!o.lamp) return p.expect(crate_l >= 110, "the crate shows at the brightness of its art: mean luma {d:.1}", .{crate_l});
         var lo_x: usize = im.w;
         var hi_x: usize = 0;
         var y = world.y0;
@@ -167,7 +171,7 @@ const Probe = struct {
 pub fn main(init: std.process.Init) u8 {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch return 2;
     if (args.len != 3) {
-        say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
+        say("usage: pixel-probe 2d|2d-lamp|3d|stats <shot.png>\n", .{});
         return 2;
     }
     var verbose = false;
@@ -184,6 +188,8 @@ pub fn main(init: std.process.Init) u8 {
     var probe: Probe = .{ .im = im, .verbose = verbose };
     if (std.mem.eql(u8, args[1], "2d")) {
         probe.check2d(.{ .print_only = false });
+    } else if (std.mem.eql(u8, args[1], "2d-lamp")) {
+        probe.check2d(.{ .print_only = false, .lamp = true });
     } else if (std.mem.eql(u8, args[1], "3d")) {
         probe.check3d(.{ .print_only = false });
     } else if (std.mem.eql(u8, args[1], "stats")) {
@@ -192,7 +198,7 @@ pub fn main(init: std.process.Init) u8 {
         const ink = sum(im, region(im, 0.02, 0.03, 0.45, 0.12), inkish);
         probe.value("pixel-probe: text {d} ink pixels\n", .{ink.n});
     } else {
-        say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
+        say("usage: pixel-probe 2d|2d-lamp|3d|stats <shot.png>\n", .{});
         return 2;
     }
     return if (probe.failed) 1 else 0;

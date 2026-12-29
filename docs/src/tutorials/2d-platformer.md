@@ -93,6 +93,11 @@ A box collider gives half its width and height, in pixels. A collider does not
 follow `Transform2D.scale`, so the floor's sprite is scaled to the size of its
 collider. A character's box becomes the capsule inside it.
 
+The lamp of the template is off and its ambient light is white. To light the
+ledges, lower the `modulate` of the `composite` pass in `src/platformer.zon` to
+`0.22, 0.24, 0.32, 1`, then delete `.enabled = false` from the `PointLight2D` of
+the `lamp` entity in `src/scenes/main.scene`, or tick `enabled` in the editor.
+
 Run the game with `zig build run`. The crate falls onto the floor, runs with
 the arrow keys and jumps onto the ledges.
 
