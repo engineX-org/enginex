@@ -1,6 +1,5 @@
 .{
     .shader = "builtin:taa",
-    .sampler = .{ .filter = .nearest },
     .params = .{
         .{ .name = "blend", .value = .{0.1} },
         .{ .name = "variance_clip", .value = .{1.0} },

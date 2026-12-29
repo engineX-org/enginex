@@ -158,6 +158,17 @@ pub const Image = struct {
 pub const Sampler = struct {
     name: []const u8 = "",
     slot: u8 = 0,
+    /// From `@sampler_type <name> <kind>`; `filtering` without one, as sokol-shdc takes it.
+    kind: Kind = .filtering,
+
+    pub const Kind = enum { filtering, nonfiltering, comparison };
+};
+
+/// A texture the program samples with a sampler, `sampler2D(<image>, <sampler>)` or another combined
+/// sampler type in its code. Only the program's own textures and samplers are listed.
+pub const Pair = struct {
+    image: []const u8 = "",
+    sampler: []const u8 = "",
 };
 
 pub const Attr = struct {
@@ -176,6 +187,7 @@ pub const Program = struct {
     sys_blocks: []const Block = &.{},
     images: []const Image = &.{},
     samplers: []const Sampler = &.{},
+    pairs: []const Pair = &.{},
     attrs: []const Attr = &.{},
 
     pub fn findImage(p: *const Program, name: []const u8) ?Image {
@@ -214,6 +226,11 @@ pub const Program = struct {
         }
         const samplers = try a.dupe(Sampler, p.samplers);
         for (samplers) |*sm| sm.name = try a.dupe(u8, sm.name);
+        const pairs = try a.dupe(Pair, p.pairs);
+        for (pairs) |*pr| {
+            pr.image = try a.dupe(u8, pr.image);
+            pr.sampler = try a.dupe(u8, pr.sampler);
+        }
         const attrs = try a.dupe(Attr, p.attrs);
         for (attrs) |*at| {
             at.name = try a.dupe(u8, at.name);
@@ -226,6 +243,7 @@ pub const Program = struct {
             .sys_blocks = lists[1],
             .images = images,
             .samplers = samplers,
+            .pairs = pairs,
             .attrs = attrs,
         };
     }
@@ -239,6 +257,7 @@ pub const Program = struct {
         var sys_blocks: Grow(Block) = .{};
         var images: Grow(Image) = .{};
         var samplers: Grow(Sampler) = .{};
+        var pairs: Grow(Pair) = .{};
         var attrs: Grow(Attr) = .{};
         for (parts.items) |part| {
             for (part.sec.blocks.items) |sb| {
@@ -256,7 +275,13 @@ pub const Program = struct {
                 try sys_blocks.add(o.a, b);
             }
             for (part.sec.images.items) |im| try images.add(o.a, im);
-            for (part.sec.samplers.items) |sm| try samplers.add(o.a, sm);
+            for (part.sec.samplers.items) |sm| {
+                var v = sm;
+                for (parts.items) |kp| for (kp.sec.sampler_kinds.items) |k| if (std.mem.eql(u8, k.name, sm.name)) {
+                    v.kind = k.kind;
+                };
+                try samplers.add(o.a, v);
+            }
             if (part.stage == .vs) for (part.sec.attrs.items) |at| {
                 var v = at;
                 if (v.location == null) v.location = std.math.cast(u8, attrs.items.len) orelse {
@@ -266,6 +291,18 @@ pub const Program = struct {
                 try attrs.add(o.a, v);
             };
         }
+        for (parts.items) |part| for (part.sec.pairs.items) |pr| {
+            const own_image = for (images.items) |im| {
+                if (std.mem.eql(u8, im.name, pr.image)) break true;
+            } else false;
+            const own_sampler = for (samplers.items) |sm| {
+                if (std.mem.eql(u8, sm.name, pr.sampler)) break true;
+            } else false;
+            const known = for (pairs.items) |q| {
+                if (std.mem.eql(u8, q.image, pr.image) and std.mem.eql(u8, q.sampler, pr.sampler)) break true;
+            } else false;
+            if (own_image and own_sampler and !known) try pairs.add(o.a, pr);
+        };
         return .{
             .name = o.name,
             .vs_section = o.vs.name,
@@ -273,6 +310,7 @@ pub const Program = struct {
             .sys_blocks = sys_blocks.items,
             .images = images.items,
             .samplers = samplers.items,
+            .pairs = pairs.items,
             .attrs = attrs.items,
         };
     }
@@ -321,6 +359,8 @@ const Section = struct {
     sys_blocks: Grow(Block) = .{},
     images: Grow(Image) = .{},
     samplers: Grow(Sampler) = .{},
+    sampler_kinds: Grow(struct { name: []const u8, kind: Sampler.Kind }) = .{},
+    pairs: Grow(Pair) = .{},
     attrs: Grow(Attr) = .{},
     /// The `@block`s this section includes.
     inc: Grow([]const u8) = .{},
@@ -401,6 +441,15 @@ pub fn parse(o: struct { arena: Allocator, file: []const u8, included: []const u
                 cur = .{ .name = it.next() orelse "", .stage = if (tag[1] == 'v') .vs else .fs, .block = tag[1] == 'b' };
             } else if (std.mem.eql(u8, tag, "@include_block")) {
                 if (cur) |*s| try s.inc.add(a, it.next() orelse "");
+            } else if (std.mem.eql(u8, tag, "@sampler_type")) {
+                const sname = it.next() orelse "";
+                const kname = it.next() orelse "";
+                const kind = std.meta.stringToEnum(Sampler.Kind, kname) orelse {
+                    d.print("{s}:{d}: @sampler_type {s}: unknown kind '{s}' (filtering, nonfiltering, comparison)\n", .{ file, line_no, sname, kname });
+                    ok = false;
+                    continue;
+                };
+                if (cur) |*s| try s.sampler_kinds.add(a, .{ .name = sname, .kind = kind });
             } else if (std.mem.eql(u8, tag, "@program")) {
                 const pname = it.next() orelse "";
                 const vs_name = it.next() orelse "";
@@ -432,6 +481,7 @@ pub fn parse(o: struct { arena: Allocator, file: []const u8, included: []const u
                     const name = it.next() orelse continue;
                     try sec.attrs.add(a, .{ .name = name, .ty = ty, .location = layoutValue(t[0..at], "location") });
                 }
+                try addPairs(a, &sec.pairs, t);
                 continue;
             };
             const binding = bindingOf(t[0..ui]) orelse {
@@ -493,6 +543,31 @@ pub fn parse(o: struct { arena: Allocator, file: []const u8, included: []const u
     }
     if (!ok) return error.InvalidShader;
     return .{ .programs = programs.items };
+}
+
+fn addPairs(a: Allocator, pairs: *Grow(Pair), t: []const u8) Allocator.Error!void {
+    var from: usize = 0;
+    while (std.mem.findPos(u8, t, from, "sampler")) |at| {
+        from = at + "sampler".len;
+        var start = at;
+        if (start > 0 and (t[start - 1] == 'u' or t[start - 1] == 'i')) start -= 1;
+        if (start > 0 and isIdent(t[start - 1])) continue;
+        var end = from;
+        while (end < t.len and isIdent(t[end])) end += 1;
+        if (end == from) continue;
+        while (end < t.len and t[end] == ' ') end += 1;
+        if (end >= t.len or t[end] != '(') continue;
+        const close = std.mem.findScalarPos(u8, t, end, ')') orelse continue;
+        var args = std.mem.splitScalar(u8, t[end + 1 .. close], ',');
+        const image = std.mem.trim(u8, args.next() orelse continue, " \t");
+        const sampler = std.mem.trim(u8, args.next() orelse continue, " \t");
+        if (args.next() != null or image.len == 0 or sampler.len == 0) continue;
+        try pairs.add(a, .{ .image = image, .sampler = sampler });
+    }
+}
+
+fn isIdent(ch: u8) bool {
+    return std.ascii.isAlphanumeric(ch) or ch == '_';
 }
 
 fn findSection(secs: []const Section, name: []const u8, stage: Stage) ?*const Section {

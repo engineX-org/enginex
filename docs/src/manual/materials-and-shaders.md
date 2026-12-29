@@ -31,6 +31,16 @@ example
 `post.material:2:15: error: parameter 'grain' of shader 'builtin:post' is missing`.
 The [material format](../reference/material-format.md) page lists every field.
 
+A `textures` entry binds an image file to a texture of the shader and sets the
+sampler that reads it. An image is a PNG or JPEG, read as sRGB with
+`srgb = true`, or a Radiance `.hdr` of values past 1, and `mips = true` makes
+its mip chain. `builtin:sky` binds the sky the scene's `Environment` baked, so
+a shader samples the sky the engine draws. Each texture can have its own
+sampler: a depth input read nearest and a colour image read linear take two
+samplers in the shader and an entry each. The
+[textures](../reference/material-format.md#textures) section of the format
+explains how the engine pairs them.
+
 A material becomes an effect under its path. A pass that draws with it has the
 material's parameters as uniforms, so the handle of
 `ctx.gfx.uniform("post.danger")`, the pass's `set` list and its inputs work as
@@ -143,9 +153,8 @@ named `sys_*`. It also holds the lighting of `builtin:pbr` as functions:
 `brdf` is the GGX BRDF they use. A fragment stage takes them with
 `@include_block enginex_fs`. Its own uniform blocks, textures and samplers use
 the bindings the engine leaves free: blocks 1, 3, 5, 6 and 7, textures 0 to 3
-and 18 to 31, samplers 0 and 7 to 13. A mesh material has one sampler of its
-own until each texture slot gets its own,
-[issue 337](https://github.com/engineX-org/enginex/issues/337). A texture named
+and 18 to 31, samplers 0 and 7 to 13. Each of its own samplers binds at its
+binding, with the settings its `textures` entries give. A texture named
 `base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` takes the model's image.
 `time.x` of the vertex block `sys_vs_frame` is `Gfx.time`, which the game sets
 every frame, and `time.y` is its value at the last frame.

@@ -118,6 +118,7 @@ request.
 | `test-checks3d-taa` | Rendered check of temporal antialiasing and the render scale (window and GPU) |
 | `test-checks3d-taamotion` | Rendered check of the velocity of moving, skinned and blended meshes under temporal antialiasing (window and GPU) |
 | `test-checks3d-taasharpen` | Rendered check that the sharpening of the temporal pass cannot push a bright rim past its bound (window and GPU) |
+| `test-checks3d-textures` | Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU) |
 | `test-checks3d-trails` | Rendered check of trails (window and GPU) |
 | `test-checks3d-volfog` | Rendered check of volumetric fog (window and GPU) |
 | `test-checks3d-water` | Rendered check of a mesh drawn with a game's shader: waves, the engine's lighting, refraction of the scene (window and GPU) |

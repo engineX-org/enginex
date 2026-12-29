@@ -235,6 +235,18 @@ pub const Pass = struct {
         return if (self.active) self.g.map_view else self.g.dummy_view;
     }
 
+    /// The baked sky, the image the sky pass draws, for a material's `builtin:sky`: a 1 x 1 white texel while no
+    /// sky is active.
+    pub fn skyTexture(self: *Pass) gfx.Texture {
+        if (!self.active) return .{ .img = self.g.dummy, .view = self.g.dummy_view };
+        return .{ .img = self.g.src, .view = self.g.src_view, .w = @floatFromInt(self.g.src_w), .h = @floatFromInt(self.g.src_h) };
+    }
+
+    /// `energy`, the rotation of the sky in radians, its mip levels and 1, as the sky pass reads `skyTexture`.
+    pub fn skyParams(self: *Pass, energy: f32) [4]f32 {
+        return .{ energy, self.g.src_yaw, @floatFromInt(self.g.src_mips), 1 };
+    }
+
     pub fn lutView(self: *Pass) sg.View {
         return if (self.active) self.g.lut_view else self.g.dummy_view;
     }

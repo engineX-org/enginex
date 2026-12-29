@@ -1,0 +1,9 @@
+.{
+    .shader = "textures_quad",
+    .note = "The canvas strip of the textures check: one ramp read nearest and linear, the sky, and the texel sizes.",
+    .layout = .quad,
+    .textures = .{
+        .{ .slot = "quad_ramp", .path = "checks/textures/ramp.png" },
+        .{ .slot = "quad_sky", .path = "builtin:sky", .sampler = .{ .wrap = .repeat } },
+    },
+}

@@ -570,6 +570,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     if (ts.fixed.len > 0) c.bad("texture slot '{s}' of '{s}' is an image file ({s}), not an input", .{ inp.slot, ed.name, ts.fixed });
                     if (ts.history) c.bad("texture slot '{s}' of '{s}' is the pass's own history, not an input", .{ inp.slot, ed.name });
                     if (ts.owned) c.bad("texture slot '{s}' of '{s}' is an image the engine makes, not an input", .{ inp.slot, ed.name });
+                    if (ts.sky) c.bad("texture slot '{s}' of '{s}' is the environment's sky, not an input", .{ inp.slot, ed.name });
                 };
                 if (!slot_ok) {
                     c.diag.print("{s}: passes[{d}] '{s}': effect '{s}' has no texture slot '{s}' (slots:", .{ c.file, c.i, c.name, ed.name, inp.slot });
@@ -585,7 +586,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                 }
             }
             for (ed.textures) |ts| {
-                if (ts.fixed.len > 0 or ts.history or ts.owned) continue;
+                if (ts.engineBound()) continue;
                 var given = false;
                 for (ins) |inp| if (std.mem.eql(u8, ts.name, inp.slot)) {
                     given = true;

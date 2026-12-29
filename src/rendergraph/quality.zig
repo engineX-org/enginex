@@ -732,7 +732,6 @@ const taa_material_name = "materials/taa.material";
 const taa_material =
     \\.{
     \\    .shader = "builtin:taa",
-    \\    .sampler = .{ .filter = .nearest },
     \\    .note = "Temporal antialiasing: reprojects last frame's result with the velocity, clips it to the colours around the pixel and blends. blend is the share of the new frame, variance_clip the width of the clip box in standard deviations, sharpen undoes some of the softness, phases the length of the jitter sequence (1 turns the jitter off).",
     \\    .params = .{
     \\        .{ .name = "blend", .value = .{0.1} },
@@ -748,8 +747,8 @@ const velocity_view_material_name = "materials/velocity_view.material";
 const velocity_view_material =
     \\.{
     \\    .shader = "builtin:velocity_view",
-    \\    .sampler = .{ .filter = .nearest },
     \\    .note = "The velocity target as colour: grey is still, red right, green up. scale is how many times a screen height per frame a full colour is.",
+    \\    .textures = .{ .{ .slot = "velocity", .sampler = .{ .filter = .nearest } } },
     \\    .params = .{
     \\        .{ .name = "scale", .value = .{40} },
     \\    },

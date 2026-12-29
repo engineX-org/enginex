@@ -3,6 +3,7 @@ const c = @import("cdeps");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
+const image = @import("material/image.zig");
 const log = @import("log.zig");
 const profile = @import("profile.zig");
 const startup = @import("startup.zig");
@@ -30,6 +31,8 @@ device: bool = false,
 load_times: ?*startup.Table = null,
 textures: std.StringHashMapUnmanaged(*gfx.Texture) = .empty,
 forgotten: std.ArrayList(*gfx.Texture) = .empty,
+material_textures: std.ArrayList(MaterialTexture) = .empty,
+forgotten_material: std.ArrayList(gfx.Texture) = .empty,
 fonts: text.Fonts,
 hot: Hot = .{},
 models: Models,
@@ -88,6 +91,13 @@ pub fn unload(self: *Assets) void {
         self.gpa.destroy(t);
     }
     self.forgotten.clearAndFree(self.gpa);
+    for (self.material_textures.items) |*m| {
+        if (m.tex.img.id != 0) gfx.destroyTexture(&m.tex);
+        self.gpa.free(m.path);
+    }
+    self.material_textures.clearAndFree(self.gpa);
+    for (self.forgotten_material.items) |*t| if (t.img.id != 0) gfx.destroyTexture(t);
+    self.forgotten_material.clearAndFree(self.gpa);
 }
 
 /// Drops the textures, fonts, models, clip libraries, decal layers and sky loaded from the file `rel`,
@@ -104,6 +114,17 @@ pub fn forget(self: *Assets, rel: []const u8) void {
         self.gpa.free(gone.key);
         self.forgotten.append(self.gpa, gone.value) catch @panic("oom");
     }
+    var i: usize = 0;
+    while (i < self.material_textures.items.len) {
+        const m = self.material_textures.items[i];
+        if (!fileio.isOrBelow(m.path, rel)) {
+            i += 1;
+            continue;
+        }
+        self.gpa.free(m.path);
+        self.forgotten_material.append(self.gpa, m.tex) catch @panic("oom");
+        _ = self.material_textures.swapRemove(i);
+    }
     self.fonts.forget(rel);
     if (comptime profile.has3d) {
         self.models.forget(rel);
@@ -112,6 +133,26 @@ pub fn forget(self: *Assets, rel: []const u8) void {
         self.decals.forget(rel);
         self.sky.forget(rel);
     }
+}
+
+const MaterialTexture = struct { path: []u8, srgb: bool, mips: bool, tex: gfx.Texture };
+
+/// The image file of a material's texture, relative to the asset root: a PNG or JPEG as RGBA8, or as sRGB with
+/// `srgb`, and a Radiance `.hdr` as RGBA16F. `mips` gives it its mip chain. Cached by path and settings. A missing
+/// file, or one that does not decode, gives a white texel; without a device the texture has no image.
+pub fn materialTexture(self: *Assets, o: struct { path: []const u8, srgb: bool = false, mips: bool = false }) gfx.Texture {
+    for (self.material_textures.items) |m| if (m.srgb == o.srgb and m.mips == o.mips and std.mem.eql(u8, m.path, o.path)) return m.tex;
+    var tex: gfx.Texture = .{};
+    if (self.device) {
+        const data = self.files.read(o.path);
+        defer if (data) |d| fileio.alloc.free(d);
+        if (data == null) log.err("gfx: missing {s}\n", .{o.path});
+        const made = if (data) |d| image.texture(.{ .bytes = d, .label = o.path, .srgb = o.srgb, .mips = o.mips }) else null;
+        tex = made orelse gfx.textureFromPixels(1, 1, &gfx.white_pixel, .RGBA8);
+    }
+    const path = self.gpa.dupe(u8, o.path) catch @panic("oom");
+    self.material_textures.append(self.gpa, .{ .path = path, .srgb = o.srgb, .mips = o.mips, .tex = tex }) catch @panic("oom");
+    return tex;
 }
 
 /// Loads a PNG or JPEG image relative to the asset root, cached by path. A missing file, or one that does not

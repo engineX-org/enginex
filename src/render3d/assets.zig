@@ -148,7 +148,6 @@ pub const Models = struct {
     black: Tex = .{},
     lod_applied: ?lod.Build = null,
     lod_dirty: bool = false,
-    file_textures: std.ArrayList(FileTex) = .empty,
     graph_bindings: std.ArrayList(anim_graph.Bound) = .empty,
 
     pub fn deinit(m: *Models) void {
@@ -190,16 +189,13 @@ pub const Models = struct {
         return @intCast(m.slots.items.len - 1);
     }
 
-    /// Makes `load`, `find` and `fileTexture` read the file `rel`, and the files below the folder
-    /// `rel`, from the disk again. A model or texture that is loaded stays as it is for the handles
-    /// and views that name it, until it is unloaded.
+    /// Makes `load` and `find` read the file `rel`, and the files below the folder `rel`, from the
+    /// disk again. A model that is loaded stays as it is for the handles that name it, until it is
+    /// unloaded.
     pub fn forget(m: *Models, rel: []const u8) void {
         for (m.slots.items) |slot| if (slot) |a| {
             if (fileio.isOrBelow(a.path, rel)) a.forgotten = true;
         };
-        for (m.file_textures.items) |*f| {
-            if (fileio.isOrBelow(f.path, rel)) f.forgotten = true;
-        }
     }
 
     /// Loads `path` (relative to the asset root) or returns the handle it already has. The images decode on `pool`
@@ -332,11 +328,6 @@ pub const Models = struct {
 
     pub fn unloadAll(m: *Models) void {
         defer m.owner.clips.deinit();
-        for (m.file_textures.items) |f| {
-            destroyTex(f.tex);
-            alloc.free(f.path);
-        }
-        m.file_textures.clearAndFree(alloc);
         for (m.slots.items) |slot| if (slot) |a| m.freeAsset(a);
         m.slots.clearAndFree(alloc);
     }
@@ -448,20 +439,6 @@ pub const Models = struct {
         }
         const t = list[o.image];
         return if (t.img.id != 0) t.view else m.defaultView(o.slot);
-    }
-
-    /// A texture file of the asset root (PNG or JPEG) as a texture with mips; cached by path and
-    /// colour space. `srgb` for colours, false for data. A file that is missing gives a white texture.
-    pub fn fileTexture(m: *Models, path: []const u8, srgb: bool) sg.View {
-        for (m.file_textures.items) |f| if (!f.forgotten and f.srgb == srgb and std.mem.eql(u8, f.path, path)) return if (f.tex.img.id != 0) f.tex.view else m.defaultView(0);
-        m.defaults();
-        var tex: Tex = .{};
-        if (m.owner.files.read(path)) |bytes| {
-            defer alloc.free(bytes);
-            tex = m.makeTextureBytes(path, bytes, srgb);
-        } else log.err("render3d: missing texture {s}\n", .{path});
-        m.file_textures.append(alloc, .{ .path = alloc.dupe(u8, path) catch @panic("oom"), .srgb = srgb, .tex = tex }) catch @panic("oom");
-        return if (tex.img.id != 0) tex.view else m.defaultView(0);
     }
 
     fn makeTexture(m: *const Models, a: *Asset, im: model_mod.Image, srgb: bool) Tex {
@@ -643,8 +620,6 @@ fn imageAverage(a: *const Asset, image: u32) ?[3]f32 {
     for (0..3) |i| out[i] = std.math.pow(f32, @as(f32, @floatFromInt(px[i])) / 255.0, 2.2);
     return out;
 }
-
-const FileTex = struct { path: []u8, srgb: bool, tex: Tex, forgotten: bool = false };
 
 /// All mip levels of one image, packed one after the other (what sokol wants as one range).
 pub const Mipped = struct { data: []u8, w: usize, h: usize, mips: u32 };

@@ -35,6 +35,12 @@ pub const Render3d = struct {
     pub fn sunDir(_: *Render3d) [4]f32 {
         return .{ 0, 0, 0, 0 };
     }
+    pub fn skyTexture(_: *Render3d) @import("gfx.zig").Texture {
+        return .{};
+    }
+    pub fn skyParams(_: *Render3d) [4]f32 {
+        return .{ 0, 0, 0, 0 };
+    }
     pub fn takeHistoryReset(_: *Render3d, _: usize) bool {
         return false;
     }

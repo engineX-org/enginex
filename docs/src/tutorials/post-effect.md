@@ -84,8 +84,9 @@ Write `src/materials/pixelate.material`:
 ```
 
 `pixel_size` is the one parameter of the shader: `sys_` members are not
-parameters. The `nearest` sampler reads the colour of one pixel of the input,
-not a blend of four. The engine checks the file against the shader, and a
+parameters. The `.textures` entry gives the sampler that reads `src` nearest
+filtering, so it takes the colour of one pixel of the input, not a blend of
+four. The engine checks the file against the shader, and a
 missing or unknown parameter is an error with its file, line and column.
 
 ## Step 4: the pass

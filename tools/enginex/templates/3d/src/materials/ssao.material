@@ -1,6 +1,5 @@
 .{
     .shader = "builtin:ssao",
-    .sampler = .{ .filter = .nearest },
     .note = "Ambient occlusion: how much the visible surfaces around each pixel hide of its hemisphere. Radius is in metres, bias a fraction of the distance, fade_from and fade_to distances in metres.",
     .params = .{
         .{ .name = "radius", .value = .{1.0} },

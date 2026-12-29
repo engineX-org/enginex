@@ -101,6 +101,13 @@ pub const checks = [_]Check{
         .about = "Rendered check of the camera fields of a material: world positions rebuilt from the depth, the camera's position and view, the sun, and mat4 and array parameters (window and GPU)",
     },
     .{
+        .name = "textures",
+        .scene = "scenes/textures.scene",
+        .graph = "textures.zon",
+        .msaa = false,
+        .about = "Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU)",
+    },
+    .{
         .name = "roughness",
         .scene = "scenes/roughness.scene",
         .about = "Rendered check of the roughness limiter (window and GPU)",
