@@ -277,7 +277,9 @@ Windows. On Linux it opens the file's folder with `xdg-open`.
 The Inspector draws every registered component of the selection from the
 registry's field description: ints, floats, bools, enums, `Vec2`, colours,
 rectangles, arrays, optionals, nested structs, strings and entity pickers. The
-`min`, `max` and `step` hints apply.
+`min`, `max` and `step` hints apply. A slice or a bounded list opens to its
+items, and its `+` and `-` buttons add a copy of the last item at the end or
+take the last item off, each as one undo step.
 
 - With several entities selected, the Inspector shows the components that
   all of them have, with the values of the primary. A field whose value

@@ -39,6 +39,8 @@ pub const GpuParticles3D = particles.GpuParticles3D;
 pub const ParticleCollider = particles.ParticleCollider;
 pub const trail = @import("trail.zig");
 pub const Trail3D = trail.Trail3D;
+pub const line = @import("line.zig");
+pub const Line3D = line.Line3D;
 pub const Mesh3D = comps.Mesh3D;
 pub const DirectionalLight3D = lights.DirectionalLight3D;
 pub const PointLight3D = lights.PointLight3D;
@@ -57,4 +59,5 @@ test {
     _ = @import("ik_test.zig");
     _ = @import("clip_library_test.zig");
     _ = @import("retarget_test.zig");
+    _ = @import("line_test.zig");
 }
