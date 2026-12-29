@@ -254,6 +254,38 @@ test "editor: the texture picker of the Inspector shows a picture per image and 
     try expectEqualStrings("", sprite(r, sid).texture);
 }
 
+test "editor: a field with the scene hint picks a scene or a prefab of the source folder in the Inspector, and a field that names a file that is not there is flagged" {
+    const r = try openProject();
+    defer r.close();
+    const doc = &r.ed.doc;
+    const marks = &r.ed.inspector.marks;
+    try doc.addComponent(.{ .ids = &.{sel.b_id}, .comp = "Door" });
+    doc.select(sel.b_id);
+    r.settle();
+    try expect(marks.rect("missing:Door.next") == null);
+
+    r.click(try at(r, marks, "asset:Door.next"));
+    try expect(marks.rect("file:prefabs/box.scene") != null and marks.rect("file:art/hero.png") == null);
+    r.click(try at(r, marks, "file:scenes/other.scene"));
+    try expectEqualStrings("scenes/other.scene", try doc.getString(sel.b_id, "Door", "next"));
+    r.settle();
+    try expect(marks.rect("missing:Door.next") == null);
+
+    try doc.setField(sel.b_id, "Door", "next", "scenes/gone.scene");
+    try doc.setField(sel.b_id, "Door", "chime", "sfx/step.wav");
+    r.settle();
+    try expect(marks.rect("missing:Door.next") != null);
+    try expect(marks.rect("missing:Door.chime") == null);
+
+    try doc.setField(sel.b_id, "Door", "chime", "sfx/gone.wav");
+    r.settle();
+    try expect(marks.rect("missing:Door.chime") != null);
+
+    const saved = try doc.sceneBytes();
+    defer std.testing.allocator.free(saved);
+    try expect(std.mem.find(u8, saved, ".next = \"scenes/gone.scene\"") != null);
+}
+
 test "editor: after a rename no file, cache, undo step or recent entry keeps the old path, and a new file under the old name is a file of its own" {
     const r = try openProject();
     defer r.close();

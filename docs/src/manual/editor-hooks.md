@@ -119,7 +119,8 @@ each field:
 | Hint | What it does |
 | --- | --- |
 | `.min`, `.max`, `.step` | The range and step of a number field. |
-| `.asset = .texture` | A string field that names a file: `.texture`, `.sound`, `.font`, `.data`, `.panorama` or `.other`. |
+| `.asset = .texture` | A string field that names a file below the asset root: `.texture`, `.sound`, `.font`, `.data`, `.panorama` or `.other`. The `...` button lists the files of that kind. A name with no file shows in red. |
+| `.asset = .scene` | A string field that names a scene or a prefab below the source folder. The `...` button lists them with their pictures. |
 | `.ext = .{ ".glb", ".gltf" }` | With `asset`: the picker lists only files with these endings, and the Inspector marks another name. |
 | `.when = .{ .kind = .{.rock} }` | Shows the field only while a sibling enum or bool has one of these values. [Data files](data-files.md) has an example. |
 | `.hidden = true` | The field is saved and loaded but not listed. |

@@ -660,7 +660,7 @@ pub fn stylePanel(a: *Assets, ed: *Editor) void {
 }
 
 /// The picker of an asset field of the Inspector: the files of `kind` that fit `hint`, with a picture
-/// per image, and a `(none)` row that gives the empty path. Returns the path clicked this frame.
+/// per image and per scene, and a `(none)` row that gives the empty path. Returns the path clicked this frame.
 pub fn pick(a: *Assets, ed: *Editor, kind: scene.AssetKind, hint: *const scene.Hint, current: []const u8) ?[]const u8 {
     const list = a.collect(ed, switch (kind) {
         .texture, .panorama => .images,
@@ -668,8 +668,13 @@ pub fn pick(a: *Assets, ed: *Editor, kind: scene.AssetKind, hint: *const scene.H
         .sound => .sounds,
         .font => .fonts,
         .other => .asset_files,
+        .scene => .scenes,
     });
-    return a.listPicker(.{ .ed = ed, .list = list, .hint = hint, .current = current, .pictures = if (kind == .texture) .image else .none, .none = true, .marks = &ed.inspector.marks });
+    return a.listPicker(.{ .ed = ed, .list = list, .hint = hint, .current = current, .pictures = switch (kind) {
+        .texture => .image,
+        .scene => .scene,
+        .sound, .font, .data, .other, .panorama => .none,
+    }, .none = true, .marks = &ed.inspector.marks });
 }
 
 /// Returns the entry of `list` clicked this frame, the empty path for the `(none)` row that `none`
