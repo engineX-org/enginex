@@ -5,6 +5,7 @@ const focus = @import("focus.zig");
 const ig = @import("ig.zig");
 const profile = @import("../profile.zig");
 const scene3 = @import("scene3.zig");
+const shortcuts = @import("shortcuts.zig");
 const state = @import("state.zig");
 const std = @import("std");
 const c = ig.c;
@@ -24,6 +25,11 @@ sync: bool = false,
 /// Indexed by tab; null until the tab is left (cams3: or while its 3D camera is unplaced).
 cams: std.ArrayList(?state.Camera) = .empty,
 cams3: std.ArrayList(?cam3.Cam) = .empty,
+
+pub fn deinit(t: *Tabs, gpa: std.mem.Allocator) void {
+    t.cams.deinit(gpa);
+    t.cams3.deinit(gpa);
+}
 
 fn rememberCamera(t: *Tabs, ed: *const Editor, tab: usize) void {
     while (t.cams.items.len <= tab) t.cams.append(ed.gpa, null) catch return;
@@ -74,6 +80,7 @@ fn afterChange(t: *Tabs, ed: *Editor, from: usize) void {
 pub fn open(t: *Tabs, ed: *Editor, path: []const u8) void {
     const from = ed.doc.active_tab;
     const idx = ed.doc.openTab(path) catch |err| return ed.report("open", err);
+    ed.rememberScene(ed.doc.tabPath(idx));
     if (idx != from) t.afterChange(ed, from);
 }
 
@@ -157,8 +164,13 @@ pub fn bar(t: *Tabs, ed: *Editor) void {
             c.igEndTabItem();
         }
         if (c.igIsItemHovered(0)) {
-            var tb: [200]u8 = undefined;
-            c.igSetTooltip(ig.labelf(&tb, "{s}{s}", .{ path, if (doc.tabKind(i) == .prefab) "  (scene file: one instance, Ctrl+S writes the file)" else "" }).ptr);
+            var tb: [240]u8 = undefined;
+            var sb: [32]u8 = undefined;
+            const tip = if (doc.tabKind(i) == .prefab)
+                ig.labelf(&tb, "{s}  (scene file: one instance, {s} writes the file)", .{ path, shortcuts.Shortcut.save.label(&sb) })
+            else
+                ig.labelf(&tb, "{s}", .{path});
+            c.igSetTooltip(tip.ptr);
         }
         if (!keep_open) t.want_close = i;
     }

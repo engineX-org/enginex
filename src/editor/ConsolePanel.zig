@@ -8,12 +8,7 @@ level_mask: u8 = 7,
 shown_serial: u64 = 0,
 
 pub fn draw(p: *ConsolePanel, ed: *Editor) void {
-    const open = c.igBegin("Console", null, 0);
-    ed.bottom_dock = c.igGetWindowDockID();
-    if (!open) {
-        c.igEnd();
-        return;
-    }
+    if (!ed.beginPanel(.{ .panel = .console, .bottom = .define })) return;
     defer c.igEnd();
     if (c.igButton("Clear")) ed.console.clear();
     inline for (.{ .{ "Info", 1 }, .{ "Warnings", 2 }, .{ "Errors", 4 } }) |lv| {
