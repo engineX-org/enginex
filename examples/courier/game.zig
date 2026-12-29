@@ -244,7 +244,7 @@ pub const Game = struct {
                 pl.rot = g.rng.range(-2, 2);
             }
         }
-        _ = g.spawn(.{ Transform2D{ .pos = g.facts.bridge_ring }, comps.Ring{}, comps.BridgeRing{} });
+        _ = g.world.spawn(.{ Transform2D{ .pos = g.facts.bridge_ring }, comps.Ring{}, comps.BridgeRing{} });
     }
 
     pub fn isSolidPoint(g: *Game, p: Vec2) bool {
@@ -269,8 +269,8 @@ pub const Game = struct {
         g.heal_e = g.findOpt("heal glow") orelse ecs.Entity.null_entity;
         const cam0 = g.findCameras();
 
-        g.fx_e = g.spawn(.{comps.ScreenFx{}});
-        _ = g.spawn(.{
+        g.fx_e = g.world.spawn(.{comps.ScreenFx{}});
+        _ = g.world.spawn(.{
             Transform2D{ .pos = cam0 },
             GpuParticles2D{
                 .amount = 70,
@@ -346,10 +346,9 @@ pub const Game = struct {
     /// sprite's pivot from the sheet. `speed` 1 lets the animator play the clip; 0 leaves the time to the game, which
     /// sets it every tick.
     pub fn spawnVisual(g: *Game, o: struct { parent: ecs.Entity, sheet: []const u8, clip: []const u8, offset: Vec2, lit: bool, speed: f32 }) ecs.Entity {
-        return g.spawn(.{
+        return g.world.spawn(.{
             Transform2D{ .pos = o.offset, .scale = v2(0.8, 0.8) },
             comps.ChildOf{ .parent = o.parent },
-            comps.PrevTransform2D{},
             e.sprite2d.Sprite2D{ .filter = .linear, .lit = o.lit },
             e.anim.SpriteAnimator2D{ .sheet = o.sheet, .clip = o.clip, .speed = o.speed },
         });
@@ -403,22 +402,6 @@ pub const Game = struct {
     pub fn addLater(g: *Game, ent: ecs.Entity, comp: anytype) void {
         var c = g.world.commands();
         c.add(ent, comp);
-    }
-
-    pub fn spawnLater(g: *Game, bundle: anytype) void {
-        var c = g.world.commands();
-        inline for (@typeInfo(@TypeOf(bundle)).@"struct".field_types, 0..) |FT, i| {
-            if (FT == Transform2D) return c.spawn(bundle ++ .{comps.GlobalTransform2D.of(bundle[i])});
-        }
-        c.spawn(bundle);
-    }
-
-    /// Spawns an entity; one with a `Transform2D` has its `GlobalTransform2D` from the moment it exists.
-    pub fn spawn(g: *Game, bundle: anytype) ecs.Entity {
-        inline for (@typeInfo(@TypeOf(bundle)).@"struct".field_types, 0..) |FT, i| {
-            if (FT == Transform2D) return g.world.spawn(bundle ++ .{comps.GlobalTransform2D.of(bundle[i])});
-        }
-        return g.world.spawn(bundle);
     }
 
     /// Whether the scene has a hero. A scene opened on its own in the editor (a mine, an outpost)
@@ -800,7 +783,7 @@ pub const Game = struct {
                 const x = pp.x + hr.h.facing * g.rng.range(60, 260) +
                     g.rng.range(-60, 60);
                 const ceil_y: f32 = if (x > 109.0 * tile) 27.0 * tile else 24.0 * tile;
-                _ = g.spawn(.{ Transform2D{ .pos = v2(x, ceil_y) }, comps.Rock{ .r = g.rng.range(10, 17) } });
+                _ = g.world.spawn(.{ Transform2D{ .pos = v2(x, ceil_y) }, comps.Rock{ .r = g.rng.range(10, 17) } });
             }
         }
     }
@@ -1081,7 +1064,8 @@ pub const Game = struct {
         var b = p;
         b.seed = g.rng.randi();
         b.despawn_when_done = true;
-        g.spawnLater(.{ Transform2D{ .pos = at }, b });
+        var c = g.world.commands();
+        c.spawn(.{ Transform2D{ .pos = at }, b });
     }
 
     pub fn dust(g: *Game, at: Vec2, n: u32) void {

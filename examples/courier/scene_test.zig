@@ -149,13 +149,13 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
     var w = try newWorld();
     errdefer w.deinit();
     if (shaken) {
-        _ = w.spawn(.{ comps.Transform2D{}, comps.GlobalTransform2D{}, e.lights2d.PointLight2D{ .intensity = 0 }, Dummy{} });
+        _ = w.spawn(.{ comps.Transform2D{}, e.lights2d.PointLight2D{ .intensity = 0 }, Dummy{} });
         _ = w.spawn(.{ comps.Transform2D{}, Dummy{} });
     }
     l.* = try scene.loadBytes(&w, prefabs, types.scene_path, text, .{});
     for (1..4) |k| {
         const x: f32 = @floatFromInt(k * 100);
-        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, e.lights2d.PointLight2D{ .intensity = 1 } });
+        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, e.lights2d.PointLight2D{ .intensity = 1 } });
         if (shaken and k == 2) w.add(ent, Dummy{});
     }
     if (shaken) {

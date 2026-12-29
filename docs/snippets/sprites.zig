@@ -13,6 +13,15 @@ const Game = struct {
 };
 // ANCHOR_END: install
 
+// ANCHOR: spawn
+fn spawnCrate(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
+    return world.spawn(.{
+        e.transform.Transform2D{ .pos = at, .scale = .{ .x = 3, .y = 3 } },
+        e.sprite2d.Sprite2D{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png", .region = .{ .size = .{ .x = 16, .y = 16 } } },
+    });
+}
+// ANCHOR_END: spawn
+
 const options: e.app.Options = .{
     .name = "sprites-doc",
     .scene = "scenes/main.scene",
@@ -36,4 +45,25 @@ test "sprites: the scene's sprite is drawn at its place and its lamp lights the 
     try std.testing.expectApproxEqAbs(@as(f32, 64), v[2].y, 1e-3);
     try std.testing.expectEqual(@as(usize, 1), h.ctx.gfx.lights.items.len);
     try std.testing.expectEqual(@as(f32, 640), h.ctx.gfx.lights.items[0].radius);
+}
+
+test "sprites: a sprite spawned from code has its world and previous transforms and is drawn at its place on the first frame" {
+    var h = try e.app.Harness(Game).init(gpa, options);
+    defer h.deinit();
+    try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = @embedFile("lights_2d.zon") }));
+    const crate = spawnCrate(h.ctx.world, .{ .x = 120, .y = 40 });
+    try std.testing.expectEqual(@as(f32, 120), h.ctx.world.get(e.transform.GlobalTransform2D, crate).?.pos.x);
+    try std.testing.expect(h.ctx.world.has(e.transform.PrevTransform2D, crate));
+    const cv = h.ctx.gfx.layer("world");
+    cv.reset();
+    h.ctx.world.runRenderHooks(0.5);
+    const v = cv.verts.items;
+    try std.testing.expect(v.len >= 12);
+    const scene_crate = v[0..6];
+    const code_crate = v[v.len - 6 ..][0..6];
+    for (scene_crate, code_crate) |a, b| {
+        try std.testing.expectApproxEqAbs(a.x + 240, b.x, 1e-3);
+        try std.testing.expectApproxEqAbs(a.y, b.y, 1e-3);
+    }
+    try std.testing.expectApproxEqAbs(@as(f32, 96), code_crate[0].x, 1e-3);
 }

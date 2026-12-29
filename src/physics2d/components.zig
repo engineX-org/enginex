@@ -33,9 +33,11 @@ pub const BodyKind = enum(u8) {
 /// A rigid body. The shape comes from `Collider2D` on the same entity. A body is created on the
 /// first tick it has `Transform2D`, `Body2D` and `Collider2D`, and destroyed with the entity or when
 /// either of `Body2D` and `Collider2D` is removed. Edits to `Collider2D`, `kind`, `gravity_scale`,
-/// `lock_rotation`, damping or `bullet` after creation are picked up by setting `rebuild`.
+/// `lock_rotation`, damping or `bullet` after creation are picked up by setting `rebuild`. It derives a
+/// `PrevTransform2D`, so the body moves smoothly between ticks.
 pub const Body2D = struct {
     pub const scene_dims = .@"2d";
+    pub const scene_derives = .{tr.PrevTransform2D};
     kind: BodyKind = .dynamic,
     /// Pixels per second. In for kinematic and character bodies. For dynamic bodies it is in and
     /// out: the physics layer writes the simulated velocity back every tick, and a value that game

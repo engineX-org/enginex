@@ -25,8 +25,8 @@
 //!     pub const scene_name = "Enemy";                  // name in files (default: short type name)
 //!     pub const scene_skip = .{ "rt" };                // runtime-only fields
 //!     pub const scene_runtime = .{ "rot" };            // angles in radians or quaternions; the file holds `rot_deg`
-//!     pub const scene_derives = .{ Body2D, Collider }; // components built from this one at load
-//!     pub fn sceneDerive(world: *ecs.World, ents: []const ecs.Entity) void // fills them for the entities of a load or an instance
+//!     pub const scene_derives = .{ Body2D, Collider }; // components built from this one at load and by `World.spawn`
+//!     pub fn sceneDerive(world: *ecs.World, ents: []const ecs.Entity) void // fills them for the entities of a load, an instance or a spawn
 //!     pub const scene_hints = .{                       // inspector hints per field
 //!         .patrol_range = .{ .min = 0, .max = 2000, .step = 8 },
 //!         .art = .{ .asset = .texture },
@@ -606,6 +606,33 @@ pub fn validate(T: type, comptime path: []const u8) void {
             },
             else => @compileError("scene: " ++ path ++ " has type " ++ @typeName(T) ++ ", which cannot be saved. Add it to `scene_skip` or change its type"),
         }
+    }
+}
+
+/// The components that come with `T`: its `scene_derives`, what those derive, and so on, each once and
+/// without `T`. The scene loader, `World.spawn` and `World.add` all add this set.
+// zlinter-disable-next-line function_naming - it returns a list of component types, not a type
+pub fn derivesOf(T: type) []const type {
+    comptime {
+        switch (@typeInfo(T)) {
+            .@"struct", .@"union", .@"enum", .@"opaque" => {},
+            else => return &.{},
+        }
+        var Found: []const type = &.{};
+        var Todo: []const type = &.{T};
+        while (Todo.len > 0) {
+            const cur = Todo[0];
+            Todo = Todo[1..];
+            if (!@hasDecl(cur, "scene_derives")) continue;
+            next: for (cur.scene_derives) |D| {
+                if (D == T) continue;
+                for (Found) |X| if (X == D) continue :next;
+                Found = Found ++ .{D};
+                Todo = Todo ++ .{D};
+            }
+        }
+        const Fin = Found;
+        return Fin;
     }
 }
 

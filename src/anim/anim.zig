@@ -709,8 +709,8 @@ pub const Config = struct {
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ Tween, DelayedCall, TimelinePlayer, AnimGraph, SpriteAnimator2D };
 
-/// Adds the `Anim` and `AnimEvents` resources and the step system (`.update`, set `.anim`, before `.skeleton`). Calling it
-/// again does nothing.
+/// Adds the `Anim` and `AnimEvents` resources and the step system (`.update`, set `.anim`, before `.skeleton`), and in
+/// `.render_extract` shows the frame of the sprite animators spawned after the step. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (!w.firstInstall(@This())) return;
     w.insertResource(Anim.init(w, cfg.registry, cfg.source));
@@ -722,6 +722,7 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     w.configureSet(.update, .anim, .{ .before = &.{.skeleton} });
     w.configureSet(.update, .react, .{ .after = &.{ .anim, .skeleton } });
     w.addSystemWith(.update, .{ .set = .anim, .name = "anim", .timed = true }, step);
+    w.addSystemWith(.render_extract, .{ .set = .anim, .name = "anim_show_spawned", .timed = true }, sprite_anim.showSpawned);
     w.addSystemWith(.render_extract, .{ .set = .anim, .name = "anim_tick_end", .timed = true }, endTick);
 }
 
