@@ -118,7 +118,7 @@ pub fn close(t: *Tabs, ed: *Editor, i: usize) void {
 pub fn applyRequests(t: *Tabs, ed: *Editor) void {
     if (t.want_close) |i| {
         t.want_close = null;
-        t.close(ed, i);
+        if (ed.unsaved.proceed(ed, .{ .close_tab = i })) t.close(ed, i);
     }
     if (t.want_switch) |i| {
         t.want_switch = null;

@@ -2083,7 +2083,9 @@ pub const Doc = struct {
         };
     }
 
-    /// Closes tab `i` (not the first). Unsaved edits of the tab are dropped.
+    /// Closes tab `i` and drops its unsaved edits without asking; UI callers go through
+    /// `Unsaved.proceed` first. Fails with `error.NoSuchTab` for tab 0 or an out-of-range `i`, and
+    /// with `error.NotInEditMode` outside edit mode.
     pub fn closeTab(d: *Doc, i: usize) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
         if (i == 0 or i >= d.tabs.items.len) return error.NoSuchTab;
