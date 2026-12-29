@@ -44,11 +44,10 @@ frame_when_settled: bool = false,
 
 pub fn sceneView(v: *Viewport, ed: *Editor) void {
     c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
-    const open = c.igBegin("Scene", null, c.ImGuiWindowFlags_NoScrollbar | c.ImGuiWindowFlags_NoScrollWithMouse);
+    const open = ed.beginPanel(.{ .panel = .scene, .flags = c.ImGuiWindowFlags_NoScrollbar | c.ImGuiWindowFlags_NoScrollWithMouse });
     c.igPopStyleVar();
     if (!open) {
         v.scene.visible = false;
-        c.igEnd();
         return;
     }
     defer c.igEnd();
@@ -181,13 +180,12 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     c.ImDrawList_AddText(dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
 }
 
-pub fn gameView(v: *Viewport, ed: *const Editor) void {
+pub fn gameView(v: *Viewport, ed: *Editor) void {
     c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
-    const open = c.igBegin("Game", null, c.ImGuiWindowFlags_NoScrollbar | c.ImGuiWindowFlags_NoScrollWithMouse);
+    const open = ed.beginPanel(.{ .panel = .game, .flags = c.ImGuiWindowFlags_NoScrollbar | c.ImGuiWindowFlags_NoScrollWithMouse });
     c.igPopStyleVar();
     if (!open) {
         v.game.visible = false;
-        c.igEnd();
         return;
     }
     defer c.igEnd();

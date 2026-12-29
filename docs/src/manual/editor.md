@@ -22,8 +22,11 @@ The panels are docked: Hierarchy on the left, Scene and Game in the middle,
 Inspector on the right, and Assets, Console, Profiler and Render Graph below
 the views. A 3D build has Animation Graph below the Inspector. The first run builds this layout.
 After that, `imgui.ini` in the game's user data folder keeps the layout the
-user made, and View > Reset layout goes back to the first one. The folder is
-named after the game's `Options.name`:
+user made, and View > Reset layout goes back to the first one. A panel has a
+close button on its tab. The Window menu lists every panel with a check mark
+for the open ones and brings a closed one back. A panel that has nothing to
+show in the open scene, such as Skeleton 2D without a skeleton, is listed but
+greyed out. The folder is named after the game's `Options.name`:
 
 | Platform | Folder |
 | --- | --- |
@@ -36,6 +39,9 @@ not show up in version control. A scripted session, the editor check
 (`ENGINEX_EDITOR_CHECK`) and a run that `--shots` with `--shot-frames` ends
 neither read nor write it. They start from the first-run layout, so their
 pictures do not depend on a user's layout.
+
+The same folder keeps `recent_scenes.txt`, the scenes behind File > Open
+recent.
 
 | Panel | What it does |
 | --- | --- |
@@ -135,13 +141,19 @@ Resume.
 ## Undo and saving
 
 Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes, also across Play and Stop.
-A drag or a run of typing is one undo step.
+A drag or a run of typing is one undo step. On macOS these shortcuts use Cmd
+in place of Ctrl, and the menus say so.
 
 Ctrl+S writes the scene file in the source folder. Saving an unedited scene
 gives the bytes of the file. The File menu has:
 
 - New scene: `scenes/new_scene.scene`, or `new_scene_2.scene` and up when
   that name is taken, in its own tab;
+- Open (Ctrl+O): a list of the scenes below the source folder, with a filter
+  and a folder list like the asset pickers. The one clicked opens in a tab,
+  or its tab comes forward;
+- Open recent: the last 10 scenes opened in a tab, newest first, kept between
+  sessions;
 - Save as: writes the tab under a new name and keeps editing it under that
   name;
 - Save selection as scene: writes the entity, its `ChildOf` descendants and

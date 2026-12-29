@@ -77,10 +77,7 @@ pub const IdProbe = struct {
 };
 
 pub fn draw(ui: *Inspector, ed: *Editor) void {
-    if (!c.igBegin("Inspector", null, 0)) {
-        c.igEnd();
-        return;
-    }
+    if (!ed.beginPanel(.{ .panel = .inspector })) return;
     defer c.igEnd();
     const doc = &ed.doc;
     const sid = doc.selected orelse {
@@ -144,7 +141,9 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
         if (revert_pressed) ed.report("revert to scene file", doc.revertInstance(sid));
         if (c.igIsItemHovered(0)) c.igSetTooltip("Drop every override of this instance (its position stays).");
         if (!editable) c.igEndDisabled();
-        if (c.igSmallButton("Open scene in a tab")) ed.tabs.request(ed, link.path);
+        const open_pressed = c.igSmallButton("Open scene in a tab");
+        ui.marks.mark("open_scene", .{});
+        if (open_pressed) ed.tabs.request(ed, link.path);
         if (c.igIsItemHovered(0)) c.igSetTooltip("Open the scene file in its own tab.");
     } else if (w.get(scene.PrefabChild, e)) |pc| {
         ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Node {d} of a scene file", .{pc.node});

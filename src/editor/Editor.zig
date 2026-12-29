@@ -30,9 +30,11 @@ const ecs = @import("../ecs/ecs.zig");
 const fixed_text = @import("../fixed_text.zig");
 const gizmo = @import("gizmo.zig");
 const host_mod = @import("host.zig");
+const keys = @import("shortcuts.zig");
 const profiler_panel = @import("profiler_panel.zig");
 const session_mod = @import("session.zig");
 const state = @import("state.zig");
+const widgets = @import("widgets.zig");
 
 const scene3 = @import("scene3.zig");
 
@@ -46,12 +48,15 @@ const GraphPanel = @import("GraphPanel.zig");
 const Hierarchy = @import("Hierarchy.zig");
 const Inspector = @import("Inspector.zig");
 const Navigation = @import("Navigation.zig");
+const Recent = @import("Recent.zig");
 const Skel2dEditor = @import("Skel2dEditor.zig");
 const Tabs = @import("Tabs.zig");
 const View3d = @import("View3d.zig");
 const Viewport = @import("Viewport.zig");
 
 const Allocator = std.mem.Allocator;
+const anim = @import("../anim/anim.zig");
+const skel2d = @import("../skel2d.zig");
 const Options = state.Options;
 const Session = session_mod.Session;
 
@@ -77,6 +82,13 @@ path_dialog: PathDialog = .none,
 path_open_request: bool = false,
 path_buf: [160:0]u8 = @splat(0),
 path_sid: u32 = 0,
+/// The scenes opened last, kept in `recent_path` (empty: not kept).
+recent: Recent = .{},
+recent_path: [512:0]u8 = @splat(0),
+/// The panels the user has not closed. A panel is drawn when it is here and `panelAvailable`.
+panels: std.EnumSet(Panel) = .full,
+/// Where the last frame drew each menu, menu entry and Open scene dialog file, for tests that click them.
+menu_marks: widgets.State = .{},
 
 last_load_id: usize = 0,
 ini_path: [512:0]u8 = @splat(0),
@@ -158,7 +170,7 @@ pub fn snapping(ed: *const Editor) bool {
     return ed.snap_always or ig.io().*.KeyCtrl or ig.io().*.KeySuper;
 }
 
-pub const PathDialog = enum { none, save_as, save_selection };
+pub const PathDialog = enum { none, save_as, save_selection, open_scene };
 
 pub fn askPath(ed: *Editor, which: PathDialog, sid: u32) void {
     ed.path_dialog = which;
@@ -178,11 +190,90 @@ pub fn askPath(ed: *Editor, which: PathDialog, sid: u32) void {
             }
             break :blk std.mem.print(&tmp, "prefabs/{s}.scene", .{nb[0..n]}) catch "prefabs/selection.scene";
         },
+        .open_scene => {
+            ed.assets.scan(ed);
+            return;
+        },
         .none => "",
     };
     const l = @min(suggestion.len, ed.path_buf.len - 1);
     @memcpy(ed.path_buf[0..l], suggestion[0..l]);
     ed.path_buf[l] = 0;
+}
+
+/// The windows of the editor, in the order of the Window menu.
+pub const Panel = enum {
+    hierarchy,
+    scene,
+    game,
+    inspector,
+    assets,
+    console,
+    profiler,
+    render_graph,
+    animation_graph,
+    animation_editor,
+    skeleton_2d,
+    bone_map,
+
+    pub fn title(p: Panel) [:0]const u8 {
+        return switch (p) {
+            .hierarchy => "Hierarchy",
+            .scene => "Scene",
+            .game => "Game",
+            .inspector => "Inspector",
+            .assets => "Assets",
+            .console => "Console",
+            .profiler => "Profiler",
+            .render_graph => "Render Graph",
+            .animation_graph => "Animation Graph",
+            .animation_editor => "Animation Graph Editor",
+            .skeleton_2d => "Skeleton 2D",
+            .bone_map => "Bone Map",
+        };
+    }
+};
+
+/// Whether the build and the open scene have something for the panel to show.
+pub fn panelAvailable(e: *Editor, p: Panel) bool {
+    return switch (p) {
+        .hierarchy, .scene, .game, .inspector, .assets, .console, .profiler, .render_graph => true,
+        .animation_graph => profile.has3d,
+        .animation_editor => e.doc.world().resource(anim.Anim) != null,
+        .skeleton_2d => e.doc.world().resource(skel2d.Assets) != null,
+        .bone_map => blk: {
+            if (comptime !profile.has3d) break :blk false;
+            _ = e.doc.dataSets();
+            break :blk e.doc.bonemap_set != null;
+        },
+    };
+}
+
+pub fn panelOpen(e: *Editor, p: Panel) bool {
+    return e.panels.contains(p) and e.panelAvailable(p);
+}
+
+pub const BottomDock = enum { none, dock_in, define };
+
+/// Begins the window of `panel` with a close button. Returns false, with no window left to end, when the
+/// panel is closed, has nothing to show or is collapsed. Closing it with the button takes it out of
+/// `panels` until the Window menu puts it back. `dock_in` opens a window that has no saved place in the
+/// Console's dock; `define` makes the window the one that dock is read from.
+pub fn beginPanel(e: *Editor, o: struct { panel: Panel, title: ?[:0]const u8 = null, flags: c.ImGuiWindowFlags = 0, bottom: BottomDock = .none }) bool {
+    if (!e.panelOpen(o.panel)) return false;
+    if (o.bottom == .dock_in and e.bottom_dock != 0) c.igSetNextWindowDockID(e.bottom_dock, c.ImGuiCond_FirstUseEver);
+    var open = true;
+    const shown = c.igBegin((o.title orelse o.panel.title()).ptr, &open, o.flags);
+    if (o.bottom == .define) e.bottom_dock = c.igGetWindowDockID();
+    if (!open) e.panels.remove(o.panel);
+    if (!shown) c.igEnd();
+    return shown;
+}
+
+/// Puts `path` first in the recent scenes and saves the list to `recent_path` when that is set.
+pub fn rememberScene(e: *Editor, path: []const u8) void {
+    e.recent.add(path);
+    if (e.recent_path[0] != 0) e.recent.save(&e.recent_path);
 }
 
 pub fn setStatus(ed: *Editor, comptime fmt: []const u8, args: anytype) void {
@@ -278,6 +369,10 @@ fn hookInit(ctx: *anyopaque) void {
     @memcpy(e.ini_path[0..n], path[0..n]);
     e.ini_path[n] = 0;
     io.*.IniFilename = if (e.ignore_user_layout) null else &e.ini_path;
+    if (!e.ignore_user_layout) {
+        const recent = fileio.userPath(.{ .buf = &e.recent_path, .app = e.app_run.?.app_name, .name = "recent_scenes.txt" });
+        e.recent.load(recent);
+    }
     styleUp();
 
     e.doc = doc_mod.Doc.init(e.gpa, e.opts.boundHost(), .{
@@ -301,18 +396,8 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.skel2d_editor.reset();
     if (comptime profile.has3d) e.bonemap_editor.reset();
     e.doc.deinit();
-    for (e.assets.scenes.items) |s| e.gpa.free(s);
-    e.assets.scenes.deinit(e.gpa);
-    for (e.assets.style_files.items) |s| e.gpa.free(s);
-    e.assets.style_files.deinit(e.gpa);
-    for (e.assets.textures.items) |s| e.gpa.free(s);
-    e.assets.textures.deinit(e.gpa);
-    for (e.assets.panoramas.items) |s| e.gpa.free(s);
-    e.assets.panoramas.deinit(e.gpa);
-    for (e.assets.sounds.items) |s| e.gpa.free(s);
-    e.assets.sounds.deinit(e.gpa);
-    e.tabs.cams.deinit(e.gpa);
-    e.tabs.cams3.deinit(e.gpa);
+    e.assets.deinit(e.gpa);
+    e.tabs.deinit(e.gpa);
     e.view3d.hits.deinit(e.gpa);
     e.items.deinit(e.gpa);
 }
@@ -391,7 +476,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.assets.draw(e);
     e.assets.stylePanel(e);
     e.console_panel.draw(e);
-    profiler_panel.draw(e.world(), if (e.app_run) |r| r.profiler else null);
+    profiler_panel.draw(e, if (e.app_run) |r| r.profiler else null);
     e.graph_panel.draw(e);
     e.anim_debug.draw(e);
     e.anim_editor.draw(e);
@@ -490,17 +575,18 @@ fn reportLoad(e: *Editor) void {
     for (loaded.warnings) |w| e.console.add(.warn, w);
 }
 
-fn shortcuts(e: *Editor) void {
+pub fn shortcuts(e: *Editor) void {
     const io = ig.io();
     if (io.*.WantTextInput) return;
     const d = &e.doc;
-    if (c.igIsKeyChordPressed(ig.ctrlShiftChord(c.ImGuiKey_Z)) or c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_Y))) {
+    if (keys.Shortcut.redo.pressed() or keys.Shortcut.redo_alt.pressed()) {
         e.report("redo", d.redo());
-    } else if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_Z))) {
+    } else if (keys.Shortcut.undo.pressed()) {
         e.report("undo", d.undo());
     }
-    if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_S))) e.saveScene();
-    if (c.igIsKeyPressed(c.ImGuiKey_F) and !io.*.KeyCtrl and !io.*.KeySuper) e.viewport.frameSelected(e);
+    if (keys.Shortcut.save.pressed()) e.saveScene();
+    if (keys.Shortcut.open.pressed() and d.editable()) e.askPath(.open_scene, 0);
+    if (keys.Shortcut.frame.pressed()) e.viewport.frameSelected(e);
     if (e.is3d and !e.view3d.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
         if (c.igIsKeyPressed(c.ImGuiKey_W)) e.view3d.gizmo_op = .translate;
         if (c.igIsKeyPressed(c.ImGuiKey_E)) e.view3d.gizmo_op = .rotate;
@@ -508,15 +594,15 @@ fn shortcuts(e: *Editor) void {
         if (c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
     }
     if (d.editable()) {
-        if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_D))) {
+        if (keys.Shortcut.duplicate.pressed()) {
             if (d.selected) |s| {
                 if (d.duplicateEntity(s)) |n| e.hierarchy.scroll_to = n else |err| e.report("duplicate", err);
             }
         }
-        if (c.igIsKeyPressed(c.ImGuiKey_Delete) or c.igIsKeyPressed(c.ImGuiKey_Backspace)) {
+        if (keys.Shortcut.delete.pressed() or c.igIsKeyPressed(c.ImGuiKey_Backspace)) {
             if (d.selected) |s| e.report("delete", d.deleteEntity(s));
         }
-        if (c.igIsKeyPressed(c.ImGuiKey_F2)) {
+        if (keys.Shortcut.rename.pressed()) {
             if (d.selected) |sel| {
                 if (d.entity(sel)) |ent| e.hierarchy.beginRename(d.world(), ent, sel);
             }
@@ -528,67 +614,95 @@ fn saveScene(e: *Editor) void {
     e.report("save", e.doc.save());
 }
 
-fn mainMenu(e: *Editor) void {
+const MenuItem = struct { label: [:0]const u8, shortcut: ?keys.Shortcut = null, enabled: bool = true };
+
+fn menuItem(e: *Editor, o: MenuItem) bool {
+    var sb: [32]u8 = undefined;
+    const text: [*c]const u8 = if (o.shortcut) |sc| sc.label(&sb).ptr else null;
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    const hit = c.igMenuItemEx(o.label.ptr, text, false, o.enabled);
+    e.menu_marks.mark("{s}", .{o.label});
+    return hit;
+}
+
+fn beginMenu(e: *Editor, label: [:0]const u8) bool {
+    const open = c.igBeginMenu(label.ptr);
+    e.menu_marks.mark("{s}", .{label});
+    return open;
+}
+
+pub fn mainMenu(e: *Editor) void {
+    e.menu_marks.begin();
     if (!c.igBeginMainMenuBar()) return;
     defer c.igEndMainMenuBar();
     const d = &e.doc;
-    if (c.igBeginMenu("File")) {
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("New scene", null, false, d.editable())) {
-            e.tabs.requestNew();
+    if (e.beginMenu("File")) {
+        if (e.menuItem(.{ .label = "New scene", .enabled = d.editable() })) e.tabs.requestNew();
+        if (e.menuItem(.{ .label = "Open...", .shortcut = .open, .enabled = d.editable() })) e.askPath(.open_scene, 0);
+        if (e.beginMenu("Open recent")) {
+            for (0..e.recent.n) |i| {
+                var lb: [Recent.path_max + 8]u8 = undefined;
+                const label = ig.labelf(&lb, "{s}", .{e.recent.at(i)});
+                if (e.menuItem(.{ .label = label, .enabled = d.editable() })) e.tabs.request(e, e.recent.at(i));
+            }
+            if (e.recent.n == 0) _ = e.menuItem(.{ .label = "(none)", .enabled = false });
+            c.igEndMenu();
         }
         c.igSeparator();
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Save", "Ctrl+S", false, d.editable())) e.saveScene();
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Save as...", null, false, d.editable() and !d.isPrefabTab())) e.askPath(.save_as, 0);
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Save selection as scene...", null, false, d.editable() and d.selected != null)) e.askPath(.save_selection, d.selected.?);
+        if (e.menuItem(.{ .label = "Save", .shortcut = .save, .enabled = d.editable() })) e.saveScene();
+        if (e.menuItem(.{ .label = "Save as...", .enabled = d.editable() and !d.isPrefabTab() })) e.askPath(.save_as, 0);
+        if (e.menuItem(.{ .label = "Save selection as scene...", .enabled = d.editable() and d.selected != null })) e.askPath(.save_selection, d.selected.?);
         c.igSeparator();
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Rescan assets", null, false, true)) e.assets.scan(e);
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Reload files from disk", null, false, d.editable())) e.report("reload files", d.reloadFiles());
+        if (e.menuItem(.{ .label = "Rescan assets" })) e.assets.scan(e);
+        if (e.menuItem(.{ .label = "Reload files from disk", .enabled = d.editable() })) e.report("reload files", d.reloadFiles());
         c.igEndMenu();
     }
-    if (c.igBeginMenu("Edit")) {
+    if (e.beginMenu("Edit")) {
         var ub: [96]u8 = undefined;
         var rb: [96]u8 = undefined;
         const ul = ig.labelf(&ub, "Undo {s}", .{d.undoLabel() orelse ""});
         const rl = ig.labelf(&rb, "Redo {s}", .{d.redoLabel() orelse ""});
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx(ul.ptr, "Ctrl+Z", false, d.canUndo())) e.report("undo", d.undo());
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx(rl.ptr, "Ctrl+Shift+Z", false, d.canRedo())) e.report("redo", d.redo());
+        if (e.menuItem(.{ .label = ul, .shortcut = .undo, .enabled = d.canUndo() })) e.report("undo", d.undo());
+        if (e.menuItem(.{ .label = rl, .shortcut = .redo, .enabled = d.canRedo() })) e.report("redo", d.redo());
         c.igSeparator();
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, d.editable() and d.selected != null)) {
+        if (e.menuItem(.{ .label = "Duplicate", .shortcut = .duplicate, .enabled = d.editable() and d.selected != null })) {
             if (d.duplicateEntity(d.selected.?)) |n| e.hierarchy.scroll_to = n else |err| e.report("duplicate", err);
         }
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Delete", "Del", false, d.editable() and d.selected != null)) e.report("delete", d.deleteEntity(d.selected.?));
+        if (e.menuItem(.{ .label = "Delete", .shortcut = .delete, .enabled = d.editable() and d.selected != null })) e.report("delete", d.deleteEntity(d.selected.?));
         e.navigation.menuItem(e);
         c.igEndMenu();
     }
-    if (c.igBeginMenu("View")) {
+    if (e.beginMenu("View")) {
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         _ = c.igMenuItemBoolPtr("Grid", null, &e.show_grid, true);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         _ = c.igMenuItemBoolPtr("Outlines", null, &e.show_outlines, true);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (debug.compiled and Navigation.present(e.doc.world(), e.is3d)) _ = c.igMenuItemBoolPtr("Navigation mesh", null, &e.navigation.show, true);
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Frame selection", "F", false, d.selected != null)) e.viewport.frameSelected(e);
+        if (e.menuItem(.{ .label = "Frame selection", .shortcut = .frame, .enabled = d.selected != null })) e.viewport.frameSelected(e);
         c.igSeparator();
-        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igMenuItemEx("Reset layout", null, false, true)) e.reset_layout = true;
+        if (e.menuItem(.{ .label = "Reset layout" })) e.reset_layout = true;
+        c.igEndMenu();
+    }
+    if (e.beginMenu("Window")) {
+        for (std.enums.values(Panel)) |p| {
+            var on = e.panels.contains(p);
+            const hit = c.igMenuItemBoolPtr(p.title().ptr, null, &on, e.panelAvailable(p));
+            e.menu_marks.mark("{s}", .{p.title()});
+            if (hit) e.panels.setPresent(p, on);
+        }
         c.igEndMenu();
     }
 }
 
-fn pathDialog(e: *Editor) void {
+pub fn pathDialog(e: *Editor) void {
     if (e.path_dialog == .none) return;
-    const title: [:0]const u8 = if (e.path_dialog == .save_as) "Save scene as" else "Save selection as scene";
+    const title: [:0]const u8 = switch (e.path_dialog) {
+        .save_as => "Save scene as",
+        .save_selection => "Save selection as scene",
+        .open_scene => "Open scene",
+        .none => "",
+    };
     if (e.path_open_request) {
         _ = c.igOpenPopup(title.ptr, 0);
         e.path_open_request = false;
@@ -598,6 +712,20 @@ fn pathDialog(e: *Editor) void {
         return;
     }
     defer c.igEndPopup();
+    if (e.path_dialog == .open_scene) {
+        c.igTextUnformatted("Scene below the source folder");
+        if (e.assets.listPicker(.{ .ed = e, .list = e.assets.scenes.items, .hint = &.{}, .current = e.doc.activePath(), .open_dialog = true, .marks = &e.menu_marks })) |picked| {
+            e.tabs.request(e, picked);
+            e.path_dialog = .none;
+            c.igCloseCurrentPopup();
+            return;
+        }
+        if (c.igButton("Cancel")) {
+            e.path_dialog = .none;
+            c.igCloseCurrentPopup();
+        }
+        return;
+    }
     c.igTextUnformatted("File below the source folder, ending in .scene");
     c.igSetNextItemWidth(360);
     if (c.igIsWindowAppearing()) c.igSetKeyboardFocusHere();
@@ -612,7 +740,7 @@ fn pathDialog(e: *Editor) void {
             .save_selection => {
                 if (e.doc.saveSelectionAsScene(e.path_sid, path)) |sid| e.hierarchy.scroll_to = sid else |err| e.report("save selection as scene", err);
             },
-            .none => {},
+            .open_scene, .none => {},
         }
         e.path_dialog = .none;
         c.igCloseCurrentPopup();
@@ -655,7 +783,7 @@ fn toolbar(e: *Editor) void {
         }
         const space_label = if (e.view3d.gizmo_world) "Global##gizmo_space" else "Local##gizmo_space";
         if (c.igButton(space_label)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
-        if (c.igIsItemHovered(0)) c.igSetTooltip("Gizmo axes follow the world or the entity (X). Hold Ctrl (Cmd) to snap.");
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Gizmo axes follow the world or the entity (X). Hold the primary modifier to snap.");
         c.igSameLine();
         _ = c.igCheckbox("Grid##grid3", &e.show_grid);
     } else {
@@ -663,7 +791,7 @@ fn toolbar(e: *Editor) void {
         c.igSameLine();
         c.igSetNextItemWidth(70);
         _ = c.igDragFloatEx("##grid", &e.grid, 1, 1, 512, "%.0f", 0);
-        if (c.igIsItemHovered(0)) c.igSetTooltip("Grid step in world units. Hold Ctrl (Cmd) while dragging to snap to it.");
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Grid step in world units. Hold the primary modifier while dragging to snap to it.");
     }
     c.igSameLine();
     _ = c.igCheckbox("Snap", &e.snap_always);
@@ -754,6 +882,7 @@ fn dockHost(e: *Editor) void {
     if (e.reset_layout) {
         ig.igDockBuilderRemoveNode(id);
         e.reset_layout = false;
+        e.panels = .full;
     }
     if (ig.igDockBuilderGetNode(id) == null) buildLayout(id, avail, e.split_views);
     _ = c.igDockSpaceEx(id, ig.v2(0, 0), 0, null);
