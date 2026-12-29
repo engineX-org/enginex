@@ -20,6 +20,13 @@ pub const Ray = struct {
         return r.o.add(r.d.scale(t));
     }
 
+    /// Where the ray meets the plane y = 0 in front of its origin, or null when it does not.
+    pub fn onGround(r: Ray) ?Vec3 {
+        if (@abs(r.d.y) <= 1e-5) return null;
+        const t = -r.o.y / r.d.y;
+        return if (t > 0) r.at(t) else null;
+    }
+
     /// The ray as seen from a space that `inv` leads into.
     pub fn transformed(r: Ray, inv: Mat4) Ray {
         return .{ .o = inv.transformPoint(r.o), .d = inv.transformDir(r.d) };

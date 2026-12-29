@@ -541,7 +541,8 @@ pub const Host = struct {
         if (pass >= h.parsed.graph.passes.len) return false;
         var nm: [128]u8 = undefined;
         const full = std.mem.print(&nm, "{s}.{s}", .{ h.parsed.graph.passes[pass].name, field }) catch return false;
-        h.plan.setUniform(h.reg.slice(), full, vals) catch return false;
+        const ui = h.plan.uniformIndex(full) orelse return false;
+        h.plan.setUniform(h.reg.slice(), ui, vals) catch return false;
         defer if (std.mem.eql(u8, field, "quality") and h.plan.passes[pass].effect != null and h.reg.get(h.plan.passes[pass].effect.?).fsr2) {
             // The quality of an FSR2 pass sets the size of the scene targets.
             _ = h.recompile(&.{});
@@ -741,7 +742,11 @@ pub fn setMaterialParam(h: *Host, material_name: []const u8, field: []const u8, 
         };
         if (!std.mem.eql(u8, ref, material_name)) continue;
         const full = std.mem.print(&nm, "{s}.{s}", .{ p.name, field }) catch continue;
-        h.plan.setUniform(h.reg.slice(), full, vals) catch |err| log.warn("rendergraph: cannot set {s}: {s}", .{ full, @errorName(err) });
+        const ui = h.plan.uniformIndex(full) orelse {
+            log.warn("rendergraph: cannot set {s}: the plan has no such uniform", .{full});
+            continue;
+        };
+        h.plan.setUniform(h.reg.slice(), ui, vals) catch |err| log.warn("rendergraph: cannot set {s}: {s}", .{ full, @errorName(err) });
     }
     h.mat_dirty = true;
     return true;

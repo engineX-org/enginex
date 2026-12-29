@@ -43,6 +43,10 @@ inside it, and with one of those keys held it adds them. Ctrl+A (Cmd+A)
 selects every entity. See
 [Selecting several entities](editor.md#selecting-several-entities).
 
+While the stamp tool is on, a left click or drag places instances of the
+picked prefab on the ground plane and the gizmo is hidden. See
+[Stamping a prefab](editor.md#stamping-a-prefab).
+
 ## The gizmo
 
 | Key | Mode |

@@ -34,6 +34,7 @@ test "graph: the features of every entry and run go into the graph of their chec
             const path = "checks/3d/" ++ (r.graph orelse c.graph);
             var reg = try rg.effects.Registry.withBuiltins(gpa);
             defer reg.deinit();
+            for (main.options.shaders) |p| try reg.addProgram(p);
             var d: rg.schema.Diag = .{};
             var h = rg.host.Host.init(gpa, &reg, .{ .name = path, .path = path }, &one_output, &d) catch |err| {
                 e.log.err("{s}: {s}\n", .{ path, d.message() });

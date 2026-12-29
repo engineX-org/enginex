@@ -94,6 +94,13 @@ pub const checks = [_]Check{
         .about = "Rendered check of a mesh drawn with a game's shader: waves, the engine's lighting, refraction of the scene (window and GPU)",
     },
     .{
+        .name = "worldpos",
+        .scene = "scenes/worldpos.scene",
+        .graph = "worldpos.zon",
+        .msaa = false,
+        .about = "Rendered check of the camera fields of a material: world positions rebuilt from the depth, the camera's position and view, the sun, and mat4 and array parameters (window and GPU)",
+    },
+    .{
         .name = "roughness",
         .scene = "scenes/roughness.scene",
         .about = "Rendered check of the roughness limiter (window and GPU)",

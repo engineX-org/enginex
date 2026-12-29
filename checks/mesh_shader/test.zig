@@ -55,7 +55,7 @@ fn expectRefused(h: *e.app.Harness(Bare), text: [:0]const u8, needle: []const u8
     };
 }
 
-test "mesh shader: a graph's mesh passes draw with a game's program that moves vertices, its depth and velocity programs named, its parameters set" {
+test "mesh shader: a graph's mesh passes draw with a game's program that moves vertices, its depth and velocity programs named, its parameters set, the camera fields its own" {
     var h = try start();
     defer h.deinit();
     const host = h.ctx.gfx.graphHost().?;
@@ -68,6 +68,12 @@ test "mesh shader: a graph's mesh passes draw with a game's program that moves v
     try std.testing.expect(m.params[0].hint.has_range);
     try std.testing.expect(m.params[1].hint.color);
     try std.testing.expectEqual(@as(usize, 0), host.plan.warnings.len);
+    var filled: usize = 0;
+    for (m.desc.blocks) |b| for (b.fields) |f| switch (f.kind) {
+        .view, .inv_view_proj, .camera_pos, .sun_dir => filled += 1,
+        else => {},
+    };
+    try std.testing.expectEqual(@as(usize, 4), filled);
 }
 
 test "mesh shader: a program on the engine's vertex stage needs no depth or velocity program" {

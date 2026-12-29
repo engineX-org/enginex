@@ -55,10 +55,23 @@ explains the include.
 
 ## Parameters
 
-A parameter is a `float`, `vec2`, `vec3` or `vec4` member of a uniform block
-of the shader. The file gives every parameter once, with as many numbers as
-the member has. A member of another type is an error unless the engine fills
-it.
+A parameter is a `float`, `vec2`, `vec3`, `vec4` or `mat4` member of a uniform
+block of the shader, or an array of `vec4` or `mat4`, such as `vec4 waves[6]`;
+sokol-shdc takes no other arrays in a uniform block. The file gives every
+parameter once, with as many numbers as the member has: a `mat4` takes 16,
+column by column, and an array its elements one after the other. An `int` member is an error unless the engine fills it.
+
+The GPU backend bounds the uniform blocks, and a material past the bound is
+refused with the figure and where it comes from:
+
+| Backend     | Bound                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenGL      | The blocks of a stage, the engine's `sys_*` ones included, share its uniform components: the vertex stage has what the device reports, the fragment stage the 4096 bytes OpenGL 4.1 guarantees (3584 on OpenGL ES), as sokol reports no figure of the device for it. |
+| Vulkan      | A block holds the device's `maxUniformBufferRange`, at most 65536 bytes, the most sokol writes at once.                                                                                     |
+| Direct3D 11 | A block holds 65536 bytes, a constant buffer.                                                                                                                                               |
+| Metal       | A block holds sokol's uniform buffer of a frame, 4 MB.                                                                                                                                      |
+
+A headless run has no device and checks none.
 
 Two hints in the GLSL change how the editor shows a parameter. They are a
 comment at the end of the member's line: `// @color` on a `vec3` or `vec4`
@@ -67,7 +80,8 @@ float is a drag box.
 
 ## Members the engine fills
 
-A member whose name starts with `sys_` is not a parameter. The engine fills it:
+A member whose name starts with `sys_` is not a parameter. The engine fills it,
+in a fullscreen material and in a mesh material:
 
 | Member                  | Type    | Value                                                                                       |
 | ----------------------- | ------- | ------------------------------------------------------------------------------------------- |
@@ -81,6 +95,10 @@ A member whose name starts with `sys_` is not a parameter. The engine fills it:
 | `sys_texel_<texture>`   | `vec2`  | One over the size of that texture in pixels.                                                |
 | `sys_history_valid`     | `float` | 0 on the first frame after the pass lost its history, else 1.                               |
 | `sys_debug`             | `float` | The number of the renderer's debug view, 0 for none.                                        |
+| `sys_view`              | `mat4`  | The view matrix of the 3D camera: world to view space. The identity without a 3D frame.     |
+| `sys_inv_view_proj`     | `mat4`  | The inverse of the view projection the scene was drawn with, the jitter of temporal antialiasing included: clip space to world. The identity without a 3D frame. |
+| `sys_camera_pos`        | `vec3`  | The position of the 3D camera in the world. Zeros without a 3D frame.                       |
+| `sys_sun_dir`           | `vec4`  | The unit vector toward the sun in xyz, w = 1 when the scene has a sun. Zeros without one.   |
 
 A texture called `sys_history`, in a `fullscreen` material, holds what the pass
 wrote last frame. The pass then draws into its target and into a second image

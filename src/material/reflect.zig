@@ -46,18 +46,19 @@ pub const Ty = enum {
     int,
     mat4,
 
-    /// Floats a value of this type holds; 0 for types a material cannot set.
+    /// Floats a value of this type holds; 0 for `int`, which a material cannot set.
     pub fn floats(t: Ty) u8 {
         return switch (t) {
             .float => 1,
             .vec2 => 2,
             .vec3 => 3,
             .vec4 => 4,
-            .int, .mat4 => 0,
+            .mat4 => 16,
+            .int => 0,
         };
     }
 
-    fn sizeBytes(t: Ty) u16 {
+    fn sizeBytes(t: Ty) u32 {
         return switch (t) {
             .float, .int => 4,
             .vec2 => 8,
@@ -67,7 +68,7 @@ pub const Ty = enum {
         };
     }
 
-    fn alignBytes(t: Ty) u16 {
+    fn alignBytes(t: Ty) u32 {
         return switch (t) {
             .float, .int => 4,
             .vec2 => 8,
@@ -84,7 +85,7 @@ pub const Member = struct {
     name: []const u8 = "",
     ty: Ty = .float,
     /// Byte offset in the block.
-    offset: u16 = 0,
+    offset: u32 = 0,
     array_len: u16 = 1,
     /// `// @color`
     color: bool = false,
@@ -99,7 +100,7 @@ pub const Member = struct {
         return std.mem.startsWith(u8, m.name, "sys_");
     }
 
-    fn read(o: struct { cursor: *u16, decl: []const u8, comment: []const u8, file: []const u8, line: u32, d: *Diag }) ?Member {
+    fn read(o: struct { cursor: *u32, decl: []const u8, comment: []const u8, file: []const u8, line: u32, d: *Diag }) ?Member {
         var it = std.mem.tokenizeAny(u8, o.decl, " \t");
         const ty_s = it.next().?;
         const name_full = it.next() orelse {
@@ -122,9 +123,9 @@ pub const Member = struct {
             }
         }
         var m = Member{ .name = name, .ty = ty, .array_len = alen, .line = o.line };
-        const al: u16 = if (alen > 1) 16 else ty.alignBytes();
+        const al: u32 = if (alen > 1) 16 else ty.alignBytes();
         m.offset = alignUp(o.cursor.*, al);
-        const stride: u16 = if (alen > 1) alignUp(ty.sizeBytes(), 16) else ty.sizeBytes();
+        const stride: u32 = if (alen > 1) alignUp(ty.sizeBytes(), 16) else ty.sizeBytes();
         o.cursor.* = m.offset + stride * alen;
         if (alen > 1) {
             // The last element of an array takes only its own size, but the next member starts on 16.
@@ -141,7 +142,7 @@ pub const Block = struct {
     /// Bind slot (`layout(binding=N)`); the slot of `UB_<name>` in the generated module.
     slot: u8 = 0,
     /// Bytes, a multiple of 16.
-    size: u16 = 0,
+    size: u32 = 0,
     members: []const Member = &.{},
     line: u32 = 0,
 };
@@ -170,6 +171,9 @@ pub const Program = struct {
     name: []const u8 = "",
     vs_section: []const u8 = "",
     blocks: []const Block = &.{},
+    /// The uniform blocks named `sys_*`, which the engine fills (a mesh pass's camera, lights, bones): not part of
+    /// what a material sees, but they take room of the stage's uniforms.
+    sys_blocks: []const Block = &.{},
     images: []const Image = &.{},
     samplers: []const Sampler = &.{},
     attrs: []const Attr = &.{},
@@ -191,31 +195,35 @@ pub const Program = struct {
 
     /// A copy of `p` whose slices and strings are in `a`.
     pub fn dupe(p: *const Program, a: Allocator) Allocator.Error!Program {
-        const blocks = try a.alloc(Block, p.blocks.len);
-        for (blocks, p.blocks) |*b, from| {
-            const members = try a.alloc(Member, from.members.len);
-            for (members, from.members) |*m, fm| {
-                m.* = fm;
-                m.name = try a.dupe(u8, fm.name);
+        var lists: [2][]const Block = undefined;
+        for (&lists, [_][]const Block{ p.blocks, p.sys_blocks }) |*to, from| {
+            const blocks = try a.alloc(Block, from.len);
+            for (blocks, from) |*b, fb| {
+                const members = try a.dupe(Member, fb.members);
+                for (members) |*m| m.name = try a.dupe(u8, m.name);
+                b.* = fb;
+                b.name = try a.dupe(u8, fb.name);
+                b.members = members;
             }
-            b.* = from;
-            b.name = try a.dupe(u8, from.name);
-            b.members = members;
+            to.* = blocks;
         }
-        const images = try a.alloc(Image, p.images.len);
-        for (images, p.images) |*im, from| {
-            im.* = from;
-            im.name = try a.dupe(u8, from.name);
-            im.kind = try a.dupe(u8, from.kind);
+        const images = try a.dupe(Image, p.images);
+        for (images) |*im| {
+            im.name = try a.dupe(u8, im.name);
+            im.kind = try a.dupe(u8, im.kind);
         }
-        const samplers = try a.alloc(Sampler, p.samplers.len);
-        for (samplers, p.samplers) |*sm, from| sm.* = .{ .name = try a.dupe(u8, from.name), .slot = from.slot };
-        const attrs = try a.alloc(Attr, p.attrs.len);
-        for (attrs, p.attrs) |*at, from| at.* = .{ .name = try a.dupe(u8, from.name), .ty = try a.dupe(u8, from.ty), .location = from.location };
+        const samplers = try a.dupe(Sampler, p.samplers);
+        for (samplers) |*sm| sm.name = try a.dupe(u8, sm.name);
+        const attrs = try a.dupe(Attr, p.attrs);
+        for (attrs) |*at| {
+            at.name = try a.dupe(u8, at.name);
+            at.ty = try a.dupe(u8, at.ty);
+        }
         return .{
             .name = try a.dupe(u8, p.name),
             .vs_section = try a.dupe(u8, p.vs_section),
-            .blocks = blocks,
+            .blocks = lists[0],
+            .sys_blocks = lists[1],
             .images = images,
             .samplers = samplers,
             .attrs = attrs,
@@ -228,6 +236,7 @@ pub const Program = struct {
             if (!try s.gather(.{ .a = o.a, .parts = &parts, .secs = o.secs, .stage = st, .depth = 0, .program = o.name, .file = o.file, .line = o.line, .d = o.d })) return null;
         }
         var blocks: Grow(Block) = .{};
+        var sys_blocks: Grow(Block) = .{};
         var images: Grow(Image) = .{};
         var samplers: Grow(Sampler) = .{};
         var attrs: Grow(Attr) = .{};
@@ -240,6 +249,11 @@ pub const Program = struct {
                     return null;
                 };
                 try blocks.add(o.a, b);
+            }
+            for (part.sec.sys_blocks.items) |sb| {
+                var b = sb;
+                b.stage = part.stage;
+                try sys_blocks.add(o.a, b);
             }
             for (part.sec.images.items) |im| try images.add(o.a, im);
             for (part.sec.samplers.items) |sm| try samplers.add(o.a, sm);
@@ -256,6 +270,7 @@ pub const Program = struct {
             .name = o.name,
             .vs_section = o.vs.name,
             .blocks = blocks.items,
+            .sys_blocks = sys_blocks.items,
             .images = images.items,
             .samplers = samplers.items,
             .attrs = attrs.items,
@@ -303,6 +318,7 @@ const Section = struct {
     /// A `@block`: only found by an `@include_block`, never by a `@program`.
     block: bool = false,
     blocks: Grow(Block) = .{},
+    sys_blocks: Grow(Block) = .{},
     images: Grow(Image) = .{},
     samplers: Grow(Sampler) = .{},
     attrs: Grow(Attr) = .{},
@@ -353,9 +369,7 @@ pub fn parse(o: struct { arena: Allocator, file: []const u8, included: []const u
     // A block spans lines; `open` is set while inside its braces.
     var open: ?Block = null;
     var members: Grow(Member) = .{};
-    var cursor: u16 = 0;
-    // Inside the braces of an engine block (`sys_*`): nothing to read until the closing brace.
-    var skip_block = false;
+    var cursor: u32 = 0;
     while (true) {
         const raw = lines.next() orelse {
             if (!in_included) break;
@@ -374,10 +388,6 @@ pub fn parse(o: struct { arena: Allocator, file: []const u8, included: []const u
         }
         const t = std.mem.trim(u8, line, " \t");
         if (t.len == 0) continue;
-        if (skip_block) {
-            if (std.mem.findScalar(u8, t, '}') != null) skip_block = false;
-            continue;
-        }
 
         if (t[0] == '@') {
             var it = std.mem.tokenizeAny(u8, t, " \t");
@@ -432,12 +442,6 @@ pub fn parse(o: struct { arena: Allocator, file: []const u8, included: []const u
             var it = std.mem.tokenizeAny(u8, t[ui + "uniform".len ..], " \t;{");
             const first = it.next() orelse "";
             const second = it.next() orelse "";
-            if (std.mem.startsWith(u8, first, "sys_") and std.mem.findScalar(u8, t, '{') != null) {
-                // A uniform block the engine fills (a mesh pass's camera, lights, bones): not part
-                // of what a material sees.
-                if (std.mem.findScalar(u8, t, '}') == null) skip_block = true;
-                continue;
-            }
             if (!std.mem.eql(u8, second, "sys_history") and std.mem.startsWith(u8, second, "sys_") and (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture") or std.mem.eql(u8, first, "sampler"))) continue;
             if (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture")) {
                 try sec.images.add(a, .{ .name = second, .slot = binding, .kind = first, .line = line_no });
@@ -461,7 +465,7 @@ pub fn parse(o: struct { arena: Allocator, file: []const u8, included: []const u
                 var b = open.?;
                 b.members = members.items;
                 b.size = alignUp(cursor, 16);
-                try sec.blocks.add(a, b);
+                try (if (std.mem.startsWith(u8, b.name, "sys_")) &sec.sys_blocks else &sec.blocks).add(a, b);
                 open = null;
                 break;
             }
@@ -519,7 +523,7 @@ fn layoutValue(prefix: []const u8, key: []const u8) ?u8 {
     return @intCast(v);
 }
 
-fn alignUp(v: u16, a: u16) u16 {
+fn alignUp(v: u32, a: u32) u32 {
     return (v + a - 1) / a * a;
 }
 

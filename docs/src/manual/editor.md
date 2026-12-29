@@ -49,7 +49,7 @@ recent.
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel. |
 | Hierarchy | The entities that have a scene id, as a tree by `ChildOf`. See below. |
 | Inspector | Every registered component of the selection. See below. |
-| Assets | The scenes, data files, images, sounds, fonts and models of the project, with file commands. See [The Assets panel](#the-assets-panel). |
+| Assets | The scenes, data files, images, sounds, fonts and models of the project, with file commands. Stamp paints the selected scene onto the grid, see [Stamping a prefab](#stamping-a-prefab). See [The Assets panel](#the-assets-panel). |
 | Style | The data file picked in Assets: its fields, Save and Revert. |
 | Console | The editor's messages, scene load warnings and errors, and the graphics log. |
 | Profiler | The [profiler](profiling.md)'s frame times, GPU time and busiest zones. |
@@ -151,6 +151,40 @@ the last one, so `--offscreen` runs it with no window.
 The toolbar also switches the Grid, the Outlines, the Debug shapes of
 [Debug drawing](debug-drawing.md), the navigation mesh, and the Context
 preview of [Editor hooks](editor-hooks.md#context-preview).
+
+## Stamping a prefab
+
+The stamp tool fills grid cells with instances of one prefab, for a level
+made of tiles or blocks.
+
+1. Pick the prefab. Select a scene file in Assets and press Stamp, or choose
+   the file in the Stamp list of the toolbar. The file of the active tab is
+   not offered. A prefab whose root has no `Transform2D` or `Transform3D` is
+   refused with a line in the Console, since every instance would sit in the
+   same place.
+2. Click in the Scene view to place one instance, or hold the left button and
+   drag to place one in every cell the pointer crosses.
+3. Hold Shift when you press the button to erase instead. The stroke deletes
+   the instances of the picked prefab in the cells it crosses and nothing
+   else.
+4. Press Esc or the Select button of the toolbar to go back to selecting. In
+   a 3D scene the gizmo tools end it too: W, E, R or their toolbar buttons.
+
+- A cell is centred on a point of the snap grid, so a stamped instance sits
+  where a snapped drag would put it. In a 2D scene the cell is one grid step
+  wide. In a 3D scene the cells are on the ground plane, y = 0, and 0.5 units
+  wide.
+- A cell takes one instance of the prefab. A drag back over a filled cell
+  adds nothing. A cell is filled when an instance of the picked prefab with
+  the same parent sits at its centre.
+- The instances go under the parent of the primary, or to the top level when
+  nothing is selected or the primary has no parent. In a prefab tab they go
+  under the root in that case. The parent is the one at the press, and the
+  selection stays as it was.
+- One stroke, from the press to letting go, is one undo step.
+- While the tool is on, the Scene view outlines the cell under the pointer,
+  yellow to place and red to erase, and a click does not select. The camera
+  moves as before.
 
 ## The Hierarchy
 

@@ -178,7 +178,7 @@ fn drawTree(h: *Hierarchy, ed: *Editor) void {
 }
 
 pub fn duplicateSelection(h: *Hierarchy, ed: *Editor) void {
-    if (ed.doc.duplicateEntities(.{ .ids = ed.doc.selection.items, .step = ed.copyStep() })) |_| {
+    if (ed.doc.duplicateEntities(.{ .ids = ed.doc.selection.items, .step = ed.snapStep() })) |_| {
         h.scroll_to = ed.doc.primary();
     } else |err| ed.report("duplicate", err);
 }

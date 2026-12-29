@@ -23,6 +23,18 @@ pub const Render3d = struct {
     pub fn debugMode(_: *Render3d) f32 {
         return 0;
     }
+    pub fn viewMatrix(_: *Render3d) [16]f32 {
+        return @import("math3d.zig").Mat4.identity.m;
+    }
+    pub fn invViewProj(_: *Render3d) [16]f32 {
+        return @import("math3d.zig").Mat4.identity.m;
+    }
+    pub fn cameraPos(_: *Render3d) [3]f32 {
+        return .{ 0, 0, 0 };
+    }
+    pub fn sunDir(_: *Render3d) [4]f32 {
+        return .{ 0, 0, 0, 0 };
+    }
     pub fn takeHistoryReset(_: *Render3d, _: usize) bool {
         return false;
     }

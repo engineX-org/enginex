@@ -8,6 +8,7 @@ const data_files = @import("../data_files.zig");
 const doc_mod = @import("doc.zig");
 const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
+const keys = @import("shortcuts.zig");
 const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
@@ -578,6 +579,12 @@ pub fn draw(a: *Assets, ed: *Editor) void {
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!can_add) c.igBeginDisabled(true);
     if (c.igButton("Add to scene")) ed.addPrefab(sel_scene.?, null);
+    c.igSameLine();
+    if (c.igButton("Stamp")) ed.stamp.pick(.{ .ed = ed, .file = sel_scene.? });
+    if (c.igIsItemHovered(0)) {
+        var tb: [200]u8 = undefined;
+        c.igSetTooltip(ig.labelf(&tb, "Paint this scene onto the grid of the Scene view: click or drag across cells. Hold {s} to erase.", .{keys.Modifier.stamp_erase.name()}).ptr);
+    }
     if (!can_add) c.igEndDisabled();
     c.igSameLine();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool

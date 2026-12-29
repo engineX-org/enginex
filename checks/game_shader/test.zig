@@ -1,9 +1,12 @@
 const e = @import("enginex");
 const shd = @import("shd_tinted");
+const shd_lens = @import("shd_lens");
 const std = @import("std");
 
 const gpa = std.testing.allocator;
 const tinted = e.gfx.Program.of(shd, "tinted");
+const lens = e.gfx.Program.of(shd_lens, "lens");
+const wide = e.gfx.Program.of(shd_lens, "wide");
 
 const graph: [:0]const u8 =
     \\.{
@@ -40,13 +43,113 @@ test "game shader: a material on the game's program loads at start and its param
     var h = try start();
     defer h.deinit();
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.amount", &v));
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("grade.amount"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.8), v[0]);
-    try std.testing.expectEqual(@as(?u8, 3), h.ctx.gfx.getUniform("grade.tint", &v));
+    try std.testing.expectEqual(@as(usize, 3), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("grade.tint"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.25), v[2]);
-    try h.ctx.gfx.setUniform("grade.amount", 0.3);
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.amount", &v));
+    try h.ctx.gfx.setUniform(try h.ctx.gfx.uniform("grade.amount"), 0.3);
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("grade.amount"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.3), v[0]);
+}
+
+const lens_graph: [:0]const u8 =
+    \\.{
+    \\    .layers = .{.{ .name = "world" }},
+    \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }, .{ .name = "bent" } },
+    \\    .passes = .{
+    \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+    \\        .{ .name = "lens", .kind = .{ .fullscreen = .{ .material = "materials/lens.material", .inputs = .{.{ .slot = "src", .target = "scene" }}, .target = "bent" } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "bent" }} } } },
+    \\    },
+    \\}
+;
+const lens_material: [:0]const u8 =
+    \\.{ .shader = "lens", .params = .{
+    \\    .{ .name = "warp", .value = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } },
+    \\    .{ .name = "rings", .value = .{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 } },
+    \\    .{ .name = "weights", .value = .{ 0.25, 0, 0, 0, 0.75, 0, 0, 0 } },
+    \\} }
+;
+
+test "game shader: a material's mat4 and array parameters take all their numbers, laid out as sokol-shdc lays out the block" {
+    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "game-shader-test", .assets = false, .audio = false, .shaders = &.{lens} });
+    defer h.deinit();
+    try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = lens_graph, .materials = &.{.{ .name = "materials/lens.material", .text = lens_material }} }));
+    const block = h.ctx.gfx.graphHost().?.findMaterial("materials/lens.material").?.desc.blocks[1];
+    try std.testing.expectEqual(@as(u16, @sizeOf(shd_lens.LensParams)), block.size);
+    for (block.fields) |f| {
+        inline for (.{ "sys_view", "sys_inv_view_proj", "sys_camera_pos", "sys_sun_dir", "warp", "rings", "weights" }) |name| {
+            if (std.mem.eql(u8, f.name, name)) try std.testing.expectEqual(@as(u16, @offsetOf(shd_lens.LensParams, name)), f.offset);
+        }
+    }
+    const gx = h.ctx.gfx;
+    var v: [16]f32 = undefined;
+    try std.testing.expectEqualSlices(f32, &e.math3d.Mat4.identity.m, try gx.getUniform(try gx.uniform("lens.warp"), &v));
+    try std.testing.expectEqualSlices(f32, &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, try gx.getUniform(try gx.uniform("lens.rings"), &v));
+    try std.testing.expectEqualSlices(f32, &.{ 0.25, 0, 0, 0, 0.75, 0, 0, 0 }, try gx.getUniform(try gx.uniform("lens.weights"), &v));
+    try expectRefusedMaterial(&h, ".{ .shader = \"lens\", .params = .{ .{ .name = \"warp\", .value = .{ 1, 0, 0, 1 } } } }", "parameter 'warp' takes 16 numbers, got 4");
+    try expectRefusedMaterial(&h, ".{ .shader = \"lens\", .params = .{ .{ .name = \"sys_view\", .value = .{1} } } }", "'sys_view' is filled by the engine");
+}
+
+test "game shader: a uniform's handle sets a mat4 and arrays, refuses a wrong size, and names the same field after a new plan" {
+    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "game-shader-test", .assets = false, .audio = false, .shaders = &.{lens} });
+    defer h.deinit();
+    try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = lens_graph, .materials = &.{.{ .name = "materials/lens.material", .text = lens_material }} }));
+    const gx = h.ctx.gfx;
+    const m3 = e.math3d;
+    const warp = try gx.uniform("lens.warp");
+    const rings = try gx.uniform("lens.rings");
+    const weights = try gx.uniform("lens.weights");
+    try std.testing.expectEqual(warp, try gx.uniform("lens.warp"));
+    const moved = m3.Mat4.translation(m3.Vec3.v(1, 2, 3));
+    try gx.setUniform(warp, moved);
+    try gx.setUniform(rings, [_]m3.Vec4{ .{ .x = 1 }, .{ .y = 2 }, .{ .z = 3, .w = 4 } });
+    try gx.setUniform(weights, [_]f32{ 0.5, 0, 0, 0, 1.5, 0, 0, 0 });
+    try std.testing.expectError(error.WrongSize, gx.setUniform(warp, m3.Vec4{}));
+    try std.testing.expectError(error.WrongSize, gx.setUniform(weights, 1));
+    try std.testing.expectError(error.UnknownUniform, gx.uniform("lens.sys_view"));
+    var v: [16]f32 = undefined;
+    try std.testing.expectError(error.WrongSize, gx.getUniform(warp, v[0..4]));
+
+    try std.testing.expect(gx.graphHost().?.setOutputs(&.{e.math.Rect.r(0, 0, 1, 1)}));
+    try std.testing.expectEqualSlices(f32, &moved.m, try gx.getUniform(warp, &v));
+    try std.testing.expectEqualSlices(f32, &.{ 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 3, 4 }, try gx.getUniform(rings, &v));
+    try std.testing.expectEqualSlices(f32, &.{ 0.5, 0, 0, 0, 1.5, 0, 0, 0 }, try gx.getUniform(weights, &v));
+}
+
+const wide_material: [:0]const u8 = blk: {
+    @setEvalBranchQuota(10_000);
+    var t: []const u8 = ".{ .shader = \"wide\", .params = .{ .{ .name = \"taps\", .value = .{ 0";
+    for (1..260 * 4) |_| t = t ++ ", 0";
+    break :blk t ++ " } } } }";
+};
+
+test "game shader: a material whose uniform blocks the GPU backend cannot hold is refused, naming the backend and the figure" {
+    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "game-shader-test", .assets = false, .audio = false, .shaders = &.{ lens, wide } });
+    defer h.deinit();
+    const reg = &h.ctx.gfx.registry;
+    const buffer = 4 * 1024 * 1024;
+    reg.uniform_limits = .of(.{ .backend = .GLCORE, .gl_vertex_components = 4096, .uniform_buffer_size = buffer });
+    try expectRefusedMaterial(&h, wide_material, "the uniform blocks of the fragment stage of shader 'wide' are 4160 bytes, the engine's included; a stage on OpenGL holds 4096 (GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, the 1024 floats OpenGL 4.1 guarantees)");
+    reg.uniform_limits = .of(.{ .backend = .VULKAN, .vk_uniform_range = 256, .uniform_buffer_size = buffer });
+    try expectRefusedMaterial(&h, lens_material, std.fmt.comptimePrint("uniform block 'lens_params' of shader 'lens' is {d} bytes; a block on Vulkan holds 256 (maxUniformBufferRange of the device)", .{@sizeOf(shd_lens.LensParams)}));
+    reg.uniform_limits = .of(.{ .backend = .METAL_MACOS, .uniform_buffer_size = buffer });
+    var d: e.rendergraph.schema.Diag = .{};
+    var m = try e.rendergraph.material.load(gpa, "wide.material", wide_material, reg, &d);
+    m.deinit();
+}
+
+fn expectRefusedMaterial(h: *e.app.Harness(Bare), text: [:0]const u8, needle: []const u8) !void {
+    var d: e.rendergraph.schema.Diag = .{};
+    if (e.rendergraph.material.load(gpa, "m.material", text, &h.ctx.gfx.registry, &d)) |loaded| {
+        var m = loaded;
+        m.deinit();
+        return error.TestExpectedError;
+    } else |err| try std.testing.expectEqual(error.InvalidMaterial, err);
+    std.testing.expect(std.mem.find(u8, d.message(), needle) != null) catch |err| {
+        e.log.err("message was: {s}", .{d.message()});
+        return err;
+    };
 }
 
 test "game shader: a material on an unknown shader lists the game's programs with the engine's" {
@@ -103,7 +206,7 @@ test "game shader: the editor's Render Graph panel gets the parameters and hints
     try std.testing.expectEqual(@as(f32, 2), m.params[1].hint.max);
     try std.testing.expect(e.rendergraph.host.setMaterialParam(host, material_name, "amount", &.{1.5}));
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.amount", &v));
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("grade.amount"), &v)).len);
     try std.testing.expectEqual(@as(f32, 1.5), v[0]);
 }
 
@@ -137,7 +240,7 @@ test "game shader: shader hot reload watches the game's shaders folder with no s
     try e.rendergraph.reload.updatePrograms(host, &.{.{ .name = "tinted", .info = file.find("tinted").?, .shader = null, .file = "tinted.glsl" }});
     try std.testing.expectEqual(@as(f32, 4), host.findMaterial(material_name).?.params[1].hint.max);
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("grade.amount", &v));
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("grade.amount"), &v)).len);
     try std.testing.expectEqual(@as(f32, 0.8), v[0]);
 }
 

@@ -56,22 +56,47 @@ pub const FieldKind = union(enum) {
     /// The tonemap of the scene's `Environment`: curve number in x (`render3d.environment.Tonemap`), white point in y, 0 and 0
     /// without an environment (a material's `sys_tonemap`).
     tonemap,
+    /// The view matrix of the 3D camera (a material's `sys_view`). The identity when no 3D frame was recorded.
+    view,
+    /// The inverse of the view projection the scene was drawn with, the jitter of a temporal pass included, so a depth
+    /// sample turns back into a world position (a material's `sys_inv_view_proj`). The identity when no 3D frame was
+    /// recorded.
+    inv_view_proj,
+    /// The position of the 3D camera in the world (a material's `sys_camera_pos`). Zeros when no 3D frame was recorded.
+    camera_pos,
+    /// The unit vector toward the sun in xyz, w = 1 when the scene has a sun (a material's `sys_sun_dir`). Zeros
+    /// without one.
+    sun_dir,
 };
 
 pub const Field = struct {
     name: []const u8,
     /// Byte offset in the uniform block.
-    offset: u16,
-    /// Floats, 1 to 4.
+    offset: u32,
+    /// Floats of one element: 1 to 4, or 16 for a `mat4`.
     count: u8,
+    /// Elements of an array member, 1 for a single value.
+    len: u16 = 1,
     kind: FieldKind = .user,
-    default: [4]f32 = .{ 0, 0, 0, 0 },
+    /// The value, `floats()` numbers element by element; the ones it lacks are 0.
+    default: []const f32 = &.{},
     /// Multiplied into a user value when it is written to the block.
     scale: f32 = 1,
     /// A slider range for the editor: min, max. Equal values mean none.
     range: [2]f32 = .{ 0, 0 },
     /// Names of the whole values 0, 1, ... the field takes; the editor shows a list instead of a slider.
     choices: []const []const u8 = &.{},
+
+    pub fn floats(f: Field) usize {
+        return @as(usize, f.count) * f.len;
+    }
+
+    /// The byte offset in the block of number `i` of the value. An element of an array starts on 16 bytes (std140).
+    pub fn at(f: Field, i: usize) usize {
+        if (f.len == 1) return f.offset + i * 4;
+        const stride = (@as(usize, f.count) * 4 + 15) / 16 * 16;
+        return f.offset + i / f.count * stride + i % f.count * 4;
+    }
 };
 
 pub const Stage = enum { vs, fs };
@@ -81,8 +106,53 @@ pub const Block = struct {
     /// Uniform block slot from the shader reflection (`UB_*`).
     slot: u8,
     /// Size in bytes (`@sizeOf` of the reflected struct).
-    size: u16,
+    size: u32,
     fields: []const Field,
+};
+
+/// What the GPU backend holds of a material's uniform blocks: each block, and all the blocks of one stage together,
+/// the engine's `sys_*` ones included.
+pub const UniformLimits = struct {
+    backend_name: []const u8,
+    block: ?Bound = null,
+    vertex_stage: ?Bound = null,
+    fragment_stage: ?Bound = null,
+
+    pub const Bound = struct { bytes: u32, source_desc: []const u8 };
+
+    /// `_SG_VK_MAX_UNIFORM_UPDATE_SIZE` of sokol_gfx.
+    const sokol_vk_update = 1 << 16;
+
+    /// The limits of `backend`. `gl_vertex_components` (GL_MAX_VERTEX_UNIFORM_COMPONENTS) and `vk_uniform_range`
+    /// (maxUniformBufferRange) are what the device reports, 0 when unknown; `uniform_buffer_size` is what the engine
+    /// gave `sg.setup`.
+    pub fn of(o: struct { backend: sg.Backend, gl_vertex_components: i32 = 0, vk_uniform_range: u32 = 0, uniform_buffer_size: u32 }) UniformLimits {
+        // sokol's GL backend has no uniform buffers: sokol-shdc makes each block a vec4 array, which sokol uploads with
+        // glUniform4fv, so the blocks of a stage share its uniform components. sokol reports the vertex stage's count
+        // of the device, not the fragment stage's.
+        const vertex: ?Bound = if (o.gl_vertex_components > 0) .{ .bytes = @intCast(o.gl_vertex_components * 4), .source_desc = "GL_MAX_VERTEX_UNIFORM_COMPONENTS of the device" } else null;
+        return switch (o.backend) {
+            .GLCORE => .{
+                .backend_name = "OpenGL",
+                .vertex_stage = vertex orelse .{ .bytes = 4096, .source_desc = "GL_MAX_VERTEX_UNIFORM_COMPONENTS, the 1024 floats OpenGL 4.1 guarantees" },
+                .fragment_stage = .{ .bytes = 4096, .source_desc = "GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, the 1024 floats OpenGL 4.1 guarantees" },
+            },
+            .GLES3 => .{
+                .backend_name = "OpenGL ES",
+                .vertex_stage = vertex orelse .{ .bytes = 4096, .source_desc = "GL_MAX_VERTEX_UNIFORM_COMPONENTS, the 1024 floats OpenGL ES 3.0 guarantees" },
+                .fragment_stage = .{ .bytes = 3584, .source_desc = "GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, the 896 floats OpenGL ES 3.0 guarantees" },
+            },
+            .VULKAN => .{ .backend_name = "Vulkan", .block = if (o.vk_uniform_range >= sokol_vk_update)
+                .{ .bytes = sokol_vk_update, .source_desc = "the most sokol writes in one sg_apply_uniforms" }
+            else if (o.vk_uniform_range > 0)
+                .{ .bytes = o.vk_uniform_range, .source_desc = "maxUniformBufferRange of the device" }
+            else
+                .{ .bytes = 16384, .source_desc = "maxUniformBufferRange, the least Vulkan guarantees" } },
+            .D3D11 => .{ .backend_name = "Direct3D 11", .block = .{ .bytes = 65536, .source_desc = "a constant buffer of 4096 vec4" } },
+            .METAL_IOS, .METAL_MACOS, .METAL_SIMULATOR => .{ .backend_name = "Metal", .block = .{ .bytes = o.uniform_buffer_size, .source_desc = "sokol's uniform buffer of a frame" } },
+            else => .{ .backend_name = @tagName(o.backend) },
+        };
+    }
 };
 
 pub const TexSlot = struct {
@@ -314,7 +384,7 @@ pub const builtin_programs = programs_2d ++ programs_3d;
 /// Indices of the built-in effects in `builtin`.
 pub const Builtin = enum(u8) { composite, post, bloom_down, bloom_blur, bloom_final, fog, fxaa };
 
-fn off(T: type, comptime field: []const u8) u16 {
+fn off(T: type, comptime field: []const u8) u32 {
     return @offsetOf(T, field);
 }
 
@@ -334,7 +404,7 @@ pub const builtin = [_]EffectDesc{
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_composite.UB_fs_params, .size = @sizeOf(shd_composite.FsParams), .fields = &.{
-                .{ .name = "modulate", .offset = 0, .count = 4, .default = .{ 1, 1, 1, 1 } },
+                .{ .name = "modulate", .offset = 0, .count = 4, .default = &.{ 1, 1, 1, 1 } },
             } },
         },
         .shader = shd_composite.compositeShaderDesc,
@@ -347,12 +417,12 @@ pub const builtin = [_]EffectDesc{
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_post.UB_fs_params, .size = @sizeOf(shd_post.FsParams), .fields = &.{
-                .{ .name = "vignette", .offset = off(shd_post.FsParams, "vignette"), .count = 1, .default = .{ 0.5, 0, 0, 0 } },
-                .{ .name = "grain", .offset = off(shd_post.FsParams, "grain"), .count = 1, .default = .{ 0.03, 0, 0, 0 } },
+                .{ .name = "vignette", .offset = off(shd_post.FsParams, "vignette"), .count = 1, .default = &.{0.5} },
+                .{ .name = "grain", .offset = off(shd_post.FsParams, "grain"), .count = 1, .default = &.{0.03} },
                 .{ .name = "danger", .offset = off(shd_post.FsParams, "danger"), .count = 1 },
-                .{ .name = "darkness", .offset = off(shd_post.FsParams, "darkness"), .count = 1, .default = .{ 0.2, 0, 0, 0 } },
-                .{ .name = "hero_uv", .offset = off(shd_post.FsParams, "hero_uv"), .count = 2, .default = .{ 0.5, 0.6, 0, 0 } },
-                .{ .name = "fringe", .offset = off(shd_post.FsParams, "fringe"), .count = 1, .default = .{ 0.0018, 0, 0, 0 } },
+                .{ .name = "darkness", .offset = off(shd_post.FsParams, "darkness"), .count = 1, .default = &.{0.2} },
+                .{ .name = "hero_uv", .offset = off(shd_post.FsParams, "hero_uv"), .count = 2, .default = &.{ 0.5, 0.6 } },
+                .{ .name = "fringe", .offset = off(shd_post.FsParams, "fringe"), .count = 1, .default = &.{0.0018} },
                 .{ .name = "time", .offset = off(shd_post.FsParams, "sys_time"), .count = 1, .kind = .time },
                 .{ .name = "flipv", .offset = off(shd_post.FsParams, "sys_flip"), .count = 1, .kind = .flip },
             } },
@@ -367,7 +437,7 @@ pub const builtin = [_]EffectDesc{
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_bloom.UB_down_params, .size = @sizeOf(shd_bloom.DownParams), .fields = &.{
-                .{ .name = "texel", .offset = 0, .count = 2, .kind = .{ .per_texel = 0 }, .default = .{ 0.5, 0.5, 0, 0 } },
+                .{ .name = "texel", .offset = 0, .count = 2, .kind = .{ .per_texel = 0 }, .default = &.{ 0.5, 0.5 } },
                 .{ .name = "bright_pass", .offset = 8, .count = 1 },
             } },
         },
@@ -381,7 +451,7 @@ pub const builtin = [_]EffectDesc{
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_bloom.UB_blur_params, .size = @sizeOf(shd_bloom.BlurParams), .fields = &.{
-                .{ .name = "dir", .offset = 0, .count = 2, .kind = .{ .per_texel = 0 }, .default = .{ 1, 0, 0, 0 } },
+                .{ .name = "dir", .offset = 0, .count = 2, .kind = .{ .per_texel = 0 }, .default = &.{ 1, 0 } },
             } },
         },
         .shader = shd_bloom.bloomBlurShaderDesc,
@@ -405,7 +475,7 @@ pub const builtin = [_]EffectDesc{
                 .size = @sizeOf(shd_bloom.FinalParams),
                 .fields = &.{
                     // The shader wants half of the glow intensity.
-                    .{ .name = "intensity", .offset = 0, .count = 1, .default = .{ 0.75, 0, 0, 0 }, .scale = 0.5 },
+                    .{ .name = "intensity", .offset = 0, .count = 1, .default = &.{0.75}, .scale = 0.5 },
                 },
             },
         },
@@ -424,7 +494,7 @@ pub const builtin = [_]EffectDesc{
                 .{ .name = "depth", .offset = 24, .count = 1, .kind = .{ .draw = 4 } },
                 .{ .name = "speed", .offset = 28, .count = 1, .kind = .{ .draw = 5 } },
                 .{ .name = "time", .offset = 32, .count = 1, .kind = .time },
-                .{ .name = "density", .offset = 36, .count = 1, .default = .{ 1, 0, 0, 0 } },
+                .{ .name = "density", .offset = 36, .count = 1, .default = &.{1} },
                 .{ .name = "alpha", .offset = 40, .count = 1, .kind = .{ .draw = 6 } },
             } },
         },
@@ -439,10 +509,10 @@ pub const builtin = [_]EffectDesc{
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_fxaa.UB_fs_params, .size = @sizeOf(shd_fxaa.FsParams), .fields = &.{
-                .{ .name = "subpix", .offset = off(shd_fxaa.FsParams, "subpix"), .count = 1, .default = .{ 0.75, 0, 0, 0 }, .range = .{ 0, 1 } },
-                .{ .name = "edge_threshold", .offset = off(shd_fxaa.FsParams, "edge_threshold"), .count = 1, .default = .{ 0.166, 0, 0, 0 }, .range = .{ 0.063, 0.333 } },
-                .{ .name = "edge_threshold_min", .offset = off(shd_fxaa.FsParams, "edge_threshold_min"), .count = 1, .default = .{ 0.0833, 0, 0, 0 }, .range = .{ 0.0312, 0.0833 } },
-                .{ .name = "search_steps", .offset = off(shd_fxaa.FsParams, "search_steps"), .count = 1, .default = .{ 12, 0, 0, 0 }, .range = .{ 1, 12 } },
+                .{ .name = "subpix", .offset = off(shd_fxaa.FsParams, "subpix"), .count = 1, .default = &.{0.75}, .range = .{ 0, 1 } },
+                .{ .name = "edge_threshold", .offset = off(shd_fxaa.FsParams, "edge_threshold"), .count = 1, .default = &.{0.166}, .range = .{ 0.063, 0.333 } },
+                .{ .name = "edge_threshold_min", .offset = off(shd_fxaa.FsParams, "edge_threshold_min"), .count = 1, .default = &.{0.0833}, .range = .{ 0.0312, 0.0833 } },
+                .{ .name = "search_steps", .offset = off(shd_fxaa.FsParams, "search_steps"), .count = 1, .default = &.{12}, .range = .{ 1, 12 } },
                 .{ .name = "texel", .offset = off(shd_fxaa.FsParams, "sys_texel_src"), .count = 2, .kind = .{ .texel = 0 } },
                 .{ .name = "enabled", .offset = off(shd_fxaa.FsParams, "sys_enabled"), .count = 1, .kind = .enabled },
             } },
@@ -486,8 +556,8 @@ pub const fsr2_effect = EffectDesc{
         .{ .name = "depth", .view = 2 },
     },
     .blocks = &.{.{ .stage = .fs, .slot = 0, .size = 16, .fields = &.{
-        .{ .name = "quality", .offset = 0, .count = 1, .default = .{ 0, 0, 0, 0 }, .range = .{ 0, 4 } },
-        .{ .name = "sharpness", .offset = 4, .count = 1, .default = .{ 0.5, 0, 0, 0 }, .range = .{ 0, 1 } },
+        .{ .name = "quality", .offset = 0, .count = 1, .range = .{ 0, 4 } },
+        .{ .name = "sharpness", .offset = 4, .count = 1, .default = &.{0.5}, .range = .{ 0, 1 } },
     } }},
 };
 
@@ -507,7 +577,7 @@ pub const smaa_effect = if (profile.has_smaa) EffectDesc{
     .blocks = &.{
         flip_vs,
         .{ .stage = .fs, .slot = shd_smaa.UB_fs_params, .size = @sizeOf(shd_smaa.FsParams), .fields = &.{
-            .{ .name = "preset", .offset = off(shd_smaa.FsParams, "preset"), .count = 1, .default = .{ 2, 0, 0, 0 }, .range = .{ 0, 3 }, .choices = &.{ "low", "medium", "high", "ultra" } },
+            .{ .name = "preset", .offset = off(shd_smaa.FsParams, "preset"), .count = 1, .default = &.{2}, .range = .{ 0, 3 }, .choices = &.{ "low", "medium", "high", "ultra" } },
             .{ .name = "edge_threshold", .offset = off(shd_smaa.FsParams, "edge_threshold"), .count = 1, .range = .{ 0, 0.5 } },
             .{ .name = "texel", .offset = off(shd_smaa.FsParams, "sys_texel_src"), .count = 2, .kind = .{ .texel = 0 } },
             .{ .name = "enabled", .offset = off(shd_smaa.FsParams, "sys_enabled"), .count = 1, .kind = .enabled },
@@ -525,9 +595,9 @@ pub const smaa_effect = if (profile.has_smaa) EffectDesc{
     .blocks = &.{
         flip_vs,
         .{ .stage = .fs, .slot = shd_fxaa.UB_fs_params, .size = @sizeOf(shd_fxaa.FsParams), .fields = &.{
-            .{ .name = "preset", .offset = off(shd_fxaa.FsParams, "subpix"), .count = 1, .default = .{ 2, 0, 0, 0 }, .range = .{ 0, 3 }, .choices = &.{ "low", "medium", "high", "ultra" } },
+            .{ .name = "preset", .offset = off(shd_fxaa.FsParams, "subpix"), .count = 1, .default = &.{2}, .range = .{ 0, 3 }, .choices = &.{ "low", "medium", "high", "ultra" } },
             .{ .name = "edge_threshold", .offset = off(shd_fxaa.FsParams, "edge_threshold"), .count = 1, .range = .{ 0, 0.5 } },
-            .{ .name = "copy", .offset = off(shd_fxaa.FsParams, "sys_enabled"), .count = 1, .default = .{ 0, 0, 0, 0 } },
+            .{ .name = "copy", .offset = off(shd_fxaa.FsParams, "sys_enabled"), .count = 1 },
             .{ .name = "texel", .offset = off(shd_fxaa.FsParams, "sys_texel_src"), .count = 2, .kind = .{ .texel = 0 } },
         } },
     },
@@ -540,6 +610,9 @@ pub const Registry = struct {
     gpa: std.mem.Allocator,
     effects: std.ArrayList(*EffectDesc) = .empty,
     programs: std.ArrayList(*Program) = .empty,
+    /// What the GPU backend holds of a material's uniform blocks, which a material is checked against. Null without
+    /// a device (a headless run), which checks none.
+    uniform_limits: ?UniformLimits = null,
 
     pub fn withBuiltins(gpa: std.mem.Allocator) std.mem.Allocator.Error!Registry {
         var r: Registry = .{ .gpa = gpa };
@@ -606,9 +679,8 @@ pub const Registry = struct {
 
     fn check(desc: EffectDesc) AddError!void {
         if (desc.draw_floats > 8) return error.BadDescription;
-        for (desc.blocks) |b| if (b.size > 256) return error.BadDescription;
         for (desc.blocks) |b| for (b.fields) |f| {
-            if (f.count < 1 or f.count > 4 or f.offset + f.count * 4 > b.size) return error.BadDescription;
+            if (f.count < 1 or (f.count > 4 and f.count != 16) or f.len < 1 or f.at(f.floats() - 1) + 4 > b.size) return error.BadDescription;
         };
     }
 
