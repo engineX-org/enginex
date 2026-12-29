@@ -31,6 +31,14 @@ pub const Source = union(enum) {
     axis: AxisDir,
 };
 
+pub const Mouse = enum(u2) { left, right, middle };
+
+pub const Control = union(enum) {
+    key: Key,
+    button: gamepad.Button,
+    mouse: Mouse,
+};
+
 // ----------------------------------------------------------------------------- keyboard
 
 const keys = 512;
@@ -72,14 +80,9 @@ pub const State = struct {
                     s.key_repeat[i] = true;
                     return;
                 }
-                s.keys_down[i] = true;
-                s.key_pressed[i] = true;
+                s.press(.{ .key = ev.key_code });
             },
-            .KEY_UP => {
-                const i = keyIndex(ev.key_code) orelse return;
-                s.keys_down[i] = false;
-                s.key_released[i] = true;
-            },
+            .KEY_UP => s.release(.{ .key = ev.key_code }),
             .MOUSE_MOVE => {
                 s.mouse_x = ev.mouse_x;
                 s.mouse_y = ev.mouse_y;
@@ -100,6 +103,32 @@ pub const State = struct {
                 @memset(&s.keys_down, false);
             },
             else => {},
+        }
+    }
+
+    /// Presses a control as the device does: a key is just pressed for one tick and stays down until
+    /// `release`. A pad button goes to pad 0, which counts as connected.
+    pub fn press(s: *State, c: Control) void {
+        switch (c) {
+            .key => |k| {
+                const i = keyIndex(k) orelse return;
+                s.keys_down[i] = true;
+                s.key_pressed[i] = true;
+            },
+            .button => |b| s.pads.setButton(.{ .slot = 0, .button = b, .down = true }),
+            .mouse => |b| s.mouse_buttons |= @as(u8, 1) << @backingInt(b),
+        }
+    }
+
+    pub fn release(s: *State, c: Control) void {
+        switch (c) {
+            .key => |k| {
+                const i = keyIndex(k) orelse return;
+                s.keys_down[i] = false;
+                s.key_released[i] = true;
+            },
+            .button => |b| s.pads.setButton(.{ .slot = 0, .button = b, .down = false }),
+            .mouse => |b| s.mouse_buttons &= ~(@as(u8, 1) << @backingInt(b)),
         }
     }
 
@@ -175,6 +204,8 @@ pub fn ActionMap(A: type) type {
     const action_count = @typeInfo(A).@"enum".field_names.len;
     return struct {
         const Self = @This();
+        // zlinter-disable-next-line declaration_naming - zlinter reads the TitleCase type alias as a constant
+        pub const Action = A;
 
         sources: [action_count][max_sources]Source = undefined,
         counts: [action_count]u8 = @splat(0),
@@ -207,6 +238,17 @@ pub fn ActionMap(A: type) type {
 
         pub fn clear(self: *Self, a: A) void {
             self.counts[@backingInt(a)] = 0;
+        }
+
+        /// The first binding of `a` that a test can press: a key or a pad button. Null when there is none.
+        pub fn control(self: *const Self, a: A) ?Control {
+            const i = @backingInt(a);
+            for (self.sources[i][0..self.counts[i]]) |src| switch (src) {
+                .key => |k| return .{ .key = k },
+                .button => |b| return .{ .button = b },
+                .axis => {},
+            };
+            return null;
         }
 
         pub fn update(self: *Self, in: *const State) void {
