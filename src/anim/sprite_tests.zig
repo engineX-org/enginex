@@ -34,7 +34,7 @@ const hero_sheet =
 ;
 
 const free_sheet =
-    \\.{ .version = 1, .fps = 10, .regions = .{ .{ 0, 0, 8, 8 }, .{ 8, 0, 8, 12 }, .{ 20, 4, 5, 5 } }, .clips = .{ .{ .name = "all", .frames = .{ 0, 1, 2 } } } }
+    \\.{ .version = 1, .texture = "art/free.png", .fps = 10, .regions = .{ .{ 0, 0, 8, 8 }, .{ 8, 0, 8, 12 }, .{ 20, 4, 5, 5 } }, .clips = .{ .{ .name = "all", .frames = .{ 0, 1, 2 } } } }
     \\
 ;
 
@@ -79,6 +79,7 @@ const pack_scene =
 
 const bad_sheets = [_]struct { path: []const u8, text: [:0]const u8, message: []const u8 }{
     .{ .path = "anim/b_name.anim2d", .text = ".{ .version = 1, .atlas = \".enginex/pack.atlas\", .clips = .{ .{ .name = \"a\", .names = .{\"nope\"} } } }", .message = "the atlas has no frame 'nope'" },
+    .{ .path = "anim/b_image.anim2d", .text = ".{ .version = 1, .texture = \"art/pack.png\", .atlas = \".enginex/pack.atlas\", .clips = .{ .{ .name = \"a\", .names = .{\"w0\"} } } }", .message = "takes its image from it: drop .texture" },
     .{ .path = "anim/b_noatlas.anim2d", .text = ".{ .version = 1, .regions = .{.{ 0, 0, 4, 4 }}, .clips = .{ .{ .name = \"a\", .names = .{\"x\"} } } }", .message = "names frames, but the sheet has no .atlas" },
     .{ .path = "anim/b_none.anim2d", .text = ".{ .version = 1, .clips = .{ .{ .name = \"a\", .frames = .{0} } } }", .message = "neither .regions nor a .grid" },
     .{ .path = "anim/b_row.anim2d", .text = ".{ .version = 1, .grid = .{ .frame = .{ 8, 8 }, .columns = 2, .rows = 2 }, .clips = .{ .{ .name = \"a\", .row = 2 } } }", .message = "row 2 is outside the grid (2 rows)" },
@@ -375,7 +376,7 @@ test "anim: play restarts a clip and does nothing for the one already playing; a
     try std.testing.expectEqual(@as(f32, 3), f.sprite().region.pos.y);
 }
 
-test "anim: frames from a list and from explicit regions" {
+test "anim: frames from a list and from explicit regions, in a sheet that names its texture" {
     const f = try Fx.createClip("list");
     defer f.destroy();
     var frames: std.ArrayList(u32) = .empty;

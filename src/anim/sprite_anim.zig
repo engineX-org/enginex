@@ -12,6 +12,7 @@
 //!
 //!     .{
 //!         .version = 1,
+//!         .texture = "art/hero.png",
 //!         .fps = 12,
 //!         .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2, .margin = .{ 0, 0 }, .spacing = .{ 0, 0 } },
 //!         .clips = .{
@@ -22,8 +23,10 @@
 //!         },
 //!     }
 //!
-//! Frames are cells of the grid, numbered row by row, or `.regions` (a list of rects in texels) when the
-//! art is not a grid, or the named frames of an atlas: `.atlas = ".enginex/hero.atlas"` names a data file
+//! `.texture` names the image of the sheet for the editor, which draws the frames over it. The animator
+//! plays the frames on the `texture` of the `Sprite2D`. Frames are cells of the grid, numbered row by
+//! row, or `.regions` (a list of rects in texels) when the art is not a grid, or the named frames of an
+//! atlas: `.atlas = ".enginex/hero.atlas"` names a data file
 //!
 //!     .{ .version = 1, .image = ".enginex/hero.png", .pivot = .{ 0, 40 }, .frames = .{ .{ .name = "idle_0", .rect = .{ 0, 0, 64, 96 } } } }
 //!
@@ -113,6 +116,12 @@ pub const Atlas = struct {
 };
 
 pub const SpriteSheet = struct {
+    pub const scene_hints = .{ .texture = .{ .asset = .texture } };
+
+    /// Path of the image the frames are on, under the asset root. The editor draws the sheet over it
+    /// and offers the sheet to a `Sprite2D` with this texture. The animator does not read it. Empty for
+    /// a sheet with an `.atlas`, which names its own image.
+    texture: []const u8 = "",
     fps: f32 = 12,
     grid: Grid = .{},
     regions: []const Rect = &.{},
@@ -132,6 +141,12 @@ pub const CompiledClip = struct {
     events: []const CompiledEvent,
     pivot: ?Vec2,
     image: []const u8,
+
+    /// The position in `regions` of the frame shown `time` seconds into the clip. A `once` clip stays on
+    /// its last frame.
+    pub fn frameAt(cl: *const CompiledClip, time: f64) u32 {
+        return positionOf(cl, stepOf(time, cl.fps));
+    }
 };
 
 pub const Compiled = struct {
@@ -159,6 +174,7 @@ pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, atlas
     var table: []const Rect = sh.regions;
     if (atlas != null) {
         if (sh.regions.len != 0 or sh.grid.columns != 0) return fail(diag, path, "a sheet with an .atlas takes its frames from it: drop .regions and .grid", .{});
+        if (sh.texture.len != 0) return fail(diag, path, "a sheet with an .atlas takes its image from it: drop .texture", .{});
     } else if (table.len == 0) {
         const g = sh.grid;
         if (g.columns == 0 or g.rows == 0) return fail(diag, path, "the sheet has neither .regions nor a .grid with columns and rows", .{});
@@ -407,9 +423,7 @@ fn advance(a: *SpriteAnimator2D, cl: *const CompiledClip, dt: f64, sink: anytype
 }
 
 fn show(a: *const SpriteAnimator2D, cl: *const CompiledClip, sp: *Sprite2D) void {
-    const fps: f64 = cl.fps;
-    const pos = positionOf(cl, stepOf(a.time, fps));
-    sp.region = cl.regions[pos];
+    sp.region = cl.regions[cl.frameAt(a.time)];
     sp.flip_x = a.flip_x != cl.flip_x;
     sp.flip_y = a.flip_y != cl.flip_y;
     if (cl.pivot) |pv| sp.pivot = pv;

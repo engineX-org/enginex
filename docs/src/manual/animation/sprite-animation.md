@@ -23,6 +23,11 @@ The sheet file is a [data file](../data-files.md):
 
 ## Clips
 
+- **Texture.** `.texture` is the path of the sheet image under the asset
+  root. The editor draws the frames over it and offers the sheet to a
+  `Sprite2D` with that texture. The animator does not read it: the frames play
+  on the `texture` of the `Sprite2D`. A sheet with an `.atlas` leaves it out,
+  and one with both is an error.
 - **Frames.** A sheet has a `.grid`, whose frames are numbered row by row, a
   `.regions` list of rects in texels, or an `.atlas`. A clip lists its frames
   with `.frames`, as indices into that table. It can instead take a grid
@@ -71,7 +76,8 @@ playing. `restart()` starts the current clip again. An empty `clip` plays the
 first clip of the sheet. `anim.sprite_anim.pose(an, animator, sprite)` sets a
 sprite to what an animator shows at its `time` without stepping it. It is for a
 world that is only drawn, and for a game that picks the time itself with
-`speed = 0`.
+`speed = 0`. `clip.frameAt(seconds)`, on a clip of a loaded sheet, is the
+position in `clip.regions` of the frame shown that many seconds in.
 
 `an.loadSheet(path)` reads and checks a file. No frames, a row outside the
 grid, a frame index or an event past the end, a repeated name and a bad fps are
@@ -113,6 +119,11 @@ A scene saves the animator's `sheet`, `clip`, `variant`, `playing`, `speed`,
 flips, `time` and `begun`, not the frames. The sprite's `region` is saved as it
 is on that tick and rewritten on the next one. A scene saved in the middle of a
 run and loaded again continues with the same bits.
+
+The [Sprite Sheet panel](../editor.md#sprite-sheet) of the editor makes and
+edits a sheet file: the texture, the grid, the clips, their frames picked on
+the image, and a preview. A clip renamed there is renamed with its variants,
+and in the animators of the scene files that play them.
 
 The Inspector lists the clips of the sheet under the component, the playing one
 marked with `>`, or the reason the sheet or the clip is wrong. In edit mode the

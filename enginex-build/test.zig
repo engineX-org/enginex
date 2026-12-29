@@ -538,6 +538,8 @@ pub fn add(b: *std.Build, o: Options) void {
     if (opt_editor) test_anim_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor: the graph editor"} })).step);
     const test_skel2d_panel = b.step("test-skel2d-panel", "Only the Skeleton 2D panel tests (bones, binding and weights edited through the panel and the Scene view's tools, no window)");
     if (opt_editor) test_skel2d_panel.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"skel2d editor:"} })).step);
+    const test_sheet_panel = b.step("test-sheet-panel", "Only the Sprite Sheet panel tests (a sheet made, its clips edited and previewed, and a sprite's region picked through the panel, no window)");
+    if (opt_editor) test_sheet_panel.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"sheet editor:"} })).step);
     const test_bonemap_editor = b.step("test-bonemap-editor", "Only the Bone Map panel tests (roles mapped through the panel, saved, baked again and previewed, no window)");
     if (opt_editor) test_bonemap_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"bonemap editor:"} })).step);
     const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");

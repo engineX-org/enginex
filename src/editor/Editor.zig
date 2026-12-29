@@ -50,6 +50,7 @@ const Hierarchy = @import("Hierarchy.zig");
 const Inspector = @import("Inspector.zig");
 const Navigation = @import("Navigation.zig");
 const Recent = @import("Recent.zig");
+const SheetEditor = @import("SheetEditor.zig");
 const Skel2dEditor = @import("Skel2dEditor.zig");
 const Stamp = @import("Stamp.zig");
 const Tabs = @import("Tabs.zig");
@@ -116,6 +117,7 @@ graph_panel: GraphPanel,
 anim_debug: anim_debug_mod.Panel = .{},
 anim_editor: AnimEditor,
 skel2d_editor: Skel2dEditor,
+sheet_editor: SheetEditor,
 bonemap_editor: BonemapEditor,
 /// Points per pixel of the window, for a test without a window.
 dpi_override: ?f32 = null,
@@ -140,6 +142,7 @@ pub fn create(o: struct { gpa: Allocator, config: Options, gfx: *gfx.Gfx, assets
         .graph_panel = .{ .console = &ed.console },
         .anim_editor = .{ .console = &ed.console },
         .skel2d_editor = .{ .console = &ed.console },
+        .sheet_editor = .{ .console = &ed.console },
         .bonemap_editor = if (profile.has3d) .{ .console = &ed.console } else .{},
     };
     return ed;
@@ -249,6 +252,7 @@ pub const Panel = enum {
     animation_graph,
     animation_editor,
     skeleton_2d,
+    sprite_sheet,
     bone_map,
 
     pub fn title(p: Panel) [:0]const u8 {
@@ -264,6 +268,7 @@ pub const Panel = enum {
             .animation_graph => "Animation Graph",
             .animation_editor => "Animation Graph Editor",
             .skeleton_2d => "Skeleton 2D",
+            .sprite_sheet => "Sprite Sheet",
             .bone_map => "Bone Map",
         };
     }
@@ -274,7 +279,7 @@ pub fn panelAvailable(e: *Editor, p: Panel) bool {
     return switch (p) {
         .hierarchy, .scene, .game, .inspector, .assets, .console, .profiler, .render_graph => true,
         .animation_graph => profile.has3d,
-        .animation_editor => e.doc.world().resource(anim.Anim) != null,
+        .animation_editor, .sprite_sheet => e.doc.world().resource(anim.Anim) != null,
         .skeleton_2d => e.doc.world().resource(skel2d.Assets) != null,
         .bone_map => blk: {
             if (comptime !profile.has3d) break :blk false;
@@ -446,6 +451,7 @@ fn hookShutdown(ctx: *anyopaque) void {
     sokol.imgui.shutdown();
     e.anim_editor.reset();
     e.skel2d_editor.reset();
+    e.sheet_editor.reset();
     if (comptime profile.has3d) e.bonemap_editor.reset();
     e.doc.deinit();
     e.assets.deinit(e.gpa);
@@ -539,6 +545,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.anim_debug.draw(e);
     e.anim_editor.draw(e);
     e.skel2d_editor.draw(e);
+    e.sheet_editor.draw(e);
     if (comptime profile.has3d) e.bonemap_editor.draw(e);
     e.doc.previewAnimators(if (e.freeze_preview) 0 else dt);
     if (e.doc.mode == .edit) transform.propagateAll(e.doc.world());
@@ -1067,6 +1074,7 @@ test {
     _ = @import("clipboard_tests.zig");
     _ = @import("assets_tests.zig");
     _ = @import("asset_refs.zig");
+    _ = @import("clip_refs.zig");
     _ = @import("stamp_tests.zig");
     if (profile.has3d) _ = @import("tests3d.zig");
     _ = @import("quality_tests.zig");
@@ -1075,5 +1083,6 @@ test {
     _ = @import("camera2d_tests.zig");
     _ = @import("anim_editor_tests.zig");
     _ = @import("skel2d_editor_tests.zig");
+    _ = @import("sheet_tests.zig");
     if (profile.has3d) _ = @import("bonemap_editor_tests.zig");
 }
