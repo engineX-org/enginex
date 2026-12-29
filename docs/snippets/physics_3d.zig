@@ -4,7 +4,6 @@ const std = @import("std");
 const gpa = std.testing.allocator;
 const physics3d = e.physics3d;
 const Transform3D = physics3d.Transform3D;
-const PrevTransform3D = physics3d.PrevTransform3D;
 const Body3D = physics3d.Body3D;
 const CharacterState3D = physics3d.CharacterState3D;
 const dt: f32 = 1.0 / 60.0;
@@ -46,13 +45,11 @@ fn spawnLevel(world: *e.ecs.World) Level {
     });
     const crate = world.spawn(.{
         Transform3D{ .pos = .{ .x = -4, .y = 3 } },
-        PrevTransform3D{},
         Body3D{},
         L.Collider3D{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate },
     });
     const hero = world.spawn(.{
         Transform3D{ .pos = .{ .y = 1 } },
-        PrevTransform3D{},
         Body3D{ .kind = .character },
         CharacterState3D{ .max_slope_deg = 45 },
         L.Collider3D{ .shape = .{ .capsule = .{ .half_height = 0.5, .radius = 0.3 } }, .offset = .{ .y = 0.8 }, .layer = .player },

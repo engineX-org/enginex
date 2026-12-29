@@ -43,6 +43,7 @@ pub fn add(o: struct { b: *std.Build, target: std.Build.ResolvedTarget, optimize
     options.addOption([]const []const u8, "step_names", b.top_level_steps.keys());
     options.addOption([]const []const u8, "step_descriptions", step_descriptions.items);
 
+    const field_docs = b.createModule(.{ .root_source_file = b.path("enginex-build/field_docs.zig"), .target = o.target, .optimize = o.optimize });
     const mod = b.createModule(.{
         .root_source_file = b.path("tools/docs_gen/main.zig"),
         .target = o.target,
@@ -52,6 +53,7 @@ pub fn add(o: struct { b: *std.Build, target: std.Build.ResolvedTarget, optimize
             .{ .name = "enginex", .module = o.engine },
             .{ .name = "enginex_cli", .module = o.cli },
             .{ .name = "build_info", .module = options.createModule() },
+            .{ .name = "field_docs", .module = field_docs },
         },
     });
     const exe = b.addExecutable(.{ .name = "docs-gen", .root_module = mod });
@@ -59,6 +61,10 @@ pub fn add(o: struct { b: *std.Build, target: std.Build.ResolvedTarget, optimize
     tests.setCwd(b.path("."));
     tests.has_side_effects = true;
     check.dependOn(&tests.step);
+    const field_tests = b.addRunArtifact(b.addTest(.{ .name = "field-docs-test", .root_module = field_docs }));
+    field_tests.setCwd(b.path("."));
+    field_tests.has_side_effects = true;
+    check.dependOn(&field_tests.step);
     for ([_]struct { *std.Build.Step, []const u8 }{ .{ gen, "write" }, .{ check, "check" }, .{ coverage, "coverage" } }) |s| {
         const run = b.addRunArtifact(exe);
         run.setCwd(b.path("."));

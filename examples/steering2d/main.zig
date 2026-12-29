@@ -151,7 +151,7 @@ pub const Game = struct {
         g.cam = g.world.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
         g.from_scene = scene_bytes != null;
         if (scene_bytes) |bytes| {
-            g.prefabs = scene.Prefabs.init(e.fileio.alloc, &g.registry, g.scene_source);
+            g.prefabs = scene.Prefabs.init(.{ .gpa = e.fileio.alloc, .reg = &g.registry, .source = g.scene_source });
             errdefer g.prefabs.deinit();
             var diag: scene.Diag = .{};
             g.loaded = scene.loadBytes(&g.world, &g.prefabs, scene_path, bytes, .{ .diag = &diag }) catch |err| {

@@ -16,7 +16,7 @@
 //!         L.Collider2D{ .shape = .{ .box = .{ .x = 400, .y = 10 } }, .layer = .world },
 //!     });
 //!     const hero = world.spawn(.{
-//!         Transform2D{ .pos = .{ .x = 0, .y = 0 } }, PrevTransform2D{},
+//!         Transform2D{ .pos = .{ .x = 0, .y = 0 } },
 //!         Body2D{ .kind = .character }, CharacterState2D{},
 //!         L.Collider2D{ .shape = .{ .capsule = .{ .a = .{ .y = -10 }, .b = .{ .y = 10 }, .radius = 8 } },
 //!                      .offset = .{ .y = -18 }, .layer = .player },

@@ -596,7 +596,7 @@ pub const Sim = struct {
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
         s.anim_layered = .{ .first = s.disk.source(), .second = anim_embedded.source() };
         s.edited = .{ .first = opt.files, .second = s.layered.source() };
-        s.prefabs = scene.Prefabs.init(gpa, opt.registry, s.edited.source());
+        s.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = opt.registry, .source = s.edited.source() });
 
         var mx = L.Matrix.none();
         mx.collide(.player, .world);
@@ -703,7 +703,7 @@ pub fn moveFrom(yaw: f32, x: f32, fwd: f32) Vec3 {
 pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) ![]u8 {
     var reg = scene.Registry.init(scene.gameComponents(scene_types));
     var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
-    var prefabs = scene.Prefabs.init(gpa, &reg, disk.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = disk.source() });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var out: std.Io.Writer.Allocating = .init(gpa);

@@ -185,7 +185,6 @@ pub fn tick(sc: *Scenes, dt: f32) void {
 pub fn spawn(sc: *Scenes, pos: Vec2, emitter: Emitter) ecs.Entity {
     const ent = sc.world.spawn(.{
         tr.Transform2D{ .pos = pos },
-        tr.GlobalTransform2D{ .pos = pos },
         emitter,
     });
     sc.ents.append(alloc, ent) catch @panic("oom");

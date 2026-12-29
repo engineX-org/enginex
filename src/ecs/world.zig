@@ -10,6 +10,7 @@ const gfx = @import("../gfx.zig");
 const jobs = @import("jobs.zig");
 const prof = @import("prof.zig");
 const query_mod = @import("query.zig");
+const reflect = @import("../scene/reflect.zig");
 const reg = @import("registry.zig");
 const script = @import("script.zig");
 const std = @import("std");
@@ -297,6 +298,10 @@ pub const World = struct {
         return s;
     }
 
+    /// Spawns an entity with the components of the tuple `comps`. As the scene loader does, it adds the
+    /// components each one derives (`reflect.derivesOf`) and the tuple lacks, with their defaults, then runs
+    /// `sceneDerive` of every component that has one: a `Transform2D` gets its `GlobalTransform2D`, holding
+    /// the world transform, and a `Sprite2D` its `PrevTransform2D`.
     pub fn spawn(w: *World, comps: anytype) Entity {
         w.assertStructural();
         return w.spawnUnchecked(comps);
@@ -304,11 +309,21 @@ pub const World = struct {
 
     /// Spawn without the structural-change check; used when applying command buffers.
     pub fn spawnUnchecked(w: *World, comps: anytype) Entity {
-        const B = Bundle(@TypeOf(comps));
-        const types = @typeInfo(B).@"struct".field_types;
-        comptime for (types, 0..) |T, i| {
-            for (types[0..i]) |U| if (T == U) @compileError("spawn: duplicate component " ++ @typeName(T));
+        const given = @typeInfo(Bundle(@TypeOf(comps))).@"struct".field_types;
+        comptime for (given, 0..) |T, i| {
+            for (given[0..i]) |U| if (T == U) @compileError("spawn: duplicate component " ++ @typeName(T));
         };
+        const types = comptime blk: {
+            var Spawned: []const type = given;
+            for (given) |T| {
+                derived: for (reflect.derivesOf(T)) |D| {
+                    for (Spawned) |U| if (U == D) continue :derived;
+                    Spawned = Spawned ++ .{D};
+                }
+            }
+            break :blk Spawned;
+        };
+        const B = @Tuple(types);
         const a = w.bundleArchetype(B);
         const e = w.newEntity();
         const loc = a.pushRow(w.alloc, &w.chunk_pool, e);
@@ -320,11 +335,19 @@ pub const World = struct {
             if (@sizeOf(T) > 0) {
                 const col = a.col_slot[reg.components.of(T)];
                 const p: *T = @ptrCast(@alignCast(a.cellPtr(loc.chunk, loc.row, col)));
-                p.* = comps[i];
+                if (i < given.len) {
+                    p.* = comps[i];
+                } else {
+                    p.* = reflect.zeroed(T);
+                    reflect.applyDefaults(T, p);
+                }
             }
         }
         inline for (types) |T| {
             if (comptime script.hasHooks(T)) w.noteScript(T, e);
+        }
+        inline for (types) |T| {
+            if (comptime @hasDecl(T, "sceneDerive")) T.sceneDerive(w, &.{e});
         }
         return e;
     }
@@ -371,9 +394,12 @@ pub const World = struct {
     }
 
     /// Adds component `id` with the given value bytes, or overwrites it. Returns true when it was new.
+    /// As `add`, it also adds what the component derives (`addDerived`).
     pub fn addBytes(w: *World, e: Entity, id: u16, bytes: []const u8) bool {
         w.assertStructural();
-        return w.addRaw(e, id, bytes);
+        const added = w.addRaw(e, id, bytes);
+        if (reg.components.info(id).derive) |f| f(w, e);
+        return added;
     }
 
     /// Removes component `id`; the type's deinit runs.
@@ -418,6 +444,8 @@ pub const World = struct {
         w.alive -= 1;
     }
 
+    /// Adds `comp` to `e`, or overwrites it. Like `spawn`, it adds the components `comp` derives
+    /// (`reflect.derivesOf`) that `e` lacks and runs their `sceneDerive`, and that of `comp`.
     pub fn add(w: *World, e: Entity, comp: anytype) void {
         w.assertStructural();
         w.addUnchecked(e, comp);
@@ -429,6 +457,25 @@ pub const World = struct {
         const added = w.addRaw(e, id, std.mem.asBytes(&comp));
         if (added) {
             if (comptime script.hasHooks(T)) w.noteScript(T, e);
+        }
+        w.addDerived(T, e);
+    }
+
+    /// Adds to `e` the components of `reflect.derivesOf(T)` it lacks, with their defaults, and runs `sceneDerive`
+    /// of `T` and of each of them: what `add` does after it added a `T`.
+    pub fn addDerived(w: *World, T: type, e: Entity) void {
+        const derives = comptime reflect.derivesOf(T);
+        inline for (derives) |D| {
+            if (!w.has(D, e)) {
+                var v = reflect.zeroed(D);
+                reflect.applyDefaults(D, &v);
+                if (w.addRaw(e, reg.components.of(D), std.mem.asBytes(&v))) {
+                    if (comptime script.hasHooks(D)) w.noteScript(D, e);
+                }
+            }
+        }
+        inline for (comptime @as([]const type, &.{T}) ++ derives) |D| {
+            if (comptime @hasDecl(D, "sceneDerive")) D.sceneDerive(w, &.{e});
         }
     }
 

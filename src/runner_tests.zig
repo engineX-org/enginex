@@ -1,5 +1,6 @@
 const app = @import("app.zig");
 const ecs = @import("ecs/ecs.zig");
+const log = @import("log.zig");
 const math = @import("math.zig");
 const scene = @import("scene/scene.zig");
 const sokol = @import("sokol");
@@ -298,4 +299,19 @@ test "render: the Gfx and Run calls a game makes from render answer in a headles
     try std.testing.expectEqual(sg.PixelFormat.NONE, h.game.format);
     try std.testing.expectEqualStrings("headless", h.game.backend);
     try std.testing.expect(!h.game.shots_pending);
+}
+
+const unread_scene: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 10, 20 } }, .Gone = .{ .n = 1 } } } } }";
+
+test "runner: a game whose scene names a component it does not have runs, with the entity's other components, and logs one warning with the place and the reason" {
+    var with_unread = options;
+    with_unread.files = &.{.{ .path = "main.scene", .bytes = unread_scene }};
+    log.expectErr(.{ .contains = "main.scene:1:103: warning: unknown component .Gone; kept as the file has it" });
+    var h = try app.Harness(Game).init(std.testing.allocator, with_unread);
+    defer h.deinit();
+    try std.testing.expect(log.endExpectedErr());
+    try std.testing.expectEqual(@as(u32, 1), log.expectedErrCount());
+    try std.testing.expectEqual(@as(u32, 1), h.game.loads);
+    h.tick(2);
+    try std.testing.expectEqual(@as(f32, 12), startX(&h));
 }

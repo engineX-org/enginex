@@ -86,7 +86,8 @@ pub const Context = struct {
         c.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
         errdefer c.world.deinit();
         const refs = host.scene(host.ctx);
-        c.prefabs = scene.Prefabs.init(gpa, refs.prefabs.reg, refs.prefabs.source);
+        c.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = refs.prefabs.reg, .source = refs.prefabs.source });
+        c.prefabs.quiet = true;
         errdefer c.prefabs.deinit();
         const z = try scene.dupeZ(gpa, req.bytes);
         defer gpa.free(z);
@@ -95,6 +96,7 @@ pub const Context = struct {
             req.console.err("the context scene {s} does not load: {s}", .{ req.path, diag.message() });
             return err;
         };
+        for (c.loaded.problems) |p| req.console.add(.err, p);
         errdefer c.loaded.deinit();
         c.path = try gpa.dupe(u8, req.path);
         const place = leaveOutPlace(&c.world, &c.prefabs, req.hide);
@@ -357,7 +359,6 @@ fn place3(world: *ecs.World, place: ?Place3) bool {
             for (ch.slice(transform.Transform3D)) |*t| t.* = transform.GlobalTransform3D.of(t.*).relativeTo(p.inst).under(p.file).local();
         }
     }
-    transform.ensureGlobals3D(world);
     transform.propagate3D(world);
     return true;
 }

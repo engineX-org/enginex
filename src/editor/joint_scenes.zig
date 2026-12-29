@@ -313,7 +313,8 @@ const Setup = struct {
         const zoir = parsed.zoir;
 
         const game = s.doc.refs().prefabs;
-        var prefabs = scene.Prefabs.init(gpa, game.reg, game.source);
+        var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = game.reg, .source = game.source });
+        prefabs.quiet = true;
         defer prefabs.deinit();
         var walk: Walk = .{ .a = s.a, .reg = s.doc.reg, .mesh_entry = s.mesh_entry, .model = s.model, .change = s.change, .ast = &ast, .zoir = &zoir, .res = undefined };
         if (scene.fileKind(gpa, bytes) == .prefab) {

@@ -63,17 +63,25 @@ pub fn snap(w: *ecs.World, only: ?Entity) void {
     run(.{ .w = w, .brain = brainOf(w), .dt = 0, .snapping = true, .only = only });
 }
 
+/// Where `posOf` reads a world position: the last propagation, or the local transforms as they are now,
+/// for a snap between ticks that follows a target the game just moved.
+pub const At = enum { propagated, now };
+
 /// The world position of `e`, or null for no entity, a destroyed one or one without `Transform2D`.
-pub fn posOf(w: *ecs.World, e: Entity) ?Vec2 {
+pub fn posOf(w: *ecs.World, e: Entity, at: At) ?Vec2 {
     if (e.isNull() or !w.isAlive(e)) return null;
-    return (tf.world2D(w, e) orelse return null).pos;
+    const g = switch (at) {
+        .propagated => tf.world2D(w, e),
+        .now => tf.computeWorld2D(w, e),
+    };
+    return (g orelse return null).pos;
 }
 
 /// The region of `c` its probe point is in now, or null. `target` is the `CameraFollow2D` target, which
 /// stands in for a null `probe`.
-pub fn regionOf(w: *ecs.World, c: *const CameraConfiner2D, target: Entity) ?*const comps.Region {
+pub fn regionOf(w: *ecs.World, c: *const CameraConfiner2D, target: Entity, at: At) ?*const comps.Region {
     if (c.regions.len == 0) return null;
-    const probe = (posOf(w, if (!c.probe.isNull()) c.probe else target) orelse return null).add(c.probe_offset);
+    const probe = (posOf(w, if (!c.probe.isNull()) c.probe else target, at) orelse return null).add(c.probe_offset);
     for (c.regions) |*r| {
         if (r.rect.hasPoint(probe)) return r;
     }
@@ -161,14 +169,15 @@ fn stepCamera(o: struct { w: *ecs.World, view_size: Vec2, cam: *const Camera2D, 
 
     const half = o.cam.viewHalf(o.view_size);
     const target: Entity = if (o.p.follow) |f| f.target else Entity.null_entity;
+    const at: At = if (o.snapping) .now else .propagated;
 
     // 3. The region the probe is in.
-    const region: ?*const comps.Region = if (o.p.conf) |c| regionOf(o.w, c, target) else null;
+    const region: ?*const comps.Region = if (o.p.conf) |c| regionOf(o.w, c, target, at) else null;
 
     // 4 and 5. CameraFollow2D and look-ahead.
     var want = o.tr.pos;
     if (o.p.follow) |f| {
-        if (posOf(o.w, f.target)) |tp| {
+        if (posOf(o.w, f.target, at)) |tp| {
             want = f.aim(tp, if (region) |r| r.offset_scale else .one);
             if (o.p.look) |l| {
                 stepLookAhead(.{ .w = o.w, .l = l, .target = f.target, .tp = tp, .dt = if (o.snapping) 0 else o.dt, .snapping = o.snapping });

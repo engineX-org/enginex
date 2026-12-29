@@ -466,6 +466,22 @@ pub fn stepAnimators(w: *ecs.World, an: *anim.Anim, events: *anim.AnimEvents, dt
     }
 }
 
+/// Shows the frame of every animator that no step bound yet, such as one spawned after the step of this tick, so
+/// it draws its clip's frame on its first frame. A sheet that does not load is left to the next step, which
+/// raises `sprite_failed`.
+pub fn showSpawned(w: *ecs.World) void {
+    const an = w.resource(anim.Anim) orelse return;
+    var q = w.query(.{ *SpriteAnimator2D, *Sprite2D }).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(SpriteAnimator2D), ch.slice(Sprite2D)) |e, *a, *sp| {
+            if (a.bound != 0 or a.sheet.len == 0) continue;
+            _ = an.loadSheet(a.sheet) catch continue;
+            const c = bind(an, null, e, a) orelse continue;
+            show(a, resolve(c, a.clip, a.variant) orelse continue, sp);
+        }
+    }
+}
+
 const tick_seconds: f64 = 1.0 / 60.0;
 
 pub const Preview = struct {

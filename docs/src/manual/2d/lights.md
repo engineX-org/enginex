@@ -34,8 +34,8 @@ of the editor's toolbar and the Render Graph panel edit `modulate`.
 ## Lights and occluders
 
 Each light and occluder is a component on an entity with a `Transform2D`. The
-transform systems add its `GlobalTransform2D`. `lights2d.install(&world)` adds a
-render hook that turns them into the lights and occluders of the frame.
+spawn or the scene load adds its `GlobalTransform2D`. `lights2d.install(&world)`
+adds a render hook that turns them into the lights and occluders of the frame.
 `sprite2d.install` and `skel2d.install` call it for you.
 
 ```zig

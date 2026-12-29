@@ -307,7 +307,7 @@ const Game = struct {
         g.derive();
     }
 
-    fn create(o: struct { gpa: std.mem.Allocator, kind: Kind = .full, disk: ?[]const u8 = null }) !*Game {
+    fn create(o: struct { gpa: std.mem.Allocator, kind: Kind = .full, disk: ?[]const u8 = null, scene_text: ?[]const u8 = null }) !*Game {
         const g = try o.gpa.create(Game);
         errdefer o.gpa.destroy(g);
         g.gpa = o.gpa;
@@ -318,12 +318,13 @@ const Game = struct {
         g.data_sets = .{g.looks.dataSet("look", ".style")};
         g.reg = o.kind.registry();
         g.files = .{ .first = scene.Source.none, .second = g.source };
-        g.prefabs = scene.Prefabs.init(alloc, &g.reg, g.files.source());
+        g.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &g.reg, .source = g.files.source() });
+        g.prefabs.quiet = true;
         g.finalized = 0;
         g.reloads = 0;
         g.played = 0;
         g.link = null;
-        try g.load(if (o.kind != .full) plain_scene else scene_text);
+        try g.load(o.scene_text orelse if (o.kind != .full) plain_scene else scene_text);
         return g;
     }
 
@@ -409,7 +410,7 @@ const Fixture = struct {
         return initWith(.{ .disk = true });
     }
 
-    fn initWith(o: struct { kind: Kind = .full, disk: bool = false }) !Fixture {
+    fn initWith(o: struct { kind: Kind = .full, disk: bool = false, scene_text: ?[]const u8 = null }) !Fixture {
         const scratch = try alloc.create(Scratch);
         errdefer alloc.destroy(scratch);
         scratch.* = try Scratch.init();
@@ -418,7 +419,7 @@ const Fixture = struct {
         const con = try alloc.create(Console);
         errdefer alloc.destroy(con);
         con.* = .{};
-        const game = try Game.create(.{ .gpa = alloc, .kind = o.kind, .disk = if (o.disk) scratch.path() else null });
+        const game = try Game.create(.{ .gpa = alloc, .kind = o.kind, .disk = if (o.disk) scratch.path() else null, .scene_text = o.scene_text });
         return .{
             .scratch = scratch,
             .con = con,
@@ -1106,7 +1107,7 @@ test "editor: a hidden field is not listed in the Inspector and still round-trip
     ;
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = try scene.loadBytes(&w, &prefabs, "gauge.scene", text, .{ .diag = &diag });
@@ -1885,7 +1886,7 @@ test "editor: the Inspector rows of a TimelinePlayer name the entity of each tra
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
     anim.install(&world, .{ .registry = &reg, .source = source.source() });
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", cutscene_scene, .{ .diag = &diag });
@@ -1933,7 +1934,7 @@ test "editor: the Inspector rows of a TimelinePlayer show #Name tracks as found,
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
     anim.install(&world, .{ .registry = &reg, .source = source.source() });
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", names_scene, .{ .diag = &diag });
@@ -2034,6 +2035,211 @@ test "editor: the Scene view plays a sprite animator without changing the scene 
     try f.doc.play();
     f.doc.previewAnimators(1.0);
     try std.testing.expectEqual(@as(f32, 0), f.doc.world().get(sprite2d.Sprite2D, f.doc.entity(4).?).?.region.size.x);
+}
+
+const broken_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "walker",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 100, 50 } },
+    \\                .Mover = .{ .energy = 3 },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .name = "wall",
+    \\            .prefab = "prefabs/wall.scene",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 300, 40 } },
+    \\                .Lamp = .{ .energy = 5 },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 3,
+    \\            .name = "sign",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 1, 1 } },
+    \\                .ChildOf = .{ .parent = 2 },
+    \\                .Lamp = .{ .enrgy = 2 },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+fn consoleHas(con: *const Console, level: @import("console.zig").Level, text: []const u8) bool {
+    for (0..con.len()) |i| {
+        const line = con.at(i);
+        if (line.level == level and std.mem.startsWith(u8, line.slice(), text)) return true;
+    }
+    return false;
+}
+
+test "editor: a scene with an unknown component, an unknown field and a missing prefab opens with its errors in the Console, and saving writes the file it was loaded from" {
+    var f = try Fixture.initWith(.{ .scene_text = broken_scene });
+    defer f.deinit();
+    try std.testing.expect(consoleHas(f.con, .err, "scenes/t.scene:9:18: error: unknown component .Mover"));
+    try std.testing.expect(consoleHas(f.con, .err, "scenes/t.scene:15:23: error: prefab \"prefabs/wall.scene\" not found"));
+    try std.testing.expect(consoleHas(f.con, .err, "scenes/t.scene:27:29: error: unknown field .enrgy of Lamp"));
+
+    var items: std.ArrayList(Doc.Item) = .empty;
+    defer items.deinit(alloc);
+    try f.doc.list(&items);
+    try std.testing.expectEqual(@as(usize, 3), items.items.len);
+    try std.testing.expectEqualStrings("has unread blocks", f.doc.rowTag(f.doc.entity(1).?).?);
+    try std.testing.expectEqualStrings("prefab did not load", f.doc.rowTag(f.doc.entity(2).?).?);
+    try std.testing.expectEqual(@as(f32, 300), f.game.world.get(Transform2D, f.doc.entity(2).?).?.pos.x);
+    try std.testing.expect(f.doc.parentOf(f.doc.entity(3).?).?.eql(f.doc.entity(2).?));
+    try std.testing.expect(!f.game.world.has(Lamp, f.doc.entity(3).?));
+
+    try f.doc.save();
+    const on_disk = try f.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(on_disk);
+    try std.testing.expectEqualStrings(broken_scene, on_disk);
+
+    try f.doc.setField(1, "Transform2D", "pos", Vec2{ .x = 7, .y = 8 });
+    _ = try f.doc.createEntity("new");
+    const edited = try f.text();
+    defer alloc.free(edited);
+    try std.testing.expect(std.mem.find(u8, edited, ".Mover = .{ .energy = 3 },") != null);
+    try std.testing.expect(std.mem.find(u8, edited, ".Lamp = .{ .enrgy = 2 },") != null);
+    try f.doc.undo();
+    try f.doc.undo();
+    try f.expectText(broken_scene);
+    try f.doc.play();
+    f.doc.stop();
+    try f.expectText(broken_scene);
+}
+
+test "editor: an unread block is removed, or renamed to the component the game has now, and undo brings it back" {
+    var f = try Fixture.initWith(.{ .scene_text = broken_scene });
+    defer f.deinit();
+    const blocks = f.doc.unreadOf(f.doc.entity(1).?).?.blocks;
+    try std.testing.expectEqual(@as(usize, 1), blocks.len);
+    try std.testing.expectEqual(scene.Unread.Kind.component, blocks[0].kind);
+    try std.testing.expectEqualStrings("Mover", blocks[0].name);
+    try std.testing.expectEqualStrings(".{ .energy = 3 }", blocks[0].text);
+    try std.testing.expectEqualStrings("unknown component .Mover", blocks[0].why);
+
+    try std.testing.expectError(error.BadName, f.doc.renameUnread(1, 0, "not a name"));
+    try std.testing.expectError(error.HasComponent, f.doc.renameUnread(1, 0, "Transform2D"));
+    try std.testing.expectError(error.NoSuchBlock, f.doc.removeUnread(1, 4));
+    try f.expectText(broken_scene);
+
+    try f.doc.renameUnread(1, 0, "Walker");
+    try std.testing.expectEqualStrings("Walker", f.doc.unreadOf(f.doc.entity(1).?).?.blocks[0].name);
+    try f.doc.undo();
+    try f.expectText(broken_scene);
+
+    try f.doc.renameUnread(1, 0, "Lamp");
+    try std.testing.expect(f.doc.unreadOf(f.doc.entity(1).?) == null);
+    try std.testing.expectEqual(@as(f32, 3), try f.doc.getField(f32, 1, "Lamp", "energy"));
+    try f.doc.undo();
+    try f.expectText(broken_scene);
+
+    try f.doc.removeUnread(1, 0);
+    const without = try f.text();
+    defer alloc.free(without);
+    try std.testing.expect(std.mem.find(u8, without, "Mover") == null);
+    try std.testing.expect(f.doc.unreadOf(f.doc.entity(1).?) == null);
+    try f.doc.undo();
+    try f.expectText(broken_scene);
+
+    try std.testing.expectError(error.HasComponent, f.doc.addComponent(3, "Lamp"));
+    try f.doc.removeUnread(3, 0);
+    try f.doc.addComponent(3, "Lamp");
+    try std.testing.expectEqual(@as(f32, 1), try f.doc.getField(f32, 3, "Lamp", "energy"));
+}
+
+test "editor: the placeholder of a missing prefab refuses edits, and a path that loads makes it an instance with the overrides the file had" {
+    var f = try Fixture.initWith(.{ .scene_text = broken_scene });
+    defer f.deinit();
+    const held = f.doc.placeholderOf(f.doc.entity(2).?).?;
+    try std.testing.expectEqualStrings("prefabs/wall.scene", held.path);
+    try std.testing.expectEqualStrings("prefab \"prefabs/wall.scene\" not found", held.why);
+
+    try std.testing.expectError(error.Placeholder, f.doc.setPos(.{ .sid = 2, .pos = .{ .x = 1, .y = 2 } }));
+    try std.testing.expectError(error.Placeholder, f.doc.addComponent(2, "Gizmo"));
+    try std.testing.expectError(error.Placeholder, f.doc.duplicateEntity(2));
+    try std.testing.expectError(error.Placeholder, f.doc.reparent(2, 1, .world));
+    try f.expectText(broken_scene);
+
+    try f.doc.setPlaceholderPrefab(2, "prefabs/torch.scene");
+    const wall = f.doc.entity(2).?;
+    try std.testing.expect(f.doc.placeholderOf(wall) == null);
+    try std.testing.expectEqualStrings("prefabs/torch.scene", f.game.world.get(scene.PrefabLink, wall).?.path);
+    try std.testing.expectEqual(@as(f32, 5), try f.doc.getField(f32, 2, "Lamp", "energy"));
+    try std.testing.expectEqualStrings("torch", try f.doc.getString(2, "Lamp", "label"));
+    try std.testing.expectEqual(@as(f32, 300), (try f.doc.getField(Vec2, 2, "Transform2D", "pos")).x);
+    try f.doc.undo();
+    try f.expectText(broken_scene);
+
+    try f.doc.deleteEntity(2);
+    try std.testing.expect(f.doc.entity(2) == null);
+    try f.doc.undo();
+    try f.expectText(broken_scene);
+}
+
+const odd_prefab =
+    \\.{ .version = 1, .components = .{
+    \\    .Transform2D = .{},
+    \\    .Lamp = .{ .energy = 2 },
+    \\    .Mover = .{ .tiles = .{ 1, 2, 3, 4 } },
+    \\} }
+    \\
+;
+
+test "editor: a prefab file with an unknown component opens in a tab, its block is removed or renamed in the file, and saving the tab keeps it" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    try f.scratch.write("prefabs/odd.scene", odd_prefab);
+    const tab = try f.doc.openTab("prefabs/odd.scene");
+    try std.testing.expectEqual(tab, f.doc.active_tab);
+    try std.testing.expect(consoleHas(f.con, .err, "prefabs/odd.scene:4:6: error: unknown component .Mover"));
+    const root = f.doc.entity(doc_mod.prefab_root_id).?;
+    try std.testing.expect(f.doc.placeholderOf(root) == null);
+    try std.testing.expect(f.doc.hasUnread(root));
+    try std.testing.expectEqualStrings("Mover", f.doc.nodeOf(root).?.node.unread[0].block.name);
+
+    try f.doc.setField(doc_mod.prefab_root_id, "Lamp", "energy", @as(f32, 6));
+    try f.doc.save();
+    const saved = try f.scratch.read("prefabs/odd.scene");
+    defer fileio.alloc.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".Lamp = .{ .energy = 6 },") != null);
+    try std.testing.expect(std.mem.find(u8, saved, "    .Mover = .{ .tiles = .{ 1, 2, 3, 4 } },\n") != null);
+
+    try std.testing.expectError(error.BadName, f.doc.renamePrefabUnread(doc_mod.prefab_root_id, 0, "no name"));
+    try std.testing.expectError(error.HasComponent, f.doc.renamePrefabUnread(doc_mod.prefab_root_id, 0, "Lamp"));
+    try f.doc.renamePrefabUnread(doc_mod.prefab_root_id, 0, "Wall");
+    const renamed = try f.scratch.read("prefabs/odd.scene");
+    defer fileio.alloc.free(renamed);
+    try std.testing.expect(std.mem.find(u8, renamed, ".Wall = .{ .tiles = .{ 1, 2, 3, 4 } },") != null);
+    try std.testing.expect(!f.doc.hasUnread(f.doc.entity(doc_mod.prefab_root_id).?));
+    try std.testing.expectEqual(@as(f32, 3), (try f.doc.getField(m.Rect, doc_mod.prefab_root_id, "Wall", "tiles")).size.x);
+    try f.doc.undo();
+    const undone = try f.scratch.read("prefabs/odd.scene");
+    defer fileio.alloc.free(undone);
+    try std.testing.expectEqualStrings(saved, undone);
+    try std.testing.expect(f.doc.hasUnread(f.doc.entity(doc_mod.prefab_root_id).?));
+
+    try f.doc.removePrefabUnread(doc_mod.prefab_root_id, 0);
+    const removed = try f.scratch.read("prefabs/odd.scene");
+    defer fileio.alloc.free(removed);
+    try std.testing.expect(std.mem.find(u8, removed, "Mover") == null);
+    try f.doc.undo();
+
+    try f.doc.switchTab(0);
+    const sid = try f.doc.instantiatePrefab("prefabs/odd.scene", .{ .x = 5, .y = 5 });
+    const inst = f.doc.entity(sid).?;
+    try std.testing.expectEqualStrings("prefabs/odd.scene", f.game.world.get(scene.PrefabLink, inst).?.path);
+    try std.testing.expectEqual(@as(usize, 1), f.doc.nodeOf(inst).?.node.unread.len);
+    try std.testing.expect(!f.doc.hasUnread(inst));
+    try std.testing.expectError(error.NotSavable, f.doc.removePrefabUnread(sid, 0));
 }
 
 const Click = struct { at: Vec2, hit: bool };

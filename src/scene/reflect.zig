@@ -25,8 +25,8 @@
 //!     pub const scene_name = "Enemy";                  // name in files (default: short type name)
 //!     pub const scene_skip = .{ "rt" };                // runtime-only fields
 //!     pub const scene_runtime = .{ "rot" };            // angles in radians or quaternions; the file holds `rot_deg`
-//!     pub const scene_derives = .{ Body2D, Collider }; // components built from this one at load
-//!     pub fn sceneDerive(world: *ecs.World, ents: []const ecs.Entity) void // fills them for the entities of a load or an instance
+//!     pub const scene_derives = .{ Body2D, Collider }; // components built from this one at load and by `World.spawn`
+//!     pub fn sceneDerive(world: *ecs.World, ents: []const ecs.Entity) void // fills them for the entities of a load, an instance or a spawn
 //!     pub const scene_hints = .{                       // inspector hints per field
 //!         .patrol_range = .{ .min = 0, .max = 2000, .step = 8 },
 //!         .art = .{ .asset = .texture },
@@ -162,6 +162,8 @@ pub const Field = struct {
     name: []const u8,
     kind: Kind,
     type_name: []const u8,
+    /// `@typeName` of a struct, which the editor finds the doc comments of its fields by. Empty for other kinds.
+    struct_name: []const u8 = "",
     offset: u32 = 0,
     size: u32 = 0,
     /// The field has no default, so a file must give it.
@@ -361,6 +363,12 @@ pub const Doc = struct {
         const first = doc.ast.firstToken(value.getAstNode(doc.zoir));
         return doc.ast.tokenLocation(0, if (first >= 2) first - 2 else first);
     }
+
+    pub fn text(doc: Doc, value: Zoir.Node.Index) []const u8 {
+        const an = value.getAstNode(doc.zoir);
+        const last = doc.ast.lastToken(an);
+        return doc.ast.source[doc.ast.tokenStart(doc.ast.firstToken(an)) .. doc.ast.tokenStart(last) + doc.ast.tokenSlice(last).len];
+    }
 };
 
 pub const ReadError = error{ InvalidScene, OutOfMemory };
@@ -387,6 +395,7 @@ pub const ReadCtx = struct {
     /// A scene being reloaded: `.remove` of a component and `.removed_children` of a node the prefab no
     /// longer has are dropped instead of failing.
     stale_ok: bool = false,
+    unknown_removes: *std.ArrayList(Zoir.Node.Index),
 
     pub fn fail(ctx: *ReadCtx, loc: Ast.Location, comptime fmt: []const u8, args: anytype) error{InvalidScene} {
         ctx.diag.print("{s}:{d}:{d}: error: " ++ fmt, .{ ctx.doc.name, loc.line + 1, loc.column + 1 } ++ args);
@@ -606,6 +615,33 @@ pub fn validate(T: type, comptime path: []const u8) void {
             },
             else => @compileError("scene: " ++ path ++ " has type " ++ @typeName(T) ++ ", which cannot be saved. Add it to `scene_skip` or change its type"),
         }
+    }
+}
+
+/// The components that come with `T`: its `scene_derives`, what those derive, and so on, each once and
+/// without `T`. The scene loader, `World.spawn` and `World.add` all add this set.
+// zlinter-disable-next-line function_naming - it returns a list of component types, not a type
+pub fn derivesOf(T: type) []const type {
+    comptime {
+        switch (@typeInfo(T)) {
+            .@"struct", .@"union", .@"enum", .@"opaque" => {},
+            else => return &.{},
+        }
+        var Found: []const type = &.{};
+        var Todo: []const type = &.{T};
+        while (Todo.len > 0) {
+            const cur = Todo[0];
+            Todo = Todo[1..];
+            if (!@hasDecl(cur, "scene_derives")) continue;
+            next: for (cur.scene_derives) |D| {
+                if (D == T) continue;
+                for (Found) |X| if (X == D) continue :next;
+                Found = Found ++ .{D};
+                Todo = Todo ++ .{D};
+            }
+        }
+        const Fin = Found;
+        return Fin;
     }
 }
 
@@ -1440,6 +1476,7 @@ pub fn describe(T: type, comptime name: []const u8, comptime hint: Hint) Field {
         @setEvalBranchQuota(100_000);
         const kind = kindOf(T);
         var f: Field = .{ .name = name, .kind = kind, .type_name = shortTypeName(T), .size = @sizeOf(T), .hint = hint };
+        if (kind == .@"struct") f.struct_name = @typeName(T);
         switch (kind) {
             .int => {
                 f.bits = @typeInfo(T).int.bits;

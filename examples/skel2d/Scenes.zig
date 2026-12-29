@@ -106,11 +106,10 @@ fn plateScene(sc: *Scenes, s: Scene) void {
     skel2d.install(w, .{ .source = sc.source.source() });
     sc.plain = w;
     _ = w.spawn(.{e.lights2d.CanvasModulate{ .color = Color.rgb(ambient, ambient, ambient) }});
-    _ = w.spawn(.{ tr.Transform2D{ .pos = plate_light }, tr.GlobalTransform2D{ .pos = plate_light }, e.lights2d.PointLight2D{ .range = plate_range, .height = plate_height } });
+    _ = w.spawn(.{ tr.Transform2D{ .pos = plate_light }, e.lights2d.PointLight2D{ .range = plate_range, .height = plate_height } });
     const flip: Vec2 = if (s == .plate_mirror) v2(-1, 1) else v2(1, 1);
     sc.hero = w.spawn(.{
         tr.Transform2D{ .scale = flip },
-        tr.GlobalTransform2D{ .scale = flip },
         skel2d.Skeleton2D{
             .rig = "rig/plate.skel2d",
             .clips = "rig/plate.clips2d",
@@ -148,7 +147,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
             const gpa = e.fileio.alloc;
             const l = gpa.create(Loaded) catch @panic("oom");
             l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
-            l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.source.source());
+            l.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &sc.reg, .source = sc.source.source() });
             anim.install(&l.world, .{ .registry = &sc.reg, .source = sc.source.source() });
             skel2d.install(&l.world, .{ .source = sc.source.source() });
             if (s == .mixed) {
@@ -203,7 +202,7 @@ pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
     const edited = sc.disk_first.source();
     sc.project_first = .{ .first = sc.project.source(), .second = sc.source.source() };
     sc.edited.second = sc.project_first.source();
-    l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.edited.source());
+    l.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &sc.reg, .source = sc.edited.source() });
     anim.install(&l.world, .{ .registry = &sc.reg, .source = edited, .root = .assets });
     skel2d.install(&l.world, .{ .source = edited, .root = .assets });
     var diag: scene.Diag = .{};

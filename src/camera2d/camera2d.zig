@@ -46,6 +46,7 @@ const gfx = @import("../gfx.zig");
 const m = @import("../math.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
+const transform = @import("../transform.zig");
 
 pub const ease = @import("ease.zig");
 
@@ -93,11 +94,13 @@ fn listOutputs(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick
 }
 
 /// Creates the `CameraBrain2D` resource, registers the camera system in `.post_update` and a render
-/// hook that gives `gfx` the views of the frame. The camera runs in the set `.camera`, after `.physics` and `.game` and
+/// hook that gives `gfx` the views of the frame, and installs the transform propagation (`transform.install2D`),
+/// whose world transforms the camera follows. The camera runs in the set `.camera`, after `.physics` and `.game` and
 /// before `.view`, whatever order the modules and the game's systems are added in; a system that reads the view joins
 /// `.view`. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (!w.firstInstall(@This())) return;
+    transform.install2D(w);
     var b: CameraBrain2D = .{};
     b.outputs[0].view_size = cfg.view_size;
     w.insertResource(b);
@@ -110,7 +113,7 @@ pub fn install(w: *ecs.World, cfg: Config) void {
 
 /// Places every camera where its behaviours want it right now, without easing, and cuts all
 /// outputs to their live camera. Use it after the game teleports a target (a respawn) or when a
-/// level starts.
+/// level starts. It reads each target where its transforms put it now, before the next propagation.
 pub fn snap(w: *ecs.World) void {
     systems.snap(w, null);
 }
