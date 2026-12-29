@@ -886,6 +886,11 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     c.ImDrawList_AddText(pt.dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
 }
 
+pub fn frameAll(v: *View3d, ed: *Editor) void {
+    const to = if (scene3.sceneBounds(&ed.doc, ed.items.items)) |b| v.cam.framing(b) else v.cam.centeredOn(Vec3.zero);
+    v.cam_move.start(v.cam, to);
+}
+
 pub fn frameSelection(v: *View3d, ed: *Editor) void {
     var all: ?Aabb = null;
     for (ed.doc.selection.items) |sid| {

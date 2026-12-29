@@ -100,6 +100,14 @@ pub const Game = struct {
     }
 };
 
+pub const Pace = struct {
+    running: bool = true,
+    /// Multiplies the time that passes while `running`: 0.5 runs the game at half speed.
+    scale: f64 = 1,
+    /// While not `running`: run exactly one tick.
+    step: bool = false,
+};
+
 /// An editor that hosts the frame (see `editor/`). The app loop asks it before each tick and frame,
 /// and hands it the window events.
 pub const EditorHooks = struct {
@@ -111,8 +119,8 @@ pub const EditorHooks = struct {
     exit: *const fn (ctx: *anyopaque) void,
     /// True when the editor used the event (the game does not see it).
     event: *const fn (ctx: *anyopaque, ev: *const sapp.Event) bool,
-    /// Whether the game runs its ticks this frame. When it does not, the frame draws the state of the last tick.
-    ticking: *const fn (ctx: *anyopaque) bool,
+    /// How the game runs this frame (`Pace`). When it does not run, the frame draws the state of the last tick.
+    pace: *const fn (ctx: *anyopaque) Pace,
     /// Once per frame after `Gfx.beginFrame` and before the game records its frame: builds the interface.
     frame: *const fn (ctx: *anyopaque, dt: f64) void,
     /// Once per frame after the game recorded its frame and before it is drawn: the editor adds what only
@@ -266,12 +274,13 @@ const Loop = struct {
             run.profiler.frameEnd();
             return;
         }
-        const ticking = if (lp.editor) |h| h.ticking(h.ctx) else true;
+        const pace: Pace = if (lp.editor) |h| h.pace(h.ctx) else .{};
+        const ticking = pace.running or pace.step;
         if (cfg.lockstep) {
             dt = app.tick_seconds;
             lp.acc = app.tick_seconds;
             if (fixedClock(cfg.*)) prof.advanceClock(16_666_667);
-        } else if (ticking) lp.acc += dt else lp.acc = 0;
+        } else if (pace.running) lp.acc += dt * pace.scale else lp.acc = if (pace.step) app.tick_seconds else 0;
         var ticks: u32 = 0;
         while (ticking and lp.acc >= app.tick_seconds) {
             if (cfg.max_ticks_per_frame) |limit| {
@@ -288,13 +297,14 @@ const Loop = struct {
             if (run.quit_requested) break;
         }
         const zr = prof.zone("render.record");
-        gx.frame_dt = @floatCast(dt);
+        const sim_dt = if (pace.running) dt * pace.scale else dt;
+        gx.frame_dt = @floatCast(sim_dt);
         if (comptime build_options.editor) if (gx.hot_reload) run.assets.hot.poll(gx, dt);
         gx.beginFrame();
         if (lp.editor) |h| h.frame(h.ctx, dt);
-        const alpha: f32 = if (cfg.lockstep or !ticking) 1.0 else @floatCast(lp.acc / app.tick_seconds);
+        const alpha: f32 = if (cfg.lockstep or !pace.running) 1.0 else @floatCast(lp.acc / app.tick_seconds);
         run.link.run(alpha);
-        game.render(game.ctx, alpha, @floatCast(dt));
+        game.render(game.ctx, alpha, @floatCast(sim_dt));
         if (lp.editor) |h| h.afterRender(h.ctx);
         zr.end();
         const zs = prof.zone("render.submit");

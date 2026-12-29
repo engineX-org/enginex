@@ -326,8 +326,8 @@ pub const Prefabs = struct {
                 const key = root.name(&ctx, i);
                 if (std.mem.eql(u8, key, "next_local")) {
                     b.next_local = try parse.readNumber(&ctx, root.val(i));
-                } else if (!std.mem.eql(u8, key, "version") and !std.mem.eql(u8, key, "entities")) {
-                    return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} in a prefab with .entities (expected .version, .entities and .next_local)", .{key});
+                } else if (!std.mem.eql(u8, key, "version") and !std.mem.eql(u8, key, "entities") and !std.mem.eql(u8, key, "next_id")) {
+                    return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} in a prefab with .entities (expected .version, .entities, .next_id and .next_local)", .{key});
                 }
             }
             const items: Zoir.Node.Index.Range = switch (ln.get(ctx.doc.zoir)) {

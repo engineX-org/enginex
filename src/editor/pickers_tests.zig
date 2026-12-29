@@ -897,6 +897,7 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     defer r.close();
     scene.pick.Table.of(r.world()).nameBits(lights2d.light_bits, &.{ "world", "player", "", "ui" });
     r.select(5);
+    try r.click("group:Lighting");
     try r.click("bits:Sprite2D.light_layers");
     for (0..8) |bit| {
         var kb: [16]u8 = undefined;

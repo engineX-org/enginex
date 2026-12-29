@@ -743,7 +743,8 @@ fn Runner(G: type) type {
         pub fn saveText(r: *R, gpa: std.mem.Allocator) ![]u8 {
             var out: std.Io.Writer.Allocating = .init(gpa);
             errdefer out.deinit();
-            try scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag, .scope = r.tabSceneOrFirst().scope });
+            const tab = r.tabSceneOrFirst();
+            try scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag, .scope = tab.scope, .next_id = tab.next_id });
             return out.toOwnedSlice();
         }
 

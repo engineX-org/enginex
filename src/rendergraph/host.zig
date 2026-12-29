@@ -485,6 +485,23 @@ pub const Host = struct {
         return true;
     }
 
+    /// Sets the clear colour of target `target` (null: no clear), then plans again. Returns false when the
+    /// graph does not accept it (a target that needs a clear, for one); the reason is in `diag` and the
+    /// old colour stays.
+    pub fn setClear(h: *Host, o: struct { target: usize, clear: ?[4]f32 }) bool {
+        const targets: []schema.Target = @constCast(h.parsed.graph.targets);
+        if (o.target >= targets.len) return false;
+        const old = targets[o.target].clear;
+        targets[o.target].clear = o.clear;
+        h.diag.reset();
+        if (!h.recompile(&.{})) {
+            targets[o.target].clear = old;
+            return false;
+        }
+        h.dirty = true;
+        return true;
+    }
+
     /// `setSamples` without planning again: the caller does that and undoes the counts when the plan
     /// is refused. At most 64 targets.
     pub fn applySamples(h: *Host, target: usize, samples: u8) void {

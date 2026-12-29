@@ -73,6 +73,12 @@ pub const Session = struct {
     }
 
     /// Centres the Scene view on `sid` at once, with `zoom` when given.
+    /// Puts the 2D Scene view's camera at `center` with `zoom` without animating; a camera move in progress is cancelled.
+    pub fn setCamera(s: Session, o: struct { center: m.Vec2, zoom: f32 }) void {
+        s.ed.viewport.cam = .{ .center = o.center, .zoom = o.zoom };
+        s.ed.viewport.cam_move.cancel();
+    }
+
     pub fn centerOn(s: Session, sid: u32, zoom: ?f32) void {
         if (zoom) |z| s.ed.viewport.cam.zoom = z;
         s.ed.viewport.focusEntity(.{ .ed = s.ed, .sid = sid, .fit = false });

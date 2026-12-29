@@ -50,11 +50,16 @@ pub const Sprite2D = struct {
     pub const scene_derives = .{transform.PrevTransform2D};
     pub const scene_hints = .{
         .texture = .{ .asset = .texture },
-        .normal_texture = .{ .asset = .texture },
         .layer = .{ .pick = .layer },
-        .normal_layer = .{ .pick = .layer },
-        .light_layers = .{ .bits = lights2d.light_bits },
-        .pivot = .{ .step = 1 },
+        .pivot = .{ .step = 1, .pivot_of = .{ .rect = "region", .texture = "texture" } },
+        .normal_layer = .{ .pick = .layer, .group = "Lighting" },
+        .normal_texture = .{ .asset = .texture, .group = "Lighting" },
+        .specular_layer = .{ .group = "Lighting" },
+        .specular_texture = .{ .asset = .texture, .group = "Lighting" },
+        .specular_color = .{ .group = "Lighting" },
+        .specular_shininess = .{ .group = "Lighting" },
+        .light_layers = .{ .bits = lights2d.light_bits, .group = "Lighting" },
+        .lit = .{ .group = "Lighting" },
     };
     /// Path of the image under the asset root. An empty path draws nothing.
     texture: []const u8 = "",

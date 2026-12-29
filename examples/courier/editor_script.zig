@@ -46,6 +46,7 @@ pub const Script = struct {
     sub_scene: []const u8 = "scenes/mine.scene",
     /// A scene id of `sub_scene` the view is centred on (zoom 20%); 0 leaves the camera as it is.
     sub_focus: u32 = 0,
+    sub_view: struct { center: m.Vec2, zoom: f32 } = .{ .center = .{ .x = 1376.8572, .y = 1053 }, .zoom = 0.35 },
 
     /// The entity the script created for the rebuild timing.
     timing: ?u32 = null,
@@ -227,7 +228,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         },
         152 => s.freezePreview(.{ .frozen = false }),
         // Rebuild timings (they are logged: "scene rebuilt in N ms").
-        155 => sc.timing = s.doc().createEntity("timing") catch |err| blk: {
+        155 => sc.timing = s.doc().createEntity(.{ .name = "timing" }) catch |err| blk: {
             sc.fail("cannot create an entity: {s}", .{@errorName(err)});
             break :blk null;
         },
@@ -256,7 +257,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             s.setContext(.{ .on = false });
             s.openTab(sc.sub_scene);
         },
-        350 => if (sc.sub_focus != 0) s.centerOn(sc.sub_focus, 0.2),
+        350 => if (sc.sub_focus != 0) s.centerOn(sc.sub_focus, 0.2) else s.setCamera(.{ .center = sc.sub_view.center, .zoom = sc.sub_view.zoom }),
         375 => s.freezePreview(.{ .frozen = true }),
         385 => {
             sc.shot(s, "editor_subscene_alone");

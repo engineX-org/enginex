@@ -609,7 +609,7 @@ pub const Doc = struct {
         errdefer out.deinit();
         var diag: scene.Diag = .{};
         const r = d.refs();
-        scene.save(d.world(), r.prefabs, &out.writer, .{ .diag = &diag, .scope = r.loaded.scope }) catch |err| {
+        scene.save(d.world(), r.prefabs, &out.writer, .{ .diag = &diag, .scope = r.loaded.scope, .next_id = r.loaded.next_id }) catch |err| {
             d.opts.console.err("cannot write the scene: {s}", .{@errorName(err)});
             d.opts.console.lines(.err, diag.message());
             return error.SceneError;
@@ -1056,13 +1056,13 @@ pub const Doc = struct {
         return made;
     }
 
-    /// A new entity with a scene id, a name and the components of `Options.new_entity_components`. In a
-    /// prefab tab it is a new node of the file: a child of the selected node, else of the root, at
-    /// the parent's origin.
-    pub fn createEntity(d: *Doc, name: []const u8) Error!u32 {
-        const Ctx = struct { name: []const u8, parent: ?u32 };
+    /// A new entity with a scene id, a name and the components of `Options.new_entity_components`, placed at
+    /// `at` (a 2D scene) or `at3` (a 3D scene) when it has a position of that kind. In a prefab tab it is a new
+    /// node of the file: a child of the selected node, else of the root, at the parent's origin.
+    pub fn createEntity(d: *Doc, o: struct { name: []const u8, at: ?m.Vec2 = null, at3: ?m3.Vec3 = null }) Error!u32 {
+        const Ctx = struct { name: []const u8, at: ?m.Vec2, at3: ?m3.Vec3, parent: ?u32 };
         const parent: ?u32 = if (d.mode == .edit and d.isPrefabTab()) try d.tabParent() else null;
-        const r = (try d.structural("Create entity", Ctx{ .name = name, .parent = parent }, struct {
+        const r = (try d.structural("Create entity", Ctx{ .name = o.name, .at = o.at, .at3 = o.at3, .parent = parent }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 const loaded = dd.refs().loaded;
                 const sid = loaded.next_id;
@@ -1073,7 +1073,12 @@ pub const Doc = struct {
                     if (dd.entryIndex(cn)) |i| dd.reg.entries[i].add(w, e);
                 }
                 if (c.name.len > 0) w.add(e, scene.Name{ .str = try dd.pool.allocator().dupe(u8, c.name) });
-                if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .local);
+                if (c.parent) |ps| {
+                    try dd.attachTo(e, dd.entity(ps).?, .local);
+                } else {
+                    if (c.at) |p| dd.writePos(e, p);
+                    if (c.at3) |p| dd.writePos3(e, p);
+                }
                 dd.select(sid);
                 return sid;
             }

@@ -36,6 +36,8 @@
 //!         .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } }, // picked from a list (`Pick`)
 //!         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
 //!         .light_mask = .{ .bits = "light2d" },            // a checkbox per named bit (`pick.Table.nameBits`)
+//!         .specular_color = .{ .group = "Lighting" },      // fields in a row with one group sit under a closed header
+//!         .pivot = .{ .pivot_of = .{ .rect = "region", .texture = "texture" } }, // buttons for the corners, edges and centre
 //!     };
 //!
 //! A tagged union declares `scene_hints` the same way, by variant, for the values its variants carry.
@@ -83,6 +85,15 @@ pub const Hint = struct {
     /// An integer field that is a set of bits: the name of the group whose names the inspector puts
     /// on a checkbox per bit (`pick.Table.nameBits`). Bits without a name show their number.
     bits: ?[]const u8 = null,
+    /// The inspector lists consecutive fields of one component that share a group under a header of that
+    /// name, closed until opened: `.normal_texture = .{ .group = "Lighting" }`.
+    group: ?[]const u8 = null,
+    /// A `vec2` field that is a point of a rectangle, in units from its centre, y down: the inspector adds
+    /// a button for each corner, edge middle and the centre. The rectangle is the sibling `rect` field, or
+    /// the size of the image the sibling `texture` field names while `rect` has no area.
+    pivot_of: ?PivotOf = null,
+
+    pub const PivotOf = struct { rect: []const u8, texture: []const u8 };
 
     pub fn extFits(h: *const Hint, name: []const u8) bool {
         if (h.exts.len == 0) return true;
@@ -1316,6 +1327,13 @@ fn hintOf(Parent: type, comptime name: []const u8) Hint {
         if (@hasField(@TypeOf(h), "hidden")) out.hidden = h.hidden;
         if (@hasField(@TypeOf(h), "reported")) out.reported = h.reported;
         if (@hasField(@TypeOf(h), "bits")) out.bits = h.bits;
+        if (@hasField(@TypeOf(h), "group")) out.group = h.group;
+        if (@hasField(@TypeOf(h), "pivot_of")) {
+            const p: Hint.PivotOf = fromLiteral(Hint.PivotOf, h.pivot_of);
+            if (!@hasField(Parent, p.rect)) @compileError("scene: " ++ @typeName(Parent) ++ ".scene_hints." ++ name ++ ".pivot_of names a field that does not exist: " ++ p.rect);
+            if (!@hasField(Parent, p.texture)) @compileError("scene: " ++ @typeName(Parent) ++ ".scene_hints." ++ name ++ ".pivot_of names a field that does not exist: " ++ p.texture);
+            out.pivot_of = p;
+        }
         if (@hasField(@TypeOf(h), "pick")) {
             const p: Pick = fromLiteral(Pick, h.pick);
             var sibs: [8][]const u8 = undefined;
