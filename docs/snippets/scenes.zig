@@ -38,7 +38,7 @@ test "scenes: load, find, instantiate and save" {
 
     // ANCHOR: load
     const registry = scene.Registry.init(scene.gameComponents(.{Enemy}));
-    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = source, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = source });
     defer prefabs.deinit();
     var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
     defer loaded.deinit();
@@ -58,7 +58,7 @@ test "scenes: a file that does not load says where" {
     var world = try newWorld();
     defer world.deinit();
     const registry = scene.Registry.init(scene.gameComponents(.{Enemy}));
-    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = embedded.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = embedded.source() });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     const text =
@@ -66,15 +66,27 @@ test "scenes: a file that does not load says where" {
         \\    .{ .id = 1, .components = .{ .Enemy = .{ .range = 3 } } },
         \\} }
     ;
-    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&world, &prefabs, "scenes/bad.scene", text, .{ .diag = &diag }));
-    try std.testing.expectEqualStrings("scenes/bad.scene:2:47: error: unknown field .range of Enemy (fields: .patrol_range)", diag.message());
+    e.log.expectErr(.{ .contains = "scenes/bad.scene:2:47: warning: unknown field .range of Enemy (fields: .patrol_range); kept as the file has it" });
+    var kept = try scene.loadBytes(&world, &prefabs, "scenes/bad.scene", text, .{ .diag = &diag });
+    defer kept.deinit();
+    try std.testing.expect(e.log.endExpectedErr());
+    try std.testing.expectEqualStrings("scenes/bad.scene:2:47: error: unknown field .range of Enemy (fields: .patrol_range)", kept.problems[0]);
+    try std.testing.expect(world.get(scene.Unread, kept.find(1).?) != null);
+
+    const wrong =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .nmae = "bat" },
+        \\} }
+    ;
+    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&world, &prefabs, "scenes/bad.scene", wrong, .{ .diag = &diag }));
+    try std.testing.expectEqualStrings("scenes/bad.scene:2:18: error: unknown key .nmae (expected .id, .name, .prefab, .components, .remove, .children, .removed_children)", diag.message());
 }
 
 test "scenes: change, load beside and unload" {
     var world = try newWorld();
     defer world.deinit();
     const registry = scene.Registry.init(scene.gameComponents(.{Enemy}));
-    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = embedded.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = embedded.source() });
     defer prefabs.deinit();
 
     // ANCHOR: scenes

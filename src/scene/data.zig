@@ -171,7 +171,8 @@ pub fn Store(T: type) type {
                 error.OutOfMemory => return error.OutOfMemory,
             };
             defer parsed.deinit(s.gpa);
-            var ctx: reflect.ReadCtx = .{ .arena = s.arena.allocator(), .doc = parsed.doc(name), .diag = diag, .gpa = s.gpa };
+            var no_removes: std.ArrayList(std.zig.Zoir.Node.Index) = .empty;
+            var ctx: reflect.ReadCtx = .{ .arena = s.arena.allocator(), .doc = parsed.doc(name), .diag = diag, .gpa = s.gpa, .unknown_removes = &no_removes };
             const root = parse.Pairs.of(&ctx, .root, "the file") catch return error.InvalidData;
             parse.checkVersion(&ctx, root) catch return error.InvalidData;
             reflect.applyDefaults(T, out);

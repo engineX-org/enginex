@@ -17,6 +17,7 @@
 //! (`Doc.commitFiles`), so the files on disk never disagree; `Doc.fileReport` names them. The files of
 //! a rig are the clips and the graph of each entity of the edited scene that uses it, and the files
 //! of the folder that name no bone the rig lacks.
+const data_files = @import("../data_files.zig");
 const doc_mod = @import("doc.zig");
 const fileio = @import("../fileio.zig");
 const graph = @import("../anim/graph.zig");
@@ -258,7 +259,7 @@ fn finite(p: Pose) bool {
 }
 
 fn fullPath(doc: *Doc, path: []const u8, buf: *[1024]u8) Error![:0]const u8 {
-    if (!std.mem.endsWith(u8, path, ".skel2d") or std.mem.find(u8, path, "..") != null or path.len < 8) return error.BadPath;
+    if (!std.mem.endsWith(u8, path, data_files.skel2d) or std.mem.find(u8, path, "..") != null or path.len <= data_files.skel2d.len) return error.BadPath;
     const set = doc.rig_set orelse return error.NoRigs;
     return doc.dataPath(buf, set, path) catch error.BadPath;
 }
@@ -279,6 +280,7 @@ pub fn createFile(doc: *Doc, path: []const u8) Error!void {
     skel2d.writeRig(&out.writer, &rig) catch return error.SceneError;
     fileio.makeParentDirs(full);
     if (!fileio.writeFile(full, out.written())) return error.SaveFailed;
+    doc.retryFailedLoads();
 }
 
 const Tx = struct {
@@ -443,13 +445,13 @@ fn users(batch: *joint_refs.Batch, rig_path: []const u8, rig: *const Rig, change
         }
     }
 
-    if (w.resource(skel2d.Assets)) |assets| if (doc.dataSetFor(".clips2d")) |set| {
+    if (w.resource(skel2d.Assets)) |assets| if (doc.dataSetFor(data_files.clips2d)) |set| {
         const root = doc.dataRoot(doc.dataSets()[set]);
         const disk: scene.DiskSource = .{ .root = root };
         const layers: scene.LayeredSource = .{ .first = disk.source(), .second = assets.clip_store.source };
         var store = scene.Store(skel2d.ClipSet).init(doc.gpa, layers.source());
         defer store.deinit();
-        for (try batch.candidates(root, ".clips2d", clip_files.items)) |path| {
+        for (try batch.candidates(root, data_files.clips2d, clip_files.items)) |path| {
             var diag: scene.Diag = .{};
             const cs = store.get(path, &diag) catch {
                 try batch.skip(path, diag.message());

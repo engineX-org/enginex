@@ -301,7 +301,7 @@ fn walkFromScene(comptime agent: []const u8) !Walked {
     _ = staticBox(&w, Vec3.v(0, -0.5, 0), Vec3.v(10, 0.5, 10), .world);
     _ = staticBox(&w, Vec3.v(0, 1, 0), Vec3.v(0.3, 1, 4), .world);
     const reg = agentRegistry();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(agent), .{});
     defer loaded.deinit();
@@ -340,17 +340,18 @@ test "nav: an agent loaded from a scene without a goal stays idle where it stand
     try std.testing.expectEqual(Vec3.v(-6, 0, 0), end.pos);
 }
 
-test "nav: a scene file with the old target or target_entity fields is refused and names goal" {
+test "nav: a scene file with the old target or target_entity fields keeps the agent unread and names goal" {
     var w = try physicsWorld(null);
     defer w.deinit();
     const reg = agentRegistry();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     inline for (.{ ", .target_entity = 2", ", .target = .{ .x = 6, .y = 0, .z = 5 }" }) |old| {
-        var diag: scene.Diag = .{};
-        try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(old), .{ .diag = &diag }));
-        try std.testing.expect(std.mem.find(u8, diag.message(), "unknown field .target") != null);
-        try std.testing.expect(std.mem.find(u8, diag.message(), ".goal") != null);
+        var kept = try scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(old), .{ .quiet = true });
+        defer kept.deinit();
+        try std.testing.expectEqual(@as(usize, 1), kept.problems.len);
+        try std.testing.expect(std.mem.find(u8, kept.problems[0], "unknown field .target") != null);
+        try std.testing.expect(std.mem.find(u8, kept.problems[0], ".goal") != null);
     }
 }
 

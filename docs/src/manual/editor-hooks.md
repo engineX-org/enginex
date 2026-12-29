@@ -18,7 +18,7 @@ methods other than `editorScript` take the run's `ctx` after the game:
 | --- | --- |
 | `editorFinalize(g, ctx, e) editor.Rebuild` | Runs after an edit of entity `e`. `.scene` asks for a rebuild when the edit changes what other entities derive from, such as Courier's solids, zones and spawn points. The editor rebuilds once the edit ends, not on every frame of a drag. |
 | `editorPlay(g, ctx)` | Runs after Play rebuilt the scene, for instance to skip a title screen. |
-| `editorShapes(g, ctx, e, out)` | Outlines of `e` to draw and to pick by: sprites, colliders, triggers and markers. Without it an entity shows as a point at its `Transform2D`. |
+| `editorShapes(g, ctx, e, out)` | Outlines of `e` to draw and to pick by, added to the rectangle the editor gives a `Sprite2D`, `Mesh2D` or `Skeleton2D`: colliders, triggers, markers and what the game draws itself. An entity with no outline shows as a cross at its `Transform2D`. |
 | `editorShapesIn(g, ctx, world, e, out)` | The same for an entity of another world, the context preview's. |
 | `editorData(g, ctx) []const scene.DataSet` | The [data files](data-files.md) the Inspector edits. |
 | `editorDataChanged(g, ctx, set, path) editor.Rebuild` | Runs after an edit of a data file. |
@@ -69,11 +69,6 @@ without `ctx` too:
   console when a file it serves does not read back through the game's
   `Prefabs`.
 - A game that reads through `ctx.source` returns `ctx.editor_files`.
-- `scene.Prefabs.init` takes `keep_unknown` and has no default for it. The
-  game passes `ctx.mode == .editor`, so the editor opens
-  [a scene the game cannot read](editor.md#a-scene-the-game-cannot-read) and
-  a normal run still refuses it. The runner passes it for a game with
-  `Options.scene`.
 - `editorHost(g) editor.Host` hands over a host made by
   `editor.Host.from(T, &value)` for another type `T`. Courier does this.
 
@@ -112,7 +107,7 @@ frame, with the frame number from 0:
 `hideGraphPanel`, `quit` and the document through `session.doc()`. The
 Render Graph panel starts floating in a scripted session, so a script that
 photographs other panels calls `hideGraphPanel` first. Courier's script is
-`examples/courier/editor_script.zig`.
+`examples/courier/editor_script.zig` in the engine repository.
 
 ## Inspector hints
 
@@ -198,6 +193,11 @@ behind it. Courier's `mine.scene` opens with `chapter1.scene` around it. The
 toolbar's Context switch turns it on or off for all tabs, and a menu picks the
 scene when several hold the file.
 
+A tab opens with a context only when the file is placed in an open scene. That
+is the scene of the tab it was opened from, or else the scene the editor was
+started on. A file that only other scenes hold opens alone, with the Context
+switch unticked. Ticking the switch shows the first scene of the menu.
+
 The editor builds the preview for any game. It loads the context scene into a
 world of its own, with the game's registry and prefab source, and never ticks
 it. The instances of the edited file are left out, and the scene is placed so
@@ -211,8 +211,8 @@ through other files, up to 8 files deep. Opening `hero.scene`, which
 Files that name each other are walked once. The menu lists the editor's main
 scene first when it qualifies, then the nearest scenes first. It labels an
 indirect one with the files between, outermost first:
-`scenes/chapter1.scene (via scenes/stage.scene)`. The first entry is the
-default. When the scene holds the file more than once, the preview uses the
+`scenes/chapter1.scene (via scenes/stage.scene)`. When the scene holds the
+file more than once, the preview uses the
 first, by the lowest scene id of the holder and then file order, and the
 toolbar says `N instances, the first is shown`.
 
@@ -250,3 +250,9 @@ entity with a `GlobalTransform2D` shows the texture of its
 [`Sprite2D`](2d/sprites.md) and the shapes `editorShapesIn` gives, and an
 entity with neither shows a marker. The engine draws no lights or terrain in
 the preview, so a game that wants those implements `editorContextDraw`.
+
+A `Sprite2D` with a `SpriteAnimator2D` shows the frame its animator starts on.
+The editor sets it once when it builds the preview, from the sheets of the
+game's `anim.Anim`, before `editorContextPrepare` runs. A game without
+`anim.install` has no sheets, so its animated sprites show their whole texture
+in the preview, as they do in the game.

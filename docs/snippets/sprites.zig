@@ -24,6 +24,8 @@ const options: e.app.Options = .{
 test "sprites: the scene's sprite is drawn at its place and its lamp lights the frame, with no drawing code" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
+    h.ctx.assets.registerTexture("art/crate.png", .{ .w = 1, .h = 1 });
+    h.ctx.assets.registerTexture("art/hills.png", .{ .w = 1, .h = 1 });
     try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = @embedFile("lights_2d.zon") }));
     const cv = h.ctx.gfx.layer("world");
     cv.reset();

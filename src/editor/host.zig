@@ -10,7 +10,7 @@
 //!
 //!     pub fn editorFinalize(g: *Game, e: ecs.Entity) editor.Rebuild   // after an edit: rebuild derived state
 //!     pub fn editorPlay(g: *Game) void                                // after Play reloaded the scene
-//!     pub fn editorShapes(g: *Game, e: ecs.Entity, out: *editor.ShapeList) void // bounds for picking and outlines
+//!     pub fn editorShapes(g: *Game, e: ecs.Entity, out: *editor.ShapeList) void // outlines to pick by, added to those of the engine's sprites, meshes and skeletons
 //!     pub fn editorData(g: *Game) []const scene.DataSet               // data files (styles) the Inspector can edit
 //!     pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) editor.Rebuild
 //!     pub fn editorShapesIn(g: *Game, world: *ecs.World, e: ecs.Entity, out: *editor.ShapeList) void // outlines in another world
@@ -33,7 +33,7 @@
 //!
 //!     files: scene.LayeredSource = .{ .first = scene.Source.none, .second = own_source },
 //!     pub fn editorFiles(g: *Game) *scene.Source { return &g.files.first; }
-//!     ... scene.Prefabs.init(.{ .gpa = gpa, .reg = &g.registry, .source = g.files.source(), .keep_unknown = ctx.mode == .editor })
+//!     ... scene.Prefabs.init(.{ .gpa = gpa, .reg = &g.registry, .source = g.files.source() })
 //!
 //! The editor prints an error in its console when a file it serves does not read back through the
 //! game's `Prefabs`.
@@ -80,13 +80,16 @@ pub const ShapeKind = enum { sprite, collider, trigger, marker };
 
 pub const Geom = union(enum) {
     rect: m.Rect,
+    /// A rectangle that is turned or mirrored: its four corners in order around it.
+    quad: [4]m.Vec2,
     circle: struct { c: m.Vec2, r: f32 },
     capsule: struct { a: m.Vec2, b: m.Vec2, r: f32 },
     point: m.Vec2,
 };
 
 /// An outline of an entity in world space: its sprite, a collider, a trigger area or a marker. The
-/// scene view draws them and picks by them; `z` orders overlapping picks (higher first).
+/// scene view draws them and picks by them; `z` orders overlapping picks (higher first). At one `z` a
+/// `point` is picked first, then the `sprite` shapes in draw order, then the other shapes by area.
 pub const Shape = struct {
     kind: ShapeKind,
     geom: Geom,
@@ -95,6 +98,11 @@ pub const Shape = struct {
     pub fn area(s: Shape) f32 {
         return switch (s.geom) {
             .rect => |r| @abs(r.size.x * r.size.y),
+            .quad => |q| blk: {
+                const d1 = q[2].sub(q[0]);
+                const d2 = q[3].sub(q[1]);
+                break :blk @abs(d1.x * d2.y - d1.y * d2.x) * 0.5;
+            },
             .circle => |c| std.math.pi * c.r * c.r,
             .capsule => |c| std.math.pi * c.r * c.r + 2 * c.r * c.a.dist(c.b),
             .point => 0,
@@ -105,6 +113,21 @@ pub const Shape = struct {
     pub fn hit(s: Shape, p: m.Vec2, slack: f32) bool {
         switch (s.geom) {
             .rect => |r| return r.grow(slack).hasPoint(p),
+            .quad => |q| {
+                var left: u8 = 0;
+                var right: u8 = 0;
+                var near = false;
+                for (q, 0..) |a, i| {
+                    const b = q[(i + 1) % 4];
+                    const ab = b.sub(a);
+                    const ap = p.sub(a);
+                    const side = ab.x * ap.y - ab.y * ap.x;
+                    if (side > 0) left += 1;
+                    if (side < 0) right += 1;
+                    near = near or distToSegment(p, a, b) <= slack;
+                }
+                return near or (left == 0) != (right == 0);
+            },
             .circle => |c| return p.dist(c.c) <= c.r + slack,
             .capsule => |c| return distToSegment(p, c.a, c.b) <= c.r + slack,
             .point => |q| return p.dist(q) <= @max(slack, 6),
@@ -114,6 +137,15 @@ pub const Shape = struct {
     pub fn bounds(s: Shape) m.Rect {
         return switch (s.geom) {
             .rect => |r| r,
+            .quad => |q| blk: {
+                var lo = q[0];
+                var hi = q[0];
+                for (q[1..]) |c| {
+                    lo = m.v2(@min(lo.x, c.x), @min(lo.y, c.y));
+                    hi = m.v2(@max(hi.x, c.x), @max(hi.y, c.y));
+                }
+                break :blk .{ .pos = lo, .size = hi.sub(lo) };
+            },
             .circle => |c| .{ .pos = c.c.sub(m.v2(c.r, c.r)), .size = m.v2(c.r * 2, c.r * 2) },
             .capsule => |c| blk: {
                 const lo = m.v2(@min(c.a.x, c.b.x) - c.r, @min(c.a.y, c.b.y) - c.r);

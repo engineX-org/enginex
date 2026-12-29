@@ -61,7 +61,7 @@ pub const Loaded = struct {
         errdefer o.gpa.destroy(l);
         l.gpa = o.gpa;
         l.registry = scene.Registry.init(scene.gameComponents(scene_types));
-        l.prefabs = scene.Prefabs.init(.{ .gpa = o.gpa, .reg = &l.registry, .source = o.source, .keep_unknown = false });
+        l.prefabs = scene.Prefabs.init(.{ .gpa = o.gpa, .reg = &l.registry, .source = o.source });
         errdefer l.prefabs.deinit();
         var diag: scene.Diag = .{};
         l.result = (if (o.text) |t|

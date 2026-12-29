@@ -1,7 +1,7 @@
 //! Loading, saving and instantiating scene files.
 //!
 //!     const reg = scene.Registry.init(.{ Transform2D, Enemy });
-//!     var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = source, .keep_unknown = false });
+//!     var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = source });
 //!     var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
 //!     defer loaded.deinit();
 //!     ...
@@ -43,8 +43,8 @@
 //! (`ChildOf.parent`) points at a removed node. Saving writes the nodes whose entity is gone. A prefab
 //! file is described in `prefab.zig`.
 //!
-//! A load with `Prefabs.keep_unknown` (an editor's) keeps what it cannot read in the entity's `Unread`
-//! component, and `save` writes it back as the file had it: a component block the registry lacks after the
+//! A load keeps what it cannot read in the entity's `Unread` component, logs a `warning:` line for each, and
+//! `save` writes it back as the file had it: a component block the registry lacks after the
 //! entity's other components, one whose value does not read in the component's place, a `.remove` name
 //! after the other names, and the block of an instance whose prefab did not load as a whole.
 //!
@@ -100,7 +100,13 @@ pub const Template = prefab.Template;
 pub const TemplateNode = prefab.TemplateNode;
 pub const TemplateComp = prefab.TemplateComp;
 pub const EntrySet = prefab.EntrySet;
-const OwnComp = struct { entry: usize, node: Zoir.Node.Index };
+const OwnComp = struct {
+    entry: usize,
+    node: Zoir.Node.Index,
+    staged: ?[]u8 = null,
+    fix_lo: usize = 0,
+    fix_hi: usize = 0,
+};
 
 // ---------------------------------------------------------------------------- loading
 
@@ -109,7 +115,7 @@ pub const LoadOptions = struct {
     /// Drop `.remove` entries of components, and `.removed_children` entries of nodes, that the prefab
     /// no longer has, instead of failing. `reload` sets it: a prefab file changed under the scene.
     stale_ok: bool = false,
-    /// With no `diag`, a failed load prints its diagnostic (file, line and column) to stderr. true keeps it quiet.
+    /// With no `diag`, a failed load logs its diagnostic (file, line and column) as an error. True keeps it quiet, and keeps this load's lines for `LoadResult.problems` off the log; `Prefabs.quiet` silences a prefab file's lines.
     quiet: bool = false,
     /// The `SceneId.scope` of every entity of the load. `Scenes.load` sets it, one number per call.
     scope: u32 = 0,
@@ -143,8 +149,7 @@ pub const LoadResult = struct {
     /// `file:line:col: warning: ...` lines for what load fixed up: `.children` entries of nodes the
     /// prefab no longer has.
     warnings: []const []const u8 = &.{},
-    /// `file:line:col: error: ...` lines for what a load with `Prefabs.keep_unknown` kept in `Unread`
-    /// components instead of failing, one per error.
+    /// `file:line:col: error: ...` lines for what the load kept in `Unread` components, and its prefabs in `TemplateNode.unread`, instead of failing. One per error. The load logs its own lines unless `LoadOptions.quiet` or `Prefabs.quiet` is set; a prefab's lines are logged when the prefab is read, unless `Prefabs.quiet` is set.
     problems: []const []const u8 = &.{},
 
     pub fn deinit(r: *LoadResult) void {
@@ -230,8 +235,10 @@ const Kept = struct {
     blocks: std.ArrayList(Unread.Block) = .empty,
     removes: std.ArrayList(Zoir.Node.Index) = .empty,
     scratch_component: []align(64) u8 = &.{},
+    staged: std.heap.ArenaAllocator,
 
     fn deinit(k: *Kept) void {
+        k.staged.deinit();
         k.problems.deinit();
         k.blocks.deinit(k.gpa);
         k.removes.deinit(k.gpa);
@@ -252,17 +259,15 @@ const Kept = struct {
 };
 
 /// Parses the `.remove` and `.components` of one node and gives the component set the entity needs.
-fn prepareNode(o: struct { gpa: Allocator, reg: *const Registry, ctx: *reflect.ReadCtx, tn: ?*const TemplateNode, comps_node: ?Zoir.Node.Index, remove_node: ?Zoir.Node.Index, wk: *Work, kept: ?*Kept }) LoadError!Mask {
+fn prepareNode(o: struct { gpa: Allocator, reg: *const Registry, ctx: *reflect.ReadCtx, tn: ?*const TemplateNode, comps_node: ?Zoir.Node.Index, remove_node: ?Zoir.Node.Index, wk: *Work, kept: *Kept }) LoadError!Mask {
     var removed: EntrySet = .{};
     if (o.remove_node) |rn| {
         const t = o.tn orelse return o.ctx.fail(o.ctx.doc.loc(rn), ".remove takes components from a prefab, and this entity has none", .{});
         try prefab.readRemove(o.ctx, o.reg, rn, t, &removed, "the prefab chain of this entity");
-        if (o.kept) |k| {
-            defer k.removes.clearRetainingCapacity();
-            for (k.removes.items) |item| {
-                const name = item.get(o.ctx.doc.zoir).enum_literal.get(o.ctx.doc.zoir);
-                try k.setAside(.{ .ctx = o.ctx, .failed = builtin.unknown(o.ctx, o.ctx.doc.loc(item), o.reg, name), .kind = .remove, .name = name, .node = null });
-            }
+        defer o.kept.removes.clearRetainingCapacity();
+        for (o.kept.removes.items) |item| {
+            const name = item.get(o.ctx.doc.zoir).enum_literal.get(o.ctx.doc.zoir);
+            try o.kept.setAside(.{ .ctx = o.ctx, .failed = builtin.unknown(o.ctx, o.ctx.doc.loc(item), o.reg, name), .kind = .remove, .name = name, .node = null });
         }
     }
     var mask: Mask = .{};
@@ -279,20 +284,33 @@ fn prepareNode(o: struct { gpa: Allocator, reg: *const Registry, ctx: *reflect.R
         for (cs.names, 0..) |_, k| {
             const cname = cs.name(o.ctx, k);
             const idx = o.reg.find(cname) orelse {
-                const failed = builtin.unknown(o.ctx, o.ctx.doc.nameLoc(cs.val(k)), o.reg, cname);
-                const kept = o.kept orelse return failed;
-                try kept.setAside(.{ .ctx = o.ctx, .failed = failed, .kind = .component, .name = cname, .node = cs.val(k) });
+                try o.kept.setAside(.{ .ctx = o.ctx, .failed = builtin.unknown(o.ctx, o.ctx.doc.nameLoc(cs.val(k)), o.reg, cname), .kind = .component, .name = cname, .node = cs.val(k) });
                 continue;
             };
             if (removed.has(idx)) return o.ctx.fail(o.ctx.doc.nameLoc(cs.val(k)), "component {s} is both removed and given", .{cname});
-            if (o.kept) |kept| {
-                kept.checkReads(.{ .ctx = o.ctx, .entry = &o.reg.entries[idx], .node = cs.val(k), .base = if (o.tn) |t| t.find(idx) else null }) catch |err| {
-                    try kept.setAside(.{ .ctx = o.ctx, .failed = err, .kind = .component, .name = cname, .node = cs.val(k) });
+            const entry = &o.reg.entries[idx];
+            var own: OwnComp = .{ .entry = idx, .node = cs.val(k) };
+            const in_prefab: ?[]const u8 = if (o.tn) |t| t.find(idx) else null;
+            if (in_prefab) |base| {
+                o.kept.checkReads(.{ .ctx = o.ctx, .entry = entry, .node = cs.val(k), .base = base }) catch |err| {
+                    try o.kept.setAside(.{ .ctx = o.ctx, .failed = err, .kind = .component, .name = cname, .node = cs.val(k) });
                     continue;
                 };
+            } else {
+                const fixups = o.ctx.fixups.?;
+                const staged = (try o.kept.staged.allocator().alignedAlloc(u8, .@"64", @max(entry.size, 1)))[0..entry.size];
+                entry.initDefault(staged);
+                own.fix_lo = fixups.items.len;
+                entry.read(o.ctx, cs.val(k), staged, .fresh) catch |err| {
+                    fixups.shrinkRetainingCapacity(own.fix_lo);
+                    try o.kept.setAside(.{ .ctx = o.ctx, .failed = err, .kind = .component, .name = cname, .node = cs.val(k) });
+                    continue;
+                };
+                own.fix_hi = fixups.items.len;
+                own.staged = staged;
             }
             mask.unite(o.reg.masks[idx]);
-            try o.wk.own.append(o.gpa, .{ .entry = idx, .node = cs.val(k) });
+            try o.wk.own.append(o.gpa, own);
         }
     }
     try o.wk.ranges.append(o.gpa, .{ start, @intCast(o.wk.own.items.len) });
@@ -328,14 +346,11 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
 
     var fixups: std.ArrayList(reflect.Fixup) = .empty;
     defer fixups.deinit(gpa);
-    var ctx: reflect.ReadCtx = .{ .arena = arena, .doc = parsed.doc(name), .diag = diag, .fixups = &fixups, .gpa = gpa, .stale_ok = opts.stale_ok };
-    var keep: Kept = .{ .gpa = gpa, .problems = .{ .gpa = gpa, .arena = arena } };
+    var keep: Kept = .{ .gpa = gpa, .problems = .{ .gpa = gpa, .arena = arena, .log = !opts.quiet and !prefabs.quiet }, .staged = .init(gpa) };
     defer keep.deinit();
-    const kept: ?*Kept = if (prefabs.keep_unknown) &keep else null;
-    if (kept) |k| {
-        k.scratch_component = try gpa.alignedAlloc(u8, .@"64", @max(reg.max_size, 1));
-        ctx.unknown_removes = &k.removes;
-    }
+    const kept = &keep;
+    kept.scratch_component = try gpa.alignedAlloc(u8, .@"64", @max(reg.max_size, 1));
+    var ctx: reflect.ReadCtx = .{ .arena = arena, .doc = parsed.doc(name), .diag = diag, .fixups = &fixups, .gpa = gpa, .stale_ok = opts.stale_ok, .unknown_removes = &kept.removes };
 
     const root = try Pairs.of(&ctx, .root, "the scene");
     try parse.checkVersion(&ctx, root);
@@ -388,19 +403,19 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
 
         const tmpl: ?*const Template = if (blk.prefab) |pp| prefabs.get(pp, diag) catch |err| {
             const failed: LoadError = if (err == error.FileNotFound) ctx.fail(ctx.doc.loc(blk.prefab_node), "prefab \"{s}\" not found", .{pp}) else err;
-            const k = kept orelse return failed;
             if (failed != error.InvalidScene) return failed;
-            const line = try k.problems.take(diag);
-            const made = try placeholder(.{ .world = world, .reg = reg, .ctx = &ctx, .kept = k, .blk = blk, .id = eid, .scope = opts.scope, .why = if (err == error.FileNotFound) prefab.Problems.messageOf(line) else line, .by_id = &result.by_id, .entities = &entities, .ids = &ids });
+            const line = try kept.problems.take(diag);
+            const made = try placeholder(.{ .world = world, .reg = reg, .ctx = &ctx, .kept = kept, .blk = blk, .id = eid, .scope = opts.scope, .why = if (err == error.FileNotFound) prefab.Problems.messageOf(line) else line, .by_id = &result.by_id, .entities = &entities, .ids = &ids });
             result.next_id = @max(result.next_id, made.next_id);
             continue;
         } else null;
-        if (kept) |k| if (tmpl) |t| {
-            for (t.problems) |line| try k.problems.add(try arena.dupe(u8, line));
-        };
+        if (tmpl) |t| {
+            for (t.problems) |line| _ = try kept.problems.add(try arena.dupe(u8, line));
+        }
         const n_nodes: usize = if (tmpl) |t| t.nodes.len else 1;
 
         wk.reset();
+        _ = kept.staged.reset(.retain_capacity);
         // What the file changes on each node: the entity itself, then the `.children` entries.
         try wk.ov.append(gpa, .{ .id = eid, .name = blk.name, .comps = blk.comps, .remove = blk.remove });
         if (n_nodes > 1) {
@@ -431,8 +446,8 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
             const tn: ?*const TemplateNode = if (tmpl) |t| &t.nodes[j] else null;
             const ov = wk.ov.items[j];
             var mask = try prepareNode(.{ .gpa = gpa, .reg = reg, .ctx = &ctx, .tn = tn, .comps_node = ov.comps, .remove_node = ov.remove, .wk = &wk, .kept = kept });
-            const unread: []const Unread.Block = if (kept) |k| try arena.dupe(Unread.Block, k.blocks.items) else &.{};
-            if (kept) |k| k.blocks.clearRetainingCapacity();
+            const unread: []const Unread.Block = if (kept.blocks.items.len > 0) try arena.dupe(Unread.Block, kept.blocks.items) else &.{};
+            kept.blocks.clearRetainingCapacity();
             if (unread.len > 0) mask.set(ecs.componentId(Unread));
             mask.set(reg.id_scene_id);
             if (ov.name != null or (tn != null and tn.?.name != null)) mask.set(reg.id_name);
@@ -671,6 +686,15 @@ fn fillOwn(args: struct { world: *ecs.World, reg: *const Registry, ctx: ?*reflec
     for (args.own) |o| {
         const entry = &args.reg.entries[o.entry];
         const bytes = args.world.componentBytes(args.e, args.reg.ids[o.entry]).?;
+        if (o.staged) |staged| {
+            @memcpy(bytes, staged);
+            entry.noteSpawned(args.world, args.e);
+            for (args.ctx.?.fixups.?.items[o.fix_lo..o.fix_hi]) |*fx| {
+                const at = @intFromPtr(fx.dest);
+                if (at >= @intFromPtr(staged.ptr) and at < @intFromPtr(staged.ptr) + staged.len) fx.dest = @ptrFromInt(@intFromPtr(bytes.ptr) + (at - @intFromPtr(staged.ptr)));
+            }
+            continue;
+        }
         const in_prefab = if (args.tn) |t| t.hasEntry(o.entry) else false;
         if (!in_prefab) {
             entry.initDefault(bytes);

@@ -52,6 +52,8 @@ const Bare = struct {};
 const options: e.app.Options = .{ .name = "assets-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = ".{ .version = 1, .entities = .{} }" }}, .assets = false, .audio = false };
 
 test "assets and files: a texture is cached by path, and a texture made in code is found by its name" {
+    e.log.expectErr(.{ .contains = "art/crate.png" });
+    defer _ = e.log.endExpectedErr();
     var h = try e.app.Harness(Bare).init(gpa, options);
     defer h.deinit();
     const t = crateTexture(h.ctx.world).?;

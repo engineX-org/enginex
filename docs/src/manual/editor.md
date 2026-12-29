@@ -60,10 +60,22 @@ pictures do not depend on a user's layout.
 | Move | Left drag the selection |
 | Snap to the grid | Hold Ctrl (Cmd), or tick Snap in the toolbar. The grid step is in the toolbar. |
 
-An entity shows the outlines its game gives through `editorShapes`. Without
-them it shows as a point at its `Transform2D`. Moving a parent in the Scene
-view or the Inspector moves its children, since the views draw world
-transforms and the editor brings them up to date every frame.
+A click on what an entity draws selects it. The editor picks by the rectangle
+of its `Sprite2D`, `Mesh2D` or `Skeleton2D`, with the entity's turn, scale and
+flips. A sprite with a `SpriteAnimator2D` has the rectangle of the frame it
+shows, and a sprite with a `Parallax2D` has it where the game's view draws the
+sprite. Where two of them overlap, the click picks the one drawn on top: the
+higher `z`, then the later one in the scene. A game adds outlines of its own
+through `editorShapes`. An entity with no outline shows as a cross at its
+`Transform2D`, and a click on the cross selects it.
+
+The selected entity has a yellow outline with a dot at each corner, and the
+entity under the mouse has a white one. With Outlines on, colliders are green,
+triggers orange and crosses purple.
+
+Moving a parent in the Scene view or the Inspector moves its children, since
+the views draw world transforms and the editor brings them up to date every
+frame.
 
 A selected 2D camera shows its rig, in the Scene view only: its view
 rectangle, its `CameraDeadZone2D` zone, the limits and regions of its
@@ -126,11 +138,12 @@ deleted on its own in a scene tab. A prefab tab can delete it from the file.
 
 ## A scene the game cannot read
 
-A game refuses a scene that names a component it does not have, a field a
-component does not have, or a prefab file that is missing or does not load.
-`--scene-check` and a run without `--editor` fail on the first of them with
-its file, line and column. The editor opens the scene, lists every such error
-in the Console, and keeps what it could not read:
+A scene can name a component the game does not have, a field a component
+does not have, or a prefab file that is missing or does not load. A load keeps
+each of them unread and goes on, as [Scenes](scenes.md) describes. A run of
+the game logs a warning for each with its file, line and column, and
+`--scene-check` fails on the file. The editor lists every such error in the
+Console and shows what the load kept:
 
 | In the file | In the editor |
 | --- | --- |

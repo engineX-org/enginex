@@ -146,7 +146,7 @@ const Fx = struct {
         f.gpa = o.gpa;
         f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         f.reg = registry();
-        f.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = embedded().source(), .keep_unknown = false });
+        f.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = embedded().source() });
         f.tick = 0;
         anim.install(&f.world, .{ .registry = &f.reg, .source = embedded().source() });
         var diag: scene.Diag = .{};
@@ -502,6 +502,8 @@ test "anim: a loaded scene shows the frame of its saved time on the first tick" 
 }
 
 test "anim: a sheet that does not fit says which clip and why, and an animator with it stops with sprite_failed" {
+    log.expectErr(.{});
+    defer _ = log.endExpectedErr();
     const f = try Fx.createClip("walk");
     defer f.destroy();
     for (bad_sheets) |b| {
@@ -522,7 +524,28 @@ test "anim: a sheet that does not fit says which clip and why, and an animator w
     try std.testing.expectEqual(@as(usize, 0), f.events().len);
 }
 
+test "anim: a sheet that is missing logs one error that names the file until the failures are forgotten" {
+    const f = try Fx.createClip("walk");
+    defer f.destroy();
+    log.expectErr(.{ .contains = "anim/gone.anim2d: error: file not found" });
+    defer _ = log.endExpectedErr();
+    f.animator().sheet = "anim/gone.anim2d";
+    for (0..5) |_| {
+        f.animator().playing = true;
+        f.step();
+        try std.testing.expectEqual(@as(usize, 1), f.events().len);
+        try std.testing.expectEqual(anim.EventKind.sprite_failed, f.events()[0].kind);
+    }
+    try std.testing.expectEqual(@as(u32, 1), log.expectedErrCount());
+    f.world.resource(anim.Anim).?.forgetFailures();
+    f.animator().playing = true;
+    f.step();
+    try std.testing.expectEqual(@as(u32, 2), log.expectedErrCount());
+}
+
 test "anim: the inspector notes list the clips, mark the one playing and say what is missing" {
+    log.expectErr(.{});
+    defer _ = log.endExpectedErr();
     const reg = registry();
     const f = try Fx.createClip("hit");
     defer f.destroy();

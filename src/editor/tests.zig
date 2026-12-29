@@ -8,6 +8,7 @@ const fileio = @import("../fileio.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const mesh2d = @import("../mesh2d.zig");
 const physics2d = @import("../physics2d/physics2d.zig");
 const profile = @import("../profile.zig");
 const RunAssets = @import("../Assets.zig");
@@ -103,7 +104,7 @@ const Kind = enum {
         return switch (kind) {
             .builtin => scene.Registry.init(scene.gameComponents(.{Lamp})),
             .plain => scene.Registry.init(.{ Transform2D, Lamp }),
-            .full => scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite2D, anim.SpriteAnimator2D, anim.TimelinePlayer }),
+            .full => scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite2D, sprite2d.Parallax2D, mesh2d.Mesh2D, anim.SpriteAnimator2D, anim.TimelinePlayer }),
         };
     }
 };
@@ -291,9 +292,10 @@ const Game = struct {
     played: u32 = 0,
     source: scene.Source = scene.Source.none,
     files: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
+    link: ?*ecs.RunLink = null,
 
     fn load(g: *Game, text: []const u8) !void {
-        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = g.link });
         anim.install(&g.world, .{ .registry = &g.reg, .source = g.source });
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
@@ -316,10 +318,12 @@ const Game = struct {
         g.data_sets = .{g.looks.dataSet("look", ".style")};
         g.reg = o.kind.registry();
         g.files = .{ .first = scene.Source.none, .second = g.source };
-        g.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &g.reg, .source = g.files.source(), .keep_unknown = true });
+        g.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &g.reg, .source = g.files.source() });
+        g.prefabs.quiet = true;
         g.finalized = 0;
         g.reloads = 0;
         g.played = 0;
+        g.link = null;
         try g.load(o.scene_text orelse if (o.kind != .full) plain_scene else scene_text);
         return g;
     }
@@ -1103,7 +1107,7 @@ test "editor: a hidden field is not listed in the Inspector and still round-trip
     ;
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = true });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = try scene.loadBytes(&w, &prefabs, "gauge.scene", text, .{ .diag = &diag });
@@ -1480,6 +1484,87 @@ test "editor: a Sprite2D has its fields in the inspector and the context preview
     try std.testing.expectEqual(@as(usize, 1), sprites);
 }
 
+test "editor: the context preview draws the frame of an animated sprite, not its whole sheet" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.setField(4, "Sprite2D", "texture", "test/sheet.png");
+    try f.doc.addComponent(4, "SpriteAnimator2D");
+    try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
+    try f.doc.setField(4, "SpriteAnimator2D", "clip", "walk");
+    const text = try f.text();
+    defer alloc.free(text);
+
+    const loaded = try RunAssets.create(.{ .gpa = alloc });
+    defer loaded.destroy();
+    loaded.registerTexture("test/sheet.png", .{ .w = 64, .h = 16 });
+    const cx = try context_mod.Context.create(alloc, host_mod.Host.from(Game, f.game), .{ .bytes = text, .hide = "scenes/none.scene", .path = "scenes/t.scene", .console = f.con });
+    defer cx.destroy(host_mod.Host.from(Game, f.game));
+    var cv: gfx.Canvas = .{};
+    defer {
+        cv.verts.deinit(fileio.alloc);
+        cv.cmds.deinit(fileio.alloc);
+        cv.items.deinit(fileio.alloc);
+        cv.fx_params.deinit(fileio.alloc);
+    }
+    cx.draw(loaded, host_mod.Host.from(Game, f.game), &cv);
+
+    var sprites: usize = 0;
+    for (cv.cmds.items) |cmd| {
+        if (cmd.repeat != .clamp_nearest) continue;
+        sprites += 1;
+        const v = cv.verts.items[cmd.first..][0..4];
+        try std.testing.expectEqual(@as(f32, 16), v[1].x - v[0].x);
+        try std.testing.expectEqual(@as(f32, 16), v[2].y - v[1].y);
+        try std.testing.expectEqual(@as([2]f32, .{ 0, 0 }), .{ v[0].u, v[0].v });
+        try std.testing.expectEqual(@as([2]f32, .{ 0.25, 1 }), .{ v[2].u, v[2].v });
+    }
+    try std.testing.expectEqual(@as(usize, 1), sprites);
+    try std.testing.expectEqual(@as(f32, 0), f.doc.world().get(sprite2d.Sprite2D, f.doc.entity(4).?).?.region.size.x);
+}
+
+const desk_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .prefab = "prefabs/desk.scene",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 50, 60 } },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: a prefab tab opens with a context only when the scene it was opened from, or the started-on scene, holds the file" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    try f.scratch.write("scenes/desks.scene", desk_scene);
+
+    try f.doc.save();
+
+    _ = try f.doc.openTab("prefabs/torch.scene");
+    try std.testing.expectEqualStrings("scenes/t.scene", f.doc.context.?.path);
+    const desk = try f.doc.openTab("prefabs/desk.scene");
+    try std.testing.expectEqual(@as(usize, 1), f.doc.contextCandidates(desk).len);
+    try std.testing.expectEqual(@as(?[]const u8, null), f.doc.tabContext());
+    try std.testing.expect(f.doc.context == null);
+
+    f.doc.setContextOn(.{ .on = true });
+    try std.testing.expectEqualStrings("scenes/desks.scene", f.doc.context.?.path);
+    f.doc.setContextOn(.{ .on = false });
+    try std.testing.expect(f.doc.context == null);
+    f.doc.setContextOn(.{ .on = true });
+    try f.doc.closeTab(desk);
+
+    _ = try f.doc.openTab("scenes/desks.scene");
+    _ = try f.doc.openTab("prefabs/desk.scene");
+    try std.testing.expectEqualStrings("scenes/desks.scene", f.doc.context.?.path);
+}
+
 test "editor: leaving an instance out of a context says where its file sits in the parent" {
     var f = try Fixture.initDisk();
     defer f.deinit();
@@ -1662,6 +1747,8 @@ test "editor: finding a file's scenes ends when scenes name each other" {
     var lb: [200]u8 = undefined;
     try std.testing.expectEqualStrings("scenes/nest_cyc_a.scene", f.doc.contextCandidates(f.doc.active_tab)[0]);
     try std.testing.expectEqualStrings("scenes/nest_cyc_b.scene (via scenes/nest_cyc_a.scene)", f.doc.contextLabel(f.doc.active_tab, 1, &lb));
+    try std.testing.expect(f.doc.context == null);
+    f.doc.setContextOn(.{ .on = true });
     var said = false;
     for (0..f.con.len()) |i| said = said or std.mem.find(u8, f.con.at(i).slice(), "prefab cycle") != null;
     try std.testing.expect(said);
@@ -1799,7 +1886,7 @@ test "editor: the Inspector rows of a TimelinePlayer name the entity of each tra
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
     anim.install(&world, .{ .registry = &reg, .source = source.source() });
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = true });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", cutscene_scene, .{ .diag = &diag });
@@ -1847,7 +1934,7 @@ test "editor: the Inspector rows of a TimelinePlayer show #Name tracks as found,
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
     anim.install(&world, .{ .registry = &reg, .source = source.source() });
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = true });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", names_scene, .{ .diag = &diag });
@@ -2153,4 +2240,217 @@ test "editor: a prefab file with an unknown component opens in a tab, its block 
     try std.testing.expectEqual(@as(usize, 1), f.doc.nodeOf(inst).?.node.unread.len);
     try std.testing.expect(!f.doc.hasUnread(inst));
     try std.testing.expectError(error.NotSavable, f.doc.removePrefabUnread(sid, 0));
+}
+
+const Click = struct { at: Vec2, hit: bool };
+
+fn expectClicks(f: *Fixture, sid: u32, clicks: []const Click) !void {
+    var items: std.ArrayList(Doc.Item) = .empty;
+    defer items.deinit(alloc);
+    try f.doc.list(&items);
+    var hits: std.ArrayList(Doc.Hit) = .empty;
+    defer hits.deinit(alloc);
+    for (clicks) |c| {
+        try f.doc.pick(.{ .items = items.items, .at = c.at, .slack = 0, .out = &hits });
+        const first: ?u32 = if (hits.items.len > 0) hits.items[0].sid else null;
+        std.testing.expectEqual(if (c.hit) sid else null, first) catch |err| {
+            log.err("a click at {d}, {d} picks {?d}\n", .{ c.at.x, c.at.y, first });
+            return err;
+        };
+    }
+}
+
+const sheet_path = "test/sheet.png";
+const sheet_size = Vec2{ .x = 64, .y = 32 };
+
+const SheetFixture = struct {
+    f: Fixture,
+    loaded: *RunAssets,
+
+    fn init() !SheetFixture {
+        var f = try Fixture.init();
+        errdefer f.deinit();
+        const loaded = try RunAssets.create(.{ .gpa = alloc });
+        loaded.registerTexture(sheet_path, .{ .w = sheet_size.x, .h = sheet_size.y });
+        f.doc.run_assets = loaded;
+        return .{ .f = f, .loaded = loaded };
+    }
+
+    fn deinit(t: *SheetFixture) void {
+        t.f.deinit();
+        t.loaded.destroy();
+    }
+};
+
+test "editor: a click on the body of a sprite picks it by the whole texture, from its pivot" {
+    var t = try SheetFixture.init();
+    defer t.deinit();
+    const f = &t.f;
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
+    try f.doc.setField(4, "Sprite2D", "pivot", sheet_size.scale(-0.5));
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 60, .y = 35 }, .hit = true }, .{ .at = .{ .x = 12, .y = 12 }, .hit = true }, .{ .at = .{ .x = 80, .y = 35 }, .hit = false }, .{ .at = .{ .x = 5, .y = 5 }, .hit = false } });
+}
+
+test "editor: a sprite with a region is picked by the region, and a flip mirrors it about the pivot" {
+    var t = try SheetFixture.init();
+    defer t.deinit();
+    const f = &t.f;
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
+    try f.doc.setField(4, "Sprite2D", "region", m.Rect.r(16, 0, 16, 16));
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 16, .y = 16 }, .hit = true }, .{ .at = .{ .x = 4, .y = 4 }, .hit = true }, .{ .at = .{ .x = 30, .y = 12 }, .hit = false } });
+
+    try f.doc.setField(4, "Sprite2D", "pivot", Vec2{ .x = -8, .y = -8 });
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 20, .y = 20 }, .hit = true }, .{ .at = .{ .x = 0, .y = 20 }, .hit = false } });
+    try f.doc.setField(4, "Sprite2D", "flip_x", true);
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 0, .y = 20 }, .hit = true }, .{ .at = .{ .x = 20, .y = 20 }, .hit = false } });
+}
+
+test "editor: a scaled and turned sprite is picked by the turned rectangle" {
+    var t = try SheetFixture.init();
+    defer t.deinit();
+    const f = &t.f;
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
+    try f.doc.setField(4, "Sprite2D", "region", m.Rect.r(16, 0, 16, 16));
+    try f.doc.setField(4, "Sprite2D", "pivot", Vec2{ .x = -8, .y = -8 });
+    try f.doc.setField(4, "Transform2D", "scale", Vec2{ .x = 2, .y = 1 });
+    try f.doc.setField(4, "Transform2D", "rot_deg", @as(f32, 90));
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 0, .y = 38 }, .hit = true }, .{ .at = .{ .x = -4, .y = 12 }, .hit = true }, .{ .at = .{ .x = 20, .y = 20 }, .hit = false }, .{ .at = .{ .x = 0, .y = 44 }, .hit = false } });
+}
+
+test "editor: an entity that draws a sprite has its outline and no marker, and one that draws nothing has a marker at its world position" {
+    var t = try SheetFixture.init();
+    defer t.deinit();
+    const f = &t.f;
+    try f.doc.addComponent(4, "Sprite2D");
+    const empty = f.doc.shapesOf(f.doc.entity(4).?);
+    try std.testing.expectEqual(@as(usize, 1), empty.len);
+    try std.testing.expectEqual(host_mod.ShapeKind.marker, empty.slice()[0].kind);
+
+    try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
+    const drawn = f.doc.shapesOf(f.doc.entity(4).?);
+    try std.testing.expectEqual(@as(usize, 1), drawn.len);
+    try std.testing.expectEqual(host_mod.ShapeKind.sprite, drawn.slice()[0].kind);
+
+    const child = f.doc.shapesOf(f.doc.entity(5).?);
+    try std.testing.expectEqual(@as(usize, 1), child.len);
+    try std.testing.expectEqual(Vec2{ .x = 101, .y = 51 }, child.slice()[0].geom.point);
+    try expectClicks(f, 5, &.{ .{ .at = .{ .x = 103, .y = 53 }, .hit = true }, .{ .at = .{ .x = 1, .y = 40 }, .hit = false } });
+}
+
+test "editor: a click on two sprites that overlap picks the one drawn on top, by z and then by scene order, and the other comes second" {
+    var t = try SheetFixture.init();
+    defer t.deinit();
+    const f = &t.f;
+    for ([_]u32{ 2, 5 }) |sid| {
+        try f.doc.addComponent(sid, "Sprite2D");
+        try f.doc.setField(sid, "Sprite2D", "texture", sheet_path);
+    }
+    var items: std.ArrayList(Doc.Item) = .empty;
+    defer items.deinit(alloc);
+    try f.doc.list(&items);
+    var hits: std.ArrayList(Doc.Hit) = .empty;
+    defer hits.deinit(alloc);
+
+    try f.doc.pick(.{ .items = items.items, .at = .{ .x = 100, .y = 50 }, .slack = 0, .out = &hits });
+    try std.testing.expectEqual(@as(usize, 2), hits.items.len);
+    try std.testing.expectEqual(@as(u32, 5), hits.items[0].sid);
+    try std.testing.expectEqual(@as(u32, 2), hits.items[1].sid);
+
+    try f.doc.setField(2, "Sprite2D", "z", @as(i32, 3));
+    try f.doc.pick(.{ .items = items.items, .at = .{ .x = 100, .y = 50 }, .slack = 0, .out = &hits });
+    try std.testing.expectEqual(@as(u32, 2), hits.items[0].sid);
+    try std.testing.expectEqual(@as(u32, 5), hits.items[1].sid);
+
+    try f.doc.pick(.{ .items = items.items, .at = .{ .x = 68.5, .y = 50 }, .slack = 0, .out = &hits });
+    try std.testing.expectEqual(@as(usize, 1), hits.items.len);
+    try std.testing.expectEqual(@as(u32, 2), hits.items[0].sid);
+}
+
+test "editor: a sprite with an animator is picked by the frame the Scene view shows, not by its whole sheet" {
+    var t = try SheetFixture.init();
+    defer t.deinit();
+    const f = &t.f;
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
+    try expectClicks(f, 4, &.{.{ .at = .{ .x = 35, .y = 10 }, .hit = true }});
+
+    try f.doc.addComponent(4, "SpriteAnimator2D");
+    try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
+    try f.doc.setField(4, "SpriteAnimator2D", "clip", "walk");
+    f.doc.previewAnimators(1.0 / 60.0);
+    f.doc.previewAnimatorsEnd();
+    f.doc.forgetShapes();
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 16, .y = 16 }, .hit = true }, .{ .at = .{ .x = 35, .y = 10 }, .hit = false } });
+}
+
+test "editor: a sprite with a Parallax2D is picked where the game's view draws it" {
+    var t = try SheetFixture.init();
+    defer t.deinit();
+    const f = &t.f;
+    const gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+    defer gx.destroy();
+    var link: ecs.RunLink = .{ .gpa = alloc, .gfx = gx, .assets = t.loaded };
+    defer link.deinit();
+    f.game.link = &link;
+    try f.doc.reloadFiles();
+    gx.setView(.{ .x = 200, .y = 0 }, 1);
+
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.setField(4, "Sprite2D", "texture", sheet_path);
+    try expectClicks(f, 4, &.{.{ .at = .{ .x = 10, .y = 10 }, .hit = true }});
+    try f.doc.addComponent(4, "Parallax2D");
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 110, .y = 10 }, .hit = true }, .{ .at = .{ .x = 10, .y = 10 }, .hit = false } });
+
+    try f.doc.setField(4, "Parallax2D", "repeat", Vec2{ .x = 300, .y = 0 });
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 110, .y = 10 }, .hit = true }, .{ .at = .{ .x = 410, .y = 10 }, .hit = false } });
+    gx.setView(.{ .x = 800, .y = 0 }, 1);
+    f.doc.forgetShapes();
+    try expectClicks(f, 4, &.{ .{ .at = .{ .x = 710, .y = 10 }, .hit = true }, .{ .at = .{ .x = 410, .y = 10 }, .hit = false } });
+}
+
+const corner_mesh = [_]gfx.MeshVertex{ .{ .pos = .{} }, .{ .pos = .{ .x = 40, .y = 0 } }, .{ .pos = .{ .x = 0, .y = 20 } } };
+
+test "editor: a click on a Mesh2D picks it by the rectangle around its vertices, turned with the entity" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.addComponent(4, "Mesh2D");
+    const mesh = f.doc.world().get(mesh2d.Mesh2D, f.doc.entity(4).?).?;
+    mesh.vertices = &corner_mesh;
+    mesh.indices = &.{ 0, 1, 2 };
+    try expectClicks(&f, 4, &.{ .{ .at = .{ .x = 45, .y = 28 }, .hit = true }, .{ .at = .{ .x = 60, .y = 20 }, .hit = false } });
+    try std.testing.expectEqual(host_mod.ShapeKind.sprite, f.doc.shapesOf(f.doc.entity(4).?).slice()[0].kind);
+
+    try f.doc.setField(4, "Transform2D", "rot_deg", @as(f32, 90));
+    try expectClicks(&f, 4, &.{ .{ .at = .{ .x = 0, .y = 45 }, .hit = true }, .{ .at = .{ .x = 45, .y = 28 }, .hit = false } });
+}
+
+test "editor: a click on overlapping outlines lists the higher z first, then at one z a point, the sprites with the later scene id first, and the other outlines with the smaller first" {
+    var t = try SheetFixture.init();
+    defer t.deinit();
+    const f = &t.f;
+    const at = Vec2{ .x = 150, .y = 160 };
+    const small = try f.doc.createEntity("small");
+    try f.doc.addComponent(small, "Wall");
+    try f.doc.setField(small, "Wall", "tiles", m.Rect.r(3, 3, 1, 1));
+    for ([_]u32{ 3, 4, 5 }) |sid| {
+        try f.doc.addComponent(sid, "Sprite2D");
+        try f.doc.setField(sid, "Sprite2D", "texture", sheet_path);
+    }
+    try f.doc.setField(3, "Sprite2D", "z", @as(i32, 2));
+    for ([_]u32{ 2, 3, 4 }) |sid| try f.doc.setPos(.{ .sid = sid, .pos = at });
+    try f.doc.closeEdit();
+
+    var items: std.ArrayList(Doc.Item) = .empty;
+    defer items.deinit(alloc);
+    try f.doc.list(&items);
+    var hits: std.ArrayList(Doc.Hit) = .empty;
+    defer hits.deinit(alloc);
+    try f.doc.pick(.{ .items = items.items, .at = at, .slack = 0, .out = &hits });
+    var order: [6]u32 = undefined;
+    try std.testing.expectEqual(order.len, hits.items.len);
+    for (&order, hits.items) |*o, h| o.* = h.sid;
+    try std.testing.expectEqualSlices(u32, &.{ 3, 2, 5, 4, small, 1 }, &order);
 }

@@ -883,7 +883,7 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     ;
     var w = try newWorld(0);
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "p3.zon", text, .{ .diag = &diag }) catch |e| {
@@ -912,7 +912,7 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     // Loading the saved text and saving again gives the same bytes.
     var w2 = try newWorld(0);
     defer w2.deinit();
-    var p2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var p2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer p2.deinit();
     const savedz = try scene.dupeZ(alloc, saved);
     defer alloc.free(savedz);

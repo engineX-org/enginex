@@ -161,7 +161,7 @@ const Fx = struct {
         r.game.shapes = .{};
         r.game.link = .{ .gpa = alloc, .assets = r.loaded };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
-        r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source(), .keep_unknown = true });
+        r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source() });
         try r.game.load(o.scene_text);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.scratch.path(), .console = &r.con });
         r.con = .{};
@@ -786,8 +786,8 @@ const rider_path = "prefabs/rider.scene";
 const level_path = "scenes/level.scene";
 const open_path = "scenes/t.scene";
 const broken_path = "scenes/broken.scene";
-const broken_scene = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Nope = .{ .joint = \"chin\" } } } } }\n";
-const broken_note = "skipped scenes/broken.scene (1:63: error: unknown component .Nope";
+const broken_scene = ".{ .version = 1, .entities = .{ .{ .id = 1, .nope = .{ .joint = \"chin\" } } } }\n";
+const broken_note = "skipped scenes/broken.scene (1:46: error: unknown key .nope";
 
 const face_graph =
     \\.{

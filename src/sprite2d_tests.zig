@@ -35,12 +35,13 @@ const Fx = struct {
         errdefer f.gx.destroy();
         f.run_assets = try Assets.create(.{ .gpa = o.gpa });
         errdefer f.run_assets.destroy();
+        f.run_assets.registerTexture("a.png", .{ .w = 1, .h = 1 });
         f.link = .{ .gpa = o.gpa, .gfx = f.gx, .assets = f.run_assets };
         errdefer f.link.deinit();
         f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &f.link });
         errdefer f.world.deinit();
         f.reg = registry();
-        f.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = scene.Source.none, .keep_unknown = false });
+        f.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = scene.Source.none });
         errdefer f.prefabs.deinit();
         tr.install2D(&f.world);
         camera2d.install(&f.world, .{});

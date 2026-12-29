@@ -30,7 +30,7 @@ pub const PrefabChild = struct {
     node: u32,
 };
 
-/// What a load with `Prefabs.keep_unknown` kept of an entity because this build cannot read it. `save`
+/// What a load kept of an entity because this build cannot read it. `save`
 /// writes it back as the file had it. The strings belong to the scene's arena.
 pub const Unread = struct {
     /// In file order.

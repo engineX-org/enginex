@@ -1,7 +1,8 @@
 # 2D physics
 
 `enginex.physics2d` puts Box2D bodies behind components. Courier's world runs on
-it, as `examples/courier/README.md` describes.
+it, as `examples/courier/README.md` in the engine repository
+describes.
 
 ## Layers and install
 

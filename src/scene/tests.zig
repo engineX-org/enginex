@@ -132,7 +132,7 @@ test "scene: every field kind round trips and the saved text is canonical" {
     ;
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "t.zon", text, .{ .diag = &diag }) catch |e| {
@@ -190,7 +190,7 @@ test "scene: a Vec3 and a Quat load from the named form and save as lists" {
     ;
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&w, &prefabs, "t.zon", text, .{});
     defer loaded.deinit();
@@ -212,7 +212,7 @@ test "scene: load, save, load gives the same world" {
     ;
     var w1 = try newWorld();
     defer w1.deinit();
-    var p1 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var p1 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer p1.deinit();
     var l1 = try scene.loadBytes(&w1, &p1, "a.zon", text, .{});
     defer l1.deinit();
@@ -221,7 +221,7 @@ test "scene: load, save, load gives the same world" {
 
     var w2 = try newWorld();
     defer w2.deinit();
-    var p2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var p2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer p2.deinit();
     const s1z = try scene.dupeZ(alloc, s1);
     defer alloc.free(s1z);
@@ -243,7 +243,7 @@ test "scene: fields missing from a file keep their defaults" {
     const reg = registry();
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, "d.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Kitchen = .{ .count = 9 }, .physics_none = .{} } } } }"[0..0] ++ ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Kitchen = .{ .count = 9 } } } } }", .{});
     defer l.deinit();
@@ -254,25 +254,38 @@ test "scene: fields missing from a file keep their defaults" {
     try std.testing.expect(k.maybe == null);
 }
 
-fn expectError(text: [:0]const u8, expected_err: anyerror, expected_msg: []const u8) !void {
-    const reg = registry();
+fn firstProblem(prefabs: *scene.Prefabs, name: []const u8, text: [:0]const u8) ![]u8 {
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
-    defer prefabs.deinit();
     var diag: scene.Diag = .{};
-    const r = scene.loadBytes(&w, &prefabs, "bad.zon", text, .{ .diag = &diag });
-    if (r) |*ok| {
-        var o = ok.*;
-        o.deinit();
-        return error.TestExpectedError;
-    } else |err| try std.testing.expectEqual(expected_err, err);
-    if (std.mem.find(u8, diag.message(), expected_msg) == null) {
-        log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
+    var loaded = scene.loadBytes(&w, prefabs, name, text, .{ .diag = &diag, .quiet = true }) catch |err| {
+        try std.testing.expectEqual(error.InvalidScene, err);
+        try std.testing.expectEqual(@as(usize, 0), w.entityCount());
+        return alloc.dupe(u8, diag.message());
+    };
+    defer loaded.deinit();
+    if (loaded.problems.len == 0) return error.TestExpectedError;
+    return alloc.dupe(u8, loaded.problems[0]);
+}
+
+fn expectProblem(prefabs: *scene.Prefabs, name: []const u8, text: [:0]const u8, expected_msg: []const u8) !void {
+    const quiet = prefabs.quiet;
+    prefabs.quiet = true;
+    defer prefabs.quiet = quiet;
+    const got = try firstProblem(prefabs, name, text);
+    defer alloc.free(got);
+    if (std.mem.find(u8, got, expected_msg) == null) {
+        log.err("message was:\n{s}\nwanted: {s}\n", .{ got, expected_msg });
         return error.TestUnexpectedMessage;
     }
-    // A failed load leaves no entity behind.
-    try std.testing.expectEqual(@as(usize, 0), w.entityCount());
+}
+
+fn expectError(text: [:0]const u8, expected_err: anyerror, expected_msg: []const u8) !void {
+    try std.testing.expectEqual(error.InvalidScene, expected_err);
+    const reg = registry();
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs.deinit();
+    try expectProblem(&prefabs, "bad.zon", text, expected_msg);
 }
 
 test "scene: errors name the file, line and column" {
@@ -330,7 +343,7 @@ test "scene: references work across entities and ChildOf builds a hierarchy" {
     const reg = registry();
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, "h.zon",
         \\.{ .version = 1, .entities = .{
@@ -352,7 +365,7 @@ test "scene: saving a reference to an entity without an id fails" {
     const reg = registry();
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, "r.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Kitchen = .{} } } } }", .{});
     defer l.deinit();
@@ -408,7 +421,7 @@ test "scene: prefab values are the baseline and only overrides are saved" {
     ;
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var l = scene.loadBytes(&w, &prefabs, "p.zon", text, .{ .diag = &diag }) catch |e| {
@@ -444,7 +457,7 @@ test "scene: instantiate makes a runtime entity from a prefab" {
     const files = embedded(&.{.{ .path = "prefabs/rock.scene", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{ .count = 5 }, .Car = .{} } }" }});
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     const e = try scene.instantiate(&w, &prefabs, "prefabs/rock.scene", .{});
     try std.testing.expectEqual(@as(u8, 5), w.get(Kitchen, e).?.count);
@@ -466,22 +479,18 @@ test "scene: a prefab that is missing or broken is reported with its own file na
     const files = embedded(&.{.{ .path = "prefabs/bad.scene", .bytes = ".{ .version = 1, .components = .{\n .Kitchen = .{ .count = 1 },\n .Nope = .{} } }" }});
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
-    var diag: scene.Diag = .{};
-    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "s.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/bad.scene\" } } }", .{ .diag = &diag }));
-    try std.testing.expect(std.mem.find(u8, diag.message(), "prefabs/bad.scene:3:3: error: unknown component .Nope") != null);
-    var diag2: scene.Diag = .{};
-    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "s.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/none.scene\" } } }", .{ .diag = &diag2 }));
-    try std.testing.expect(std.mem.find(u8, diag2.message(), "s.zon:1:") != null);
-    try std.testing.expect(std.mem.find(u8, diag2.message(), "prefab \"prefabs/none.scene\" not found") != null);
+    try expectProblem(&prefabs, "s.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/bad.scene\" } } }", "prefabs/bad.scene:3:3: error: unknown component .Nope");
+    try expectProblem(&prefabs, "s.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/none.scene\" } } }", "s.zon:1:");
+    try expectProblem(&prefabs, "s.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/none.scene\" } } }", "prefab \"prefabs/none.scene\" not found");
 }
 
 test "scene: derived components exist after load and are not saved" {
     const reg = registry();
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, "c.zon", ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Car = .{ .speed = 3 } } } } }", .{});
     defer l.deinit();
@@ -547,7 +556,7 @@ test "scene: unload destroys the loaded entities" {
     const reg = registry();
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, "u.zon", ".{ .version = 1, .entities = .{ .{ .id = 1 }, .{ .id = 2 } } }", .{});
     defer l.deinit();
@@ -575,20 +584,7 @@ fn loadOk(w: *ecs.World, prefabs: *scene.Prefabs, text: [:0]const u8) !scene.Loa
 
 /// A scene load that must fail; returns the message for the caller to check.
 fn loadFails(prefabs: *scene.Prefabs, text: [:0]const u8, expected_msg: []const u8) !void {
-    var w = try newWorld();
-    defer w.deinit();
-    var diag: scene.Diag = .{};
-    const r = scene.loadBytes(&w, prefabs, "s.zon", text, .{ .diag = &diag });
-    if (r) |*ok| {
-        var o = ok.*;
-        o.deinit();
-        return error.TestExpectedError;
-    } else |err| try std.testing.expectEqual(error.InvalidScene, err);
-    if (std.mem.find(u8, diag.message(), expected_msg) == null) {
-        log.err("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
-        return error.TestUnexpectedMessage;
-    }
-    try std.testing.expectEqual(@as(usize, 0), w.entityCount());
+    try expectProblem(prefabs, "s.zon", text, expected_msg);
 }
 
 const tree_prefab =
@@ -612,7 +608,7 @@ test "scene: a prefab tree spawns its root and children with the hierarchy" {
     const files = embedded(&.{.{ .path = "prefabs/tree.scene", .bytes = tree_prefab }});
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 5, .prefab = \"prefabs/tree.scene\", .components = .{ .Transform2D = .{ .pos = .{ 100, 200 } } } } } }");
     defer l.deinit();
@@ -669,7 +665,7 @@ fn expectRoundTrip(source: scene.Source, text: []const u8) !void {
     const reg = registry();
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = source, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = source });
     defer prefabs.deinit();
     const z = try scene.dupeZ(alloc, text);
     defer alloc.free(z);
@@ -692,7 +688,7 @@ test "scene: a variant chain applies base first and the last layer wins" {
     const files = embedded(&variant_files);
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/top.scene\", .components = .{ .Kitchen = .{ .ratio = 0.9 } } } } }");
     defer l.deinit();
@@ -720,7 +716,7 @@ test "scene: a prefab that contains itself is a cycle with a readable path" {
         .{ .path = "prefabs/c.scene", .bytes = ".{ .version = 1,\n\n    .prefab = \"prefabs/a.scene\" }" },
         .{ .path = "prefabs/self.scene", .bytes = ".{ .version = 1, .prefab = \"prefabs/self.scene\" }" },
     });
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/a.scene\" } } }", "prefabs/c.scene:3:15: error: prefab cycle: prefabs/a.scene -> prefabs/b.scene -> prefabs/c.scene -> prefabs/a.scene");
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/self.scene\" } } }", "prefabs/self.scene:1:28: error: prefab cycle: prefabs/self.scene -> prefabs/self.scene");
@@ -761,7 +757,7 @@ test "scene: removing a component at the scene and at a variant" {
     ;
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, text);
     defer l.deinit();
@@ -806,7 +802,7 @@ test "scene: a component a variant removed can be added again by the scene, from
     ;
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, text);
     defer l.deinit();
@@ -826,7 +822,7 @@ test "scene: removing a component the prefab chain does not have is an error" {
         .{ .path = "prefabs/base.scene", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{} } }" },
         .{ .path = "prefabs/bad.scene", .bytes = ".{ .version = 1,\n .prefab = \"prefabs/base.scene\",\n .remove = .{ .Tag } }" },
     });
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/base.scene\", .remove = .{ .Tag } } } }", "s.zon:2:59: error: cannot remove Tag: the prefab chain of this entity does not have it");
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/bad.scene\" } } }", "prefabs/bad.scene:3:15: error: cannot remove Tag");
@@ -880,7 +876,7 @@ test "scene: a scene overrides, removes and adds components of children by local
     ;
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, text);
     defer l.deinit();
@@ -936,7 +932,7 @@ test "scene: child scene ids survive a reordered prefab, new nodes get fresh ids
         const files = embedded(&.{.{ .path = "prefabs/lamp.scene", .bytes = reordered }});
         var w = try newWorld();
         defer w.deinit();
-        var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+        var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
         defer prefabs.deinit();
         var l = try loadOk(&w, &prefabs, text);
         defer l.deinit();
@@ -961,7 +957,7 @@ test "scene: child scene ids survive a reordered prefab, new nodes get fresh ids
         const files = embedded(&.{.{ .path = "prefabs/lamp.scene", .bytes = bigger }});
         var w = try newWorld();
         defer w.deinit();
-        var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+        var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
         defer prefabs.deinit();
         var l = try loadOk(&w, &prefabs, text);
         defer l.deinit();
@@ -983,7 +979,7 @@ test "scene: child scene ids survive a reordered prefab, new nodes get fresh ids
         const files = embedded(&.{.{ .path = "prefabs/lamp.scene", .bytes = smaller }});
         var w = try newWorld();
         defer w.deinit();
-        var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+        var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
         defer prefabs.deinit();
         var l = try loadOk(&w, &prefabs, text);
         defer l.deinit();
@@ -1000,7 +996,7 @@ test "scene: child scene ids survive a reordered prefab, new nodes get fresh ids
 test "scene: errors in children entries name the line and column" {
     const reg = registry();
     const files = embedded(&.{.{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab }});
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/lamp.scene\", .children = .{ .{ .local = 2, .id = 1 } } } } }", "s.zon:2:");
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .children = .{} } } }", ".children changes the nodes of a prefab, so it needs a .prefab");
@@ -1032,7 +1028,7 @@ test "scene: a variant of a tree overrides its nodes and a nested prefab is reac
     });
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     const text =
         \\.{
@@ -1080,7 +1076,7 @@ test "scene: a variant of a tree overrides its nodes and a nested prefab is reac
         .{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab },
         .{ .path = "prefabs/bad.scene", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp.scene\", .children = .{\n    .{ .local = 9 },\n} }" },
     });
-    var p2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = bad.source(), .keep_unknown = false });
+    var p2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = bad.source() });
     defer p2.deinit();
     try loadFails(&p2, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/bad.scene\" } } }", "prefabs/bad.scene:2:17: error: prefab \"prefabs/lamp.scene\" has no child 9");
 }
@@ -1090,7 +1086,7 @@ test "scene: instantiate spawns a tree and gives its nodes ids from next_id" {
     const files = embedded(&.{.{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab }});
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     const r = try scene.instantiate(&w, &prefabs, "prefabs/lamp.scene", .{});
     try std.testing.expectEqual(@as(usize, 3), w.entityCount());
@@ -1113,7 +1109,7 @@ test "scene: save writes the differences from the whole chain, also for children
     const files = embedded(&.{.{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab }});
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.scene\" } } }");
     defer l.deinit();
@@ -1176,7 +1172,7 @@ test "scene: origin metadata tells inherited, overridden, added and removed" {
     const files = embedded(&variant_files);
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/top.scene\", .remove = .{ .Tag }, .components = .{ .Kitchen = .{ .ratio = 0.9 }, .Car = .{} } } } }");
     defer l.deinit();
@@ -1242,7 +1238,7 @@ test "scene: origin metadata of a tree child, and of an entity without a prefab"
     const files = embedded(&.{.{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab }});
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.scene\", .children = .{ .{ .local = 2, .id = 9, .components = .{ .Kitchen = .{ .count = 5 } } } } }, .{ .id = 20, .components = .{ .Kitchen = .{} } } } }");
     defer l.deinit();
@@ -1283,7 +1279,7 @@ test "scene: loading 10000 entities, with the time printed" {
     const files = embedded(&.{.{ .path = "prefabs/p.scene", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{ .words = .{ \"x\" } }, .Car = .{} } }" }});
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     // How much of the load is the ZON parser itself (std.zig.Ast and Zoir), which every .zon reader pays.
     const tp0 = ms();
@@ -1343,7 +1339,7 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
         var counting = std.testing.FailingAllocator.init(alloc, .{});
         var sw = try newWorld();
         defer sw.deinit();
-        var sp = scene.Prefabs.init(.{ .gpa = counting.allocator(), .reg = &reg, .source = files.source(), .keep_unknown = false });
+        var sp = scene.Prefabs.init(.{ .gpa = counting.allocator(), .reg = &reg, .source = files.source() });
         defer sp.deinit();
         var sl = try loadOk(&sw, &sp, sample);
         defer sl.deinit();
@@ -1356,7 +1352,7 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
 
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     const t0 = ms();
     var l = try loadOk(&w, &prefabs, bytes);
@@ -1386,7 +1382,7 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
 test "scene: .remove takes enum literals and says so when it gets a string" {
     const reg = registry();
     const files = embedded(&.{.{ .path = "prefabs/base.scene", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{}, .Tag = .{} } }" }});
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/base.scene\", .remove = .{ \"Tag\" } } } }", "s.zon:2:59: error: .remove names components as enum literals: write .Tag instead of \"Tag\"");
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/base.scene\", .remove = .{ 3 } } } }", "s.zon:2:59: error: expected a component name like .Collider2D in .remove");
@@ -1408,7 +1404,7 @@ test "scene: a scene instance deletes children of its prefab with their descenda
     const files = embedded(&post_files);
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     // The post has the nodes 1, 2 (a lamp with the nodes 2.2 and 2.3) and 3 (an arm on the lamp).
     var all = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/post.scene\" } } }");
@@ -1440,7 +1436,7 @@ test "scene: removing a node removes what is nested in it and what hangs on it" 
     const files = embedded(&post_files);
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     // Node 2 is the lamp: its nested bulb and shade go, and so does the arm whose parent is the lamp.
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/post.scene\", .removed_children = .{2} } } }");
@@ -1457,7 +1453,7 @@ test "scene: destroying a prefab child in the world saves as removed_children" {
     const files = embedded(&.{.{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab }});
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.scene\" } } }");
     defer l.deinit();
@@ -1496,7 +1492,7 @@ test "scene: destroying a prefab child in the world saves as removed_children" {
 test "scene: removed_children names a child the prefab has, with line and column" {
     const reg = registry();
     const files = embedded(&post_files);
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/lamp.scene\", .removed_children = .{ 9 } } } }", "s.zon:2:69: error: prefab \"prefabs/lamp.scene\" has no child 9");
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/post.scene\", .removed_children = .{ .{ 2, 7 } } } } }", "s.zon:2:69: error: prefab \"prefabs/post.scene\" has no child 2.7");
@@ -1631,7 +1627,7 @@ test "scene: savePrefab writes canonical text for trees, nested nodes and varian
         .{ .path = "prefabs/empty.scene", .bytes = ".{ .version = 1, .components = .{} }\n" },
         .{ .path = "prefabs/named.scene", .bytes = ".{\n    .version = 1,\n    .name = \"n\",\n    .prefab = \"prefabs/plain.scene\",\n    .remove = .{ .Tag },\n    .components = .{\n        .Kitchen = .{ .count = 5 },\n    },\n}\n" },
     });
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     for (files.files) |f| try expectSavedPrefab(&prefabs, f.path, f.bytes);
 }
@@ -1642,7 +1638,7 @@ test "scene: a messy prefab file saves to the canonical form" {
         .{ .path = "prefabs/plain.scene", .bytes = ".{ .version = 1, .components = .{ .Tag = .{}, .Kitchen = .{ .label = \"x\", .count = 4, .ratio = 0.5 } } }" },
         .{ .path = "prefabs/v.scene", .bytes = ".{ .version = 1, .prefab = \"prefabs/plain.scene\", .components = .{ .Kitchen = .{ .count = 4, .label = \"y\" } } }" },
     });
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     // Fields equal to the default and to the base are left out, components are in registration order.
     try expectSavedPrefab(&prefabs, "prefabs/plain.scene", ".{ .version = 1, .components = .{\n    .Kitchen = .{ .count = 4, .label = \"x\" },\n    .Tag = .{},\n} }\n");
@@ -1658,7 +1654,7 @@ test "scene: applyToPrefab folds what an instance changed into its prefab file" 
     const src: scene.EmbeddedSource = .{ .files = &file_list };
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = src.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = src.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp_big.scene\" } } }");
     defer l.deinit();
@@ -1731,7 +1727,7 @@ test "scene: applyToPrefab on a tree prefab writes local ids for references and 
     const src: scene.EmbeddedSource = .{ .files = &file_list };
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = src.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = src.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.scene\" } } }");
     defer l.deinit();
@@ -1764,7 +1760,7 @@ test "scene: reload keeps the edits of the entities and picks up a changed prefa
     const src: scene.EmbeddedSource = .{ .files = &file_list };
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = src.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = src.source() });
     defer prefabs.deinit();
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.scene\", .components = .{ .Kitchen = .{ .label = \"mine\" } } } } }");
     defer l.deinit();
@@ -1784,11 +1780,15 @@ test "scene: reload keeps the edits of the entities and picks up a changed prefa
     try std.testing.expectEqual(@as(u8, 77), w.get(Kitchen, l.find(3).?).?.count);
     try std.testing.expectEqualStrings("hood", w.get(scene.Name, l.find(3).?).?.str);
 
-    // A prefab that no longer parses leaves the scene as it was.
     file_list[0].bytes = ".{ .version = 1, .entities = .{ .{ .local = 1, .nope = 1 } } }";
     var diag: scene.Diag = .{};
-    try std.testing.expectError(error.InvalidScene, scene.reload(&w, &prefabs, &l, "s.zon", .{ .diag = &diag }));
+    try scene.reload(&w, &prefabs, &l, "s.zon", .{ .diag = &diag, .quiet = true });
+    try std.testing.expectEqual(@as(usize, 1), l.problems.len);
+    try std.testing.expect(w.get(scene.Unread, l.find(1).?).?.prefab != null);
+    file_list[0].bytes = changed_z;
+    try scene.reload(&w, &prefabs, &l, "s.zon", .{ .diag = &diag });
     try std.testing.expectEqual(@as(usize, 3), w.entityCount());
+    try std.testing.expectEqualStrings("mine", w.get(Kitchen, l.find(1).?).?.label);
     try std.testing.expectEqual(@as(u8, 77), w.get(Kitchen, l.find(3).?).?.count);
 }
 
@@ -1834,7 +1834,7 @@ test "scene: a multi-entity scene file is an instance inside another scene, with
     const files = embedded(&nested_files);
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     // Alone, inner has the hub, the post (a tree of 4 nodes once its arm is removed) and the extra node.
     var plain = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"scenes/inner.scene\" } } }");
@@ -1888,7 +1888,7 @@ test "scene: a multi-entity scene file is an instance inside another scene, with
 test "scene: a scene file used as a prefab saves back with its ids, and removed_children survive" {
     const reg = registry();
     const files = embedded(&nested_files);
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
@@ -1919,7 +1919,7 @@ test "scene: applyToPrefab refuses a prefab file that changed on disk after it w
     const src: scene.Source = .{ .ctx = &live, .readFn = LiveText.read };
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = src, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = src });
     defer prefabs.deinit();
     live.text = ".{ .version = 1, .components = .{ .Kitchen = .{ .count = 4 } } }";
     var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/live.scene\" } } }");
@@ -1988,11 +1988,11 @@ test "scene: Scenes loads scenes beside each other, unloads one, and changes to 
         .{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab },
         .{ .path = "scenes/a.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"a1\", .prefab = \"prefabs/lamp.scene\" }, .{ .id = 2, .name = \"a2\", .components = .{ .Transform2D = .{} } } } }" },
         .{ .path = "scenes/b.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"b1\", .components = .{ .Transform2D = .{ .pos = .{ 5, 5 } } } } } }" },
-        .{ .path = "scenes/broken.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Nope = .{} } } } }" },
+        .{ .path = "scenes/broken.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .nope = .{} } } }" },
     });
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var scenes = scene.Scenes.init(alloc, &w, &prefabs);
     defer scenes.deinit();
@@ -2015,7 +2015,7 @@ test "scene: Scenes loads scenes beside each other, unloads one, and changes to 
     // A scene that does not load changes nothing.
     var broken: scene.Diag = .{};
     try std.testing.expectError(error.InvalidScene, scenes.change("scenes/broken.scene", .{ .diag = &broken }));
-    try std.testing.expect(std.mem.find(u8, broken.message(), "unknown component .Nope") != null);
+    try std.testing.expect(std.mem.find(u8, broken.message(), "unknown key .nope") != null);
     try std.testing.expectEqual(@as(usize, 1), scenes.count());
     try std.testing.expect(w.isAlive(b.find(1).?));
     var missing: scene.Diag = .{};
@@ -2043,11 +2043,11 @@ test "scene: Scenes.replaceFirst loads a file in the place of the first scene an
         .{ .path = "scenes/a.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"a1\", .components = .{ .Transform2D = .{} } } } }" },
         .{ .path = "scenes/b.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"b1\", .components = .{ .Transform2D = .{} } } } }" },
         .{ .path = "scenes/c.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"c1\", .components = .{ .Transform2D = .{} } } } }" },
-        .{ .path = "scenes/broken.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Nope = .{} } } } }" },
+        .{ .path = "scenes/broken.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .nope = .{} } } }" },
     });
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
     var scenes = scene.Scenes.init(alloc, &w, &prefabs);
     defer scenes.deinit();
@@ -2076,7 +2076,7 @@ test "scene: Scenes.replaceFirst loads a file in the place of the first scene an
     try std.testing.expectEqual(@as(usize, 2), w.entityCount());
 }
 
-test "scene: a load with keep_unknown keeps unknown components, unreadable values, unknown .remove names and instances of a missing prefab, and save writes the file back" {
+test "scene: a load keeps unknown components, unreadable values, unknown .remove names and instances of a missing prefab, and save writes the file back" {
     const reg = registry();
     const text =
         \\.{
@@ -2132,17 +2132,15 @@ test "scene: a load with keep_unknown keeps unknown components, unreadable value
     });
     var w = try newWorld();
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
 
     var diag: scene.Diag = .{};
-    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "t.scene", text, .{ .diag = &diag }));
-    try std.testing.expectEqualStrings("t.scene:10:18: error: unknown component .Mover", diag.message());
-    try std.testing.expectEqual(@as(usize, 0), w.entityCount());
-
-    prefabs.keep_unknown = true;
+    log.expectErr(.{ .contains = ": warning: " });
     var loaded = try scene.loadBytes(&w, &prefabs, "t.scene", text, .{ .diag = &diag });
     defer loaded.deinit();
+    try std.testing.expect(log.endExpectedErr());
+    try std.testing.expectEqual(@as(u32, 6), log.expectedErrCount());
     try std.testing.expectEqual(@as(usize, 6), loaded.problems.len);
     try std.testing.expect(std.mem.startsWith(u8, loaded.problems[0], "t.scene:9:44: error: unknown field .cuont of Kitchen (fields: "));
     try std.testing.expectEqualStrings("t.scene:10:18: error: unknown component .Mover", loaded.problems[1]);
@@ -2173,13 +2171,34 @@ test "scene: a load with keep_unknown keeps unknown components, unreadable value
     defer alloc.free(saved);
     try std.testing.expectEqualStrings(text, saved);
 
-    try scene.reload(&w, &prefabs, &loaded, "t.scene", .{ .diag = &diag });
+    try scene.reload(&w, &prefabs, &loaded, "t.scene", .{ .diag = &diag, .quiet = true });
     const again = try saveToString(&w, &prefabs);
     defer alloc.free(again);
     try std.testing.expectEqualStrings(text, again);
 }
 
-test "scene: a prefab file with unread blocks loads with keep_unknown, its instances stay instances, and savePrefab writes the file back or with one block changed" {
+test "scene: a load logs one warning for each thing it keeps unread, with the file, line, column and reason" {
+    const reg = registry();
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs.deinit();
+    const text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{}, .Mover = .{} } } } }";
+    log.expectErr(.{ .contains = "t.scene:1:83: warning: unknown component .Mover; kept as the file has it" });
+    var loaded = try scene.loadBytes(&w, &prefabs, "t.scene", text, .{});
+    defer loaded.deinit();
+    try std.testing.expect(log.endExpectedErr());
+    try std.testing.expectEqual(@as(u32, 1), log.expectedErrCount());
+    try std.testing.expect(w.has(physics2d.Transform2D, loaded.find(1).?));
+    try std.testing.expectEqual(@as(usize, 1), loaded.problems.len);
+
+    log.expectErr(.{});
+    var quiet = try scene.loadBytes(&w, &prefabs, "t.scene", text, .{ .quiet = true, .scope = 2 });
+    defer quiet.deinit();
+    try std.testing.expect(!log.endExpectedErr());
+}
+
+test "scene: a prefab file with unread blocks loads, its instances stay instances, and savePrefab writes the file back or with one block changed" {
     const reg = registry();
     const lamp =
         \\.{
@@ -2215,16 +2234,14 @@ test "scene: a prefab file with unread blocks loads with keep_unknown, its insta
     var w = try newWorld();
     defer w.deinit();
     var diag: scene.Diag = .{};
-    {
-        var strict = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = false });
-        defer strict.deinit();
-        try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &strict, "t.scene", text, .{ .diag = &diag }));
-        try std.testing.expect(std.mem.startsWith(u8, diag.message(), "prefabs/lamp.scene:9:32: error: unknown field .cuont of Kitchen"));
-    }
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source(), .keep_unknown = true });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
     defer prefabs.deinit();
+    log.expectErr(.{ .contains = "prefabs/lamp.scene:" });
     var loaded = try scene.loadBytes(&w, &prefabs, "t.scene", text, .{ .diag = &diag });
     defer loaded.deinit();
+    try std.testing.expect(log.endExpectedErr());
+    try std.testing.expectEqual(@as(u32, 3), log.expectedErrCount());
+    prefabs.quiet = true;
     try std.testing.expectEqual(@as(usize, 3), loaded.problems.len);
     try std.testing.expectEqualStrings("prefabs/lamp.scene:10:18: error: unknown component .Glow", loaded.problems[1]);
     try std.testing.expectEqualStrings("prefabs/lamp.scene:16:32: error: unknown component .Gone", loaded.problems[2]);

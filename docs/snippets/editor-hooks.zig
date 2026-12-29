@@ -57,7 +57,6 @@ pub const Shots = struct {
 pub const OwnWorld = struct {
     registry: scene.Registry,
     files: scene.LayeredSource,
-    editor: bool,
     world: ecs.World,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
@@ -83,7 +82,7 @@ pub const OwnWorld = struct {
 
     fn build(g: *OwnWorld, bytes: []const u8) !void {
         g.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
-        g.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &g.registry, .source = g.files.source(), .keep_unknown = g.editor });
+        g.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &g.registry, .source = g.files.source() });
         const text = try scene.dupeZ(gpa, bytes);
         defer gpa.free(text);
         g.loaded = try scene.loadBytes(&g.world, &g.prefabs, "scenes/street.scene", text, .{});
@@ -98,7 +97,7 @@ test "editor hooks: a tier 1 hook gets the run's context" {
     var ctx: e.app.Ctx = undefined;
     ctx.world = &world;
     const reg = scene.Registry.init(scene.gameComponents(.{Wall}));
-    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     const text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 96, 48 } }, .Wall = .{} } } } }";
     var loaded = try scene.loadBytes(&world, &prefabs, "scenes/walls.scene", text, .{});
@@ -131,7 +130,6 @@ test "editor hooks: the document's commands run without a window" {
     var g: OwnWorld = .{
         .registry = scene.Registry.init(scene.gameComponents(.{Wall})),
         .files = .{ .first = scene.Source.none, .second = embedded.source() },
-        .editor = true,
         .world = undefined,
         .prefabs = undefined,
         .loaded = undefined,
@@ -208,7 +206,7 @@ test "editor hooks: a module lists the values of a pick field and names bits" {
     defer world.deinit();
     install(&world);
     const reg = scene.Registry.init(scene.gameComponents(.{Dancer}));
-    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     const text: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Dancer = .{ .moves = \"spin,hop\", .step = \"fly\" } } } } }";
     var loaded = try scene.loadBytes(&world, &prefabs, "scenes/dance.scene", text, .{});
@@ -266,7 +264,7 @@ test "editor hooks: the context hooks draw the game's walls into the canvas" {
     var ctx: e.app.Ctx = undefined;
     ctx.world = &world;
     const reg = scene.Registry.init(scene.gameComponents(.{Wall}));
-    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&world, &prefabs, "scenes/street.scene", street_text, .{});
     defer loaded.deinit();

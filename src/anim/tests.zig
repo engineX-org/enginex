@@ -269,7 +269,7 @@ const Fx = struct {
         const f = try o.gpa.create(Fx);
         errdefer o.gpa.destroy(f);
         f.reg = registry();
-        f.* = .{ .gpa = o.gpa, .reg = f.reg, .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null }), .prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = embedded.source(), .keep_unknown = false }) };
+        f.* = .{ .gpa = o.gpa, .reg = f.reg, .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null }), .prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = embedded.source() }) };
         anim.install(&f.world, .{ .registry = &f.reg, .source = embedded.source() });
         for (0..o.pad) |_| _ = f.world.spawn(.{Rig{}});
         if (o.text) |t| {
@@ -832,6 +832,8 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
 }
 
 test "anim: a timeline file that does not fit the registry says which track and why" {
+    log.expectErr(.{});
+    defer _ = log.endExpectedErr();
     var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const an = f.an();
@@ -846,6 +848,8 @@ test "anim: a timeline file that does not fit the registry says which track and 
 }
 
 test "anim: a player whose timeline cannot be loaded stops and raises timeline_failed" {
+    log.expectErr(.{});
+    defer _ = log.endExpectedErr();
     var f = try Fx.create(.{
         .gpa = alloc,
         .text =

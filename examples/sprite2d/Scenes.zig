@@ -28,6 +28,9 @@ const sheet_files = [_]scene.EmbeddedFile{
 const Scenes = @This();
 
 sheet_source: scene.EmbeddedSource,
+project: scene.DiskSource = .{ .root = e.fileio.project_dir },
+project_first: scene.LayeredSource = undefined,
+edited: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
 reg: scene.Registry,
 current: ?*Loaded,
 link: *ecs.RunLink,
@@ -43,19 +46,42 @@ pub fn init(o: struct { link: *ecs.RunLink }) Scenes {
 
 /// Replaces the world by the one `s` loads. Call it between frames.
 pub fn setup(sc: *Scenes, s: Scene) void {
+    sc.build(.{ .name = @tagName(s), .text = text(s), .prefabs = sc.sheet_source.source() });
+}
+
+pub const editor_scene = "scenes/placed.scene";
+
+/// Replaces the world by the one the scene text `bytes` loads; the editor calls it to rebuild. Prefab
+/// files are looked up in the files the editor serves (`edited.first`), then the project folder, then
+/// the embedded sheets. Call it between frames.
+pub fn reload(sc: *Scenes, bytes: [:0]const u8) void {
+    sc.project_first = .{ .first = sc.project.source(), .second = sc.sheet_source.source() };
+    sc.edited.second = sc.project_first.source();
+    sc.build(.{ .name = editor_scene, .text = bytes, .prefabs = sc.edited.source() });
+}
+
+fn build(sc: *Scenes, o: struct { name: []const u8, text: [:0]const u8, prefabs: scene.Source }) void {
     sc.teardown();
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
     l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
-    l.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &sc.reg, .source = sc.sheet_source.source(), .keep_unknown = false });
+    l.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &sc.reg, .source = o.prefabs });
     e.anim.install(&l.world, .{ .registry = &sc.reg, .source = sc.sheet_source.source() });
     e.sprite2d.install(&l.world);
     var diag: scene.Diag = .{};
-    l.result = scene.loadBytes(&l.world, &l.prefabs, @tagName(s), text(s), .{ .diag = &diag }) catch {
+    l.result = scene.loadBytes(&l.world, &l.prefabs, o.name, o.text, .{ .diag = &diag }) catch {
         e.log.err("sprite2d: {s}\n", .{diag.message()});
         @panic("sprite2d: a scene does not load");
     };
     sc.current = l;
+}
+
+pub fn world(sc: *Scenes) *ecs.World {
+    return &sc.current.?.world;
+}
+
+pub fn refs(sc: *const Scenes) e.editor.SceneRefs {
+    return .{ .prefabs = &sc.current.?.prefabs, .loaded = &sc.current.?.result };
 }
 
 fn teardown(sc: *Scenes) void {

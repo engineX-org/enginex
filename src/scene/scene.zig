@@ -4,7 +4,7 @@
 //! from, and `reflect.zig` for what a component field may be.
 //!
 //!     const reg = scene.Registry.init(scene.gameComponents(.{ Enemy, Mover }));
-//!     var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = source, .keep_unknown = false });
+//!     var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = source });
 //!     var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
 //!     try scene.save(&world, &prefabs, &writer, .{});
 //!     const e = try scene.instantiate(&world, &prefabs, "prefabs/rock.scene", .{});

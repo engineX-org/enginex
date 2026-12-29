@@ -75,7 +75,7 @@ const Made = struct {
 fn load(made: *Made, entities: []const u8) !void {
     const reg = registry();
     made.w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
-    made.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    made.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     const text = try alloc.printSentinel(".{{\n    .version = 1,\n    .entities = .{{\n{s}    }},\n}}\n", .{entities}, 0);
     defer alloc.free(text);
     var diag: scene.Diag = .{};

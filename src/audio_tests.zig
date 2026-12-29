@@ -348,7 +348,7 @@ test "audio: an AudioSource chain with a custom effect loads from a scene, saves
     try std.testing.expectEqualStrings(chain_scene, text);
 }
 
-test "audio: a scene that names an effect type nobody registered fails and says how to register it" {
+test "audio: a scene that names an effect type nobody registered keeps the source unread and says how to register it" {
     const text: [:0]const u8 =
         \\.{ .version = 1, .entities = .{
         \\    .{ .id = 1, .name = "x", .components = .{ .AudioSource = .{ .mixer = .{ .effects = .{ .{ .custom = .{ .effect = .{ .Nobody = .{} } } }, .none, .none, .none } } } } },
@@ -357,12 +357,13 @@ test "audio: a scene that names an effect type nobody registered fails and says 
     const reg = scene.Registry.init(scene.builtin_components);
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
-    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
-    var diag: scene.Diag = .{};
-    try std.testing.expectError(error.InvalidScene, scene.loadBytes(&world, &prefabs, "x.scene", text, .{ .diag = &diag }));
-    try std.testing.expect(std.mem.find(u8, diag.message(), "no effect type .Nobody") != null);
-    try std.testing.expect(std.mem.find(u8, diag.message(), "audio.registerEffect") != null);
+    var kept = try scene.loadBytes(&world, &prefabs, "x.scene", text, .{ .quiet = true });
+    defer kept.deinit();
+    try std.testing.expectEqual(@as(usize, 1), kept.problems.len);
+    try std.testing.expect(std.mem.find(u8, kept.problems[0], "no effect type .Nobody") != null);
+    try std.testing.expect(std.mem.find(u8, kept.problems[0], "audio.registerEffect") != null);
 }
 
 fn setGainFromStack(src: *audio.AudioSource, gain: f32) void {

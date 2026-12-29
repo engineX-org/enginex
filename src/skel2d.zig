@@ -70,6 +70,7 @@
 //! world's skeletons for replay checks.
 const anim = @import("anim/anim.zig");
 const clip_mod = @import("anim/clip.zig");
+const data_files = @import("data_files.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
@@ -642,6 +643,7 @@ pub const Assets = struct {
     rig_store: scene.Store(Rig),
     clip_store: scene.Store(ClipSet),
     arena: std.heap.ArenaAllocator,
+    failed: std.StringHashMapUnmanaged(Failure) = .empty,
     rigs: std.StringHashMapUnmanaged(*const CompiledRig) = .empty,
     clip_sets: std.StringHashMapUnmanaged(*const CompiledClips) = .empty,
     loaded: std.ArrayList(*const Loaded) = .empty,
@@ -650,6 +652,7 @@ pub const Assets = struct {
     /// The message of the last error of `load`.
     diag: scene.Diag = .{},
 
+    const Failure = struct { err: Error, message: []const u8 };
     const BindEntry = struct { compiled: *const graph.Compiled, loaded: *const Loaded, binding: *graph.Binding };
 
     fn init(cfg: Config) Assets {
@@ -659,6 +662,7 @@ pub const Assets = struct {
     pub fn deinit(a: *Assets) void {
         a.rig_store.deinit();
         a.clip_store.deinit();
+        a.failed.deinit(gpa);
         a.rigs.deinit(gpa);
         a.clip_sets.deinit(gpa);
         a.loaded.deinit(gpa);
@@ -667,18 +671,46 @@ pub const Assets = struct {
         a.arena.deinit();
     }
 
+    /// Forgets the files that failed to load: the next `load` reads them again and logs again if
+    /// they still fail. Call it when files may have changed.
+    pub fn forgetFailures(a: *Assets) void {
+        a.failed.clearRetainingCapacity();
+    }
+
     pub fn message(a: *const Assets) []const u8 {
         return a.diag.message();
     }
 
     /// Loads and keeps a rig, and the clips baked for it when `clips_path` is not empty. The same
     /// pointer comes back for the same two paths. A file that is missing, does not parse or does not
-    /// hold together is an error, with the message in `message()`.
+    /// hold together is an error, with the message in `message()`, which is also logged once. A
+    /// failure is remembered until `forgetFailures`.
     pub fn load(a: *Assets, rig_path: []const u8, clips_path: []const u8) Error!*const Loaded {
         for (a.loaded.items) |l| {
             const same_clips = if (l.clips) |c| std.mem.eql(u8, c.path, clips_path) else clips_path.len == 0;
             if (std.mem.eql(u8, l.rig.path, rig_path) and same_clips) return l;
         }
+        var key_buf: [2048]u8 = undefined;
+        const key = std.mem.print(&key_buf, "{s}\x00{s}", .{ rig_path, clips_path }) catch rig_path;
+        if (a.failed.get(key)) |f| {
+            a.diag.reset();
+            a.diag.print("{s}", .{f.message});
+            return f.err;
+        }
+        return a.loadFiles(rig_path, clips_path) catch |err| {
+            if (err == error.OutOfMemory) {
+                log.err("skel2d: {s}: {s}\n", .{ rig_path, @errorName(err) });
+                return err;
+            }
+            const keep = a.arena.allocator();
+            const text = keep.dupe(u8, if (a.diag.len > 0) a.diag.message() else @errorName(err)) catch @panic("oom");
+            log.err("{s}\n", .{text});
+            a.failed.put(gpa, keep.dupe(u8, key) catch @panic("oom"), .{ .err = err, .message = text }) catch @panic("oom");
+            return err;
+        };
+    }
+
+    fn loadFiles(a: *Assets, rig_path: []const u8, clips_path: []const u8) Error!*const Loaded {
         a.diag.reset();
         const ar = a.arena.allocator();
         const rig = a.rigs.get(rig_path) orelse blk: {
@@ -722,11 +754,11 @@ pub const Assets = struct {
     }
 
     pub fn dataSets(a: *Assets) [2]scene.DataSet {
-        var rigs = a.rig_store.dataSet("skel2d", ".skel2d");
+        var rigs = a.rig_store.dataSet("skel2d", data_files.skel2d);
         rigs.edit = false;
         rigs.textFn = rigText;
         rigs.root = a.root;
-        var clips = a.clip_store.dataSet("clips2d", ".clips2d");
+        var clips = a.clip_store.dataSet("clips2d", data_files.clips2d);
         clips.edit = false;
         clips.textFn = clipsText;
         clips.root = a.root;
@@ -789,8 +821,8 @@ pub const Skeleton2D = struct {
     pub const scene_dims = .@"2d";
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
-        .rig = .{ .asset = .data, .ext = ".skel2d" },
-        .clips = .{ .asset = .data, .ext = ".clips2d" },
+        .rig = .{ .asset = .data, .ext = data_files.skel2d },
+        .clips = .{ .asset = .data, .ext = data_files.clips2d },
         .art = .{ .asset = .texture },
         .normal_art = .{ .asset = .texture },
         .specular_art = .{ .asset = .texture },
@@ -932,7 +964,6 @@ fn resolveSkeleton(as: *Assets, s: *Skeleton2D) void {
     if (rt.loaded != null and rt.rig_ptr == @intFromPtr(s.rig.ptr) and rt.clips_ptr == @intFromPtr(s.clips.ptr) and std.mem.eql(u8, rt.loaded.?.rig.path, s.rig)) return;
     if (rt.failed_ptr == @intFromPtr(s.rig.ptr) + s.clips.len) return;
     const l = as.load(s.rig, s.clips) catch {
-        log.err("{s}\n", .{as.message()});
         rt.failed_ptr = @intFromPtr(s.rig.ptr) + s.clips.len;
         rt.loaded = null;
         return;
@@ -951,7 +982,6 @@ fn resolveGraph(an: *anim.Anim, as: *Assets, s: *const Skeleton2D, g: *graph.Ani
     if (g.rt.compiled == null or !std.mem.eql(u8, g.rt.compiled.?.path, g.asset)) {
         if (g.rt.failed_ptr == @intFromPtr(g.asset.ptr)) return;
         const c = an.loadGraph(g.asset) catch {
-            log.err("{s}\n", .{an.message()});
             g.rt.failed_ptr = @intFromPtr(g.asset.ptr);
             return;
         };

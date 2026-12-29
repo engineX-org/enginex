@@ -456,7 +456,6 @@ const unread_tolerance: i32 = 48;
 
 fn unreadOpen(ck: *Check, e: *Editor) void {
     const d = &e.doc;
-    if (!d.refs().prefabs.keep_unknown) return ck.fail("the game made its Prefabs with keep_unknown false in an editor session", .{});
     const before = d.sceneBytes() catch return ck.fail("the editor cannot write the scene", .{});
     ck.ubefore = before;
     const tail = "    },\n}\n";
@@ -465,7 +464,9 @@ fn unreadOpen(ck: *Check, e: *Editor) void {
     const sid = d.refs().loaded.next_id;
     const text = e.gpa.print("{s}        .{{ .id = {d}, .name = \"unread\", .components = .{{ {s} ." ++ unread_component ++ " = .{{ .n = 1 }} }} }},\n        .{{ .id = {d}, .name = \"gone\", .prefab = \"" ++ unread_prefab ++ "\", .components = .{{ {s} }} }},\n{s}", .{ before[0 .. before.len - tail.len], sid, place, sid + 1, place, tail }) catch return ck.fail("out of memory", .{});
     defer e.gpa.free(text);
+    log.expectErr(.{ .contains = "; kept as the file has it" });
     d.reloadTimed(.{ .bytes = text });
+    _ = log.endExpectedErr();
     d.list(&e.items) catch |err| @panic(@errorName(err));
     const unread = d.entity(sid) orelse return ck.fail("a scene with an unknown component did not open", .{});
     const gone = d.entity(sid + 1) orelse return ck.fail("a scene with a missing prefab did not open", .{});

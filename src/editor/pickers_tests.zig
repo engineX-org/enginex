@@ -139,7 +139,8 @@ const Rig = struct {
         r.game.run_assets = try RunAssets.create(.{ .gpa = alloc });
         r.game.link = .{ .gpa = alloc, .gfx = r.game.gx, .assets = r.game.run_assets };
         r.game.files = .{ .first = scene.Source.none, .second = source.source() };
-        r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source(), .keep_unknown = true });
+        r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source() });
+        r.game.prefabs.quiet = true;
         try r.game.load(scene_text);
         r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() }, .gfx = r.game.gx, .assets = r.game.run_assets });
         r.ed.dpi_override = 1;
