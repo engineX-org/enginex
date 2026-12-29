@@ -409,13 +409,7 @@ fn hasProblem(ui: *Ui, role: Role) bool {
 }
 
 pub fn draw(ui: *Ui, ed: *Editor) void {
-    _ = ed.doc.dataSets();
-    if (ed.doc.bonemap_set == null) return;
-    if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
-    if (!c.igBegin("Bone Map", null, c.ImGuiWindowFlags_NoFocusOnAppearing)) {
-        c.igEnd();
-        return;
-    }
+    if (!ed.beginPanel(.{ .panel = .bone_map, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing, .bottom = .dock_in })) return;
     defer c.igEnd();
     ui.body(&ed.doc);
 }
