@@ -14,6 +14,7 @@ const app = @import("../app.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
+const input = @import("../input.zig");
 const loop = @import("../loop.zig");
 const m = @import("../math.zig");
 const profile = @import("../profile.zig");
@@ -141,6 +142,9 @@ gx: *gfx.Gfx,
 run_assets: *RunAssets,
 /// The run this editor hosts, from `run` on. A script or the editor check ends the run through it.
 app_run: ?*app.Run = null,
+game_input: ?*input.State = null,
+game_window_pt: m.Size = .{ .w = 1280, .h = 720 },
+game_high_dpi: bool = true,
 /// The editor check of this session, from the first frame to shutdown; null when `Check.enabled` is false.
 check: ?*Check = null,
 
@@ -409,6 +413,9 @@ pub fn addSprite(ed: *Editor, path: []const u8, at: ?m.Vec2) void {
 /// and opens a window.
 pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
     e.app_run = g.run;
+    e.game_input = g.input;
+    e.game_window_pt = .{ .w = config.width, .h = config.height };
+    e.game_high_dpi = config.high_dpi;
     e.unattended = e.scripted() or config.ends_itself;
     e.ignore_user_layout = e.unattended;
     const hooks: loop.EditorHooks = .{
@@ -531,7 +538,7 @@ pub fn hookPace(ctx: *anyopaque) loop.Pace {
     return .{ .running = e.doc.mode == .playing, .scale = e.time_scale, .step = step };
 }
 
-fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
+pub fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
     const e = self(ctx);
     _ = sokol.imgui.handleEvent(ev.*);
     const t = ev.type;
@@ -539,7 +546,10 @@ fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
     const is_pointer = t == .MOUSE_DOWN or t == .MOUSE_UP or t == .MOUSE_MOVE or t == .MOUSE_SCROLL or t == .MOUSE_ENTER or t == .MOUSE_LEAVE;
     if (t == .QUIT_REQUESTED and !e.unsaved.proceed(e, .quit)) sapp.cancelQuit();
     if (t == .CHAR) return true;
-    if (is_pointer) return true;
+    if (is_pointer) {
+        if (e.doc.mode != .playing) return true;
+        return (t == .MOUSE_DOWN or t == .MOUSE_SCROLL) and !e.viewport.game.hovered;
+    }
     if (is_key) {
         if (e.doc.mode == .playing and !ig.io().*.WantTextInput) return false;
         return true;

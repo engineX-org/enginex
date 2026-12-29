@@ -1,11 +1,14 @@
 //! The checks of sprite2d: the rendered check (`--check`, `zig build test-sprite2d`), the rendered check of the
-//! view policy (`--check --view=<case>`, the same step, see `view_check.zig`) and the editor check of the context
-//! preview (`--editor`, `zig build test-sprite2d-editor`, see `editor_check.zig`). The game is `main.zig`.
+//! view policy (`--check --view=<case>`, the same step, see `view_check.zig`), the editor check of the context
+//! preview (`--editor`, `zig build test-sprite2d-editor`, see `editor_check.zig`) and the editor check of the Game
+//! view's framing (`--editor --editor-view=<case>`, the same step, see `editor_view_check.zig`). The game is
+//! `main.zig`.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
 const check = @import("check.zig");
 const editor_check = @import("editor_check.zig");
+const editor_view_check = @import("editor_view_check.zig");
 const Scenes = @import("Scenes.zig");
 const view_check = @import("view_check.zig");
 
@@ -15,12 +18,14 @@ const Game = struct {
     check: check.Check,
     in_editor: bool,
     editor_context: editor_check.Check,
+    editor_view: ?editor_view_check.Check,
     gpa: std.mem.Allocator,
     view: ?view_check.Case,
 
     pub const Flags = struct {
         check: bool = false,
         view: ?view_check.Case = null,
+        editor_view: ?view_check.Case = null,
     };
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
@@ -38,8 +43,8 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .in_editor = o.ctx.mode == .editor, .editor_context = .{}, .gpa = o.gpa, .view = o.flags.view };
-        if (o.flags.view) |c| o.ctx.gfx.view_policy = view_check.want(c).policy;
+        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .in_editor = o.ctx.mode == .editor, .editor_context = .{}, .editor_view = if (o.flags.editor_view) |c| .{ .case = c } else null, .gpa = o.gpa, .view = o.flags.view };
+        if (o.flags.view orelse o.flags.editor_view) |c| o.ctx.gfx.view_policy = view_check.want(c).policy;
         if (g.in_editor) {
             const bytes = o.ctx.source.read(o.gpa, Scenes.editor_scene) orelse {
                 log.err("sprite2d-check: cannot read {s}\n", .{Scenes.editor_scene});
@@ -59,13 +64,20 @@ const Game = struct {
         g.gpa.destroy(g);
     }
 
-    pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
         g.scenes.tick(dt);
+        if (g.editor_view) |*c| {
+            if (ctx.input.mouseDown(0)) c.last_held_point = ctx.mouseCanvas();
+        }
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         const gx = ctx.gfx;
         defer g.frame += 1;
+        if (g.editor_view) |*c| {
+            c.last_canvas_size = ctx.canvasSize();
+            return view_check.draw(gx);
+        }
         if (g.in_editor) return g.scenes.record(gx);
         if (g.view) |c| {
             if (view_check.drive(gx, c, g.frame)) |code| ctx.quit(code);
@@ -84,6 +96,7 @@ const Game = struct {
     }
 
     pub fn editorScript(g: *Game) ?e.editor.ScriptHook {
+        if (g.editor_view) |*c| return c.hook();
         return g.editor_context.hook();
     }
 

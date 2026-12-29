@@ -54,7 +54,7 @@ The project keeps the rest of a session. See
 | Panel | What it does |
 | --- | --- |
 | Scene | The world through the game's render graph, with the editor camera, a grid, outlines of colliders and triggers, picking and moving. See below. |
-| Game | What the game's camera shows, with its HUD, drawn for the size of the panel. |
+| Game | What the game's camera shows, with its HUD, in a window of the size its selector names. See [The Game view](#the-game-view). |
 | Hierarchy | The entities that have a scene id, as a tree by `ChildOf`. See below. |
 | Inspector | Every registered component of the selection. See below. |
 | Assets | The scenes, data files, images, sounds, fonts and models of the project, with file commands. Stamp paints the selected scene onto the grid, see [Stamping a prefab](#stamping-a-prefab). See [The Assets panel](#the-assets-panel). |
@@ -411,6 +411,37 @@ key or a duplicate id. It prints the error and exits. A prefab file with such
 an error, or one that names a prefab that does not load, makes its instances
 placeholders and opens in no tab: the Console has its error.
 
+## The Game view
+
+The Game view shows the game as a window of one size shows it. It fits the
+canvas to that window with the game's `Options.view`, the way the game does,
+so the view has the same framing and the same bars. The picture is then scaled
+to the panel and centred in it.
+
+The selector above the picture names the window:
+
+| Entry | The window |
+| --- | --- |
+| Game window | `width` x `height` of the game's options, in the pixels of this display. This is the default. |
+| 16:9, 16:10, 4:3, 9:16 | The largest window of that shape that the panel holds. |
+| 1280 x 720, 1920 x 1080, 3840 x 2160 | A window of that many pixels. |
+
+The two numbers beside the selector are the width and height of the window in
+pixels. Type in them for a window of any size.
+
+- A window of a fixed size is drawn at that many pixels, whatever the size of
+  the panel. A large window in a small panel costs what the large window costs.
+- The view rectangle of a selected `Camera2D` in the Scene view has the size
+  of the canvas in this window, also while the Game panel is closed or behind
+  another tab.
+- The frustum of a `Camera3D` in the 3D Scene view has the shape of that
+  canvas.
+- While the game runs, the mouse over the picture is the game's mouse.
+  `ctx.mouseCanvas()` gives the canvas point under it. A click outside the
+  picture does not reach the game.
+- The project keeps the selected window. See
+  [Session restore](#session-restore).
+
 ## Play and Stop
 
 The toolbar has Play. While the game runs it has Stop and Pause, then
@@ -483,7 +514,8 @@ seconds while the session changes. The file holds:
 - the selection of each tab, by scene id;
 - the Scene view cameras of each tab: the centre and zoom of the 2D view, and
   the eye, direction, orbit distance and fly speed of the 3D view;
-- the panels closed with their close button.
+- the panels closed with their close button;
+- the window of the Game view.
 
 The editor always opens the game's scene as the first tab and opens the other
 tabs of the file after it. A tab whose file is gone is skipped, and so is a

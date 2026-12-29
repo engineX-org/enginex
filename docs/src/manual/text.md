@@ -45,7 +45,8 @@ screenshot run or an offscreen run draws into. `Options.view`, an
 `ctx.canvasSize()` is the canvas size of the frame. A screen-space layer, such
 as the HUD, has 0, 0 at the top left of the canvas and `canvasSize()` at the
 bottom right. `ctx.mouseCanvas()` is the canvas point under the mouse, below 0
-or past `canvasSize()` on a bar. `ViewPolicy.fit` gives the pixel rectangle the
+or past `canvasSize()` on a bar. In the editor it is the point under the mouse
+in the Game view. `ViewPolicy.fit` gives the pixel rectangle the
 canvas fills in a window of a given size, and `ctx.gfx.view_policy` changes
 the policy between frames, for a settings menu.
 

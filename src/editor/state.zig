@@ -7,6 +7,7 @@ const ig = @import("ig.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const session_mod = @import("session.zig");
+const std = @import("std");
 const transform = @import("../transform.zig");
 
 const Vec2 = m.Vec2;
@@ -106,7 +107,35 @@ pub const View3Frame = struct {
     proj: m3.Mat4 = m3.Mat4.identity,
 };
 
-/// Where the scene view is in the window, in ImGui's logical points.
+/// The window the Game view shows the game in. The view fits the game's canvas to it with the game's
+/// `Options.view`, as the game's own window does, and shows the result as large as the panel allows.
+pub const GameSize = union(enum) {
+    /// The game's own window: `width` x `height` of its options.
+    window,
+    /// The largest window of this shape that the panel holds.
+    aspect: m.Size,
+    /// A window of this many pixels.
+    fixed: m.Size,
+
+    pub const max_side = 8192;
+
+    /// The window in pixels. `game` is the game's own window and `room` the panel, both in pixels.
+    pub fn pixels(g: GameSize, o: struct { game: m.Size, room: m.Size }) m.Size {
+        const size: m.Size = switch (g) {
+            .window => o.game,
+            .fixed => |f| f,
+            .aspect => |a| shape: {
+                const aw: f32 = @floatFromInt(@max(a.w, 1));
+                const ah: f32 = @floatFromInt(@max(a.h, 1));
+                const k = @min(@as(f32, @floatFromInt(o.room.w)) / aw, @as(f32, @floatFromInt(o.room.h)) / ah);
+                break :shape .{ .w = @intFromFloat(@floor(aw * k)), .h = @intFromFloat(@floor(ah * k)) };
+            },
+        };
+        return .{ .w = std.math.clamp(size.w, 1, max_side), .h = std.math.clamp(size.h, 1, max_side) };
+    }
+};
+
+/// Where a view is in the window, in ImGui's logical points. For the Game view it is the image, not the panel.
 pub const Panel = struct {
     pos: ig.ImVec2 = .{ .x = 0, .y = 0 },
     size: ig.ImVec2 = .{ .x = 1, .y = 1 },

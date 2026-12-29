@@ -22,7 +22,9 @@ const GraphPanel = @import("GraphPanel.zig");
 const ig = @import("ig.zig");
 const m = @import("../math.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
+const sapp = @import("sokol").app;
 const scene = @import("../scene/scene.zig");
+const state = @import("state.zig");
 const std = @import("std");
 
 pub const Hook = struct {
@@ -158,6 +160,29 @@ pub const Session = struct {
         return .{ q.x * k, q.y * k };
     }
 
+    pub fn setGameSize(s: Session, size: state.GameSize) void {
+        s.ed.viewport.game_size = size;
+    }
+
+    /// Moves the mouse to the window pixel `at` and holds or lets go of its left button, as the window's
+    /// events do. The Game view is under the mouse from the frame after the move. A session with no
+    /// window drops the events of the devices and takes these.
+    pub fn mouse(s: Session, o: struct { at: [2]f32, left: bool }) void {
+        const in = s.ed.game_input.?;
+        const live = in.live;
+        in.live = true;
+        defer in.live = live;
+        var ev = std.mem.zeroes(sapp.Event);
+        ev.mouse_x = o.at[0];
+        ev.mouse_y = o.at[1];
+        ev.mouse_button = .LEFT;
+        for ([_]sapp.EventType{ .MOUSE_MOVE, if (o.left) .MOUSE_DOWN else .MOUSE_UP }) |t| {
+            ev.type = t;
+            if (!Editor.hookEvent(s.ed, &ev)) in.onEvent(&ev);
+        }
+    }
+
+    /// Where the Game view shows the game's window, in window pixels (x, y, w, h), or null when it is not shown.
     pub fn gameViewRect(s: Session) ?[4]f32 {
         const p = s.ed.viewport.game;
         if (!p.visible) return null;

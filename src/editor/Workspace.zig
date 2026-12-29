@@ -1,9 +1,10 @@
 //! What the editor keeps from one run on a project to the next: the open tabs in order, the active
-//! tab, each tab's selection and Scene view cameras, and the panels the user closed. `save` writes
-//! it to `file_name` below the source folder and `restore` reads it. Dear ImGui's ini file holds
-//! the place of every panel, so this file does not.
+//! tab, each tab's selection and Scene view cameras, the panels the user closed and the window the
+//! Game view shows the game in. `save` writes it to `file_name` below the source folder and
+//! `restore` reads it. Dear ImGui's ini file holds the place of every panel, so this file does not.
 const cam3 = @import("cam3.zig");
 const fileio = @import("../fileio.zig");
+const state = @import("state.zig");
 const std = @import("std");
 
 const Editor = @import("Editor.zig");
@@ -28,6 +29,7 @@ const File = struct {
     version: u32,
     active: []const u8 = "",
     closed_panels: []const []const u8 = &.{},
+    game_size: state.GameSize = .window,
     tabs: []const TabState = &.{},
 };
 
@@ -70,7 +72,7 @@ pub fn save(ws: *Workspace, ed: *Editor) void {
         if (!ed.panels.contains(p)) closed.append(arena, @tagName(p)) catch return ed.console.err("session: out of memory, not saved", .{});
     }
     var out: std.Io.Writer.Allocating = .init(arena);
-    const file: File = .{ .version = version, .active = d.activePath(), .closed_panels = closed.items, .tabs = tabs };
+    const file: File = .{ .version = version, .active = d.activePath(), .closed_panels = closed.items, .game_size = ed.viewport.game_size, .tabs = tabs };
     std.zon.stringify.serialize(file, .{}, &out.writer) catch return ed.console.err("session: out of memory, not saved", .{});
     out.writer.writeByte('\n') catch return ed.console.err("session: out of memory, not saved", .{});
     const text = out.written();
@@ -152,4 +154,5 @@ pub fn restore(ws: *Workspace, ed: *Editor) void {
     for (saved.closed_panels) |name| {
         if (std.meta.stringToEnum(Editor.Panel, name)) |p| ed.panels.remove(p);
     }
+    ed.viewport.game_size = saved.game_size;
 }

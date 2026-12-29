@@ -660,14 +660,20 @@ pub fn add(b: *std.Build, o: Options) void {
         }
     }
 
-    const test_sprite2d_editor = b.step("test-sprite2d-editor", "Editor check of the context preview on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each (window and GPU)");
+    const test_sprite2d_editor = b.step("test-sprite2d-editor", "Editor checks on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each in its context preview, and the Game view frames the game and reads a click as the game's own window of the same size does, under each aspect policy (window and GPU)");
     if (opt_editor) {
-        const r = b.addRunArtifact(o.sprite2d_check.exe);
-        r.setCwd(b.path("."));
-        r.addArg("--editor");
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_sprite2d_editor.dependOn(&r.step);
+        var prev = test_sprite2d;
+        for ([_][]const u8{ "", "--editor-view=keep", "--editor-view=expand" }) |view| {
+            const r = b.addRunArtifact(o.sprite2d_check.exe);
+            r.setCwd(b.path("."));
+            r.addArg("--editor");
+            if (view.len > 0) r.addArg(view);
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            r.step.dependOn(prev);
+            prev = &r.step;
+            test_sprite2d_editor.dependOn(&r.step);
+        }
     }
 
     const test_courier_editor = b.step("test-courier-editor", "Open Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone, and the scripted session makes its edits and takes its pictures to the end (needs a window and a GPU)");

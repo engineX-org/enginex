@@ -41,6 +41,9 @@ cam_move: focus.Move = .{},
 cam_placed: bool = false,
 scene: state.Panel = .{},
 game: state.Panel = .{},
+game_size: state.GameSize = .window,
+game_size_edit: ?[2]c_int = null,
+game_room_px: m.Size = .{ .w = 960, .h = 540 },
 drag: ?state.Drag = null,
 dragged: std.ArrayList(state.DraggedAtPress) = .empty,
 box: ?state.BoxSelect = null,
@@ -234,30 +237,76 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     v.readout = .{ .x = text_at.x - pad.x, .y = text_at.y - pad.y, .w = text_size.x + 2 * pad.x, .h = text_size.y + 2 * pad.y };
 }
 
+const game_sizes = [_]struct { name: [:0]const u8, size: state.GameSize }{
+    .{ .name = "Game window", .size = .window },
+    .{ .name = "16:9", .size = .{ .aspect = .{ .w = 16, .h = 9 } } },
+    .{ .name = "16:10", .size = .{ .aspect = .{ .w = 16, .h = 10 } } },
+    .{ .name = "4:3", .size = .{ .aspect = .{ .w = 4, .h = 3 } } },
+    .{ .name = "9:16", .size = .{ .aspect = .{ .w = 9, .h = 16 } } },
+    .{ .name = "1280 x 720", .size = .{ .fixed = .{ .w = 1280, .h = 720 } } },
+    .{ .name = "1920 x 1080", .size = .{ .fixed = .{ .w = 1920, .h = 1080 } } },
+    .{ .name = "3840 x 2160", .size = .{ .fixed = .{ .w = 3840, .h = 2160 } } },
+};
+
 pub fn gameView(v: *Viewport, ed: *Editor) void {
     c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
     const open = ed.beginPanel(.{ .panel = .game, .flags = c.ImGuiWindowFlags_NoScrollbar | c.ImGuiWindowFlags_NoScrollWithMouse });
     c.igPopStyleVar();
-    if (!open) {
-        v.game.visible = false;
-        return;
-    }
-    defer c.igEnd();
-    const pos = c.igGetCursorScreenPos();
-    const avail = c.igGetContentRegionAvail();
-    if (avail.x < 8 or avail.y < 8) {
-        v.game.visible = false;
-        return;
-    }
-    v.game.pos = pos;
-    v.game.size = avail;
-    v.game.visible = true;
+    defer if (open) c.igEnd();
+    v.game.visible = false;
+    v.game.hovered = false;
     const k = ed.dpi();
-    ed.gx.requestView(0, .{ .w = @intFromFloat(@round(avail.x * k)), .h = @intFromFloat(@round(avail.y * k)) });
+    const game_k: f32 = if (ed.game_high_dpi) k else 1;
+    const game: m.Size = .{ .w = @intFromFloat(@round(@as(f32, @floatFromInt(ed.game_window_pt.w)) * game_k)), .h = @intFromFloat(@round(@as(f32, @floatFromInt(ed.game_window_pt.h)) * game_k)) };
+    var room: ?struct { pos: ig.ImVec2, size: ig.ImVec2 } = null;
+    if (open) {
+        const before = v.game_size.pixels(.{ .game = game, .room = v.game_room_px });
+        var pb: [64]u8 = undefined;
+        var preview: [:0]const u8 = ig.labelf(&pb, "{d} x {d}", .{ before.w, before.h });
+        for (game_sizes) |g| {
+            if (std.meta.eql(g.size, v.game_size) and v.game_size != .fixed) preview = ig.labelf(&pb, "{s} ({d} x {d})", .{ g.name, before.w, before.h });
+        }
+        c.igSetNextItemWidth(220);
+        if (c.igBeginCombo("##game_size", preview.ptr, 0)) {
+            for (game_sizes) |g| {
+                if (c.igSelectableEx(g.name.ptr, std.meta.eql(g.size, v.game_size), 0, ig.v2(0, 0))) v.game_size = g.size;
+            }
+            c.igEndCombo();
+        }
+        if (c.igIsItemHovered(0)) c.igSetTooltip("The window the game is shown in. A shape fills the panel; a size is drawn at that many pixels and scaled to the panel.");
+        c.igSameLine();
+        var custom: [2]c_int = v.game_size_edit orelse .{ before.w, before.h };
+        c.igSetNextItemWidth(140);
+        if (c.igInputInt2("##game_custom", &custom, 0)) v.game_size_edit = custom;
+        if (c.igIsItemDeactivated()) {
+            if (v.game_size_edit) |typed| v.game_size = .{ .fixed = .{ .w = typed[0], .h = typed[1] } };
+            v.game_size_edit = null;
+        }
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Width and height in pixels of a window of any size. Enter or leaving the field applies them.");
+        const border = c.igGetStyle().*.WindowBorderSize;
+        const at = c.igGetCursorScreenPos();
+        const all = c.igGetContentRegionAvail();
+        const pos = ig.v2(at.x + border, at.y);
+        const avail = ig.v2(all.x - 2 * border, all.y - border);
+        if (avail.x >= 8 and avail.y >= 8) {
+            room = .{ .pos = pos, .size = avail };
+            v.game_room_px = .{ .w = @intFromFloat(@round(avail.x * k)), .h = @intFromFloat(@round(avail.y * k)) };
+        }
+    }
+    const window = v.game_size.pixels(.{ .game = game, .room = v.game_room_px });
+    const r = room orelse return ed.gx.requestView(0, .{ .w = window.w, .h = window.h, .draw = false });
+    const fit = @min(r.size.x / @as(f32, @floatFromInt(window.w)), r.size.y / @as(f32, @floatFromInt(window.h)));
+    const size = ig.v2(@round(@as(f32, @floatFromInt(window.w)) * fit * k) / k, @round(@as(f32, @floatFromInt(window.h)) * fit * k) / k);
+    const pos = ig.v2(@round((r.pos.x + (r.size.x - size.x) * 0.5) * k) / k, @round((r.pos.y + (r.size.y - size.y) * 0.5) * k) / k);
+    v.game.pos = pos;
+    v.game.size = size;
+    v.game.visible = true;
+    ed.gx.requestView(0, .{ .w = window.w, .h = window.h, .shown = .{ .pos = .{ .x = pos.x * k, .y = pos.y * k }, .size = .{ .x = size.x * k, .y = size.y * k } } });
+    c.igSetCursorScreenPos(pos);
     if (ed.gx.viewImage(0)) |img| {
         const flip = ed.gx.viewFlipped();
-        c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
-    } else c.igDummy(avail);
+        c.igImageEx(ig.imageRef(img), size, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
+    } else c.igDummy(size);
     v.game.hovered = c.igIsItemHovered(0);
 }
 

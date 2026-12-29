@@ -16,6 +16,7 @@ const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
+const state = @import("state.zig");
 const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
 const transform = @import("../transform.zig");
@@ -1440,7 +1441,7 @@ fn consoleHas(ed: *Editor, needle: []const u8) bool {
     return false;
 }
 
-test "editor: a session saved at quit restores the tabs in order, the active tab, each tab's selection and both Scene view cameras" {
+test "editor: a session saved at quit restores the tabs in order, the active tab, each tab's selection, both Scene view cameras and the Game view's window" {
     const r = try Rig.open();
     defer r.close();
     r.ed.workspace.keepIn(r.scratch.path());
@@ -1454,10 +1455,12 @@ test "editor: a session saved at quit restores the tabs in order, the active tab
     r.ed.tabs.open(r.ed, "prefabs/box.scene");
     r.ed.tabs.switchTo(r.ed, 1);
     r.ed.panels.remove(.profiler);
+    r.ed.viewport.game_size = .{ .fixed = .{ .w = 1000, .h = 700 } };
     r.ed.workspace.save(r.ed);
 
     try r.restart();
     const ed = r.ed;
+    try expectEqual(state.GameSize{ .fixed = .{ .w = 1000, .h = 700 } }, ed.viewport.game_size);
     try expectEqual(@as(usize, 3), ed.doc.tabCount());
     try expectEqualStrings("scenes/t.scene", ed.doc.tabPath(0));
     try expectEqualStrings("scenes/other.scene", ed.doc.tabPath(1));

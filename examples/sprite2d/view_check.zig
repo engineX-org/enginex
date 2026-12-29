@@ -36,7 +36,7 @@ pub fn want(c: Case) Want {
 }
 
 const checker = m.Rect.r(8, 8, 32, 16);
-const point = m.v2(100, 50);
+pub const point = m.v2(100, 50);
 const shot_at = 4;
 const blue = m.Color.rgba(0, 0, 1, 1);
 const white = m.Color.rgba(1, 1, 1, 1);
@@ -44,7 +44,7 @@ const red = m.Color.rgba(1, 0, 0, 1);
 const green = m.Color.rgba(0, 1, 0, 1);
 const magenta = m.Color.rgba(1, 0, 1, 1);
 
-fn path(c: Case) [:0]const u8 {
+pub fn path(c: Case) [:0]const u8 {
     return switch (c) {
         inline else => |t| "zig-out/sprite2d_view_" ++ @tagName(t) ++ ".png",
     };
@@ -52,6 +52,13 @@ fn path(c: Case) [:0]const u8 {
 
 /// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
 pub fn drive(gx: *gfx.Gfx, c: Case, frame: u32) ?u8 {
+    draw(gx);
+    if (frame == shot_at) gx.requestScreenshot(path(c));
+    if (frame < shot_at + 3) return null;
+    return evaluate(gx, c);
+}
+
+pub fn draw(gx: *gfx.Gfx) void {
     gx.setView(m.v2(0, 0), 1);
     const cv = gx.layer("hud");
     const size = m.v2(gx.frame.canvas.x, gx.frame.canvas.y);
@@ -65,9 +72,6 @@ pub fn drive(gx: *gfx.Gfx, c: Case, frame: u32) ?u8 {
     cv.rect(.{ .size = m.v2(4, 4) }, green);
     cv.rect(.{ .pos = size.sub(m.v2(4, 4)), .size = m.v2(4, 4) }, green);
     cv.rect(.{ .pos = point.sub(m.v2(2, 2)), .size = m.v2(4, 4) }, magenta);
-    if (frame == shot_at) gx.requestScreenshot(path(c));
-    if (frame < shot_at + 3) return null;
-    return evaluate(gx, c);
 }
 
 const Img = struct {
