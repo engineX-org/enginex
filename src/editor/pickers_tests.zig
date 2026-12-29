@@ -1382,8 +1382,7 @@ test "editor: Remove and Rename to... on an unread block in the Inspector take t
 }
 
 fn listsScene(ed: *Editor, path: []const u8) bool {
-    for (ed.assets.scenes.items) |s| if (std.mem.eql(u8, s, path)) return true;
-    return false;
+    return ed.assets.find(.source, path) != null;
 }
 
 test "editor: the Assets panel lists a scene the editor saved at once, and one another program added after a look at the disk" {

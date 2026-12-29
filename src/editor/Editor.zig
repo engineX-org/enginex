@@ -345,6 +345,19 @@ pub fn addPrefab(ed: *Editor, path: []const u8, at: ?m.Vec2) void {
     } else |err| ed.report("add scene", err);
 }
 
+/// Adds an entity with a `Sprite2D` of the image `path` (below the asset folder) to the open scene, at
+/// `at` or where the Scene view looks. A 3D scene takes no sprite: the Console says so and nothing changes.
+pub fn addSprite(ed: *Editor, path: []const u8, at: ?m.Vec2) void {
+    if (profile.has3d and ed.is3d) return ed.console.warn("{s}: a 3D scene takes no sprite, so nothing was added. Drop an image into a 2D scene", .{path});
+    if (ed.doc.createSprite(.{ .texture = path, .at = at orelse ed.viewport.cam.center })) |sid| {
+        ed.hierarchy.scroll_to = sid;
+        ed.console.info("added a sprite of {s} as #{d}", .{ path, sid });
+    } else |err| switch (err) {
+        error.LacksComponent => ed.console.err("{s}: the game registers no Sprite2D with a Transform2D, so the scene cannot hold a sprite", .{path}),
+        else => ed.report("add sprite", err),
+    }
+}
+
 /// Runs the game inside the editor window. Returns the exit code like `app.runGame`. The editor must
 /// outlive the call, and the app loop keeps its address.
 ///
@@ -757,7 +770,7 @@ pub fn pathDialog(e: *Editor) void {
     defer c.igEndPopup();
     if (e.path_dialog == .open_scene) {
         c.igTextUnformatted("Scene below the source folder");
-        if (e.assets.listPicker(.{ .ed = e, .list = e.assets.scenes.items, .hint = &.{}, .current = e.doc.activePath(), .open_dialog = true, .marks = &e.menu_marks })) |picked| {
+        if (e.assets.listPicker(.{ .ed = e, .list = e.assets.collect(e, .scenes), .hint = &.{}, .current = e.doc.activePath(), .pictures = .scene, .open_dialog = true, .marks = &e.menu_marks })) |picked| {
             e.tabs.request(e, picked);
             e.path_dialog = .none;
             c.igCloseCurrentPopup();
@@ -1009,6 +1022,8 @@ test {
     _ = @import("pickers_tests.zig");
     _ = @import("selection_tests.zig");
     _ = @import("clipboard_tests.zig");
+    _ = @import("assets_tests.zig");
+    _ = @import("asset_refs.zig");
     if (profile.has3d) _ = @import("tests3d.zig");
     _ = @import("quality_tests.zig");
     _ = @import("anim_debug_tests.zig");

@@ -58,6 +58,7 @@ pub const DataSet = struct {
     textFn: *const fn (ctx: ?*anyopaque, path: []const u8, w: *Writer) Error!void,
     dirtyFn: *const fn (ctx: ?*anyopaque, path: []const u8) bool,
     setDirtyFn: *const fn (ctx: ?*anyopaque, path: []const u8, dirty: bool) void,
+    forgetFn: *const fn (ctx: ?*anyopaque, path: []const u8) void,
     eqlFn: *const fn (a: []const u8, b: []const u8) bool,
     paths: *const fn (ctx: ?*anyopaque, gpa: Allocator, out: *std.ArrayList([]const u8)) Error!void,
 
@@ -87,6 +88,13 @@ pub const DataSet = struct {
 
     pub fn setDirty(s: DataSet, o: struct { path: []const u8, dirty: bool }) void {
         s.setDirtyFn(s.ctx, o.path, o.dirty);
+    }
+
+    /// Drops the value of the file `path`, and of the files below the folder `path`, so the next
+    /// `get` reads the file again. Call it when the file was moved or deleted. Memory a caller took
+    /// from the old value stays valid.
+    pub fn forget(s: DataSet, path: []const u8) void {
+        s.forgetFn(s.ctx, path);
     }
 
     /// Appends the paths of the files read so far (owned by the store).
@@ -228,6 +236,18 @@ pub fn Store(T: type) type {
             try w.writeAll("}\n");
         }
 
+        /// Drops the value of the file `path` and of the files below the folder `path`. The values
+        /// keep their memory until `deinit`.
+        pub fn forget(s: *Self, path: []const u8) void {
+            while (true) {
+                var it = s.items.keyIterator();
+                const key = while (it.next()) |k| {
+                    if (k.len >= path.len and std.mem.startsWith(u8, k.*, path) and (k.len == path.len or k.*[path.len] == '/')) break k.*;
+                } else break;
+                _ = s.items.remove(key);
+            }
+        }
+
         pub fn isDirty(s: *Self, path: []const u8) bool {
             return if (s.items.get(path)) |it| it.dirty else false;
         }
@@ -259,6 +279,9 @@ pub fn Store(T: type) type {
                 fn setDirty(ctx: ?*anyopaque, path: []const u8, d: bool) void {
                     cast(ctx).setDirty(path, d);
                 }
+                fn forget(ctx: ?*anyopaque, path: []const u8) void {
+                    cast(ctx).forget(path);
+                }
                 fn eql(a: []const u8, b: []const u8) bool {
                     return reflect.eql(T, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)));
                 }
@@ -278,6 +301,7 @@ pub fn Store(T: type) type {
                 .textFn = Thunks.text,
                 .dirtyFn = Thunks.dirty,
                 .setDirtyFn = Thunks.setDirty,
+                .forgetFn = Thunks.forget,
                 .eqlFn = Thunks.eql,
                 .paths = Thunks.paths,
             };

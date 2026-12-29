@@ -104,16 +104,7 @@ pub const Context = struct {
         c.map2 = place.map2;
         c.instances = place.count;
         c.is3d = place3(&c.world, place.in3);
-        if (host.world(host.ctx).resource(anim.Anim)) |an| {
-            var q = c.world.query(.{ anim.SpriteAnimator2D, *sprite2d.Sprite2D }).chunks();
-            while (q.next()) |ch| {
-                for (ch.slice(anim.SpriteAnimator2D), ch.slice(sprite2d.Sprite2D)) |*a, *sp| {
-                    const saved = sp.texture;
-                    if (!anim.sprite_anim.pose(an, a, sp)) continue;
-                    if (sp.texture.ptr != saved.ptr) sp.texture = try c.loaded.allocator().dupe(u8, sp.texture);
-                }
-            }
-        }
+        if (host.world(host.ctx).resource(anim.Anim)) |an| try poseAnimators(.{ .world = &c.world, .loaded = &c.loaded, .an = an });
         c.state = if (host.contextPrepare) |f| f(host.ctx, &c.world, &c.loaded) else null;
         transform.settle2D(&c.world);
         return c;
@@ -150,6 +141,19 @@ pub const Context = struct {
         drawFallback(c, loaded, host, cv);
     }
 };
+
+/// Gives every `Sprite2D` of `world` that has a `SpriteAnimator2D` the frame its animator shows first,
+/// for a world that is drawn and never ticked. A texture the animator names is copied into `loaded`.
+pub fn poseAnimators(o: struct { world: *ecs.World, loaded: *scene.LoadResult, an: *anim.Anim }) std.mem.Allocator.Error!void {
+    var q = o.world.query(.{ anim.SpriteAnimator2D, *sprite2d.Sprite2D }).chunks();
+    while (q.next()) |ch| {
+        for (ch.slice(anim.SpriteAnimator2D), ch.slice(sprite2d.Sprite2D)) |*a, *sp| {
+            const saved = sp.texture;
+            if (!anim.sprite_anim.pose(o.an, a, sp)) continue;
+            if (sp.texture.ptr != saved.ptr) sp.texture = try o.loaded.allocator().dupe(u8, sp.texture);
+        }
+    }
+}
 
 /// Hands the 3D context of the open tab to the renderer for the frame, or takes the last one away.
 /// Call it once a frame, with the document's context or null, and the renderer of the run.

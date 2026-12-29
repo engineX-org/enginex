@@ -139,6 +139,19 @@ pub fn reset(ui: *Ui) void {
     ui.* = .{ .console = con };
 }
 
+/// Follows a rig file the editor moved, and closes the rig when its file was deleted.
+pub fn pathChanged(ui: *Ui, change: doc_mod.PathChange) void {
+    var buf: [1024]u8 = undefined;
+    const now = change.move.apply(&buf, ui.openPath()) orelse return;
+    const n = if (change.gone) 0 else @min(now.len, ui.path.len);
+    @memcpy(ui.path[0..n], now[0..n]);
+    ui.path_len = n;
+    if (!change.gone) return;
+    ui.bone = null;
+    ui.part = null;
+    ui.picked_n = 0;
+}
+
 pub fn openPath(ui: *const Ui) []const u8 {
     return ui.path[0..ui.path_len];
 }

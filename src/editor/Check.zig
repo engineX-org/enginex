@@ -336,7 +336,8 @@ fn projectFiles(ck: *Check, e: *Editor) ?void {
         return null;
     }
     var listed = false;
-    for (e.assets.scenes.items) |rel| {
+    const scenes = e.assets.collect(e, .scenes);
+    for (scenes) |rel| {
         listed = listed or std.mem.eql(u8, rel, e.opts.scene_path);
         const bytes = e.doc.refs().prefabs.source.read(e.gpa, rel) orelse {
             ck.fail("the Assets panel lists {s}, which the game cannot read", .{rel});
@@ -345,7 +346,7 @@ fn projectFiles(ck: *Check, e: *Editor) ?void {
         e.gpa.free(bytes);
     }
     if (!listed) {
-        ck.fail("the Assets panel lists {d} scene files of {s}, and {s} is not one of them", .{ e.assets.scenes.items.len, e.opts.source_dir, e.opts.scene_path });
+        ck.fail("the Assets panel lists {d} scene files of {s}, and {s} is not one of them", .{ scenes.len, e.opts.source_dir, e.opts.scene_path });
         return null;
     }
     const h = e.gx.graphHost() orelse {

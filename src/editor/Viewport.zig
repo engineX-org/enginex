@@ -115,6 +115,13 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
                 ed.addPrefab(ig.payloadPath(pl), if (ed.snapping()) snapped(at, ed.grid) else at);
             }
         }
+        if (c.igAcceptDragDropPayload("IMAGE", 0)) |pl| {
+            if (ed.doc.editable()) {
+                const mp = c.igGetMousePos();
+                const at = v.scene.toWorld(v.cam, mp.x, mp.y);
+                ed.addSprite(ig.payloadPath(pl), if (ed.snapping()) snapped(at, ed.grid) else at);
+            }
+        }
         c.igEndDragDropTarget();
     }
 

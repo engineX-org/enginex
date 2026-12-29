@@ -56,6 +56,8 @@ pub fn dataSet(comptime name: []const u8, comptime ext: []const u8) scene.DataSe
         }
         // zlinter-disable-next-line no_empty_block - a nav file is never edited, so it is never dirty
         fn setDirty(_: ?*anyopaque, _: []const u8, _: bool) void {}
+        // zlinter-disable-next-line no_empty_block - a nav file keeps no value to drop
+        fn forget(_: ?*anyopaque, _: []const u8) void {}
         fn eql(a: []const u8, b: []const u8) bool {
             return std.mem.eql(u8, a, b);
         }
@@ -75,6 +77,7 @@ pub fn dataSet(comptime name: []const u8, comptime ext: []const u8) scene.DataSe
         .textFn = T.text,
         .dirtyFn = T.dirty,
         .setDirtyFn = T.setDirty,
+        .forgetFn = T.forget,
         .eqlFn = T.eql,
         .paths = T.paths,
     };

@@ -119,6 +119,7 @@ const Phase = enum { absent, loading, ready, failed };
 
 const Entry = struct {
     path: []u8,
+    forgotten: bool = false,
     phase: Phase = .absent,
     handle: assets.Handle = assets.invalid,
     /// Loaded by something else: never unloaded, never upgraded.
@@ -285,6 +286,16 @@ pub const Streamer = struct {
         return false;
     }
 
+    /// Makes the next entity that uses the model file `rel`, or a file below the folder `rel`, start
+    /// from the disk again. What is loaded stays for the entities that use it.
+    pub fn forget(st: *Streamer, rel: []const u8) void {
+        for (st.entries.items) |e| {
+            if (e.forgotten or !fileio.isOrBelow(e.path, rel)) continue;
+            e.forgotten = true;
+            _ = st.by_path.remove(e.path);
+        }
+    }
+
     /// True for a mesh the streamer owns while streaming is on: the normal loader leaves it alone.
     pub fn holds(st: *const Streamer, path: []const u8) bool {
         return st.settings.enabled and !std.mem.startsWith(u8, path, "builtin:");
@@ -293,7 +304,7 @@ pub const Streamer = struct {
     fn entryFor(st: *Streamer, mr: *Mesh3D) *Entry {
         if (mr.rt.stream < st.entries.items.len) {
             const e = st.entries.items[mr.rt.stream];
-            if (std.mem.eql(u8, e.path, mr.mesh)) return e;
+            if (!e.forgotten and std.mem.eql(u8, e.path, mr.mesh)) return e;
         }
         const idx: u32 = if (st.by_path.get(mr.mesh)) |i| i else blk: {
             const e = alloc.create(Entry) catch @panic("oom");

@@ -155,6 +155,13 @@ pub fn open(ui: *Ui, path: []const u8) void {
     ui.seek_key = 0;
 }
 
+/// Follows a file the editor moved, and closes the graph when its file was deleted.
+pub fn pathChanged(ui: *Ui, change: doc_mod.PathChange) void {
+    var buf: [1024]u8 = undefined;
+    const now = change.move.apply(&buf, ui.openPath()) orelse return;
+    ui.open(if (change.gone) "" else now);
+}
+
 pub fn openPath(ui: *const Ui) []const u8 {
     return ui.path[0..ui.path_len];
 }

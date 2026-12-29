@@ -62,6 +62,12 @@ pub const Baked = struct {
         b.* = .{};
     }
 
+    /// Forgets the bake when its panorama is the file `rel` or a file below the folder `rel`, so the
+    /// sky is baked from the disk again.
+    pub fn forget(b: *Baked, rel: []const u8) void {
+        if (b.path.len > 0 and fileio.isOrBelow(b.path, rel)) b.deinit();
+    }
+
     fn remember(b: *Baked, e: *const Environment) void {
         const path = alloc.dupe(u8, e.panorama) catch return;
         if (b.path.len > 0) alloc.free(b.path);
