@@ -1,5 +1,6 @@
 //! What the field widgets of one component need to know, and the rows and widgets the Inspector
 //! draws from the registry's `Field` tree. A widget edits the bytes in place and sets `changed`.
+const data_files = @import("../data_files.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const fixed_text = @import("../fixed_text.zig");
@@ -304,6 +305,16 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
             c.igCloseCurrentPopup();
         }
         c.igEndPopup();
+    }
+    if (kind == .data and !ctx.readonly and !ctx.e.isNull() and f.hint.exts.len == 1 and std.mem.eql(u8, f.hint.exts[0], data_files.anim2d)) {
+        if (ed.inspector.marks.smallButton("new_sheet:{s}", .{ctx.at()}, "New sheet...")) {
+            const dup = if (ed.sheet_editor.newSheet(ed, ctx.e)) |made| ed.doc.pool.allocator().dupe(u8, made) catch null else null;
+            if (dup) |d| {
+                fields.setSlice(bytes, d.ptr, d.len);
+                return true;
+            }
+        }
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Make a .anim2d file for the texture of the entity's Sprite2D, with a grid guessed from the image, and open it in the Sprite Sheet panel.");
     }
     if (current.len == 0) return changed;
     const files = &ed.run_assets.files;

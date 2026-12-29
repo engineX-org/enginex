@@ -289,6 +289,11 @@ pub const Doc = struct {
     rig_layers: scene.LayeredSource = undefined,
     /// The set of the `.skel2d` files, or null in a game without `skel2d`.
     rig_set: ?usize = null,
+    sheets: scene.Store(sprite_anim.SpriteSheet),
+    sheet_disk: scene.DiskSource = .{ .root = "" },
+    sheet_layers: scene.LayeredSource = undefined,
+    /// The set of the `.anim2d` files, or null in a game without `anim.install`.
+    sheet_set: ?usize = null,
     bonemaps: bonemap_store.Store,
     bonemap_set: ?usize = null,
     file_report: [480]u8 = undefined,
@@ -351,6 +356,7 @@ pub const Doc = struct {
             .pool = .init(gpa),
             .graphs = .init(gpa, scene.Source.none),
             .rigs = .init(gpa, scene.Source.none),
+            .sheets = .init(gpa, scene.Source.none),
             .bonemaps = .init(gpa, if (run_assets) |a| &a.files else null),
             .run_assets = run_assets,
             .host = host,
@@ -400,6 +406,7 @@ pub const Doc = struct {
         d.tabs.deinit(d.gpa);
         d.graphs.deinit();
         d.rigs.deinit();
+        d.sheets.deinit();
         d.bonemaps.deinit();
         d.pool.deinit();
     }
@@ -2781,8 +2788,9 @@ pub const Doc = struct {
     // ------------------------------------------------------------------ data files (styles)
 
     /// The data files the game reads (`Host.data`), such as terrain styles, and those of the animation
-    /// and navigation modules and of skel2d when the game installed them. Animation graphs and 2D rigs
-    /// are the editor's own copies (`graphs`, `rigs`), and so are the bone maps of a 3D game (`bonemaps`).
+    /// and navigation modules and of skel2d when the game installed them. Animation graphs, sprite sheets
+    /// and 2D rigs are the editor's own copies (`graphs`, `sheets`, `rigs`), and so are the bone maps of a
+    /// 3D game (`bonemaps`).
     /// The slice is valid until the next call.
     pub fn dataSets(d: *Doc) []const scene.DataSet {
         var n: usize = 0;
@@ -2806,11 +2814,21 @@ pub const Doc = struct {
             d.graph_set = n;
             n += 1;
         }
+        d.sheet_set = null;
         if (runtime) |an| {
+            d.sheet_disk = .{ .root = d.graph_disk.root };
+            d.sheet_layers = .{ .first = d.sheet_disk.source(), .second = an.sheet_store.source };
+            d.sheets.source = d.sheet_layers.source();
             for (an.dataSets()) |s| {
                 if (std.mem.eql(u8, s.ext, data_files.animgraph)) continue;
                 if (n == d.data_buf.len) break;
                 d.data_buf[n] = s;
+                if (std.mem.eql(u8, s.ext, data_files.anim2d)) {
+                    d.data_buf[n] = d.sheets.dataSet("anim2d", data_files.anim2d);
+                    d.data_buf[n].edit = false;
+                    d.data_buf[n].root = s.root;
+                    d.sheet_set = n;
+                }
                 n += 1;
             }
         }
@@ -3031,7 +3049,7 @@ pub const Doc = struct {
                 _ = a.clips.reloadChanged();
             };
         }
-        if ((set == d.graph_set or set == d.rig_set or set == d.bonemap_set) and d.mode == .edit) {
+        if ((set == d.graph_set or set == d.rig_set or set == d.sheet_set or set == d.bonemap_set) and d.mode == .edit) {
             d.files_changed = true;
             try d.rebuild();
         }

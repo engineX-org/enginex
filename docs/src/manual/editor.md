@@ -26,7 +26,8 @@ user made, and View > Reset layout goes back to the first one. A panel has a
 close button on its tab. The Window menu lists every panel with a check mark
 for the open ones and brings a closed one back. A panel that has nothing to
 show in the open scene, such as Skeleton 2D without a skeleton, is listed but
-greyed out. The folder is named after the game's `Options.name`:
+greyed out. Sprite Sheet needs a game that calls `anim.install`. The folder is
+named after the game's `Options.name`:
 
 | Platform | Folder |
 | --- | --- |
@@ -232,6 +233,7 @@ picture. Hover a picture to see it larger.
 | --- | --- |
 | Open a scene in a tab | Double click it, or select it and press Open |
 | Edit a style | Double click the data file. It opens in the Style panel. |
+| Edit a sprite sheet | Double click the `.anim2d` file. It opens in the [Sprite Sheet](#sprite-sheet) panel. |
 | Instance a scene | Drag it into the Scene view or the Hierarchy. In the Scene view it lands at the drop position. |
 | Make a sprite | Drag an image into the Scene view or the Hierarchy |
 | Move a file or folder | Drag it onto a folder of the same tree |
@@ -302,6 +304,11 @@ rectangles, arrays, optionals, nested structs, strings and entity pickers. The
   a picture on each row.
 - A field with a `pick` hint shows a list with a filter, as
   [Editor hooks](editor-hooks.md#fields-picked-from-a-list) describes.
+- A `Sprite2D` with a texture has Pick region..., which opens the region
+  picker of the [Sprite Sheet](#sprite-sheet) panel. The `sheet` field of a
+  `SpriteAnimator2D` has New sheet... and the component has Edit sheet. A
+  `Sprite2D` with no animator has Add SpriteAnimator2D when a sheet names its
+  texture.
 - On a prefab instance, Apply to scene file writes the instance's values into
   the prefab file, and Revert to scene file puts the prefab's values back.
   Revert keeps the position of a 2D root, and the position, rotation and
@@ -552,6 +559,83 @@ first: drop its tracks and mask entries from the files, or leave the files,
 which then show as problems in the panel. The line beside Save names the files
 written, and a clip or graph file that does not load, which is left as it is,
 with its error.
+
+### Sprite Sheet
+
+A `.anim2d` sheet, drawn over the image its `.texture` names. The panel shows
+the sheet of the selected entity's `SpriteAnimator2D`. For a selected
+`Sprite2D` with no animator it shows the first sheet whose `.texture` is the
+sprite's texture. It keeps the last sheet while another entity is selected. A
+double click on a `.anim2d` file in Assets opens that file.
+
+- The Sheet column edits the `texture` path, with a button that takes the
+  texture of the selected `Sprite2D`, and the sheet's fps. It edits the grid:
+  frame width and height, columns, rows, margin and spacing. A sheet with
+  `.regions` says how many it lists, and a sheet with an `.atlas` takes its
+  image and its frames from the atlas, so neither has grid fields.
+- The Clips list picks a clip. Add clip makes a looping clip of the first
+  frame, and Delete clip removes the picked one. Below the list are the clip's
+  name, its fps, where 0 is the sheet's fps, and its mode.
+- The grid view draws every frame over the image, with the frames of the
+  picked clip numbered in play order. A click adds the frame to the end of the
+  clip, or takes every use of it out when the clip has it. A clip keeps at
+  least one frame. A Shift click adds the frames from the last clicked one up
+  to it, in that direction. The frames clicked that way are the selection,
+  outlined in white, and Set to selection makes them the frames of the clip.
+  The wheel zooms, a drag with the right or the middle button pans, and Fit
+  shows the whole image.
+- The frame list of the clip has a button for each frame and scrolls. Drag a
+  button onto another to move the frame there. Click one and use Remove frame
+  to drop it. A clip written with a grid `.row` becomes a `.frames` list when
+  its frames change. In an atlas sheet the buttons show the frame names, and
+  the clip keeps its `.names` list.
+- The preview plays the picked clip as edited, at its fps and mode, with its
+  flips. A `once` clip starts again half a second after it ends. A sheet that
+  does not load shows its error there.
+
+Every change is one undo step. Save writes the file and builds the scene again
+so it plays the saved sheet. A running game runs the saved file, never unsaved
+edits. Once a second the panel compares the file on disk with the one it read.
+It reads a file another program changed, and builds the scene again. A sheet
+with unsaved edits is kept, and the line beside Save says the file changed.
+
+Renaming a clip renames its variant clips with it: with `walk` renamed to
+`run`, `walk_left` becomes `run_left`. A name one of the sheet's other clips
+has is refused. The rename goes to the animators that play those clips on the
+sheet, in the `.scene` files of the source folder and in the open tabs. An
+instance that overrides only `.clip` counts when its prefab gives the animator
+the sheet. The sheet and those scene files are written at once, as one undo
+step that puts back the bytes each file had, and the line beside Save names
+them. A scene file that does not load is left as it is and named with its
+error.
+
+New sheet..., under the `sheet` field of a `SpriteAnimator2D`, makes the file
+for the texture of the entity's `Sprite2D`: `art/hero.png` gets
+`art/hero.anim2d`, in the folder the game reads its sheets from. A file that
+is there already is kept. The new sheet names the texture in `.texture`, and
+has one clip, `clip_1`, of the first row, and a grid guessed from the size of
+the image:
+
+- An image whose long side is a multiple of its short side is a strip of
+  square frames.
+- Otherwise the frame is the largest of 256, 192, 128, 96, 64, 48, 32, 24, 16
+  and 8 texels that divides both sides into more than one frame.
+- Otherwise the whole image is one frame.
+
+The field then names the file, as one undo step. The file itself is not part
+of that step.
+
+Add SpriteAnimator2D, under a `Sprite2D` with no animator, is there when a
+sheet of the project names the sprite's texture in `.texture`. It adds the
+component on that sheet and its first clip, as one undo step. With several
+such sheets the button opens a list of them.
+
+Pick region..., under a `Sprite2D`, shows the image with cells in the same
+view. The cells are the grid of the entity's sheet, or of the first sheet that
+names the texture, else the guessed grid, and the Cells column changes them
+without writing a file. A click writes the cell into `region`. A drag writes
+the rectangle from the cell pressed to the cell released. Whole texture clears
+the region, and Done closes the picker. Each is one undo step of the scene.
 
 ### Bone Map
 

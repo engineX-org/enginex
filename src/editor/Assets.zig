@@ -228,6 +228,7 @@ pub fn sync(a: *Assets, o: struct { ed: *Editor, dt: f64 }) void {
     for (ed.doc.path_changes.items) |change| {
         ed.anim_editor.pathChanged(change);
         ed.skel2d_editor.pathChanged(change);
+        ed.sheet_editor.pathChanged(change);
         if (comptime profile.has3d) ed.bonemap_editor.pathChanged(change);
         var buf: [1024]u8 = undefined;
         if (change.move.apply(&buf, std.mem.sliceTo(&a.open_style, 0))) |now| {
@@ -489,7 +490,10 @@ fn fileRow(a: *Assets, ed: *Editor, i: usize) void {
             a.open_style[n] = 0;
         }
     }
+    const sheet = en.kind == .data and std.mem.endsWith(u8, en.path, data_files.anim2d) and ed.doc.sheet_set != null and (a.source_is_assets or ed.doc.dataSets()[ed.doc.sheet_set.?].root == en.root);
+    if (sheet and drawn.hit and c.igIsMouseDoubleClicked(0)) ed.sheet_editor.open(ed, en.path);
     if (style and c.igIsItemHovered(0)) c.igSetTooltip("Double click to edit this style");
+    if (sheet and c.igIsItemHovered(0)) c.igSetTooltip("Double click to edit this sheet in the Sprite Sheet panel");
     dragSource(en);
     a.menu(.{ .ed = ed, .root = en.root, .path = en.path, .kind = en.kind });
 }

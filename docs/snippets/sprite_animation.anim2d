@@ -1,5 +1,6 @@
 .{
     .version = 1,
+    .texture = "art/hero.png",
     .fps = 12,
     .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2, .margin = .{ 0, 0 }, .spacing = .{ 0, 0 } },
     .clips = .{
