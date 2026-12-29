@@ -278,8 +278,7 @@ pub fn createFile(doc: *Doc, path: []const u8) Error!void {
     var out: std.Io.Writer.Allocating = .init(doc.gpa);
     defer out.deinit();
     skel2d.writeRig(&out.writer, &rig) catch return error.SceneError;
-    fileio.makeParentDirs(full);
-    if (!fileio.writeFile(full, out.written())) return error.SaveFailed;
+    try doc.writeFile(.{ .path = full, .bytes = out.written() });
     doc.retryFailedLoads();
 }
 
