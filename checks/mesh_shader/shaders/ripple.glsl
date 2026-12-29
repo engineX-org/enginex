@@ -1,6 +1,3 @@
-// Mesh programs of a game for the mesh shader tests: `ripple` moves its vertices and has depth and velocity
-// programs and reads the engine's camera fields, `flat` draws with the engine's vertex stage, `clash` puts a texture
-// on a binding the engine holds.
 @include enginex/mesh.glsl
 
 @block ripple_wave
@@ -48,6 +45,7 @@ layout(binding=3) uniform ripple_fs {
 layout(binding=0) uniform texture2D base_tex;
 layout(binding=1) uniform texture2D foam;
 layout(binding=0) uniform sampler smp;
+layout(binding=7) uniform sampler foam_smp;
 out vec4 frag_color;
 void main() {
     EnginexShade s;
@@ -55,7 +53,7 @@ void main() {
     s.normal = normalize(v_nor);
     s.geo_normal = s.normal;
     vec4 eye = sys_view * sys_inv_view_proj * vec4(sys_camera_pos, 1.0);
-    s.albedo = texture(sampler2D(base_tex, smp), v_uv).rgb * tint + texture(sampler2D(foam, smp), v_uv).rgb + eye.xyz * sys_sun_dir.w * 0.0;
+    s.albedo = texture(sampler2D(base_tex, smp), v_uv).rgb * tint + texture(sampler2D(foam, foam_smp), v_uv).rgb + eye.xyz * sys_sun_dir.w * 0.0;
     s.metallic = 0.0;
     s.roughness = 0.5;
     s.occlusion = 1.0;

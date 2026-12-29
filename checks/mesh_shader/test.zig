@@ -26,7 +26,7 @@ const material: [:0]const u8 =
     \\.{
     \\    .shader = "ripple",
     \\    .layout = .static_mesh,
-    \\    .textures = .{.{ .slot = "foam", .path = "white.png" }},
+    \\    .textures = .{.{ .slot = "foam", .path = "white.png", .sampler = .{ .filter = .nearest, .wrap = .repeat } }},
     \\    .params = .{ .{ .name = "height", .value = .{0.25} }, .{ .name = "tint", .value = .{ 1, 0.5, 0.25 } } },
     \\    .depth_shader = "ripple_depth",
     \\    .velocity_shader = "ripple_velocity",
@@ -55,7 +55,7 @@ fn expectRefused(h: *e.app.Harness(Bare), text: [:0]const u8, needle: []const u8
     };
 }
 
-test "mesh shader: a graph's mesh passes draw with a game's program that moves vertices, its depth and velocity programs named, its parameters set, the camera fields its own" {
+test "mesh shader: a graph's mesh passes draw with a game's program that moves vertices, its depth and velocity programs named, its parameters set, the camera fields and samplers its own" {
     var h = try start();
     defer h.deinit();
     const host = h.ctx.gfx.graphHost().?;
@@ -74,6 +74,10 @@ test "mesh shader: a graph's mesh passes draw with a game's program that moves v
         else => {},
     };
     try std.testing.expectEqual(@as(usize, 4), filled);
+    try std.testing.expectEqual(@as(usize, 2), m.desc.samplers.len);
+    try std.testing.expectEqual(@as(?e.rendergraph.effects.Sampler, null), m.desc.samplers[0].sampler);
+    try std.testing.expectEqual(@as(u8, 7), m.desc.samplers[1].slot);
+    try std.testing.expectEqual(e.rendergraph.effects.Sampler{ .filter = .nearest, .wrap = .repeat }, m.desc.samplers[1].sampler.?);
 }
 
 test "mesh shader: a program on the engine's vertex stage needs no depth or velocity program" {

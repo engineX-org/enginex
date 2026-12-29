@@ -1,6 +1,6 @@
 .{
     .shader = "pixelate",
-    .sampler = .{ .filter = .nearest },
+    .textures = .{ .{ .slot = "src", .sampler = .{ .filter = .nearest } } },
     .params = .{
         .{ .name = "pixel_size", .value = .{12} },
     },

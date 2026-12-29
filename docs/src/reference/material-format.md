@@ -18,22 +18,21 @@ reflection, and every mistake comes with `file:line:col`.
 | `layout`   | enum                | `.fullscreen`  | The vertex layout, see below.                                                                              |
 | `blend`    | enum                | `.none`        | `none`, `alpha`, `add` or `premul`.                                                                        |
 | `cull`     | enum                | `.back`        | Mesh layouts: `back`, `front` or `none`, the faces that are not drawn. A double sided glTF material turns it off. |
-| `sampler`  | struct              | linear, clamp  | `.{ .filter = .linear or .nearest, .wrap = .clamp or .repeat }`.                                           |
-| `textures` | list                | empty          | `.{ .slot = "<texture>", .path = "<asset path>" }`: an image file bound to a texture slot.                 |
+| `textures` | list                | empty          | `.{ .slot = "<texture>", ... }`: an image for a texture slot and the sampler it is read with, see [textures](#textures). |
 | `params`   | list                | empty          | `.{ .name = "<member>", .value = .{ ... } }` for every parameter of the shader.                            |
 | `depth_shader` | string          | `""`           | `static_mesh`: the program that draws the mesh into the depth prepass and the shadow maps. Required when the shader has its own vertex stage. |
 | `velocity_shader` | string       | `""`           | `static_mesh`: the program that draws the mesh's motion into the velocity target. Required with `depth_shader`. |
 | `note`     | string              | `""`           | Documentation.                                                                                             |
 
-A texture slot without an entry in `textures` takes a pass input, a render
-target. Its path is relative to the asset folder.
+A texture slot without a `path` in `textures` takes a pass input, a render
+target, or on a mesh the model's image.
 
 ## Layouts
 
 | Layout        | Profile | What it draws                                                                                                     |
 | ------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
 | `fullscreen`  | any     | One triangle over the target. The shader has no vertex inputs.                                                    |
-| `quad`        | 2D      | A quad over a canvas. The shader has the vertex inputs `pos` and `uv0`.                                           |
+| `quad`        | 2D      | A quad over a canvas, drawn with `Canvas.effect`. The shader has the vertex inputs `pos` and `uv0`. A material no pass names loads with `Gfx.ensureMaterial`. |
 | `static_mesh` | 3D      | The meshes of the 3D renderer, skinned ones too. The shader has `pos`, `normal`, `tangent`, `uv0` and `inst0` to `inst2`. |
 
 A `static_mesh` material on a game's program is checked against the engine's
@@ -43,15 +42,94 @@ bindings in `enginex/mesh.glsl`. Each of these is an error:
   engine holds.
 - A texture has no image. Images come from `textures`, or the texture is named
   `base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` to take the model's.
-- It has more than one sampler of its own. A sampler for each texture slot,
-  which lifts this limit, is
-  [issue 337](https://github.com/engineX-org/enginex/issues/337).
 - Its vertex stage is not `enginex_vs_mesh` and `depth_shader` or
   `velocity_shader` is missing.
 
 A `blend` other than `none` puts the mesh in the transparent pass. The
 [mesh shaders](../manual/materials-and-shaders.md#mesh-shaders) section
 explains the include.
+
+## Textures
+
+An entry of `textures` names a texture of the shader in `slot` and takes these
+fields. Fullscreen, `quad` and mesh materials bind them alike, and
+`sys_texel_<texture>` gives the size of an image file and of the sky as it does
+of a pass input:
+
+| Field     | Type   | Default | Meaning                                                                                              |
+| --------- | ------ | ------- | ---------------------------------------------------------------------------------------------------- |
+| `path`    | string | `""`    | An image file relative to the asset folder, or `builtin:sky`. Empty keeps the pass input or the model's image. |
+| `sampler` | struct | null    | The sampler the shader reads this texture with, see below. Null takes the layout's.                  |
+| `srgb`    | bool   | false   | The image is colour stored as sRGB. The GPU turns it linear as the shader reads it.                  |
+| `mips`    | bool   | false   | Makes the mip chain of the image when it loads.                                                      |
+
+A PNG or JPEG loads as 8-bit RGBA, or as sRGB with `srgb`. A Radiance `.hdr`
+loads as half floats, so its values may pass 1, and takes no `srgb`. The mip
+chain halves the image down to one texel and averages linear values, so an
+sRGB image keeps its brightness from level to level. The first level is the
+file's pixels.
+
+### Samplers
+
+The engine pairs a texture with a sampler where the shader's code says
+`sampler2D(<texture>, <sampler>)`, or another combined type such as
+`samplerCube` or `usampler2D`, with the names of the declarations. The
+`sampler` of an entry sets the shader's sampler that reads that texture:
+
+| Field        | Values                                                                                 | Default    |
+| ------------ | -------------------------------------------------------------------------------------- | ---------- |
+| `filter`     | `nearest`, `linear`                                                                    | `linear`   |
+| `mip_filter` | `nearest`, `linear`: between the levels of the mip chain                               | `nearest`  |
+| `wrap`       | `clamp`, `repeat`, `mirror`                                                            | `clamp`    |
+| `compare`    | `none`, `less`, `less_equal`, `equal`, `greater_equal`, `greater`, `not_equal`, `always` | `none`   |
+
+This material reads a depth input with a nearest sampler and an image with a
+linear one, so the shader needs two samplers:
+
+```glsl
+float d = texelFetch(sampler2D(depth, near_smp), p, 0).r;
+vec3 c = texture(sampler2D(colour, lin_smp), uv).rgb;
+```
+
+```zig
+.textures = .{
+    .{ .slot = "depth", .sampler = .{ .filter = .nearest } },
+    .{ .slot = "colour", .path = "art/colour.png", .srgb = true, .sampler = .{ .wrap = .repeat } },
+},
+```
+
+Textures that the code reads with one sampler share its settings, so the
+entries that give one must agree. A shader's sampler that no entry sets takes
+the layout's: linear and clamping in a fullscreen material, and in a mesh
+material the sampler of the model's textures, linear between texels and mip
+levels, repeating and anisotropic. Samplers of the same settings are made once
+and shared. The engine also checks a sampler against its `@sampler_type`:
+
+- A `nonfiltering` sampler, which a depth or other unfilterable texture needs,
+  takes `nearest` filters. Without a setting it gets them.
+- A `comparison` sampler needs a `compare` other than `none`, and any other
+  sampler takes `none`.
+
+Each sampler of the shader binds at its own binding. A mesh material's
+bindings are checked as the [layouts](#layouts) say.
+
+### The sky
+
+`.path = "builtin:sky"` binds the sky the scene's `Environment` baked, the
+image the sky stage draws: an equirectangular `texture2D` of linear radiance
+with its mip chain. The member `sys_sky` gives its energy, its rotation and its
+number of mip levels. A shader reads the sky in the direction `d` as the sky
+stage does:
+
+```glsl
+float lon = atan(d.x, -d.z) - sys_sky.y;
+vec2 uv = vec2(lon / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+vec3 sky_color = textureLod(sampler2D(sky, smp), uv, 0.0).rgb * sys_sky.x;
+```
+
+The sky is there while the graph has a sky stage and the scene an enabled
+`Environment`. Otherwise the slot holds a white texel and `sys_sky` is zeros.
+It needs the 3D profile and takes no `srgb` or `mips`.
 
 ## Parameters
 
@@ -99,6 +177,7 @@ in a fullscreen material and in a mesh material:
 | `sys_inv_view_proj`     | `mat4`  | The inverse of the view projection the scene was drawn with, the jitter of temporal antialiasing included: clip space to world. The identity without a 3D frame. |
 | `sys_camera_pos`        | `vec3`  | The position of the 3D camera in the world. Zeros without a 3D frame.                       |
 | `sys_sun_dir`           | `vec4`  | The unit vector toward the sun in xyz, w = 1 when the scene has a sun. Zeros without one.   |
+| `sys_sky`               | `vec4`  | The sky of `builtin:sky`: its energy, its rotation in radians, its mip levels, and 1 while the environment lights the frame. Zeros without one. |
 
 A texture called `sys_history`, in a `fullscreen` material, holds what the pass
 wrote last frame. The pass then draws into its target and into a second image

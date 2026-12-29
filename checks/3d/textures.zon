@@ -1,0 +1,49 @@
+.{
+    .layers = .{.{ .name = "strip" }},
+    .targets = .{
+        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0, 0, 0, 1 } },
+        .{ .name = "ldr" },
+    },
+    .passes = .{
+        .{
+            .name = "depth_prepass",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } },
+        },
+        .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
+        .{
+            .name = "opaque",
+            .kind = .{ .scene3d = .{
+                .stage = .opaque_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .material = "materials/pbr.material",
+            } },
+        },
+        .{
+            .name = "sky",
+            .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } },
+        },
+        .{
+            .name = "textures",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/textures.material",
+                .inputs = .{.{ .slot = "depth", .target = "depth" }},
+                .target = "ldr",
+            } },
+        },
+        .{
+            .name = "strip",
+            .kind = .{ .canvas = .{ .layer = "strip", .space = .screen, .targets = .{"ldr"} } },
+        },
+        .{
+            .name = "final",
+            .note = "Off: the pass copies ldr to the window.",
+            .enabled = false,
+            .kind = .{ .present = .{
+                .effect = "builtin:fxaa",
+                .inputs = .{.{ .slot = "src", .target = "ldr" }},
+            } },
+        },
+    },
+}

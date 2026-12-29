@@ -95,6 +95,11 @@ sky kind, its colours, `curve`, the ground fields, the panorama or
 `rotation_deg` change, so editing them in the Inspector updates the scene
 live. The brightness fields bake nothing.
 
+A material's shader reads the baked sky as a texture with
+`.path = "builtin:sky"`, so a water or glass shader reflects the same sky the
+engine draws. The [sky](../../reference/material-format.md#the-sky) section of
+the material format shows the lookup.
+
 The tonemap curve is `Environment.tonemap`, and the exposure is on `Camera3D`
 ([Post effects](post.md)). The scene has no reflection probes; see
 [Screen-space reflections](screen-space-reflections.md) for reflections of

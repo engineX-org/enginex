@@ -814,7 +814,7 @@ pub const Gfx = struct {
     white_tex: Texture = .{},
     smp_clamp: sg.Sampler = .{},
     smp_nearest: sg.Sampler = .{},
-    smp_nearest_repeat: sg.Sampler = .{},
+    material_samplers: std.ArrayList(MaterialSampler) = .empty,
     smp_repeat: sg.Sampler = .{},
     smp_repeat_x: sg.Sampler = .{},
     smp_repeat_y: sg.Sampler = .{},
@@ -852,6 +852,7 @@ pub const Gfx = struct {
     host: ?rg.host.Host = null,
     /// Generation of the graph the GPU objects were built for.
     active_gen: u32 = 0,
+    inline_added: bool = false,
     uniform_names: std.ArrayList([]const u8) = .empty,
     uniform_slots: std.ArrayList(?u32) = .empty,
     uniform_gen: u32 = 0,
@@ -1004,6 +1005,7 @@ pub const Gfx = struct {
         for (self.uniform_names.items) |name| alloc.free(name);
         self.uniform_names.deinit(alloc);
         self.uniform_slots.deinit(alloc);
+        self.material_samplers.deinit(alloc);
         alloc.free(self.uniform_scratch);
         self.lights.deinit(alloc);
         self.lights2d.deinit();
@@ -1061,8 +1063,8 @@ pub const Gfx = struct {
         return self.registry.get(idx);
     }
 
-    /// Loads (once) a `.material` file the render graph does not name, for a mesh that overrides its
-    /// material. Returns its registry index, or null (the reason is printed).
+    /// Loads (once) a `.material` file the render graph does not name: a mesh's own material, or a `quad` material that
+    /// a canvas draws with `Canvas.effect`. Returns its registry index, or null (the reason is printed).
     pub fn ensureMaterial(self: *Gfx, name: []const u8) ?u16 {
         const h = &(self.host orelse return null);
         if (self.registry.find(name)) |i| return i;
@@ -1071,7 +1073,9 @@ pub const Gfx = struct {
             log.err("gfx: material '{s}': {s}", .{ name, d.message() });
             return null;
         };
-        return self.registry.find(name);
+        const i = self.registry.find(name) orelse return null;
+        if (self.registry.get(i).kind == .inline_quad) self.inline_added = true;
+        return i;
     }
 
     fn dynFor(self: *Gfx, name: []const u8) ?*shdc.Dyn {
@@ -1107,8 +1111,8 @@ pub const Gfx = struct {
     /// Applies the uniform blocks of material effect `ed` (its parameters and engine fields) for a mesh draw on a
     /// game's program, after its pipeline is applied. A non-null `stage` applies only that stage's blocks; the
     /// depth and velocity programs of a moving mesh take only the vertex stage's.
-    pub fn applyMaterialBlocks(self: *Gfx, ed: *const fxm.EffectDesc, stage: ?fxm.Stage) void {
-        self.applyBlocks(ed, null, .{ .eye = .{}, .xform = .{ 1, 1, 0, 0 }, .stage = stage });
+    pub fn applyMaterialBlocks(self: *Gfx, ed: *const fxm.EffectDesc, stage: ?fxm.Stage, assets: *Assets) void {
+        self.applyBlocks(ed, null, .{ .eye = .{}, .xform = .{ 1, 1, 0, 0 }, .stage = stage, .assets = assets });
     }
 
     /// The shader of the engine program `name` (its `@program` name, without `builtin:`): the one shader hot reload
@@ -1542,7 +1546,7 @@ pub const Gfx = struct {
         self.white_tex = textureFromPixels(1, 1, &white_pixel, .RGBA8);
         self.smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
         self.smp_nearest = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
-        self.smp_nearest_repeat = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
+        self.material_samplers.clearRetainingCapacity();
         self.smp_repeat = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
         self.smp_repeat_x = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE });
         self.smp_repeat_y = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .REPEAT });
@@ -1700,6 +1704,7 @@ pub const Gfx = struct {
             }
         }
         self.active_gen = h.generation;
+        self.inline_added = false;
     }
 
     fn realizeSlots(self: *Gfx) void {
@@ -2129,9 +2134,13 @@ pub const Gfx = struct {
                 .inv_view_proj => putFloats(out, fl.offset, &self.r3d.invViewProj()),
                 .camera_pos => putFloats(out, fl.offset, &self.r3d.cameraPos()),
                 .sun_dir => putFloats(out, fl.offset, &self.r3d.sunDir()),
+                .sky => putFloats(out, fl.offset, &self.r3d.skyParams()),
                 .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
                 .texel => |n| {
                     const view = ed.textures[n].view;
+                    if (f.assets) |a| if (self.boundTexture(ed.textures[n], a)) |t| {
+                        putFloats(out, fl.offset, &.{ 1.0 / t.w, 1.0 / t.h });
+                    };
                     for (f.inputs) |inp| {
                         if (inp.view != view) continue;
                         const img = self.slot_imgs[inp.slot];
@@ -2180,9 +2189,10 @@ pub const Gfx = struct {
                     if (id != eid) continue;
                     const ed = self.registry.get(eid);
                     sg.applyPipeline(pipe);
-                    self.applyBlocks(ed, null, .{ .eye = o.g.eye, .xform = o.xf, .draw = &o.canvas.fx_params.items[b.fx_params] });
+                    self.applyBlocks(ed, null, .{ .eye = o.g.eye, .xform = o.xf, .draw = &o.canvas.fx_params.items[b.fx_params], .assets = o.assets });
                     var bind = sg.Bindings{};
                     bind.vertex_buffers[0] = self.vbuf;
+                    self.bindMaterial(.{ .ed = ed, .bind = &bind, .assets = o.assets, .fallback = self.smp_clamp });
                     sg.applyBindings(bind);
                     sg.draw(if (o.world) o.g.quad_world else o.g.quad_screen, 6, 1);
                 }
@@ -2210,6 +2220,53 @@ pub const Gfx = struct {
         }
     }
 
+    /// The sampler of the settings `s`, made the first time an effect binds it, so effects with the same settings share
+    /// one.
+    pub fn sampler(self: *Gfx, s: fxm.Sampler) sg.Sampler {
+        for (self.material_samplers.items) |ms| if (std.meta.eql(ms.settings, s)) return ms.sampler;
+        const filter = [_]sg.Filter{ .NEAREST, .LINEAR };
+        const wrap: sg.Wrap = switch (s.wrap) {
+            .clamp => .CLAMP_TO_EDGE,
+            .repeat => .REPEAT,
+            .mirror => .MIRRORED_REPEAT,
+        };
+        const made = sg.makeSampler(.{
+            .min_filter = filter[@backingInt(s.filter)],
+            .mag_filter = filter[@backingInt(s.filter)],
+            .mipmap_filter = filter[@backingInt(s.mip_filter)],
+            .wrap_u = wrap,
+            .wrap_v = wrap,
+            .wrap_w = wrap,
+            .compare = switch (s.compare) {
+                .none => .NEVER,
+                .less => .LESS,
+                .less_equal => .LESS_EQUAL,
+                .equal => .EQUAL,
+                .greater_equal => .GREATER_EQUAL,
+                .greater => .GREATER,
+                .not_equal => .NOT_EQUAL,
+                .always => .ALWAYS,
+            },
+        });
+        self.material_samplers.append(alloc, .{ .settings = s, .sampler = made }) catch @panic("oom");
+        return made;
+    }
+
+    /// Binds what an effect brings itself: its image files, the environment's sky and its samplers. A sampler slot
+    /// that takes the layout's sampler gets `fallback`.
+    pub fn bindMaterial(self: *Gfx, o: struct { ed: *const fxm.EffectDesc, bind: *sg.Bindings, assets: *Assets, fallback: sg.Sampler }) void {
+        for (o.ed.textures) |ts| if (self.boundTexture(ts, o.assets)) |t| {
+            o.bind.views[ts.view] = t.view;
+        };
+        for (o.ed.samplers) |ss| o.bind.samplers[ss.slot] = if (ss.sampler) |s| self.sampler(s) else o.fallback;
+    }
+
+    fn boundTexture(self: *Gfx, ts: fxm.TexSlot, assets: *Assets) ?Texture {
+        if (ts.fixed.len > 0) return assets.materialTexture(.{ .path = ts.fixed, .srgb = ts.srgb, .mips = ts.mips });
+        if (ts.sky) return self.r3d.skyTexture();
+        return null;
+    }
+
     fn beginOffscreen(self: *Gfx, att: []const pl.AttachUse) void {
         var pa = sg.PassAction{};
         var at = sg.Attachments{};
@@ -2232,21 +2289,13 @@ pub const Gfx = struct {
     fn drawEffectFullscreen(self: *Gfx, o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool, assets: *Assets }) void {
         const ed = self.registry.get(o.effect);
         sg.applyPipeline(o.pipe);
-        self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled });
+        self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled, .assets = o.assets });
         var bind = sg.Bindings{};
         for (o.inputs) |inp| bind.views[inp.view] = self.slot_imgs[inp.slot].tex;
-        for (ed.textures) |ts| if (ts.fixed.len > 0) {
-            bind.views[ts.view] = o.assets.texture(ts.fixed).view;
-        } else if (ts.owned) {
+        for (ed.textures) |ts| if (ts.owned) {
             bind.views[ts.view] = self.owned_view;
         };
-        bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
-            .linear => if (ed.sampler.wrap == .repeat) self.smp_repeat else self.smp_clamp,
-            .nearest => if (ed.sampler.wrap == .repeat) self.smp_nearest_repeat else self.smp_nearest,
-        };
-        if (comptime profile.has_smaa) {
-            if (ed.smaa) bind.samplers[shd_smaa.SMP_smp_pt] = self.smp_nearest;
-        }
+        self.bindMaterial(.{ .ed = ed, .bind = &bind, .assets = o.assets, .fallback = self.smp_clamp });
         sg.applyBindings(bind);
         sg.draw(0, 3, 1);
     }
@@ -2294,7 +2343,7 @@ pub const Gfx = struct {
         return set.weights.tex;
     }
 
-    fn runHistory(self: *Gfx, o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, on: bool, reset: bool }) void {
+    fn runHistory(self: *Gfx, o: struct { plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, on: bool, reset: bool, assets: *Assets }) void {
         const ed = self.registry.get(o.fs.effect);
         const tgt = &self.slot_imgs[o.fs.target.slot];
         const fmt = sgFormat(o.plan.slots[o.fs.target.slot].format);
@@ -2314,16 +2363,13 @@ pub const Gfx = struct {
         at.colors[1] = write.att;
         sg.beginPass(.{ .action = pa, .attachments = at });
         sg.applyPipeline(o.rt.pipe);
-        self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.fs.inputs[0..o.fs.n_inputs], .enabled = o.on, .history_valid = o.hs.valid });
+        self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.fs.inputs[0..o.fs.n_inputs], .enabled = o.on, .history_valid = o.hs.valid, .assets = o.assets });
         var bind = sg.Bindings{};
         for (o.fs.inputs[0..o.fs.n_inputs]) |inp| bind.views[inp.view] = self.slot_imgs[inp.slot].tex;
         for (ed.textures) |ts| if (ts.history) {
             bind.views[ts.view] = read.tex;
         };
-        bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
-            .linear => if (ed.sampler.wrap == .repeat) self.smp_repeat else self.smp_clamp,
-            .nearest => if (ed.sampler.wrap == .repeat) self.smp_nearest_repeat else self.smp_nearest,
-        };
+        self.bindMaterial(.{ .ed = ed, .bind = &bind, .assets = o.assets, .fallback = self.smp_clamp });
         sg.applyBindings(bind);
         sg.draw(0, 3, 1);
         sg.endPass();
@@ -2642,7 +2688,7 @@ pub const Gfx = struct {
     pub fn endFrame(self: *Gfx, o: struct { profiler: *prof.Stats, debug: *debug.Shapes, assets: *Assets }) void {
         if (self.headless) return;
         const h = &(self.host orelse return);
-        if (h.generation != self.active_gen) self.activate();
+        if (h.generation != self.active_gen or self.inline_added) self.activate();
         const plan = &h.plan;
 
         var runs: [max_views]Run = undefined;
@@ -2830,7 +2876,7 @@ pub const Gfx = struct {
                             const live = on and !(self.editor_mode and r.set != game_view_set);
                             self.runFsr2(.{ .plan = plan, .fs = fs, .ctx = &self.fsr2_sets[r.set][step_i], .pass = &plan.passes[st.pass], .on = live, .reset = history_reset });
                         } else if (fs.history) {
-                            self.runHistory(.{ .plan = plan, .fs = fs, .hs = &self.hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset });
+                            self.runHistory(.{ .plan = plan, .fs = fs, .hs = &self.hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset, .assets = o.assets });
                         } else {
                             if (st.begin) self.beginOffscreen(&.{fs.target});
                             if (on or self.registry.get(fs.effect).bypass) self.drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on, .assets = o.assets });
@@ -2935,6 +2981,8 @@ pub fn destroyTexture(t: *Texture) void {
 }
 
 pub const white_pixel = [4]u8{ 255, 255, 255, 255 };
+
+const MaterialSampler = struct { settings: fxm.Sampler, sampler: sg.Sampler };
 
 const Target = struct {
     img: sg.Image = .{},
@@ -3644,6 +3692,7 @@ const Fill = struct {
     /// The history image of the pass holds the last frame.
     history_valid: bool = false,
     stage: ?fxm.Stage = null,
+    assets: ?*Assets = null,
 };
 
 fn putFloats(out: []u8, offset: usize, vals: []const f32) void {

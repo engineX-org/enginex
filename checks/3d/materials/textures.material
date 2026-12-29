@@ -1,0 +1,14 @@
+.{
+    .shader = "textures",
+    .note = "The bands of the textures check: depth read nearest, a ramp read linear and nearest, sRGB, HDR, mips and the sky.",
+    .textures = .{
+        .{ .slot = "depth", .sampler = .{ .filter = .nearest } },
+        .{ .slot = "ramp", .path = "checks/textures/ramp.png", .sampler = .{ .wrap = .repeat } },
+        .{ .slot = "ramp_nearest", .path = "checks/textures/ramp.png" },
+        .{ .slot = "grey_srgb", .path = "checks/textures/grey.png", .srgb = true },
+        .{ .slot = "grey", .path = "checks/textures/grey.png" },
+        .{ .slot = "radiance", .path = "checks/textures/sky.hdr" },
+        .{ .slot = "checker", .path = "checks/textures/checker.png", .mips = true },
+        .{ .slot = "sky", .path = "builtin:sky" },
+    },
+}

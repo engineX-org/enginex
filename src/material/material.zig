@@ -7,7 +7,7 @@
 //!         .shader = "builtin:post",                       // an @program of a .glsl file
 //!         .layout = .fullscreen,                  // the vertex layout the shader draws with
 //!         .blend = .none,                         // none, alpha, add, premul
-//!         .sampler = .{ .filter = .linear, .wrap = .clamp },
+//!         .textures = .{ .{ .slot = "screen", .sampler = .{ .filter = .linear, .wrap = .clamp } } },
 //!         .params = .{
 //!             .{ .name = "vignette", .value = .{0.5} },
 //!             .{ .name = "grain", .value = .{0.03} },
@@ -24,18 +24,21 @@
 //! (world point at the middle of the output), `sys_xform` (canvas to clip space, quad layout),
 //! `sys_camera` (vec4: tan of the half field of view in x and y, near and far of the 3D camera),
 //! `sys_tonemap` (vec4: the curve number and the white point of the scene's `Environment`, zeros without one),
-//! `sys_texel_<texture>` (one over the size of that texture, in pixels) and `sys_enabled` (1 while the pass is
+//! `sys_sky` (vec4: the energy, the rotation in radians and the mip levels of `builtin:sky`, 1 while the sky lights
+//! the frame), `sys_texel_<texture>` (one over the size of that texture, in pixels) and `sys_enabled` (1 while the pass is
 //! on). A shader with `sys_enabled` copies its input when the pass is switched off, and the editor lets a pass
 //! of it be switched off without leaving a black target.
 //! A texture called `sys_history` (fullscreen layout) holds what the pass wrote into its second target last
 //! frame, and `sys_history_valid` is 0 on the first frame after it was lost (see `taa.glsl`). `sys_debug` is the
 //! number of the renderer's debug view (0 none, 6 ambient occlusion), for passes that must not touch it.
-//! A texture slot with no entry in `textures` is filled by a pass input (a render target).
+//! A texture slot without a path in `textures` is filled by a pass input (a render target).
 //!
 //! The vertex layout is a parameter of the material, not of the shader file: `fullscreen` is one
 //! triangle over the target and the shader has no vertex inputs, `quad` is a quad over a canvas
 //! with `pos` and `uv0`, and `static_mesh` draws the meshes of the 3D renderer. A `.textures` entry
-//! binds an image file to a texture slot instead: `.{ .slot = "<texture>", .path = "<asset path>" }`.
+//! binds an image file to a texture slot instead: `.{ .slot = "<texture>", .path = "<asset path>" }`, with `srgb`
+//! and `mips`; `.path = "builtin:sky"` binds the sky of the scene's `Environment`, and `sys_sky` describes it.
+//! An entry's `sampler` sets the shader's sampler that the code pairs with the texture (`sampler2D(tex, smp)`).
 //!
 //! Errors carry `file:line:col`: syntax errors from the ZON parser, checks of names and sizes at
 //! the place of the offending name.
@@ -74,8 +77,18 @@ pub const Param = struct {
 
 pub const TextureParam = struct {
     slot: []const u8,
-    path: []const u8,
+    /// An image file of the asset folder (PNG, JPEG or Radiance `.hdr`), or `builtin:sky`. Empty: a pass input or the
+    /// model's image fills the slot, and the entry only sets the sampler.
+    path: []const u8 = "",
+    /// The settings of the shader's sampler that the code samples this texture with. Null: the layout's.
+    sampler: ?fx.Sampler = null,
+    /// The image file is colour stored as sRGB (a PNG or JPEG), so sampling it gives linear values.
+    srgb: bool = false,
+    mips: bool = false,
 };
+
+/// The texture `path` that binds the sky of the scene's `Environment`.
+pub const sky_path = fx.builtin_prefix ++ "sky";
 
 /// The file.
 pub const File = struct {
@@ -85,7 +98,6 @@ pub const File = struct {
     blend: fx.BlendMode = .none,
     /// Mesh layouts: which faces are not drawn. A glTF material marked double sided turns it off.
     cull: fx.Cull = .back,
-    sampler: fx.Sampler = .{},
     textures: []const TextureParam = &.{},
     params: []const Param = &.{},
     /// Mesh layouts: the program that draws the mesh into the depth prepass and the shadow maps. Required when the
@@ -218,6 +230,7 @@ const engine_fields = [_]struct { name: []const u8, ty: reflect.Ty, kind: fx.Fie
     .{ .name = "sys_inv_view_proj", .ty = .mat4, .kind = .inv_view_proj },
     .{ .name = "sys_camera_pos", .ty = .vec3, .kind = .camera_pos },
     .{ .name = "sys_sun_dir", .ty = .vec4, .kind = .sun_dir },
+    .{ .name = "sys_sky", .ty = .vec4, .kind = .sky },
 };
 
 fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.FieldKind {
@@ -248,11 +261,10 @@ fn meshChecks(ctx: *Ctx, o: struct { file: File, prog: *const reflect.Program, r
         if (fx.MeshSlot.at(fx.mesh_views, im.slot)) |eng| ctx.at(shader, "texture '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ im.name, shader, im.slot, eng });
         const from_model = fx.modelTexture(im.name) != null;
         const given = for (o.file.textures) |t| {
-            if (std.mem.eql(u8, t.slot, im.name)) break true;
+            if (std.mem.eql(u8, t.slot, im.name) and t.path.len > 0) break true;
         } else false;
         if (!from_model and !given) ctx.at(shader, "texture '{s}' of shader '{s}' has no image: a mesh material gives it in .textures, or names it base_tex, normal_tex, orm_tex or emissive_tex for the model's", .{ im.name, shader });
     }
-    if (o.prog.samplers.len > 1) ctx.at(shader, "shader '{s}' has {d} samplers of its own: a mesh material binds one, the engine's linear repeating sampler; take sys_fetch_smp or sys_lut_smp of enginex/mesh.glsl for others", .{ shader, o.prog.samplers.len });
     for (o.prog.samplers) |sm| if (fx.MeshSlot.at(fx.mesh_samplers, sm.slot)) |eng| {
         ctx.at(shader, "sampler '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ sm.name, shader, sm.slot, eng });
     };
@@ -349,13 +361,66 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
     }
     for (parsed.textures, 0..) |t, i| {
         for (parsed.textures[0..i]) |q| if (std.mem.eql(u8, t.slot, q.slot)) ctx.at(t.slot, "texture '{s}' is given twice", .{t.slot});
-        if (prog.findImage(t.slot) == null) {
+        const im = prog.findImage(t.slot) orelse {
             ctx.at(t.slot, "shader '{s}' has no texture '{s}'", .{ parsed.shader, t.slot });
             diag.len -= 1;
             diag.print(" (textures:", .{});
             for (prog.images) |im| diag.print(" {s}", .{im.name});
             diag.print(")\n", .{});
+            continue;
+        };
+        const sky = std.mem.eql(u8, t.path, sky_path);
+        if (sky) {
+            if (!profile.has3d) ctx.at(t.slot, "texture '{s}': {s} is the sky of the 3D renderer, but {s}", .{ t.slot, sky_path, profile.hint_3d });
+            if (!std.mem.eql(u8, im.kind, "texture2D")) ctx.at(t.slot, "texture '{s}' of shader '{s}' is a {s}, and {s} is an equirect texture2D", .{ t.slot, parsed.shader, im.kind, sky_path });
+            if (t.srgb or t.mips) ctx.at(t.slot, "texture '{s}': {s} is linear and has its mips; it takes no srgb or mips", .{ t.slot, sky_path });
+        } else if (std.mem.startsWith(u8, t.path, fx.builtin_prefix)) {
+            ctx.at(t.slot, "texture '{s}': unknown engine texture '{s}' (engine: {s})", .{ t.slot, t.path, sky_path });
+        } else if (t.path.len == 0) {
+            if (t.srgb or t.mips) ctx.at(t.slot, "texture '{s}' has no path: srgb and mips are for an image file", .{t.slot});
+        } else if (t.srgb and std.ascii.endsWithIgnoreCase(t.path, ".hdr")) {
+            ctx.at(t.slot, "texture '{s}': '{s}' is linear; srgb is for a PNG or JPEG", .{ t.slot, t.path });
         }
+        if (t.sampler != null) {
+            const paired = for (prog.pairs) |pr| {
+                if (std.mem.eql(u8, pr.image, t.slot)) break true;
+            } else false;
+            if (!paired) ctx.at(t.slot, "texture '{s}' has a sampler, but the code of shader '{s}' samples it with no sampler of its own: the engine pairs them where the code says sampler2D({s}, <sampler>)", .{ t.slot, parsed.shader, t.slot });
+        }
+    }
+
+    const samplers = try a.alloc(fx.SamplerSlot, prog.samplers.len);
+    for (prog.samplers, samplers) |sm, *out| {
+        var set: ?fx.Sampler = null;
+        var from: []const u8 = "";
+        for (prog.pairs) |pr| {
+            if (!std.mem.eql(u8, pr.sampler, sm.name)) continue;
+            for (parsed.textures) |t| {
+                if (!std.mem.eql(u8, t.slot, pr.image)) continue;
+                const given = t.sampler orelse continue;
+                if (set) |prev| {
+                    if (!std.meta.eql(prev, given)) ctx.at(t.slot, "textures '{s}' and '{s}' share sampler '{s}' of shader '{s}' and give it different settings", .{ from, t.slot, sm.name, parsed.shader });
+                } else {
+                    set = given;
+                    from = t.slot;
+                }
+            }
+        }
+        switch (sm.kind) {
+            .nonfiltering => if (set) |g| {
+                if (g.filter == .linear or g.mip_filter == .linear) ctx.at(from, "sampler '{s}' of shader '{s}' is nonfiltering (@sampler_type): texture '{s}' gives it linear filtering", .{ sm.name, parsed.shader, from });
+            } else {
+                set = .{ .filter = .nearest };
+            },
+            .comparison => if (set == null or set.?.compare == .none) {
+                ctx.at(parsed.shader, "sampler '{s}' of shader '{s}' is a comparison sampler (@sampler_type): a texture it samples gives .sampler = .{{ .compare = ... }}", .{ sm.name, parsed.shader });
+            },
+            .filtering => {},
+        }
+        if (sm.kind != .comparison) if (set) |g| if (g.compare != .none) {
+            ctx.at(from, "texture '{s}' gives sampler '{s}' of shader '{s}' a compare, which is for a comparison sampler (@sampler_type {s} comparison)", .{ from, sm.name, parsed.shader, sm.name });
+        };
+        out.* = .{ .slot = sm.slot, .sampler = set };
     }
 
     if (reg.uniform_limits) |lim| ctx.uniformRoom(.{ .lim = lim, .prog = prog, .shader = parsed.shader });
@@ -403,13 +468,17 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
 
     var tex = try a.alloc(fx.TexSlot, prog.images.len);
     for (prog.images, 0..) |im, i| {
-        var fixed: []const u8 = "";
-        for (parsed.textures) |t| if (std.mem.eql(u8, t.slot, im.name)) {
-            fixed = try a.dupe(u8, t.path);
-        };
         const history = std.mem.eql(u8, im.name, "sys_history");
         if (history and parsed.layout != .fullscreen) ctx.at(parsed.shader, "texture 'sys_history' is the pass's history, which only a .fullscreen material has", .{});
-        tex[i] = .{ .name = try a.dupe(u8, im.name), .view = im.slot, .fixed = fixed, .history = history };
+        tex[i] = .{ .name = try a.dupe(u8, im.name), .view = im.slot, .history = history };
+        for (parsed.textures) |t| if (std.mem.eql(u8, t.slot, im.name)) {
+            if (history and t.path.len > 0) ctx.at(t.slot, "texture 'sys_history' is the pass's history and takes no path", .{});
+            const sky = std.mem.eql(u8, t.path, sky_path);
+            tex[i].fixed = if (sky) "" else try a.dupe(u8, t.path);
+            tex[i].sky = sky;
+            tex[i].srgb = t.srgb;
+            tex[i].mips = t.mips;
+        };
     }
     var bypass = false;
     for (blocks) |b| for (b.fields) |f| if (f.kind == .enabled) {
@@ -445,11 +514,10 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             .blend = parsed.blend,
             .cull = parsed.cull,
             .textures = tex,
-            .sampler_slot = if (prog.samplers.len > 0) prog.samplers[0].slot else 0,
+            .samplers = samplers,
             .blocks = blocks,
             .shader = entry.shader,
             .program = program_name,
-            .sampler = parsed.sampler,
             .from_material = true,
             .bypass = bypass and parsed.layout == .fullscreen,
             .depth_program = try a.dupe(u8, parsed.depth_shader),
@@ -574,4 +642,137 @@ test "material: errors say file, line and column" {
     try expectError(".{ .shader = \"builtin:post\", .layout = .quad }", "layout .quad needs the vertex inputs");
     // A syntax error comes from the ZON parser, also with a position.
     try expectError(".{ .shader = \"builtin:post\", .nope = 1 }", "t.material:1:");
+}
+
+const pair_glsl =
+    \\@vs vs
+    \\layout(binding=0) uniform vs_params { float sys_flip; };
+    \\out vec2 uv;
+    \\void main() {
+    \\    vec2 p = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
+    \\    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    \\    uv = p;
+    \\}
+    \\@end
+    \\@fs fs
+    \\layout(binding=1) uniform fs_params { vec4 sys_sky; };
+    \\layout(binding=0) uniform texture2D depth;
+    \\layout(binding=1) uniform texture2D colour;
+    \\layout(binding=2) uniform texture2D sky;
+    \\layout(binding=3) uniform texture2D unused;
+    \\layout(binding=0) uniform sampler pt;
+    \\layout(binding=1) uniform sampler lin;
+    \\@image_sample_type depth unfilterable_float
+    \\@sampler_type pt nonfiltering
+    \\in vec2 uv;
+    \\out vec4 frag_color;
+    \\void main() {
+    \\    float d = texture(sampler2D(depth, pt), uv).r;
+    \\    vec3 c = texture(sampler2D(colour, lin), uv).rgb + texture(sampler2D(sky, lin), uv).rgb * sys_sky.x;
+    \\    frag_color = vec4(c * d, 1.0);
+    \\}
+    \\@end
+    \\@program pair vs fs
+;
+
+const pair_material: [:0]const u8 =
+    \\.{
+    \\    .shader = "pair",
+    \\    .textures = .{
+    \\        .{
+    \\            .slot = "colour",
+    \\            .path = "ramp.png",
+    \\            .sampler = .{ .wrap = .repeat },
+    \\            .srgb = true,
+    \\            .mips = true,
+    \\        },
+    \\        .{ .slot = "sky", .path = "builtin:sky", .sampler = .{ .wrap = .repeat } },
+    \\    },
+    \\}
+    \\
+;
+
+fn withPair(arena: std.mem.Allocator) !fx.Registry {
+    var reg = try fx.Registry.withBuiltins(tgpa);
+    errdefer reg.deinit();
+    var d = Diag{};
+    const file = try reflect.parse(.{ .arena = arena, .file = "pair.glsl", .src = pair_glsl, .d = &d });
+    try reg.addProgram(.{ .name = "pair", .info = file.find("pair").?, .shader = null, .file = "pair.glsl" });
+    return reg;
+}
+
+fn expectPairError(src: [:0]const u8, needle: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(tgpa);
+    defer arena.deinit();
+    var reg = try withPair(arena.allocator());
+    defer reg.deinit();
+    var d = Diag{};
+    if (load(tgpa, "t.material", src, &reg, &d)) |*m| {
+        var mm = m.*;
+        mm.deinit();
+        return error.TestExpectedError;
+    } else |err| log.debug("expected error: {s}", .{@errorName(err)});
+    testing.expect(std.mem.find(u8, d.message(), needle) != null) catch |e| {
+        log.err("message was:\n{s}", .{d.message()});
+        return e;
+    };
+}
+
+test "material: each sampler takes the settings of the textures the shader samples with it" {
+    if (comptime !profile.has3d) return expectPairError(pair_material, "texture 'sky': builtin:sky is the sky of the 3D renderer");
+    var arena = std.heap.ArenaAllocator.init(tgpa);
+    defer arena.deinit();
+    var reg = try withPair(arena.allocator());
+    defer reg.deinit();
+    var d = Diag{};
+    var m = try load(tgpa, "pair.material", pair_material, &reg, &d);
+    defer m.deinit();
+    try testing.expectEqual(@as(usize, 2), m.desc.samplers.len);
+    const pt = m.desc.samplers[0];
+    const lin = m.desc.samplers[1];
+    try testing.expectEqual(@as(u8, 0), pt.slot);
+    try testing.expectEqual(fx.Sampler{ .filter = .nearest }, pt.sampler.?);
+    try testing.expectEqual(@as(u8, 1), lin.slot);
+    try testing.expectEqual(fx.Sampler{ .wrap = .repeat }, lin.sampler.?);
+    for (m.desc.textures) |t| {
+        if (std.mem.eql(u8, t.name, "colour")) {
+            try testing.expectEqualStrings("ramp.png", t.fixed);
+            try testing.expect(t.srgb and t.mips and !t.sky);
+        } else if (std.mem.eql(u8, t.name, "sky")) {
+            try testing.expect(t.sky and t.fixed.len == 0 and t.engineBound());
+        } else try testing.expect(!t.engineBound());
+    }
+    const out = try m.text(tgpa);
+    defer tgpa.free(out);
+    try testing.expectEqualStrings(pair_material, out);
+}
+
+test "material: texture and sampler mistakes say which texture and why" {
+    try expectPairError(
+        \\.{ .shader = "pair", .textures = .{ .{ .slot = "depth", .sampler = .{ .filter = .linear } } } }
+    , "sampler 'pt' of shader 'pair' is nonfiltering (@sampler_type): texture 'depth' gives it linear filtering");
+    try expectPairError(
+        \\.{ .shader = "pair", .textures = .{
+        \\    .{ .slot = "colour", .sampler = .{ .wrap = .repeat } },
+        \\    .{ .slot = "sky", .sampler = .{ .wrap = .clamp } },
+        \\} }
+    , "textures 'colour' and 'sky' share sampler 'lin' of shader 'pair' and give it different settings");
+    try expectPairError(
+        \\.{ .shader = "pair", .textures = .{ .{ .slot = "unused", .sampler = .{} } } }
+    , "texture 'unused' has a sampler, but the code of shader 'pair' samples it with no sampler of its own");
+    try expectPairError(
+        \\.{ .shader = "pair", .textures = .{ .{ .slot = "colour", .sampler = .{ .compare = .less } } } }
+    , "texture 'colour' gives sampler 'lin' of shader 'pair' a compare");
+    try expectPairError(
+        \\.{ .shader = "pair", .textures = .{ .{ .slot = "colour", .path = "sky.hdr", .srgb = true } } }
+    , "texture 'colour': 'sky.hdr' is linear; srgb is for a PNG or JPEG");
+    try expectPairError(
+        \\.{ .shader = "pair", .textures = .{ .{ .slot = "colour", .mips = true } } }
+    , "texture 'colour' has no path: srgb and mips are for an image file");
+    try expectPairError(
+        \\.{ .shader = "pair", .textures = .{ .{ .slot = "colour", .path = "builtin:moon" } } }
+    , "texture 'colour': unknown engine texture 'builtin:moon' (engine: builtin:sky)");
+    try expectPairError(
+        \\.{ .shader = "pair", .textures = .{ .{ .slot = "sky", .path = "builtin:sky", .mips = true } } }
+    , "texture 'sky': builtin:sky is linear and has its mips; it takes no srgb or mips");
 }

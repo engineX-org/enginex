@@ -67,6 +67,10 @@ pub const FieldKind = union(enum) {
     /// The unit vector toward the sun in xyz, w = 1 when the scene has a sun (a material's `sys_sun_dir`). Zeros
     /// without one.
     sun_dir,
+    /// The sky of the scene's `Environment` as a texture `builtin:sky` binds it: its energy, its rotation in radians,
+    /// its number of mip levels, and 1 while the environment lights the frame (a material's `sys_sky`). Zeros
+    /// without one.
+    sky,
 };
 
 pub const Field = struct {
@@ -168,11 +172,35 @@ pub const TexSlot = struct {
     /// An image the engine makes for the pass and binds (the blending weights of SMAA). A graph
     /// pass gives no input for it.
     owned: bool = false,
+    /// The sky the scene's `Environment` baked (a material's `builtin:sky`). A graph pass gives no input for it.
+    sky: bool = false,
+    /// `fixed` is colour stored as sRGB: the GPU turns it linear as the shader samples it.
+    srgb: bool = false,
+    mips: bool = false,
+
+    pub fn engineBound(t: TexSlot) bool {
+        return t.fixed.len > 0 or t.history or t.owned or t.sky;
+    }
 };
 
 pub const Sampler = struct {
-    filter: enum { linear, nearest } = .linear,
-    wrap: enum { clamp, repeat } = .clamp,
+    filter: Filter = .linear,
+    mip_filter: Filter = .nearest,
+    wrap: Wrap = .clamp,
+    /// A comparison sampler (`@sampler_type <name> comparison`) compares the reference value with the texel
+    /// this way; any other sampler has `none`.
+    compare: Compare = .none,
+
+    pub const Filter = enum { nearest, linear };
+    pub const Wrap = enum { clamp, repeat, mirror };
+    pub const Compare = enum { none, less, less_equal, equal, greater_equal, greater, not_equal, always };
+};
+
+/// A sampler binding of an effect. `sampler` null takes the layout's: linear and clamping for a fullscreen
+/// effect; for a mesh, the sampler of the model's textures (linear with linear mips, repeating, anisotropic).
+pub const SamplerSlot = struct {
+    slot: u8,
+    sampler: ?Sampler = null,
 };
 
 pub const Kind = enum {
@@ -191,7 +219,7 @@ pub const EffectDesc = struct {
     blend: BlendMode = .none,
     cull: Cull = .back,
     textures: []const TexSlot = &.{},
-    sampler_slot: u8 = 0,
+    samplers: []const SamplerSlot = &.{},
     blocks: []const Block,
     /// Floats an inline draw passes (at most 8).
     draw_floats: u8 = 0,
@@ -201,7 +229,6 @@ pub const EffectDesc = struct {
     /// The shader program this effect draws with; the effect's name when empty. A program is what
     /// shader hot reload replaces.
     program: []const u8 = "",
-    sampler: Sampler = .{},
     /// Built from a material file; `name` is the material's path.
     from_material: bool = false,
     /// The effect is FSR2, a chain of compute passes that `gfx` runs itself; it has no shader here,
@@ -400,7 +427,7 @@ pub const builtin = [_]EffectDesc{
             .{ .name = "lit_tex", .view = shd_composite.VIEW_lit_tex },
             .{ .name = "light_tex", .view = shd_composite.VIEW_light_tex },
         },
-        .sampler_slot = shd_composite.SMP_smp,
+        .samplers = &.{.{ .slot = shd_composite.SMP_smp }},
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_composite.UB_fs_params, .size = @sizeOf(shd_composite.FsParams), .fields = &.{
@@ -413,7 +440,7 @@ pub const builtin = [_]EffectDesc{
         .name = builtin_prefix ++ "post",
         .kind = .fullscreen,
         .textures = &.{.{ .name = "screen", .view = shd_post.VIEW_screen }},
-        .sampler_slot = shd_post.SMP_smp,
+        .samplers = &.{.{ .slot = shd_post.SMP_smp }},
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_post.UB_fs_params, .size = @sizeOf(shd_post.FsParams), .fields = &.{
@@ -433,7 +460,7 @@ pub const builtin = [_]EffectDesc{
         .name = builtin_prefix ++ "bloom_down",
         .kind = .fullscreen,
         .textures = &.{.{ .name = "src", .view = shd_bloom.VIEW_src }},
-        .sampler_slot = shd_bloom.SMP_smp,
+        .samplers = &.{.{ .slot = shd_bloom.SMP_smp }},
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_bloom.UB_down_params, .size = @sizeOf(shd_bloom.DownParams), .fields = &.{
@@ -447,7 +474,7 @@ pub const builtin = [_]EffectDesc{
         .name = builtin_prefix ++ "bloom_blur",
         .kind = .fullscreen,
         .textures = &.{.{ .name = "src", .view = shd_bloom.VIEW_src }},
-        .sampler_slot = shd_bloom.SMP_smp,
+        .samplers = &.{.{ .slot = shd_bloom.SMP_smp }},
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_bloom.UB_blur_params, .size = @sizeOf(shd_bloom.BlurParams), .fields = &.{
@@ -466,7 +493,7 @@ pub const builtin = [_]EffectDesc{
             .{ .name = "g3", .view = shd_bloom.VIEW_g3 },
             .{ .name = "g4", .view = shd_bloom.VIEW_g4 },
         },
-        .sampler_slot = shd_bloom.SMP_smp,
+        .samplers = &.{.{ .slot = shd_bloom.SMP_smp }},
         .blocks = &.{
             flip_vs,
             .{
@@ -505,7 +532,7 @@ pub const builtin = [_]EffectDesc{
         .kind = .fullscreen,
         .bypass = true,
         .textures = &.{.{ .name = "src", .view = shd_fxaa.VIEW_src }},
-        .sampler_slot = shd_fxaa.SMP_smp,
+        .samplers = &.{.{ .slot = shd_fxaa.SMP_smp }},
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_fxaa.UB_fs_params, .size = @sizeOf(shd_fxaa.FsParams), .fields = &.{
@@ -573,7 +600,7 @@ pub const smaa_effect = if (profile.has_smaa) EffectDesc{
         .{ .name = "src", .view = shd_smaa.VIEW_src },
         .{ .name = "weights", .view = shd_smaa.VIEW_weights, .owned = true },
     },
-    .sampler_slot = shd_smaa.SMP_smp_lin,
+    .samplers = &.{ .{ .slot = shd_smaa.SMP_smp_lin }, .{ .slot = shd_smaa.SMP_smp_pt, .sampler = .{ .filter = .nearest } } },
     .blocks = &.{
         flip_vs,
         .{ .stage = .fs, .slot = shd_smaa.UB_fs_params, .size = @sizeOf(shd_smaa.FsParams), .fields = &.{
@@ -591,7 +618,7 @@ pub const smaa_effect = if (profile.has_smaa) EffectDesc{
     .stand_in = profile.no_smaa,
     .program = builtin_prefix ++ "fxaa",
     .textures = &.{.{ .name = "src", .view = shd_fxaa.VIEW_src }},
-    .sampler_slot = shd_fxaa.SMP_smp,
+    .samplers = &.{.{ .slot = shd_fxaa.SMP_smp }},
     .blocks = &.{
         flip_vs,
         .{ .stage = .fs, .slot = shd_fxaa.UB_fs_params, .size = @sizeOf(shd_fxaa.FsParams), .fields = &.{

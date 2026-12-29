@@ -2546,7 +2546,7 @@ pub const Render3d = struct {
             if (o.new_pipe) {
                 const vsf = self.meshFrame(o.vp);
                 sg.applyUniforms(shd_pbr.UB_sys_vs_frame, sg.asRange(&vsf));
-                o.gfx.applyMaterialBlocks(o.gfx.effectDesc(o.key.effect), .vs);
+                o.gfx.applyMaterialBlocks(o.gfx.effectDesc(o.key.effect), .vs, self.frame.assets.?);
             }
             const fb = shd_velocity.SysFsFade{ .fade = .{ if (o.fade < 1) o.fade else 1, 0, 0, 0 } };
             sg.applyUniforms(mesh_fade_slot, sg.asRange(&fb));
@@ -2643,6 +2643,21 @@ pub const Render3d = struct {
         const s = self.frame.sun orelse return .{ 0, 0, 0, 0 };
         if (!self.frame.ready) return .{ 0, 0, 0, 0 };
         return .{ s.to_sun.x, s.to_sun.y, s.to_sun.z, 1 };
+    }
+
+    /// The baked sky of the scene's `Environment` for a material's `builtin:sky`: a white texel while no environment
+    /// lights the frame.
+    pub fn skyTexture(self: *Render3d) gfx.Texture {
+        self.ibl.ensureResources();
+        return self.ibl.skyTexture();
+    }
+
+    /// The energy, the rotation in radians and the mip levels of `skyTexture`, and 1 while the environment lights the frame,
+    /// for a material's `sys_sky`. Zeros without one.
+    pub fn skyParams(self: *Render3d) [4]f32 {
+        const e = self.frame.env orelse return .{ 0, 0, 0, 0 };
+        if (!self.frame.ready or !self.ibl.active) return .{ 0, 0, 0, 0 };
+        return self.ibl.skyParams(e.energy);
     }
 
     /// The tonemap of the scene's `Environment` for a pass's `sys_tonemap`: the curve number and the white point, zeros
@@ -3057,14 +3072,10 @@ pub const Render3d = struct {
             bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
             bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
             bind.index_buffer = mesh.ib;
-            for (ed.textures) |ts| {
-                const model = fxm.modelTexture(ts.name);
-                if (ts.fixed.len > 0) {
-                    bind.views[ts.view] = self.frame.assets.?.models.fileTexture(ts.fixed, model == 0 or model == 3);
-                } else if (model) |k| {
-                    bind.views[ts.view] = if (k == 3 and it.effect == no_effect) prim.bare.emissive_view else prim.views[k];
-                }
-            }
+            for (ed.textures) |ts| if (!ts.engineBound()) if (fxm.modelTexture(ts.name)) |k| {
+                bind.views[ts.view] = if (k == 3 and it.effect == no_effect) prim.bare.emissive_view else prim.views[k];
+            };
+            gx.bindMaterial(.{ .ed = ed, .bind = &bind, .assets = self.frame.assets.?, .fallback = self.gpu.smp_material });
             bind.views[fxm.mesh_view_scene_color] = scene_color;
             bind.views[fxm.mesh_view_scene_depth] = scene_depth;
             bind.views[shd_pbr.VIEW_sys_light_tex] = self.gpu.light_view[self.view_set];
@@ -3088,12 +3099,11 @@ pub const Render3d = struct {
             bind.samplers[shd_pbr.SMP_sys_env_smp] = self.ibl.mapSampler();
             bind.samplers[shd_pbr.SMP_sys_lut_smp] = self.ibl.lutSampler();
             bind.samplers[shd_pbr.SMP_sys_vf_smp] = self.volfog.lookupSampler();
-            bind.samplers[ed.sampler_slot] = self.gpu.smp_material;
             bind.samplers[shd_pbr.SMP_sys_fetch_smp] = self.gpu.smp_fetch;
             bind.samplers[shd_pbr.SMP_sys_shadow_smp] = self.gpu.smp_shadow;
             sg.applyBindings(bind);
             if (usesGameProgram(ed)) {
-                gx.applyMaterialBlocks(ed, null);
+                gx.applyMaterialBlocks(ed, null, self.frame.assets.?);
             } else {
                 const mb = materialBlock(.{ .ed = ed, .prim = prim, .bare = it.effect == no_effect });
                 sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
@@ -3127,7 +3137,7 @@ pub const Render3d = struct {
                     sg.applyPipeline(self.pipeFor(o.gfx, key));
                     const vsf = shd_pbr.SysVsFrame{ .view_proj = o.vsf.view_proj, .cur_vp = o.vsf.cur_vp, .prev_vp = o.vsf.prev_vp, .time = .{ self.time_now, if (o.prev) self.time_prev else self.time_now, 0, 0 } };
                     sg.applyUniforms(shd_pbr.UB_sys_vs_frame, sg.asRange(&vsf));
-                    o.gfx.applyMaterialBlocks(o.gfx.effectDesc(effect), .vs);
+                    o.gfx.applyMaterialBlocks(o.gfx.effectDesc(effect), .vs, self.frame.assets.?);
                     cur_key = key;
                 }
                 const fb = shd_velocity.SysFsFade{ .fade = .{ if (it.fade < 1) it.fade else 1, 0, 0, 0 } };
@@ -3286,7 +3296,7 @@ pub const Render3d = struct {
             bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];
             bind.views[shd_ssr.VIEW_orm_tex] = prim.views[2];
             if (!usesGameProgram(ed)) for (ed.textures) |ts| if (ts.fixed.len > 0 and ts.view <= shd_ssr.VIEW_orm_tex) {
-                bind.views[ts.view] = self.frame.assets.?.models.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex);
+                bind.views[ts.view] = self.frame.assets.?.materialTexture(.{ .path = ts.fixed, .srgb = ts.srgb, .mips = ts.mips }).view;
             };
             bind.views[shd_ssr.VIEW_g_brdf_tex] = self.ibl.lutView();
             bind.views[shd_ssr.VIEW_g_ao_tex] = ao_view orelse self.ibl.dummyView();
