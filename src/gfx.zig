@@ -9,7 +9,8 @@
 //!
 //!     const world = ctx.gfx.layer("world");          // a Canvas, from the graph's layer list
 //!     world.rect(.{ ... }, Color.white);
-//!     try ctx.gfx.setUniform("post.vignette", 0.5);  // "<pass name>.<field>"
+//!     const vignette = try ctx.gfx.uniform("post.vignette"); // "<pass name>.<field>", looked up once
+//!     try ctx.gfx.setUniform(vignette, 0.5);
 const log = @import("log.zig");
 const sokol = @import("sokol");
 const std = @import("std");
@@ -21,6 +22,7 @@ const build_options = @import("build_options");
 const c = @import("cdeps");
 const fileio = @import("fileio.zig");
 const m = @import("math.zig");
+const m3 = @import("math3d.zig");
 const prof = @import("profiler.zig");
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -850,6 +852,10 @@ pub const Gfx = struct {
     host: ?rg.host.Host = null,
     /// Generation of the graph the GPU objects were built for.
     active_gen: u32 = 0,
+    uniform_names: std.ArrayList([]const u8) = .empty,
+    uniform_slots: std.ArrayList(?u32) = .empty,
+    uniform_gen: u32 = 0,
+    uniform_scratch: []align(16) u8 = &.{},
     /// A run with no graphics device. Nothing is drawn, and `setup` does nothing.
     headless: bool = false,
     /// No window: the engine made the device itself (`createOffscreenDevice`) and the final image is the
@@ -995,6 +1001,10 @@ pub const Gfx = struct {
         }
         for (self.warned_layers.items) |name| alloc.free(name);
         self.warned_layers.deinit(alloc);
+        for (self.uniform_names.items) |name| alloc.free(name);
+        self.uniform_names.deinit(alloc);
+        self.uniform_slots.deinit(alloc);
+        alloc.free(self.uniform_scratch);
         self.lights.deinit(alloc);
         self.lights2d.deinit();
         self.r3d.deinit();
@@ -1386,6 +1396,7 @@ pub const Gfx = struct {
 
     fn loadGraph(self: *Gfx, src: GraphSource) bool {
         var d: rg.schema.Diag = .{};
+        self.uniform_gen = 0;
         self.host = rg.host.Host.init(alloc, &self.registry, src, &.{Rect.r(0, 0, 1, 1)}, &d) catch |err| {
             log.err("gfx: cannot load the render graph ({s}):\n{s}", .{ @errorName(err), d.message() });
             return false;
@@ -1443,20 +1454,52 @@ pub const Gfx = struct {
         if (o.closed and o.points.len > 2) self.occluder_segments.append(alloc, .{ .a = o.points[o.points.len - 1], .b = o.points[0], .mask = o.shadow_layers, .context = o.context }) catch return;
     }
 
-    /// Sets a uniform field of a fullscreen or present pass by "<pass name>.<field>". `value` is a
-    /// float, a `Vec2`, a `Color` or an array of floats; it must have the field's float count. The
-    /// value stays until it is set again. An unknown name is an error.
-    pub fn setUniform(self: *Gfx, name: []const u8, value: anytype) rg.plan.Plan.SetError!void {
+    pub const UniformError = error{ UnknownUniform, WrongSize };
+
+    /// A uniform field of a fullscreen or present pass, from `uniform`. It stays valid across reloads of the graph and
+    /// its materials, and names the field of the same name in the new graph.
+    pub const Uniform = struct { index: u32 };
+
+    /// The handle of the uniform field "<pass name>.<field>", for `setUniform` and `getUniform`. Look it up once and
+    /// keep it. A name the graph does not have is `error.UnknownUniform`.
+    pub fn uniform(self: *Gfx, name: []const u8) error{ UnknownUniform, OutOfMemory }!Uniform {
+        for (self.uniform_names.items, 0..) |n, i| if (std.mem.eql(u8, n, name)) return .{ .index = @intCast(i) };
         const h = &(self.host orelse return error.UnknownUniform);
-        var buf: [4]f32 = undefined;
-        const n = floats(value, &buf);
-        return h.plan.setUniform(self.registry.slice(), name, buf[0..n]);
+        const at = h.plan.uniformIndex(name) orelse return error.UnknownUniform;
+        const own = try alloc.dupe(u8, name);
+        errdefer alloc.free(own);
+        try self.uniform_names.append(alloc, own);
+        errdefer _ = self.uniform_names.pop();
+        try self.uniform_slots.append(alloc, if (self.uniform_gen == h.generation) at else null);
+        return .{ .index = @intCast(self.uniform_names.items.len - 1) };
     }
 
-    /// Value of a uniform field, for tools and tests. Returns the float count, or null for an unknown name.
-    pub fn getUniform(self: *Gfx, name: []const u8, out: *[4]f32) ?u8 {
-        const h = &(self.host orelse return null);
-        return h.plan.getUniform(self.registry.slice(), name, out);
+    fn uniformSlot(self: *Gfx, u: Uniform) UniformError!struct { plan: *rg.plan.Plan, index: u32 } {
+        const h = &(self.host orelse return error.UnknownUniform);
+        if (self.uniform_gen != h.generation) {
+            for (self.uniform_names.items, self.uniform_slots.items) |n, *slot| slot.* = h.plan.uniformIndex(n);
+            self.uniform_gen = h.generation;
+        }
+        return .{ .plan = &h.plan, .index = self.uniform_slots.items[u.index] orelse return error.UnknownUniform };
+    }
+
+    /// Sets uniform `u`. `value` is a float, a `Vec2`, `Vec3`, `Vec4`, `Color` or `Mat4`, an array of one of these, or
+    /// a slice of floats; it has the field's numbers, element by element (a `mat4` column by column). The value stays
+    /// until it is set again.
+    pub fn setUniform(self: *Gfx, u: Uniform, value: anytype) UniformError!void {
+        const at = try self.uniformSlot(u);
+        const T = @TypeOf(value);
+        if (comptime (T == []const f32 or T == []f32)) return at.plan.setUniform(self.registry.slice(), at.index, value);
+        var buf: [floatCount(T)]f32 = undefined;
+        flattenValue(value, &buf);
+        return at.plan.setUniform(self.registry.slice(), at.index, &buf);
+    }
+
+    /// The value of uniform `u` in `out`, which holds at least its numbers, for tools and tests. Returns the part of
+    /// `out` written.
+    pub fn getUniform(self: *Gfx, u: Uniform, out: []f32) UniformError![]f32 {
+        const at = try self.uniformSlot(u);
+        return at.plan.getUniform(self.registry.slice(), at.index, out);
     }
 
     fn environment(self: *Gfx) sg.Environment {
@@ -1495,7 +1538,7 @@ pub const Gfx = struct {
     /// Starts the graphics device and loads the render graph. A headless run has neither: `setupHeadless`.
     pub fn setup(self: *Gfx, src: GraphSource) void {
         if (self.headless) return;
-        sg.setup(.{ .environment = self.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
+        sg.setup(.{ .environment = self.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = uniform_buffer_size, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
         self.white_tex = textureFromPixels(1, 1, &white_pixel, .RGBA8);
         self.smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
         self.smp_nearest = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
@@ -1523,6 +1566,12 @@ pub const Gfx = struct {
             log.err("gfx: this graphics device has no compute shaders with four storage images per stage, which the engine needs\n", .{});
             std.process.exit(1);
         }
+        self.registry.uniform_limits = fxm.UniformLimits.of(.{
+            .backend = sg.queryBackend(),
+            .gl_vertex_components = sg.queryLimits().gl_max_vertex_uniform_components,
+            .vk_uniform_range = if (build_options.vk_native and self.is_vk) @intCast(@max(gpu_vk_max_uniform_buffer_range(), 0)) else 0,
+            .uniform_buffer_size = uniform_buffer_size,
+        });
         if (!self.loadGraph(src)) std.process.exit(1);
         self.host.?.caps = .{ .max_samples = self.max_samples, .sdfgi_unsupported = if (sg.queryBackend() == .GLCORE) sdfgi_needs else null };
         self.activate();
@@ -2048,18 +2097,21 @@ pub const Gfx = struct {
     }
 
     fn applyBlocks(self: *Gfx, ed: *const fxm.EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
-        var buf: [256]u8 align(16) = undefined;
         for (ed.blocks, 0..) |b, bi| {
             if (f.stage) |st| if (b.stage != st) continue;
             const shadow: ?[]const u8 = if (pass) |p| p.blocks[bi].data else null;
-            const out = buf[0..b.size];
+            if (self.uniform_scratch.len < b.size) {
+                alloc.free(self.uniform_scratch);
+                self.uniform_scratch = alloc.alignedAlloc(u8, .@"16", b.size) catch @panic("oom");
+            }
+            const out = self.uniform_scratch[0..b.size];
             if (shadow) |s| {
                 @memcpy(out, s[0..b.size]);
             } else {
                 @memset(out, 0);
                 for (b.fields) |fl| {
                     if (fl.kind != .user and fl.kind != .per_texel) continue;
-                    for (0..fl.count) |k| putFloats(out, fl.offset + k * 4, &.{fl.default[k] * fl.scale});
+                    for (fl.default[0..@min(fl.default.len, fl.floats())], 0..) |v, k| putFloats(out, fl.at(k), &.{v * fl.scale});
                 }
             }
             for (b.fields) |fl| switch (fl.kind) {
@@ -2073,6 +2125,10 @@ pub const Gfx = struct {
                 .xform => putFloats(out, fl.offset, &f.xform),
                 .camera => putFloats(out, fl.offset, &self.r3d.cameraParams()),
                 .tonemap => putFloats(out, fl.offset, &self.r3d.tonemapParams()),
+                .view => putFloats(out, fl.offset, &self.r3d.viewMatrix()),
+                .inv_view_proj => putFloats(out, fl.offset, &self.r3d.invViewProj()),
+                .camera_pos => putFloats(out, fl.offset, &self.r3d.cameraPos()),
+                .sun_dir => putFloats(out, fl.offset, &self.r3d.sunDir()),
                 .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
                 .texel => |n| {
                     const view = ed.textures[n].view;
@@ -2338,10 +2394,10 @@ pub const Gfx = struct {
             return;
         }
         const fresh = o.ctx.ensure(&self.r3d.fsr2, render, display);
-        var sharp: [4]f32 = .{ 0, 0, 0, 0 };
+        var sharp: [1]f32 = undefined;
         var nm: [128]u8 = undefined;
         const name = std.mem.print(&nm, "{s}.sharpness", .{o.pass.name}) catch "";
-        _ = o.plan.getUniform(self.registry.slice(), name, &sharp);
+        const set: ?[]f32 = if (o.plan.uniformIndex(name)) |ui| o.plan.getUniform(self.registry.slice(), ui, &sharp) catch null else null;
         const jit = self.r3d.jitterNdc();
         const ys: f32 = if (self.origin_top_left) -1 else 1;
         o.ctx.dispatch(.{
@@ -2358,7 +2414,7 @@ pub const Gfx = struct {
             .far = cam[3],
             .tan_half_y = cam[1],
             .dt = self.frame_dt,
-            .sharpness = sharp[0],
+            .sharpness = if (set) |vals| vals[0] else 0,
             .reset = o.reset or fresh,
         });
     }
@@ -2381,7 +2437,8 @@ pub const Gfx = struct {
         var v: [4]f32 = undefined;
         var nm: [128]u8 = undefined;
         const name = std.mem.print(&nm, "{s}.phases", .{plan.passes[st.pass].name}) catch return null;
-        const phases: u32 = if (plan.getUniform(self.registry.slice(), name, &v) != null) @intFromFloat(@round(std.math.clamp(v[0], 1, 16))) else 8;
+        const set: ?[]f32 = if (plan.uniformIndex(name)) |ui| plan.getUniform(self.registry.slice(), ui, &v) catch null else null;
+        const phases: u32 = if (set) |vals| @intFromFloat(@round(std.math.clamp(vals[0], 1, 16))) else 8;
         const px = plan.slots[st.data.fullscreen.target.slot].size.pixels(self.fb_w, self.fb_h);
         return .{ .phases = phases, .size = px };
     }
@@ -2954,6 +3011,10 @@ const Target = struct {
 
 extern fn gpu_mtl_supports_samples(device: ?*const anyopaque, n: c_int) c_int;
 extern fn gpu_vk_max_samples() c_int;
+
+/// Bytes of sokol's uniform buffer, which holds every `sg.applyUniforms` of a frame.
+const uniform_buffer_size = 4 * 1024 * 1024;
+extern fn gpu_vk_max_uniform_buffer_range() c_int;
 extern "c" fn glGetIntegerv(pname: c_uint, data: *c_int) void;
 
 fn queryMaxSamples() u8 {
@@ -3135,34 +3196,34 @@ const max_canvases = pl.max_layers * pl.max_outputs;
 /// One list for each canvas and each view that draws it: `slot = run * max_outputs + output`.
 const max_slots = max_views * pl.max_outputs;
 const SlotBatches = [max_slots]std.ArrayList(Batch);
-fn floats(v: anytype, out: *[4]f32) usize {
+fn floatCount(T: type) usize {
+    return switch (@typeInfo(T)) {
+        .float, .comptime_float, .int, .comptime_int => 1,
+        .array => |a| a.len * floatCount(a.child),
+        else => if (T == Vec2) 2 else if (T == m3.Vec3) 3 else if (T == m3.Vec4 or T == Color) 4 else if (T == m3.Mat4) 16 else @compileError("setUniform: use a float, Vec2, Vec3, Vec4, Color, Mat4, an array of one or a slice of floats"),
+    };
+}
+
+fn flattenValue(v: anytype, out: []f32) void {
     const T = @TypeOf(v);
     switch (@typeInfo(T)) {
-        .float, .comptime_float => {
-            out[0] = @floatCast(v);
-            return 1;
-        },
-        .int, .comptime_int => {
-            out[0] = @floatFromInt(v);
-            return 1;
-        },
+        .float, .comptime_float => out[0] = @floatCast(v),
+        .int, .comptime_int => out[0] = @floatFromInt(v),
         .array => |a| {
-            inline for (0..a.len) |i| out[i] = @floatCast(v[i]);
-            return a.len;
+            const n = floatCount(a.child);
+            for (v, 0..) |el, i| flattenValue(el, out[i * n ..][0..n]);
         },
-        .@"struct" => {
-            if (T == Vec2) {
-                out[0] = v.x;
-                out[1] = v.y;
-                return 2;
-            }
-            if (T == Color) {
-                out.* = .{ v.r, v.g, v.b, v.a };
-                return 4;
-            }
-            @compileError("setUniform: use a float, Vec2, Color or an array of floats");
-        },
-        else => @compileError("setUniform: use a float, Vec2, Color or an array of floats"),
+        else => if (T == Vec2) {
+            out[0..2].* = .{ v.x, v.y };
+        } else if (T == m3.Vec3) {
+            out[0..3].* = .{ v.x, v.y, v.z };
+        } else if (T == m3.Vec4) {
+            out[0..4].* = .{ v.x, v.y, v.z, v.w };
+        } else if (T == Color) {
+            out[0..4].* = .{ v.r, v.g, v.b, v.a };
+        } else if (T == m3.Mat4) {
+            out[0..16].* = v.m;
+        } else comptime unreachable,
     }
 }
 

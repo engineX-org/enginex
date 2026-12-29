@@ -1,0 +1,31 @@
+// The graph of the worldpos check: the depth of the scene, then a fullscreen pass that turns it back into world
+// positions with the engine's camera fields, straight to the window.
+.{
+    .targets = .{
+        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "ldr" },
+    },
+    .passes = .{
+        .{
+            .name = "depth_prepass",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } },
+        },
+        .{
+            .name = "worldpos",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/worldpos.material",
+                .inputs = .{.{ .slot = "depth", .target = "depth" }},
+                .target = "ldr",
+            } },
+        },
+        .{
+            .name = "final",
+            .note = "Off: the pass copies ldr to the window.",
+            .enabled = false,
+            .kind = .{ .present = .{
+                .effect = "builtin:fxaa",
+                .inputs = .{.{ .slot = "src", .target = "ldr" }},
+            } },
+        },
+    },
+}

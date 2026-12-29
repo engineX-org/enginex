@@ -83,7 +83,7 @@ test "environment: the graph with the sky and ambient occlusion checks clean, an
     try std.testing.expect(h.ctx.gfx.setPassEnabled(.{ .name = "ssao_blur", .on = false }));
     try std.testing.expectEqual(@as(?bool, false), h.ctx.gfx.passEnabled("ssao"));
     var v: [4]f32 = undefined;
-    try std.testing.expectEqual(@as(?u8, 1), h.ctx.gfx.getUniform("ssao.radius", &v));
+    try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("ssao.radius"), &v)).len);
     try std.testing.expectEqual(@as(f32, 1), v[0]);
     showOcclusion(h.ctx, true);
     try std.testing.expectEqual(e.render3d.render.Debug.ao, h.ctx.gfx.r3d.settings.debug);

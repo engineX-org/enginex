@@ -693,18 +693,20 @@ fn settings(ui: *Ui, h: *rg.host.Host) void {
         if (f.kind != .user) continue;
         shown += 1;
         const full = std.mem.print(&nm, "{s}.{s}", .{ p.name, f.name }) catch continue;
-        var v = [4]f32{ 0, 0, 0, 0 };
-        const n = h.plan.getUniform(h.reg.slice(), full, &v) orelse continue;
+        const buf = h.gpa.alloc(f32, f.floats()) catch continue;
+        defer h.gpa.free(buf);
+        const index = h.plan.uniformIndex(full) orelse continue;
+        const v = h.plan.getUniform(h.reg.slice(), index, buf) catch continue;
         var hint = rg.material.Hint{};
         if (f.range[1] > f.range[0]) hint = .{ .has_range = true, .min = f.range[0], .max = f.range[1] };
         if (mat) |m| for (m.params) |pi| if (std.mem.eql(u8, pi.name, f.name)) {
             hint = pi.hint;
         };
-        const changed = if (f.choices.len > 0 and n == 1) editChoice(f.name, &v[0], f.choices) else editFloats(f.name, v[0..n], hint);
+        const changed = if (f.choices.len > 0 and v.len == 1) editChoice(f.name, &v[0], f.choices) else editFloats(f.name, v, hint, f.count);
         if (changed) {
             if (mat != null) {
-                _ = rg.host.setMaterialParam(h, mat_name, f.name, v[0..n]);
-            } else _ = h.setConstant(ui.selected, f.name, v[0..n]);
+                _ = rg.host.setMaterialParam(h, mat_name, f.name, v);
+            } else _ = h.setConstant(ui.selected, f.name, v);
         }
     };
     if (shown == 0) ig.textColoredf(dim, "This effect has no settings.", .{});
@@ -731,7 +733,18 @@ fn editChoice(name: []const u8, v: *f32, choices: []const []const u8) bool {
     return changed;
 }
 
-fn editFloats(name: []const u8, v: []f32, hint: rg.material.Hint) bool {
+fn editFloats(name: []const u8, v: []f32, hint: rg.material.Hint, per: usize) bool {
+    if (v.len > 4) {
+        const row = @min(per, 4);
+        var changed = false;
+        var i: usize = 0;
+        while (i < v.len) : (i += row) {
+            var rb: [96]u8 = undefined;
+            const row_name = std.mem.print(&rb, "{s}[{d}]", .{ name, i / row }) catch name;
+            if (editFloats(row_name, v[i .. i + row], hint, row)) changed = true;
+        }
+        return changed;
+    }
     var lb: [96]u8 = undefined;
     const label = ig.labelf(&lb, "{s}", .{name});
     c.igSetNextItemWidth(-130);

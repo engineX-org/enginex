@@ -39,6 +39,7 @@ pub const taasharpen = @import("aa/taasharpen.zig");
 pub const trails = @import("particles/trails.zig");
 pub const volfog = @import("post/volfog.zig");
 pub const water = @import("lighting/water.zig");
+pub const worldpos = @import("lighting/worldpos.zig");
 const effects = @import("bench/effects.zig");
 const scale = @import("bench/scale.zig");
 pub const ssrbench = effects.ssr;

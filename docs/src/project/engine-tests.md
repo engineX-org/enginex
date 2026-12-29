@@ -121,6 +121,7 @@ request.
 | `test-checks3d-trails` | Rendered check of trails (window and GPU) |
 | `test-checks3d-volfog` | Rendered check of volumetric fog (window and GPU) |
 | `test-checks3d-water` | Rendered check of a mesh drawn with a game's shader: waves, the engine's lighting, refraction of the scene (window and GPU) |
+| `test-checks3d-worldpos` | Rendered check of the camera fields of a material: world positions rebuilt from the depth, the camera's position and view, the sun, and mat4 and array parameters (window and GPU) |
 
 ## Build checks
 

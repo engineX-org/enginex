@@ -50,8 +50,8 @@ test "antialiasing: MSAA and FXAA together, FXAA reads as the mode, MSAA without
     defer h.deinit();
     try std.testing.expectEqual(@as(usize, 0), warnings(&h).len);
     try std.testing.expectEqualDeep(e.gfx.Antialiasing.fxaa, h.ctx.gfx.antialiasing());
-    try h.ctx.gfx.setUniform("fxaa.subpix", 0.5);
-    try h.ctx.gfx.setUniform("fxaa.search_steps", 8);
+    try h.ctx.gfx.setUniform(try h.ctx.gfx.uniform("fxaa.subpix"), 0.5);
+    try h.ctx.gfx.setUniform(try h.ctx.gfx.uniform("fxaa.search_steps"), 8);
     try std.testing.expect(h.ctx.gfx.setPassEnabled(.{ .name = "fxaa", .on = false }));
     try std.testing.expectEqualDeep(e.gfx.Antialiasing{ .msaa = 4 }, h.ctx.gfx.antialiasing());
 }
@@ -80,7 +80,7 @@ test "antialiasing: an SMAA present pass on a 3D and on a 2D graph" {
     var h = try open(@embedFile("antialiasing_smaa.zon"));
     defer h.deinit();
     try std.testing.expectEqualDeep(e.gfx.Antialiasing{ .smaa = .ultra }, h.ctx.gfx.antialiasing());
-    try h.ctx.gfx.setUniform("smaa.edge_threshold", 0.1);
+    try h.ctx.gfx.setUniform(try h.ctx.gfx.uniform("smaa.edge_threshold"), 0.1);
     var h2 = try open(@embedFile("antialiasing_2d.zon"));
     defer h2.deinit();
     try std.testing.expectEqualDeep(e.gfx.Antialiasing{ .smaa = .high }, h2.ctx.gfx.antialiasing());

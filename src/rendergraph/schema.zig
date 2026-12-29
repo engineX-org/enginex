@@ -59,8 +59,8 @@ pub const Target = struct {
     scaled: bool = false,
 };
 
-/// Initial value of a uniform field of a fullscreen or present pass. The game can change it by
-/// name later (`ctx.gfx.setUniform("<pass>.<field>", value)`).
+/// Initial value of a uniform field of a fullscreen or present pass. The game can change it later through
+/// `ctx.gfx.uniform("<pass>.<field>")` and `ctx.gfx.setUniform`.
 pub const Constant = struct {
     name: []const u8,
     value: []const f32,

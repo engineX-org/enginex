@@ -60,13 +60,30 @@ fn keyOf(w: *ecs.World, ch: anytype, i: usize) u64 {
     return e.sprite2d.orderKey(w, ch.entities()[i], if (sids.len > 0) sids[i].id else null);
 }
 
-/// A name that is not in render.zon is a bug in the game or the graph, so stop.
-fn set(gx: *gfx.Gfx, name: []const u8, value: anytype) void {
-    gx.setUniform(name, value) catch |err| std.debug.panic("render: cannot set uniform {s}: {s}", .{ name, @errorName(err) });
+pub const Uniforms = struct {
+    modulate: gfx.Gfx.Uniform,
+    danger: gfx.Gfx.Uniform,
+    hero_uv: gfx.Gfx.Uniform,
+    darkness: gfx.Gfx.Uniform,
+    intensity: gfx.Gfx.Uniform,
+
+    fn lookUp(gx: *gfx.Gfx) Uniforms {
+        var u: Uniforms = undefined;
+        inline for (.{ "modulate", "danger", "hero_uv", "darkness", "intensity" }, .{ "composite.modulate", "post.danger", "post.hero_uv", "post.darkness", "final.intensity" }) |field, name| {
+            @field(u, field) = gx.uniform(name) catch |err| std.debug.panic("render: no uniform {s}: {s}", .{ name, @errorName(err) });
+        }
+        return u;
+    }
+};
+
+fn set(gx: *gfx.Gfx, u: gfx.Gfx.Uniform, value: anytype) void {
+    gx.setUniform(u, value) catch |err| std.debug.panic("render: cannot set a uniform: {s}", .{@errorName(err)});
 }
 
 pub fn draw(g: *Game, alpha: f32) void {
     const gx = g.session.ctx.gfx;
+    const u = g.uniforms orelse Uniforms.lookUp(gx);
+    g.uniforms = u;
     const cam = e.camera2d.viewAt(&g.world, 0, alpha).eye();
     gx.time = g.real_t;
     const vs = v2(gx.view_w, gx.view_h);
@@ -79,7 +96,7 @@ pub fn draw(g: *Game, alpha: f32) void {
 
     // ---------------------------------------------------------------- world
     const tint = g.worldTint(mine_k);
-    set(gx, "composite.modulate", tint);
+    set(gx, u.modulate, tint);
     const lift = Game.liftOf(tint);
 
     const cv = gx.layer("world");
@@ -90,11 +107,11 @@ pub fn draw(g: *Game, alpha: f32) void {
     // ---------------------------------------------------------------- foreground + post
     g.fg.draw(gx.layer("fg"), cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));
     const low: f32 = if (hero != null and hero.?.h.hp == 1) 1.0 else 0.0;
-    set(gx, "post.danger", low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0)));
+    set(gx, u.danger, low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0)));
     const hero_screen = ppos.add(v2(0, -44)).sub(cam).add(vs.scale(0.5));
-    set(gx, "post.hero_uv", v2(hero_screen.x / vs.x, hero_screen.y / vs.y));
-    set(gx, "post.darkness", m.lerp(0.16, 0.5, mine_k));
-    set(gx, "final.intensity", 0.75);
+    set(gx, u.hero_uv, v2(hero_screen.x / vs.x, hero_screen.y / vs.y));
+    set(gx, u.darkness, m.lerp(0.16, 0.5, mine_k));
+    set(gx, u.intensity, 0.75);
 }
 
 /// The world canvas of a frame: terrain, props, the hero, enemies, particles, then the lights and

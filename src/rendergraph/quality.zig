@@ -452,9 +452,9 @@ fn passOn(h: *const Host, i: ?usize) bool {
 fn uniform(h: *const Host, pass: []const u8, field: []const u8) ?f32 {
     var nm: [160]u8 = undefined;
     const full = std.mem.print(&nm, "{s}.{s}", .{ pass, field }) catch return null;
-    var v: [4]f32 = undefined;
-    _ = h.plan.getUniform(h.reg.slice(), full, &v) orelse return null;
-    return v[0];
+    var v: [1]f32 = undefined;
+    const vals = h.plan.getUniform(h.reg.slice(), h.plan.uniformIndex(full) orelse return null, &v) catch return null;
+    return vals[0];
 }
 
 fn scenePasses(h: *const Host) ?Scene {

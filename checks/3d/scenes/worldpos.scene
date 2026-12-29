@@ -1,0 +1,45 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 2,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 5, 6 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 60, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 3, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 40, .distance = 8, .collision_radius = 0.05 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{},
+            },
+        },
+        .{
+            .id = 4,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -60, 180, -180 } },
+                .DirectionalLight3D = .{ .intensity = 1.5 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -1, 0 }, .scale = .{ 12, 1, 12 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material" },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "box",
+            .components = .{
+                .Transform3D = .{},
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material" },
+            },
+        },
+    },
+}

@@ -771,7 +771,8 @@ test "editor: the layers and the composite pass of a 2D component are the render
     try expectEqual(@as(usize, 1), passes.list.items.len);
     for (plan.passes) |p| {
         var nb: [96]u8 = undefined;
-        const takes = if (gx.setUniform(try std.mem.print(&nb, "{s}.modulate", .{p.name}), m.Color.white)) |_| true else |_| false;
+        const u = gx.uniform(try std.mem.print(&nb, "{s}.modulate", .{p.name}));
+        const takes = if (u) |handle| (if (gx.setUniform(handle, m.Color.white)) |_| true else |_| false) else |_| false;
         try expectEqual(takes, passes.has(p.name));
     }
     try doc.setField(7, "CanvasModulate", "pass", "look");
@@ -1068,7 +1069,8 @@ test "editor: the toolbar's Ambient swatch edits the modulate of the composite p
         const got = compositeModulate(r.game.gx).?;
         try expect(got[0] < 0.95 or got[1] < 0.95 or got[2] < 0.95);
         var live: [4]f32 = undefined;
-        try expectEqual(@as(?u8, 4), r.game.gx.getUniform("composite.modulate", &live));
+        const handle = try r.game.gx.uniform("composite.modulate");
+        try expectEqual(@as(usize, 4), (try r.game.gx.getUniform(handle, &live)).len);
         try std.testing.expectEqualSlices(f32, &got, &live);
     }
     {

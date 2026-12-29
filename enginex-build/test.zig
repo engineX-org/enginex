@@ -485,6 +485,7 @@ pub fn add(b: *std.Build, o: Options) void {
         .imports = &.{
             .{ .name = "enginex", .module = game_shader_engine },
             .{ .name = "shd_tinted", .module = eng.shaderModule(.{ .engine = game_shader_engine, .name = "tinted", .source = "checks/game_shader/shaders/tinted.glsl" }) },
+            .{ .name = "shd_lens", .module = eng.shaderModule(.{ .engine = game_shader_engine, .name = "lens", .source = "checks/game_shader/shaders/lens.glsl" }) },
         },
     }) }));
     test_gfx.dependOn(&game_shader.step);

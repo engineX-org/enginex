@@ -126,7 +126,7 @@ test "quality settings: the settings of a run are saved as text and applied over
     try std.testing.expectEqual(@as(?bool, false), h.ctx.gfx.passEnabled("fxaa"));
     try loadQuality(h.ctx, ".{ .passes = .{ .{ .name = \"fxaa\", .set = .{ .{ .name = \"subpix\", .value = .{0.5} } } } } }");
     var v: [4]f32 = undefined;
-    _ = h.ctx.gfx.getUniform("fxaa.subpix", &v);
+    _ = try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("fxaa.subpix"), &v);
     try std.testing.expectEqual(@as(f32, 0.5), v[0]);
     const again = try saveQuality(h.ctx, gpa);
     defer gpa.free(again);
