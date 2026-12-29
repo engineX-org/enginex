@@ -122,18 +122,44 @@ pub const Panel = struct {
     }
 };
 
+pub const Grip = enum {
+    body,
+    move_x,
+    move_y,
+    turn,
+    scale_x,
+    scale_y,
+    scale_both,
+
+    pub fn label(g: Grip) []const u8 {
+        return switch (g) {
+            .body, .move_x, .move_y => "Move",
+            .turn => "Rotate",
+            .scale_x, .scale_y, .scale_both => "Scale",
+        };
+    }
+};
+
 pub const Drag = struct {
     grabbed: u32,
-    press_pos: Vec2,
-    grab: Vec2,
+    grip: Grip = .body,
+    pointer_to_grabbed: Vec2,
     start_mouse: ig.ImVec2,
+    grabbed_world_at_press: transform.GlobalTransform2D = .{},
+    pointer_angle_last_frame: f32 = 0,
+    turned_since_press: f32 = 0,
     started: bool = false,
     selects_alone: bool = false,
     copy_pending: bool = false,
     copy_step: ?doc_mod.Doc.StepSerial = null,
 };
 
-pub const Dragged = struct { sid: u32, from: Vec2 };
+pub const DraggedAtPress = struct {
+    sid: u32,
+    local: transform.Transform2D,
+    world: transform.GlobalTransform2D,
+    parent: transform.GlobalTransform2D,
+};
 
 /// The rectangle a left drag pulls out in the Scene view, from the press at `start` (window points)
 /// to the pointer. Letting go selects what it holds.

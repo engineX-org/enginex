@@ -68,8 +68,11 @@ recent.
 | Box select | Left drag from empty space. With Shift, Ctrl or Cmd held, a left drag from anywhere adds what the box holds. |
 | Select all | Ctrl+A (Cmd+A), or Edit > Select all |
 | Move | Left drag a selected entity. Every selected entity moves with it. |
+| Move along one axis | With the Move tool, left drag the red arrow for x or the green arrow for y |
+| Rotate | With the Rotate tool, left drag the ring |
+| Scale | With the Scale tool, left drag a bar for one axis or the centre square for both |
 | Move a copy | Hold Alt (Option) and left drag an entity. The selection is duplicated when the drag starts, and the copies move. The whole drag is one undo step. |
-| Snap to the grid | Hold Ctrl (Cmd), or tick Snap in the toolbar. The grid step is in the toolbar. |
+| Snap | Hold Ctrl (Cmd), or tick Snap in the toolbar. A move snaps to the grid step of the toolbar, a turn to 15 degrees and a scale to 0.1. |
 
 A click on what an entity draws selects it. The editor picks by the rectangle
 of its `Sprite2D`, `Mesh2D` or `Skeleton2D`, with the entity's turn, scale and
@@ -79,6 +82,26 @@ sprite. Where two of them overlap, the click picks the one drawn on top: the
 higher `z`, then the later one in the scene. A game adds outlines of its own
 through `editorShapes`. An entity with no outline shows as a cross at its
 `Transform2D`, and a click on the cross selects it.
+
+### The handles
+
+| Key | Tool | Handles |
+| --- | --- | --- |
+| W | Move | A red arrow along x and a green arrow along y. A drag on an arrow moves along that axis only. |
+| E | Rotate | A ring. A drag around it turns the entity by the angle the pointer sweeps. |
+| R | Scale | A red bar along the entity's x axis, a green bar along its y axis and a square at the centre. A bar scales one axis and the square scales both. |
+
+The toolbar has the same three buttons and shows the tool. The handles sit on
+the `Transform2D` of the entity selected last. A left drag on an entity moves
+it with any tool. The handles are hidden while the game runs, while the stamp
+tool or a tool of the Skeleton 2D panel is on, and for an entity whose
+`Transform2D` another component sets.
+
+A drag on a handle changes every selected entity and is one undo step. The
+Move tool moves them all by the same amount. The Rotate tool turns them all by
+the same angle around the entity selected last. The Scale tool scales each by
+the same factor about its own `Transform2D`. Hold Alt (Option) when the drag
+starts to duplicate the selection and change the copies.
 
 Each selected entity has a yellow outline, and the entity under the mouse has
 a white one. With Outlines on, colliders are green, triggers orange and
@@ -98,8 +121,8 @@ frames the whole selection.
   follow. Letting go without a drag selects that entity alone.
 - A move, in either Scene view, changes every selected entity by the same
   amount and is one undo step. An entity whose parent is selected too is left
-  to follow its parent. The 3D gizmo turns the others around the primary and
-  scales each one in place.
+  to follow its parent. The 2D Rotate tool and the 3D gizmo turn the others
+  around the primary and scale each one in place.
 - Duplicate and Delete act on the whole selection, each as one undo step. A
   reference from one copied entity to another points at its copy. A duplicate
   sits one grid step right of and below its source in a 2D scene, and 0.5
@@ -168,8 +191,8 @@ made of tiles or blocks.
 3. Hold Shift when you press the button to erase instead. The stroke deletes
    the instances of the picked prefab in the cells it crosses and nothing
    else.
-4. Press Esc or the Select button of the toolbar to go back to selecting. In
-   a 3D scene the gizmo tools end it too: W, E, R or their toolbar buttons.
+4. Press Esc or the Select button of the toolbar to go back to selecting. The
+   Move, Rotate and Scale tools end it too: W, E, R or their toolbar buttons.
 
 - A cell is centred on a point of the snap grid, so a stamped instance sits
   where a snapped drag would put it. In a 2D scene the cell is one grid step

@@ -647,7 +647,7 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
     const a = h.sid("box a");
     h.click(h.cubeSpot());
     // Rotate: the ring drag turns the box about one axis; with Ctrl the angle is a multiple of 15 degrees.
-    h.ed.view3d.gizmo_op = .rotate;
+    h.ed.scene_tool = .rotate;
     h.settle();
     const o = h.screen(h.world(a).pos);
     var grab: ?ImVec2 = null;
