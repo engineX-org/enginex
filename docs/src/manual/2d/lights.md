@@ -22,6 +22,15 @@ and in a clone of the engine `zig build lights2d` runs the example in
 `examples/lights2d`. The [render graph](../render-graph.md) page explains
 passes and targets.
 
+## Ambient light
+
+The `modulate` field of the composite pass is the ambient light: a lit pixel
+shows `albedo * (modulate + lights)`. A `modulate` below 1 shows art darker than
+it was drawn until a light reaches it. The graph made by `enginex init --2d`
+starts with a white `modulate` and its lamp off, so sprites show as drawn. To
+light a scene, lower the ambient light and turn lights on. The `Ambient` swatch
+of the editor's toolbar and the Render Graph panel edit `modulate`.
+
 ## Lights and occluders
 
 Each light and occluder is a component on an entity with a `Transform2D`. The

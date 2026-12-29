@@ -22,11 +22,20 @@ const common = [_]File{
 
 const files_2d = [_]File{
     .{ .path = "src/main.zig", .text = @embedFile("templates/2d/src/main.zig") },
-    .{ .path = "src/{{graph}}", .text = @embedFile("templates/2d/src/render.zon") },
-    .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/2d/src/scenes/main.scene") },
     .{ .path = "assets/art/crate.png", .text = @embedFile("templates/2d/assets/art/crate.png"), .binary = true },
+};
+
+const files_2d_lit = [_]File{
     .{ .path = "assets/art/crate_n.png", .text = @embedFile("templates/2d/assets/art/crate_n.png"), .binary = true },
     .{ .path = "assets/art/LICENSES.md", .text = @embedFile("templates/2d/assets/art/LICENSES.md"), .binary = true },
+    .{ .path = "src/{{graph}}", .text = @embedFile("templates/2d/src/render.zon") },
+    .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/2d/src/scenes/main.scene") },
+};
+
+const files_2d_unlit = [_]File{
+    .{ .path = "assets/art/LICENSES.md", .text = @embedFile("templates/2d/unlit/LICENSES.md"), .binary = true },
+    .{ .path = "src/{{graph}}", .text = @embedFile("templates/2d/unlit/render.zon") },
+    .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/2d/unlit/main.scene") },
 };
 
 const files_3d = [_]File{
@@ -41,10 +50,12 @@ const files_3d = [_]File{
 
 pub const usage =
     \\Usage:
-    \\  enginex init (--2d | --3d) [--engine-path <dir> | --release-base <url-or-dir>] [--force] <dir>
+    \\  enginex init (--2d [--unlit] | --3d) [--engine-path <dir> | --release-base <url-or-dir>] [--force] <dir>
     \\
     \\Writes a new game that builds against engineX into <dir>:
-    \\  --2d            a lit, normal mapped crate you move, under a lamp
+    \\  --2d            a lit, normal mapped crate you move, with white ambient light and a lamp that is
+    \\                  off: the crate shows as drawn
+    \\  --unlit         with --2d: a graph with no lights, so sprites always show as drawn
     \\  --3d            a cube on a ground under a sun and a lamp, with shadows
     \\  --engine-path   depend on a local copy of engineX (a path dependency)
     \\  --release-base  where the release archives are: a URL or a folder holding v<version>.tar.gz.
@@ -68,6 +79,7 @@ pub fn main(init: std.process.Init) !void {
     var dim: ?Dim = null;
     var engine_path: ?[]const u8 = null;
     var release_base: ?[]const u8 = null;
+    var unlit = false;
     var force = false;
     var target: ?[]const u8 = null;
     var i: usize = 1;
@@ -79,6 +91,8 @@ pub fn main(init: std.process.Init) !void {
             dim = .@"2d";
         } else if (std.mem.eql(u8, a, "--3d")) {
             dim = .@"3d";
+        } else if (std.mem.eql(u8, a, "--unlit")) {
+            unlit = true;
         } else if (std.mem.eql(u8, a, "--force")) {
             force = true;
         } else if (std.mem.eql(u8, a, "--engine-path")) {
@@ -101,6 +115,7 @@ pub fn main(init: std.process.Init) !void {
     }
     if (engine_path != null and release_base != null) return fail("--engine-path and --release-base exclude each other\n", .{});
     const d = dim orelse return fail("say --2d or --3d\n\n" ++ usage, .{});
+    if (unlit and d != .@"2d") return fail("--unlit goes with --2d\n\n" ++ usage, .{});
     const dir_arg = target orelse return fail("say the folder to write into\n\n" ++ usage, .{});
 
     const cwd = std.Io.Dir.cwd();
@@ -148,12 +163,15 @@ pub fn main(init: std.process.Init) !void {
         .{ .key = "{{engine_dep}}", .value = engine_dep },
         .{ .key = "{{engine_note}}", .value = engine_note },
         .{ .key = "{{profile}}", .value = @tagName(d) },
-        .{ .key = "{{what}}", .value = if (d == .@"2d") "It draws a normal mapped crate sprite under a point light, both from the scene file." else "It draws a cube on a ground under a sun and a lamp, with shadows." },
+        .{ .key = "{{what}}", .value = if (d == .@"2d" and unlit) "It draws a crate sprite from the scene file, with no lights." else if (d == .@"2d") "It draws a normal mapped crate sprite from the scene file. The ambient light is white and the point light in the scene is off, so the crate shows as drawn." else "It draws a cube on a ground under a sun and a lamp, with shadows." },
+        .{ .key = "{{scene_doc}}", .value = if (d != .@"2d") "" else if (unlit) "The crate is a `Sprite2D` entity of the scene; the engine draws it." else "The crate and the lamp are `Sprite2D` and `PointLight2D` entities of the scene; the engine draws them, lit.\n//! The lamp is off and the ambient light is white, so the crate shows as drawn: to light the scene,\n//! lower the ambient light in the editor's toolbar and switch the lamp on." },
+        .{ .key = "{{lamps}}", .value = if (d == .@"2d" and !unlit) "1" else "0" },
         .{ .key = "{{keys}}", .value = if (d == .@"2d") "arrow keys or WASD move the crate, Esc quits." else "arrow keys or WASD move the cube, Esc quits." },
     };
 
     const specific: []const File = if (d == .@"2d") &files_2d else &files_3d;
-    for ([_][]const File{ &common, specific }) |list| {
+    const graph_files: []const File = if (d == .@"3d") &.{} else if (unlit) &files_2d_unlit else &files_2d_lit;
+    for ([_][]const File{ &common, specific, graph_files }) |list| {
         for (list) |f| {
             var text: []const u8 = f.text;
             if (!f.binary) {

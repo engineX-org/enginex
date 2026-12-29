@@ -758,7 +758,7 @@ pub fn pathDialog(e: *Editor) void {
     }
 }
 
-fn toolbar(e: *Editor) void {
+pub fn toolbar(e: *Editor) void {
     const d = &e.doc;
     c.igSetCursorPos(ig.v2(8, 6));
     switch (d.mode) {
@@ -805,6 +805,19 @@ fn toolbar(e: *Editor) void {
     _ = c.igCheckbox("Snap", &e.snap_always);
     c.igSameLine();
     _ = c.igCheckbox("Outlines", &e.show_outlines);
+    if (!e.is3d) if (e.gx.graphHost()) |h| for (h.parsed.graph.passes, 0..) |p, i| {
+        if (!std.mem.eql(u8, GraphPanel.effectOf(p), "builtin:composite")) continue;
+        var nm: [128]u8 = undefined;
+        const full = std.mem.print(&nm, "{s}.modulate", .{p.name}) catch break;
+        var amb: [4]f32 = undefined;
+        if ((h.plan.getUniform(h.reg.slice(), full, &amb) orelse 0) != 4) break;
+        c.igSameLine();
+        const changed = c.igColorEdit3("Ambient", &amb, c.ImGuiColorEditFlags_NoInputs);
+        e.inspector.marks.mark("ambient", .{});
+        if (changed) _ = h.setConstant(i, "modulate", &amb);
+        if (c.igIsItemHovered(0)) c.igSetTooltip("The ambient light of the render graph: sprites show as albedo * (ambient + lights).");
+        break;
+    };
     if (comptime debug.compiled) {
         if (debug.Shapes.of(e.doc.world())) |s| {
             c.igSameLine();

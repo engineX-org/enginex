@@ -1,7 +1,8 @@
 // The frame of {{name}}: the world is drawn into colour and a lit mask, the normal maps of its
 // sprites into theirs, the soft lights into their own target, and the composite puts them together.
 // A light vignette follows, then FXAA smooths the edges and the window gets the HUD on top. Add
-// `.enabled = false` to the fxaa pass to turn FXAA off.
+// `.enabled = false` to the fxaa pass to turn FXAA off. The composite's `modulate` is the
+// ambient light. It starts white, so sprites show as drawn: lower it when you turn lights on.
 .{
     .layers = .{
         .{ .name = "world" },
@@ -45,7 +46,7 @@
                     .{ .slot = "light_tex", .target = "light" },
                 },
                 .target = "scene",
-                .set = .{.{ .name = "modulate", .value = .{ 0.22, 0.24, 0.32, 1 } }},
+                .set = .{.{ .name = "modulate", .value = .{ 1, 1, 1, 1 } }},
             } },
         },
         .{

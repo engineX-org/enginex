@@ -27,8 +27,9 @@ zig build init -- --2d --engine-path . ../my_game
 cd ../my_game && zig build run
 ```
 
-The game opens a window with a crate under a light, which the arrow keys move.
-Use `--3d` in place of `--2d` for a 3D game. `--engine-path` makes the game
+The game opens a window with a crate, which the arrow keys move.
+Use `--3d` in place of `--2d` for a 3D game, and `--2d --unlit` for a 2D game
+with no lights. `--engine-path` makes the game
 depend on the clone; without it, `init` pins the release archive of its own
 version.
 [Your first 2D

@@ -1,6 +1,6 @@
 # post-effect
 
-A 2d game made with engineX. It draws a normal mapped crate sprite under a point light, both from the scene file.
+A 2d game made with engineX. It draws a normal mapped crate sprite from the scene file. The ambient light is white and the point light in the scene is off, so the crate shows as drawn.
 
 ## Run it
 

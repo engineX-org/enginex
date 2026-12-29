@@ -65,7 +65,7 @@ and flips. Without them the sprite is a plain textured quad, lit by the classic
 lights of the canvas when `lit` is set. The graph needs a `normals` layer and
 pass, a `normal` target and a soft `lights` pass, as
 [2D lights](lights.md) shows. The template made by `enginex init --2d` has
-them, and its crate and lamp are scene entities.
+them, and its crate and its lamp, which is off, are scene entities.
 
 ## Parallax
 

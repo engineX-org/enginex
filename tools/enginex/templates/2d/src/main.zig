@@ -1,5 +1,4 @@
-//! {{name}}: a crate you move with the arrow keys or WASD, under a lamp. The crate and the lamp are
-//! `Sprite2D` and `PointLight2D` entities of the scene; the engine draws them, lit.
+//! {{name}}: a crate you move with the arrow keys or WASD. {{scene_doc}}
 //!
 //!   zig build run                          play
 //!   zig build run -- --editor              open the scene editor (Debug builds)
@@ -87,7 +86,7 @@ pub fn main(init: std.process.Init) !void {
     e.app.runGame(Game, init, options);
 }
 
-test "the crate moves at its speed and the lamp, sprite and camera load with the scene" {
+test "the crate moves at its speed and the sprite, lamps and camera load with the scene" {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();
     const w = h.ctx.world;
@@ -99,7 +98,7 @@ test "the crate moves at its speed and the lamp, sprite and camera load with the
     try std.testing.expectApproxEqAbs(ch.slice(Mover)[0].speed, moved.x, 1);
     try std.testing.expectEqual(@as(f32, 0), moved.y);
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.sprite2d.Sprite2D}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.lights2d.PointLight2D}).count());
+    try std.testing.expectEqual(try std.fmt.parseInt(usize, "{{lamps}}", 10), w.query(.{e.lights2d.PointLight2D}).count());
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera2d.Camera2D}).count());
 }
 
