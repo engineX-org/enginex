@@ -1069,7 +1069,8 @@ test "editor: the toolbar's Ambient swatch edits the modulate of the composite p
         const got = compositeModulate(r.game.gx).?;
         try expect(got[0] < 0.95 or got[1] < 0.95 or got[2] < 0.95);
         var live: [4]f32 = undefined;
-        try expectEqual(@as(?u8, 4), r.game.gx.getUniform("composite.modulate", &live));
+        const handle = try r.game.gx.uniform("composite.modulate");
+        try expectEqual(@as(usize, 4), (try r.game.gx.getUniform(handle, &live)).len);
         try std.testing.expectEqualSlices(f32, &got, &live);
     }
     {

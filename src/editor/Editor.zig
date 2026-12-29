@@ -844,8 +844,10 @@ pub fn toolbar(e: *Editor) void {
         if (!std.mem.eql(u8, GraphPanel.effectOf(p), "builtin:composite")) continue;
         var nm: [128]u8 = undefined;
         const full = std.mem.print(&nm, "{s}.modulate", .{p.name}) catch break;
+        const at = h.plan.uniformIndex(full) orelse break;
         var amb: [4]f32 = undefined;
-        if ((h.plan.getUniform(h.reg.slice(), full, &amb) orelse 0) != 4) break;
+        const got = h.plan.getUniform(h.reg.slice(), at, &amb) catch break;
+        if (got.len != 4) break;
         c.igSameLine();
         const changed = c.igColorEdit3("Ambient", &amb, c.ImGuiColorEditFlags_NoInputs);
         e.inspector.marks.mark("ambient", .{});
