@@ -137,7 +137,7 @@ const Harness = struct {
         h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         h.game.link = .{ .gpa = alloc, .gfx = h.gx, .assets = h.loaded };
         h.game.files = .{ .first = scene.Source.none, .second = h.game.source.source() };
-        h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.files.source());
+        h.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &h.game.reg, .source = h.game.files.source(), .keep_unknown = true });
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, h.game), .scene_path = scene_path, .source_dir = source_dir, .new_entity_components = &.{"Transform2D"} }, .gfx = h.gx, .assets = h.loaded });
         h.ed.dpi_override = 1;
@@ -242,7 +242,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expectEqualStrings(file, report.path());
 
     var fresh: Game = .{ .world = undefined, .reg = reg, .prefabs = undefined, .loaded = undefined, .link = .{ .gpa = alloc, .assets = h.loaded } };
-    fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.source.source());
+    fresh.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &fresh.reg, .source = h.game.source.source(), .keep_unknown = true });
     try fresh.load(nav_scene);
     defer {
         fresh.destroy();

@@ -4,7 +4,7 @@
 //! from, and `reflect.zig` for what a component field may be.
 //!
 //!     const reg = scene.Registry.init(scene.gameComponents(.{ Enemy, Mover }));
-//!     var prefabs = scene.Prefabs.init(gpa, &reg, source);
+//!     var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = source, .keep_unknown = false });
 //!     var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
 //!     try scene.save(&world, &prefabs, &writer, .{});
 //!     const e = try scene.instantiate(&world, &prefabs, "prefabs/rock.scene", .{});
@@ -30,6 +30,7 @@ pub const SceneId = components.SceneId;
 pub const Name = components.Name;
 pub const PrefabLink = components.PrefabLink;
 pub const PrefabChild = components.PrefabChild;
+pub const Unread = components.Unread;
 
 pub const data = @import("data.zig");
 pub const Store = data.Store;
@@ -68,6 +69,8 @@ pub const saveTemplate = prefab_save.saveTemplate;
 pub const applyToPrefab = prefab_save.applyToPrefab;
 pub const applyTabToPrefab = prefab_save.applyTabToPrefab;
 pub const PrefabSaveOptions = prefab_save.Options;
+pub const UnreadEdit = prefab_save.UnreadEdit;
+pub const UnreadLayer = @import("prefab.zig").UnreadLayer;
 pub const PrefabSaveError = prefab_save.SaveError;
 pub const FileKind = loader.FileKind;
 /// Whether file text is a scene or a prefab (`FileKind`); allocates only while parsing.

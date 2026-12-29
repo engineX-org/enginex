@@ -80,6 +80,15 @@ Without a `diag`, a failed load prints the message to stderr.
 `LoadResult.warnings` holds `file:line:col: warning: ...` lines for what a load
 fixed up, such as an override of a node a prefab no longer has.
 
+`Prefabs.init` takes `keep_unknown`, with no default. A game passes
+`ctx.mode == .editor`. With true, a load keeps a component the registry lacks,
+a component value that does not read, a `.remove` of such a component and an
+instance of a prefab that does not load, each in the `scene.Unread` component
+of its entity. A prefab file keeps its own such blocks in
+`TemplateNode.unread`. `LoadResult.problems` holds the error line of each, and
+`save` and `savePrefab` write them back as the file had them.
+[The editor](editor.md#a-scene-the-game-cannot-read) shows what the load kept.
+
 The runner does all of this for a game that sets `Options.scene`, as
 [The app loop](app-loop.md) describes.
 

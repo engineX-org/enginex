@@ -569,7 +569,7 @@ fn Runner(G: type) type {
             r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = r.ctx.flags.workers orelse r.opts.workers, .link = &r.run.link });
             errdefer r.scenes.deinitWorld();
             r.installReports();
-            r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
+            r.prefabs = scene.Prefabs.init(.{ .gpa = r.gpa, .reg = &r.registry, .source = r.ctx.source, .keep_unknown = r.editor != null });
             errdefer r.prefabs.deinit();
             r.diag.reset();
             r.audio.install(&r.world);
@@ -595,7 +595,7 @@ fn Runner(G: type) type {
             r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = 0, .link = &r.run.link });
             errdefer r.scenes.deinitWorld();
             r.installReports();
-            r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
+            r.prefabs = scene.Prefabs.init(.{ .gpa = r.gpa, .reg = &r.registry, .source = r.ctx.source, .keep_unknown = false });
             errdefer r.prefabs.deinit();
             r.diag.reset();
             if (file) |f| _ = try r.scenes.loadBytes(f.path, f.bytes, .{ .diag = &r.diag });

@@ -70,7 +70,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     stub.world = try ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
     defer stub.world.deinit();
     stub.files = .{ .first = scene.Source.none, .second = stub.source.source() };
-    stub.prefabs = scene.Prefabs.init(gpa, reg, stub.files.source());
+    stub.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = reg, .source = stub.files.source(), .keep_unknown = true });
     defer stub.prefabs.deinit();
     const empty = try scene.dupeZ(gpa, doc_mod.Doc.empty_scene);
     defer gpa.free(empty);

@@ -42,7 +42,7 @@ fn loadText(text: [:0]const u8, diag: *scene.Diag) !void {
     const reg = registry();
     var world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
     defer world.deinit();
-    var prefabs = scene.Prefabs.init(gpa, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&world, &prefabs, "scenes/x.scene", text, .{ .diag = diag });
     loaded.deinit();
@@ -52,7 +52,7 @@ test "scene format: every field kind loads and saves as written" {
     const reg = registry();
     var world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
     defer world.deinit();
-    var prefabs = scene.Prefabs.init(gpa, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&world, &prefabs, "scenes/sample.scene", sample_text, .{});
     defer loaded.deinit();
@@ -76,7 +76,7 @@ test "scene format: rotations are degrees and load as written" {
     const reg = registry();
     var world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
     defer world.deinit();
-    var prefabs = scene.Prefabs.init(gpa, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&world, &prefabs, "scenes/hall.scene", hall_text, .{});
     defer loaded.deinit();

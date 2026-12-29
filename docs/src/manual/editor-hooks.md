@@ -69,6 +69,11 @@ without `ctx` too:
   console when a file it serves does not read back through the game's
   `Prefabs`.
 - A game that reads through `ctx.source` returns `ctx.editor_files`.
+- `scene.Prefabs.init` takes `keep_unknown` and has no default for it. The
+  game passes `ctx.mode == .editor`, so the editor opens
+  [a scene the game cannot read](editor.md#a-scene-the-game-cannot-read) and
+  a normal run still refuses it. The runner passes it for a game with
+  `Options.scene`.
 - `editorHost(g) editor.Host` hands over a host made by
   `editor.Host.from(T, &value)` for another type `T`. Courier does this.
 

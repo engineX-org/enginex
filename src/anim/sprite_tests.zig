@@ -146,7 +146,7 @@ const Fx = struct {
         f.gpa = o.gpa;
         f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         f.reg = registry();
-        f.prefabs = scene.Prefabs.init(alloc, &f.reg, embedded().source());
+        f.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = embedded().source(), .keep_unknown = false });
         f.tick = 0;
         anim.install(&f.world, .{ .registry = &f.reg, .source = embedded().source() });
         var diag: scene.Diag = .{};

@@ -40,6 +40,17 @@ pub const SaveError = error{ WriteFailed, UnsavedReference, PrefabNotFound, Miss
 
 pub const Options = struct {
     diag: ?*Diag = null,
+    /// A change to one block the file holds unread (`TemplateNode.unread`), written with the file.
+    unread: ?UnreadEdit = null,
+};
+
+pub const UnreadEdit = struct {
+    /// Index in the template's nodes.
+    node: u32,
+    /// Index in the node's `unread`. The block must come from the file being written.
+    index: usize,
+    /// The block's new component name, or null to leave the block out.
+    name: ?[]const u8,
 };
 
 /// The canonical text of the prefab file at `path`.
@@ -59,7 +70,7 @@ pub fn savePrefab(prefabs: *Prefabs, path: []const u8, w: *Writer, opts: Options
 /// The canonical text of a prefab that was read before (`Prefabs.get`).
 pub fn saveTemplate(prefabs: *Prefabs, t: *const Template, w: *Writer, opts: Options) SaveError!void {
     var scratch: Diag = .{};
-    return write(.{ .prefabs = prefabs, .t = t, .inst = null, .tab = false, .w = w, .diag = opts.diag orelse &scratch });
+    return write(.{ .prefabs = prefabs, .t = t, .inst = null, .tab = false, .w = w, .diag = opts.diag orelse &scratch, .unread = opts.unread });
 }
 
 /// The text of the prefab file `root` was made from, with the current values of the instance in it:
@@ -294,6 +305,23 @@ const State = struct {
     node: u32 = 0,
     /// Writing a prefab tab (`applyTabToPrefab`): a node whose entity is gone was deleted.
     tab: bool = false,
+    unread: ?UnreadEdit = null,
+
+    fn unreadName(s: *State, j: usize, k: usize) ?[]const u8 {
+        const n = &s.t.nodes[j];
+        const layer = n.unread[k];
+        if (layer.source + 1 != n.sources.len) return null;
+        if (s.unread) |ed| if (ed.node == j and ed.index == k) return ed.name;
+        return layer.block.name;
+    }
+
+    fn unreadText(s: *State, j: usize, name: []const u8) ?[]const u8 {
+        for (s.t.nodes[j].unread, 0..) |layer, k| {
+            if (layer.block.kind != .component) continue;
+            if (s.unreadName(j, k)) |as| if (std.mem.eql(u8, as, name)) return layer.block.text;
+        }
+        return null;
+    }
 
     fn gone(s: *State, j: usize) bool {
         if (!s.tab) return false;
@@ -459,6 +487,13 @@ const State = struct {
             first = false;
             try o.out.print(".{f}", .{std.zig.fmtId(entry.name)});
         }
+        for (n.unread, 0..) |layer, k| {
+            if (layer.block.kind != .remove) continue;
+            const name = s.unreadName(o.j, k) orelse continue;
+            if (first) try o.out.print("{s}.remove = .{{ ", .{o.indent}) else try o.out.writeAll(", ");
+            first = false;
+            try o.out.print(".{f}", .{std.zig.fmtId(name)});
+        }
         if (!first) {
             try o.out.writeAll(" },\n");
             any = true;
@@ -472,6 +507,11 @@ const State = struct {
         try ind2.appendSlice(s.gpa, "    ");
         var wrote = false;
         for (reg.entries, 0..) |*entry, i| {
+            if (s.unreadText(o.j, entry.name)) |text| {
+                try lines.writer.print("{s}.{f} = {s},\n", .{ ind2.items, std.zig.fmtId(entry.name), text });
+                wrote = true;
+                continue;
+            }
             const cur = s.curBytes(o.j, i, &derived) orelse continue;
             var from_prefab = false;
             var bytes: []const u8 = s.def_buf[0..entry.size];
@@ -480,6 +520,13 @@ const State = struct {
                 from_prefab = true;
             } else entry.initDefault(s.def_buf[0..entry.size]);
             if (try entry.write(&lines.writer, s.names(), cur, bytes, from_prefab, ind2.items)) wrote = true;
+        }
+        for (n.unread, 0..) |layer, k| {
+            if (layer.block.kind != .component) continue;
+            const name = s.unreadName(o.j, k) orelse continue;
+            if (reg.find(name) != null) continue;
+            try lines.writer.print("{s}.{f} = {s},\n", .{ ind2.items, std.zig.fmtId(name), layer.block.text });
+            wrote = true;
         }
         if (o.comps_inline) |ci| {
             try ci.appendSlice(s.gpa, lines.written());
@@ -546,7 +593,7 @@ const State = struct {
     }
 };
 
-fn write(o: struct { prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab: bool, w: *Writer, diag: *Diag }) SaveError!void {
+fn write(o: struct { prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab: bool, w: *Writer, diag: *Diag, unread: ?UnreadEdit = null }) SaveError!void {
     const gpa = o.prefabs.gpa;
     const size = @max(o.prefabs.reg.max_size, 1);
     var st: State = .{
@@ -555,6 +602,7 @@ fn write(o: struct { prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab
         .t = o.t,
         .inst = o.inst,
         .tab = o.tab,
+        .unread = o.unread,
         .diag = o.diag,
         .cur_buf = try gpa.alignedAlloc(u8, .@"64", size),
         .base_buf = try gpa.alignedAlloc(u8, .@"64", size),
@@ -583,14 +631,10 @@ fn write(o: struct { prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab
         if (has_children) try st.writeChildren(&kids.writer, 0, "    ");
         if (!other and kids.written().len == 0 and !st.hasRemoved()) {
             if (lines.items.len == 0) return o.w.writeAll(".{ .version = 1, .components = .{} }\n") catch error.WriteFailed;
-            // The lines are indented for the long form; the compact form has them one level in.
-            try o.w.writeAll(".{ .version = 1, .components = .{\n");
-            var rows = std.mem.splitScalar(u8, lines.items, '\n');
-            while (rows.next()) |row| {
-                if (row.len == 0) continue;
-                try o.w.print("{s}\n", .{row[4..]});
-            }
-            try o.w.writeAll("} }\n");
+            lines.clearRetainingCapacity();
+            head.clearRetainingCapacity();
+            _ = try st.writeBody(.{ .out = &head.writer, .j = 0, .base = base, .indent = "", .with_prefab = true, .comps_inline = &lines });
+            try o.w.print(".{{ .version = 1, .components = .{{\n{s}}} }}\n", .{lines.items});
             return;
         }
         try o.w.writeAll(".{\n    .version = 1,\n");

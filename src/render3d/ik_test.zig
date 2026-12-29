@@ -588,7 +588,7 @@ test "ik: a twist takes at most 7 twist joints, as many as its chain holds besid
     const reg = scene.Registry.init(scene.builtin_components);
     var w = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(std.testing.allocator, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = std.testing.allocator, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     const seven = "\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"";
     var loaded = try scene.loadBytes(&w, &prefabs, "seven.scene", twistScene(seven), .{});

@@ -269,7 +269,7 @@ const Fx = struct {
         const f = try o.gpa.create(Fx);
         errdefer o.gpa.destroy(f);
         f.reg = registry();
-        f.* = .{ .gpa = o.gpa, .reg = f.reg, .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null }), .prefabs = scene.Prefabs.init(alloc, &f.reg, embedded.source()) };
+        f.* = .{ .gpa = o.gpa, .reg = f.reg, .world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null }), .prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = embedded.source(), .keep_unknown = false }) };
         anim.install(&f.world, .{ .registry = &f.reg, .source = embedded.source() });
         for (0..o.pad) |_| _ = f.world.spawn(.{Rig{}});
         if (o.text) |t| {

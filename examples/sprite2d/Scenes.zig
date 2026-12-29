@@ -47,7 +47,7 @@ pub fn setup(sc: *Scenes, s: Scene) void {
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
     l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
-    l.prefabs = scene.Prefabs.init(gpa, &sc.reg, sc.sheet_source.source());
+    l.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &sc.reg, .source = sc.sheet_source.source(), .keep_unknown = false });
     e.anim.install(&l.world, .{ .registry = &sc.reg, .source = sc.sheet_source.source() });
     e.sprite2d.install(&l.world);
     var diag: scene.Diag = .{};

@@ -98,7 +98,7 @@ test "render3d: a 3D scene file loads every 3D component and round trips" {
     const reg = registry();
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "t.scene", text, .{ .diag = &diag }) catch |e| {
@@ -138,7 +138,7 @@ test "render3d: a 3D scene file loads every 3D component and round trips" {
     defer alloc.free(first);
     var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
-    var prefabs2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs2.deinit();
     var loaded2 = scene.loadBytes(&w2, &prefabs2, "t.scene", first, .{ .diag = &diag }) catch |e| {
         log.err("{s}\n{s}\n", .{ diag.message(), first });
@@ -172,7 +172,7 @@ test "render3d: gi_mode and the SDFGI settings load, gi_mode defaults to static,
     const reg = registry();
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "gi.scene", gi_text, .{ .diag = &diag }) catch |e| {
@@ -201,7 +201,7 @@ test "render3d: gi_mode and the SDFGI settings load, gi_mode defaults to static,
     try std.testing.expect(std.mem.find(u8, first, ".gi_mode = .static") == null);
     var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
-    var prefabs2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs2.deinit();
     var loaded2 = scene.loadBytes(&w2, &prefabs2, "gi.scene", first, .{ .diag = &diag }) catch |err| {
         log.err("{s}\n{s}\n", .{ diag.message(), first });
@@ -230,7 +230,7 @@ test "render3d: decals load with their defaults, mesh layers load, and both roun
     const reg = registry();
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "t.scene", decal_text, .{ .diag = &diag }) catch |e| {
@@ -254,7 +254,7 @@ test "render3d: decals load with their defaults, mesh layers load, and both roun
     defer alloc.free(first0);
     var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
-    var prefabs2 = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs2.deinit();
     var loaded2 = try scene.loadBytes(&w2, &prefabs2, "t.scene", first0, .{ .diag = &diag });
     defer loaded2.deinit();
@@ -268,7 +268,7 @@ test "render3d: the Environment has no switch of its own for an effect, so a sce
     inline for (.{ "ssr", "ssil", "sdfgi", "glow", "volumetric_fog" }) |field| {
         var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
         defer w.deinit();
-        var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+        var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
         defer prefabs.deinit();
         var diag: scene.Diag = .{};
         const old_scene = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"environment\", .components = .{ .Environment = .{ ." ++ field ++ " = true } } } } }";

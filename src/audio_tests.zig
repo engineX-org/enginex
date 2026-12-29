@@ -357,7 +357,7 @@ test "audio: a scene that names an effect type nobody registered fails and says 
     const reg = scene.Registry.init(scene.builtin_components);
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     try std.testing.expectError(error.InvalidScene, scene.loadBytes(&world, &prefabs, "x.scene", text, .{ .diag = &diag }));

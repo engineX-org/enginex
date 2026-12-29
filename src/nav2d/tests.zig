@@ -130,7 +130,7 @@ fn walkFromScene(comptime agent: []const u8) !Walked {
     nav2d.install(&w, .{});
     nav2d.bakeFrom(&w, Layer);
     const reg = agentRegistry();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(agent), .{});
     defer loaded.deinit();
@@ -162,7 +162,7 @@ test "nav2d: a scene file with the old target or target_entity fields is refused
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     const reg = agentRegistry();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     inline for (.{ ", .target_entity = 2", ", .target = .{ .x = 350, .y = 60 }" }) |old| {
         var diag: scene.Diag = .{};

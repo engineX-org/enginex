@@ -38,7 +38,7 @@ test "scenes: load, find, instantiate and save" {
 
     // ANCHOR: load
     const registry = scene.Registry.init(scene.gameComponents(.{Enemy}));
-    var prefabs = scene.Prefabs.init(gpa, &registry, source);
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = source, .keep_unknown = false });
     defer prefabs.deinit();
     var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
     defer loaded.deinit();
@@ -58,7 +58,7 @@ test "scenes: a file that does not load says where" {
     var world = try newWorld();
     defer world.deinit();
     const registry = scene.Registry.init(scene.gameComponents(.{Enemy}));
-    var prefabs = scene.Prefabs.init(gpa, &registry, embedded.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = embedded.source(), .keep_unknown = false });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     const text =
@@ -74,7 +74,7 @@ test "scenes: change, load beside and unload" {
     var world = try newWorld();
     defer world.deinit();
     const registry = scene.Registry.init(scene.gameComponents(.{Enemy}));
-    var prefabs = scene.Prefabs.init(gpa, &registry, embedded.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &registry, .source = embedded.source(), .keep_unknown = false });
     defer prefabs.deinit();
 
     // ANCHOR: scenes

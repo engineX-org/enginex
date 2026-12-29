@@ -301,7 +301,7 @@ fn walkFromScene(comptime agent: []const u8) !Walked {
     _ = staticBox(&w, Vec3.v(0, -0.5, 0), Vec3.v(10, 0.5, 10), .world);
     _ = staticBox(&w, Vec3.v(0, 1, 0), Vec3.v(0.3, 1, 4), .world);
     const reg = agentRegistry();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(agent), .{});
     defer loaded.deinit();
@@ -344,7 +344,7 @@ test "nav: a scene file with the old target or target_entity fields is refused a
     var w = try physicsWorld(null);
     defer w.deinit();
     const reg = agentRegistry();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     inline for (.{ ", .target_entity = 2", ", .target = .{ .x = 6, .y = 0, .z = 5 }" }) |old| {
         var diag: scene.Diag = .{};

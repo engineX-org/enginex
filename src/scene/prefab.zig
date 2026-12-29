@@ -40,6 +40,7 @@
 //! Local ids: a node of this file has the key `{local}`. A node that comes from a nested prefab at
 //! local id L has the key `{L} ++ key-in-that-prefab`. Scenes and variants address nodes by these keys.
 const builtin = @import("builtin.zig");
+const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fixed_text = @import("../fixed_text.zig");
 const parse = @import("parse.zig");
@@ -81,6 +82,51 @@ pub const EntrySet = struct {
     }
 };
 
+/// A block a prefab file (`source` indexes the node's `sources`) holds for a node and a load with
+/// `Prefabs.keep_unknown` did not read.
+pub const UnreadLayer = struct { source: u16, block: comps.Unread.Block };
+
+pub const Problems = struct {
+    gpa: Allocator,
+    arena: Allocator,
+    lines: std.ArrayList([]const u8) = .empty,
+
+    pub fn deinit(p: *Problems) void {
+        p.lines.deinit(p.gpa);
+    }
+
+    pub fn add(p: *Problems, line: []const u8) Allocator.Error!void {
+        for (p.lines.items) |have| if (std.mem.eql(u8, have, line)) return;
+        try p.lines.append(p.gpa, line);
+    }
+
+    /// Moves the error line in `diag` to the list, once, and returns it.
+    pub fn take(p: *Problems, diag: *Diag) Allocator.Error![]const u8 {
+        const line = try p.arena.dupe(u8, diag.message());
+        diag.reset();
+        try p.add(line);
+        return line;
+    }
+
+    /// The text of an error line after its `file:line:col: error: `.
+    pub fn messageOf(line: []const u8) []const u8 {
+        const mark = ": error: ";
+        return if (std.mem.find(u8, line, mark)) |at| line[at + mark.len ..] else line;
+    }
+
+    /// The block for an entry of `.components` (with its value `node`) or of `.remove` that did not
+    /// read. `failed` is the error whose line `ctx.diag` holds.
+    pub fn block(p: *Problems, o: struct { ctx: *reflect.ReadCtx, failed: LoadError, kind: comps.Unread.Kind, name: []const u8, node: ?Zoir.Node.Index }) LoadError!comps.Unread.Block {
+        if (o.failed != error.InvalidScene) return o.failed;
+        return .{
+            .kind = o.kind,
+            .name = try p.arena.dupe(u8, o.name),
+            .text = if (o.node) |n| try p.arena.dupe(u8, o.ctx.doc.text(n)) else "",
+            .why = messageOf(try p.take(o.ctx.diag)),
+        };
+    }
+};
+
 pub const TemplateComp = struct {
     /// Index into the registry.
     entry: u16,
@@ -110,6 +156,9 @@ pub const TemplateNode = struct {
     layers: []const Layer,
     /// The prefab files that shaped this node, base first. The last one is the prefab it belongs to.
     sources: []const []const u8,
+    /// What the files of `sources` hold for this node and a load with `Prefabs.keep_unknown` did not read,
+    /// base first. `savePrefab` writes back the blocks of the file it writes.
+    unread: []const UnreadLayer = &.{},
 
     pub fn hasEntry(n: *const TemplateNode, entry: usize) bool {
         return n.has.has(entry);
@@ -139,6 +188,8 @@ pub const Template = struct {
     removed: []const Removed = &.{},
     /// `.next_local` of a tree: ids below it are taken, whether a node has them now or not. 0 for none.
     next_local: u32 = 0,
+    /// The error line of each `unread` block of the nodes, from this file and the files below it.
+    problems: []const []const u8 = &.{},
 
     pub fn root(t: *const Template) *const TemplateNode {
         return &t.nodes[0];
@@ -163,9 +214,18 @@ pub const Prefabs = struct {
     stack: std.ArrayList([]const u8) = .empty,
     /// Arenas of the caches `refresh` set aside; their strings stay valid until `releaseRetired`.
     retired: std.ArrayList(std.heap.ArenaAllocator) = .empty,
+    /// For an editor: `load` keeps what it cannot read instead of failing, in an `Unread` component of
+    /// the entity, and lists each error in `LoadResult.problems`. That is a component the registry
+    /// lacks or whose value does not read, a `.remove` of a component the registry lacks, and an
+    /// instance of a prefab file that is missing or does not load. A prefab file keeps its own such
+    /// components and `.remove` entries in `TemplateNode.unread` and still loads. `save` and
+    /// `savePrefab` write all of it back as the file had it. With false, a scene or prefab the game
+    /// cannot read does not load.
+    keep_unknown: bool,
 
-    pub fn init(gpa: Allocator, reg: *const Registry, source: Source) Prefabs {
-        return .{ .gpa = gpa, .reg = reg, .source = source, .arena = .init(gpa) };
+    /// Pass `keep_unknown = ctx.mode == .editor` from a game that hosts the editor, and false from every other caller.
+    pub fn init(o: struct { gpa: Allocator, reg: *const Registry, source: Source, keep_unknown: bool }) Prefabs {
+        return .{ .gpa = o.gpa, .reg = o.reg, .source = o.source, .arena = .init(o.gpa), .keep_unknown = o.keep_unknown };
     }
 
     pub fn deinit(p: *Prefabs) void {
@@ -253,9 +313,10 @@ pub const Prefabs = struct {
         var parsed = try parse.parse(p.gpa, path, bytes, diag);
         defer parsed.deinit(p.gpa);
         var ctx: reflect.ReadCtx = .{ .arena = a, .doc = parsed.doc(path), .diag = diag, .gpa = p.gpa };
-        var b: Builder = .{ .p = p, .ctx = &ctx, .a = a, .gpa = p.gpa, .path = path };
+        var b: Builder = .{ .p = p, .ctx = &ctx, .a = a, .gpa = p.gpa, .path = path, .problems = .{ .gpa = p.gpa, .arena = a } };
         defer b.deinit();
         ctx.fixups = &b.tmp;
+        if (p.keep_unknown) ctx.unknown_removes = &b.removes;
 
         const root = try Pairs.of(&ctx, .root, "a prefab");
         try parse.checkVersion(&ctx, root);
@@ -392,7 +453,11 @@ pub fn readRemove(ctx: *reflect.ReadCtx, reg: *const Registry, node: Zoir.Node.I
             .string_literal => |n| return ctx.fail(ctx.doc.loc(item), ".remove names components as enum literals: write .{s} instead of \"{s}\"", .{ n, n }),
             else => return ctx.fail(ctx.doc.loc(item), "expected a component name like .Collider2D in .remove", .{}),
         };
-        const idx = reg.find(nm) orelse return builtin.unknown(ctx, ctx.doc.loc(item), reg, nm);
+        const idx = reg.find(nm) orelse {
+            const kept = ctx.unknown_removes orelse return builtin.unknown(ctx, ctx.doc.loc(item), reg, nm);
+            try kept.append(ctx.gpa, item);
+            continue;
+        };
         if (!has.hasEntry(idx)) {
             if (ctx.stale_ok) continue;
             return ctx.fail(ctx.doc.loc(item), "cannot remove {s}: {s} does not have it", .{ nm, where });
@@ -468,6 +533,7 @@ const BNode = struct {
     name: ?[]const u8 = null,
     comps: std.ArrayList(TemplateComp) = .empty,
     layers: std.ArrayList(Layer) = .empty,
+    unread: std.ArrayList(UnreadLayer) = .empty,
     sources: []const []const u8,
 
     fn find(n: *const BNode, entry: usize) ?usize {
@@ -508,11 +574,16 @@ const Builder = struct {
     /// What `.removed_children` lists, per block.
     removed: std.ArrayList(Removed) = .empty,
     next_local: u32 = 0,
+    problems: Problems,
+    removes: std.ArrayList(Zoir.Node.Index) = .empty,
 
     fn deinit(b: *Builder) void {
+        b.problems.deinit();
+        b.removes.deinit(b.gpa);
         for (b.nodes.items) |*n| {
             n.comps.deinit(b.gpa);
             n.layers.deinit(b.gpa);
+            n.unread.deinit(b.gpa);
         }
         b.nodes.deinit(b.gpa);
         b.fix.deinit(b.gpa);
@@ -603,6 +674,7 @@ const Builder = struct {
                 map[i] = gone;
                 b.nodes.items[i].comps.deinit(b.gpa);
                 b.nodes.items[i].layers.deinit(b.gpa);
+                b.nodes.items[i].unread.deinit(b.gpa);
                 continue;
             }
             map[i] = @intCast(out);
@@ -643,6 +715,7 @@ const Builder = struct {
     /// Copies the nodes of `t` into this prefab, the root as local id `local`.
     fn embed(b: *Builder, t: *const Template, local: u32) LoadError!void {
         const first: u32 = @intCast(b.nodes.items.len);
+        for (t.problems) |line| try b.problems.add(line);
         for (t.nodes, 0..) |tn, j| {
             const key = try b.a.alloc(u32, if (j == 0) 1 else if (b.passthrough) tn.key.len else tn.key.len + 1);
             if (j == 0 or !b.passthrough) key[0] = local;
@@ -653,6 +726,7 @@ const Builder = struct {
             var bn: BNode = .{ .key = key, .name = tn.name, .sources = sources };
             try bn.comps.appendSlice(b.gpa, tn.comps);
             try bn.layers.appendSlice(b.gpa, tn.layers);
+            try bn.unread.appendSlice(b.gpa, tn.unread);
             try b.nodes.append(b.gpa, bn);
             for (tn.fixups) |f| try b.fix.append(b.gpa, .{ .node = first + @as(u32, @intCast(j)), .entry = f.entry, .off = f.offset, .target = first + f.target, .unresolved = false, .ref = .root });
         }
@@ -677,6 +751,11 @@ const Builder = struct {
         var removed: EntrySet = .{};
         if (remove_node) |rn| {
             try readRemove(ctx, reg, rn, n, &removed, "the prefab chain of this entity");
+            defer b.removes.clearRetainingCapacity();
+            for (b.removes.items) |item| {
+                const name = item.get(ctx.doc.zoir).enum_literal.get(ctx.doc.zoir);
+                try n.unread.append(b.gpa, .{ .source = src, .block = try b.problems.block(.{ .ctx = ctx, .failed = builtin.unknown(ctx, ctx.doc.loc(item), reg, name), .kind = .remove, .name = name, .node = null }) });
+            }
             for (0..reg.entries.len) |idx| {
                 if (!removed.has(idx)) continue;
                 _ = n.comps.orderedRemove(n.find(idx).?);
@@ -692,21 +771,24 @@ const Builder = struct {
         const cs = try Pairs.of(ctx, cn, "the components");
         for (cs.names, 0..) |_, k| {
             const cname = cs.name(ctx, k);
-            const idx = reg.find(cname) orelse
-                return builtin.unknown(ctx, ctx.doc.nameLoc(cs.val(k)), reg, cname);
+            const idx = reg.find(cname) orelse {
+                const failed = builtin.unknown(ctx, ctx.doc.nameLoc(cs.val(k)), reg, cname);
+                if (!b.p.keep_unknown) return failed;
+                try n.unread.append(b.gpa, .{ .source = src, .block = try b.problems.block(.{ .ctx = ctx, .failed = failed, .kind = .component, .name = cname, .node = cs.val(k) }) });
+                continue;
+            };
             if (removed.has(idx)) return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "component {s} is both removed and given", .{cname});
             const e = &reg.entries[idx];
             const existing = n.find(idx);
             const data = try b.a.alignedAlloc(u8, .@"64", @max(e.size, 1));
-            if (existing) |ci| {
-                @memcpy(data[0..e.size], n.comps.items[ci].data);
-                try e.read(ctx, cs.val(k), data[0..e.size], .existing);
-                n.comps.items[ci].data = data[0..e.size];
-            } else {
-                e.initDefault(data[0..e.size]);
-                try e.read(ctx, cs.val(k), data[0..e.size], .fresh);
-                try n.comps.append(b.gpa, .{ .entry = @intCast(idx), .data = data[0..e.size] });
-            }
+            if (existing) |ci| @memcpy(data[0..e.size], n.comps.items[ci].data) else e.initDefault(data[0..e.size]);
+            e.read(ctx, cs.val(k), data[0..e.size], if (existing != null) .existing else .fresh) catch |err| {
+                if (!b.p.keep_unknown) return err;
+                b.tmp.clearRetainingCapacity();
+                try n.unread.append(b.gpa, .{ .source = src, .block = try b.problems.block(.{ .ctx = ctx, .failed = err, .kind = .component, .name = cname, .node = cs.val(k) }) });
+                continue;
+            };
+            if (existing) |ci| n.comps.items[ci].data = data[0..e.size] else try n.comps.append(b.gpa, .{ .entry = @intCast(idx), .data = data[0..e.size] });
             try n.layers.append(b.gpa, .{ .entry = @intCast(idx), .source = src, .data = data[0..e.size] });
             try b.takeFixups(ni, @intCast(idx), data[0..e.size]);
         }
@@ -762,10 +844,11 @@ const Builder = struct {
                 .fixups = fxs.items,
                 .layers = try a.dupe(Layer, bn.layers.items),
                 .sources = bn.sources,
+                .unread = try a.dupe(UnreadLayer, bn.unread.items),
             };
         }
         const t = try a.create(Template);
-        t.* = .{ .path = b.path, .nodes = nodes, .tree = !b.passthrough, .removed = try a.dupe(Removed, b.removed.items), .next_local = b.next_local };
+        t.* = .{ .path = b.path, .nodes = nodes, .tree = !b.passthrough, .removed = try a.dupe(Removed, b.removed.items), .next_local = b.next_local, .problems = try a.dupe([]const u8, b.problems.lines.items) };
         return t;
     }
 };

@@ -152,7 +152,7 @@ const Fx = struct {
         if (o.root == .assets) r.loaded.files.setRoot(o.game_dir);
         r.game.link = .{ .gpa = alloc, .assets = r.loaded };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
-        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
+        r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source(), .keep_unknown = true });
         try r.game.load(o.scene_text);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = o.dir, .console = &r.con });
         r.con = .{};

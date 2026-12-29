@@ -163,7 +163,7 @@ const Fx = struct {
         f.gpa = o.gpa;
         f.world = try ecs.World.init(.{ .gpa = alloc, .threads = o.threads, .link = null });
         f.reg = registry();
-        f.prefabs = scene.Prefabs.init(alloc, &f.reg, embedded().source());
+        f.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = embedded().source(), .keep_unknown = false });
         f.tick = 0;
         anim.install(&f.world, .{ .registry = &f.reg, .source = embedded().source() });
         skel2d.install(&f.world, .{ .source = embedded().source() });
@@ -315,7 +315,7 @@ test "skel2d: a saved scene resumes the animation bit for bit" {
 
     var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
-    var p2 = scene.Prefabs.init(alloc, &reg, embedded().source());
+    var p2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = embedded().source(), .keep_unknown = false });
     defer p2.deinit();
     anim.install(&w2, .{ .registry = &reg, .source = embedded().source() });
     skel2d.install(&w2, .{ .source = embedded().source() });

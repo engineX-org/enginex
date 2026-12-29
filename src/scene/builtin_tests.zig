@@ -19,7 +19,7 @@ fn smallRegistry() scene.Registry {
 fn loadMessage(reg: scene.Registry, comptime component: []const u8) ![]const u8 {
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     const text = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ ." ++ component ++ " } } } }";
@@ -45,7 +45,7 @@ test "scene: a scene with one of every built-in component loads with only the bu
 
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&w, &prefabs, "all.scene", z, .{ .diag = &diag }) catch |err| {
@@ -94,7 +94,7 @@ test "scene: a 2D light's shadow_filter is .soft or .hard, and the retired filte
     const reg = builtinRegistry();
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none, .keep_unknown = false });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&w, &prefabs, "lights.scene",
         \\.{ .version = 1, .entities = .{
