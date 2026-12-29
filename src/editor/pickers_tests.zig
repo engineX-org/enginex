@@ -1,13 +1,16 @@
 const anim = @import("../anim/anim.zig");
+const app = @import("../app.zig");
 const audio = @import("../audio.zig");
 const camera2d = @import("../camera2d/camera2d.zig");
 const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
 const lights2d = @import("../lights2d.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
 const nav2d = @import("../nav2d/nav2d.zig");
+const profiler = @import("../profiler.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
@@ -16,13 +19,13 @@ const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
 const transform = @import("../transform.zig");
 const value = @import("../anim/value.zig");
+const widgets = @import("widgets.zig");
 const c = ig.c;
 const builtin = @import("builtin");
 const doc_mod = @import("doc.zig");
 const Editor = @import("Editor.zig");
 const FieldRows = @import("FieldRows.zig");
 const fields = @import("fields.zig");
-const fileio = @import("../fileio.zig");
 const host_mod = @import("host.zig");
 const shortcuts = @import("shortcuts.zig");
 
@@ -198,6 +201,8 @@ const Rig = struct {
         c.igNewFrame();
         ed.tabs.applyRequests(ed);
         if (!c.igIsAnyItemActive()) ed.report("edit", ed.doc.closeEdit());
+        ed.tabs.applyRequests(ed);
+        ed.unsaved.draw(ed);
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.shortcuts();
         ed.mainMenu();
@@ -244,12 +249,26 @@ const Rig = struct {
     }
 
     fn click(r: *Rig, key: []const u8) !void {
+        return r.clickIn(&r.ed.inspector.marks, key);
+    }
+
+    fn clickIn(r: *Rig, marks: *const widgets.State, key: []const u8) !void {
         r.frame();
-        const q = r.ed.inspector.marks.rect(key) orelse {
-            log.err("the Inspector drew no widget called '{s}'\n", .{key});
+        const q = marks.rect(key) orelse {
+            log.err("no widget called '{s}' was drawn\n", .{key});
             return error.TestUnexpectedResult;
         };
         r.clickAt(q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
+    }
+
+    fn answer(r: *Rig, button: []const u8) !void {
+        r.settle();
+        try r.clickIn(&r.ed.unsaved.buttons, button);
+        r.settle();
+    }
+
+    fn dialogOpen(r: *Rig) bool {
+        return r.ed.unsaved.buttons.rect("save") != null;
     }
 
     fn clickMenu(r: *Rig, key: []const u8) !void {
@@ -930,6 +949,139 @@ test "editor: the Inspector edits the parameters of a custom effect in an AudioS
         defer alloc.free(text);
         try expect(std.mem.find(u8, text, ".effect = .{ .Echo = .{ .feedback = 0.4 } }") != null);
     }
+}
+
+const Quit = struct {
+    stats: *profiler.Stats,
+    run: app.Run,
+
+    fn open(r: *Rig) !*Quit {
+        const q = try alloc.create(Quit);
+        errdefer alloc.destroy(q);
+        q.stats = try profiler.Stats.create(.{ .gpa = alloc });
+        q.run = .{ .link = r.game.link, .gfx = r.game.gx, .assets = r.game.run_assets, .profiler = q.stats };
+        r.ed.app_run = &q.run;
+        return q;
+    }
+
+    fn close(q: *Quit) void {
+        q.stats.destroy();
+        alloc.destroy(q);
+    }
+};
+
+test "editor: closing a modified tab asks to save, discard or cancel, and a clean tab closes without asking" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    _ = try doc.newScene();
+    try expectEqual(@as(usize, 2), doc.tabCount());
+
+    r.ed.tabs.want_close = 1;
+    r.frame();
+    try expect(r.dialogOpen());
+    try expectEqual(@as(usize, 2), doc.tabCount());
+
+    try r.answer("cancel");
+    try expect(!r.dialogOpen());
+    try expectEqual(@as(usize, 2), doc.tabCount());
+
+    r.ed.tabs.want_close = 1;
+    try r.answer("discard");
+    try expectEqual(@as(usize, 1), doc.tabCount());
+    try expect(!r.dialogOpen());
+    try std.testing.expectError(error.TestUnexpectedResult, r.scratch.read("scenes/new_scene.scene"));
+
+    _ = try doc.newScene();
+    r.ed.tabs.want_close = 1;
+    try r.answer("save");
+    try expectEqual(@as(usize, 1), doc.tabCount());
+    const written = try r.scratch.read("scenes/new_scene.scene");
+    fileio.alloc.free(written);
+
+    _ = try doc.newScene();
+    try doc.save();
+    try expect(!doc.tabDirty(1));
+    r.ed.tabs.want_close = 1;
+    r.frame();
+    try expect(!r.dialogOpen());
+    try expectEqual(@as(usize, 1), doc.tabCount());
+}
+
+test "editor: closing the window asks while any tab or data file has unsaved edits" {
+    const r = try Rig.open();
+    defer r.close();
+    const q = try Quit.open(r);
+    defer q.close();
+    const ed = r.ed;
+    try expect(ed.unsaved.proceed(ed, .quit));
+
+    try ed.doc.setField(2, "Lamp", "energy", @as(f32, 9));
+    try expect(!ed.unsaved.proceed(ed, .quit));
+    r.frame();
+    try expect(r.dialogOpen());
+
+    try r.answer("cancel");
+    try expect(!q.run.quit_requested);
+    try expect(!r.dialogOpen());
+    try expectEqual(@as(f32, 9), try ed.doc.getField(f32, 2, "Lamp", "energy"));
+
+    try expect(!ed.unsaved.proceed(ed, .quit));
+    try r.answer("discard");
+    try expect(q.run.quit_requested);
+    try std.testing.expectError(error.TestUnexpectedResult, r.scratch.read("scenes/t.scene"));
+    try expect(ed.unsaved.proceed(ed, .quit));
+}
+
+test "editor: Save on a window close writes every modified tab, and stops a running game first" {
+    const r = try Rig.open();
+    defer r.close();
+    const q = try Quit.open(r);
+    defer q.close();
+    const ed = r.ed;
+    try ed.doc.setField(2, "Lamp", "energy", @as(f32, 9));
+    _ = try ed.doc.newScene();
+    try ed.doc.switchTab(0);
+    try ed.doc.play();
+    try expect(!ed.unsaved.proceed(ed, .quit));
+    try r.answer("save");
+    try expectEqual(doc_mod.Mode.edit, ed.doc.mode);
+    try expect(!r.dialogOpen());
+    try expect(!ed.doc.tabDirty(0));
+    try expect(!ed.doc.tabDirty(1));
+    try expect(q.run.quit_requested);
+    const scene_file = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(scene_file);
+    try expect(std.mem.find(u8, scene_file, ".energy = 9") != null);
+    const other = try r.scratch.read("scenes/new_scene.scene");
+    fileio.alloc.free(other);
+    try expect(!ed.doc.tabDirty(0) and !ed.doc.tabDirty(1));
+}
+
+test "editor: Stop keeps the edits made before Play and does not ask" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try doc.setField(2, "Lamp", "energy", @as(f32, 9));
+    try doc.play();
+    try expectEqual(doc_mod.Mode.playing, doc.mode);
+    doc.stop();
+    try expectEqual(doc_mod.Mode.edit, doc.mode);
+    r.frame();
+    try expect(!r.dialogOpen());
+    try expect(doc.dirty);
+    try expectEqual(@as(f32, 9), try doc.getField(f32, 2, "Lamp", "energy"));
+}
+
+test "editor: a session nobody watches drops edits without asking" {
+    const r = try Rig.open();
+    defer r.close();
+    const ed = r.ed;
+    ed.unattended = true;
+    try ed.doc.setField(2, "Lamp", "energy", @as(f32, 9));
+    try expect(ed.unsaved.proceed(ed, .quit));
+    try expect(ed.unsaved.proceed(ed, .{ .close_tab = 0 }));
+    try expect(!r.dialogOpen());
 }
 
 fn useRecentFile(r: *Rig) !void {
