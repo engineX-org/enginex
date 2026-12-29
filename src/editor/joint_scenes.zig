@@ -9,6 +9,7 @@
 //! their overrides resolved. Only the name changes in the text; the rest of the file keeps its bytes.
 //! A drop leaves a single name empty and takes the name out of a list. A file that does not load is
 //! left as it is and noted in the batch (`Batch.skip`), so the step names it with its error.
+const data_files = @import("../data_files.zig");
 const doc_mod = @import("doc.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
@@ -354,7 +355,7 @@ pub fn scenes(b: *joint_refs.Batch, model: []const u8, change: joint_refs.Change
     const setup: Setup = .{ .batch = b, .doc = doc, .a = a, .mesh_entry = doc.reg.indexOf(Mesh3D) orelse return, .model = model, .change = change };
 
     var files: std.ArrayList([]u8) = .empty;
-    fileio.listFiles(a, doc.opts.source_dir, ".scene", &files) catch |err| doc.opts.console.err("cannot list the scenes: {s}", .{@errorName(err)});
+    fileio.listFiles(a, doc.opts.source_dir, data_files.scene, &files) catch |err| doc.opts.console.err("cannot list the scenes: {s}", .{@errorName(err)});
     for (files.items) |path| {
         var buf: [1024]u8 = undefined;
         const on_disk = fileio.readFile(try doc.sourcePath(&buf, path)) orelse continue;

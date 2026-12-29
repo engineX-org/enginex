@@ -6,6 +6,7 @@
 //! Which files belong to a rig. A file the caller names (the clips and the graph of an entity that
 //! uses the rig) always does. Any other file of the folder does when every name in it is a name the
 //! rig had before the change, so the files of another rig stay as they are.
+const data_files = @import("../data_files.zig");
 const doc_mod = @import("doc.zig");
 const fileio = @import("../fileio.zig");
 const graph = @import("../anim/graph.zig");
@@ -115,7 +116,7 @@ pub const Batch = struct {
         const doc = b.doc;
         const sets = doc.dataSets();
         const set = doc.graph_set;
-        const paths = try b.candidates(doc.dataRoot(sets[set]), ".animgraph", named);
+        const paths = try b.candidates(doc.dataRoot(sets[set]), data_files.animgraph, named);
         for (paths) |path| {
             var diag: scene.Diag = .{};
             const g = doc.graphs.get(path, &diag) catch {

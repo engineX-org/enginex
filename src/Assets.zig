@@ -94,6 +94,7 @@ pub fn texture(self: *Assets, rel: []const u8) *gfx.Texture {
     var w: c_int = 1;
     var h: c_int = 1;
     var comp: c_int = 0;
+    if (data == null) log.err("gfx: missing {s}\n", .{rel});
     if (!self.device) {
         if (data) |d| _ = c.stbi_info_from_memory(d.ptr, @intCast(d.len), &w, &h, &comp);
         t.* = .{ .w = @floatFromInt(w), .h = @floatFromInt(h) };
@@ -108,7 +109,6 @@ pub fn texture(self: *Assets, rel: []const u8) *gfx.Texture {
             t.* = gfx.textureFromPixels(w, h, px[0..n], .RGBA8);
         }
     } else {
-        log.err("gfx: missing {s}\n", .{rel});
         t.* = gfx.textureFromPixels(1, 1, &gfx.white_pixel, .RGBA8);
     }
     const key = self.gpa.dupe(u8, rel) catch @panic("oom");

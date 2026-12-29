@@ -86,6 +86,8 @@ test "sprite animation: a once clip raises its event and sprite_clip_done, then 
 }
 
 test "sprite animation: loadSheet checks a sheet and reports a missing one" {
+    e.log.expectErr(.{});
+    defer _ = e.log.endExpectedErr();
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const an = h.ctx.world.resource(anim.Anim).?;

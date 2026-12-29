@@ -15,6 +15,7 @@ const Page = enum {
     engine_tests,
     components,
     command_line,
+    zig_version,
 
     fn path(p: Page) []const u8 {
         return switch (p) {
@@ -22,6 +23,7 @@ const Page = enum {
             .engine_tests => "project/engine-tests.md",
             .components => "reference/components.md",
             .command_line => "reference/command-line.md",
+            .zig_version => "zig-version.txt",
         };
     }
 
@@ -31,10 +33,12 @@ const Page = enum {
             .engine_tests => @embedFile("engine-tests.md"),
             .components => @embedFile("components.md"),
             .command_line => @embedFile("command-line.md"),
+            .zig_version => "",
         };
     }
 
     fn write(p: Page, w: *Writer, src: *Sources) !void {
+        if (p == .zig_version) return w.print("{s}\n", .{build_info.zig_version});
         try w.writeAll(header);
         try w.writeAll(p.intro());
         switch (p) {
@@ -42,6 +46,7 @@ const Page = enum {
             .engine_tests => try writeSteps(w),
             .components => try writeComponents(w, src),
             .command_line => try writeFlags(w, src),
+            .zig_version => {},
         }
     }
 };

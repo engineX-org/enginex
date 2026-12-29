@@ -1,7 +1,8 @@
 # Animation graph format
 
 An `.animgraph` file is ZON. [Animation graph](../manual/animation/graph.md)
-explains how a game runs one. This is the graph of `examples/hero3d`:
+explains how a game runs one. This is the graph of `examples/hero3d` in the
+engine repository:
 
 ```zig
 {{#include ../../snippets/animation-graph.animgraph}}
