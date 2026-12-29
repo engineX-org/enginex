@@ -43,7 +43,7 @@ pictures do not depend on a user's layout.
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel. |
 | Hierarchy | The entities that have a scene id, as a tree by `ChildOf`. See below. |
 | Inspector | Every registered component of the selection. See below. |
-| Assets | The `.scene` and data files below the source folder. Drag a scene into the Scene view or the Hierarchy to instance it, at the drop position in the Scene view. Double click a scene to open it in a tab, or a style to edit it in the Style panel. |
+| Assets | The `.scene` and data files below the source folder. Drag a scene into the Scene view or the Hierarchy to instance it, at the drop position in the Scene view. Double click a scene to open it in a tab, or a style to edit it in the Style panel. The list updates after each file the editor writes, and every two seconds it picks up files that other programs added or removed. |
 | Style | The data file picked in Assets: its fields, Save and Revert. |
 | Console | The editor's messages, scene load warnings and errors, and the graphics log. |
 | Profiler | The [profiler](profiling.md)'s frame times, GPU time and busiest zones. |
@@ -147,7 +147,7 @@ gives the bytes of the file. The File menu has:
 - Save selection as scene: writes the entity, its `ChildOf` descendants and
   their prefab trees as a scene file, and replaces them with an instance of
   that file;
-- Rescan assets, and Reload files from disk.
+- Rescan assets (the Assets list also rescans by itself), and Reload files from disk.
 
 A path typed in Save as is a name below the source folder. An absolute path
 below that folder is accepted and stored as that name, and an absolute path

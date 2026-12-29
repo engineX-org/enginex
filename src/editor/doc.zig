@@ -276,6 +276,7 @@ pub const Doc = struct {
     active_tab: usize = 0,
     /// A prefab or style file was written: the next rebuild reads the files again.
     files_changed: bool = false,
+    files_written: u32 = 0,
     /// Whether tabs show their context scene (the toolbar's Context switch).
     context_on: bool = true,
     /// The context scene of the active tab, built (`context.zig`), or null.
@@ -1273,18 +1274,33 @@ pub const Doc = struct {
         return if (set) |s| d.dataPath(buf, s, path) else d.sourcePath(buf, path);
     }
 
+    /// Writes `bytes` to `path`, creating missing parent folders, and bumps `files_written`.
+    /// On failure it logs to the editor console and returns `error.SaveFailed`.
+    pub fn writeFile(d: *Doc, o: struct { path: [:0]const u8, bytes: []const u8 }) Error!void {
+        fileio.makeParentDirs(o.path);
+        if (!fileio.writeFile(o.path, o.bytes)) {
+            d.opts.console.err("cannot write {s}", .{o.path});
+            return error.SaveFailed;
+        }
+        d.noteWritten();
+    }
+
+    /// Call after creating or removing a file without `writeFile`, so the Assets panel rescans on its next `sync`.
+    pub fn noteWritten(d: *Doc) void {
+        d.files_written +%= 1;
+    }
+
     fn writeFiles(d: *Doc, o: struct { files: []const FileChange, backwards: bool }) Error!void {
         for (o.files) |f| {
             var buf: [1024]u8 = undefined;
             const full = try d.filePath(&buf, f.set, f.path);
             const text_to_write = if (o.backwards) f.old_text else f.new_text;
             if (text_to_write) |text| {
-                fileio.makeParentDirs(full);
-                if (!fileio.writeFile(full, text)) {
-                    d.opts.console.err("cannot write {s}", .{full});
-                    return error.SaveFailed;
-                }
-            } else _ = std.c.unlink(full.ptr);
+                try d.writeFile(.{ .path = full, .bytes = text });
+            } else {
+                _ = std.c.unlink(full.ptr);
+                d.noteWritten();
+            }
         }
     }
 
@@ -1695,11 +1711,7 @@ pub const Doc = struct {
         d.dataSets()[set].text(path, &out.writer) catch return error.SceneError;
         var buf: [1024]u8 = undefined;
         const full = try d.dataPath(&buf, set, path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, out.written())) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = out.written() });
         d.dataSets()[set].setDirty(.{ .path = path, .dirty = false });
         d.opts.console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
         if (comptime profile.has3d) {
@@ -2123,11 +2135,7 @@ pub const Doc = struct {
         };
         var buf: [1024]u8 = undefined;
         const full = try d.sourcePath(&buf, link.path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, out.written())) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = out.written() });
         d.files_changed = true;
         d.opts.console.info("saved prefab {s} ({d} bytes)", .{ full, out.written().len });
         return out.toOwnedSlice() catch error.OutOfMemory;
@@ -2379,11 +2387,7 @@ pub const Doc = struct {
         defer d.gpa.free(bytes);
         var buf: [1024]u8 = undefined;
         const path = try d.sourcePath(&buf, d.activePath());
-        fileio.makeParentDirs(path);
-        if (!fileio.writeFile(path, bytes)) {
-            d.opts.console.err("cannot write {s}", .{path});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = path, .bytes = bytes });
         d.dirty = false;
         d.opts.console.info("saved {s} ({d} bytes)", .{ path, bytes.len });
     }
@@ -2431,11 +2435,7 @@ pub const Doc = struct {
     fn writeSceneFile(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
         var buf: [1024]u8 = undefined;
         const full = try d.sourcePath(&buf, path);
-        fileio.makeParentDirs(full);
-        if (!fileio.writeFile(full, bytes)) {
-            d.opts.console.err("cannot write {s}", .{full});
-            return error.SaveFailed;
-        }
+        try d.writeFile(.{ .path = full, .bytes = bytes });
         d.opts.console.info("saved {s} ({d} bytes)", .{ full, bytes.len });
     }
 

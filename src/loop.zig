@@ -284,7 +284,7 @@ const Loop = struct {
         }
         const zr = prof.zone("render.record");
         gx.frame_dt = @floatCast(dt);
-        if (comptime build_options.editor) if (gx.hot_reload) run.assets.hot.poll(gx, @intFromFloat(stm.ms(now)));
+        if (comptime build_options.editor) if (gx.hot_reload) run.assets.hot.poll(gx, dt);
         gx.beginFrame();
         if (lp.editor) |h| h.frame(h.ctx, dt);
         const alpha: f32 = if (cfg.lockstep or !ticking) 1.0 else @floatCast(lp.acc / app.tick_seconds);

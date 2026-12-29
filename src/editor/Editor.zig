@@ -301,16 +301,7 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.skel2d_editor.reset();
     if (comptime profile.has3d) e.bonemap_editor.reset();
     e.doc.deinit();
-    for (e.assets.scenes.items) |s| e.gpa.free(s);
-    e.assets.scenes.deinit(e.gpa);
-    for (e.assets.style_files.items) |s| e.gpa.free(s);
-    e.assets.style_files.deinit(e.gpa);
-    for (e.assets.textures.items) |s| e.gpa.free(s);
-    e.assets.textures.deinit(e.gpa);
-    for (e.assets.panoramas.items) |s| e.gpa.free(s);
-    e.assets.panoramas.deinit(e.gpa);
-    for (e.assets.sounds.items) |s| e.gpa.free(s);
-    e.assets.sounds.deinit(e.gpa);
+    e.assets.deinit(e.gpa);
     e.tabs.cams.deinit(e.gpa);
     e.tabs.cams3.deinit(e.gpa);
     e.view3d.hits.deinit(e.gpa);
@@ -388,6 +379,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.viewport.sceneView(e);
     e.viewport.gameView(e);
     e.inspector.draw(e);
+    e.assets.sync(.{ .ed = e, .dt = dt });
     e.assets.draw(e);
     e.assets.stylePanel(e);
     e.console_panel.draw(e);
