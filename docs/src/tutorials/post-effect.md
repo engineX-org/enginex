@@ -118,7 +118,7 @@ is in the form the editor saves:
 zig build run -- --graph-check=src/post_effect.zon
 ```
 
-Run the game: the crate and its light are drawn in squares 12 pixels across.
+Run the game: the crate is drawn in squares 12 pixels across.
 
 ## Step 5: tune it from the game
 

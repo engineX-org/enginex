@@ -604,7 +604,7 @@ fn materialOf(p: rg.schema.Pass) []const u8 {
     };
 }
 
-fn effectOf(p: rg.schema.Pass) []const u8 {
+pub fn effectOf(p: rg.schema.Pass) []const u8 {
     return switch (p.kind) {
         .fullscreen => |fp| rg.schema.effectRef(fp.effect, fp.material),
         .present => |pp| rg.schema.effectRef(pp.effect, pp.material),

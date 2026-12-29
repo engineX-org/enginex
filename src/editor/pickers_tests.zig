@@ -147,6 +147,7 @@ const Rig = struct {
     game: *Game,
     ed: *Editor,
     ctx: *c.ImGuiContext,
+    toolbar: bool,
 
     fn open() !*Rig {
         audio.registerEffect(Echo);
@@ -154,6 +155,7 @@ const Rig = struct {
         errdefer alloc.destroy(r);
         r.scratch = try Scratch.init();
         errdefer r.scratch.deinit();
+        r.toolbar = false;
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
         r.game.reg = registry();
@@ -215,6 +217,12 @@ const Rig = struct {
         c.igSetNextWindowPos(ig.v2(0, 24), 0);
         c.igSetNextWindowSize(ig.v2(700, 1576), 0);
         ed.inspector.draw(ed);
+        if (r.toolbar) {
+            c.igSetNextWindowPos(ig.v2(720, 0), 0);
+            c.igSetNextWindowSize(ig.v2(480, 400), 0);
+            if (c.igBegin("##toolbar", null, c.ImGuiWindowFlags_NoTitleBar)) ed.toolbar();
+            c.igEnd();
+        }
         c.igEndFrame();
     }
 
@@ -1027,6 +1035,50 @@ test "editor: a SpriteAnimator2D in a game that never calls anim.install says it
     var after: scene.Notes = .{};
     fields.needNotes(.{ .reg = &reg, .w = &world, .en = en, .out = &after });
     try expectEqual(@as(usize, 0), after.len);
+}
+
+const unlit_graph_path = "tools/enginex/templates/2d/unlit/render.zon";
+
+fn compositeModulate(gx: *gfx.Gfx) ?[4]f32 {
+    const h = gx.graphHost() orelse return null;
+    for (h.parsed.graph.passes) |p| switch (p.kind) {
+        .fullscreen => |fp| if (std.mem.eql(u8, fp.effect, "builtin:composite")) for (fp.set) |k| if (std.mem.eql(u8, k.name, "modulate")) return k.value[0..4].*,
+        else => {},
+    };
+    return null;
+}
+
+test "editor: the toolbar's Ambient swatch edits the modulate of the composite pass, and a graph without one has no swatch" {
+    {
+        const r = try Rig.open();
+        defer r.close();
+        r.toolbar = true;
+        r.settle();
+        try expect(!r.has("ambient"));
+        try expect(r.game.gx.setupHeadless(.{ .name = "render.zon", .path = graph_path }));
+        r.settle();
+        try expect(r.has("ambient"));
+        try std.testing.expectEqualSlices(f32, &.{ 1, 1, 1, 1 }, &compositeModulate(r.game.gx).?);
+
+        r.frame();
+        const q = r.ed.inspector.marks.rect("ambient").?;
+        r.clickAt(q[0] + 8, q[1] + q[3] * 0.5);
+        try expect(c.igIsPopupOpen("", c.ImGuiPopupFlags_AnyPopupId | c.ImGuiPopupFlags_AnyPopupLevel));
+        r.clickAt(q[0] - 100, q[1] + q[3] + 60);
+        const got = compositeModulate(r.game.gx).?;
+        try expect(got[0] < 0.95 or got[1] < 0.95 or got[2] < 0.95);
+        var live: [4]f32 = undefined;
+        try expectEqual(@as(?u8, 4), r.game.gx.getUniform("composite.modulate", &live));
+        try std.testing.expectEqualSlices(f32, &got, &live);
+    }
+    {
+        const r = try Rig.open();
+        defer r.close();
+        r.toolbar = true;
+        try expect(r.game.gx.setupHeadless(.{ .name = "render.zon", .path = unlit_graph_path }));
+        r.settle();
+        try expect(!r.has("ambient"));
+    }
 }
 
 const Quit = struct {

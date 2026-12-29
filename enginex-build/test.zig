@@ -1097,10 +1097,11 @@ pub fn add(b: *std.Build, o: Options) void {
 
     const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU)");
     var prev: ?*std.Build.Step = null;
-    const InitCase = struct { dim: []const u8, name: []const u8, graph: []const u8 };
+    const InitCase = struct { dim: []const u8, name: []const u8, graph: []const u8, unlit: bool = false };
     const init_cases = [_]InitCase{
         .{ .dim = "2d", .name = "init_2d", .graph = "init_2d" },
         .{ .dim = "3d", .name = "init_3d", .graph = "init_3d" },
+        .{ .dim = "2d", .name = "init_2d_unlit", .graph = "init_2d_unlit", .unlit = true },
         .{ .dim = "2d", .name = "My-Game 2", .graph = "my_game_2" },
     };
     const game_backend = game_build.Backend.platformDefault(b.graph.host.result.os.tag);
@@ -1109,7 +1110,9 @@ pub fn add(b: *std.Build, o: Options) void {
         const name = c.name;
         const dir = std.Build.LazyPath.cache_root.path(b, b.fmt("test-init/{s}", .{name}));
         const gen = b.addRunArtifact(cli);
-        gen.addArgs(&.{ "init", b.fmt("--{s}", .{dim}), "--force", "--release-base" });
+        gen.addArgs(&.{ "init", b.fmt("--{s}", .{dim}) });
+        if (c.unlit) gen.addArg("--unlit");
+        gen.addArgs(&.{ "--force", "--release-base" });
         gen.addDirectoryArg(init_release);
         gen.addDirectoryArg(dir);
         gen.setEnvironmentVariable("ENGINEX_ZIG", b.graph.zig_exe);
@@ -1191,6 +1194,24 @@ pub fn add(b: *std.Build, o: Options) void {
             offscreen_size.expectExitCode(0);
             offscreen_size.step.dependOn(last);
             last = &offscreen_size.step;
+        }
+        if (std.mem.eql(u8, dim, "2d") and !c.unlit) {
+            const lamp_on = b.addSystemCommand(&.{ "sed", "-i.off", "s/\\.enabled = false, //", "src/scenes/main.scene" });
+            lamp_on.setCwd(dir);
+            lamp_on.has_side_effects = true;
+            lamp_on.step.dependOn(last);
+            const lamp_shot = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--lockstep", "--offscreen", "--shots=shots_lamp", "--shot-frames=1", "--res=640x360", "--scale=1" });
+            lamp_shot.setCwd(dir);
+            lamp_shot.has_side_effects = true;
+            lamp_shot.expectExitCode(0);
+            lamp_shot.step.dependOn(&lamp_on.step);
+            const lamp_probe = b.addRunArtifact(pixel_probe);
+            lamp_probe.addArgs(&.{ "2d-lamp", "shots_lamp/frame_00001.png" });
+            lamp_probe.setCwd(dir);
+            lamp_probe.has_side_effects = true;
+            lamp_probe.expectExitCode(0);
+            lamp_probe.step.dependOn(&lamp_shot.step);
+            last = &lamp_probe.step;
         }
         const editor_check = b.addSystemCommand(&.{"sh"});
         editor_check.addFileArg(b.path("tools/editor-cwd-test.sh"));

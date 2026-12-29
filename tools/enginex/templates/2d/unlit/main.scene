@@ -1,0 +1,22 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{},
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "crate",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -120, 40 }, .scale = .{ 3, 3 } },
+                .Sprite2D = .{ .texture = "art/crate.png" },
+                .Mover = .{},
+            },
+        },
+    },
+}

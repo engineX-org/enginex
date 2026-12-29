@@ -48,7 +48,7 @@
                     .{ .slot = "light_tex", .target = "light" },
                 },
                 .target = "scene",
-                .set = .{.{ .name = "modulate", .value = .{ 0.22, 0.24, 0.32, 1 } }},
+                .set = .{.{ .name = "modulate", .value = .{ 1, 1, 1, 1 } }},
             } },
         },
         // ANCHOR: pass
