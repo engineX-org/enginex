@@ -377,6 +377,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.runScript3();
     if (e.freeze_preview) e.gx.frame_dt = 0;
     if (!c.igIsAnyItemActive() and e.viewport.drag == null and !e.view3d.gz.active) e.report("edit", e.doc.closeEdit());
+    e.doc.forgetShapes();
     e.report("list", e.doc.list(&e.items));
     e.is3d = profile.has3d and scene3.is3d(&e.doc, e.items.items);
     e.reportLoad();

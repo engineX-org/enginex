@@ -542,6 +542,22 @@ pub fn previewBegin(w: *ecs.World, seconds: f64) void {
     }
 }
 
+/// The sprite `sp` of entity `e` as the last `previewBegin` showed it: the region, flips, pivot and
+/// texture of the frame its animator was at. `sp` as it is for an entity the preview does not play.
+pub fn previewShown(w: *ecs.World, e: Entity, sp: Sprite2D) Sprite2D {
+    const an = w.resource(anim.Anim) orelse return sp;
+    const p = w.resource(Preview) orelse return sp;
+    for (p.sims.items) |*s| {
+        if (s.e.toBits() != e.toBits()) continue;
+        if (s.state.bound == 0) return sp;
+        const cl = resolve(an.sheets.items[s.state.bound - 1], s.state.clip, s.state.variant) orelse return sp;
+        var out = sp;
+        show(&s.state, cl, &out);
+        return out;
+    }
+    return sp;
+}
+
 pub fn previewEnd(w: *ecs.World) void {
     const p = w.resource(Preview) orelse return;
     for (p.saved.items) |s| {

@@ -18,7 +18,7 @@ methods other than `editorScript` take the run's `ctx` after the game:
 | --- | --- |
 | `editorFinalize(g, ctx, e) editor.Rebuild` | Runs after an edit of entity `e`. `.scene` asks for a rebuild when the edit changes what other entities derive from, such as Courier's solids, zones and spawn points. The editor rebuilds once the edit ends, not on every frame of a drag. |
 | `editorPlay(g, ctx)` | Runs after Play rebuilt the scene, for instance to skip a title screen. |
-| `editorShapes(g, ctx, e, out)` | Outlines of `e` to draw and to pick by: sprites, colliders, triggers and markers. Without it an entity shows as a point at its `Transform2D`. |
+| `editorShapes(g, ctx, e, out)` | Outlines of `e` to draw and to pick by, added to the rectangle the editor gives a `Sprite2D`, `Mesh2D` or `Skeleton2D`: colliders, triggers, markers and what the game draws itself. An entity with no outline shows as a cross at its `Transform2D`. |
 | `editorShapesIn(g, ctx, world, e, out)` | The same for an entity of another world, the context preview's. |
 | `editorData(g, ctx) []const scene.DataSet` | The [data files](data-files.md) the Inspector edits. |
 | `editorDataChanged(g, ctx, set, path) editor.Rebuild` | Runs after an edit of a data file. |
