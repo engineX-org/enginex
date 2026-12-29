@@ -96,6 +96,8 @@ A test that makes a check fail on purpose asserts that the error came.
 {{#include ../../snippets/headless_and_ci.zig:expect}}
 ```
 
+`log.expectedErrCount()` says how many such lines came so far.
+
 ## Rendered checks in CI
 
 A rendered check needs a GPU. GitHub documents no GPU for its macOS runners,

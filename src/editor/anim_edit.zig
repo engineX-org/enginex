@@ -127,6 +127,7 @@ pub fn createFile(doc: *Doc, path: []const u8) Error!void {
     graph_text.write(&out.writer, &g) catch return error.SceneError;
     fileio.makeParentDirs(full);
     if (!fileio.writeFile(full, out.written())) return error.SaveFailed;
+    doc.retryFailedLoads();
 }
 
 const Tx = struct {

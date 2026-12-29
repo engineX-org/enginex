@@ -51,6 +51,8 @@ test "2d skeletal animation: a scene's skeleton plays its clip, and play switche
 }
 
 test "2d skeletal animation: a vertex with no bone is an error that names the part and the vertex" {
+    e.log.expectErr(.{});
+    defer _ = e.log.endExpectedErr();
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const assets = h.ctx.world.resource(skel2d.Assets).?;

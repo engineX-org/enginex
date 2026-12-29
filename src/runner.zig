@@ -932,7 +932,13 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
     for ([_]struct { ?[:0]const u8, bool }{ .{ flags.graph_fmt, false }, .{ flags.graph_check, true } }) |c| {
         if (c[0]) |path| std.process.exit(@import("rendergraph/host.zig").formatFile(path, c[1]));
     }
-    if (flags.assets) |a| r.run.assets.files.setRoot(a) else if (opts.assets and !r.run.assets.files.useDefaultRoot()) {
+    if (flags.assets) |a| {
+        if (!fileio.dirExists(a)) {
+            log.err("{s}: the assets folder {s} does not exist\n", .{ opts.name, a });
+            std.process.exit(2);
+        }
+        r.run.assets.files.setRoot(a);
+    } else if (opts.assets and !r.run.assets.files.useDefaultRoot()) {
         log.err("{s}: cannot find the assets folder (pass --assets=<dir>)\n", .{opts.name});
         std.process.exit(2);
     }
@@ -986,7 +992,7 @@ pub fn Harness(G: type) type {
             const r = try R.create(.{ .gpa = gpa, .config = o, .mode = .headless, .flags = .{ .headless = true }, .game_flags = game_flags, .args = &.{} });
             errdefer r.destroy();
             r.echo_reports = false;
-            if (o.assets) _ = r.run.assets.files.useDefaultRoot();
+            if (o.assets and !r.run.assets.files.useDefaultRoot()) log.warn("{s}: cannot find the assets folder\n", .{o.name});
             try r.start();
             return .{ .r = r, .ctx = &r.ctx, .game = r.game };
         }
