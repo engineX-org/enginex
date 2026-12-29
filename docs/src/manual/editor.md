@@ -109,7 +109,10 @@ rectangles, arrays, optionals, nested structs, strings and entity pickers. The
 
 - A field that overrides its prefab is bold, with an R button that reverts it.
 - Components the game derives are read only.
-- Add component and remove buttons change the set of components.
+- Add component and remove buttons change the set of components. The Add
+  component list has a filter box and groups the components by area, with the
+  game's own under "Game" at the top. A component the entity has stays in
+  the list, greyed out and marked as present.
 - A string field with a texture hint shows a thumbnail and a `...` picker of
   the png files below the asset root, filtered by folder and text.
 - A field with a `pick` hint shows a list with a filter, as

@@ -53,6 +53,7 @@ pub const max_depth = 32;
 /// Files write the angle in degrees as `rot_deg` and keep the number as written: `rot_deg` holds what the
 /// file said (450 stays 450) while it agrees with `rot`, and a save derives it from `rot` once code changed `rot`.
 pub const Transform2D = struct {
+    pub const scene_group = "Transform";
     pub const scene_dims = .@"2d";
     pub const scene_runtime = .{"rot"};
     /// The position in pixels, y down.
@@ -165,6 +166,7 @@ pub const PrevTransform2D = struct {
 /// next tick (the tick that finds the parent dead). A child whose `parent` is the null entity is a
 /// root. Reparent with `setParent2D`, which also keeps the entity where it is when asked to.
 pub const ChildOf = struct {
+    pub const scene_group = "Transform";
     /// The parent entity. Null makes the entity a root.
     parent: Entity = Entity.null_entity,
     /// Engine state: the parent seen by the last depth pass and the depth below the root.
@@ -356,6 +358,7 @@ pub const Mat4 = m3.Mat4;
 /// holds what the file said (270, -90 and 450 stay as written) while it agrees with `rot`; a save derives it from
 /// `rot` once code changed `rot`. At pitch 90 or -90 the derived yaw is 0 and the roll carries the turn.
 pub const Transform3D = struct {
+    pub const scene_group = "Transform";
     pub const scene_dims = .@"3d";
     pub const scene_runtime = .{"rot"};
     pub const scene_hints = .{ .rot_deg = .{ .step = 0.5 } };

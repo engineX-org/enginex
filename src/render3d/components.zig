@@ -38,6 +38,7 @@ pub const FirstPerson = camera3d.FirstPerson;
 /// Draws a glTF model at the entity's world transform. A skinned model plays the clips of the
 /// entity's `Animator3D`.
 pub const Mesh3D = struct {
+    pub const scene_group = "Rendering";
     pub const scene_dims = .@"3d";
 
     /// How a mesh takes part in SDFGI (the `sdfgi` stage, see `sdfgi.zig`). Without SDFGI it does nothing.

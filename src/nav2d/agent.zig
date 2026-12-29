@@ -26,6 +26,7 @@ pub const AgentState = enum {
 /// `desired_velocity` to avoidance, which sets `state` to `.arrived` while the agent waits in a queue at a
 /// target that is full; without one, set `Body2D.velocity` from it.
 pub const NavAgent2D = struct {
+    pub const scene_group = "Navigation";
     pub const scene_dims = .@"2d";
     /// Pixels per second along the path.
     speed: f32 = 100,

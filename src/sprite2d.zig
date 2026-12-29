@@ -45,6 +45,7 @@ pub const Filter = enum { nearest, linear };
 /// `region` texels wide and high at scale 1, one world unit per texel, and `pivot` is the point of it
 /// that sits at the entity's position.
 pub const Sprite2D = struct {
+    pub const scene_group = "Rendering";
     pub const scene_dims = .@"2d";
     pub const scene_derives = .{transform.PrevTransform2D};
     pub const scene_hints = .{
@@ -124,6 +125,7 @@ pub const Cover = enum {
 /// at any camera position. On a layer with `per_output` in the graph, each output draws the sprite from its own view
 /// (split screen); on any other layer the sprite is drawn once, from output 0.
 pub const Parallax2D = struct {
+    pub const scene_group = "Rendering";
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{
         .factor = .{ .step = 0.01 },

@@ -59,6 +59,9 @@ pub const Notes = struct {
     }
 };
 
+/// The `Entry.group` of a type that sets no `scene_group`.
+pub const own_group = "Game";
+
 /// What the engine knows about one registered type. All function pointers are generated.
 pub const Entry = struct {
     name: []const u8,
@@ -76,6 +79,8 @@ pub const Entry = struct {
     derive: ?*const fn (world: *ecs.World, ents: []const ecs.Entity) void,
     /// `scene_dims` of the type: the profiles whose editor offers it in Add component.
     dims: profile.Dims,
+    /// `scene_group` of the type: the heading of its list in Add component. A type without one is the game's own and is in `own_group`.
+    group: []const u8,
 
     componentId: *const fn () u16,
     initDefault: *const fn ([]u8) void,
@@ -203,6 +208,7 @@ fn makeEntry(T: type) Entry {
             .derives = deriveList(T),
             .derive = if (@hasDecl(T, "sceneDerive")) T.sceneDerive else null,
             .dims = if (@hasDecl(T, "scene_dims")) T.scene_dims else .any,
+            .group = if (@hasDecl(T, "scene_group")) T.scene_group else own_group,
             .componentId = th.id,
             .initDefault = th.initDefault,
             .read = th.read,

@@ -41,6 +41,7 @@ the Inspector see it:
 | `scene_derives = .{ A, B }` | Components the loader adds next to this one and never saves. They start at their defaults unless the component has `sceneDerive`. |
 | `scene_hints = .{ ... }` | How the Inspector shows each field. [Editor hooks](editor-hooks.md) lists the hints. |
 | `scene_dims = .@"2d"` | The profiles whose editor offers the component in Add component. |
+| `scene_group = "Audio"` | The heading of the component in the Add component list. A component without it is under "Game", which the list shows first. |
 | `sceneDerive(world, ents)` | Fills the derived components of the entities a load or an instance made, after their entity references point at entities. `Transform2D` and `Transform3D` use it to write the world transforms. |
 | `sceneNotes(self, world, e, out)` | Lines the Inspector shows under the fields, from state the fields do not hold. |
 

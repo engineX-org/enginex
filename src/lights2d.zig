@@ -167,6 +167,7 @@ pub const shadow_bits = "shadow2d";
 /// A point light. Needs `Transform2D`; a `PrevTransform2D` next to it makes
 /// it move smoothly between ticks.
 pub const PointLight2D = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"2d";
     pub const scene_derives = .{transform.PrevTransform2D};
     pub const scene_hints = .{
@@ -213,6 +214,7 @@ pub const PointLight2D = struct {
 /// A light that shines the whole view from one direction. Its direction
 /// is the entity's rotation: 0 shines towards +y (down the screen).
 pub const DirectionalLight2D = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{
         .intensity = .{ .min = 0, .max = 4, .step = 0.05 },
@@ -252,6 +254,7 @@ pub const DirectionalLight2D = struct {
 
 /// A polygon that blocks light. The points are local to the entity.
 pub const LightOccluder2D = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"2d";
     /// The points in px, moved, rotated and scaled by the entity's transform. Fewer than 2 points block nothing.
     polygon: []const Vec2 = &.{},
@@ -266,6 +269,7 @@ pub const LightOccluder2D = struct {
 /// Tints the whole canvas: what the lit world shows where no light reaches.
 /// `gather` writes it into the `modulate` field of the graph's composite pass.
 pub const CanvasModulate = struct {
+    pub const scene_group = "Lighting";
     pub const scene_dims = .@"2d";
     /// The light every pixel of the lit world gets before the lights add theirs. White shows the canvas as
     /// drawn, black leaves it dark where no light reaches. Its alpha is ignored.
