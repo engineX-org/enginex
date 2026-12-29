@@ -130,7 +130,7 @@ fn walkFromScene(comptime agent: []const u8) !Walked {
     nav2d.install(&w, .{});
     nav2d.bakeFrom(&w, Layer);
     const reg = agentRegistry();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var loaded = try scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(agent), .{});
     defer loaded.deinit();
@@ -158,17 +158,18 @@ test "nav2d: an agent loaded from a scene without a goal stays idle where it sta
     try std.testing.expectEqual(Vec2{ .x = 40, .y = 150 }, end.pos);
 }
 
-test "nav2d: a scene file with the old target or target_entity fields is refused and names goal" {
+test "nav2d: a scene file with the old target or target_entity fields keeps the agent unread and names goal" {
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     const reg = agentRegistry();
-    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     inline for (.{ ", .target_entity = 2", ", .target = .{ .x = 350, .y = 60 }" }) |old| {
-        var diag: scene.Diag = .{};
-        try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(old), .{ .diag = &diag }));
-        try std.testing.expect(std.mem.find(u8, diag.message(), "unknown field .target") != null);
-        try std.testing.expect(std.mem.find(u8, diag.message(), ".goal") != null);
+        var kept = try scene.loadBytes(&w, &prefabs, "agent.scene", sceneWithAgent(old), .{ .quiet = true });
+        defer kept.deinit();
+        try std.testing.expectEqual(@as(usize, 1), kept.problems.len);
+        try std.testing.expect(std.mem.find(u8, kept.problems[0], "unknown field .target") != null);
+        try std.testing.expect(std.mem.find(u8, kept.problems[0], ".goal") != null);
     }
 }
 

@@ -1,0 +1,12 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .components = .{
+                .Transform2D = .{},
+                .Gone = .{ .n = 1 },
+            },
+        },
+    },
+}

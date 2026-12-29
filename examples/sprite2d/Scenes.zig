@@ -65,7 +65,7 @@ fn build(sc: *Scenes, o: struct { name: []const u8, text: [:0]const u8, prefabs:
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
     l.world = ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = sc.link }) catch @panic("oom");
-    l.prefabs = scene.Prefabs.init(gpa, &sc.reg, o.prefabs);
+    l.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = &sc.reg, .source = o.prefabs });
     e.anim.install(&l.world, .{ .registry = &sc.reg, .source = sc.sheet_source.source() });
     e.sprite2d.install(&l.world);
     var diag: scene.Diag = .{};

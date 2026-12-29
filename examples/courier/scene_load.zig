@@ -58,7 +58,7 @@ pub const Facts = struct {
 /// wrong: there is no game without it.
 pub fn load(g: *Game) void {
     g.edited = .{ .first = g.session.editor_files.source(), .second = g.scenes.source() };
-    g.prefabs = scene.Prefabs.init(alloc, &g.scenes.registry, g.edited.source());
+    g.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &g.scenes.registry, .source = g.edited.source() });
     g.session.styles.store.source = g.scenes.source();
     var diag: scene.Diag = .{};
     const loaded = if (g.session.scene_override) |bytes|
@@ -312,7 +312,7 @@ pub fn format(path: []const u8, check: bool) !void {
     var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer world.deinit();
     var scenes = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &scenes.registry, scenes.disk.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &scenes.registry, .source = scenes.disk.source() });
     defer prefabs.deinit();
     const text = e.fileio.readFile(try alloc.printSentinel("{s}", .{path}, 0)) orelse return error.FileNotFound;
     const bytes = try scene.dupeZ(alloc, text);
@@ -355,7 +355,7 @@ fn formatStyle(path: []const u8, rel: []const u8, check: bool) !void {
 
 fn formatPrefab(path: []const u8, rel: []const u8, check: bool) !void {
     var scenes = types.Scenes.init();
-    var prefabs = scene.Prefabs.init(alloc, &scenes.registry, scenes.disk.source());
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &scenes.registry, .source = scenes.disk.source() });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
     var out: std.Io.Writer.Allocating = .init(alloc);

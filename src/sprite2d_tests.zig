@@ -41,7 +41,7 @@ const Fx = struct {
         f.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &f.link });
         errdefer f.world.deinit();
         f.reg = registry();
-        f.prefabs = scene.Prefabs.init(alloc, &f.reg, scene.Source.none);
+        f.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &f.reg, .source = scene.Source.none });
         errdefer f.prefabs.deinit();
         tr.install2D(&f.world);
         camera2d.install(&f.world, .{});

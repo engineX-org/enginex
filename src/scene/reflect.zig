@@ -361,6 +361,12 @@ pub const Doc = struct {
         const first = doc.ast.firstToken(value.getAstNode(doc.zoir));
         return doc.ast.tokenLocation(0, if (first >= 2) first - 2 else first);
     }
+
+    pub fn text(doc: Doc, value: Zoir.Node.Index) []const u8 {
+        const an = value.getAstNode(doc.zoir);
+        const last = doc.ast.lastToken(an);
+        return doc.ast.source[doc.ast.tokenStart(doc.ast.firstToken(an)) .. doc.ast.tokenStart(last) + doc.ast.tokenSlice(last).len];
+    }
 };
 
 pub const ReadError = error{ InvalidScene, OutOfMemory };
@@ -387,6 +393,7 @@ pub const ReadCtx = struct {
     /// A scene being reloaded: `.remove` of a component and `.removed_children` of a node the prefab no
     /// longer has are dropped instead of failing.
     stale_ok: bool = false,
+    unknown_removes: *std.ArrayList(Zoir.Node.Index),
 
     pub fn fail(ctx: *ReadCtx, loc: Ast.Location, comptime fmt: []const u8, args: anytype) error{InvalidScene} {
         ctx.diag.print("{s}:{d}:{d}: error: " ++ fmt, .{ ctx.doc.name, loc.line + 1, loc.column + 1 } ++ args);

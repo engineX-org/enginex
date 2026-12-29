@@ -139,7 +139,8 @@ const Rig = struct {
         r.game.run_assets = try RunAssets.create(.{ .gpa = alloc });
         r.game.link = .{ .gpa = alloc, .gfx = r.game.gx, .assets = r.game.run_assets };
         r.game.files = .{ .first = scene.Source.none, .second = source.source() };
-        r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.files.source());
+        r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source() });
+        r.game.prefabs.quiet = true;
         try r.game.load(scene_text);
         r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() }, .gfx = r.game.gx, .assets = r.game.run_assets });
         r.ed.dpi_override = 1;
@@ -859,6 +860,48 @@ test "editor: the Inspector edits the parameters of a custom effect in an AudioS
         defer alloc.free(text);
         try expect(std.mem.find(u8, text, ".effect = .{ .Echo = .{ .feedback = 0.4 } }") != null);
     }
+}
+
+test "editor: Remove and Rename to... on an unread block in the Inspector take the block out, or make it the component the game has" {
+    const r = try Rig.open();
+    defer r.close();
+    const broken =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{ .id = 1, .name = "hub", .components = .{ .Transform2D = .{}, .Glow = .{ .energy = 3 } } },
+        \\        .{ .id = 2, .name = "post", .components = .{ .Transform2D = .{}, .Gone = .{ .n = 1 } } },
+        \\    },
+        \\}
+        \\
+    ;
+    r.ed.doc.reloadTimed(.{ .bytes = broken });
+    r.select(1);
+    try expect(r.has("unread:0"));
+    try expect(!r.world().has(Lamp, r.entity(1)));
+
+    try r.click("unread:rename:0");
+    r.typeText("Lamp");
+    r.press(c.ImGuiKey_Enter);
+    try expect(!r.has("unread:0"));
+    try expectEqual(@as(f32, 3), r.world().get(Lamp, r.entity(1)).?.energy);
+    try expect(r.ed.doc.unreadOf(r.entity(1)) == null);
+
+    r.select(2);
+    try r.click("unread:remove:0");
+    try expect(!r.has("unread:0"));
+    try expect(r.ed.doc.unreadOf(r.entity(2)) == null);
+    const text = try r.ed.doc.sceneBytes();
+    defer alloc.free(text);
+    try expect(std.mem.find(u8, text, "Gone") == null);
+    try expect(std.mem.find(u8, text, ".Lamp = .{ .energy = 3 }") != null);
+
+    try r.ed.doc.undo();
+    try r.ed.doc.undo();
+    const back = try r.ed.doc.sceneBytes();
+    defer alloc.free(back);
+    try expect(std.mem.find(u8, back, ".Glow = .{ .energy = 3 }") != null);
+    try expect(std.mem.find(u8, back, ".Gone = .{ .n = 1 }") != null);
 }
 
 fn listsScene(ed: *Editor, path: []const u8) bool {
