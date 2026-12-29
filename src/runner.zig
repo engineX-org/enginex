@@ -122,6 +122,9 @@ pub const StdFlags = struct {
     /// With `--verbosity=info`: prints how long the run took to its first presented frame, and the time of each
     /// startup phase.
     report_startup: bool = false,
+    /// Prints the path of the game's executable and exits with code 0. The editor's Rebuild and restart
+    /// runs the build with it to learn where the rebuilt game is.
+    exe_path: bool = false,
     /// Rewrites this scene or prefab file in the canonical form the editor saves, then exits.
     scene_fmt: ?[:0]const u8 = null,
     /// Fails, naming the file, when `--scene-fmt` would change it, or when the game cannot read part of it (an unknown component or field, a missing prefab). Writes nothing.
@@ -929,6 +932,15 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
         printNames(StdFlags);
         printNames(GameFlags(G));
         log.err("\n", .{});
+        std.process.exit(0);
+    }
+    if (flags.exe_path) {
+        var exe_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const n = std.process.executablePath(std.Io.Threaded.global_single_threaded.io(), &exe_buf) catch |err| {
+            log.err("{s}: cannot find the executable: {s}\n", .{ opts.name, @errorName(err) });
+            std.process.exit(1);
+        };
+        log.out("{s}\n", .{exe_buf[0..n]});
         std.process.exit(0);
     }
     const mode = flags.mode(.{ .backend_can_offscreen = gfx.offscreenSupported() });

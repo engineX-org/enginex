@@ -108,6 +108,8 @@ pub const EditorHooks = struct {
     /// After the game's `init`.
     init: *const fn (ctx: *anyopaque) void,
     shutdown: *const fn (ctx: *anyopaque) void,
+    /// The last call of the run, after the game, the sound and the graphics shut down.
+    exit: *const fn (ctx: *anyopaque) void,
     /// True when the editor used the event (the game does not see it).
     event: *const fn (ctx: *anyopaque, ev: *const sapp.Event) bool,
     /// Whether the game runs its ticks this frame. When it does not, the frame draws the state of the last tick.
@@ -340,6 +342,7 @@ const Loop = struct {
         game.run.assets.device = false;
         game.run.gfx.shutdownTimer();
         sokol.gfx.shutdown();
+        if (lp.editor) |h| h.exit(h.ctx);
         // sokol_app does not return from `sapp.run` on macOS, so a failing exit code has to leave here.
         if (game.run.exit_code != 0) std.process.exit(game.run.exit_code);
     }

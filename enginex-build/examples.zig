@@ -52,6 +52,8 @@ pub fn addExample(o: struct {
     profiler: ?bool = null,
     shipping: bool = false,
     main: []const u8 = "main.zig",
+    /// The build step that runs the game. null: the step of the example's name, when `name` is null.
+    run_step: ?[]const u8 = null,
 }) Game {
     const b = o.eng.b;
     const ex = o.ex;
@@ -64,6 +66,7 @@ pub fn addExample(o: struct {
         .assets = if (ex.assets) b.path(ex.assets_dir orelse b.fmt("examples/{s}/assets", .{ex.dir})) else null,
         .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
         .standard_steps = false,
+        .run_step = o.run_step orelse if (o.name == null) ex.name else null,
         .profiler = o.profiler,
         .shipping = o.shipping,
         .sheets = ex.sheets,
@@ -83,5 +86,5 @@ pub fn addCheck(o: struct {
     name: ?[]const u8 = null,
     shipping: bool = false,
 }) Game {
-    return addExample(.{ .eng = o.eng, .ex = o.ex, .target = o.target, .optimize = o.optimize, .name = o.name orelse o.eng.b.fmt("{s}-check", .{o.ex.name}), .main = "check_main.zig", .shipping = o.shipping });
+    return addExample(.{ .eng = o.eng, .ex = o.ex, .target = o.target, .optimize = o.optimize, .name = o.name orelse o.eng.b.fmt("{s}-check", .{o.ex.name}), .main = "check_main.zig", .shipping = o.shipping, .run_step = if (o.name == null) o.eng.b.fmt("{s}-check", .{o.ex.name}) else null });
 }

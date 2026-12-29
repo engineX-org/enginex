@@ -44,6 +44,9 @@ pictures do not depend on a user's layout.
 The same folder keeps `recent_scenes.txt`, the scenes behind File > Open
 recent.
 
+The project keeps the rest of a session. See
+[Session restore](#session-restore).
+
 | Panel | What it does |
 | --- | --- |
 | Scene | The world through the game's render graph, with the editor camera, a grid, outlines of colliders and triggers, picking and moving. See below. |
@@ -430,7 +433,9 @@ gives the bytes of the file. The File menu has:
 - Save selection as scene: writes the selected entities, their `ChildOf`
   descendants and their prefab trees as a scene file, and replaces them with
   an instance of that file;
-- Rescan assets (the Assets list also rescans by itself), and Reload files from disk.
+- Rescan assets (the Assets list also rescans by itself), and Reload files from disk;
+- New component and Rebuild and restart, see
+  [Changing the game's code](#changing-the-games-code).
 
 A path typed in Save as is a name below the source folder. An absolute path
 below that folder is accepted and stored as that name, and an absolute path
@@ -449,6 +454,63 @@ file, and the selected entities go under it where they are in the world. An
 entity whose parent is selected too goes with its parent. The root sits at
 the origin of the first entity's parent, and every entity needs the kind of
 transform a new entity has.
+
+## Session restore
+
+The editor opens where the last session on the project ended. It writes
+`.enginex/editor-session.zon` in the source folder when it quits, and every 2
+seconds while the session changes. The file holds:
+
+- the open tabs in order, and which one is active;
+- the selection of each tab, by scene id;
+- the Scene view cameras of each tab: the centre and zoom of the 2D view, and
+  the eye, direction, orbit distance and fly speed of the 3D view;
+- the panels closed with their close button.
+
+The editor always opens the game's scene as the first tab and opens the other
+tabs of the file after it. A tab whose file is gone is skipped, and so is a
+selected entity that no longer exists. A file that does not parse changes
+nothing. The Console has a line for each of these.
+
+`--select=<name>` selects its entity after the session is restored. A scripted
+session, the editor check and a run that ends itself neither read nor write
+the file, as with `imgui.ini`.
+
+The file belongs to one checkout and one user. `enginex init` lists
+`.enginex/` in the game's `.gitignore`.
+
+## Changing the game's code
+
+A change to the game's Zig code needs a new build. File > Rebuild and restart
+(Ctrl+R) does it without losing the session:
+
+1. It asks about unsaved edits like a window close: Save, Discard or Cancel.
+2. It saves the session and runs `zig build` with the step that runs the game
+   and the `-D` options the editor was built with. A dialog shows while the
+   build runs.
+3. When the build fails, its errors go to the Console and the editor keeps
+   running.
+4. When the build passes, the editor quits and the rebuilt editor starts in
+   its place with the same arguments, without `--select`. It restores the
+   session.
+
+The build knows its step from `GameOptions.run_step`, see
+[addGame](../build/add-game.md). The entry is greyed out in a build that named
+none.
+
+File > New component asks for a name and writes a component for it:
+
+- The name is a Zig identifier, such as `EnemySpawner`. A name the game
+  already has a component for is refused, and so is one whose file exists.
+- The file goes next to the game's root source file, named in snake case:
+  `enemy_spawner.zig`. It holds a struct of that name with one field to
+  replace.
+- The first `pub const components = .{ ... };` of the root source file gets
+  `@import("enemy_spawner.zig").EnemySpawner` as its last element. A root
+  file that lists its components another way gets the file only, and the
+  Console says what to add by hand.
+
+The component is in Add component after Rebuild and restart.
 
 ## Tabs
 
