@@ -301,17 +301,6 @@ pub const Enginex = struct {
 
     fn compileShader(eng: *Enginex, o: struct { owner: *Build, input: Build.LazyPath, name: []const u8, slang: sokol.shdc.Slang }) Build.LazyPath {
         const b = o.owner;
-        const shdc = b.addRunFile(eng.shdc.?.path(shdcSubPath(eng.engine_build)));
-        var names: std.ArrayList([]const u8) = .empty;
-        inline for (@typeInfo(sokol.shdc.Slang).@"struct".field_names) |name| {
-            if (@field(o.slang, name)) names.append(b.allocator, name) catch @panic("oom");
-        }
-        shdc.addArgs(&.{ "-l", std.mem.join(b.allocator, ":", names.items) catch @panic("oom"), "-f", "sokol_zig", "--reflection", "--no-log-cmdline", "--input" });
-        shdc.addFileArg(o.input);
-        _ = shdc.addPrefixedDepFileOutputArg("--dependency-file=", b.fmt("{s}.d", .{o.name}));
-        shdc.addArg("--output");
-        const generated = shdc.addOutputFileArg(b.fmt("{s}.shdc.zig", .{o.name}));
-
         const tool = eng.glsl_tool orelse blk: {
             const eb = eng.engine_build;
             eng.glsl_tool = eb.addExecutable(.{ .name = "shader_glsl", .root_module = eb.createModule(.{
@@ -322,9 +311,27 @@ pub const Enginex = struct {
             }) });
             break :blk eng.glsl_tool.?;
         };
+        const stage = b.addRunArtifact(tool);
+        stage.addArg("stage");
+        stage.addFileArg(o.input);
+        stage.addDirectoryArg(eng.engine_build.path("src/shaders/enginex"));
+        const staged = stage.addOutputDirectoryArg(b.fmt("{s}.stage", .{o.name}));
+        _ = stage.addDepFileOutputArg(b.fmt("{s}.stage.d", .{o.name}));
+        const input = staged.path(b, std.Io.Dir.path.basename(o.input.getDisplayName()));
+        const shdc = b.addRunFile(eng.shdc.?.path(shdcSubPath(eng.engine_build)));
+        var names: std.ArrayList([]const u8) = .empty;
+        inline for (@typeInfo(sokol.shdc.Slang).@"struct".field_names) |name| {
+            if (@field(o.slang, name)) names.append(b.allocator, name) catch @panic("oom");
+        }
+        shdc.addArgs(&.{ "-l", std.mem.join(b.allocator, ":", names.items) catch @panic("oom"), "-f", "sokol_zig", "--reflection", "--no-log-cmdline", "--input" });
+        shdc.addFileArg(input);
+        _ = shdc.addPrefixedDepFileOutputArg("--dependency-file=", b.fmt("{s}.d", .{o.name}));
+        shdc.addArg("--output");
+        const generated = shdc.addOutputFileArg(b.fmt("{s}.shdc.zig", .{o.name}));
+
         const run = b.addRunArtifact(tool);
         run.addFileArg(generated);
-        run.addFileArg(o.input);
+        run.addFileArg(input);
         const out = run.addOutputFileArg(b.fmt("{s}.glsl.zig", .{o.name}));
         _ = run.addDepFileOutputArg(b.fmt("{s}.glsl.d", .{o.name}));
         return out;
@@ -574,6 +581,7 @@ const shaders = [_]Shader{
     .{ .name = "taa", .three_d = true },
     .{ .name = "resample", .three_d = true },
     .{ .name = "velocity", .three_d = true },
+    .{ .name = "scene_copy", .three_d = true },
     .{ .name = "ssr", .three_d = true },
     .{ .name = "ssil", .three_d = true },
     .{ .name = "glow", .three_d = true },
@@ -682,6 +690,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Enginex, c: Config) *Build.Mod
             .{ .name = "box2d", .module = eb.dependency("box2d", .{ .target = target, .optimize = optimize }).module("box2d") },
             .{ .name = "build_options", .module = options.createModule() },
             .{ .name = "cdeps", .module = tp_c.createModule() },
+            .{ .name = "shader_stage", .module = eb.createModule(.{ .root_source_file = eb.path("enginex-build/shader_stage.zig") }) },
         },
     });
 

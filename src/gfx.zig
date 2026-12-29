@@ -838,6 +838,7 @@ pub const Gfx = struct {
     slot_sets: [max_views][]Target = @splat(&.{}),
     pipe_cache: std.ArrayList(PipeEntry) = .empty,
     shader_cache: std.ArrayList(sg.Shader) = .empty,
+    named_shaders: std.ArrayList(struct { name: []const u8, shader: sg.Shader }) = .empty,
     sh_sprite: sg.Shader = .{},
     sh_sprite_mrt: sg.Shader = .{},
     sh_light: sg.Shader = .{},
@@ -986,6 +987,7 @@ pub const Gfx = struct {
         if (self.host) |*h| h.deinit();
         self.registry.deinit();
         self.shader_cache.deinit(alloc);
+        self.named_shaders.deinit(alloc);
         for (&self.canvases) |*cv| cv.deinit();
         self.sink.deinit();
         for ([_]*[max_canvases]SlotBatches{ &self.batches, &self.batches_all }) |set| {
@@ -1079,6 +1081,26 @@ pub const Gfx = struct {
         return self.shader_cache.items[e];
     }
 
+    /// The shader of the registry program `name` (as a mesh material's `depth_shader` names it): the one hot
+    /// reload compiled, else the precompiled one, made once and owned by `Gfx`. Panics when the registry has no
+    /// such program or the program has no precompiled shader.
+    pub fn namedProgramShader(self: *Gfx, name: []const u8) sg.Shader {
+        if (self.dynFor(name)) |d| return d.shader;
+        for (self.named_shaders.items) |e| if (std.mem.eql(u8, e.name, name)) return e.shader;
+        const p = self.registry.findProgram(name) orelse std.debug.panic("gfx: no shader program '{s}'", .{name});
+        const f = p.shader orelse std.debug.panic("gfx: program '{s}' has no precompiled shader", .{name});
+        const sh = sg.makeShader(f(sg.queryBackend()));
+        self.named_shaders.append(alloc, .{ .name = p.name, .shader = sh }) catch @panic("oom");
+        return sh;
+    }
+
+    /// Applies the uniform blocks of material effect `ed` (its parameters and engine fields) for a mesh draw on a
+    /// game's program, after its pipeline is applied. A non-null `stage` applies only that stage's blocks; the
+    /// depth and velocity programs of a moving mesh take only the vertex stage's.
+    pub fn applyMaterialBlocks(self: *Gfx, ed: *const fxm.EffectDesc, stage: ?fxm.Stage) void {
+        self.applyBlocks(ed, null, .{ .eye = .{}, .xform = .{ 1, 1, 0, 0 }, .stage = stage });
+    }
+
     /// The shader of the engine program `name` (its `@program` name, without `builtin:`): the one shader hot reload
     /// compiled, or a new one made with `f`.
     pub fn programShader(self: *Gfx, name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Shader {
@@ -1104,6 +1126,8 @@ pub const Gfx = struct {
         self.pipe_cache.clearRetainingCapacity();
         for (self.shader_cache.items) |sh| if (sh.id != 0) sg.destroyShader(sh);
         self.shader_cache.clearRetainingCapacity();
+        for (self.named_shaders.items) |e| sg.destroyShader(e.shader);
+        self.named_shaders.clearRetainingCapacity();
         for ([_]*sg.Shader{ &self.sh_sprite, &self.sh_sprite_mrt, &self.sh_light, &self.sh_light2d }) |sh| {
             if (sh.id != 0 and !self.isDynShader(sh.*)) sg.destroyShader(sh.*);
             sh.* = .{};
@@ -2026,6 +2050,7 @@ pub const Gfx = struct {
     fn applyBlocks(self: *Gfx, ed: *const fxm.EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
         var buf: [256]u8 align(16) = undefined;
         for (ed.blocks, 0..) |b, bi| {
+            if (f.stage) |st| if (b.stage != st) continue;
             const shadow: ?[]const u8 = if (pass) |p| p.blocks[bi].data else null;
             const out = buf[0..b.size];
             if (shadow) |s| {
@@ -3021,7 +3046,7 @@ const one_one = sg.BlendState{
     .dst_factor_alpha = .ONE,
 };
 
-fn blendState(b: fxm.BlendMode) sg.BlendState {
+pub fn blendState(b: fxm.BlendMode) sg.BlendState {
     return switch (b) {
         .none => .{},
         .alpha => alpha_blend,
@@ -3557,6 +3582,7 @@ const Fill = struct {
     enabled: bool = true,
     /// The history image of the pass holds the last frame.
     history_valid: bool = false,
+    stage: ?fxm.Stage = null,
 };
 
 fn putFloats(out: []u8, offset: usize, vals: []const f32) void {

@@ -12,7 +12,30 @@ pub const options: e.app.Options = .{
 };
 // ANCHOR_END: program
 
+// ANCHOR: mesh
+const shd_swell = @import("shd_swell");
+
+pub const sea_options: e.app.Options = .{
+    .name = "sea",
+    .shaders = &.{ e.gfx.Program.of(shd_swell, "swell"), e.gfx.Program.of(shd_swell, "swell_depth"), e.gfx.Program.of(shd_swell, "swell_velocity") },
+};
+// ANCHOR_END: mesh
+
 const Bare = struct {};
+
+test "materials and shaders: a mesh material on the game's own program with waves names its depth and velocity programs" {
+    var o = sea_options;
+    o.assets = false;
+    o.audio = false;
+    var h = try e.app.Harness(Bare).init(gpa, o);
+    defer h.deinit();
+    var d: e.rendergraph.schema.Diag = .{};
+    var sea = try e.rendergraph.material.load(gpa, "materials/swell.material", @embedFile("materials/swell.material"), &h.ctx.gfx.registry, &d);
+    defer sea.deinit();
+    try std.testing.expectEqual(e.rendergraph.effects.Kind.mesh_static, sea.desc.kind);
+    try std.testing.expectEqualStrings("swell_depth", sea.desc.depth_program);
+    try std.testing.expectEqual(@as(f32, 0.1), sea.get("height").?[0]);
+}
 
 test "materials and shaders: a material on the game's own shader is drawn by a pass, and its parameter is a uniform of the pass" {
     var o = options;

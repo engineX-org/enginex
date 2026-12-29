@@ -31,9 +31,12 @@ const fx = @import("../rendergraph/effects.zig");
 const gfx = @import("../gfx.zig");
 const paths = @import("../platform/paths.zig");
 const reflect = @import("reflect.zig");
+const shader_stage = @import("shader_stage");
 const shdc = @import("shdc.zig");
 
 const alloc = fileio.alloc;
+
+const engine_include_dir = build_options.shader_dir ++ "/enginex";
 
 extern "c" fn system(cmd: [*:0]const u8) c_int;
 
@@ -61,25 +64,6 @@ const ring_len = 16;
 
 pub const CompileError = error{ NoCompiler, CompilerFailed, InvalidShader, OutOfMemory };
 
-fn includedText(gpa: std.mem.Allocator, glsl_path: []const u8, src: []const u8) std.mem.Allocator.Error![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    const dir = std.Io.Dir.path.dirname(glsl_path) orelse "";
-    var lines = std.mem.splitScalar(u8, src, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (!std.mem.startsWith(u8, line, "@include ")) continue;
-        const name = std.mem.trim(u8, line["@include ".len..], " \t");
-        var pb: [1024]u8 = undefined;
-        const path = std.mem.printSentinel(&pb, "{s}{s}{s}", .{ dir, if (dir.len > 0) "/" else "", name }, 0) catch continue;
-        const text = fileio.readFile(path) orelse continue;
-        defer fileio.alloc.free(text);
-        try out.appendSlice(gpa, text);
-        try out.append(gpa, '\n');
-    }
-    return out.toOwnedSlice(gpa);
-}
-
 /// Compiles the `.glsl` file for `backend` with sokol-shdc into `out_dir` and returns its
 /// programs. `diag` has the reason on failure, starting with `file:line`.
 pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []const u8, out_dir: []const u8, diag: *shdc.Diag) CompileError!std.ArrayList(shdc.Dyn) {
@@ -97,28 +81,34 @@ pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []con
         return error.NoCompiler;
     };
 
-    const glslz = try gpa.dupeSentinel(u8, glsl_path, 0);
-    defer gpa.free(glslz);
-    const src = fileio.readFile(glslz) orelse {
-        diag.print("{s}: cannot read the file\n", .{glsl_path});
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = std.Io.Dir.path.stem(glsl_path);
+    const stage_dir = try std.Io.Dir.path.join(a, &.{ out_dir, "stage", base });
+    var failed: []const u8 = "";
+    const staged = shader_stage.stage(.{ .io = io, .a = a, .input = glsl_path, .engine_dir = engine_include_dir, .out_dir = stage_dir, .failed = &failed }) catch |err| {
+        switch (err) {
+            error.CannotRead => diag.print("{s}: cannot read {s}\n", .{ glsl_path, failed }),
+            error.CannotWrite => diag.print("{s}: cannot write the staging folder {s}\n", .{ glsl_path, stage_dir }),
+            error.OutOfMemory => return error.OutOfMemory,
+        }
         return error.InvalidShader;
     };
-    defer fileio.alloc.free(src);
 
-    const included = try includedText(gpa, glsl_path, src);
-    defer gpa.free(included);
     var refl: reflect.File = undefined;
-    reflect.parseWith(&refl, glsl_path, included, src, diag) catch return error.InvalidShader;
+    reflect.parseWith(&refl, glsl_path, try staged.directText(a), staged.text, diag) catch return error.InvalidShader;
 
-    const base = std.Io.Dir.path.stem(glsl_path);
     var mb: [1100]u8 = undefined;
     fileio.makeParentDirs(std.mem.print(&mb, "{s}/x", .{out_dir}) catch return error.OutOfMemory);
     var cb: [2048]u8 = undefined;
     const log_path = std.mem.print(&cb, "{s}/{s}.log", .{ out_dir, base }) catch return error.OutOfMemory;
+    const staged_path = try std.Io.Dir.path.join(a, &.{ stage_dir, std.Io.Dir.path.basename(glsl_path) });
     const cmd = try gpa.printSentinel("{s}\"{s}\" -i \"{s}\" -o \"{s}/{s}\" -l {s} -f bare_yaml --errfmt=gcc --no-log-cmdline > \"{s}\" 2>&1{s}", .{
         if (builtin.os.tag == .windows) "\"" else "",
         tool,
-        glsl_path,
+        staged_path,
         out_dir,
         base,
         slang,
@@ -134,7 +124,10 @@ pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []con
         if (fileio.readFile(logz)) |log| {
             defer fileio.alloc.free(log);
             const t = std.mem.trim(u8, log, " \r\n");
-            diag.print("{s}\n", .{if (t.len > 0) t else "sokol-shdc failed without a message"});
+            // sokol-shdc reports the staged copies' paths; name the files the game edits instead.
+            const dir = std.Io.Dir.path.dirname(glsl_path) orelse ".";
+            const named = try std.mem.replaceOwned(u8, a, t, stage_dir, dir);
+            diag.print("{s}\n", .{if (named.len > 0) named else "sokol-shdc failed without a message"});
         } else diag.print("{s}: sokol-shdc failed (status {d}) and wrote no log\n", .{ glsl_path, status });
         return error.CompilerFailed;
     }
@@ -239,6 +232,7 @@ pub const Watch = struct {
     fn start(w: *Watch) void {
         w.started = true;
         w.addDir(build_options.shader_dir);
+        w.addDir(engine_include_dir);
         if (fileio.project_dir.len > 0) w.addDir(fileio.project_dir ++ "/shaders");
         var pb: [512]u8 = undefined;
         const p = fileio.userPath(.{ .buf = &pb, .app = w.app, .name = "shader_cache/x" });
@@ -269,7 +263,24 @@ pub const Watch = struct {
             const hash = std.hash.Wyhash.hash(0, data);
             if (hash == f.hash) continue;
             f.hash = hash;
-            _ = w.reload(gx, f.path);
+            if (std.mem.find(u8, data, "@program") != null) {
+                _ = w.reload(gx, f.path);
+            } else w.reloadIncluding(gx, f.path);
+        }
+    }
+
+    fn reloadIncluding(w: *Watch, gx: *gfx.Gfx, path: []const u8) void {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        for (w.files.items) |f| {
+            var arena = std.heap.ArenaAllocator.init(alloc);
+            defer arena.deinit();
+            var failed: []const u8 = "";
+            const staged = shader_stage.stage(.{ .io = io, .a = arena.allocator(), .input = f.path, .engine_dir = engine_include_dir, .failed = &failed }) catch continue;
+            if (std.mem.find(u8, staged.text, "@program") == null) continue;
+            const uses = for (staged.includes) |inc| {
+                if (std.mem.eql(u8, inc.source_path, path)) break true;
+            } else false;
+            if (uses) _ = w.reload(gx, f.path);
         }
     }
 
@@ -303,7 +314,7 @@ pub const Watch = struct {
 
 // ------------------------------------------------------------------------------ tests
 
-fn testBackend() sg.Backend {
+pub fn testBackend() sg.Backend {
     return switch (builtin.os.tag) {
         .macos => .METAL_MACOS,
         .windows => .D3D11,
@@ -366,6 +377,33 @@ test "hot: a broken shader fails with file and line and makes no program" {
     try std.testing.expectError(error.CompilerFailed, compileFile(gpa, testBackend(), fixture(&pb, "broken.glsl"), out.path(), &d));
     std.testing.expect(std.mem.find(u8, d.message(), "broken.glsl:7:") != null or std.mem.find(u8, d.message(), "broken.glsl:6:") != null) catch |e| {
         verbosity.err("message was: {s}\n", .{d.message()});
+        return e;
+    };
+}
+
+test "hot: a shader that includes enginex/mesh.glsl compiles from its staging folder, and its messages name the file (no public interface runs sokol-shdc)" {
+    const gpa = std.testing.allocator;
+    var pb: [600]u8 = undefined;
+    var out = try test_scratch.Scratch.init();
+    defer out.deinit();
+    var d = shdc.Diag{};
+    var progs = compileFile(gpa, testBackend(), fixture(&pb, "mesh.glsl"), out.path(), &d) catch |e| {
+        verbosity.err("{s}\n", .{d.message()});
+        return e;
+    };
+    defer {
+        for (progs.items) |*p| p.deinit();
+        progs.deinit(gpa);
+    }
+    try std.testing.expectEqual(@as(usize, 3), progs.items.len);
+    try std.testing.expectEqualStrings("lit", progs.items[0].name);
+    try std.testing.expectEqualStrings("enginex_vs_mesh", progs.items[0].info.vs_section);
+    try std.testing.expect(progs.items[0].info.hasAttr("inst0"));
+
+    var d2 = shdc.Diag{};
+    try std.testing.expectError(error.CompilerFailed, compileFile(gpa, testBackend(), fixture(&pb, "mesh_broken.glsl"), out.path(), &d2));
+    std.testing.expect(std.mem.find(u8, d2.message(), "testdata/mesh_broken.glsl:") != null) catch |e| {
+        verbosity.err("message was: {s}\n", .{d2.message()});
         return e;
     };
 }
