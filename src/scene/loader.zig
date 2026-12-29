@@ -12,6 +12,7 @@
 //!
 //!     .{
 //!         .version = 1,
+//!         .next_id = 40,                  // optional: no new entity takes an id below it, so a deleted id stays unused
 //!         .entities = .{
 //!             .{
 //!                 .id = 12,
@@ -355,11 +356,16 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     const root = try Pairs.of(&ctx, .root, "the scene");
     try parse.checkVersion(&ctx, root);
     var list_node: ?Zoir.Node.Index = null;
+    var file_next_id: u32 = 0;
     for (root.names, 0..) |_, i| {
         const key = root.name(&ctx, i);
         if (std.mem.eql(u8, key, "version")) continue;
+        if (std.mem.eql(u8, key, "next_id")) {
+            file_next_id = try parse.readNumber(&ctx, root.val(i));
+            continue;
+        }
         if (!std.mem.eql(u8, key, "entities")) {
-            return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} (expected .version and .entities)", .{key});
+            return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} (expected .version, .next_id and .entities)", .{key});
         }
         list_node = root.val(i);
     }
@@ -502,6 +508,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
         }
     }
 
+    result.next_id = @max(result.next_id, file_next_id);
     // Nodes the file gave no id: fresh ones, above every id of the file.
     for (pending.items) |pd| {
         const id = result.next_id;
@@ -792,6 +799,9 @@ pub const SaveOptions = struct {
     /// Writes only the entities of this `SceneId.scope` (`LoadResult.scope`): one scene of several
     /// loaded into the world. null writes every entity that has a scene id.
     scope: ?u32 = null,
+    /// The id the next new entity takes (`LoadResult.next_id`). The file records it as `.next_id` when it is
+    /// above one more than the highest id written, so a deleted entity's id is not given to a new one.
+    next_id: ?u32 = null,
 };
 
 const NameCtx = struct {
@@ -984,7 +994,14 @@ pub fn save(world: *ecs.World, prefabs: *Prefabs, w: *Writer, opts: SaveOptions)
     var order: std.ArrayList(u32) = .empty;
     defer order.deinit(gpa);
 
-    try w.writeAll(".{\n    .version = 1,\n    .entities = .{\n");
+    try w.writeAll(".{\n    .version = 1,\n");
+    if (opts.next_id) |next| {
+        var highest: u32 = 0;
+        for (list.items) |s| highest = @max(highest, s.id);
+        for (kids.items) |k| highest = @max(highest, k.id);
+        if (next > highest +| 1) try w.print("    .next_id = {d},\n", .{next});
+    }
+    try w.writeAll("    .entities = .{\n");
     for (list.items) |s| {
         nctx.current = s.id;
         try w.writeAll("        .{\n");

@@ -1484,7 +1484,7 @@ test "editor: a node added to a prefab does not take the place of one that is go
     h.settle();
     // Under the arm: a new empty node and an instance of the lamp prefab dropped into the tab.
     h.ed.doc.select(h.sid("arm"));
-    const empty = try h.ed.doc.createEntity("empty");
+    const empty = try h.ed.doc.createEntity(.{ .name = "empty" });
     h.ed.doc.select(h.sid("arm"));
     const lamp_inst = try h.ed.doc.instantiatePrefab3("prefabs/lamp.scene", Vec3.v(0, 3, 0));
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(lamp_inst).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
@@ -1530,7 +1530,7 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     h.ed.tabs.request(h.ed, "prefabs/rig_variant.scene");
     h.settle();
     h.ed.doc.select(doc_mod.prefab_root_id);
-    try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity("x"));
+    try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity(.{ .name = "x" }));
     try std.testing.expect(!h.ed.doc.dirty);
 
     // Nodes a nested prefab brought: no new node below them, no copy, nothing moved under them.
@@ -1539,7 +1539,7 @@ test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     const arm = h.sid("arm");
     try std.testing.expect(arm != 0);
     h.ed.doc.select(arm);
-    try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity("x"));
+    try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity(.{ .name = "x" }));
     try std.testing.expectError(error.NotSavable, h.ed.doc.duplicateEntities(.{ .ids = &.{arm} }));
     try std.testing.expectError(error.NotSavable, h.ed.doc.reparent(.{ .ids = &.{h.sid("lamp")}, .parent = arm }));
     try std.testing.expect(!h.ed.doc.dirty);
@@ -1761,7 +1761,7 @@ test "editor: a local id of a deleted node is never given to a new node, so a sc
     try expectHas(first, ".next_local = 5");
     // Another save, another new node.
     h.ed.doc.select(doc_mod.prefab_root_id);
-    _ = try h.ed.doc.createEntity("fresh");
+    _ = try h.ed.doc.createEntity(.{ .name = "fresh" });
     try h.ed.doc.save();
     const second = try h.scratch.read("prefabs/rig.scene");
     defer fileio.alloc.free(second);
@@ -2033,7 +2033,7 @@ test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game 
     var h = try Harness.createNav(scene_text);
     defer h.deinit();
     try std.testing.expectError(error.NoNavMesh, Navigation.bake(&h.ed.doc, .{}));
-    const sid = try h.ed.doc.createEntity("navigation");
+    const sid = try h.ed.doc.createEntity(.{ .name = "navigation" });
     try h.ed.doc.addComponent(.{ .ids = &.{sid}, .comp = "NavMesh3D" });
     try std.testing.expectError(error.NoAsset, Navigation.bake(&h.ed.doc, .{}));
     h.ed.navigation.bakeAndReport(h.ed, .{});

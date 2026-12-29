@@ -65,14 +65,31 @@ pub fn drawFieldTable(ctx: *FieldRows, en: *const scene.Entry, live: []u8) void 
     c.igTableSetupColumnEx("value", c.ImGuiTableColumnFlags_WidthStretch, 0.58, 0);
     c.igTableSetupColumnEx("revert", c.ImGuiTableColumnFlags_WidthFixed, 22, 0);
     const reloads = ctx.ed.doc.reloads;
+    var group: []const u8 = "";
+    var group_open = false;
     for (en.fields.fields) |*f| {
         if (!fields.shown(&en.fields, live, f)) continue;
+        const wanted = f.hint.group orelse "";
+        if (!std.mem.eql(u8, wanted, group)) {
+            if (group_open) c.igTreePop();
+            group = wanted;
+            group_open = false;
+            if (group.len > 0) {
+                c.igTableNextRow();
+                _ = c.igTableSetColumnIndex(0);
+                var gb: [96]u8 = undefined;
+                group_open = c.igTreeNodeEx(ig.labelf(&gb, "{s}###group", .{group}).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
+                ui.marks.mark("group:{s}", .{group});
+            }
+        }
+        if (group.len > 0 and !group_open) continue;
         ctx.path_len = 0;
         ctx.where_len = 0;
         _ = ctx.pushWhere("{s}", .{en.name});
         ctx.drawField(f, live[f.offset..][0..f.size]);
         if (ctx.ed.doc.reloads != reloads) break;
     }
+    if (group_open) c.igTreePop();
     c.igEndTable();
 }
 
@@ -473,7 +490,9 @@ fn widget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
         .@"enum" => return ctx.enumWidget(f, bytes),
         .vec2 => {
             const p: *[2]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloat2Ex(ui.lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            const ch = c.igDragFloat2Ex(ui.lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            if (f.hint.pivot_of) |of| return ctx.pivotButtons(of, p) or ch;
+            return ch;
         },
         .vec3 => {
             const p: *[3]f32 = @ptrCast(@alignCast(bytes.ptr));
@@ -607,6 +626,51 @@ const SliceEdit = struct {
         fields.setSlice(bytes, kept.ptr, w.n);
     }
 };
+
+const pivot_presets = [9]struct { label: [:0]const u8, name: []const u8, fx: f32, fy: f32 }{
+    .{ .label = "TL", .name = "top_left", .fx = -0.5, .fy = -0.5 },
+    .{ .label = "T", .name = "top", .fx = 0, .fy = -0.5 },
+    .{ .label = "TR", .name = "top_right", .fx = 0.5, .fy = -0.5 },
+    .{ .label = "L", .name = "left", .fx = -0.5, .fy = 0 },
+    .{ .label = "C", .name = "centre", .fx = 0, .fy = 0 },
+    .{ .label = "R", .name = "right", .fx = 0.5, .fy = 0 },
+    .{ .label = "BL", .name = "bottom_left", .fx = -0.5, .fy = 0.5 },
+    .{ .label = "B", .name = "bottom", .fx = 0, .fy = 0.5 },
+    .{ .label = "BR", .name = "bottom_right", .fx = 0.5, .fy = 0.5 },
+};
+
+fn pivotButtons(ctx: *FieldRows, of: scene.Hint.PivotOf, p: *[2]f32) bool {
+    const ui = &ctx.ed.inspector;
+    var size = m.Vec2{};
+    var tex: []const u8 = "";
+    for (ctx.parent.fields) |*sib| {
+        const sib_bytes = ctx.parent_bytes[sib.offset..][0..sib.size];
+        if (std.mem.eql(u8, sib.name, of.rect)) size = std.mem.bytesToValue(m.Rect, sib_bytes[0..@sizeOf(m.Rect)]).size;
+        if (std.mem.eql(u8, sib.name, of.texture)) tex = scene.pick.sliceBytes(sib_bytes);
+    }
+    if (size.x <= 0 or size.y <= 0) {
+        if (tex.len > 0 and ctx.ed.run_assets.files.has(tex)) {
+            const t = ctx.ed.run_assets.texture(tex);
+            size = .{ .x = t.w, .y = t.h };
+        }
+    }
+    var changed = false;
+    c.igBeginDisabled(size.x <= 0 or size.y <= 0);
+    defer c.igEndDisabled();
+    for (pivot_presets, 0..) |pr, i| {
+        if (i > 0) c.igSameLine();
+        if (ui.marks.smallButton("pivot:{s}", .{pr.name}, pr.label)) {
+            p[0] = pr.fx * size.x;
+            p[1] = pr.fy * size.y;
+            changed = true;
+        }
+        if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+            var tb: [64]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "Pivot at the {s} of the region", .{pr.name}).ptr);
+        }
+    }
+    return changed;
+}
 
 fn quatWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     const ui = &ctx.ed.inspector;

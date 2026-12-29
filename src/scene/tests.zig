@@ -2307,3 +2307,23 @@ test "scene: a prefab file with unread blocks loads, its instances stay instance
     try scene.saveTemplate(&prefabs, t, &out.writer, .{ .unread = .{ .node = 1, .index = 0, .name = null } });
     try std.testing.expect(std.mem.find(u8, out.written(), ".remove = .{ .Tag },") != null);
 }
+
+test "scene: .next_id keeps the ids above it free, and save writes it only when it is above the highest id plus one" {
+    const reg = registry();
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .next_id = 40, .entities = .{ .{ .id = 3, .components = .{} } } }");
+    defer l.deinit();
+    try std.testing.expectEqual(@as(u32, 40), l.next_id);
+
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try scene.save(&w, &prefabs, &out.writer, .{ .next_id = l.next_id });
+    try std.testing.expect(std.mem.find(u8, out.written(), "    .next_id = 40,\n") != null);
+
+    out.clearRetainingCapacity();
+    try scene.save(&w, &prefabs, &out.writer, .{ .next_id = 4 });
+    try std.testing.expect(std.mem.find(u8, out.written(), "next_id") == null);
+}

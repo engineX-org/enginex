@@ -90,12 +90,15 @@ show_grid: bool = true,
 show_outlines: bool = true,
 navigation: Navigation = .{},
 snap_always: bool = false,
+time_scale: f32 = 1,
+step_request: bool = false,
 
 items: std.ArrayList(doc_mod.Doc.Item) = .empty,
 path_dialog: PathDialog = .none,
 path_open_request: bool = false,
 path_buf: [160:0]u8 = @splat(0),
 path_sid: u32 = 0,
+save_as_rename_note: [200:0]u8 = @splat(0),
 /// The scenes opened last, kept in `recent_path` (empty: not kept).
 recent: Recent = .{},
 recent_path: [512:0]u8 = @splat(0),
@@ -112,6 +115,7 @@ freeze_preview: bool = false,
 split_views: bool = false,
 /// The dock node of the Console, where windows without a saved place open; 0 when it floats.
 bottom_dock: ig.c.ImGuiID = 0,
+assets_focus_frames_left: u8 = 0,
 unattended: bool = false,
 unsaved: Unsaved = .{},
 workspace: Workspace = .{},
@@ -243,7 +247,9 @@ pub fn askPath(ed: *Editor, which: PathDialog, sid: u32) void {
     ed.path_dialog = which;
     ed.path_open_request = true;
     ed.path_sid = sid;
+    ed.save_as_rename_note[0] = 0;
     var tmp: [160]u8 = undefined;
+    ed.assets.scan(ed);
     const suggestion: []const u8 = switch (which) {
         .save_as => ed.doc.activePath(),
         .save_selection => blk: {
@@ -255,12 +261,10 @@ pub fn askPath(ed: *Editor, which: PathDialog, sid: u32) void {
                 nb[n] = if (std.ascii.isAlphanumeric(ch)) std.ascii.toLower(ch) else '_';
                 n += 1;
             }
+            if (!std.mem.eql(u8, label, nb[0..n])) fixed_text.printZ(&ed.save_as_rename_note, "The file name is \"{s}\", from the entity name \"{s}\": letters are lowercase and other characters become _.", .{ nb[0..n], label });
             break :blk std.mem.print(&tmp, "prefabs/{s}.scene", .{nb[0..n]}) catch "prefabs/selection.scene";
         },
-        .open_scene => {
-            ed.assets.scan(ed);
-            return;
-        },
+        .open_scene => return,
         .none => "",
     };
     const l = @min(suggestion.len, ed.path_buf.len - 1);
@@ -413,7 +417,7 @@ pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
         .shutdown = hookShutdown,
         .exit = hookExit,
         .event = hookEvent,
-        .ticking = hookTicking,
+        .pace = hookPace,
         .frame = hookFrame,
         .afterRender = hookAfterRender,
         .scripted = e.scripted(),
@@ -520,8 +524,11 @@ fn styleUp() void {
     st.*.ItemSpacing = ig.v2(6, 4);
 }
 
-fn hookTicking(ctx: *anyopaque) bool {
-    return self(ctx).doc.mode == .playing;
+pub fn hookPace(ctx: *anyopaque) loop.Pace {
+    const e = self(ctx);
+    const step = e.step_request and e.doc.mode == .paused;
+    e.step_request = false;
+    return .{ .running = e.doc.mode == .playing, .scale = e.time_scale, .step = step };
 }
 
 fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
@@ -705,6 +712,7 @@ pub fn shortcuts(e: *Editor) void {
     if (keys.Shortcut.open.pressed() and d.editable()) e.askPath(.open_scene, 0);
     if (keys.Shortcut.restart.pressed()) e.restart.request(e);
     if (keys.Shortcut.frame.pressed()) e.viewport.frameSelected(e);
+    if (keys.Shortcut.frame_all.pressed()) e.viewport.frameAll(e);
     if (keys.Shortcut.select_tool.pressed()) e.endPainting();
     if (!e.view3d.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
         inline for (.{ keys.Shortcut.move_tool, keys.Shortcut.rotate_tool, keys.Shortcut.scale_tool }, .{ .translate, .rotate, .scale }) |key, op| {
@@ -805,6 +813,7 @@ pub fn mainMenu(e: *Editor) void {
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (debug.compiled and Navigation.present(e.doc.world(), e.is3d)) _ = c.igMenuItemBoolPtr("Navigation mesh", null, &e.navigation.show, true);
         if (e.menuItem(.{ .label = "Frame selection", .shortcut = .frame, .enabled = d.primary() != null })) e.viewport.frameSelected(e);
+        if (e.menuItem(.{ .label = "Frame all", .shortcut = .frame_all })) e.viewport.frameAll(e);
         c.igSeparator();
         if (e.menuItem(.{ .label = "Reset layout" })) e.reset_layout = true;
         c.igEndMenu();
@@ -855,11 +864,51 @@ pub fn pathDialog(e: *Editor) void {
     c.igSetNextItemWidth(360);
     if (c.igIsWindowAppearing()) c.igSetKeyboardFocusHere();
     const enter = c.igInputText("##path", &e.path_buf, e.path_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue);
-    const ok = c.igButton("Save") or enter;
+    e.menu_marks.mark("save_path", .{});
+    const typed = std.mem.sliceTo(&e.path_buf, 0);
+    var full_buf: [172]u8 = undefined;
+    const added = !std.mem.endsWith(u8, typed, data_files.scene);
+    const path = if (added) std.mem.print(&full_buf, "{s}" ++ data_files.scene, .{typed}) catch typed else typed;
+    if (e.save_as_rename_note[0] != 0) ig.textColoredf(dim_note, "{s}", .{std.mem.sliceTo(&e.save_as_rename_note, 0)});
+    if (added and typed.len > 0) {
+        ig.textColoredf(dim_note, "The file is saved as {s}: " ++ data_files.scene ++ " is added.", .{path});
+        e.menu_marks.mark("save_added", .{});
+    }
+    var exists = false;
+    if (typed.len > 0) {
+        var pb: [1024]u8 = undefined;
+        const same = e.path_dialog == .save_as and std.mem.eql(u8, path, e.doc.activePath());
+        exists = !same and if (e.doc.sourcePath(&pb, path)) |full| fileio.exists(full) else |_| false;
+    }
+    if (exists) {
+        ig.textColoredf(warn_note, "{s} exists and is overwritten.", .{path});
+        e.menu_marks.mark("save_overwrite", .{});
+    }
+    if (c.igBeginChild("##folders", ig.v2(360, 120), c.ImGuiChildFlags_Borders, 0)) {
+        var picked: ?[]const u8 = null;
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igSelectableEx("(source folder)", false, 0, ig.v2(0, 0))) picked = "";
+        e.menu_marks.mark("save_folder:", .{});
+        for (e.assets.collect(e, .folders)) |dir| {
+            var lb: [300]u8 = undefined;
+            // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+            if (c.igSelectableEx(ig.labelf(&lb, "{s}/", .{dir}).ptr, false, 0, ig.v2(0, 0))) picked = dir;
+            e.menu_marks.mark("save_folder:{s}", .{dir});
+        }
+        if (picked) |dir| {
+            var name_buf: [160]u8 = undefined;
+            const base = std.Io.Dir.path.basename(typed);
+            @memcpy(name_buf[0..base.len], base);
+            if (dir.len == 0) fixed_text.printZ(&e.path_buf, "{s}", .{name_buf[0..base.len]}) else fixed_text.printZ(&e.path_buf, "{s}/{s}", .{ dir, name_buf[0..base.len] });
+        }
+    }
+    c.igEndChild();
+    const ok = c.igButton(if (exists) "Overwrite" else "Save") or enter;
+    e.menu_marks.mark("save_ok", .{});
     c.igSameLine();
     const cancel = c.igButton("Cancel");
     if (ok) {
-        const path = std.mem.sliceTo(&e.path_buf, 0);
+        if (added) e.console.info("{s}: saved as {s}, " ++ data_files.scene ++ " added", .{ typed, path });
         switch (e.path_dialog) {
             .save_as => e.report("save as", e.doc.saveAs(path)),
             .save_selection => {
@@ -875,6 +924,9 @@ pub fn pathDialog(e: *Editor) void {
     }
 }
 
+const dim_note = ig.v4(0.7, 0.7, 0.75, 1);
+const warn_note = ig.v4(1, 0.82, 0.35, 1);
+
 pub fn toolbar(e: *Editor) void {
     const d = &e.doc;
     c.igSetCursorPos(ig.v2(8, 6));
@@ -887,8 +939,18 @@ pub fn toolbar(e: *Editor) void {
             c.igSameLine();
             const toggle_label = if (d.mode == .paused) " Resume " else " Pause ";
             if (c.igButton(toggle_label)) d.setPaused(.{ .paused = d.mode == .playing });
+            c.igSameLine();
+            c.igBeginDisabled(d.mode != .paused);
+            if (e.inspector.marks.button("step", .{}, " Step ")) e.step_request = true;
+            c.igEndDisabled();
+            if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) c.igSetTooltip("Pause, then run exactly one tick of the game per press.");
         },
     }
+    c.igSameLine();
+    c.igSetNextItemWidth(64);
+    _ = c.igDragFloatEx("##time_scale", &e.time_scale, 0.01, 0.05, 8, "%.2fx", c.ImGuiSliderFlags_AlwaysClamp);
+    e.inspector.marks.mark("time_scale", .{});
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Speed of the game while it plays, as a multiple of real time. 1 is normal.");
     c.igSameLine();
     c.igTextUnformatted("|");
     c.igSameLine();
@@ -1054,7 +1116,7 @@ pub fn toolbar(e: *Editor) void {
     }
 }
 
-fn dockHost(e: *Editor) void {
+pub fn dockHost(e: *Editor) void {
     const vp = c.igGetMainViewport();
     c.igSetNextWindowPos(vp.*.WorkPos, 0);
     c.igSetNextWindowSize(vp.*.WorkSize, 0);
@@ -1076,7 +1138,10 @@ fn dockHost(e: *Editor) void {
         e.reset_layout = false;
         e.panels = .full;
     }
-    if (ig.igDockBuilderGetNode(id) == null) buildLayout(id, avail, e.split_views);
+    if (ig.igDockBuilderGetNode(id) == null) {
+        buildLayout(id, avail, e.split_views);
+        e.assets_focus_frames_left = 3;
+    }
     _ = c.igDockSpaceEx(id, ig.v2(0, 0), 0, null);
     c.igEnd();
 }
@@ -1141,6 +1206,7 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
     _ = @import("pickers_tests.zig");
+    _ = @import("polish_tests.zig");
     _ = @import("handles2d_tests.zig");
     _ = @import("selection_tests.zig");
     _ = @import("clipboard_tests.zig");
