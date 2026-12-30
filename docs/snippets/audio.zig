@@ -16,6 +16,14 @@ fn hitAndMusic(mixer: *audio.Mixer, files: *const e.fileio.AssetFiles) audio.Han
 }
 // ANCHOR_END: play
 
+// ANCHOR: controls
+fn reelClick(mixer: *audio.Mixer, click: audio.Handle, reel_speed: f32, bearing: f32) void {
+    mixer.setPitch(click, 0.5 + reel_speed);
+    mixer.setPan(click, bearing);
+    mixer.setVolumeDb(click, -12 + 6 * reel_speed);
+}
+// ANCHOR_END: controls
+
 // ANCHOR: buses
 fn setUpBuses(mixer: *audio.Mixer) void {
     mixer.setBusDb(.music, -5);
@@ -164,6 +172,7 @@ test "audio: a sound ends, a stream fades out and its handle goes stale" {
     for (0..130) |_| mixer.advance(1.0 / 60.0);
     try std.testing.expectEqual(@as(usize, 0), mixer.activeVoices());
     try std.testing.expect(!mixer.isPlaying(music));
+    _ = &reelClick;
     mixer.setVolumeDb(music, 0);
     try std.testing.expectEqual(@as(usize, 0), mixer.activeStreams());
 }
