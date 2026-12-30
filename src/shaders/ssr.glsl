@@ -481,6 +481,8 @@ layout(binding=1) uniform ssr_comp_params {
     vec4 cam;              // near, far, 1 when targets have their origin bottom left, 0
     vec4 size;             // width, height, 1 / width, 1 / height of the scene
     vec4 env;              // reflection scale of the environment, top mip of its map, 0, 0
+    vec4 cam_pos;          // xyz the camera in the world
+    vec4 probe;            // reflection probes: number in the light texture (0: none), their row of it, texels of a probe, 0
 };
 layout(binding=0) uniform texture2D cm_scene;
 layout(binding=1) uniform texture2D cm_nr;
@@ -488,6 +490,8 @@ layout(binding=2) uniform texture2D cm_w;
 layout(binding=3) uniform texture2D cm_depth;
 layout(binding=4) uniform texture2D cm_trace;
 layout(binding=5) uniform texture2D cm_env;
+layout(binding=6) uniform texture2D cm_light;
+layout(binding=7) uniform texture2DArray cm_probe;
 layout(binding=0) uniform sampler cm_fetch;
 layout(binding=1) uniform sampler cm_lin;
 layout(binding=2) uniform sampler cm_env_smp;
@@ -495,6 +499,7 @@ layout(binding=2) uniform sampler cm_env_smp;
 @image_sample_type cm_nr unfilterable_float
 @image_sample_type cm_w unfilterable_float
 @image_sample_type cm_depth unfilterable_float
+@image_sample_type cm_light unfilterable_float
 @sampler_type cm_fetch nonfiltering
 in vec2 uv;
 out vec4 frag_color;
@@ -509,6 +514,43 @@ vec3 oct_decode(vec2 e) {
 
 vec2 sky_uv(vec3 d) {
     return vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+}
+
+vec4 fetch_probe(int p, int k) {
+    return texelFetch(sampler2D(cm_light, cm_fetch), ivec2(p * int(probe.z + 0.5) + k, int(probe.y + 0.5)), 0);
+}
+
+vec3 probe_reflection(vec3 pos, vec3 rv, float rough, vec3 sky) {
+    int count = int(probe.x + 0.5);
+    vec3 s = vec3(0.0);
+    float taken = 0.0;
+    for (int pi = 0; pi < count; pi++) {
+        if (taken >= 0.999) break;
+        vec4 r0 = fetch_probe(pi, 0);
+        vec4 r1 = fetch_probe(pi, 1);
+        vec4 r2 = fetch_probe(pi, 2);
+        vec3 q = vec3(dot(r0.xyz, pos) + r0.w, dot(r1.xyz, pos) + r1.w, dot(r2.xyz, pos) + r2.w);
+        if (any(greaterThan(abs(q), vec3(1.0)))) continue;
+        vec4 ext = fetch_probe(pi, 3);
+        vec3 inside = (1.0 - abs(q)) * ext.xyz;
+        float w = ext.w > 0.0 ? clamp(min(inside.x, min(inside.y, inside.z)) / ext.w, 0.0, 1.0) : 1.0;
+        w = min(w, 1.0 - taken);
+        if (w <= 0.0) continue;
+        vec4 c = fetch_probe(pi, 4);
+        vec4 pp = fetch_probe(pi, 5);
+        vec3 dir = rv;
+        if (pp.y > 0.5) {
+            vec3 dl = vec3(dot(r0.xyz, rv), dot(r1.xyz, rv), dot(r2.xyz, rv));
+            vec3 safe = vec3(abs(dl.x) < 1e-6 ? 1e-6 : dl.x, abs(dl.y) < 1e-6 ? 1e-6 : dl.y, abs(dl.z) < 1e-6 ? 1e-6 : dl.z);
+            vec3 face = vec3(safe.x > 0.0 ? 1.0 : -1.0, safe.y > 0.0 ? 1.0 : -1.0, safe.z > 0.0 ? 1.0 : -1.0);
+            vec3 t3 = (face - q) / safe;
+            dir = pos + rv * max(min(t3.x, min(t3.y, t3.z)), 0.0) - c.xyz;
+        }
+        s += w * pp.x * textureLod(sampler2DArray(cm_probe, cm_env_smp), vec3(sky_uv(normalize(dir)), floor(c.w + 0.5)), rough * env.y).rgb;
+        taken += w;
+    }
+    if (taken <= 0.0) return sky;
+    return s + (1.0 - taken) * sky;
 }
 
 void main() {
@@ -531,6 +573,10 @@ void main() {
     vec3 sky = vec3(0.0);
     if (env.x > 0.0) {
         sky = textureLod(sampler2D(cm_env, cm_env_smp), sky_uv(reflect(vw, N)), nr.b * env.y).rgb * env.x;
+    }
+    if (probe.x > 0.5) {
+        vec3 pw = cam_pos.xyz + rot0.xyz * p.x + rot1.xyz * p.y + rot2.xyz * p.z;
+        sky = probe_reflection(pw, reflect(vw, N), nr.b, sky);
     }
     frag_color = vec4(max(scene.rgb + wgt * (hit.rgb - hit.a * sky), vec3(0.0)), scene.a);
 }

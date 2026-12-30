@@ -265,6 +265,12 @@ pub const checks = [_]Check{
         .about = "Rendered check of decals (window and GPU)",
     },
     .{
+        .name = "probe",
+        .scene = "scenes/probe.scene",
+        .runs = &.{ .{ .name = "check" }, .{ .name = "ssr", .features = &.{"ssr"} }, .{ .name = "seam", .fails = true } },
+        .about = "Rendered check of reflection probes: a room's reflection, the blend of two probes, an interior's ambient light (window and GPU)",
+    },
+    .{
         .name = "debugdraw",
         .scene = "scenes/debugdraw.scene",
         .about = "Rendered check of debug drawing (window and GPU)",

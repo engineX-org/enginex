@@ -1,0 +1,9 @@
+// A reflection probe in a room of a scene.
+.{ .version = 1, .entities = .{
+    // ANCHOR: spawn
+    .{ .id = 1, .name = "hall probe", .components = .{
+        .Transform3D = .{ .pos = .{ 0, 1.5, 0 } },
+        .ReflectionProbe3D = .{ .extents = .{ 6, 1.6, 4 }, .box_projection = true, .blend_distance = 0.5 },
+    } },
+    // ANCHOR_END: spawn
+} }

@@ -21,6 +21,7 @@ pub const morph = @import("skin/morph.zig");
 pub const occlusion = @import("geometry/occlusion.zig");
 pub const particles = @import("particles/particles.zig");
 pub const pointshadow = @import("lighting/pointshadow.zig");
+pub const probe = @import("lighting/probe.zig");
 pub const quality = @import("aa/quality.zig");
 pub const roughness = @import("lighting/roughness.zig");
 pub const runtimemesh = @import("geometry/runtimemesh.zig");

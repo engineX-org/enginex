@@ -263,6 +263,53 @@ test "render3d: decals load with their defaults, mesh layers load, and both roun
     try std.testing.expectEqualStrings(first, second);
 }
 
+const probe_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "plain", .components = .{ .Transform3D = .{}, .ReflectionProbe3D = .{} } },
+    \\        .{ .id = 2, .name = "hall", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, -6 } }, .ReflectionProbe3D = .{ .extents = .{ 6, 2, 9 }, .capture = .on_request, .box_projection = true, .blend_distance = 0.5, .interior = true, .ambient = .color, .ambient_color = .{ .r = 1, .g = 0.5, .b = 0.25, .a = 1 }, .ambient_energy = 2, .intensity = 0.8, .resolution = 256, .max_distance = 40, .cull_mask = 3 } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "render3d: reflection probes load with their defaults and round trip, without their capture requests" {
+    const reg = registry();
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = scene.loadBytes(&w, &prefabs, "t.scene", probe_text, .{ .diag = &diag }) catch |e| {
+        log.err("{s}\n", .{diag.message()});
+        return e;
+    };
+    defer loaded.deinit();
+    const p = w.get(comps.ReflectionProbe3D, byName(&w, "plain").?).?;
+    try std.testing.expect(p.enabled and p.extents.x == 5 and p.extents.y == 3 and p.extents.z == 5);
+    try std.testing.expect(p.capture == .once and !p.box_projection and p.blend_distance == 1 and !p.interior and p.ambient == .environment);
+    try std.testing.expect(p.ambient_energy == 1 and p.intensity == 1 and p.resolution == 128 and p.max_distance == 100 and p.cull_mask == 0xfffff);
+    const hall = w.get(comps.ReflectionProbe3D, byName(&w, "hall").?).?;
+    try std.testing.expect(hall.capture == .on_request and hall.box_projection and hall.interior and hall.ambient == .color);
+    try std.testing.expect(hall.extents.z == 9 and hall.ambient_color.g == 0.5 and hall.resolution == 256 and hall.cull_mask == 3);
+    hall.requestCapture();
+    const first = try saveToString(&w, &prefabs);
+    defer alloc.free(first);
+    try std.testing.expect(std.mem.find(u8, first, "requests") == null);
+    const first0 = try alloc.dupeSentinel(u8, first, 0);
+    defer alloc.free(first0);
+    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w2.deinit();
+    var prefabs2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs2.deinit();
+    var loaded2 = try scene.loadBytes(&w2, &prefabs2, "t.scene", first0, .{ .diag = &diag });
+    defer loaded2.deinit();
+    const second = try saveToString(&w2, &prefabs2);
+    defer alloc.free(second);
+    try std.testing.expectEqualStrings(first, second);
+}
+
 test "render3d: the Environment has no switch of its own for an effect, so a scene that sets one keeps the Environment unread" {
     const reg = registry();
     inline for (.{ "ssr", "ssil", "sdfgi", "glow", "volumetric_fog" }) |field| {

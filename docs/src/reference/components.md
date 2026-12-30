@@ -283,6 +283,28 @@ Only in 3D games.
 | `distance_fade_length` | f32 | `10` | Metres past `distance_fade_begin` over which the decal fades to nothing. |
 | `mask` | u32 | `1048575` | A decal marks a mesh when the two share a bit of this and the mesh's `layers`. Twenty bits. |
 
+## ReflectionProbe3D
+
+A box whose surfaces reflect a capture of the scene around its centre.
+
+Only in 3D games.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` |  |
+| `extents` | Vec3 | `.{ 5, 3, 5 }` | Half the size of the box along its local axes, in metres, before the entity's scale. |
+| `capture` | Capture (`.once`, `.on_request`, `.every_frame`) | `.once` | When the probe captures the scene. |
+| `box_projection` | bool | `false` | Turn the reflection vector to where it meets the box, as seen from the box's centre, so that the reflection of a room lines up with its walls. Off, the capture is taken as infinitely far, like the sky. |
+| `blend_distance` | f32 | `1` | Metres inside the box's faces over which the probe's share rises from nothing to all. 0 is a hard edge. |
+| `interior` | bool | `false` | The capture draws no sky and lights the scene without the environment's ambient light and reflections, for a room the sky does not reach. With `ambient` `.color` the capture's own ambient light is that colour. |
+| `ambient` | Ambient (`.environment`, `.color`, `.captured`) | `.environment` | The diffuse ambient light of the surfaces in the box. |
+| `ambient_color` | Color | `.{ 0.2, 0.2, 0.2 }` | sRGB; the ambient light with `ambient` `.color`. |
+| `ambient_energy` | f32 | `1` | Multiplies the ambient light of `.color` and of `.captured`. |
+| `intensity` | f32 | `1` | Multiplies the reflection. |
+| `resolution` | u32 | `128` | Pixels along a side of each of the six faces of a capture, 32 to 1024. The prefiltered map is `map_w` x `map_h` whatever this is. |
+| `max_distance` | f32 | `100` | Metres from the centre the capture sees; farther meshes are not drawn. |
+| `cull_mask` | u32 | `1048575` | The capture draws a mesh when the two share a bit of this and the mesh's `layers`. Twenty bits. |
+
 ## GpuParticles3D
 
 A GPU particle emitter at the entity's `Transform3D`: 8 small soft dots that live a second, with no velocity and gravity pulling them down.

@@ -7,13 +7,16 @@ const components = @import("../render3d/components.zig");
 const doc_mod = @import("doc.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
+const ig = @import("ig.zig");
 const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
 const pick3 = @import("pick3.zig");
+const probe = @import("../render3d/probe.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const tr = @import("../transform.zig");
+const widgets = @import("widgets.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -162,12 +165,13 @@ fn fieldFloat(f: *const scene.Field, bytes: []const u8, name: []const u8) ?f32 {
     return std.mem.bytesToValue(f32, bytes[loc.offset..][0..4]);
 }
 
-/// The box of everything of `e` that has an extent: its model, else its collider, else a small box
-/// around its position. Null when it has no `Transform3D`.
 pub fn ownBounds(doc: *Doc, e: Entity) ?Aabb {
     const w = doc.world();
     if (boxOf(w, e)) |b| return b.local.transformed(b.world);
     const g = worldOf(w, e) orelse return null;
+    if (colliderOf(doc, e) == null) if (w.get(probe.ReflectionProbe3D, e)) |p| {
+        return (Aabb{ .min = p.extents.neg(), .max = p.extents }).transformed(Mat4.compose(g.pos, g.rot, g.scale));
+    };
     if (colliderOf(doc, e)) |c| {
         const half: Vec3 = switch (c.shape) {
             .box => |h| h,
@@ -189,7 +193,7 @@ pub fn boundsOf(doc: *Doc, items: []const Doc.Item, sid: u32) ?Aabb {
     const w = doc.world();
     var out: ?Aabb = null;
     const own = ownBounds(doc, e);
-    const has_extent = boxOf(w, e) != null or colliderOf(doc, e) != null or lightKind(w, e) != null or w.has(camera3d.Camera3D, e);
+    const has_extent = boxOf(w, e) != null or colliderOf(doc, e) != null or lightKind(w, e) != null or w.has(camera3d.Camera3D, e) or w.has(probe.ReflectionProbe3D, e);
     if (has_extent) return own;
     for (items) |it| {
         if (it.e.eql(e) or !tr.isDescendantOf(w, it.e, e)) continue;
@@ -260,3 +264,16 @@ pub const Surface = struct {
         return Quat.axisAngle(axis, std.math.acos(cos)).mul(rot).normalized();
     }
 };
+
+pub fn probeControls(o: struct { doc: *Doc, e: Entity, entry: usize, marks: *widgets.State }) void {
+    if (!std.mem.eql(u8, o.doc.reg.entries[o.entry].name, "ReflectionProbe3D")) return;
+    const w = o.doc.world();
+    const own = w.get(probe.ReflectionProbe3D, o.e) orelse return;
+    if (own.capture == .every_frame) return;
+    if (ig.c.igButton("Capture")) for (o.doc.selection.items) |sid| {
+        const e = o.doc.entity(sid) orelse continue;
+        if (w.get(probe.ReflectionProbe3D, e)) |p| p.requestCapture();
+    };
+    o.marks.mark("capture", .{});
+    if (ig.c.igIsItemHovered(0)) ig.c.igSetTooltip("Capture the scene around the probe again in the next frame.");
+}

@@ -72,6 +72,7 @@
 - [Indirect light](manual/3d/indirect-light.md)
 - [Post effects](manual/3d/post.md)
 - [Decals](manual/3d/decals.md)
+- [Reflection probes](manual/3d/reflection-probes.md)
 - [3D particles and trails](manual/3d/particles-and-trails.md)
 - [3D performance](manual/3d/performance.md)
 - [3D cameras](manual/3d/cameras.md)

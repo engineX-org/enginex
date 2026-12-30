@@ -8,6 +8,7 @@ const ecs = @import("../ecs/ecs.zig");
 const ig = @import("ig.zig");
 const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
+const probe = @import("../render3d/probe.zig");
 const std = @import("std");
 const tr = @import("../transform.zig");
 const volfog = @import("../render3d/volfog.zig");
@@ -72,6 +73,7 @@ const col_camera = ig.col32(120, 190, 255, 230);
 const col_empty = ig.col32(200, 120, 255, 200);
 const col_fog = ig.col32(150, 200, 255, 230);
 const col_decal = ig.col32(255, 170, 70, 230);
+const col_probe = ig.col32(120, 255, 200, 230);
 
 /// The camera of the frame being drawn and the panel it draws into.
 pub const Proj = struct {
@@ -268,6 +270,7 @@ const Painter = struct {
             }
             if (w.get(volfog.FogVolume, it.e)) |fv| pt.drawFogVolume(fv.*, g, sel or hov);
             if (w.get(decal.Decal, it.e)) |dc| pt.drawDecal(dc.*, g, sel or hov);
+            if (w.get(probe.ReflectionProbe3D, it.e)) |rp| pt.drawProbe(rp.*, g, sel or hov);
             if (ed.show_outlines) {
                 if (scene3.colliderOf(&ed.doc, it.e)) |co| pt.drawCollider(co, sel or hov);
             }
@@ -386,6 +389,16 @@ const Painter = struct {
         pt.line(g.pos.add(up.scale(half.y)), tip, col, 1);
         pt.line(tip, tip.add(up.scale(half.y * 0.25)).add(x), col, 1);
         pt.line(tip, tip.add(up.scale(half.y * 0.25)).sub(x), col, 1);
+    }
+
+    fn drawProbe(pt: Painter, p: probe.ReflectionProbe3D, g: tr.GlobalTransform3D, strong: bool) void {
+        const col = alpha(col_probe, if (strong) 255 else 150);
+        const half = Vec3.v(p.extents.x * @abs(g.scale.x), p.extents.y * @abs(g.scale.y), p.extents.z * @abs(g.scale.z));
+        const world = Mat4.compose(g.pos, g.rot, Vec3.one);
+        pt.box(world, .{ .min = half.neg(), .max = half }, col, 1);
+        const b = @max(p.blend_distance, 0);
+        const inner = Vec3.v(@max(half.x - b, 0), @max(half.y - b, 0), @max(half.z - b, 0));
+        if (b > 0) pt.box(world, .{ .min = inner.neg(), .max = inner }, alpha(col_probe, if (strong) 140 else 70), 1);
     }
 
     fn drawCollider(pt: Painter, co: scene3.Collider, strong: bool) void {

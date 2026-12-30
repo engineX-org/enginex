@@ -22,6 +22,7 @@ const sokol = @import("sokol");
 const std = @import("std");
 const sg = sokol.gfx;
 const gfx = @import("../gfx.zig");
+const probe = @import("probe.zig");
 
 const shd = @import("shd_ssr");
 
@@ -114,6 +115,11 @@ pub const Run = struct {
     env_top_mip: f32,
     env_view: sg.View,
     env_smp: sg.Sampler,
+    cam_pos: [3]f32,
+    probes: u32,
+    probe_row: u32,
+    light_view: sg.View,
+    probe_view: sg.View,
 };
 
 fn flip() shd.VsParams {
@@ -273,6 +279,8 @@ pub const Pass = struct {
             cp.cam = tp.cam;
             cp.size = tp.size;
             cp.env = .{ r.env_scale, r.env_top_mip, 0, 0 };
+            cp.cam_pos = .{ r.cam_pos[0], r.cam_pos[1], r.cam_pos[2], 0 };
+            cp.probe = .{ @floatFromInt(r.probes), @floatFromInt(r.probe_row), probe.texels_per_probe, 0 };
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_cm_scene] = r.scene;
             bind.views[shd.VIEW_cm_nr] = s.nr.tex;
@@ -280,6 +288,8 @@ pub const Pass = struct {
             bind.views[shd.VIEW_cm_depth] = s.depth.tex;
             bind.views[shd.VIEW_cm_trace] = s.resolved2.tex;
             bind.views[shd.VIEW_cm_env] = r.env_view;
+            bind.views[shd.VIEW_cm_light] = r.light_view;
+            bind.views[shd.VIEW_cm_probe] = r.probe_view;
             bind.samplers[shd.SMP_cm_fetch] = self.smp_fetch;
             bind.samplers[shd.SMP_cm_lin] = self.smp_linear;
             bind.samplers[shd.SMP_cm_env_smp] = r.env_smp;

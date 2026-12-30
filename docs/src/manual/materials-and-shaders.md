@@ -145,7 +145,7 @@ named `sys_*`. It also holds the lighting of `builtin:pbr` as functions:
 | `enginex_emit(pos, normal, tangent)` | Writes the vertex outputs from a world position, normal and tangent, and passes on the vertex's texture coordinates and colour. |
 | `enginex_uv(k)` | The texture coordinates of the model's texture `k` (0 base colour, 1 normal, 2 occlusion-roughness-metalness, 3 emissive): its set of coordinates and its `KHR_texture_transform`. |
 | `enginex_pixel(pos)` | The view depth, the cluster and the ambient occlusion of the fragment. |
-| `enginex_light(shade, pixel)` | The sun with its cascaded shadow, the point and spot lights of the cluster with their shadows, and the ambient light. |
+| `enginex_light(shade, pixel)` | The sun with its cascaded shadow, the point and spot lights of the cluster with their shadows, and the ambient light with the reflection probes. |
 | `enginex_decals(shade, pixel, emission)` | The decals over the point, before it is lit. |
 | `enginex_fog(color, pos, pixel)` | The volumetric fog when its stage runs, else the height fog. |
 | `enginex_finish(color, shade, pixel, lit)` | The debug views and the dimming of the editor's context view. |
@@ -154,7 +154,7 @@ named `sys_*`. It also holds the lighting of `builtin:pbr` as functions:
 `brdf` is the GGX BRDF they use. A fragment stage takes them with
 `@include_block enginex_fs`. Its own uniform blocks, textures and samplers use
 the bindings the engine leaves free: blocks 1, 3, 5, 6 and 7, textures 0 to 3
-and 18 to 31, samplers 0 and 7 to 13. Each of its own samplers binds at its
+and 19 to 31, samplers 0 and 7 to 13. Each of its own samplers binds at its
 binding, with the settings its `textures` entries give. A texture named
 `base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` takes the model's image,
 and a sampler without settings that reads only that texture takes the
