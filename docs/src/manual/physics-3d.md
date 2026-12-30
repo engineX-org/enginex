@@ -14,6 +14,11 @@ gives it a collision matrix, query masks and a typed `Collider3D`:
 {{#include ../../snippets/physics_3d.zig:layers}}
 ```
 
+A game with a `project.zon` can keep the matrix in the file and install with
+`ctx.project.collisionMatrix(Layer)`, as
+[Project settings](project-settings.md#collision-layers) shows, and a game from
+`enginex init` does.
+
 `install` also takes `.gravity` (default `-9.81` on y), `.workers` (Jolt
 threads, the calling one included, null for all), `.camera_layers` (what the
 camera probe hits, by default every layer but triggers) and `.max_bodies`

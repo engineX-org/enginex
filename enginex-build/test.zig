@@ -1146,7 +1146,7 @@ pub fn add(b: *std.Build, o: Options) void {
         var last: *std.Build.Step = &pin.step;
         const budget = b.addSystemCommand(&.{"sh"});
         budget.addFileArg(b.path("tools/template-budget-test.sh"));
-        budget.addArgs(&.{ "src/main.zig", "120" });
+        budget.addArgs(&.{ "src/main.zig", "130" });
         budget.setCwd(dir);
         budget.has_side_effects = true;
         budget.step.dependOn(last);

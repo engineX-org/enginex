@@ -22,15 +22,19 @@ pub const Move = struct { x: f32 = 0, z: f32 = 0 };
 
 const Act = enum { left, right, forward, back, quit };
 
+/// The collision layers of a `Collider3D`. `src/project.zon` says which of them touch.
+pub const Layer = enum { world, player, enemy, pickup };
+
 pub const Game = struct {
-    pub const components = .{Mover};
+    pub const components = .{ Mover, e.physics3d.Layers(Layer).Collider3D };
 
     map: e.input.ActionMap(Act) = .{},
     font: text.FontVar,
     gpa: std.mem.Allocator,
 
-    pub fn install(ctx: *e.app.Ctx) void {
+    pub fn install(ctx: *e.app.Ctx) !void {
         e.installDefaults(ctx.world);
+        e.physics3d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer) });
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
@@ -87,19 +91,6 @@ pub fn main(init: std.process.Init) !void {
     e.app.runGame(Game, init, options);
 }
 
-test "the cube moves at its speed and the scene has a sun, a lamp and a camera" {
-    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
-    defer h.deinit();
-    const w = h.ctx.world;
-    var q = w.query(.{ Transform3D, Mover }).chunks();
-    const ch = q.next().?;
-    const start = ch.slice(Transform3D)[0].pos;
-    for (0..60) |_| push(w, 1.0 / 60.0, .{ .x = 1 });
-    const moved = ch.slice(Transform3D)[0].pos;
-    try std.testing.expectApproxEqAbs(ch.slice(Mover)[0].speed, moved.x - start.x, 0.05);
-    try std.testing.expectEqual(start.z, moved.z);
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.DirectionalLight3D}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.PointLight3D}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera3d.Camera3D}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.Environment}).count());
+test {
+    _ = @import("main_test.zig");
 }

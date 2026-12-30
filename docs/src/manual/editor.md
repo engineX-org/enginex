@@ -701,7 +701,7 @@ with its error.
 ### Project Settings
 
 The window, the view, the start scene and the input actions of the game's
-`project.zon`. Each edit writes the file at once and is one undo step, and a
+`project.zon`. The collisions of the file are written by hand. Each edit writes the file at once and is one undo step, and a
 change to the view shows in the Game view in the same frame.
 [Project settings](project-settings.md#in-the-editor) describes the panel and
 the file.

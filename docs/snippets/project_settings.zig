@@ -63,3 +63,41 @@ test "project settings: the file of the page parses, and is in the form the edit
         try std.testing.expectEqualStrings(@embedFile(name), out.written());
     }
 }
+
+// ANCHOR: collisions
+const Layer = enum { world, player, enemy, pickup };
+
+pub const TouchGame = struct {
+    pub const components = .{e.physics2d.Layers(Layer).Collider2D};
+
+    pub fn install(ctx: *e.app.Ctx) !void {
+        e.physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer) });
+    }
+};
+// ANCHOR_END: collisions
+
+test "project settings: with the collisions of the page a player that enters a pickup trigger raises a trigger event, and an enemy that enters it raises none" {
+    var h = try e.app.Harness(TouchGame).init(gpa, .{
+        .name = "touch",
+        .files = &.{ .{ .path = "project.zon", .bytes = @embedFile("collisions.zon") }, files[1] },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    inline for (.{ .{ "player", 1 }, .{ "enemy", 0 } }) |case| {
+        h.reload(
+            \\.{ .version = 1, .entities = .{
+            \\    .{ .id = 1, .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .static }, .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true } } },
+            \\    .{ .id = 2, .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .kinematic }, .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .
+        ++ case[0] ++
+            \\ } } },
+            \\} }
+        );
+        var enters: usize = 0;
+        for (0..3) |_| {
+            h.tick(1);
+            for (h.ctx.world.resource(e.physics2d.CollisionEvents).?.all()) |ev| enters += @intFromBool(ev.kind == .trigger_enter);
+        }
+        try std.testing.expectEqual(@as(usize, case[1]), enters);
+    }
+}

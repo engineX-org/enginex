@@ -13,7 +13,12 @@ it a collision matrix, query masks and a typed `Collider2D`:
 {{#include ../../snippets/physics_2d.zig:layers}}
 ```
 
-`collide(a, b)` is symmetric. `install` also takes `.gravity` (pixels per
+`collide(a, b)` is symmetric. A game with a `project.zon` can keep the matrix
+in the file and install with `ctx.project.collisionMatrix(Layer)`, as
+[Project settings](project-settings.md#collision-layers) shows, and a game from
+`enginex init` does.
+
+ `install` also takes `.gravity` (pixels per
 second squared, default 9.81 m/s² in pixels), `.units_per_meter` (48),
 `.substeps` (4) and `.workers`. It installs `transform.install2D` too, and
 calling it again does nothing.

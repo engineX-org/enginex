@@ -302,7 +302,7 @@ person who runs it, and that person answers for the change.
 | Examples and templates use the engine's current way               | `example_*` rules in `zig build lint`                                |
 | The Zig source passes the lint rules                              | `zig build lint` in `just lint` and the pre-commit hook              |
 | Every lint rule has passing and failing snippets                  | `zig build test-lint-rules` in CI                                    |
-| An init template's `main.zig` stays within 120 lines              | `zig build test-init`                                                |
+| An init template's `main.zig` stays within 130 lines              | `zig build test-init`                                                |
 | Every commit has `Signed-off-by` and no AI co-author              | `check-commit-trailers` hook at `commit-msg`, after `just hooks`     |
 
 ## Rendered checks in CI

@@ -20,15 +20,19 @@ pub const Move = struct { x: f32 = 0, y: f32 = 0 };
 
 const Act = enum { left, right, up, down, quit };
 
+/// The collision layers of a `Collider2D`. `src/project.zon` says which of them touch.
+pub const Layer = enum { world, player, enemy, pickup };
+
 pub const Game = struct {
-    pub const components = .{Mover};
+    pub const components = .{ Mover, e.physics2d.Layers(Layer).Collider2D };
 
     map: e.input.ActionMap(Act) = .{},
     font: text.FontVar,
     gpa: std.mem.Allocator,
 
-    pub fn install(ctx: *e.app.Ctx) void {
+    pub fn install(ctx: *e.app.Ctx) !void {
         e.installDefaults(ctx.world);
+        e.physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer), .gravity = m.v2(0, 0) });
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
@@ -80,38 +84,6 @@ pub fn main(init: std.process.Init) !void {
     e.app.runGame(Game, init, options);
 }
 
-test "the crate moves at its speed and the sprite, lamps and camera load with the scene" {
-    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
-    defer h.deinit();
-    const w = h.ctx.world;
-    var q = w.query(.{ Transform2D, Mover }).chunks();
-    const ch = q.next().?;
-    const start = ch.slice(Transform2D)[0].pos;
-    for (0..60) |_| push(w, 1.0 / 60.0, .{ .x = 1 });
-    const moved = ch.slice(Transform2D)[0].pos.sub(start);
-    try std.testing.expectApproxEqAbs(ch.slice(Mover)[0].speed, moved.x, 1);
-    try std.testing.expectEqual(@as(f32, 0), moved.y);
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.sprite2d.Sprite2D}).count());
-    try std.testing.expectEqual(try std.fmt.parseInt(usize, "{{lamps}}", 10), w.query(.{e.lights2d.PointLight2D}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera2d.Camera2D}).count());
-}
-
-test "the keys of src/project.zon move the crate" {
-    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
-    defer h.deinit();
-    var q = h.ctx.world.query(.{ Transform2D, Mover }).chunks();
-    const crate = &q.next().?.slice(Transform2D)[0];
-    const start = crate.pos.x;
-    try h.tap(.{ .target = .{ .key = .D }, .ticks = 10 });
-    try std.testing.expect(crate.pos.x > start);
-    try h.tap(.{ .target = .{ .action = .{ .map = .left } }, .ticks = 20 });
-    try std.testing.expect(crate.pos.x < start);
-}
-
-test "a scene that does not load is reported and the open scene stays" {
-    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
-    defer h.deinit();
-    h.reload("not a scene");
-    try std.testing.expect(std.mem.find(u8, h.ctx.lastReport().?, "scenes/main.scene") != null);
-    try std.testing.expectEqual(@as(usize, 1), h.ctx.world.query(.{e.sprite2d.Sprite2D}).count());
+test {
+    _ = @import("main_test.zig");
 }
