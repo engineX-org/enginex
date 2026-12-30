@@ -102,6 +102,12 @@ const Slapback = struct {
 };
 // ANCHOR_END: tail
 
+// ANCHOR: play_once
+fn ring(world: *e.ecs.World, bell: e.ecs.Entity) audio.Handle {
+    return audio.Mixer.playOnce(world, .{ .asset = "audio/sfx/hit_0.wav", .at = bell, .volume_db = -3 }) catch .none;
+}
+// ANCHOR_END: play_once
+
 const Game = struct {
     pub fn install(ctx: *e.app.Ctx) void {
         _ = ctx;
@@ -251,4 +257,23 @@ test "audio: a listener and positional sources in a 3D scene file" {
     const text = try h.saveScene(gpa);
     defer gpa.free(text);
     try std.testing.expectEqualStrings(@embedFile("project/scenes/beach.scene"), text);
+}
+
+test "audio: playOnce plays a file by its name from where an entity is, and goes on when the entity is destroyed" {
+    var f: Files = undefined;
+    try f.init();
+    defer f.tmp.cleanup();
+    var h = try e.app.Harness(Game).init(gpa, .{
+        .name = "audio-doc",
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{} }" } },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    h.ctx.assets.files.setRoot(f.files.root());
+    h.ctx.audio.open(.{ .on = true, .device = false });
+    const bell = h.ctx.world.spawn(.{e.transform.Transform2D{}});
+    const voice = ring(h.ctx.world, bell);
+    h.ctx.world.destroy(bell);
+    try std.testing.expect(h.ctx.audio.isPlaying(voice));
 }

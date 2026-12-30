@@ -11,3 +11,7 @@ test "behaviour: 3D: a rule that names no component runs on a collision with any
 test "behaviour: 3D: a rule that names a component the game lacks never runs and is reported once" {
     try Rules(.@"3d").unknown();
 }
+
+test "behaviour: 3D: a touch spawns a prefab at the rule's entity plus the offset and another where the other entity is; they have no parent, join the scene of the rule, are not saved and go when the scene changes" {
+    try Rules(.@"3d").spawning();
+}

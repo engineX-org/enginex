@@ -36,8 +36,8 @@ or `.other_has` as it overrides any field.
 
 ## Actions
 
-An action destroys an entity, changes a field or starts an animation. This
-plate opens a door and plays its own `pressed` clip when the player steps on
+An action destroys an entity, changes a field, starts an animation, spawns a
+prefab, plays a sound or changes the scene. This plate opens a door and plays its own `pressed` clip when the player steps on
 it:
 
 ```zig
@@ -51,8 +51,11 @@ it:
 | `.tween` | Starts a tween of the field `.path` to `.to` over `.seconds`, with `.ease`. |
 | `.play_timeline` | Plays the timeline of the target's `TimelinePlayer` from its start. |
 | `.play_clip` | Plays `.clip` on the target's `SpriteAnimator2D` from its start. An empty `.clip` is the first clip of the sheet. A clip that is playing already goes on. |
+| `.spawn` | Makes an entity from the prefab file `.prefab` where the target is, moved by `.offset`, at the end of the phase. |
+| `.play_sound` | Plays the sound file `.sound` once, at `.volume_db` and `.pitch`, on `.bus`. With `.positional` it is heard from where the target is, at `.min_distance`, `.max_distance` and `.rolloff`. |
+| `.change_scene` | Changes to the scene file `.scene` once the world update of the tick is over. |
 
-Each action names its entity with `.target`:
+Each action but `.change_scene` names its entity with `.target`:
 
 | `.target` | The entity |
 | --- | --- |
@@ -73,9 +76,52 @@ that starts takes its field over, and the tween that ran on it ends with
 of the rule that ran last. A `.set` followed by a `.tween` of the same field in
 one rule runs the tween from the value that was set.
 
-Every action but `.destroy` uses `enginex.anim`, so the game calls
-`anim.install` as well as `behaviour.install`. A timeline the rule starts sits
-on the target with `.playing = false` until then.
+`.set`, `.tween`, `.play_timeline` and `.play_clip` use `enginex.anim`, so the
+game calls `anim.install` as well as `behaviour.install`. A timeline the rule
+starts sits on the target with `.playing = false` until then.
+
+### Spawn, sound and scene change
+
+This coin spawns a puff above itself and plays a sound when the player takes
+it, and the goal changes to the next scene:
+
+```zig
+{{#include ../../snippets/behaviour_goal.scene:goal}}
+```
+
+`.spawn` puts the root of the prefab at the world position the target has when
+the rule runs, plus `.offset` along the world axes. A 2D prefab takes the x and
+y of the offset. The root keeps the place its file gives it when the target has
+no transform, or a transform of the other kind. The new entity has no parent.
+It joins the scene of the rule's entity with `scene.InScene`, as
+[Scenes](scenes.md#entities-that-code-spawns) describes: a saved scene leaves
+it out, and unloading or changing that scene destroys it. A rule on an entity
+that is in no scene spawns an entity that is in none.
+
+`.play_sound` plays the file through `audio.Mixer.playOnce`, with no
+`AudioSource`. The sound plays to its end even when the same rule destroys its
+entity. With `.positional` the listener hears it from where the target is.
+`.min_distance`, `.max_distance` and `.rolloff` work as those of a positional
+`AudioSource` do, with the same defaults. Its level and pan are worked out when
+it starts and stay as they are. Without `.positional` the
+action does not use its target. When every voice of the mixer is busy the sound
+does not play, and nothing is reported.
+
+`.change_scene` does what `ctx.scenes.change` does: the scene loads, then every
+other one unloads. The change does not run inside the rule. The game runner
+makes it after the world update of the tick in which the rule ran, then calls
+the game's `sceneLoaded`, so the next tick runs in the new scene. The actions
+after `.change_scene` in the same rule still run, in the old scene. When
+several rules change the scene in one tick, the rule that ran last wins and the
+other scenes are never loaded. Rules run in a fixed order, the same on every
+run. A scene file that does not load leaves the scenes as they are.
+
+A game that owns its world calls `behaviour.changeScene` after its world
+update. It returns true when the scenes changed:
+
+```zig
+{{#include ../../snippets/behaviour.zig:own_world}}
+```
 
 An action that cannot run does nothing, and the actions after it still run. The
 game reports it once, in the world's reports and the editor console:
@@ -85,6 +131,9 @@ OnTouch of 'plate': the tween action does nothing: the entity it names is gone
 OnTouch of 'plate': the set action does nothing: anim: 'Door.speed': Door has no field 'speed' (fields: open)
 OnTouch of 'plate': the tween action does nothing: anim: 'Door.open': the entity has no Door
 OnTouch of 'plate': the play_clip action does nothing: the entity has no SpriteAnimator2D
+OnTouch of 'coin': the spawn action does nothing: no prefab file 'prefabs/puff.scene'
+OnTouch of 'coin': the play_sound action does nothing: cannot load the sound file 'sfx/coin.wav'
+OnTouch of 'goal': the change_scene action does nothing: scenes/next.scene: error: scene file not found
 ```
 
 ## Install
@@ -93,8 +142,9 @@ OnTouch of 'plate': the play_clip action does nothing: the entity has no SpriteA
 {{#include ../../snippets/behaviour.zig:install}}
 ```
 
-`behaviour.install` takes the registry the scenes load with, to find the
-component `.other_has` names. `anim.install` is there for the actions that
+`behaviour.install` takes the prefabs the scenes load with. A `.spawn` action
+reads its file through them, and their registry has the component `.other_has`
+names. `anim.install` is there for the actions that
 change a field or start an animation. A game from `enginex init` calls both.
 `OnTouch` is a built-in component, so the game does not list it in
 `components`.
@@ -139,6 +189,11 @@ the action, then fill its fields.
   has, with the field's kind.
 - `clip` lists the clips of the target's sheet when the target is `self` or a
   picked entity.
+- `prefab` and `scene` have a file button that lists the scene and prefab
+  files of the source folder, and `sound` one that lists the sound files of the
+  asset folder. A name with no file is drawn in red.
+- `min_distance`, `max_distance` and `rolloff` of a `play_sound` action show
+  while `positional` is on.
 
 The Inspector notes what stops the rule from running:
 
@@ -149,6 +204,8 @@ The Inspector notes what stops the rule from running:
 - An action has `target` on `entity` and no entity picked, no path, a path
   that names no field, a value of the wrong kind, an entity without the
   component or a clip the sheet lacks.
+- A `spawn` action has no prefab, a `play_sound` action no sound or a
+  `change_scene` action no scene.
 - An action needs `anim.install` and the game does not call it.
 - The game does not call `behaviour.install`.
 
@@ -160,6 +217,5 @@ that rule never runs.
 - A rule starts on a touch only. There is no rule for the end of a touch, a
   timer, the start of a scene, an input action or an animation event.
 - The condition is one component of the other entity.
-- A rule cannot send an event to game code, spawn a prefab, play a sound or
-  change the scene.
+- A rule cannot send an event to game code.
 - Rules hold no game state such as a score.

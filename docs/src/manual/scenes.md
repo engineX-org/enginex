@@ -153,14 +153,30 @@ A game that owns its world makes its own `Scenes` over that world:
 - `find(path)` returns the `LoadResult` of a loaded file, `first()` that of the
   file loaded first, and `pathAt(i)` the path of each file in load order.
 
-`unload` and `change` destroy only the entities that files made. An entity
-that game code spawns stays in the world, unless it has a `ChildOf` whose
-parent is destroyed. The transform systems of `transform.install2D` and
+### Entities that code spawns
+
+`unload` and `change` destroy the entities that the file made. An entity that
+game code spawns stays in the world unless it joins a scene. It joins with
+the component `scene.InScene`, which holds the `scope` of the scene's
+`LoadResult`:
+
+```zig
+{{#include ../../snippets/scenes.zig:in_scene}}
+```
+
+`unload` and `change` destroy an `InScene` entity with the scene of its scope.
+The entity has no scene id, so `save` does not write it, and a scene file
+cannot hold `InScene`. Add the component to an entity that exists with
+`world.add`. The `.spawn` action of a [rule](behaviour.md#actions) puts the
+entity it makes in the scene of the rule.
+
+`ChildOf` is the other way. The transform systems of `transform.install2D` and
 `transform.install3D` destroy the children of a destroyed parent, and theirs,
-at the end of the next tick, as [Transforms](transforms.md) explains. A level
+at the end of the next tick, as [Transforms](transforms.md) explains. A child
+of an entity that a scene file made goes one tick after that scene. A level
 that code builds can give each entity it spawns a `ChildOf` of one root
-entity, and destroying that root clears the level. A child of an entity that
-a scene file made goes with that scene.
+entity, and destroying that root clears the level. Use `InScene` for an entity
+that has no parent to hang on, or that must be gone before the next tick.
 
 Each load has its own `SceneId.scope`, so two loaded scenes may use the same
 ids and names. A `#Name` in a tween or a timeline finds the entity of its own

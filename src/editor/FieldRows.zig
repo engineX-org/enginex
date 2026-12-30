@@ -536,8 +536,19 @@ fn widget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
                 c.igPushID(sf.name.ptr);
                 ig.textColoredf(dim, "{s}", .{sf.name});
                 c.igSameLine();
-                c.igSetNextItemWidth(-std.math.floatMin(f32));
-                if (ctx.widget(sf, bytes[sf.offset..][0..sf.size])) changed = true;
+                const sub = bytes[sf.offset..][0..sf.size];
+                const asset: ?scene.AssetKind = if (sf.kind == .string) sf.hint.asset else null;
+                c.igSetNextItemWidth(if (asset != null) -34 else -std.math.floatMin(f32));
+                const missing = if (asset) |kind| ctx.missingFile(sf, scene.pick.sliceBytes(sub), kind) else false;
+                if (missing) c.igPushStyleColorImVec4(c.ImGuiCol_Text, missing_col);
+                if (ctx.widget(sf, sub)) changed = true;
+                if (missing) {
+                    c.igPopStyleColor();
+                    ui.marks.mark("missing:{s}", .{ctx.at()});
+                }
+                if (asset) |kind| {
+                    if (ctx.assetControls(sf, sub, kind)) changed = true;
+                }
                 c.igPopID();
                 c.igPopID();
                 ctx.where_len = sub_where;

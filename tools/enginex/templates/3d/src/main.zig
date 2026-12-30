@@ -36,7 +36,7 @@ pub const Game = struct {
         e.installDefaults(ctx.world);
         e.physics3d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer) });
         e.anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
-        e.behaviour.install(ctx.world, .{ .registry = ctx.registry });
+        e.behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {

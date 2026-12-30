@@ -1,7 +1,10 @@
 const anim = @import("anim/anim.zig");
 const app = @import("app.zig");
+const audio = @import("audio.zig");
 const behaviour = @import("behaviour.zig");
 const ecs = @import("ecs/ecs.zig");
+const fileio = @import("fileio.zig");
+const log = @import("log.zig");
 const math = @import("math.zig");
 const physics2d = @import("physics2d/physics2d.zig");
 const profile = @import("profile.zig");
@@ -17,13 +20,15 @@ const Layer = enum { mover, seed };
 
 const Player = struct {};
 
+const Puff = struct {};
+
 pub fn Rules(comptime dim: Dim) type {
     return struct {
         const d = if (dim == .@"2d") "2D" else "3D";
         const unit: f32 = if (dim == .@"2d") 100 else 1;
 
         const Game = struct {
-            pub const components = .{ if (dim == .@"2d") physics2d.Layers(Layer).Collider2D else physics3d.Layers(Layer).Collider3D, Player };
+            pub const components = .{ if (dim == .@"2d") physics2d.Layers(Layer).Collider2D else physics3d.Layers(Layer).Collider3D, Player, Puff };
 
             pub fn install(ctx: *app.Ctx) void {
                 var touch = physics2d.Layers(Layer).Matrix.none();
@@ -33,7 +38,7 @@ pub fn Rules(comptime dim: Dim) type {
                 } else {
                     physics3d.install(ctx.world, .{ .layers = touch, .gravity = physics3d.Vec3.zero, .workers = 1 });
                 }
-                behaviour.install(ctx.world, .{ .registry = ctx.registry });
+                behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
             }
         };
 
@@ -57,10 +62,57 @@ pub fn Rules(comptime dim: Dim) type {
         fn start(comptime entities: []const u8) !app.Harness(Game) {
             return app.Harness(Game).init(std.testing.allocator, .{
                 .name = "behaviour-test",
-                .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{\n" ++ entities ++ "} }" } },
+                .files = &.{
+                    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" },
+                    .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{\n" ++ entities ++ "} }" },
+                    .{ .path = "puff.scene", .bytes = ".{ .version = 1, .components = .{ .Transform" ++ d ++ " = .{ .pos = " ++ comptime vec(7) ++ " }, .Puff = .{} } }" },
+                },
                 .assets = false,
                 .audio = false,
             });
+        }
+
+        fn at(w: *ecs.World, e: ecs.Entity) [2]f32 {
+            if (dim == .@"2d") {
+                const p = w.get(transform.Transform2D, e).?.pos;
+                return .{ p.x / unit, p.y / unit };
+            }
+            const p = w.get(transform.Transform3D, e).?.pos;
+            return .{ p.x / unit, p.y / unit };
+        }
+
+        pub fn spawning() !void {
+            const rule = std.fmt.comptimePrint(".{{ .other_has = \"Player\", .actions = .{{ .{{ .spawn = .{{ .prefab = \"puff.scene\", .offset = .{{ 0, {d}, 0 }} }} }}, .{{ .spawn = .{{ .target = .other, .prefab = \"puff.scene\" }} }}, .{{ .destroy = .{{}} }} }} }}", .{0.5 * unit});
+            var h = try start(comptime seed(1, 2, rule) ++ mover(4, 0, ", .Player = .{}"));
+            defer h.deinit();
+            const w = h.ctx.world;
+            h.tick(60);
+            try std.testing.expect(!alive(&h, 1));
+            var above: usize = 0;
+            var beside: usize = 0;
+            var it = w.query(.{ecs.With(Puff)}).chunks();
+            while (it.next()) |ch| for (ch.entities()) |e| {
+                const p = at(w, e);
+                if (p[1] == 0.5) {
+                    above += 1;
+                    try std.testing.expectEqual(@as(f32, 2), p[0]);
+                } else {
+                    beside += 1;
+                    try std.testing.expectEqual(@as(f32, 0), p[1]);
+                    try std.testing.expect(p[0] > 1.5 and p[0] < 2);
+                }
+                try std.testing.expect(w.get(transform.ChildOf, e) == null and w.get(scene.SceneId, e) == null);
+                try std.testing.expectEqual(h.ctx.scenes.first().?.scope, w.get(scene.InScene, e).?.scope);
+            };
+            try std.testing.expectEqual(@as(usize, 1), above);
+            try std.testing.expectEqual(@as(usize, 1), beside);
+            try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
+
+            const saved = try h.saveScene(std.testing.allocator);
+            defer std.testing.allocator.free(saved);
+            try std.testing.expect(std.mem.find(u8, saved, "Puff") == null);
+            _ = try h.ctx.scenes.change("main.scene", .{});
+            try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
         }
 
         fn alive(h: *app.Harness(Game), id: u32) bool {
@@ -107,6 +159,10 @@ test "behaviour: 2D: a rule that names no component runs on a collision with any
 
 test "behaviour: 2D: a rule that names a component the game lacks never runs and is reported once" {
     try Rules(.@"2d").unknown();
+}
+
+test "behaviour: 2D: a touch spawns a prefab at the rule's entity plus the offset and another where the other entity is; they have no parent, join the scene of the rule, are not saved and go when the scene changes" {
+    try Rules(.@"2d").spawning();
 }
 
 test "behaviour: twenty rules that each name another missing component are reported once each, however long they touch" {
@@ -199,7 +255,7 @@ fn Doors(comptime with_anim: bool) type {
                 touch.collide(.mover, .seed);
                 physics2d.install(ctx.world, .{ .layers = touch, .gravity = math.v2(0, 0) });
                 if (with_anim) anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
-                behaviour.install(ctx.world, .{ .registry = ctx.registry });
+                behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
             }
         };
 
@@ -417,4 +473,222 @@ test "anim: set before the first step ends a tween the scene loaded with a creat
     try std.testing.expect(!w.isAlive(D.find(&h, 3)));
     h.tick(30);
     try std.testing.expectEqual(@as(f32, 7), door.height);
+}
+
+fn levelBytes(comptime frames: usize) [44 + frames * 2]u8 {
+    @setEvalBranchQuota(1_000_000);
+    var b: [44 + frames * 2]u8 = @splat(0);
+    @memcpy(b[0..4], "RIFF");
+    std.mem.writeInt(u32, b[4..8], 36 + frames * 2, .little);
+    @memcpy(b[8..16], "WAVEfmt ");
+    std.mem.writeInt(u32, b[16..20], 16, .little);
+    std.mem.writeInt(u16, b[20..22], 1, .little);
+    std.mem.writeInt(u16, b[22..24], 1, .little);
+    std.mem.writeInt(u32, b[24..28], audio.default_sample_rate, .little);
+    std.mem.writeInt(u32, b[28..32], audio.default_sample_rate * 2, .little);
+    std.mem.writeInt(u16, b[32..34], 2, .little);
+    std.mem.writeInt(u16, b[34..36], 16, .little);
+    @memcpy(b[36..40], "data");
+    std.mem.writeInt(u32, b[40..44], frames * 2, .little);
+    for (0..frames) |i| std.mem.writeInt(i16, b[44 + i * 2 ..][0..2], 16384, .little);
+    return b;
+}
+
+const level_wav = levelBytes(22050);
+const level_path = "sfx/level.wav";
+
+fn readSound(_: ?*anyopaque, rel: []const u8) ?[]u8 {
+    if (!std.mem.eql(u8, rel, level_path)) return null;
+    return fileio.alloc.dupe(u8, &level_wav) catch null;
+}
+
+fn sizeSound(_: ?*anyopaque, rel: []const u8) ?u64 {
+    return if (std.mem.eql(u8, rel, level_path)) level_wav.len else null;
+}
+
+const sound_handle: u8 = 1;
+
+fn openSound(_: ?*anyopaque, rel: []const u8) ?*anyopaque {
+    return if (std.mem.eql(u8, rel, level_path)) @constCast(&sound_handle) else null;
+}
+
+fn readAtSound(_: ?*anyopaque, _: *anyopaque, offset: u64, out: []u8) usize {
+    return fileio.copyAt(&level_wav, offset, out);
+}
+
+const Stage = struct {
+    pub const components = .{ physics2d.Layers(Layer).Collider2D, Player, Puff };
+
+    loads: u32 = 0,
+
+    pub fn install(ctx: *app.Ctx) void {
+        var touch = physics2d.Layers(Layer).Matrix.none();
+        touch.collide(.mover, .seed);
+        physics2d.install(ctx.world, .{ .layers = touch, .gravity = math.v2(0, 0) });
+        behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
+    }
+
+    pub fn sceneLoaded(g: *Stage, _: *app.Ctx) void {
+        g.loads += 1;
+    }
+
+    fn plate(comptime id: u32, comptime x: f32, comptime actions: []const u8) []const u8 {
+        return std.fmt.comptimePrint("    .{{ .id = {d}, .name = \"plate\", .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, 0 }} }}, .Body2D = .{{ .kind = .static }}, .Collider2D = .{{ .shape = .{{ .circle = 10 }}, .layer = .seed, .is_trigger = true }}, " ++
+            ".OnTouch = .{{ .other_has = \"Player\", .actions = .{{ {s} }} }} }} }},\n", .{ id, x, actions });
+    }
+
+    const player = "    .{ .id = 9, .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .kinematic, .velocity = .{ 300, 0 } }, .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .mover }, .Player = .{} } },\n";
+
+    fn start(comptime entities: []const u8) !app.Harness(Stage) {
+        return app.Harness(Stage).init(std.testing.allocator, .{
+            .name = "behaviour-test",
+            .files = &.{
+                .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" },
+                .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{\n" ++ entities ++ player ++ "} }" },
+                .{ .path = "two.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"two\", .components = .{} } } }" },
+                .{ .path = "three.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"three\", .components = .{} } } }" },
+                .{ .path = "puff.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{}, .Puff = .{} } }" },
+            },
+            .assets = false,
+            .asset_io = .{ .read = readSound, .size = sizeSound, .open = openSound, .readAt = readAtSound },
+            .audio = false,
+        });
+    }
+
+    fn heard(comptime ears_x: f32, comptime how: []const u8) ![2]f32 {
+        var h = try start(comptime plate(1, 100, ".{ .play_sound = .{ .sound = \"" ++ level_path ++ "\"" ++ how ++ " } }, .{ .destroy = .{} }") ++
+            std.fmt.comptimePrint("    .{{ .id = 2, .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, 0 }} }}, .AudioListener = .{{}} }} }},\n", .{ears_x}));
+        defer h.deinit();
+        h.ctx.audio.open(.{ .on = true, .device = false });
+        const plate_entity = h.ctx.scenes.first().?.find(1).?;
+        var ticks: u32 = 0;
+        while (h.ctx.audio.activeVoices() == 0 and ticks < 60) : (ticks += 1) h.tick(1);
+        try std.testing.expectEqual(@as(usize, 1), h.ctx.audio.activeVoices());
+        try std.testing.expect(!h.ctx.world.isAlive(plate_entity));
+        h.tick(5);
+        try std.testing.expectEqual(@as(usize, 1), h.ctx.audio.activeVoices());
+        try std.testing.expectEqual(@as(usize, 0), report.of(h.ctx.world).total);
+        var out: [2048]f32 = undefined;
+        for (0..2) |_| h.ctx.audio.mix(&out, 2);
+        return .{ out[out.len - 2], out[out.len - 1] };
+    }
+};
+
+test "behaviour: a touch plays a sound once in a headless run, and it plays on after the rule destroys its entity; a positional one is heard from the side its entity is on, at the level its distances give, and not at all from far away" {
+    const plain = try Stage.heard(-5000, "");
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), plain[0], 2e-3);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), plain[1], 2e-3);
+    const beside = try Stage.heard(36, ", .positional = true");
+    try std.testing.expectApproxEqAbs(@as(f32, 0.25), beside[0], 2e-3);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), beside[1], 2e-3);
+    const far = try Stage.heard(-5000, ", .positional = true");
+    try std.testing.expectEqual([2]f32{ 0, 0 }, far);
+    const near = try Stage.heard(36, ", .positional = true, .min_distance = 32, .max_distance = 96, .rolloff = .linear");
+    try std.testing.expectApproxEqAbs(@as(f32, 0), near[0], 2e-3);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.25), near[1], 2e-3);
+}
+
+test "behaviour: a touch changes the scene once the tick's world update is over and sceneLoaded runs once; the prefab a rule spawned and an entity code put in the scene go with the scene, and an entity code spawned outside it stays" {
+    var h = try Stage.start(comptime Stage.plate(1, 100, ".{ .spawn = .{ .prefab = \"puff.scene\" } }") ++ Stage.plate(2, 200, ".{ .change_scene = .{ .scene = \"two.scene\" } }"));
+    defer h.deinit();
+    const w = h.ctx.world;
+    const scenes = h.ctx.scenes;
+    const player = scenes.first().?.find(9).?;
+    const joined = w.spawn(.{scene.InScene{ .scope = scenes.first().?.scope }});
+    const loose = w.spawn(.{Player{}});
+    try std.testing.expectEqual(@as(u32, 1), h.game.loads);
+    h.tick(25);
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expect(scenes.find("main.scene") != null);
+    var ticks: u32 = 0;
+    while (scenes.find("two.scene") == null and ticks < 60) : (ticks += 1) h.tick(1);
+    try std.testing.expect(ticks > 5 and ticks < 60);
+    try std.testing.expectEqual(@as(usize, 1), scenes.count());
+    try std.testing.expectEqualStrings("two.scene", scenes.pathAt(0));
+    try std.testing.expectEqualStrings("two", w.get(scene.Name, scenes.first().?.find(1).?).?.str);
+    try std.testing.expect(!w.isAlive(player) and !w.isAlive(joined) and w.isAlive(loose));
+    try std.testing.expectEqual(@as(u32, 2), h.game.loads);
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expectEqual(@as(usize, 2), w.entityCount());
+    h.tick(30);
+    try std.testing.expectEqual(@as(u32, 2), h.game.loads);
+    try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
+}
+
+test "behaviour: when two rules change the scene in one tick the one that ran last wins, and the other scene is never loaded" {
+    var h = try Stage.start(comptime Stage.plate(1, 100, ".{ .change_scene = .{ .scene = \"two.scene\" } }") ++ Stage.plate(2, 100, ".{ .change_scene = .{ .scene = \"three.scene\" } }"));
+    defer h.deinit();
+    const scenes = h.ctx.scenes;
+    var ticks: u32 = 0;
+    while (scenes.find("main.scene") != null and ticks < 60) : (ticks += 1) h.tick(1);
+    try std.testing.expectEqual(@as(usize, 1), scenes.count());
+    try std.testing.expectEqualStrings("three.scene", scenes.pathAt(0));
+    try std.testing.expectEqual(@as(u32, 2), h.game.loads);
+}
+
+test "behaviour: a spawn of a missing prefab, a missing sound and a change to a missing scene are each reported once however many rules ask, the scene stays, and the actions after them run" {
+    const actions = ".{ .spawn = .{ .prefab = \"gone.scene\" } }, .{ .play_sound = .{ .sound = \"sfx/gone.wav\" } }, .{ .change_scene = .{ .scene = \"gone.scene\" } }, .{ .destroy = .{} }";
+    var h = try Stage.start(comptime Stage.plate(1, 100, actions) ++ Stage.plate(2, 200, actions) ++ Stage.plate(3, 300, ".{ .spawn = .{} }, .{ .play_sound = .{} }, .{ .change_scene = .{} }, .{ .destroy = .{} }"));
+    defer h.deinit();
+    const w = h.ctx.world;
+    const loaded = h.ctx.scenes.first().?;
+    const plates = [_]ecs.Entity{ loaded.find(1).?, loaded.find(2).?, loaded.find(3).? };
+    log.expectErr(.{ .contains = "audio: cannot load the sound sfx/gone.wav" });
+    h.tick(90);
+    try std.testing.expect(log.endExpectedErr());
+    for (plates) |e| try std.testing.expect(!w.isAlive(e));
+    try std.testing.expectEqualStrings("main.scene", h.ctx.scenes.pathAt(0));
+    try std.testing.expectEqual(@as(u32, 1), h.game.loads);
+    try std.testing.expectEqual(@as(usize, 0), h.ctx.audio.activeVoices());
+    const r = report.of(w);
+    var buf: [8][]const u8 = undefined;
+    for (0..r.len()) |i| buf[i] = r.at(i);
+    const lines = buf[0..r.len()];
+    try std.testing.expectEqual(@as(usize, 6), r.total);
+    try std.testing.expect(has(lines, "OnTouch of 'plate': the spawn action does nothing: no prefab file 'gone.scene'"));
+    try std.testing.expect(has(lines, "OnTouch of 'plate': the play_sound action does nothing: cannot load the sound file 'sfx/gone.wav'"));
+    try std.testing.expect(has(lines, "OnTouch of 'plate': the change_scene action does nothing: gone.scene: error: scene file not found"));
+    try std.testing.expect(has(lines, "OnTouch of 'plate': the spawn action does nothing: it names no prefab file"));
+    try std.testing.expect(has(lines, "OnTouch of 'plate': the play_sound action does nothing: it names no sound file"));
+    try std.testing.expect(has(lines, "OnTouch of 'plate': the change_scene action does nothing: it names no scene file"));
+}
+
+const world_actions_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "goal",
+    \\            .components = .{
+    \\                .OnTouch = .{ .actions = .{ .{ .spawn = .{ .target = .other, .entity = null, .prefab = "puff.scene", .offset = .{ 0, -16, 0 } } }, .{ .play_sound = .{ .target = .entity, .entity = 2, .sound = "sfx/level.wav", .volume_db = -6, .pitch = 1, .bus = .sfx, .positional = true, .min_distance = 64, .max_distance = null, .rolloff = .linear } }, .{ .change_scene = .{ .scene = "two.scene" } } } },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .name = "bell",
+    \\            .components = .{},
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+test "behaviour: a scene with a spawn, a play_sound and a change_scene action is saved as it was read, and its entity reference reaches the entity" {
+    var h = try app.Harness(Stage).init(std.testing.allocator, .{
+        .name = "behaviour-test",
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = world_actions_scene } },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    const loaded = h.ctx.scenes.first().?;
+    const actions = h.ctx.world.get(behaviour.OnTouch, loaded.find(1).?).?.actions.slice();
+    try std.testing.expectEqual(behaviour.Target.other, actions[0].spawn.target);
+    try std.testing.expectEqual(@as(f32, -16), actions[0].spawn.offset.y);
+    try std.testing.expect(actions[1].play_sound.entity.eql(loaded.find(2).?));
+    try std.testing.expectEqualStrings("two.scene", actions[2].change_scene.scene);
+    const saved = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(saved);
+    try std.testing.expectEqualStrings(world_actions_scene, saved);
 }

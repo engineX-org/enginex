@@ -77,6 +77,7 @@ const Entity = ecs.Entity;
 const Mask = ecs.Mask;
 const Diag = reflect.Diag;
 const SceneId = comps.SceneId;
+const InScene = comps.InScene;
 const Name = comps.Name;
 const PrefabLink = comps.PrefabLink;
 const PrefabChild = comps.PrefabChild;
@@ -168,9 +169,20 @@ pub const LoadResult = struct {
         return r.arena.allocator();
     }
 
-    /// Destroys every entity of the scene that is still alive.
+    /// Destroys every entity of the scene that is still alive, and every entity whose `InScene` names
+    /// `scope`. A result with scope 0, which a `load` without `LoadOptions.scope` has, takes no `InScene`
+    /// entity with it.
     pub fn unload(r: *LoadResult, world: *ecs.World) void {
         for (r.entities) |e| world.destroy(e);
+        if (r.scope == 0) return;
+        const gpa = r.arena.child_allocator;
+        var joined: std.ArrayList(Entity) = .empty;
+        defer joined.deinit(gpa);
+        var it = world.query(.{InScene}).chunks();
+        while (it.next()) |ch| for (ch.entities(), ch.slice(InScene)) |e, in| {
+            if (in.scope == r.scope) joined.append(gpa, e) catch @panic("scene: out of memory");
+        };
+        for (joined.items) |e| world.destroy(e);
     }
 };
 

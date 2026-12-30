@@ -11,7 +11,8 @@
 //!     pub fn create(o: struct { gpa: Allocator, ctx: *Ctx[, flags: Flags] }) !*G // allocates the game with `o.gpa`; the scene is loaded
 //!     pub fn destroy(g: *G) void                           // frees what `create` made, `g` too; required with `create`
 //!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after start, `ctx.reloadScene`, every editor rebuild (a
-//!                                                          // failed one too), and a tick that changed `ctx.scenes`;
+//!                                                          // failed one too), a tick that changed `ctx.scenes`, and
+//!                                                          // a rule's `change_scene`, once the world has updated;
 //!                                                          // the runner propagates the transforms after it
 //!     pub fn tick(g: *G, ctx: *Ctx, dt: f32) void          // fixed tick; the world updates after it
 //!     pub fn render(g: *G, ctx: *Ctx, alpha: f32) void     // after the render hooks of the world ran: HUD, overlays
@@ -60,6 +61,7 @@
 const app = @import("app.zig");
 const Assets = @import("Assets.zig");
 const audio = @import("audio.zig");
+const behaviour = @import("behaviour.zig");
 const build_options = @import("build_options");
 const cpu = @import("platform/cpu.zig");
 const data_files = @import("data_files.zig");
@@ -925,6 +927,7 @@ fn Runner(G: type) type {
             if (@hasDecl(G, "tick")) G.tick(r.game, &r.ctx, dt);
             if (r.hasScene() and r.scenes.generation != r.seen_generation) r.sceneLoaded(.{});
             if (r.hasScene() and r.opts.world_update == .after_tick) r.world.updateScaled(dt, real_dt);
+            if (r.hasScene() and behaviour.changeScene(&r.world, .{ .scenes = &r.scenes })) r.sceneLoaded(.{});
             if (r.ctx.reload_requested) {
                 r.ctx.reload_requested = false;
                 if (r.hasScene()) {

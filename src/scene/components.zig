@@ -12,6 +12,17 @@ pub const SceneId = struct {
     scope: u32 = 0,
 };
 
+/// Puts an entity that code spawned in a loaded scene: unloading that scene, or changing away from it,
+/// destroys the entity with the entities the file made. `scope` is the `LoadResult.scope` of the scene,
+/// which `Scenes` gives every load. Spawn the entity with it, or add it later:
+///
+///     _ = world.spawn(.{ Bullet{}, scene.InScene{ .scope = ctx.scenes.first().?.scope } });
+///
+/// The entity has no `SceneId`, so `save` does not write it. A scene file cannot hold `InScene`.
+pub const InScene = struct {
+    scope: u32,
+};
+
 /// The entity's name in the file. The string belongs to the scene's arena.
 pub const Name = struct {
     str: []const u8,

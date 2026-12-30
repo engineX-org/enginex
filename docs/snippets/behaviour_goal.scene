@@ -1,0 +1,43 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: goal
+        .{
+            .id = 1,
+            .name = "coin",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 30, 0 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
+                .OnTouch = .{ .other_has = "Player", .actions = .{
+                    .{ .spawn = .{ .prefab = "prefabs/puff.scene", .offset = .{ 0, -16, 0 } } },
+                    .{ .play_sound = .{ .sound = "sfx/coin.wav" } },
+                    .{ .destroy = .{} },
+                } },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "goal",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 300, 0 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
+                .OnTouch = .{ .other_has = "Player", .actions = .{
+                    .{ .change_scene = .{ .scene = "scenes/main.scene" } },
+                } },
+            },
+        },
+        // ANCHOR_END: goal
+        .{
+            .id = 3,
+            .name = "player",
+            .components = .{
+                .Transform2D = .{},
+                .Body2D = .{ .kind = .kinematic, .velocity = .{ 300, 0 } },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .player },
+                .Player = .{},
+            },
+        },
+    },
+}
