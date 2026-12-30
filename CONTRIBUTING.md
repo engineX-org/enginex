@@ -137,6 +137,7 @@ Each feature has one example that shows the current way to use it.
 | `Sprite2D` texel pivot, scene order of equal `z`                     | sprite2d                              |
 | `Parallax2D`, `SpriteAnimator2D` on a packed atlas, tweens, delayed calls, unscaled time | courier                  |
 | 2D lights                                                            | lights2d                              |
+| `TileMap2D`, tile sets                                               | tiles2d                               |
 | `GpuParticles2D`                                                     | particles2d                           |
 | 2D meshes, SMAA in 2D                                                | mesh2d                                |
 | 2D culling                                                           | culling2d                             |

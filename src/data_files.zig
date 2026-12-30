@@ -12,6 +12,7 @@ pub const timeline = ".timeline";
 pub const atlas = ".atlas";
 pub const skel2d = ".skel2d";
 pub const clips2d = ".clips2d";
+pub const tileset = ".tileset";
 
 pub const embedded = [_][]const u8{ scene, material, zon, animgraph, anim2d, timeline, atlas, skel2d, clips2d };
 
@@ -26,7 +27,7 @@ pub const sounds = [_][]const u8{ ".wav", ".mp3", ".ogg" };
 pub const fonts = [_][]const u8{".ttf"};
 pub const models = [_][]const u8{ ".glb", ".gltf" };
 /// Data files the engine reads from the asset folder.
-pub const asset_data = [_][]const u8{ ".navmesh", ".navmesh2d", ".bonemap" };
+pub const asset_data = [_][]const u8{ ".navmesh", ".navmesh2d", ".bonemap", tileset };
 
 pub const Kind = enum { scene, data, image, sound, font, model };
 

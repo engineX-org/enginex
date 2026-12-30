@@ -9,18 +9,25 @@
 //!     const h = ctx.audio.stream(music, .{ .bus = .music, .volume_db = -6 }) orelse return;
 //!     ctx.audio.fadeOut(h, 2.0);
 //!
-//! A scene starts a sound from an `AudioSource` component; `Mixer.install` adds its system to a world.
+//! A scene starts a sound from an `AudioSource` component; `Mixer.install` adds its system to a world. A positional
+//! source is heard from where its entity is, by the `AudioListener` or the live camera.
 const log = @import("log.zig");
 const sokol = @import("sokol");
 const std = @import("std");
 const saudio = sokol.audio;
 const Assets = @import("Assets.zig");
+const camera3d = if (profile.has3d) @import("camera3d.zig") else struct {};
+const CameraBrain2D = @import("camera2d/brain.zig").CameraBrain2D;
 const decoder = @import("audio_decoder.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const m = @import("math.zig");
+const m3 = @import("math3d.zig");
+const profile = @import("profile.zig");
 const reflect = @import("scene/reflect.zig");
+const report = @import("report.zig");
 const sync = @import("platform/sync.zig");
+const tr = @import("transform.zig");
 const alloc = fileio.alloc;
 
 /// The sample rate the mixer asks the audio device for, and the one a mixer without a device runs at unless `open` says
@@ -1063,8 +1070,8 @@ pub const Mixer = struct {
     fn startFade(mx: *Mixer, o: struct { h: Handle, db: f32, seconds: f32, stop_when_done: bool }) void {
         mx.acquire();
         defer mx.release();
-        if (mx.voiceAt(o.h)) |vc| vc.fade = .{ .from = vc.volume_db, .to = o.db, .dur = @max(o.seconds, 0.0001), .stop = o.stop_when_done };
-        if (mx.streamAt(o.h)) |sv| sv.fade = .{ .from = sv.volume_db, .to = o.db, .dur = @max(o.seconds, 0.0001), .stop = o.stop_when_done };
+        if (mx.voiceAt(o.h)) |vc| vc.fade = .{ .from = @max(vc.volume_db, -80), .to = o.db, .dur = @max(o.seconds, 0.0001), .stop = o.stop_when_done };
+        if (mx.streamAt(o.h)) |sv| sv.fade = .{ .from = @max(sv.volume_db, -80), .to = o.db, .dur = @max(o.seconds, 0.0001), .stop = o.stop_when_done };
     }
 
     pub fn activeVoices(mx: *Mixer) usize {
@@ -1311,25 +1318,118 @@ pub const Mixer = struct {
         return found;
     }
 
-    /// Adds the system that plays `AudioSource` components (`.update`) through this mixer. The game runner does it
-    /// for the world it makes (`project.zon` names a start scene); a game that makes its own world calls it. Calling it twice adds one system.
+    /// Adds the system that plays `AudioSource` components through this mixer. It runs in `.post_update`, in the set
+    /// `.view`, after the transforms and the cameras, so a positional source is heard from where things are at the
+    /// end of the tick. The game runner does it for the world it makes (`project.zon` names a start scene); a game that
+    /// makes its own world calls it. Calling it twice adds one system.
     pub fn install(mx: *Mixer, w: *ecs.World) void {
         if (!w.firstInstall(Mixer)) return;
         w.insertResource(Output{ .mixer = mx });
-        w.addSystem(.update, sourceSystem);
+        w.configureSet(.post_update, .view, .{ .after = &.{.transform} });
+        w.addSystemIn(.post_update, .view, "audio.sources", sourceSystem);
     }
 };
 
-const Output = struct { mixer: *Mixer };
+const Output = struct { mixer: *Mixer, warned_listeners: bool = false };
+
+/// Where positional `AudioSource` components are heard from. An entity with `AudioListener` and a `Transform2D`
+/// hears the sources that have a `Transform2D`; one with a `Transform3D` hears those with a `Transform3D`. Without
+/// a listener of the kind, the live camera of the main view listens: the 2D camera brain's output 0, or the 3D
+/// camera brain. With two or more listeners of a kind the one with the lowest entity index listens, and the world's
+/// `report` gets one line about it. A 2D listener hears sideways along world x, whatever its turn; a 3D listener along its right, +x
+/// turned by its rotation.
+pub const AudioListener = struct {
+    pub const scene_group = "Audio";
+};
+
+/// The distances a positional `AudioSource` uses when it leaves `min_distance` or `max_distance` null.
+pub const Distances = struct { min: f32, max: f32 };
+
+/// Metres: full level within a metre, silent from 50 on.
+pub const distances_3d: Distances = .{ .min = 1, .max = 50 };
+
+/// World pixels: full level within 128, silent from 1280 on, the width of the default canvas. A source at the edge of
+/// that canvas, 640 from its centre, plays at about -19 dB with `.inverse`.
+pub const distances_2d: Distances = .{ .min = 128, .max = 1280 };
+
+/// How the level of a positional `AudioSource` falls with its distance `d` from the listener. Both play at full
+/// level up to `min_distance` and are silent from `max_distance` on.
+pub const Rolloff = enum {
+    /// In a straight line: `1 - (d - min) / (max - min)`.
+    linear,
+    /// As `min / d`, the way sound falls in the open, lowered and scaled to reach silence at `max`:
+    /// `(min / d - min / max) / (1 - min / max)`.
+    inverse,
+};
+
+const Heard = struct { volume_db: f32, pan: f32 };
+
+const Ears = struct {
+    flat: ?m.Vec2 = null,
+    space: ?struct { pos: m3.Vec3, right: m3.Vec3 } = null,
+
+    fn find(w: *ecs.World, out: *Output) Ears {
+        var ears: Ears = .{};
+        var counts: [2]usize = .{ 0, 0 };
+        inline for (.{ tr.GlobalTransform2D, tr.GlobalTransform3D }, &counts) |G, *count| {
+            var best: ?ecs.Entity = null;
+            var it = w.query(.{ G, ecs.With(AudioListener) }).chunks();
+            while (it.next()) |ch| for (ch.entities(), ch.slice(G)) |e, g| {
+                count.* += 1;
+                if (best != null and best.?.index < e.index) continue;
+                best = e;
+                if (comptime G == tr.GlobalTransform2D) ears.flat = g.pos else ears.space = .{ .pos = g.pos, .right = g.rot.rotate(m3.Vec3.right) };
+            };
+        }
+        if ((counts[0] > 1 or counts[1] > 1) and !out.warned_listeners) {
+            out.warned_listeners = true;
+            report.add(w, "audio: the world has {d} 2D and {d} 3D AudioListener entities; the one with the lowest entity index of each kind listens", .{ counts[0], counts[1] });
+        }
+        if (ears.flat == null) if (w.resource(CameraBrain2D)) |b| if (b.outputs[0].valid) {
+            ears.flat = b.outputs[0].cur.center;
+        };
+        if (comptime profile.has3d) if (ears.space == null) if (w.resource(camera3d.CameraBrain3D)) |b| if (b.valid) {
+            ears.space = .{ .pos = b.cur.pos, .right = b.cur.rot.rotate(m3.Vec3.right) };
+        };
+        return ears;
+    }
+
+    fn hear(ears: *const Ears, o: struct { w: *ecs.World, e: ecs.Entity, src: *const AudioSource }) Heard {
+        const plain: Heard = .{ .volume_db = o.src.volume_db, .pan = o.src.pan };
+        if (!o.src.positional) return plain;
+        if (o.w.get(tr.GlobalTransform3D, o.e)) |g| {
+            const l = ears.space orelse return plain;
+            const d = g.pos.sub(l.pos);
+            return o.src.placed(.{ .distance = d.length(), .side = d.dot(l.right), .defaults = distances_3d });
+        }
+        if (o.w.get(tr.GlobalTransform2D, o.e)) |g| {
+            const l = ears.flat orelse return plain;
+            const d = g.pos.sub(l);
+            return o.src.placed(.{ .distance = d.length(), .side = d.x, .defaults = distances_2d });
+        }
+        return plain;
+    }
+};
 
 /// A sound or a stream that a scene file starts. The size of the file decides which: a file over
-/// `stream_threshold_bytes` streams and a smaller one plays as a sound. It has no position: the sound is heard the same everywhere.
+/// `stream_threshold_bytes` streams and a smaller one plays as a sound. A source that is not `positional` is heard
+/// the same everywhere.
 ///
 /// A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again),
 /// to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop
-/// ends. The system that applies it runs in the `.update` phase of a world that `Mixer.install` was called on.
-/// Changing `volume_db`, `pitch`, `pan` or the parameters of `mixer` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice
-/// starts. Destroying the entity or removing the component stops the voice.
+/// ends. The system that applies it runs in the `.post_update` phase of a world that `Mixer.install` was called on.
+/// Changing `volume_db`, `pitch`, `pan`, the distances or the parameters of `mixer` while it plays takes effect in
+/// the same tick; `asset`, `loop` and `bus` apply when the voice starts. Destroying the entity or removing the
+/// component stops the voice.
+///
+/// A `positional` source on an entity with a `Transform2D` or a `Transform3D` is heard from there, by the
+/// `AudioListener`: each tick its level falls with its distance from the listener by `rolloff`, and it pans to the
+/// side it is on, through the ramps of `Mixer.setVolumeDb` and `Mixer.setPan`, so a moving source never clicks.
+/// The pan is the source's offset along the listener's right divided by its distance, or by `min_distance` when it
+/// is nearer, so a source near the listener moves towards the centre. The source's own `pan` adds to it. A stereo source keeps both
+/// channels and is balanced as `Mixer.setPan` does. Beyond `max_distance` it is silent and its voice plays on, so a
+/// loop keeps its place. A positional source with no transform, or with no listener and no live camera of its
+/// kind, plays as one that is not positional.
 pub const AudioSource = struct {
     pub const scene_group = "Audio";
     /// A `.wav`, `.mp3` or `.ogg` file below the asset root.
@@ -1347,6 +1447,16 @@ pub const AudioSource = struct {
     /// Start playing on the first tick. False waits for the game to set `playing`.
     play_on_start: bool = true,
     bus: Bus = .sfx,
+    /// Heard from where the entity is, by the `AudioListener`. See above.
+    positional: bool = false,
+    /// A positional source this near the listener, or nearer, plays at its full level: metres in 3D, pixels in 2D.
+    /// Null takes `distances_3d.min` or `distances_2d.min`.
+    min_distance: ?f32 = null,
+    /// A positional source this far from the listener, or farther, is silent: metres in 3D, pixels in 2D. Null
+    /// takes `distances_3d.max` or `distances_2d.max`.
+    max_distance: ?f32 = null,
+    /// How the level falls between `min_distance` and `max_distance`.
+    rolloff: Rolloff = .inverse,
     /// The effects the sound goes through before its bus, in order. Their state is the source's own: it is made
     /// on the first tick and when an effect is added, and freed with the component.
     mixer: Chain = .{},
@@ -1391,7 +1501,19 @@ pub const AudioSource = struct {
         .volume_db = .{ .min = -80, .max = 12, .step = 0.5 },
         .pitch = .{ .min = 0.01, .max = 16, .step = 0.01 },
         .pan = .{ .min = -1, .max = 1, .step = 0.05 },
+        .min_distance = .{ .min = 0, .step = 0.1 },
+        .max_distance = .{ .min = 0, .step = 0.5 },
     };
+
+    fn placed(self: *const AudioSource, o: struct { distance: f32, side: f32, defaults: Distances }) Heard {
+        const near = @max(self.min_distance orelse o.defaults.min, 1e-4);
+        const far = @max(self.max_distance orelse o.defaults.max, near);
+        const level: f32 = if (o.distance <= near) 1 else if (o.distance >= far) 0 else switch (self.rolloff) {
+            .linear => 1 - (o.distance - near) / (far - near),
+            .inverse => (near / o.distance - near / far) / (1 - near / far),
+        };
+        return .{ .volume_db = self.volume_db + m.linearToDb(level), .pan = std.math.clamp(self.pan + o.side / @max(o.distance, near), -1, 1) };
+    }
 
     pub fn deinit(self: *AudioSource) void {
         for (&self.owned) |*own| if (own.*) |p| {
@@ -1405,20 +1527,23 @@ pub const AudioSource = struct {
         self.chain = null;
     }
 
-    fn startVoice(self: *AudioSource, mx: *Mixer, files: *const fileio.AssetFiles) ?Handle {
+    fn startVoice(self: *AudioSource, o: Tick) ?Handle {
         if (self.asset.len == 0) return null;
-        self.applied_db = self.volume_db;
+        self.applied_db = o.heard.volume_db;
         self.applied_pitch = self.pitch;
-        self.applied_pan = self.pan;
-        if ((files.size(self.asset) orelse 0) > stream_threshold_bytes) {
-            const data = mx.cachedStream(files, self.asset) orelse return null;
-            return mx.streamWith(.{ .data = data, .o = .{ .volume_db = self.volume_db, .pitch = self.pitch, .pan = self.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
+        self.applied_pan = o.heard.pan;
+        if ((o.files.size(self.asset) orelse 0) > stream_threshold_bytes) {
+            const data = o.mx.cachedStream(o.files, self.asset) orelse return null;
+            return o.mx.streamWith(.{ .data = data, .o = .{ .volume_db = o.heard.volume_db, .pitch = self.pitch, .pan = o.heard.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
         }
-        const snd = mx.cachedSound(files, self.asset) orelse return null;
-        return mx.playWith(.{ .snd = snd, .o = .{ .volume_db = self.volume_db, .pitch = self.pitch, .pan = self.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
+        const snd = o.mx.cachedSound(o.files, self.asset) orelse return null;
+        return o.mx.playWith(.{ .snd = snd, .o = .{ .volume_db = o.heard.volume_db, .pitch = self.pitch, .pan = o.heard.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
     }
 
-    fn tick(self: *AudioSource, mx: *Mixer, files: *const fileio.AssetFiles) void {
+    const Tick = struct { mx: *Mixer, files: *const fileio.AssetFiles, heard: Heard };
+
+    fn tick(self: *AudioSource, o: Tick) void {
+        const mx = o.mx;
         for (&self.mixer.effects) |*e| {
             if (e.* == .custom and e.custom.effect.borrowed) @panic("audio: an AudioSource holds a custom effect made with Effect.of; set it with AudioSource.setEffect, which copies its parameters");
         }
@@ -1433,7 +1558,7 @@ pub const AudioSource = struct {
             self.playing = false;
         }
         if (self.playing and self.voice.isNone()) {
-            self.voice = self.startVoice(mx, files) orelse blk: {
+            self.voice = self.startVoice(o) orelse blk: {
                 self.playing = false;
                 break :blk .none;
             };
@@ -1441,30 +1566,31 @@ pub const AudioSource = struct {
             mx.stop(self.voice);
             self.voice = .none;
         } else if (!self.voice.isNone()) {
-            if (self.volume_db != self.applied_db) {
-                self.applied_db = self.volume_db;
-                mx.setVolumeDb(self.voice, self.volume_db);
+            if (o.heard.volume_db != self.applied_db) {
+                self.applied_db = o.heard.volume_db;
+                mx.setVolumeDb(self.voice, o.heard.volume_db);
             }
             if (self.pitch != self.applied_pitch) {
                 self.applied_pitch = self.pitch;
                 mx.setPitch(self.voice, self.pitch);
             }
-            if (self.pan != self.applied_pan) {
-                self.applied_pan = self.pan;
-                mx.setPan(self.voice, self.pan);
+            if (o.heard.pan != self.applied_pan) {
+                self.applied_pan = o.heard.pan;
+                mx.setPan(self.voice, o.heard.pan);
             }
         }
     }
 };
 
 fn sourceSystem(w: *ecs.World) void {
-    const mx = w.resource(Output).?.mixer;
+    const out = w.resource(Output).?;
     const files = &(Assets.of(w) orelse return).files;
+    const ears: Ears = .find(w, out);
     var it = w.query(.{*AudioSource}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(AudioSource)) |*src| src.tick(mx, files);
+        for (ch.entities(), ch.slice(AudioSource)) |e, *src| src.tick(.{ .mx = out.mixer, .files = files, .heard = ears.hear(.{ .w = w, .e = e, .src = src }) });
     }
 }
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{AudioSource};
+pub const components = .{ AudioSource, AudioListener };

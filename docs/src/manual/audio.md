@@ -114,8 +114,8 @@ A reverb's time is its longest delay and a custom effect's is its `tailFrames`. 
 ## Audio in a scene
 
 An `AudioSource` component plays a sound or a stream from a scene file. The
-size of the file decides which: a file over `audio.stream_threshold_bytes`, 1 MiB, streams and a smaller one plays as a sound. It
-has no position, so the sound is heard the same everywhere. Its `mixer.effects`
+size of the file decides which: a file over `audio.stream_threshold_bytes`, 1 MiB, streams and a smaller one plays as a sound. A
+source that is not `positional` is heard the same everywhere. Its `mixer.effects`
 is its chain: four slots, each an `Effect`, run before the bus.
 
 ```zig
@@ -126,8 +126,10 @@ The [components reference](../reference/components.md#audiosource) lists its
 fields with their types and defaults.
 
 `asset`, `loop` and `bus` apply when the voice starts. `volume_db`, `pitch`,
-`pan` and the parameters of the chain apply on the next tick while the sound
-plays, through the same ramp as the handle's setters.
+`pan`, the distances and the parameters of the chain apply in the same tick
+while the sound plays, through the same ramp as the handle's setters. The
+system runs in `.post_update`, in the set `.view`, after the transforms and the
+cameras.
 
 The source keeps its own state for its effects: the system makes it on the
 first tick and frees it with the component. Playing the source again uses the
@@ -152,6 +154,66 @@ Add an `AudioSource` with **Add component** in the Inspector. Open
 kinds, and the parameters of the chosen kind below it. A `custom` slot has a
 second list with the effect types the game registered, then that type's
 fields. An edit is saved with the scene and can be undone like any other.
+
+## Positional sound
+
+A source with `positional = true` is heard from where its entity is. Surf
+sounds from the beach and a splash from the float:
+
+```zig
+{{#include ../../snippets/project/scenes/beach.scene}}
+```
+
+Each tick the system measures the source's distance from the listener and
+sets the voice's level and pan through `setVolumeDb` and `setPan`. The 20 ms
+ramp of those setters means a moving source makes no click.
+
+- The listener is the entity with an `AudioListener` component. A listener with
+  a `Transform2D` hears the sources that have a `Transform2D`, and one with a
+  `Transform3D` hears the sources that have a `Transform3D`.
+- Without an `AudioListener` of the kind, the live camera listens: output 0 of
+  the 2D camera brain, or the 3D camera brain. The sound follows the camera as
+  it moves and blends.
+- With two or more listeners of one kind, the one with the lowest entity index
+  listens. The world's reports get one line about it, which the runner prints.
+- A source plays at full level up to `min_distance` and is silent from
+  `max_distance` on. The distances are in metres in 3D and in world pixels in
+  2D. A distance left null takes the default of the source's kind, in the
+  table below.
+- `rolloff` sets how the level falls between the two distances. The table
+  below gives both laws.
+- Pan is the source's distance along the listener's right divided by its
+  distance. A 3D listener's right is +x turned by its rotation. A 2D listener
+  pans along world x. A source nearer than `min_distance` pans towards the
+  centre, so a sound that passes through the listener does not jump from one
+  side to the other.
+- The source's own `volume_db` and `pan` add to what its place gives.
+- A stereo source keeps both channels, and pan balances them as `setPan` does.
+- A source beyond `max_distance` is silent and its voice keeps playing, so a
+  loop is at the right place when the listener comes back.
+- A positional source with no transform, or with no listener and no live
+  camera of its kind, plays as a source that is not positional.
+
+The engine does not shift the pitch of a moving source.
+
+| Kind | Default `min_distance`  | Default `max_distance`  | Constant                |
+| ---- | ----------------------- | ----------------------- | ----------------------- |
+| 3D   | 1 metre                 | 50 metres               | `audio.distances_3d`    |
+| 2D   | 128 pixels              | 1280 pixels             | `audio.distances_2d`    |
+
+1280 pixels is the width of the default canvas. A 2D source at the edge of that
+canvas, 640 pixels from its centre, plays at about -19 dB with `.inverse`. The
+2D defaults are fixed numbers, not read from the canvas, so a sound is as loud
+in a headless run as in a window. A game with a larger world or a zoomed
+camera sets the distances on its sources.
+
+| Rolloff    | Level at distance `d`                                  |
+| ---------- | ------------------------------------------------------ |
+| `.inverse` | `(min / d - min / max) / (1 - min / max)`, the default |
+| `.linear`  | `1 - (d - min) / (max - min)`                          |
+
+`.inverse` falls as `min / d`, the way sound falls in the open. It is lowered
+and scaled so it reaches silence at `max_distance`.
 
 ## Custom effects
 

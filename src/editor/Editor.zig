@@ -2,9 +2,9 @@
 //! with `create` and hands it the app loop with `run`.
 //!
 //! `run` hosts the app loop: the window shows the editor's panels (Hierarchy, Scene, Game, Inspector,
-//! Assets, Console, Profiler, Project Settings) in a docking layout, the game's frame is drawn through its render graph
-//! into the Scene and Game views, and the game ticks only while Play is on. The document
-//! (`doc.zig`) holds every edit, and `host.zig` is what the game provides.
+//! Assets, Console, Profiler, Tile Palette, Project Settings) in a docking layout, the game's frame
+//! is drawn through its render graph into the Scene and Game views, and the game ticks only while
+//! Play is on. The document (`doc.zig`) holds every edit, and `host.zig` is what the game provides.
 const data_files = @import("../data_files.zig");
 const sokol = @import("sokol");
 const std = @import("std");
@@ -61,6 +61,7 @@ const SheetEditor = @import("SheetEditor.zig");
 const Skel2dEditor = @import("Skel2dEditor.zig");
 const Stamp = @import("Stamp.zig");
 const Tabs = @import("Tabs.zig");
+const TilePaint = @import("TilePaint.zig");
 const Unsaved = @import("Unsaved.zig");
 const View3d = @import("View3d.zig");
 const Viewport = @import("Viewport.zig");
@@ -81,6 +82,7 @@ view3d: View3d = .{},
 scene_tool: gizmo.Op = .translate,
 stamp: Stamp = .{},
 scatter: Scatter = .{},
+tile_paint: TilePaint = .{},
 paste_sources: struct { tab_hash: u64 = 0, sids: std.ArrayList(u32) = .empty } = .{},
 tabs: Tabs = .{},
 
@@ -246,6 +248,7 @@ pub fn paste(ed: *Editor) void {
 pub fn endPainting(ed: *Editor) void {
     ed.stamp.stop(ed);
     ed.scatter.stop(ed);
+    ed.tile_paint.stop(ed);
 }
 
 pub fn snapping(ed: *const Editor) bool {
@@ -297,6 +300,7 @@ pub const Panel = enum {
     animation_editor,
     skeleton_2d,
     sprite_sheet,
+    tile_palette,
     bone_map,
     project_settings,
 
@@ -314,6 +318,7 @@ pub const Panel = enum {
             .animation_editor => "Animation Graph Editor",
             .skeleton_2d => "Skeleton 2D",
             .sprite_sheet => "Sprite Sheet",
+            .tile_palette => "Tile Palette",
             .bone_map => "Bone Map",
             .project_settings => "Project Settings",
         };
@@ -327,6 +332,7 @@ pub fn panelAvailable(e: *Editor, p: Panel) bool {
         .animation_graph => profile.has3d,
         .animation_editor, .sprite_sheet => e.doc.world().resource(anim.Anim) != null,
         .skeleton_2d => e.doc.world().resource(skel2d.Assets) != null,
+        .tile_palette => !e.is3d and TilePaint.present(e.doc.world()),
         .bone_map => blk: {
             if (comptime !profile.has3d) break :blk false;
             _ = e.doc.dataSets();
@@ -518,6 +524,7 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.view3d.gz_rest.deinit(e.gpa);
     e.view3d.alt_copy_sources.deinit(e.gpa);
     e.scatter.deinit(e.gpa);
+    e.tile_paint.stop(e);
     e.paste_sources.sids.deinit(e.gpa);
     e.viewport.dragged.deinit(e.gpa);
     e.items.deinit(e.gpa);
@@ -621,6 +628,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.anim_editor.draw(e);
     e.skel2d_editor.draw(e);
     e.sheet_editor.draw(e);
+    e.tile_paint.draw(e);
     e.project_settings.draw(e);
     if (comptime profile.has3d) e.bonemap_editor.draw(e);
     e.doc.previewAnimators(if (e.freeze_preview) 0 else dt);
@@ -743,6 +751,11 @@ pub fn shortcuts(e: *Editor) void {
             }
         }
         if (e.is3d and c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
+        if (!e.is3d and TilePaint.present(d.world())) {
+            for (std.enums.values(TilePaint.Tool)) |tool| {
+                if (tool.shortcut().pressed()) e.tile_paint.use(.{ .ed = e, .tool = tool });
+            }
+        }
     }
     if (keys.Shortcut.select_all.pressed()) e.report("select all", d.selectAll());
     if (d.editable()) {
@@ -976,7 +989,7 @@ pub fn toolbar(e: *Editor) void {
     c.igTextUnformatted("|");
     c.igSameLine();
     const stamped = e.stamp.path();
-    const painting = stamped != null or e.scatter.on();
+    const painting = stamped != null or e.scatter.on() or e.tile_paint.tool != null;
     const tools = [3]struct { op: gizmo.Op, key: keys.Shortcut, label: [:0]const u8, name: []const u8, tip2d: []const u8 }{
         .{ .op = .translate, .key = .move_tool, .label = "Move##gizmo_move", .name = "Move", .tip2d = ". Drag an arrow to move along one axis, or the entity to move freely. Snap uses the grid step." },
         .{ .op = .rotate, .key = .rotate_tool, .label = "Rotate##gizmo_rotate", .name = "Rotate", .tip2d = std.fmt.comptimePrint(". Drag the ring. Snap turns in steps of {d} degrees.", .{handles2d.snap_rotate_deg}) },
@@ -1079,6 +1092,9 @@ pub fn toolbar(e: *Editor) void {
     if (profile.has3d and e.is3d) {
         c.igSameLine();
         e.scatter.toolbar(e);
+    } else if (TilePaint.present(d.world())) {
+        c.igSameLine();
+        e.tile_paint.toolbar(e);
     }
     c.igSameLine();
     c.igTextUnformatted("|");
@@ -1235,6 +1251,7 @@ test {
     _ = @import("asset_refs.zig");
     _ = @import("clip_refs.zig");
     _ = @import("stamp_tests.zig");
+    _ = @import("tilepaint_tests.zig");
     if (profile.has3d) _ = @import("scatter_tests.zig");
     if (profile.has3d) _ = @import("tests3d.zig");
     _ = @import("quality_tests.zig");

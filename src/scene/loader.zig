@@ -849,6 +849,7 @@ const SaveState = struct {
             }
             const bytes = s.world.componentBytes(o.e, reg.ids[i]) orelse continue;
             if (derived.has(reg.ids[i])) continue;
+            if (entry.sync) |f| f(bytes, s.world, o.e);
             var base: []const u8 = s.def_buf[0..entry.size];
             var from_prefab = false;
             if (o.tn) |t| {

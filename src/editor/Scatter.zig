@@ -57,9 +57,9 @@ pub fn holds(s: *const Scatter, file: []const u8) bool {
 }
 
 /// Adds the prefab file `file`, a path below the source folder, to the picked ones, or takes it
-/// out when it is one of them. The brush is on while a file is picked, and the stamp tool ends. A
-/// stroke in progress ends first, as its own undo step. A file that `Doc.checkStampable` refuses
-/// and the open file are not picked.
+/// out when it is one of them. The brush is on while a file is picked, and the stamp tool and the
+/// tile tools end. A stroke in progress ends first, as its own undo step. A file that
+/// `Doc.checkStampable` refuses and the open file are not picked.
 pub fn toggle(s: *Scatter, o: struct { ed: *Editor, file: []const u8 }) void {
     const ed = o.ed;
     s.endStroke(ed);
@@ -72,6 +72,7 @@ pub fn toggle(s: *Scatter, o: struct { ed: *Editor, file: []const u8 }) void {
         return ed.report("scatter", err);
     };
     ed.stamp.stop(ed);
+    ed.tile_paint.stop(ed);
 }
 
 /// Back to the select tool, with no prefab picked. A stroke in progress ends as its own undo step.

@@ -688,6 +688,29 @@ The editor offers it only in 2D games.
 | `cover_x` | Cover (`.none`, `.low`, `.high`, `.both`) | `.none` | Which of the sprite's left (`low`) and right (`high`) edges stay at or past the view's edge. It applies only while the sprite is at least as wide as the view. |
 | `cover_y` | Cover (`.none`, `.low`, `.high`, `.both`) | `.none` | Which of the sprite's top (`low`) and bottom (`high`) edges stay at or past the view's edge. It applies only while the sprite is at least as high as the view. |
 
+## TileMap2D
+
+A grid of `columns` x `rows` cells, each `empty` or the index of a tile of `tile_set`. Needs `Transform2D`: the top left corner of cell (0, 0) sits at the entity's position, a cell is the tile size of the set wide and high at scale 1, and the grid turns and scales with the entity. `Map` reads and changes the cells; a change shows in the next frame and the colliders follow at the next tick. The world keeps the cells of each entity, not the component, so a copy of the component on another entity (`world.spawn`, a paste, a duplicate, a prefab instance) has cells of its own: those of the map it was copied from as they are now, or those of `cells`. Once the cells are read, the text `cells` names belongs to them, and a save of the scene replaces it: a value copied out of the world stays valid until the map it came from is saved and `Map.of`, a frame or a tick follows.
+
+The editor offers it only in 2D games.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `tile_set` | string | `""` | The `.tileset` file below the asset root. |
+| `columns` | u32 | `0` | Cells in a row. Changing it, or `rows`, keeps each cell inside both sizes, as `Map.resize` does. |
+| `rows` | u32 | `0` | Rows of cells. |
+| `cells` | string | `""` | The cells, row by row from the top left, as a scene file holds them: tokens split by spaces, each a tile index or `.` for an empty cell, with `*n` after it for n cells in a row of the same (`.*12 3*4 . 7`). Cells the text leaves out are empty. Change cells through `Map`; this text follows them when the scene is saved. |
+| `modulate` | Color | `.{ 1, 1, 1 }` | Multiplies the colour of the texels. |
+| `z` | i32 | `0` | Draw order within the layer, as for a `Sprite2D`: higher is in front, equal `z` in scene order. |
+| `layer` | string | `"world"` | The render graph layer the map draws into. |
+| `normal_layer` | string | `"normals"` | The layer whose canvas draws the normal map, for a graph with soft lights. |
+| `specular_layer` | string | `"speculars"` | The layer whose canvas draws the specular map, for a graph whose lights pass has a `specular` target. A map has no highlight; it covers the highlights of what is behind it. |
+| `light_layers` | u8 | `0` | Lights whose `light_mask` shares a bit with this touch the map; 0 is every light. |
+| `lit` | bool | `true` | Lights touch the map. Off, it is drawn as its atlas shows. |
+| `filter` | Filter (`.nearest`, `.linear`) | `.nearest` | `nearest` reads whole texels, for sharp pixel art. `linear` blends neighbouring texels and stays half a texel inside each tile, so its neighbours in the atlas do not bleed in. |
+| `visible` | bool | `true` | Off, the map is not drawn; its colliders stay. |
+| `collision_layer` | string | `"world"` | The collision layer of the colliders of the solid tiles: a tag of the enum the game gives `physics2d.install`. A name the enum lacks logs a warning and makes no colliders. |
+
 ## PointLight2D
 
 A point light. Needs `Transform2D`; a `PrevTransform2D` next to it makes it move smoothly between ticks.
@@ -986,7 +1009,7 @@ What an `SteerAgent` wants: go to, run from or wander. The target is `target` wh
 
 ## AudioSource
 
-A sound or a stream that a scene file starts. The size of the file decides which: a file over `stream_threshold_bytes` streams and a smaller one plays as a sound. It has no position: the sound is heard the same everywhere. A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again), to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop ends. The system that applies it runs in the `.update` phase of a world that `Mixer.install` was called on. Changing `volume_db`, `pitch`, `pan` or the parameters of `mixer` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice starts. Destroying the entity or removing the component stops the voice.
+A sound or a stream that a scene file starts. The size of the file decides which: a file over `stream_threshold_bytes` streams and a smaller one plays as a sound. A source that is not `positional` is heard the same everywhere. A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again), to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop ends. The system that applies it runs in the `.post_update` phase of a world that `Mixer.install` was called on. Changing `volume_db`, `pitch`, `pan`, the distances or the parameters of `mixer` while it plays takes effect in the same tick; `asset`, `loop` and `bus` apply when the voice starts. Destroying the entity or removing the component stops the voice. A `positional` source on an entity with a `Transform2D` or a `Transform3D` is heard from there, by the `AudioListener`: each tick its level falls with its distance from the listener by `rolloff`, and it pans to the side it is on, through the ramps of `Mixer.setVolumeDb` and `Mixer.setPan`, so a moving source never clicks. The pan is the source's offset along the listener's right divided by its distance, or by `min_distance` when it is nearer, so a source near the listener moves towards the centre. The source's own `pan` adds to it. A stereo source keeps both channels and is balanced as `Mixer.setPan` does. Beyond `max_distance` it is silent and its voice plays on, so a loop keeps its place. A positional source with no transform, or with no listener and no live camera of its kind, plays as one that is not positional.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -997,7 +1020,17 @@ A sound or a stream that a scene file starts. The size of the file decides which
 | `loop` | bool | `false` | Play again from the start when the file ends. A looping source keeps `playing` true. |
 | `play_on_start` | bool | `true` | Start playing on the first tick. False waits for the game to set `playing`. |
 | `bus` | Bus (`.music`, `.ambience`, `.sfx`) | `.sfx` |  |
+| `positional` | bool | `false` | Heard from where the entity is, by the `AudioListener`. See above. |
+| `min_distance` | ?f32 | `null` | A positional source this near the listener, or nearer, plays at its full level: metres in 3D, pixels in 2D. Null takes `distances_3d.min` or `distances_2d.min`. |
+| `max_distance` | ?f32 | `null` | A positional source this far from the listener, or farther, is silent: metres in 3D, pixels in 2D. Null takes `distances_3d.max` or `distances_2d.max`. |
+| `rolloff` | Rolloff (`.linear`, `.inverse`) | `.inverse` | How the level falls between `min_distance` and `max_distance`. |
 | `mixer` | Chain | `.{ .effects = .{ .none, .none, .none, .none } }` | The effects the sound goes through before its bus, in order. Their state is the source's own: it is made on the first tick and when an effect is added, and freed with the component. |
+
+## AudioListener
+
+Where positional `AudioSource` components are heard from. An entity with `AudioListener` and a `Transform2D` hears the sources that have a `Transform2D`; one with a `Transform3D` hears those with a `Transform3D`. Without a listener of the kind, the live camera of the main view listens: the 2D camera brain's output 0, or the 3D camera brain. With two or more listeners of a kind the one with the lowest entity index listens, and the world's `report` gets one line about it. A 2D listener hears sideways along world x, whatever its turn; a 3D listener along its right, +x turned by its rotation.
+
+A tag with no fields: write `.{}`.
 
 ## OnTouch
 

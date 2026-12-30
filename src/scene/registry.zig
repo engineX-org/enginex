@@ -105,6 +105,10 @@ pub const Entry = struct {
     /// fields, after the editor changed one. Both take the component's bytes.
     toFile: ?*const fn (bytes: []u8) void,
     fromFile: ?*const fn (bytes: []u8) void,
+    /// From `pub fn sceneSync(self: *T, world: *ecs.World, e: ecs.Entity) void`: brings the fields the file holds
+    /// up to date with state the world keeps for the component of `e`. `scene.save`, and the editor before it
+    /// copies a component, call it on the live component. Null without it.
+    sync: ?*const fn (bytes: []u8, world: *ecs.World, e: ecs.Entity) void,
     /// From `pub fn sceneNotes(self: *const T, world: *ecs.World, e: ecs.Entity, out: *Notes) void`: lines the
     /// Inspector shows under the component's fields, from state the fields do not hold. Null without it.
     notes: ?*const fn (world: *ecs.World, e: ecs.Entity, out: *Notes) void,
@@ -166,6 +170,9 @@ fn Thunks(T: type) type {
         }
         fn fromFile(bytes: []u8) void {
             reflect.fromFile(T, @ptrCast(@alignCast(bytes.ptr)));
+        }
+        fn sync(bytes: []u8, world: *ecs.World, e: ecs.Entity) void {
+            T.sceneSync(@ptrCast(@alignCast(bytes.ptr)), world, e);
         }
         fn notes(world: *ecs.World, e: ecs.Entity, out: *Notes) void {
             const v = world.get(T, e) orelse return;
@@ -246,6 +253,7 @@ fn makeEntry(T: type) Entry {
             .noteSpawned = th.noteSpawned,
             .toFile = if (reflect.hasRuntime(T)) th.toFile else null,
             .fromFile = if (reflect.hasRuntime(T)) th.fromFile else null,
+            .sync = if (@hasDecl(T, "sceneSync")) th.sync else null,
             .notes = if (@hasDecl(T, "sceneNotes")) th.notes else null,
             .add = th.add,
             .remove = th.remove,

@@ -74,6 +74,7 @@ request.
 | `test-sprite2d-editor` | Editor checks on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each in its context preview, and the Game view frames the game and reads a click as the game's own window of the same size does, under each aspect policy (window and GPU) |
 | `test-steering` | Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths) |
 | `test-steering2d` | Headless check of the steering example with 0 and 4 workers |
+| `test-tiles2d` | Rendered check of tile maps: every cell shows its tile of the atlas, a zoomed view records only the cells it sees, painted cells, draw order with sprites, and the lit and plain paths (window and GPU) |
 
 ## Rendered 3D checks
 
@@ -158,6 +159,7 @@ request.
 | `skel2d-check` | Run the checks, benches and probes of skel2d: zig build skel2d-check -- &lt;flags&gt; |
 | `sprite2d-check` | Run the checks, benches and probes of sprite2d: zig build sprite2d-check -- &lt;flags&gt; |
 | `steering2d-check` | Run the checks, benches and probes of steering2d: zig build steering2d-check -- &lt;flags&gt; |
+| `tiles2d-check` | Run the checks, benches and probes of tiles2d: zig build tiles2d-check -- &lt;flags&gt; |
 
 ## Benchmarks
 
@@ -213,6 +215,7 @@ request.
 | `split-demo` | Open a window with two render graph outputs |
 | `sprite2d` | Run the built-in sprite and light example (window) |
 | `steering2d` | Run the steering example (window) |
+| `tiles2d` | Run the tile map example (window) |
 | `tutorial-2d-platformer` | Run the game of the 2D platformer tutorial (docs/tutorials/2d-platformer); arguments after -- go to it |
 | `tutorial-3d-character` | Run the game of the 3D character tutorial (docs/tutorials/3d-character); arguments after -- go to it |
 | `uninstall` | Remove build artifacts from prefix path |

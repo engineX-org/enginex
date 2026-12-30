@@ -79,6 +79,7 @@ The engine's modules declare their order in their `install`:
 - The cameras run after `.transform`, `.physics`, `.game` and `.react`, and
   before `.view`.
 - `nav2d` and `nav3d` run before `.steering` and `.game`.
+- The audio sources run in `.view`, after `.transform`.
 
 A system that reads this tick's collision or animation events joins `.react`,
 which runs after `.physics`, `.anim` and `.skeleton`. A system that reads the

@@ -286,6 +286,31 @@ test "editor: a field with the scene hint picks a scene or a prefab of the sourc
     try expect(std.mem.find(u8, saved, ".next = \"scenes/gone.scene\"") != null);
 }
 
+test "editor: a TileMap2D names a tile set of the asset folder that the Inspector lists and shows plainly, and a tile set that is not there is flagged" {
+    const r = try openProject();
+    defer r.close();
+    const doc = &r.ed.doc;
+    const marks = &r.ed.inspector.marks;
+    try r.scratch.write("assets/tiles/t.tileset", ".{ .version = 1, .atlas = \"art/hero.png\", .tile_size = .{ 2, 2 } }");
+    r.ed.assets.scan(r.ed);
+    try doc.addComponent(.{ .ids = &.{sel.b_id}, .comp = "TileMap2D" });
+    doc.select(sel.b_id);
+    r.settle();
+
+    r.click(try at(r, marks, "asset:TileMap2D.tile_set"));
+    try expect(marks.rect("file:tiles/t.tileset") != null and marks.rect("file:art/hero.png") == null);
+    r.click(try at(r, marks, "file:tiles/t.tileset"));
+    try expectEqualStrings("tiles/t.tileset", try doc.getString(sel.b_id, "TileMap2D", "tile_set"));
+    r.settle();
+    try expect(marks.rect("missing:TileMap2D.tile_set") == null);
+
+    log.expectErr(.{ .contains = "tiles/gone.tileset: error: file not found" });
+    try doc.setField(sel.b_id, "TileMap2D", "tile_set", "tiles/gone.tileset");
+    r.settle();
+    try expect(log.endExpectedErr());
+    try expect(marks.rect("missing:TileMap2D.tile_set") != null);
+}
+
 test "editor: after a rename no file, cache, undo step or recent entry keeps the old path, and a new file under the old name is a file of its own" {
     const r = try openProject();
     defer r.close();

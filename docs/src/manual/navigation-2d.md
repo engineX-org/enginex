@@ -19,10 +19,11 @@ true` to draw the triangles and the path of every agent each tick.
 ## The mesh
 
 Every static `Body2D` collider that is not a trigger, a box, circle or capsule
-with its offset and rotation, is grown by `agent_radius`. The grown outlines
-are triangulated, and the triangles outside the level or inside an outline are
-dropped. The level is the bounds of the shapes, so walls that close the level
-must be colliders too.
+with its offset and rotation, is grown by `agent_radius`. So is every box of
+the tiles of a [tile map](2d/tile-maps.md#world-points-and-tiles) that are full
+or not walkable. The grown outlines are triangulated, and the triangles outside
+the level or inside an outline are dropped. The level is the bounds of the
+shapes, so walls that close the level must be colliders or blocking tiles too.
 
 A path is the shortest any-angle path over the triangles. It bends where the
 agent's disc touches a corner, and it passes any gap wider than the agent. A

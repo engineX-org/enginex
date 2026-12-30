@@ -233,3 +233,22 @@ test "audio: an AudioSource with a chain in a scene file" {
     defer gpa.free(text);
     try std.testing.expectEqualStrings(@embedFile("project/scenes/cave.scene"), text);
 }
+
+test "audio: a listener and positional sources in a 3D scene file" {
+    var h = try e.app.Harness(Game).init(gpa, .{
+        .name = "audio-doc",
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/beach.scene\" }" }, .{ .path = "scenes/beach.scene", .bytes = @embedFile("project/scenes/beach.scene") } },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    var it = h.ctx.world.query(.{audio.AudioSource}).chunks();
+    var positional: usize = 0;
+    while (it.next()) |ch| for (ch.slice(audio.AudioSource)) |src| {
+        positional += @intFromBool(src.positional);
+    };
+    try std.testing.expectEqual(@as(usize, 2), positional);
+    const text = try h.saveScene(gpa);
+    defer gpa.free(text);
+    try std.testing.expectEqualStrings(@embedFile("project/scenes/beach.scene"), text);
+}

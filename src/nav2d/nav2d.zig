@@ -10,8 +10,8 @@
 //!     _ = world.spawn(.{ Transform2D{}, agent, steering.SteerAgent{ .radius = 9 } });
 //!     // after `world.update`, `agent.desired_velocity` is what steering (or `Body2D.velocity`) uses
 //!
-//! The mesh is a polygon mesh: every static `Body2D` collider (box, circle, capsule) is grown by the
-//! agent radius, the grown outlines are triangulated, and a path is the shortest any-angle path over the
+//! The mesh is a polygon mesh: every static `Body2D` collider (box, circle, capsule), and every rectangle of
+//! tiles of a `TileMap2D` that are full or not walkable, is grown by the agent radius, the grown outlines are triangulated, and a path is the shortest any-angle path over the
 //! triangles (Polyanya), so it bends exactly where an agent's disc touches a corner. It is baked in a few
 //! milliseconds at run time (and again when a collider changes), or baked once to a file that ships.
 //! Searches use arithmetic and square roots only, so paths do not depend on the machine or on the

@@ -12,6 +12,7 @@ const scene = @import("../scene/scene.zig");
 const sprite2d = @import("../sprite2d.zig");
 const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
+const tilemap2d = @import("../tilemap2d.zig");
 const tr = @import("../transform.zig");
 const c = ig.c;
 const doc_mod = @import("doc.zig");
@@ -118,6 +119,7 @@ const scene_window = [4]f32{ 0, 24, 600, 500 };
 const hierarchy_window = [4]f32{ 600, 24, 300, 500 };
 const inspector_window = [4]f32{ 900, 24, 600, 800 };
 const assets_window = [4]f32{ 0, 524, 900, 376 };
+const palette_window = [4]f32{ 900, 524, 600, 376 };
 
 pub const Rig = struct {
     scratch: test_scratch.Scratch,
@@ -128,22 +130,30 @@ pub const Rig = struct {
     ctx: *c.ImGuiContext,
 
     pub fn open() !*Rig {
+        return openWith(.{});
+    }
+
+    pub fn openWith(o: struct { text: []const u8 = scene_text, files: []const [2][]const u8 = &.{}, textures_without_file: []const struct { path: []const u8, image: gfx.Texture } = &.{} }) !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.scratch = try test_scratch.Scratch.init();
         errdefer r.scratch.deinit();
+        for (o.files) |f| try r.scratch.write(f[0], f[1]);
         r.run_assets = try RunAssets.create(.{ .gpa = alloc });
+        var root_buf: [1024]u8 = undefined;
+        if (o.files.len > 0) r.run_assets.files.setRoot(try r.scratch.pathOf(&root_buf, "assets"));
+        for (o.textures_without_file) |t| r.run_assets.registerTexture(t.path, t.image);
         r.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         r.game = try alloc.create(Game);
         r.game.shapes = .{};
-        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, Door, sprite2d.Sprite2D });
+        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, Door, sprite2d.Sprite2D, tilemap2d.TileMap2D });
         r.game.link = .{ .gpa = alloc, .gfx = r.gx, .assets = r.run_assets };
         r.game.disk = .{ .root = r.scratch.path() };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
         r.game.styles = .init(alloc, r.game.disk.source());
         r.game.data_sets = .{r.game.styles.dataSet("style", ".style")};
         r.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &r.game.reg, .source = r.game.files.source() });
-        try r.game.load(scene_text);
+        try r.game.load(o.text);
         r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = scene_path, .source_dir = r.scratch.path() }, .gfx = r.gx, .assets = r.run_assets });
         r.ed.dpi_override = 1;
         r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = scene_path, .source_dir = r.scratch.path(), .console = &r.ed.console });
@@ -203,6 +213,11 @@ pub const Rig = struct {
                     ed.assets.draw(ed);
                 },
             }
+        }
+        if (ed.panelOpen(.tile_palette)) {
+            c.igSetNextWindowPos(ig.v2(palette_window[0], palette_window[1]), 0);
+            c.igSetNextWindowSize(ig.v2(palette_window[2], palette_window[3]), 0);
+            ed.tile_paint.draw(ed);
         }
         c.igEndFrame();
     }
