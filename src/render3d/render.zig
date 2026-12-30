@@ -49,6 +49,7 @@ const morph = @import("morph.zig");
 const occlusion = @import("occlusion.zig");
 const particles = @import("particles.zig");
 const pl = @import("../rendergraph/plan.zig");
+const probe = @import("probe.zig");
 const prof = @import("../profiler.zig");
 const sdfgi = @import("sdfgi.zig");
 const shadow = @import("shadow.zig");
@@ -69,6 +70,7 @@ const shd_ssr = @import("shd_ssr");
 const shd_velocity = @import("shd_velocity");
 
 const Vec3 = m3.Vec3;
+const Stage3D = @FieldType(pl.Scene3DStep, "stage");
 const Quat = m3.Quat;
 const Mat4 = m3.Mat4;
 const Aabb = m3.Aabb;
@@ -121,6 +123,9 @@ pub const Stats = struct {
     instances: u32 = 0,
     lights: u32 = 0,
     decals: u32 = 0,
+    /// Reflection probes the frame shades with (those that have a capture), and the ones it captures.
+    reflection_probes: u32 = 0,
+    probe_captures: u32 = 0,
     shadow_draws: u32 = 0,
     /// Point lights with a shadow slot, the faces of them that have casters, and the draws of those.
     point_lights: u32 = 0,
@@ -269,6 +274,22 @@ pub const Sun = struct {
     texel: [4]f32,
 };
 
+const LightCast = struct { cast: bool = false, bias: f32 = 0, outer: f32 = 0, range: f32 = 0, radius: f32 = 0 };
+
+const CaptureShadows = struct {
+    sun: bool = false,
+    sun_vp: Mat4 = Mat4.identity,
+    sun_texel: f32 = 0,
+    n_spot: u32 = 0,
+    spot_light: [lights_mod.max_spot_shadows]u32 = @splat(0),
+    spot_vp: [lights_mod.max_spot_shadows]Mat4 = @splat(Mat4.identity),
+    spot_bias: [4]f32 = @splat(0),
+    spot_nf: [4][4]f32 = @splat(.{ 0, 0, 0, 0 }),
+    n_point: u32 = 0,
+    point_light: [lights_mod.max_point_shadows]u32 = @splat(0),
+    point_vp: [lights_mod.max_point_shadows][shadow.faces_per_light]Mat4 = @splat(@splat(Mat4.identity)),
+};
+
 pub const Frame = struct {
     ready: bool = false,
     view: cam3d.View3D = .{},
@@ -286,6 +307,7 @@ pub const Frame = struct {
     frustum: Frustum = undefined,
     n_lights: u32 = 0,
     light_data: [lights_mod.max_lights]lights_mod.Packed = undefined,
+    light_cast: [lights_mod.max_lights]LightCast = undefined,
     sun: ?Sun = null,
     /// The scene's `Environment` (the first enabled one), when it has one, with its colours converted
     /// to linear light.
@@ -602,7 +624,7 @@ fn rowsOf(mat: Mat4) [12]f32 {
     return mat.rows3x4();
 }
 
-const Pass = enum { camera, shadow };
+const Pass = enum { camera, shadow, probe };
 
 fn rowsHash(h: *std.hash.Wyhash, rows: []const anim.Rows) void {
     h.update(std.mem.sliceAsBytes(rows));
@@ -796,10 +818,11 @@ const Gpu = struct {
     /// Last frame's instance rows of the camera's opaque list; made when temporal antialiasing first needs them.
     prev_buf: [view_sets]sg.Buffer = @splat(.{}),
     light_img: [view_sets]sg.Image = @splat(.{}),
-    light_texels: [light_tex_w * (1 + decal.max_rows)][4]f32 = undefined,
+    light_texels: [light_tex_w * light_rows][4]f32 = undefined,
+    capture_light_img: [probe.max_captures_per_frame]sg.Image = @splat(.{}),
+    capture_light_view: [probe.max_captures_per_frame]sg.View = @splat(.{}),
+    capture_texels: [light_tex_w * light_rows][4]f32 = undefined,
     light_view: [view_sets]sg.View = @splat(.{}),
-    // Light and decal lists (`cluster.list_width` by twice the clusters) as written by the CPU...
-    // ...and as written by the compute shader.
     gpu_list_img: sg.Image = .{},
     gpu_list_tex: sg.View = .{},
     gpu_list_store: sg.View = .{},
@@ -857,8 +880,12 @@ fn usesGameProgram(ed: *const fxm.EffectDesc) bool {
 }
 
 const light_tex_w: i32 = lights_mod.max_lights * lights_mod.texels_per_light;
+const probe_row = 1 + decal.max_rows;
+const light_rows = probe_row + 1;
 comptime {
     std.debug.assert(decal.decals_per_row * decal.texels_per_decal <= light_tex_w);
+    std.debug.assert(probe.max_probes * probe.texels_per_probe <= light_tex_w);
+    std.debug.assert(probe.max_probes <= cluster.max_per_cluster);
 }
 
 // ------------------------------------------------------------------------------ pipelines
@@ -1162,6 +1189,15 @@ pub const Render3d = struct {
     trails: trail.Pipes = .{},
     ibl: ibl.Pass = .{},
     decal: decal.Atlas = .{},
+    probes: probe.Probes = .{},
+    probe_gpu: probe.Gpu = .{},
+    probe_ents: std.ArrayList(EntityDraw) = .empty,
+    probe_masks: std.ArrayList(u8) = .empty,
+    probe_lists: [probe.max_captures_per_frame]DrawList = @splat(.{}),
+    capture_shadows: [probe.max_captures_per_frame]CaptureShadows = @splat(.{}),
+    probe_sun_lists: [probe.max_captures_per_frame]DrawList = @splat(.{}),
+    probe_spot_lists: [probe.max_captures_per_frame][lights_mod.max_spot_shadows]DrawList = @splat(@splat(.{})),
+    probe_point_lists: [probe.max_captures_per_frame][max_point_faces]DrawList = @splat(@splat(.{})),
     fsr2: fsr2.Shared = .{},
     volfog: volfog.Pass = .{},
     ssr: ssr.Pass = .{},
@@ -1263,14 +1299,18 @@ pub const Render3d = struct {
 
     fn addEntity(self: *Render3d, list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list: ?*DrawList) void {
         const asset = self.frame.models[e.asset].?;
-        const fade: f32 = if (pass == .camera) e.fade else e.shadow_fade;
-        const level: u8 = if (pass == .camera) e.lod else e.shadow_lod;
+        const fade: f32 = switch (pass) {
+            .camera => e.fade,
+            .shadow => e.shadow_fade,
+            .probe => 1,
+        };
+        const level: u8 = if (pass == .shadow) e.shadow_lod else e.lod;
         const with_prev = self.frame.taa_on and pass == .camera;
         var tris: u64 = 0;
-        defer if (pass == .camera) {
-            self.stats.triangles += tris;
-        } else {
-            self.stats.shadow_triangles += tris;
+        defer switch (pass) {
+            .camera => self.stats.triangles += tris,
+            .shadow => self.stats.shadow_triangles += tris,
+            .probe => {},
         };
         for (asset.model.instances) |inst| {
             const mesh = &asset.meshes[inst.mesh];
@@ -1281,6 +1321,7 @@ pub const Render3d = struct {
             for (mesh.prims, 0..) |prim, pi| {
                 const blended = prim.blend or e.blend;
                 if (pass == .shadow and (blended or prim.alpha_cutoff >= 0)) continue;
+                if (pass == .probe and blended) continue;
                 const target = if (blended and pass == .camera) (transparent_list orelse continue) else list;
                 tris += prim.range(level).index_count / 3;
                 var prev: u32 = 0;
@@ -1482,8 +1523,9 @@ pub const Render3d = struct {
         while (pit.next()) |ch| {
             for (ch.slice(comps.PointLight3D), ch.slice(tr.GlobalTransform3D), ch.entities()) |l, g, ent| {
                 if (!l.enabled or n >= lights_mod.max_lights) continue;
-                if (!self.frame.frustum.intersectsSphere(g.pos, l.range)) continue;
+                if (!self.lightWanted(g.pos, l.range)) continue;
                 self.frame.light_data[n] = lights_mod.packPoint(g.pos, l, -1);
+                self.frame.light_cast[n] = .{ .cast = l.cast_shadows, .range = l.range };
                 if (l.cast_shadows and want_point and l.range > 0) {
                     const dist = g.pos.sub(o.view.pos).length();
                     o.point_pick.offer(.{ .score = dist / l.range, .id = ent.index, .order = n, .light = n });
@@ -1498,8 +1540,9 @@ pub const Render3d = struct {
                 const dir = g.rot.rotate(Vec3.forward).normalized();
                 const packed_l = lights_mod.packSpot(g.pos, dir, l, -1);
                 const bs = lights_mod.boundingSphere(packed_l);
-                if (!self.frame.frustum.intersectsSphere(bs.center, bs.radius)) continue;
+                if (!self.lightWanted(bs.center, bs.radius)) continue;
                 self.frame.light_data[n] = packed_l;
+                self.frame.light_cast[n] = .{ .cast = l.cast_shadows, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range, .radius = l.radius };
                 if (l.cast_shadows and self.settings.shadows) {
                     const d2 = g.pos.sub(o.view.pos).lengthSq();
                     if (n_spot < lights_mod.max_spot_shadows) {
@@ -1514,6 +1557,156 @@ pub const Render3d = struct {
                     }
                 }
                 n += 1;
+            }
+        }
+    }
+
+    fn lightWanted(self: *Render3d, c: Vec3, r: f32) bool {
+        if (self.frame.frustum.intersectsSphere(c, r)) return true;
+        for (self.probes.pending()) |j| {
+            if (c.sub(j.pos).length() <= r + j.far) return true;
+        }
+        return false;
+    }
+
+    fn buildProbeLists(self: *Render3d, gx: *gfx.Gfx, w: *ecs.World) void {
+        for (&self.probe_lists) |*l| l.reset();
+        for (&self.probe_sun_lists) |*l| l.reset();
+        for (&self.probe_spot_lists) |*ls| for (ls) |*l| l.reset();
+        for (&self.probe_point_lists) |*ls| for (ls) |*l| l.reset();
+        self.probe_ents.clearRetainingCapacity();
+        self.probe_masks.clearRetainingCapacity();
+        const captures = self.probes.pending();
+        if (captures.len == 0 or gx.headless) return;
+        var shadowed = false;
+        for (captures, 0..) |j, k| {
+            self.capture_shadows[k] = self.planCaptureShadows(gx, j);
+            const cs = &self.capture_shadows[k];
+            if (cs.sun or cs.n_spot > 0 or cs.n_point > 0) shadowed = true;
+        }
+        var it = w.query(.{ Mesh3D, tr.GlobalTransform3D }).chunks();
+        while (it.next()) |ch| {
+            for (ch.entities(), ch.slice(Mesh3D), ch.slice(tr.GlobalTransform3D)) |ent, mr, g| {
+                if (mr.rt.asset == assets.invalid) continue;
+                const asset = self.frame.models[mr.rt.asset] orelse continue;
+                const wm = Mat4.compose(g.pos, g.rot, g.scale);
+                var b = asset.model.bounds.transformed(wm);
+                if (asset.skinned()) {
+                    const ex = b.extents().scale(0.3);
+                    b.min = b.min.sub(ex);
+                    b.max = b.max.add(ex);
+                }
+                var mask: u8 = 0;
+                if (mr.visible) for (captures, 0..) |j, k| {
+                    if ((mr.layers & j.mask) != 0 and sphereReaches(j.pos, j.far, b)) mask |= @as(u8, 1) << @intCast(k);
+                };
+                const cast = mr.cast_shadows and shadowed;
+                if (mask == 0 and !cast) continue;
+                const a = w.get(Animator3D, ent);
+                self.probe_ents.append(alloc, .{
+                    .asset = mr.rt.asset,
+                    .material = mr.rt.material,
+                    .blend = mr.rt.blend,
+                    .id = ent.index,
+                    .gen = ent.generation,
+                    .world = wm,
+                    .bounds = b,
+                    .dist2 = b.center().sub(captures[if (mask == 0) 0 else @ctz(mask)].pos).lengthSq(),
+                    .anim = if (asset.skinned()) a else null,
+                    .cast = cast,
+                    .visible = mask != 0,
+                    .prev_world = wm,
+                    .gi_off = mr.gi_mode == .disabled,
+                    .layers = mr.layers,
+                    .lod = asset.finest_lod,
+                    .shadow_lod = asset.finest_lod,
+                    .morph = w.get(morph.MorphWeights, ent),
+                }) catch @panic("oom");
+                self.probe_masks.append(alloc, mask) catch @panic("oom");
+            }
+        }
+        for (self.probe_ents.items, self.probe_masks.items) |*e, mask| {
+            for (0..captures.len) |k| {
+                if (mask & (@as(u8, 1) << @intCast(k)) != 0) self.addEntity(&self.probe_lists[k], e, .probe, null);
+                if (e.cast) self.addCaptureCaster(e, k);
+            }
+        }
+        for (0..captures.len) |k| {
+            self.finishList(.{ .list = &self.probe_lists[k], .transparent = false, .with_prev = false });
+            self.finishList(.{ .list = &self.probe_sun_lists[k], .transparent = false, .with_prev = false });
+            for (&self.probe_spot_lists[k]) |*l| self.finishList(.{ .list = l, .transparent = false, .with_prev = false });
+            for (&self.probe_point_lists[k]) |*l| self.finishList(.{ .list = l, .transparent = false, .with_prev = false });
+        }
+    }
+
+    fn planCaptureShadows(self: *Render3d, gx: *gfx.Gfx, j: probe.Job) CaptureShadows {
+        var cs: CaptureShadows = .{};
+        if (self.frame.sun) |sun| if (sun.cascades > 0 and self.sun_slot != null) {
+            const c = shadow.Cascade.around(.{ .center = j.pos, .radius = j.radius, .dir = sun.to_sun.neg(), .resolution = @floatFromInt(self.sun_tile), .caster_extension = 80 });
+            cs.sun = true;
+            cs.sun_vp = c.view_proj;
+            cs.sun_texel = c.texel;
+        };
+        const Near = struct { d2: f32, i: u32 };
+        var spots: [lights_mod.max_spot_shadows]Near = undefined;
+        var points: [lights_mod.max_point_shadows]Near = undefined;
+        var n_spot: usize = 0;
+        var n_point: usize = 0;
+        const want_spot = self.settings.shadows and self.spot_slot != null;
+        const want_point = self.pointShadowsWanted(gx);
+        for (self.frame.light_data[0..self.frame.n_lights], self.frame.light_cast[0..self.frame.n_lights], 0..) |l, lc, i| {
+            if (!lc.cast) continue;
+            const spot = l.color_kind[3] > 0.5;
+            if ((spot and !want_spot) or (!spot and !want_point)) continue;
+            const bs = lights_mod.boundingSphere(l);
+            if (!sphereReaches(bs.center, bs.radius, j.box)) continue;
+            const cand = Near{ .d2 = bs.center.sub(j.pos).lengthSq(), .i = @intCast(i) };
+            const list: []Near = if (spot) &spots else &points;
+            const n: *usize = if (spot) &n_spot else &n_point;
+            if (n.* < list.len) {
+                list[n.*] = cand;
+                n.* += 1;
+                continue;
+            }
+            var worst: usize = 0;
+            for (list, 0..) |x, k| if (x.d2 > list[worst].d2) {
+                worst = k;
+            };
+            if (cand.d2 < list[worst].d2) list[worst] = cand;
+        }
+        for (spots[0..n_spot], 0..) |sp, slot| {
+            const l = self.frame.light_data[sp.i];
+            const lc = self.frame.light_cast[sp.i];
+            const pos = Vec3.v(l.pos_range[0], l.pos_range[1], l.pos_range[2]);
+            const dir = Vec3.v(l.dir_cos_outer[0], l.dir_cos_outer[1], l.dir_cos_outer[2]);
+            cs.spot_light[slot] = sp.i;
+            cs.spot_vp[slot] = shadow.spotMatrix(pos, dir, lc.outer, lc.range);
+            cs.spot_bias[slot] = lc.bias;
+            const fov = std.math.degreesToRadians(@min(2 * lc.outer + 4, 170));
+            cs.spot_nf[slot] = .{ @max(0.05, lc.range * 0.01), lc.range, @max(lc.radius, 0), @tan(fov * 0.5) };
+        }
+        cs.n_spot = @intCast(n_spot);
+        for (points[0..n_point], 0..) |pt, slot| {
+            const l = self.frame.light_data[pt.i];
+            const pos = Vec3.v(l.pos_range[0], l.pos_range[1], l.pos_range[2]);
+            cs.point_light[slot] = pt.i;
+            for (0..shadow.faces_per_light) |f| cs.point_vp[slot][f] = shadow.pointMatrix(pos, @intCast(f), l.pos_range[3], self.point_tile);
+        }
+        cs.n_point = @intCast(n_point);
+        return cs;
+    }
+
+    fn addCaptureCaster(self: *Render3d, e: *const EntityDraw, k: usize) void {
+        const cs = &self.capture_shadows[k];
+        if (cs.sun and Frustum.fromViewProj(cs.sun_vp).intersectsAabb(e.bounds)) self.addEntity(&self.probe_sun_lists[k], e, .shadow, null);
+        for (0..cs.n_spot) |s| {
+            if (Frustum.fromViewProj(cs.spot_vp[s]).intersectsAabb(e.bounds)) self.addEntity(&self.probe_spot_lists[k][s], e, .shadow, null);
+        }
+        for (0..cs.n_point) |s| {
+            const l = self.frame.light_data[cs.point_light[s]];
+            if (!sphereReaches(Vec3.v(l.pos_range[0], l.pos_range[1], l.pos_range[2]), l.pos_range[3], e.bounds)) continue;
+            for (0..shadow.faces_per_light) |f| {
+                if (Frustum.fromViewProj(cs.point_vp[s][f]).intersectsAabb(e.bounds)) self.addEntity(&self.probe_point_lists[k][s * shadow.faces_per_light + f], e, .shadow, null);
             }
         }
     }
@@ -1701,6 +1894,9 @@ pub const Render3d = struct {
         self.scene_depth = .empty;
         self.last_stats = self.stats;
         self.stats = .{};
+        self.probes.plan(.{ .w = w, .eye = view.pos, .frame = self.taa.frame_no, .headless = gx.headless });
+        self.stats.reflection_probes = self.probes.n_packed;
+        self.stats.probe_captures = self.probes.n_jobs;
 
         if (ctx) |cw| {
             resolve(cw, gx, loaded);
@@ -1781,6 +1977,7 @@ pub const Render3d = struct {
             for (0..self.frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) self.addEntity(&self.spot_lists[i], e, .shadow, null);
             _ = self.addPointCasters(e, &point_frusta);
         }
+        self.buildProbeLists(gx, w);
         self.finishList(.{ .list = &self.camera_opaque, .transparent = false, .with_prev = self.frame.taa_on });
         self.finishList(.{ .list = &self.camera_transparent, .transparent = true, .with_prev = self.frame.taa_on });
         self.finishList(.{ .list = &self.context_opaque, .transparent = false, .with_prev = false });
@@ -2233,10 +2430,10 @@ pub const Render3d = struct {
         self.gpu.ready = true;
         for (0..view_sets) |i| {
             self.gpu.inst_buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
-            self.gpu.light_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = 1 + decal.max_rows, .pixel_format = .RGBA32F });
+            self.gpu.light_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = light_rows, .pixel_format = .RGBA32F });
             self.gpu.light_view[i] = sg.makeView(.{ .texture = .{ .image = self.gpu.light_img[i] } });
         }
-        self.gpu.gpu_list_img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = cluster.list_width, .height = 2 * cluster.clusters, .pixel_format = .R32UI });
+        self.gpu.gpu_list_img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = cluster.list_width, .height = cluster.list_rows, .pixel_format = .R32UI });
         self.gpu.gpu_list_tex = sg.makeView(.{ .texture = .{ .image = self.gpu.gpu_list_img } });
         self.gpu.gpu_list_store = sg.makeView(.{ .storage_image = .{ .image = self.gpu.gpu_list_img } });
         const tri = [_]f32{ -1, -1, 3, -1, -1, 3 };
@@ -2280,6 +2477,7 @@ pub const Render3d = struct {
             sh.* = .{};
         }
         self.ibl.invalidatePipelines();
+        self.probe_gpu.invalidatePipelines();
         self.volfog.invalidatePipelines();
         self.ssr.invalidatePipelines();
         self.ssil.invalidatePipelines();
@@ -2453,12 +2651,7 @@ pub const Render3d = struct {
                 self.volfog_stage = on;
                 self.volfog.prepare(gx);
             },
-            .light_binning => {
-                if (self.gpu.compute_pipe.id == 0) {
-                    const sh = gx.programShader("cluster_bin", shd_cluster.clusterBinShaderDesc);
-                    self.gpu.compute_pipe = sg.makePipeline(.{ .compute = true, .shader = sh });
-                }
-            },
+            .light_binning => _ = self.binPipeline(gx),
             .sky => {
                 self.sky_stage = true;
                 self.ibl.ensureResources();
@@ -2540,7 +2733,8 @@ pub const Render3d = struct {
         }
         const texels = &self.gpu.light_texels;
         const decal_rows: usize = if (self.frame.n_decals == 0) 0 else (self.frame.n_decals + decal.decals_per_row - 1) / decal.decals_per_row;
-        const rows = 1 + decal_rows;
+        const probes = self.probes.list();
+        const rows: usize = if (probes.len > 0) light_rows else 1 + decal_rows;
         @memset(std.mem.sliceAsBytes(texels[0 .. rows * light_tex_w]), 0);
         for (self.frame.light_data[0..self.frame.n_lights], 0..) |l, i| {
             texels[i * 4] = l.pos_range;
@@ -2552,12 +2746,31 @@ pub const Render3d = struct {
             const at = (1 + i / decal.decals_per_row) * light_tex_w + (i % decal.decals_per_row) * decal.texels_per_decal;
             @memcpy(std.mem.sliceAsBytes(texels[at..][0..decal.texels_per_decal]), std.mem.asBytes(&d));
         }
+        @memcpy(std.mem.sliceAsBytes(texels[probe_row * light_tex_w ..][0 .. probes.len * probe.texels_per_probe]), std.mem.sliceAsBytes(probes));
         loaded.decals.sync(&self.decal);
         sg.writeImageTransient(.{
             .src = .{ .data = .{ .ptr = texels, .size = rows * light_tex_w * 16 }, .bytes_per_row = light_tex_w * 16 },
             .dst = .{ .image = self.gpu.light_img[self.view_set] },
             .size = .{ .width = light_tex_w, .height = @intCast(rows), .num_slices = 1 },
         });
+        for (self.probes.pending(), 0..) |_, k| {
+            const g = &self.gpu;
+            if (g.capture_light_img[k].id == 0) {
+                g.capture_light_img[k] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = light_rows, .pixel_format = .RGBA32F });
+                g.capture_light_view[k] = sg.makeView(.{ .texture = .{ .image = g.capture_light_img[k] } });
+            }
+            const ct = &g.capture_texels;
+            @memcpy(ct[0 .. rows * light_tex_w], texels[0 .. rows * light_tex_w]);
+            for (0..self.frame.n_lights) |i| ct[i * 4 + 3][1] = -1;
+            const cs = &self.capture_shadows[k];
+            for (cs.spot_light[0..cs.n_spot], 0..) |li, slot| ct[li * 4 + 3][1] = @floatFromInt(slot);
+            for (cs.point_light[0..cs.n_point], 0..) |li, slot| ct[li * 4 + 3][1] = @floatFromInt(slot);
+            sg.writeImageTransient(.{
+                .src = .{ .data = .{ .ptr = ct, .size = rows * light_tex_w * 16 }, .bytes_per_row = light_tex_w * 16 },
+                .dst = .{ .image = g.capture_light_img[k] },
+                .size = .{ .width = light_tex_w, .height = @intCast(rows), .num_slices = 1 },
+            });
+        }
     }
 
     fn depthKey(self: *Render3d, gx: *gfx.Gfx, it: *const Item, key: PipeKey) PipeKey {
@@ -2714,6 +2927,7 @@ pub const Render3d = struct {
         f.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
         f.cluster = .{ v.near, v.far, @log(v.far / v.near), @floatFromInt(self.frame.n_lights) };
         f.decal_a = .{ @floatFromInt(self.frame.n_decals), decal.texels_per_decal, decal.decals_per_row, 0 };
+        if (self.ibl.active) f.probe_a = .{ @floatFromInt(self.probes.n_packed), probe_row, probe.sh_layer, probe.texels_per_probe };
         f.shadow_a = .{ if (self.frame.taa_on) @floatFromInt(self.taa.frame_no % 16 + 1) else 0, if (self.frame.sun) |s| s.size else 0, 0, 0 };
         const amb_sky = ambient_sky.toLinear();
         const amb_ground = ambient_ground.toLinear();
@@ -2872,19 +3086,29 @@ pub const Render3d = struct {
         }
     }
 
-    fn runBinning(self: *Render3d) void {
+    fn binPipeline(self: *Render3d, gx: *gfx.Gfx) sg.Pipeline {
+        if (self.gpu.compute_pipe.id == 0) {
+            const sh = gx.programShader("cluster_bin", shd_cluster.clusterBinShaderDesc);
+            self.gpu.compute_pipe = sg.makePipeline(.{ .compute = true, .shader = sh });
+        }
+        return self.gpu.compute_pipe;
+    }
+
+    fn binClusters(self: *Render3d, o: struct { gfx: *gfx.Gfx, light: sg.View, store: sg.View, cv: cluster.View, probes: u32 }) void {
         sg.beginPass(.{ .compute = true });
-        sg.applyPipeline(self.gpu.compute_pipe);
+        sg.applyPipeline(self.binPipeline(o.gfx));
         var bind = sg.Bindings{};
-        bind.views[shd_cluster.VIEW_light_tex] = self.gpu.light_view[self.view_set];
-        bind.views[shd_cluster.VIEW_out_list] = self.gpu.gpu_list_store;
+        bind.views[shd_cluster.VIEW_light_tex] = o.light;
+        bind.views[shd_cluster.VIEW_out_list] = o.store;
         bind.samplers[shd_cluster.SMP_fetch_smp] = self.gpu.smp_fetch;
         sg.applyBindings(bind);
         var p = std.mem.zeroes(shd_cluster.CsParams);
-        p.view = self.frame.view_m.m;
-        p.proj = .{ self.cluster_view.half_x, self.cluster_view.half_y, if (self.cluster_view.ortho) 1 else 0, @floatFromInt(self.frame.n_lights) };
-        p.zp = .{ self.cluster_view.near, self.cluster_view.far, self.cluster_view.far / self.cluster_view.near, 0 };
+        const cv = o.cv;
+        p.view = cv.view.m;
+        p.proj = .{ cv.half_x, cv.half_y, if (cv.ortho) 1 else 0, @floatFromInt(self.frame.n_lights) };
+        p.zp = .{ cv.near, cv.far, cv.far / cv.near, 0 };
         p.dec = .{ @floatFromInt(self.frame.n_decals), decal.texels_per_decal, decal.decals_per_row, 0 };
+        p.prb = .{ @floatFromInt(o.probes), probe.texels_per_probe, probe_row, 0 };
         sg.applyUniforms(shd_cluster.UB_cs_params, sg.asRange(&p));
         sg.dispatch((cluster.clusters + 63) / 64, 1, 1);
         sg.endPass();
@@ -3071,15 +3295,39 @@ pub const Render3d = struct {
 
         var fsf = self.frameBlock(gx, plan, ss, color_size);
         if (copied) fsf.scene_a = .{ 1, 0, 0, 0 };
-        const scene_color = if (copied) self.scene_copies[self.view_set].color_tex else self.gpu.scene_color_fallback_view;
-        const scene_depth = if (copied) self.scene_copies[self.view_set].depth_tex else self.gpu.scene_depth_fallback_view;
         const ao_slot = aoSlotOf(plan, ss);
         const ssil_slot = ssilSlotOf(plan, ss);
-        const vf_lookup = self.volfog.lookup(self.view_set);
-        const gi_lookup = self.sdfgi.lookup(self.view_set);
-        var cur_pipe: u32 = 0;
+        self.drawMeshes(.{
+            .gfx = gx,
+            .ss = ss,
+            .lists = lists,
+            .fsf = &fsf,
+            .vp = self.frame.vp,
+            .color = self.color_slot_format,
+            .samples = samples,
+            .blend = blend,
+            .prepassed = after_prepass,
+            .views = .{
+                .light = self.gpu.light_view[self.view_set],
+                .scene_color = if (copied) self.scene_copies[self.view_set].color_tex else self.gpu.scene_color_fallback_view,
+                .scene_depth = if (copied) self.scene_copies[self.view_set].depth_tex else self.gpu.scene_depth_fallback_view,
+                .clusters = self.gpu.gpu_list_tex,
+                .ao = if (ao_slot) |sl| gx.slotTexture(sl) else self.ibl.dummyView(),
+                .vf = if (self.volfog.lookup(self.view_set)) |l| l.view else self.volfog.dummyView(),
+                .gi = if (self.sdfgi.lookup(self.view_set)) |l| l.view else self.sdfgi.dummyView(),
+                .ssil = if (ssil_slot) |sl| gx.slotTexture(sl) else self.ibl.dummyView(),
+            },
+        });
+        sg.endPass();
+    }
+
+    const MeshViews = struct { light: sg.View, scene_color: sg.View, scene_depth: sg.View, clusters: sg.View, ao: sg.View, vf: sg.View, gi: sg.View, ssil: sg.View };
+
+    fn drawMeshes(self: *Render3d, o: struct { gfx: *gfx.Gfx, ss: pl.Scene3DStep, lists: [2]*const DrawList, fsf: *const shd_pbr.SysFsFrame, vp: Mat4, color: sg.PixelFormat, samples: u8, blend: bool, prepassed: bool, views: MeshViews }) void {
+        const gx = o.gfx;
+        const ss = o.ss;
         var cur_key: ?PipeKey = null;
-        for (lists, 0..) |list, li| for (list.batches.items) |b| {
+        for (o.lists, 0..) |list, li| for (list.batches.items) |b| {
             const dim: f32 = if (li == 1) context_dim else 0;
             const it = &list.items.items[b.item];
             const a = self.frame.models[it.asset].?;
@@ -3089,15 +3337,14 @@ pub const Render3d = struct {
             if (effect == pl.none_effect) continue;
             const ed = gx.effectDesc(effect);
             const cull: fxm.Cull = if (prim.double_sided) .none else ed.cull;
-            const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .blend_mode = if (blend) ed.blend else .none, .color = self.color_slot_format, .samples = samples, .limiter = self.settings.roughness_limiter, .prepassed = after_prepass and prim.alpha_cutoff < 0 };
+            const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = o.blend, .blend_mode = if (o.blend) ed.blend else .none, .color = o.color, .samples = o.samples, .limiter = self.settings.roughness_limiter, .prepassed = o.prepassed and prim.alpha_cutoff < 0 };
             if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
                 const p = self.pipeFor(gx, key);
                 sg.applyPipeline(p);
                 cur_key = key;
-                cur_pipe += 1;
-                const vsf = self.meshFrame(self.frame.vp);
+                const vsf = self.meshFrame(o.vp);
                 sg.applyUniforms(shd_pbr.UB_sys_vs_frame, sg.asRange(&vsf));
-                sg.applyUniforms(shd_pbr.UB_sys_fs_frame, sg.asRange(&fsf));
+                sg.applyUniforms(shd_pbr.UB_sys_fs_frame, sg.asRange(o.fsf));
             }
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
@@ -3111,10 +3358,10 @@ pub const Render3d = struct {
             for (ed.samplers) |slot| if (slot.model_texture) |k| if (prim.samplers[k].id != 0) {
                 bind.samplers[slot.slot] = prim.samplers[k];
             };
-            bind.views[fxm.mesh_view_scene_color] = scene_color;
-            bind.views[fxm.mesh_view_scene_depth] = scene_depth;
-            bind.views[shd_pbr.VIEW_sys_light_tex] = self.gpu.light_view[self.view_set];
-            bind.views[shd_pbr.VIEW_sys_cl_tex] = self.gpu.gpu_list_tex;
+            bind.views[fxm.mesh_view_scene_color] = o.views.scene_color;
+            bind.views[fxm.mesh_view_scene_depth] = o.views.scene_depth;
+            bind.views[shd_pbr.VIEW_sys_light_tex] = o.views.light;
+            bind.views[shd_pbr.VIEW_sys_cl_tex] = o.views.clusters;
             bind.views[shd_pbr.VIEW_sys_decal_tex] = self.decal.view();
             bind.samplers[shd_pbr.SMP_sys_decal_smp] = self.decal.sampler();
             bind.views[shd_pbr.VIEW_sys_sun_shadow] = self.gpu.dummy_depth_view;
@@ -3125,12 +3372,13 @@ pub const Render3d = struct {
                 if (self.spot_slot != null and r == self.spot_slot.?) bind.views[shd_pbr.VIEW_sys_spot_shadow] = gx.slotTexture(r);
                 if (self.point_slot != null and r == self.point_slot.?) bind.views[shd_pbr.VIEW_sys_point_shadow] = gx.slotTexture(r);
             }
-            bind.views[shd_pbr.VIEW_sys_ao_tex] = if (ao_slot) |sl| gx.slotTexture(sl) else self.ibl.dummyView();
-            bind.views[shd_pbr.VIEW_sys_vf_tex] = if (vf_lookup) |l| l.view else self.volfog.dummyView();
-            bind.views[shd_pbr.VIEW_sys_gi_tex] = if (gi_lookup) |l| l.view else self.sdfgi.dummyView();
-            bind.views[shd_pbr.VIEW_sys_ssil_tex] = if (ssil_slot) |sl| gx.slotTexture(sl) else self.ibl.dummyView();
+            bind.views[shd_pbr.VIEW_sys_ao_tex] = o.views.ao;
+            bind.views[shd_pbr.VIEW_sys_vf_tex] = o.views.vf;
+            bind.views[shd_pbr.VIEW_sys_gi_tex] = o.views.gi;
+            bind.views[shd_pbr.VIEW_sys_ssil_tex] = o.views.ssil;
             bind.views[shd_pbr.VIEW_sys_env_tex] = self.ibl.mapView();
             bind.views[shd_pbr.VIEW_sys_brdf_tex] = self.ibl.lutView();
+            bind.views[shd_pbr.VIEW_sys_probe_tex] = self.probe_gpu.view();
             bind.samplers[shd_pbr.SMP_sys_env_smp] = self.ibl.mapSampler();
             bind.samplers[shd_pbr.SMP_sys_lut_smp] = self.ibl.lutSampler();
             bind.samplers[shd_pbr.SMP_sys_vf_smp] = self.volfog.lookupSampler();
@@ -3153,7 +3401,148 @@ pub const Render3d = struct {
             self.stats.draws += 1;
             self.stats.instances += b.count;
         };
-        sg.endPass();
+    }
+
+    fn runCaptures(self: *Render3d, gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep) void {
+        const captures = self.probes.pending();
+        if (captures.len == 0) return;
+        defer self.probes.taken();
+        const z = prof.zone("render3d.probe_capture");
+        defer z.end();
+        const empty: DrawList = .{};
+        var drawn = std.EnumSet(Stage3D).empty;
+        defer {
+            var restore = drawn.iterator();
+            while (restore.next()) |stage| if (shadowStep(plan, stage)) |step| self.runDepthPass(gx, plan, step, stage);
+        }
+        for (captures, 0..) |j, k| {
+            drawn.setUnion(self.drawCaptureShadows(gx, plan, k));
+            const cs = &self.capture_shadows[k];
+            const wk = self.probe_gpu.begin(.{ .res = j.res, .list_w = cluster.list_width, .list_h = cluster.list_rows });
+            const res: i32 = @intCast(j.res);
+            const near = probe.nearOf(j.far);
+            const proj = probe.faceProjection(j.far);
+            var fsf = self.frameBlock(gx, plan, ss, .{ .w = res, .h = res });
+            fsf.cam_pos = .{ j.pos.x, j.pos.y, j.pos.z, fsf.cam_pos[3] };
+            fsf.cluster = .{ near, j.far, @log(j.far / near), @floatFromInt(self.frame.n_lights) };
+            fsf.ao_params = @splat(0);
+            fsf.ssil_params = @splat(0);
+            fsf.vf_a = @splat(0);
+            fsf.gi_a = @splat(0);
+            fsf.probe_a = @splat(0);
+            fsf.scene_a = @splat(0);
+            fsf.shadow_a = .{ 0, fsf.shadow_a[1], 1, 0 };
+            fsf.sun_params[3] = 0;
+            fsf.sun_color[3] = if (cs.sun and fsf.sun_color[3] > 0) 1 else 0;
+            fsf.cascade_vp[0] = cs.sun_vp.m;
+            fsf.cascade_texel[0] = cs.sun_texel;
+            for (0..lights_mod.max_spot_shadows) |i| fsf.spot_vp[i] = cs.spot_vp[i].m;
+            fsf.spot_bias = cs.spot_bias;
+            fsf.spot_nf = cs.spot_nf;
+            if (j.interior and self.ibl.active) {
+                fsf.env_mode[0] = 2;
+                fsf.env_mode[1] = 0;
+                fsf.env_color = .{ j.ambient[0], j.ambient[1], j.ambient[2], 0 };
+            }
+            for (0..6) |f| {
+                const view_m = probe.faceView(j.pos, f);
+                self.binClusters(.{ .gfx = gx, .light = self.gpu.capture_light_view[k], .store = self.probe_gpu.list_store, .cv = .{ .view = view_m, .near = near, .far = j.far, .half_x = 1, .half_y = 1 }, .probes = 0 });
+                var pa = sg.PassAction{};
+                pa.colors[0] = .{ .load_action = .CLEAR, .store_action = .STORE, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+                pa.depth = .{ .load_action = .CLEAR, .store_action = .DONTCARE, .clear_value = 1 };
+                var at = sg.Attachments{};
+                at.colors[0] = wk.face_att[f];
+                at.depth_stencil = wk.depth_att;
+                sg.beginPass(.{ .action = pa, .attachments = at });
+                sg.applyViewport(0, 0, res, res, gx.origin_top_left);
+                const vm = view_m.m;
+                fsf.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
+                self.drawMeshes(.{
+                    .gfx = gx,
+                    .ss = ss,
+                    .lists = .{ &self.probe_lists[k], &empty },
+                    .fsf = &fsf,
+                    .vp = proj.mul(view_m),
+                    .color = .RGBA16F,
+                    .samples = 1,
+                    .blend = false,
+                    .prepassed = false,
+                    .views = .{
+                        .light = self.gpu.capture_light_view[k],
+                        .scene_color = self.gpu.scene_color_fallback_view,
+                        .scene_depth = self.gpu.scene_depth_fallback_view,
+                        .clusters = self.probe_gpu.list_tex,
+                        .ao = self.ibl.dummyView(),
+                        .vf = self.volfog.dummyView(),
+                        .gi = self.sdfgi.dummyView(),
+                        .ssil = self.ibl.dummyView(),
+                    },
+                });
+                if (!j.interior and self.ibl.active and self.frame.env != null) {
+                    sg.applyPipeline(self.ibl.skyPipeline(gx, .RGBA16F, 1));
+                    const face = probe.faces[f];
+                    self.ibl.drawSky(.{
+                        .env = &self.frame.env.?,
+                        .view = .{ .right = face.fwd.cross(face.up), .up = face.up, .forward = face.fwd, .tan_x = 1, .tan_y = 1, .width = @floatFromInt(res), .height = @floatFromInt(res) },
+                        .sun = if (self.frame.sun) |sun| .{ .to_sun = sun.to_sun, .color = sun.color } else null,
+                        .fog = if (self.fogOf()) |fg| .{ .fog = fg, .cam = .{ j.pos.x, j.pos.y, j.pos.z, j.far } } else null,
+                        .vf = .{ .view = self.volfog.dummyView(), .sampler = self.volfog.lookupSampler(), .a = @splat(0), .b = @splat(0), .c = @splat(1) },
+                    });
+                }
+                sg.endPass();
+            }
+            self.probe_gpu.finish(gx, j.slot);
+        }
+    }
+
+    fn shadowStep(plan: *const pl.Plan, stage: Stage3D) ?pl.Scene3DStep {
+        for (plan.steps) |st| switch (st.data) {
+            .scene3d => |ss| if (ss.stage == stage and st.output == 0 and plan.passes[st.pass].on) return ss,
+            else => {},
+        };
+        return null;
+    }
+
+    fn drawCaptureShadows(self: *Render3d, gx: *gfx.Gfx, plan: *const pl.Plan, k: usize) std.EnumSet(Stage3D) {
+        var drawn = std.EnumSet(Stage3D).empty;
+        const cs = &self.capture_shadows[k];
+        const wanted = [_]struct { stage: Stage3D, on: bool }{
+            .{ .stage = .sun_shadow, .on = cs.sun },
+            .{ .stage = .spot_shadows, .on = cs.n_spot > 0 },
+            .{ .stage = .point_shadows, .on = cs.n_point > 0 },
+        };
+        for (wanted) |wt| {
+            if (!wt.on) continue;
+            const step = shadowStep(plan, wt.stage) orelse continue;
+            const du = step.depth.?;
+            var at = sg.Attachments{};
+            at.depth_stencil = gx.slotAttachment(du.slot);
+            const size = gx.slotSize(du.slot);
+            sg.beginPass(.{ .action = depthAction(du), .attachments = at });
+            switch (wt.stage) {
+                .sun_shadow => {
+                    const r = shadow.atlasRect(0, @intCast(size.w));
+                    applyViewportTile(gx, @intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
+                    self.drawDepthList(.{ .gfx = gx, .list = &self.probe_sun_lists[k], .vp = cs.sun_vp, .cull = .none });
+                },
+                .spot_shadows => for (0..cs.n_spot) |i| {
+                    const r = shadow.atlasRect(@intCast(i), @intCast(size.w));
+                    applyViewportTile(gx, @intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
+                    self.drawDepthList(.{ .gfx = gx, .list = &self.probe_spot_lists[k][i], .vp = cs.spot_vp[i], .cull = .none });
+                },
+                .point_shadows => for (0..cs.n_point) |i| for (0..shadow.faces_per_light) |f| {
+                    const list = &self.probe_point_lists[k][i * shadow.faces_per_light + f];
+                    if (list.batches.items.len == 0) continue;
+                    const r = shadow.pointRect(@intCast(i), @intCast(f), self.point_tile);
+                    applyViewportTile(gx, @intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
+                    self.drawDepthList(.{ .gfx = gx, .list = list, .vp = cs.point_vp[i][f], .cull = .none });
+                },
+                else => unreachable,
+            }
+            sg.endPass();
+            drawn.insert(wt.stage);
+        }
+        return drawn;
     }
 
     fn drawVelocity(self: *Render3d, o: struct { gfx: *gfx.Gfx, list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velocity.SysVsFrame, prev: bool, kind: VelocityKind, scene_depth: bool }) void {
@@ -3374,6 +3763,11 @@ pub const Render3d = struct {
             .env_top_mip = @floatFromInt(ibl.levels - 1),
             .env_view = self.ibl.mapView(),
             .env_smp = self.ibl.mapSampler(),
+            .cam_pos = .{ v.pos.x, v.pos.y, v.pos.z },
+            .probes = self.probes.n_packed,
+            .probe_row = probe_row,
+            .light_view = self.gpu.light_view[self.view_set],
+            .probe_view = self.probe_gpu.view(),
         });
     }
 
@@ -3530,9 +3924,12 @@ pub const Render3d = struct {
         if (!self.frame.ready or gx.headless) return;
         switch (ss.stage) {
             .depth_prepass, .sun_shadow, .spot_shadows, .point_shadows => self.runDepthPass(gx, plan, ss, ss.stage),
-            .light_binning => self.runBinning(),
+            .light_binning => self.binClusters(.{ .gfx = gx, .light = self.gpu.light_view[self.view_set], .store = self.gpu.gpu_list_store, .cv = self.cluster_view, .probes = self.probes.n_packed }),
             .volumetric_fog => self.runVolfog(gx, plan, ss),
-            .opaque_pass => self.runMeshPass(gx, plan, ss, .{ &self.camera_opaque, &self.context_opaque }),
+            .opaque_pass => {
+                self.runCaptures(gx, plan, ss);
+                self.runMeshPass(gx, plan, ss, .{ &self.camera_opaque, &self.context_opaque });
+            },
             .transparent_pass => self.runMeshPass(gx, plan, ss, .{ &self.camera_transparent, &self.context_transparent }),
             .sky => self.runSkyPass(gx, plan, ss),
             .velocity => {
@@ -3611,6 +4008,13 @@ pub const Render3d = struct {
         self.occ_list.deinit(alloc);
         self.gi_statics.deinit(alloc);
         self.gi_lights.deinit(alloc);
+        self.probes.deinit();
+        self.probe_ents.deinit(alloc);
+        self.probe_masks.deinit(alloc);
+        for (&self.probe_lists) |*l| l.deinit();
+        for (&self.probe_sun_lists) |*l| l.deinit();
+        for (&self.probe_spot_lists) |*ls| for (ls) |*l| l.deinit();
+        for (&self.probe_point_lists) |*ls| for (ls) |*l| l.deinit();
         for ([_]*DrawList{ &self.camera_opaque, &self.camera_transparent, &self.context_opaque, &self.context_transparent }) |l| l.deinit();
         for (&self.sun_lists) |*l| l.deinit();
         for (&self.spot_lists) |*l| l.deinit();

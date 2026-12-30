@@ -5,6 +5,7 @@ const ecs = @import("../ecs/ecs.zig");
 const ig = @import("ig.zig");
 const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
+const scene3 = @import("scene3.zig");
 const std = @import("std");
 const c = ig.c;
 const fields = @import("fields.zig");
@@ -459,6 +460,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
         ig.textColoredf(if (row.ok) dim else ig.v4(1, 0.3, 0.3, 1), "{s}", .{row.message()});
     }
     args.ed.navigation.inspectorControls(args.ed, args.entry);
+    if (comptime profile.has3d) scene3.probeControls(.{ .doc = &args.ed.doc, .e = args.e, .entry = args.entry, .marks = &ui.marks });
     args.ed.sheet_editor.inspectorControls(.{ .ed = args.ed, .sid = args.sid, .e = args.e, .entry = args.entry, .editable = args.editable and !derived });
 
     if (ctx.changed and doc.reloads == reloads) {

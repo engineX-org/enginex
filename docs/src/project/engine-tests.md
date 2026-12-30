@@ -104,6 +104,7 @@ request.
 | `test-checks3d-occlusion` | Rendered check of occlusion culling (window and GPU) |
 | `test-checks3d-particles` | Rendered check of GPU particles (window and GPU) |
 | `test-checks3d-pointshadow` | Rendered check of point light shadows (window and GPU) |
+| `test-checks3d-probe` | Rendered check of reflection probes: a room's reflection, the blend of two probes, an interior's ambient light (window and GPU) |
 | `test-checks3d-quality` | Rendered check of the antialiasing and upscaling settings (window and GPU) |
 | `test-checks3d-roughness` | Rendered check of the roughness limiter (window and GPU) |
 | `test-checks3d-runtimemesh` | Rendered check of a model made at run time and changed over frames: it grows, moves and changes colour (window and GPU) |

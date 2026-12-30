@@ -1,0 +1,276 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "mirror floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -0.2, 0 }, .scale = .{ 16, 0.2, 8 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_mirror.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "red wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, -4.1 }, .scale = .{ 16, 4, 0.2 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/probe_red.material", .cast_shadows = false, .layers = 2 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "green wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, -4.4 }, .scale = .{ 16, 4, 0.2 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/probe_green.material", .cast_shadows = false, .layers = 4 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "room camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2.5, 7 }, .rot_deg = .{ -35, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "room probe",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2, 0 } },
+                .ReflectionProbe3D = .{ .enabled = false, .extents = .{ 8.5, 4, 4.2 }, .box_projection = true },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "red probe",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -3.5, 2, 0 } },
+                .ReflectionProbe3D = .{ .enabled = false, .extents = .{ 4.5, 4, 4.2 }, .blend_distance = 2, .cull_mask = 2 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "green probe",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 3.5, 2, 0 } },
+                .ReflectionProbe3D = .{ .enabled = false, .extents = .{ 4.5, 4, 4.2 }, .blend_distance = 2, .cull_mask = 4 },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "closed floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 40, -0.2, 0 }, .scale = .{ 6.4, 0.2, 6.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "closed ceiling",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 40, 3, 0 }, .scale = .{ 6.4, 0.2, 6.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "closed wall west",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 37.1, 0, 0 }, .scale = .{ 0.2, 3.2, 6.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "closed wall east",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 42.9, 0, 0 }, .scale = .{ 0.2, 3.2, 6.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "closed wall north",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 40, 0, -2.9 }, .scale = .{ 6.4, 3.2, 0.2 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "closed wall south",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 40, 0, 2.9 }, .scale = .{ 6.4, 3.2, 0.2 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 16,
+            .name = "closed camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 40, 1.6, 2.4 }, .rot_deg = .{ -25, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 70, .near = 0.05, .far = 160, .priority = 2, .enabled = false },
+            },
+        },
+        .{
+            .id = 17,
+            .name = "closed probe",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 40, 1.5, 0 } },
+                .ReflectionProbe3D = .{ .enabled = false, .extents = .{ 3, 2, 3 }, .blend_distance = 0.2, .interior = true, .ambient = .captured },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = "0000ff", .horizon = "0000ff", .ground = "0000ff", .curve = 1, .ground_horizon = "0000ff", .sun_size_deg = 0 },
+            },
+        },
+        .{
+            .id = 30,
+            .name = "window floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -60, -0.2, 0 }, .scale = .{ 6.4, 0.2, 6.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 31,
+            .name = "window ceiling north",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -60, 3, -1.975 }, .scale = .{ 6.4, 0.2, 2.45 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 32,
+            .name = "window ceiling south",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -60, 3, 1.975 }, .scale = .{ 6.4, 0.2, 2.45 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 33,
+            .name = "window ceiling west",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -61.975, 3, 0 }, .scale = .{ 2.45, 0.2, 1.5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 34,
+            .name = "window ceiling east",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -58.025, 3, 0 }, .scale = .{ 2.45, 0.2, 1.5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 35,
+            .name = "window wall west",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -63.1, 0, 0 }, .scale = .{ 0.2, 3.2, 6.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 36,
+            .name = "window wall east",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -56.9, 0, 0 }, .scale = .{ 0.2, 3.2, 6.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 37,
+            .name = "window wall north",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -60, 0, -3.1 }, .scale = .{ 6.4, 3.2, 0.2 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 38,
+            .name = "window wall south",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -60, 0, 3.1 }, .scale = .{ 6.4, 3.2, 0.2 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 39,
+            .name = "window pillar",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -61.5, 0, -0.5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_white.material" },
+            },
+        },
+        .{
+            .id = 40,
+            .name = "window lamp",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -61.5, 2, 1.5 } },
+                .PointLight3D = .{ .range = 6, .enabled = false },
+            },
+        },
+        .{
+            .id = 41,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .rot_deg = .{ -90, 0, 0 } },
+                .DirectionalLight3D = .{ .enabled = false },
+            },
+        },
+        .{
+            .id = 42,
+            .name = "window probe",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -60, 1.5, 0 } },
+                .ReflectionProbe3D = .{ .enabled = false, .extents = .{ 24, 2, 4 }, .blend_distance = 0.5, .interior = true, .ambient = .captured },
+            },
+        },
+        .{
+            .id = 43,
+            .name = "window camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -44, 1.5, 0 }, .rot_deg = .{ 0, -90, 0 } },
+                .Camera3D = .{ .fov_deg = 40, .far = 160, .priority = 3, .enabled = false },
+            },
+        },
+        .{
+            .id = 44,
+            .name = "mirror 1",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -37, 1.5, -1.5 }, .scale = .{ 0.8, 0.8, 0.08 } },
+                .Mesh3D = .{ .mesh = "props/mirror_cube.glb", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 45,
+            .name = "mirror 2",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -37, 1.5, -0.5 }, .scale = .{ 0.8, 0.8, 0.08 } },
+                .Mesh3D = .{ .mesh = "props/mirror_cube.glb", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 46,
+            .name = "mirror 3",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -37, 1.5, 0.5 }, .scale = .{ 0.8, 0.8, 0.08 } },
+                .Mesh3D = .{ .mesh = "props/mirror_cube.glb", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 47,
+            .name = "mirror 4",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -37, 1.5, 1.5 }, .scale = .{ 0.8, 0.8, 0.08 } },
+                .Mesh3D = .{ .mesh = "props/mirror_cube.glb", .cast_shadows = false },
+            },
+        },
+    },
+}

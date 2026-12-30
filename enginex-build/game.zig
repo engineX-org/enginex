@@ -611,6 +611,7 @@ const shaders = [_]Shader{
     .{ .name = "exposure", .three_d = true },
     .{ .name = "sky", .three_d = true },
     .{ .name = "envfilter", .three_d = true },
+    .{ .name = "probe", .three_d = true },
     .{ .name = "cluster", .three_d = true, .compute = true },
     .{ .name = "morph", .three_d = true, .compute = true },
     .{ .name = "skin", .three_d = true, .compute = true },

@@ -8,7 +8,7 @@
 //! `normal_fade` is on, towards surfaces that turn away from +y.
 //!
 //! How they are drawn. The lit passes (`pbr.glsl`) are clustered forward, so a decal is binned into the view's clusters
-//! next to the lights (`cluster.binDecalsCpu`, or the same test in `cluster.glsl`) and applied in the material's fragment
+//! next to the lights and applied in the material's fragment
 //! shader, before the lighting: it changes the albedo, the normal, the occlusion, roughness and metalness, and adds
 //! emission. Nothing is drawn again, no depth is read, and a mesh that is drawn with the lit pass gets decals whatever
 //! its material, but only what that pass shades: the screen space passes that run on their own buffers (ambient

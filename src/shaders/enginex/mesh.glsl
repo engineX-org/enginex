@@ -3,7 +3,7 @@
 // is a game's mesh shader, which takes it with `@include enginex/mesh.glsl`.
 //
 // Everything named sys_* belongs to the engine. A game's own uniform blocks, textures and samplers use the other
-// bindings: blocks 1, 3, 5 to 7, textures 0 to 3 and 18 to 31, samplers 0 and 7 to 13.
+// bindings: blocks 1, 3, 5 to 7, textures 0 to 3 and 19 to 31, samplers 0 and 7 to 13.
 //
 // A vertex stage takes `@include_block enginex_vs` and writes its own `main`, or the program uses `enginex_vs_mesh`.
 // A vertex stage that moves vertices defines `vec3 enginex_displace(vec3 world_pos, vec3 world_normal, float time)`
@@ -168,9 +168,10 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 gi_cas[8];        // per cascade: lattice of its first probe, metres per cell
     vec4 rough_limit;      // roughness limiter: 1 when on, amount, limit, 0
     vec4 decal_a;          // decals: number in the light texture (0: none), texels per decal, decals per texture row, 0
-    vec4 shadow_a;         // x: 0 while no temporal pass runs, else 1 to 16, moving the noise of the shadow filter every frame; y: tan of the sun's angular size (0: shadows that do not soften with distance)
+    vec4 shadow_a;         // x: 0 while no temporal pass runs, else 1 to 16, moving the noise of the shadow filter every frame; y: tan of the sun's angular size (0: shadows that do not soften with distance); z: 1 to pick the sun's cascade by where the point falls in it, not by its view depth (a probe's capture)
     vec4 spot_nf[4];       // per spot shadow slot: near, far, radius of the source in metres, tan of half the field of view
     vec4 scene_a;          // 1 when the copies of the scene colour and depth are bound (`scene_copy`), 0, 0, 0
+    vec4 probe_a;          // reflection probes: number in the light texture (0: none), their row of it, layer of the spherical harmonics in sys_probe_tex, texels of a probe
 };
 layout(binding=4) uniform sys_fs_draw {
     vec4 draw;             // alpha cutoff (<0: opaque), dim (0 none, 1 grey and dark), 1 to take SDFGI light, share drawn in a fade (0: all)
@@ -192,6 +193,7 @@ layout(binding=14) uniform texture2D sys_ssil_tex;
 layout(binding=15) uniform texture2D sys_gi_tex;
 layout(binding=16) uniform texture2D sys_scene_color;
 layout(binding=17) uniform texture2D sys_scene_depth;
+layout(binding=18) uniform texture2DArray sys_probe_tex;
 layout(binding=1) uniform sampler sys_fetch_smp;
 layout(binding=2) uniform sampler sys_shadow_smp;
 layout(binding=3) uniform sampler sys_env_smp;
@@ -245,8 +247,18 @@ float sun_shadow(vec3 wpos, vec3 n, float ndl, float view_depth, out int cascade
     int count = int(sun_color.w + 0.5);
     if (count == 0) return 1.0;
     cascade = count;
-    for (int c = 0; c < 4; c++) {
-        if (c < count && view_depth < pick(cascade_far, c)) { cascade = c; break; }
+    if (shadow_a.z > 0.5) {
+        for (int c = 0; c < 4; c++) {
+            if (c >= count) break;
+            vec4 cl = cascade_vp[c] * vec4(wpos, 1.0);
+            if (all(lessThan(abs(cl.xy / cl.w), vec2(0.97)))) { cascade = c; break; }
+        }
+        if (cascade >= count) return 1.0;
+        view_depth = cascade == 0 ? 0.0 : pick(cascade_far, cascade - 1);
+    } else {
+        for (int c = 0; c < 4; c++) {
+            if (c < count && view_depth < pick(cascade_far, c)) { cascade = c; break; }
+        }
     }
     if (cascade >= count) return 1.0;
     float texel = pick(cascade_texel, cascade);
@@ -697,6 +709,63 @@ void enginex_decals(inout EnginexShade s, EnginexPixel px, inout vec3 emission) 
     }
 }
 
+vec4 fetch_probe(int p, int k) {
+    return texelFetch(sampler2D(sys_light_tex, sys_fetch_smp), ivec2(p * int(probe_a.w + 0.5) + k, int(probe_a.y + 0.5)), 0);
+}
+
+vec3 probe_sh(int layer, vec3 n) {
+    float b[9] = float[9](0.282095, 0.488603 * n.y, 0.488603 * n.z, 0.488603 * n.x, 1.092548 * n.x * n.y, 1.092548 * n.y * n.z,
+        0.315392 * (3.0 * n.z * n.z - 1.0), 1.092548 * n.x * n.z, 0.546274 * (n.x * n.x - n.y * n.y));
+    int sh = int(probe_a.z + 0.5);
+    vec3 c = vec3(0.0);
+    for (int i = 0; i < 9; i++) c += texelFetch(sampler2DArray(sys_probe_tex, sys_env_smp), ivec3(i, layer, sh), 0).rgb * b[i];
+    return max(c, vec3(0.0));
+}
+
+float enginex_probes(vec3 pos, vec3 n, vec3 rv, float rough, int ci, inout vec3 spec, inout vec3 diffuse) {
+    if (probe_a.x < 0.5) return 0.0;
+    int count = int(texelFetch(usampler2D(sys_cl_tex, sys_fetch_smp), ivec2(MAX_PER, 2 * NC + ci), 0).r);
+    vec3 s = vec3(0.0);
+    vec3 d = vec3(0.0);
+    float taken = 0.0;
+    for (int i = 0; i < count; i++) {
+        if (taken >= 0.999) break;
+        int pi = int(texelFetch(usampler2D(sys_cl_tex, sys_fetch_smp), ivec2(i, 2 * NC + ci), 0).r);
+        vec4 r0 = fetch_probe(pi, 0);
+        vec4 r1 = fetch_probe(pi, 1);
+        vec4 r2 = fetch_probe(pi, 2);
+        vec3 q = vec3(dot(r0.xyz, pos) + r0.w, dot(r1.xyz, pos) + r1.w, dot(r2.xyz, pos) + r2.w);
+        if (any(greaterThan(abs(q), vec3(1.0)))) continue;
+        vec4 ext = fetch_probe(pi, 3);
+        vec3 inside = (1.0 - abs(q)) * ext.xyz;
+        float w = ext.w > 0.0 ? clamp(min(inside.x, min(inside.y, inside.z)) / ext.w, 0.0, 1.0) : 1.0;
+        w = min(w, 1.0 - taken);
+        if (w <= 0.0) continue;
+        vec4 c = fetch_probe(pi, 4);
+        vec4 pp = fetch_probe(pi, 5);
+        vec3 dir = rv;
+        if (pp.y > 0.5) {
+            vec3 dl = vec3(dot(r0.xyz, rv), dot(r1.xyz, rv), dot(r2.xyz, rv));
+            vec3 safe = vec3(abs(dl.x) < 1e-6 ? 1e-6 : dl.x, abs(dl.y) < 1e-6 ? 1e-6 : dl.y, abs(dl.z) < 1e-6 ? 1e-6 : dl.z);
+            vec3 face = vec3(safe.x > 0.0 ? 1.0 : -1.0, safe.y > 0.0 ? 1.0 : -1.0, safe.z > 0.0 ? 1.0 : -1.0);
+            vec3 t3 = (face - q) / safe;
+            float t = max(min(t3.x, min(t3.y, t3.z)), 0.0);
+            dir = pos + rv * t - c.xyz;
+        }
+        int layer = int(c.w + 0.5);
+        s += w * pp.x * textureLod(sampler2DArray(sys_probe_tex, sys_env_smp), vec3(sky_uv(normalize(dir)), float(layer)), rough * env_mode.z).rgb;
+        vec3 amb = diffuse;
+        if (pp.z > 1.5) amb = probe_sh(layer, n) * pp.w;
+        else if (pp.z > 0.5) amb = fetch_probe(pi, 6).rgb;
+        d += w * amb;
+        taken += w;
+    }
+    if (taken <= 0.0) return 0.0;
+    spec = s + (1.0 - taken) * spec;
+    diffuse = d + (1.0 - taken) * diffuse;
+    return taken;
+}
+
 // The light the point sends to the camera: the sun with its cascaded shadow, the point and spot lights of the
 // cluster with their shadows, and the ambient light (sky or flat colour, the environment's reflections, SDFGI,
 // the ssil stage's indirect light, ambient occlusion). Without emission and fog.
@@ -793,6 +862,9 @@ EnginexLit enginex_light(EnginexShade s, EnginexPixel px) {
             vec3 diffuse = vec3(0.0);
             if (env_mode.x < 1.5) diffuse = sh_ambient(N);
             else if (env_mode.x < 2.5) diffuse = env_color.rgb;
+            vec3 probe_spec = vec3(0.0);
+            if (probe_a.x > 0.5 && env_mode.y > 0.0) probe_spec = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb * env_mode.y;
+            float probe_share = enginex_probes(s.pos, N, reflect(-V, N), rough, ci, probe_spec, diffuse);
             vec2 ab = textureLod(sampler2D(sys_brdf_tex, sys_lut_smp), vec2(nv, rough), 0.0).rg;
             vec3 spec_w = f0 * ab.x + ab.y;
             amb_spec = vec3(0.0);
@@ -803,7 +875,10 @@ EnginexLit enginex_light(EnginexShade s, EnginexPixel px) {
             } else {
                 amb_diffuse = diffuse * albedo * (1.0 - metal) * (1.0 - spec_w);
             }
-            if (env_mode.y > 0.0) {
+            if (probe_share > 0.0) {
+                if (gi_on) amb_spec = mix(probe_spec, gi_rad + (1.0 - gi_cover) * probe_spec, gi_spec_w) * spec_w;
+                else amb_spec = probe_spec * spec_w;
+            } else if (env_mode.y > 0.0) {
                 vec3 pre = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb;
                 if (gi_on) amb_spec = mix(pre * env_mode.y, gi_rad + (1.0 - gi_cover) * pre * env_mode.y, gi_spec_w) * spec_w;
                 else amb_spec = pre * spec_w * env_mode.y;
@@ -825,11 +900,17 @@ EnginexLit enginex_light(EnginexShade s, EnginexPixel px) {
         vec3 diffuse = vec3(0.0);
         if (env_mode.x < 1.5) diffuse = sh_ambient(N);
         else if (env_mode.x < 2.5) diffuse = env_color.rgb;
+        vec3 probe_spec = vec3(0.0);
+        if (probe_a.x > 0.5 && env_mode.y > 0.0) probe_spec = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb * env_mode.y;
+        float probe_share = enginex_probes(s.pos, N, reflect(-V, N), rough, ci, probe_spec, diffuse);
         if (gi_on) diffuse *= 1.0 - gi_cover;
         vec2 ab = textureLod(sampler2D(sys_brdf_tex, sys_lut_smp), vec2(nv, rough), 0.0).rg;
         vec3 spec_w = f0 * ab.x + ab.y;
         vec3 spec = vec3(0.0);
-        if (env_mode.y > 0.0) {
+        if (probe_share > 0.0) {
+            spec = probe_spec * spec_w;
+            if (gi_on) spec = mix(probe_spec, gi_rad + (1.0 - gi_cover) * probe_spec, gi_spec_w) * spec_w;
+        } else if (env_mode.y > 0.0) {
             vec3 pre = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb;
             spec = pre * spec_w * env_mode.y;
             if (gi_on) spec = mix(pre * env_mode.y, gi_rad + (1.0 - gi_cover) * pre * env_mode.y, gi_spec_w) * spec_w;

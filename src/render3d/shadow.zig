@@ -44,6 +44,34 @@ pub const Cascade = struct {
     radius: f32,
     /// The light's right, up and forward in world space, for the normal offset.
     far_depth: f32,
+
+    /// The cascade that holds the sphere at `center`, light travelling along `dir`, with `caster_extension` metres of
+    /// room behind it for casters outside it. The box snaps to whole texels, so it does not shimmer as the sphere moves.
+    pub fn around(o: struct { center: Vec3, radius: f32, dir: Vec3, resolution: f32, caster_extension: f32, z_far: f32 = 0 }) Cascade {
+        const center = o.center;
+        const radius = @ceil(o.radius * 16) / 16;
+        const texel = 2 * radius / o.resolution;
+
+        const f = o.dir.normalized();
+        const up_hint = if (@abs(f.y) > 0.99) Vec3.right else Vec3.up;
+        const right = f.cross(up_hint).normalized();
+        const up = right.cross(f);
+        var cx = center.dot(right);
+        var cy = center.dot(up);
+        const cz = center.dot(f);
+        cx = @floor(cx / texel + 0.5) * texel;
+        cy = @floor(cy / texel + 0.5) * texel;
+        const back = radius + o.caster_extension;
+        const eye = right.scale(cx).add(up.scale(cy)).add(f.scale(cz - back));
+        const view: Mat4 = .{ .m = .{
+            right.x,         up.x,         -f.x,       0,
+            right.y,         up.y,         -f.y,       0,
+            right.z,         up.z,         -f.z,       0,
+            -right.dot(eye), -up.dot(eye), f.dot(eye), 1,
+        } };
+        const proj = Mat4.orthographic(.{ .l = -radius, .r_ = radius, .b = -radius, .t = radius, .near = 0, .far = back + radius });
+        return .{ .view_proj = proj.mul(view), .texel = texel, .radius = radius, .far_depth = o.z_far };
+    }
 };
 
 /// Camera data the fitting needs.
@@ -74,28 +102,7 @@ pub const CameraFrustum = struct {
         const center = sum.scale(1.0 / 8.0);
         var radius: f32 = 0;
         for (corners) |p| radius = @max(radius, p.sub(center).length());
-        radius = @ceil(radius * 16) / 16;
-        const texel = 2 * radius / o.resolution;
-
-        const f = o.dir.normalized();
-        const up_hint = if (@abs(f.y) > 0.99) Vec3.right else Vec3.up;
-        const right = f.cross(up_hint).normalized();
-        const up = right.cross(f);
-        var cx = center.dot(right);
-        var cy = center.dot(up);
-        const cz = center.dot(f);
-        cx = @floor(cx / texel + 0.5) * texel;
-        cy = @floor(cy / texel + 0.5) * texel;
-        const back = radius + o.caster_extension;
-        const eye = right.scale(cx).add(up.scale(cy)).add(f.scale(cz - back));
-        const view: Mat4 = .{ .m = .{
-            right.x,         up.x,         -f.x,       0,
-            right.y,         up.y,         -f.y,       0,
-            right.z,         up.z,         -f.z,       0,
-            -right.dot(eye), -up.dot(eye), f.dot(eye), 1,
-        } };
-        const proj = Mat4.orthographic(.{ .l = -radius, .r_ = radius, .b = -radius, .t = radius, .near = 0, .far = back + radius });
-        return .{ .view_proj = proj.mul(view), .texel = texel, .radius = radius, .far_depth = o.z_far };
+        return Cascade.around(.{ .center = center, .radius = radius, .dir = o.dir, .resolution = o.resolution, .caster_extension = o.caster_extension, .z_far = o.z_far });
     }
 };
 

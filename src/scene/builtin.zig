@@ -65,10 +65,10 @@ const shared_groups = [_]Group{
 
 const three_d_groups = [_]Group{
     .{ .module = "render3d", .names = &.{
-        "Transform3D", "Mesh3D",             "Animator3D",       "MorphWeights",     "JointAttachment",
-        "IkRig",       "DirectionalLight3D", "PointLight3D",     "SpotLight3D",      "Environment",
-        "FogVolume",   "Decal",              "GpuParticles3D",   "ParticleCollider", "Trail3D",
-        "Line3D",      "Camera3D",           "ThirdPersonOrbit", "FirstPerson",
+        "Transform3D", "Mesh3D",             "Animator3D",        "MorphWeights",     "JointAttachment",
+        "IkRig",       "DirectionalLight3D", "PointLight3D",      "SpotLight3D",      "Environment",
+        "FogVolume",   "Decal",              "ReflectionProbe3D", "GpuParticles3D",   "ParticleCollider",
+        "Trail3D",     "Line3D",             "Camera3D",          "ThirdPersonOrbit", "FirstPerson",
     } },
     .{ .module = "physics3d", .names = &.{ "Body3D", "CharacterState3D" } },
     .{ .module = "nav3d", .names = &.{ "NavMesh3D", "NavAgent3D" } },

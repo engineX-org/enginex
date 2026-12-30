@@ -1,9 +1,7 @@
-// Light binning for clustered forward shading: one thread per cluster of the view frustum grid.
-// The same arithmetic as src/render3d/cluster.zig (`binReference`): the cluster's view-space
-// box against the bounding sphere of every light, lights in ascending order, at most 64 per
-// cluster. Decals are binned the same way, by an exact test of their box against the cluster's. Results go to one
-// R32UI image that the pbr shader reads as a texture: 65 texels a row, the indices and then the count, the rows of the
-// lights first and the rows of the decals after them.
+// Light binning for clustered forward shading: one thread per cluster of the view frustum grid
+// that src/render3d/cluster.zig describes. The cluster's view-space box is tested against the
+// bounding sphere of every light, lights in ascending order, at most 64 per cluster; decals and reflection
+// probes by their box. The layout of the R32UI image is in src/render3d/cluster.zig.
 @cs cs_bin
 layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
 layout(binding=0) uniform cs_params {
@@ -11,6 +9,7 @@ layout(binding=0) uniform cs_params {
     vec4 proj;      // half_x, half_y, 1 for an orthographic camera, number of lights
     vec4 zp;        // near, far, far / near, 0
     vec4 dec;       // number of decals, texels per decal, decals per row, 0
+    vec4 prb;       // number of reflection probes, texels per probe, their row of the light texture, 0
 };
 layout(binding=0) uniform texture2D light_tex;
 layout(binding=0) uniform sampler fetch_smp;
@@ -24,8 +23,6 @@ const int GZ = 24;
 const int MAX_PER = 64;
 const int NC = GX * GY * GZ;
 
-// Whether a box with centre c and half axes a0, a1, a2 meets the box [bmin, bmax]: the separating axis test of
-// `obbHitsAabb` in cluster.zig.
 bool obb_hits(vec3 c, vec3 a0, vec3 a1, vec3 a2, vec3 bmin, vec3 bmax) {
     vec3 bc = 0.5 * (bmin + bmax);
     vec3 hb = 0.5 * (bmax - bmin);
@@ -59,6 +56,10 @@ vec4 fetch_decal(int d, int k) {
     int per_row = int(dec.z + 0.5);
     int stride = int(dec.y + 0.5);
     return texelFetch(sampler2D(light_tex, fetch_smp), ivec2((d % per_row) * stride + k, 1 + d / per_row), 0);
+}
+
+vec4 fetch_probe(int p, int k) {
+    return texelFetch(sampler2D(light_tex, fetch_smp), ivec2(p * int(prb.y + 0.5) + k, int(prb.z + 0.5)), 0);
 }
 
 vec3 corner(float nx, float ny, float z) {
@@ -129,6 +130,22 @@ void main() {
         }
     }
     imageStore(out_list, ivec2(MAX_PER, NC + ci), uvec4(uint(nd)));
+    int np = 0;
+    int probes = int(prb.x + 0.5);
+    for (int pi = 0; pi < probes; pi++) {
+        vec4 t7 = fetch_probe(pi, 7);
+        vec3 vc = (view * vec4(fetch_probe(pi, 4).xyz, 1.0)).xyz;
+        vec3 a0 = (view * vec4(t7.xyz, 0.0)).xyz;
+        vec3 a1 = (view * vec4(fetch_probe(pi, 8).xyz, 0.0)).xyz;
+        vec3 a2 = (view * vec4(fetch_probe(pi, 9).xyz, 0.0)).xyz;
+        vec3 dd = clamp(vc, bmin, bmax) - vc;
+        if (dot(dd, dd) > t7.w * t7.w) continue;
+        if (np < MAX_PER && obb_hits(vc, a0, a1, a2, bmin, bmax)) {
+            imageStore(out_list, ivec2(np, 2 * NC + ci), uvec4(uint(pi)));
+            np++;
+        }
+    }
+    imageStore(out_list, ivec2(MAX_PER, 2 * NC + ci), uvec4(uint(np)));
 }
 @end
 
