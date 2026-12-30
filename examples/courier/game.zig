@@ -17,6 +17,7 @@ const m = e.math;
 const gfx = e.gfx;
 const audio = e.audio;
 const anim = e.anim;
+const timer = e.timer;
 const GpuParticles2D = e.particles2d.GpuParticles2D;
 const app = e.app;
 const ecs = e.ecs;
@@ -95,7 +96,7 @@ pub const Game = struct {
     scenes: scene_types.Scenes = undefined,
     rng: m.Rng,
     world: ecs.World,
-    anim_events: ecs.Events(anim.Event).Cursor = .{},
+    timers_fired: ecs.Events(timer.Fired).Cursor = .{},
     hero_e: ecs.Entity = ecs.Entity.null_entity,
     halo_e: ecs.Entity = ecs.Entity.null_entity,
     heal_e: ecs.Entity = ecs.Entity.null_entity,
@@ -200,6 +201,7 @@ pub const Game = struct {
         systems.install(&g.world);
         g.scenes = scene_types.Scenes.init();
         e.anim.install(&g.world, .{ .registry = &g.scenes.registry, .source = g.scenes.source() });
+        timer.install(&g.world);
         g.ui = ui.Ui.init(g);
         g.session.ctx.audio.install(&g.world);
         g.loadAudio();
@@ -313,18 +315,15 @@ pub const Game = struct {
     }
 
     fn later(g: *Game, o: struct { seconds: f32, a: Action, unscaled: bool = false }) void {
-        var cmd = g.world.commands();
-        _ = g.an().after(&cmd, o.seconds, .{ .tag = @backingInt(o.a), .unscaled = o.unscaled });
+        _ = g.world.resource(timer.Timers).?.after(.{ .seconds = o.seconds, .tag = @backingInt(o.a), .clock = if (o.unscaled) .unscaled else .scaled });
     }
 
     fn an(g: *Game) *anim.Anim {
         return g.world.resource(anim.Anim).?;
     }
 
-    fn handleAnimEvents(g: *Game) void {
-        for (g.world.resource(ecs.Events(anim.Event)).?.read(&g.anim_events)) |ev| {
-            if (ev.kind == .call_done) g.onAction(@fromBackingInt(@intCast(ev.tag)));
-        }
+    fn handleTimers(g: *Game) void {
+        for (g.world.resource(ecs.Events(timer.Fired)).?.read(&g.timers_fired)) |f| g.onAction(@fromBackingInt(@intCast(f.tag)));
     }
 
     /// The canvas tint of the world at camera depth `mine_k`: the outpost's cool light, the mine's dark, the alarm's red pulse.
@@ -756,7 +755,7 @@ pub const Game = struct {
         const zw = prof.zone("game.world");
         g.world.updateScaled(delta, tick);
         zw.end();
-        g.handleAnimEvents();
+        g.handleTimers();
         prof.counter("enemies", g.world.query(.{Enemy}).count());
         prof.counter("lights", g.world.query(.{e.lights2d.PointLight2D}).count());
         prof.counter("emitters", g.world.query(.{GpuParticles2D}).count());

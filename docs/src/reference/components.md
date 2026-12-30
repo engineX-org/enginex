@@ -882,24 +882,12 @@ One field animated from its value at the start to `to`. A tween is its own entit
 | `delay` | f32 | `0` | Seconds from creation to the start. |
 | `ease` | Ease (`.linear`, `.in_quad`, `.out_quad`, `.in_out_quad`, `.smooth`, `.smoother`, `.in_cubic`, `.out_cubic`, `.in_out_cubic`, `.in_quart`, `.out_quart`, `.in_out_quart`, `.in_quint`, `.out_quint`, `.in_out_quint`, `.in_sine`, `.out_sine`, `.in_out_sine`, `.in_expo`, `.out_expo`, `.in_out_expo`, `.in_circ`, `.out_circ`, `.in_out_circ`, `.in_back`, `.out_back`, `.in_out_back`, `.in_elastic`, `.out_elastic`, `.in_out_elastic`, `.in_bounce`, `.out_bounce`, `.in_out_bounce`) | `.linear` |  |
 | `tag` | u32 | `0` | A number of the game's, handed back in the events. |
-| `unscaled` | bool | `false` | Advance by the unscaled time of the tick (`World.real_dt`), not the scaled `dt`. |
+| `unscaled` | bool | `false` | Advance by the unscaled time of the tick (`ecs.Time.real_dt`), not the scaled `dt`. |
 | `group` | u32 | `0` | The sequence or parallel group this belongs to (0 for none). |
 | `seq` | u32 | `0` | Creation order. `Anim.tween` sets it. Tweens step in this order, so of two tweens that start on one field in the same tick, the later one wins. |
 | `state` | State (`.waiting`, `.running`) | `.waiting` | `.waiting` during `delay`, then `.running`. A tween that starts running cancels the other running tweens on its field. |
 | `elapsed` | f64 | `0` | Seconds seen so far, from creation. |
 | `from` | Value (`.float`, `.int`, `.bool`, `.vec2`, `.vec3`, `.quat`, `.color`) | `.{ .float = 0 }` | The value of the field when the tween started running. The tween sets it. |
-
-## DelayedCall
-
-Waits `delay` seconds, then sends `call_done` with its `tag` and runs its `callback`, and ends. A delayed call is its own entity; `Anim.after` makes one. The callback is not saved: a call loaded from a scene sends the event only.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `delay` | f32 | `0` | Seconds from creation until the call fires. 0 fires on the first tick that has time to step. |
-| `tag` | u32 | `0` | A number of the game's, handed back in the event and to the callback. |
-| `unscaled` | bool | `false` | Advance by the unscaled time of the tick (`World.real_dt`), not the scaled `dt`. |
-| `id` | u32 | `0` | What `Anim.cancelCall` takes. `Anim.after` sets it. A call from a scene without one gets the next free id, in the order the calls were made, when the step first sees it; read it back from the component. |
-| `elapsed` | f64 | `0` | Seconds seen so far, from creation. The call fires when this reaches `delay`. |
 
 ## TimelinePlayer
 
@@ -942,6 +930,21 @@ Plays the clips of a `.anim2d` sheet on the `Sprite2D` of its entity. Each tick 
 | `flip_y` | bool | `false` | Flip the sprite vertically, on top of the clip's own `flip_y`. |
 | `time` | f64 | `0` | Seconds into the clip. |
 | `begun` | bool | `false` | The first tick has run, so the events of the first frame have fired. |
+
+## Timer
+
+Waits `seconds`, then sends `Fired`, `times` times in all (0: until cancelled).
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `seconds` | f32 | `0` | Seconds from the start, and between two firings. 0 fires on every tick that has time to step. |
+| `times` | u32 | `1` | How many times it fires before it ends. 0 fires until it is cancelled. |
+| `clock` | Clock (`.scaled`, `.unscaled`) | `.scaled` |  |
+| `tag` | u32 | `0` | A number of the game's, handed back in `Fired`. |
+| `id` | u32 | `0` | What `Timers.cancel` takes. `Timers.after` sets it. A timer from a scene without one gets the next free id, in the order the timers were made, when the step first sees it; read it back from the component. |
+| `elapsed` | f64 | `0` | Seconds seen since the start or the last firing. |
+| `fired` | u32 | `0` | How many times it has fired. |
+| `own_entity` | bool | `false` | The timer is its own entity, made by `Timers.after`: the entity goes when the timer ends. |
 
 ## NavMesh2D
 

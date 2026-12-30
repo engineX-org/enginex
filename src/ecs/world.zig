@@ -16,6 +16,7 @@ const reg = @import("registry.zig");
 const script = @import("script.zig");
 const std = @import("std");
 const system = @import("system.zig");
+const Time = @import("time.zig").Time;
 
 pub const Entity = cfg.Entity;
 const Mask = cfg.Mask;
@@ -127,11 +128,11 @@ pub const World = struct {
     script_of: [cfg.max_components]u16 = @splat(none_col),
     destroy_mask: Mask = .{},
 
-    /// Delta time of the running (or last) phase, seconds.
-    dt: f32 = 0,
-    /// The tick's time before the game's time scale, seconds: what `updateScaled` was given, or `dt` after `update`.
-    /// Systems that must keep running while the game is slowed or paused (hit-stop, a pause menu) read it.
-    real_dt: f32 = 0,
+    /// The world is paused in this update: set at the start of `updateScaled` from the last `pause` or `unpause`.
+    paused: bool = false,
+    /// The sets whose systems do not run while the world is paused.
+    paused_sets: system.SetMask = .empty,
+    pause_request: ?struct { paused: bool, sets: system.SetMask } = null,
     sys_running: bool = false,
     iter_locks: std.atomic.Value(u32) = .init(0),
 
@@ -155,6 +156,7 @@ pub const World = struct {
             .link = o.link,
         };
         _ = w.findOrCreateArchetype(.{});
+        w.insertResource(Time{});
         return w;
     }
 
@@ -830,10 +832,16 @@ pub const World = struct {
         }
     }
 
+    /// The time of the tick, the resource `ecs.Time`.
+    pub fn time(w: *World) *const Time {
+        return w.resource(Time).?;
+    }
+
+    /// Runs the systems of `phase` with `dt` as `Time.dt`, then syncs.
     pub fn runPhase(w: *World, comptime phase: Phase, dt: f32) void {
         const z = prof.zone("ecs.phase." ++ @tagName(phase));
         defer z.end();
-        w.dt = dt;
+        w.resource(Time).?.dt = dt;
         const pi = @backingInt(phase);
         const sched = &w.schedules[pi];
         if (sched.dirty) {
@@ -849,7 +857,7 @@ pub const World = struct {
             w.pool.run(end - start, &ctx, system.runLevelItem);
             start = end;
         }
-        if (phase == .update) script.runAll(w);
+        if (phase == .update and !w.paused_sets.isSet(@backingInt(Set.game))) script.runAll(w);
         w.sys_running = false;
         for (w.systems[pi].items) |*s| {
             if (s.zone_id == system.System.no_zone) continue;
@@ -859,6 +867,21 @@ pub const World = struct {
         w.sync();
     }
 
+    /// Pauses the world from the next update on, until `unpause`: the systems of `sets` do not run, and the scaled
+    /// time stops for every system (`dt` and `Time.dt` are 0). `real_dt` and `Time.real_dt` go on, so systems of
+    /// the other sets, such as `.ui`, keep running on them. Scripts stop with `.game`. Calling it again replaces
+    /// the sets. A world made again starts unpaused.
+    pub fn pause(w: *World, sets: []const Set) void {
+        var mask: system.SetMask = .empty;
+        for (sets) |s| mask.set(@backingInt(s));
+        w.pause_request = .{ .paused = true, .sets = mask };
+    }
+
+    /// Ends the pause from the next update on.
+    pub fn unpause(w: *World) void {
+        w.pause_request = .{ .paused = false, .sets = .empty };
+    }
+
     /// Runs every phase in order, with a sync point after each, then drops the events of the update before
     /// (`events.zig`).
     pub fn update(w: *World, dt: f32) void {
@@ -866,11 +889,19 @@ pub const World = struct {
     }
 
     /// Like `update` for a game that scales its time: `dt` is the scaled delta that moves the game, `real_dt` the
-    /// delta before the scale (`app.tick_seconds` in the engine's loop), which is `World.real_dt` for the systems that read it.
+    /// delta before the scale (`app.tick_seconds` in the engine's loop), which is `Time.real_dt` for the systems that read it.
+    /// While the world is paused, `dt` counts as 0.
     pub fn updateScaled(w: *World, dt: f32, real_dt: f32) void {
         if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
-        w.real_dt = real_dt;
-        inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), dt);
+        if (w.pause_request) |req| {
+            w.paused = req.paused;
+            w.paused_sets = req.sets;
+            w.pause_request = null;
+        }
+        const game_dt = if (w.paused) 0 else dt;
+        const now = w.resource(Time).?;
+        now.* = .{ .dt = game_dt, .real_dt = real_dt, .elapsed = now.elapsed + game_dt, .real_elapsed = now.real_elapsed + real_dt, .paused = w.paused };
+        inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), game_dt);
         for (w.event_queues.items, w.event_ends.items) |q, end| end(q);
     }
 };

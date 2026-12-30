@@ -452,7 +452,7 @@ fn animateSystem(w: *ecs.World) void {
     const hot_reload = if (gfx.Gfx.of(w)) |gx| gx.hot_reload else false;
     if (hot_reload) {
         if (w.resource(ReloadPoll) == null) w.insertResource(ReloadPoll{});
-        if (w.resource(ReloadPoll).?.poll.due(w.dt)) _ = loaded.clips.reloadChanged();
+        if (w.resource(ReloadPoll).?.poll.due(w.time().dt)) _ = loaded.clips.reloadChanged();
     }
     const fp = anim.FramePalettes.of(w);
     fp.begin();
@@ -462,14 +462,14 @@ fn animateSystem(w: *ecs.World) void {
     while (assign_it.next()) |ch| for (ch.slice(Animator3D), ch.slice(Mesh3D)) |*a, *mr| assignFn(assign, a, mr);
     fp.reserve(running);
     anim_graph.resolve(w);
-    ik.gather(w, w.dt);
+    ik.gather(w, w.time().dt);
     if (anim_lod.Settings.of(w).active()) {
-        lod_state.tick(w, w.dt);
+        lod_state.tick(w, w.time().dt);
         return;
     }
     if (lod_state.live()) lod_state.release(w);
     lod_state.stats = .{};
-    w.query(.{ *Animator3D, Mesh3D, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights, ?*const ik.IkRig }).parEachCtxMin(AnimateCtx{ .models = loaded.models.slots.items, .palettes = fp, .dt = w.dt }, animateFn, 4);
+    w.query(.{ *Animator3D, Mesh3D, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights, ?*const ik.IkRig }).parEachCtxMin(AnimateCtx{ .models = loaded.models.slots.items, .palettes = fp, .dt = w.time().dt }, animateFn, 4);
 }
 
 // ------------------------------------------------------------------------------ frame build

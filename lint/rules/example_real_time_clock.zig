@@ -4,7 +4,7 @@ const Ast = std.zig.Ast;
 
 const R = kit.Rule(.{
     .id = "example_real_time_clock",
-    .message = "use .unscaled on an anim tween or delayed call, or World.real_dt",
+    .message = "use .unscaled on an anim tween or .clock = .unscaled on a timer, or ecs.Time.real_dt",
     .token = match,
 });
 

@@ -10,6 +10,7 @@ const physics2d = @import("physics2d/physics2d.zig");
 const scene = @import("scene/scene.zig");
 const sokol = @import("sokol");
 const std = @import("std");
+const timer = @import("timer.zig");
 const transform = @import("transform.zig");
 
 const sapp = sokol.app;
@@ -808,17 +809,17 @@ const AnimOrderGame = struct {
         g.ticks += 1;
         if (g.ticks != 1) return;
         var cmd = ctx.world.commands();
-        _ = ctx.world.resource(anim.Anim).?.after(&cmd, 0.1, .{ .tag = 3 });
+        ctx.world.resource(anim.Anim).?.tween(.{ .cmd = &cmd, .target = ctx.scenes.first().?.find(1).?, .path = "Transform2D.pos.x", .to = .of(5.0), .seconds = 0.1 }) catch |err| std.debug.panic("tween: {s}", .{@errorName(err)});
     }
 
     fn readInGame(in: ecs.EventReader(anim.Event), game: ecs.ResMut(AnimOrderGame)) void {
-        for (in.read()) |ev| if (ev.kind == .call_done) {
+        for (in.read()) |ev| if (ev.kind == .tween_done) {
             game.get().game_read = game.get().ticks;
         };
     }
 
     fn readInReact(in: ecs.EventReader(anim.Event), game: ecs.ResMut(AnimOrderGame)) void {
-        for (in.read()) |ev| if (ev.kind == .call_done) {
+        for (in.read()) |ev| if (ev.kind == .tween_done) {
             game.get().react_read = game.get().ticks;
         };
     }
@@ -832,4 +833,100 @@ test "anim: a .game system added after anim.install reads an animation event on 
     h.tick(10);
     try std.testing.expect(h.game.react_read > 0);
     try std.testing.expectEqual(h.game.react_read + 1, h.game.game_read);
+}
+
+const pause_scene: [:0]const u8 =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .name = "door", .components = .{ .Transform2D = .{} } },
+    \\    .{ .id = 2, .name = "crate", .components = .{ .Transform2D = .{}, .Body2D = .{}, .Collider2D = .{ .shape = .{ .circle = 8 }, .layer = .player } } },
+    \\} }
+;
+
+const PauseTag = enum(u32) { scaled = 1, unscaled = 2, blink = 3 };
+
+const PauseGame = struct {
+    pub const components = .{physics2d.Layers(TouchLayer).Collider2D};
+
+    ticks: u32 = 0,
+    pause_at: u32 = 10,
+    resume_at: u32 = 40,
+    ui_ticks: u32 = 0,
+    ui_real: f64 = 0,
+    ui_scaled: f64 = 0,
+    fired_at: [4]u32 = @splat(0),
+    blinks: u32 = 0,
+
+    pub fn install(ctx: *app.Ctx) void {
+        physics2d.install(ctx.world, .{ .layers = physics2d.Layers(TouchLayer).Matrix.none(), .gravity = math.v2(0, 900) });
+        anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
+        timer.install(ctx.world);
+        ctx.world.addSystemIn(.update, .ui, "test.ui", ui);
+    }
+
+    pub fn tick(g: *PauseGame, ctx: *app.Ctx, _: f32) void {
+        g.ticks += 1;
+        if (g.ticks == 1) {
+            const timers = ctx.world.resource(timer.Timers).?;
+            _ = timers.after(.{ .seconds = 0.5, .tag = @backingInt(PauseTag.scaled) });
+            _ = timers.after(.{ .seconds = 0.5, .tag = @backingInt(PauseTag.unscaled), .clock = .unscaled });
+            _ = timers.after(.{ .seconds = 0.1, .times = 4, .tag = @backingInt(PauseTag.blink), .clock = .unscaled });
+            var cmd = ctx.world.commands();
+            ctx.world.resource(anim.Anim).?.tween(.{ .cmd = &cmd, .target = ctx.scenes.first().?.find(1).?, .path = "Transform2D.pos.x", .to = .of(100.0), .seconds = 2 }) catch |err| std.debug.panic("tween: {s}", .{@errorName(err)});
+        }
+        if (g.ticks == g.pause_at) ctx.world.pause(&.{ .game, .anim, .physics });
+        if (g.ticks == g.resume_at) ctx.world.unpause();
+    }
+
+    fn ui(time: ecs.Res(ecs.Time), in: ecs.EventReader(timer.Fired), game: ecs.ResMut(PauseGame)) void {
+        const g = game.get();
+        g.ui_ticks += 1;
+        g.ui_real += time.get().real_dt;
+        g.ui_scaled += time.get().dt;
+        for (in.read()) |f| {
+            if (f.tag == @backingInt(PauseTag.blink)) g.blinks += 1 else g.fired_at[f.tag] = g.ticks;
+        }
+    }
+};
+
+fn pauseHarness() !app.Harness(PauseGame) {
+    return app.Harness(PauseGame).init(std.testing.allocator, .{
+        .name = "pause-test",
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = pause_scene } },
+        .assets = false,
+        .audio = false,
+    });
+}
+
+fn posOf(h: *app.Harness(PauseGame), id: u32) math.Vec2 {
+    return h.ctx.world.get(transform.Transform2D, h.ctx.scenes.first().?.find(id).?).?.pos;
+}
+
+test "time: a paused world stops its tweens and its physics while a .ui system runs on unscaled time, and they go on after the pause" {
+    var h = try pauseHarness();
+    defer h.deinit();
+    h.tick(9);
+    const door = posOf(&h, 1);
+    const crate = posOf(&h, 2);
+    try std.testing.expect(door.x > 0 and crate.y > 0);
+    h.tick(30);
+    try std.testing.expectEqual(door, posOf(&h, 1));
+    try std.testing.expectEqual(crate, posOf(&h, 2));
+    try std.testing.expectEqual(@as(u32, 39), h.game.ui_ticks);
+    try std.testing.expectApproxEqAbs(@as(f64, 39.0 / 60.0), h.game.ui_real, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f64, 9.0 / 60.0), h.game.ui_scaled, 1e-4);
+    h.tick(5);
+    try std.testing.expect(posOf(&h, 1).x > door.x);
+    try std.testing.expect(posOf(&h, 2).y > crate.y);
+}
+
+test "time: an unscaled timer made by Game.tick fires during a pause, a scaled one waits for the pause to end, and a repeating one fires its count" {
+    var h = try pauseHarness();
+    defer h.deinit();
+    h.tick(39);
+    try std.testing.expectEqual(@as(u32, 30), h.game.fired_at[@backingInt(PauseTag.unscaled)]);
+    try std.testing.expectEqual(@as(u32, 0), h.game.fired_at[@backingInt(PauseTag.scaled)]);
+    try std.testing.expectEqual(@as(u32, 4), h.game.blinks);
+    h.tick(30);
+    try std.testing.expectEqual(@as(u32, 60), h.game.fired_at[@backingInt(PauseTag.scaled)]);
+    try std.testing.expectEqual(@as(u32, 4), h.game.blinks);
 }

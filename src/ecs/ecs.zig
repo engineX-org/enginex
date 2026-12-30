@@ -28,6 +28,7 @@ pub const With = query_mod.With;
 pub const Without = query_mod.Without;
 
 pub const Commands = @import("commands.zig").Commands;
+pub const Time = @import("time.zig").Time;
 
 const events = @import("events.zig");
 pub const Events = events.Events;

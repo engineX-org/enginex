@@ -135,7 +135,7 @@ Each feature has one example that shows the current way to use it.
 | Game runner, flags, `game_files`, `project.zon`, editor host         | The 2D and 3D `enginex init` templates |
 | `Sprite2D`, `SpriteAnimator2D`                                         | sprite2d                              |
 | `Sprite2D` texel pivot, scene order of equal `z`                     | sprite2d                              |
-| `Parallax2D`, `SpriteAnimator2D` on a packed atlas, tweens, delayed calls, unscaled time | courier                  |
+| `Parallax2D`, `SpriteAnimator2D` on a packed atlas, tweens, timers, unscaled time | courier                  |
 | 2D lights                                                            | lights2d                              |
 | `TileMap2D`, tile sets                                               | tiles2d                               |
 | `GpuParticles2D`                                                     | particles2d                           |

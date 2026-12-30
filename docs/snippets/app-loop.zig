@@ -97,7 +97,7 @@ const arcade_files = [_]e.scene.EmbeddedFile{
 };
 
 // ANCHOR: layout
-pub const Runner = struct { stride: f32 = 10 };
+pub const Runner = struct { speed: f32 = 600 };
 pub const Coin = struct { value: u32 = 1 };
 pub const Collected = struct { value: u32 };
 
@@ -123,10 +123,10 @@ pub const Arcade = struct {
         ctx.reloadScene();
     }
 
-    fn run(q: e.ecs.Query(.{ *Transform2D, Runner })) void {
-        q.each(struct {
-            fn f(t: *Transform2D, r: Runner) void {
-                t.pos.x += r.stride;
+    fn run(q: e.ecs.Query(.{ *Transform2D, Runner }), time: e.ecs.Res(e.ecs.Time)) void {
+        q.eachCtx(time.get().dt, struct {
+            fn f(dt: f32, t: *Transform2D, r: Runner) void {
+                t.pos.x += r.speed * dt;
             }
         }.f);
     }

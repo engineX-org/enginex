@@ -395,7 +395,7 @@ pub fn snap(w: *ecs.World) void {
 }
 
 pub fn update(w: *ecs.World) void {
-    run(.{ .w = w, .dt = w.dt, .snapping = false });
+    run(.{ .w = w, .dt = w.time().dt, .snapping = false });
 }
 
 const Cand = struct { e: Entity, cam: Camera3D, view: View3D };

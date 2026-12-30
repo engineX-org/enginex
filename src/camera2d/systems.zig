@@ -54,7 +54,7 @@ pub fn brainOf(w: *ecs.World) *CameraBrain2D {
 pub fn update(w: *ecs.World) void {
     const brain = brainOf(w);
     brain.tick +%= 1;
-    run(.{ .w = w, .brain = brain, .dt = w.dt, .snapping = false, .only = null });
+    run(.{ .w = w, .brain = brain, .dt = w.time().dt, .snapping = false, .only = null });
 }
 
 /// Places cameras at where they want to be, without damping, dead zone or look-ahead movement, and

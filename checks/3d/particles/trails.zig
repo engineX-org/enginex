@@ -279,7 +279,7 @@ pub const Check = struct {
                         const at = swingPos(base + @as(f32, @floatFromInt(s)));
                         place(world, "swing", at);
                         setGlobal(world, "swing", at);
-                        trail.Trails.of(world).advance(world, world.dt);
+                        trail.Trails.of(world).advance(world, world.time().dt);
                     }
                     place(world, "swing", swingPos(base + 4));
                 }

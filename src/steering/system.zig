@@ -443,7 +443,7 @@ fn drawAll(w: *ecs.World) void {
 
 pub fn system(w: *ecs.World) void {
     const s = w.resource(Steering) orelse return;
-    const dt = w.dt;
+    const dt = w.time().dt;
     if (!(dt > 0)) return;
     s.tick +%= 1;
 

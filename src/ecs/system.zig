@@ -37,6 +37,8 @@ pub const phase_count = @typeInfo(Phase).@"enum".field_names.len;
 /// systems in a set with `addSystemIn`. Systems of one set, and of sets with no declared order, run in the order
 /// they were added.
 pub const Set = enum {
+    /// Timers (`timer.install`), before `.game`.
+    time,
     transform,
     /// Asset resolution that later systems of the tick read.
     assets,
@@ -54,6 +56,9 @@ pub const Set = enum {
     camera,
     /// Game code that reads the view the cameras settled on.
     view,
+    /// Game code meant to run while the game is paused (menus, the HUD): leave it out of the sets given to
+    /// `World.pause`.
+    ui,
 };
 pub const set_count = @typeInfo(Set).@"enum".field_names.len;
 pub const SetMask = std.bit_set.Integer(set_count);
@@ -389,6 +394,7 @@ pub const LevelCtx = struct {
 pub fn runLevelItem(ctx_ptr: *anyopaque, idx: u32, thread: u32) void {
     const ctx: *LevelCtx = @ptrCast(@alignCast(ctx_ptr));
     const s = &ctx.systems[ctx.order[idx]];
+    if (ctx.w.paused_sets.isSet(@backingInt(s.set))) return;
     const prev = current_sys;
     current_sys = s.id;
     defer current_sys = prev;
