@@ -21,6 +21,7 @@
 //!
 //!     scene.pick.Table.of(world).nameBits("light2d", &.{ "world", "player", "ui" });
 const ecs = @import("../ecs/ecs.zig");
+const own_group = @import("registry.zig").own_group;
 const reflect = @import("reflect.zig");
 const Registry = @import("registry.zig").Registry;
 const std = @import("std");
@@ -116,6 +117,22 @@ pub const Request = struct {
     pub fn choices(req: *const Request, out: ChoiceSink) Answer {
         const kind: Pick.Kind = req.pick;
         if (kind == .entity_with) return .unknown;
+        if (kind == .component) {
+            const entries = req.reg.entries;
+            for ([_]bool{ true, false }) |own| {
+                for (entries, 0..) |first, i| {
+                    if (std.mem.eql(u8, first.group, own_group) != own) continue;
+                    const seen = for (entries[0..i]) |prev| {
+                        if (std.mem.eql(u8, prev.group, first.group)) break true;
+                    } else false;
+                    if (seen) continue;
+                    for (entries[i..]) |en| {
+                        if (std.mem.eql(u8, en.group, first.group)) out.put(.{ .name = en.name, .group = en.group });
+                    }
+                }
+            }
+            return .listed;
+        }
         const set: []const u8 = switch (req.pick) {
             .clip => |c| c.set,
             else => "",

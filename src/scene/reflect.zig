@@ -118,6 +118,8 @@ pub const Pick = union(enum) {
     entity_with: EntityWith,
     /// An integer field: an output of the camera brain.
     output,
+    /// A string field: the name of a registered component, the game's own first.
+    component,
 
     pub const Kind = std.meta.Tag(Pick);
 
@@ -158,7 +160,7 @@ pub const Pick = union(enum) {
                 add(buf, &n, a.variant_of);
             },
             .entity_with => |a| add(buf, &n, a.named_by),
-            .layer, .render_pass, .output => {},
+            .layer, .render_pass, .output, .component => {},
         }
         return buf[0..n];
     }
@@ -245,7 +247,7 @@ pub fn BoundedList(T: type, capacity: usize) type {
         const Self = @This();
         pub const scene_list = capacity;
 
-        buf: [capacity]T = @splat(std.mem.zeroes(T)),
+        buf: [capacity]T = @splat(if (@typeInfo(T) == .@"union") @unionInit(T, @typeInfo(T).@"union".field_names[0], std.mem.zeroes(@typeInfo(T).@"union".field_types[0])) else std.mem.zeroes(T)),
         len: usize = 0,
 
         /// Copies `items`. Panics with more than `capacity`.

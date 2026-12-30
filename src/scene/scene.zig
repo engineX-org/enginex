@@ -15,6 +15,8 @@ const origin = @import("origin.zig");
 const reflect = @import("reflect.zig");
 
 pub const Entry = @import("registry.zig").Entry;
+/// The name component type `T` has in scene files and in `Registry.find`.
+pub const nameOf = @import("registry.zig").nameOf;
 pub const Note = @import("registry.zig").Note;
 pub const Notes = @import("registry.zig").Notes;
 pub const own_group = @import("registry.zig").own_group;

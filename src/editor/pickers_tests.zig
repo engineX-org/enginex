@@ -1,6 +1,7 @@
 const anim = @import("../anim/anim.zig");
 const app = @import("../app.zig");
 const audio = @import("../audio.zig");
+const behaviour = @import("../behaviour.zig");
 const camera2d = @import("../camera2d/camera2d.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
@@ -55,7 +56,7 @@ const Lamp = struct {
 };
 
 fn registry() scene.Registry {
-    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D, physics2d.Body2D } ++ sprite2d.components ++ lights2d.components ++ anim.components ++ audio.components);
+    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D, physics2d.Body2D } ++ sprite2d.components ++ lights2d.components ++ anim.components ++ audio.components ++ behaviour.components);
 }
 
 const hero_sheet: [:0]const u8 =
@@ -120,6 +121,7 @@ const Game = struct {
         sprite2d.install(&g.world);
         camera2d.install(&g.world, .{});
         nav2d.install(&g.world, .{});
+        behaviour.install(&g.world, .{ .registry = &g.reg });
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
@@ -1683,4 +1685,57 @@ test "editor: New component... finds the components tuple in a root file of any 
     for ([_][2][]const u8{ .{ "Health", "health" }, .{ "EnemySpawner", "enemy_spawner" }, .{ "HTTPServer", "http_server" }, .{ "Body2D", "body2d" }, .{ "hp", "hp" } }) |pair| {
         try expectEqualStrings(pair[1], NewComponent.fileStem(&buf, pair[0]).?);
     }
+}
+
+test "editor: an OnTouch added in the Inspector picks its component from the game's, its own first, takes a destroy action, is saved, and says what stops the rule" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    r.select(4);
+    const entry = doc.reg.find("OnTouch").?;
+    r.clickAt(r.ed.inspector.add_button.x, r.ed.inspector.add_button.y);
+    r.clickAt(r.ed.inspector.add_option[entry].x, r.ed.inspector.add_option[entry].y);
+    try expect(r.world().has(behaviour.OnTouch, r.entity(4)));
+    {
+        const n = r.notes(4, "OnTouch");
+        try expect(problem(&n, "no body and no collider: nothing touches this entity"));
+        try expect(problem(&n, "no actions: the rule does nothing"));
+        try expectEqual(@as(usize, 2), problems(&n));
+    }
+
+    var names = try Names.of(&r.request(4, "OnTouch", "other_has"));
+    defer names.deinit();
+    try expectEqualStrings("Lamp", names.list.items[0]);
+    try expect(names.has("Transform2D") and names.has("Body2D") and names.has("OnTouch"));
+    try expectEqual(doc.reg.entries.len, names.list.items.len);
+
+    try r.click("pick:OnTouch.other_has");
+    try expect(r.has("opt:Lamp") and r.has("opt:Transform2D"));
+    try r.click("opt:Lamp");
+    try r.click("list:OnTouch.actions");
+    try r.click("add:OnTouch.actions");
+    r.settle();
+    const rule = r.world().get(behaviour.OnTouch, r.entity(4)).?;
+    try expectEqualStrings("Lamp", rule.other_has);
+    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .self }}, rule.actions.slice());
+    try expect(!r.has("missing:OnTouch.other_has"));
+    try r.click("enum:OnTouch.actions[0]");
+    try r.click("opt:other");
+    r.settle();
+    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .other }}, r.world().get(behaviour.OnTouch, r.entity(4)).?.actions.slice());
+    try doc.save();
+    {
+        const saved = try r.scratch.read("scenes/t.scene");
+        defer fileio.alloc.free(saved);
+        try expect(std.mem.find(u8, saved, ".OnTouch = .{ .other_has = \"Lamp\", .actions = .{ .{ .destroy = .other } } }") != null);
+    }
+
+    try doc.setField(4, "OnTouch", "other_has", @as([]const u8, "Gone"));
+    try doc.addComponent(.{ .ids = &.{4}, .comp = "Body2D" });
+    r.select(4);
+    const n = r.notes(4, "OnTouch");
+    try expect(problem(&n, "other_has: the game has no component 'Gone'"));
+    try expect(problem(&n, "no Collider2D: the body has no shape, so nothing touches this entity"));
+    try expectEqual(@as(usize, 2), problems(&n));
+    try expect(r.has("missing:OnTouch.other_has"));
 }

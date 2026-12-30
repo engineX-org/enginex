@@ -34,6 +34,7 @@ pub const text = @import("text.zig");
 pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` in build.zig");
 pub const nav3d = if (profile.has3d) @import("nav3d/nav3d.zig") else @compileError("enginex.nav3d needs `.profile = .@\"3d\"` in build.zig");
 pub const anim = @import("anim/anim.zig");
+pub const behaviour = @import("behaviour.zig");
 pub const ecs = @import("ecs/ecs.zig");
 pub const nav2d = @import("nav2d/nav2d.zig");
 pub const physics2d = @import("physics2d/physics2d.zig");
@@ -75,6 +76,8 @@ test {
     _ = @import("first_frame_tests.zig");
     if (profile.has3d) _ = @import("first_frame_tests3d.zig");
     _ = @import("interpolation_tests.zig");
+    _ = @import("behaviour_tests.zig");
+    if (profile.has3d) _ = @import("behaviour_tests3d.zig");
     if (profile.has3d) _ = @import("interpolation_tests3d.zig");
     _ = @import("det/tests.zig");
     _ = @import("det/statehash.zig");

@@ -974,3 +974,12 @@ A sound or a stream that a scene file starts. The file name decides which: `.mp3
 | `play_on_start` | bool | `true` | Start playing on the first tick. False waits for the game to set `playing`. |
 | `bus` | Bus (`.music`, `.ambience`, `.sfx`) | `.sfx` |  |
 | `mixer` | Chain | `.{ .effects = .{ .none, .none, .none, .none } }` | The effects the sound goes through before its bus, in order. Their state is the source's own: it is made on the first tick and when an effect is added, and freed with the component. |
+
+## OnTouch
+
+Runs its actions when another entity starts to touch this one: a trigger enter or a collision enter, in 2D or 3D. The entity needs a body and a collider.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `other_has` | string | `""` | The touch counts only when the other entity has the component of this name. Empty: any entity. |
+| `actions` | list of at most 4 Action (`.destroy`) | `.{}` | Run in order. |
