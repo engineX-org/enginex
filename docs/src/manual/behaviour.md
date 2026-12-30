@@ -1,9 +1,12 @@
 # Rules
 
 A rule is a component that makes something happen in the game with no code of
-its own. `enginex.behaviour` has one, `OnTouch`: when another entity starts to
-touch the entity of the rule, it runs a list of actions. A rule lives in a scene
-or prefab file, so the editor writes it and a change to it needs no rebuild.
+its own. It has a trigger and a list of actions, and runs the actions when the
+trigger happens. `enginex.behaviour` has three components: `OnTouch` is a rule
+that runs when another entity starts to touch its entity. `OnAction` holds
+rules that run when an input action is pressed, and `OnAnimEvent` rules that
+run when an animation of the entity sends an event. A rule lives in a scene or
+prefab file, so the editor writes it and a change to it needs no rebuild.
 
 ## A touch rule in a scene
 
@@ -34,6 +37,85 @@ The physics raises the touch, so three things have to be there:
 A rule on a prefab reaches every instance, and an instance overrides `.actions`
 or `.other_has` as it overrides any field.
 
+## Triggers
+
+| Component | A rule runs its actions when | The other entity |
+| --- | --- | --- |
+| `OnTouch` | Another entity starts to touch this one. | The entity that touched it. |
+| `OnAction` | Its input action is pressed. | With `.touching`, the entity that touches this one. Without it, none. |
+| `OnAnimEvent` | An animation of this entity sends its event. | None. |
+
+`OnTouch` is one rule. `OnAction` and `OnAnimEvent` hold up to four in `.rules`,
+each with its own name and its own `.actions`, so one entity reacts to several
+input actions and several events. Rules run in the order of the list, and two
+rules can have the same name. Every rule runs its `.actions` the same way, and
+[Actions](#actions) describes them. An action whose `.target` is `.other` in a
+rule with no other entity does nothing and is reported once.
+
+### An input action
+
+This door plays its timeline when the player stands at it and presses `use`.
+A second rule locks it on `lock`, wherever the player is:
+
+```zig
+{{#include ../../snippets/behaviour_triggers.scene:door}}
+```
+
+Each rule of `.rules` has these fields:
+
+| Field | What it holds |
+| --- | --- |
+| `.action` | The name of an input action: a tag of the enum of an `input.ActionMap` of the game, as `project.zon` writes it. |
+| `.touching` | The rule runs only while another entity touches this one. |
+| `.other_has` | With `.touching`: only an entity with this component counts. Empty: any entity. |
+| `.actions` | Up to four actions, run in order. |
+
+A rule runs once per press, in the tick in which the press starts. It does
+not run again while the action is held. A press is what `justPressed` of the
+action map gives after the game's `update` of the map, so a tick in which the
+game does not update the map runs no rule.
+
+With `.touching` the entity needs a body and a collider, as for `OnTouch`, and
+the rule runs only while an entity that fits `.other_has` touches it. That
+entity is the `.other` of the actions. When several touch it, it is the one
+that began first.
+
+The world finds the action by its name through `enginex.input.Actions`. The
+game runner gives every world it makes a view of each `input.ActionMap` field
+of the game, so a game from `enginex init` has nothing to do. [Input](input.md)
+describes action maps, and [Project settings](project-settings.md) their
+bindings.
+
+### An animation event
+
+The same door sets `Door.open` when its timeline sends `opened`. This walker
+spawns a puff on the frame of its clip that has the event `step`, and turns
+round on the frame that has `stop`:
+
+```zig
+{{#include ../../snippets/behaviour_triggers.scene:walker}}
+```
+
+Each rule of `.rules` has these fields:
+
+| Field | What it holds |
+| --- | --- |
+| `.event` | The name of the event. |
+| `.actions` | Up to four actions, run in order. |
+
+A rule runs for three kinds of event, each sent by a component of the same
+entity:
+
+| Component | The event |
+| --- | --- |
+| `TimelinePlayer` | An event key of its timeline. [Tweens and timelines](animation/tweens-and-timelines.md) describes them. |
+| `SpriteAnimator2D` | A frame event of the clip it plays. [Sprite animation](animation/sprite-animation.md) describes them. |
+| `AnimGraph` | An event of a clip of its graph. [Animation graphs](animation/graph.md) describes them. |
+
+A rule runs once for each event, in the tick in which the animation sends
+it, after the animation step. A looping clip sends its event on every pass, so
+the rule runs on every pass. The game calls `anim.install`.
+
 ## Actions
 
 An action destroys an entity, changes a field, starts an animation, spawns a
@@ -60,7 +142,7 @@ Each action but `.change_scene` names its entity with `.target`:
 | `.target` | The entity |
 | --- | --- |
 | `.self` | The entity of the rule. The default. |
-| `.other` | The entity that touched it. |
+| `.other` | The other entity of the trigger, as [Triggers](#triggers) lists it. |
 | `.entity` | The entity `.entity` holds. A scene file writes its id, as for any entity reference. |
 
 `.path` and `.to` are those of a tween: `Component.field` and a value of the
@@ -128,12 +210,23 @@ game reports it once, in the world's reports and the editor console:
 
 ```text
 OnTouch of 'plate': the tween action does nothing: the entity it names is gone
-OnTouch of 'plate': the set action does nothing: anim: 'Door.speed': Door has no field 'speed' (fields: open)
+OnTouch of 'plate': the set action does nothing: anim: 'Door.speed': Door has no field 'speed' (fields: open, locked)
 OnTouch of 'plate': the tween action does nothing: anim: 'Door.open': the entity has no Door
 OnTouch of 'plate': the play_clip action does nothing: the entity has no SpriteAnimator2D
 OnTouch of 'coin': the spawn action does nothing: no prefab file 'prefabs/puff.scene'
 OnTouch of 'coin': the play_sound action does nothing: cannot load the sound file 'sfx/coin.wav'
 OnTouch of 'goal': the change_scene action does nothing: scenes/next.scene: error: scene file not found
+OnAction of 'lever': the destroy action does nothing: the rule has no other entity
+```
+
+A rule whose trigger can never happen is reported once too:
+
+```text
+OnTouch: the game has no component 'Plyer', so the rules whose .other_has names it never run
+OnAction: the game has no input action 'ues', so the rules that name it never run
+OnAction of 'lever': a rule names no input action, so it never runs
+OnAction: the world has no input.Actions, so the rules never run
+OnAnimEvent of 'walker': a rule names no event, so it never runs
 ```
 
 ## Install
@@ -146,8 +239,16 @@ OnTouch of 'goal': the change_scene action does nothing: scenes/next.scene: erro
 reads its file through them, and their registry has the component `.other_has`
 names. `anim.install` is there for the actions that
 change a field or start an animation. A game from `enginex init` calls both.
-`OnTouch` is a built-in component, so the game does not list it in
-`components`.
+The rules are built-in components, so the game does not list them in
+`components`. `controls` is the action map `OnAction` reads, and `tick` updates
+it.
+
+A game that owns its world gives the world its action maps, or `OnAction` never
+runs. It keeps the views as long as the world:
+
+```zig
+{{#include ../../snippets/behaviour.zig:own_actions}}
+```
 
 ## In code
 
@@ -167,15 +268,34 @@ values:
 {{#include ../../snippets/behaviour.zig:plate}}
 ```
 
+A lever that plays the door's timeline on every press of `use`, wherever the
+player is:
+
+```zig
+{{#include ../../snippets/behaviour.zig:lever}}
+```
+
 `OnTouch` is a script with the hooks `onTriggerEnter` and `onCollisionEnter`.
 A game that needs more than the actions offer writes its own component with
-those hooks, as [2D physics](physics-2d.md) shows. An entity can have both.
+those hooks, as [2D physics](physics-2d.md) shows. An entity can have both. In
+the same way a system that reads the action map or `ecs.EventReader(anim.Event)`
+does what `OnAction` and `OnAnimEvent` cannot.
 
 ## In the editor
 
-Add component lists `OnTouch` under Behaviour. `other_has` is picked from the
-components of the game, its own first. `actions` is a list: add a row, pick
-the action, then fill its fields.
+Add component lists `OnTouch`, `OnAction` and `OnAnimEvent` under Behaviour.
+
+- `rules` of an `OnAction` and of an `OnAnimEvent` is a list, edited as
+  `actions` is: add a row for each rule, then fill its fields.
+- `other_has` is picked from the components of the game, its own first. In a
+  rule of an `OnAction` it shows while `touching` is on.
+- `action` of a rule of an `OnAction` lists the input actions of the game.
+- `event` of a rule of an `OnAnimEvent` lists the events of the entity's
+  animations: the event keys of the timeline of its `TimelinePlayer`, the frame
+  events of every clip of the sheet of its `SpriteAnimator2D`, and the clip
+  events of the graph of its `AnimGraph`.
+
+`actions` is a list: add a row, pick the action, then fill its fields.
 
 - `target` is a list of `self`, `other` and `entity`. With `entity` the row
   shows an `entity` field that lists the entities of the scene the action can
@@ -197,7 +317,15 @@ the action, then fill its fields.
 
 The Inspector notes what stops the rule from running:
 
-- The entity has no body or no collider.
+- The entity of an `OnTouch`, or of an `OnAction` with a `touching` rule, has
+  no body or no collider.
+- An `OnAction` or an `OnAnimEvent` has no rules.
+- A rule of an `OnAction` has no action, or one the game does not have.
+- A rule of an `OnAnimEvent` has no event, or one the animations of the entity
+  do not send.
+- The entity of an `OnAnimEvent` has no `TimelinePlayer`, `SpriteAnimator2D` or
+  `AnimGraph`, or the game does not call `anim.install`.
+- An action has `target` on `other` in a rule that has no other entity.
 - `other_has` names a component the game does not have. The field also
   draws the name in red.
 - The rule has no actions.
@@ -214,8 +342,8 @@ that rule never runs.
 
 ## What it does not do yet
 
-- A rule starts on a touch only. There is no rule for the end of a touch, a
-  timer, the start of a scene, an input action or an animation event.
+- There is no rule for the end of a touch, a timer, the start of a scene or the
+  release of an input action.
 - The condition is one component of the other entity.
 - A rule cannot send an event to game code.
 - Rules hold no game state such as a score.

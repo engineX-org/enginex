@@ -49,8 +49,10 @@
 //! file stays loaded: when `sceneLoaded` changed away from it, the runner loads it again in place of the
 //! first file held, except in the rebuild that starts Play, which keeps what `sceneLoaded` did.
 //! From `create` on, the game is the resource `G` of every world the runner makes (`World.borrowResource`), so a
-//! system reaches it with `ecs.Res(G)` or `ecs.ResMut(G)`. `install` runs before `create` on the first world,
-//! so a system added there first runs in the first tick, with the game there.
+//! system reaches it with `ecs.Res(G)` or `ecs.ResMut(G)`. The world also has `input.Actions`, a view of every
+//! `input.ActionMap` field of the game by action name, which the `OnAction` rules of `behaviour` read.
+//! `install` runs before `create` on the first world, so a system added there first runs in the first tick,
+//! with the game there.
 //!
 //! Tier 2 (no `.start_scene`): the game owns its world; the runner gives flags, config, embedded files, modes
 //! and editor wiring (`configureEditor` sets `scene_path`; the host is the game's `editorHost`, or its
@@ -469,6 +471,7 @@ fn Runner(G: type) type {
         play_paths: [][]u8,
         seen_generation: u64,
         input: input.State,
+        action_views: [maps.names.len]input.Actions.View = undefined,
         audio: *audio.Mixer,
         run: app.Run,
         diag: scene.Diag,
@@ -644,11 +647,16 @@ fn Runner(G: type) type {
             r.gpa.free(paths);
         }
 
+        fn lendGame(r: *R) void {
+            r.world.borrowResource(G, r.game);
+            r.world.insertResource(input.Actions{ .maps = &r.action_views });
+        }
+
         fn buildScene(r: *R, paths: []const []const u8) !void {
             r.teardownScene();
             r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = r.ctx.flags.workers orelse r.opts.workers, .link = &r.run.link });
             errdefer r.scenes.deinitWorld();
-            if (r.game_ready) r.world.borrowResource(G, r.game);
+            if (r.game_ready) r.lendGame();
             r.installReports();
             r.prefabs = scene.Prefabs.init(.{ .gpa = r.gpa, .reg = &r.registry, .source = r.ctx.source });
             r.prefabs.quiet = r.editor != null or r.checking;
@@ -742,7 +750,8 @@ fn Runner(G: type) type {
                 r.game.* = .{};
             }
             r.game_ready = true;
-            if (r.hasScene()) r.world.borrowResource(G, r.game);
+            inline for (maps.names, 0..) |field, i| r.action_views[i] = @field(r.game, field).view();
+            if (r.hasScene()) r.lendGame();
             for (r.project.actions) |a| {
                 var bound = false;
                 inline for (maps.names, maps.types) |field, A| {

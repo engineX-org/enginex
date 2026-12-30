@@ -245,6 +245,36 @@ fn listFieldPaths(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.p
     return .listed;
 }
 
+fn listEvents(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+    const w = req.world;
+    const an = w.resource(Anim) orelse return .unknown;
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(gpa);
+    if (w.get(TimelinePlayer, req.entity)) |p| if (p.asset.len > 0) {
+        const c = an.load(p.asset) catch return .unknown;
+        for (c.events) |ev| names.append(gpa, ev.name) catch @panic("oom");
+    };
+    if (w.get(SpriteAnimator2D, req.entity)) |a| if (a.sheet.len > 0) {
+        const c = an.loadSheet(a.sheet) catch return .unknown;
+        for (c.clips) |*cl| {
+            for (cl.events) |ev| names.append(gpa, ev.name) catch @panic("oom");
+        }
+    };
+    if (w.get(AnimGraph, req.entity)) |g| if (g.asset.len > 0) {
+        const c = an.loadGraph(g.asset) catch return .unknown;
+        for (c.clips) |*cl| {
+            for (cl.events) |ev| names.append(gpa, ev.name) catch @panic("oom");
+        }
+    };
+    for (names.items, 0..) |name, i| {
+        const listed = for (names.items[0..i]) |before| {
+            if (std.mem.eql(u8, before, name)) break true;
+        } else false;
+        if (!listed) out.name(name);
+    }
+    return .listed;
+}
+
 /// Plays a `.timeline` file on its entity (or on `target`).
 pub const TimelinePlayer = struct {
     pub const scene_group = "Animation";
@@ -742,6 +772,7 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     w.addEvents(Event);
     const picks = scene.pick.Table.of(w);
     picks.register(.field_path, "", listFieldPaths);
+    picks.register(.anim_event, "", listEvents);
     sprite_anim.registerPicks(picks);
     w.configureSet(.update, .anim, .{ .after = &.{.game}, .before = &.{.skeleton} });
     w.configureSet(.update, .react, .{ .after = &.{ .anim, .skeleton } });

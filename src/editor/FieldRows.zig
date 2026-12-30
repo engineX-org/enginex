@@ -228,7 +228,10 @@ fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
                     el.hint = f.hint;
                     const el_where = ctx.pushWhere("[{d}]", .{i});
                     c.igPushIDInt(@intCast(i));
-                    ctx.drawElem(&el, base[i * e.size ..][0..e.size], overridden);
+                    const holds_list = e.kind == .@"struct" and for (e.fields) |*sf| {
+                        if (sf.kind == .list and sf.elem.?.kind != .string) break true;
+                    } else false;
+                    if (holds_list) ctx.drawStructElem(&el, base[i * e.size ..][0..e.size]) else ctx.drawElem(&el, base[i * e.size ..][0..e.size], overridden);
                     c.igPopID();
                     ctx.where_len = el_where;
                 }
@@ -249,6 +252,20 @@ fn drawField(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
         .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .string, .optional, .@"union", .void, .dynamic => {},
     }
     ctx.drawLeafRow(f, bytes, label, origin);
+}
+
+fn drawStructElem(ctx: *FieldRows, f: *const Field, bytes: []u8) void {
+    c.igTableNextRow();
+    _ = c.igTableSetColumnIndex(0);
+    if (!c.igTreeNodeEx(@ptrCast(f.name.ptr[0..f.name.len :0]), c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth)) return;
+    const outer = .{ ctx.parent, ctx.parent_bytes };
+    ctx.parent = f;
+    ctx.parent_bytes = bytes;
+    for (f.fields) |*sf| {
+        if (fields.shown(f, bytes, sf)) ctx.drawField(sf, bytes[sf.offset..][0..sf.size]);
+    }
+    ctx.parent, ctx.parent_bytes = outer;
+    c.igTreePop();
 }
 
 fn drawElem(ctx: *FieldRows, f: *const Field, bytes: []u8, overridden: bool) void {

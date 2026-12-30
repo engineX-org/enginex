@@ -10,6 +10,9 @@
 //!
 //! Call `map.update(ctx.input)` at the start of every physics tick. Edges then mean "since the last
 //! tick". Actions listen to every connected pad.
+//!
+//! Code that knows an action only by its name, as a rule of `behaviour` does, finds it through the `Actions`
+//! of the world.
 const sokol = @import("sokol");
 const std = @import("std");
 const sapp = sokol.app;
@@ -201,12 +204,50 @@ pub const State = struct {
 
 pub const max_sources = 8;
 
+/// The action maps of a world by the names of their actions. The runner inserts it as a resource of every
+/// world it makes, with a view of each `ActionMap` field of the game. A game that owns its world keeps the
+/// views and inserts it:
+///
+///     views = .{controls.view()};
+///     world.insertResource(input.Actions{ .maps = &views });
+///
+/// `maps` and the maps it views must outlive the world and stay where they are.
+pub const Actions = struct {
+    pub const View = struct {
+        /// The tags of the map's enum, in order.
+        names: []const []const u8,
+        /// By action: `ActionMap.justPressed` as the last `update` left it.
+        just_pressed: []const bool,
+        /// How many times the map was updated. A reader that keeps the count tells an edge it has read from
+        /// a new one.
+        updates: *const u64,
+    };
+
+    pub const Ref = struct { map: usize, index: usize };
+
+    maps: []const View = &.{},
+
+    /// The first action called `name`. Null when no map has one.
+    pub fn find(a: *const Actions, name: []const u8) ?Ref {
+        for (a.maps, 0..) |map, i| {
+            for (map.names, 0..) |n, k| if (std.mem.eql(u8, n, name)) return .{ .map = i, .index = k };
+        }
+        return null;
+    }
+};
+
 pub fn ActionMap(A: type) type {
     const action_count = @typeInfo(A).@"enum".field_names.len;
     return struct {
         const Self = @This();
         // zlinter-disable-next-line declaration_naming - zlinter reads the TitleCase type alias as a constant
         pub const Action = A;
+
+        const names: [action_count][]const u8 = blk: {
+            var out: [action_count][]const u8 = undefined;
+            for (&out, @typeInfo(A).@"enum".field_names) |*name, tag| name.* = tag;
+            break :blk out;
+        };
 
         sources: [action_count][max_sources]Source = undefined,
         counts: [action_count]u8 = @splat(0),
@@ -222,6 +263,7 @@ pub fn ActionMap(A: type) type {
         pressed_edge: [action_count]bool = @splat(false),
         released_edge: [action_count]bool = @splat(false),
         repeat_edge: [action_count]bool = @splat(false),
+        updates: u64 = 0,
 
         /// Adds sources to an action.
         pub fn bind(self: *Self, a: A, srcs: []const Source) void {
@@ -253,7 +295,13 @@ pub fn ActionMap(A: type) type {
             return null;
         }
 
+        /// The map as `Actions` holds it. The map must stay where it is while the view is used.
+        pub fn view(self: *const Self) Actions.View {
+            return .{ .names = &names, .just_pressed = &self.pressed_edge, .updates = &self.updates };
+        }
+
         pub fn update(self: *Self, in: *const State) void {
+            self.updates += 1;
             for (0..action_count) |i| {
                 var amount: f32 = 0;
                 var key_press = false;

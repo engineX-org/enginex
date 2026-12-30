@@ -1,0 +1,11 @@
+.{
+    .version = 1,
+    .duration = 0.5,
+    .tracks = .{
+        .{ .component = "Transform2D", .field = "pos", .keys = .{
+            .{ .t = 0, .value = .{ .vec2 = .{ 30, 0 } } },
+            .{ .t = 0.5, .value = .{ .vec2 = .{ 30, -64 } } },
+        } },
+    },
+    .events = .{ .{ .t = 0.5, .name = "opened" } },
+}

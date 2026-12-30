@@ -4,6 +4,7 @@ const audio = @import("audio.zig");
 const behaviour = @import("behaviour.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
+const input = @import("input.zig");
 const log = @import("log.zig");
 const math = @import("math.zig");
 const physics2d = @import("physics2d/physics2d.zig");
@@ -691,4 +692,186 @@ test "behaviour: a scene with a spawn, a play_sound and a change_scene action is
     const saved = try h.saveScene(std.testing.allocator);
     defer std.testing.allocator.free(saved);
     try std.testing.expectEqualStrings(world_actions_scene, saved);
+}
+
+const Act = enum { use, jump };
+
+const steps_sheet = ".{ .version = 1, .texture = \"art/plate.png\", .fps = 12, .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2 }, .clips = .{ " ++
+    ".{ .name = \"walk\", .row = 0, .mode = .once, .events = .{ .{ .frame = 1, .name = \"step\" }, .{ .frame = 2, .name = \"lift\" } } }, .{ .name = \"run\", .row = 1, .events = .{ .{ .frame = 0, .name = \"step\" } } } } }";
+
+const swing = ".{ .version = 1, .duration = 0.5, .tracks = .{ .{ .component = \"Door\", .field = \"height\", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 0.5, .value = .{ .float = 10 } } } } }, " ++
+    ".events = .{ .{ .t = 0.1, .name = \"creak\" }, .{ .t = 0.3, .name = \"half\" } } }";
+
+const Triggers = struct {
+    pub const components = .{ physics2d.Layers(Layer).Collider2D, Player, Puff, Door };
+
+    controls: input.ActionMap(Act) = .{},
+
+    pub fn install(ctx: *app.Ctx) void {
+        var touch = physics2d.Layers(Layer).Matrix.none();
+        touch.collide(.mover, .seed);
+        physics2d.install(ctx.world, .{ .layers = touch, .gravity = math.v2(0, 0) });
+        anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
+        behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
+    }
+
+    pub fn tick(g: *Triggers, ctx: *app.Ctx, _: f32) void {
+        g.controls.update(ctx.input);
+    }
+
+    const puff = ".{ .spawn = .{ .prefab = \"puff.scene\" } }";
+
+    fn start(comptime entities: []const u8) !app.Harness(Triggers) {
+        return app.Harness(Triggers).init(std.testing.allocator, .{
+            .name = "behaviour-test",
+            .files = &.{
+                .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\", .actions = .{ .use = .{ .{ .key = .E } }, .jump = .{ .{ .key = .SPACE } } } }" },
+                .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{\n" ++ entities ++ "} }" },
+                .{ .path = "puff.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{}, .Puff = .{} } }" },
+                .{ .path = "anim/steps.anim2d", .bytes = steps_sheet },
+                .{ .path = "anim/swing.timeline", .bytes = swing },
+            },
+            .assets = false,
+            .audio = false,
+        });
+    }
+
+    fn puffsAt(h: *app.Harness(Triggers), x: f32) usize {
+        var n: usize = 0;
+        var it = h.ctx.world.query(.{ transform.Transform2D, ecs.With(Puff) }).chunks();
+        while (it.next()) |ch| for (ch.slice(transform.Transform2D)) |t| {
+            if (@abs(t.pos.x - x) < 10) n += 1;
+        };
+        return n;
+    }
+};
+
+test "behaviour: a pressed input action runs its rule once and a held one does not run it again; a second press runs it again, a second rule of the entity runs only on its own action, and a rule that names an action the game lacks or the other entity is reported once" {
+    var h = try Triggers.start("    .{ .id = 1, .name = \"lever\", .components = .{ .Transform2D = .{}, .OnAction = .{ .rules = .{ " ++
+        ".{ .action = \"use\", .actions = .{ " ++ Triggers.puff ++ " } }, " ++
+        ".{ .action = \"jump\", .actions = .{ .{ .spawn = .{ .prefab = \"puff.scene\", .offset = .{ 200, 0, 0 } } } } }, " ++
+        ".{ .action = \"fly\", .actions = .{ " ++ Triggers.puff ++ " } }, " ++
+        ".{ .action = \"jump\", .actions = .{ .{ .spawn = .{ .target = .other, .prefab = \"puff.scene\" } } } } } } } },\n");
+    defer h.deinit();
+    const w = h.ctx.world;
+    h.tick(5);
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+    try h.press(.{ .action = .{ .controls = .use } });
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 0));
+    h.tick(30);
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 0));
+    try h.release(.{ .action = .{ .controls = .use } });
+    h.tick(5);
+    try h.tap(.{ .target = .{ .action = .{ .controls = .use } } });
+    h.tick(5);
+    try std.testing.expectEqual(@as(usize, 2), Triggers.puffsAt(&h, 0));
+    try std.testing.expectEqual(@as(usize, 2), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expectEqual(@as(usize, 1), report.of(w).total);
+    try std.testing.expectEqualStrings("OnAction: the game has no input action 'fly', so the rules that name it never run", h.ctx.lastReport().?);
+    try h.tap(.{ .target = .{ .action = .{ .controls = .jump } } });
+    h.tick(5);
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 200));
+    try std.testing.expectEqual(@as(usize, 2), Triggers.puffsAt(&h, 0));
+    try std.testing.expectEqual(@as(usize, 3), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expectEqual(@as(usize, 2), report.of(w).total);
+    try std.testing.expectEqualStrings("OnAction of 'lever': the spawn action does nothing: the rule has no other entity", h.ctx.lastReport().?);
+}
+
+test "behaviour: an input action rule with touching runs only while an entity with its component touches the rule's entity, once per press, and that entity is the other of its actions" {
+    var h = try Triggers.start("    .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 100, 0 } }, .Body2D = .{ .kind = .static }, .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .seed, .is_trigger = true }, " ++
+        ".OnAction = .{ .rules = .{ .{ .action = \"use\", .touching = true, .other_has = \"Player\", .actions = .{ .{ .spawn = .{ .target = .other, .prefab = \"puff.scene\", .offset = .{ 0, 300, 0 } } } } } } } } },\n" ++
+        "    .{ .id = 2, .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .kinematic, .velocity = .{ 60, 0 } }, .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .mover }, .Player = .{} } },\n" ++
+        "    .{ .id = 3, .components = .{ .Transform2D = .{ .pos = .{ 100, 0 } }, .Body2D = .{ .kind = .kinematic }, .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .mover } } },\n");
+    defer h.deinit();
+    const w = h.ctx.world;
+    const player = h.ctx.scenes.first().?.find(2).?;
+    h.tick(20);
+    try h.tap(.{ .target = .{ .action = .{ .controls = .use } } });
+    h.tick(5);
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+    h.tick(75);
+    const x = w.get(transform.Transform2D, player).?.pos.x;
+    try std.testing.expect(x > 90 and x < 115);
+    try h.press(.{ .action = .{ .controls = .use } });
+    h.tick(5);
+    try h.release(.{ .action = .{ .controls = .use } });
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, x));
+    h.tick(100);
+    try h.tap(.{ .target = .{ .action = .{ .controls = .use } } });
+    h.tick(5);
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
+}
+
+test "behaviour: two event rules on a sprite animator each run once on their own frame event, and a timeline event runs its rule once; the other events run nothing, a rule on an entity that sends none does not run, and a rule with no event is reported once" {
+    var h = try Triggers.start("    .{ .id = 1, .components = .{ .Transform2D = .{}, .Sprite2D = .{ .texture = \"art/plate.png\" }, .SpriteAnimator2D = .{ .sheet = \"anim/steps.anim2d\", .clip = \"walk\" }, " ++
+        ".OnAnimEvent = .{ .rules = .{ .{ .event = \"step\", .actions = .{ " ++ Triggers.puff ++ " } }, .{ .event = \"lift\", .actions = .{ .{ .spawn = .{ .prefab = \"puff.scene\", .offset = .{ 100, 0, 0 } } } } } } } } },\n" ++
+        "    .{ .id = 2, .components = .{ .Transform2D = .{ .pos = .{ 400, 0 } }, .Door = .{}, .TimelinePlayer = .{ .asset = \"anim/swing.timeline\" }, " ++
+        ".OnAnimEvent = .{ .rules = .{ .{ .event = \"half\", .actions = .{ " ++ Triggers.puff ++ ", .{ .set = .{ .path = \"Door.open\", .to = .{ .bool = true } } } } } } } } },\n" ++
+        "    .{ .id = 3, .name = \"idle\", .components = .{ .Transform2D = .{ .pos = .{ 600, 0 } }, .OnAnimEvent = .{ .rules = .{ .{ .event = \"step\", .actions = .{ " ++ Triggers.puff ++ " } }, .{ .actions = .{ " ++ Triggers.puff ++ " } } } } } },\n");
+    defer h.deinit();
+    const w = h.ctx.world;
+    const door = w.get(Door, h.ctx.scenes.first().?.find(2).?).?;
+    h.tick(3);
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expect(!door.open);
+    h.tick(5);
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 0));
+    try std.testing.expectEqual(@as(usize, 0), Triggers.puffsAt(&h, 100));
+    h.tick(5);
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 100));
+    try std.testing.expectEqual(@as(usize, 0), Triggers.puffsAt(&h, 400));
+    h.tick(12);
+    try std.testing.expect(door.open);
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 400));
+    h.tick(60);
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 0));
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 100));
+    try std.testing.expectEqual(@as(usize, 1), Triggers.puffsAt(&h, 400));
+    try std.testing.expectEqual(@as(usize, 3), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expectEqual(@as(usize, 1), report.of(w).total);
+    try std.testing.expectEqualStrings("OnAnimEvent of 'idle': a rule names no event, so it never runs", h.ctx.lastReport().?);
+}
+
+const triggers_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "door",
+    \\            .components = .{
+    \\                .OnAction = .{ .rules = .{ .{ .action = "use", .touching = true, .other_has = "Player", .actions = .{ .{ .play_timeline = .{ .target = .self, .entity = null } } } }, .{ .action = "jump", .touching = false, .other_has = "", .actions = .{} } } },
+    \\                .OnAnimEvent = .{ .rules = .{ .{ .event = "half", .actions = .{ .{ .destroy = .{ .target = .entity, .entity = 2 } } } } } },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .name = "bolt",
+    \\            .components = .{},
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+test "behaviour: a scene with input action rules and an animation event rule is saved as it was read, and its entity reference reaches the entity" {
+    var h = try app.Harness(Triggers).init(std.testing.allocator, .{
+        .name = "behaviour-test",
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = triggers_scene } },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    const loaded = h.ctx.scenes.first().?;
+    const rules = h.ctx.world.get(behaviour.OnAction, loaded.find(1).?).?.rules.slice();
+    try std.testing.expectEqual(@as(usize, 2), rules.len);
+    try std.testing.expectEqualStrings("use", rules[0].action);
+    try std.testing.expect(rules[0].touching and !rules[1].touching);
+    try std.testing.expect(h.ctx.world.get(behaviour.OnAnimEvent, loaded.find(1).?).?.rules.slice()[0].actions.slice()[0].destroy.entity.eql(loaded.find(2).?));
+    const saved = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(saved);
+    try std.testing.expectEqualStrings(triggers_scene, saved);
 }

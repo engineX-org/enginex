@@ -121,6 +121,11 @@ pub const Pick = union(enum) {
     output,
     /// A string field: the name of a registered component, the game's own first.
     component,
+    /// A string field: the name of an input action of the game, from the `input.Actions` of the world.
+    action,
+    /// A string field: the name of an event that the timeline, the sprite sheet or the animation graph of
+    /// the entity of the component sends.
+    anim_event,
 
     pub const Kind = std.meta.Tag(Pick);
 
@@ -164,7 +169,7 @@ pub const Pick = union(enum) {
                 add(buf, &n, a.variant_of);
             },
             .entity_with => |a| add(buf, &n, a.named_by),
-            .layer, .render_pass, .output, .component => {},
+            .layer, .render_pass, .output, .component, .action, .anim_event => {},
         }
         return buf[0..n];
     }
@@ -251,7 +256,11 @@ pub fn BoundedList(T: type, capacity: usize) type {
         const Self = @This();
         pub const scene_list = capacity;
 
-        buf: [capacity]T = @splat(if (@typeInfo(T) == .@"union") @unionInit(T, @typeInfo(T).@"union".field_names[0], std.mem.zeroes(@typeInfo(T).@"union".field_types[0])) else std.mem.zeroes(T)),
+        buf: [capacity]T = @splat(switch (@typeInfo(T)) {
+            .@"union" => |u| @unionInit(T, u.field_names[0], std.mem.zeroes(u.field_types[0])),
+            .@"struct" => std.mem.zeroInit(T, .{}),
+            else => std.mem.zeroes(T),
+        }),
         len: usize = 0,
 
         /// Copies `items`. Panics with more than `capacity`.
